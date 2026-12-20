@@ -5,10 +5,12 @@
 //! Fira Player 影视资料库（SQLite WAL + FTS5 多语言搜索 + 观影进度）。
 
 pub mod db;
+pub mod enrich;
 pub mod migrations;
 pub mod normalize;
 
 pub use db::Library;
+pub use enrich::*;
 
 use crate::db::DbResultExt;
 use crate::normalize::{fts_query, search_keys, sort_key};

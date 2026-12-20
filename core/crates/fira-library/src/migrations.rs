@@ -8,7 +8,10 @@ use crate::db::DbResultExt;
 use fira_types::Result;
 use rusqlite::Connection;
 
-const MIGRATIONS: &[(i64, &str)] = &[(1, include_str!("../migrations/0001_initial.sql"))];
+const MIGRATIONS: &[(i64, &str)] = &[
+    (1, include_str!("../migrations/0001_initial.sql")),
+    (2, include_str!("../migrations/0002_enrich.sql")),
+];
 
 /// 执行所有未应用的 SQL 迁移，返回是否发生了结构变更。
 pub fn run(conn: &mut Connection) -> Result<bool> {

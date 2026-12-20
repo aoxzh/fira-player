@@ -48,6 +48,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   DiscoveredServiceDto dco_decode_discovered_service_dto(dynamic raw);
 
   @protected
+  EnrichCandidateDto dco_decode_enrich_candidate_dto(dynamic raw);
+
+  @protected
+  EnrichConfigStatusDto dco_decode_enrich_config_status_dto(dynamic raw);
+
+  @protected
+  EnrichStatsDto dco_decode_enrich_stats_dto(dynamic raw);
+
+  @protected
   ExternalSubtitleDto dco_decode_external_subtitle_dto(dynamic raw);
 
   @protected
@@ -66,6 +75,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<DiscoveredServiceDto> dco_decode_list_discovered_service_dto(
     dynamic raw,
   );
+
+  @protected
+  List<EnrichCandidateDto> dco_decode_list_enrich_candidate_dto(dynamic raw);
 
   @protected
   List<ExternalSubtitleDto> dco_decode_list_external_subtitle_dto(dynamic raw);
@@ -160,6 +172,19 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  EnrichCandidateDto sse_decode_enrich_candidate_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  EnrichConfigStatusDto sse_decode_enrich_config_status_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  EnrichStatsDto sse_decode_enrich_stats_dto(SseDeserializer deserializer);
+
+  @protected
   ExternalSubtitleDto sse_decode_external_subtitle_dto(
     SseDeserializer deserializer,
   );
@@ -178,6 +203,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<DiscoveredServiceDto> sse_decode_list_discovered_service_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<EnrichCandidateDto> sse_decode_list_enrich_candidate_dto(
     SseDeserializer deserializer,
   );
 
@@ -286,6 +316,24 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_enrich_candidate_dto(
+    EnrichCandidateDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_enrich_config_status_dto(
+    EnrichConfigStatusDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_enrich_stats_dto(
+    EnrichStatsDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_external_subtitle_dto(
     ExternalSubtitleDto self,
     SseSerializer serializer,
@@ -306,6 +354,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_list_discovered_service_dto(
     List<DiscoveredServiceDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_enrich_candidate_dto(
+    List<EnrichCandidateDto> self,
     SseSerializer serializer,
   );
 

@@ -157,6 +157,172 @@ class FiraMediaItem {
   );
 }
 
+/// 刮削凭据状态（仅布尔值，不回传明文密钥）。
+class FiraEnrichConfigStatus {
+  const FiraEnrichConfigStatus({
+    this.hasTmdbKey = false,
+    this.hasBangumiToken = false,
+  });
+
+  final bool hasTmdbKey;
+  final bool hasBangumiToken;
+
+  factory FiraEnrichConfigStatus.fromDto(rust_api.EnrichConfigStatusDto dto) =>
+      FiraEnrichConfigStatus(
+        hasTmdbKey: dto.hasTmdbKey,
+        hasBangumiToken: dto.hasBangumiToken,
+      );
+}
+
+/// 刮削统计。
+class FiraEnrichStats {
+  const FiraEnrichStats({
+    this.processed = 0,
+    this.autoApplied = 0,
+    this.pendingReview = 0,
+    this.noMatch = 0,
+  });
+
+  final int processed;
+  final int autoApplied;
+  final int pendingReview;
+  final int noMatch;
+
+  factory FiraEnrichStats.fromDto(rust_api.EnrichStatsDto dto) =>
+      FiraEnrichStats(
+        processed: dto.processed,
+        autoApplied: dto.autoApplied,
+        pendingReview: dto.pendingReview,
+        noMatch: dto.noMatch,
+      );
+}
+
+/// 刮削待人工确认候选。
+class FiraEnrichCandidate {
+  const FiraEnrichCandidate({
+    required this.id,
+    required this.mediaItemId,
+    required this.mediaTitle,
+    required this.mediaKind,
+    required this.provider,
+    required this.providerId,
+    required this.title,
+    this.originalTitle,
+    this.year,
+    this.overview,
+    this.rating,
+    this.posterUrl,
+    this.backdropUrl,
+    required this.confidence,
+    required this.status,
+  });
+
+  final int id;
+  final int mediaItemId;
+  final String mediaTitle;
+  final String mediaKind;
+  final String provider;
+  final String providerId;
+  final String title;
+  final String? originalTitle;
+  final int? year;
+  final String? overview;
+  final double? rating;
+  final String? posterUrl;
+  final String? backdropUrl;
+  final double confidence;
+  final String status;
+
+  factory FiraEnrichCandidate.fromDto(rust_api.EnrichCandidateDto dto) =>
+      FiraEnrichCandidate(
+        id: dto.id,
+        mediaItemId: dto.mediaItemId,
+        mediaTitle: dto.mediaTitle,
+        mediaKind: dto.mediaKind,
+        provider: dto.provider,
+        providerId: dto.providerId,
+        title: dto.title,
+        originalTitle: dto.originalTitle,
+        year: dto.year,
+        overview: dto.overview,
+        rating: dto.rating,
+        posterUrl: dto.posterUrl,
+        backdropUrl: dto.backdropUrl,
+        confidence: dto.confidence,
+        status: dto.status,
+      );
+}
+
+/// 媒体流轨道视图模型。
+class FiraMediaStream {
+  const FiraMediaStream({
+    required this.index,
+    required this.kind,
+    required this.codec,
+    this.language,
+    this.title,
+    this.width,
+    this.height,
+    this.channels,
+    required this.isDefault,
+    required this.isForced,
+    required this.isExternal,
+  });
+
+  final int index;
+  final String kind;
+  final String codec;
+  final String? language;
+  final String? title;
+  final int? width;
+  final int? height;
+  final int? channels;
+  final bool isDefault;
+  final bool isForced;
+  final bool isExternal;
+
+  factory FiraMediaStream.fromDto(rust_api.MediaStreamDto dto) =>
+      FiraMediaStream(
+        index: dto.index,
+        kind: dto.kind,
+        codec: dto.codec,
+        language: dto.language,
+        title: dto.title,
+        width: dto.width,
+        height: dto.height,
+        channels: dto.channels,
+        isDefault: dto.isDefault,
+        isForced: dto.isForced,
+        isExternal: dto.isExternal,
+      );
+}
+
+/// 影视详情视图模型（含分集与轨道清单）。
+class FiraMediaDetail {
+  const FiraMediaDetail({
+    required this.summary,
+    this.episodes = const [],
+    this.container = '',
+    this.fileSize = 0,
+    this.streams = const [],
+  });
+
+  final FiraMediaItem summary;
+  final List<FiraMediaItem> episodes;
+  final String container;
+  final int fileSize;
+  final List<FiraMediaStream> streams;
+
+  factory FiraMediaDetail.fromDto(rust_api.MediaDetailDto dto) =>
+      FiraMediaDetail(
+        summary: FiraMediaItem.fromDto(dto.summary),
+        episodes: dto.episodes.map(FiraMediaItem.fromDto).toList(),
+        container: dto.container,
+        fileSize: dto.fileSize.toInt(),
+        streams: dto.streams.map(FiraMediaStream.fromDto).toList(),
+      );
+}
+
 /// 外挂字幕目标。
 class FiraExternalSubtitle {
   const FiraExternalSubtitle({
@@ -356,6 +522,19 @@ class FiraCoreService {
     return list.map(FiraMediaItem.fromDto).toList();
   }
 
+  Future<FiraMediaDetail?> getMediaDetail(int itemId) async {
+    await ensureInitialized();
+    if (!_nativeAvailable) return null;
+    final dto = await rust_api.getMediaDetail(itemId: itemId);
+    return FiraMediaDetail.fromDto(dto);
+  }
+
+  Future<void> setFavorite(int itemId, bool favorite) async {
+    await ensureInitialized();
+    if (!_nativeAvailable) return;
+    await rust_api.setFavorite(itemId: itemId, favorite: favorite);
+  }
+
   Future<FiraPlaybackTarget?> resolvePlayback(int itemId) async {
     await ensureInitialized();
     if (!_nativeAvailable) return null;
@@ -374,6 +553,60 @@ class FiraCoreService {
       itemUid: itemUid,
       positionMs: BigInt.from(positionMs),
       durationMs: BigInt.from(durationMs),
+    );
+  }
+
+  Future<FiraEnrichConfigStatus> getEnrichConfigStatus() async {
+    await ensureInitialized();
+    if (!_nativeAvailable) return const FiraEnrichConfigStatus();
+    final dto = await rust_api.getEnrichConfigStatus();
+    return FiraEnrichConfigStatus.fromDto(dto);
+  }
+
+  Future<void> setTmdbApiKey(String? apiKey) async {
+    await ensureInitialized();
+    if (!_nativeAvailable) return;
+    await rust_api.setTmdbApiKey(apiKey: apiKey);
+  }
+
+  Future<void> setBangumiToken(String? token) async {
+    await ensureInitialized();
+    if (!_nativeAvailable) return;
+    await rust_api.setBangumiToken(token: token);
+  }
+
+  Future<FiraEnrichStats> enrichMediaItem(int itemId) async {
+    await ensureInitialized();
+    if (!_nativeAvailable) return const FiraEnrichStats();
+    final dto = await rust_api.enrichMediaItem(itemId: itemId);
+    return FiraEnrichStats.fromDto(dto);
+  }
+
+  Future<FiraEnrichStats> enrichLibrary({int limit = 60}) async {
+    await ensureInitialized();
+    if (!_nativeAvailable) return const FiraEnrichStats();
+    final dto = await rust_api.enrichLibrary(limit: limit);
+    return FiraEnrichStats.fromDto(dto);
+  }
+
+  Future<List<FiraEnrichCandidate>> listEnrichCandidates({
+    int limit = 50,
+  }) async {
+    await ensureInitialized();
+    if (!_nativeAvailable) return const [];
+    final list = await rust_api.listEnrichCandidates(limit: limit);
+    return list.map(FiraEnrichCandidate.fromDto).toList();
+  }
+
+  Future<void> resolveEnrichCandidate(
+    int candidateId, {
+    required bool accept,
+  }) async {
+    await ensureInitialized();
+    if (!_nativeAvailable) return;
+    await rust_api.resolveEnrichCandidate(
+      candidateId: candidateId,
+      accept: accept,
     );
   }
 }
@@ -411,3 +644,25 @@ final libraryMediaProvider = FutureProvider.family<List<FiraMediaItem>, String?>
     return ref.read(firaCoreProvider).listMedia(kind: kind);
   },
 );
+
+final mediaDetailProvider = FutureProvider.family<FiraMediaDetail?, int>((
+  ref,
+  itemId,
+) async {
+  ref.watch(libraryRefreshTickProvider);
+  return ref.read(firaCoreProvider).getMediaDetail(itemId);
+});
+
+final enrichConfigStatusProvider = FutureProvider<FiraEnrichConfigStatus>((
+  ref,
+) async {
+  ref.watch(libraryRefreshTickProvider);
+  return ref.read(firaCoreProvider).getEnrichConfigStatus();
+});
+
+final enrichCandidatesProvider = FutureProvider<List<FiraEnrichCandidate>>((
+  ref,
+) async {
+  ref.watch(libraryRefreshTickProvider);
+  return ref.read(firaCoreProvider).listEnrichCandidates();
+});

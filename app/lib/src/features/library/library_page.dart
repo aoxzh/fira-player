@@ -8,7 +8,8 @@ import '../../l10n/generated/app_localizations.dart';
 import '../../layout/window_size.dart';
 import '../../theme/theme.dart';
 import '../../widgets/fira_mascot.dart';
-import '../player/video_player_page.dart';
+import 'enrich_review_sheet.dart';
+import 'media_detail_page.dart';
 import 'poster_card.dart';
 
 class LibraryPage extends ConsumerStatefulWidget {
@@ -22,13 +23,55 @@ class LibraryPage extends ConsumerStatefulWidget {
 
 class _LibraryPageState extends ConsumerState<LibraryPage> {
   String? _selectedKind;
+  bool _enriching = false;
 
-  Future<void> _playItem(FiraMediaItem item) async {
-    final target = await ref.read(firaCoreProvider).resolvePlayback(item.id);
-    if (target == null || !mounted) return;
+  Future<void> _openDetail(FiraMediaItem item) async {
     await Navigator.of(context).push(
-      MaterialPageRoute<void>(builder: (_) => VideoPlayerPage(target: target)),
+      MaterialPageRoute<void>(
+        builder: (_) => MediaDetailPage(
+          initialItem: item,
+          onEnrichTap: () => _enrichSingle(item),
+        ),
+      ),
     );
+  }
+
+  Future<void> _enrichSingle(FiraMediaItem item) async {
+    final isZh = Localizations.localeOf(context).languageCode.startsWith('zh');
+    try {
+      final stats = await ref.read(firaCoreProvider).enrichMediaItem(item.id);
+      ref.read(libraryRefreshTickProvider.notifier).bump();
+      if (!mounted) return;
+      final msg = stats.autoApplied > 0
+          ? (isZh ? '已自动更新海报与元数据' : 'Metadata & artwork updated')
+          : stats.pendingReview > 0
+          ? (isZh ? '已写入待确认候选队列' : 'Added to pending review queue')
+          : (isZh ? '未找到匹配元数据' : 'No metadata match found');
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$e')));
+    }
+  }
+
+  Future<void> _runBatchEnrich() async {
+    if (_enriching) return;
+    setState(() => _enriching = true);
+    final isZh = Localizations.localeOf(context).languageCode.startsWith('zh');
+    try {
+      final stats = await ref.read(firaCoreProvider).enrichLibrary();
+      ref.read(libraryRefreshTickProvider.notifier).bump();
+      if (!mounted) return;
+      final msg = isZh
+          ? '刮削完成：自动匹配 ${stats.autoApplied}，待确认 ${stats.pendingReview}，未命中 ${stats.noMatch}'
+          : 'Enriched: ${stats.autoApplied} applied, ${stats.pendingReview} pending, ${stats.noMatch} unmatched';
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$e')));
+    } finally {
+      if (mounted) setState(() => _enriching = false);
+    }
   }
 
   @override
@@ -38,6 +81,9 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
         ? FiraSpacing.pageGutterDesktop
         : FiraSpacing.pageGutter;
     final itemsAsync = ref.watch(libraryMediaProvider(_selectedKind));
+    final pendingCount =
+        ref.watch(enrichCandidatesProvider).value?.length ?? 0;
+    final isZh = Localizations.localeOf(context).languageCode.startsWith('zh');
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -74,6 +120,27 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
                 onSelectionChanged: (set) =>
                     setState(() => _selectedKind = set.first),
               ),
+              OutlinedButton.icon(
+                onPressed: _enriching ? null : _runBatchEnrich,
+                icon: _enriching
+                    ? const SizedBox(
+                        width: 14,
+                        height: 14,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Icon(Icons.auto_awesome_rounded, size: 18),
+                label: Text(isZh ? '刮削元数据' : 'Scrape Metadata'),
+              ),
+              if (pendingCount > 0)
+                FilledButton.tonalIcon(
+                  onPressed: () => showEnrichReviewSheet(context),
+                  icon: const Icon(Icons.fact_check_outlined, size: 18),
+                  label: Text(
+                    isZh
+                        ? '待确认 ($pendingCount)'
+                        : 'Pending ($pendingCount)',
+                  ),
+                ),
             ],
           ),
         ),
@@ -115,7 +182,7 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
                 itemCount: items.length,
                 itemBuilder: (context, idx) => PosterCard(
                   item: items[idx],
-                  onTap: () => _playItem(items[idx]),
+                  onTap: () => _openDetail(items[idx]),
                 ),
               );
             },

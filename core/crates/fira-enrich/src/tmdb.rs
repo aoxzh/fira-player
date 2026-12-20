@@ -1,0 +1,328 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+//! TMDB（The Movie Database）元数据检索客户端。
+//!
+//! 同时兼容 TMDB v3 API Key（`api_key` 查询参数）与 v4 Read Access Token
+//! （当凭据以 `eyJ` 开头或长度超过 64 字符时自动切换为 `Authorization: Bearer` 请求头）。
+//! 日志与错误信息中绝不输出凭据原文。
+
+use crate::EnrichMatch;
+use fira_types::{ErrorCode, FiraError, MediaKind, Result};
+use serde::Deserialize;
+use std::fmt;
+use std::time::Duration;
+
+/// 默认 TMDB API 基地址。
+pub const DEFAULT_TMDB_API_BASE: &str = "https://api.themoviedb.org/3";
+
+/// 默认 TMDB 图片基地址。
+pub const DEFAULT_TMDB_IMAGE_BASE: &str = "https://image.tmdb.org/t/p";
+
+/// TMDB 客户端。
+#[derive(Clone)]
+pub struct TmdbClient {
+    api_base: String,
+    image_base: String,
+    api_key: Option<String>,
+    client: reqwest::Client,
+}
+
+impl fmt::Debug for TmdbClient {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("TmdbClient")
+            .field("api_base", &self.api_base)
+            .field("image_base", &self.image_base)
+            .field("api_key", &self.api_key.as_ref().map(|_| "[REDACTED]"))
+            .finish()
+    }
+}
+
+impl TmdbClient {
+    /// 使用官方默认基地址创建 TMDB 客户端。
+    pub fn new(api_key: Option<String>) -> Result<Self> {
+        let client = reqwest::Client::builder()
+            .user_agent(crate::bangumi::BANGUMI_USER_AGENT)
+            .timeout(Duration::from_secs(12))
+            .connect_timeout(Duration::from_secs(5))
+            .pool_max_idle_per_host(4)
+            .build()
+            .map_err(|e| FiraError::internal(format!("failed to build TMDB HTTP client: {e}")))?;
+        Self::with_endpoints(
+            DEFAULT_TMDB_API_BASE,
+            DEFAULT_TMDB_IMAGE_BASE,
+            api_key,
+            client,
+        )
+    }
+
+    /// 使用自定义 API 与图片基地址创建 TMDB 客户端（便于代理与离线单测）。
+    pub fn with_endpoints(
+        api_base: impl Into<String>,
+        image_base: impl Into<String>,
+        api_key: Option<String>,
+        client: reqwest::Client,
+    ) -> Result<Self> {
+        let api_base_str = api_base.into();
+        let image_base_str = image_base.into();
+        url::Url::parse(api_base_str.trim())
+            .map_err(|e| FiraError::invalid(format!("invalid TMDB api_base: {e}")))?;
+        url::Url::parse(image_base_str.trim())
+            .map_err(|e| FiraError::invalid(format!("invalid TMDB image_base: {e}")))?;
+
+        let cleaned_key = api_key
+            .map(|k| k.trim().to_string())
+            .filter(|k| !k.is_empty());
+
+        Ok(Self {
+            api_base: api_base_str.trim().trim_end_matches('/').to_string(),
+            image_base: image_base_str.trim().trim_end_matches('/').to_string(),
+            api_key: cleaned_key,
+            client,
+        })
+    }
+
+    /// 是否已配置有效的 TMDB 凭据。
+    pub fn is_configured(&self) -> bool {
+        self.api_key.is_some()
+    }
+
+    /// 当前凭据是否按 v4 Read Access Token（Bearer）模式发送。
+    pub fn uses_bearer_auth(&self) -> bool {
+        self.api_key.as_deref().is_some_and(is_bearer_token)
+    }
+
+    /// API 基地址。
+    pub fn api_base(&self) -> &str {
+        &self.api_base
+    }
+
+    /// 图片基地址。
+    pub fn image_base(&self) -> &str {
+        &self.image_base
+    }
+
+    /// 检索电影或剧集元数据。
+    pub async fn search(
+        &self,
+        kind: MediaKind,
+        query: &str,
+        year: Option<i32>,
+    ) -> Result<Vec<EnrichMatch>> {
+        let Some(key) = self.api_key.as_deref() else {
+            return Err(FiraError::new(
+                ErrorCode::Auth,
+                "TMDB API key is not configured",
+            ));
+        };
+
+        let trimmed = query.trim();
+        if trimmed.is_empty() {
+            return Ok(Vec::new());
+        }
+
+        let is_tv = matches!(
+            kind,
+            MediaKind::Series | MediaKind::Season | MediaKind::Episode
+        );
+        let endpoint = if is_tv { "/search/tv" } else { "/search/movie" };
+        let mut url = url::Url::parse(&format!("{}{}", self.api_base, endpoint))
+            .map_err(|e| FiraError::invalid(format!("invalid TMDB search URL: {e}")))?;
+
+        {
+            let mut pairs = url.query_pairs_mut();
+            pairs.append_pair("query", trimmed);
+            pairs.append_pair("language", "zh-CN");
+            pairs.append_pair("include_adult", "false");
+            if let Some(y) = year {
+                let param = if is_tv { "first_air_date_year" } else { "year" };
+                pairs.append_pair(param, &y.to_string());
+            }
+            if !is_bearer_token(key) {
+                pairs.append_pair("api_key", key);
+            }
+        }
+
+        let mut req = self.client.get(url);
+        if is_bearer_token(key) {
+            req = req.bearer_auth(key);
+        }
+
+        let resp = req.send().await.map_err(|e| {
+            // 使用 without_url() 确保不会泄露包含 api_key 的查询串。
+            FiraError::new(
+                ErrorCode::Network,
+                format!("TMDB search request failed: {}", e.without_url()),
+            )
+        })?;
+
+        let status = resp.status();
+        if status.as_u16() == 404 {
+            return Ok(Vec::new());
+        }
+        if !status.is_success() {
+            let code = match status.as_u16() {
+                401 | 403 => ErrorCode::Auth,
+                429 | 503 => ErrorCode::RateLimited,
+                500..=599 => ErrorCode::Network,
+                _ => ErrorCode::Internal,
+            };
+            return Err(FiraError::new(
+                code,
+                format!("TMDB search failed with HTTP {}", status.as_u16()),
+            ));
+        }
+
+        let payload: TmdbSearchResponse = resp.json().await.map_err(|e| {
+            FiraError::new(
+                ErrorCode::Decode,
+                format!("failed to parse TMDB search response: {}", e.without_url()),
+            )
+        })?;
+
+        let mut out = Vec::with_capacity(payload.results.len());
+        for item in payload.results {
+            let title = if is_tv {
+                item.name.or(item.title)
+            } else {
+                item.title.or(item.name)
+            };
+            let Some(title) = title
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+            else {
+                continue;
+            };
+
+            let original_title = if is_tv {
+                item.original_name.or(item.original_title)
+            } else {
+                item.original_title.or(item.original_name)
+            }
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
+
+            let date_str = if is_tv {
+                item.first_air_date.or(item.release_date)
+            } else {
+                item.release_date.or(item.first_air_date)
+            };
+            let parsed_year = date_str.as_deref().and_then(parse_year_prefix);
+
+            let overview = item
+                .overview
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty());
+
+            let rating = item
+                .vote_average
+                .filter(|v| v.is_finite() && *v > 0.0)
+                .map(|v| (v as f32).clamp(0.0, 10.0));
+
+            let poster_url = item
+                .poster_path
+                .as_deref()
+                .map(str::trim)
+                .filter(|p| !p.is_empty())
+                .map(|p| format!("{}/w500{}", self.image_base, ensure_leading_slash(p)));
+
+            let backdrop_url = item
+                .backdrop_path
+                .as_deref()
+                .map(str::trim)
+                .filter(|p| !p.is_empty())
+                .map(|p| format!("{}/w1280{}", self.image_base, ensure_leading_slash(p)));
+
+            out.push(EnrichMatch {
+                provider: "tmdb".to_string(),
+                provider_id: item.id.to_string(),
+                title,
+                original_title,
+                year: parsed_year,
+                overview,
+                rating,
+                poster_url,
+                backdrop_url,
+            });
+        }
+
+        Ok(out)
+    }
+
+    /// 通过内置 HTTP 客户端拉取指定图片 URL 的原始字节。
+    pub async fn fetch_image_bytes(&self, url: &str) -> Result<Vec<u8>> {
+        let parsed = url::Url::parse(url.trim())
+            .map_err(|e| FiraError::invalid(format!("invalid TMDB image URL: {e}")))?;
+        let resp = self.client.get(parsed).send().await.map_err(|e| {
+            FiraError::new(
+                ErrorCode::Network,
+                format!("TMDB image fetch failed: {}", e.without_url()),
+            )
+        })?;
+        let status = resp.status();
+        if !status.is_success() {
+            let code = match status.as_u16() {
+                404 => ErrorCode::NotFound,
+                429 | 503 => ErrorCode::RateLimited,
+                _ => ErrorCode::Network,
+            };
+            return Err(FiraError::new(
+                code,
+                format!("TMDB image fetch returned HTTP {}", status.as_u16()),
+            ));
+        }
+        let bytes = resp.bytes().await.map_err(|e| {
+            FiraError::new(
+                ErrorCode::Network,
+                format!("TMDB image body read failed: {}", e.without_url()),
+            )
+        })?;
+        Ok(bytes.to_vec())
+    }
+}
+
+fn is_bearer_token(key: &str) -> bool {
+    key.starts_with("eyJ") || key.len() > 64
+}
+
+fn ensure_leading_slash(path: &str) -> String {
+    if path.starts_with('/') {
+        path.to_string()
+    } else {
+        format!("/{path}")
+    }
+}
+
+pub(crate) fn parse_year_prefix(date: &str) -> Option<i32> {
+    let trimmed = date.trim();
+    if trimmed.len() < 4 {
+        return None;
+    }
+    let prefix = trimmed.get(0..4)?;
+    prefix
+        .parse::<i32>()
+        .ok()
+        .filter(|y| (1880..=2100).contains(y))
+}
+
+#[derive(Debug, Deserialize)]
+struct TmdbSearchResponse {
+    #[serde(default)]
+    results: Vec<TmdbResultItem>,
+}
+
+#[derive(Debug, Deserialize)]
+struct TmdbResultItem {
+    id: i64,
+    title: Option<String>,
+    original_title: Option<String>,
+    name: Option<String>,
+    original_name: Option<String>,
+    release_date: Option<String>,
+    first_air_date: Option<String>,
+    overview: Option<String>,
+    vote_average: Option<f64>,
+    poster_path: Option<String>,
+    backdrop_path: Option<String>,
+}

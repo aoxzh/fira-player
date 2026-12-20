@@ -1,0 +1,317 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+//! Bangumi（番组计划）番剧元数据检索客户端。
+//!
+//! 优先调用 `POST /v0/search/subjects`（限定动画条目 `type = [2]`），
+//! 当服务端不支持 v0 端点时回退至 `GET /search/subject/{keyword}?type=2&responseGroup=large`。
+
+use crate::tmdb::parse_year_prefix;
+use crate::EnrichMatch;
+use fira_types::{ErrorCode, FiraError, Result};
+use percent_encoding::{utf8_percent_encode, NON_ALPHANUMERIC};
+use serde::Deserialize;
+use std::fmt;
+use std::time::Duration;
+
+/// 默认 Bangumi API 基地址。
+pub const DEFAULT_BANGUMI_API_BASE: &str = "https://api.bgm.tv";
+
+/// 发送给 Bangumi 等公开 API 的标准 `User-Agent`。
+pub const BANGUMI_USER_AGENT: &str = "FiraPlayer/0.1 (https://github.com/aoxzh/fira-player)";
+
+/// Bangumi 客户端。
+#[derive(Clone)]
+pub struct BangumiClient {
+    api_base: String,
+    access_token: Option<String>,
+    enabled: bool,
+    client: reqwest::Client,
+}
+
+impl fmt::Debug for BangumiClient {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("BangumiClient")
+            .field("api_base", &self.api_base)
+            .field("enabled", &self.enabled)
+            .field(
+                "access_token",
+                &self.access_token.as_ref().map(|_| "[REDACTED]"),
+            )
+            .finish()
+    }
+}
+
+impl BangumiClient {
+    /// 使用官方默认基地址创建 Bangumi 客户端。
+    pub fn new(access_token: Option<String>) -> Result<Self> {
+        let client = reqwest::Client::builder()
+            .user_agent(BANGUMI_USER_AGENT)
+            .timeout(Duration::from_secs(12))
+            .connect_timeout(Duration::from_secs(5))
+            .pool_max_idle_per_host(4)
+            .build()
+            .map_err(|e| {
+                FiraError::internal(format!("failed to build Bangumi HTTP client: {e}"))
+            })?;
+        Self::with_endpoint(DEFAULT_BANGUMI_API_BASE, access_token, client)
+    }
+
+    /// 使用自定义 API 基地址创建 Bangumi 客户端（便于代理与离线单测）。
+    pub fn with_endpoint(
+        api_base: impl Into<String>,
+        access_token: Option<String>,
+        client: reqwest::Client,
+    ) -> Result<Self> {
+        let base = api_base.into();
+        url::Url::parse(base.trim())
+            .map_err(|e| FiraError::invalid(format!("invalid Bangumi api_base: {e}")))?;
+        let cleaned_token = access_token
+            .map(|t| t.trim().to_string())
+            .filter(|t| !t.is_empty());
+
+        Ok(Self {
+            api_base: base.trim().trim_end_matches('/').to_string(),
+            access_token: cleaned_token,
+            enabled: true,
+            client,
+        })
+    }
+
+    /// 创建一个禁用状态的客户端（不发起任何网络请求）。
+    pub fn disabled() -> Self {
+        Self {
+            api_base: DEFAULT_BANGUMI_API_BASE.to_string(),
+            access_token: None,
+            enabled: false,
+            client: reqwest::Client::new(),
+        }
+    }
+
+    /// 是否处于启用状态。
+    pub fn is_enabled(&self) -> bool {
+        self.enabled
+    }
+
+    /// API 基地址。
+    pub fn api_base(&self) -> &str {
+        &self.api_base
+    }
+
+    /// 搜索番剧 / 动画条目（`type = 2`）。
+    pub async fn search_anime(&self, keyword: &str, limit: usize) -> Result<Vec<EnrichMatch>> {
+        if !self.enabled {
+            return Ok(Vec::new());
+        }
+        let trimmed = keyword.trim();
+        if trimmed.is_empty() {
+            return Ok(Vec::new());
+        }
+        let capped_limit = limit.clamp(1, 20);
+
+        match self.search_v0(trimmed, capped_limit).await {
+            Ok(Some(items)) => Ok(items),
+            Ok(None) => self.search_legacy(trimmed, capped_limit).await,
+            Err(err) => Err(err),
+        }
+    }
+
+    async fn search_v0(&self, keyword: &str, limit: usize) -> Result<Option<Vec<EnrichMatch>>> {
+        let url = format!("{}/v0/search/subjects?limit={limit}", self.api_base);
+        let mut req = self
+            .client
+            .post(&url)
+            .header(reqwest::header::USER_AGENT, BANGUMI_USER_AGENT)
+            .json(&serde_json::json!({
+                "keyword": keyword,
+                "filter": {
+                    "type": [2]
+                }
+            }));
+
+        if let Some(token) = self.access_token.as_deref() {
+            req = req.bearer_auth(token);
+        }
+
+        let resp = req.send().await.map_err(|e| {
+            FiraError::new(
+                ErrorCode::Network,
+                format!("Bangumi v0 search failed: {}", e.without_url()),
+            )
+        })?;
+
+        let status = resp.status().as_u16();
+        if matches!(status, 404 | 405 | 501) {
+            return Ok(None);
+        }
+        if !resp.status().is_success() {
+            return Err(map_bangumi_status(status));
+        }
+
+        let body: BgmV0Response = resp.json().await.map_err(|e| {
+            FiraError::new(
+                ErrorCode::Decode,
+                format!("failed to parse Bangumi v0 response: {}", e.without_url()),
+            )
+        })?;
+
+        let items: Vec<EnrichMatch> = body.data.into_iter().filter_map(subject_to_match).collect();
+        Ok(Some(items))
+    }
+
+    async fn search_legacy(&self, keyword: &str, limit: usize) -> Result<Vec<EnrichMatch>> {
+        let encoded = utf8_percent_encode(keyword, NON_ALPHANUMERIC).to_string();
+        let url = format!(
+            "{}/search/subject/{encoded}?type=2&responseGroup=large&max_results={limit}",
+            self.api_base
+        );
+        let mut req = self
+            .client
+            .get(&url)
+            .header(reqwest::header::USER_AGENT, BANGUMI_USER_AGENT);
+        if let Some(token) = self.access_token.as_deref() {
+            req = req.bearer_auth(token);
+        }
+
+        let resp = req.send().await.map_err(|e| {
+            FiraError::new(
+                ErrorCode::Network,
+                format!("Bangumi legacy search failed: {}", e.without_url()),
+            )
+        })?;
+
+        let status = resp.status().as_u16();
+        if status == 404 {
+            return Ok(Vec::new());
+        }
+        if !resp.status().is_success() {
+            return Err(map_bangumi_status(status));
+        }
+
+        let body: BgmLegacyResponse = resp.json().await.map_err(|e| {
+            FiraError::new(
+                ErrorCode::Decode,
+                format!(
+                    "failed to parse Bangumi legacy response: {}",
+                    e.without_url()
+                ),
+            )
+        })?;
+
+        Ok(body.list.into_iter().filter_map(subject_to_match).collect())
+    }
+}
+
+fn map_bangumi_status(status: u16) -> FiraError {
+    let code = match status {
+        401 | 403 => ErrorCode::Auth,
+        429 | 503 => ErrorCode::RateLimited,
+        500..=599 => ErrorCode::Network,
+        _ => ErrorCode::Internal,
+    };
+    FiraError::new(code, format!("Bangumi search failed with HTTP {status}"))
+}
+
+fn subject_to_match(item: BgmSubject) -> Option<EnrichMatch> {
+    let name = item.name.trim().to_string();
+    let name_cn = item
+        .name_cn
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+
+    let (title, original_title) = match name_cn {
+        Some(cn) => {
+            let orig = if !name.is_empty() && name != cn {
+                Some(name)
+            } else {
+                None
+            };
+            (cn, orig)
+        }
+        None => {
+            if name.is_empty() {
+                return None;
+            }
+            (name, None)
+        }
+    };
+
+    let year = item
+        .date
+        .as_deref()
+        .or(item.air_date.as_deref())
+        .and_then(parse_year_prefix);
+
+    let overview = item
+        .summary
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+
+    let rating = item
+        .rating
+        .and_then(|r| r.score)
+        .filter(|s| s.is_finite() && *s > 0.0)
+        .map(|s| (s as f32).clamp(0.0, 10.0));
+
+    let poster_url = item.images.and_then(|imgs| {
+        imgs.large
+            .or(imgs.common)
+            .or(imgs.medium)
+            .map(|u| u.trim().to_string())
+            .filter(|u| !u.is_empty())
+    });
+
+    Some(EnrichMatch {
+        provider: "bangumi".to_string(),
+        provider_id: item.id.to_string(),
+        title,
+        original_title,
+        year,
+        overview,
+        rating,
+        poster_url,
+        backdrop_url: None,
+    })
+}
+
+#[derive(Debug, Deserialize)]
+struct BgmV0Response {
+    #[serde(default)]
+    data: Vec<BgmSubject>,
+}
+
+#[derive(Debug, Deserialize)]
+struct BgmLegacyResponse {
+    #[serde(default)]
+    list: Vec<BgmSubject>,
+}
+
+#[derive(Debug, Deserialize)]
+struct BgmSubject {
+    id: i64,
+    #[serde(default)]
+    name: String,
+    name_cn: Option<String>,
+    summary: Option<String>,
+    date: Option<String>,
+    air_date: Option<String>,
+    rating: Option<BgmRating>,
+    images: Option<BgmImages>,
+}
+
+#[derive(Debug, Deserialize)]
+struct BgmRating {
+    score: Option<f64>,
+}
+
+#[derive(Debug, Deserialize)]
+struct BgmImages {
+    large: Option<String>,
+    common: Option<String>,
+    medium: Option<String>,
+}

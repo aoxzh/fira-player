@@ -122,6 +122,42 @@ pub struct ScanStatsDto {
     pub updated: u64,
 }
 
+/// 刮削凭据状态 DTO（仅布尔值，不回传明文密钥）。
+#[derive(Debug, Clone)]
+pub struct EnrichConfigStatusDto {
+    pub has_tmdb_key: bool,
+    pub has_bangumi_token: bool,
+}
+
+/// 刮削执行结果统计 DTO。
+#[derive(Debug, Clone)]
+pub struct EnrichStatsDto {
+    pub processed: u32,
+    pub auto_applied: u32,
+    pub pending_review: u32,
+    pub no_match: u32,
+}
+
+/// 刮削待人工确认候选条目 DTO。
+#[derive(Debug, Clone)]
+pub struct EnrichCandidateDto {
+    pub id: i64,
+    pub media_item_id: i64,
+    pub media_title: String,
+    pub media_kind: String,
+    pub provider: String,
+    pub provider_id: String,
+    pub title: String,
+    pub original_title: Option<String>,
+    pub year: Option<i32>,
+    pub overview: Option<String>,
+    pub rating: Option<f32>,
+    pub poster_url: Option<String>,
+    pub backdrop_url: Option<String>,
+    pub confidence: f32,
+    pub status: String,
+}
+
 /// 初始化核心（幂等）：打开 SQLite、启动本机 `127.0.0.1` 回环 Range 代理。
 #[frb]
 pub fn init_core(data_dir: String) -> std::result::Result<u16, String> {
@@ -431,6 +467,113 @@ pub fn set_setting(key: String, value: String) -> std::result::Result<(), String
     let st = state().map_err(|e| e.to_string())?;
     st.runtime
         .block_on(st.core.library().set_setting(key, value))
+        .map_err(|e| e.to_string())
+}
+
+/// 查询刮削凭据配置状态（仅返回是否已配置，绝不回传密钥原文）。
+#[frb]
+pub fn get_enrich_config_status() -> std::result::Result<EnrichConfigStatusDto, String> {
+    let st = state().map_err(|e| e.to_string())?;
+    let status = st.core.enrich_config_status();
+    Ok(EnrichConfigStatusDto {
+        has_tmdb_key: status.has_tmdb_key,
+        has_bangumi_token: status.has_bangumi_token,
+    })
+}
+
+/// 写入或清除 TMDB API Key（仅加密保存于系统钥匙串）。
+#[frb]
+pub fn set_tmdb_api_key(api_key: Option<String>) -> std::result::Result<(), String> {
+    let st = state().map_err(|e| e.to_string())?;
+    st.core
+        .set_tmdb_api_key(api_key.as_deref())
+        .map_err(|e| e.to_string())
+}
+
+/// 写入或清除 Bangumi Token（仅加密保存于系统钥匙串）。
+#[frb]
+pub fn set_bangumi_token(token: Option<String>) -> std::result::Result<(), String> {
+    let st = state().map_err(|e| e.to_string())?;
+    st.core
+        .set_bangumi_token(token.as_deref())
+        .map_err(|e| e.to_string())
+}
+
+/// 刮削单个影视条目元数据与海报。
+#[frb]
+pub fn enrich_media_item(item_id: i64) -> std::result::Result<EnrichStatsDto, String> {
+    let st = state().map_err(|e| e.to_string())?;
+    let stats = st
+        .runtime
+        .block_on(st.core.enrich_media_item(MediaItemId(item_id)))
+        .map_err(|e| e.to_string())?;
+    Ok(EnrichStatsDto {
+        processed: stats.processed,
+        auto_applied: stats.auto_applied,
+        pending_review: stats.pending_review,
+        no_match: stats.no_match,
+    })
+}
+
+/// 批量刮削片库中缺失元数据或海报的条目。
+#[frb]
+pub fn enrich_library(limit: u32) -> std::result::Result<EnrichStatsDto, String> {
+    let st = state().map_err(|e| e.to_string())?;
+    let stats = st
+        .runtime
+        .block_on(st.core.enrich_library(limit))
+        .map_err(|e| e.to_string())?;
+    Ok(EnrichStatsDto {
+        processed: stats.processed,
+        auto_applied: stats.auto_applied,
+        pending_review: stats.pending_review,
+        no_match: stats.no_match,
+    })
+}
+
+/// 列出待人工确认的刮削候选条目。
+#[frb]
+pub fn list_enrich_candidates(limit: u32) -> std::result::Result<Vec<EnrichCandidateDto>, String> {
+    let st = state().map_err(|e| e.to_string())?;
+    let list = st
+        .runtime
+        .block_on(
+            st.core
+                .library()
+                .list_enrich_candidates(Some("pending"), limit),
+        )
+        .map_err(|e| e.to_string())?;
+    Ok(list
+        .into_iter()
+        .map(|c| EnrichCandidateDto {
+            id: c.id,
+            media_item_id: c.media_item_id.0,
+            media_title: c.media_title,
+            media_kind: c.media_kind.as_str().to_string(),
+            provider: c.provider,
+            provider_id: c.provider_id,
+            title: c.title,
+            original_title: c.original_title,
+            year: c.year,
+            overview: c.overview,
+            rating: c.rating,
+            poster_url: c.poster_url,
+            backdrop_url: c.backdrop_url,
+            confidence: c.confidence,
+            status: c.status,
+        })
+        .collect())
+}
+
+/// 确认采用或忽略某条待确认候选元数据。
+#[frb]
+pub fn resolve_enrich_candidate(
+    candidate_id: i64,
+    accept: bool,
+) -> std::result::Result<(), String> {
+    let st = state().map_err(|e| e.to_string())?;
+    st.runtime
+        .block_on(st.core.resolve_enrich_candidate(candidate_id, accept))
         .map_err(|e| e.to_string())
 }
 

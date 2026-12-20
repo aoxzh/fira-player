@@ -8,6 +8,7 @@ members = [
   "crates/fira-media-probe",
   "crates/fira-scanner",
   "crates/fira-library",
+  "crates/fira-enrich",
   "crates/fira-core",
   "crates/fira-bridge",
 ]
@@ -27,6 +28,7 @@ fira-plugin-host = { path = "crates/fira-plugin-host" }
 fira-media-probe = { path = "crates/fira-media-probe" }
 fira-scanner = { path = "crates/fira-scanner" }
 fira-library = { path = "crates/fira-library" }
+fira-enrich = { path = "crates/fira-enrich" }
 fira-core = { path = "crates/fira-core" }
 
 # ---- 基础 ----

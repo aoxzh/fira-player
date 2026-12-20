@@ -1,26 +1,110 @@
 // 响应式主外壳：宽屏左侧边栏（248dp）、中屏 NavigationRail、手机底部导航栏。
 
-import 'package:material_ui/material_ui.dart';
+import 'dart:async';
 
+import 'package:material_ui/material_ui.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../bridge/fira_core_service.dart';
 import '../features/home/home_page.dart';
 import '../features/library/library_page.dart';
+import '../features/player/video_player_page.dart';
 import '../features/search/search_page.dart';
 import '../features/settings/settings_page.dart';
 import '../features/sources/sources_page.dart';
 import '../l10n/generated/app_localizations.dart';
 import '../layout/window_size.dart';
+import '../platform/file_drop.dart';
 import '../theme/theme.dart';
 import '../widgets/fira_mascot.dart';
 
-class FiraAppShell extends StatefulWidget {
+class FiraAppShell extends ConsumerStatefulWidget {
   const FiraAppShell({super.key});
 
   @override
-  State<FiraAppShell> createState() => _FiraAppShellState();
+  ConsumerState<FiraAppShell> createState() => _FiraAppShellState();
 }
 
-class _FiraAppShellState extends State<FiraAppShell> {
+class _FiraAppShellState extends ConsumerState<FiraAppShell> {
   int _index = 0;
+  StreamSubscription<FiraDroppedPayload>? _dropSub;
+
+  @override
+  void initState() {
+    super.initState();
+    _dropSub = FileDropListener.instance.listen(_handleDroppedPayload);
+  }
+
+  @override
+  void dispose() {
+    unawaited(_dropSub?.cancel());
+    super.dispose();
+  }
+
+  Future<void> _handleDroppedPayload(FiraDroppedPayload payload) async {
+    if (!mounted || payload.isEmpty) return;
+    if (payload.videoFiles.isNotEmpty) {
+      await Navigator.of(context).push(
+        MaterialPageRoute<void>(
+          builder: (_) => VideoPlayerPage(
+            target: FiraPlaybackTarget.directFile(payload.videoFiles.first),
+          ),
+        ),
+      );
+      return;
+    }
+    if (payload.directories.isNotEmpty) {
+      final dirPath = payload.directories.first;
+      final isZh =
+          Localizations.localeOf(context).languageCode.startsWith('zh');
+      final folderName = dirPath
+          .split(RegExp(r'[/\\]'))
+          .where((s) => s.isNotEmpty)
+          .lastOrNull ??
+          'Local Folder';
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: Text(isZh ? '添加拖拽文件夹到片库？' : 'Add dropped folder to library?'),
+          content: Text(dirPath),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(false),
+              child: Text(isZh ? '取消' : 'Cancel'),
+            ),
+            FilledButton.icon(
+              onPressed: () => Navigator.of(ctx).pop(true),
+              icon: const Icon(Icons.create_new_folder_rounded, size: 18),
+              label: Text(isZh ? '添加并扫描' : 'Add & Scan'),
+            ),
+          ],
+        ),
+      );
+      if (confirmed != true || !mounted) return;
+      final core = ref.read(firaCoreProvider);
+      final sourceId = await core.addSource(
+        kind: 'local',
+        name: folderName,
+        address: dirPath,
+      );
+      if (sourceId != null) {
+        final (added, updated) = await core.scanSource(sourceId);
+        ref.read(libraryRefreshTickProvider.notifier).bump();
+        if (mounted) {
+          setState(() => _index = 1);
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(
+                isZh
+                    ? '已导入「$folderName」：新增 $added，更新 $updated'
+                    : 'Imported "$folderName": $added added, $updated updated',
+              ),
+            ),
+          );
+        }
+      }
+    }
+  }
 
   void _goTo(int idx) => setState(() => _index = idx);
 

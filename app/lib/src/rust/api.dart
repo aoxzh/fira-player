@@ -8,7 +8,7 @@ import 'frb_generated.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
 // These functions are ignored because they are not marked as `pub`: `to_media_dto`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 /// 初始化核心（幂等）：打开 SQLite、启动本机 `127.0.0.1` 回环 Range 代理。
 Future<int> initCore({required String dataDir}) =>
@@ -122,6 +122,39 @@ Future<String?> getSetting({required String key}) =>
 Future<void> setSetting({required String key, required String value}) =>
     RustLib.instance.api.crateApiSetSetting(key: key, value: value);
 
+/// 查询刮削凭据配置状态（仅返回是否已配置，绝不回传密钥原文）。
+Future<EnrichConfigStatusDto> getEnrichConfigStatus() =>
+    RustLib.instance.api.crateApiGetEnrichConfigStatus();
+
+/// 写入或清除 TMDB API Key（仅加密保存于系统钥匙串）。
+Future<void> setTmdbApiKey({String? apiKey}) =>
+    RustLib.instance.api.crateApiSetTmdbApiKey(apiKey: apiKey);
+
+/// 写入或清除 Bangumi Token（仅加密保存于系统钥匙串）。
+Future<void> setBangumiToken({String? token}) =>
+    RustLib.instance.api.crateApiSetBangumiToken(token: token);
+
+/// 刮削单个影视条目元数据与海报。
+Future<EnrichStatsDto> enrichMediaItem({required PlatformInt64 itemId}) =>
+    RustLib.instance.api.crateApiEnrichMediaItem(itemId: itemId);
+
+/// 批量刮削片库中缺失元数据或海报的条目。
+Future<EnrichStatsDto> enrichLibrary({required int limit}) =>
+    RustLib.instance.api.crateApiEnrichLibrary(limit: limit);
+
+/// 列出待人工确认的刮削候选条目。
+Future<List<EnrichCandidateDto>> listEnrichCandidates({required int limit}) =>
+    RustLib.instance.api.crateApiListEnrichCandidates(limit: limit);
+
+/// 确认采用或忽略某条待确认候选元数据。
+Future<void> resolveEnrichCandidate({
+  required PlatformInt64 candidateId,
+  required bool accept,
+}) => RustLib.instance.api.crateApiResolveEnrichCandidate(
+  candidateId: candidateId,
+  accept: accept,
+);
+
 /// 局域网发现结果 DTO。
 class DiscoveredServiceDto {
   final String kind;
@@ -164,6 +197,136 @@ class DiscoveredServiceDto {
           port == other.port &&
           path == other.path &&
           via == other.via;
+}
+
+/// 刮削待人工确认候选条目 DTO。
+class EnrichCandidateDto {
+  final PlatformInt64 id;
+  final PlatformInt64 mediaItemId;
+  final String mediaTitle;
+  final String mediaKind;
+  final String provider;
+  final String providerId;
+  final String title;
+  final String? originalTitle;
+  final int? year;
+  final String? overview;
+  final double? rating;
+  final String? posterUrl;
+  final String? backdropUrl;
+  final double confidence;
+  final String status;
+
+  const EnrichCandidateDto({
+    required this.id,
+    required this.mediaItemId,
+    required this.mediaTitle,
+    required this.mediaKind,
+    required this.provider,
+    required this.providerId,
+    required this.title,
+    this.originalTitle,
+    this.year,
+    this.overview,
+    this.rating,
+    this.posterUrl,
+    this.backdropUrl,
+    required this.confidence,
+    required this.status,
+  });
+
+  @override
+  int get hashCode =>
+      id.hashCode ^
+      mediaItemId.hashCode ^
+      mediaTitle.hashCode ^
+      mediaKind.hashCode ^
+      provider.hashCode ^
+      providerId.hashCode ^
+      title.hashCode ^
+      originalTitle.hashCode ^
+      year.hashCode ^
+      overview.hashCode ^
+      rating.hashCode ^
+      posterUrl.hashCode ^
+      backdropUrl.hashCode ^
+      confidence.hashCode ^
+      status.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is EnrichCandidateDto &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          mediaItemId == other.mediaItemId &&
+          mediaTitle == other.mediaTitle &&
+          mediaKind == other.mediaKind &&
+          provider == other.provider &&
+          providerId == other.providerId &&
+          title == other.title &&
+          originalTitle == other.originalTitle &&
+          year == other.year &&
+          overview == other.overview &&
+          rating == other.rating &&
+          posterUrl == other.posterUrl &&
+          backdropUrl == other.backdropUrl &&
+          confidence == other.confidence &&
+          status == other.status;
+}
+
+/// 刮削凭据状态 DTO（仅布尔值，不回传明文密钥）。
+class EnrichConfigStatusDto {
+  final bool hasTmdbKey;
+  final bool hasBangumiToken;
+
+  const EnrichConfigStatusDto({
+    required this.hasTmdbKey,
+    required this.hasBangumiToken,
+  });
+
+  @override
+  int get hashCode => hasTmdbKey.hashCode ^ hasBangumiToken.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is EnrichConfigStatusDto &&
+          runtimeType == other.runtimeType &&
+          hasTmdbKey == other.hasTmdbKey &&
+          hasBangumiToken == other.hasBangumiToken;
+}
+
+/// 刮削执行结果统计 DTO。
+class EnrichStatsDto {
+  final int processed;
+  final int autoApplied;
+  final int pendingReview;
+  final int noMatch;
+
+  const EnrichStatsDto({
+    required this.processed,
+    required this.autoApplied,
+    required this.pendingReview,
+    required this.noMatch,
+  });
+
+  @override
+  int get hashCode =>
+      processed.hashCode ^
+      autoApplied.hashCode ^
+      pendingReview.hashCode ^
+      noMatch.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is EnrichStatsDto &&
+          runtimeType == other.runtimeType &&
+          processed == other.processed &&
+          autoApplied == other.autoApplied &&
+          pendingReview == other.pendingReview &&
+          noMatch == other.noMatch;
 }
 
 /// 外挂字幕播放目标 DTO。

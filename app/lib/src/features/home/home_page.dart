@@ -9,6 +9,7 @@ import '../../l10n/generated/app_localizations.dart';
 import '../../layout/window_size.dart';
 import '../../theme/theme.dart';
 import '../../widgets/fira_mascot.dart';
+import '../library/media_detail_page.dart';
 import '../library/poster_card.dart';
 import '../player/video_player_page.dart';
 
@@ -27,6 +28,45 @@ class HomePage extends ConsumerWidget {
             VideoPlayerPage(target: FiraPlaybackTarget.directFile(path)),
       ),
     );
+  }
+
+  Future<void> _openDetail(
+    BuildContext context,
+    WidgetRef ref,
+    FiraMediaItem item,
+  ) async {
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => MediaDetailPage(
+          initialItem: item,
+          onEnrichTap: () => _enrichSingle(context, ref, item),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _enrichSingle(
+    BuildContext context,
+    WidgetRef ref,
+    FiraMediaItem item,
+  ) async {
+    final isZh = Localizations.localeOf(context).languageCode.startsWith('zh');
+    try {
+      final stats = await ref.read(firaCoreProvider).enrichMediaItem(item.id);
+      ref.read(libraryRefreshTickProvider.notifier).bump();
+      if (!context.mounted) return;
+      final msg = stats.autoApplied > 0
+          ? (isZh ? '已自动更新海报与元数据' : 'Metadata & artwork updated')
+          : stats.pendingReview > 0
+          ? (isZh
+                ? '已找到候选匹配，请前往待确认队列查看'
+                : 'Matches found — check pending review queue')
+          : (isZh ? '未找到更高置信度的匹配' : 'No matching metadata found');
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
+    } catch (e) {
+      if (!context.mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$e')));
+    }
   }
 
   Future<void> _playItem(
@@ -181,7 +221,7 @@ class HomePage extends ConsumerWidget {
             delegate: SliverChildBuilderDelegate(
               (context, idx) => PosterCard(
                 item: recent[idx],
-                onTap: () => _playItem(context, ref, recent[idx]),
+                onTap: () => _openDetail(context, ref, recent[idx]),
               ),
               childCount: recent.length,
             ),

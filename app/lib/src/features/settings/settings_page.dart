@@ -10,18 +10,94 @@ import '../../theme/theme.dart';
 import '../../theme/theme_settings.dart';
 import '../../widgets/fira_mascot.dart';
 import '../../widgets/tech_badge.dart';
+import '../library/enrich_review_sheet.dart';
 
 class SettingsPage extends ConsumerWidget {
   const SettingsPage({super.key});
 
+  Future<void> _promptSecretDialog(
+    BuildContext context,
+    WidgetRef ref, {
+    required String title,
+    required String hint,
+    required bool hasExisting,
+    required Future<void> Function(String? secret) onSave,
+  }) async {
+    final isZh = Localizations.localeOf(context).languageCode.startsWith('zh');
+    final controller = TextEditingController();
+    final result = await showDialog<String?>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(title),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              isZh
+                  ? '凭据仅加密写入本机系统钥匙串，永不回传前端或明文落盘。'
+                  : 'Stored encrypted in the OS keychain and never echoed back.',
+              style: Theme.of(ctx).textTheme.bodySmall,
+            ),
+            const SizedBox(height: FiraSpacing.md),
+            TextField(
+              controller: controller,
+              obscureText: true,
+              decoration: InputDecoration(
+                hintText: hint,
+                border: const OutlineInputBorder(),
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          if (hasExisting)
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(''),
+              child: Text(isZh ? '清除' : 'Clear'),
+            ),
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: Text(isZh ? '取消' : 'Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(controller.text.trim()),
+            child: Text(isZh ? '保存' : 'Save'),
+          ),
+        ],
+      ),
+    );
+    controller.dispose();
+    if (result == null) return;
+    await onSave(result.isEmpty ? null : result);
+    ref.read(libraryRefreshTickProvider.notifier).bump();
+    if (context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            result.isEmpty
+                ? (isZh ? '已清除凭据' : 'Credential cleared')
+                : (isZh ? '已安全保存到系统钥匙串' : 'Saved securely to keychain'),
+          ),
+        ),
+      );
+    }
+  }
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final l10n = AppLocalizations.of(context);
+    final isZh = Localizations.localeOf(context).languageCode.startsWith('zh');
     final colors = context.firaColors;
     final themeMode = ref.watch(themeModeProvider);
     final oled = ref.watch(oledBlackProvider);
     final locale = ref.watch(localeProvider);
     final core = ref.watch(firaCoreProvider);
+    final enrichStatus =
+        ref.watch(enrichConfigStatusProvider).value ??
+        const FiraEnrichConfigStatus();
+    final pendingCount =
+        ref.watch(enrichCandidatesProvider).value?.length ?? 0;
 
     final gutter = context.widthClass >= WindowWidthClass.expanded
         ? FiraSpacing.pageGutterDesktop
@@ -177,6 +253,95 @@ class SettingsPage extends ConsumerWidget {
                         onSelected: (_) =>
                             ref.read(localeProvider.notifier).set(entry.$1),
                       ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(height: FiraSpacing.md),
+
+        // 元数据刮削（TMDB / Bangumi + 本地 WebP 缓存 + 待确认队列）
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(FiraSpacing.lg),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Icon(Icons.auto_awesome_rounded, color: colors.flameGold),
+                    const SizedBox(width: FiraSpacing.sm),
+                    Text(
+                      isZh ? '元数据刮削（TMDB / Bangumi）' : 'Metadata & Scraping',
+                      style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: FiraSpacing.xs),
+                Text(
+                  isZh
+                      ? '本地 NFO 优先；在线分级并发刮削支持 TMDB（v3 Key / v4 Token）与 Bangumi 番剧，海报自动转码本地 WebP 缓存。'
+                      : 'Local NFO first; tiered TMDB & Bangumi scraping with local WebP artwork cache.',
+                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                    color: colors.onSurfaceVariant,
+                  ),
+                ),
+                const SizedBox(height: FiraSpacing.md),
+                Wrap(
+                  spacing: FiraSpacing.sm,
+                  runSpacing: FiraSpacing.sm,
+                  children: [
+                    OutlinedButton.icon(
+                      onPressed: () => _promptSecretDialog(
+                        context,
+                        ref,
+                        title: isZh ? '配置 TMDB API Key' : 'Configure TMDB Key',
+                        hint: 'v3 API Key / v4 Bearer Token',
+                        hasExisting: enrichStatus.hasTmdbKey,
+                        onSave: (s) => core.setTmdbApiKey(s),
+                      ),
+                      icon: Icon(
+                        enrichStatus.hasTmdbKey
+                            ? Icons.verified_user_rounded
+                            : Icons.key_rounded,
+                        size: 18,
+                      ),
+                      label: Text(
+                        enrichStatus.hasTmdbKey
+                            ? (isZh ? 'TMDB 已配置' : 'TMDB Configured')
+                            : (isZh ? '设置 TMDB Key' : 'Set TMDB Key'),
+                      ),
+                    ),
+                    OutlinedButton.icon(
+                      onPressed: () => _promptSecretDialog(
+                        context,
+                        ref,
+                        title: isZh
+                            ? '配置 Bangumi Token（可选）'
+                            : 'Bangumi Token (Optional)',
+                        hint: 'Access Token',
+                        hasExisting: enrichStatus.hasBangumiToken,
+                        onSave: (s) => core.setBangumiToken(s),
+                      ),
+                      icon: const Icon(Icons.vpn_key_outlined, size: 18),
+                      label: Text(
+                        enrichStatus.hasBangumiToken
+                            ? (isZh ? 'Bangumi Token 已配置' : 'Bangumi Configured')
+                            : (isZh ? 'Bangumi Token（可选）' : 'Bangumi Token'),
+                      ),
+                    ),
+                    FilledButton.tonalIcon(
+                      onPressed: () => showEnrichReviewSheet(context),
+                      icon: const Icon(Icons.fact_check_outlined, size: 18),
+                      label: Text(
+                        isZh
+                            ? '待确认队列 ($pendingCount)'
+                            : 'Review Queue ($pendingCount)',
+                      ),
+                    ),
                   ],
                 ),
               ],

@@ -8,8 +8,8 @@ import '../../l10n/generated/app_localizations.dart';
 import '../../layout/window_size.dart';
 import '../../theme/theme.dart';
 import '../../widgets/fira_mascot.dart';
+import '../library/media_detail_page.dart';
 import '../library/poster_card.dart';
-import '../player/video_player_page.dart';
 
 class SearchPage extends ConsumerStatefulWidget {
   const SearchPage({super.key});
@@ -41,11 +41,11 @@ class _SearchPageState extends ConsumerState<SearchPage> {
     });
   }
 
-  Future<void> _playItem(FiraMediaItem item) async {
-    final target = await ref.read(firaCoreProvider).resolvePlayback(item.id);
-    if (target == null || !mounted) return;
+  Future<void> _openDetail(FiraMediaItem item) async {
     await Navigator.of(context).push(
-      MaterialPageRoute<void>(builder: (_) => VideoPlayerPage(target: target)),
+      MaterialPageRoute<void>(
+        builder: (_) => MediaDetailPage(initialItem: item),
+      ),
     );
   }
 
@@ -121,7 +121,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
                   itemCount: _results.length,
                   itemBuilder: (context, idx) => PosterCard(
                     item: _results[idx],
-                    onTap: () => _playItem(_results[idx]),
+                    onTap: () => _openDetail(_results[idx]),
                   ),
                 ),
         ),

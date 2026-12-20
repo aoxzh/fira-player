@@ -14,6 +14,7 @@ fira-plugin-host.workspace = true
 fira-media-probe.workspace = true
 fira-scanner.workspace = true
 fira-library.workspace = true
+fira-enrich.workspace = true
 axum.workspace = true
 bytes.workspace = true
 futures-util.workspace = true

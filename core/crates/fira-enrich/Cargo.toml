@@ -1,0 +1,28 @@
+[package]
+name = "fira-enrich"
+description = "Fira Player 在线元数据刮削（TMDB / Bangumi）、提供方熔断器、置信度打分与本地 WebP 海报缓存。"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+ferrous-opencc.workspace = true
+fira-types.workspace = true
+hex.workspace = true
+image.workspace = true
+percent-encoding.workspace = true
+reqwest.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+url.workspace = true
+
+[dev-dependencies]
+axum.workspace = true
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "net"] }
+
+[lints]
+workspace = true

@@ -5,10 +5,15 @@
 //! Fira Player（焰狮影院）核心装配层。
 
 pub mod discovery;
+pub mod enrich;
 pub mod stream_proxy;
 
 pub use discovery::{DiscoveredKind, DiscoveredService, DiscoveryProtocol};
-pub use fira_library::{IngestStats, Library, MediaItemDetail, SourceRecord};
+pub use enrich::{EnrichConfigStatus, EnrichRunStats, CRED_BANGUMI_TOKEN, CRED_TMDB_API_KEY};
+pub use fira_library::{
+    EnrichApplyPayload, EnrichCandidateInput, EnrichCandidateRecord, IngestStats, Library,
+    MediaItemDetail, SourceRecord,
+};
 pub use stream_proxy::LoopbackStreamProxy;
 
 use fira_scanner::ScanOptions;
