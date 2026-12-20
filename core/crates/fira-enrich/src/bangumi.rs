@@ -99,8 +99,32 @@ impl BangumiClient {
         &self.api_base
     }
 
-    /// 搜索番剧 / 动画条目（`type = 2`）。
+    /// 搜索番剧 / 动画条目（`type = [2]`）。
     pub async fn search_anime(&self, keyword: &str, limit: usize) -> Result<Vec<EnrichMatch>> {
+        self.search_subjects(keyword, &[2], limit).await
+    }
+
+    /// 按是否包含三次元真人影视检索条目（`include_live_action = true` 时检索 `type = [2, 6]`，否则 `[2]`）。
+    pub async fn search(
+        &self,
+        keyword: &str,
+        include_live_action: bool,
+        limit: usize,
+    ) -> Result<Vec<EnrichMatch>> {
+        if include_live_action {
+            self.search_subjects(keyword, &[2, 6], limit).await
+        } else {
+            self.search_subjects(keyword, &[2], limit).await
+        }
+    }
+
+    /// 按指定 Bangumi 条目类型集合检索（如 `[2]` 为动画、`[6]` 为三次元真人电影/剧集、`[2, 6]` 为动画+真人）。
+    pub async fn search_subjects(
+        &self,
+        keyword: &str,
+        subject_types: &[u8],
+        limit: usize,
+    ) -> Result<Vec<EnrichMatch>> {
         if !self.enabled {
             return Ok(Vec::new());
         }
@@ -109,15 +133,25 @@ impl BangumiClient {
             return Ok(Vec::new());
         }
         let capped_limit = limit.clamp(1, 20);
+        let types: &[u8] = if subject_types.is_empty() {
+            &[2]
+        } else {
+            subject_types
+        };
 
-        match self.search_v0(trimmed, capped_limit).await {
+        match self.search_v0(trimmed, types, capped_limit).await {
             Ok(Some(items)) => Ok(items),
-            Ok(None) => self.search_legacy(trimmed, capped_limit).await,
+            Ok(None) => self.search_legacy(trimmed, types, capped_limit).await,
             Err(err) => Err(err),
         }
     }
 
-    async fn search_v0(&self, keyword: &str, limit: usize) -> Result<Option<Vec<EnrichMatch>>> {
+    async fn search_v0(
+        &self,
+        keyword: &str,
+        subject_types: &[u8],
+        limit: usize,
+    ) -> Result<Option<Vec<EnrichMatch>>> {
         let url = format!("{}/v0/search/subjects?limit={limit}", self.api_base);
         let mut req = self
             .client
@@ -126,7 +160,7 @@ impl BangumiClient {
             .json(&serde_json::json!({
                 "keyword": keyword,
                 "filter": {
-                    "type": [2]
+                    "type": subject_types
                 }
             }));
 
@@ -160,12 +194,24 @@ impl BangumiClient {
         Ok(Some(items))
     }
 
-    async fn search_legacy(&self, keyword: &str, limit: usize) -> Result<Vec<EnrichMatch>> {
+    async fn search_legacy(
+        &self,
+        keyword: &str,
+        subject_types: &[u8],
+        limit: usize,
+    ) -> Result<Vec<EnrichMatch>> {
         let encoded = utf8_percent_encode(keyword, NON_ALPHANUMERIC).to_string();
-        let url = format!(
-            "{}/search/subject/{encoded}?type=2&responseGroup=large&max_results={limit}",
-            self.api_base
-        );
+        let url = if subject_types.len() == 1 {
+            format!(
+                "{}/search/subject/{encoded}?type={}&responseGroup=large&max_results={limit}",
+                self.api_base, subject_types[0]
+            )
+        } else {
+            format!(
+                "{}/search/subject/{encoded}?responseGroup=large&max_results={limit}",
+                self.api_base
+            )
+        };
         let mut req = self
             .client
             .get(&url)

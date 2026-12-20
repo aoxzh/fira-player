@@ -6,7 +6,7 @@
 
 use crate::credentials::FileCredentials;
 use crate::{state, AppState, STATE};
-use fira_core::{CredentialStore, DiscoveredKind, DiscoveryProtocol, FiraCore};
+use fira_core::{CredentialStore, DiscoveredKind, DiscoveryProtocol, FiraCore, SourceListing};
 use fira_types::*;
 use flutter_rust_bridge::frb;
 use std::collections::BTreeMap;
@@ -21,9 +21,37 @@ pub struct SourceDto {
     pub name: String,
     pub addresses: Vec<String>,
     pub root_path: String,
+    pub username: Option<String>,
+    pub credential_ref: Option<String>,
     pub enabled: bool,
     pub last_scanned_at: Option<i64>,
     pub last_scan_error: Option<String>,
+}
+
+/// 服务器共享 / 导出 DTO（SMB 共享或 NFS 导出）。
+#[derive(Debug, Clone)]
+pub struct SourceShareDto {
+    pub name: String,
+    pub comment: String,
+}
+
+/// 远端文件浏览器中的单条视频文件 DTO。
+#[derive(Debug, Clone)]
+pub struct RemoteVideoEntryDto {
+    pub name: String,
+    pub path: String,
+    pub size: u64,
+    pub mtime_ms: i64,
+    pub imported: bool,
+}
+
+/// 远端目录浏览结果 DTO。
+#[derive(Debug, Clone)]
+pub struct SourceListingDto {
+    pub folders: Vec<String>,
+    pub video_files: u32,
+    pub files: Vec<RemoteVideoEntryDto>,
+    pub imported_folders: Vec<String>,
 }
 
 /// 局域网发现结果 DTO。
@@ -252,6 +280,8 @@ pub fn list_sources() -> std::result::Result<Vec<SourceDto>, String> {
             name: r.config.name,
             addresses: r.config.addresses,
             root_path: r.config.root_path,
+            username: r.config.options.get("username").cloned(),
+            credential_ref: r.config.credential_ref,
             enabled: r.config.enabled,
             last_scanned_at: r.last_scanned_at,
             last_scan_error: r.last_scan_error,
@@ -290,6 +320,161 @@ pub fn add_source(
         }))
         .map_err(|e| e.to_string())?;
     Ok(id.0)
+}
+
+/// 添加媒体源（支持多地址故障转移，如局域网 + 外网/Tailscale）。
+#[frb]
+pub fn add_source_with_addresses(
+    kind: String,
+    name: String,
+    addresses: Vec<String>,
+    root_path: String,
+    username: Option<String>,
+    credential_ref: Option<String>,
+) -> std::result::Result<i64, String> {
+    let st = state().map_err(|e| e.to_string())?;
+    let parsed_kind =
+        SourceKind::parse(&kind).ok_or_else(|| format!("unsupported source kind: {kind}"))?;
+    let mut options = BTreeMap::new();
+    if let Some(u) = username.filter(|u| !u.trim().is_empty()) {
+        options.insert("username".to_string(), u);
+    }
+    let cleaned_addresses: Vec<String> = addresses
+        .into_iter()
+        .map(|a| a.trim().to_string())
+        .filter(|a| !a.is_empty())
+        .collect();
+    let id = st
+        .runtime
+        .block_on(st.core.add_source(SourceConfig {
+            id: None,
+            kind: parsed_kind,
+            name,
+            addresses: cleaned_addresses,
+            root_path,
+            credential_ref,
+            options,
+            enabled: true,
+        }))
+        .map_err(|e| e.to_string())?;
+    Ok(id.0)
+}
+
+/// 修改已保存媒体源的配置并刷新其 VFS 连接缓存。
+#[frb]
+pub fn update_source(
+    source_id: i64,
+    kind: String,
+    name: String,
+    addresses: Vec<String>,
+    root_path: String,
+    username: Option<String>,
+    credential_ref: Option<String>,
+) -> std::result::Result<(), String> {
+    let st = state().map_err(|e| e.to_string())?;
+    let parsed_kind =
+        SourceKind::parse(&kind).ok_or_else(|| format!("unsupported source kind: {kind}"))?;
+    let existing = st
+        .runtime
+        .block_on(st.core.library().get_source(SourceId(source_id)))
+        .map_err(|e| e.to_string())?;
+    let mut options = existing.config.options;
+    if let Some(u) = username.filter(|u| !u.trim().is_empty()) {
+        options.insert("username".to_string(), u);
+    } else {
+        options.remove("username");
+    }
+    let cleaned_addresses: Vec<String> = addresses
+        .into_iter()
+        .map(|a| a.trim().to_string())
+        .filter(|a| !a.is_empty())
+        .collect();
+    st.runtime
+        .block_on(st.core.update_source(SourceConfig {
+            id: Some(SourceId(source_id)),
+            kind: parsed_kind,
+            name,
+            addresses: cleaned_addresses,
+            root_path,
+            credential_ref,
+            options,
+            enabled: existing.config.enabled,
+        }))
+        .map_err(|e| e.to_string())
+}
+
+/// 试连媒体源（支持未保存配置与临时密码，20 秒超时）。
+#[frb]
+pub fn test_source(
+    kind: String,
+    address: String,
+    root_path: String,
+    username: Option<String>,
+    password: Option<String>,
+    credential_ref: Option<String>,
+) -> std::result::Result<(), String> {
+    let st = state().map_err(|e| e.to_string())?;
+    let config = build_temp_source_config(&kind, address, root_path, username, credential_ref)?;
+    st.runtime
+        .block_on(st.core.test_source(config, password))
+        .map_err(|e| e.to_string())
+}
+
+/// 列出服务器上的 SMB 共享 / NFS 导出（支持未保存配置与临时密码，20 秒超时）。
+#[frb]
+pub fn list_shares(
+    kind: String,
+    address: String,
+    username: Option<String>,
+    password: Option<String>,
+    credential_ref: Option<String>,
+) -> std::result::Result<Vec<SourceShareDto>, String> {
+    let st = state().map_err(|e| e.to_string())?;
+    let config = build_temp_source_config(&kind, address, String::new(), username, credential_ref)?;
+    let shares = st
+        .runtime
+        .block_on(st.core.list_shares(config, password))
+        .map_err(|e| e.to_string())?;
+    Ok(shares
+        .into_iter()
+        .map(|s| SourceShareDto {
+            name: s.name,
+            comment: s.comment,
+        })
+        .collect())
+}
+
+/// 浏览未保存媒体源指定目录下的子文件夹与视频文件（20 秒超时）。
+#[frb]
+pub fn browse_source(
+    kind: String,
+    address: String,
+    path: String,
+    username: Option<String>,
+    password: Option<String>,
+    credential_ref: Option<String>,
+) -> std::result::Result<SourceListingDto, String> {
+    let st = state().map_err(|e| e.to_string())?;
+    let config = build_temp_source_config(&kind, address, String::new(), username, credential_ref)?;
+    let listing = st
+        .runtime
+        .block_on(st.core.browse_source(config, &path, password))
+        .map_err(|e| e.to_string())?;
+    Ok(to_source_listing_dto(listing))
+}
+
+/// 浏览已保存媒体源的指定目录（复用 VFS 缓存并标注已入库状态）。
+#[frb]
+pub fn browse_saved_source(
+    source_id: i64,
+    path: String,
+) -> std::result::Result<SourceListingDto, String> {
+    let st = state().map_err(|e| e.to_string())?;
+    let listing = st
+        .runtime
+        .block_on(st.core.browse_saved_source(SourceId(source_id), &path))
+        .map_err(|e| e.to_string())?;
+    Ok(to_source_listing_dto(listing))
 }
 
 /// 删除媒体源。
@@ -397,28 +582,24 @@ pub fn resolve_playback(item_id: i64) -> std::result::Result<PlaybackTargetDto, 
         .runtime
         .block_on(st.core.resolve_playback(MediaItemId(item_id)))
         .map_err(|e| e.to_string())?;
-    Ok(PlaybackTargetDto {
-        item_id: t.item_id.0,
-        item_uid: t.item_uid,
-        title: t.title,
-        subtitle: t.subtitle,
-        uri: t.uri,
-        via_proxy: t.via_proxy,
-        container: t.container,
-        size_bytes: t.size_bytes,
-        resume_position_ms: t.resume_position_ms,
-        duration_ms: t.duration_ms,
-        external_subtitles: t
-            .external_subtitles
-            .into_iter()
-            .map(|s| ExternalSubtitleDto {
-                title: s.title,
-                language: s.language,
-                format: s.format,
-                uri: s.uri,
-            })
-            .collect(),
-    })
+    Ok(to_playback_target_dto(t))
+}
+
+/// 直接解析已保存媒体源中任意视频文件的播放目标（远端文件浏览器即时串流）。
+#[frb]
+pub fn resolve_remote_file_playback(
+    source_id: i64,
+    rel_path: String,
+) -> std::result::Result<PlaybackTargetDto, String> {
+    let st = state().map_err(|e| e.to_string())?;
+    let t = st
+        .runtime
+        .block_on(
+            st.core
+                .resolve_remote_file_playback(SourceId(source_id), &rel_path),
+        )
+        .map_err(|e| e.to_string())?;
+    Ok(to_playback_target_dto(t))
 }
 
 /// 保存观影进度。
@@ -575,6 +756,75 @@ pub fn resolve_enrich_candidate(
     st.runtime
         .block_on(st.core.resolve_enrich_candidate(candidate_id, accept))
         .map_err(|e| e.to_string())
+}
+
+fn build_temp_source_config(
+    kind: &str,
+    address: String,
+    root_path: String,
+    username: Option<String>,
+    credential_ref: Option<String>,
+) -> std::result::Result<SourceConfig, String> {
+    let parsed_kind =
+        SourceKind::parse(kind).ok_or_else(|| format!("unsupported source kind: {kind}"))?;
+    let mut options = BTreeMap::new();
+    if let Some(u) = username.filter(|u| !u.trim().is_empty()) {
+        options.insert("username".to_string(), u);
+    }
+    Ok(SourceConfig {
+        id: None,
+        kind: parsed_kind,
+        name: String::new(),
+        addresses: vec![address.trim().to_string()],
+        root_path,
+        credential_ref,
+        options,
+        enabled: true,
+    })
+}
+
+fn to_source_listing_dto(listing: SourceListing) -> SourceListingDto {
+    SourceListingDto {
+        folders: listing.folders,
+        video_files: listing.video_files,
+        files: listing
+            .files
+            .into_iter()
+            .map(|f| RemoteVideoEntryDto {
+                name: f.name,
+                path: f.path,
+                size: f.size,
+                mtime_ms: f.mtime_ms,
+                imported: f.imported,
+            })
+            .collect(),
+        imported_folders: listing.imported_folders,
+    }
+}
+
+fn to_playback_target_dto(t: PlaybackTarget) -> PlaybackTargetDto {
+    PlaybackTargetDto {
+        item_id: t.item_id.0,
+        item_uid: t.item_uid,
+        title: t.title,
+        subtitle: t.subtitle,
+        uri: t.uri,
+        via_proxy: t.via_proxy,
+        container: t.container,
+        size_bytes: t.size_bytes,
+        resume_position_ms: t.resume_position_ms,
+        duration_ms: t.duration_ms,
+        external_subtitles: t
+            .external_subtitles
+            .into_iter()
+            .map(|s| ExternalSubtitleDto {
+                title: s.title,
+                language: s.language,
+                format: s.format,
+                uri: s.uri,
+            })
+            .collect(),
+    }
 }
 
 fn to_media_dto(m: MediaItemSummary) -> MediaItemDto {

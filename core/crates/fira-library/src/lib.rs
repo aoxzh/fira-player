@@ -17,7 +17,7 @@ use crate::normalize::{fts_query, search_keys, sort_key};
 use fira_scanner::ScannedVideo;
 use fira_types::*;
 use rusqlite::{params, OptionalExtension};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 /// 媒体源存储信息（含扫描状态）。
 #[derive(Debug, Clone, PartialEq)]
@@ -168,6 +168,115 @@ impl Library {
             .ok_or_else(|| FiraError::not_found(format!("source {id} not found")))
     }
 
+    /// 更新已保存媒体源的名称、地址、根路径、凭据引用、选项与启用状态。
+    pub async fn update_source(&self, config: SourceConfig) -> Result<()> {
+        let id = config
+            .id
+            .ok_or_else(|| FiraError::invalid("update_source requires a source id"))?;
+        self.write(move |conn| {
+            let addresses = serde_json::to_string(&config.addresses)
+                .map_err(|e| FiraError::invalid(e.to_string()))?;
+            let options = serde_json::to_string(&config.options)
+                .map_err(|e| FiraError::invalid(e.to_string()))?;
+            let changed = conn
+                .execute(
+                    "UPDATE source
+                     SET name = ?1, addresses_json = ?2, root_path = ?3,
+                         credential_ref = ?4, options_json = ?5, enabled = ?6
+                     WHERE id = ?7",
+                    params![
+                        config.name,
+                        addresses,
+                        config.root_path,
+                        config.credential_ref,
+                        options,
+                        i32::from(config.enabled),
+                        id.0,
+                    ],
+                )
+                .db()?;
+            if changed == 0 {
+                return Err(FiraError::not_found(format!("source {id} not found")));
+            }
+            Ok(())
+        })
+        .await
+    }
+
+    /// 查询指定媒体源在某个相对目录下已入库的直属视频文件路径与直属子文件夹名称集合。
+    ///
+    /// - 返回 `(imported_files, imported_folders)`；
+    /// - `imported_files` 元素为 `media_file.path` 完整相对路径；
+    /// - `imported_folders` 元素为该目录下的直属子目录名（不包含父前缀）。
+    pub async fn imported_in_dir(
+        &self,
+        source_id: SourceId,
+        dir: &str,
+    ) -> Result<(HashSet<String>, HashSet<String>)> {
+        let norm_dir = dir.replace('\\', "/");
+        let norm_dir = norm_dir.trim_matches('/').to_string();
+        self.read(move |conn| {
+            let mut imported_files = HashSet::new();
+            let mut imported_folders = HashSet::new();
+
+            if norm_dir.is_empty() {
+                let mut stmt = conn
+                    .prepare("SELECT path FROM media_file WHERE source_id = ?1")
+                    .db()?;
+                let rows = stmt
+                    .query_map(params![source_id.0], |r| r.get::<_, String>(0))
+                    .db()?;
+                for row in rows {
+                    let path = row.db()?;
+                    if path.is_empty() {
+                        continue;
+                    }
+                    if let Some((folder, _)) = path.split_once('/') {
+                        if !folder.is_empty() {
+                            imported_folders.insert(folder.to_string());
+                        }
+                    } else {
+                        imported_files.insert(path);
+                    }
+                }
+            } else {
+                let prefix = format!("{norm_dir}/");
+                // ASCII '/' (0x2F) 的下一个字节为 '0' (0x30)，在 BINARY 排序下可精确命中前缀范围并复用索引。
+                let upper = format!("{norm_dir}0");
+                let mut stmt = conn
+                    .prepare(
+                        "SELECT path FROM media_file
+                         WHERE source_id = ?1 AND path >= ?2 AND path < ?3",
+                    )
+                    .db()?;
+                let rows = stmt
+                    .query_map(params![source_id.0, &prefix, &upper], |r| {
+                        r.get::<_, String>(0)
+                    })
+                    .db()?;
+                for row in rows {
+                    let path = row.db()?;
+                    let Some(rest) = path.strip_prefix(&prefix) else {
+                        continue;
+                    };
+                    if rest.is_empty() {
+                        continue;
+                    }
+                    if let Some((folder, _)) = rest.split_once('/') {
+                        if !folder.is_empty() {
+                            imported_folders.insert(folder.to_string());
+                        }
+                    } else {
+                        imported_files.insert(path);
+                    }
+                }
+            }
+
+            Ok((imported_files, imported_folders))
+        })
+        .await
+    }
+
     /// 删除媒体源（级联删除其关联文件）。
     pub async fn delete_source(&self, id: SourceId) -> Result<()> {
         self.write(move |conn| {
@@ -196,6 +305,17 @@ impl Library {
         &self,
         source_id: SourceId,
         videos: Vec<ScannedVideo>,
+    ) -> Result<IngestStats> {
+        self.ingest_scanned_videos_with_artwork(source_id, videos, HashMap::new())
+            .await
+    }
+
+    /// 批量将扫描出的视频文件入库，并按映射表将侧车海报/剧照 VFS 相对路径替换为本地可读取路径。
+    pub async fn ingest_scanned_videos_with_artwork(
+        &self,
+        source_id: SourceId,
+        videos: Vec<ScannedVideo>,
+        resolved_artwork: HashMap<String, String>,
     ) -> Result<IngestStats> {
         self.write(move |conn| {
             let tx = conn.transaction().db()?;
@@ -308,11 +428,18 @@ impl Library {
                     insert_stream(&tx, file_id, s)?;
                 }
 
-                let poster_path = video.sidecar_poster.as_ref().map(|p| p.as_str().to_string());
-                let backdrop_path = video
-                    .sidecar_backdrop
-                    .as_ref()
-                    .map(|p| p.as_str().to_string());
+                let poster_path = video.sidecar_poster.as_ref().map(|p| {
+                    resolved_artwork
+                        .get(p.as_str())
+                        .cloned()
+                        .unwrap_or_else(|| p.as_str().to_string())
+                });
+                let backdrop_path = video.sidecar_backdrop.as_ref().map(|p| {
+                    resolved_artwork
+                        .get(p.as_str())
+                        .cloned()
+                        .unwrap_or_else(|| p.as_str().to_string())
+                });
 
                 // 区分电影 vs 剧集/番剧单集
                 if video.parsed.kind == MediaKind::Episode {
@@ -1056,6 +1183,116 @@ mod tests {
         let cw = lib.list_continue_watching(10).await.expect("cw");
         assert_eq!(cw.len(), 1);
         assert_eq!(cw[0].position_ms, 600_000);
+
+        let _ = std::fs::remove_file(&db_path);
+    }
+
+    #[tokio::test]
+    async fn updates_source_and_reports_imported_in_dir() {
+        let db_path = std::env::temp_dir().join(format!(
+            "fira_lib_source_browse_{}.sqlite",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_file(&db_path);
+        let lib = Library::open(&db_path).expect("open db");
+
+        let sid = lib
+            .add_source(SourceConfig {
+                id: None,
+                kind: SourceKind::Smb,
+                name: "NAS Old".into(),
+                addresses: vec!["smb://192.168.1.10/Media".into()],
+                root_path: String::new(),
+                credential_ref: Some("cred-old".into()),
+                options: BTreeMap::from([("username".into(), "guest".into())]),
+                enabled: true,
+            })
+            .await
+            .expect("add source");
+
+        lib.update_source(SourceConfig {
+            id: Some(sid),
+            kind: SourceKind::Smb,
+            name: "NAS LivingRoom".into(),
+            addresses: vec![
+                "smb://192.168.1.10/Media".into(),
+                "smb://100.64.0.10/Media".into(),
+            ],
+            root_path: "Movies".into(),
+            credential_ref: Some("cred-new".into()),
+            options: BTreeMap::from([("username".into(), "ao".into())]),
+            enabled: false,
+        })
+        .await
+        .expect("update source");
+
+        let updated = lib.get_source(sid).await.expect("get source");
+        assert_eq!(updated.config.name, "NAS LivingRoom");
+        assert_eq!(updated.config.addresses.len(), 2);
+        assert_eq!(updated.config.root_path, "Movies");
+        assert_eq!(updated.config.credential_ref.as_deref(), Some("cred-new"));
+        assert_eq!(
+            updated.config.options.get("username").map(String::as_str),
+            Some("ao")
+        );
+        assert!(!updated.config.enabled);
+
+        let scanned = vec![
+            ScannedVideo {
+                path: VfsPath::parse("RootFilm.2024.mkv").expect("path"),
+                size: 1_000,
+                mtime_ms: 100,
+                parsed: parse_video_filename("RootFilm.2024.mkv", None),
+                nfo: None,
+                series_nfo: None,
+                probe: None,
+                external_subtitles: vec![],
+                sidecar_poster: None,
+                sidecar_backdrop: None,
+            },
+            ScannedVideo {
+                path: VfsPath::parse("Movies/Dune.2021.mkv").expect("path"),
+                size: 2_000,
+                mtime_ms: 100,
+                parsed: parse_video_filename("Dune.2021.mkv", Some("Movies")),
+                nfo: None,
+                series_nfo: None,
+                probe: None,
+                external_subtitles: vec![],
+                sidecar_poster: None,
+                sidecar_backdrop: None,
+            },
+            ScannedVideo {
+                path: VfsPath::parse("Movies/SciFi/Arrival.2016.mkv").expect("path"),
+                size: 3_000,
+                mtime_ms: 100,
+                parsed: parse_video_filename("Arrival.2016.mkv", Some("SciFi")),
+                nfo: None,
+                series_nfo: None,
+                probe: None,
+                external_subtitles: vec![],
+                sidecar_poster: None,
+                sidecar_backdrop: None,
+            },
+        ];
+        lib.ingest_scanned_videos(sid, scanned)
+            .await
+            .expect("ingest");
+
+        let (root_files, root_folders) = lib.imported_in_dir(sid, "").await.expect("root imported");
+        assert!(root_files.contains("RootFilm.2024.mkv"));
+        assert_eq!(root_files.len(), 1);
+        assert!(root_folders.contains("Movies"));
+        assert_eq!(root_folders.len(), 1);
+
+        let (sub_files, sub_folders) = lib
+            .imported_in_dir(sid, "/Movies/")
+            .await
+            .expect("sub imported");
+        assert!(sub_files.contains("Movies/Dune.2021.mkv"));
+        assert_eq!(sub_files.len(), 1);
+        assert!(sub_folders.contains("SciFi"));
+        assert_eq!(sub_folders.len(), 1);
 
         let _ = std::fs::remove_file(&db_path);
     }

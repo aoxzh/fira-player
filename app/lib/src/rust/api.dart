@@ -7,8 +7,8 @@ import 'frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `to_media_dto`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These functions are ignored because they are not marked as `pub`: `build_temp_source_config`, `to_media_dto`, `to_playback_target_dto`, `to_source_listing_dto`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 /// 初始化核心（幂等）：打开 SQLite、启动本机 `127.0.0.1` 回环 Range 代理。
 Future<int> initCore({required String dataDir}) =>
@@ -52,6 +52,100 @@ Future<PlatformInt64> addSource({
   credentialRef: credentialRef,
 );
 
+/// 添加媒体源（支持多地址故障转移，如局域网 + 外网/Tailscale）。
+Future<PlatformInt64> addSourceWithAddresses({
+  required String kind,
+  required String name,
+  required List<String> addresses,
+  required String rootPath,
+  String? username,
+  String? credentialRef,
+}) => RustLib.instance.api.crateApiAddSourceWithAddresses(
+  kind: kind,
+  name: name,
+  addresses: addresses,
+  rootPath: rootPath,
+  username: username,
+  credentialRef: credentialRef,
+);
+
+/// 修改已保存媒体源的配置并刷新其 VFS 连接缓存。
+Future<void> updateSource({
+  required PlatformInt64 sourceId,
+  required String kind,
+  required String name,
+  required List<String> addresses,
+  required String rootPath,
+  String? username,
+  String? credentialRef,
+}) => RustLib.instance.api.crateApiUpdateSource(
+  sourceId: sourceId,
+  kind: kind,
+  name: name,
+  addresses: addresses,
+  rootPath: rootPath,
+  username: username,
+  credentialRef: credentialRef,
+);
+
+/// 试连媒体源（支持未保存配置与临时密码，20 秒超时）。
+Future<void> testSource({
+  required String kind,
+  required String address,
+  required String rootPath,
+  String? username,
+  String? password,
+  String? credentialRef,
+}) => RustLib.instance.api.crateApiTestSource(
+  kind: kind,
+  address: address,
+  rootPath: rootPath,
+  username: username,
+  password: password,
+  credentialRef: credentialRef,
+);
+
+/// 列出服务器上的 SMB 共享 / NFS 导出（支持未保存配置与临时密码，20 秒超时）。
+Future<List<SourceShareDto>> listShares({
+  required String kind,
+  required String address,
+  String? username,
+  String? password,
+  String? credentialRef,
+}) => RustLib.instance.api.crateApiListShares(
+  kind: kind,
+  address: address,
+  username: username,
+  password: password,
+  credentialRef: credentialRef,
+);
+
+/// 浏览未保存媒体源指定目录下的子文件夹与视频文件（20 秒超时）。
+Future<SourceListingDto> browseSource({
+  required String kind,
+  required String address,
+  required String path,
+  String? username,
+  String? password,
+  String? credentialRef,
+}) => RustLib.instance.api.crateApiBrowseSource(
+  kind: kind,
+  address: address,
+  path: path,
+  username: username,
+  password: password,
+  credentialRef: credentialRef,
+);
+
+/// 浏览已保存媒体源的指定目录（复用 VFS 缓存并标注已入库状态）。
+Future<SourceListingDto> browseSavedSource({
+  required PlatformInt64 sourceId,
+  required String path,
+}) => RustLib.instance.api.crateApiBrowseSavedSource(
+  sourceId: sourceId,
+  path: path,
+);
+
 /// 删除媒体源。
 Future<void> deleteSource({required PlatformInt64 sourceId}) =>
     RustLib.instance.api.crateApiDeleteSource(sourceId: sourceId);
@@ -93,6 +187,15 @@ Future<List<MediaItemDto>> searchMedia({
 /// 解析播放目标（本机直传路径，网络源自动签发 `127.0.0.1` 回环 Range 代理 URL）。
 Future<PlaybackTargetDto> resolvePlayback({required PlatformInt64 itemId}) =>
     RustLib.instance.api.crateApiResolvePlayback(itemId: itemId);
+
+/// 直接解析已保存媒体源中任意视频文件的播放目标（远端文件浏览器即时串流）。
+Future<PlaybackTargetDto> resolveRemoteFilePlayback({
+  required PlatformInt64 sourceId,
+  required String relPath,
+}) => RustLib.instance.api.crateApiResolveRemoteFilePlayback(
+  sourceId: sourceId,
+  relPath: relPath,
+);
 
 /// 保存观影进度。
 Future<void> saveWatchProgress({
@@ -614,6 +717,42 @@ class PlaybackTargetDto {
           externalSubtitles == other.externalSubtitles;
 }
 
+/// 远端文件浏览器中的单条视频文件 DTO。
+class RemoteVideoEntryDto {
+  final String name;
+  final String path;
+  final BigInt size;
+  final PlatformInt64 mtimeMs;
+  final bool imported;
+
+  const RemoteVideoEntryDto({
+    required this.name,
+    required this.path,
+    required this.size,
+    required this.mtimeMs,
+    required this.imported,
+  });
+
+  @override
+  int get hashCode =>
+      name.hashCode ^
+      path.hashCode ^
+      size.hashCode ^
+      mtimeMs.hashCode ^
+      imported.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is RemoteVideoEntryDto &&
+          runtimeType == other.runtimeType &&
+          name == other.name &&
+          path == other.path &&
+          size == other.size &&
+          mtimeMs == other.mtimeMs &&
+          imported == other.imported;
+}
+
 /// 扫描结果统计 DTO。
 class ScanStatsDto {
   final BigInt added;
@@ -640,6 +779,8 @@ class SourceDto {
   final String name;
   final List<String> addresses;
   final String rootPath;
+  final String? username;
+  final String? credentialRef;
   final bool enabled;
   final PlatformInt64? lastScannedAt;
   final String? lastScanError;
@@ -650,6 +791,8 @@ class SourceDto {
     required this.name,
     required this.addresses,
     required this.rootPath,
+    this.username,
+    this.credentialRef,
     required this.enabled,
     this.lastScannedAt,
     this.lastScanError,
@@ -662,6 +805,8 @@ class SourceDto {
       name.hashCode ^
       addresses.hashCode ^
       rootPath.hashCode ^
+      username.hashCode ^
+      credentialRef.hashCode ^
       enabled.hashCode ^
       lastScannedAt.hashCode ^
       lastScanError.hashCode;
@@ -676,7 +821,60 @@ class SourceDto {
           name == other.name &&
           addresses == other.addresses &&
           rootPath == other.rootPath &&
+          username == other.username &&
+          credentialRef == other.credentialRef &&
           enabled == other.enabled &&
           lastScannedAt == other.lastScannedAt &&
           lastScanError == other.lastScanError;
+}
+
+/// 远端目录浏览结果 DTO。
+class SourceListingDto {
+  final List<String> folders;
+  final int videoFiles;
+  final List<RemoteVideoEntryDto> files;
+  final List<String> importedFolders;
+
+  const SourceListingDto({
+    required this.folders,
+    required this.videoFiles,
+    required this.files,
+    required this.importedFolders,
+  });
+
+  @override
+  int get hashCode =>
+      folders.hashCode ^
+      videoFiles.hashCode ^
+      files.hashCode ^
+      importedFolders.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is SourceListingDto &&
+          runtimeType == other.runtimeType &&
+          folders == other.folders &&
+          videoFiles == other.videoFiles &&
+          files == other.files &&
+          importedFolders == other.importedFolders;
+}
+
+/// 服务器共享 / 导出 DTO（SMB 共享或 NFS 导出）。
+class SourceShareDto {
+  final String name;
+  final String comment;
+
+  const SourceShareDto({required this.name, required this.comment});
+
+  @override
+  int get hashCode => name.hashCode ^ comment.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is SourceShareDto &&
+          runtimeType == other.runtimeType &&
+          name == other.name &&
+          comment == other.comment;
 }

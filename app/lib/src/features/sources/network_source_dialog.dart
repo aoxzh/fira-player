@@ -1,0 +1,674 @@
+// 网络媒体源添加与编辑表单（复用 Lekis：SMB 共享枚举点选、远端目录逐级浏览、连接测试与备用地址）。
+
+import 'package:material_ui/material_ui.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../../bridge/fira_core_service.dart';
+import '../../theme/theme.dart';
+import 'remote_folder_picker.dart';
+
+/// 弹窗结果：保存成功返回源 ID，取消返回 `null`。
+Future<int?> showNetworkSourceDialog(
+  BuildContext context, {
+  FiraDiscoveredService? prefill,
+  FiraSource? existing,
+}) {
+  return showDialog<int>(
+    context: context,
+    builder: (_) => _NetworkSourceDialog(prefill: prefill, existing: existing),
+  );
+}
+
+class _NetworkSourceDialog extends ConsumerStatefulWidget {
+  const _NetworkSourceDialog({this.prefill, this.existing});
+
+  final FiraDiscoveredService? prefill;
+  final FiraSource? existing;
+
+  @override
+  ConsumerState<_NetworkSourceDialog> createState() =>
+      _NetworkSourceDialogState();
+}
+
+class _NetworkSourceDialogState extends ConsumerState<_NetworkSourceDialog> {
+  late String _kind;
+  late final TextEditingController _nameCtrl;
+  late final TextEditingController _hostCtrl;
+  late final TextEditingController _shareCtrl;
+  late final TextEditingController _rootPathCtrl;
+  late final TextEditingController _userCtrl;
+  late final TextEditingController _passCtrl;
+  late final TextEditingController _backupAddrCtrl;
+
+  bool _guest = false;
+  bool _replacePassword = false;
+  bool _listingShares = false;
+  bool _testing = false;
+  bool _saving = false;
+  List<FiraSourceShare> _shares = const [];
+  String? _statusMessage;
+  bool _statusOk = false;
+
+  bool get _isEdit => widget.existing != null;
+  bool get _hasSavedCred => widget.existing?.hasSavedCredential ?? false;
+
+  @override
+  void initState() {
+    super.initState();
+    final existing = widget.existing;
+    final prefill = widget.prefill;
+
+    if (existing != null) {
+      _kind = existing.kind;
+      _nameCtrl = TextEditingController(text: existing.name);
+      final parsed = _parseExistingAddress(
+        existing.kind,
+        existing.addresses.isNotEmpty ? existing.addresses.first : '',
+      );
+      _hostCtrl = TextEditingController(text: parsed.$1);
+      _shareCtrl = TextEditingController(text: parsed.$2);
+      _rootPathCtrl = TextEditingController(text: existing.rootPath);
+      _userCtrl = TextEditingController(text: existing.username ?? '');
+      _passCtrl = TextEditingController();
+      _guest =
+          existing.kind == 'smb' &&
+          (existing.username == null || existing.username!.isEmpty) &&
+          !existing.hasSavedCredential;
+      _backupAddrCtrl = TextEditingController(
+        text: existing.addresses.length > 1
+            ? existing.addresses.skip(1).join('\n')
+            : '',
+      );
+    } else if (prefill != null) {
+      _kind = prefill.kind == 'webdav' || prefill.kind == 'webdavs'
+          ? 'webdav'
+          : 'smb';
+      _nameCtrl = TextEditingController(text: prefill.name);
+      if (_kind == 'webdav') {
+        final scheme = prefill.kind == 'webdavs' ? 'https' : 'http';
+        _hostCtrl = TextEditingController(
+          text: '$scheme://${prefill.host}:${prefill.port}${prefill.path ?? "/"}',
+        );
+      } else {
+        _hostCtrl = TextEditingController(text: prefill.host);
+      }
+      _shareCtrl = TextEditingController();
+      _rootPathCtrl = TextEditingController();
+      _userCtrl = TextEditingController();
+      _passCtrl = TextEditingController();
+      _backupAddrCtrl = TextEditingController();
+    } else {
+      _kind = 'smb';
+      _nameCtrl = TextEditingController();
+      _hostCtrl = TextEditingController();
+      _shareCtrl = TextEditingController();
+      _rootPathCtrl = TextEditingController();
+      _userCtrl = TextEditingController();
+      _passCtrl = TextEditingController();
+      _backupAddrCtrl = TextEditingController();
+    }
+  }
+
+  /// 从已保存的 URL 解析出 `(hostOrUrl, shareOrExport)`，便于回填表单。
+  (String, String) _parseExistingAddress(String kind, String addr) {
+    final trimmed = addr.trim();
+    if (kind == 'smb') {
+      final uri = Uri.tryParse(trimmed);
+      if (uri != null && uri.scheme == 'smb') {
+        final host = uri.hasPort ? '${uri.host}:${uri.port}' : uri.host;
+        final share = uri.pathSegments.isNotEmpty ? uri.pathSegments.first : '';
+        return (host, share);
+      }
+    } else if (kind == 'nfs') {
+      final uri = Uri.tryParse(trimmed);
+      if (uri != null && uri.scheme == 'nfs') {
+        final host = uri.hasPort ? '${uri.host}:${uri.port}' : uri.host;
+        return (host, uri.path);
+      }
+    }
+    return (trimmed, '');
+  }
+
+  @override
+  void dispose() {
+    _nameCtrl.dispose();
+    _hostCtrl.dispose();
+    _shareCtrl.dispose();
+    _rootPathCtrl.dispose();
+    _userCtrl.dispose();
+    _passCtrl.dispose();
+    _backupAddrCtrl.dispose();
+    super.dispose();
+  }
+
+  String _hostOnlyUrl() {
+    final raw = _hostCtrl.text.trim();
+    if (raw.isEmpty) return '';
+    if (raw.contains('://')) return raw;
+    return switch (_kind) {
+      'smb' => 'smb://$raw',
+      'nfs' => 'nfs://$raw',
+      'sftp' => 'sftp://$raw',
+      'webdav' => 'http://$raw',
+      _ => raw,
+    };
+  }
+
+  String _fullAddress() {
+    final rawHost = _hostCtrl.text.trim();
+    if (rawHost.isEmpty) return '';
+    if (_kind == 'smb') {
+      final share = _shareCtrl.text.trim().replaceAll(RegExp(r'^/+|/+$'), '');
+      final base = rawHost.contains('://')
+          ? rawHost.replaceAll(RegExp(r'/+$'), '')
+          : 'smb://$rawHost';
+      return share.isEmpty ? base : '$base/$share';
+    }
+    if (_kind == 'nfs') {
+      final exportPath = _shareCtrl.text.trim();
+      final base = rawHost.contains('://')
+          ? rawHost.replaceAll(RegExp(r'/+$'), '')
+          : 'nfs://$rawHost';
+      if (exportPath.isEmpty) return base;
+      final norm = exportPath.startsWith('/') ? exportPath : '/$exportPath';
+      return '$base$norm';
+    }
+    if (_kind == 'sftp' && !rawHost.contains('://')) {
+      return 'sftp://$rawHost';
+    }
+    if (_kind == 'webdav' && !rawHost.contains('://')) {
+      return 'http://$rawHost';
+    }
+    return rawHost;
+  }
+
+  String? get _effectiveUsername {
+    if (_kind == 'smb' && _guest) return null;
+    final u = _userCtrl.text.trim();
+    return u.isEmpty ? null : u;
+  }
+
+  String? get _effectivePassword {
+    if (_kind == 'smb' && _guest) return null;
+    if (_hasSavedCred && !_replacePassword) return null;
+    return _passCtrl.text.isEmpty ? null : _passCtrl.text;
+  }
+
+  String? get _effectiveCredRef {
+    if (_kind == 'smb' && _guest) return null;
+    if (_hasSavedCred && !_replacePassword) {
+      return widget.existing?.credentialRef;
+    }
+    return null;
+  }
+
+  Future<void> _fetchShares() async {
+    final isZh = Localizations.localeOf(context).languageCode.startsWith('zh');
+    final hostUrl = _hostOnlyUrl();
+    if (hostUrl.isEmpty) {
+      setState(() {
+        _statusOk = false;
+        _statusMessage = isZh ? '请先填写服务器主机或 IP' : 'Enter server host / IP first';
+      });
+      return;
+    }
+    setState(() {
+      _listingShares = true;
+      _statusMessage = null;
+    });
+    try {
+      final shares = await ref
+          .read(firaCoreProvider)
+          .listShares(
+            kind: _kind,
+            address: hostUrl,
+            username: _effectiveUsername,
+            password: _effectivePassword,
+            credentialRef: _effectiveCredRef,
+          );
+      if (!mounted) return;
+      setState(() {
+        _shares = shares;
+        _listingShares = false;
+        _statusOk = shares.isNotEmpty;
+        _statusMessage = shares.isEmpty
+            ? (isZh ? '未找到可用共享，请检查账号权限或手动输入' : 'No shares returned')
+            : (isZh
+                  ? '已找到 ${shares.length} 个共享，点击下方名称即可选中'
+                  : 'Found ${shares.length} share(s) — tap one below');
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _listingShares = false;
+        _statusOk = false;
+        _statusMessage = '$e';
+      });
+    }
+  }
+
+  Future<void> _browseRemoteFolder() async {
+    final isZh = Localizations.localeOf(context).languageCode.startsWith('zh');
+    final addr = _fullAddress();
+    if (addr.isEmpty ||
+        ((_kind == 'smb' || _kind == 'nfs') &&
+            _shareCtrl.text.trim().isEmpty)) {
+      setState(() {
+        _statusOk = false;
+        _statusMessage = isZh
+            ? '请先选择或填写共享名称后再浏览子文件夹'
+            : 'Pick or enter a share name before browsing folders';
+      });
+      return;
+    }
+    final picked = await showRemoteFolderPicker(
+      context,
+      initialPath: _rootPathCtrl.text,
+      load: (path) => ref
+          .read(firaCoreProvider)
+          .browseSource(
+            kind: _kind,
+            address: addr,
+            path: path,
+            username: _effectiveUsername,
+            password: _effectivePassword,
+            credentialRef: _effectiveCredRef,
+          ),
+    );
+    if (picked != null && mounted) {
+      setState(() => _rootPathCtrl.text = picked);
+    }
+  }
+
+  Future<void> _testConnection() async {
+    final isZh = Localizations.localeOf(context).languageCode.startsWith('zh');
+    final addr = _fullAddress();
+    if (addr.isEmpty) {
+      setState(() {
+        _statusOk = false;
+        _statusMessage = isZh ? '请先填写地址' : 'Address is required';
+      });
+      return;
+    }
+    setState(() {
+      _testing = true;
+      _statusMessage = null;
+    });
+    try {
+      await ref
+          .read(firaCoreProvider)
+          .testSource(
+            kind: _kind,
+            address: addr,
+            rootPath: normalizeRemotePath(_rootPathCtrl.text),
+            username: _effectiveUsername,
+            password: _effectivePassword,
+            credentialRef: _effectiveCredRef,
+          );
+      if (!mounted) return;
+      setState(() {
+        _testing = false;
+        _statusOk = true;
+        _statusMessage = isZh ? '连接成功！可以直接保存并扫描' : 'Connection successful!';
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _testing = false;
+        _statusOk = false;
+        _statusMessage = '$e';
+      });
+    }
+  }
+
+  Future<void> _save() async {
+    final isZh = Localizations.localeOf(context).languageCode.startsWith('zh');
+    final addr = _fullAddress();
+    if (addr.isEmpty) {
+      setState(() {
+        _statusOk = false;
+        _statusMessage = isZh ? '请填写服务器地址' : 'Server address is required';
+      });
+      return;
+    }
+    if ((_kind == 'smb' || _kind == 'nfs') && _shareCtrl.text.trim().isEmpty) {
+      setState(() {
+        _statusOk = false;
+        _statusMessage = isZh
+            ? '请先点击「获取共享列表」点选或填写共享名'
+            : 'Please pick or enter a share / export name';
+      });
+      return;
+    }
+    setState(() => _saving = true);
+    try {
+      final core = ref.read(firaCoreProvider);
+      final name = _nameCtrl.text.trim().isEmpty
+          ? (_shareCtrl.text.trim().isNotEmpty
+                ? '${_hostCtrl.text.trim()} / ${_shareCtrl.text.trim()}'
+                : addr)
+          : _nameCtrl.text.trim();
+      final rootPath = normalizeRemotePath(_rootPathCtrl.text);
+      final backups = _backupAddrCtrl.text
+          .split('\n')
+          .map((e) => e.trim())
+          .where((e) => e.isNotEmpty)
+          .toList();
+
+      int? resultId;
+      if (_isEdit) {
+        final existing = widget.existing!;
+        await core.updateSource(
+          sourceId: existing.id,
+          kind: _kind,
+          name: name,
+          addresses: [addr, ...backups],
+          rootPath: rootPath,
+          username: _effectiveUsername,
+          existingCredentialRef: existing.credentialRef,
+          newPassword: _effectivePassword,
+          clearPassword: _kind == 'smb' && _guest,
+        );
+        resultId = existing.id;
+      } else {
+        resultId = await core.addSource(
+          kind: _kind,
+          name: name,
+          address: addr,
+          extraAddresses: backups,
+          rootPath: rootPath,
+          username: _effectiveUsername,
+          password: _effectivePassword,
+        );
+      }
+      if (mounted) {
+        Navigator.of(context).pop(resultId);
+      }
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _saving = false;
+        _statusOk = false;
+        _statusMessage = '$e';
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final isZh = Localizations.localeOf(context).languageCode.startsWith('zh');
+    final colors = context.firaColors;
+    final busy = _saving || _testing || _listingShares;
+
+    return AlertDialog(
+      title: Text(
+        _isEdit
+            ? (isZh ? '编辑媒体源' : 'Edit Source')
+            : (isZh ? '添加网络媒体源' : 'Add Network Source'),
+      ),
+      content: SizedBox(
+        width: 480,
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (!_isEdit) ...[
+                DropdownButtonFormField<String>(
+                  initialValue: _kind,
+                  decoration: InputDecoration(
+                    labelText: isZh ? '协议类型' : 'Protocol',
+                  ),
+                  items: const [
+                    DropdownMenuItem(value: 'smb', child: Text('SMB 2 / 3 (NAS)')),
+                    DropdownMenuItem(
+                      value: 'webdav',
+                      child: Text('WebDAV / OpenList / Alist'),
+                    ),
+                    DropdownMenuItem(value: 'nfs', child: Text('NFS v3')),
+                    DropdownMenuItem(value: 'sftp', child: Text('SFTP (SSH)')),
+                  ],
+                  onChanged: busy
+                      ? null
+                      : (v) {
+                          if (v != null) {
+                            setState(() {
+                              _kind = v;
+                              _shares = const [];
+                              _statusMessage = null;
+                            });
+                          }
+                        },
+                ),
+                const SizedBox(height: FiraSpacing.md),
+              ],
+              TextField(
+                controller: _hostCtrl,
+                enabled: !busy,
+                decoration: InputDecoration(
+                  labelText: _kind == 'smb' || _kind == 'nfs'
+                      ? (isZh ? '服务器 IP 或主机名' : 'Server Host / IP')
+                      : (isZh ? '服务器地址 URL' : 'Server URL'),
+                  hintText: switch (_kind) {
+                    'smb' => '192.168.1.10 或 nas.local',
+                    'nfs' => '192.168.1.10',
+                    'sftp' => 'sftp://192.168.1.10:22/media',
+                    _ => 'https://nas.local:5244/dav',
+                  },
+                ),
+              ),
+              const SizedBox(height: FiraSpacing.sm),
+
+              // 账号密码区放在 SMB 共享选择之前（枚举共享本身需要先登录）
+              if (_kind == 'smb')
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: Text(isZh ? '访客匿名访问' : 'Guest access'),
+                  value: _guest,
+                  onChanged: busy
+                      ? null
+                      : (v) => setState(() {
+                          _guest = v;
+                          if (v) _passCtrl.clear();
+                        }),
+                ),
+              if (_kind != 'nfs' && !(_kind == 'smb' && _guest)) ...[
+                TextField(
+                  controller: _userCtrl,
+                  enabled: !busy,
+                  decoration: InputDecoration(
+                    labelText: isZh ? '用户名（可选）' : 'Username (optional)',
+                  ),
+                ),
+                const SizedBox(height: FiraSpacing.sm),
+                if (_hasSavedCred && !_replacePassword)
+                  ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    leading: Icon(Icons.lock_outline_rounded, color: colors.accent),
+                    title: Text(
+                      isZh ? '密码已加密保存在系统钥匙串' : 'Password saved in OS keychain',
+                      style: Theme.of(context).textTheme.bodySmall,
+                    ),
+                    trailing: TextButton(
+                      onPressed: busy
+                          ? null
+                          : () => setState(() => _replacePassword = true),
+                      child: Text(isZh ? '修改密码' : 'Replace'),
+                    ),
+                  )
+                else
+                  TextField(
+                    controller: _passCtrl,
+                    enabled: !busy,
+                    obscureText: true,
+                    decoration: InputDecoration(
+                      labelText: _hasSavedCred
+                          ? (isZh ? '新密码' : 'New Password')
+                          : (isZh
+                                ? '密码（写入系统钥匙串）'
+                                : 'Password (OS Keychain)'),
+                    ),
+                  ),
+                const SizedBox(height: FiraSpacing.md),
+              ],
+
+              // SMB 共享名 / NFS 导出点选
+              if (_kind == 'smb' || _kind == 'nfs') ...[
+                Row(
+                  children: [
+                    Expanded(
+                      child: TextField(
+                        controller: _shareCtrl,
+                        enabled: !busy,
+                        decoration: InputDecoration(
+                          labelText: _kind == 'smb'
+                              ? (isZh ? '共享文件夹名' : 'SMB Share Name')
+                              : (isZh ? 'NFS 导出路径' : 'NFS Export Path'),
+                          hintText: _kind == 'smb' ? 'media / video' : '/volume1/video',
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: FiraSpacing.sm),
+                    FilledButton.tonalIcon(
+                      onPressed: busy ? null : _fetchShares,
+                      icon: _listingShares
+                          ? const SizedBox(
+                              width: 14,
+                              height: 14,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            )
+                          : const Icon(Icons.manage_search_rounded, size: 18),
+                      label: Text(
+                        _kind == 'smb'
+                            ? (isZh ? '获取共享' : 'Shares')
+                            : (isZh ? '获取导出' : 'Exports'),
+                      ),
+                    ),
+                  ],
+                ),
+                if (_shares.isNotEmpty) ...[
+                  const SizedBox(height: FiraSpacing.sm),
+                  Wrap(
+                    spacing: FiraSpacing.xs,
+                    runSpacing: FiraSpacing.xs,
+                    children: [
+                      for (final share in _shares)
+                        ActionChip(
+                          avatar: const Icon(Icons.folder_shared_rounded, size: 16),
+                          label: Text(
+                            share.comment.isEmpty
+                                ? share.name
+                                : '${share.name} (${share.comment})',
+                          ),
+                          onPressed: () => setState(() {
+                            _shareCtrl.text = share.name;
+                            if (_nameCtrl.text.trim().isEmpty) {
+                              _nameCtrl.text = share.name;
+                            }
+                          }),
+                        ),
+                    ],
+                  ),
+                ],
+                const SizedBox(height: FiraSpacing.md),
+              ],
+
+              // 远端目录逐级浏览（SMB / WebDAV / NFS / SFTP 全支持！）
+              if (_kind != 'local') ...[
+                Row(
+                  children: [
+                    Expanded(
+                      child: TextField(
+                        controller: _rootPathCtrl,
+                        enabled: !busy,
+                        decoration: InputDecoration(
+                          labelText: isZh
+                              ? '子目录路径（留空为根目录）'
+                              : 'Subfolder (optional)',
+                          hintText: 'Movies/4K',
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: FiraSpacing.sm),
+                    OutlinedButton.icon(
+                      onPressed: busy ? null : _browseRemoteFolder,
+                      icon: const Icon(Icons.folder_open_rounded, size: 18),
+                      label: Text(isZh ? '浏览文件夹' : 'Browse'),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: FiraSpacing.sm),
+              ],
+
+              TextField(
+                controller: _nameCtrl,
+                enabled: !busy,
+                decoration: InputDecoration(
+                  labelText: isZh ? '显示名称（可选）' : 'Display Name (optional)',
+                ),
+              ),
+              const SizedBox(height: FiraSpacing.sm),
+
+              ExpansionTile(
+                tilePadding: EdgeInsets.zero,
+                title: Text(
+                  isZh ? '高级：备用/外网故障转移地址' : 'Advanced: Backup / Failover URLs',
+                  style: Theme.of(context).textTheme.bodyMedium,
+                ),
+                children: [
+                  TextField(
+                    controller: _backupAddrCtrl,
+                    enabled: !busy,
+                    minLines: 2,
+                    maxLines: 3,
+                    decoration: InputDecoration(
+                      hintText: isZh
+                          ? '每行一个备用地址（如 Tailscale IP 或公网 WebDAV）'
+                          : 'One backup address per line (e.g. Tailscale / WAN URL)',
+                    ),
+                  ),
+                ],
+              ),
+
+              if (_statusMessage != null) ...[
+                const SizedBox(height: FiraSpacing.sm),
+                Text(
+                  _statusMessage!,
+                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                    color: _statusOk ? colors.cinemaCyan : colors.danger,
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: busy ? null : () => Navigator.of(context).pop(),
+          child: Text(isZh ? '取消' : 'Cancel'),
+        ),
+        if (_kind != 'local')
+          OutlinedButton.icon(
+            onPressed: busy ? null : _testConnection,
+            icon: _testing
+                ? const SizedBox(
+                    width: 14,
+                    height: 14,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                : const Icon(Icons.wifi_tethering_rounded, size: 18),
+            label: Text(isZh ? '测试连接' : 'Test'),
+          ),
+        FilledButton(
+          onPressed: busy ? null : _save,
+          child: Text(
+            _isEdit
+                ? (isZh ? '保存修改' : 'Save')
+                : (isZh ? '添加并扫描' : 'Add & Scan'),
+          ),
+        ),
+      ],
+    );
+  }
+}

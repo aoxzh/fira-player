@@ -90,7 +90,13 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Uint8List dco_decode_list_prim_u_8_strict(dynamic raw);
 
   @protected
+  List<RemoteVideoEntryDto> dco_decode_list_remote_video_entry_dto(dynamic raw);
+
+  @protected
   List<SourceDto> dco_decode_list_source_dto(dynamic raw);
+
+  @protected
+  List<SourceShareDto> dco_decode_list_source_share_dto(dynamic raw);
 
   @protected
   MediaDetailDto dco_decode_media_detail_dto(dynamic raw);
@@ -123,10 +129,19 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   PlaybackTargetDto dco_decode_playback_target_dto(dynamic raw);
 
   @protected
+  RemoteVideoEntryDto dco_decode_remote_video_entry_dto(dynamic raw);
+
+  @protected
   ScanStatsDto dco_decode_scan_stats_dto(dynamic raw);
 
   @protected
   SourceDto dco_decode_source_dto(dynamic raw);
+
+  @protected
+  SourceListingDto dco_decode_source_listing_dto(dynamic raw);
+
+  @protected
+  SourceShareDto dco_decode_source_share_dto(dynamic raw);
 
   @protected
   int dco_decode_u_16(dynamic raw);
@@ -228,7 +243,17 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Uint8List sse_decode_list_prim_u_8_strict(SseDeserializer deserializer);
 
   @protected
+  List<RemoteVideoEntryDto> sse_decode_list_remote_video_entry_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   List<SourceDto> sse_decode_list_source_dto(SseDeserializer deserializer);
+
+  @protected
+  List<SourceShareDto> sse_decode_list_source_share_dto(
+    SseDeserializer deserializer,
+  );
 
   @protected
   MediaDetailDto sse_decode_media_detail_dto(SseDeserializer deserializer);
@@ -263,10 +288,21 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  RemoteVideoEntryDto sse_decode_remote_video_entry_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   ScanStatsDto sse_decode_scan_stats_dto(SseDeserializer deserializer);
 
   @protected
   SourceDto sse_decode_source_dto(SseDeserializer deserializer);
+
+  @protected
+  SourceListingDto sse_decode_source_listing_dto(SseDeserializer deserializer);
+
+  @protected
+  SourceShareDto sse_decode_source_share_dto(SseDeserializer deserializer);
 
   @protected
   int sse_decode_u_16(SseDeserializer deserializer);
@@ -386,8 +422,20 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_remote_video_entry_dto(
+    List<RemoteVideoEntryDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_source_dto(
     List<SourceDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_source_share_dto(
+    List<SourceShareDto> self,
     SseSerializer serializer,
   );
 
@@ -434,10 +482,28 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_remote_video_entry_dto(
+    RemoteVideoEntryDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_scan_stats_dto(ScanStatsDto self, SseSerializer serializer);
 
   @protected
   void sse_encode_source_dto(SourceDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_source_listing_dto(
+    SourceListingDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_source_share_dto(
+    SourceShareDto self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_u_16(int self, SseSerializer serializer);

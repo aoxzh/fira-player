@@ -41,7 +41,18 @@ impl fmt::Debug for TmdbClient {
 
 impl TmdbClient {
     /// 使用官方默认基地址创建 TMDB 客户端。
+    ///
+    /// 当未传入用户凭据时，自动检查编译期可选环境变量 `FIRA_TMDB_API_KEY`（开源开发构建默认为空）。
     pub fn new(api_key: Option<String>) -> Result<Self> {
+        let effective_key = api_key
+            .map(|k| k.trim().to_string())
+            .filter(|k| !k.is_empty())
+            .or_else(|| {
+                option_env!("FIRA_TMDB_API_KEY")
+                    .map(str::trim)
+                    .filter(|k| !k.is_empty())
+                    .map(str::to_string)
+            });
         let client = reqwest::Client::builder()
             .user_agent(crate::bangumi::BANGUMI_USER_AGENT)
             .timeout(Duration::from_secs(12))
@@ -52,7 +63,7 @@ impl TmdbClient {
         Self::with_endpoints(
             DEFAULT_TMDB_API_BASE,
             DEFAULT_TMDB_IMAGE_BASE,
-            api_key,
+            effective_key,
             client,
         )
     }

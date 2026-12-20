@@ -1,4 +1,4 @@
-// 媒体源管理页：本地文件夹、SMB / WebDAV / NFS / SFTP 添加与局域网 NAS 自动发现。
+// 媒体源管理页：本地文件夹、SMB / WebDAV / NFS / SFTP 添加/编辑、局域网发现、远端浏览与扫库自动免 Key 刮削。
 
 import 'package:file_picker/file_picker.dart';
 import 'package:material_ui/material_ui.dart';
@@ -10,6 +10,8 @@ import '../../layout/window_size.dart';
 import '../../theme/theme.dart';
 import '../../widgets/fira_mascot.dart';
 import '../../widgets/tech_badge.dart';
+import 'network_source_dialog.dart';
+import 'remote_folder_picker.dart';
 
 class SourcesPage extends ConsumerStatefulWidget {
   const SourcesPage({super.key});
@@ -20,6 +22,7 @@ class SourcesPage extends ConsumerStatefulWidget {
 
 class _SourcesPageState extends ConsumerState<SourcesPage> {
   bool _discovering = false;
+  bool _autoEnriching = false;
   List<FiraDiscoveredService> _discovered = const [];
   final Set<int> _scanningIds = {};
 
@@ -49,6 +52,7 @@ class _SourcesPageState extends ConsumerState<SourcesPage> {
   }
 
   Future<void> _scanSource(int sourceId) async {
+    final isZh = Localizations.localeOf(context).languageCode.startsWith('zh');
     setState(() => _scanningIds.add(sourceId));
     try {
       final (added, updated) = await ref
@@ -57,14 +61,25 @@ class _SourcesPageState extends ConsumerState<SourcesPage> {
       ref.read(libraryRefreshTickProvider.notifier).bump();
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Scan complete: +$added / ~$updated')),
+          SnackBar(
+            content: Text(
+              isZh
+                  ? '扫描完成：新增 $added，更新 $updated'
+                  : 'Scan complete: +$added / ~$updated',
+            ),
+          ),
         );
+      }
+      if (mounted && ref.read(autoEnrichAfterScanProvider)) {
+        await _runAutoEnrich();
       }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text('Scan failed: $e')));
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(isZh ? '扫描失败：$e' : 'Scan failed: $e'),
+          ),
+        );
       }
     } finally {
       if (mounted) {
@@ -73,117 +88,51 @@ class _SourcesPageState extends ConsumerState<SourcesPage> {
     }
   }
 
-  Future<void> _openNetworkSourceDialog({FiraDiscoveredService? prefill}) async {
-    String kind = prefill?.kind == 'webdavs' || prefill?.kind == 'webdav'
-        ? 'webdav'
-        : 'smb';
-    final nameCtrl = TextEditingController(text: prefill?.name ?? '');
-    final defaultAddr = prefill == null
-        ? ''
-        : (kind == 'webdav'
-              ? 'http://${prefill.host}:${prefill.port}${prefill.path ?? "/"}'
-              : 'smb://${prefill.host}/media');
-    final addrCtrl = TextEditingController(text: defaultAddr);
-    final userCtrl = TextEditingController();
-    final passCtrl = TextEditingController();
-
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setLocal) => AlertDialog(
-          title: Text(AppLocalizations.of(ctx).sourcesNetworkShare),
-          content: SizedBox(
-            width: 420,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                DropdownButtonFormField<String>(
-                  initialValue: kind,
-                  items: const [
-                    DropdownMenuItem(value: 'smb', child: Text('SMB 2/3')),
-                    DropdownMenuItem(
-                      value: 'webdav',
-                      child: Text('WebDAV / OpenList / Alist'),
-                    ),
-                    DropdownMenuItem(value: 'nfs', child: Text('NFS v3')),
-                    DropdownMenuItem(value: 'sftp', child: Text('SFTP')),
-                  ],
-                  onChanged: (v) {
-                    if (v != null) setLocal(() => kind = v);
-                  },
-                ),
-                const SizedBox(height: FiraSpacing.md),
-                TextField(
-                  controller: nameCtrl,
-                  decoration: const InputDecoration(labelText: 'Name'),
-                ),
-                const SizedBox(height: FiraSpacing.sm),
-                TextField(
-                  controller: addrCtrl,
-                  decoration: const InputDecoration(
-                    labelText: 'Address (smb://host/share or https://...)',
-                  ),
-                ),
-                const SizedBox(height: FiraSpacing.sm),
-                TextField(
-                  controller: userCtrl,
-                  decoration: const InputDecoration(
-                    labelText: 'Username (optional)',
-                  ),
-                ),
-                const SizedBox(height: FiraSpacing.sm),
-                TextField(
-                  controller: passCtrl,
-                  obscureText: true,
-                  decoration: const InputDecoration(
-                    labelText: 'Password (stored in OS Keychain)',
-                  ),
-                ),
-              ],
+  Future<void> _runAutoEnrich() async {
+    if (_autoEnriching) return;
+    final isZh = Localizations.localeOf(context).languageCode.startsWith('zh');
+    setState(() => _autoEnriching = true);
+    try {
+      final stats = await ref.read(firaCoreProvider).enrichLibrary();
+      ref.read(libraryRefreshTickProvider.notifier).bump();
+      if (mounted && stats.processed > 0) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              isZh
+                  ? '免 Key 自动刮削完成：匹配 ${stats.autoApplied}，待确认 ${stats.pendingReview}'
+                  : 'Auto-enriched: ${stats.autoApplied} matched, ${stats.pendingReview} pending',
             ),
           ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(ctx).pop(false),
-              child: const Text('Cancel'),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.of(ctx).pop(true),
-              child: const Text('Add'),
-            ),
-          ],
-        ),
-      ),
-    );
-
-    if (confirmed == true && addrCtrl.text.trim().isNotEmpty) {
-      final id = await ref
-          .read(firaCoreProvider)
-          .addSource(
-            kind: kind,
-            name: nameCtrl.text.trim().isEmpty
-                ? addrCtrl.text.trim()
-                : nameCtrl.text.trim(),
-            address: addrCtrl.text.trim(),
-            username: userCtrl.text.trim().isEmpty
-                ? null
-                : userCtrl.text.trim(),
-            password: passCtrl.text.isEmpty ? null : passCtrl.text,
-          );
-      ref.read(libraryRefreshTickProvider.notifier).bump();
-      if (id != null) {
-        await _scanSource(id);
+        );
       }
+    } catch (_) {
+      // 离线环境下静默跳过，不干扰扫库结果
+    } finally {
+      if (mounted) setState(() => _autoEnriching = false);
     }
-    nameCtrl.dispose();
-    addrCtrl.dispose();
-    userCtrl.dispose();
-    passCtrl.dispose();
+  }
+
+  Future<void> _openNetworkDialog({
+    FiraDiscoveredService? prefill,
+    FiraSource? existing,
+  }) async {
+    final savedId = await showNetworkSourceDialog(
+      context,
+      prefill: prefill,
+      existing: existing,
+    );
+    if (savedId == null || !mounted) return;
+    ref.read(libraryRefreshTickProvider.notifier).bump();
+    if (existing == null) {
+      await _scanSource(savedId);
+    }
   }
 
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
+    final isZh = Localizations.localeOf(context).languageCode.startsWith('zh');
     final colors = context.firaColors;
     final gutter = context.widthClass >= WindowWidthClass.expanded
         ? FiraSpacing.pageGutterDesktop
@@ -204,11 +153,31 @@ class _SourcesPageState extends ConsumerState<SourcesPage> {
           crossAxisAlignment: WrapCrossAlignment.center,
           alignment: WrapAlignment.spaceBetween,
           children: [
-            Text(
-              l10n.sourcesTitle,
-              style: Theme.of(
-                context,
-              ).textTheme.headlineMedium?.copyWith(fontWeight: FontWeight.w700),
+            Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  l10n.sourcesTitle,
+                  style: Theme.of(context).textTheme.headlineMedium?.copyWith(
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                if (_autoEnriching) ...[
+                  const SizedBox(width: FiraSpacing.md),
+                  const SizedBox(
+                    width: 16,
+                    height: 16,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  ),
+                  const SizedBox(width: FiraSpacing.xs),
+                  Text(
+                    isZh ? '正在免 Key 自动刮削海报…' : 'Auto-enriching artwork…',
+                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                      color: colors.flameGold,
+                    ),
+                  ),
+                ],
+              ],
             ),
             Wrap(
               spacing: FiraSpacing.sm,
@@ -220,7 +189,7 @@ class _SourcesPageState extends ConsumerState<SourcesPage> {
                   label: Text(l10n.sourcesLocalFolder),
                 ),
                 OutlinedButton.icon(
-                  onPressed: () => _openNetworkSourceDialog(),
+                  onPressed: () => _openNetworkDialog(),
                   icon: const Icon(Icons.dns_outlined),
                   label: Text(l10n.sourcesNetworkShare),
                 ),
@@ -247,9 +216,11 @@ class _SourcesPageState extends ConsumerState<SourcesPage> {
                   ListTile(
                     leading: Icon(Icons.storage_rounded, color: colors.accent),
                     title: Text(svc.name),
-                    subtitle: Text('${svc.kind.toUpperCase()} · ${svc.host}:${svc.port}'),
+                    subtitle: Text(
+                      '${svc.kind.toUpperCase()} · ${svc.host}:${svc.port}',
+                    ),
                     trailing: FilledButton.tonal(
-                      onPressed: () => _openNetworkSourceDialog(prefill: svc),
+                      onPressed: () => _openNetworkDialog(prefill: svc),
                       child: Text(l10n.actionAddSource),
                     ),
                   ),
@@ -300,16 +271,36 @@ class _SourcesPageState extends ConsumerState<SourcesPage> {
                             label: src.kind.toUpperCase(),
                             tone: TechBadgeTone.cyan,
                           ),
+                          if (src.rootPath.isNotEmpty) ...[
+                            const SizedBox(width: FiraSpacing.xs),
+                            TechBadge(
+                              label: '/${src.rootPath}',
+                              tone: TechBadgeTone.gold,
+                            ),
+                          ],
                         ],
                       ),
                       subtitle: Text(
-                        src.addresses.join(', '),
+                        src.addresses.join(' · '),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                       ),
                       trailing: Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
+                          IconButton(
+                            tooltip: isZh ? '浏览文件并直接播放' : 'Browse & Play',
+                            onPressed: () =>
+                                showSavedSourceBrowser(context, source: src),
+                            icon: const Icon(Icons.folder_open_outlined),
+                          ),
+                          if (src.kind != 'local')
+                            IconButton(
+                              tooltip: isZh ? '编辑源配置' : 'Edit Source',
+                              onPressed: () =>
+                                  _openNetworkDialog(existing: src),
+                              icon: const Icon(Icons.edit_outlined),
+                            ),
                           IconButton(
                             tooltip: l10n.actionScan,
                             onPressed: _scanningIds.contains(src.id)
@@ -326,6 +317,7 @@ class _SourcesPageState extends ConsumerState<SourcesPage> {
                                 : const Icon(Icons.refresh_rounded),
                           ),
                           IconButton(
+                            tooltip: isZh ? '删除源' : 'Delete Source',
                             onPressed: () async {
                               await ref
                                   .read(firaCoreProvider)

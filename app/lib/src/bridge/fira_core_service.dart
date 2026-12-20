@@ -21,6 +21,8 @@ class FiraSource {
     required this.name,
     required this.addresses,
     required this.rootPath,
+    this.username,
+    this.credentialRef,
     required this.enabled,
     this.lastScannedAt,
     this.lastScanError,
@@ -31,9 +33,14 @@ class FiraSource {
   final String name;
   final List<String> addresses;
   final String rootPath;
+  final String? username;
+  final String? credentialRef;
   final bool enabled;
   final int? lastScannedAt;
   final String? lastScanError;
+
+  bool get hasSavedCredential =>
+      credentialRef != null && credentialRef!.trim().isNotEmpty;
 
   factory FiraSource.fromDto(rust_api.SourceDto dto) => FiraSource(
     id: dto.id,
@@ -41,10 +48,72 @@ class FiraSource {
     name: dto.name,
     addresses: dto.addresses,
     rootPath: dto.rootPath,
+    username: dto.username,
+    credentialRef: dto.credentialRef,
     enabled: dto.enabled,
     lastScannedAt: dto.lastScannedAt,
     lastScanError: dto.lastScanError,
   );
+}
+
+/// 服务器共享 / 导出条目（SMB 共享名或 NFS 导出路径）。
+class FiraSourceShare {
+  const FiraSourceShare({required this.name, this.comment = ''});
+
+  final String name;
+  final String comment;
+
+  factory FiraSourceShare.fromDto(rust_api.SourceShareDto dto) =>
+      FiraSourceShare(name: dto.name, comment: dto.comment);
+}
+
+/// 远端目录浏览里的单条视频文件。
+class FiraRemoteVideoEntry {
+  const FiraRemoteVideoEntry({
+    required this.name,
+    required this.path,
+    required this.size,
+    required this.mtimeMs,
+    required this.imported,
+  });
+
+  final String name;
+  final String path;
+  final int size;
+  final int mtimeMs;
+  final bool imported;
+
+  factory FiraRemoteVideoEntry.fromDto(rust_api.RemoteVideoEntryDto dto) =>
+      FiraRemoteVideoEntry(
+        name: dto.name,
+        path: dto.path,
+        size: dto.size.toInt(),
+        mtimeMs: dto.mtimeMs,
+        imported: dto.imported,
+      );
+}
+
+/// 远端一层目录浏览结果。
+class FiraSourceListing {
+  const FiraSourceListing({
+    this.folders = const [],
+    this.videoFiles = 0,
+    this.files = const [],
+    this.importedFolders = const [],
+  });
+
+  final List<String> folders;
+  final int videoFiles;
+  final List<FiraRemoteVideoEntry> files;
+  final List<String> importedFolders;
+
+  factory FiraSourceListing.fromDto(rust_api.SourceListingDto dto) =>
+      FiraSourceListing(
+        folders: dto.folders,
+        videoFiles: dto.videoFiles,
+        files: dto.files.map(FiraRemoteVideoEntry.fromDto).toList(),
+        importedFolders: dto.importedFolders,
+      );
 }
 
 /// 局域网发现的 NAS 服务。
@@ -441,6 +510,7 @@ class FiraCoreService {
     required String kind,
     required String name,
     required String address,
+    List<String> extraAddresses = const [],
     String rootPath = '',
     String? username,
     String? password,
@@ -452,6 +522,20 @@ class FiraCoreService {
       credRef = 'src_${DateTime.now().microsecondsSinceEpoch}';
       await rust_api.setCredential(credentialRef: credRef, secret: password);
     }
+    final allAddresses = [
+      address,
+      ...extraAddresses.map((e) => e.trim()).where((e) => e.isNotEmpty),
+    ];
+    if (allAddresses.length > 1) {
+      return rust_api.addSourceWithAddresses(
+        kind: kind,
+        name: name,
+        addresses: allAddresses,
+        rootPath: rootPath,
+        username: username,
+        credentialRef: credRef,
+      );
+    }
     return rust_api.addSource(
       kind: kind,
       name: name,
@@ -460,6 +544,140 @@ class FiraCoreService {
       username: username,
       credentialRef: credRef,
     );
+  }
+
+  Future<void> updateSource({
+    required int sourceId,
+    required String kind,
+    required String name,
+    required List<String> addresses,
+    String rootPath = '',
+    String? username,
+    String? existingCredentialRef,
+    String? newPassword,
+    bool clearPassword = false,
+  }) async {
+    await ensureInitialized();
+    if (!_nativeAvailable) return;
+    String? credRef = existingCredentialRef;
+    if (clearPassword) {
+      if (credRef != null && credRef.isNotEmpty) {
+        await rust_api.deleteCredential(credentialRef: credRef);
+      }
+      credRef = null;
+    } else if (newPassword != null && newPassword.isNotEmpty) {
+      credRef = (credRef != null && credRef.isNotEmpty)
+          ? credRef
+          : 'src_${DateTime.now().microsecondsSinceEpoch}';
+      await rust_api.setCredential(credentialRef: credRef, secret: newPassword);
+    }
+    await rust_api.updateSource(
+      sourceId: sourceId,
+      kind: kind,
+      name: name,
+      addresses: addresses,
+      rootPath: rootPath,
+      username: username,
+      credentialRef: credRef,
+    );
+  }
+
+  Future<void> testSource({
+    required String kind,
+    required String address,
+    String rootPath = '',
+    String? username,
+    String? password,
+    String? credentialRef,
+  }) async {
+    await ensureInitialized();
+    if (!_nativeAvailable) return;
+    await rust_api.testSource(
+      kind: kind,
+      address: address,
+      rootPath: rootPath,
+      username: username,
+      password: password,
+      credentialRef: credentialRef,
+    );
+  }
+
+  Future<List<FiraSourceShare>> listShares({
+    required String kind,
+    required String address,
+    String? username,
+    String? password,
+    String? credentialRef,
+  }) async {
+    await ensureInitialized();
+    if (!_nativeAvailable) return const [];
+    final dtos = await rust_api.listShares(
+      kind: kind,
+      address: address,
+      username: username,
+      password: password,
+      credentialRef: credentialRef,
+    );
+    return dtos.map(FiraSourceShare.fromDto).toList();
+  }
+
+  Future<FiraSourceListing> browseSource({
+    required String kind,
+    required String address,
+    String path = '',
+    String? username,
+    String? password,
+    String? credentialRef,
+  }) async {
+    await ensureInitialized();
+    if (!_nativeAvailable) return const FiraSourceListing();
+    final dto = await rust_api.browseSource(
+      kind: kind,
+      address: address,
+      path: path,
+      username: username,
+      password: password,
+      credentialRef: credentialRef,
+    );
+    return FiraSourceListing.fromDto(dto);
+  }
+
+  Future<FiraSourceListing> browseSavedSource(
+    int sourceId, {
+    String path = '',
+  }) async {
+    await ensureInitialized();
+    if (!_nativeAvailable) return const FiraSourceListing();
+    final dto = await rust_api.browseSavedSource(
+      sourceId: sourceId,
+      path: path,
+    );
+    return FiraSourceListing.fromDto(dto);
+  }
+
+  Future<FiraPlaybackTarget?> resolveRemoteFilePlayback(
+    int sourceId,
+    String relPath,
+  ) async {
+    await ensureInitialized();
+    if (!_nativeAvailable) return null;
+    final dto = await rust_api.resolveRemoteFilePlayback(
+      sourceId: sourceId,
+      relPath: relPath,
+    );
+    return FiraPlaybackTarget.fromDto(dto);
+  }
+
+  Future<String?> getSetting(String key) async {
+    await ensureInitialized();
+    if (!_nativeAvailable) return null;
+    return rust_api.getSetting(key: key);
+  }
+
+  Future<void> setSetting(String key, String value) async {
+    await ensureInitialized();
+    if (!_nativeAvailable) return;
+    await rust_api.setSetting(key: key, value: value);
   }
 
   Future<void> deleteSource(int sourceId) async {
@@ -666,3 +884,39 @@ final enrichCandidatesProvider = FutureProvider<List<FiraEnrichCandidate>>((
   ref.watch(libraryRefreshTickProvider);
   return ref.read(firaCoreProvider).listEnrichCandidates();
 });
+
+/// 扫库后是否自动免 Key 联网刮削（默认开启，并持久化到 SQLite setting 表）。
+final autoEnrichAfterScanProvider =
+    NotifierProvider<AutoEnrichAfterScanNotifier, bool>(
+      AutoEnrichAfterScanNotifier.new,
+    );
+
+class AutoEnrichAfterScanNotifier extends Notifier<bool> {
+  static const String _key = 'enrich.auto_after_scan';
+  bool _loaded = false;
+
+  @override
+  bool build() {
+    if (!_loaded) {
+      _loaded = true;
+      unawaited(_hydrate());
+    }
+    return true;
+  }
+
+  Future<void> _hydrate() async {
+    final saved = await ref.read(firaCoreProvider).getSetting(_key);
+    if (saved == 'false' || saved == '0') {
+      state = false;
+    } else if (saved == 'true' || saved == '1') {
+      state = true;
+    }
+  }
+
+  Future<void> set(bool enabled) async {
+    state = enabled;
+    await ref
+        .read(firaCoreProvider)
+        .setSetting(_key, enabled ? 'true' : 'false');
+  }
+}

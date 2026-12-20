@@ -28,6 +28,12 @@ void main() {
     await tester.tap(find.text('English'));
     await tester.pumpAndSettle();
     expect(find.text('Appearance'), findsOneWidget);
+    await tester.scrollUntilVisible(
+      find.text('Playback Engine'),
+      300,
+      scrollable: find.byType(Scrollable).last,
+    );
+    expect(find.text('Metadata & Scraping (Zero-Key)'), findsOneWidget);
     expect(find.text('Playback Engine'), findsOneWidget);
   });
 }

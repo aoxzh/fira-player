@@ -102,6 +102,15 @@ class _FiraAppShellState extends ConsumerState<FiraAppShell> {
             ),
           );
         }
+        if (mounted && ref.read(autoEnrichAfterScanProvider)) {
+          unawaited(
+            core.enrichLibrary().then((_) {
+              if (mounted) {
+                ref.read(libraryRefreshTickProvider.notifier).bump();
+              }
+            }),
+          );
+        }
       }
     }
   }

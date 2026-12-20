@@ -98,6 +98,7 @@ class SettingsPage extends ConsumerWidget {
         const FiraEnrichConfigStatus();
     final pendingCount =
         ref.watch(enrichCandidatesProvider).value?.length ?? 0;
+    final autoEnrich = ref.watch(autoEnrichAfterScanProvider);
 
     final gutter = context.widthClass >= WindowWidthClass.expanded
         ? FiraSpacing.pageGutterDesktop
@@ -273,7 +274,7 @@ class SettingsPage extends ConsumerWidget {
                     Icon(Icons.auto_awesome_rounded, color: colors.flameGold),
                     const SizedBox(width: FiraSpacing.sm),
                     Text(
-                      isZh ? '元数据刮削（TMDB / Bangumi）' : 'Metadata & Scraping',
+                      isZh ? '元数据刮削（免 Key 开箱可用）' : 'Metadata & Scraping (Zero-Key)',
                       style: Theme.of(context).textTheme.titleMedium?.copyWith(
                         fontWeight: FontWeight.w700,
                       ),
@@ -283,13 +284,28 @@ class SettingsPage extends ConsumerWidget {
                 const SizedBox(height: FiraSpacing.xs),
                 Text(
                   isZh
-                      ? '本地 NFO 优先；在线分级并发刮削支持 TMDB（v3 Key / v4 Token）与 Bangumi 番剧，海报自动转码本地 WebP 缓存。'
-                      : 'Local NFO first; tiered TMDB & Bangumi scraping with local WebP artwork cache.',
+                      ? '无需任何 API Key 即可开箱自动刮削：本地 NFO 优先，自动串联 Apple iTunes、TVMaze、Bangumi、AniList 与 IMDb 五大免费公开源，海报转码本地 WebP 缓存。填写个人 TMDB Key 可进一步增强。'
+                      : 'Works out of the box with zero API keys via Apple iTunes, TVMaze, Bangumi, AniList & IMDb. Optional TMDB key adds even richer artwork.',
                   style: Theme.of(context).textTheme.bodySmall?.copyWith(
                     color: colors.onSurfaceVariant,
                   ),
                 ),
-                const SizedBox(height: FiraSpacing.md),
+                const SizedBox(height: FiraSpacing.sm),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: Text(
+                    isZh ? '扫库后自动免 Key 联网刮削' : 'Auto-scrape metadata after scan',
+                  ),
+                  subtitle: Text(
+                    isZh
+                        ? '添加本地文件夹或 NAS 媒体源后自动补全海报、剧照与简介'
+                        : 'Automatically fetch posters & synopses for newly scanned items',
+                  ),
+                  value: autoEnrich,
+                  onChanged: (v) =>
+                      ref.read(autoEnrichAfterScanProvider.notifier).set(v),
+                ),
+                const SizedBox(height: FiraSpacing.sm),
                 Wrap(
                   spacing: FiraSpacing.sm,
                   runSpacing: FiraSpacing.sm,
@@ -298,7 +314,9 @@ class SettingsPage extends ConsumerWidget {
                       onPressed: () => _promptSecretDialog(
                         context,
                         ref,
-                        title: isZh ? '配置 TMDB API Key' : 'Configure TMDB Key',
+                        title: isZh
+                            ? '配置 TMDB Key（可选增强）'
+                            : 'TMDB Key (Optional Boost)',
                         hint: 'v3 API Key / v4 Bearer Token',
                         hasExisting: enrichStatus.hasTmdbKey,
                         onSave: (s) => core.setTmdbApiKey(s),
@@ -311,8 +329,8 @@ class SettingsPage extends ConsumerWidget {
                       ),
                       label: Text(
                         enrichStatus.hasTmdbKey
-                            ? (isZh ? 'TMDB 已配置' : 'TMDB Configured')
-                            : (isZh ? '设置 TMDB Key' : 'Set TMDB Key'),
+                            ? (isZh ? 'TMDB 已配置（可选）' : 'TMDB Configured')
+                            : (isZh ? 'TMDB Key（可选增强）' : 'TMDB Key (Optional)'),
                       ),
                     ),
                     OutlinedButton.icon(

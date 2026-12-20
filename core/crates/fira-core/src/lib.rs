@@ -6,6 +6,7 @@
 
 pub mod discovery;
 pub mod enrich;
+pub mod source_browse;
 pub mod stream_proxy;
 
 pub use discovery::{DiscoveredKind, DiscoveredService, DiscoveryProtocol};
@@ -14,9 +15,12 @@ pub use fira_library::{
     EnrichApplyPayload, EnrichCandidateInput, EnrichCandidateRecord, IngestStats, Library,
     MediaItemDetail, SourceRecord,
 };
+pub use fira_vfs::ShareInfo;
+pub use source_browse::{SourceListing, SourceVideoEntry};
 pub use stream_proxy::LoopbackStreamProxy;
 
-use fira_scanner::ScanOptions;
+use fira_enrich::{ArtworkCache, ArtworkKind};
+use fira_scanner::{ScanOptions, ScannedVideo};
 use fira_types::*;
 use fira_vfs::{Vfs, VfsPath};
 use std::collections::HashMap;
@@ -24,6 +28,12 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, RwLock};
 use std::time::Duration;
 use tokio::sync::broadcast;
+
+/// 远端试连 / 共享枚举 / 目录浏览统一超时（20 秒）。
+const REMOTE_OP_TIMEOUT: Duration = Duration::from_secs(20);
+
+/// 从 NAS 远端侧车读取并转码缓存到本地的最大单张图片大小（8 MiB）。
+const MAX_SIDECAR_ARTWORK_BYTES: u64 = 8 * 1024 * 1024;
 
 /// 系统钥匙串凭据存储抽象：明文密钥仅留在系统钥匙串中，核心层按引用读取。
 pub trait CredentialStore: Send + Sync {
@@ -96,14 +106,185 @@ impl FiraCore {
 
     /// 新增媒体源。
     pub async fn add_source(&self, config: SourceConfig) -> Result<SourceId> {
-        if config.addresses.is_empty() {
-            return Err(FiraError::invalid("source must have at least one address"));
-        }
+        validate_source_config(&config)?;
         let id = self.library.add_source(config).await?;
         let _ = self.events.send(CoreEvent::LibraryChanged {
             scope: LibraryScope::Sources,
         });
         Ok(id)
+    }
+
+    /// 修改已保存媒体源（`config.id` 必须存在），并驱逐旧 VFS 连接缓存以便按新配置重连。
+    pub async fn update_source(&self, config: SourceConfig) -> Result<()> {
+        let id = config
+            .id
+            .ok_or_else(|| FiraError::invalid("update_source requires a source id"))?;
+        validate_source_config(&config)?;
+        self.library.update_source(config).await?;
+        if let Ok(mut cache) = self.vfs_cache.write() {
+            cache.remove(&id);
+        }
+        let _ = self.events.send(CoreEvent::LibraryChanged {
+            scope: LibraryScope::Sources,
+        });
+        Ok(())
+    }
+
+    /// 试连未保存或待编辑的媒体源配置（列出 `root_path`，带 20 秒超时）。
+    ///
+    /// 若提供 `ephemeral_password` 则优先使用该临时密码，否则按 `config.credential_ref`
+    /// 从钥匙串读取。
+    pub async fn test_source(
+        &self,
+        config: SourceConfig,
+        ephemeral_password: Option<String>,
+    ) -> Result<()> {
+        validate_source_addresses(&config)?;
+        let password = self.resolve_password(&config, ephemeral_password);
+        let dir = VfsPath::parse(&config.root_path).unwrap_or_else(VfsPath::root);
+        let probe = async move {
+            let vfs = fira_vfs::open(&config, password)?;
+            vfs.list_dir(&dir).await.map(|_| ())
+        };
+        tokio::time::timeout(REMOTE_OP_TIMEOUT, probe)
+            .await
+            .map_err(|_| FiraError::new(ErrorCode::Network, "source test timed out"))?
+    }
+
+    /// 枚举服务器上的 SMB 共享或 NFS 导出（支持未保存配置 + 临时密码，带 20 秒超时）。
+    pub async fn list_shares(
+        &self,
+        config: SourceConfig,
+        ephemeral_password: Option<String>,
+    ) -> Result<Vec<ShareInfo>> {
+        validate_source_addresses(&config)?;
+        let password = self.resolve_password(&config, ephemeral_password);
+        tokio::time::timeout(REMOTE_OP_TIMEOUT, fira_vfs::list_shares(&config, password))
+            .await
+            .map_err(|_| FiraError::new(ErrorCode::Network, "listing shares timed out"))?
+    }
+
+    /// 浏览未保存媒体源配置下的指定子目录（添加 SMB / WebDAV / NFS / SFTP 时选目录用，带 20 秒超时）。
+    pub async fn browse_source(
+        &self,
+        config: SourceConfig,
+        path: &str,
+        ephemeral_password: Option<String>,
+    ) -> Result<SourceListing> {
+        validate_source_addresses(&config)?;
+        if !config.kind.is_filesystem() {
+            return Err(FiraError::unsupported(
+                "only filesystem sources can be browsed",
+            ));
+        }
+        let dir = VfsPath::parse(path)
+            .ok_or_else(|| FiraError::invalid("browse path must not contain .."))?;
+        let password = self.resolve_password(&config, ephemeral_password);
+        let probe = async move {
+            let vfs = fira_vfs::open(&config, password)?;
+            vfs.list_dir(&dir).await
+        };
+        let entries = tokio::time::timeout(REMOTE_OP_TIMEOUT, probe)
+            .await
+            .map_err(|_| FiraError::new(ErrorCode::Network, "browse timed out"))??;
+        Ok(SourceListing::from_entries(entries))
+    }
+
+    /// 浏览已保存媒体源的指定目录：复用 VFS 连接缓存并标注已入库文件与子目录（带 20 秒超时）。
+    pub async fn browse_saved_source(
+        &self,
+        source_id: SourceId,
+        path: &str,
+    ) -> Result<SourceListing> {
+        let record = self.library.get_source(source_id).await?;
+        if !record.config.kind.is_filesystem() {
+            return Err(FiraError::unsupported(
+                "only filesystem sources can be browsed",
+            ));
+        }
+        let dir = VfsPath::parse(path)
+            .ok_or_else(|| FiraError::invalid("browse path must not contain .."))?;
+        let vfs = self.vfs_for_source(&record.config)?;
+        let entries = tokio::time::timeout(REMOTE_OP_TIMEOUT, vfs.list_dir(&dir))
+            .await
+            .map_err(|_| FiraError::new(ErrorCode::Network, "browse timed out"))??;
+        let (imported_files, imported_folders) = self
+            .library
+            .imported_in_dir(source_id, dir.as_str())
+            .await
+            .unwrap_or_default();
+        Ok(SourceListing::from_entries_with_imported(
+            entries,
+            &imported_files,
+            &imported_folders,
+        ))
+    }
+
+    /// 直接解析已保存媒体源内任意视频文件的播放目标（免扫库即时串流）：
+    /// - 本地源直传绝对路径；
+    /// - 网络源注册到 `127.0.0.1` 回环 Range 代理，返回 `item_id = MediaItemId(0)` 与
+    ///   `item_uid = "remote:<source_id>:<rel_path>"`。
+    pub async fn resolve_remote_file_playback(
+        &self,
+        source_id: SourceId,
+        rel_path: &str,
+    ) -> Result<PlaybackTarget> {
+        let source = self.library.get_source(source_id).await?;
+        if !source.config.kind.is_filesystem() {
+            return Err(FiraError::unsupported(
+                "only filesystem sources support direct file playback",
+            ));
+        }
+        let vpath = VfsPath::parse(rel_path)
+            .filter(|p| !p.is_root())
+            .ok_or_else(|| FiraError::invalid("invalid remote file path"))?;
+
+        let (uri, via_proxy, size_bytes) = if source.config.kind == SourceKind::Local {
+            let base = source
+                .config
+                .addresses
+                .first()
+                .ok_or_else(|| FiraError::invalid("local source missing root folder"))?;
+            let full = join_local_path(base, vpath.as_str());
+            let size = std::fs::metadata(&full).map(|m| m.len()).unwrap_or(0);
+            (full, false, size)
+        } else {
+            let vfs = self.vfs_for_source(&source.config)?;
+            let meta = tokio::time::timeout(REMOTE_OP_TIMEOUT, vfs.stat(&vpath))
+                .await
+                .map_err(|_| FiraError::new(ErrorCode::Network, "remote file stat timed out"))??;
+            let url = self
+                .proxy
+                .register_video(vfs, vpath.clone(), Some(meta.size))
+                .await?;
+            (url, true, meta.size)
+        };
+
+        let file_name = vpath.file_name().unwrap_or(vpath.as_str());
+        let title = file_name
+            .rsplit_once('.')
+            .map(|(stem, _)| stem)
+            .filter(|s| !s.is_empty())
+            .unwrap_or(file_name)
+            .to_string();
+        let container = vpath
+            .extension()
+            .map(str::to_ascii_lowercase)
+            .unwrap_or_default();
+
+        Ok(PlaybackTarget {
+            item_id: MediaItemId(0),
+            item_uid: format!("remote:{}:{}", source_id.0, vpath.as_str()),
+            title,
+            subtitle: Some(source.config.name),
+            uri,
+            via_proxy,
+            container,
+            size_bytes,
+            resume_position_ms: 0,
+            duration_ms: 0,
+            external_subtitles: Vec::new(),
+        })
     }
 
     /// 删除媒体源并释放其 VFS 缓存。
@@ -147,7 +328,7 @@ impl FiraCore {
             probe_headers,
             read_nfo: true,
         };
-        let videos = match fira_scanner::scan_directory(vfs.as_ref(), &root, &options).await {
+        let mut videos = match fira_scanner::scan_directory(vfs.as_ref(), &root, &options).await {
             Ok(v) => v,
             Err(err) => {
                 let _ = self
@@ -163,6 +344,10 @@ impl FiraCore {
             }
         };
 
+        let resolved_artwork = self
+            .prepare_sidecar_artwork(&record.config, vfs.as_ref(), &mut videos)
+            .await;
+
         let total = videos.len() as u64;
         let _ = self.events.send(CoreEvent::ScanProgress {
             source_id,
@@ -173,7 +358,7 @@ impl FiraCore {
 
         let stats = self
             .library
-            .ingest_scanned_videos(source_id, videos)
+            .ingest_scanned_videos_with_artwork(source_id, videos, resolved_artwork)
             .await?;
         self.library.mark_source_scanned(source_id, None).await?;
 
@@ -288,6 +473,105 @@ impl FiraCore {
         })
     }
 
+    async fn prepare_sidecar_artwork(
+        &self,
+        config: &SourceConfig,
+        vfs: &dyn Vfs,
+        videos: &mut [ScannedVideo],
+    ) -> HashMap<String, String> {
+        let mut resolved = HashMap::new();
+
+        if config.kind == SourceKind::Local {
+            let Some(base) = config.addresses.first() else {
+                return resolved;
+            };
+            for video in videos.iter() {
+                if let Some(ref p) = video.sidecar_poster {
+                    let raw = p.as_str();
+                    if !Path::new(raw).is_absolute() {
+                        resolved.insert(raw.to_string(), join_local_path(base, raw));
+                    }
+                }
+                if let Some(ref p) = video.sidecar_backdrop {
+                    let raw = p.as_str();
+                    if !Path::new(raw).is_absolute() {
+                        resolved.insert(raw.to_string(), join_local_path(base, raw));
+                    }
+                }
+            }
+            return resolved;
+        }
+
+        let artwork = match ArtworkCache::new(self.data_dir.join("artwork")) {
+            Ok(cache) => cache,
+            Err(err) => {
+                tracing::warn!(
+                    target: "fira_core",
+                    error = %err,
+                    "failed to initialize artwork cache for remote sidecars"
+                );
+                for video in videos.iter_mut() {
+                    video.sidecar_poster = None;
+                    video.sidecar_backdrop = None;
+                }
+                return resolved;
+            }
+        };
+
+        let mut dedup: HashMap<(ArtworkKind, String), Option<String>> = HashMap::new();
+        for video in videos.iter_mut() {
+            if let Some(ref vpath) = video.sidecar_poster {
+                let key = (ArtworkKind::Poster, vpath.as_str().to_string());
+                let cached = if let Some(existing) = dedup.get(&key) {
+                    existing.clone()
+                } else {
+                    let stored =
+                        cache_remote_sidecar(vfs, &artwork, ArtworkKind::Poster, vpath).await;
+                    dedup.insert(key, stored.clone());
+                    stored
+                };
+                if let Some(local_path) = cached {
+                    resolved.insert(vpath.as_str().to_string(), local_path);
+                } else {
+                    video.sidecar_poster = None;
+                }
+            }
+
+            if let Some(ref vpath) = video.sidecar_backdrop {
+                let key = (ArtworkKind::Backdrop, vpath.as_str().to_string());
+                let cached = if let Some(existing) = dedup.get(&key) {
+                    existing.clone()
+                } else {
+                    let stored =
+                        cache_remote_sidecar(vfs, &artwork, ArtworkKind::Backdrop, vpath).await;
+                    dedup.insert(key, stored.clone());
+                    stored
+                };
+                if let Some(local_path) = cached {
+                    resolved.insert(vpath.as_str().to_string(), local_path);
+                } else {
+                    video.sidecar_backdrop = None;
+                }
+            }
+        }
+
+        resolved
+    }
+
+    fn resolve_password(
+        &self,
+        config: &SourceConfig,
+        ephemeral_password: Option<String>,
+    ) -> Option<String> {
+        if let Some(pwd) = ephemeral_password.filter(|p| !p.is_empty()) {
+            return Some(pwd);
+        }
+        match (&config.credential_ref, &self.credentials) {
+            (Some(cref), Some(store)) if !cref.trim().is_empty() => store.get(cref),
+            _ => None,
+        }
+    }
+
     fn vfs_for_source(&self, config: &SourceConfig) -> Result<Arc<dyn Vfs>> {
         if let Some(id) = config.id {
             if let Ok(cache) = self.vfs_cache.read() {
@@ -296,10 +580,7 @@ impl FiraCore {
                 }
             }
         }
-        let password = match (&config.credential_ref, &self.credentials) {
-            (Some(cref), Some(store)) => store.get(cref),
-            _ => None,
-        };
+        let password = self.resolve_password(config, None);
         let vfs = fira_vfs::open(config, password)?;
         if let Some(id) = config.id {
             if let Ok(mut cache) = self.vfs_cache.write() {
@@ -310,10 +591,212 @@ impl FiraCore {
     }
 }
 
+fn validate_source_addresses(config: &SourceConfig) -> Result<()> {
+    if config.addresses.is_empty() || config.addresses.iter().all(|a| a.trim().is_empty()) {
+        return Err(FiraError::invalid("source must have at least one address"));
+    }
+    Ok(())
+}
+
+fn validate_source_config(config: &SourceConfig) -> Result<()> {
+    validate_source_addresses(config)?;
+    for addr in &config.addresses {
+        if fira_vfs::address_has_secret(addr) {
+            return Err(FiraError::invalid(
+                "source address must not contain inline password or secret; store it via credential_ref",
+            ));
+        }
+    }
+    Ok(())
+}
+
+async fn cache_remote_sidecar(
+    vfs: &dyn Vfs,
+    artwork: &ArtworkCache,
+    kind: ArtworkKind,
+    path: &VfsPath,
+) -> Option<String> {
+    let read_result = tokio::time::timeout(
+        REMOTE_OP_TIMEOUT,
+        vfs.read_range(path, 0..(MAX_SIDECAR_ARTWORK_BYTES + 1)),
+    )
+    .await;
+    let bytes = match read_result {
+        Ok(Ok(b)) => b,
+        Ok(Err(err)) => {
+            tracing::debug!(
+                target: "fira_core",
+                path = %path.as_str(),
+                error = %err,
+                "failed to read remote sidecar artwork"
+            );
+            return None;
+        }
+        Err(_) => {
+            tracing::debug!(
+                target: "fira_core",
+                path = %path.as_str(),
+                "timed out reading remote sidecar artwork"
+            );
+            return None;
+        }
+    };
+    if bytes.is_empty() || (bytes.len() as u64) > MAX_SIDECAR_ARTWORK_BYTES {
+        tracing::debug!(
+            target: "fira_core",
+            path = %path.as_str(),
+            size = bytes.len(),
+            "skipping empty or oversized remote sidecar artwork"
+        );
+        return None;
+    }
+    match artwork.store_bytes(kind, bytes.to_vec()).await {
+        Ok(cached) => Some(cached.to_string_lossy().to_string()),
+        Err(err) => {
+            tracing::debug!(
+                target: "fira_core",
+                path = %path.as_str(),
+                error = %err,
+                "failed to transcode/cache remote sidecar artwork"
+            );
+            None
+        }
+    }
+}
+
 fn join_local_path(base: &str, rel: &str) -> String {
     let mut path = PathBuf::from(base);
     for seg in rel.split('/').filter(|s| !s.is_empty()) {
         path.push(seg);
     }
     path.to_string_lossy().to_string()
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod tests {
+    use super::*;
+    use fira_vfs::LocalVfs;
+    use std::collections::BTreeMap;
+
+    #[tokio::test]
+    async fn local_browse_update_sidecar_and_direct_playback_work() {
+        let base_tmp =
+            std::env::temp_dir().join(format!("fira_core_nas_test_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base_tmp);
+        let data_dir = base_tmp.join("data");
+        let media_dir = base_tmp.join("media");
+        let movie_dir = media_dir.join("Dune");
+        std::fs::create_dir_all(&movie_dir).expect("mkdir movie");
+        std::fs::create_dir_all(media_dir.join("@eaDir")).expect("mkdir sysdir");
+        std::fs::write(movie_dir.join("Dune.2021.mkv"), b"fake-mkv-payload").expect("write mkv");
+        std::fs::write(media_dir.join("Trailer.mp4"), b"fake-mp4").expect("write mp4");
+        // Write a tiny valid 1x1 PNG as sidecar poster
+        let png_bytes: &[u8] = &[
+            0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48,
+            0x44, 0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x02, 0x00, 0x00,
+            0x00, 0x90, 0x77, 0x53, 0xDE, 0x00, 0x00, 0x00, 0x0C, 0x49, 0x44, 0x41, 0x54, 0x08,
+            0xD7, 0x63, 0xF8, 0xCF, 0xC0, 0x00, 0x00, 0x03, 0x01, 0x01, 0x00, 0x18, 0xDD, 0x8D,
+            0xB0, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82,
+        ];
+        std::fs::write(movie_dir.join("poster.png"), png_bytes).expect("write poster");
+
+        let core = FiraCore::open(&data_dir, None).await.expect("open core");
+        let cfg = SourceConfig {
+            id: None,
+            kind: SourceKind::Local,
+            name: "Local Test".into(),
+            addresses: vec![media_dir.to_string_lossy().to_string()],
+            root_path: String::new(),
+            credential_ref: None,
+            options: BTreeMap::new(),
+            enabled: true,
+        };
+
+        // 1. Test & browse unsaved source
+        core.test_source(cfg.clone(), None)
+            .await
+            .expect("test_source");
+        let pre_listing = core
+            .browse_source(cfg.clone(), "", None)
+            .await
+            .expect("browse_source");
+        assert_eq!(pre_listing.folders, vec!["Dune"]);
+        assert_eq!(pre_listing.video_files, 1);
+        assert_eq!(pre_listing.files[0].name, "Trailer.mp4");
+
+        // 2. Reject inline secrets in update_source
+        let sid = core.add_source(cfg.clone()).await.expect("add_source");
+        let bad_cfg = SourceConfig {
+            id: Some(sid),
+            kind: SourceKind::Smb,
+            name: "Bad".into(),
+            addresses: vec!["smb://user:secret@nas/movies".into()],
+            root_path: String::new(),
+            credential_ref: None,
+            options: BTreeMap::new(),
+            enabled: true,
+        };
+        assert!(core.update_source(bad_cfg).await.is_err());
+
+        // 3. Valid update_source
+        let mut updated_cfg = cfg.clone();
+        updated_cfg.id = Some(sid);
+        updated_cfg.name = "Local Cinema".into();
+        core.update_source(updated_cfg)
+            .await
+            .expect("update_source");
+
+        // 4. Scan and verify local sidecar poster is resolved to absolute local path
+        core.scan_source(sid, false).await.expect("scan_source");
+        let items = core
+            .library()
+            .list_media(Some(MediaKind::Movie), 20, 0)
+            .await
+            .expect("list_media");
+        let dune = items
+            .iter()
+            .find(|m| m.title.contains("Dune"))
+            .expect("Dune item");
+        let expected_poster = movie_dir.join("poster.png").to_string_lossy().to_string();
+        assert_eq!(dune.poster_path.as_deref(), Some(expected_poster.as_str()));
+
+        // 5. Browse saved source sees imported file and imported folder
+        let saved_listing = core
+            .browse_saved_source(sid, "")
+            .await
+            .expect("browse_saved_source");
+        assert_eq!(saved_listing.imported_folders, vec!["Dune"]);
+        assert!(saved_listing.files[0].imported);
+
+        // 6. Direct remote file playback
+        let target = core
+            .resolve_remote_file_playback(sid, "Dune/Dune.2021.mkv")
+            .await
+            .expect("resolve_remote_file_playback");
+        assert_eq!(target.item_id, MediaItemId(0));
+        assert_eq!(
+            target.item_uid,
+            format!("remote:{}:Dune/Dune.2021.mkv", sid.0)
+        );
+        assert!(!target.via_proxy);
+        assert_eq!(target.container, "mkv");
+        assert_eq!(target.size_bytes, 16);
+
+        // 7. Remote sidecar caching helper converts VFS PNG into local WebP cache
+        let vfs = LocalVfs::new(&media_dir).expect("local vfs");
+        let cache = ArtworkCache::new(data_dir.join("artwork")).expect("artwork cache");
+        let cached = cache_remote_sidecar(
+            &vfs,
+            &cache,
+            ArtworkKind::Poster,
+            &VfsPath::parse("Dune/poster.png").expect("path"),
+        )
+        .await
+        .expect("cached webp path");
+        assert!(cached.ends_with(".webp"));
+        assert!(Path::new(&cached).is_file());
+
+        let _ = std::fs::remove_dir_all(&base_tmp);
+    }
 }
