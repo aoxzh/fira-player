@@ -1,0 +1,15 @@
+[package]
+name = "fira-types"
+description = "Fira Player（焰狮影院）领域模型、强类型 ID、稳定错误码与事件定义。纯数据，零 IO。"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde.workspace = true
+thiserror.workspace = true
+uuid.workspace = true
+
+[lints]
+workspace = true

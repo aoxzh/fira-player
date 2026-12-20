@@ -1,0 +1,38 @@
+[package]
+name = "fira-plugin-host"
+description = "Lekis 插件宿主：清单解析、权限检查、JS / WASM 运行时。"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+fira-types.workspace = true
+async-trait.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+# MyGO public WBI signing contract (not used for security).
+md-5 = "0.10"
+# Ed25519 插件清单签名校验（阶段 C2）。
+ring.workspace = true
+base64.workspace = true
+tracing.workspace = true
+# JS 运行时（PLG-02）。只用默认 feature（不需要 futures / parallel，见 runtime.rs 的说明）。
+rquickjs.workspace = true
+# 纯 Rust WASM 解释器运行时（阶段 C2，MIT/Apache-2.0）。禁用默认 wat 以减小发布体积。
+wasmi.workspace = true
+# 宿主 API host.http 的后端。
+reqwest.workspace = true
+# 声明式社区规则运行时（JSONPath-lite / 线性时间正则 / URL 编码与解析）。
+percent-encoding.workspace = true
+regex.workspace = true
+url.workspace = true
+# spawn_blocking（跑 JS/WASM）、Mutex（串行化调用）、current_thread 运行时（HTTP 工作线程）。
+tokio = { workspace = true, features = ["rt", "sync", "time", "process", "io-util"] }
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["macros"] }
+wat = "1"
+
+[lints]
+workspace = true

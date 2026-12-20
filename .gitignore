@@ -1,0 +1,60 @@
+# OS / IDE
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/*
+!.vscode/extensions.json
+*.iml
+*.swp
+
+# Rust
+core/target/
+**/*.rs.bk
+
+# Flutter / Dart
+app/.dart_tool/
+app/.flutter-plugins
+app/.flutter-plugins-dependencies
+app/.packages
+app/build/
+app/rust_builder/.dart_tool/
+app/rust_builder/cargokit/build_tool/.dart_tool/
+app/windows/flutter/ephemeral/
+app/linux/flutter/ephemeral/
+app/macos/Flutter/ephemeral/
+app/android/.gradle/
+app/android/local.properties
+app/android/app/debug/
+app/android/app/profile/
+app/android/app/release/
+
+# Android signing (kept outside repo / in CI secrets)
+key.properties
+*.jks
+*.keystore
+
+# Windows
+*.user
+
+# Release & build outputs
+dist/
+out/
+
+# JS / Python tooling
+node_modules/
+__pycache__/
+*.py[cod]
+
+# Local data & secrets
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+.env
+*.log
+*.tmp
+*.fira-tmp
+
+# Local agent scratch & internal documents
+.claude/
+logs/
+private/

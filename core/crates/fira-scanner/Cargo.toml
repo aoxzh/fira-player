@@ -1,0 +1,23 @@
+[package]
+name = "fira-scanner"
+description = "Fira Player 影视目录扫描器：视频与外挂字幕匹配、电影/剧集/番剧文件名解析、Kodi/Jellyfin NFO 解析。"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+fira-types.workspace = true
+fira-vfs.workspace = true
+fira-media-probe.workspace = true
+quick-xml.workspace = true
+regex.workspace = true
+serde.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["rt-multi-thread", "macros"] }
+
+[lints]
+workspace = true

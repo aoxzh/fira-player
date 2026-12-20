@@ -1,0 +1,461 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+//! Flutter Rust Bridge 对外 API 与 DTO。
+
+use crate::credentials::FileCredentials;
+use crate::{state, AppState, STATE};
+use fira_core::{CredentialStore, DiscoveredKind, DiscoveryProtocol, FiraCore};
+use fira_types::*;
+use flutter_rust_bridge::frb;
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+use std::sync::Arc;
+
+/// 媒体源 DTO。
+#[derive(Debug, Clone)]
+pub struct SourceDto {
+    pub id: i64,
+    pub kind: String,
+    pub name: String,
+    pub addresses: Vec<String>,
+    pub root_path: String,
+    pub enabled: bool,
+    pub last_scanned_at: Option<i64>,
+    pub last_scan_error: Option<String>,
+}
+
+/// 局域网发现结果 DTO。
+#[derive(Debug, Clone)]
+pub struct DiscoveredServiceDto {
+    pub kind: String,
+    pub name: String,
+    pub host: String,
+    pub hostname: Option<String>,
+    pub port: u16,
+    pub path: Option<String>,
+    pub via: String,
+}
+
+/// 影视条目摘要 DTO。
+#[derive(Debug, Clone)]
+pub struct MediaItemDto {
+    pub id: i64,
+    pub uid: String,
+    pub kind: String,
+    pub parent_id: Option<i64>,
+    pub season_no: Option<u32>,
+    pub episode_no: Option<u32>,
+    pub title: String,
+    pub original_title: Option<String>,
+    pub year: Option<i32>,
+    pub overview: Option<String>,
+    pub rating: Option<f32>,
+    pub duration_ms: u64,
+    pub poster_path: Option<String>,
+    pub backdrop_path: Option<String>,
+    pub resolution_badge: Option<String>,
+    pub hdr_badge: Option<String>,
+    pub video_codec: Option<String>,
+    pub position_ms: u64,
+    pub is_watched: bool,
+    pub is_favorite: bool,
+    pub child_count: u32,
+}
+
+/// 媒体流轨道 DTO。
+#[derive(Debug, Clone)]
+pub struct MediaStreamDto {
+    pub index: i32,
+    pub kind: String,
+    pub codec: String,
+    pub language: Option<String>,
+    pub title: Option<String>,
+    pub width: Option<u32>,
+    pub height: Option<u32>,
+    pub channels: Option<u16>,
+    pub is_default: bool,
+    pub is_forced: bool,
+    pub is_external: bool,
+}
+
+/// 条目详情 DTO。
+#[derive(Debug, Clone)]
+pub struct MediaDetailDto {
+    pub summary: MediaItemDto,
+    pub episodes: Vec<MediaItemDto>,
+    pub container: String,
+    pub file_size: u64,
+    pub streams: Vec<MediaStreamDto>,
+}
+
+/// 外挂字幕播放目标 DTO。
+#[derive(Debug, Clone)]
+pub struct ExternalSubtitleDto {
+    pub title: String,
+    pub language: Option<String>,
+    pub format: String,
+    pub uri: String,
+}
+
+/// 最终播放目标 DTO（本机路径或 `127.0.0.1` 回环 Range 代理 URL）。
+#[derive(Debug, Clone)]
+pub struct PlaybackTargetDto {
+    pub item_id: i64,
+    pub item_uid: String,
+    pub title: String,
+    pub subtitle: Option<String>,
+    pub uri: String,
+    pub via_proxy: bool,
+    pub container: String,
+    pub size_bytes: u64,
+    pub resume_position_ms: u64,
+    pub duration_ms: u64,
+    pub external_subtitles: Vec<ExternalSubtitleDto>,
+}
+
+/// 扫描结果统计 DTO。
+#[derive(Debug, Clone)]
+pub struct ScanStatsDto {
+    pub added: u64,
+    pub updated: u64,
+}
+
+/// 初始化核心（幂等）：打开 SQLite、启动本机 `127.0.0.1` 回环 Range 代理。
+#[frb]
+pub fn init_core(data_dir: String) -> std::result::Result<u16, String> {
+    if let Some(existing) = STATE.get() {
+        return Ok(existing.core.proxy().local_addr().port());
+    }
+    let dir = PathBuf::from(&data_dir);
+    let _ = std::fs::create_dir_all(&dir);
+    let creds = Arc::new(FileCredentials::open(&dir));
+    let creds_store: Arc<dyn CredentialStore> = creds.clone();
+
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .thread_name("fira-core")
+        .build()
+        .map_err(|e| e.to_string())?;
+
+    let core = runtime
+        .block_on(FiraCore::open(&dir, Some(creds_store)))
+        .map_err(|e| e.to_string())?;
+    let port = core.proxy().local_addr().port();
+
+    let _ = STATE.set(Arc::new(AppState {
+        runtime,
+        core,
+        credentials: creds,
+    }));
+    Ok(port)
+}
+
+/// 写入加密凭据（密码/Token 仅进系统钥匙串，永不回传 Dart）。
+#[frb]
+pub fn set_credential(credential_ref: String, secret: String) -> std::result::Result<(), String> {
+    let st = state().map_err(|e| e.to_string())?;
+    st.credentials
+        .set(&credential_ref, &secret)
+        .map_err(|e| e.to_string())
+}
+
+/// 删除凭据。
+#[frb]
+pub fn delete_credential(credential_ref: String) -> std::result::Result<(), String> {
+    let st = state().map_err(|e| e.to_string())?;
+    st.credentials
+        .delete(&credential_ref)
+        .map_err(|e| e.to_string())
+}
+
+/// 局域网自动发现 NAS（SMB / WebDAV / DLNA）。
+#[frb]
+pub fn discover_lan(timeout_ms: u64) -> std::result::Result<Vec<DiscoveredServiceDto>, String> {
+    let st = state().map_err(|e| e.to_string())?;
+    let found = st.runtime.block_on(st.core.discover_lan(timeout_ms));
+    Ok(found
+        .into_iter()
+        .map(|s| DiscoveredServiceDto {
+            kind: match s.kind {
+                DiscoveredKind::Smb => "smb",
+                DiscoveredKind::WebDav => "webdav",
+                DiscoveredKind::WebDavs => "webdavs",
+                DiscoveredKind::MediaServer => "dlna",
+            }
+            .to_string(),
+            name: s.name,
+            host: s.host,
+            hostname: s.hostname,
+            port: s.port,
+            path: s.path,
+            via: match s.via {
+                DiscoveryProtocol::Mdns => "mdns",
+                DiscoveryProtocol::WsDiscovery => "ws_discovery",
+                DiscoveryProtocol::Ssdp => "ssdp",
+            }
+            .to_string(),
+        })
+        .collect())
+}
+
+/// 列出全部媒体源。
+#[frb]
+pub fn list_sources() -> std::result::Result<Vec<SourceDto>, String> {
+    let st = state().map_err(|e| e.to_string())?;
+    let list = st
+        .runtime
+        .block_on(st.core.library().list_sources())
+        .map_err(|e| e.to_string())?;
+    Ok(list
+        .into_iter()
+        .map(|r| SourceDto {
+            id: r.config.id.map(|i| i.0).unwrap_or(0),
+            kind: r.config.kind.as_str().to_string(),
+            name: r.config.name,
+            addresses: r.config.addresses,
+            root_path: r.config.root_path,
+            enabled: r.config.enabled,
+            last_scanned_at: r.last_scanned_at,
+            last_scan_error: r.last_scan_error,
+        })
+        .collect())
+}
+
+/// 添加媒体源（支持 local / smb / webdav / nfs / sftp）。
+#[frb]
+pub fn add_source(
+    kind: String,
+    name: String,
+    address: String,
+    root_path: String,
+    username: Option<String>,
+    credential_ref: Option<String>,
+) -> std::result::Result<i64, String> {
+    let st = state().map_err(|e| e.to_string())?;
+    let parsed_kind =
+        SourceKind::parse(&kind).ok_or_else(|| format!("unsupported source kind: {kind}"))?;
+    let mut options = BTreeMap::new();
+    if let Some(u) = username.filter(|u| !u.trim().is_empty()) {
+        options.insert("username".to_string(), u);
+    }
+    let id = st
+        .runtime
+        .block_on(st.core.add_source(SourceConfig {
+            id: None,
+            kind: parsed_kind,
+            name,
+            addresses: vec![address],
+            root_path,
+            credential_ref,
+            options,
+            enabled: true,
+        }))
+        .map_err(|e| e.to_string())?;
+    Ok(id.0)
+}
+
+/// 删除媒体源。
+#[frb]
+pub fn delete_source(source_id: i64) -> std::result::Result<(), String> {
+    let st = state().map_err(|e| e.to_string())?;
+    st.runtime
+        .block_on(st.core.delete_source(SourceId(source_id)))
+        .map_err(|e| e.to_string())
+}
+
+/// 扫描指定媒体源并更新本地资料库。
+#[frb]
+pub fn scan_source(
+    source_id: i64,
+    probe_headers: bool,
+) -> std::result::Result<ScanStatsDto, String> {
+    let st = state().map_err(|e| e.to_string())?;
+    let stats = st
+        .runtime
+        .block_on(st.core.scan_source(SourceId(source_id), probe_headers))
+        .map_err(|e| e.to_string())?;
+    Ok(ScanStatsDto {
+        added: stats.added,
+        updated: stats.updated,
+    })
+}
+
+/// 获取「继续观看」列表。
+#[frb]
+pub fn list_continue_watching(limit: u32) -> std::result::Result<Vec<MediaItemDto>, String> {
+    let st = state().map_err(|e| e.to_string())?;
+    let items = st
+        .runtime
+        .block_on(st.core.library().list_continue_watching(limit))
+        .map_err(|e| e.to_string())?;
+    Ok(items.into_iter().map(to_media_dto).collect())
+}
+
+/// 按类型列出片库条目（`kind` 为空时返回全部顶层电影与剧集）。
+#[frb]
+pub fn list_media(
+    kind: Option<String>,
+    limit: u32,
+    offset: u32,
+) -> std::result::Result<Vec<MediaItemDto>, String> {
+    let st = state().map_err(|e| e.to_string())?;
+    let parsed_kind = kind.as_deref().and_then(MediaKind::parse);
+    let items = st
+        .runtime
+        .block_on(st.core.library().list_media(parsed_kind, limit, offset))
+        .map_err(|e| e.to_string())?;
+    Ok(items.into_iter().map(to_media_dto).collect())
+}
+
+/// 获取影视详情（含分集、容器与轨道）。
+#[frb]
+pub fn get_media_detail(item_id: i64) -> std::result::Result<MediaDetailDto, String> {
+    let st = state().map_err(|e| e.to_string())?;
+    let detail = st
+        .runtime
+        .block_on(st.core.library().get_media_detail(MediaItemId(item_id)))
+        .map_err(|e| e.to_string())?;
+    Ok(MediaDetailDto {
+        summary: to_media_dto(detail.summary),
+        episodes: detail.episodes.into_iter().map(to_media_dto).collect(),
+        container: detail.container,
+        file_size: detail.file_size,
+        streams: detail
+            .streams
+            .into_iter()
+            .map(|s| MediaStreamDto {
+                index: s.index,
+                kind: s.kind.as_str().to_string(),
+                codec: s.codec,
+                language: s.language,
+                title: s.title,
+                width: s.width,
+                height: s.height,
+                channels: s.channels,
+                is_default: s.is_default,
+                is_forced: s.is_forced,
+                is_external: s.is_external,
+            })
+            .collect(),
+    })
+}
+
+/// 多语言全文搜索（拼音 / 简繁 / 假名 / 原名）。
+#[frb]
+pub fn search_media(query: String, limit: u32) -> std::result::Result<Vec<MediaItemDto>, String> {
+    let st = state().map_err(|e| e.to_string())?;
+    let items = st
+        .runtime
+        .block_on(st.core.library().search_media(&query, limit))
+        .map_err(|e| e.to_string())?;
+    Ok(items.into_iter().map(to_media_dto).collect())
+}
+
+/// 解析播放目标（本机直传路径，网络源自动签发 `127.0.0.1` 回环 Range 代理 URL）。
+#[frb]
+pub fn resolve_playback(item_id: i64) -> std::result::Result<PlaybackTargetDto, String> {
+    let st = state().map_err(|e| e.to_string())?;
+    let t = st
+        .runtime
+        .block_on(st.core.resolve_playback(MediaItemId(item_id)))
+        .map_err(|e| e.to_string())?;
+    Ok(PlaybackTargetDto {
+        item_id: t.item_id.0,
+        item_uid: t.item_uid,
+        title: t.title,
+        subtitle: t.subtitle,
+        uri: t.uri,
+        via_proxy: t.via_proxy,
+        container: t.container,
+        size_bytes: t.size_bytes,
+        resume_position_ms: t.resume_position_ms,
+        duration_ms: t.duration_ms,
+        external_subtitles: t
+            .external_subtitles
+            .into_iter()
+            .map(|s| ExternalSubtitleDto {
+                title: s.title,
+                language: s.language,
+                format: s.format,
+                uri: s.uri,
+            })
+            .collect(),
+    })
+}
+
+/// 保存观影进度。
+#[frb]
+pub fn save_watch_progress(
+    item_uid: String,
+    position_ms: u64,
+    duration_ms: u64,
+) -> std::result::Result<(), String> {
+    let st = state().map_err(|e| e.to_string())?;
+    st.runtime
+        .block_on(st.core.library().save_watch_progress(WatchProgress {
+            item_uid,
+            position_ms,
+            duration_ms,
+            ..Default::default()
+        }))
+        .map_err(|e| e.to_string())
+}
+
+/// 切换收藏状态。
+#[frb]
+pub fn set_favorite(item_id: i64, favorite: bool) -> std::result::Result<(), String> {
+    let st = state().map_err(|e| e.to_string())?;
+    st.runtime
+        .block_on(
+            st.core
+                .library()
+                .set_favorite(MediaItemId(item_id), favorite),
+        )
+        .map_err(|e| e.to_string())
+}
+
+/// 读取应用设置。
+#[frb]
+pub fn get_setting(key: String) -> std::result::Result<Option<String>, String> {
+    let st = state().map_err(|e| e.to_string())?;
+    st.runtime
+        .block_on(st.core.library().get_setting(key))
+        .map_err(|e| e.to_string())
+}
+
+/// 写入应用设置。
+#[frb]
+pub fn set_setting(key: String, value: String) -> std::result::Result<(), String> {
+    let st = state().map_err(|e| e.to_string())?;
+    st.runtime
+        .block_on(st.core.library().set_setting(key, value))
+        .map_err(|e| e.to_string())
+}
+
+fn to_media_dto(m: MediaItemSummary) -> MediaItemDto {
+    MediaItemDto {
+        id: m.id.0,
+        uid: m.uid.0,
+        kind: m.kind.as_str().to_string(),
+        parent_id: m.parent_id.map(|i| i.0),
+        season_no: m.season_no,
+        episode_no: m.episode_no,
+        title: m.title,
+        original_title: m.original_title,
+        year: m.year,
+        overview: m.overview,
+        rating: m.rating,
+        duration_ms: m.duration_ms,
+        poster_path: m.poster_path,
+        backdrop_path: m.backdrop_path,
+        resolution_badge: m.resolution_badge,
+        hdr_badge: m.hdr_badge,
+        video_codec: m.video_codec,
+        position_ms: m.position_ms,
+        is_watched: m.is_watched,
+        is_favorite: m.is_favorite,
+        child_count: m.child_count,
+    }
+}

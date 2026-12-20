@@ -1,0 +1,330 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+//! 智能电影 / 剧集 / 中文番剧字幕组文件名解析器（LIB-03）。
+
+use fira_types::{HdrFormat, MediaKind};
+use regex::Regex;
+use std::sync::OnceLock;
+
+/// 文件名解析结果。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ParsedFilename {
+    /// 识别出的主标题（电影名或剧集/番剧名）。
+    pub title: String,
+    /// 推断的媒体类型（`Movie` 或 `Episode`）。
+    pub kind: MediaKind,
+    /// 年份（如有）。
+    pub year: Option<i32>,
+    /// 季号（剧集/番剧；特典 `SP`/`OVA` 映射为第 `0` 季）。
+    pub season: Option<u32>,
+    /// 集号。
+    pub episode: Option<u32>,
+    /// 分辨率标签（如 `4K` / `1080p` / `720p`）。
+    pub resolution: Option<String>,
+    /// HDR 标记。
+    pub hdr: HdrFormat,
+    /// 编码标记（如 `hevc` / `av1` / `h264`）。
+    pub video_codec: Option<String>,
+    /// 字幕组或发布组名称。
+    pub release_group: Option<String>,
+}
+
+/// 解析视频文件名（可含父目录名作为剧集名回退提示）。
+pub fn parse_video_filename(file_name: &str, parent_dir: Option<&str>) -> ParsedFilename {
+    let stem = strip_extension(file_name);
+    let resolution = detect_resolution(&stem);
+    let hdr = detect_hdr(&stem);
+    let video_codec = detect_codec(&stem);
+
+    // 1. 标准剧集 S01E02 / S1E02 / 1x02
+    if let Some((raw_title, season, episode)) = match_standard_tv(&stem) {
+        let mut title = clean_title(&raw_title);
+        if title.is_empty() {
+            if let Some(dir) = parent_dir {
+                title = clean_title(dir);
+            }
+        }
+        return ParsedFilename {
+            title: if title.is_empty() { stem } else { title },
+            kind: MediaKind::Episode,
+            year: extract_year(&raw_title),
+            season: Some(season),
+            episode: Some(episode),
+            resolution,
+            hdr,
+            video_codec,
+            release_group: extract_leading_group(file_name),
+        };
+    }
+
+    // 2. 番剧字幕组格式：
+    //    `[ANi] 葬送的芙莉莲 - 12 [1080P][Baha][CHT]`
+    //    `[Nekomoe kissaten][Frieren][03][1080p][JPSC]`
+    //    `[Group] Title OVA 01 [1080p]`
+    if let Some((group, raw_title, season, episode)) = match_anime_fansub(&stem) {
+        let mut title = clean_title(&raw_title);
+        if title.is_empty() {
+            if let Some(dir) = parent_dir {
+                title = clean_title(dir);
+            }
+        }
+        return ParsedFilename {
+            title: if title.is_empty() { stem } else { title },
+            kind: MediaKind::Episode,
+            year: extract_year(&raw_title),
+            season: Some(season),
+            episode: Some(episode),
+            resolution,
+            hdr,
+            video_codec,
+            release_group: group,
+        };
+    }
+
+    // 3. 电影 / 独立视频：提取年份并截断技术后缀
+    let year = extract_year(&stem);
+    let title = clean_movie_title(&stem, year);
+    ParsedFilename {
+        title: if title.is_empty() { stem } else { title },
+        kind: MediaKind::Movie,
+        year,
+        season: None,
+        episode: None,
+        resolution,
+        hdr,
+        video_codec,
+        release_group: extract_leading_group(file_name),
+    }
+}
+
+fn strip_extension(name: &str) -> String {
+    match name.rsplit_once('.') {
+        Some((stem, ext)) if !stem.is_empty() && ext.len() <= 6 => stem.to_string(),
+        _ => name.to_string(),
+    }
+}
+
+fn match_standard_tv(stem: &str) -> Option<(String, u32, u32)> {
+    static RE_SXE: OnceLock<Regex> = OnceLock::new();
+    let re = RE_SXE.get_or_init(|| {
+        Regex::new(r"(?i)^(?P<title>.*?)[\s._\-\[]*(?:S(?P<s>\d{1,2})[\s._\-]*E(?P<e>\d{1,4})|(?P<s2>\d{1,2})x(?P<e2>\d{1,3}))\b")
+            .unwrap_or_else(|_| unreachable!("static regex"))
+    });
+    let caps = re.captures(stem)?;
+    let season: u32 = caps
+        .name("s")
+        .or_else(|| caps.name("s2"))?
+        .as_str()
+        .parse()
+        .ok()?;
+    let episode: u32 = caps
+        .name("e")
+        .or_else(|| caps.name("e2"))?
+        .as_str()
+        .parse()
+        .ok()?;
+    let raw_title = caps.name("title").map(|m| m.as_str()).unwrap_or_default();
+    Some((raw_title.to_string(), season, episode))
+}
+
+fn match_anime_fansub(stem: &str) -> Option<(Option<String>, String, u32, u32)> {
+    // 形式 A：`[Group][Title][03][1080p]...`
+    static RE_BRACKETS: OnceLock<Regex> = OnceLock::new();
+    let re_br = RE_BRACKETS.get_or_init(|| {
+        Regex::new(r"^[\[【](?P<group>[^\]】]+)[\]】]\s*[\[【](?P<title>[^\]】]+)[\]】]\s*[\[【](?P<sp>SP|OVA|OAD)?\s*(?P<ep>\d{1,3})(?:v\d)?[\]】]")
+            .unwrap_or_else(|_| unreachable!("static regex"))
+    });
+    if let Some(caps) = re_br.captures(stem) {
+        let group = caps.name("group").map(|m| m.as_str().trim().to_string());
+        let title = caps.name("title")?.as_str().to_string();
+        let ep: u32 = caps.name("ep")?.as_str().parse().ok()?;
+        let season = if caps.name("sp").is_some() { 0 } else { 1 };
+        return Some((group, title, season, ep));
+    }
+
+    // 形式 B：`[Group] Title - 12 [1080P]` 或 `Title - SP01 [1080P]` 或 `Title 第03话`
+    static RE_DASH: OnceLock<Regex> = OnceLock::new();
+    let re_dash = RE_DASH.get_or_init(|| {
+        Regex::new(r"^(?:[\[【](?P<group>[^\]】]+)[\]】]\s*)?(?P<title>.+?)(?:\s*[-–—]\s*|\s+第\s*)(?P<sp>SP|OVA|OAD)?\s*(?P<ep>\d{1,3})(?:v\d)?(?:\s*[话話集]|\s*[\[\(【（]|\s*$)")
+            .unwrap_or_else(|_| unreachable!("static regex"))
+    });
+    if let Some(caps) = re_dash.captures(stem) {
+        let ep: u32 = caps.name("ep")?.as_str().parse().ok()?;
+        let group = caps.name("group").map(|m| m.as_str().trim().to_string());
+        let title = caps.name("title")?.as_str().to_string();
+        // 避免把 "Movie 2024" 中的年份误判为集数（正则限定 1..=3 位数字，已经排除 4 位年份）
+        let season = if caps.name("sp").is_some() { 0 } else { 1 };
+        return Some((group, title, season, ep));
+    }
+
+    None
+}
+
+fn extract_leading_group(file_name: &str) -> Option<String> {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    let re = RE.get_or_init(|| {
+        Regex::new(r"^[\[【]([^\]】]{2,32})[\]】]").unwrap_or_else(|_| unreachable!("static regex"))
+    });
+    re.captures(file_name)
+        .and_then(|c| c.get(1))
+        .map(|m| m.as_str().trim().to_string())
+}
+
+fn extract_year(text: &str) -> Option<i32> {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    let re = RE.get_or_init(|| {
+        Regex::new(r"(?:^|[\s._(\[\-（【])((?:19|20)\d{2})(?:$|[\s._)\]\-）】])")
+            .unwrap_or_else(|_| unreachable!("static regex"))
+    });
+    re.captures(text)
+        .and_then(|c| c.get(1))
+        .and_then(|m| m.as_str().parse::<i32>().ok())
+        .filter(|&y| (1900..=2099).contains(&y))
+}
+
+fn detect_resolution(stem: &str) -> Option<String> {
+    let lower = stem.to_ascii_lowercase();
+    if lower.contains("2160p") || lower.contains("4k") || lower.contains("uhd") {
+        Some("4K".to_string())
+    } else if lower.contains("1440p") || lower.contains("2k") {
+        Some("2K".to_string())
+    } else if lower.contains("1080p") || lower.contains("1080i") {
+        Some("1080p".to_string())
+    } else if lower.contains("720p") {
+        Some("720p".to_string())
+    } else {
+        None
+    }
+}
+
+fn detect_hdr(stem: &str) -> HdrFormat {
+    let lower = stem.to_ascii_lowercase();
+    if lower.contains("dolby.vision")
+        || lower.contains("dolby vision")
+        || lower.contains("dovi")
+        || lower.contains(".dv.")
+        || lower.contains("[dv]")
+    {
+        HdrFormat::DolbyVision
+    } else if lower.contains("hdr10+") || lower.contains("hdr10plus") {
+        HdrFormat::Hdr10Plus
+    } else if lower.contains("hdr10") || lower.contains(".hdr.") || lower.contains(" hdr ") {
+        HdrFormat::Hdr10
+    } else if lower.contains(".hlg.") || lower.contains(" hlg ") {
+        HdrFormat::Hlg
+    } else {
+        HdrFormat::Sdr
+    }
+}
+
+fn detect_codec(stem: &str) -> Option<String> {
+    let lower = stem.to_ascii_lowercase();
+    if lower.contains("hevc")
+        || lower.contains("x265")
+        || lower.contains("h265")
+        || lower.contains("h.265")
+    {
+        Some("hevc".to_string())
+    } else if lower.contains("av1") {
+        Some("av1".to_string())
+    } else if lower.contains("x264")
+        || lower.contains("h264")
+        || lower.contains("h.264")
+        || lower.contains("avc")
+    {
+        Some("h264".to_string())
+    } else {
+        None
+    }
+}
+
+fn clean_movie_title(stem: &str, year: Option<i32>) -> String {
+    let mut s = stem.to_string();
+    if let Some(y) = year {
+        let y_str = y.to_string();
+        if let Some(idx) = s.find(&y_str) {
+            if idx > 0 {
+                s.truncate(idx);
+            }
+        }
+    }
+    // 截断常见画质/压制技术标记之后的部分
+    static RE_TECH: OnceLock<Regex> = OnceLock::new();
+    let re = RE_TECH.get_or_init(|| {
+        Regex::new(r"(?i)\b(2160p|1080p|720p|4k|uhd|remux|bluray|blu-ray|bdrip|web-dl|webrip|hevc|x265|x264|hdr10|dovi)\b")
+            .unwrap_or_else(|_| unreachable!("static regex"))
+    });
+    if let Some(m) = re.find(&s) {
+        if m.start() > 0 {
+            s.truncate(m.start());
+        }
+    }
+    clean_title(&s)
+}
+
+fn clean_title(raw: &str) -> String {
+    // 去掉首尾括号组，替换 `.` 与 `_` 为空格
+    static RE_BRACKET: OnceLock<Regex> = OnceLock::new();
+    let re = RE_BRACKET.get_or_init(|| {
+        Regex::new(r"[\[【][^\]】]*[\]】]").unwrap_or_else(|_| unreachable!("static regex"))
+    });
+    let stripped = re.replace_all(raw, " ");
+    let replaced = stripped
+        .replace(['.', '_'], " ")
+        .trim_matches(|c: char| {
+            c.is_whitespace() || matches!(c, '(' | ')' | '-' | '–' | '—' | '[' | ']')
+        })
+        .to_string();
+    replaced.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_4k_hdr_movie() {
+        let p = parse_video_filename("Inception.2010.2160p.UHD.BluRay.Remux.HDR10.HEVC.mkv", None);
+        assert_eq!(p.kind, MediaKind::Movie);
+        assert_eq!(p.title, "Inception");
+        assert_eq!(p.year, Some(2010));
+        assert_eq!(p.resolution.as_deref(), Some("4K"));
+        assert_eq!(p.hdr, HdrFormat::Hdr10);
+        assert_eq!(p.video_codec.as_deref(), Some("hevc"));
+    }
+
+    #[test]
+    fn parses_standard_tv_series() {
+        let p = parse_video_filename("Breaking.Bad.S01E02.1080p.BluRay.x264.mkv", None);
+        assert_eq!(p.kind, MediaKind::Episode);
+        assert_eq!(p.title, "Breaking Bad");
+        assert_eq!(p.season, Some(1));
+        assert_eq!(p.episode, Some(2));
+        assert_eq!(p.resolution.as_deref(), Some("1080p"));
+    }
+
+    #[test]
+    fn parses_chinese_anime_fansub_dash() {
+        let p = parse_video_filename(
+            "[ANi] 葬送的芙莉莲 - 12 [1080P][Baha][WEB-DL][AAC AVC][CHT].mp4",
+            None,
+        );
+        assert_eq!(p.kind, MediaKind::Episode);
+        assert_eq!(p.title, "葬送的芙莉莲");
+        assert_eq!(p.season, Some(1));
+        assert_eq!(p.episode, Some(12));
+        assert_eq!(p.release_group.as_deref(), Some("ANi"));
+    }
+
+    #[test]
+    fn parses_bracketed_anime_and_specials() {
+        let p = parse_video_filename("[Nekomoe kissaten][Frieren][SP01][1080p][HEVC].mkv", None);
+        assert_eq!(p.kind, MediaKind::Episode);
+        assert_eq!(p.title, "Frieren");
+        assert_eq!(p.season, Some(0));
+        assert_eq!(p.episode, Some(1));
+        assert_eq!(p.video_codec.as_deref(), Some("hevc"));
+    }
+}

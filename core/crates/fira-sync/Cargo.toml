@@ -1,0 +1,25 @@
+[package]
+name = "fira-sync"
+description = "Lekis 无服务器多设备同步：混合逻辑时钟、操作日志、合并、同步通道。"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+fira-types.workspace = true
+fira-vfs.workspace = true
+async-trait.workspace = true
+bytes.workspace = true
+ciborium.workspace = true
+reqwest.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tracing.workspace = true
+zstd.workspace = true
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["rt-multi-thread", "macros"] }
+
+[lints]
+workspace = true

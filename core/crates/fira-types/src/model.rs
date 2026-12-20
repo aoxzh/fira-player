@@ -1,0 +1,459 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+//! Fira Player 影视领域核心模型。
+
+use crate::ids::*;
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+
+/// 媒体源类型。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SourceKind {
+    /// 本机文件夹（含移动硬盘）。
+    Local,
+    /// SMB 2/3 共享。
+    Smb,
+    /// WebDAV（含 OpenList / Alist、Nextcloud、群晖 WebDAV）。
+    WebDav,
+    /// NFS v3 共享。
+    Nfs,
+    /// SFTP。
+    Sftp,
+    /// Jellyfin 媒体服务器。
+    Jellyfin,
+    /// Emby 媒体服务器。
+    Emby,
+    /// Plex 媒体服务器。
+    Plex,
+    /// DLNA / UPnP 媒体服务器。
+    Dlna,
+    /// 插件或声明式规则提供的媒体源。
+    Plugin,
+}
+
+impl SourceKind {
+    /// 是否为文件系统类源（由本机 VFS 直接遍历扫描与代理流播放）。
+    pub fn is_filesystem(self) -> bool {
+        matches!(
+            self,
+            Self::Local | Self::Smb | Self::WebDav | Self::Nfs | Self::Sftp
+        )
+    }
+
+    /// 稳定字符串标识（用于数据库存储）。
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Local => "local",
+            Self::Smb => "smb",
+            Self::WebDav => "webdav",
+            Self::Nfs => "nfs",
+            Self::Sftp => "sftp",
+            Self::Jellyfin => "jellyfin",
+            Self::Emby => "emby",
+            Self::Plex => "plex",
+            Self::Dlna => "dlna",
+            Self::Plugin => "plugin",
+        }
+    }
+
+    /// 从字符串解析。
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "local" => Some(Self::Local),
+            "smb" => Some(Self::Smb),
+            "webdav" => Some(Self::WebDav),
+            "nfs" => Some(Self::Nfs),
+            "sftp" => Some(Self::Sftp),
+            "jellyfin" => Some(Self::Jellyfin),
+            "emby" => Some(Self::Emby),
+            "plex" => Some(Self::Plex),
+            "dlna" => Some(Self::Dlna),
+            "plugin" => Some(Self::Plugin),
+            _ => None,
+        }
+    }
+}
+
+/// 媒体源扫描范围模式（复用 Lekis 1.3 的按需扫库策略）。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SourceScanMode {
+    /// 扫描源内全部目录。
+    #[default]
+    All,
+    /// 仅扫描选定的子目录与视频文件。
+    Selected,
+    /// 不自动扫描，按需远程浏览并直连播放（适合大容量网盘/OpenList）。
+    BrowseOnly,
+}
+
+/// 媒体源配置。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SourceConfig {
+    /// 本机 ID；新建时为 `None`。
+    pub id: Option<SourceId>,
+    /// 源类型。
+    pub kind: SourceKind,
+    /// 显示名称。
+    pub name: String,
+    /// 访问地址列表（按优先级排列，支持在家局域网 + 外网/Tailscale 多地址故障转移）。
+    pub addresses: Vec<String>,
+    /// 源内根路径。
+    pub root_path: String,
+    /// 系统钥匙串中的凭据引用 ID（绝不存明文密码）。
+    pub credential_ref: Option<String>,
+    /// 扩展配置选项（如 username、scan_mode、fast_scan、library_type）。
+    pub options: BTreeMap<String, String>,
+    /// 是否启用。
+    pub enabled: bool,
+}
+
+/// 影视条目类型。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MediaKind {
+    /// 电影。
+    Movie,
+    /// 剧集 / 番剧主条目。
+    Series,
+    /// 分季。
+    Season,
+    /// 单集。
+    Episode,
+    /// 其他独立视频（家庭录像、纪录短片、演唱会等）。
+    Other,
+}
+
+impl MediaKind {
+    /// 稳定字符串形式。
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Movie => "movie",
+            Self::Series => "series",
+            Self::Season => "season",
+            Self::Episode => "episode",
+            Self::Other => "other",
+        }
+    }
+
+    /// 从字符串解析。
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "movie" => Some(Self::Movie),
+            "series" => Some(Self::Series),
+            "season" => Some(Self::Season),
+            "episode" => Some(Self::Episode),
+            "other" => Some(Self::Other),
+            _ => None,
+        }
+    }
+}
+
+/// HDR 动态范围格式。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum HdrFormat {
+    /// 标准动态范围。
+    #[default]
+    Sdr,
+    /// HDR10（PQ / BT.2020）。
+    Hdr10,
+    /// HDR10+。
+    Hdr10Plus,
+    /// HLG。
+    Hlg,
+    /// 杜比视界（Dolby Vision）。
+    DolbyVision,
+}
+
+impl HdrFormat {
+    /// 技术徽章文案（SDR 返回 `None`）。
+    pub fn badge(self) -> Option<&'static str> {
+        match self {
+            Self::Sdr => None,
+            Self::Hdr10 => Some("HDR10"),
+            Self::Hdr10Plus => Some("HDR10+"),
+            Self::Hlg => Some("HLG"),
+            Self::DolbyVision => Some("DV"),
+        }
+    }
+
+    /// 稳定字符串形式。
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Sdr => "sdr",
+            Self::Hdr10 => "hdr10",
+            Self::Hdr10Plus => "hdr10_plus",
+            Self::Hlg => "hlg",
+            Self::DolbyVision => "dolby_vision",
+        }
+    }
+
+    /// 从字符串解析。
+    pub fn parse(s: &str) -> Self {
+        match s {
+            "hdr10" => Self::Hdr10,
+            "hdr10_plus" => Self::Hdr10Plus,
+            "hlg" => Self::Hlg,
+            "dolby_vision" => Self::DolbyVision,
+            _ => Self::Sdr,
+        }
+    }
+}
+
+/// 媒体流类型（视频 / 音频 / 字幕）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StreamKind {
+    /// 视频轨。
+    Video,
+    /// 音轨。
+    Audio,
+    /// 字幕轨。
+    Subtitle,
+}
+
+impl StreamKind {
+    /// 稳定字符串形式。
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Video => "video",
+            Self::Audio => "audio",
+            Self::Subtitle => "subtitle",
+        }
+    }
+
+    /// 从字符串解析。
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "video" => Some(Self::Video),
+            "audio" => Some(Self::Audio),
+            "subtitle" => Some(Self::Subtitle),
+            _ => None,
+        }
+    }
+}
+
+/// 单条媒体轨道信息（内封或外挂）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MediaStreamInfo {
+    /// 轨道序号（外挂字幕可用负数或顺序编号）。
+    pub index: i32,
+    /// 类型。
+    pub kind: StreamKind,
+    /// 编码标识（如 `hevc`、`av1`、`h264`、`aac`、`dts`、`truehd`、`ass`、`srt`、`pgs`）。
+    pub codec: String,
+    /// 语言代码（ISO 639-1/2，如 `zh`、`ja`、`en`）。
+    pub language: Option<String>,
+    /// 显示名称（如 `简体特效 ASS`、`日语 FLAC 5.1`）。
+    pub title: Option<String>,
+    /// 视频宽度（仅视频轨）。
+    pub width: Option<u32>,
+    /// 视频高度（仅视频轨）。
+    pub height: Option<u32>,
+    /// 声道数（仅音轨）。
+    pub channels: Option<u16>,
+    /// 是否默认轨。
+    pub is_default: bool,
+    /// 是否强制字幕轨。
+    pub is_forced: bool,
+    /// 是否为外挂文件。
+    pub is_external: bool,
+    /// 外挂文件在源内的相对路径。
+    pub external_path: Option<String>,
+}
+
+/// 轻量媒体头尾探测结果（由 `fira-media-probe` 产出）。
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VideoProbeInfo {
+    /// 封装容器格式（如 `mkv`、`mp4`、`webm`、`ts`、`strm`）。
+    pub container: String,
+    /// 总时长（毫秒；未探测到时为 0）。
+    pub duration_ms: u64,
+    /// 主视频编码。
+    pub video_codec: Option<String>,
+    /// 视频宽度。
+    pub width: Option<u32>,
+    /// 视频高度。
+    pub height: Option<u32>,
+    /// HDR 类型。
+    pub hdr: HdrFormat,
+    /// 估算总码率（bps）。
+    pub bitrate_bps: Option<u64>,
+    /// 内封轨道列表。
+    pub streams: Vec<MediaStreamInfo>,
+    /// 章节列表。
+    pub chapters: Vec<ChapterMark>,
+}
+
+impl VideoProbeInfo {
+    /// 分辨率分级徽章（`4K` / `2K` / `1080p` / `720p` / `SD`）。
+    pub fn resolution_badge(&self) -> Option<&'static str> {
+        let w = self.width.unwrap_or(0);
+        let h = self.height.unwrap_or(0);
+        if w >= 3600 || h >= 2000 {
+            Some("4K")
+        } else if w >= 2400 || h >= 1350 {
+            Some("2K")
+        } else if w >= 1800 || h >= 1000 {
+            Some("1080p")
+        } else if w >= 1200 || h >= 680 {
+            Some("720p")
+        } else if w > 0 || h > 0 {
+            Some("SD")
+        } else {
+            None
+        }
+    }
+}
+
+/// 视频章节标记（用于章节跳转与 OP/ED 自动跳过识别）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChapterMark {
+    /// 章节标题。
+    pub title: String,
+    /// 起始时间（毫秒）。
+    pub start_ms: u64,
+    /// 结束时间（毫秒，可选）。
+    pub end_ms: Option<u64>,
+}
+
+/// 片头/片尾跳过区间。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SegmentKind {
+    /// 片头 / OP。
+    Intro,
+    /// 片尾 / ED。
+    Outro,
+    /// 前情提要。
+    Recap,
+}
+
+/// 一段可跳过的片头/片尾区间。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct IntroSegment {
+    /// 类型。
+    pub kind: SegmentKind,
+    /// 起始时间（毫秒）。
+    pub start_ms: u64,
+    /// 结束时间（毫秒）。
+    pub end_ms: u64,
+    /// 来源（`chapter` / `jellyfin` / `manual`）。
+    pub source: String,
+}
+
+/// 观影进度与单片播放偏好（通过 HLC 跨设备同步）。
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WatchProgress {
+    /// 稳定跨设备影视标识。
+    pub item_uid: String,
+    /// 当前位置（毫秒）。
+    pub position_ms: u64,
+    /// 总时长（毫秒）。
+    pub duration_ms: u64,
+    /// 是否已看完。
+    pub is_watched: bool,
+    /// 累计播放次数。
+    pub play_count: u32,
+    /// 最近播放时间（Unix 毫秒）。
+    pub last_played_at: i64,
+    /// 上次选择的音轨语言偏好。
+    pub selected_audio_lang: Option<String>,
+    /// 上次选择的字幕语言偏好。
+    pub selected_sub_lang: Option<String>,
+    /// 字幕时间偏移（毫秒）。
+    pub sub_offset_ms: i32,
+    /// 音频时间偏移（毫秒）。
+    pub audio_offset_ms: i32,
+}
+
+/// 影视库中的一条核心条目摘要（供海报墙与搜索列表使用）。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct MediaItemSummary {
+    /// 本机 ID。
+    pub id: MediaItemId,
+    /// 跨设备稳定 ID。
+    pub uid: MediaUid,
+    /// 类型。
+    pub kind: MediaKind,
+    /// 父级 ID（季 → 剧集，单集 → 季或剧集）。
+    pub parent_id: Option<MediaItemId>,
+    /// 季号。
+    pub season_no: Option<u32>,
+    /// 集号。
+    pub episode_no: Option<u32>,
+    /// 标题。
+    pub title: String,
+    /// 原名。
+    pub original_title: Option<String>,
+    /// 年份。
+    pub year: Option<i32>,
+    /// 简介。
+    pub overview: Option<String>,
+    /// 评分（0.0–10.0）。
+    pub rating: Option<f32>,
+    /// 时长（毫秒）。
+    pub duration_ms: u64,
+    /// 本地海报路径（可为空）。
+    pub poster_path: Option<String>,
+    /// 本地横幅剧照路径（可为空）。
+    pub backdrop_path: Option<String>,
+    /// 分辨率徽章（如 `4K`、`1080p`）。
+    pub resolution_badge: Option<String>,
+    /// HDR 徽章（如 `DV`、`HDR10`）。
+    pub hdr_badge: Option<String>,
+    /// 主视频编码（如 `HEVC`、`AV1`）。
+    pub video_codec: Option<String>,
+    /// 观看进度（毫秒）。
+    pub position_ms: u64,
+    /// 是否已看完。
+    pub is_watched: bool,
+    /// 是否收藏。
+    pub is_favorite: bool,
+    /// 子条目数（如剧集总集数）。
+    pub child_count: u32,
+}
+
+/// 播放解析目标（核心交给 `libmpv` 播放的最终指令）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PlaybackTarget {
+    /// 条目 ID。
+    pub item_id: MediaItemId,
+    /// 稳定 ID。
+    pub item_uid: String,
+    /// 标题。
+    pub title: String,
+    /// 副标题（如 `S01E03 · 葬送的芙莉莲`）。
+    pub subtitle: Option<String>,
+    /// 最终播放地址：本机文件为绝对文件路径，网络源为 `http://127.0.0.1:<port>/stream/<token>/<name>`。
+    pub uri: String,
+    /// 是否走回环代理流。
+    pub via_proxy: bool,
+    /// 容器扩展名提示。
+    pub container: String,
+    /// 文件大小（字节；未知为 0）。
+    pub size_bytes: u64,
+    /// 上次续播进度（毫秒）。
+    pub resume_position_ms: u64,
+    /// 总时长（毫秒）。
+    pub duration_ms: u64,
+    /// 同目录外挂字幕列表（本地路径或回环代理 URL）。
+    pub external_subtitles: Vec<ExternalSubtitleTarget>,
+}
+
+/// 外挂字幕播放目标。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ExternalSubtitleTarget {
+    /// 显示标题（文件名或语言标签）。
+    pub title: String,
+    /// 语言代码（可选）。
+    pub language: Option<String>,
+    /// 格式（`ass` / `srt` / `vtt` / `sup`）。
+    pub format: String,
+    /// 本地路径或回环代理 URL。
+    pub uri: String,
+}

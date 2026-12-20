@@ -1,0 +1,19 @@
+[package]
+name = "fira-media-probe"
+description = "基于 Vfs::read_range 的纯 Rust 轻量媒体容器头尾探测（MKV/WebM/MP4/MOV）。"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+fira-types.workspace = true
+fira-vfs.workspace = true
+bytes.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["rt-multi-thread", "macros"] }
+
+[lints]
+workspace = true

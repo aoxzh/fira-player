@@ -1,0 +1,1060 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+//! Fira Player 影视资料库（SQLite WAL + FTS5 多语言搜索 + 观影进度）。
+
+pub mod db;
+pub mod migrations;
+pub mod normalize;
+
+pub use db::Library;
+
+use crate::db::DbResultExt;
+use crate::normalize::{fts_query, search_keys, sort_key};
+use fira_scanner::ScannedVideo;
+use fira_types::*;
+use rusqlite::{params, OptionalExtension};
+use std::collections::BTreeMap;
+
+/// 媒体源存储信息（含扫描状态）。
+#[derive(Debug, Clone, PartialEq)]
+pub struct SourceRecord {
+    /// 源配置。
+    pub config: SourceConfig,
+    /// 最近扫描时间（Unix 毫秒）。
+    pub last_scanned_at: Option<i64>,
+    /// 最近扫描错误。
+    pub last_scan_error: Option<String>,
+}
+
+/// 影视条目的文件与轨道解析详情（供播放解析与详情页使用）。
+#[derive(Debug, Clone, PartialEq)]
+pub struct MediaItemDetail {
+    /// 基础摘要。
+    pub summary: MediaItemSummary,
+    /// 子集列表（仅 `MediaKind::Series` 时返回按季集排序的单集列表）。
+    pub episodes: Vec<MediaItemSummary>,
+    /// 关联的源 ID。
+    pub source_id: Option<SourceId>,
+    /// 源内相对路径。
+    pub file_path: Option<String>,
+    /// 文件大小。
+    pub file_size: u64,
+    /// 容器格式。
+    pub container: String,
+    /// 内封及外挂轨道清单。
+    pub streams: Vec<MediaStreamInfo>,
+}
+
+/// 入库统计。
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct IngestStats {
+    /// 新增文件数。
+    pub added: u64,
+    /// 更新文件数。
+    pub updated: u64,
+}
+
+impl Library {
+    /// 新增媒体源并返回自增 [`SourceId`]。
+    pub async fn add_source(&self, config: SourceConfig) -> Result<SourceId> {
+        self.write(move |conn| {
+            let addresses = serde_json::to_string(&config.addresses)
+                .map_err(|e| FiraError::invalid(e.to_string()))?;
+            let options = serde_json::to_string(&config.options)
+                .map_err(|e| FiraError::invalid(e.to_string()))?;
+            conn.execute(
+                "INSERT INTO source (kind, name, addresses_json, root_path, credential_ref, options_json, enabled, created_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+                params![
+                    config.kind.as_str(),
+                    config.name,
+                    addresses,
+                    config.root_path,
+                    config.credential_ref,
+                    options,
+                    i32::from(config.enabled),
+                    now_ms(),
+                ],
+            )
+            .db()?;
+            Ok(SourceId(conn.last_insert_rowid()))
+        })
+        .await
+    }
+
+    /// 列出全部媒体源。
+    pub async fn list_sources(&self) -> Result<Vec<SourceRecord>> {
+        self.read(|conn| {
+            let mut stmt = conn
+                .prepare(
+                    "SELECT id, kind, name, addresses_json, root_path, credential_ref, options_json, enabled, last_scanned_at, last_scan_error
+                     FROM source ORDER BY id ASC",
+                )
+                .db()?;
+            let rows = stmt
+                .query_map([], |row| {
+                    let id = SourceId(row.get(0)?);
+                    let kind_str: String = row.get(1)?;
+                    let name: String = row.get(2)?;
+                    let addresses_json: String = row.get(3)?;
+                    let root_path: String = row.get(4)?;
+                    let credential_ref: Option<String> = row.get(5)?;
+                    let options_json: String = row.get(6)?;
+                    let enabled: i32 = row.get(7)?;
+                    let last_scanned_at: Option<i64> = row.get(8)?;
+                    let last_scan_error: Option<String> = row.get(9)?;
+                    Ok((
+                        id,
+                        kind_str,
+                        name,
+                        addresses_json,
+                        root_path,
+                        credential_ref,
+                        options_json,
+                        enabled != 0,
+                        last_scanned_at,
+                        last_scan_error,
+                    ))
+                })
+                .db()?;
+            let mut out = Vec::new();
+            for row in rows {
+                let (
+                    id,
+                    kind_str,
+                    name,
+                    addresses_json,
+                    root_path,
+                    credential_ref,
+                    options_json,
+                    enabled,
+                    last_scanned_at,
+                    last_scan_error,
+                ) = row.db()?;
+                let kind = SourceKind::parse(&kind_str).unwrap_or(SourceKind::Local);
+                let addresses: Vec<String> =
+                    serde_json::from_str(&addresses_json).unwrap_or_default();
+                let options: BTreeMap<String, String> =
+                    serde_json::from_str(&options_json).unwrap_or_default();
+                out.push(SourceRecord {
+                    config: SourceConfig {
+                        id: Some(id),
+                        kind,
+                        name,
+                        addresses,
+                        root_path,
+                        credential_ref,
+                        options,
+                        enabled,
+                    },
+                    last_scanned_at,
+                    last_scan_error,
+                });
+            }
+            Ok(out)
+        })
+        .await
+    }
+
+    /// 读取单个媒体源。
+    pub async fn get_source(&self, id: SourceId) -> Result<SourceRecord> {
+        let all = self.list_sources().await?;
+        all.into_iter()
+            .find(|s| s.config.id == Some(id))
+            .ok_or_else(|| FiraError::not_found(format!("source {id} not found")))
+    }
+
+    /// 删除媒体源（级联删除其关联文件）。
+    pub async fn delete_source(&self, id: SourceId) -> Result<()> {
+        self.write(move |conn| {
+            conn.execute("DELETE FROM source WHERE id = ?1", params![id.0])
+                .db()?;
+            Ok(())
+        })
+        .await
+    }
+
+    /// 更新源的扫描状态。
+    pub async fn mark_source_scanned(&self, id: SourceId, error: Option<String>) -> Result<()> {
+        self.write(move |conn| {
+            conn.execute(
+                "UPDATE source SET last_scanned_at = ?1, last_scan_error = ?2 WHERE id = ?3",
+                params![now_ms(), error, id.0],
+            )
+            .db()?;
+            Ok(())
+        })
+        .await
+    }
+
+    /// 批量将扫描出的视频文件入库（自动归组电影与剧集/单集，更新 FTS5 索引）。
+    pub async fn ingest_scanned_videos(
+        &self,
+        source_id: SourceId,
+        videos: Vec<ScannedVideo>,
+    ) -> Result<IngestStats> {
+        self.write(move |conn| {
+            let tx = conn.transaction().db()?;
+            let now = now_ms();
+            let mut stats = IngestStats::default();
+
+            for video in videos {
+                let container = video
+                    .probe
+                    .as_ref()
+                    .map(|p| p.container.clone())
+                    .filter(|c| !c.is_empty())
+                    .unwrap_or_else(|| {
+                        video
+                            .path
+                            .as_str()
+                            .rsplit_once('.')
+                            .map(|(_, e)| e.to_ascii_lowercase())
+                            .unwrap_or_default()
+                    });
+                let duration_ms = video.probe.as_ref().map(|p| p.duration_ms).unwrap_or(0);
+                let video_codec = video
+                    .probe
+                    .as_ref()
+                    .and_then(|p| p.video_codec.clone())
+                    .or_else(|| video.parsed.video_codec.clone());
+                let width = video.probe.as_ref().and_then(|p| p.width);
+                let height = video.probe.as_ref().and_then(|p| p.height);
+                let hdr = video
+                    .probe
+                    .as_ref()
+                    .map(|p| p.hdr)
+                    .filter(|h| *h != HdrFormat::Sdr)
+                    .unwrap_or(video.parsed.hdr);
+                let bitrate_bps = video.probe.as_ref().and_then(|p| p.bitrate_bps);
+                let res_badge = video
+                    .probe
+                    .as_ref()
+                    .and_then(|p| p.resolution_badge().map(str::to_string))
+                    .or_else(|| video.parsed.resolution.clone());
+                let hdr_badge = hdr.badge().map(str::to_string);
+
+                let existing_file: Option<i64> = tx
+                    .query_row(
+                        "SELECT id FROM media_file WHERE source_id = ?1 AND path = ?2",
+                        params![source_id.0, video.path.as_str()],
+                        |r| r.get(0),
+                    )
+                    .optional()
+                    .db()?;
+
+                let file_id = if let Some(fid) = existing_file {
+                    tx.execute(
+                        "UPDATE media_file
+                         SET size = ?1, mtime_ms = ?2, container = ?3, duration_ms = ?4,
+                             video_codec = ?5, width = ?6, height = ?7, hdr_type = ?8,
+                             bitrate_bps = ?9, last_seen_at = ?10
+                         WHERE id = ?11",
+                        params![
+                            video.size as i64,
+                            video.mtime_ms,
+                            container,
+                            duration_ms as i64,
+                            video_codec,
+                            width.map(i64::from),
+                            height.map(i64::from),
+                            hdr.as_str(),
+                            bitrate_bps.map(|b| b as i64),
+                            now,
+                            fid,
+                        ],
+                    )
+                    .db()?;
+                    stats.updated += 1;
+                    fid
+                } else {
+                    tx.execute(
+                        "INSERT INTO media_file
+                         (source_id, path, size, mtime_ms, container, duration_ms, video_codec, width, height, hdr_type, bitrate_bps, last_seen_at)
+                         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+                        params![
+                            source_id.0,
+                            video.path.as_str(),
+                            video.size as i64,
+                            video.mtime_ms,
+                            container,
+                            duration_ms as i64,
+                            video_codec,
+                            width.map(i64::from),
+                            height.map(i64::from),
+                            hdr.as_str(),
+                            bitrate_bps.map(|b| b as i64),
+                            now,
+                        ],
+                    )
+                    .db()?;
+                    stats.added += 1;
+                    tx.last_insert_rowid()
+                };
+
+                // 刷新该文件的内封与外挂流
+                tx.execute("DELETE FROM media_stream WHERE file_id = ?1", params![file_id])
+                    .db()?;
+                if let Some(probe) = &video.probe {
+                    for s in &probe.streams {
+                        insert_stream(&tx, file_id, s)?;
+                    }
+                }
+                for s in &video.external_subtitles {
+                    insert_stream(&tx, file_id, s)?;
+                }
+
+                let poster_path = video.sidecar_poster.as_ref().map(|p| p.as_str().to_string());
+                let backdrop_path = video
+                    .sidecar_backdrop
+                    .as_ref()
+                    .map(|p| p.as_str().to_string());
+
+                // 区分电影 vs 剧集/番剧单集
+                if video.parsed.kind == MediaKind::Episode {
+                    let series_title = video
+                        .series_nfo
+                        .as_ref()
+                        .and_then(|n| n.title.clone())
+                        .unwrap_or_else(|| video.parsed.title.clone());
+                    let series_orig = video
+                        .series_nfo
+                        .as_ref()
+                        .and_then(|n| n.original_title.clone());
+                    let series_year = video
+                        .series_nfo
+                        .as_ref()
+                        .and_then(|n| n.year)
+                        .or(video.parsed.year);
+                    let series_tmdb = video.series_nfo.as_ref().and_then(|n| n.tmdb_id);
+                    let series_bgm = video.series_nfo.as_ref().and_then(|n| n.bangumi_id);
+                    let series_uid = if let Some(tid) = series_tmdb {
+                        MediaUid::from_tmdb("tv", tid)
+                    } else if let Some(bid) = series_bgm {
+                        MediaUid::from_bangumi(bid, None)
+                    } else {
+                        MediaUid::from_metadata("series", &series_title, series_year, None, None)
+                    };
+
+                    let series_id = upsert_media_item(
+                        &tx,
+                        &series_uid.0,
+                        MediaKind::Series,
+                        None,
+                        None,
+                        None,
+                        &series_title,
+                        series_orig.as_deref(),
+                        series_year,
+                        video.series_nfo.as_ref().and_then(|n| n.overview.as_deref()),
+                        video.series_nfo.as_ref().and_then(|n| n.rating),
+                        0,
+                        series_tmdb,
+                        video.series_nfo.as_ref().and_then(|n| n.imdb_id.as_deref()),
+                        series_bgm,
+                        poster_path.as_deref(),
+                        backdrop_path.as_deref(),
+                        res_badge.as_deref(),
+                        hdr_badge.as_deref(),
+                        video_codec.as_deref(),
+                        now,
+                    )?;
+
+                    let season_no = video
+                        .nfo
+                        .as_ref()
+                        .and_then(|n| n.season)
+                        .or(video.parsed.season)
+                        .unwrap_or(1);
+                    let episode_no = video
+                        .nfo
+                        .as_ref()
+                        .and_then(|n| n.episode)
+                        .or(video.parsed.episode)
+                        .unwrap_or(1);
+                    let ep_title = video
+                        .nfo
+                        .as_ref()
+                        .and_then(|n| n.title.clone())
+                        .unwrap_or_else(|| format!("S{season_no:02}E{episode_no:02} · {series_title}"));
+                    let ep_uid = if let Some(tid) = series_tmdb {
+                        MediaUid::from_tmdb_episode(tid, season_no, episode_no)
+                    } else if let Some(bid) = series_bgm {
+                        MediaUid::from_bangumi(bid, Some(episode_no))
+                    } else {
+                        MediaUid::from_metadata(
+                            "episode",
+                            &series_title,
+                            series_year,
+                            Some(season_no),
+                            Some(episode_no),
+                        )
+                    };
+
+                    let ep_id = upsert_media_item(
+                        &tx,
+                        &ep_uid.0,
+                        MediaKind::Episode,
+                        Some(series_id),
+                        Some(season_no),
+                        Some(episode_no),
+                        &ep_title,
+                        video.nfo.as_ref().and_then(|n| n.original_title.as_deref()),
+                        series_year,
+                        video.nfo.as_ref().and_then(|n| n.overview.as_deref()),
+                        video.nfo.as_ref().and_then(|n| n.rating),
+                        duration_ms,
+                        video.nfo.as_ref().and_then(|n| n.tmdb_id),
+                        video.nfo.as_ref().and_then(|n| n.imdb_id.as_deref()),
+                        video.nfo.as_ref().and_then(|n| n.bangumi_id),
+                        poster_path.as_deref(),
+                        backdrop_path.as_deref(),
+                        res_badge.as_deref(),
+                        hdr_badge.as_deref(),
+                        video_codec.as_deref(),
+                        now,
+                    )?;
+
+                    link_item_file(&tx, ep_id, file_id, res_badge.as_deref().unwrap_or(""))?;
+                } else {
+                    let title = video
+                        .nfo
+                        .as_ref()
+                        .and_then(|n| n.title.clone())
+                        .unwrap_or_else(|| video.parsed.title.clone());
+                    let orig = video.nfo.as_ref().and_then(|n| n.original_title.clone());
+                    let year = video
+                        .nfo
+                        .as_ref()
+                        .and_then(|n| n.year)
+                        .or(video.parsed.year);
+                    let tmdb_id = video.nfo.as_ref().and_then(|n| n.tmdb_id);
+                    let imdb_id = video.nfo.as_ref().and_then(|n| n.imdb_id.clone());
+                    let bangumi_id = video.nfo.as_ref().and_then(|n| n.bangumi_id);
+                    let uid = if let Some(tid) = tmdb_id {
+                        MediaUid::from_tmdb("movie", tid)
+                    } else if let Some(bid) = bangumi_id {
+                        MediaUid::from_bangumi(bid, None)
+                    } else if let Some(ref iid) = imdb_id {
+                        MediaUid::from_imdb(iid)
+                    } else {
+                        MediaUid::from_metadata("movie", &title, year, None, None)
+                    };
+
+                    let movie_id = upsert_media_item(
+                        &tx,
+                        &uid.0,
+                        MediaKind::Movie,
+                        None,
+                        None,
+                        None,
+                        &title,
+                        orig.as_deref(),
+                        year,
+                        video.nfo.as_ref().and_then(|n| n.overview.as_deref()),
+                        video.nfo.as_ref().and_then(|n| n.rating),
+                        duration_ms,
+                        tmdb_id,
+                        imdb_id.as_deref(),
+                        bangumi_id,
+                        poster_path.as_deref(),
+                        backdrop_path.as_deref(),
+                        res_badge.as_deref(),
+                        hdr_badge.as_deref(),
+                        video_codec.as_deref(),
+                        now,
+                    )?;
+                    link_item_file(&tx, movie_id, file_id, res_badge.as_deref().unwrap_or(""))?;
+                }
+            }
+
+            tx.commit().db()?;
+            Ok(stats)
+        })
+        .await
+    }
+
+    /// 获取「继续观看」列表（有进度且未看完，按最近播放倒序）。
+    pub async fn list_continue_watching(&self, limit: u32) -> Result<Vec<MediaItemSummary>> {
+        self.read(move |conn| {
+            let mut stmt = conn
+                .prepare(
+                    "SELECT m.id, m.uid, m.kind, m.parent_id, m.season_no, m.episode_no,
+                            m.title, m.original_title, m.year, m.overview, m.rating, m.duration_ms,
+                            m.poster_path, m.backdrop_path, m.resolution_badge, m.hdr_badge, m.video_codec,
+                            COALESCE(w.position_ms, 0), COALESCE(w.is_watched, 0), m.is_favorite,
+                            (SELECT COUNT(*) FROM media_item c WHERE c.parent_id = m.id)
+                     FROM media_item m
+                     INNER JOIN watch_progress w ON w.item_uid = m.uid
+                     WHERE w.position_ms > 0 AND w.is_watched = 0
+                     ORDER BY w.last_played_at DESC
+                     LIMIT ?1",
+                )
+                .db()?;
+            collect_summaries(&mut stmt, params![i64::from(limit)])
+        })
+        .await
+    }
+
+    /// 列出影视条目（按类型过滤，默认仅顶层电影与剧集）。
+    pub async fn list_media(
+        &self,
+        kind: Option<MediaKind>,
+        limit: u32,
+        offset: u32,
+    ) -> Result<Vec<MediaItemSummary>> {
+        self.read(move |conn| {
+            if let Some(k) = kind {
+                let mut stmt = conn
+                    .prepare(
+                        "SELECT m.id, m.uid, m.kind, m.parent_id, m.season_no, m.episode_no,
+                                m.title, m.original_title, m.year, m.overview, m.rating, m.duration_ms,
+                                m.poster_path, m.backdrop_path, m.resolution_badge, m.hdr_badge, m.video_codec,
+                                COALESCE(w.position_ms, 0), COALESCE(w.is_watched, 0), m.is_favorite,
+                                (SELECT COUNT(*) FROM media_item c WHERE c.parent_id = m.id)
+                         FROM media_item m
+                         LEFT JOIN watch_progress w ON w.item_uid = m.uid
+                         WHERE m.kind = ?1
+                         ORDER BY m.added_at DESC, m.sort_title ASC
+                         LIMIT ?2 OFFSET ?3",
+                    )
+                    .db()?;
+                collect_summaries(&mut stmt, params![k.as_str(), i64::from(limit), i64::from(offset)])
+            } else {
+                let mut stmt = conn
+                    .prepare(
+                        "SELECT m.id, m.uid, m.kind, m.parent_id, m.season_no, m.episode_no,
+                                m.title, m.original_title, m.year, m.overview, m.rating, m.duration_ms,
+                                m.poster_path, m.backdrop_path, m.resolution_badge, m.hdr_badge, m.video_codec,
+                                COALESCE(w.position_ms, 0), COALESCE(w.is_watched, 0), m.is_favorite,
+                                (SELECT COUNT(*) FROM media_item c WHERE c.parent_id = m.id)
+                         FROM media_item m
+                         LEFT JOIN watch_progress w ON w.item_uid = m.uid
+                         WHERE m.kind IN ('movie', 'series', 'other')
+                         ORDER BY m.added_at DESC, m.sort_title ASC
+                         LIMIT ?1 OFFSET ?2",
+                    )
+                    .db()?;
+                collect_summaries(&mut stmt, params![i64::from(limit), i64::from(offset)])
+            }
+        })
+        .await
+    }
+
+    /// 获取条目详情（剧集返回分集列表，影片/单集返回主文件与音字幕轨道）。
+    pub async fn get_media_detail(&self, id: MediaItemId) -> Result<MediaItemDetail> {
+        self.read(move |conn| {
+            let mut stmt = conn
+                .prepare(
+                    "SELECT m.id, m.uid, m.kind, m.parent_id, m.season_no, m.episode_no,
+                            m.title, m.original_title, m.year, m.overview, m.rating, m.duration_ms,
+                            m.poster_path, m.backdrop_path, m.resolution_badge, m.hdr_badge, m.video_codec,
+                            COALESCE(w.position_ms, 0), COALESCE(w.is_watched, 0), m.is_favorite,
+                            (SELECT COUNT(*) FROM media_item c WHERE c.parent_id = m.id)
+                     FROM media_item m
+                     LEFT JOIN watch_progress w ON w.item_uid = m.uid
+                     WHERE m.id = ?1",
+                )
+                .db()?;
+            let mut items = collect_summaries(&mut stmt, params![id.0])?;
+            let summary = items
+                .pop()
+                .ok_or_else(|| FiraError::not_found(format!("media item {id} not found")))?;
+
+            let mut ep_stmt = conn
+                .prepare(
+                    "SELECT m.id, m.uid, m.kind, m.parent_id, m.season_no, m.episode_no,
+                            m.title, m.original_title, m.year, m.overview, m.rating, m.duration_ms,
+                            m.poster_path, m.backdrop_path, m.resolution_badge, m.hdr_badge, m.video_codec,
+                            COALESCE(w.position_ms, 0), COALESCE(w.is_watched, 0), m.is_favorite,
+                            0
+                     FROM media_item m
+                     LEFT JOIN watch_progress w ON w.item_uid = m.uid
+                     WHERE m.parent_id = ?1
+                     ORDER BY COALESCE(m.season_no, 0) ASC, COALESCE(m.episode_no, 0) ASC, m.sort_title ASC",
+                )
+                .db()?;
+            let episodes = collect_summaries(&mut ep_stmt, params![id.0])?;
+
+            let file_row: Option<(i64, i64, String, i64, String)> = conn
+                .query_row(
+                    "SELECT mf.id, mf.source_id, mf.path, mf.size, mf.container
+                     FROM media_item_file mif
+                     INNER JOIN media_file mf ON mf.id = mif.file_id
+                     WHERE mif.item_id = ?1
+                     ORDER BY mif.quality_score DESC, mf.size DESC
+                     LIMIT 1",
+                    params![id.0],
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+                )
+                .optional()
+                .db()?;
+
+            let (source_id, file_path, file_size, container, streams) =
+                if let Some((fid, sid, path, size, container)) = file_row {
+                    let mut st = conn
+                        .prepare(
+                            "SELECT stream_index, kind, codec, language, title, width, height, channels, is_default, is_forced, is_external, external_path
+                             FROM media_stream WHERE file_id = ?1 ORDER BY is_external ASC, stream_index ASC",
+                        )
+                        .db()?;
+                    let mapped = st
+                        .query_map(params![fid], |r| {
+                            let kind_str: String = r.get(1)?;
+                            Ok(MediaStreamInfo {
+                                index: r.get(0)?,
+                                kind: StreamKind::parse(&kind_str).unwrap_or(StreamKind::Video),
+                                codec: r.get(2)?,
+                                language: r.get(3)?,
+                                title: r.get(4)?,
+                                width: r.get::<_, Option<i64>>(5)?.map(|v| v as u32),
+                                height: r.get::<_, Option<i64>>(6)?.map(|v| v as u32),
+                                channels: r.get::<_, Option<i64>>(7)?.map(|v| v as u16),
+                                is_default: r.get::<_, i32>(8)? != 0,
+                                is_forced: r.get::<_, i32>(9)? != 0,
+                                is_external: r.get::<_, i32>(10)? != 0,
+                                external_path: r.get(11)?,
+                            })
+                        })
+                        .db()?;
+                    let mut streams = Vec::new();
+                    for item in mapped {
+                        streams.push(item.db()?);
+                    }
+                    (
+                        Some(SourceId(sid)),
+                        Some(path),
+                        size.max(0) as u64,
+                        container,
+                        streams,
+                    )
+                } else {
+                    (None, None, 0, String::new(), Vec::new())
+                };
+
+            Ok(MediaItemDetail {
+                summary,
+                episodes,
+                source_id,
+                file_path,
+                file_size,
+                container,
+                streams,
+            })
+        })
+        .await
+    }
+
+    /// 全文检索（支持拼音全拼、首字母、简繁互通与日文假名/罗马字）。
+    pub async fn search_media(&self, query: &str, limit: u32) -> Result<Vec<MediaItemSummary>> {
+        let Some(fts) = fts_query(query) else {
+            return Ok(Vec::new());
+        };
+        self.read(move |conn| {
+            let mut stmt = conn
+                .prepare(
+                    "SELECT m.id, m.uid, m.kind, m.parent_id, m.season_no, m.episode_no,
+                            m.title, m.original_title, m.year, m.overview, m.rating, m.duration_ms,
+                            m.poster_path, m.backdrop_path, m.resolution_badge, m.hdr_badge, m.video_codec,
+                            COALESCE(w.position_ms, 0), COALESCE(w.is_watched, 0), m.is_favorite,
+                            (SELECT COUNT(*) FROM media_item c WHERE c.parent_id = m.id)
+                     FROM search_index s
+                     INNER JOIN media_item m ON m.id = s.item_id
+                     LEFT JOIN watch_progress w ON w.item_uid = m.uid
+                     WHERE search_index MATCH ?1
+                     ORDER BY bm25(search_index) ASC
+                     LIMIT ?2",
+                )
+                .db()?;
+            collect_summaries(&mut stmt, params![fts, i64::from(limit)])
+        })
+        .await
+    }
+
+    /// 保存观影进度（播放超过 92% 自动标为已看）。
+    pub async fn save_watch_progress(&self, mut progress: WatchProgress) -> Result<()> {
+        if progress.duration_ms > 0 && progress.position_ms * 100 >= progress.duration_ms * 92 {
+            progress.is_watched = true;
+        }
+        if progress.last_played_at <= 0 {
+            progress.last_played_at = now_ms();
+        }
+        self.write(move |conn| {
+            conn.execute(
+                "INSERT INTO watch_progress
+                 (item_uid, position_ms, duration_ms, is_watched, play_count, last_played_at,
+                  selected_audio_lang, selected_sub_lang, sub_offset_ms, audio_offset_ms)
+                 VALUES (?1, ?2, ?3, ?4, MAX(1, ?5), ?6, ?7, ?8, ?9, ?10)
+                 ON CONFLICT(item_uid) DO UPDATE SET
+                   position_ms = excluded.position_ms,
+                   duration_ms = CASE WHEN excluded.duration_ms > 0 THEN excluded.duration_ms ELSE watch_progress.duration_ms END,
+                   is_watched = excluded.is_watched,
+                   play_count = CASE WHEN excluded.is_watched = 1 AND watch_progress.is_watched = 0 THEN watch_progress.play_count + 1 ELSE watch_progress.play_count END,
+                   last_played_at = excluded.last_played_at,
+                   selected_audio_lang = COALESCE(excluded.selected_audio_lang, watch_progress.selected_audio_lang),
+                   selected_sub_lang = COALESCE(excluded.selected_sub_lang, watch_progress.selected_sub_lang),
+                   sub_offset_ms = excluded.sub_offset_ms,
+                   audio_offset_ms = excluded.audio_offset_ms",
+                params![
+                    progress.item_uid,
+                    progress.position_ms as i64,
+                    progress.duration_ms as i64,
+                    i32::from(progress.is_watched),
+                    i64::from(progress.play_count),
+                    progress.last_played_at,
+                    progress.selected_audio_lang,
+                    progress.selected_sub_lang,
+                    i64::from(progress.sub_offset_ms),
+                    i64::from(progress.audio_offset_ms),
+                ],
+            )
+            .db()?;
+            Ok(())
+        })
+        .await
+    }
+
+    /// 切换收藏状态。
+    pub async fn set_favorite(&self, id: MediaItemId, favorite: bool) -> Result<()> {
+        self.write(move |conn| {
+            conn.execute(
+                "UPDATE media_item SET is_favorite = ?1, updated_at = ?2 WHERE id = ?3",
+                params![i32::from(favorite), now_ms(), id.0],
+            )
+            .db()?;
+            Ok(())
+        })
+        .await
+    }
+
+    /// 读取设置项。
+    pub async fn get_setting(&self, key: String) -> Result<Option<String>> {
+        self.read(move |conn| {
+            conn.query_row(
+                "SELECT value FROM setting WHERE key = ?1",
+                params![key],
+                |r| r.get(0),
+            )
+            .optional()
+            .db()
+        })
+        .await
+    }
+
+    /// 写入设置项。
+    pub async fn set_setting(&self, key: String, value: String) -> Result<()> {
+        self.write(move |conn| {
+            conn.execute(
+                "INSERT INTO setting(key, value) VALUES (?1, ?2)
+                 ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                params![key, value],
+            )
+            .db()?;
+            Ok(())
+        })
+        .await
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn upsert_media_item(
+    tx: &rusqlite::Transaction<'_>,
+    uid: &str,
+    kind: MediaKind,
+    parent_id: Option<i64>,
+    season_no: Option<u32>,
+    episode_no: Option<u32>,
+    title: &str,
+    original_title: Option<&str>,
+    year: Option<i32>,
+    overview: Option<&str>,
+    rating: Option<f32>,
+    duration_ms: u64,
+    tmdb_id: Option<i64>,
+    imdb_id: Option<&str>,
+    bangumi_id: Option<i64>,
+    poster_path: Option<&str>,
+    backdrop_path: Option<&str>,
+    resolution_badge: Option<&str>,
+    hdr_badge: Option<&str>,
+    video_codec: Option<&str>,
+    now: i64,
+) -> Result<i64> {
+    let sort = sort_key(title);
+    let existing: Option<i64> = tx
+        .query_row(
+            "SELECT id FROM media_item WHERE uid = ?1",
+            params![uid],
+            |r| r.get(0),
+        )
+        .optional()
+        .db()?;
+
+    let item_id = if let Some(id) = existing {
+        tx.execute(
+            "UPDATE media_item SET
+                title = ?1,
+                original_title = COALESCE(?2, original_title),
+                sort_title = ?3,
+                year = COALESCE(?4, year),
+                overview = COALESCE(?5, overview),
+                rating = COALESCE(?6, rating),
+                duration_ms = CASE WHEN ?7 > 0 THEN ?7 ELSE duration_ms END,
+                tmdb_id = COALESCE(?8, tmdb_id),
+                imdb_id = COALESCE(?9, imdb_id),
+                bangumi_id = COALESCE(?10, bangumi_id),
+                poster_path = COALESCE(?11, poster_path),
+                backdrop_path = COALESCE(?12, backdrop_path),
+                resolution_badge = COALESCE(?13, resolution_badge),
+                hdr_badge = COALESCE(?14, hdr_badge),
+                video_codec = COALESCE(?15, video_codec),
+                updated_at = ?16
+             WHERE id = ?17",
+            params![
+                title,
+                original_title,
+                sort,
+                year,
+                overview,
+                rating.map(f64::from),
+                duration_ms as i64,
+                tmdb_id,
+                imdb_id,
+                bangumi_id,
+                poster_path,
+                backdrop_path,
+                resolution_badge,
+                hdr_badge,
+                video_codec,
+                now,
+                id,
+            ],
+        )
+        .db()?;
+        id
+    } else {
+        tx.execute(
+            "INSERT INTO media_item
+             (uid, kind, parent_id, season_no, episode_no, title, original_title, sort_title,
+              year, overview, rating, duration_ms, tmdb_id, imdb_id, bangumi_id,
+              poster_path, backdrop_path, resolution_badge, hdr_badge, video_codec, added_at, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22)",
+            params![
+                uid,
+                kind.as_str(),
+                parent_id,
+                season_no.map(i64::from),
+                episode_no.map(i64::from),
+                title,
+                original_title,
+                sort,
+                year,
+                overview,
+                rating.map(f64::from),
+                duration_ms as i64,
+                tmdb_id,
+                imdb_id,
+                bangumi_id,
+                poster_path,
+                backdrop_path,
+                resolution_badge,
+                hdr_badge,
+                video_codec,
+                now,
+                now,
+            ],
+        )
+        .db()?;
+        tx.last_insert_rowid()
+    };
+
+    // 刷新 FTS5 索引行
+    tx.execute(
+        "DELETE FROM search_index WHERE item_id = ?1",
+        params![item_id],
+    )
+    .db()?;
+    let mut parts: Vec<&str> = vec![title];
+    if let Some(o) = original_title {
+        parts.push(o);
+    }
+    let keys = search_keys(&parts);
+    tx.execute(
+        "INSERT INTO search_index(item_id, title, keys) VALUES (?1, ?2, ?3)",
+        params![item_id, title, keys],
+    )
+    .db()?;
+
+    Ok(item_id)
+}
+
+fn link_item_file(
+    tx: &rusqlite::Transaction<'_>,
+    item_id: i64,
+    file_id: i64,
+    version_label: &str,
+) -> Result<()> {
+    let score: i64 = match version_label {
+        "4K" => 400,
+        "2K" => 300,
+        "1080p" => 200,
+        "720p" => 100,
+        _ => 50,
+    };
+    tx.execute(
+        "INSERT INTO media_item_file(item_id, file_id, version_label, quality_score)
+         VALUES (?1, ?2, ?3, ?4)
+         ON CONFLICT(item_id, file_id) DO UPDATE SET
+           version_label = excluded.version_label,
+           quality_score = excluded.quality_score",
+        params![item_id, file_id, version_label, score],
+    )
+    .db()?;
+    Ok(())
+}
+
+fn insert_stream(tx: &rusqlite::Transaction<'_>, file_id: i64, s: &MediaStreamInfo) -> Result<()> {
+    tx.execute(
+        "INSERT INTO media_stream
+         (file_id, stream_index, kind, codec, language, title, width, height, channels, is_default, is_forced, is_external, external_path)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
+        params![
+            file_id,
+            s.index,
+            s.kind.as_str(),
+            s.codec,
+            s.language,
+            s.title,
+            s.width.map(i64::from),
+            s.height.map(i64::from),
+            s.channels.map(i64::from),
+            i32::from(s.is_default),
+            i32::from(s.is_forced),
+            i32::from(s.is_external),
+            s.external_path,
+        ],
+    )
+    .db()?;
+    Ok(())
+}
+
+fn collect_summaries(
+    stmt: &mut rusqlite::Statement<'_>,
+    params: impl rusqlite::Params,
+) -> Result<Vec<MediaItemSummary>> {
+    let rows = stmt
+        .query_map(params, |r| {
+            let kind_str: String = r.get(2)?;
+            Ok(MediaItemSummary {
+                id: MediaItemId(r.get(0)?),
+                uid: MediaUid(r.get(1)?),
+                kind: MediaKind::parse(&kind_str).unwrap_or(MediaKind::Other),
+                parent_id: r.get::<_, Option<i64>>(3)?.map(MediaItemId),
+                season_no: r.get::<_, Option<i64>>(4)?.map(|v| v as u32),
+                episode_no: r.get::<_, Option<i64>>(5)?.map(|v| v as u32),
+                title: r.get(6)?,
+                original_title: r.get(7)?,
+                year: r.get(8)?,
+                overview: r.get(9)?,
+                rating: r.get::<_, Option<f64>>(10)?.map(|v| v as f32),
+                duration_ms: r.get::<_, i64>(11)?.max(0) as u64,
+                poster_path: r.get(12)?,
+                backdrop_path: r.get(13)?,
+                resolution_badge: r.get(14)?,
+                hdr_badge: r.get(15)?,
+                video_codec: r.get(16)?,
+                position_ms: r.get::<_, i64>(17)?.max(0) as u64,
+                is_watched: r.get::<_, i32>(18)? != 0,
+                is_favorite: r.get::<_, i32>(19)? != 0,
+                child_count: r.get::<_, i64>(20)?.max(0) as u32,
+            })
+        })
+        .db()?;
+
+    let mut out = Vec::new();
+    for item in rows {
+        out.push(item.db()?);
+    }
+    Ok(out)
+}
+
+#[cfg(test)]
+#[allow(clippy::expect_used, clippy::unwrap_used)]
+mod tests {
+    use super::*;
+    use fira_scanner::filename::parse_video_filename;
+    use fira_vfs::VfsPath;
+
+    #[tokio::test]
+    async fn ingests_anime_episodes_searches_pinyin_and_saves_progress() {
+        let db_path =
+            std::env::temp_dir().join(format!("fira_lib_test_{}.sqlite", std::process::id()));
+        let _ = std::fs::remove_file(&db_path);
+        let lib = Library::open(&db_path).expect("open db");
+
+        let sid = lib
+            .add_source(SourceConfig {
+                id: None,
+                kind: SourceKind::Local,
+                name: "Anime".into(),
+                addresses: vec!["C:\\Anime".into()],
+                root_path: String::new(),
+                credential_ref: None,
+                options: BTreeMap::new(),
+                enabled: true,
+            })
+            .await
+            .expect("add source");
+
+        let scanned = vec![ScannedVideo {
+            path: VfsPath::parse("Frieren/[ANi] 葬送的芙莉莲 - 01 [1080P].mp4").expect("path"),
+            size: 500_000_000,
+            mtime_ms: 1_700_000_000_000,
+            parsed: parse_video_filename("[ANi] 葬送的芙莉莲 - 01 [1080P].mp4", Some("Frieren")),
+            nfo: None,
+            series_nfo: None,
+            probe: None,
+            external_subtitles: vec![],
+            sidecar_poster: None,
+            sidecar_backdrop: None,
+        }];
+
+        let stats = lib
+            .ingest_scanned_videos(sid, scanned)
+            .await
+            .expect("ingest");
+        assert_eq!(stats.added, 1);
+
+        // 拼音首字母搜索命中
+        let hits = lib.search_media("zsdfll", 10).await.expect("search");
+        assert!(!hits.is_empty());
+        assert!(hits.iter().any(|m| m.title.contains("葬送的芙莉莲")));
+
+        // 详情页看到剧集下挂载了单集
+        let series = hits
+            .iter()
+            .find(|m| m.kind == MediaKind::Series)
+            .expect("series created");
+        let detail = lib.get_media_detail(series.id).await.expect("detail");
+        assert_eq!(detail.episodes.len(), 1);
+
+        // 保存单集进度并出现在继续观看里
+        let ep = &detail.episodes[0];
+        lib.save_watch_progress(WatchProgress {
+            item_uid: ep.uid.0.clone(),
+            position_ms: 600_000,
+            duration_ms: 1_440_000,
+            ..Default::default()
+        })
+        .await
+        .expect("save progress");
+
+        let cw = lib.list_continue_watching(10).await.expect("cw");
+        assert_eq!(cw.len(), 1);
+        assert_eq!(cw[0].position_ms, 600_000);
+
+        let _ = std::fs::remove_file(&db_path);
+    }
+}

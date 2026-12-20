@@ -1,0 +1,35 @@
+[package]
+name = "fira-core"
+description = "Fira Player（焰狮影院）核心运行时：VFS、扫描、资料库、局域网发现与 127.0.0.1 回环 HTTP Range 代理流。"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+fira-types.workspace = true
+fira-vfs.workspace = true
+fira-sync.workspace = true
+fira-plugin-host.workspace = true
+fira-media-probe.workspace = true
+fira-scanner.workspace = true
+fira-library.workspace = true
+axum.workspace = true
+bytes.workspace = true
+futures-util.workspace = true
+hex.workspace = true
+mdns-sd.workspace = true
+percent-encoding.workspace = true
+reqwest.workspace = true
+ring.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+tokio-util.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["rt-multi-thread", "macros"] }
+
+[lints]
+workspace = true

@@ -1,0 +1,18 @@
+include: package:flutter_lints/flutter.yaml
+
+analyzer:
+  exclude:
+    - build/**
+    - android/**
+    - ios/**
+    - windows/**
+    - macos/**
+    - linux/**
+    - rust_builder/cargokit/**
+    - lib/src/l10n/generated/**
+    - lib/src/rust/**
+
+linter:
+  rules:
+    avoid_print: true
+    prefer_single_quotes: true

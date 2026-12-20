@@ -1,0 +1,26 @@
+[package]
+name = "fira-library"
+description = "Fira Player 影视资料库：SQLite WAL 存储、增量迁移、FTS5 多语言搜索（拼音/简繁/日文假名）与观影进度管理。"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+fira-types.workspace = true
+fira-scanner.workspace = true
+ferrous-opencc.workspace = true
+pinyin.workspace = true
+rusqlite.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+wana_kana.workspace = true
+
+[dev-dependencies]
+fira-vfs.workspace = true
+tokio = { workspace = true, features = ["rt-multi-thread", "macros"] }
+
+[lints]
+workspace = true
