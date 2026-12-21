@@ -148,6 +148,80 @@ class FiraDiscoveredService {
       );
 }
 
+/// Plex PIN 授权信息。
+class FiraPlexPin {
+  const FiraPlexPin({
+    required this.id,
+    required this.code,
+    required this.clientIdentifier,
+    required this.authUrl,
+    required this.expiresIn,
+  });
+
+  final int id;
+  final String code;
+  final String clientIdentifier;
+  final String authUrl;
+  final int expiresIn;
+
+  factory FiraPlexPin.fromDto(rust_api.PlexPinDto dto) => FiraPlexPin(
+    id: dto.id.toInt(),
+    code: dto.code,
+    clientIdentifier: dto.clientIdentifier,
+    authUrl: dto.authUrl,
+    expiresIn: dto.expiresIn.toInt(),
+  );
+}
+
+/// Plex PIN 轮询结果（token 已写入系统钥匙串，仅返回凭据引用）。
+class FiraPlexPoll {
+  const FiraPlexPoll({
+    required this.authorized,
+    required this.expiresIn,
+    this.credentialRef,
+  });
+
+  final bool authorized;
+  final int expiresIn;
+  final String? credentialRef;
+
+  factory FiraPlexPoll.fromDto(rust_api.PlexPollDto dto) => FiraPlexPoll(
+    authorized: dto.authorized,
+    expiresIn: dto.expiresIn.toInt(),
+    credentialRef: dto.credentialRef,
+  );
+}
+
+/// plex.tv 发现的 Plex Media Server。
+class FiraPlexResource {
+  const FiraPlexResource({
+    required this.name,
+    required this.clientIdentifier,
+    required this.owned,
+    required this.connections,
+    required this.credentialRef,
+  });
+
+  final String name;
+  final String clientIdentifier;
+  final bool owned;
+  final List<String> connections;
+  final String credentialRef;
+
+  factory FiraPlexResource.fromDto(rust_api.PlexResourceDto dto) =>
+      FiraPlexResource(
+        name: dto.name,
+        clientIdentifier: dto.clientIdentifier,
+        owned: dto.owned,
+        connections: dto.connections,
+        credentialRef: dto.credentialRef,
+      );
+}
+
+/// 是否为 Jellyfin / Emby / Plex 媒体服务器源。
+bool isMediaServerKind(String kind) =>
+    kind == 'jellyfin' || kind == 'emby' || kind == 'plex';
+
 /// 海报墙影视条目。
 class FiraMediaItem {
   const FiraMediaItem({
@@ -514,11 +588,14 @@ class FiraCoreService {
     String rootPath = '',
     String? username,
     String? password,
+    String? credentialRef,
   }) async {
     await ensureInitialized();
     if (!_nativeAvailable) return null;
-    String? credRef;
-    if (password != null && password.isNotEmpty) {
+    String? credRef = credentialRef;
+    if ((credRef == null || credRef.isEmpty) &&
+        password != null &&
+        password.isNotEmpty) {
       credRef = 'src_${DateTime.now().microsecondsSinceEpoch}';
       await rust_api.setCredential(credentialRef: credRef, secret: password);
     }
@@ -580,6 +657,80 @@ class FiraCoreService {
       username: username,
       credentialRef: credRef,
     );
+  }
+
+  /// 登录 Jellyfin / Emby 并把 AccessToken 存入系统钥匙串，返回凭据引用。
+  Future<String> loginServer({
+    required String kind,
+    required String address,
+    required String username,
+    required String password,
+  }) async {
+    await ensureInitialized();
+    if (!_nativeAvailable) {
+      throw StateError('Native Fira core is unavailable');
+    }
+    return rust_api.serverLogin(
+      kind: kind,
+      address: address,
+      username: username,
+      password: password,
+    );
+  }
+
+  /// 向 plex.tv 申请新的 PIN 授权码。
+  Future<FiraPlexPin> plexCreatePin() async {
+    await ensureInitialized();
+    if (!_nativeAvailable) {
+      throw StateError('Native Fira core is unavailable');
+    }
+    return FiraPlexPin.fromDto(await rust_api.plexCreatePin());
+  }
+
+  /// 轮询 Plex PIN；授权成功后 token 已存入系统钥匙串，仅返回引用。
+  Future<FiraPlexPoll> plexPollPin({
+    required int pinId,
+    required String clientIdentifier,
+  }) async {
+    await ensureInitialized();
+    if (!_nativeAvailable) {
+      throw StateError('Native Fira core is unavailable');
+    }
+    final dto = await rust_api.plexPollPin(
+      pinId: pinId,
+      clientIdentifier: clientIdentifier,
+    );
+    return FiraPlexPoll.fromDto(dto);
+  }
+
+  /// 列出账号下的 Plex Media Server（tokens 仅存钥匙串）。
+  Future<List<FiraPlexResource>> plexDiscoverResources({
+    required String credentialRef,
+    required String clientIdentifier,
+  }) async {
+    await ensureInitialized();
+    if (!_nativeAvailable) return const [];
+    final list = await rust_api.plexDiscoverResources(
+      credentialRef: credentialRef,
+      clientIdentifier: clientIdentifier,
+    );
+    return list.map(FiraPlexResource.fromDto).toList();
+  }
+
+  /// 将任意密钥（如手动粘贴的 Plex X-Plex-Token）加密写入系统钥匙串。
+  Future<String?> storeCredential(String secret) async {
+    await ensureInitialized();
+    if (!_nativeAvailable) return null;
+    final ref = 'src_${DateTime.now().microsecondsSinceEpoch}';
+    await rust_api.setCredential(credentialRef: ref, secret: secret);
+    return ref;
+  }
+
+  /// 删除系统钥匙串中的指定凭据。
+  Future<void> deleteCredential(String credentialRef) async {
+    await ensureInitialized();
+    if (!_nativeAvailable || credentialRef.trim().isEmpty) return;
+    await rust_api.deleteCredential(credentialRef: credentialRef);
   }
 
   Future<void> testSource({

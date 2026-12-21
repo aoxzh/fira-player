@@ -87,6 +87,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<MediaStreamDto> dco_decode_list_media_stream_dto(dynamic raw);
 
   @protected
+  List<PlexResourceDto> dco_decode_list_plex_resource_dto(dynamic raw);
+
+  @protected
   Uint8List dco_decode_list_prim_u_8_strict(dynamic raw);
 
   @protected
@@ -127,6 +130,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   PlaybackTargetDto dco_decode_playback_target_dto(dynamic raw);
+
+  @protected
+  PlexPinDto dco_decode_plex_pin_dto(dynamic raw);
+
+  @protected
+  PlexPollDto dco_decode_plex_poll_dto(dynamic raw);
+
+  @protected
+  PlexResourceDto dco_decode_plex_resource_dto(dynamic raw);
 
   @protected
   RemoteVideoEntryDto dco_decode_remote_video_entry_dto(dynamic raw);
@@ -240,6 +252,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  List<PlexResourceDto> sse_decode_list_plex_resource_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   Uint8List sse_decode_list_prim_u_8_strict(SseDeserializer deserializer);
 
   @protected
@@ -286,6 +303,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   PlaybackTargetDto sse_decode_playback_target_dto(
     SseDeserializer deserializer,
   );
+
+  @protected
+  PlexPinDto sse_decode_plex_pin_dto(SseDeserializer deserializer);
+
+  @protected
+  PlexPollDto sse_decode_plex_poll_dto(SseDeserializer deserializer);
+
+  @protected
+  PlexResourceDto sse_decode_plex_resource_dto(SseDeserializer deserializer);
 
   @protected
   RemoteVideoEntryDto sse_decode_remote_video_entry_dto(
@@ -416,6 +442,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_plex_resource_dto(
+    List<PlexResourceDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_prim_u_8_strict(
     Uint8List self,
     SseSerializer serializer,
@@ -478,6 +510,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_playback_target_dto(
     PlaybackTargetDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_plex_pin_dto(PlexPinDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_plex_poll_dto(PlexPollDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_plex_resource_dto(
+    PlexResourceDto self,
     SseSerializer serializer,
   );
 

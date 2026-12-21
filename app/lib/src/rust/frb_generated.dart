@@ -67,7 +67,7 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
   String get codegenVersion => '2.13.0';
 
   @override
-  int get rustContentHash => 1821902986;
+  int get rustContentHash => 967837081;
 
   static const kDefaultExternalLibraryLoaderConfig =
       ExternalLibraryLoaderConfig(
@@ -157,6 +157,18 @@ abstract class RustLibApi extends BaseApi {
 
   Future<List<SourceDto>> crateApiListSources();
 
+  Future<PlexPinDto> crateApiPlexCreatePin();
+
+  Future<List<PlexResourceDto>> crateApiPlexDiscoverResources({
+    required String credentialRef,
+    required String clientIdentifier,
+  });
+
+  Future<PlexPollDto> crateApiPlexPollPin({
+    required PlatformInt64 pinId,
+    required String clientIdentifier,
+  });
+
   Future<void> crateApiResolveEnrichCandidate({
     required PlatformInt64 candidateId,
     required bool accept,
@@ -185,6 +197,13 @@ abstract class RustLibApi extends BaseApi {
   Future<List<MediaItemDto>> crateApiSearchMedia({
     required String query,
     required int limit,
+  });
+
+  Future<String> crateApiServerLogin({
+    required String kind,
+    required String address,
+    required String username,
+    required String password,
   });
 
   Future<void> crateApiSetBangumiToken({String? token});
@@ -842,6 +861,102 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       const TaskConstMeta(debugName: "list_sources", argNames: []);
 
   @override
+  Future<PlexPinDto> crateApiPlexCreatePin() {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 19,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_plex_pin_dto,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateApiPlexCreatePinConstMeta,
+        argValues: [],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiPlexCreatePinConstMeta =>
+      const TaskConstMeta(debugName: "plex_create_pin", argNames: []);
+
+  @override
+  Future<List<PlexResourceDto>> crateApiPlexDiscoverResources({
+    required String credentialRef,
+    required String clientIdentifier,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_String(credentialRef, serializer);
+          sse_encode_String(clientIdentifier, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 20,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_list_plex_resource_dto,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateApiPlexDiscoverResourcesConstMeta,
+        argValues: [credentialRef, clientIdentifier],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiPlexDiscoverResourcesConstMeta =>
+      const TaskConstMeta(
+        debugName: "plex_discover_resources",
+        argNames: ["credentialRef", "clientIdentifier"],
+      );
+
+  @override
+  Future<PlexPollDto> crateApiPlexPollPin({
+    required PlatformInt64 pinId,
+    required String clientIdentifier,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_i_64(pinId, serializer);
+          sse_encode_String(clientIdentifier, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 21,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_plex_poll_dto,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateApiPlexPollPinConstMeta,
+        argValues: [pinId, clientIdentifier],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiPlexPollPinConstMeta => const TaskConstMeta(
+    debugName: "plex_poll_pin",
+    argNames: ["pinId", "clientIdentifier"],
+  );
+
+  @override
   Future<void> crateApiResolveEnrichCandidate({
     required PlatformInt64 candidateId,
     required bool accept,
@@ -855,7 +970,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 19,
+            funcId: 22,
             port: port_,
           );
         },
@@ -888,7 +1003,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 20,
+            funcId: 23,
             port: port_,
           );
         },
@@ -920,7 +1035,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 21,
+            funcId: 24,
             port: port_,
           );
         },
@@ -957,7 +1072,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 22,
+            funcId: 25,
             port: port_,
           );
         },
@@ -991,7 +1106,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 23,
+            funcId: 26,
             port: port_,
           );
         },
@@ -1025,7 +1140,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 24,
+            funcId: 27,
             port: port_,
           );
         },
@@ -1046,6 +1161,44 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   );
 
   @override
+  Future<String> crateApiServerLogin({
+    required String kind,
+    required String address,
+    required String username,
+    required String password,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_String(kind, serializer);
+          sse_encode_String(address, serializer);
+          sse_encode_String(username, serializer);
+          sse_encode_String(password, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 28,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_String,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateApiServerLoginConstMeta,
+        argValues: [kind, address, username, password],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiServerLoginConstMeta => const TaskConstMeta(
+    debugName: "server_login",
+    argNames: ["kind", "address", "username", "password"],
+  );
+
+  @override
   Future<void> crateApiSetBangumiToken({String? token}) {
     return handler.executeNormal(
       NormalTask(
@@ -1055,7 +1208,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 25,
+            funcId: 29,
             port: port_,
           );
         },
@@ -1087,7 +1240,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 26,
+            funcId: 30,
             port: port_,
           );
         },
@@ -1121,7 +1274,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 27,
+            funcId: 31,
             port: port_,
           );
         },
@@ -1155,7 +1308,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 28,
+            funcId: 32,
             port: port_,
           );
         },
@@ -1183,7 +1336,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 29,
+            funcId: 33,
             port: port_,
           );
         },
@@ -1223,7 +1376,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 30,
+            funcId: 34,
             port: port_,
           );
         },
@@ -1274,7 +1427,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 31,
+            funcId: 35,
             port: port_,
           );
         },
@@ -1495,6 +1648,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  List<PlexResourceDto> dco_decode_list_plex_resource_dto(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>).map(dco_decode_plex_resource_dto).toList();
+  }
+
+  @protected
   Uint8List dco_decode_list_prim_u_8_strict(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return raw as Uint8List;
@@ -1643,6 +1802,49 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       resumePositionMs: dco_decode_u_64(arr[8]),
       durationMs: dco_decode_u_64(arr[9]),
       externalSubtitles: dco_decode_list_external_subtitle_dto(arr[10]),
+    );
+  }
+
+  @protected
+  PlexPinDto dco_decode_plex_pin_dto(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 5)
+      throw Exception('unexpected arr length: expect 5 but see ${arr.length}');
+    return PlexPinDto(
+      id: dco_decode_i_64(arr[0]),
+      code: dco_decode_String(arr[1]),
+      clientIdentifier: dco_decode_String(arr[2]),
+      authUrl: dco_decode_String(arr[3]),
+      expiresIn: dco_decode_i_64(arr[4]),
+    );
+  }
+
+  @protected
+  PlexPollDto dco_decode_plex_poll_dto(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 3)
+      throw Exception('unexpected arr length: expect 3 but see ${arr.length}');
+    return PlexPollDto(
+      authorized: dco_decode_bool(arr[0]),
+      expiresIn: dco_decode_i_64(arr[1]),
+      credentialRef: dco_decode_opt_String(arr[2]),
+    );
+  }
+
+  @protected
+  PlexResourceDto dco_decode_plex_resource_dto(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 5)
+      throw Exception('unexpected arr length: expect 5 but see ${arr.length}');
+    return PlexResourceDto(
+      name: dco_decode_String(arr[0]),
+      clientIdentifier: dco_decode_String(arr[1]),
+      owned: dco_decode_bool(arr[2]),
+      connections: dco_decode_list_String(arr[3]),
+      credentialRef: dco_decode_String(arr[4]),
     );
   }
 
@@ -2000,6 +2202,20 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  List<PlexResourceDto> sse_decode_list_plex_resource_dto(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <PlexResourceDto>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_plex_resource_dto(deserializer));
+    }
+    return ans_;
+  }
+
+  @protected
   Uint8List sse_decode_list_prim_u_8_strict(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var len_ = sse_decode_i_32(deserializer);
@@ -2237,6 +2453,53 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       resumePositionMs: var_resumePositionMs,
       durationMs: var_durationMs,
       externalSubtitles: var_externalSubtitles,
+    );
+  }
+
+  @protected
+  PlexPinDto sse_decode_plex_pin_dto(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_id = sse_decode_i_64(deserializer);
+    var var_code = sse_decode_String(deserializer);
+    var var_clientIdentifier = sse_decode_String(deserializer);
+    var var_authUrl = sse_decode_String(deserializer);
+    var var_expiresIn = sse_decode_i_64(deserializer);
+    return PlexPinDto(
+      id: var_id,
+      code: var_code,
+      clientIdentifier: var_clientIdentifier,
+      authUrl: var_authUrl,
+      expiresIn: var_expiresIn,
+    );
+  }
+
+  @protected
+  PlexPollDto sse_decode_plex_poll_dto(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_authorized = sse_decode_bool(deserializer);
+    var var_expiresIn = sse_decode_i_64(deserializer);
+    var var_credentialRef = sse_decode_opt_String(deserializer);
+    return PlexPollDto(
+      authorized: var_authorized,
+      expiresIn: var_expiresIn,
+      credentialRef: var_credentialRef,
+    );
+  }
+
+  @protected
+  PlexResourceDto sse_decode_plex_resource_dto(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_name = sse_decode_String(deserializer);
+    var var_clientIdentifier = sse_decode_String(deserializer);
+    var var_owned = sse_decode_bool(deserializer);
+    var var_connections = sse_decode_list_String(deserializer);
+    var var_credentialRef = sse_decode_String(deserializer);
+    return PlexResourceDto(
+      name: var_name,
+      clientIdentifier: var_clientIdentifier,
+      owned: var_owned,
+      connections: var_connections,
+      credentialRef: var_credentialRef,
     );
   }
 
@@ -2551,6 +2814,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_list_plex_resource_dto(
+    List<PlexResourceDto> self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_plex_resource_dto(item, serializer);
+    }
+  }
+
+  @protected
   void sse_encode_list_prim_u_8_strict(
     Uint8List self,
     SseSerializer serializer,
@@ -2734,6 +3009,37 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_u_64(self.resumePositionMs, serializer);
     sse_encode_u_64(self.durationMs, serializer);
     sse_encode_list_external_subtitle_dto(self.externalSubtitles, serializer);
+  }
+
+  @protected
+  void sse_encode_plex_pin_dto(PlexPinDto self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_64(self.id, serializer);
+    sse_encode_String(self.code, serializer);
+    sse_encode_String(self.clientIdentifier, serializer);
+    sse_encode_String(self.authUrl, serializer);
+    sse_encode_i_64(self.expiresIn, serializer);
+  }
+
+  @protected
+  void sse_encode_plex_poll_dto(PlexPollDto self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_bool(self.authorized, serializer);
+    sse_encode_i_64(self.expiresIn, serializer);
+    sse_encode_opt_String(self.credentialRef, serializer);
+  }
+
+  @protected
+  void sse_encode_plex_resource_dto(
+    PlexResourceDto self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.name, serializer);
+    sse_encode_String(self.clientIdentifier, serializer);
+    sse_encode_bool(self.owned, serializer);
+    sse_encode_list_String(self.connections, serializer);
+    sse_encode_String(self.credentialRef, serializer);
   }
 
   @protected

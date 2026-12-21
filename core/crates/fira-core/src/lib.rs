@@ -6,6 +6,7 @@
 
 pub mod discovery;
 pub mod enrich;
+pub mod media_server;
 pub mod source_browse;
 pub mod stream_proxy;
 
@@ -30,10 +31,10 @@ use std::time::Duration;
 use tokio::sync::broadcast;
 
 /// 远端试连 / 共享枚举 / 目录浏览统一超时（20 秒）。
-const REMOTE_OP_TIMEOUT: Duration = Duration::from_secs(20);
+pub(crate) const REMOTE_OP_TIMEOUT: Duration = Duration::from_secs(20);
 
 /// 从 NAS 远端侧车读取并转码缓存到本地的最大单张图片大小（8 MiB）。
-const MAX_SIDECAR_ARTWORK_BYTES: u64 = 8 * 1024 * 1024;
+pub(crate) const MAX_SIDECAR_ARTWORK_BYTES: u64 = 8 * 1024 * 1024;
 
 /// 系统钥匙串凭据存储抽象：明文密钥仅留在系统钥匙串中，核心层按引用读取。
 pub trait CredentialStore: Send + Sync {
@@ -140,6 +141,9 @@ impl FiraCore {
         ephemeral_password: Option<String>,
     ) -> Result<()> {
         validate_source_addresses(&config)?;
+        if is_media_server(config.kind) {
+            return self.test_media_server(&config, ephemeral_password).await;
+        }
         let password = self.resolve_password(&config, ephemeral_password);
         let dir = VfsPath::parse(&config.root_path).unwrap_or_else(VfsPath::root);
         let probe = async move {
@@ -149,6 +153,72 @@ impl FiraCore {
         tokio::time::timeout(REMOTE_OP_TIMEOUT, probe)
             .await
             .map_err(|_| FiraError::new(ErrorCode::Network, "source test timed out"))?
+    }
+
+    /// 登录 Jellyfin / Emby 并把 AccessToken 存入系统钥匙串，返回凭据引用（不向 UI 回传 token）。
+    pub async fn server_login(
+        &self,
+        kind: SourceKind,
+        address: &str,
+        username: &str,
+        password: &str,
+    ) -> Result<String> {
+        let token = media_server::jellyfin_login(kind, address, username, password).await?;
+        let store = self
+            .credentials
+            .as_ref()
+            .ok_or_else(|| FiraError::internal("credential store unavailable"))?;
+        let cred_ref = format!("fira_server_{}", uuid::Uuid::new_v4().simple());
+        store.set(&cred_ref, &token)?;
+        Ok(cred_ref)
+    }
+
+    async fn test_media_server(
+        &self,
+        config: &SourceConfig,
+        ephemeral_password: Option<String>,
+    ) -> Result<()> {
+        let base_url = media_server::server_base_url(config)?;
+        let secret = self.resolve_password(config, ephemeral_password.clone());
+        let probe = async {
+            match config.kind {
+                SourceKind::Jellyfin | SourceKind::Emby => {
+                    let username = config
+                        .options
+                        .get("username")
+                        .map(String::as_str)
+                        .unwrap_or("");
+                    if let Some(password) = ephemeral_password.filter(|p| !p.is_empty()) {
+                        if !username.trim().is_empty() {
+                            // 明文字段按密码处理：先登录验证（返回的 token 不落盘）。
+                            media_server::jellyfin_login(
+                                config.kind,
+                                &base_url,
+                                username,
+                                &password,
+                            )
+                            .await?;
+                            return Ok(());
+                        }
+                        media_server::jellyfin_ping(config.kind, &base_url, &password).await
+                    } else {
+                        let token = secret.ok_or_else(|| {
+                            FiraError::new(ErrorCode::Auth, "missing Jellyfin credential")
+                        })?;
+                        media_server::jellyfin_ping(config.kind, &base_url, &token).await
+                    }
+                }
+                SourceKind::Plex => {
+                    let token = secret
+                        .ok_or_else(|| FiraError::new(ErrorCode::Auth, "missing Plex token"))?;
+                    media_server::plex_ping(&base_url, &token).await
+                }
+                _ => Err(FiraError::unsupported("unsupported media server kind")),
+            }
+        };
+        tokio::time::timeout(REMOTE_OP_TIMEOUT, probe)
+            .await
+            .map_err(|_| FiraError::new(ErrorCode::Network, "media server test timed out"))?
     }
 
     /// 枚举服务器上的 SMB 共享或 NFS 导出（支持未保存配置 + 临时密码，带 20 秒超时）。
@@ -309,6 +379,9 @@ impl FiraCore {
         probe_headers: bool,
     ) -> Result<IngestStats> {
         let record = self.library.get_source(source_id).await?;
+        if is_media_server(record.config.kind) {
+            return self.scan_media_server(source_id, &record.config).await;
+        }
         let vfs = self.vfs_for_source(&record.config)?;
         let root = if record.config.root_path.trim().is_empty() {
             VfsPath::root()
@@ -374,9 +447,103 @@ impl FiraCore {
         Ok(stats)
     }
 
+    async fn scan_media_server(
+        &self,
+        source_id: SourceId,
+        config: &SourceConfig,
+    ) -> Result<IngestStats> {
+        let _ = self.events.send(CoreEvent::ScanProgress {
+            source_id,
+            phase: ScanPhase::Walking,
+            done: 0,
+            total: None,
+        });
+        let base_url = match media_server::server_base_url(config) {
+            Ok(u) => u,
+            Err(err) => {
+                let _ = self
+                    .library
+                    .mark_source_scanned(source_id, Some(err.to_string()))
+                    .await;
+                return Err(err);
+            }
+        };
+        let token = match self.resolve_password(config, None) {
+            Some(t) if !t.trim().is_empty() => t,
+            _ => {
+                let err = FiraError::new(ErrorCode::Auth, "missing media server credential");
+                let _ = self
+                    .library
+                    .mark_source_scanned(source_id, Some(err.to_string()))
+                    .await;
+                let _ = self.events.send(CoreEvent::ScanFailed {
+                    source_id,
+                    code: err.code,
+                    detail: err.message.clone(),
+                });
+                return Err(err);
+            }
+        };
+        let cache = match ArtworkCache::new(self.data_dir.join("artwork")) {
+            Ok(c) => c,
+            Err(err) => {
+                let _ = self
+                    .library
+                    .mark_source_scanned(source_id, Some(err.to_string()))
+                    .await;
+                return Err(err);
+            }
+        };
+        let scanned = match config.kind {
+            SourceKind::Jellyfin | SourceKind::Emby => {
+                media_server::jellyfin_scan(config.kind, &base_url, &token, &cache).await
+            }
+            SourceKind::Plex => media_server::plex_scan(&base_url, &token, &cache).await,
+            _ => Err(FiraError::unsupported("unsupported media server kind")),
+        };
+        let entries = match scanned {
+            Ok(list) => list,
+            Err(err) => {
+                let _ = self
+                    .library
+                    .mark_source_scanned(source_id, Some(err.to_string()))
+                    .await;
+                let _ = self.events.send(CoreEvent::ScanFailed {
+                    source_id,
+                    code: err.code,
+                    detail: err.message.clone(),
+                });
+                return Err(err);
+            }
+        };
+        let total = entries.len() as u64;
+        let _ = self.events.send(CoreEvent::ScanProgress {
+            source_id,
+            phase: ScanPhase::Probing,
+            done: total,
+            total: Some(total),
+        });
+        let stats = self
+            .library
+            .ingest_server_entries(source_id, entries)
+            .await?;
+        self.library.mark_source_scanned(source_id, None).await?;
+        let _ = self.events.send(CoreEvent::ScanFinished {
+            source_id,
+            added: stats.added,
+            updated: stats.updated,
+            removed: 0,
+        });
+        let _ = self.events.send(CoreEvent::LibraryChanged {
+            scope: LibraryScope::Catalog,
+        });
+        Ok(stats)
+    }
+
     /// 解析单个影视条目的播放地址与外挂字幕：
     /// - 本机 `Local` 源直传绝对路径（零 HTTP 开销）；
-    /// - `SMB / WebDAV / NFS / SFTP` 网络源签发 `127.0.0.1` 回环 HTTP Range 代理 URL（凭据隔离 + 预读缓冲）。
+    /// - `SMB / WebDAV / NFS / SFTP` 网络源签发 `127.0.0.1` 回环 HTTP Range 代理 URL（凭据隔离 + 预读缓冲）；
+    /// - `Jellyfin / Emby / Plex` 由回环代理在服务端注入认证头并转发 Range。
     pub async fn resolve_playback(&self, item_id: MediaItemId) -> Result<PlaybackTarget> {
         let mut detail = self.library.get_media_detail(item_id).await?;
         // 如果点击的是剧集主条目，自动选择上次看到或第 1 集播放
@@ -402,7 +569,98 @@ impl FiraCore {
             .ok_or_else(|| FiraError::not_found("media item has no file path"))?;
         let source = self.library.get_source(source_id).await?;
 
-        let (uri, via_proxy, external_subtitles) = if source.config.kind == SourceKind::Local {
+        let (uri, via_proxy, external_subtitles) = if is_media_server(source.config.kind) {
+            let base_url = media_server::server_base_url(&source.config)?;
+            let token = self
+                .resolve_password(&source.config, None)
+                .filter(|t| !t.trim().is_empty())
+                .ok_or_else(|| {
+                    FiraError::new(ErrorCode::Auth, "missing media server credential")
+                })?;
+            let mut subs = Vec::new();
+            match source.config.kind {
+                SourceKind::Jellyfin | SourceKind::Emby => {
+                    let (url, headers) = media_server::jellyfin_stream_source(
+                        source.config.kind,
+                        &base_url,
+                        &token,
+                        &rel_path,
+                    )?;
+                    let container = if detail.container.trim().is_empty() {
+                        "mkv"
+                    } else {
+                        detail.container.as_str()
+                    };
+                    let stream_url = self
+                        .proxy
+                        .register_upstream_video(
+                            url,
+                            headers,
+                            (detail.file_size > 0).then_some(detail.file_size),
+                            Some(format!("video.{container}")),
+                        )
+                        .await?;
+                    for s in detail.streams.iter().filter(|s| s.is_external) {
+                        if let Some(ref delivery) = s.external_path {
+                            if let Ok((surl, sh)) = media_server::jellyfin_subtitle_source(
+                                source.config.kind,
+                                &base_url,
+                                &token,
+                                delivery,
+                            ) {
+                                if let Ok(sub_url) = self
+                                    .proxy
+                                    .register_upstream_subtitle(
+                                        surl,
+                                        sh,
+                                        Some(format!("subtitle.{}", s.codec)),
+                                    )
+                                    .await
+                                {
+                                    subs.push(ExternalSubtitleTarget {
+                                        title: s.title.clone().unwrap_or_else(|| delivery.clone()),
+                                        language: s.language.clone(),
+                                        format: s.codec.clone(),
+                                        uri: sub_url,
+                                    });
+                                }
+                            }
+                        }
+                    }
+                    (stream_url, true, subs)
+                }
+                SourceKind::Plex => {
+                    let (url, headers, container, size) =
+                        media_server::plex_stream_source(&base_url, &token, &rel_path).await?;
+                    let size_hint = if size > 0 {
+                        Some(size)
+                    } else {
+                        (detail.file_size > 0).then_some(detail.file_size)
+                    };
+                    let container = if container.trim().is_empty() {
+                        detail.container.as_str()
+                    } else {
+                        container.as_str()
+                    };
+                    let container = if container.trim().is_empty() {
+                        "mkv"
+                    } else {
+                        container
+                    };
+                    let stream_url = self
+                        .proxy
+                        .register_upstream_video(
+                            url,
+                            headers,
+                            size_hint,
+                            Some(format!("video.{container}")),
+                        )
+                        .await?;
+                    (stream_url, true, subs)
+                }
+                _ => return Err(FiraError::unsupported("unsupported media server kind")),
+            }
+        } else if source.config.kind == SourceKind::Local {
             let base = source
                 .config
                 .addresses
@@ -598,6 +856,13 @@ fn validate_source_addresses(config: &SourceConfig) -> Result<()> {
     Ok(())
 }
 
+fn is_media_server(kind: SourceKind) -> bool {
+    matches!(
+        kind,
+        SourceKind::Jellyfin | SourceKind::Emby | SourceKind::Plex
+    )
+}
+
 fn validate_source_config(config: &SourceConfig) -> Result<()> {
     validate_source_addresses(config)?;
     for addr in &config.addresses {
@@ -606,6 +871,9 @@ fn validate_source_config(config: &SourceConfig) -> Result<()> {
                 "source address must not contain inline password or secret; store it via credential_ref",
             ));
         }
+    }
+    if is_media_server(config.kind) {
+        media_server::server_base_url(config)?;
     }
     Ok(())
 }

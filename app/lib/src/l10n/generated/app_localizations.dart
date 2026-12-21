@@ -364,6 +364,222 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Off'**
   String get playerNoSubtitles;
+
+  /// No description provided for @sourcesMediaServer.
+  ///
+  /// In en, this message translates to:
+  /// **'Jellyfin / Emby / Plex'**
+  String get sourcesMediaServer;
+
+  /// No description provided for @serverDialogTitleAdd.
+  ///
+  /// In en, this message translates to:
+  /// **'Add Media Server'**
+  String get serverDialogTitleAdd;
+
+  /// No description provided for @serverDialogTitleEdit.
+  ///
+  /// In en, this message translates to:
+  /// **'Edit Media Server'**
+  String get serverDialogTitleEdit;
+
+  /// No description provided for @serverKind.
+  ///
+  /// In en, this message translates to:
+  /// **'Server Type'**
+  String get serverKind;
+
+  /// No description provided for @serverAddress.
+  ///
+  /// In en, this message translates to:
+  /// **'Server URL'**
+  String get serverAddress;
+
+  /// No description provided for @serverAddressHint.
+  ///
+  /// In en, this message translates to:
+  /// **'http://192.168.1.10:8096'**
+  String get serverAddressHint;
+
+  /// No description provided for @serverUsername.
+  ///
+  /// In en, this message translates to:
+  /// **'Username'**
+  String get serverUsername;
+
+  /// No description provided for @serverPassword.
+  ///
+  /// In en, this message translates to:
+  /// **'Password'**
+  String get serverPassword;
+
+  /// No description provided for @serverPlexToken.
+  ///
+  /// In en, this message translates to:
+  /// **'X-Plex-Token (optional)'**
+  String get serverPlexToken;
+
+  /// No description provided for @serverPlexTokenHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Leave empty after PIN sign-in'**
+  String get serverPlexTokenHint;
+
+  /// No description provided for @serverCredSaved.
+  ///
+  /// In en, this message translates to:
+  /// **'Credential saved in OS keychain'**
+  String get serverCredSaved;
+
+  /// No description provided for @serverReplaceCred.
+  ///
+  /// In en, this message translates to:
+  /// **'Replace'**
+  String get serverReplaceCred;
+
+  /// No description provided for @serverSignIn.
+  ///
+  /// In en, this message translates to:
+  /// **'Sign In'**
+  String get serverSignIn;
+
+  /// No description provided for @serverSignedIn.
+  ///
+  /// In en, this message translates to:
+  /// **'Signed in — credential stored in OS keychain'**
+  String get serverSignedIn;
+
+  /// No description provided for @serverSignInRequired.
+  ///
+  /// In en, this message translates to:
+  /// **'Sign in first to obtain a server credential'**
+  String get serverSignInRequired;
+
+  /// No description provided for @serverPlexPin.
+  ///
+  /// In en, this message translates to:
+  /// **'Sign in with Plex PIN'**
+  String get serverPlexPin;
+
+  /// No description provided for @serverName.
+  ///
+  /// In en, this message translates to:
+  /// **'Display Name'**
+  String get serverName;
+
+  /// No description provided for @serverTestOk.
+  ///
+  /// In en, this message translates to:
+  /// **'Connection successful!'**
+  String get serverTestOk;
+
+  /// No description provided for @serverAddScan.
+  ///
+  /// In en, this message translates to:
+  /// **'Add & Scan'**
+  String get serverAddScan;
+
+  /// No description provided for @serverSave.
+  ///
+  /// In en, this message translates to:
+  /// **'Save'**
+  String get serverSave;
+
+  /// No description provided for @serverCancel.
+  ///
+  /// In en, this message translates to:
+  /// **'Cancel'**
+  String get serverCancel;
+
+  /// No description provided for @serverTest.
+  ///
+  /// In en, this message translates to:
+  /// **'Test'**
+  String get serverTest;
+
+  /// No description provided for @plexPinTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Sign in with Plex PIN'**
+  String get plexPinTitle;
+
+  /// No description provided for @plexPinHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Open plex.tv/link and enter this code, or open the auth page directly:'**
+  String get plexPinHint;
+
+  /// No description provided for @plexPinOpen.
+  ///
+  /// In en, this message translates to:
+  /// **'Open Plex Auth'**
+  String get plexPinOpen;
+
+  /// No description provided for @plexPinCopyCode.
+  ///
+  /// In en, this message translates to:
+  /// **'Copy code'**
+  String get plexPinCopyCode;
+
+  /// No description provided for @plexPinCopyLink.
+  ///
+  /// In en, this message translates to:
+  /// **'Copy link'**
+  String get plexPinCopyLink;
+
+  /// No description provided for @plexPinWaiting.
+  ///
+  /// In en, this message translates to:
+  /// **'Waiting for browser authorization…'**
+  String get plexPinWaiting;
+
+  /// No description provided for @plexPinExpired.
+  ///
+  /// In en, this message translates to:
+  /// **'PIN expired. Generate a new one and try again.'**
+  String get plexPinExpired;
+
+  /// No description provided for @plexPinRetry.
+  ///
+  /// In en, this message translates to:
+  /// **'Regenerate'**
+  String get plexPinRetry;
+
+  /// No description provided for @plexPinChooseServer.
+  ///
+  /// In en, this message translates to:
+  /// **'Plex authorized. Choose a server to connect:'**
+  String get plexPinChooseServer;
+
+  /// No description provided for @plexPinNoServers.
+  ///
+  /// In en, this message translates to:
+  /// **'No Plex Media Server was found on this account.'**
+  String get plexPinNoServers;
+
+  /// No description provided for @commonCopied.
+  ///
+  /// In en, this message translates to:
+  /// **'Copied to clipboard'**
+  String get commonCopied;
+
+  /// No description provided for @serverSavedCredNote.
+  ///
+  /// In en, this message translates to:
+  /// **'Account secret is encrypted in the OS keychain and never shown to the UI.'**
+  String get serverSavedCredNote;
+
+  /// No description provided for @serverNoCredNote.
+  ///
+  /// In en, this message translates to:
+  /// **'Password is exchanged for a server token stored only in the OS keychain.'**
+  String get serverNoCredNote;
+
+  /// No description provided for @serverAddressRequired.
+  ///
+  /// In en, this message translates to:
+  /// **'Enter the server URL first'**
+  String get serverAddressRequired;
 }
 
 class _AppLocalizationsDelegate

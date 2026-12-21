@@ -186,6 +186,34 @@ pub struct EnrichCandidateDto {
     pub status: String,
 }
 
+/// Plex PIN 授权信息 DTO。
+#[derive(Debug, Clone)]
+pub struct PlexPinDto {
+    pub id: i64,
+    pub code: String,
+    pub client_identifier: String,
+    pub auth_url: String,
+    pub expires_in: i64,
+}
+
+/// Plex PIN 轮询结果 DTO（不回传明文 token，仅返回钥匙串引用）。
+#[derive(Debug, Clone)]
+pub struct PlexPollDto {
+    pub authorized: bool,
+    pub expires_in: i64,
+    pub credential_ref: Option<String>,
+}
+
+/// plex.tv 发现的 Plex Media Server DTO（token 仅存钥匙串，不回传 Dart）。
+#[derive(Debug, Clone)]
+pub struct PlexResourceDto {
+    pub name: String,
+    pub client_identifier: String,
+    pub owned: bool,
+    pub connections: Vec<String>,
+    pub credential_ref: String,
+}
+
 /// 初始化核心（幂等）：打开 SQLite、启动本机 `127.0.0.1` 回环 Range 代理。
 #[frb]
 pub fn init_core(data_dir: String) -> std::result::Result<u16, String> {
@@ -287,6 +315,131 @@ pub fn list_sources() -> std::result::Result<Vec<SourceDto>, String> {
             last_scan_error: r.last_scan_error,
         })
         .collect())
+}
+
+/// 向 plex.tv 申请新的 PIN 授权码（Lekis 风格网页 / 扫码登录）。
+#[frb]
+pub fn plex_create_pin() -> std::result::Result<PlexPinDto, String> {
+    let st = state().map_err(|e| e.to_string())?;
+    let pin = st
+        .runtime
+        .block_on(fira_core::media_server::plex_create_pin())
+        .map_err(|e| e.to_string())?;
+    Ok(PlexPinDto {
+        id: pin.id,
+        code: pin.code,
+        client_identifier: pin.client_identifier,
+        auth_url: pin.auth_url,
+        expires_in: pin.expires_in,
+    })
+}
+
+/// 轮询 Plex PIN 授权状态；授权成功后将 token 加密写入系统钥匙串并返回引用。
+#[frb]
+pub fn plex_poll_pin(
+    pin_id: i64,
+    client_identifier: String,
+) -> std::result::Result<PlexPollDto, String> {
+    let st = state().map_err(|e| e.to_string())?;
+    let status = st
+        .runtime
+        .block_on(fira_core::media_server::plex_poll_pin(
+            pin_id,
+            &client_identifier,
+        ))
+        .map_err(|e| e.to_string())?;
+    let credential_ref = if status.authorized {
+        if let Some(token) = status.auth_token.as_deref() {
+            let cred_ref = format!("plex_account_{client_identifier}");
+            st.credentials
+                .set(&cred_ref, token)
+                .map_err(|e| e.to_string())?;
+            Some(cred_ref)
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+    Ok(PlexPollDto {
+        authorized: status.authorized,
+        expires_in: status.expires_in,
+        credential_ref,
+    })
+}
+
+/// 用已授权的 Plex 凭据引用列出用户账号下的 Plex Media Server（每台服务器的访问
+/// token 分别加密存入钥匙串，仅返回凭据引用）。
+#[frb]
+pub fn plex_discover_resources(
+    credential_ref: String,
+    client_identifier: String,
+) -> std::result::Result<Vec<PlexResourceDto>, String> {
+    let st = state().map_err(|e| e.to_string())?;
+    let token = st
+        .credentials
+        .get(&credential_ref)
+        .ok_or_else(|| "plex credential not found".to_string())?;
+    let servers = st
+        .runtime
+        .block_on(fira_core::media_server::plex_discover_resources(
+            &token,
+            &client_identifier,
+        ))
+        .map_err(|e| e.to_string())?;
+    let mut out = Vec::with_capacity(servers.len());
+    for server in servers {
+        let ref_for_server = if let Some(access) = server.access_token.as_deref() {
+            let safe_id: String = server
+                .client_identifier
+                .chars()
+                .map(|c| {
+                    if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                        c
+                    } else {
+                        '_'
+                    }
+                })
+                .collect();
+            let cred_ref = format!("plex_server_{safe_id}");
+            st.credentials
+                .set(&cred_ref, access)
+                .map_err(|e| e.to_string())?;
+            cred_ref
+        } else {
+            credential_ref.clone()
+        };
+        out.push(PlexResourceDto {
+            name: server.name,
+            client_identifier: server.client_identifier,
+            owned: server.owned,
+            connections: server.connections,
+            credential_ref: ref_for_server,
+        });
+    }
+    Ok(out)
+}
+
+/// 登录 Jellyfin / Emby 并将 AccessToken 加密保存到系统钥匙串，返回凭据引用。
+#[frb]
+pub fn server_login(
+    kind: String,
+    address: String,
+    username: String,
+    password: String,
+) -> std::result::Result<String, String> {
+    let st = state().map_err(|e| e.to_string())?;
+    let parsed_kind =
+        SourceKind::parse(&kind).ok_or_else(|| format!("unsupported server kind: {kind}"))?;
+    if !matches!(parsed_kind, SourceKind::Jellyfin | SourceKind::Emby) {
+        return Err(format!("unsupported server kind: {kind}"));
+    }
+    st.runtime
+        .block_on(
+            st.core
+                .server_login(parsed_kind, &address, &username, &password),
+        )
+        .map_err(|e| e.to_string())
 }
 
 /// 添加媒体源（支持 local / smb / webdav / nfs / sftp）。

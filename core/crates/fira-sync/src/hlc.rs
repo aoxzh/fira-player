@@ -52,6 +52,24 @@ pub struct HlcClock {
     last: Hlc,
 }
 
+impl Hlc {
+    /// 解析 [`Display`] 生成的字符串形式；格式不合法返回 `None`。
+    pub fn parse(s: &str) -> Option<Self> {
+        let mut parts = s.splitn(3, '-');
+        let wall_ms = parts.next()?.parse::<i64>().ok()?;
+        let counter = u32::from_str_radix(parts.next()?, 16).ok()?;
+        let device = parts.next()?.to_string();
+        if device.is_empty() {
+            return None;
+        }
+        Some(Self {
+            wall_ms,
+            counter,
+            device,
+        })
+    }
+}
+
 impl HlcClock {
     /// 创建本机时钟。
     pub fn new(device: impl Into<String>) -> Self {

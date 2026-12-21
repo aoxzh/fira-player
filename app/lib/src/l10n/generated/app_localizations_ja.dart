@@ -142,4 +142,115 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get playerNoSubtitles => '字幕オフ';
+
+  @override
+  String get sourcesMediaServer => 'Jellyfin / Emby / Plex';
+
+  @override
+  String get serverDialogTitleAdd => 'メディアサーバーを追加';
+
+  @override
+  String get serverDialogTitleEdit => 'メディアサーバーを編集';
+
+  @override
+  String get serverKind => 'サーバーの種類';
+
+  @override
+  String get serverAddress => 'サーバー URL';
+
+  @override
+  String get serverAddressHint => 'http://192.168.1.10:8096';
+
+  @override
+  String get serverUsername => 'ユーザー名';
+
+  @override
+  String get serverPassword => 'パスワード';
+
+  @override
+  String get serverPlexToken => 'X-Plex-Token（任意）';
+
+  @override
+  String get serverPlexTokenHint => 'PIN サインイン後は空欄のままで';
+
+  @override
+  String get serverCredSaved => '認証情報は OS キーチェーンに暗号化保存済み';
+
+  @override
+  String get serverReplaceCred => '変更';
+
+  @override
+  String get serverSignIn => 'ログイン';
+
+  @override
+  String get serverSignedIn => 'ログイン成功 — 認証情報をキーチェーンに保存しました';
+
+  @override
+  String get serverSignInRequired => '先にログインしてサーバー認証情報を取得してください';
+
+  @override
+  String get serverPlexPin => 'Plex PIN でサインイン';
+
+  @override
+  String get serverName => '表示名';
+
+  @override
+  String get serverTestOk => '接続に成功しました！';
+
+  @override
+  String get serverAddScan => '追加してスキャン';
+
+  @override
+  String get serverSave => '変更を保存';
+
+  @override
+  String get serverCancel => 'キャンセル';
+
+  @override
+  String get serverTest => '接続テスト';
+
+  @override
+  String get plexPinTitle => 'Plex ウェブ / PIN サインイン';
+
+  @override
+  String get plexPinHint =>
+      'ブラウザで plex.tv/link を開き下のコードを入力するか、認証ページを直接開いてください：';
+
+  @override
+  String get plexPinOpen => 'Plex 認証ページを開く';
+
+  @override
+  String get plexPinCopyCode => 'コードをコピー';
+
+  @override
+  String get plexPinCopyLink => 'リンクをコピー';
+
+  @override
+  String get plexPinWaiting => 'ブラウザでの認証を待っています…';
+
+  @override
+  String get plexPinExpired => 'PIN の有効期限が切れました。再生成してください';
+
+  @override
+  String get plexPinRetry => '再生成';
+
+  @override
+  String get plexPinChooseServer => 'Plex の認証に成功しました。接続するサーバーを選択してください：';
+
+  @override
+  String get plexPinNoServers => 'このアカウントに Plex Media Server が見つかりません';
+
+  @override
+  String get commonCopied => 'クリップボードにコピーしました';
+
+  @override
+  String get serverSavedCredNote =>
+      'アカウントの認証情報は OS キーチェーンに暗号化保存され、UI には返されません。';
+
+  @override
+  String get serverNoCredNote =>
+      'パスワードはサーバートークンの取得のみに使用し、トークンは OS キーチェーンに保存されます。';
+
+  @override
+  String get serverAddressRequired => '先にサーバー URL を入力してください';
 }

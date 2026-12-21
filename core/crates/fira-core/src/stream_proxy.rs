@@ -10,6 +10,9 @@
 //! 2. 全量凭据留在 Rust 内存，一次性 128 位 CSPRNG 令牌带 TTL，杜绝日志泄露密码或跨路径访问；
 //! 3. 严格支持 RFC 9110 `HEAD` / `GET`、`Accept-Ranges: bytes`、`200 OK`、`206 Partial Content`、`416`；
 //! 4. 512 KiB 分块 + 有界预读通道（默认超前 4 MiB）流式喂给 `libmpv`，实现高流畅度 4K Seek。
+//!
+//! 对于 Jellyfin / Emby / Plex 等媒体服务器，代理在服务端注入 `X-Emby-Token` / `X-Plex-Token`
+//! 请求头并转发 Range，本机 `libmpv` 始终只看到无凭据的 `127.0.0.1` URL。
 
 use axum::body::Body;
 use axum::extract::{Path as AxumPath, State};
@@ -20,6 +23,7 @@ use axum::Router;
 use bytes::Bytes;
 use fira_types::{FiraError, Result};
 use fira_vfs::{Vfs, VfsPath};
+use futures_util::StreamExt;
 use ring::rand::{SecureRandom, SystemRandom};
 use std::collections::HashMap;
 use std::net::SocketAddr;
@@ -35,9 +39,22 @@ const READ_CHUNK_SIZE: u64 = 512 * 1024;
 /// 后台预读缓冲通道槽数（8 × 512 KiB = 4 MiB 超前缓冲）。
 const PREFETCH_SLOTS: usize = 8;
 
+#[derive(Clone)]
+enum StreamBacking {
+    Vfs {
+        vfs: Arc<dyn Vfs>,
+        path: VfsPath,
+    },
+    Http {
+        client: reqwest::Client,
+        url: String,
+        headers: Vec<(String, String)>,
+    },
+}
+
+#[derive(Clone)]
 struct RegisteredStream {
-    vfs: Arc<dyn Vfs>,
-    path: VfsPath,
+    backing: StreamBacking,
     size: u64,
     content_type: &'static str,
     created_at: Instant,
@@ -108,29 +125,119 @@ impl LoopbackStreamProxy {
         path: VfsPath,
         size_hint: Option<u64>,
     ) -> Result<String> {
-        self.register_entry("stream", vfs, path, size_hint).await
-    }
-
-    /// 为指定 VFS 外挂字幕文件签发回环访问地址。
-    pub async fn register_subtitle(&self, vfs: Arc<dyn Vfs>, path: VfsPath) -> Result<String> {
-        self.register_entry("sub", vfs, path, None).await
-    }
-
-    async fn register_entry(
-        &self,
-        prefix: &str,
-        vfs: Arc<dyn Vfs>,
-        path: VfsPath,
-        size_hint: Option<u64>,
-    ) -> Result<String> {
         let size = match size_hint {
             Some(s) if s > 0 => s,
             _ => vfs.stat(&path).await?.size,
         };
-        let file_name = path.file_name().unwrap_or("media.bin");
-        let content_type = mime_for_filename(file_name);
-        let token = random_hex_token(&self.state.rng)?;
+        let file_name = path.file_name().unwrap_or("media.bin").to_string();
+        let content_type = mime_for_filename(&file_name);
+        let backing = StreamBacking::Vfs { vfs, path };
+        self.insert_stream(
+            "stream",
+            &TokenSpec {
+                backing,
+                size,
+                content_type,
+                file_name: &file_name,
+            },
+        )
+    }
 
+    /// 为指定 VFS 外挂字幕文件签发回环访问地址。
+    pub async fn register_subtitle(&self, vfs: Arc<dyn Vfs>, path: VfsPath) -> Result<String> {
+        let size = vfs.stat(&path).await?.size;
+        let file_name = path.file_name().unwrap_or("subtitle.bin").to_string();
+        let content_type = mime_for_filename(&file_name);
+        let backing = StreamBacking::Vfs { vfs, path };
+        self.insert_stream(
+            "sub",
+            &TokenSpec {
+                backing,
+                size,
+                content_type,
+                file_name: &file_name,
+            },
+        )
+    }
+
+    /// 为上游 HTTP 媒体流（Jellyfin / Emby / Plex 等）签发回环播放地址。
+    ///
+    /// `headers` 中的认证头（如 `X-Emby-Token` / `X-Plex-Token`）只保存在 Rust 内存中，
+    /// 不会出现在返回给 `libmpv` 的本地 URL 或日志中。
+    pub async fn register_upstream_video(
+        &self,
+        url: String,
+        headers: Vec<(String, String)>,
+        size_hint: Option<u64>,
+        file_name: Option<String>,
+    ) -> Result<String> {
+        let client = reqwest::Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .connect_timeout(Duration::from_secs(8))
+            .timeout(Duration::from_secs(30))
+            .build()
+            .map_err(|e| FiraError::internal(format!("build upstream client: {e}")))?;
+        let size = match size_hint {
+            Some(s) if s > 0 => s,
+            _ => probe_upstream_size(&client, &url, &headers)
+                .await
+                .unwrap_or(0),
+        };
+        let name = file_name
+            .filter(|n| !n.trim().is_empty())
+            .unwrap_or_else(|| "media.mkv".to_string());
+        let content_type = mime_for_filename(&name);
+        let backing = StreamBacking::Http {
+            client,
+            url,
+            headers,
+        };
+        self.insert_stream(
+            "stream",
+            &TokenSpec {
+                backing,
+                size,
+                content_type,
+                file_name: &name,
+            },
+        )
+    }
+
+    /// 为上游 HTTP 字幕流签发回环访问地址。
+    pub async fn register_upstream_subtitle(
+        &self,
+        url: String,
+        headers: Vec<(String, String)>,
+        file_name: Option<String>,
+    ) -> Result<String> {
+        let client = reqwest::Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .connect_timeout(Duration::from_secs(8))
+            .timeout(Duration::from_secs(30))
+            .build()
+            .map_err(|e| FiraError::internal(format!("build upstream client: {e}")))?;
+        let name = file_name
+            .filter(|n| !n.trim().is_empty())
+            .unwrap_or_else(|| "subtitle.srt".to_string());
+        let content_type = mime_for_filename(&name);
+        let backing = StreamBacking::Http {
+            client,
+            url,
+            headers,
+        };
+        self.insert_stream(
+            "sub",
+            &TokenSpec {
+                backing,
+                size: 0,
+                content_type,
+                file_name: &name,
+            },
+        )
+    }
+
+    fn insert_stream(&self, prefix: &str, spec: &TokenSpec<'_>) -> Result<String> {
+        let token = random_hex_token(&self.state.rng)?;
         {
             let mut map = self
                 .state
@@ -142,22 +249,71 @@ impl LoopbackStreamProxy {
             map.insert(
                 token.clone(),
                 RegisteredStream {
-                    vfs,
-                    path: path.clone(),
-                    size,
-                    content_type,
+                    backing: spec.backing.clone(),
+                    size: spec.size,
+                    content_type: spec.content_type,
                     created_at: now,
                 },
             );
         }
-
-        let encoded_name =
-            percent_encoding::utf8_percent_encode(file_name, percent_encoding::NON_ALPHANUMERIC);
+        let encoded_name = percent_encoding::utf8_percent_encode(
+            spec.file_name,
+            percent_encoding::NON_ALPHANUMERIC,
+        );
         Ok(format!(
             "http://127.0.0.1:{}/{prefix}/{token}/{encoded_name}",
             self.addr.port()
         ))
     }
+}
+
+struct TokenSpec<'a> {
+    backing: StreamBacking,
+    size: u64,
+    content_type: &'static str,
+    file_name: &'a str,
+}
+
+async fn probe_upstream_size(
+    client: &reqwest::Client,
+    url: &str,
+    headers: &[(String, String)],
+) -> Option<u64> {
+    let mut head = client.head(url);
+    for (name, value) in headers {
+        head = head.header(name, value);
+    }
+    if let Ok(resp) = head.timeout(Duration::from_secs(8)).send().await {
+        if resp.status().is_success() {
+            if let Some(len) = resp.content_length() {
+                if len > 0 {
+                    return Some(len);
+                }
+            }
+        }
+    }
+    let mut get = client.get(url).header(header::RANGE, "bytes=0-0");
+    for (name, value) in headers {
+        get = get.header(name, value);
+    }
+    let resp = get.timeout(Duration::from_secs(8)).send().await.ok()?;
+    if let Some(raw) = resp
+        .headers()
+        .get(header::CONTENT_RANGE)
+        .and_then(|v| v.to_str().ok())
+    {
+        if let Some((_, total)) = raw.rsplit_once('/') {
+            if let Ok(n) = total.trim().parse::<u64>() {
+                if n > 0 {
+                    return Some(n);
+                }
+            }
+        }
+    }
+    if resp.status().is_success() && resp.status() != StatusCode::PARTIAL_CONTENT {
+        return resp.content_length();
+    }
+    None
 }
 
 async fn handle_stream(
@@ -172,14 +328,29 @@ async fn handle_stream(
         };
         map.get(&token)
             .filter(|e| e.created_at.elapsed() < TOKEN_TTL)
-            .map(|e| (e.vfs.clone(), e.path.clone(), e.size, e.content_type))
+            .cloned()
     };
 
-    let Some((vfs, path, total_size, content_type)) = entry else {
+    let Some(entry) = entry else {
         return StatusCode::NOT_FOUND.into_response();
     };
 
     let range_header = headers.get(header::RANGE).and_then(|v| v.to_str().ok());
+
+    // 上游流大小未知时退化透传（不支持 Range）。
+    if entry.size == 0 && matches!(entry.backing, StreamBacking::Http { .. }) {
+        if method == Method::HEAD {
+            return Response::builder()
+                .status(StatusCode::OK)
+                .header(header::CONTENT_TYPE, entry.content_type)
+                .header(header::CACHE_CONTROL, "no-store")
+                .body(Body::empty())
+                .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response());
+        }
+        return passthrough_upstream(&entry).await;
+    }
+
+    let total_size = entry.size;
 
     let (status, start, end) = if let Some(raw_range) = range_header {
         match parse_byte_range(raw_range, total_size) {
@@ -206,7 +377,7 @@ async fn handle_stream(
 
     let mut builder = Response::builder()
         .status(status)
-        .header(header::CONTENT_TYPE, content_type)
+        .header(header::CONTENT_TYPE, entry.content_type)
         .header(header::ACCEPT_RANGES, "bytes")
         .header(header::CONTENT_LENGTH, content_len.to_string())
         .header(header::CACHE_CONTROL, "no-store");
@@ -224,6 +395,24 @@ async fn handle_stream(
             .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response());
     }
 
+    let body = match entry.backing {
+        StreamBacking::Vfs { vfs, path } => vfs_body(vfs, path, start, end),
+        StreamBacking::Http {
+            client,
+            url,
+            headers: upstream_headers,
+        } => match upstream_body(&client, &url, &upstream_headers, start, end).await {
+            Ok(body) => body,
+            Err(resp) => return resp,
+        },
+    };
+
+    builder
+        .body(body)
+        .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
+}
+
+fn vfs_body(vfs: Arc<dyn Vfs>, path: VfsPath, start: u64, end: u64) -> Body {
     // 启动独立预读任务，按 512 KiB 连续拉取并写入有界通道，避免阻塞消费端。
     let (tx, rx) = mpsc::channel::<std::result::Result<Bytes, std::io::Error>>(PREFETCH_SLOTS);
     tokio::spawn(async move {
@@ -253,10 +442,84 @@ async fn handle_stream(
     let stream = futures_util::stream::unfold(rx, |mut rx| async move {
         rx.recv().await.map(|item| (item, rx))
     });
+    Body::from_stream(stream)
+}
 
-    builder
-        .body(Body::from_stream(stream))
+async fn upstream_body(
+    client: &reqwest::Client,
+    url: &str,
+    headers: &[(String, String)],
+    start: u64,
+    end: u64,
+) -> std::result::Result<Body, Response> {
+    let mut req = client
+        .get(url)
+        .header(header::RANGE, format!("bytes={start}-{end}"));
+    for (name, value) in headers {
+        req = req.header(name, value);
+    }
+    let resp = match req.send().await {
+        Ok(r) => r,
+        Err(err) => {
+            tracing::debug!(target: "fira_core::stream_proxy", error = %err, "upstream request failed");
+            return Err(StatusCode::BAD_GATEWAY.into_response());
+        }
+    };
+    let status = resp.status();
+    if !(status.is_success() || status == StatusCode::PARTIAL_CONTENT) {
+        let mapped = match status {
+            StatusCode::NOT_FOUND => StatusCode::NOT_FOUND,
+            StatusCode::RANGE_NOT_SATISFIABLE => StatusCode::RANGE_NOT_SATISFIABLE,
+            StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => StatusCode::BAD_GATEWAY,
+            _ => StatusCode::BAD_GATEWAY,
+        };
+        return Err(mapped.into_response());
+    }
+    if status == StatusCode::OK && start > 0 {
+        // 上游忽略了 Range 请求，直接返回了完整响应；避免返回错位数据。
+        return Err(StatusCode::BAD_GATEWAY.into_response());
+    }
+    Ok(http_stream_body(resp))
+}
+
+async fn passthrough_upstream(entry: &RegisteredStream) -> Response {
+    let StreamBacking::Http {
+        client,
+        url,
+        headers,
+    } = &entry.backing
+    else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    let mut req = client.get(url);
+    for (name, value) in headers {
+        req = req.header(name, value);
+    }
+    let resp = match req.send().await {
+        Ok(r) => r,
+        Err(err) => {
+            tracing::debug!(target: "fira_core::stream_proxy", error = %err, "upstream passthrough failed");
+            return StatusCode::BAD_GATEWAY.into_response();
+        }
+    };
+    let status = if resp.status().is_success() {
+        StatusCode::OK
+    } else {
+        StatusCode::BAD_GATEWAY
+    };
+    Response::builder()
+        .status(status)
+        .header(header::CONTENT_TYPE, entry.content_type)
+        .header(header::CACHE_CONTROL, "no-store")
+        .body(http_stream_body(resp))
         .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
+}
+
+fn http_stream_body(resp: reqwest::Response) -> Body {
+    let stream = resp
+        .bytes_stream()
+        .map(|res| res.map_err(std::io::Error::other));
+    Body::from_stream(stream)
 }
 
 /// 解析 HTTP `Range: bytes=start-end` / `bytes=start-` / `bytes=-suffix`。
@@ -316,6 +579,7 @@ fn mime_for_filename(name: &str) -> &'static str {
 #[allow(clippy::expect_used, clippy::unwrap_used)]
 mod tests {
     use super::*;
+    use axum::http::HeaderValue;
     use fira_vfs::LocalVfs;
 
     #[tokio::test]
@@ -366,5 +630,110 @@ mod tests {
         assert_eq!(bad.status(), StatusCode::RANGE_NOT_SATISFIABLE);
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn upstream_stream_injects_auth_header_and_forwards_ranges() {
+        let payload: Arc<Vec<u8>> = Arc::new((0..300_000u32).map(|i| (i % 241) as u8).collect());
+        let upstream_payload = payload.clone();
+        let app = Router::new()
+            .route(
+                "/media.mkv",
+                get({
+                    let payload = upstream_payload.clone();
+                    move |headers: HeaderMap| {
+                        let payload = payload.clone();
+                        async move {
+                            if headers.get("x-test-token").and_then(|v| v.to_str().ok())
+                                != Some("secret-token")
+                            {
+                                return (StatusCode::UNAUTHORIZED, Body::empty()).into_response();
+                            }
+                            let total = payload.len() as u64;
+                            let range = headers
+                                .get(header::RANGE)
+                                .and_then(|v| v.to_str().ok())
+                                .and_then(|h| parse_byte_range(h, total));
+                            if let Some((start, end)) = range {
+                                let body = payload[start as usize..=end as usize].to_vec();
+                                let len = body.len();
+                                let mut resp =
+                                    (StatusCode::PARTIAL_CONTENT, Body::from(body)).into_response();
+                                resp.headers_mut().insert(
+                                    header::CONTENT_RANGE,
+                                    HeaderValue::from_str(&format!("bytes {start}-{end}/{total}"))
+                                        .unwrap(),
+                                );
+                                resp.headers_mut()
+                                    .insert(header::CONTENT_LENGTH, HeaderValue::from(len));
+                                return resp;
+                            }
+                            (StatusCode::OK, Body::from(payload.to_vec())).into_response()
+                        }
+                    }
+                })
+                .head({
+                    let payload = payload.clone();
+                    move |headers: HeaderMap| {
+                        let payload = payload.clone();
+                        async move {
+                            if headers.get("x-test-token").and_then(|v| v.to_str().ok())
+                                != Some("secret-token")
+                            {
+                                return StatusCode::UNAUTHORIZED.into_response();
+                            }
+                            let mut resp = StatusCode::OK.into_response();
+                            resp.headers_mut()
+                                .insert(header::CONTENT_LENGTH, HeaderValue::from(payload.len()));
+                            resp
+                        }
+                    }
+                }),
+            )
+            .with_state(());
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+        let addr = listener.local_addr().expect("addr");
+        tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+
+        let proxy = LoopbackStreamProxy::start().await.expect("proxy");
+        let url = proxy
+            .register_upstream_video(
+                format!("http://{addr}/media.mkv"),
+                vec![("X-Test-Token".to_string(), "secret-token".to_string())],
+                None,
+                Some("media.mkv".to_string()),
+            )
+            .await
+            .expect("register upstream");
+        assert!(!url.contains("secret-token"));
+
+        let client = reqwest::Client::new();
+        let head = client.head(&url).send().await.expect("head");
+        assert_eq!(head.status(), StatusCode::OK);
+        assert_eq!(
+            head.headers()
+                .get(header::CONTENT_LENGTH)
+                .and_then(|v| v.to_str().ok()),
+            Some("300000")
+        );
+
+        let part = client
+            .get(&url)
+            .header(header::RANGE, "bytes=100-599")
+            .send()
+            .await
+            .expect("range");
+        assert_eq!(part.status(), StatusCode::PARTIAL_CONTENT);
+        assert_eq!(
+            part.headers()
+                .get(header::CONTENT_RANGE)
+                .and_then(|v| v.to_str().ok()),
+            Some("bytes 100-599/300000")
+        );
+        let body = part.bytes().await.expect("bytes");
+        assert_eq!(&body[..], &payload[100..600]);
     }
 }

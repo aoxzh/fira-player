@@ -38,6 +38,8 @@ pub enum EntityKind {
     PlayEvent,
     /// 设置项，ID 是设置键。
     Setting,
+    /// 观影进度与单片偏好，ID 是影视条目稳定 uid。
+    WatchProgress,
 }
 
 /// 一条同步操作。
@@ -53,4 +55,33 @@ pub struct SyncOp {
     pub field: String,
     /// 新值；`None` 表示删除（墓碑）。
     pub value: Option<serde_json::Value>,
+}
+
+impl EntityKind {
+    /// 数据库 / 线上的稳定字符串标识。
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::TrackState => "track_state",
+            Self::TrackOverlay => "track_overlay",
+            Self::Playlist => "playlist",
+            Self::PlaylistItem => "playlist_item",
+            Self::PlayEvent => "play_event",
+            Self::Setting => "setting",
+            Self::WatchProgress => "watch_progress",
+        }
+    }
+
+    /// 从字符串解析。
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "track_state" => Some(Self::TrackState),
+            "track_overlay" => Some(Self::TrackOverlay),
+            "playlist" => Some(Self::Playlist),
+            "playlist_item" => Some(Self::PlaylistItem),
+            "play_event" => Some(Self::PlayEvent),
+            "setting" => Some(Self::Setting),
+            "watch_progress" => Some(Self::WatchProgress),
+            _ => None,
+        }
+    }
 }

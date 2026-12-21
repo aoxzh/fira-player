@@ -143,4 +143,118 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get playerNoSubtitles => 'Off';
+
+  @override
+  String get sourcesMediaServer => 'Jellyfin / Emby / Plex';
+
+  @override
+  String get serverDialogTitleAdd => 'Add Media Server';
+
+  @override
+  String get serverDialogTitleEdit => 'Edit Media Server';
+
+  @override
+  String get serverKind => 'Server Type';
+
+  @override
+  String get serverAddress => 'Server URL';
+
+  @override
+  String get serverAddressHint => 'http://192.168.1.10:8096';
+
+  @override
+  String get serverUsername => 'Username';
+
+  @override
+  String get serverPassword => 'Password';
+
+  @override
+  String get serverPlexToken => 'X-Plex-Token (optional)';
+
+  @override
+  String get serverPlexTokenHint => 'Leave empty after PIN sign-in';
+
+  @override
+  String get serverCredSaved => 'Credential saved in OS keychain';
+
+  @override
+  String get serverReplaceCred => 'Replace';
+
+  @override
+  String get serverSignIn => 'Sign In';
+
+  @override
+  String get serverSignedIn => 'Signed in — credential stored in OS keychain';
+
+  @override
+  String get serverSignInRequired =>
+      'Sign in first to obtain a server credential';
+
+  @override
+  String get serverPlexPin => 'Sign in with Plex PIN';
+
+  @override
+  String get serverName => 'Display Name';
+
+  @override
+  String get serverTestOk => 'Connection successful!';
+
+  @override
+  String get serverAddScan => 'Add & Scan';
+
+  @override
+  String get serverSave => 'Save';
+
+  @override
+  String get serverCancel => 'Cancel';
+
+  @override
+  String get serverTest => 'Test';
+
+  @override
+  String get plexPinTitle => 'Sign in with Plex PIN';
+
+  @override
+  String get plexPinHint =>
+      'Open plex.tv/link and enter this code, or open the auth page directly:';
+
+  @override
+  String get plexPinOpen => 'Open Plex Auth';
+
+  @override
+  String get plexPinCopyCode => 'Copy code';
+
+  @override
+  String get plexPinCopyLink => 'Copy link';
+
+  @override
+  String get plexPinWaiting => 'Waiting for browser authorization…';
+
+  @override
+  String get plexPinExpired => 'PIN expired. Generate a new one and try again.';
+
+  @override
+  String get plexPinRetry => 'Regenerate';
+
+  @override
+  String get plexPinChooseServer =>
+      'Plex authorized. Choose a server to connect:';
+
+  @override
+  String get plexPinNoServers =>
+      'No Plex Media Server was found on this account.';
+
+  @override
+  String get commonCopied => 'Copied to clipboard';
+
+  @override
+  String get serverSavedCredNote =>
+      'Account secret is encrypted in the OS keychain and never shown to the UI.';
+
+  @override
+  String get serverNoCredNote =>
+      'Password is exchanged for a server token stored only in the OS keychain.';
+
+  @override
+  String get serverAddressRequired => 'Enter the server URL first';
 }

@@ -142,6 +142,114 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get playerNoSubtitles => '关闭字幕';
+
+  @override
+  String get sourcesMediaServer => 'Jellyfin / Emby / Plex';
+
+  @override
+  String get serverDialogTitleAdd => '添加媒体服务器';
+
+  @override
+  String get serverDialogTitleEdit => '编辑媒体服务器';
+
+  @override
+  String get serverKind => '服务器类型';
+
+  @override
+  String get serverAddress => '服务器地址 URL';
+
+  @override
+  String get serverAddressHint => 'http://192.168.1.10:8096';
+
+  @override
+  String get serverUsername => '用户名';
+
+  @override
+  String get serverPassword => '密码';
+
+  @override
+  String get serverPlexToken => 'X-Plex-Token（可选）';
+
+  @override
+  String get serverPlexTokenHint => '使用 PIN 登录后留空即可';
+
+  @override
+  String get serverCredSaved => '凭据已加密保存在系统钥匙串';
+
+  @override
+  String get serverReplaceCred => '更换';
+
+  @override
+  String get serverSignIn => '登录';
+
+  @override
+  String get serverSignedIn => '登录成功，凭据已写入系统钥匙串';
+
+  @override
+  String get serverSignInRequired => '请先登录获取服务器凭据';
+
+  @override
+  String get serverPlexPin => '使用 Plex PIN 登录';
+
+  @override
+  String get serverName => '显示名称';
+
+  @override
+  String get serverTestOk => '连接成功！';
+
+  @override
+  String get serverAddScan => '添加并扫描';
+
+  @override
+  String get serverSave => '保存修改';
+
+  @override
+  String get serverCancel => '取消';
+
+  @override
+  String get serverTest => '测试连接';
+
+  @override
+  String get plexPinTitle => 'Plex 网页 / PIN 快捷登录';
+
+  @override
+  String get plexPinHint => '在浏览器打开 plex.tv/link 输入下方短码，或直接点击一键前往授权页：';
+
+  @override
+  String get plexPinOpen => '打开 Plex 授权页';
+
+  @override
+  String get plexPinCopyCode => '复制短码';
+
+  @override
+  String get plexPinCopyLink => '复制授权链接';
+
+  @override
+  String get plexPinWaiting => '正在等待浏览器确认授权…';
+
+  @override
+  String get plexPinExpired => '授权码已过期，请重新生成';
+
+  @override
+  String get plexPinRetry => '重新生成';
+
+  @override
+  String get plexPinChooseServer => '已成功授权 Plex 账号，请选择要连接的服务器：';
+
+  @override
+  String get plexPinNoServers => '该账号下未找到 Plex Media Server';
+
+  @override
+  String get commonCopied => '已复制到剪贴板';
+
+  @override
+  String get serverSavedCredNote => '账号密钥仅加密保存在系统钥匙串，永不回传前端。';
+
+  @override
+  String get serverNoCredNote => '密码仅用于换取服务器令牌，令牌加密保存在系统钥匙串。';
+
+  @override
+  String get serverAddressRequired => '请先填写服务器地址';
 }
 
 /// The translations for Chinese, as used in Taiwan (`zh_TW`).
@@ -281,4 +389,112 @@ class AppLocalizationsZhTw extends AppLocalizationsZh {
 
   @override
   String get playerNoSubtitles => '關閉字幕';
+
+  @override
+  String get sourcesMediaServer => 'Jellyfin / Emby / Plex';
+
+  @override
+  String get serverDialogTitleAdd => '新增媒體伺服器';
+
+  @override
+  String get serverDialogTitleEdit => '編輯媒體伺服器';
+
+  @override
+  String get serverKind => '伺服器類型';
+
+  @override
+  String get serverAddress => '伺服器位址 URL';
+
+  @override
+  String get serverAddressHint => 'http://192.168.1.10:8096';
+
+  @override
+  String get serverUsername => '使用者名稱';
+
+  @override
+  String get serverPassword => '密碼';
+
+  @override
+  String get serverPlexToken => 'X-Plex-Token（選填）';
+
+  @override
+  String get serverPlexTokenHint => '使用 PIN 登入後留空即可';
+
+  @override
+  String get serverCredSaved => '憑證已加密儲存在系統鑰匙圈';
+
+  @override
+  String get serverReplaceCred => '更換';
+
+  @override
+  String get serverSignIn => '登入';
+
+  @override
+  String get serverSignedIn => '登入成功，憑證已寫入系統鑰匙圈';
+
+  @override
+  String get serverSignInRequired => '請先登入取得伺服器憑證';
+
+  @override
+  String get serverPlexPin => '使用 Plex PIN 登入';
+
+  @override
+  String get serverName => '顯示名稱';
+
+  @override
+  String get serverTestOk => '連線成功！';
+
+  @override
+  String get serverAddScan => '新增並掃描';
+
+  @override
+  String get serverSave => '儲存變更';
+
+  @override
+  String get serverCancel => '取消';
+
+  @override
+  String get serverTest => '測試連線';
+
+  @override
+  String get plexPinTitle => 'Plex 網頁 / PIN 快速登入';
+
+  @override
+  String get plexPinHint => '在瀏覽器開啟 plex.tv/link 輸入下方代碼，或直接開啟授權頁面：';
+
+  @override
+  String get plexPinOpen => '開啟 Plex 授權頁';
+
+  @override
+  String get plexPinCopyCode => '複製代碼';
+
+  @override
+  String get plexPinCopyLink => '複製授權連結';
+
+  @override
+  String get plexPinWaiting => '正在等待瀏覽器確認授權…';
+
+  @override
+  String get plexPinExpired => '授權碼已過期，請重新產生';
+
+  @override
+  String get plexPinRetry => '重新產生';
+
+  @override
+  String get plexPinChooseServer => '已成功授權 Plex 帳號，請選擇要連線的伺服器：';
+
+  @override
+  String get plexPinNoServers => '此帳號下找不到 Plex Media Server';
+
+  @override
+  String get commonCopied => '已複製到剪貼簿';
+
+  @override
+  String get serverSavedCredNote => '帳號密鑰僅加密儲存在系統鑰匙圈，永不回傳前端。';
+
+  @override
+  String get serverNoCredNote => '密碼僅用於換取伺服器權杖，權杖加密儲存在系統鑰匙圈。';
+
+  @override
+  String get serverAddressRequired => '請先填寫伺服器位址';
 }

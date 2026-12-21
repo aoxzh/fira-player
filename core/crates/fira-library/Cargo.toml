@@ -9,6 +9,7 @@ publish.workspace = true
 [dependencies]
 fira-types.workspace = true
 fira-scanner.workspace = true
+fira-sync.workspace = true
 ferrous-opencc.workspace = true
 pinyin.workspace = true
 rusqlite.workspace = true

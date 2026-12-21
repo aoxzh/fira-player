@@ -8,7 +8,7 @@ import 'frb_generated.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
 // These functions are ignored because they are not marked as `pub`: `build_temp_source_config`, `to_media_dto`, `to_playback_target_dto`, `to_source_listing_dto`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 /// 初始化核心（幂等）：打开 SQLite、启动本机 `127.0.0.1` 回环 Range 代理。
 Future<int> initCore({required String dataDir}) =>
@@ -34,6 +34,42 @@ Future<List<DiscoveredServiceDto>> discoverLan({required BigInt timeoutMs}) =>
 /// 列出全部媒体源。
 Future<List<SourceDto>> listSources() =>
     RustLib.instance.api.crateApiListSources();
+
+/// 向 plex.tv 申请新的 PIN 授权码（Lekis 风格网页 / 扫码登录）。
+Future<PlexPinDto> plexCreatePin() =>
+    RustLib.instance.api.crateApiPlexCreatePin();
+
+/// 轮询 Plex PIN 授权状态；授权成功后将 token 加密写入系统钥匙串并返回引用。
+Future<PlexPollDto> plexPollPin({
+  required PlatformInt64 pinId,
+  required String clientIdentifier,
+}) => RustLib.instance.api.crateApiPlexPollPin(
+  pinId: pinId,
+  clientIdentifier: clientIdentifier,
+);
+
+/// 用已授权的 Plex 凭据引用列出用户账号下的 Plex Media Server（每台服务器的访问
+/// token 分别加密存入钥匙串，仅返回凭据引用）。
+Future<List<PlexResourceDto>> plexDiscoverResources({
+  required String credentialRef,
+  required String clientIdentifier,
+}) => RustLib.instance.api.crateApiPlexDiscoverResources(
+  credentialRef: credentialRef,
+  clientIdentifier: clientIdentifier,
+);
+
+/// 登录 Jellyfin / Emby 并将 AccessToken 加密保存到系统钥匙串，返回凭据引用。
+Future<String> serverLogin({
+  required String kind,
+  required String address,
+  required String username,
+  required String password,
+}) => RustLib.instance.api.crateApiServerLogin(
+  kind: kind,
+  address: address,
+  username: username,
+  password: password,
+);
 
 /// 添加媒体源（支持 local / smb / webdav / nfs / sftp）。
 Future<PlatformInt64> addSource({
@@ -715,6 +751,104 @@ class PlaybackTargetDto {
           resumePositionMs == other.resumePositionMs &&
           durationMs == other.durationMs &&
           externalSubtitles == other.externalSubtitles;
+}
+
+/// Plex PIN 授权信息 DTO。
+class PlexPinDto {
+  final PlatformInt64 id;
+  final String code;
+  final String clientIdentifier;
+  final String authUrl;
+  final PlatformInt64 expiresIn;
+
+  const PlexPinDto({
+    required this.id,
+    required this.code,
+    required this.clientIdentifier,
+    required this.authUrl,
+    required this.expiresIn,
+  });
+
+  @override
+  int get hashCode =>
+      id.hashCode ^
+      code.hashCode ^
+      clientIdentifier.hashCode ^
+      authUrl.hashCode ^
+      expiresIn.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is PlexPinDto &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          code == other.code &&
+          clientIdentifier == other.clientIdentifier &&
+          authUrl == other.authUrl &&
+          expiresIn == other.expiresIn;
+}
+
+/// Plex PIN 轮询结果 DTO（不回传明文 token，仅返回钥匙串引用）。
+class PlexPollDto {
+  final bool authorized;
+  final PlatformInt64 expiresIn;
+  final String? credentialRef;
+
+  const PlexPollDto({
+    required this.authorized,
+    required this.expiresIn,
+    this.credentialRef,
+  });
+
+  @override
+  int get hashCode =>
+      authorized.hashCode ^ expiresIn.hashCode ^ credentialRef.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is PlexPollDto &&
+          runtimeType == other.runtimeType &&
+          authorized == other.authorized &&
+          expiresIn == other.expiresIn &&
+          credentialRef == other.credentialRef;
+}
+
+/// plex.tv 发现的 Plex Media Server DTO（token 仅存钥匙串，不回传 Dart）。
+class PlexResourceDto {
+  final String name;
+  final String clientIdentifier;
+  final bool owned;
+  final List<String> connections;
+  final String credentialRef;
+
+  const PlexResourceDto({
+    required this.name,
+    required this.clientIdentifier,
+    required this.owned,
+    required this.connections,
+    required this.credentialRef,
+  });
+
+  @override
+  int get hashCode =>
+      name.hashCode ^
+      clientIdentifier.hashCode ^
+      owned.hashCode ^
+      connections.hashCode ^
+      credentialRef.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is PlexResourceDto &&
+          runtimeType == other.runtimeType &&
+          name == other.name &&
+          clientIdentifier == other.clientIdentifier &&
+          owned == other.owned &&
+          connections == other.connections &&
+          credentialRef == other.credentialRef;
 }
 
 /// 远端文件浏览器中的单条视频文件 DTO。

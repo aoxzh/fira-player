@@ -12,6 +12,7 @@ import '../../widgets/fira_mascot.dart';
 import '../../widgets/tech_badge.dart';
 import 'network_source_dialog.dart';
 import 'remote_folder_picker.dart';
+import 'server_source_dialog.dart';
 
 class SourcesPage extends ConsumerStatefulWidget {
   const SourcesPage({super.key});
@@ -129,6 +130,15 @@ class _SourcesPageState extends ConsumerState<SourcesPage> {
     }
   }
 
+  Future<void> _openServerDialog({FiraSource? existing}) async {
+    final savedId = await showServerSourceDialog(context, existing: existing);
+    if (savedId == null || !mounted) return;
+    ref.read(libraryRefreshTickProvider.notifier).bump();
+    if (existing == null) {
+      await _scanSource(savedId);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
@@ -194,6 +204,11 @@ class _SourcesPageState extends ConsumerState<SourcesPage> {
                   label: Text(l10n.sourcesNetworkShare),
                 ),
                 OutlinedButton.icon(
+                  onPressed: () => _openServerDialog(),
+                  icon: const Icon(Icons.video_library_outlined),
+                  label: Text(l10n.sourcesMediaServer),
+                ),
+                OutlinedButton.icon(
                   onPressed: _discovering ? null : _discoverLan,
                   icon: const Icon(Icons.radar_rounded),
                   label: Text(l10n.actionDiscoverLan),
@@ -255,6 +270,8 @@ class _SourcesPageState extends ConsumerState<SourcesPage> {
                       leading: Icon(
                         src.kind == 'local'
                             ? Icons.folder_rounded
+                            : isMediaServerKind(src.kind)
+                            ? Icons.video_library_rounded
                             : Icons.cloud_queue_rounded,
                         color: colors.flameGold,
                       ),
@@ -288,17 +305,19 @@ class _SourcesPageState extends ConsumerState<SourcesPage> {
                       trailing: Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          IconButton(
-                            tooltip: isZh ? '浏览文件并直接播放' : 'Browse & Play',
-                            onPressed: () =>
-                                showSavedSourceBrowser(context, source: src),
-                            icon: const Icon(Icons.folder_open_outlined),
-                          ),
+                          if (!isMediaServerKind(src.kind))
+                            IconButton(
+                              tooltip: isZh ? '浏览文件并直接播放' : 'Browse & Play',
+                              onPressed: () =>
+                                  showSavedSourceBrowser(context, source: src),
+                              icon: const Icon(Icons.folder_open_outlined),
+                            ),
                           if (src.kind != 'local')
                             IconButton(
                               tooltip: isZh ? '编辑源配置' : 'Edit Source',
-                              onPressed: () =>
-                                  _openNetworkDialog(existing: src),
+                              onPressed: () => isMediaServerKind(src.kind)
+                                  ? _openServerDialog(existing: src)
+                                  : _openNetworkDialog(existing: src),
                               icon: const Icon(Icons.edit_outlined),
                             ),
                           IconButton(

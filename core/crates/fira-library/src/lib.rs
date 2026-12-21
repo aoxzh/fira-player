@@ -8,16 +8,36 @@ pub mod db;
 pub mod enrich;
 pub mod migrations;
 pub mod normalize;
+pub mod server_ingest;
+pub mod sync_store;
 
 pub use db::Library;
 pub use enrich::*;
+pub use server_ingest::ServerMediaEntry;
+pub use sync_store::{is_local_only_setting, SyncApplySummary};
 
 use crate::db::DbResultExt;
 use crate::normalize::{fts_query, search_keys, sort_key};
+use crate::sync_store::enqueue_local_op;
 use fira_scanner::ScannedVideo;
+use fira_sync::EntityKind;
 use fira_types::*;
 use rusqlite::{params, OptionalExtension};
+use serde_json::json;
 use std::collections::{BTreeMap, HashMap, HashSet};
+
+/// `watch_progress` 表的原始列读取元组。
+pub(crate) type WatchProgressRow = (
+    i64,
+    i64,
+    i32,
+    i64,
+    i64,
+    Option<String>,
+    Option<String>,
+    i64,
+    i64,
+);
 
 /// 媒体源存储信息（含扫描状态）。
 #[derive(Debug, Clone, PartialEq)]
@@ -181,10 +201,11 @@ impl Library {
             let changed = conn
                 .execute(
                     "UPDATE source
-                     SET name = ?1, addresses_json = ?2, root_path = ?3,
-                         credential_ref = ?4, options_json = ?5, enabled = ?6
-                     WHERE id = ?7",
+                     SET kind = ?1, name = ?2, addresses_json = ?3, root_path = ?4,
+                         credential_ref = ?5, options_json = ?6, enabled = ?7
+                     WHERE id = ?8",
                     params![
+                        config.kind.as_str(),
                         config.name,
                         addresses,
                         config.root_path,
@@ -811,6 +832,7 @@ impl Library {
             progress.last_played_at = now_ms();
         }
         self.write(move |conn| {
+            let uid = progress.item_uid.clone();
             conn.execute(
                 "INSERT INTO watch_progress
                  (item_uid, position_ms, duration_ms, is_watched, play_count, last_played_at,
@@ -840,6 +862,68 @@ impl Library {
                 ],
             )
             .db()?;
+
+            // 读取最终生效行并追加跨设备同步操作（字段级 LWW）。
+            let row: Option<WatchProgressRow> = conn
+                .query_row(
+                    "SELECT position_ms, duration_ms, is_watched, play_count, last_played_at,
+                            selected_audio_lang, selected_sub_lang, sub_offset_ms, audio_offset_ms
+                     FROM watch_progress WHERE item_uid = ?1",
+                    params![uid],
+                    |r| {
+                        Ok((
+                            r.get(0)?,
+                            r.get(1)?,
+                            r.get(2)?,
+                            r.get(3)?,
+                            r.get(4)?,
+                            r.get(5)?,
+                            r.get(6)?,
+                            r.get(7)?,
+                            r.get(8)?,
+                        ))
+                    },
+                )
+                .optional()
+                .db()?;
+            if let Some((pos, dur, watched, plays, last, audio, sub, sub_off, audio_off)) = row {
+                let uid = progress.item_uid;
+                for (field, value) in [
+                    ("position_ms", json!(pos)),
+                    ("duration_ms", json!(dur)),
+                    ("is_watched", json!(watched != 0)),
+                    ("play_count", json!(plays)),
+                    ("last_played_at", json!(last)),
+                    ("sub_offset_ms", json!(sub_off)),
+                    ("audio_offset_ms", json!(audio_off)),
+                ] {
+                    enqueue_local_op(
+                        conn,
+                        EntityKind::WatchProgress,
+                        &uid,
+                        field,
+                        Some(value),
+                    )?;
+                }
+                if let Some(v) = audio {
+                    enqueue_local_op(
+                        conn,
+                        EntityKind::WatchProgress,
+                        &uid,
+                        "selected_audio_lang",
+                        Some(json!(v)),
+                    )?;
+                }
+                if let Some(v) = sub {
+                    enqueue_local_op(
+                        conn,
+                        EntityKind::WatchProgress,
+                        &uid,
+                        "selected_sub_lang",
+                        Some(json!(v)),
+                    )?;
+                }
+            }
             Ok(())
         })
         .await
@@ -848,11 +932,28 @@ impl Library {
     /// 切换收藏状态。
     pub async fn set_favorite(&self, id: MediaItemId, favorite: bool) -> Result<()> {
         self.write(move |conn| {
+            let uid: Option<String> = conn
+                .query_row(
+                    "SELECT uid FROM media_item WHERE id = ?1",
+                    params![id.0],
+                    |r| r.get(0),
+                )
+                .optional()
+                .db()?;
             conn.execute(
                 "UPDATE media_item SET is_favorite = ?1, updated_at = ?2 WHERE id = ?3",
                 params![i32::from(favorite), now_ms(), id.0],
             )
             .db()?;
+            if let Some(uid) = uid {
+                enqueue_local_op(
+                    conn,
+                    EntityKind::TrackState,
+                    &uid,
+                    "favorite",
+                    Some(json!(favorite)),
+                )?;
+            }
             Ok(())
         })
         .await
@@ -881,6 +982,9 @@ impl Library {
                 params![key, value],
             )
             .db()?;
+            if !is_local_only_setting(&key) {
+                enqueue_local_op(conn, EntityKind::Setting, &key, "value", Some(json!(value)))?;
+            }
             Ok(())
         })
         .await
@@ -888,7 +992,7 @@ impl Library {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn upsert_media_item(
+pub(crate) fn upsert_media_item(
     tx: &rusqlite::Transaction<'_>,
     uid: &str,
     kind: MediaKind,
@@ -1019,7 +1123,7 @@ fn upsert_media_item(
     Ok(item_id)
 }
 
-fn link_item_file(
+pub(crate) fn link_item_file(
     tx: &rusqlite::Transaction<'_>,
     item_id: i64,
     file_id: i64,
@@ -1044,7 +1148,11 @@ fn link_item_file(
     Ok(())
 }
 
-fn insert_stream(tx: &rusqlite::Transaction<'_>, file_id: i64, s: &MediaStreamInfo) -> Result<()> {
+pub(crate) fn insert_stream(
+    tx: &rusqlite::Transaction<'_>,
+    file_id: i64,
+    s: &MediaStreamInfo,
+) -> Result<()> {
     tx.execute(
         "INSERT INTO media_stream
          (file_id, stream_index, kind, codec, language, title, width, height, channels, is_default, is_forced, is_external, external_path)
