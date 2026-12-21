@@ -2,6 +2,7 @@ import 'package:fira_player/src/bridge/fira_core_service.dart';
 import 'package:fira_player/src/features/cast/cast_device_sheet.dart';
 import 'package:fira_player/src/features/cast/connect_pairing_host.dart';
 import 'package:fira_player/src/features/cast/connect_settings_card.dart';
+import 'package:fira_player/src/features/cast/dlna_receiver_card.dart';
 import 'package:fira_player/src/features/sources/network_failover_card.dart';
 import 'package:fira_player/src/l10n/generated/app_localizations.dart';
 import 'package:fira_player/src/theme/theme.dart';
@@ -17,6 +18,12 @@ class _FakeCore extends FiraCoreService {
   final List<String> calls = [];
   List<FiraConnectEvent> pendingEvents = const [];
   FiraCastPlaybackState? _castStatus;
+  FiraDlnaReceiverStatus _dlnaStatus = const FiraDlnaReceiverStatus(
+    running: false,
+    friendlyName: 'Fira Box',
+    port: 0,
+    udn: 'uuid:fira-dmr-self',
+  );
   FiraNetworkStatus _netStatus = const FiraNetworkStatus(
     isAway: false,
     manualAway: false,
@@ -92,6 +99,35 @@ class _FakeCore extends FiraCoreService {
       sameSource: 0,
       stream: 0,
       skipped: 0,
+    );
+  }
+
+  @override
+  Future<FiraDlnaReceiverStatus> dlnaReceiverStatus() async => _dlnaStatus;
+
+  @override
+  Future<FiraDlnaReceiverStatus> dlnaReceiverStart({
+    required String friendlyName,
+  }) async {
+    calls.add('dlnaStart:$friendlyName');
+    _dlnaStatus = FiraDlnaReceiverStatus(
+      running: true,
+      friendlyName: friendlyName,
+      port: 49152,
+      locationUrl: 'http://192.168.1.2:49152/device.xml',
+      udn: 'uuid:fira-dmr-self',
+    );
+    return _dlnaStatus;
+  }
+
+  @override
+  Future<void> dlnaReceiverStop() async {
+    calls.add('dlnaStop');
+    _dlnaStatus = const FiraDlnaReceiverStatus(
+      running: false,
+      friendlyName: 'Fira Box',
+      port: 0,
+      udn: 'uuid:fira-dmr-self',
     );
   }
 
@@ -412,5 +448,27 @@ void main() {
 
     expect(fake.calls, contains('netPref:Home5G, Home2.4G:true'));
     expect(find.text('Away mode (Remote / Tailscale first)'), findsOneWidget);
+  });
+
+  testWidgets('DLNA receiver card starts and stops local renderer', (
+    tester,
+  ) async {
+    final fake = _FakeCore();
+    await tester.pumpWidget(_harness(fake, const DlnaReceiverCard()));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Local DLNA Receiver'), findsOneWidget);
+    expect(find.text('Stopped'), findsOneWidget);
+
+    await tester.tap(find.byType(SwitchListTile));
+    await tester.pumpAndSettle();
+
+    expect(fake.calls, contains('dlnaStart:Fira Box'));
+    expect(find.text('Listening on port: 49152'), findsOneWidget);
+
+    await tester.tap(find.byType(SwitchListTile));
+    await tester.pumpAndSettle();
+    expect(fake.calls, contains('dlnaStop'));
+    expect(find.text('Stopped'), findsOneWidget);
   });
 }

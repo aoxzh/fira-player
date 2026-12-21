@@ -1330,6 +1330,42 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Recently Added'**
   String get collectionsPresetRecent;
+
+  /// No description provided for @dlnaReceiverTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Local DLNA Receiver'**
+  String get dlnaReceiverTitle;
+
+  /// No description provided for @dlnaReceiverNote.
+  ///
+  /// In en, this message translates to:
+  /// **'Advertise this device as a UPnP / DLNA MediaRenderer so phones and third-party apps can cast videos directly to Fira Player.'**
+  String get dlnaReceiverNote;
+
+  /// No description provided for @dlnaReceiverEnable.
+  ///
+  /// In en, this message translates to:
+  /// **'Enable DLNA MediaRenderer'**
+  String get dlnaReceiverEnable;
+
+  /// No description provided for @dlnaReceiverNameLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'Broadcast device name'**
+  String get dlnaReceiverNameLabel;
+
+  /// No description provided for @dlnaReceiverRunningOn.
+  ///
+  /// In en, this message translates to:
+  /// **'Listening on port'**
+  String get dlnaReceiverRunningOn;
+
+  /// No description provided for @dlnaReceiverStopped.
+  ///
+  /// In en, this message translates to:
+  /// **'Stopped'**
+  String get dlnaReceiverStopped;
 }
 
 class _AppLocalizationsDelegate

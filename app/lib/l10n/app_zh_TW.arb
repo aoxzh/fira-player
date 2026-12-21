@@ -209,4 +209,11 @@
   "collectionsPreset4kUnwatched": "未看 4K HDR",
   "collectionsPresetTopRated": "高分精選 8.0+",
   "collectionsPresetRecent": "最近入庫"
+,
+  "dlnaReceiverTitle": "本機 DLNA 投放接收端",
+  "dlnaReceiverNote": "將本機廣播為標準 UPnP / DLNA MediaRenderer，手機或第三方影片 App 可直接將影片投放至本機 Fira Player 播放。",
+  "dlnaReceiverEnable": "啟用本機 DLNA 接收端",
+  "dlnaReceiverNameLabel": "區網廣播名稱",
+  "dlnaReceiverRunningOn": "監聽連接埠",
+  "dlnaReceiverStopped": "已停止"
 }

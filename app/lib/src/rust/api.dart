@@ -8,7 +8,7 @@ import 'frb_generated.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
 // These functions are ignored because they are not marked as `pub`: `build_temp_source_config`, `cast_kind_str`, `from_cast_device_dto`, `from_media_ref_dto`, `parse_cast_kind`, `parse_control`, `parse_player_state`, `player_state_str`, `to_cast_device_dto`, `to_cast_state_dto`, `to_connect_device_dto`, `to_connect_event_dto`, `to_connect_settings_dto`, `to_local_command_dto`, `to_media_dto`, `to_media_ref_dto`, `to_playback_target_dto`, `to_remote_state_dto`, `to_source_listing_dto`, `to_sync_config_dto`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 /// 初始化核心（幂等）：打开 SQLite、启动本机 `127.0.0.1` 回环 Range 代理。
 Future<int> initCore({required String dataDir}) =>
@@ -26,6 +26,20 @@ Future<void> setCredential({
 /// 删除凭据。
 Future<void> deleteCredential({required String credentialRef}) =>
     RustLib.instance.api.crateApiDeleteCredential(credentialRef: credentialRef);
+
+/// 启动本机 DLNA MediaRenderer 接收端。
+Future<DlnaReceiverStatusDto> dlnaReceiverStart({
+  required String friendlyName,
+}) =>
+    RustLib.instance.api.crateApiDlnaReceiverStart(friendlyName: friendlyName);
+
+/// 停止本机 DLNA MediaRenderer 接收端。
+Future<void> dlnaReceiverStop() =>
+    RustLib.instance.api.crateApiDlnaReceiverStop();
+
+/// 查询本机 DLNA MediaRenderer 接收端状态。
+Future<DlnaReceiverStatusDto> dlnaReceiverStatus() =>
+    RustLib.instance.api.crateApiDlnaReceiverStatus();
 
 /// 列出全部片单（自定义与智能）。
 Future<List<CollectionSummaryDto>> listCollections() =>
@@ -973,6 +987,42 @@ class DiscoveredServiceDto {
           port == other.port &&
           path == other.path &&
           via == other.via;
+}
+
+/// 本机 DLNA MediaRenderer 接收端状态 DTO。
+class DlnaReceiverStatusDto {
+  final bool running;
+  final String friendlyName;
+  final int port;
+  final String? locationUrl;
+  final String udn;
+
+  const DlnaReceiverStatusDto({
+    required this.running,
+    required this.friendlyName,
+    required this.port,
+    this.locationUrl,
+    required this.udn,
+  });
+
+  @override
+  int get hashCode =>
+      running.hashCode ^
+      friendlyName.hashCode ^
+      port.hashCode ^
+      locationUrl.hashCode ^
+      udn.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is DlnaReceiverStatusDto &&
+          runtimeType == other.runtimeType &&
+          running == other.running &&
+          friendlyName == other.friendlyName &&
+          port == other.port &&
+          locationUrl == other.locationUrl &&
+          udn == other.udn;
 }
 
 /// 重复影片版本 DTO。

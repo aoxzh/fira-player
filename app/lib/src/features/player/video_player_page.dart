@@ -17,6 +17,7 @@ import '../../l10n/generated/app_localizations.dart';
 import '../../theme/theme.dart';
 import '../../widgets/tech_badge.dart';
 import '../cast/cast_device_sheet.dart';
+import '../cast/connect_runtime.dart';
 import 'video_player_hud.dart';
 
 enum _DragGestureMode { none, brightness, volume, seek }
@@ -111,6 +112,7 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage> {
 
     unawaited(_openMedia());
     _scheduleHideOsd();
+    ref.read(connectRuntimeProvider.notifier).setPlayerActive(true);
     _connectTimer = Timer.periodic(
       const Duration(milliseconds: 500),
       (_) => _onConnectTick(),
@@ -489,6 +491,7 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage> {
     _lockHintTimer?.cancel();
     _feedbackTimer?.cancel();
     _connectTimer?.cancel();
+    ref.read(connectRuntimeProvider.notifier).setPlayerActive(false);
     unawaited(_reportConnectIdle());
     for (final s in _subs) { unawaited(s.cancel()); }
     unawaited(_persistProgress());

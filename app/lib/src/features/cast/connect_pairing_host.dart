@@ -5,6 +5,7 @@ import 'dart:async';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../player/video_player_page.dart';
 import 'connect_runtime.dart';
 import 'pairing_code_dialog.dart';
 
@@ -32,6 +33,24 @@ class _ConnectPairingHostState extends ConsumerState<ConnectPairingHost> {
           }
         } else if (!_showing) {
           unawaited(_showCode(next));
+        }
+      },
+    );
+    ref.listen<ConnectIncomingPlay?>(
+      connectRuntimeProvider.select((s) => s.incomingPlay),
+      (previous, next) {
+        if (next != null) {
+          ref.read(connectRuntimeProvider.notifier).clearIncomingPlay();
+          unawaited(
+            Navigator.of(context).push(
+              MaterialPageRoute<void>(
+                builder: (_) => VideoPlayerPage(
+                  target: next.target,
+                  autoPlay: next.autoPlay,
+                ),
+              ),
+            ),
+          );
         }
       },
     );

@@ -209,4 +209,11 @@
   "collectionsPreset4kUnwatched": "未視聴 4K HDR",
   "collectionsPresetTopRated": "高評価 8.0+",
   "collectionsPresetRecent": "最近追加"
+,
+  "dlnaReceiverTitle": "ローカル DLNA レシーバー",
+  "dlnaReceiverNote": "この端末を UPnP / DLNA MediaRenderer として公開し、スマホや他のアプリから Fira Player へ直接動画をキャストできます。",
+  "dlnaReceiverEnable": "DLNA MediaRenderer を有効化",
+  "dlnaReceiverNameLabel": "公開デバイス名",
+  "dlnaReceiverRunningOn": "待ち受けポート",
+  "dlnaReceiverStopped": "停止中"
 }

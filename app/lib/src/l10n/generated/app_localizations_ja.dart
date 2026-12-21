@@ -632,4 +632,23 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get collectionsPresetRecent => '最近追加';
+
+  @override
+  String get dlnaReceiverTitle => 'ローカル DLNA レシーバー';
+
+  @override
+  String get dlnaReceiverNote =>
+      'この端末を UPnP / DLNA MediaRenderer として公開し、スマホや他のアプリから Fira Player へ直接動画をキャストできます。';
+
+  @override
+  String get dlnaReceiverEnable => 'DLNA MediaRenderer を有効化';
+
+  @override
+  String get dlnaReceiverNameLabel => '公開デバイス名';
+
+  @override
+  String get dlnaReceiverRunningOn => '待ち受けポート';
+
+  @override
+  String get dlnaReceiverStopped => '停止中';
 }

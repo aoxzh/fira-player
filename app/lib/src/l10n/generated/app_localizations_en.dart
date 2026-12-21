@@ -639,4 +639,23 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get collectionsPresetRecent => 'Recently Added';
+
+  @override
+  String get dlnaReceiverTitle => 'Local DLNA Receiver';
+
+  @override
+  String get dlnaReceiverNote =>
+      'Advertise this device as a UPnP / DLNA MediaRenderer so phones and third-party apps can cast videos directly to Fira Player.';
+
+  @override
+  String get dlnaReceiverEnable => 'Enable DLNA MediaRenderer';
+
+  @override
+  String get dlnaReceiverNameLabel => 'Broadcast device name';
+
+  @override
+  String get dlnaReceiverRunningOn => 'Listening on port';
+
+  @override
+  String get dlnaReceiverStopped => 'Stopped';
 }

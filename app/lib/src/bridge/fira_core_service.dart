@@ -118,6 +118,31 @@ class FiraSourceListing {
 }
 
 /// 局域网发现的 NAS 服务。
+class FiraDlnaReceiverStatus {
+  const FiraDlnaReceiverStatus({
+    required this.running,
+    required this.friendlyName,
+    required this.port,
+    this.locationUrl,
+    required this.udn,
+  });
+
+  final bool running;
+  final String friendlyName;
+  final int port;
+  final String? locationUrl;
+  final String udn;
+
+  factory FiraDlnaReceiverStatus.fromDto(rust_api.DlnaReceiverStatusDto dto) =>
+      FiraDlnaReceiverStatus(
+        running: dto.running,
+        friendlyName: dto.friendlyName,
+        port: dto.port,
+        locationUrl: dto.locationUrl,
+        udn: dto.udn,
+      );
+}
+
 class FiraCollectionSummary {
   const FiraCollectionSummary({
     required this.id,
@@ -1511,6 +1536,36 @@ class FiraCoreService {
     return (stats.added.toInt(), stats.updated.toInt());
   }
 
+  Future<FiraDlnaReceiverStatus> dlnaReceiverStart({
+    required String friendlyName,
+  }) async {
+    await ensureInitialized();
+    if (!_nativeAvailable) {
+      throw StateError('FiraCore native bridge unavailable');
+    }
+    final dto = await rust_api.dlnaReceiverStart(friendlyName: friendlyName);
+    return FiraDlnaReceiverStatus.fromDto(dto);
+  }
+
+  Future<void> dlnaReceiverStop() async {
+    await ensureInitialized();
+    if (!_nativeAvailable) return;
+    await rust_api.dlnaReceiverStop();
+  }
+
+  Future<FiraDlnaReceiverStatus> dlnaReceiverStatus() async {
+    await ensureInitialized();
+    if (!_nativeAvailable) {
+      return const FiraDlnaReceiverStatus(
+        running: false,
+        friendlyName: 'Fira Player',
+        port: 0,
+        udn: '',
+      );
+    }
+    return FiraDlnaReceiverStatus.fromDto(await rust_api.dlnaReceiverStatus());
+  }
+
   Future<List<FiraCollectionSummary>> listCollections() async {
     await ensureInitialized();
     if (!_nativeAvailable) return const [];
@@ -2154,6 +2209,13 @@ class LibraryRefreshTickNotifier extends Notifier<int> {
 
   void bump() => state++;
 }
+
+final dlnaReceiverStatusProvider = FutureProvider<FiraDlnaReceiverStatus>((
+  ref,
+) async {
+  ref.watch(libraryRefreshTickProvider);
+  return ref.read(firaCoreProvider).dlnaReceiverStatus();
+});
 
 final collectionsProvider = FutureProvider<List<FiraCollectionSummary>>((
   ref,

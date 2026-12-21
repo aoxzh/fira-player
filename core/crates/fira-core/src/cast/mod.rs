@@ -10,6 +10,9 @@
 
 pub mod chromecast;
 pub mod dlna;
+pub mod dlna_receiver;
+
+pub use dlna_receiver::DlnaReceiverStatus;
 
 use crate::connect::stream::{self, LanStreamHub, StreamEntry};
 use crate::FiraCore;
@@ -103,6 +106,7 @@ struct ActiveCast {
 pub(crate) struct CastHub {
     active: Mutex<Option<ActiveCast>>,
     streams: LanStreamHub,
+    dlna_receiver: Mutex<Option<dlna_receiver::RunningReceiver>>,
 }
 
 impl CastHub {
@@ -413,5 +417,48 @@ impl FiraCore {
             }
         }
         Ok(Some(active.state.clone()))
+    }
+}
+
+impl FiraCore {
+    /// 启动本机 DLNA / UPnP MediaRenderer 接收端。
+    pub async fn dlna_receiver_start(&self, friendly_name: String) -> Result<DlnaReceiverStatus> {
+        let mut guard = self.cast.dlna_receiver.lock().await;
+        if let Some(prev) = guard.take() {
+            prev.stop();
+        }
+        let running = dlna_receiver::start(self.connect.clone(), friendly_name, true).await?;
+        let status = running.status();
+        *guard = Some(running);
+        Ok(status)
+    }
+
+    /// 停止本机 DLNA MediaRenderer 接收端。
+    pub async fn dlna_receiver_stop(&self) -> Result<()> {
+        let mut guard = self.cast.dlna_receiver.lock().await;
+        if let Some(prev) = guard.take() {
+            prev.stop();
+        }
+        Ok(())
+    }
+
+    /// 查询本机 DLNA MediaRenderer 接收端状态。
+    pub async fn dlna_receiver_status(&self) -> DlnaReceiverStatus {
+        let guard = self.cast.dlna_receiver.lock().await;
+        if let Some(running) = guard.as_ref() {
+            running.status()
+        } else {
+            DlnaReceiverStatus {
+                running: false,
+                friendly_name: self
+                    .connect
+                    .settings()
+                    .map(|s| s.device_name)
+                    .unwrap_or_else(|| "Fira Player".to_string()),
+                port: 0,
+                location_url: None,
+                udn: format!("uuid:fira-dmr-{}", self.connect.device_id()),
+            }
+        }
     }
 }

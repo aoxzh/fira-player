@@ -20,6 +20,14 @@ class ConnectIncomingPairing {
   final String code;
 }
 
+/// 远端（DLNA 接收端或另一台 Fira）请求在主界面直接打开播放的目标。
+class ConnectIncomingPlay {
+  const ConnectIncomingPlay({required this.target, this.autoPlay = true});
+
+  final FiraPlaybackTarget target;
+  final bool autoPlay;
+}
+
 /// Connect 运行时快照。
 class ConnectRuntimeState {
   const ConnectRuntimeState({
@@ -36,6 +44,7 @@ class ConnectRuntimeState {
     this.remoteStates = const {},
     this.controllers = const [],
     this.incomingPairing,
+    this.incomingPlay,
   });
 
   final bool started;
@@ -45,6 +54,7 @@ class ConnectRuntimeState {
   final Map<String, FiraRemoteState> remoteStates;
   final List<String> controllers;
   final ConnectIncomingPairing? incomingPairing;
+  final ConnectIncomingPlay? incomingPlay;
 
   ConnectRuntimeState copyWith({
     bool? started,
@@ -55,6 +65,8 @@ class ConnectRuntimeState {
     List<String>? controllers,
     ConnectIncomingPairing? incomingPairing,
     bool clearIncomingPairing = false,
+    ConnectIncomingPlay? incomingPlay,
+    bool clearIncomingPlay = false,
   }) {
     return ConnectRuntimeState(
       started: started ?? this.started,
@@ -66,6 +78,9 @@ class ConnectRuntimeState {
       incomingPairing: clearIncomingPairing
           ? null
           : (incomingPairing ?? this.incomingPairing),
+      incomingPlay: clearIncomingPlay
+          ? null
+          : (incomingPlay ?? this.incomingPlay),
     );
   }
 }
@@ -75,6 +90,17 @@ class ConnectRuntimeNotifier extends Notifier<ConnectRuntimeState> {
   Timer? _timer;
   bool _cycleStarted = false;
   bool _polling = false;
+  bool _playerActive = false;
+
+  void setPlayerActive(bool active) {
+    _playerActive = active;
+  }
+
+  void clearIncomingPlay() {
+    if (state.incomingPlay != null) {
+      state = state.copyWith(clearIncomingPlay: true);
+    }
+  }
 
   @override
   ConnectRuntimeState build() {
@@ -112,10 +138,39 @@ class ConnectRuntimeNotifier extends Notifier<ConnectRuntimeState> {
     if (_polling || !ref.mounted) return;
     _polling = true;
     try {
-      final events = await ref.read(firaCoreProvider).connectPollEvents();
+      final core = ref.read(firaCoreProvider);
+      final events = await core.connectPollEvents();
       for (final event in events) {
         if (!ref.mounted) return;
         _applyEvent(event);
+      }
+      if (!_playerActive && ref.mounted) {
+        final commands = await core.connectPollCommands();
+        for (final cmd in commands) {
+          if (cmd.kind == 'play_queue' && cmd.targets.isNotEmpty) {
+            final idx = (cmd.start ?? 0).clamp(0, cmd.targets.length - 1);
+            final raw = cmd.targets[idx];
+            final target = FiraPlaybackTarget(
+              itemId: raw.itemId,
+              itemUid: raw.itemUid,
+              title: raw.title,
+              subtitle: raw.subtitle,
+              uri: raw.uri,
+              viaProxy: raw.viaProxy,
+              container: raw.container,
+              sizeBytes: raw.sizeBytes,
+              resumePositionMs: cmd.positionMs ?? raw.resumePositionMs,
+              durationMs: raw.durationMs,
+              externalSubtitles: raw.externalSubtitles,
+            );
+            state = state.copyWith(
+              incomingPlay: ConnectIncomingPlay(
+                target: target,
+                autoPlay: cmd.play ?? true,
+              ),
+            );
+          }
+        }
       }
     } catch (_) {
       // Ignore transient polling errors while the core restarts.

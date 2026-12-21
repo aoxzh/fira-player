@@ -39,7 +39,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.13.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -1505153015;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 947926490;
 
 // Section: executor
 
@@ -1338,6 +1338,103 @@ fn wire__crate__api__discover_lan_impl(
             move |context| {
                 transform_result_sse::<_, String>((move || {
                     let output_ok = crate::api::discover_lan(api_timeout_ms)?;
+                    std::result::Result::Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
+fn wire__crate__api__dlna_receiver_start_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "dlna_receiver_start",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_friendly_name = <String>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, String>((move || {
+                    let output_ok = crate::api::dlna_receiver_start(api_friendly_name)?;
+                    std::result::Result::Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
+fn wire__crate__api__dlna_receiver_status_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "dlna_receiver_status",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, String>((move || {
+                    let output_ok = crate::api::dlna_receiver_status()?;
+                    std::result::Result::Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
+fn wire__crate__api__dlna_receiver_stop_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "dlna_receiver_stop",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, String>((move || {
+                    let output_ok = crate::api::dlna_receiver_stop()?;
                     std::result::Result::Ok(output_ok)
                 })())
             }
@@ -3058,6 +3155,24 @@ impl SseDecode for crate::api::DiscoveredServiceDto {
     }
 }
 
+impl SseDecode for crate::api::DlnaReceiverStatusDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_running = <bool>::sse_decode(deserializer);
+        let mut var_friendlyName = <String>::sse_decode(deserializer);
+        let mut var_port = <u16>::sse_decode(deserializer);
+        let mut var_locationUrl = <Option<String>>::sse_decode(deserializer);
+        let mut var_udn = <String>::sse_decode(deserializer);
+        return crate::api::DlnaReceiverStatusDto {
+            running: var_running,
+            friendly_name: var_friendlyName,
+            port: var_port,
+            location_url: var_locationUrl,
+            udn: var_udn,
+        };
+    }
+}
+
 impl SseDecode for crate::api::DuplicateVideoEntryDto {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -4184,51 +4299,54 @@ fn pde_ffi_dispatcher_primary_impl(
         35 => wire__crate__api__delete_credential_impl(port, ptr, rust_vec_len, data_len),
         36 => wire__crate__api__delete_source_impl(port, ptr, rust_vec_len, data_len),
         37 => wire__crate__api__discover_lan_impl(port, ptr, rust_vec_len, data_len),
-        38 => wire__crate__api__enrich_library_impl(port, ptr, rust_vec_len, data_len),
-        39 => wire__crate__api__enrich_media_item_impl(port, ptr, rust_vec_len, data_len),
-        40 => wire__crate__api__get_enrich_config_status_impl(port, ptr, rust_vec_len, data_len),
-        41 => wire__crate__api__get_media_detail_impl(port, ptr, rust_vec_len, data_len),
-        42 => wire__crate__api__get_setting_impl(port, ptr, rust_vec_len, data_len),
-        43 => wire__crate__api__get_sync_config_impl(port, ptr, rust_vec_len, data_len),
-        44 => wire__crate__api__health_duplicates_impl(port, ptr, rust_vec_len, data_len),
-        45 => wire__crate__api__health_issues_impl(port, ptr, rust_vec_len, data_len),
-        46 => wire__crate__api__health_prune_missing_impl(port, ptr, rust_vec_len, data_len),
-        47 => wire__crate__api__health_remove_file_impl(port, ptr, rust_vec_len, data_len),
-        48 => wire__crate__api__health_summary_impl(port, ptr, rust_vec_len, data_len),
-        49 => wire__crate__api__init_core_impl(port, ptr, rust_vec_len, data_len),
-        50 => wire__crate__api__list_collection_items_impl(port, ptr, rust_vec_len, data_len),
-        51 => wire__crate__api__list_collections_impl(port, ptr, rust_vec_len, data_len),
-        52 => wire__crate__api__list_continue_watching_impl(port, ptr, rust_vec_len, data_len),
-        53 => wire__crate__api__list_enrich_candidates_impl(port, ptr, rust_vec_len, data_len),
-        54 => wire__crate__api__list_item_collection_ids_impl(port, ptr, rust_vec_len, data_len),
-        55 => wire__crate__api__list_media_impl(port, ptr, rust_vec_len, data_len),
-        56 => wire__crate__api__list_shares_impl(port, ptr, rust_vec_len, data_len),
-        57 => wire__crate__api__list_sources_impl(port, ptr, rust_vec_len, data_len),
-        58 => wire__crate__api__network_set_environment_impl(port, ptr, rust_vec_len, data_len),
-        59 => wire__crate__api__network_set_preferences_impl(port, ptr, rust_vec_len, data_len),
-        60 => wire__crate__api__network_status_impl(port, ptr, rust_vec_len, data_len),
-        61 => wire__crate__api__plex_create_pin_impl(port, ptr, rust_vec_len, data_len),
-        62 => wire__crate__api__plex_discover_resources_impl(port, ptr, rust_vec_len, data_len),
-        63 => wire__crate__api__plex_poll_pin_impl(port, ptr, rust_vec_len, data_len),
-        64 => wire__crate__api__remove_from_collection_impl(port, ptr, rust_vec_len, data_len),
-        65 => wire__crate__api__resolve_enrich_candidate_impl(port, ptr, rust_vec_len, data_len),
-        66 => wire__crate__api__resolve_playback_impl(port, ptr, rust_vec_len, data_len),
-        67 => {
+        38 => wire__crate__api__dlna_receiver_start_impl(port, ptr, rust_vec_len, data_len),
+        39 => wire__crate__api__dlna_receiver_status_impl(port, ptr, rust_vec_len, data_len),
+        40 => wire__crate__api__dlna_receiver_stop_impl(port, ptr, rust_vec_len, data_len),
+        41 => wire__crate__api__enrich_library_impl(port, ptr, rust_vec_len, data_len),
+        42 => wire__crate__api__enrich_media_item_impl(port, ptr, rust_vec_len, data_len),
+        43 => wire__crate__api__get_enrich_config_status_impl(port, ptr, rust_vec_len, data_len),
+        44 => wire__crate__api__get_media_detail_impl(port, ptr, rust_vec_len, data_len),
+        45 => wire__crate__api__get_setting_impl(port, ptr, rust_vec_len, data_len),
+        46 => wire__crate__api__get_sync_config_impl(port, ptr, rust_vec_len, data_len),
+        47 => wire__crate__api__health_duplicates_impl(port, ptr, rust_vec_len, data_len),
+        48 => wire__crate__api__health_issues_impl(port, ptr, rust_vec_len, data_len),
+        49 => wire__crate__api__health_prune_missing_impl(port, ptr, rust_vec_len, data_len),
+        50 => wire__crate__api__health_remove_file_impl(port, ptr, rust_vec_len, data_len),
+        51 => wire__crate__api__health_summary_impl(port, ptr, rust_vec_len, data_len),
+        52 => wire__crate__api__init_core_impl(port, ptr, rust_vec_len, data_len),
+        53 => wire__crate__api__list_collection_items_impl(port, ptr, rust_vec_len, data_len),
+        54 => wire__crate__api__list_collections_impl(port, ptr, rust_vec_len, data_len),
+        55 => wire__crate__api__list_continue_watching_impl(port, ptr, rust_vec_len, data_len),
+        56 => wire__crate__api__list_enrich_candidates_impl(port, ptr, rust_vec_len, data_len),
+        57 => wire__crate__api__list_item_collection_ids_impl(port, ptr, rust_vec_len, data_len),
+        58 => wire__crate__api__list_media_impl(port, ptr, rust_vec_len, data_len),
+        59 => wire__crate__api__list_shares_impl(port, ptr, rust_vec_len, data_len),
+        60 => wire__crate__api__list_sources_impl(port, ptr, rust_vec_len, data_len),
+        61 => wire__crate__api__network_set_environment_impl(port, ptr, rust_vec_len, data_len),
+        62 => wire__crate__api__network_set_preferences_impl(port, ptr, rust_vec_len, data_len),
+        63 => wire__crate__api__network_status_impl(port, ptr, rust_vec_len, data_len),
+        64 => wire__crate__api__plex_create_pin_impl(port, ptr, rust_vec_len, data_len),
+        65 => wire__crate__api__plex_discover_resources_impl(port, ptr, rust_vec_len, data_len),
+        66 => wire__crate__api__plex_poll_pin_impl(port, ptr, rust_vec_len, data_len),
+        67 => wire__crate__api__remove_from_collection_impl(port, ptr, rust_vec_len, data_len),
+        68 => wire__crate__api__resolve_enrich_candidate_impl(port, ptr, rust_vec_len, data_len),
+        69 => wire__crate__api__resolve_playback_impl(port, ptr, rust_vec_len, data_len),
+        70 => {
             wire__crate__api__resolve_remote_file_playback_impl(port, ptr, rust_vec_len, data_len)
         }
-        68 => wire__crate__api__save_watch_progress_impl(port, ptr, rust_vec_len, data_len),
-        69 => wire__crate__api__scan_source_impl(port, ptr, rust_vec_len, data_len),
-        70 => wire__crate__api__search_media_impl(port, ptr, rust_vec_len, data_len),
-        71 => wire__crate__api__server_login_impl(port, ptr, rust_vec_len, data_len),
-        72 => wire__crate__api__set_bangumi_token_impl(port, ptr, rust_vec_len, data_len),
-        73 => wire__crate__api__set_credential_impl(port, ptr, rust_vec_len, data_len),
-        74 => wire__crate__api__set_favorite_impl(port, ptr, rust_vec_len, data_len),
-        75 => wire__crate__api__set_setting_impl(port, ptr, rust_vec_len, data_len),
-        76 => wire__crate__api__set_tmdb_api_key_impl(port, ptr, rust_vec_len, data_len),
-        77 => wire__crate__api__sync_now_impl(port, ptr, rust_vec_len, data_len),
-        78 => wire__crate__api__test_source_impl(port, ptr, rust_vec_len, data_len),
-        79 => wire__crate__api__update_collection_impl(port, ptr, rust_vec_len, data_len),
-        80 => wire__crate__api__update_source_impl(port, ptr, rust_vec_len, data_len),
+        71 => wire__crate__api__save_watch_progress_impl(port, ptr, rust_vec_len, data_len),
+        72 => wire__crate__api__scan_source_impl(port, ptr, rust_vec_len, data_len),
+        73 => wire__crate__api__search_media_impl(port, ptr, rust_vec_len, data_len),
+        74 => wire__crate__api__server_login_impl(port, ptr, rust_vec_len, data_len),
+        75 => wire__crate__api__set_bangumi_token_impl(port, ptr, rust_vec_len, data_len),
+        76 => wire__crate__api__set_credential_impl(port, ptr, rust_vec_len, data_len),
+        77 => wire__crate__api__set_favorite_impl(port, ptr, rust_vec_len, data_len),
+        78 => wire__crate__api__set_setting_impl(port, ptr, rust_vec_len, data_len),
+        79 => wire__crate__api__set_tmdb_api_key_impl(port, ptr, rust_vec_len, data_len),
+        80 => wire__crate__api__sync_now_impl(port, ptr, rust_vec_len, data_len),
+        81 => wire__crate__api__test_source_impl(port, ptr, rust_vec_len, data_len),
+        82 => wire__crate__api__update_collection_impl(port, ptr, rust_vec_len, data_len),
+        83 => wire__crate__api__update_source_impl(port, ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }
@@ -4452,6 +4570,30 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::DiscoveredServiceDto>
     for crate::api::DiscoveredServiceDto
 {
     fn into_into_dart(self) -> crate::api::DiscoveredServiceDto {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::DlnaReceiverStatusDto {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.running.into_into_dart().into_dart(),
+            self.friendly_name.into_into_dart().into_dart(),
+            self.port.into_into_dart().into_dart(),
+            self.location_url.into_into_dart().into_dart(),
+            self.udn.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::DlnaReceiverStatusDto
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::DlnaReceiverStatusDto>
+    for crate::api::DlnaReceiverStatusDto
+{
+    fn into_into_dart(self) -> crate::api::DlnaReceiverStatusDto {
         self
     }
 }
@@ -5236,6 +5378,17 @@ impl SseEncode for crate::api::DiscoveredServiceDto {
         <u16>::sse_encode(self.port, serializer);
         <Option<String>>::sse_encode(self.path, serializer);
         <String>::sse_encode(self.via, serializer);
+    }
+}
+
+impl SseEncode for crate::api::DlnaReceiverStatusDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <bool>::sse_encode(self.running, serializer);
+        <String>::sse_encode(self.friendly_name, serializer);
+        <u16>::sse_encode(self.port, serializer);
+        <Option<String>>::sse_encode(self.location_url, serializer);
+        <String>::sse_encode(self.udn, serializer);
     }
 }
 

@@ -628,6 +628,25 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get collectionsPresetRecent => '最近入库';
+
+  @override
+  String get dlnaReceiverTitle => '本机 DLNA 投屏接收端';
+
+  @override
+  String get dlnaReceiverNote =>
+      '将本机广播为标准 UPnP / DLNA MediaRenderer，手机或第三方视频 App 可直接把视频投屏到本机 Fira Player 播放。';
+
+  @override
+  String get dlnaReceiverEnable => '启用本机 DLNA 接收端';
+
+  @override
+  String get dlnaReceiverNameLabel => '局域网广播名称';
+
+  @override
+  String get dlnaReceiverRunningOn => '监听端口';
+
+  @override
+  String get dlnaReceiverStopped => '已停止';
 }
 
 /// The translations for Chinese, as used in Taiwan (`zh_TW`).
@@ -1253,4 +1272,23 @@ class AppLocalizationsZhTw extends AppLocalizationsZh {
 
   @override
   String get collectionsPresetRecent => '最近入庫';
+
+  @override
+  String get dlnaReceiverTitle => '本機 DLNA 投放接收端';
+
+  @override
+  String get dlnaReceiverNote =>
+      '將本機廣播為標準 UPnP / DLNA MediaRenderer，手機或第三方影片 App 可直接將影片投放至本機 Fira Player 播放。';
+
+  @override
+  String get dlnaReceiverEnable => '啟用本機 DLNA 接收端';
+
+  @override
+  String get dlnaReceiverNameLabel => '區網廣播名稱';
+
+  @override
+  String get dlnaReceiverRunningOn => '監聽連接埠';
+
+  @override
+  String get dlnaReceiverStopped => '已停止';
 }

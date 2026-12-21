@@ -92,6 +92,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   DiscoveredServiceDto dco_decode_discovered_service_dto(dynamic raw);
 
   @protected
+  DlnaReceiverStatusDto dco_decode_dlna_receiver_status_dto(dynamic raw);
+
+  @protected
   DuplicateVideoEntryDto dco_decode_duplicate_video_entry_dto(dynamic raw);
 
   @protected
@@ -399,6 +402,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   DiscoveredServiceDto sse_decode_discovered_service_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  DlnaReceiverStatusDto sse_decode_dlna_receiver_status_dto(
     SseDeserializer deserializer,
   );
 
@@ -775,6 +783,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_discovered_service_dto(
     DiscoveredServiceDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_dlna_receiver_status_dto(
+    DlnaReceiverStatusDto self,
     SseSerializer serializer,
   );
 

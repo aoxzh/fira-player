@@ -209,4 +209,11 @@
   "collectionsPreset4kUnwatched": "Unwatched 4K HDR",
   "collectionsPresetTopRated": "Top Rated 8.0+",
   "collectionsPresetRecent": "Recently Added"
+,
+  "dlnaReceiverTitle": "Local DLNA Receiver",
+  "dlnaReceiverNote": "Advertise this device as a UPnP / DLNA MediaRenderer so phones and third-party apps can cast videos directly to Fira Player.",
+  "dlnaReceiverEnable": "Enable DLNA MediaRenderer",
+  "dlnaReceiverNameLabel": "Broadcast device name",
+  "dlnaReceiverRunningOn": "Listening on port",
+  "dlnaReceiverStopped": "Stopped"
 }

@@ -11,6 +11,7 @@ import '../../theme/theme_settings.dart';
 import '../../widgets/fira_mascot.dart';
 import '../../widgets/tech_badge.dart';
 import '../cast/connect_settings_card.dart';
+import '../cast/dlna_receiver_card.dart';
 import '../library/enrich_review_sheet.dart';
 import 'sync_settings_card.dart';
 
@@ -392,6 +393,10 @@ class SettingsPage extends ConsumerWidget {
 
         // 局域网遥控与多设备（配对 / 手动添加 / 遥控）
         const ConnectSettingsCard(),
+        const SizedBox(height: FiraSpacing.md),
+
+        // 本机 DLNA 投屏接收端（MediaRenderer）
+        const DlnaReceiverCard(),
         const SizedBox(height: FiraSpacing.md),
 
         // 播放引擎说明

@@ -54,6 +54,16 @@ pub struct SourceListingDto {
     pub imported_folders: Vec<String>,
 }
 
+/// 本机 DLNA MediaRenderer 接收端状态 DTO。
+#[derive(Debug, Clone)]
+pub struct DlnaReceiverStatusDto {
+    pub running: bool,
+    pub friendly_name: String,
+    pub port: u16,
+    pub location_url: Option<String>,
+    pub udn: String,
+}
+
 /// 片单（自定义 / 智能）概览 DTO。
 #[derive(Debug, Clone)]
 pub struct CollectionSummaryDto {
@@ -507,6 +517,48 @@ pub fn delete_credential(credential_ref: String) -> std::result::Result<(), Stri
     st.credentials
         .delete(&credential_ref)
         .map_err(|e| e.to_string())
+}
+
+/// 启动本机 DLNA MediaRenderer 接收端。
+#[frb]
+pub fn dlna_receiver_start(
+    friendly_name: String,
+) -> std::result::Result<DlnaReceiverStatusDto, String> {
+    let st = state().map_err(|e| e.to_string())?;
+    let s = st
+        .runtime
+        .block_on(st.core.dlna_receiver_start(friendly_name))
+        .map_err(|e| e.to_string())?;
+    Ok(DlnaReceiverStatusDto {
+        running: s.running,
+        friendly_name: s.friendly_name,
+        port: s.port,
+        location_url: s.location_url,
+        udn: s.udn,
+    })
+}
+
+/// 停止本机 DLNA MediaRenderer 接收端。
+#[frb]
+pub fn dlna_receiver_stop() -> std::result::Result<(), String> {
+    let st = state().map_err(|e| e.to_string())?;
+    st.runtime
+        .block_on(st.core.dlna_receiver_stop())
+        .map_err(|e| e.to_string())
+}
+
+/// 查询本机 DLNA MediaRenderer 接收端状态。
+#[frb]
+pub fn dlna_receiver_status() -> std::result::Result<DlnaReceiverStatusDto, String> {
+    let st = state().map_err(|e| e.to_string())?;
+    let s = st.runtime.block_on(st.core.dlna_receiver_status());
+    Ok(DlnaReceiverStatusDto {
+        running: s.running,
+        friendly_name: s.friendly_name,
+        port: s.port,
+        location_url: s.location_url,
+        udn: s.udn,
+    })
 }
 
 /// 列出全部片单（自定义与智能）。

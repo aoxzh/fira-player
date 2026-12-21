@@ -209,4 +209,11 @@
   "collectionsPreset4kUnwatched": "未看 4K HDR",
   "collectionsPresetTopRated": "高分精选 8.0+",
   "collectionsPresetRecent": "最近入库"
+,
+  "dlnaReceiverTitle": "本机 DLNA 投屏接收端",
+  "dlnaReceiverNote": "将本机广播为标准 UPnP / DLNA MediaRenderer，手机或第三方视频 App 可直接把视频投屏到本机 Fira Player 播放。",
+  "dlnaReceiverEnable": "启用本机 DLNA 接收端",
+  "dlnaReceiverNameLabel": "局域网广播名称",
+  "dlnaReceiverRunningOn": "监听端口",
+  "dlnaReceiverStopped": "已停止"
 }
