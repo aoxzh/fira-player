@@ -118,6 +118,43 @@ class FiraSourceListing {
 }
 
 /// 局域网发现的 NAS 服务。
+class FiraCollectionSummary {
+  const FiraCollectionSummary({
+    required this.id,
+    required this.uid,
+    required this.name,
+    required this.description,
+    required this.isSmart,
+    this.smartRulesJson,
+    required this.itemCount,
+    this.coverPosterPath,
+    required this.updatedAt,
+  });
+
+  final int id;
+  final String uid;
+  final String name;
+  final String description;
+  final bool isSmart;
+  final String? smartRulesJson;
+  final int itemCount;
+  final String? coverPosterPath;
+  final int updatedAt;
+
+  factory FiraCollectionSummary.fromDto(rust_api.CollectionSummaryDto dto) =>
+      FiraCollectionSummary(
+        id: dto.id,
+        uid: dto.uid,
+        name: dto.name,
+        description: dto.description,
+        isSmart: dto.isSmart,
+        smartRulesJson: dto.smartRulesJson,
+        itemCount: dto.itemCount.toInt(),
+        coverPosterPath: dto.coverPosterPath,
+        updatedAt: dto.updatedAt,
+      );
+}
+
 class FiraHealthSummary {
   const FiraHealthSummary({
     this.totalItems = 0,
@@ -1474,6 +1511,86 @@ class FiraCoreService {
     return (stats.added.toInt(), stats.updated.toInt());
   }
 
+  Future<List<FiraCollectionSummary>> listCollections() async {
+    await ensureInitialized();
+    if (!_nativeAvailable) return const [];
+    final list = await rust_api.listCollections();
+    return list.map(FiraCollectionSummary.fromDto).toList();
+  }
+
+  Future<int> createCollection({
+    required String name,
+    String description = '',
+    bool isSmart = false,
+    String? smartRulesJson,
+  }) async {
+    await ensureInitialized();
+    if (!_nativeAvailable) return 0;
+    return rust_api.createCollection(
+      name: name,
+      description: description,
+      isSmart: isSmart,
+      smartRulesJson: smartRulesJson,
+    );
+  }
+
+  Future<void> updateCollection({
+    required int id,
+    required String name,
+    String description = '',
+    String? smartRulesJson,
+  }) async {
+    await ensureInitialized();
+    if (!_nativeAvailable) return;
+    await rust_api.updateCollection(
+      id: id,
+      name: name,
+      description: description,
+      smartRulesJson: smartRulesJson,
+    );
+  }
+
+  Future<void> deleteCollection(int id) async {
+    await ensureInitialized();
+    if (!_nativeAvailable) return;
+    await rust_api.deleteCollection(id: id);
+  }
+
+  Future<void> addToCollection({
+    required int collectionId,
+    required int itemId,
+  }) async {
+    await ensureInitialized();
+    if (!_nativeAvailable) return;
+    await rust_api.addToCollection(collectionId: collectionId, itemId: itemId);
+  }
+
+  Future<void> removeFromCollection({
+    required int collectionId,
+    required int itemId,
+  }) async {
+    await ensureInitialized();
+    if (!_nativeAvailable) return;
+    await rust_api.removeFromCollection(
+      collectionId: collectionId,
+      itemId: itemId,
+    );
+  }
+
+  Future<List<FiraMediaItem>> listCollectionItems(int collectionId) async {
+    await ensureInitialized();
+    if (!_nativeAvailable) return const [];
+    final list = await rust_api.listCollectionItems(collectionId: collectionId);
+    return list.map(FiraMediaItem.fromDto).toList();
+  }
+
+  Future<List<int>> listItemCollectionIds(int itemId) async {
+    await ensureInitialized();
+    if (!_nativeAvailable) return const [];
+    final ids = await rust_api.listItemCollectionIds(itemId: itemId);
+    return ids.map((e) => e.toInt()).toList();
+  }
+
   Future<FiraHealthSummary> healthSummary() async {
     await ensureInitialized();
     if (!_nativeAvailable) return const FiraHealthSummary();
@@ -2037,6 +2154,28 @@ class LibraryRefreshTickNotifier extends Notifier<int> {
 
   void bump() => state++;
 }
+
+final collectionsProvider = FutureProvider<List<FiraCollectionSummary>>((
+  ref,
+) async {
+  ref.watch(libraryRefreshTickProvider);
+  return ref.read(firaCoreProvider).listCollections();
+});
+
+final collectionItemsProvider = FutureProvider.family<List<FiraMediaItem>, int>(
+  (ref, collectionId) async {
+    ref.watch(libraryRefreshTickProvider);
+    return ref.read(firaCoreProvider).listCollectionItems(collectionId);
+  },
+);
+
+final itemCollectionIdsProvider = FutureProvider.family<List<int>, int>((
+  ref,
+  itemId,
+) async {
+  ref.watch(libraryRefreshTickProvider);
+  return ref.read(firaCoreProvider).listItemCollectionIds(itemId);
+});
 
 final healthSummaryProvider = FutureProvider<FiraHealthSummary>((ref) async {
   ref.watch(libraryRefreshTickProvider);

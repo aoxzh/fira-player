@@ -54,6 +54,20 @@ pub struct SourceListingDto {
     pub imported_folders: Vec<String>,
 }
 
+/// 片单（自定义 / 智能）概览 DTO。
+#[derive(Debug, Clone)]
+pub struct CollectionSummaryDto {
+    pub id: i64,
+    pub uid: String,
+    pub name: String,
+    pub description: String,
+    pub is_smart: bool,
+    pub smart_rules_json: Option<String>,
+    pub item_count: u64,
+    pub cover_poster_path: Option<String>,
+    pub updated_at: i64,
+}
+
 /// 媒体库健康总览 DTO。
 #[derive(Debug, Clone)]
 pub struct HealthSummaryDto {
@@ -492,6 +506,117 @@ pub fn delete_credential(credential_ref: String) -> std::result::Result<(), Stri
     let st = state().map_err(|e| e.to_string())?;
     st.credentials
         .delete(&credential_ref)
+        .map_err(|e| e.to_string())
+}
+
+/// 列出全部片单（自定义与智能）。
+#[frb]
+pub fn list_collections() -> std::result::Result<Vec<CollectionSummaryDto>, String> {
+    let st = state().map_err(|e| e.to_string())?;
+    let list = st
+        .runtime
+        .block_on(st.core.list_collections())
+        .map_err(|e| e.to_string())?;
+    Ok(list
+        .into_iter()
+        .map(|c| CollectionSummaryDto {
+            id: c.id,
+            uid: c.uid,
+            name: c.name,
+            description: c.description,
+            is_smart: c.is_smart,
+            smart_rules_json: c.smart_rules_json,
+            item_count: c.item_count,
+            cover_poster_path: c.cover_poster_path,
+            updated_at: c.updated_at,
+        })
+        .collect())
+}
+
+/// 创建片单（is_smart=true 时 smart_rules_json 为筛选规则 JSON）。
+#[frb]
+pub fn create_collection(
+    name: String,
+    description: String,
+    is_smart: bool,
+    smart_rules_json: Option<String>,
+) -> std::result::Result<i64, String> {
+    let st = state().map_err(|e| e.to_string())?;
+    st.runtime
+        .block_on(
+            st.core
+                .create_collection(name, description, is_smart, smart_rules_json),
+        )
+        .map_err(|e| e.to_string())
+}
+
+/// 更新片单名称、描述或智能规则。
+#[frb]
+pub fn update_collection(
+    id: i64,
+    name: String,
+    description: String,
+    smart_rules_json: Option<String>,
+) -> std::result::Result<(), String> {
+    let st = state().map_err(|e| e.to_string())?;
+    st.runtime
+        .block_on(
+            st.core
+                .update_collection(id, name, description, smart_rules_json),
+        )
+        .map_err(|e| e.to_string())
+}
+
+/// 删除片单。
+#[frb]
+pub fn delete_collection(id: i64) -> std::result::Result<(), String> {
+    let st = state().map_err(|e| e.to_string())?;
+    st.runtime
+        .block_on(st.core.delete_collection(id))
+        .map_err(|e| e.to_string())
+}
+
+/// 向手动片单加入影片。
+#[frb]
+pub fn add_to_collection(collection_id: i64, item_id: i64) -> std::result::Result<(), String> {
+    let st = state().map_err(|e| e.to_string())?;
+    st.runtime
+        .block_on(
+            st.core
+                .add_to_collection(collection_id, MediaItemId(item_id)),
+        )
+        .map_err(|e| e.to_string())
+}
+
+/// 从手动片单移除影片。
+#[frb]
+pub fn remove_from_collection(collection_id: i64, item_id: i64) -> std::result::Result<(), String> {
+    let st = state().map_err(|e| e.to_string())?;
+    st.runtime
+        .block_on(
+            st.core
+                .remove_from_collection(collection_id, MediaItemId(item_id)),
+        )
+        .map_err(|e| e.to_string())
+}
+
+/// 列出片单内影片（智能片单实时求值）。
+#[frb]
+pub fn list_collection_items(collection_id: i64) -> std::result::Result<Vec<MediaItemDto>, String> {
+    let st = state().map_err(|e| e.to_string())?;
+    let items = st
+        .runtime
+        .block_on(st.core.list_collection_items(collection_id))
+        .map_err(|e| e.to_string())?;
+    Ok(items.into_iter().map(to_media_dto).collect())
+}
+
+/// 查询某部影片所属的全部手动片单 ID。
+#[frb]
+pub fn list_item_collection_ids(item_id: i64) -> std::result::Result<Vec<i64>, String> {
+    let st = state().map_err(|e| e.to_string())?;
+    st.runtime
+        .block_on(st.core.list_item_collection_ids(MediaItemId(item_id)))
         .map_err(|e| e.to_string())
 }
 

@@ -1,0 +1,584 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+//! 自定义片单与规则驱动智能片单（复用自 Lekis playlists + smart playlists）。
+
+use crate::db::DbResultExt;
+use crate::Library;
+use fira_types::{now_ms, FiraError, MediaItemId, MediaItemSummary, MediaKind, MediaUid, Result};
+use rusqlite::{params, types::Value, Connection, OptionalExtension};
+use serde::{Deserialize, Serialize};
+use uuid::Uuid;
+
+/// 智能片单筛选规则（序列化为 JSON 存在 `collection.smart_rules_json`）。
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct SmartCollectionRules {
+    /// 限制媒体类型：`"movie"` / `"series"`，为 `None` 时包含全部。
+    #[serde(default)]
+    pub kind: Option<String>,
+    /// 仅包含未看完影片。
+    #[serde(default)]
+    pub unwatched_only: bool,
+    /// 仅包含已收藏影片。
+    #[serde(default)]
+    pub favorites_only: bool,
+    /// 最低评分（0–10）。
+    #[serde(default)]
+    pub min_rating: Option<f32>,
+    /// 最早年份。
+    #[serde(default)]
+    pub min_year: Option<i32>,
+    /// 限制分辨率标签（如 `"4K"` / `"1080p"`）。
+    #[serde(default)]
+    pub resolution: Option<String>,
+    /// 仅包含 HDR / Dolby Vision 影片。
+    #[serde(default)]
+    pub hdr_only: bool,
+    /// 仅包含最近 N 天内入库影片。
+    #[serde(default)]
+    pub added_within_days: Option<u32>,
+    /// 排序方式：`"added_desc"` | `"rating_desc"` | `"year_desc"` | `"title_asc"`。
+    #[serde(default = "default_sort_by")]
+    pub sort_by: String,
+    /// 最大返回条数。
+    #[serde(default = "default_limit")]
+    pub limit: u32,
+}
+
+fn default_sort_by() -> String {
+    "added_desc".to_string()
+}
+
+fn default_limit() -> u32 {
+    120
+}
+
+/// 片单概览信息。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CollectionSummary {
+    /// 主键 ID。
+    pub id: i64,
+    /// 全局稳定 UID。
+    pub uid: String,
+    /// 片单名称。
+    pub name: String,
+    /// 备注描述。
+    pub description: String,
+    /// 是否为智能片单。
+    pub is_smart: bool,
+    /// 智能片单规则 JSON（手动片单为 `None`）。
+    pub smart_rules_json: Option<String>,
+    /// 当前包含影片数量。
+    pub item_count: u64,
+    /// 代表海报路径（取首个含海报条目）。
+    pub cover_poster_path: Option<String>,
+    /// 最近更新时间（Unix 毫秒）。
+    pub updated_at: i64,
+}
+
+const SUMMARY_SELECT: &str =
+    "SELECT mi.id, mi.uid, mi.kind, mi.parent_id, mi.season_no, mi.episode_no,
+                mi.title, mi.original_title, mi.year, mi.overview, mi.rating,
+                mi.duration_ms, mi.poster_path, mi.backdrop_path, mi.resolution_badge,
+                mi.hdr_badge, mi.video_codec, COALESCE(wp.position_ms, 0),
+                COALESCE(wp.is_watched, 0), mi.is_favorite,
+                (SELECT COUNT(*) FROM media_item ch WHERE ch.parent_id = mi.id)
+         FROM ";
+
+fn map_summary_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<MediaItemSummary> {
+    let kind_str: String = r.get(2)?;
+    Ok(MediaItemSummary {
+        id: MediaItemId(r.get(0)?),
+        uid: MediaUid(r.get(1)?),
+        kind: MediaKind::parse(&kind_str).unwrap_or(MediaKind::Other),
+        parent_id: r.get::<_, Option<i64>>(3)?.map(MediaItemId),
+        season_no: r.get::<_, Option<i64>>(4)?.map(|v| v.max(0) as u32),
+        episode_no: r.get::<_, Option<i64>>(5)?.map(|v| v.max(0) as u32),
+        title: r.get(6)?,
+        original_title: r.get(7)?,
+        year: r.get(8)?,
+        overview: r.get(9)?,
+        rating: r.get::<_, Option<f64>>(10)?.map(|v| v as f32),
+        duration_ms: r.get::<_, i64>(11)?.max(0) as u64,
+        poster_path: r.get(12)?,
+        backdrop_path: r.get(13)?,
+        resolution_badge: r.get(14)?,
+        hdr_badge: r.get(15)?,
+        video_codec: r.get(16)?,
+        position_ms: r.get::<_, i64>(17)?.max(0) as u64,
+        is_watched: r.get::<_, i32>(18)? != 0,
+        is_favorite: r.get::<_, i32>(19)? != 0,
+        child_count: r.get::<_, i64>(20)?.max(0) as u32,
+    })
+}
+
+fn query_smart_items(
+    conn: &Connection,
+    rules: &SmartCollectionRules,
+) -> Result<Vec<MediaItemSummary>> {
+    let mut sql = format!(
+        "{SUMMARY_SELECT}media_item mi
+         LEFT JOIN watch_progress wp ON wp.item_uid = mi.uid
+         WHERE mi.kind IN ('movie', 'series')"
+    );
+    let mut values: Vec<Value> = Vec::new();
+
+    if let Some(ref kind) = rules.kind {
+        let k = kind.trim().to_ascii_lowercase();
+        if k == "movie" || k == "series" {
+            values.push(Value::Text(k));
+            sql.push_str(&format!(" AND mi.kind = ?{}", values.len()));
+        }
+    }
+    if rules.unwatched_only {
+        sql.push_str(" AND COALESCE(wp.is_watched, 0) = 0");
+    }
+    if rules.favorites_only {
+        sql.push_str(" AND mi.is_favorite = 1");
+    }
+    if let Some(min_rating) = rules.min_rating {
+        values.push(Value::Real(f64::from(min_rating)));
+        sql.push_str(&format!(
+            " AND COALESCE(mi.rating, 0.0) >= ?{}",
+            values.len()
+        ));
+    }
+    if let Some(min_year) = rules.min_year {
+        values.push(Value::Integer(i64::from(min_year)));
+        sql.push_str(&format!(" AND COALESCE(mi.year, 0) >= ?{}", values.len()));
+    }
+    if let Some(ref res) = rules.resolution {
+        let clean = res.trim();
+        if !clean.is_empty() {
+            values.push(Value::Text(clean.to_string()));
+            sql.push_str(&format!(
+                " AND LOWER(COALESCE(mi.resolution_badge, '')) = LOWER(?{})",
+                values.len()
+            ));
+        }
+    }
+    if rules.hdr_only {
+        sql.push_str(
+            " AND mi.hdr_badge IS NOT NULL AND TRIM(mi.hdr_badge) != '' AND LOWER(mi.hdr_badge) != 'sdr'",
+        );
+    }
+    if let Some(days) = rules.added_within_days {
+        if days > 0 {
+            let cutoff = now_ms() - i64::from(days) * 86_400_000;
+            values.push(Value::Integer(cutoff));
+            sql.push_str(&format!(" AND mi.added_at >= ?{}", values.len()));
+        }
+    }
+
+    let order = match rules.sort_by.as_str() {
+        "rating_desc" => "COALESCE(mi.rating, 0) DESC, mi.added_at DESC",
+        "year_desc" => "COALESCE(mi.year, 0) DESC, mi.added_at DESC",
+        "title_asc" => "mi.sort_title ASC",
+        _ => "mi.added_at DESC",
+    };
+    let limit = i64::from(rules.limit.clamp(1, 500));
+    values.push(Value::Integer(limit));
+    sql.push_str(&format!(" ORDER BY {order} LIMIT ?{}", values.len()));
+
+    let mut stmt = conn.prepare(&sql).db()?;
+    let rows = stmt
+        .query_map(rusqlite::params_from_iter(values), map_summary_row)
+        .db()?;
+    let mut out = Vec::new();
+    for r in rows {
+        out.push(r.db()?);
+    }
+    Ok(out)
+}
+
+fn query_manual_items(conn: &Connection, collection_id: i64) -> Result<Vec<MediaItemSummary>> {
+    let sql = format!(
+        "{SUMMARY_SELECT}collection_item ci
+         JOIN media_item mi ON mi.id = ci.item_id
+         LEFT JOIN watch_progress wp ON wp.item_uid = mi.uid
+         WHERE ci.collection_id = ?1
+         ORDER BY ci.position ASC, ci.added_at DESC"
+    );
+    let mut stmt = conn.prepare(&sql).db()?;
+    let rows = stmt
+        .query_map(params![collection_id], map_summary_row)
+        .db()?;
+    let mut out = Vec::new();
+    for r in rows {
+        out.push(r.db()?);
+    }
+    Ok(out)
+}
+
+impl Library {
+    /// 列出全部片单（含手动片单与智能片单，动态计算数量与代表海报）。
+    pub async fn list_collections(&self) -> Result<Vec<CollectionSummary>> {
+        self.read(|conn| {
+            let mut stmt = conn
+                .prepare(
+                    "SELECT id, uid, name, description, is_smart, smart_rules_json, updated_at
+                     FROM collection
+                     ORDER BY is_smart DESC, updated_at DESC, id DESC",
+                )
+                .db()?;
+            type RawCollectionRow = (i64, String, String, String, bool, Option<String>, i64);
+            let raw_rows: Vec<RawCollectionRow> = {
+                let rows = stmt
+                    .query_map([], |r| {
+                        Ok((
+                            r.get(0)?,
+                            r.get(1)?,
+                            r.get(2)?,
+                            r.get(3)?,
+                            r.get::<_, i64>(4)? != 0,
+                            r.get(5)?,
+                            r.get(6)?,
+                        ))
+                    })
+                    .db()?;
+                let mut v = Vec::new();
+                for r in rows {
+                    v.push(r.db()?);
+                }
+                v
+            };
+
+            let mut out = Vec::with_capacity(raw_rows.len());
+            for (id, uid, name, description, is_smart, smart_rules_json, updated_at) in raw_rows {
+                let items = if is_smart {
+                    let rules: SmartCollectionRules = smart_rules_json
+                        .as_deref()
+                        .and_then(|s| serde_json::from_str(s).ok())
+                        .unwrap_or_default();
+                    query_smart_items(conn, &rules)?
+                } else {
+                    query_manual_items(conn, id)?
+                };
+                let cover_poster_path = items
+                    .iter()
+                    .find_map(|m| m.poster_path.clone().filter(|p| !p.trim().is_empty()));
+                out.push(CollectionSummary {
+                    id,
+                    uid,
+                    name,
+                    description,
+                    is_smart,
+                    smart_rules_json,
+                    item_count: items.len() as u64,
+                    cover_poster_path,
+                    updated_at,
+                });
+            }
+            Ok(out)
+        })
+        .await
+    }
+
+    /// 新建自定义片单或智能片单。
+    pub async fn create_collection(
+        &self,
+        name: String,
+        description: String,
+        is_smart: bool,
+        smart_rules_json: Option<String>,
+    ) -> Result<i64> {
+        let trimmed = name.trim().to_string();
+        if trimmed.is_empty() {
+            return Err(FiraError::invalid("collection name cannot be empty"));
+        }
+        let normalized_rules = if is_smart {
+            let parsed: SmartCollectionRules = smart_rules_json
+                .as_deref()
+                .map(|s| {
+                    serde_json::from_str(s)
+                        .map_err(|e| FiraError::invalid(format!("invalid smart rules json: {e}")))
+                })
+                .transpose()?
+                .unwrap_or_default();
+            Some(
+                serde_json::to_string(&parsed)
+                    .map_err(|e| FiraError::internal(format!("serialize smart rules: {e}")))?,
+            )
+        } else {
+            None
+        };
+        let uid = Uuid::now_v7().to_string();
+        let now = now_ms();
+        self.write(move |conn| {
+            conn.execute(
+                "INSERT INTO collection(uid, name, description, is_smart, smart_rules_json, created_at, updated_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                params![
+                    uid,
+                    trimmed,
+                    description.trim(),
+                    if is_smart { 1i64 } else { 0i64 },
+                    normalized_rules,
+                    now,
+                    now
+                ],
+            )
+            .db()?;
+            Ok(conn.last_insert_rowid())
+        })
+        .await
+    }
+
+    /// 更新片单名称、描述或智能规则。
+    pub async fn update_collection(
+        &self,
+        id: i64,
+        name: String,
+        description: String,
+        smart_rules_json: Option<String>,
+    ) -> Result<()> {
+        let trimmed = name.trim().to_string();
+        if trimmed.is_empty() {
+            return Err(FiraError::invalid("collection name cannot be empty"));
+        }
+        if let Some(ref raw) = smart_rules_json {
+            let _: SmartCollectionRules = serde_json::from_str(raw)
+                .map_err(|e| FiraError::invalid(format!("invalid smart rules json: {e}")))?;
+        }
+        let now = now_ms();
+        self.write(move |conn| {
+            conn.execute(
+                "UPDATE collection SET name = ?1, description = ?2,
+                 smart_rules_json = COALESCE(?3, smart_rules_json), updated_at = ?4
+                 WHERE id = ?5",
+                params![trimmed, description.trim(), smart_rules_json, now, id],
+            )
+            .db()?;
+            Ok(())
+        })
+        .await
+    }
+
+    /// 删除片单（不影响资料库中的影片本身）。
+    pub async fn delete_collection(&self, id: i64) -> Result<()> {
+        self.write(move |conn| {
+            conn.execute("DELETE FROM collection WHERE id = ?1", params![id])
+                .db()?;
+            Ok(())
+        })
+        .await
+    }
+
+    /// 向手动片单添加影片。
+    pub async fn add_to_collection(&self, collection_id: i64, item_id: MediaItemId) -> Result<()> {
+        let now = now_ms();
+        self.write(move |conn| {
+            let is_smart: Option<i64> = conn
+                .query_row(
+                    "SELECT is_smart FROM collection WHERE id = ?1",
+                    params![collection_id],
+                    |r| r.get(0),
+                )
+                .optional()
+                .db()?;
+            match is_smart {
+                None => return Err(FiraError::not_found("collection not found")),
+                Some(1) => {
+                    return Err(FiraError::invalid(
+                        "cannot manually add items to a smart collection",
+                    ));
+                }
+                _ => {}
+            }
+            let next_pos: i64 = conn
+                .query_row(
+                    "SELECT COALESCE(MAX(position), -1) + 1 FROM collection_item WHERE collection_id = ?1",
+                    params![collection_id],
+                    |r| r.get(0),
+                )
+                .db()?;
+            conn.execute(
+                "INSERT OR IGNORE INTO collection_item(collection_id, item_id, position, added_at)
+                 VALUES (?1, ?2, ?3, ?4)",
+                params![collection_id, item_id.0, next_pos, now],
+            )
+            .db()?;
+            conn.execute(
+                "UPDATE collection SET updated_at = ?1 WHERE id = ?2",
+                params![now, collection_id],
+            )
+            .db()?;
+            Ok(())
+        })
+        .await
+    }
+
+    /// 从手动片单移除影片。
+    pub async fn remove_from_collection(
+        &self,
+        collection_id: i64,
+        item_id: MediaItemId,
+    ) -> Result<()> {
+        let now = now_ms();
+        self.write(move |conn| {
+            conn.execute(
+                "DELETE FROM collection_item WHERE collection_id = ?1 AND item_id = ?2",
+                params![collection_id, item_id.0],
+            )
+            .db()?;
+            conn.execute(
+                "UPDATE collection SET updated_at = ?1 WHERE id = ?2",
+                params![now, collection_id],
+            )
+            .db()?;
+            Ok(())
+        })
+        .await
+    }
+
+    /// 获取片单内的影片列表（智能片单实时按规则求值）。
+    pub async fn list_collection_items(&self, collection_id: i64) -> Result<Vec<MediaItemSummary>> {
+        self.read(move |conn| {
+            let row: Option<(bool, Option<String>)> = conn
+                .query_row(
+                    "SELECT is_smart, smart_rules_json FROM collection WHERE id = ?1",
+                    params![collection_id],
+                    |r| Ok((r.get::<_, i64>(0)? != 0, r.get(1)?)),
+                )
+                .optional()
+                .db()?;
+            let Some((is_smart, rules_json)) = row else {
+                return Err(FiraError::not_found("collection not found"));
+            };
+            if is_smart {
+                let rules: SmartCollectionRules = rules_json
+                    .as_deref()
+                    .and_then(|s| serde_json::from_str(s).ok())
+                    .unwrap_or_default();
+                query_smart_items(conn, &rules)
+            } else {
+                query_manual_items(conn, collection_id)
+            }
+        })
+        .await
+    }
+
+    /// 查询某部影片当前已被加入的所有手动片单 ID。
+    pub async fn list_item_collection_ids(&self, item_id: MediaItemId) -> Result<Vec<i64>> {
+        self.read(move |conn| {
+            let mut stmt = conn
+                .prepare("SELECT collection_id FROM collection_item WHERE item_id = ?1")
+                .db()?;
+            let rows = stmt.query_map(params![item_id.0], |r| r.get(0)).db()?;
+            let mut out = Vec::new();
+            for r in rows {
+                out.push(r.db()?);
+            }
+            Ok(out)
+        })
+        .await
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod tests {
+    use super::*;
+    use fira_scanner::{filename::parse_video_filename, ScannedVideo};
+    use fira_types::{HdrFormat, SourceConfig, SourceKind, VideoProbeInfo};
+    use fira_vfs::VfsPath;
+    use std::collections::BTreeMap;
+
+    #[tokio::test]
+    async fn manual_and_smart_collections_work_end_to_end() {
+        let tmp = std::env::temp_dir().join(format!("fira_col_test_{}.sqlite", std::process::id()));
+        let _ = std::fs::remove_file(&tmp);
+        let lib = Library::open(&tmp).unwrap();
+        let src_id = lib
+            .add_source(SourceConfig {
+                id: None,
+                kind: SourceKind::Local,
+                name: "Local".into(),
+                addresses: vec!["/tmp".into()],
+                root_path: String::new(),
+                credential_ref: None,
+                options: BTreeMap::new(),
+                enabled: true,
+            })
+            .await
+            .unwrap();
+
+        let mk = |name: &str, h: u32, hdr: HdrFormat| ScannedVideo {
+            path: VfsPath::parse(name).unwrap(),
+            size: 1000,
+            mtime_ms: 1000,
+            parsed: parse_video_filename(name, None),
+            nfo: None,
+            series_nfo: None,
+            probe: Some(VideoProbeInfo {
+                container: "mkv".into(),
+                duration_ms: 6_000_000,
+                width: Some(h * 16 / 9),
+                height: Some(h),
+                hdr,
+                video_codec: Some("hevc".into()),
+                ..VideoProbeInfo::default()
+            }),
+            external_subtitles: vec![],
+            sidecar_poster: None,
+            sidecar_backdrop: None,
+        };
+
+        lib.ingest_scanned_videos(
+            src_id,
+            vec![
+                mk("Dune (2021) 2160p HDR10.mkv", 2160, HdrFormat::Hdr10),
+                mk("Old Movie (1999) 1080p.mkv", 1080, HdrFormat::Sdr),
+            ],
+        )
+        .await
+        .unwrap();
+
+        let all = lib.list_media(None, 20, 0).await.unwrap();
+        assert_eq!(all.len(), 2);
+
+        // 手动片单
+        let manual_id = lib
+            .create_collection("Weekend Watchlist".into(), "Top picks".into(), false, None)
+            .await
+            .unwrap();
+        lib.add_to_collection(manual_id, all[0].id).await.unwrap();
+        assert_eq!(
+            lib.list_item_collection_ids(all[0].id).await.unwrap(),
+            vec![manual_id]
+        );
+        assert_eq!(lib.list_collection_items(manual_id).await.unwrap().len(), 1);
+
+        // 智能片单：仅 4K HDR 未看
+        let rules = serde_json::to_string(&SmartCollectionRules {
+            resolution: Some("4K".into()),
+            hdr_only: true,
+            unwatched_only: true,
+            ..SmartCollectionRules::default()
+        })
+        .unwrap();
+        let smart_id = lib
+            .create_collection("4K HDR Unwatched".into(), String::new(), true, Some(rules))
+            .await
+            .unwrap();
+        let smart_items = lib.list_collection_items(smart_id).await.unwrap();
+        assert_eq!(smart_items.len(), 1);
+        assert_eq!(smart_items[0].title, "Dune");
+
+        let cols = lib.list_collections().await.unwrap();
+        assert_eq!(cols.len(), 2);
+
+        lib.remove_from_collection(manual_id, all[0].id)
+            .await
+            .unwrap();
+        assert!(lib
+            .list_collection_items(manual_id)
+            .await
+            .unwrap()
+            .is_empty());
+        lib.delete_collection(manual_id).await.unwrap();
+        lib.delete_collection(smart_id).await.unwrap();
+        let _ = std::fs::remove_file(&tmp);
+    }
+}

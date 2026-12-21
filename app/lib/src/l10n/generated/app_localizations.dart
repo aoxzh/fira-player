@@ -1222,6 +1222,114 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Enrich'**
   String get healthEnrichItem;
+
+  /// No description provided for @collectionsTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Lists & Collections'**
+  String get collectionsTitle;
+
+  /// No description provided for @collectionsNewManual.
+  ///
+  /// In en, this message translates to:
+  /// **'New list'**
+  String get collectionsNewManual;
+
+  /// No description provided for @collectionsNewSmart.
+  ///
+  /// In en, this message translates to:
+  /// **'New smart list'**
+  String get collectionsNewSmart;
+
+  /// No description provided for @collectionsSmartBadge.
+  ///
+  /// In en, this message translates to:
+  /// **'SMART'**
+  String get collectionsSmartBadge;
+
+  /// No description provided for @collectionsEmpty.
+  ///
+  /// In en, this message translates to:
+  /// **'No lists yet'**
+  String get collectionsEmpty;
+
+  /// No description provided for @collectionsNameLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'List name'**
+  String get collectionsNameLabel;
+
+  /// No description provided for @collectionsDescLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'Description (optional)'**
+  String get collectionsDescLabel;
+
+  /// No description provided for @collectionsAddToList.
+  ///
+  /// In en, this message translates to:
+  /// **'Add to list'**
+  String get collectionsAddToList;
+
+  /// No description provided for @collectionsRemoveFromList.
+  ///
+  /// In en, this message translates to:
+  /// **'Remove from list'**
+  String get collectionsRemoveFromList;
+
+  /// No description provided for @collectionsRuleUnwatched.
+  ///
+  /// In en, this message translates to:
+  /// **'Unwatched only'**
+  String get collectionsRuleUnwatched;
+
+  /// No description provided for @collectionsRuleFavorites.
+  ///
+  /// In en, this message translates to:
+  /// **'Favorites only'**
+  String get collectionsRuleFavorites;
+
+  /// No description provided for @collectionsRuleHdr.
+  ///
+  /// In en, this message translates to:
+  /// **'HDR / Dolby Vision only'**
+  String get collectionsRuleHdr;
+
+  /// No description provided for @collectionsRule4k.
+  ///
+  /// In en, this message translates to:
+  /// **'4K resolution only'**
+  String get collectionsRule4k;
+
+  /// No description provided for @collectionsRuleMinRating.
+  ///
+  /// In en, this message translates to:
+  /// **'Rating 8.0+'**
+  String get collectionsRuleMinRating;
+
+  /// No description provided for @collectionsRuleRecentDays.
+  ///
+  /// In en, this message translates to:
+  /// **'Added in last 7 days'**
+  String get collectionsRuleRecentDays;
+
+  /// No description provided for @collectionsPreset4kUnwatched.
+  ///
+  /// In en, this message translates to:
+  /// **'Unwatched 4K HDR'**
+  String get collectionsPreset4kUnwatched;
+
+  /// No description provided for @collectionsPresetTopRated.
+  ///
+  /// In en, this message translates to:
+  /// **'Top Rated 8.0+'**
+  String get collectionsPresetTopRated;
+
+  /// No description provided for @collectionsPresetRecent.
+  ///
+  /// In en, this message translates to:
+  /// **'Recently Added'**
+  String get collectionsPresetRecent;
 }
 
 class _AppLocalizationsDelegate

@@ -11,6 +11,7 @@ import '../../layout/window_size.dart';
 import '../../theme/theme.dart';
 import '../../widgets/tech_badge.dart';
 import '../cast/cast_device_sheet.dart';
+import 'collection_picker_sheet.dart';
 import '../player/video_player_page.dart';
 
 class MediaDetailPage extends ConsumerStatefulWidget {
@@ -402,6 +403,13 @@ class _MediaDetailPageState extends ConsumerState<MediaDetailPage> {
           zh ? (isWatched ? '已观看' : '标记已看') : (isWatched ? 'Watched' : 'Mark Watched'),
           () => _toggleWatched(summary, isWatched),
         ),
+        if (summary.id > 0)
+          secondaryBtn(
+            Icons.playlist_add_rounded,
+            Colors.white,
+            l10n.collectionsAddToList,
+            () => showCollectionPickerSheet(context, itemId: summary.id),
+          ),
         if (primaryPlayItem.id > 0)
           secondaryBtn(
             Icons.cast_rounded,

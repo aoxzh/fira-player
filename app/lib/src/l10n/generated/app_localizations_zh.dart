@@ -574,6 +574,60 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get healthEnrichItem => '刮削';
+
+  @override
+  String get collectionsTitle => '片单与合集';
+
+  @override
+  String get collectionsNewManual => '新建片单';
+
+  @override
+  String get collectionsNewSmart => '新建智能片单';
+
+  @override
+  String get collectionsSmartBadge => '智能';
+
+  @override
+  String get collectionsEmpty => '还没有片单';
+
+  @override
+  String get collectionsNameLabel => '片单名称';
+
+  @override
+  String get collectionsDescLabel => '简介备注（可选）';
+
+  @override
+  String get collectionsAddToList => '加入片单';
+
+  @override
+  String get collectionsRemoveFromList => '移出片单';
+
+  @override
+  String get collectionsRuleUnwatched => '仅未观看影片';
+
+  @override
+  String get collectionsRuleFavorites => '仅已收藏影片';
+
+  @override
+  String get collectionsRuleHdr => '仅 HDR / 杜比视界';
+
+  @override
+  String get collectionsRule4k => '仅 4K 超高清';
+
+  @override
+  String get collectionsRuleMinRating => '评分 8.0 及以上';
+
+  @override
+  String get collectionsRuleRecentDays => '最近 7 天入库';
+
+  @override
+  String get collectionsPreset4kUnwatched => '未看 4K HDR';
+
+  @override
+  String get collectionsPresetTopRated => '高分精选 8.0+';
+
+  @override
+  String get collectionsPresetRecent => '最近入库';
 }
 
 /// The translations for Chinese, as used in Taiwan (`zh_TW`).
@@ -1145,4 +1199,58 @@ class AppLocalizationsZhTw extends AppLocalizationsZh {
 
   @override
   String get healthEnrichItem => '刮削';
+
+  @override
+  String get collectionsTitle => '片單與合集';
+
+  @override
+  String get collectionsNewManual => '新建片單';
+
+  @override
+  String get collectionsNewSmart => '新建智慧片單';
+
+  @override
+  String get collectionsSmartBadge => '智慧';
+
+  @override
+  String get collectionsEmpty => '還沒有片單';
+
+  @override
+  String get collectionsNameLabel => '片單名稱';
+
+  @override
+  String get collectionsDescLabel => '簡介備註（選填）';
+
+  @override
+  String get collectionsAddToList => '加入片單';
+
+  @override
+  String get collectionsRemoveFromList => '移出片單';
+
+  @override
+  String get collectionsRuleUnwatched => '僅未觀看影片';
+
+  @override
+  String get collectionsRuleFavorites => '僅已收藏影片';
+
+  @override
+  String get collectionsRuleHdr => '僅 HDR / 杜比視界';
+
+  @override
+  String get collectionsRule4k => '僅 4K 超高畫質';
+
+  @override
+  String get collectionsRuleMinRating => '評分 8.0 及以上';
+
+  @override
+  String get collectionsRuleRecentDays => '最近 7 天入庫';
+
+  @override
+  String get collectionsPreset4kUnwatched => '未看 4K HDR';
+
+  @override
+  String get collectionsPresetTopRated => '高分精選 8.0+';
+
+  @override
+  String get collectionsPresetRecent => '最近入庫';
 }

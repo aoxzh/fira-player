@@ -76,6 +76,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   CastPlaybackStateDto dco_decode_cast_playback_state_dto(dynamic raw);
 
   @protected
+  CollectionSummaryDto dco_decode_collection_summary_dto(dynamic raw);
+
+  @protected
   ConnectDeviceDto dco_decode_connect_device_dto(dynamic raw);
 
   @protected
@@ -131,6 +134,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<CastDeviceDto> dco_decode_list_cast_device_dto(dynamic raw);
+
+  @protected
+  List<CollectionSummaryDto> dco_decode_list_collection_summary_dto(
+    dynamic raw,
+  );
 
   @protected
   List<ConnectDeviceDto> dco_decode_list_connect_device_dto(dynamic raw);
@@ -371,6 +379,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  CollectionSummaryDto sse_decode_collection_summary_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   ConnectDeviceDto sse_decode_connect_device_dto(SseDeserializer deserializer);
 
   @protected
@@ -444,6 +457,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<CastDeviceDto> sse_decode_list_cast_device_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<CollectionSummaryDto> sse_decode_list_collection_summary_dto(
     SseDeserializer deserializer,
   );
 
@@ -727,6 +745,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_collection_summary_dto(
+    CollectionSummaryDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_connect_device_dto(
     ConnectDeviceDto self,
     SseSerializer serializer,
@@ -822,6 +846,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_list_cast_device_dto(
     List<CastDeviceDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_collection_summary_dto(
+    List<CollectionSummaryDto> self,
     SseSerializer serializer,
   );
 

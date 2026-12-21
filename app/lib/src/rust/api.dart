@@ -8,7 +8,7 @@ import 'frb_generated.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
 // These functions are ignored because they are not marked as `pub`: `build_temp_source_config`, `cast_kind_str`, `from_cast_device_dto`, `from_media_ref_dto`, `parse_cast_kind`, `parse_control`, `parse_player_state`, `player_state_str`, `to_cast_device_dto`, `to_cast_state_dto`, `to_connect_device_dto`, `to_connect_event_dto`, `to_connect_settings_dto`, `to_local_command_dto`, `to_media_dto`, `to_media_ref_dto`, `to_playback_target_dto`, `to_remote_state_dto`, `to_source_listing_dto`, `to_sync_config_dto`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 /// 初始化核心（幂等）：打开 SQLite、启动本机 `127.0.0.1` 回环 Range 代理。
 Future<int> initCore({required String dataDir}) =>
@@ -26,6 +26,69 @@ Future<void> setCredential({
 /// 删除凭据。
 Future<void> deleteCredential({required String credentialRef}) =>
     RustLib.instance.api.crateApiDeleteCredential(credentialRef: credentialRef);
+
+/// 列出全部片单（自定义与智能）。
+Future<List<CollectionSummaryDto>> listCollections() =>
+    RustLib.instance.api.crateApiListCollections();
+
+/// 创建片单（is_smart=true 时 smart_rules_json 为筛选规则 JSON）。
+Future<PlatformInt64> createCollection({
+  required String name,
+  required String description,
+  required bool isSmart,
+  String? smartRulesJson,
+}) => RustLib.instance.api.crateApiCreateCollection(
+  name: name,
+  description: description,
+  isSmart: isSmart,
+  smartRulesJson: smartRulesJson,
+);
+
+/// 更新片单名称、描述或智能规则。
+Future<void> updateCollection({
+  required PlatformInt64 id,
+  required String name,
+  required String description,
+  String? smartRulesJson,
+}) => RustLib.instance.api.crateApiUpdateCollection(
+  id: id,
+  name: name,
+  description: description,
+  smartRulesJson: smartRulesJson,
+);
+
+/// 删除片单。
+Future<void> deleteCollection({required PlatformInt64 id}) =>
+    RustLib.instance.api.crateApiDeleteCollection(id: id);
+
+/// 向手动片单加入影片。
+Future<void> addToCollection({
+  required PlatformInt64 collectionId,
+  required PlatformInt64 itemId,
+}) => RustLib.instance.api.crateApiAddToCollection(
+  collectionId: collectionId,
+  itemId: itemId,
+);
+
+/// 从手动片单移除影片。
+Future<void> removeFromCollection({
+  required PlatformInt64 collectionId,
+  required PlatformInt64 itemId,
+}) => RustLib.instance.api.crateApiRemoveFromCollection(
+  collectionId: collectionId,
+  itemId: itemId,
+);
+
+/// 列出片单内影片（智能片单实时求值）。
+Future<List<MediaItemDto>> listCollectionItems({
+  required PlatformInt64 collectionId,
+}) => RustLib.instance.api.crateApiListCollectionItems(
+  collectionId: collectionId,
+);
+
+/// 查询某部影片所属的全部手动片单 ID。
+Future<Int64List> listItemCollectionIds({required PlatformInt64 itemId}) =>
+    RustLib.instance.api.crateApiListItemCollectionIds(itemId: itemId);
 
 /// 获取媒体库健康总览。
 Future<HealthSummaryDto> healthSummary() =>
@@ -618,6 +681,58 @@ class CastPlaybackStateDto {
           itemUid == other.itemUid &&
           title == other.title &&
           subtitle == other.subtitle;
+}
+
+/// 片单（自定义 / 智能）概览 DTO。
+class CollectionSummaryDto {
+  final PlatformInt64 id;
+  final String uid;
+  final String name;
+  final String description;
+  final bool isSmart;
+  final String? smartRulesJson;
+  final BigInt itemCount;
+  final String? coverPosterPath;
+  final PlatformInt64 updatedAt;
+
+  const CollectionSummaryDto({
+    required this.id,
+    required this.uid,
+    required this.name,
+    required this.description,
+    required this.isSmart,
+    this.smartRulesJson,
+    required this.itemCount,
+    this.coverPosterPath,
+    required this.updatedAt,
+  });
+
+  @override
+  int get hashCode =>
+      id.hashCode ^
+      uid.hashCode ^
+      name.hashCode ^
+      description.hashCode ^
+      isSmart.hashCode ^
+      smartRulesJson.hashCode ^
+      itemCount.hashCode ^
+      coverPosterPath.hashCode ^
+      updatedAt.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is CollectionSummaryDto &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          uid == other.uid &&
+          name == other.name &&
+          description == other.description &&
+          isSmart == other.isSmart &&
+          smartRulesJson == other.smartRulesJson &&
+          itemCount == other.itemCount &&
+          coverPosterPath == other.coverPosterPath &&
+          updatedAt == other.updatedAt;
 }
 
 /// 局域网内的一台 Fira Player DTO。

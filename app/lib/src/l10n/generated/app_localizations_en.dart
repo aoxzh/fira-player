@@ -585,4 +585,58 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get healthEnrichItem => 'Enrich';
+
+  @override
+  String get collectionsTitle => 'Lists & Collections';
+
+  @override
+  String get collectionsNewManual => 'New list';
+
+  @override
+  String get collectionsNewSmart => 'New smart list';
+
+  @override
+  String get collectionsSmartBadge => 'SMART';
+
+  @override
+  String get collectionsEmpty => 'No lists yet';
+
+  @override
+  String get collectionsNameLabel => 'List name';
+
+  @override
+  String get collectionsDescLabel => 'Description (optional)';
+
+  @override
+  String get collectionsAddToList => 'Add to list';
+
+  @override
+  String get collectionsRemoveFromList => 'Remove from list';
+
+  @override
+  String get collectionsRuleUnwatched => 'Unwatched only';
+
+  @override
+  String get collectionsRuleFavorites => 'Favorites only';
+
+  @override
+  String get collectionsRuleHdr => 'HDR / Dolby Vision only';
+
+  @override
+  String get collectionsRule4k => '4K resolution only';
+
+  @override
+  String get collectionsRuleMinRating => 'Rating 8.0+';
+
+  @override
+  String get collectionsRuleRecentDays => 'Added in last 7 days';
+
+  @override
+  String get collectionsPreset4kUnwatched => 'Unwatched 4K HDR';
+
+  @override
+  String get collectionsPresetTopRated => 'Top Rated 8.0+';
+
+  @override
+  String get collectionsPresetRecent => 'Recently Added';
 }

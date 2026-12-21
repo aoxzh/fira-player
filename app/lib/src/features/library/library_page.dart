@@ -8,6 +8,7 @@ import '../../l10n/generated/app_localizations.dart';
 import '../../layout/window_size.dart';
 import '../../theme/theme.dart';
 import '../../widgets/fira_mascot.dart';
+import 'collections_page.dart';
 import 'enrich_review_sheet.dart';
 import 'library_health_page.dart';
 import 'media_detail_page.dart';
@@ -120,6 +121,15 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
                 selected: {_selectedKind},
                 onSelectionChanged: (set) =>
                     setState(() => _selectedKind = set.first),
+              ),
+              OutlinedButton.icon(
+                onPressed: () => Navigator.of(context).push(
+                  MaterialPageRoute<void>(
+                    builder: (_) => const CollectionsPage(),
+                  ),
+                ),
+                icon: const Icon(Icons.video_collection_outlined, size: 18),
+                label: Text(l10n.collectionsTitle),
               ),
               OutlinedButton.icon(
                 onPressed: () => Navigator.of(context).push(

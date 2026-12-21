@@ -1132,6 +1132,7 @@ dependencies = [
  "serde_json",
  "tokio",
  "tracing",
+ "uuid",
  "wana_kana",
 ]
 

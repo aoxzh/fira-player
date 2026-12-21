@@ -190,4 +190,23 @@
   "healthPruneMissing": "清理失效紀錄",
   "healthAllGood": "媒體庫非常健康，目前沒有異常",
   "healthEnrichItem": "刮削"
+,
+  "collectionsTitle": "片單與合集",
+  "collectionsNewManual": "新建片單",
+  "collectionsNewSmart": "新建智慧片單",
+  "collectionsSmartBadge": "智慧",
+  "collectionsEmpty": "還沒有片單",
+  "collectionsNameLabel": "片單名稱",
+  "collectionsDescLabel": "簡介備註（選填）",
+  "collectionsAddToList": "加入片單",
+  "collectionsRemoveFromList": "移出片單",
+  "collectionsRuleUnwatched": "僅未觀看影片",
+  "collectionsRuleFavorites": "僅已收藏影片",
+  "collectionsRuleHdr": "僅 HDR / 杜比視界",
+  "collectionsRule4k": "僅 4K 超高畫質",
+  "collectionsRuleMinRating": "評分 8.0 及以上",
+  "collectionsRuleRecentDays": "最近 7 天入庫",
+  "collectionsPreset4kUnwatched": "未看 4K HDR",
+  "collectionsPresetTopRated": "高分精選 8.0+",
+  "collectionsPresetRecent": "最近入庫"
 }

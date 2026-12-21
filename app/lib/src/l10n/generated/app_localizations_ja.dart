@@ -578,4 +578,58 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get healthEnrichItem => '取得';
+
+  @override
+  String get collectionsTitle => 'リストとコレクション';
+
+  @override
+  String get collectionsNewManual => '新規リスト';
+
+  @override
+  String get collectionsNewSmart => '新規スマートリスト';
+
+  @override
+  String get collectionsSmartBadge => 'スマート';
+
+  @override
+  String get collectionsEmpty => 'リストはまだありません';
+
+  @override
+  String get collectionsNameLabel => 'リスト名';
+
+  @override
+  String get collectionsDescLabel => '説明（任意）';
+
+  @override
+  String get collectionsAddToList => 'リストに追加';
+
+  @override
+  String get collectionsRemoveFromList => 'リストから削除';
+
+  @override
+  String get collectionsRuleUnwatched => '未視聴のみ';
+
+  @override
+  String get collectionsRuleFavorites => 'お気に入りのみ';
+
+  @override
+  String get collectionsRuleHdr => 'HDR / Dolby Vision のみ';
+
+  @override
+  String get collectionsRule4k => '4K 解像度のみ';
+
+  @override
+  String get collectionsRuleMinRating => '評価 8.0 以上';
+
+  @override
+  String get collectionsRuleRecentDays => '直近 7 日以内に追加';
+
+  @override
+  String get collectionsPreset4kUnwatched => '未視聴 4K HDR';
+
+  @override
+  String get collectionsPresetTopRated => '高評価 8.0+';
+
+  @override
+  String get collectionsPresetRecent => '最近追加';
 }

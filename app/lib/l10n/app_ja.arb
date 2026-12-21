@@ -190,4 +190,23 @@
   "healthPruneMissing": "欠損エントリを整理",
   "healthAllGood": "問題は見つかりませんでした",
   "healthEnrichItem": "取得"
+,
+  "collectionsTitle": "リストとコレクション",
+  "collectionsNewManual": "新規リスト",
+  "collectionsNewSmart": "新規スマートリスト",
+  "collectionsSmartBadge": "スマート",
+  "collectionsEmpty": "リストはまだありません",
+  "collectionsNameLabel": "リスト名",
+  "collectionsDescLabel": "説明（任意）",
+  "collectionsAddToList": "リストに追加",
+  "collectionsRemoveFromList": "リストから削除",
+  "collectionsRuleUnwatched": "未視聴のみ",
+  "collectionsRuleFavorites": "お気に入りのみ",
+  "collectionsRuleHdr": "HDR / Dolby Vision のみ",
+  "collectionsRule4k": "4K 解像度のみ",
+  "collectionsRuleMinRating": "評価 8.0 以上",
+  "collectionsRuleRecentDays": "直近 7 日以内に追加",
+  "collectionsPreset4kUnwatched": "未視聴 4K HDR",
+  "collectionsPresetTopRated": "高評価 8.0+",
+  "collectionsPresetRecent": "最近追加"
 }

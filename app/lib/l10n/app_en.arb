@@ -190,4 +190,23 @@
   "healthPruneMissing": "Clean up missing",
   "healthAllGood": "Everything looks clean!",
   "healthEnrichItem": "Enrich"
+,
+  "collectionsTitle": "Lists & Collections",
+  "collectionsNewManual": "New list",
+  "collectionsNewSmart": "New smart list",
+  "collectionsSmartBadge": "SMART",
+  "collectionsEmpty": "No lists yet",
+  "collectionsNameLabel": "List name",
+  "collectionsDescLabel": "Description (optional)",
+  "collectionsAddToList": "Add to list",
+  "collectionsRemoveFromList": "Remove from list",
+  "collectionsRuleUnwatched": "Unwatched only",
+  "collectionsRuleFavorites": "Favorites only",
+  "collectionsRuleHdr": "HDR / Dolby Vision only",
+  "collectionsRule4k": "4K resolution only",
+  "collectionsRuleMinRating": "Rating 8.0+",
+  "collectionsRuleRecentDays": "Added in last 7 days",
+  "collectionsPreset4kUnwatched": "Unwatched 4K HDR",
+  "collectionsPresetTopRated": "Top Rated 8.0+",
+  "collectionsPresetRecent": "Recently Added"
 }

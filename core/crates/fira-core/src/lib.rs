@@ -17,9 +17,9 @@ pub mod sync_engine;
 pub use discovery::{DiscoveredKind, DiscoveredService, DiscoveryProtocol};
 pub use enrich::{EnrichConfigStatus, EnrichRunStats, CRED_BANGUMI_TOKEN, CRED_TMDB_API_KEY};
 pub use fira_library::{
-    DuplicateVideoEntry, DuplicateVideoGroup, EnrichApplyPayload, EnrichCandidateInput,
-    EnrichCandidateRecord, HealthIssueItem, HealthIssueKind, HealthSummary, IngestStats, Library,
-    MediaItemDetail, SourceRecord,
+    CollectionSummary, DuplicateVideoEntry, DuplicateVideoGroup, EnrichApplyPayload,
+    EnrichCandidateInput, EnrichCandidateRecord, HealthIssueItem, HealthIssueKind, HealthSummary,
+    IngestStats, Library, MediaItemDetail, SmartCollectionRules, SourceRecord,
 };
 pub use fira_vfs::ShareInfo;
 pub use network::{
@@ -460,6 +460,73 @@ impl FiraCore {
             duration_ms: 0,
             external_subtitles: Vec::new(),
         })
+    }
+
+    /// 列出全部自定义片单与智能片单。
+    pub async fn list_collections(&self) -> Result<Vec<CollectionSummary>> {
+        self.library.list_collections().await
+    }
+
+    /// 创建自定义或智能片单。
+    pub async fn create_collection(
+        &self,
+        name: String,
+        description: String,
+        is_smart: bool,
+        smart_rules_json: Option<String>,
+    ) -> Result<i64> {
+        let id = self
+            .library
+            .create_collection(name, description, is_smart, smart_rules_json)
+            .await?;
+        let _ = self.events.send(CoreEvent::LibraryChanged {
+            scope: LibraryScope::Catalog,
+        });
+        Ok(id)
+    }
+
+    /// 更新片单信息或智能规则。
+    pub async fn update_collection(
+        &self,
+        id: i64,
+        name: String,
+        description: String,
+        smart_rules_json: Option<String>,
+    ) -> Result<()> {
+        self.library
+            .update_collection(id, name, description, smart_rules_json)
+            .await
+    }
+
+    /// 删除片单。
+    pub async fn delete_collection(&self, id: i64) -> Result<()> {
+        self.library.delete_collection(id).await
+    }
+
+    /// 向手动片单加入影片。
+    pub async fn add_to_collection(&self, collection_id: i64, item_id: MediaItemId) -> Result<()> {
+        self.library.add_to_collection(collection_id, item_id).await
+    }
+
+    /// 从手动片单移出影片。
+    pub async fn remove_from_collection(
+        &self,
+        collection_id: i64,
+        item_id: MediaItemId,
+    ) -> Result<()> {
+        self.library
+            .remove_from_collection(collection_id, item_id)
+            .await
+    }
+
+    /// 获取片单内的影片列表。
+    pub async fn list_collection_items(&self, collection_id: i64) -> Result<Vec<MediaItemSummary>> {
+        self.library.list_collection_items(collection_id).await
+    }
+
+    /// 查询某部影片所属的手动片单 ID 列表。
+    pub async fn list_item_collection_ids(&self, item_id: MediaItemId) -> Result<Vec<i64>> {
+        self.library.list_item_collection_ids(item_id).await
     }
 
     /// 获取媒体库健康总览。

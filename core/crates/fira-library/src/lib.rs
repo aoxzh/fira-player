@@ -4,6 +4,7 @@
 
 //! Fira Player 影视资料库（SQLite WAL + FTS5 多语言搜索 + 观影进度）。
 
+pub mod collections;
 pub mod db;
 pub mod enrich;
 pub mod library_health;
@@ -12,6 +13,7 @@ pub mod normalize;
 pub mod server_ingest;
 pub mod sync_store;
 
+pub use collections::{CollectionSummary, SmartCollectionRules};
 pub use db::Library;
 pub use enrich::*;
 pub use library_health::{
