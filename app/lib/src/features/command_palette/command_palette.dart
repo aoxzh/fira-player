@@ -12,6 +12,7 @@ import '../library/collections_page.dart';
 import '../library/downloads_page.dart';
 import '../library/library_health_page.dart';
 import '../library/media_detail_page.dart';
+import '../plugins/plugins_page.dart';
 import '../stats/viewing_stats_page.dart';
 
 /// 打开全局命令面板。
@@ -136,6 +137,11 @@ class _CommandPaletteDialogState extends ConsumerState<CommandPaletteDialog> {
         label: l10n.statsTitle,
         icon: Icons.bar_chart_rounded,
         onRun: () => openPage(const ViewingStatsPage()),
+      ),
+      _QuickAction(
+        label: l10n.pluginsTitle,
+        icon: Icons.extension_rounded,
+        onRun: () => openPage(const PluginsPage()),
       ),
     ];
   }

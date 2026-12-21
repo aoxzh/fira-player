@@ -764,6 +764,46 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get trayQuit => '退出 Fira Player';
+
+  @override
+  String get pluginsTitle => '插件与规则';
+
+  @override
+  String get pluginsNote =>
+      '支持声明式 JSON 社区规则（API 1.3）、QuickJS 与 wasmi WASM 沙箱插件，带域名白名单与 Ed25519 签名校验。应用本身不内置任何第三方版权规则。';
+
+  @override
+  String get pluginsEmpty => '尚未安装任何插件或规则';
+
+  @override
+  String get pluginsImportRule => '导入规则';
+
+  @override
+  String get pluginsInstallFolder => '从文件夹安装';
+
+  @override
+  String get pluginsRuleInputHint => '粘贴声明式规则 JSON 或 fira://rule/... 分享码';
+
+  @override
+  String get pluginsTestCall => '测试调用';
+
+  @override
+  String get pluginsInvokeQuery => '参数 JSON';
+
+  @override
+  String get pluginsInvokeRun => '执行';
+
+  @override
+  String get pluginsExportCode => '分享码';
+
+  @override
+  String get pluginsCopied => '已复制规则分享码';
+
+  @override
+  String get pluginsUninstall => '卸载';
+
+  @override
+  String get pluginsVerified => '已验签';
 }
 
 /// The translations for Chinese, as used in Taiwan (`zh_TW`).
@@ -1525,4 +1565,44 @@ class AppLocalizationsZhTw extends AppLocalizationsZh {
 
   @override
   String get trayQuit => '結束 Fira Player';
+
+  @override
+  String get pluginsTitle => '外掛與規則';
+
+  @override
+  String get pluginsNote =>
+      '支援宣告式 JSON 社群規則（API 1.3）、QuickJS 與 wasmi WASM 沙箱外掛，具網域白名單與 Ed25519 簽章驗證。應用程式本身不內建任何第三方版權規則。';
+
+  @override
+  String get pluginsEmpty => '尚未安裝任何外掛或規則';
+
+  @override
+  String get pluginsImportRule => '匯入規則';
+
+  @override
+  String get pluginsInstallFolder => '從資料夾安裝';
+
+  @override
+  String get pluginsRuleInputHint => '貼上宣告式規則 JSON 或 fira://rule/... 分享碼';
+
+  @override
+  String get pluginsTestCall => '測試呼叫';
+
+  @override
+  String get pluginsInvokeQuery => '參數 JSON';
+
+  @override
+  String get pluginsInvokeRun => '執行';
+
+  @override
+  String get pluginsExportCode => '分享碼';
+
+  @override
+  String get pluginsCopied => '已複製規則分享碼';
+
+  @override
+  String get pluginsUninstall => '移除';
+
+  @override
+  String get pluginsVerified => '已驗簽';
 }

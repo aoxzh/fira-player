@@ -257,4 +257,18 @@
   "trayCloseToTray": "關閉視窗時最小化到系統匣",
   "trayShowWindow": "顯示 Fira Player",
   "trayQuit": "結束 Fira Player"
+,
+  "pluginsTitle": "外掛與規則",
+  "pluginsNote": "支援宣告式 JSON 社群規則（API 1.3）、QuickJS 與 wasmi WASM 沙箱外掛，具網域白名單與 Ed25519 簽章驗證。應用程式本身不內建任何第三方版權規則。",
+  "pluginsEmpty": "尚未安裝任何外掛或規則",
+  "pluginsImportRule": "匯入規則",
+  "pluginsInstallFolder": "從資料夾安裝",
+  "pluginsRuleInputHint": "貼上宣告式規則 JSON 或 fira://rule/... 分享碼",
+  "pluginsTestCall": "測試呼叫",
+  "pluginsInvokeQuery": "參數 JSON",
+  "pluginsInvokeRun": "執行",
+  "pluginsExportCode": "分享碼",
+  "pluginsCopied": "已複製規則分享碼",
+  "pluginsUninstall": "移除",
+  "pluginsVerified": "已驗簽"
 }

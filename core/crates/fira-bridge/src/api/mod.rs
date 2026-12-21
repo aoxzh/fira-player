@@ -54,6 +54,24 @@ pub struct SourceListingDto {
     pub imported_folders: Vec<String>,
 }
 
+/// 已安装插件 DTO（声明式规则 / QuickJS / WASM）。
+#[derive(Debug, Clone)]
+pub struct InstalledPluginDto {
+    pub id: String,
+    pub name: String,
+    pub version: String,
+    pub author: String,
+    pub homepage: Option<String>,
+    pub kinds: Vec<String>,
+    pub runtime: String,
+    pub enabled: bool,
+    pub capabilities: Vec<String>,
+    pub domains: Vec<String>,
+    pub verified: bool,
+    pub installed_at: i64,
+    pub load_error: Option<String>,
+}
+
 /// 观影统计总览 DTO。
 #[derive(Debug, Clone)]
 pub struct ViewingStatsDto {
@@ -558,6 +576,105 @@ pub fn delete_credential(credential_ref: String) -> std::result::Result<(), Stri
     st.credentials
         .delete(&credential_ref)
         .map_err(|e| e.to_string())
+}
+
+/// 列出全部已安装插件。
+#[frb]
+pub fn plugin_list() -> std::result::Result<Vec<InstalledPluginDto>, String> {
+    let st = state().map_err(|e| e.to_string())?;
+    Ok(st
+        .core
+        .plugin_list()
+        .into_iter()
+        .map(to_plugin_dto)
+        .collect())
+}
+
+/// 从本地文件夹安装插件（需含 plugin.json）。
+#[frb]
+pub fn plugin_install_dir(dir_path: String) -> std::result::Result<InstalledPluginDto, String> {
+    let st = state().map_err(|e| e.to_string())?;
+    let info = st
+        .core
+        .plugin_install_dir(std::path::Path::new(&dir_path))
+        .map_err(|e| e.to_string())?;
+    Ok(to_plugin_dto(info))
+}
+
+/// 导入声明式规则 JSON 或 fira://rule/... 分享码。
+#[frb]
+pub fn plugin_import_rule(
+    raw_text: String,
+) -> std::result::Result<Vec<InstalledPluginDto>, String> {
+    let st = state().map_err(|e| e.to_string())?;
+    let list = st
+        .core
+        .plugin_import_rule(&raw_text)
+        .map_err(|e| e.to_string())?;
+    Ok(list.into_iter().map(to_plugin_dto).collect())
+}
+
+/// 导出声明式规则分享码。
+#[frb]
+pub fn plugin_export_rule_share_code(plugin_id: String) -> std::result::Result<String, String> {
+    let st = state().map_err(|e| e.to_string())?;
+    st.core
+        .plugin_export_rule_share_code(&plugin_id)
+        .map_err(|e| e.to_string())
+}
+
+/// 启用或禁用插件。
+#[frb]
+pub fn plugin_set_enabled(
+    plugin_id: String,
+    enabled: bool,
+) -> std::result::Result<InstalledPluginDto, String> {
+    let st = state().map_err(|e| e.to_string())?;
+    let info = st
+        .core
+        .plugin_set_enabled(&plugin_id, enabled)
+        .map_err(|e| e.to_string())?;
+    Ok(to_plugin_dto(info))
+}
+
+/// 卸载插件。
+#[frb]
+pub fn plugin_uninstall(plugin_id: String) -> std::result::Result<(), String> {
+    let st = state().map_err(|e| e.to_string())?;
+    st.core
+        .plugin_uninstall(&plugin_id)
+        .map_err(|e| e.to_string())
+}
+
+/// 调用已启用插件的指定能力（返回 JSON 字符串）。
+#[frb]
+pub fn plugin_invoke(
+    plugin_id: String,
+    capability: String,
+    params_json: String,
+) -> std::result::Result<String, String> {
+    let st = state().map_err(|e| e.to_string())?;
+    st.runtime
+        .block_on(st.core.plugin_invoke(&plugin_id, &capability, &params_json))
+        .map_err(|e| e.to_string())
+}
+
+fn to_plugin_dto(p: fira_core::InstalledPluginInfo) -> InstalledPluginDto {
+    InstalledPluginDto {
+        id: p.id,
+        name: p.name,
+        version: p.version,
+        author: p.author,
+        homepage: p.homepage,
+        kinds: p.kinds,
+        runtime: p.runtime,
+        enabled: p.enabled,
+        capabilities: p.capabilities,
+        domains: p.domains,
+        verified: p.verified,
+        installed_at: p.installed_at,
+        load_error: p.load_error,
+    }
 }
 
 /// 获取观影与片库统计总览。

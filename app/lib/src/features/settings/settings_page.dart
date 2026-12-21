@@ -13,6 +13,7 @@ import '../../widgets/tech_badge.dart';
 import '../cast/connect_settings_card.dart';
 import '../cast/dlna_receiver_card.dart';
 import '../library/enrich_review_sheet.dart';
+import '../plugins/plugins_page.dart';
 import 'desktop_tray_card.dart';
 import 'sync_settings_card.dart';
 
@@ -398,6 +399,24 @@ class SettingsPage extends ConsumerWidget {
 
         // 本机 DLNA 投屏接收端（MediaRenderer）
         const DlnaReceiverCard(),
+        const SizedBox(height: FiraSpacing.md),
+
+        // 插件与声明式规则管理（QuickJS / WASM / Rule API 1.3）
+        Card(
+          child: ListTile(
+            leading: Icon(Icons.extension_rounded, color: colors.cinemaCyan),
+            title: Text(l10n.pluginsTitle),
+            subtitle: Text(
+              l10n.pluginsNote,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+            ),
+            trailing: const Icon(Icons.chevron_right_rounded),
+            onTap: () => Navigator.of(context).push(
+              MaterialPageRoute<void>(builder: (_) => const PluginsPage()),
+            ),
+          ),
+        ),
         const SizedBox(height: FiraSpacing.md),
 
         // 桌面托盘与 GitHub Releases 应用更新检查

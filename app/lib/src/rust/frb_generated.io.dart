@@ -131,6 +131,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   PlatformInt64 dco_decode_i_64(dynamic raw);
 
   @protected
+  InstalledPluginDto dco_decode_installed_plugin_dto(dynamic raw);
+
+  @protected
   List<String> dco_decode_list_String(dynamic raw);
 
   @protected
@@ -173,6 +176,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<HealthIssueItemDto> dco_decode_list_health_issue_item_dto(dynamic raw);
+
+  @protected
+  List<InstalledPluginDto> dco_decode_list_installed_plugin_dto(dynamic raw);
 
   @protected
   List<LocalCommandDto> dco_decode_list_local_command_dto(dynamic raw);
@@ -471,6 +477,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   PlatformInt64 sse_decode_i_64(SseDeserializer deserializer);
 
   @protected
+  InstalledPluginDto sse_decode_installed_plugin_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   List<String> sse_decode_list_String(SseDeserializer deserializer);
 
   @protected
@@ -523,6 +534,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<HealthIssueItemDto> sse_decode_list_health_issue_item_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<InstalledPluginDto> sse_decode_list_installed_plugin_dto(
     SseDeserializer deserializer,
   );
 
@@ -883,6 +899,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_i_64(PlatformInt64 self, SseSerializer serializer);
 
   @protected
+  void sse_encode_installed_plugin_dto(
+    InstalledPluginDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_String(List<String> self, SseSerializer serializer);
 
   @protected
@@ -948,6 +970,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_list_health_issue_item_dto(
     List<HealthIssueItemDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_installed_plugin_dto(
+    List<InstalledPluginDto> self,
     SseSerializer serializer,
   );
 

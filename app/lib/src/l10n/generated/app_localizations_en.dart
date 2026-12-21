@@ -775,4 +775,45 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get trayQuit => 'Quit Fira Player';
+
+  @override
+  String get pluginsTitle => 'Plugins & Rules';
+
+  @override
+  String get pluginsNote =>
+      'Sandboxed declarative JSON rules (API 1.3), QuickJS, and wasmi WASM plugins with domain allowlists and Ed25519 signature verification. Zero copyrighted third-party rules are bundled.';
+
+  @override
+  String get pluginsEmpty => 'No plugins or rules installed yet';
+
+  @override
+  String get pluginsImportRule => 'Import rule';
+
+  @override
+  String get pluginsInstallFolder => 'Install folder';
+
+  @override
+  String get pluginsRuleInputHint =>
+      'Paste rule JSON or fira://rule/... share code';
+
+  @override
+  String get pluginsTestCall => 'Test';
+
+  @override
+  String get pluginsInvokeQuery => 'Params JSON';
+
+  @override
+  String get pluginsInvokeRun => 'Run';
+
+  @override
+  String get pluginsExportCode => 'Share code';
+
+  @override
+  String get pluginsCopied => 'Rule share code copied';
+
+  @override
+  String get pluginsUninstall => 'Uninstall';
+
+  @override
+  String get pluginsVerified => 'Verified';
 }

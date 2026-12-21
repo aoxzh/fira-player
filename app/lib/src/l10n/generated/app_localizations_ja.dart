@@ -768,4 +768,44 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get trayQuit => 'Fira Player を終了';
+
+  @override
+  String get pluginsTitle => 'プラグインとルール';
+
+  @override
+  String get pluginsNote =>
+      '宣言的 JSON ルール（API 1.3）、QuickJS、wasmi WASM プラグインをドメイン許可リストと Ed25519 署名検証付きで実行します。サードパーティ製ルールは同梱されていません。';
+
+  @override
+  String get pluginsEmpty => 'インストール済みのプラグインはありません';
+
+  @override
+  String get pluginsImportRule => 'ルールをインポート';
+
+  @override
+  String get pluginsInstallFolder => 'フォルダから追加';
+
+  @override
+  String get pluginsRuleInputHint => 'ルール JSON または fira://rule/... 共有コードを貼り付け';
+
+  @override
+  String get pluginsTestCall => 'テスト実行';
+
+  @override
+  String get pluginsInvokeQuery => 'パラメータ JSON';
+
+  @override
+  String get pluginsInvokeRun => '実行';
+
+  @override
+  String get pluginsExportCode => '共有コード';
+
+  @override
+  String get pluginsCopied => '共有コードをコピーしました';
+
+  @override
+  String get pluginsUninstall => 'アンインストール';
+
+  @override
+  String get pluginsVerified => '署名検証済み';
 }

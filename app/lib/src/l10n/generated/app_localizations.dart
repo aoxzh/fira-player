@@ -1600,6 +1600,84 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Quit Fira Player'**
   String get trayQuit;
+
+  /// No description provided for @pluginsTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Plugins & Rules'**
+  String get pluginsTitle;
+
+  /// No description provided for @pluginsNote.
+  ///
+  /// In en, this message translates to:
+  /// **'Sandboxed declarative JSON rules (API 1.3), QuickJS, and wasmi WASM plugins with domain allowlists and Ed25519 signature verification. Zero copyrighted third-party rules are bundled.'**
+  String get pluginsNote;
+
+  /// No description provided for @pluginsEmpty.
+  ///
+  /// In en, this message translates to:
+  /// **'No plugins or rules installed yet'**
+  String get pluginsEmpty;
+
+  /// No description provided for @pluginsImportRule.
+  ///
+  /// In en, this message translates to:
+  /// **'Import rule'**
+  String get pluginsImportRule;
+
+  /// No description provided for @pluginsInstallFolder.
+  ///
+  /// In en, this message translates to:
+  /// **'Install folder'**
+  String get pluginsInstallFolder;
+
+  /// No description provided for @pluginsRuleInputHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Paste rule JSON or fira://rule/... share code'**
+  String get pluginsRuleInputHint;
+
+  /// No description provided for @pluginsTestCall.
+  ///
+  /// In en, this message translates to:
+  /// **'Test'**
+  String get pluginsTestCall;
+
+  /// No description provided for @pluginsInvokeQuery.
+  ///
+  /// In en, this message translates to:
+  /// **'Params JSON'**
+  String get pluginsInvokeQuery;
+
+  /// No description provided for @pluginsInvokeRun.
+  ///
+  /// In en, this message translates to:
+  /// **'Run'**
+  String get pluginsInvokeRun;
+
+  /// No description provided for @pluginsExportCode.
+  ///
+  /// In en, this message translates to:
+  /// **'Share code'**
+  String get pluginsExportCode;
+
+  /// No description provided for @pluginsCopied.
+  ///
+  /// In en, this message translates to:
+  /// **'Rule share code copied'**
+  String get pluginsCopied;
+
+  /// No description provided for @pluginsUninstall.
+  ///
+  /// In en, this message translates to:
+  /// **'Uninstall'**
+  String get pluginsUninstall;
+
+  /// No description provided for @pluginsVerified.
+  ///
+  /// In en, this message translates to:
+  /// **'Verified'**
+  String get pluginsVerified;
 }
 
 class _AppLocalizationsDelegate

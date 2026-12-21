@@ -118,6 +118,55 @@ class FiraSourceListing {
 }
 
 /// 局域网发现的 NAS 服务。
+class FiraPluginInfo {
+  const FiraPluginInfo({
+    required this.id,
+    required this.name,
+    required this.version,
+    required this.author,
+    this.homepage,
+    required this.kinds,
+    required this.runtime,
+    required this.enabled,
+    required this.capabilities,
+    required this.domains,
+    required this.verified,
+    required this.installedAt,
+    this.loadError,
+  });
+
+  final String id;
+  final String name;
+  final String version;
+  final String author;
+  final String? homepage;
+  final List<String> kinds;
+  final String runtime;
+  final bool enabled;
+  final List<String> capabilities;
+  final List<String> domains;
+  final bool verified;
+  final int installedAt;
+  final String? loadError;
+
+  factory FiraPluginInfo.fromDto(rust_api.InstalledPluginDto dto) =>
+      FiraPluginInfo(
+        id: dto.id,
+        name: dto.name,
+        version: dto.version,
+        author: dto.author,
+        homepage: dto.homepage,
+        kinds: dto.kinds,
+        runtime: dto.runtime,
+        enabled: dto.enabled,
+        capabilities: dto.capabilities,
+        domains: dto.domains,
+        verified: dto.verified,
+        installedAt: dto.installedAt,
+        loadError: dto.loadError,
+      );
+}
+
 class FiraViewingStats {
   const FiraViewingStats({
     this.totalMovies = 0,
@@ -1646,6 +1695,73 @@ class FiraCoreService {
     return (stats.added.toInt(), stats.updated.toInt());
   }
 
+  Future<List<FiraPluginInfo>> pluginList() async {
+    await ensureInitialized();
+    if (!_nativeAvailable) return const [];
+    final list = await rust_api.pluginList();
+    return list.map(FiraPluginInfo.fromDto).toList();
+  }
+
+  Future<FiraPluginInfo> pluginInstallDir(String dirPath) async {
+    await ensureInitialized();
+    if (!_nativeAvailable) {
+      throw StateError('FiraCore native bridge unavailable');
+    }
+    final dto = await rust_api.pluginInstallDir(dirPath: dirPath);
+    return FiraPluginInfo.fromDto(dto);
+  }
+
+  Future<List<FiraPluginInfo>> pluginImportRule(String rawText) async {
+    await ensureInitialized();
+    if (!_nativeAvailable) {
+      throw StateError('FiraCore native bridge unavailable');
+    }
+    final list = await rust_api.pluginImportRule(rawText: rawText);
+    return list.map(FiraPluginInfo.fromDto).toList();
+  }
+
+  Future<String> pluginExportRuleShareCode(String pluginId) async {
+    await ensureInitialized();
+    if (!_nativeAvailable) {
+      throw StateError('FiraCore native bridge unavailable');
+    }
+    return rust_api.pluginExportRuleShareCode(pluginId: pluginId);
+  }
+
+  Future<FiraPluginInfo> pluginSetEnabled(String pluginId, bool enabled) async {
+    await ensureInitialized();
+    if (!_nativeAvailable) {
+      throw StateError('FiraCore native bridge unavailable');
+    }
+    final dto = await rust_api.pluginSetEnabled(
+      pluginId: pluginId,
+      enabled: enabled,
+    );
+    return FiraPluginInfo.fromDto(dto);
+  }
+
+  Future<void> pluginUninstall(String pluginId) async {
+    await ensureInitialized();
+    if (!_nativeAvailable) return;
+    await rust_api.pluginUninstall(pluginId: pluginId);
+  }
+
+  Future<String> pluginInvoke({
+    required String pluginId,
+    required String capability,
+    required String paramsJson,
+  }) async {
+    await ensureInitialized();
+    if (!_nativeAvailable) {
+      throw StateError('FiraCore native bridge unavailable');
+    }
+    return rust_api.pluginInvoke(
+      pluginId: pluginId,
+      capability: capability,
+      paramsJson: paramsJson,
+    );
+  }
+
   Future<FiraViewingStats> viewingStats({int recentLimit = 12}) async {
     await ensureInitialized();
     if (!_nativeAvailable) return const FiraViewingStats();
@@ -2366,6 +2482,11 @@ class LibraryRefreshTickNotifier extends Notifier<int> {
 
   void bump() => state++;
 }
+
+final pluginsProvider = FutureProvider<List<FiraPluginInfo>>((ref) async {
+  ref.watch(libraryRefreshTickProvider);
+  return ref.read(firaCoreProvider).pluginList();
+});
 
 final viewingStatsProvider = FutureProvider<FiraViewingStats>((ref) async {
   ref.watch(libraryRefreshTickProvider);

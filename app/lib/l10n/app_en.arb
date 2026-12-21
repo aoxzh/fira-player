@@ -257,4 +257,18 @@
   "trayCloseToTray": "Minimize to tray on window close",
   "trayShowWindow": "Show Fira Player",
   "trayQuit": "Quit Fira Player"
+,
+  "pluginsTitle": "Plugins & Rules",
+  "pluginsNote": "Sandboxed declarative JSON rules (API 1.3), QuickJS, and wasmi WASM plugins with domain allowlists and Ed25519 signature verification. Zero copyrighted third-party rules are bundled.",
+  "pluginsEmpty": "No plugins or rules installed yet",
+  "pluginsImportRule": "Import rule",
+  "pluginsInstallFolder": "Install folder",
+  "pluginsRuleInputHint": "Paste rule JSON or fira://rule/... share code",
+  "pluginsTestCall": "Test",
+  "pluginsInvokeQuery": "Params JSON",
+  "pluginsInvokeRun": "Run",
+  "pluginsExportCode": "Share code",
+  "pluginsCopied": "Rule share code copied",
+  "pluginsUninstall": "Uninstall",
+  "pluginsVerified": "Verified"
 }

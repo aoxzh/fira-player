@@ -7,8 +7,8 @@ import 'frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `build_temp_source_config`, `cast_kind_str`, `from_cast_device_dto`, `from_media_ref_dto`, `parse_cast_kind`, `parse_control`, `parse_player_state`, `player_state_str`, `to_cast_device_dto`, `to_cast_state_dto`, `to_connect_device_dto`, `to_connect_event_dto`, `to_connect_settings_dto`, `to_local_command_dto`, `to_media_dto`, `to_media_ref_dto`, `to_offline_dto`, `to_playback_target_dto`, `to_remote_state_dto`, `to_source_listing_dto`, `to_sync_config_dto`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These functions are ignored because they are not marked as `pub`: `build_temp_source_config`, `cast_kind_str`, `from_cast_device_dto`, `from_media_ref_dto`, `parse_cast_kind`, `parse_control`, `parse_player_state`, `player_state_str`, `to_cast_device_dto`, `to_cast_state_dto`, `to_connect_device_dto`, `to_connect_event_dto`, `to_connect_settings_dto`, `to_local_command_dto`, `to_media_dto`, `to_media_ref_dto`, `to_offline_dto`, `to_playback_target_dto`, `to_plugin_dto`, `to_remote_state_dto`, `to_source_listing_dto`, `to_sync_config_dto`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 /// 初始化核心（幂等）：打开 SQLite、启动本机 `127.0.0.1` 回环 Range 代理。
 Future<int> initCore({required String dataDir}) =>
@@ -26,6 +26,46 @@ Future<void> setCredential({
 /// 删除凭据。
 Future<void> deleteCredential({required String credentialRef}) =>
     RustLib.instance.api.crateApiDeleteCredential(credentialRef: credentialRef);
+
+/// 列出全部已安装插件。
+Future<List<InstalledPluginDto>> pluginList() =>
+    RustLib.instance.api.crateApiPluginList();
+
+/// 从本地文件夹安装插件（需含 plugin.json）。
+Future<InstalledPluginDto> pluginInstallDir({required String dirPath}) =>
+    RustLib.instance.api.crateApiPluginInstallDir(dirPath: dirPath);
+
+/// 导入声明式规则 JSON 或 fira://rule/... 分享码。
+Future<List<InstalledPluginDto>> pluginImportRule({required String rawText}) =>
+    RustLib.instance.api.crateApiPluginImportRule(rawText: rawText);
+
+/// 导出声明式规则分享码。
+Future<String> pluginExportRuleShareCode({required String pluginId}) =>
+    RustLib.instance.api.crateApiPluginExportRuleShareCode(pluginId: pluginId);
+
+/// 启用或禁用插件。
+Future<InstalledPluginDto> pluginSetEnabled({
+  required String pluginId,
+  required bool enabled,
+}) => RustLib.instance.api.crateApiPluginSetEnabled(
+  pluginId: pluginId,
+  enabled: enabled,
+);
+
+/// 卸载插件。
+Future<void> pluginUninstall({required String pluginId}) =>
+    RustLib.instance.api.crateApiPluginUninstall(pluginId: pluginId);
+
+/// 调用已启用插件的指定能力（返回 JSON 字符串）。
+Future<String> pluginInvoke({
+  required String pluginId,
+  required String capability,
+  required String paramsJson,
+}) => RustLib.instance.api.crateApiPluginInvoke(
+  pluginId: pluginId,
+  capability: capability,
+  paramsJson: paramsJson,
+);
 
 /// 获取观影与片库统计总览。
 Future<ViewingStatsDto> viewingStats({required int recentLimit}) =>
@@ -1427,6 +1467,74 @@ class HealthSummaryDto {
           missingPosterCount == other.missingPosterCount &&
           unmatchedMetadataCount == other.unmatchedMetadataCount &&
           missingFileCount == other.missingFileCount;
+}
+
+/// 已安装插件 DTO（声明式规则 / QuickJS / WASM）。
+class InstalledPluginDto {
+  final String id;
+  final String name;
+  final String version;
+  final String author;
+  final String? homepage;
+  final List<String> kinds;
+  final String runtime;
+  final bool enabled;
+  final List<String> capabilities;
+  final List<String> domains;
+  final bool verified;
+  final PlatformInt64 installedAt;
+  final String? loadError;
+
+  const InstalledPluginDto({
+    required this.id,
+    required this.name,
+    required this.version,
+    required this.author,
+    this.homepage,
+    required this.kinds,
+    required this.runtime,
+    required this.enabled,
+    required this.capabilities,
+    required this.domains,
+    required this.verified,
+    required this.installedAt,
+    this.loadError,
+  });
+
+  @override
+  int get hashCode =>
+      id.hashCode ^
+      name.hashCode ^
+      version.hashCode ^
+      author.hashCode ^
+      homepage.hashCode ^
+      kinds.hashCode ^
+      runtime.hashCode ^
+      enabled.hashCode ^
+      capabilities.hashCode ^
+      domains.hashCode ^
+      verified.hashCode ^
+      installedAt.hashCode ^
+      loadError.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is InstalledPluginDto &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          name == other.name &&
+          version == other.version &&
+          author == other.author &&
+          homepage == other.homepage &&
+          kinds == other.kinds &&
+          runtime == other.runtime &&
+          enabled == other.enabled &&
+          capabilities == other.capabilities &&
+          domains == other.domains &&
+          verified == other.verified &&
+          installedAt == other.installedAt &&
+          loadError == other.loadError;
 }
 
 /// 发给本机播放器的远端控制命令 DTO。

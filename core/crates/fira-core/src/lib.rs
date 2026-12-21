@@ -11,6 +11,7 @@ pub mod enrich;
 pub mod media_server;
 pub mod network;
 pub mod offline;
+pub mod plugins;
 pub mod source_browse;
 pub mod stream_proxy;
 pub mod sync_engine;
@@ -29,6 +30,7 @@ pub use network::{
     SETTING_HOME_SSIDS, SETTING_MANUAL_AWAY,
 };
 pub use offline::{OfflineStorageSummary, DEFAULT_OFFLINE_QUOTA_MB, SETTING_OFFLINE_QUOTA_MB};
+pub use plugins::InstalledPluginInfo;
 pub use source_browse::{SourceListing, SourceVideoEntry};
 pub use stream_proxy::LoopbackStreamProxy;
 pub use sync_engine::{SyncConfig, SyncConfigureInput, SyncReport};
@@ -74,6 +76,7 @@ pub struct FiraCore {
     pub(crate) connect: Arc<connect::ConnectHub>,
     pub(crate) cast: Arc<cast::CastHub>,
     pub(crate) offline: Arc<offline::OfflineHub>,
+    pub(crate) plugins: Arc<plugins::PluginHub>,
 }
 
 impl FiraCore {
@@ -105,6 +108,7 @@ impl FiraCore {
             .flatten()
             .is_some_and(|v| v == "true");
 
+        let plugins_hub = Arc::new(plugins::PluginHub::load_from_dir(&data_dir.join("plugins")));
         Ok(Self {
             data_dir,
             library,
@@ -117,6 +121,7 @@ impl FiraCore {
             connect: connect_hub,
             cast: Arc::new(cast::CastHub::new()),
             offline: Arc::new(offline::OfflineHub::default()),
+            plugins: plugins_hub,
         })
     }
 

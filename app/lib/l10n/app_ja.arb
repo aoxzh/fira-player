@@ -257,4 +257,18 @@
   "trayCloseToTray": "ウィンドウを閉じるときトレイに格納",
   "trayShowWindow": "Fira Player を表示",
   "trayQuit": "Fira Player を終了"
+,
+  "pluginsTitle": "プラグインとルール",
+  "pluginsNote": "宣言的 JSON ルール（API 1.3）、QuickJS、wasmi WASM プラグインをドメイン許可リストと Ed25519 署名検証付きで実行します。サードパーティ製ルールは同梱されていません。",
+  "pluginsEmpty": "インストール済みのプラグインはありません",
+  "pluginsImportRule": "ルールをインポート",
+  "pluginsInstallFolder": "フォルダから追加",
+  "pluginsRuleInputHint": "ルール JSON または fira://rule/... 共有コードを貼り付け",
+  "pluginsTestCall": "テスト実行",
+  "pluginsInvokeQuery": "パラメータ JSON",
+  "pluginsInvokeRun": "実行",
+  "pluginsExportCode": "共有コード",
+  "pluginsCopied": "共有コードをコピーしました",
+  "pluginsUninstall": "アンインストール",
+  "pluginsVerified": "署名検証済み"
 }
