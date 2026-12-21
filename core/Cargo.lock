@@ -1172,6 +1172,9 @@ dependencies = [
 name = "fira-scanner"
 version = "0.1.0-alpha.1"
 dependencies = [
+ "async-trait",
+ "bytes",
+ "ciborium",
  "fira-media-probe",
  "fira-types",
  "fira-vfs",
@@ -1180,6 +1183,7 @@ dependencies = [
  "serde",
  "tokio",
  "tracing",
+ "zstd",
 ]
 
 [[package]]

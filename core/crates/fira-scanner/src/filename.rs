@@ -6,10 +6,11 @@
 
 use fira_types::{HdrFormat, MediaKind};
 use regex::Regex;
+use serde::{Deserialize, Serialize};
 use std::sync::OnceLock;
 
 /// 文件名解析结果。
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ParsedFilename {
     /// 识别出的主标题（电影名或剧集/番剧名）。
     pub title: String,

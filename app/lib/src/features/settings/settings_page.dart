@@ -307,6 +307,22 @@ class SettingsPage extends ConsumerWidget {
                   onChanged: (v) =>
                       ref.read(autoEnrichAfterScanProvider.notifier).set(v),
                 ),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: Text(
+                    isZh
+                        ? 'NAS 共享扫描索引（.fira/index）'
+                        : 'NAS shared scan index (.fira/index)',
+                  ),
+                  subtitle: Text(
+                    isZh
+                        ? '把扫库与 NFO 解析结果写入 NAS 共享分片，多台设备秒开复用'
+                        : 'Share parsed video & NFO scan shards on NAS so other devices skip re-probing',
+                  ),
+                  value: ref.watch(sharedScanIndexProvider),
+                  onChanged: (v) =>
+                      ref.read(sharedScanIndexProvider.notifier).set(v),
+                ),
                 const SizedBox(height: FiraSpacing.sm),
                 Wrap(
                   spacing: FiraSpacing.sm,

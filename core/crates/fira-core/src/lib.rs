@@ -501,9 +501,20 @@ impl FiraCore {
             total: None,
         });
 
+        let shared_index_enabled = self
+            .library
+            .get_setting("scanner.shared_index".to_string())
+            .await
+            .ok()
+            .flatten()
+            .is_none_or(|v| v != "false");
+        let device_id = self.library.local_device_id().await.unwrap_or_default();
         let options = ScanOptions {
             probe_headers,
             read_nfo: true,
+            use_shared_index: shared_index_enabled,
+            write_shared_index: shared_index_enabled && record.config.kind != SourceKind::Local,
+            device_id,
         };
         let mut videos = match fira_scanner::scan_directory(vfs.as_ref(), &root, &options).await {
             Ok(v) => v,

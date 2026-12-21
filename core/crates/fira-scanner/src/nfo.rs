@@ -6,9 +6,10 @@
 
 use quick_xml::events::Event;
 use quick_xml::Reader;
+use serde::{Deserialize, Serialize};
 
 /// 解析后的 NFO 文档类型。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum NfoKind {
     /// `<movie>`。
     Movie,
@@ -19,7 +20,7 @@ pub enum NfoKind {
 }
 
 /// 从 `.nfo` 提取的影视元数据。
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct ParsedNfo {
     /// 根节点类型。
     pub kind: Option<NfoKind>,

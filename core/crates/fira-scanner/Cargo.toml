@@ -9,14 +9,18 @@ publish.workspace = true
 [dependencies]
 fira-types.workspace = true
 fira-vfs.workspace = true
+bytes.workspace = true
+ciborium.workspace = true
 fira-media-probe.workspace = true
 quick-xml.workspace = true
 regex.workspace = true
 serde.workspace = true
 tokio.workspace = true
 tracing.workspace = true
+zstd.workspace = true
 
 [dev-dependencies]
+async-trait.workspace = true
 tokio = { workspace = true, features = ["rt-multi-thread", "macros"] }
 
 [lints]

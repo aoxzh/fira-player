@@ -1944,3 +1944,39 @@ class AutoEnrichAfterScanNotifier extends Notifier<bool> {
         .setSetting(_key, enabled ? 'true' : 'false');
   }
 }
+
+/// 是否启用 NAS 共享扫描索引（.fira/index，默认开启）。
+final sharedScanIndexProvider =
+    NotifierProvider<SharedScanIndexNotifier, bool>(
+      SharedScanIndexNotifier.new,
+    );
+
+class SharedScanIndexNotifier extends Notifier<bool> {
+  static const String _key = 'scanner.shared_index';
+  bool _loaded = false;
+
+  @override
+  bool build() {
+    if (!_loaded) {
+      _loaded = true;
+      unawaited(_hydrate());
+    }
+    return true;
+  }
+
+  Future<void> _hydrate() async {
+    final saved = await ref.read(firaCoreProvider).getSetting(_key);
+    if (saved == 'false' || saved == '0') {
+      state = false;
+    } else if (saved == 'true' || saved == '1') {
+      state = true;
+    }
+  }
+
+  Future<void> set(bool enabled) async {
+    state = enabled;
+    await ref
+        .read(firaCoreProvider)
+        .setSetting(_key, enabled ? 'true' : 'false');
+  }
+}
