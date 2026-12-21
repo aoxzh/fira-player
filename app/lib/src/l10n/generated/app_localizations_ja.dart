@@ -253,4 +253,87 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get serverAddressRequired => '先にサーバー URL を入力してください';
+
+  @override
+  String get syncSectionTitle => 'クロスデバイス同期';
+
+  @override
+  String get syncSectionNote =>
+      'NAS の共有フォルダ（.fira/sync）または HTTP 同期ノード経由で、視聴進捗・お気に入り・設定をデバイス間で同期します。認証情報は OS キーチェーンにのみ保存されます。';
+
+  @override
+  String get syncEnabled => '同期を有効にする';
+
+  @override
+  String get syncChannel => '同期チャネル';
+
+  @override
+  String get syncChannelNas => '共有フォルダ（NAS）';
+
+  @override
+  String get syncChannelHttp => 'HTTP ノード';
+
+  @override
+  String get syncSourceLabel => '共有フォルダのソース';
+
+  @override
+  String get syncSourceNone =>
+      '利用可能なファイルシステムソースがありません。先にローカル / SMB / WebDAV / NFS / SFTP ソースを追加してください。';
+
+  @override
+  String get syncHttpUrl => 'ノード URL';
+
+  @override
+  String get syncHttpUrlHint => 'https://sync.example.com';
+
+  @override
+  String get syncHttpToken => 'ノードトークン（任意）';
+
+  @override
+  String get syncHttpTokenSaved => 'トークンは OS キーチェーンに保存済み';
+
+  @override
+  String get syncHttpTokenClear => 'トークンを削除';
+
+  @override
+  String get syncSave => '同期設定を保存';
+
+  @override
+  String get syncSaved => '同期設定を保存しました';
+
+  @override
+  String get syncNow => '今すぐ同期';
+
+  @override
+  String get syncRunning => '同期中…';
+
+  @override
+  String get syncDisabledHint => '先に同期を有効にして設定を保存してください';
+
+  @override
+  String get syncSourceRequired => '先に共有フォルダのソースを選択してください';
+
+  @override
+  String get syncDeviceId => 'デバイス ID';
+
+  @override
+  String get syncLastSync => '最終同期';
+
+  @override
+  String get syncNeverSynced => '未同期';
+
+  @override
+  String get syncStatsPushed => '送信';
+
+  @override
+  String get syncStatsPulled => '受信';
+
+  @override
+  String get syncStatsApplied => '適用';
+
+  @override
+  String get syncLastError => '最後のエラー';
+
+  @override
+  String get syncReportDone => '同期完了';
 }

@@ -250,6 +250,89 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get serverAddressRequired => '请先填写服务器地址';
+
+  @override
+  String get syncSectionTitle => '跨设备同步';
+
+  @override
+  String get syncSectionNote =>
+      '通过 NAS 共享目录（.fira/sync）或 HTTP 同步节点在多台设备之间同步观影进度、收藏与设置。凭据仅保存在系统钥匙串。';
+
+  @override
+  String get syncEnabled => '启用同步';
+
+  @override
+  String get syncChannel => '同步通道';
+
+  @override
+  String get syncChannelNas => '共享目录（NAS）';
+
+  @override
+  String get syncChannelHttp => 'HTTP 节点';
+
+  @override
+  String get syncSourceLabel => '共享目录媒体源';
+
+  @override
+  String get syncSourceNone =>
+      '暂无文件系统媒体源，请先添加本地 / SMB / WebDAV / NFS / SFTP 媒体源。';
+
+  @override
+  String get syncHttpUrl => '节点地址';
+
+  @override
+  String get syncHttpUrlHint => 'https://sync.example.com';
+
+  @override
+  String get syncHttpToken => '节点令牌（可选）';
+
+  @override
+  String get syncHttpTokenSaved => '令牌已保存到系统钥匙串';
+
+  @override
+  String get syncHttpTokenClear => '清除令牌';
+
+  @override
+  String get syncSave => '保存同步设置';
+
+  @override
+  String get syncSaved => '同步设置已保存';
+
+  @override
+  String get syncNow => '立即同步';
+
+  @override
+  String get syncRunning => '正在同步…';
+
+  @override
+  String get syncDisabledHint => '请先启用同步并保存设置';
+
+  @override
+  String get syncSourceRequired => '请先选择共享目录媒体源';
+
+  @override
+  String get syncDeviceId => '本机设备 ID';
+
+  @override
+  String get syncLastSync => '最近同步';
+
+  @override
+  String get syncNeverSynced => '尚未同步';
+
+  @override
+  String get syncStatsPushed => '已推送';
+
+  @override
+  String get syncStatsPulled => '已拉取';
+
+  @override
+  String get syncStatsApplied => '已应用';
+
+  @override
+  String get syncLastError => '最近错误';
+
+  @override
+  String get syncReportDone => '同步完成';
 }
 
 /// The translations for Chinese, as used in Taiwan (`zh_TW`).
@@ -497,4 +580,87 @@ class AppLocalizationsZhTw extends AppLocalizationsZh {
 
   @override
   String get serverAddressRequired => '請先填寫伺服器位址';
+
+  @override
+  String get syncSectionTitle => '跨裝置同步';
+
+  @override
+  String get syncSectionNote =>
+      '透過 NAS 共享目錄（.fira/sync）或 HTTP 同步節點在多台裝置之間同步觀影進度、收藏與設定。憑證僅儲存在系統鑰匙圈。';
+
+  @override
+  String get syncEnabled => '啟用同步';
+
+  @override
+  String get syncChannel => '同步通道';
+
+  @override
+  String get syncChannelNas => '共享目錄（NAS）';
+
+  @override
+  String get syncChannelHttp => 'HTTP 節點';
+
+  @override
+  String get syncSourceLabel => '共享目錄媒體來源';
+
+  @override
+  String get syncSourceNone =>
+      '尚無檔案系統媒體來源，請先新增本機 / SMB / WebDAV / NFS / SFTP 媒體來源。';
+
+  @override
+  String get syncHttpUrl => '節點位址';
+
+  @override
+  String get syncHttpUrlHint => 'https://sync.example.com';
+
+  @override
+  String get syncHttpToken => '節點權杖（選填）';
+
+  @override
+  String get syncHttpTokenSaved => '權杖已儲存至系統鑰匙圈';
+
+  @override
+  String get syncHttpTokenClear => '清除權杖';
+
+  @override
+  String get syncSave => '儲存同步設定';
+
+  @override
+  String get syncSaved => '同步設定已儲存';
+
+  @override
+  String get syncNow => '立即同步';
+
+  @override
+  String get syncRunning => '正在同步…';
+
+  @override
+  String get syncDisabledHint => '請先啟用同步並儲存設定';
+
+  @override
+  String get syncSourceRequired => '請先選擇共享目錄媒體來源';
+
+  @override
+  String get syncDeviceId => '本機裝置 ID';
+
+  @override
+  String get syncLastSync => '最近同步';
+
+  @override
+  String get syncNeverSynced => '尚未同步';
+
+  @override
+  String get syncStatsPushed => '已推送';
+
+  @override
+  String get syncStatsPulled => '已拉取';
+
+  @override
+  String get syncStatsApplied => '已套用';
+
+  @override
+  String get syncLastError => '最近錯誤';
+
+  @override
+  String get syncReportDone => '同步完成';
 }

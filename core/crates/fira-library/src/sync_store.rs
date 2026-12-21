@@ -234,6 +234,8 @@ impl Library {
         ops: Vec<SyncOp>,
     ) -> Result<SyncApplySummary> {
         self.write(move |conn| {
+            let mut ops = ops;
+            ops.sort_by(|a, b| a.hlc.cmp(&b.hlc));
             let tx = conn.transaction().db()?;
             let mut summary = SyncApplySummary {
                 received: ops.len() as u64,

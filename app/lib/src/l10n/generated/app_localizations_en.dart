@@ -257,4 +257,87 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get serverAddressRequired => 'Enter the server URL first';
+
+  @override
+  String get syncSectionTitle => 'Cross-device Sync';
+
+  @override
+  String get syncSectionNote =>
+      'Sync watch progress, favorites and settings across devices through a shared folder (.fira/sync) on your NAS or an HTTP sync node. Only the server-side keychain holds credentials.';
+
+  @override
+  String get syncEnabled => 'Enable sync';
+
+  @override
+  String get syncChannel => 'Sync channel';
+
+  @override
+  String get syncChannelNas => 'Shared folder (NAS)';
+
+  @override
+  String get syncChannelHttp => 'HTTP node';
+
+  @override
+  String get syncSourceLabel => 'Shared folder source';
+
+  @override
+  String get syncSourceNone =>
+      'No filesystem source available. Add a Local / SMB / WebDAV / NFS / SFTP source first.';
+
+  @override
+  String get syncHttpUrl => 'Node URL';
+
+  @override
+  String get syncHttpUrlHint => 'https://sync.example.com';
+
+  @override
+  String get syncHttpToken => 'Node token (optional)';
+
+  @override
+  String get syncHttpTokenSaved => 'Token saved in OS keychain';
+
+  @override
+  String get syncHttpTokenClear => 'Clear token';
+
+  @override
+  String get syncSave => 'Save sync settings';
+
+  @override
+  String get syncSaved => 'Sync settings saved';
+
+  @override
+  String get syncNow => 'Sync Now';
+
+  @override
+  String get syncRunning => 'Syncing…';
+
+  @override
+  String get syncDisabledHint => 'Enable sync and save the settings first';
+
+  @override
+  String get syncSourceRequired => 'Select a shared folder source first';
+
+  @override
+  String get syncDeviceId => 'Device ID';
+
+  @override
+  String get syncLastSync => 'Last sync';
+
+  @override
+  String get syncNeverSynced => 'Never synced';
+
+  @override
+  String get syncStatsPushed => 'Pushed';
+
+  @override
+  String get syncStatsPulled => 'Pulled';
+
+  @override
+  String get syncStatsApplied => 'Applied';
+
+  @override
+  String get syncLastError => 'Last error';
+
+  @override
+  String get syncReportDone => 'Sync complete';
 }

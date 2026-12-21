@@ -186,6 +186,34 @@ pub struct EnrichCandidateDto {
     pub status: String,
 }
 
+/// 跨设备同步配置 DTO（HTTP 令牌只返回保存状态，不回传明文）。
+#[derive(Debug, Clone)]
+pub struct SyncConfigDto {
+    pub enabled: bool,
+    pub channel: String,
+    pub source_id: Option<i64>,
+    pub source_name: Option<String>,
+    pub http_url: String,
+    pub http_token_saved: bool,
+    pub device_id: String,
+    pub last_sync_at: Option<i64>,
+    pub last_pushed: u64,
+    pub last_pulled: u64,
+    pub last_applied: u64,
+    pub last_error: Option<String>,
+}
+
+/// 一次跨设备同步结果 DTO。
+#[derive(Debug, Clone)]
+pub struct SyncReportDto {
+    pub pushed: u64,
+    pub pulled: u64,
+    pub applied: u64,
+    pub watch_progress: u64,
+    pub favorites: u64,
+    pub settings: u64,
+}
+
 /// Plex PIN 授权信息 DTO。
 #[derive(Debug, Clone)]
 pub struct PlexPinDto {
@@ -804,6 +832,60 @@ pub fn set_setting(key: String, value: String) -> std::result::Result<(), String
         .map_err(|e| e.to_string())
 }
 
+/// 读取当前跨设备同步配置。
+#[frb]
+pub fn get_sync_config() -> std::result::Result<SyncConfigDto, String> {
+    let st = state().map_err(|e| e.to_string())?;
+    let cfg = st
+        .runtime
+        .block_on(st.core.sync_config())
+        .map_err(|e| e.to_string())?;
+    Ok(to_sync_config_dto(cfg))
+}
+
+/// 更新跨设备同步配置（NAS 媒体源或 HTTP 节点；令牌仅写入系统钥匙串）。
+#[frb]
+pub fn configure_sync(
+    enabled: bool,
+    channel: String,
+    source_id: Option<i64>,
+    http_url: Option<String>,
+    http_token: Option<String>,
+    clear_http_token: bool,
+) -> std::result::Result<SyncConfigDto, String> {
+    let st = state().map_err(|e| e.to_string())?;
+    let cfg = st
+        .runtime
+        .block_on(st.core.configure_sync(fira_core::SyncConfigureInput {
+            enabled,
+            channel,
+            source_id,
+            http_url,
+            http_token,
+            clear_http_token,
+        }))
+        .map_err(|e| e.to_string())?;
+    Ok(to_sync_config_dto(cfg))
+}
+
+/// 立即执行一轮跨设备同步（推送本机操作并拉取合并远端改动）。
+#[frb]
+pub fn sync_now() -> std::result::Result<SyncReportDto, String> {
+    let st = state().map_err(|e| e.to_string())?;
+    let report = st
+        .runtime
+        .block_on(st.core.sync_now())
+        .map_err(|e| e.to_string())?;
+    Ok(SyncReportDto {
+        pushed: report.pushed,
+        pulled: report.pulled,
+        applied: report.applied,
+        watch_progress: report.watch_progress,
+        favorites: report.favorites,
+        settings: report.settings,
+    })
+}
+
 /// 查询刮削凭据配置状态（仅返回是否已配置，绝不回传密钥原文）。
 #[frb]
 pub fn get_enrich_config_status() -> std::result::Result<EnrichConfigStatusDto, String> {
@@ -952,6 +1034,23 @@ fn to_source_listing_dto(listing: SourceListing) -> SourceListingDto {
             })
             .collect(),
         imported_folders: listing.imported_folders,
+    }
+}
+
+fn to_sync_config_dto(cfg: fira_core::SyncConfig) -> SyncConfigDto {
+    SyncConfigDto {
+        enabled: cfg.enabled,
+        channel: cfg.channel,
+        source_id: cfg.source_id,
+        source_name: cfg.source_name,
+        http_url: cfg.http_url,
+        http_token_saved: cfg.http_token_saved,
+        device_id: cfg.device_id,
+        last_sync_at: cfg.last_sync_at,
+        last_pushed: cfg.last_pushed,
+        last_pulled: cfg.last_pulled,
+        last_applied: cfg.last_applied,
+        last_error: cfg.last_error,
     }
 }
 

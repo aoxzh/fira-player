@@ -7,8 +7,8 @@ import 'frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `build_temp_source_config`, `to_media_dto`, `to_playback_target_dto`, `to_source_listing_dto`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These functions are ignored because they are not marked as `pub`: `build_temp_source_config`, `to_media_dto`, `to_playback_target_dto`, `to_source_listing_dto`, `to_sync_config_dto`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 /// 初始化核心（幂等）：打开 SQLite、启动本机 `127.0.0.1` 回环 Range 代理。
 Future<int> initCore({required String dataDir}) =>
@@ -260,6 +260,30 @@ Future<String?> getSetting({required String key}) =>
 /// 写入应用设置。
 Future<void> setSetting({required String key, required String value}) =>
     RustLib.instance.api.crateApiSetSetting(key: key, value: value);
+
+/// 读取当前跨设备同步配置。
+Future<SyncConfigDto> getSyncConfig() =>
+    RustLib.instance.api.crateApiGetSyncConfig();
+
+/// 更新跨设备同步配置（NAS 媒体源或 HTTP 节点；令牌仅写入系统钥匙串）。
+Future<SyncConfigDto> configureSync({
+  required bool enabled,
+  required String channel,
+  PlatformInt64? sourceId,
+  String? httpUrl,
+  String? httpToken,
+  required bool clearHttpToken,
+}) => RustLib.instance.api.crateApiConfigureSync(
+  enabled: enabled,
+  channel: channel,
+  sourceId: sourceId,
+  httpUrl: httpUrl,
+  httpToken: httpToken,
+  clearHttpToken: clearHttpToken,
+);
+
+/// 立即执行一轮跨设备同步（推送本机操作并拉取合并远端改动）。
+Future<SyncReportDto> syncNow() => RustLib.instance.api.crateApiSyncNow();
 
 /// 查询刮削凭据配置状态（仅返回是否已配置，绝不回传密钥原文）。
 Future<EnrichConfigStatusDto> getEnrichConfigStatus() =>
@@ -1011,4 +1035,108 @@ class SourceShareDto {
           runtimeType == other.runtimeType &&
           name == other.name &&
           comment == other.comment;
+}
+
+/// 跨设备同步配置 DTO（HTTP 令牌只返回保存状态，不回传明文）。
+class SyncConfigDto {
+  final bool enabled;
+  final String channel;
+  final PlatformInt64? sourceId;
+  final String? sourceName;
+  final String httpUrl;
+  final bool httpTokenSaved;
+  final String deviceId;
+  final PlatformInt64? lastSyncAt;
+  final BigInt lastPushed;
+  final BigInt lastPulled;
+  final BigInt lastApplied;
+  final String? lastError;
+
+  const SyncConfigDto({
+    required this.enabled,
+    required this.channel,
+    this.sourceId,
+    this.sourceName,
+    required this.httpUrl,
+    required this.httpTokenSaved,
+    required this.deviceId,
+    this.lastSyncAt,
+    required this.lastPushed,
+    required this.lastPulled,
+    required this.lastApplied,
+    this.lastError,
+  });
+
+  @override
+  int get hashCode =>
+      enabled.hashCode ^
+      channel.hashCode ^
+      sourceId.hashCode ^
+      sourceName.hashCode ^
+      httpUrl.hashCode ^
+      httpTokenSaved.hashCode ^
+      deviceId.hashCode ^
+      lastSyncAt.hashCode ^
+      lastPushed.hashCode ^
+      lastPulled.hashCode ^
+      lastApplied.hashCode ^
+      lastError.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is SyncConfigDto &&
+          runtimeType == other.runtimeType &&
+          enabled == other.enabled &&
+          channel == other.channel &&
+          sourceId == other.sourceId &&
+          sourceName == other.sourceName &&
+          httpUrl == other.httpUrl &&
+          httpTokenSaved == other.httpTokenSaved &&
+          deviceId == other.deviceId &&
+          lastSyncAt == other.lastSyncAt &&
+          lastPushed == other.lastPushed &&
+          lastPulled == other.lastPulled &&
+          lastApplied == other.lastApplied &&
+          lastError == other.lastError;
+}
+
+/// 一次跨设备同步结果 DTO。
+class SyncReportDto {
+  final BigInt pushed;
+  final BigInt pulled;
+  final BigInt applied;
+  final BigInt watchProgress;
+  final BigInt favorites;
+  final BigInt settings;
+
+  const SyncReportDto({
+    required this.pushed,
+    required this.pulled,
+    required this.applied,
+    required this.watchProgress,
+    required this.favorites,
+    required this.settings,
+  });
+
+  @override
+  int get hashCode =>
+      pushed.hashCode ^
+      pulled.hashCode ^
+      applied.hashCode ^
+      watchProgress.hashCode ^
+      favorites.hashCode ^
+      settings.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is SyncReportDto &&
+          runtimeType == other.runtimeType &&
+          pushed == other.pushed &&
+          pulled == other.pulled &&
+          applied == other.applied &&
+          watchProgress == other.watchProgress &&
+          favorites == other.favorites &&
+          settings == other.settings;
 }

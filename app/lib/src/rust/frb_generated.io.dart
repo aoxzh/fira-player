@@ -156,6 +156,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   SourceShareDto dco_decode_source_share_dto(dynamic raw);
 
   @protected
+  SyncConfigDto dco_decode_sync_config_dto(dynamic raw);
+
+  @protected
+  SyncReportDto dco_decode_sync_report_dto(dynamic raw);
+
+  @protected
   int dco_decode_u_16(dynamic raw);
 
   @protected
@@ -329,6 +335,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   SourceShareDto sse_decode_source_share_dto(SseDeserializer deserializer);
+
+  @protected
+  SyncConfigDto sse_decode_sync_config_dto(SseDeserializer deserializer);
+
+  @protected
+  SyncReportDto sse_decode_sync_report_dto(SseDeserializer deserializer);
 
   @protected
   int sse_decode_u_16(SseDeserializer deserializer);
@@ -548,6 +560,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
     SourceShareDto self,
     SseSerializer serializer,
   );
+
+  @protected
+  void sse_encode_sync_config_dto(SyncConfigDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_sync_report_dto(SyncReportDto self, SseSerializer serializer);
 
   @protected
   void sse_encode_u_16(int self, SseSerializer serializer);

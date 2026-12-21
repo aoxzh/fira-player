@@ -9,6 +9,7 @@ pub mod enrich;
 pub mod media_server;
 pub mod source_browse;
 pub mod stream_proxy;
+pub mod sync_engine;
 
 pub use discovery::{DiscoveredKind, DiscoveredService, DiscoveryProtocol};
 pub use enrich::{EnrichConfigStatus, EnrichRunStats, CRED_BANGUMI_TOKEN, CRED_TMDB_API_KEY};
@@ -19,6 +20,7 @@ pub use fira_library::{
 pub use fira_vfs::ShareInfo;
 pub use source_browse::{SourceListing, SourceVideoEntry};
 pub use stream_proxy::LoopbackStreamProxy;
+pub use sync_engine::{SyncConfig, SyncConfigureInput, SyncReport};
 
 use fira_enrich::{ArtworkCache, ArtworkKind};
 use fira_scanner::{ScanOptions, ScannedVideo};

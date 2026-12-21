@@ -580,6 +580,168 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Enter the server URL first'**
   String get serverAddressRequired;
+
+  /// No description provided for @syncSectionTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Cross-device Sync'**
+  String get syncSectionTitle;
+
+  /// No description provided for @syncSectionNote.
+  ///
+  /// In en, this message translates to:
+  /// **'Sync watch progress, favorites and settings across devices through a shared folder (.fira/sync) on your NAS or an HTTP sync node. Only the server-side keychain holds credentials.'**
+  String get syncSectionNote;
+
+  /// No description provided for @syncEnabled.
+  ///
+  /// In en, this message translates to:
+  /// **'Enable sync'**
+  String get syncEnabled;
+
+  /// No description provided for @syncChannel.
+  ///
+  /// In en, this message translates to:
+  /// **'Sync channel'**
+  String get syncChannel;
+
+  /// No description provided for @syncChannelNas.
+  ///
+  /// In en, this message translates to:
+  /// **'Shared folder (NAS)'**
+  String get syncChannelNas;
+
+  /// No description provided for @syncChannelHttp.
+  ///
+  /// In en, this message translates to:
+  /// **'HTTP node'**
+  String get syncChannelHttp;
+
+  /// No description provided for @syncSourceLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'Shared folder source'**
+  String get syncSourceLabel;
+
+  /// No description provided for @syncSourceNone.
+  ///
+  /// In en, this message translates to:
+  /// **'No filesystem source available. Add a Local / SMB / WebDAV / NFS / SFTP source first.'**
+  String get syncSourceNone;
+
+  /// No description provided for @syncHttpUrl.
+  ///
+  /// In en, this message translates to:
+  /// **'Node URL'**
+  String get syncHttpUrl;
+
+  /// No description provided for @syncHttpUrlHint.
+  ///
+  /// In en, this message translates to:
+  /// **'https://sync.example.com'**
+  String get syncHttpUrlHint;
+
+  /// No description provided for @syncHttpToken.
+  ///
+  /// In en, this message translates to:
+  /// **'Node token (optional)'**
+  String get syncHttpToken;
+
+  /// No description provided for @syncHttpTokenSaved.
+  ///
+  /// In en, this message translates to:
+  /// **'Token saved in OS keychain'**
+  String get syncHttpTokenSaved;
+
+  /// No description provided for @syncHttpTokenClear.
+  ///
+  /// In en, this message translates to:
+  /// **'Clear token'**
+  String get syncHttpTokenClear;
+
+  /// No description provided for @syncSave.
+  ///
+  /// In en, this message translates to:
+  /// **'Save sync settings'**
+  String get syncSave;
+
+  /// No description provided for @syncSaved.
+  ///
+  /// In en, this message translates to:
+  /// **'Sync settings saved'**
+  String get syncSaved;
+
+  /// No description provided for @syncNow.
+  ///
+  /// In en, this message translates to:
+  /// **'Sync Now'**
+  String get syncNow;
+
+  /// No description provided for @syncRunning.
+  ///
+  /// In en, this message translates to:
+  /// **'Syncing…'**
+  String get syncRunning;
+
+  /// No description provided for @syncDisabledHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Enable sync and save the settings first'**
+  String get syncDisabledHint;
+
+  /// No description provided for @syncSourceRequired.
+  ///
+  /// In en, this message translates to:
+  /// **'Select a shared folder source first'**
+  String get syncSourceRequired;
+
+  /// No description provided for @syncDeviceId.
+  ///
+  /// In en, this message translates to:
+  /// **'Device ID'**
+  String get syncDeviceId;
+
+  /// No description provided for @syncLastSync.
+  ///
+  /// In en, this message translates to:
+  /// **'Last sync'**
+  String get syncLastSync;
+
+  /// No description provided for @syncNeverSynced.
+  ///
+  /// In en, this message translates to:
+  /// **'Never synced'**
+  String get syncNeverSynced;
+
+  /// No description provided for @syncStatsPushed.
+  ///
+  /// In en, this message translates to:
+  /// **'Pushed'**
+  String get syncStatsPushed;
+
+  /// No description provided for @syncStatsPulled.
+  ///
+  /// In en, this message translates to:
+  /// **'Pulled'**
+  String get syncStatsPulled;
+
+  /// No description provided for @syncStatsApplied.
+  ///
+  /// In en, this message translates to:
+  /// **'Applied'**
+  String get syncStatsApplied;
+
+  /// No description provided for @syncLastError.
+  ///
+  /// In en, this message translates to:
+  /// **'Last error'**
+  String get syncLastError;
+
+  /// No description provided for @syncReportDone.
+  ///
+  /// In en, this message translates to:
+  /// **'Sync complete'**
+  String get syncReportDone;
 }
 
 class _AppLocalizationsDelegate

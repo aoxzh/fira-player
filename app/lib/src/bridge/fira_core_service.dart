@@ -218,6 +218,80 @@ class FiraPlexResource {
       );
 }
 
+/// 跨设备同步配置（HTTP 令牌只返回是否已保存，绝不回传明文）。
+class FiraSyncConfig {
+  const FiraSyncConfig({
+    this.enabled = false,
+    this.channel = 'nas',
+    this.sourceId,
+    this.sourceName,
+    this.httpUrl = '',
+    this.httpTokenSaved = false,
+    this.deviceId = '',
+    this.lastSyncAt,
+    this.lastPushed = 0,
+    this.lastPulled = 0,
+    this.lastApplied = 0,
+    this.lastError,
+  });
+
+  final bool enabled;
+  final String channel;
+  final int? sourceId;
+  final String? sourceName;
+  final String httpUrl;
+  final bool httpTokenSaved;
+  final String deviceId;
+  final int? lastSyncAt;
+  final int lastPushed;
+  final int lastPulled;
+  final int lastApplied;
+  final String? lastError;
+
+  factory FiraSyncConfig.fromDto(rust_api.SyncConfigDto dto) => FiraSyncConfig(
+    enabled: dto.enabled,
+    channel: dto.channel,
+    sourceId: dto.sourceId?.toInt(),
+    sourceName: dto.sourceName,
+    httpUrl: dto.httpUrl,
+    httpTokenSaved: dto.httpTokenSaved,
+    deviceId: dto.deviceId,
+    lastSyncAt: dto.lastSyncAt?.toInt(),
+    lastPushed: dto.lastPushed.toInt(),
+    lastPulled: dto.lastPulled.toInt(),
+    lastApplied: dto.lastApplied.toInt(),
+    lastError: dto.lastError,
+  );
+}
+
+/// 一次跨设备同步执行结果。
+class FiraSyncReport {
+  const FiraSyncReport({
+    this.pushed = 0,
+    this.pulled = 0,
+    this.applied = 0,
+    this.watchProgress = 0,
+    this.favorites = 0,
+    this.settings = 0,
+  });
+
+  final int pushed;
+  final int pulled;
+  final int applied;
+  final int watchProgress;
+  final int favorites;
+  final int settings;
+
+  factory FiraSyncReport.fromDto(rust_api.SyncReportDto dto) => FiraSyncReport(
+    pushed: dto.pushed.toInt(),
+    pulled: dto.pulled.toInt(),
+    applied: dto.applied.toInt(),
+    watchProgress: dto.watchProgress.toInt(),
+    favorites: dto.favorites.toInt(),
+    settings: dto.settings.toInt(),
+  );
+}
+
 /// 是否为 Jellyfin / Emby / Plex 媒体服务器源。
 bool isMediaServerKind(String kind) =>
     kind == 'jellyfin' || kind == 'emby' || kind == 'plex';
@@ -978,6 +1052,41 @@ class FiraCoreService {
       accept: accept,
     );
   }
+
+  Future<FiraSyncConfig> getSyncConfig() async {
+    await ensureInitialized();
+    if (!_nativeAvailable) return const FiraSyncConfig();
+    final dto = await rust_api.getSyncConfig();
+    return FiraSyncConfig.fromDto(dto);
+  }
+
+  Future<FiraSyncConfig> configureSync({
+    required bool enabled,
+    required String channel,
+    int? sourceId,
+    String? httpUrl,
+    String? httpToken,
+    bool clearHttpToken = false,
+  }) async {
+    await ensureInitialized();
+    if (!_nativeAvailable) return const FiraSyncConfig();
+    final dto = await rust_api.configureSync(
+      enabled: enabled,
+      channel: channel,
+      sourceId: sourceId,
+      httpUrl: httpUrl,
+      httpToken: httpToken,
+      clearHttpToken: clearHttpToken,
+    );
+    return FiraSyncConfig.fromDto(dto);
+  }
+
+  Future<FiraSyncReport> syncNow() async {
+    await ensureInitialized();
+    if (!_nativeAvailable) return const FiraSyncReport();
+    final dto = await rust_api.syncNow();
+    return FiraSyncReport.fromDto(dto);
+  }
 }
 
 final firaCoreProvider = Provider<FiraCoreService>((ref) => FiraCoreService());
@@ -1020,6 +1129,11 @@ final mediaDetailProvider = FutureProvider.family<FiraMediaDetail?, int>((
 ) async {
   ref.watch(libraryRefreshTickProvider);
   return ref.read(firaCoreProvider).getMediaDetail(itemId);
+});
+
+final syncConfigProvider = FutureProvider<FiraSyncConfig>((ref) async {
+  ref.watch(libraryRefreshTickProvider);
+  return ref.read(firaCoreProvider).getSyncConfig();
 });
 
 final enrichConfigStatusProvider = FutureProvider<FiraEnrichConfigStatus>((

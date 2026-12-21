@@ -929,6 +929,59 @@ impl Library {
         .await
     }
 
+    /// 读取指定条目的本地观影进度（不存在时返回 `None`）。
+    pub async fn watch_progress(&self, item_uid: String) -> Result<Option<WatchProgress>> {
+        self.read(move |conn| {
+            let row: Option<WatchProgressRow> = conn
+                .query_row(
+                    "SELECT position_ms, duration_ms, is_watched, play_count, last_played_at,
+                            selected_audio_lang, selected_sub_lang, sub_offset_ms, audio_offset_ms
+                     FROM watch_progress WHERE item_uid = ?1",
+                    params![item_uid],
+                    |r| {
+                        Ok((
+                            r.get(0)?,
+                            r.get(1)?,
+                            r.get(2)?,
+                            r.get(3)?,
+                            r.get(4)?,
+                            r.get(5)?,
+                            r.get(6)?,
+                            r.get(7)?,
+                            r.get(8)?,
+                        ))
+                    },
+                )
+                .optional()
+                .db()?;
+            Ok(row.map(
+                |(
+                    position_ms,
+                    duration_ms,
+                    is_watched,
+                    play_count,
+                    last_played_at,
+                    selected_audio_lang,
+                    selected_sub_lang,
+                    sub_offset_ms,
+                    audio_offset_ms,
+                )| WatchProgress {
+                    item_uid,
+                    position_ms: position_ms as u64,
+                    duration_ms: duration_ms as u64,
+                    is_watched: is_watched != 0,
+                    play_count: play_count as u32,
+                    last_played_at,
+                    selected_audio_lang,
+                    selected_sub_lang,
+                    sub_offset_ms: sub_offset_ms as i32,
+                    audio_offset_ms: audio_offset_ms as i32,
+                },
+            ))
+        })
+        .await
+    }
+
     /// 切换收藏状态。
     pub async fn set_favorite(&self, id: MediaItemId, favorite: bool) -> Result<()> {
         self.write(move |conn| {
