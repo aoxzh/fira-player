@@ -8,6 +8,8 @@ import 'package:material_ui/material_ui.dart';
 import '../../bridge/fira_core_service.dart';
 import '../../l10n/generated/app_localizations.dart';
 import '../../theme/theme.dart';
+import 'connect_remote_panel.dart';
+import 'connect_runtime.dart';
 
 /// 打开投屏设备面板。
 Future<void> showCastDeviceSheet(
@@ -43,6 +45,7 @@ class _CastDeviceSheetState extends ConsumerState<CastDeviceSheet> {
   bool _loading = true;
   bool _busy = false;
   String? _busyDeviceId;
+  String? _busyFiraId;
   String? _error;
 
   @override
@@ -112,6 +115,43 @@ class _CastDeviceSheetState extends ConsumerState<CastDeviceSheet> {
         _loading = false;
         _error = _cleanError(e);
       });
+    }
+  }
+
+  Future<void> _playOnFira(FiraConnectDevice device) async {
+    if (_busy) return;
+    setState(() {
+      _busy = true;
+      _busyFiraId = device.deviceId;
+      _error = null;
+    });
+    try {
+      await ref
+          .read(firaCoreProvider)
+          .connectPlayOn(
+            deviceId: device.deviceId,
+            itemIds: [widget.itemId],
+            start: 0,
+            positionMs: widget.positionMs,
+            play: true,
+          );
+      if (!mounted) return;
+      final l10n = AppLocalizations.of(context);
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+        SnackBar(
+          content: Text('${l10n.castPlayingOnFira} ${device.name}'),
+        ),
+      );
+      await ref.read(connectRuntimeProvider.notifier).refresh();
+    } catch (e) {
+      if (mounted) setState(() => _error = _cleanError(e));
+    } finally {
+      if (mounted) {
+        setState(() {
+          _busy = false;
+          _busyFiraId = null;
+        });
+      }
     }
   }
 
@@ -200,6 +240,10 @@ class _CastDeviceSheetState extends ConsumerState<CastDeviceSheet> {
     final l10n = AppLocalizations.of(context);
     final colors = context.firaColors;
     final status = _status;
+    final firaDevices = ref
+        .watch(connectRuntimeProvider.select((s) => s.devices))
+        .where((d) => d.paired || d.connected)
+        .toList();
     final maxBottom = MediaQuery.paddingOf(context).bottom;
 
     return SafeArea(
@@ -249,6 +293,48 @@ class _CastDeviceSheetState extends ConsumerState<CastDeviceSheet> {
                 ),
               ],
               const SizedBox(height: FiraSpacing.sm),
+              if (firaDevices.isNotEmpty) ...[
+                Text(
+                  l10n.castFiraDevices,
+                  style: Theme.of(context).textTheme.labelLarge?.copyWith(
+                    color: colors.onSurfaceVariant,
+                  ),
+                ),
+                for (final d in firaDevices)
+                  ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    leading: Icon(
+                      Icons.podcasts_rounded,
+                      color: colors.flameGold,
+                    ),
+                    title: Text(d.name),
+                    subtitle: Text(
+                      [
+                        if (d.platform.isNotEmpty) d.platform,
+                        '${d.host}:${d.port}',
+                        if (d.connected)
+                          l10n.connectConnected
+                        else
+                          l10n.connectPaired,
+                      ].join(' · '),
+                    ),
+                    trailing: _busyFiraId == d.deviceId
+                        ? const SizedBox(
+                            width: 18,
+                            height: 18,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : d.connected
+                        ? TextButton(
+                            onPressed: () =>
+                                showRemoteControlDialog(context, device: d),
+                            child: Text(l10n.connectOpenRemote),
+                          )
+                        : const Icon(Icons.play_arrow_rounded),
+                    onTap: _busy ? null : () => _playOnFira(d),
+                  ),
+                Divider(color: colors.outline),
+              ],
               if (_loading && _devices.isEmpty)
                 Padding(
                   padding: const EdgeInsets.all(FiraSpacing.lg),

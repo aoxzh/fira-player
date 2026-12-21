@@ -189,6 +189,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   MediaStreamDto dco_decode_media_stream_dto(dynamic raw);
 
   @protected
+  NetworkStatusDto dco_decode_network_status_dto(dynamic raw);
+
+  @protected
   String? dco_decode_opt_String(dynamic raw);
 
   @protected
@@ -490,6 +493,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   MediaStreamDto sse_decode_media_stream_dto(SseDeserializer deserializer);
+
+  @protected
+  NetworkStatusDto sse_decode_network_status_dto(SseDeserializer deserializer);
 
   @protected
   String? sse_decode_opt_String(SseDeserializer deserializer);
@@ -860,6 +866,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_media_stream_dto(
     MediaStreamDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_network_status_dto(
+    NetworkStatusDto self,
     SseSerializer serializer,
   );
 

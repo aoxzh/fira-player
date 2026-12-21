@@ -54,6 +54,15 @@ pub struct SourceListingDto {
     pub imported_folders: Vec<String>,
 }
 
+/// Home / Away 网络故障转移状态。
+#[derive(Debug, Clone)]
+pub struct NetworkStatusDto {
+    pub is_away: bool,
+    pub manual_away: bool,
+    pub current_ssid: Option<String>,
+    pub home_ssids: String,
+}
+
 /// 局域网发现结果 DTO。
 #[derive(Debug, Clone)]
 pub struct DiscoveredServiceDto {
@@ -432,6 +441,70 @@ pub fn delete_credential(credential_ref: String) -> std::result::Result<(), Stri
     st.credentials
         .delete(&credential_ref)
         .map_err(|e| e.to_string())
+}
+
+/// 读取 Home / Away 网络故障转移状态。
+#[frb]
+pub fn network_status() -> std::result::Result<NetworkStatusDto, String> {
+    let st = state().map_err(|e| e.to_string())?;
+    let status = st
+        .runtime
+        .block_on(st.core.network_status())
+        .map_err(|e| e.to_string())?;
+    Ok(NetworkStatusDto {
+        is_away: status.is_away,
+        manual_away: status.manual_away,
+        current_ssid: status.current_ssid,
+        home_ssids: status.home_ssids,
+    })
+}
+
+/// 更新平台网络环境（蜂窝/SSID/计费/低电量）并重新判定 Home/Away。
+#[frb]
+pub fn network_set_environment(
+    away: bool,
+    metered: bool,
+    low_battery: bool,
+    current_ssid: Option<String>,
+) -> std::result::Result<NetworkStatusDto, String> {
+    let st = state().map_err(|e| e.to_string())?;
+    let status = st
+        .runtime
+        .block_on(
+            st.core
+                .set_network_environment(fira_core::NetworkEnvironment {
+                    away,
+                    metered,
+                    low_battery,
+                    current_ssid,
+                }),
+        )
+        .map_err(|e| e.to_string())?;
+    Ok(NetworkStatusDto {
+        is_away: status.is_away,
+        manual_away: status.manual_away,
+        current_ssid: status.current_ssid,
+        home_ssids: status.home_ssids,
+    })
+}
+
+/// 保存家庭 Wi-Fi SSID 列表与手动外出模式开关。
+#[frb]
+pub fn network_set_preferences(
+    home_ssids: String,
+    manual_away: bool,
+) -> std::result::Result<NetworkStatusDto, String> {
+    let st = state().map_err(|e| e.to_string())?;
+    let status = st
+        .runtime
+        .block_on(st.core.set_network_preferences(home_ssids, manual_away))
+        .map_err(|e| e.to_string())?;
+    Ok(NetworkStatusDto {
+        is_away: status.is_away,
+        manual_away: status.manual_away,
+        current_ssid: status.current_ssid,
+        home_ssids: status.home_ssids,
+    })
 }
 
 /// 局域网自动发现 NAS（SMB / WebDAV / DLNA）。

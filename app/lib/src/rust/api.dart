@@ -8,7 +8,7 @@ import 'frb_generated.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
 // These functions are ignored because they are not marked as `pub`: `build_temp_source_config`, `cast_kind_str`, `from_cast_device_dto`, `from_media_ref_dto`, `parse_cast_kind`, `parse_control`, `parse_player_state`, `player_state_str`, `to_cast_device_dto`, `to_cast_state_dto`, `to_connect_device_dto`, `to_connect_event_dto`, `to_connect_settings_dto`, `to_local_command_dto`, `to_media_dto`, `to_media_ref_dto`, `to_playback_target_dto`, `to_remote_state_dto`, `to_source_listing_dto`, `to_sync_config_dto`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 /// 初始化核心（幂等）：打开 SQLite、启动本机 `127.0.0.1` 回环 Range 代理。
 Future<int> initCore({required String dataDir}) =>
@@ -26,6 +26,32 @@ Future<void> setCredential({
 /// 删除凭据。
 Future<void> deleteCredential({required String credentialRef}) =>
     RustLib.instance.api.crateApiDeleteCredential(credentialRef: credentialRef);
+
+/// 读取 Home / Away 网络故障转移状态。
+Future<NetworkStatusDto> networkStatus() =>
+    RustLib.instance.api.crateApiNetworkStatus();
+
+/// 更新平台网络环境（蜂窝/SSID/计费/低电量）并重新判定 Home/Away。
+Future<NetworkStatusDto> networkSetEnvironment({
+  required bool away,
+  required bool metered,
+  required bool lowBattery,
+  String? currentSsid,
+}) => RustLib.instance.api.crateApiNetworkSetEnvironment(
+  away: away,
+  metered: metered,
+  lowBattery: lowBattery,
+  currentSsid: currentSsid,
+);
+
+/// 保存家庭 Wi-Fi SSID 列表与手动外出模式开关。
+Future<NetworkStatusDto> networkSetPreferences({
+  required String homeSsids,
+  required bool manualAway,
+}) => RustLib.instance.api.crateApiNetworkSetPreferences(
+  homeSsids: homeSsids,
+  manualAway: manualAway,
+);
 
 /// 局域网自动发现 NAS（SMB / WebDAV / DLNA）。
 Future<List<DiscoveredServiceDto>> discoverLan({required BigInt timeoutMs}) =>
@@ -1269,6 +1295,38 @@ class MediaStreamDto {
           isDefault == other.isDefault &&
           isForced == other.isForced &&
           isExternal == other.isExternal;
+}
+
+/// Home / Away 网络故障转移状态。
+class NetworkStatusDto {
+  final bool isAway;
+  final bool manualAway;
+  final String? currentSsid;
+  final String homeSsids;
+
+  const NetworkStatusDto({
+    required this.isAway,
+    required this.manualAway,
+    this.currentSsid,
+    required this.homeSsids,
+  });
+
+  @override
+  int get hashCode =>
+      isAway.hashCode ^
+      manualAway.hashCode ^
+      currentSsid.hashCode ^
+      homeSsids.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is NetworkStatusDto &&
+          runtimeType == other.runtimeType &&
+          isAway == other.isAway &&
+          manualAway == other.manualAway &&
+          currentSsid == other.currentSsid &&
+          homeSsids == other.homeSsids;
 }
 
 /// 最终播放目标 DTO（本机路径或 `127.0.0.1` 回环 Range 代理 URL）。

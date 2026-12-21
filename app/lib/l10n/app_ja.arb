@@ -164,4 +164,16 @@
   "connectSeekLabel": "シーク",
   "connectOpenRemote": "リモコン",
   "connectDevicesChanged": "デバイス一覧を更新しました"
+,
+  "castFiraDevices": "Fira デバイス（別の画面で再生）",
+  "castPlayingOnFira": "送信しました",
+  "castActionLabel": "キャスト",
+  "networkFailoverTitle": "ホーム / 外出先フェイルオーバー",
+  "networkFailoverHome": "ホームモード（LAN アドレス優先）",
+  "networkFailoverAway": "外出先モード（リモート / Tailscale 優先）",
+  "networkManualAway": "手動で外出先モードにする",
+  "networkHomeSsids": "ホーム Wi-Fi SSID",
+  "networkHomeSsidsHint": "カンマ区切り（例: Home5G, Home2.4G）",
+  "networkScanLan": "LAN 内の NAS をスキャン",
+  "networkScanNone": "LAN 内に NAS が見つかりません"
 }

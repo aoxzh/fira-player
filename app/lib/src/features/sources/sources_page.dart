@@ -10,6 +10,7 @@ import '../../layout/window_size.dart';
 import '../../theme/theme.dart';
 import '../../widgets/fira_mascot.dart';
 import '../../widgets/tech_badge.dart';
+import 'network_failover_card.dart';
 import 'network_source_dialog.dart';
 import 'remote_folder_picker.dart';
 import 'server_source_dialog.dart';
@@ -244,6 +245,7 @@ class _SourcesPageState extends ConsumerState<SourcesPage> {
           ),
         ],
         const SizedBox(height: FiraSpacing.lg),
+        const NetworkFailoverCard(),
         sourcesAsync.when(
           loading: () => const Center(
             child: FiraMascot(pose: FiraMascotPose.flying, size: 96),

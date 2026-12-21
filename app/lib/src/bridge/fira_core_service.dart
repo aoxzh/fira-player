@@ -118,6 +118,28 @@ class FiraSourceListing {
 }
 
 /// 局域网发现的 NAS 服务。
+class FiraNetworkStatus {
+  const FiraNetworkStatus({
+    required this.isAway,
+    required this.manualAway,
+    this.currentSsid,
+    required this.homeSsids,
+  });
+
+  final bool isAway;
+  final bool manualAway;
+  final String? currentSsid;
+  final String homeSsids;
+
+  factory FiraNetworkStatus.fromDto(rust_api.NetworkStatusDto dto) =>
+      FiraNetworkStatus(
+        isAway: dto.isAway,
+        manualAway: dto.manualAway,
+        currentSsid: dto.currentSsid,
+        homeSsids: dto.homeSsids,
+      );
+}
+
 class FiraDiscoveredService {
   const FiraDiscoveredService({
     required this.kind,
@@ -1314,6 +1336,62 @@ class FiraCoreService {
     return (stats.added.toInt(), stats.updated.toInt());
   }
 
+  Future<FiraNetworkStatus> networkStatus() async {
+    await ensureInitialized();
+    if (!_nativeAvailable) {
+      return const FiraNetworkStatus(
+        isAway: false,
+        manualAway: false,
+        homeSsids: '',
+      );
+    }
+    final dto = await rust_api.networkStatus();
+    return FiraNetworkStatus.fromDto(dto);
+  }
+
+  Future<FiraNetworkStatus> networkSetEnvironment({
+    required bool away,
+    bool metered = false,
+    bool lowBattery = false,
+    String? currentSsid,
+  }) async {
+    await ensureInitialized();
+    if (!_nativeAvailable) {
+      return FiraNetworkStatus(
+        isAway: away,
+        manualAway: false,
+        currentSsid: currentSsid,
+        homeSsids: '',
+      );
+    }
+    final dto = await rust_api.networkSetEnvironment(
+      away: away,
+      metered: metered,
+      lowBattery: lowBattery,
+      currentSsid: currentSsid,
+    );
+    return FiraNetworkStatus.fromDto(dto);
+  }
+
+  Future<FiraNetworkStatus> networkSetPreferences({
+    required String homeSsids,
+    required bool manualAway,
+  }) async {
+    await ensureInitialized();
+    if (!_nativeAvailable) {
+      return FiraNetworkStatus(
+        isAway: manualAway,
+        manualAway: manualAway,
+        homeSsids: homeSsids,
+      );
+    }
+    final dto = await rust_api.networkSetPreferences(
+      homeSsids: homeSsids,
+      manualAway: manualAway,
+    );
+    return FiraNetworkStatus.fromDto(dto);
+  }
+
   Future<List<FiraDiscoveredService>> discoverLan({
     int timeoutMs = 2500,
   }) async {
@@ -1779,6 +1857,11 @@ class LibraryRefreshTickNotifier extends Notifier<int> {
 
   void bump() => state++;
 }
+
+final networkStatusProvider = FutureProvider<FiraNetworkStatus>((ref) async {
+  ref.watch(libraryRefreshTickProvider);
+  return ref.read(firaCoreProvider).networkStatus();
+});
 
 final sourcesProvider = FutureProvider<List<FiraSource>>((ref) async {
   ref.watch(libraryRefreshTickProvider);

@@ -1078,6 +1078,72 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Device list updated'**
   String get connectDevicesChanged;
+
+  /// No description provided for @castFiraDevices.
+  ///
+  /// In en, this message translates to:
+  /// **'Fira devices (Play on another screen)'**
+  String get castFiraDevices;
+
+  /// No description provided for @castPlayingOnFira.
+  ///
+  /// In en, this message translates to:
+  /// **'Sent to'**
+  String get castPlayingOnFira;
+
+  /// No description provided for @castActionLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'Cast'**
+  String get castActionLabel;
+
+  /// No description provided for @networkFailoverTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Home / Away Failover'**
+  String get networkFailoverTitle;
+
+  /// No description provided for @networkFailoverHome.
+  ///
+  /// In en, this message translates to:
+  /// **'Home mode (LAN address first)'**
+  String get networkFailoverHome;
+
+  /// No description provided for @networkFailoverAway.
+  ///
+  /// In en, this message translates to:
+  /// **'Away mode (Remote / Tailscale first)'**
+  String get networkFailoverAway;
+
+  /// No description provided for @networkManualAway.
+  ///
+  /// In en, this message translates to:
+  /// **'Force Away mode'**
+  String get networkManualAway;
+
+  /// No description provided for @networkHomeSsids.
+  ///
+  /// In en, this message translates to:
+  /// **'Home Wi-Fi SSIDs'**
+  String get networkHomeSsids;
+
+  /// No description provided for @networkHomeSsidsHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Comma-separated (e.g. Home5G, Home2.4G)'**
+  String get networkHomeSsidsHint;
+
+  /// No description provided for @networkScanLan.
+  ///
+  /// In en, this message translates to:
+  /// **'Scan LAN NAS'**
+  String get networkScanLan;
+
+  /// No description provided for @networkScanNone.
+  ///
+  /// In en, this message translates to:
+  /// **'No LAN NAS found yet'**
+  String get networkScanNone;
 }
 
 class _AppLocalizationsDelegate

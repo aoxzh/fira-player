@@ -164,4 +164,16 @@
   "connectSeekLabel": "Seek",
   "connectOpenRemote": "Remote",
   "connectDevicesChanged": "Device list updated"
+,
+  "castFiraDevices": "Fira devices (Play on another screen)",
+  "castPlayingOnFira": "Sent to",
+  "castActionLabel": "Cast",
+  "networkFailoverTitle": "Home / Away Failover",
+  "networkFailoverHome": "Home mode (LAN address first)",
+  "networkFailoverAway": "Away mode (Remote / Tailscale first)",
+  "networkManualAway": "Force Away mode",
+  "networkHomeSsids": "Home Wi-Fi SSIDs",
+  "networkHomeSsidsHint": "Comma-separated (e.g. Home5G, Home2.4G)",
+  "networkScanLan": "Scan LAN NAS",
+  "networkScanNone": "No LAN NAS found yet"
 }

@@ -164,4 +164,16 @@
   "connectSeekLabel": "跳转",
   "connectOpenRemote": "遥控",
   "connectDevicesChanged": "设备列表已更新"
+,
+  "castFiraDevices": "Fira 设备（跨屏播放）",
+  "castPlayingOnFira": "已发送到",
+  "castActionLabel": "投屏",
+  "networkFailoverTitle": "家庭 / 外出网络故障转移",
+  "networkFailoverHome": "在家模式（优先局域网地址）",
+  "networkFailoverAway": "外出模式（优先公网 / Tailscale 地址）",
+  "networkManualAway": "手动切换外出模式",
+  "networkHomeSsids": "家庭 Wi-Fi 名称（SSID）",
+  "networkHomeSsidsHint": "逗号分隔（如 Home5G, Home2.4G）",
+  "networkScanLan": "扫描局域网 NAS",
+  "networkScanNone": "暂未发现局域网 NAS"
 }

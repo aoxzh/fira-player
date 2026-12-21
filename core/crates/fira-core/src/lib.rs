@@ -9,6 +9,7 @@ pub mod connect;
 pub mod discovery;
 pub mod enrich;
 pub mod media_server;
+pub mod network;
 pub mod source_browse;
 pub mod stream_proxy;
 pub mod sync_engine;
@@ -20,6 +21,10 @@ pub use fira_library::{
     MediaItemDetail, SourceRecord,
 };
 pub use fira_vfs::ShareInfo;
+pub use network::{
+    evaluate_network_away, order_addresses_for_network, NetworkEnvironment, NetworkStatus,
+    SETTING_HOME_SSIDS, SETTING_MANUAL_AWAY,
+};
 pub use source_browse::{SourceListing, SourceVideoEntry};
 pub use stream_proxy::LoopbackStreamProxy;
 pub use sync_engine::{SyncConfig, SyncConfigureInput, SyncReport};
@@ -30,6 +35,7 @@ use fira_types::*;
 use fira_vfs::{Vfs, VfsPath};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, RwLock};
 use std::time::Duration;
 use tokio::sync::broadcast;
@@ -59,6 +65,8 @@ pub struct FiraCore {
     events: broadcast::Sender<CoreEvent>,
     vfs_cache: Arc<RwLock<HashMap<SourceId, Arc<dyn Vfs>>>>,
     credentials: Option<Arc<dyn CredentialStore>>,
+    network_env: Arc<RwLock<NetworkEnvironment>>,
+    network_away: Arc<AtomicBool>,
     pub(crate) connect: Arc<connect::ConnectHub>,
     pub(crate) cast: Arc<cast::CastHub>,
 }
@@ -85,6 +93,13 @@ impl FiraCore {
             tokens,
         ));
 
+        let manual_away = library
+            .get_setting(SETTING_MANUAL_AWAY.to_string())
+            .await
+            .ok()
+            .flatten()
+            .is_some_and(|v| v == "true");
+
         Ok(Self {
             data_dir,
             library,
@@ -92,6 +107,8 @@ impl FiraCore {
             events,
             vfs_cache: Arc::new(RwLock::new(HashMap::new())),
             credentials,
+            network_env: Arc::new(RwLock::new(NetworkEnvironment::default())),
+            network_away: Arc::new(AtomicBool::new(manual_away)),
             connect: connect_hub,
             cast: Arc::new(cast::CastHub::new()),
         })
@@ -120,6 +137,76 @@ impl FiraCore {
     /// 局域网自动发现 NAS（mDNS / WS-Discovery / SSDP，复用自 `moonmusic`）。
     pub async fn discover_lan(&self, timeout_ms: u64) -> Vec<DiscoveredService> {
         discovery::discover(Duration::from_millis(timeout_ms)).await
+    }
+
+    /// 当前是否处于「外出网络」状态（影响多地址故障转移优先级）。
+    pub fn is_network_away(&self) -> bool {
+        self.network_away.load(Ordering::Relaxed)
+    }
+
+    /// 读取 Home / Away 网络故障转移状态。
+    pub async fn network_status(&self) -> Result<NetworkStatus> {
+        let home_ssids = self
+            .library
+            .get_setting(SETTING_HOME_SSIDS.to_string())
+            .await?
+            .unwrap_or_default();
+        let manual_away = self
+            .library
+            .get_setting(SETTING_MANUAL_AWAY.to_string())
+            .await?
+            .is_some_and(|v| v == "true");
+        let env = self
+            .network_env
+            .read()
+            .map(|g| g.clone())
+            .unwrap_or_default();
+        let is_away = manual_away || evaluate_network_away(&env, Some(&home_ssids));
+        self.apply_network_away(is_away);
+        Ok(NetworkStatus {
+            is_away,
+            manual_away,
+            current_ssid: env.current_ssid,
+            home_ssids,
+        })
+    }
+
+    /// 更新平台注入的网络环境（蜂窝 / Wi-Fi SSID / 电量）并刷新故障转移顺序。
+    pub async fn set_network_environment(&self, env: NetworkEnvironment) -> Result<NetworkStatus> {
+        if let Ok(mut guard) = self.network_env.write() {
+            *guard = env;
+        }
+        self.network_status().await
+    }
+
+    /// 更新家庭 Wi-Fi SSID 列表与手动外出模式开关。
+    pub async fn set_network_preferences(
+        &self,
+        home_ssids: String,
+        manual_away: bool,
+    ) -> Result<NetworkStatus> {
+        self.library
+            .set_setting(
+                SETTING_HOME_SSIDS.to_string(),
+                home_ssids.trim().to_string(),
+            )
+            .await?;
+        self.library
+            .set_setting(
+                SETTING_MANUAL_AWAY.to_string(),
+                if manual_away { "true" } else { "false" }.to_string(),
+            )
+            .await?;
+        self.network_status().await
+    }
+
+    fn apply_network_away(&self, away: bool) {
+        let prev = self.network_away.swap(away, Ordering::Relaxed);
+        if prev != away {
+            if let Ok(mut cache) = self.vfs_cache.write() {
+                cache.clear();
+            }
+        }
     }
 
     /// 新增媒体源。
@@ -856,7 +943,10 @@ impl FiraCore {
             }
         }
         let password = self.resolve_password(config, None);
-        let vfs = fira_vfs::open(config, password)?;
+        let mut effective = config.clone();
+        effective.addresses =
+            order_addresses_for_network(&config.addresses, self.is_network_away());
+        let vfs = fira_vfs::open(&effective, password)?;
         if let Some(id) = config.id {
             if let Ok(mut cache) = self.vfs_cache.write() {
                 cache.insert(id, vfs.clone());

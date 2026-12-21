@@ -2,6 +2,7 @@ import 'package:fira_player/src/bridge/fira_core_service.dart';
 import 'package:fira_player/src/features/cast/cast_device_sheet.dart';
 import 'package:fira_player/src/features/cast/connect_pairing_host.dart';
 import 'package:fira_player/src/features/cast/connect_settings_card.dart';
+import 'package:fira_player/src/features/sources/network_failover_card.dart';
 import 'package:fira_player/src/l10n/generated/app_localizations.dart';
 import 'package:fira_player/src/theme/theme.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -16,6 +17,11 @@ class _FakeCore extends FiraCoreService {
   final List<String> calls = [];
   List<FiraConnectEvent> pendingEvents = const [];
   FiraCastPlaybackState? _castStatus;
+  FiraNetworkStatus _netStatus = const FiraNetworkStatus(
+    isAway: false,
+    manualAway: false,
+    homeSsids: '',
+  );
 
   @override
   Future<int> connectStart() async => 47655;
@@ -69,6 +75,41 @@ class _FakeCore extends FiraCoreService {
   @override
   Future<void> connectPairCancel(String deviceId) async {
     calls.add('cancel:$deviceId');
+  }
+
+  @override
+  Future<FiraQueueReport> connectPlayOn({
+    required String deviceId,
+    required List<int> itemIds,
+    int start = 0,
+    int positionMs = 0,
+    bool play = true,
+  }) async {
+    calls.add('playOn:$deviceId:${itemIds.join(",")}:$positionMs');
+    return const FiraQueueReport(
+      total: 1,
+      library: 1,
+      sameSource: 0,
+      stream: 0,
+      skipped: 0,
+    );
+  }
+
+  @override
+  Future<FiraNetworkStatus> networkStatus() async => _netStatus;
+
+  @override
+  Future<FiraNetworkStatus> networkSetPreferences({
+    required String homeSsids,
+    required bool manualAway,
+  }) async {
+    calls.add('netPref:$homeSsids:$manualAway');
+    _netStatus = FiraNetworkStatus(
+      isAway: manualAway,
+      manualAway: manualAway,
+      homeSsids: homeSsids,
+    );
+    return _netStatus;
   }
 
   @override
@@ -317,5 +358,59 @@ void main() {
     await tester.tap(find.text('Close'));
     await tester.pumpAndSettle();
     expect(find.text('Pairing request'), findsNothing);
+  });
+
+  testWidgets('cast sheet sends media to a paired Fira Connect device', (
+    tester,
+  ) async {
+    final fake = _FakeCore(
+      devices: const [
+        FiraConnectDevice(
+          deviceId: 'fira-tv',
+          name: 'Bedroom Fira',
+          platform: 'android',
+          host: '192.168.1.77',
+          port: 47655,
+          paired: true,
+          connected: true,
+        ),
+      ],
+    );
+    await tester.pumpWidget(
+      _harness(fake, const CastDeviceSheet(itemId: 42, positionMs: 12000)),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('Fira devices (Play on another screen)'), findsOneWidget);
+    expect(find.text('Bedroom Fira'), findsOneWidget);
+
+    await tester.tap(find.text('Bedroom Fira'));
+    await tester.pumpAndSettle();
+
+    expect(fake.calls, contains('playOn:fira-tv:42:12000'));
+    expect(find.text('Sent to Bedroom Fira'), findsOneWidget);
+  });
+
+  testWidgets('network failover card saves home SSIDs and toggles away mode', (
+    tester,
+  ) async {
+    final fake = _FakeCore();
+    await tester.pumpWidget(_harness(fake, const NetworkFailoverCard()));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Home / Away Failover'), findsOneWidget);
+    expect(find.text('Home mode (LAN address first)'), findsOneWidget);
+
+    await tester.enterText(find.byType(TextField), 'Home5G, Home2.4G');
+    await tester.tap(find.text('Save'));
+    await tester.pumpAndSettle();
+
+    expect(fake.calls, contains('netPref:Home5G, Home2.4G:false'));
+
+    await tester.tap(find.byType(SwitchListTile));
+    await tester.pumpAndSettle();
+
+    expect(fake.calls, contains('netPref:Home5G, Home2.4G:true'));
+    expect(find.text('Away mode (Remote / Tailscale first)'), findsOneWidget);
   });
 }

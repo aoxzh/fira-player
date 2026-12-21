@@ -502,6 +502,39 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get connectDevicesChanged => '设备列表已更新';
+
+  @override
+  String get castFiraDevices => 'Fira 设备（跨屏播放）';
+
+  @override
+  String get castPlayingOnFira => '已发送到';
+
+  @override
+  String get castActionLabel => '投屏';
+
+  @override
+  String get networkFailoverTitle => '家庭 / 外出网络故障转移';
+
+  @override
+  String get networkFailoverHome => '在家模式（优先局域网地址）';
+
+  @override
+  String get networkFailoverAway => '外出模式（优先公网 / Tailscale 地址）';
+
+  @override
+  String get networkManualAway => '手动切换外出模式';
+
+  @override
+  String get networkHomeSsids => '家庭 Wi-Fi 名称（SSID）';
+
+  @override
+  String get networkHomeSsidsHint => '逗号分隔（如 Home5G, Home2.4G）';
+
+  @override
+  String get networkScanLan => '扫描局域网 NAS';
+
+  @override
+  String get networkScanNone => '暂未发现局域网 NAS';
 }
 
 /// The translations for Chinese, as used in Taiwan (`zh_TW`).
@@ -1001,4 +1034,37 @@ class AppLocalizationsZhTw extends AppLocalizationsZh {
 
   @override
   String get connectDevicesChanged => '裝置清單已更新';
+
+  @override
+  String get castFiraDevices => 'Fira 裝置（跨螢幕播放）';
+
+  @override
+  String get castPlayingOnFira => '已傳送至';
+
+  @override
+  String get castActionLabel => '投放';
+
+  @override
+  String get networkFailoverTitle => '家庭 / 外出網路容錯轉移';
+
+  @override
+  String get networkFailoverHome => '在家模式（優先區網位址）';
+
+  @override
+  String get networkFailoverAway => '外出模式（優先公網 / Tailscale 位址）';
+
+  @override
+  String get networkManualAway => '手動切換外出模式';
+
+  @override
+  String get networkHomeSsids => '家庭 Wi-Fi 名稱（SSID）';
+
+  @override
+  String get networkHomeSsidsHint => '逗號分隔（如 Home5G, Home2.4G）';
+
+  @override
+  String get networkScanLan => '掃描區網 NAS';
+
+  @override
+  String get networkScanNone => '暫未發現區網 NAS';
 }

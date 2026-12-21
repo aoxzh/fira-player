@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../bridge/fira_core_service.dart';
+import '../../l10n/generated/app_localizations.dart';
 import '../../theme/theme.dart';
 import 'remote_folder_picker.dart';
 
@@ -43,9 +44,11 @@ class _NetworkSourceDialogState extends ConsumerState<_NetworkSourceDialog> {
   bool _guest = false;
   bool _replacePassword = false;
   bool _listingShares = false;
+  bool _discoveringLan = false;
   bool _testing = false;
   bool _saving = false;
   List<FiraSourceShare> _shares = const [];
+  List<FiraDiscoveredService> _discovered = const [];
   String? _statusMessage;
   bool _statusOk = false;
 
@@ -396,9 +399,10 @@ class _NetworkSourceDialogState extends ConsumerState<_NetworkSourceDialog> {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context);
     final isZh = Localizations.localeOf(context).languageCode.startsWith('zh');
     final colors = context.firaColors;
-    final busy = _saving || _testing || _listingShares;
+    final busy = _saving || _testing || _listingShares || _discoveringLan;
 
     return AlertDialog(
       title: Text(
@@ -414,6 +418,87 @@ class _NetworkSourceDialogState extends ConsumerState<_NetworkSourceDialog> {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               if (!_isEdit) ...[
+                Row(
+                  children: [
+                    OutlinedButton.icon(
+                      onPressed: busy
+                          ? null
+                          : () async {
+                              setState(() {
+                                _discoveringLan = true;
+                                _statusMessage = null;
+                              });
+                              try {
+                                final found = await ref
+                                    .read(firaCoreProvider)
+                                    .discoverLan();
+                                if (!mounted) return;
+                                setState(() {
+                                  _discovered = found;
+                                  _discoveringLan = false;
+                                  if (found.isEmpty) {
+                                    _statusOk = false;
+                                    _statusMessage = l10n.networkScanNone;
+                                  }
+                                });
+                              } catch (e) {
+                                if (!mounted) return;
+                                setState(() {
+                                  _discoveringLan = false;
+                                  _statusOk = false;
+                                  _statusMessage = '$e';
+                                });
+                              }
+                            },
+                      icon: _discoveringLan
+                          ? const SizedBox(
+                              width: 14,
+                              height: 14,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            )
+                          : const Icon(Icons.radar_rounded, size: 18),
+                      label: Text(l10n.networkScanLan),
+                    ),
+                  ],
+                ),
+                if (_discovered.isNotEmpty) ...[
+                  const SizedBox(height: FiraSpacing.xs),
+                  Wrap(
+                    spacing: FiraSpacing.xs,
+                    runSpacing: FiraSpacing.xs,
+                    children: [
+                      for (final svc in _discovered)
+                        ActionChip(
+                          avatar: const Icon(Icons.storage_rounded, size: 16),
+                          label: Text('${svc.name} (${svc.host})'),
+                          onPressed: busy
+                              ? null
+                              : () {
+                                  final nextKind =
+                                      svc.kind == 'webdav' ||
+                                          svc.kind == 'webdavs'
+                                      ? 'webdav'
+                                      : 'smb';
+                                  setState(() {
+                                    _kind = nextKind;
+                                    _nameCtrl.text = svc.name;
+                                    if (nextKind == 'webdav') {
+                                      final scheme = svc.kind == 'webdavs'
+                                          ? 'https'
+                                          : 'http';
+                                      _hostCtrl.text =
+                                          '$scheme://${svc.host}:${svc.port}${svc.path ?? "/"}';
+                                    } else {
+                                      _hostCtrl.text = svc.host;
+                                    }
+                                    _shares = const [];
+                                  });
+                                },
+                        ),
+                    ],
+                  ),
+                ],
+                const SizedBox(height: FiraSpacing.sm),
                 DropdownButtonFormField<String>(
                   initialValue: _kind,
                   decoration: InputDecoration(

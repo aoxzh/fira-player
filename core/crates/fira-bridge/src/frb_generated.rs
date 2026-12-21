@@ -39,7 +39,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.13.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 872389781;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 1209797812;
 
 // Section: executor
 
@@ -1641,6 +1641,114 @@ fn wire__crate__api__list_sources_impl(
         },
     )
 }
+fn wire__crate__api__network_set_environment_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "network_set_environment",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_away = <bool>::sse_decode(&mut deserializer);
+            let api_metered = <bool>::sse_decode(&mut deserializer);
+            let api_low_battery = <bool>::sse_decode(&mut deserializer);
+            let api_current_ssid = <Option<String>>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, String>((move || {
+                    let output_ok = crate::api::network_set_environment(
+                        api_away,
+                        api_metered,
+                        api_low_battery,
+                        api_current_ssid,
+                    )?;
+                    std::result::Result::Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
+fn wire__crate__api__network_set_preferences_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "network_set_preferences",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_home_ssids = <String>::sse_decode(&mut deserializer);
+            let api_manual_away = <bool>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, String>((move || {
+                    let output_ok =
+                        crate::api::network_set_preferences(api_home_ssids, api_manual_away)?;
+                    std::result::Result::Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
+fn wire__crate__api__network_status_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "network_status",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, String>((move || {
+                    let output_ok = crate::api::network_status()?;
+                    std::result::Result::Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
 fn wire__crate__api__plex_create_pin_impl(
     port_: flutter_rust_bridge::for_generated::MessagePort,
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
@@ -2962,6 +3070,22 @@ impl SseDecode for crate::api::MediaStreamDto {
     }
 }
 
+impl SseDecode for crate::api::NetworkStatusDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_isAway = <bool>::sse_decode(deserializer);
+        let mut var_manualAway = <bool>::sse_decode(deserializer);
+        let mut var_currentSsid = <Option<String>>::sse_decode(deserializer);
+        let mut var_homeSsids = <String>::sse_decode(deserializer);
+        return crate::api::NetworkStatusDto {
+            is_away: var_isAway,
+            manual_away: var_manualAway,
+            current_ssid: var_currentSsid,
+            home_ssids: var_homeSsids,
+        };
+    }
+}
+
 impl SseDecode for Option<String> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -3448,26 +3572,29 @@ fn pde_ffi_dispatcher_primary_impl(
         44 => wire__crate__api__list_media_impl(port, ptr, rust_vec_len, data_len),
         45 => wire__crate__api__list_shares_impl(port, ptr, rust_vec_len, data_len),
         46 => wire__crate__api__list_sources_impl(port, ptr, rust_vec_len, data_len),
-        47 => wire__crate__api__plex_create_pin_impl(port, ptr, rust_vec_len, data_len),
-        48 => wire__crate__api__plex_discover_resources_impl(port, ptr, rust_vec_len, data_len),
-        49 => wire__crate__api__plex_poll_pin_impl(port, ptr, rust_vec_len, data_len),
-        50 => wire__crate__api__resolve_enrich_candidate_impl(port, ptr, rust_vec_len, data_len),
-        51 => wire__crate__api__resolve_playback_impl(port, ptr, rust_vec_len, data_len),
-        52 => {
+        47 => wire__crate__api__network_set_environment_impl(port, ptr, rust_vec_len, data_len),
+        48 => wire__crate__api__network_set_preferences_impl(port, ptr, rust_vec_len, data_len),
+        49 => wire__crate__api__network_status_impl(port, ptr, rust_vec_len, data_len),
+        50 => wire__crate__api__plex_create_pin_impl(port, ptr, rust_vec_len, data_len),
+        51 => wire__crate__api__plex_discover_resources_impl(port, ptr, rust_vec_len, data_len),
+        52 => wire__crate__api__plex_poll_pin_impl(port, ptr, rust_vec_len, data_len),
+        53 => wire__crate__api__resolve_enrich_candidate_impl(port, ptr, rust_vec_len, data_len),
+        54 => wire__crate__api__resolve_playback_impl(port, ptr, rust_vec_len, data_len),
+        55 => {
             wire__crate__api__resolve_remote_file_playback_impl(port, ptr, rust_vec_len, data_len)
         }
-        53 => wire__crate__api__save_watch_progress_impl(port, ptr, rust_vec_len, data_len),
-        54 => wire__crate__api__scan_source_impl(port, ptr, rust_vec_len, data_len),
-        55 => wire__crate__api__search_media_impl(port, ptr, rust_vec_len, data_len),
-        56 => wire__crate__api__server_login_impl(port, ptr, rust_vec_len, data_len),
-        57 => wire__crate__api__set_bangumi_token_impl(port, ptr, rust_vec_len, data_len),
-        58 => wire__crate__api__set_credential_impl(port, ptr, rust_vec_len, data_len),
-        59 => wire__crate__api__set_favorite_impl(port, ptr, rust_vec_len, data_len),
-        60 => wire__crate__api__set_setting_impl(port, ptr, rust_vec_len, data_len),
-        61 => wire__crate__api__set_tmdb_api_key_impl(port, ptr, rust_vec_len, data_len),
-        62 => wire__crate__api__sync_now_impl(port, ptr, rust_vec_len, data_len),
-        63 => wire__crate__api__test_source_impl(port, ptr, rust_vec_len, data_len),
-        64 => wire__crate__api__update_source_impl(port, ptr, rust_vec_len, data_len),
+        56 => wire__crate__api__save_watch_progress_impl(port, ptr, rust_vec_len, data_len),
+        57 => wire__crate__api__scan_source_impl(port, ptr, rust_vec_len, data_len),
+        58 => wire__crate__api__search_media_impl(port, ptr, rust_vec_len, data_len),
+        59 => wire__crate__api__server_login_impl(port, ptr, rust_vec_len, data_len),
+        60 => wire__crate__api__set_bangumi_token_impl(port, ptr, rust_vec_len, data_len),
+        61 => wire__crate__api__set_credential_impl(port, ptr, rust_vec_len, data_len),
+        62 => wire__crate__api__set_favorite_impl(port, ptr, rust_vec_len, data_len),
+        63 => wire__crate__api__set_setting_impl(port, ptr, rust_vec_len, data_len),
+        64 => wire__crate__api__set_tmdb_api_key_impl(port, ptr, rust_vec_len, data_len),
+        65 => wire__crate__api__sync_now_impl(port, ptr, rust_vec_len, data_len),
+        66 => wire__crate__api__test_source_impl(port, ptr, rust_vec_len, data_len),
+        67 => wire__crate__api__update_source_impl(port, ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }
@@ -3898,6 +4025,26 @@ impl flutter_rust_bridge::IntoDart for crate::api::MediaStreamDto {
 impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::api::MediaStreamDto {}
 impl flutter_rust_bridge::IntoIntoDart<crate::api::MediaStreamDto> for crate::api::MediaStreamDto {
     fn into_into_dart(self) -> crate::api::MediaStreamDto {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::NetworkStatusDto {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.is_away.into_into_dart().into_dart(),
+            self.manual_away.into_into_dart().into_dart(),
+            self.current_ssid.into_into_dart().into_dart(),
+            self.home_ssids.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::api::NetworkStatusDto {}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::NetworkStatusDto>
+    for crate::api::NetworkStatusDto
+{
+    fn into_into_dart(self) -> crate::api::NetworkStatusDto {
         self
     }
 }
@@ -4656,6 +4803,16 @@ impl SseEncode for crate::api::MediaStreamDto {
         <bool>::sse_encode(self.is_default, serializer);
         <bool>::sse_encode(self.is_forced, serializer);
         <bool>::sse_encode(self.is_external, serializer);
+    }
+}
+
+impl SseEncode for crate::api::NetworkStatusDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <bool>::sse_encode(self.is_away, serializer);
+        <bool>::sse_encode(self.manual_away, serializer);
+        <Option<String>>::sse_encode(self.current_ssid, serializer);
+        <String>::sse_encode(self.home_ssids, serializer);
     }
 }
 

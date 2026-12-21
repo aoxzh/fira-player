@@ -512,4 +512,37 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get connectDevicesChanged => 'Device list updated';
+
+  @override
+  String get castFiraDevices => 'Fira devices (Play on another screen)';
+
+  @override
+  String get castPlayingOnFira => 'Sent to';
+
+  @override
+  String get castActionLabel => 'Cast';
+
+  @override
+  String get networkFailoverTitle => 'Home / Away Failover';
+
+  @override
+  String get networkFailoverHome => 'Home mode (LAN address first)';
+
+  @override
+  String get networkFailoverAway => 'Away mode (Remote / Tailscale first)';
+
+  @override
+  String get networkManualAway => 'Force Away mode';
+
+  @override
+  String get networkHomeSsids => 'Home Wi-Fi SSIDs';
+
+  @override
+  String get networkHomeSsidsHint => 'Comma-separated (e.g. Home5G, Home2.4G)';
+
+  @override
+  String get networkScanLan => 'Scan LAN NAS';
+
+  @override
+  String get networkScanNone => 'No LAN NAS found yet';
 }

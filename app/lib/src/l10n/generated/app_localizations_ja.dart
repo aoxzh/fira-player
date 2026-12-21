@@ -506,4 +506,37 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get connectDevicesChanged => 'デバイス一覧を更新しました';
+
+  @override
+  String get castFiraDevices => 'Fira デバイス（別の画面で再生）';
+
+  @override
+  String get castPlayingOnFira => '送信しました';
+
+  @override
+  String get castActionLabel => 'キャスト';
+
+  @override
+  String get networkFailoverTitle => 'ホーム / 外出先フェイルオーバー';
+
+  @override
+  String get networkFailoverHome => 'ホームモード（LAN アドレス優先）';
+
+  @override
+  String get networkFailoverAway => '外出先モード（リモート / Tailscale 優先）';
+
+  @override
+  String get networkManualAway => '手動で外出先モードにする';
+
+  @override
+  String get networkHomeSsids => 'ホーム Wi-Fi SSID';
+
+  @override
+  String get networkHomeSsidsHint => 'カンマ区切り（例: Home5G, Home2.4G）';
+
+  @override
+  String get networkScanLan => 'LAN 内の NAS をスキャン';
+
+  @override
+  String get networkScanNone => 'LAN 内に NAS が見つかりません';
 }
