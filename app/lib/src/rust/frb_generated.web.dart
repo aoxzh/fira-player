@@ -189,6 +189,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<MediaStreamDto> dco_decode_list_media_stream_dto(dynamic raw);
 
   @protected
+  List<OfflineDownloadDto> dco_decode_list_offline_download_dto(dynamic raw);
+
+  @protected
   List<PlaybackTargetDto> dco_decode_list_playback_target_dto(dynamic raw);
 
   @protected
@@ -226,6 +229,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   NetworkStatusDto dco_decode_network_status_dto(dynamic raw);
+
+  @protected
+  OfflineDownloadDto dco_decode_offline_download_dto(dynamic raw);
+
+  @protected
+  OfflineStorageDto dco_decode_offline_storage_dto(dynamic raw);
 
   @protected
   String? dco_decode_opt_String(dynamic raw);
@@ -535,6 +544,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  List<OfflineDownloadDto> sse_decode_list_offline_download_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   List<PlaybackTargetDto> sse_decode_list_playback_target_dto(
     SseDeserializer deserializer,
   );
@@ -580,6 +594,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   NetworkStatusDto sse_decode_network_status_dto(SseDeserializer deserializer);
+
+  @protected
+  OfflineDownloadDto sse_decode_offline_download_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  OfflineStorageDto sse_decode_offline_storage_dto(
+    SseDeserializer deserializer,
+  );
 
   @protected
   String? sse_decode_opt_String(SseDeserializer deserializer);
@@ -948,6 +972,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_offline_download_dto(
+    List<OfflineDownloadDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_playback_target_dto(
     List<PlaybackTargetDto> self,
     SseSerializer serializer,
@@ -1016,6 +1046,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_network_status_dto(
     NetworkStatusDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_offline_download_dto(
+    OfflineDownloadDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_offline_storage_dto(
+    OfflineStorageDto self,
     SseSerializer serializer,
   );
 

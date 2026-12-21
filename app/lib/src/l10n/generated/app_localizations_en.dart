@@ -658,4 +658,40 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get dlnaReceiverStopped => 'Stopped';
+
+  @override
+  String get offlineTitle => 'Offline Downloads';
+
+  @override
+  String get offlineEmpty => 'No offline downloads yet';
+
+  @override
+  String get offlineDownload => 'Download';
+
+  @override
+  String get offlineDownloaded => 'Cached';
+
+  @override
+  String get offlineDownloading => 'Downloading';
+
+  @override
+  String get offlineQueued => 'Queued';
+
+  @override
+  String get offlineFailed => 'Failed';
+
+  @override
+  String get offlineCancelled => 'Cancelled';
+
+  @override
+  String get offlineQuota => 'Storage quota';
+
+  @override
+  String get offlineUnlimited => 'Unlimited';
+
+  @override
+  String get offlineUsed => 'Offline cache used';
+
+  @override
+  String get offlineRemove => 'Delete cache';
 }

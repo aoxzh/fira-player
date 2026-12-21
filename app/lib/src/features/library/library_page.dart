@@ -9,6 +9,7 @@ import '../../layout/window_size.dart';
 import '../../theme/theme.dart';
 import '../../widgets/fira_mascot.dart';
 import 'collections_page.dart';
+import 'downloads_page.dart';
 import 'enrich_review_sheet.dart';
 import 'library_health_page.dart';
 import 'media_detail_page.dart';
@@ -130,6 +131,15 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
                 ),
                 icon: const Icon(Icons.video_collection_outlined, size: 18),
                 label: Text(l10n.collectionsTitle),
+              ),
+              OutlinedButton.icon(
+                onPressed: () => Navigator.of(context).push(
+                  MaterialPageRoute<void>(
+                    builder: (_) => const DownloadsPage(),
+                  ),
+                ),
+                icon: const Icon(Icons.download_for_offline_outlined, size: 18),
+                label: Text(l10n.offlineTitle),
               ),
               OutlinedButton.icon(
                 onPressed: () => Navigator.of(context).push(

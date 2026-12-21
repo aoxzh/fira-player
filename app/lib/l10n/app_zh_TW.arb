@@ -216,4 +216,17 @@
   "dlnaReceiverNameLabel": "區網廣播名稱",
   "dlnaReceiverRunningOn": "監聽連接埠",
   "dlnaReceiverStopped": "已停止"
+,
+  "offlineTitle": "離線快取",
+  "offlineEmpty": "還沒有離線快取影片",
+  "offlineDownload": "離線快取",
+  "offlineDownloaded": "已快取",
+  "offlineDownloading": "下載中",
+  "offlineQueued": "排隊中",
+  "offlineFailed": "失敗",
+  "offlineCancelled": "已取消",
+  "offlineQuota": "容量上限",
+  "offlineUnlimited": "不限制",
+  "offlineUsed": "已佔用空間",
+  "offlineRemove": "刪除快取"
 }

@@ -118,6 +118,76 @@ class FiraSourceListing {
 }
 
 /// 局域网发现的 NAS 服务。
+class FiraOfflineDownload {
+  const FiraOfflineDownload({
+    required this.itemId,
+    required this.itemUid,
+    required this.title,
+    this.subtitle,
+    required this.container,
+    this.posterPath,
+    required this.localPath,
+    required this.status,
+    required this.bytesDone,
+    required this.bytesTotal,
+    this.error,
+    required this.updatedAt,
+  });
+
+  final int itemId;
+  final String itemUid;
+  final String title;
+  final String? subtitle;
+  final String container;
+  final String? posterPath;
+  final String localPath;
+  final String status;
+  final int bytesDone;
+  final int bytesTotal;
+  final String? error;
+  final int updatedAt;
+
+  bool get isActive => status == 'queued' || status == 'downloading';
+
+  factory FiraOfflineDownload.fromDto(rust_api.OfflineDownloadDto dto) =>
+      FiraOfflineDownload(
+        itemId: dto.itemId,
+        itemUid: dto.itemUid,
+        title: dto.title,
+        subtitle: dto.subtitle,
+        container: dto.container,
+        posterPath: dto.posterPath,
+        localPath: dto.localPath,
+        status: dto.status,
+        bytesDone: dto.bytesDone.toInt(),
+        bytesTotal: dto.bytesTotal.toInt(),
+        error: dto.error,
+        updatedAt: dto.updatedAt,
+      );
+}
+
+class FiraOfflineStorage {
+  const FiraOfflineStorage({
+    this.usedBytes = 0,
+    this.quotaMb = 20480,
+    this.completedCount = 0,
+    this.activeCount = 0,
+  });
+
+  final int usedBytes;
+  final int quotaMb;
+  final int completedCount;
+  final int activeCount;
+
+  factory FiraOfflineStorage.fromDto(rust_api.OfflineStorageDto dto) =>
+      FiraOfflineStorage(
+        usedBytes: dto.usedBytes.toInt(),
+        quotaMb: dto.quotaMb.toInt(),
+        completedCount: dto.completedCount.toInt(),
+        activeCount: dto.activeCount.toInt(),
+      );
+}
+
 class FiraDlnaReceiverStatus {
   const FiraDlnaReceiverStatus({
     required this.running,
@@ -1536,6 +1606,46 @@ class FiraCoreService {
     return (stats.added.toInt(), stats.updated.toInt());
   }
 
+  Future<List<FiraOfflineDownload>> offlineList() async {
+    await ensureInitialized();
+    if (!_nativeAvailable) return const [];
+    final list = await rust_api.offlineList();
+    return list.map(FiraOfflineDownload.fromDto).toList();
+  }
+
+  Future<FiraOfflineStorage> offlineStorage() async {
+    await ensureInitialized();
+    if (!_nativeAvailable) return const FiraOfflineStorage();
+    return FiraOfflineStorage.fromDto(await rust_api.offlineStorage());
+  }
+
+  Future<FiraOfflineStorage> offlineSetQuotaMb(int quotaMb) async {
+    await ensureInitialized();
+    if (!_nativeAvailable) return FiraOfflineStorage(quotaMb: quotaMb);
+    return FiraOfflineStorage.fromDto(
+      await rust_api.offlineSetQuotaMb(quotaMb: BigInt.from(quotaMb)),
+    );
+  }
+
+  Future<FiraOfflineDownload?> offlineEnqueue(int itemId) async {
+    await ensureInitialized();
+    if (!_nativeAvailable) return null;
+    final dto = await rust_api.offlineEnqueue(itemId: itemId);
+    return FiraOfflineDownload.fromDto(dto);
+  }
+
+  Future<void> offlineCancel(int itemId) async {
+    await ensureInitialized();
+    if (!_nativeAvailable) return;
+    await rust_api.offlineCancel(itemId: itemId);
+  }
+
+  Future<void> offlineRemove(int itemId) async {
+    await ensureInitialized();
+    if (!_nativeAvailable) return;
+    await rust_api.offlineRemove(itemId: itemId);
+  }
+
   Future<FiraDlnaReceiverStatus> dlnaReceiverStart({
     required String friendlyName,
   }) async {
@@ -2209,6 +2319,18 @@ class LibraryRefreshTickNotifier extends Notifier<int> {
 
   void bump() => state++;
 }
+
+final offlineDownloadsProvider = FutureProvider<List<FiraOfflineDownload>>((
+  ref,
+) async {
+  ref.watch(libraryRefreshTickProvider);
+  return ref.read(firaCoreProvider).offlineList();
+});
+
+final offlineStorageProvider = FutureProvider<FiraOfflineStorage>((ref) async {
+  ref.watch(libraryRefreshTickProvider);
+  return ref.read(firaCoreProvider).offlineStorage();
+});
 
 final dlnaReceiverStatusProvider = FutureProvider<FiraDlnaReceiverStatus>((
   ref,

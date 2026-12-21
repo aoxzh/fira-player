@@ -1366,6 +1366,78 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Stopped'**
   String get dlnaReceiverStopped;
+
+  /// No description provided for @offlineTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Offline Downloads'**
+  String get offlineTitle;
+
+  /// No description provided for @offlineEmpty.
+  ///
+  /// In en, this message translates to:
+  /// **'No offline downloads yet'**
+  String get offlineEmpty;
+
+  /// No description provided for @offlineDownload.
+  ///
+  /// In en, this message translates to:
+  /// **'Download'**
+  String get offlineDownload;
+
+  /// No description provided for @offlineDownloaded.
+  ///
+  /// In en, this message translates to:
+  /// **'Cached'**
+  String get offlineDownloaded;
+
+  /// No description provided for @offlineDownloading.
+  ///
+  /// In en, this message translates to:
+  /// **'Downloading'**
+  String get offlineDownloading;
+
+  /// No description provided for @offlineQueued.
+  ///
+  /// In en, this message translates to:
+  /// **'Queued'**
+  String get offlineQueued;
+
+  /// No description provided for @offlineFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Failed'**
+  String get offlineFailed;
+
+  /// No description provided for @offlineCancelled.
+  ///
+  /// In en, this message translates to:
+  /// **'Cancelled'**
+  String get offlineCancelled;
+
+  /// No description provided for @offlineQuota.
+  ///
+  /// In en, this message translates to:
+  /// **'Storage quota'**
+  String get offlineQuota;
+
+  /// No description provided for @offlineUnlimited.
+  ///
+  /// In en, this message translates to:
+  /// **'Unlimited'**
+  String get offlineUnlimited;
+
+  /// No description provided for @offlineUsed.
+  ///
+  /// In en, this message translates to:
+  /// **'Offline cache used'**
+  String get offlineUsed;
+
+  /// No description provided for @offlineRemove.
+  ///
+  /// In en, this message translates to:
+  /// **'Delete cache'**
+  String get offlineRemove;
 }
 
 class _AppLocalizationsDelegate

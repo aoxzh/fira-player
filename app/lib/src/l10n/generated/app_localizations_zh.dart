@@ -647,6 +647,42 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get dlnaReceiverStopped => '已停止';
+
+  @override
+  String get offlineTitle => '离线缓存';
+
+  @override
+  String get offlineEmpty => '还没有离线缓存影片';
+
+  @override
+  String get offlineDownload => '离线缓存';
+
+  @override
+  String get offlineDownloaded => '已缓存';
+
+  @override
+  String get offlineDownloading => '下载中';
+
+  @override
+  String get offlineQueued => '排队中';
+
+  @override
+  String get offlineFailed => '失败';
+
+  @override
+  String get offlineCancelled => '已取消';
+
+  @override
+  String get offlineQuota => '容量上限';
+
+  @override
+  String get offlineUnlimited => '不限制';
+
+  @override
+  String get offlineUsed => '已占用空间';
+
+  @override
+  String get offlineRemove => '删除缓存';
 }
 
 /// The translations for Chinese, as used in Taiwan (`zh_TW`).
@@ -1291,4 +1327,40 @@ class AppLocalizationsZhTw extends AppLocalizationsZh {
 
   @override
   String get dlnaReceiverStopped => '已停止';
+
+  @override
+  String get offlineTitle => '離線快取';
+
+  @override
+  String get offlineEmpty => '還沒有離線快取影片';
+
+  @override
+  String get offlineDownload => '離線快取';
+
+  @override
+  String get offlineDownloaded => '已快取';
+
+  @override
+  String get offlineDownloading => '下載中';
+
+  @override
+  String get offlineQueued => '排隊中';
+
+  @override
+  String get offlineFailed => '失敗';
+
+  @override
+  String get offlineCancelled => '已取消';
+
+  @override
+  String get offlineQuota => '容量上限';
+
+  @override
+  String get offlineUnlimited => '不限制';
+
+  @override
+  String get offlineUsed => '已佔用空間';
+
+  @override
+  String get offlineRemove => '刪除快取';
 }

@@ -216,4 +216,17 @@
   "dlnaReceiverNameLabel": "公開デバイス名",
   "dlnaReceiverRunningOn": "待ち受けポート",
   "dlnaReceiverStopped": "停止中"
+,
+  "offlineTitle": "オフライン保存",
+  "offlineEmpty": "オフライン保存された動画はまだありません",
+  "offlineDownload": "オフライン保存",
+  "offlineDownloaded": "保存済み",
+  "offlineDownloading": "ダウンロード中",
+  "offlineQueued": "待機中",
+  "offlineFailed": "失敗",
+  "offlineCancelled": "キャンセル",
+  "offlineQuota": "容量上限",
+  "offlineUnlimited": "無制限",
+  "offlineUsed": "使用容量",
+  "offlineRemove": "キャッシュ削除"
 }

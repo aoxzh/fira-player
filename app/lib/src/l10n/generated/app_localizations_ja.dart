@@ -651,4 +651,40 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get dlnaReceiverStopped => '停止中';
+
+  @override
+  String get offlineTitle => 'オフライン保存';
+
+  @override
+  String get offlineEmpty => 'オフライン保存された動画はまだありません';
+
+  @override
+  String get offlineDownload => 'オフライン保存';
+
+  @override
+  String get offlineDownloaded => '保存済み';
+
+  @override
+  String get offlineDownloading => 'ダウンロード中';
+
+  @override
+  String get offlineQueued => '待機中';
+
+  @override
+  String get offlineFailed => '失敗';
+
+  @override
+  String get offlineCancelled => 'キャンセル';
+
+  @override
+  String get offlineQuota => '容量上限';
+
+  @override
+  String get offlineUnlimited => '無制限';
+
+  @override
+  String get offlineUsed => '使用容量';
+
+  @override
+  String get offlineRemove => 'キャッシュ削除';
 }

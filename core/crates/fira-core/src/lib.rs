@@ -10,6 +10,7 @@ pub mod discovery;
 pub mod enrich;
 pub mod media_server;
 pub mod network;
+pub mod offline;
 pub mod source_browse;
 pub mod stream_proxy;
 pub mod sync_engine;
@@ -19,13 +20,15 @@ pub use enrich::{EnrichConfigStatus, EnrichRunStats, CRED_BANGUMI_TOKEN, CRED_TM
 pub use fira_library::{
     CollectionSummary, DuplicateVideoEntry, DuplicateVideoGroup, EnrichApplyPayload,
     EnrichCandidateInput, EnrichCandidateRecord, HealthIssueItem, HealthIssueKind, HealthSummary,
-    IngestStats, Library, MediaItemDetail, SmartCollectionRules, SourceRecord,
+    IngestStats, Library, MediaItemDetail, OfflineDownloadRecord, OfflineStatus,
+    SmartCollectionRules, SourceRecord,
 };
 pub use fira_vfs::ShareInfo;
 pub use network::{
     evaluate_network_away, order_addresses_for_network, NetworkEnvironment, NetworkStatus,
     SETTING_HOME_SSIDS, SETTING_MANUAL_AWAY,
 };
+pub use offline::{OfflineStorageSummary, DEFAULT_OFFLINE_QUOTA_MB, SETTING_OFFLINE_QUOTA_MB};
 pub use source_browse::{SourceListing, SourceVideoEntry};
 pub use stream_proxy::LoopbackStreamProxy;
 pub use sync_engine::{SyncConfig, SyncConfigureInput, SyncReport};
@@ -70,6 +73,7 @@ pub struct FiraCore {
     network_away: Arc<AtomicBool>,
     pub(crate) connect: Arc<connect::ConnectHub>,
     pub(crate) cast: Arc<cast::CastHub>,
+    pub(crate) offline: Arc<offline::OfflineHub>,
 }
 
 impl FiraCore {
@@ -112,6 +116,7 @@ impl FiraCore {
             network_away: Arc::new(AtomicBool::new(manual_away)),
             connect: connect_hub,
             cast: Arc::new(cast::CastHub::new()),
+            offline: Arc::new(offline::OfflineHub::default()),
         })
     }
 
@@ -780,6 +785,50 @@ impl FiraCore {
     /// - `SMB / WebDAV / NFS / SFTP` 网络源签发 `127.0.0.1` 回环 HTTP Range 代理 URL（凭据隔离 + 预读缓冲）；
     /// - `Jellyfin / Emby / Plex` 由回环代理在服务端注入认证头并转发 Range。
     pub async fn resolve_playback(&self, item_id: MediaItemId) -> Result<PlaybackTarget> {
+        let mut detail = self.library.get_media_detail(item_id).await?;
+        if detail.summary.kind == MediaKind::Series {
+            if let Some(next_ep) = detail
+                .episodes
+                .iter()
+                .find(|e| !e.is_watched)
+                .or_else(|| detail.episodes.first())
+            {
+                detail = self.library.get_media_detail(next_ep.id).await?;
+            } else {
+                return Err(FiraError::not_found("series has no playable episodes"));
+            }
+        }
+        // 优先命中本地已完成的离线缓存文件（断网也能直接本地播放）
+        if let Ok(Some(cached)) = self.library.get_offline_download(detail.summary.id).await {
+            if cached.status == OfflineStatus::Completed
+                && !cached.local_path.is_empty()
+                && Path::new(&cached.local_path).exists()
+            {
+                let size_bytes = std::fs::metadata(&cached.local_path)
+                    .map(|m| m.len())
+                    .unwrap_or(cached.bytes_done);
+                return Ok(PlaybackTarget {
+                    item_id: detail.summary.id,
+                    item_uid: detail.summary.uid.0,
+                    title: detail.summary.title,
+                    subtitle: detail.summary.original_title,
+                    uri: cached.local_path,
+                    via_proxy: false,
+                    container: cached.container,
+                    size_bytes,
+                    resume_position_ms: detail.summary.position_ms,
+                    duration_ms: detail.summary.duration_ms,
+                    external_subtitles: Vec::new(),
+                });
+            }
+        }
+        self.resolve_playback_uncached(detail.summary.id).await
+    }
+
+    pub(crate) async fn resolve_playback_uncached(
+        &self,
+        item_id: MediaItemId,
+    ) -> Result<PlaybackTarget> {
         let mut detail = self.library.get_media_detail(item_id).await?;
         // 如果点击的是剧集主条目，自动选择上次看到或第 1 集播放
         if detail.summary.kind == MediaKind::Series {

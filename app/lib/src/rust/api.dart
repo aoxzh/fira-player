@@ -7,8 +7,8 @@ import 'frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `build_temp_source_config`, `cast_kind_str`, `from_cast_device_dto`, `from_media_ref_dto`, `parse_cast_kind`, `parse_control`, `parse_player_state`, `player_state_str`, `to_cast_device_dto`, `to_cast_state_dto`, `to_connect_device_dto`, `to_connect_event_dto`, `to_connect_settings_dto`, `to_local_command_dto`, `to_media_dto`, `to_media_ref_dto`, `to_playback_target_dto`, `to_remote_state_dto`, `to_source_listing_dto`, `to_sync_config_dto`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These functions are ignored because they are not marked as `pub`: `build_temp_source_config`, `cast_kind_str`, `from_cast_device_dto`, `from_media_ref_dto`, `parse_cast_kind`, `parse_control`, `parse_player_state`, `player_state_str`, `to_cast_device_dto`, `to_cast_state_dto`, `to_connect_device_dto`, `to_connect_event_dto`, `to_connect_settings_dto`, `to_local_command_dto`, `to_media_dto`, `to_media_ref_dto`, `to_offline_dto`, `to_playback_target_dto`, `to_remote_state_dto`, `to_source_listing_dto`, `to_sync_config_dto`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 /// 初始化核心（幂等）：打开 SQLite、启动本机 `127.0.0.1` 回环 Range 代理。
 Future<int> initCore({required String dataDir}) =>
@@ -26,6 +26,30 @@ Future<void> setCredential({
 /// 删除凭据。
 Future<void> deleteCredential({required String credentialRef}) =>
     RustLib.instance.api.crateApiDeleteCredential(credentialRef: credentialRef);
+
+/// 列出全部离线缓存任务。
+Future<List<OfflineDownloadDto>> offlineList() =>
+    RustLib.instance.api.crateApiOfflineList();
+
+/// 获取离线缓存空间与任务统计。
+Future<OfflineStorageDto> offlineStorage() =>
+    RustLib.instance.api.crateApiOfflineStorage();
+
+/// 设置离线空间配额（MiB，0 表示不限）。
+Future<OfflineStorageDto> offlineSetQuotaMb({required BigInt quotaMb}) =>
+    RustLib.instance.api.crateApiOfflineSetQuotaMb(quotaMb: quotaMb);
+
+/// 将指定影片加入离线缓存下载队列。
+Future<OfflineDownloadDto> offlineEnqueue({required PlatformInt64 itemId}) =>
+    RustLib.instance.api.crateApiOfflineEnqueue(itemId: itemId);
+
+/// 取消指定离线下载任务。
+Future<void> offlineCancel({required PlatformInt64 itemId}) =>
+    RustLib.instance.api.crateApiOfflineCancel(itemId: itemId);
+
+/// 删除离线缓存记录并移除本地文件。
+Future<void> offlineRemove({required PlatformInt64 itemId}) =>
+    RustLib.instance.api.crateApiOfflineRemove(itemId: itemId);
 
 /// 启动本机 DLNA MediaRenderer 接收端。
 Future<DlnaReceiverStatusDto> dlnaReceiverStart({
@@ -1711,6 +1735,102 @@ class NetworkStatusDto {
           manualAway == other.manualAway &&
           currentSsid == other.currentSsid &&
           homeSsids == other.homeSsids;
+}
+
+/// 离线缓存任务 DTO。
+class OfflineDownloadDto {
+  final PlatformInt64 itemId;
+  final String itemUid;
+  final String title;
+  final String? subtitle;
+  final String container;
+  final String? posterPath;
+  final String localPath;
+  final String status;
+  final BigInt bytesDone;
+  final BigInt bytesTotal;
+  final String? error;
+  final PlatformInt64 updatedAt;
+
+  const OfflineDownloadDto({
+    required this.itemId,
+    required this.itemUid,
+    required this.title,
+    this.subtitle,
+    required this.container,
+    this.posterPath,
+    required this.localPath,
+    required this.status,
+    required this.bytesDone,
+    required this.bytesTotal,
+    this.error,
+    required this.updatedAt,
+  });
+
+  @override
+  int get hashCode =>
+      itemId.hashCode ^
+      itemUid.hashCode ^
+      title.hashCode ^
+      subtitle.hashCode ^
+      container.hashCode ^
+      posterPath.hashCode ^
+      localPath.hashCode ^
+      status.hashCode ^
+      bytesDone.hashCode ^
+      bytesTotal.hashCode ^
+      error.hashCode ^
+      updatedAt.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is OfflineDownloadDto &&
+          runtimeType == other.runtimeType &&
+          itemId == other.itemId &&
+          itemUid == other.itemUid &&
+          title == other.title &&
+          subtitle == other.subtitle &&
+          container == other.container &&
+          posterPath == other.posterPath &&
+          localPath == other.localPath &&
+          status == other.status &&
+          bytesDone == other.bytesDone &&
+          bytesTotal == other.bytesTotal &&
+          error == other.error &&
+          updatedAt == other.updatedAt;
+}
+
+/// 离线缓存存储统计 DTO。
+class OfflineStorageDto {
+  final BigInt usedBytes;
+  final BigInt quotaMb;
+  final BigInt completedCount;
+  final BigInt activeCount;
+
+  const OfflineStorageDto({
+    required this.usedBytes,
+    required this.quotaMb,
+    required this.completedCount,
+    required this.activeCount,
+  });
+
+  @override
+  int get hashCode =>
+      usedBytes.hashCode ^
+      quotaMb.hashCode ^
+      completedCount.hashCode ^
+      activeCount.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is OfflineStorageDto &&
+          runtimeType == other.runtimeType &&
+          usedBytes == other.usedBytes &&
+          quotaMb == other.quotaMb &&
+          completedCount == other.completedCount &&
+          activeCount == other.activeCount;
 }
 
 /// 最终播放目标 DTO（本机路径或 `127.0.0.1` 回环 Range 代理 URL）。

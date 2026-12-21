@@ -39,7 +39,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.13.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 947926490;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -1914314984;
 
 // Section: executor
 
@@ -2217,6 +2217,202 @@ fn wire__crate__api__network_status_impl(
         },
     )
 }
+fn wire__crate__api__offline_cancel_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "offline_cancel",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_item_id = <i64>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, String>((move || {
+                    let output_ok = crate::api::offline_cancel(api_item_id)?;
+                    std::result::Result::Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
+fn wire__crate__api__offline_enqueue_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "offline_enqueue",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_item_id = <i64>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, String>((move || {
+                    let output_ok = crate::api::offline_enqueue(api_item_id)?;
+                    std::result::Result::Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
+fn wire__crate__api__offline_list_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "offline_list",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, String>((move || {
+                    let output_ok = crate::api::offline_list()?;
+                    std::result::Result::Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
+fn wire__crate__api__offline_remove_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "offline_remove",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_item_id = <i64>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, String>((move || {
+                    let output_ok = crate::api::offline_remove(api_item_id)?;
+                    std::result::Result::Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
+fn wire__crate__api__offline_set_quota_mb_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "offline_set_quota_mb",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_quota_mb = <u64>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, String>((move || {
+                    let output_ok = crate::api::offline_set_quota_mb(api_quota_mb)?;
+                    std::result::Result::Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
+fn wire__crate__api__offline_storage_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "offline_storage",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, String>((move || {
+                    let output_ok = crate::api::offline_storage()?;
+                    std::result::Result::Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
 fn wire__crate__api__plex_create_pin_impl(
     port_: flutter_rust_bridge::for_generated::MessagePort,
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
@@ -3582,6 +3778,18 @@ impl SseDecode for Vec<crate::api::MediaStreamDto> {
     }
 }
 
+impl SseDecode for Vec<crate::api::OfflineDownloadDto> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut len_ = <i32>::sse_decode(deserializer);
+        let mut ans_ = Vec::with_capacity(len_ as usize);
+        for idx_ in 0..len_ {
+            ans_.push(<crate::api::OfflineDownloadDto>::sse_decode(deserializer));
+        }
+        return ans_;
+    }
+}
+
 impl SseDecode for Vec<crate::api::PlaybackTargetDto> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -3818,6 +4026,54 @@ impl SseDecode for crate::api::NetworkStatusDto {
             manual_away: var_manualAway,
             current_ssid: var_currentSsid,
             home_ssids: var_homeSsids,
+        };
+    }
+}
+
+impl SseDecode for crate::api::OfflineDownloadDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_itemId = <i64>::sse_decode(deserializer);
+        let mut var_itemUid = <String>::sse_decode(deserializer);
+        let mut var_title = <String>::sse_decode(deserializer);
+        let mut var_subtitle = <Option<String>>::sse_decode(deserializer);
+        let mut var_container = <String>::sse_decode(deserializer);
+        let mut var_posterPath = <Option<String>>::sse_decode(deserializer);
+        let mut var_localPath = <String>::sse_decode(deserializer);
+        let mut var_status = <String>::sse_decode(deserializer);
+        let mut var_bytesDone = <u64>::sse_decode(deserializer);
+        let mut var_bytesTotal = <u64>::sse_decode(deserializer);
+        let mut var_error = <Option<String>>::sse_decode(deserializer);
+        let mut var_updatedAt = <i64>::sse_decode(deserializer);
+        return crate::api::OfflineDownloadDto {
+            item_id: var_itemId,
+            item_uid: var_itemUid,
+            title: var_title,
+            subtitle: var_subtitle,
+            container: var_container,
+            poster_path: var_posterPath,
+            local_path: var_localPath,
+            status: var_status,
+            bytes_done: var_bytesDone,
+            bytes_total: var_bytesTotal,
+            error: var_error,
+            updated_at: var_updatedAt,
+        };
+    }
+}
+
+impl SseDecode for crate::api::OfflineStorageDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_usedBytes = <u64>::sse_decode(deserializer);
+        let mut var_quotaMb = <u64>::sse_decode(deserializer);
+        let mut var_completedCount = <u64>::sse_decode(deserializer);
+        let mut var_activeCount = <u64>::sse_decode(deserializer);
+        return crate::api::OfflineStorageDto {
+            used_bytes: var_usedBytes,
+            quota_mb: var_quotaMb,
+            completed_count: var_completedCount,
+            active_count: var_activeCount,
         };
     }
 }
@@ -4325,28 +4581,34 @@ fn pde_ffi_dispatcher_primary_impl(
         61 => wire__crate__api__network_set_environment_impl(port, ptr, rust_vec_len, data_len),
         62 => wire__crate__api__network_set_preferences_impl(port, ptr, rust_vec_len, data_len),
         63 => wire__crate__api__network_status_impl(port, ptr, rust_vec_len, data_len),
-        64 => wire__crate__api__plex_create_pin_impl(port, ptr, rust_vec_len, data_len),
-        65 => wire__crate__api__plex_discover_resources_impl(port, ptr, rust_vec_len, data_len),
-        66 => wire__crate__api__plex_poll_pin_impl(port, ptr, rust_vec_len, data_len),
-        67 => wire__crate__api__remove_from_collection_impl(port, ptr, rust_vec_len, data_len),
-        68 => wire__crate__api__resolve_enrich_candidate_impl(port, ptr, rust_vec_len, data_len),
-        69 => wire__crate__api__resolve_playback_impl(port, ptr, rust_vec_len, data_len),
-        70 => {
+        64 => wire__crate__api__offline_cancel_impl(port, ptr, rust_vec_len, data_len),
+        65 => wire__crate__api__offline_enqueue_impl(port, ptr, rust_vec_len, data_len),
+        66 => wire__crate__api__offline_list_impl(port, ptr, rust_vec_len, data_len),
+        67 => wire__crate__api__offline_remove_impl(port, ptr, rust_vec_len, data_len),
+        68 => wire__crate__api__offline_set_quota_mb_impl(port, ptr, rust_vec_len, data_len),
+        69 => wire__crate__api__offline_storage_impl(port, ptr, rust_vec_len, data_len),
+        70 => wire__crate__api__plex_create_pin_impl(port, ptr, rust_vec_len, data_len),
+        71 => wire__crate__api__plex_discover_resources_impl(port, ptr, rust_vec_len, data_len),
+        72 => wire__crate__api__plex_poll_pin_impl(port, ptr, rust_vec_len, data_len),
+        73 => wire__crate__api__remove_from_collection_impl(port, ptr, rust_vec_len, data_len),
+        74 => wire__crate__api__resolve_enrich_candidate_impl(port, ptr, rust_vec_len, data_len),
+        75 => wire__crate__api__resolve_playback_impl(port, ptr, rust_vec_len, data_len),
+        76 => {
             wire__crate__api__resolve_remote_file_playback_impl(port, ptr, rust_vec_len, data_len)
         }
-        71 => wire__crate__api__save_watch_progress_impl(port, ptr, rust_vec_len, data_len),
-        72 => wire__crate__api__scan_source_impl(port, ptr, rust_vec_len, data_len),
-        73 => wire__crate__api__search_media_impl(port, ptr, rust_vec_len, data_len),
-        74 => wire__crate__api__server_login_impl(port, ptr, rust_vec_len, data_len),
-        75 => wire__crate__api__set_bangumi_token_impl(port, ptr, rust_vec_len, data_len),
-        76 => wire__crate__api__set_credential_impl(port, ptr, rust_vec_len, data_len),
-        77 => wire__crate__api__set_favorite_impl(port, ptr, rust_vec_len, data_len),
-        78 => wire__crate__api__set_setting_impl(port, ptr, rust_vec_len, data_len),
-        79 => wire__crate__api__set_tmdb_api_key_impl(port, ptr, rust_vec_len, data_len),
-        80 => wire__crate__api__sync_now_impl(port, ptr, rust_vec_len, data_len),
-        81 => wire__crate__api__test_source_impl(port, ptr, rust_vec_len, data_len),
-        82 => wire__crate__api__update_collection_impl(port, ptr, rust_vec_len, data_len),
-        83 => wire__crate__api__update_source_impl(port, ptr, rust_vec_len, data_len),
+        77 => wire__crate__api__save_watch_progress_impl(port, ptr, rust_vec_len, data_len),
+        78 => wire__crate__api__scan_source_impl(port, ptr, rust_vec_len, data_len),
+        79 => wire__crate__api__search_media_impl(port, ptr, rust_vec_len, data_len),
+        80 => wire__crate__api__server_login_impl(port, ptr, rust_vec_len, data_len),
+        81 => wire__crate__api__set_bangumi_token_impl(port, ptr, rust_vec_len, data_len),
+        82 => wire__crate__api__set_credential_impl(port, ptr, rust_vec_len, data_len),
+        83 => wire__crate__api__set_favorite_impl(port, ptr, rust_vec_len, data_len),
+        84 => wire__crate__api__set_setting_impl(port, ptr, rust_vec_len, data_len),
+        85 => wire__crate__api__set_tmdb_api_key_impl(port, ptr, rust_vec_len, data_len),
+        86 => wire__crate__api__sync_now_impl(port, ptr, rust_vec_len, data_len),
+        87 => wire__crate__api__test_source_impl(port, ptr, rust_vec_len, data_len),
+        88 => wire__crate__api__update_collection_impl(port, ptr, rust_vec_len, data_len),
+        89 => wire__crate__api__update_source_impl(port, ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }
@@ -4954,6 +5216,57 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::NetworkStatusDto>
     for crate::api::NetworkStatusDto
 {
     fn into_into_dart(self) -> crate::api::NetworkStatusDto {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::OfflineDownloadDto {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.item_id.into_into_dart().into_dart(),
+            self.item_uid.into_into_dart().into_dart(),
+            self.title.into_into_dart().into_dart(),
+            self.subtitle.into_into_dart().into_dart(),
+            self.container.into_into_dart().into_dart(),
+            self.poster_path.into_into_dart().into_dart(),
+            self.local_path.into_into_dart().into_dart(),
+            self.status.into_into_dart().into_dart(),
+            self.bytes_done.into_into_dart().into_dart(),
+            self.bytes_total.into_into_dart().into_dart(),
+            self.error.into_into_dart().into_dart(),
+            self.updated_at.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::OfflineDownloadDto
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::OfflineDownloadDto>
+    for crate::api::OfflineDownloadDto
+{
+    fn into_into_dart(self) -> crate::api::OfflineDownloadDto {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::OfflineStorageDto {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.used_bytes.into_into_dart().into_dart(),
+            self.quota_mb.into_into_dart().into_dart(),
+            self.completed_count.into_into_dart().into_dart(),
+            self.active_count.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::api::OfflineStorageDto {}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::OfflineStorageDto>
+    for crate::api::OfflineStorageDto
+{
+    fn into_into_dart(self) -> crate::api::OfflineStorageDto {
         self
     }
 }
@@ -5687,6 +6000,16 @@ impl SseEncode for Vec<crate::api::MediaStreamDto> {
     }
 }
 
+impl SseEncode for Vec<crate::api::OfflineDownloadDto> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(self.len() as _, serializer);
+        for item in self {
+            <crate::api::OfflineDownloadDto>::sse_encode(item, serializer);
+        }
+    }
+}
+
 impl SseEncode for Vec<crate::api::PlaybackTargetDto> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -5844,6 +6167,34 @@ impl SseEncode for crate::api::NetworkStatusDto {
         <bool>::sse_encode(self.manual_away, serializer);
         <Option<String>>::sse_encode(self.current_ssid, serializer);
         <String>::sse_encode(self.home_ssids, serializer);
+    }
+}
+
+impl SseEncode for crate::api::OfflineDownloadDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i64>::sse_encode(self.item_id, serializer);
+        <String>::sse_encode(self.item_uid, serializer);
+        <String>::sse_encode(self.title, serializer);
+        <Option<String>>::sse_encode(self.subtitle, serializer);
+        <String>::sse_encode(self.container, serializer);
+        <Option<String>>::sse_encode(self.poster_path, serializer);
+        <String>::sse_encode(self.local_path, serializer);
+        <String>::sse_encode(self.status, serializer);
+        <u64>::sse_encode(self.bytes_done, serializer);
+        <u64>::sse_encode(self.bytes_total, serializer);
+        <Option<String>>::sse_encode(self.error, serializer);
+        <i64>::sse_encode(self.updated_at, serializer);
+    }
+}
+
+impl SseEncode for crate::api::OfflineStorageDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <u64>::sse_encode(self.used_bytes, serializer);
+        <u64>::sse_encode(self.quota_mb, serializer);
+        <u64>::sse_encode(self.completed_count, serializer);
+        <u64>::sse_encode(self.active_count, serializer);
     }
 }
 

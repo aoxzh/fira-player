@@ -216,4 +216,17 @@
   "dlnaReceiverNameLabel": "Broadcast device name",
   "dlnaReceiverRunningOn": "Listening on port",
   "dlnaReceiverStopped": "Stopped"
+,
+  "offlineTitle": "Offline Downloads",
+  "offlineEmpty": "No offline downloads yet",
+  "offlineDownload": "Download",
+  "offlineDownloaded": "Cached",
+  "offlineDownloading": "Downloading",
+  "offlineQueued": "Queued",
+  "offlineFailed": "Failed",
+  "offlineCancelled": "Cancelled",
+  "offlineQuota": "Storage quota",
+  "offlineUnlimited": "Unlimited",
+  "offlineUsed": "Offline cache used",
+  "offlineRemove": "Delete cache"
 }

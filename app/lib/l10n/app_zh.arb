@@ -216,4 +216,17 @@
   "dlnaReceiverNameLabel": "局域网广播名称",
   "dlnaReceiverRunningOn": "监听端口",
   "dlnaReceiverStopped": "已停止"
+,
+  "offlineTitle": "离线缓存",
+  "offlineEmpty": "还没有离线缓存影片",
+  "offlineDownload": "离线缓存",
+  "offlineDownloaded": "已缓存",
+  "offlineDownloading": "下载中",
+  "offlineQueued": "排队中",
+  "offlineFailed": "失败",
+  "offlineCancelled": "已取消",
+  "offlineQuota": "容量上限",
+  "offlineUnlimited": "不限制",
+  "offlineUsed": "已占用空间",
+  "offlineRemove": "删除缓存"
 }

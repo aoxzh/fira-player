@@ -412,6 +412,31 @@ class _MediaDetailPageState extends ConsumerState<MediaDetailPage> {
           ),
         if (primaryPlayItem.id > 0)
           secondaryBtn(
+            Icons.download_for_offline_outlined,
+            FiraPalette.darkFlameGold,
+            l10n.offlineDownload,
+            () async {
+              try {
+                await ref
+                    .read(firaCoreProvider)
+                    .offlineEnqueue(primaryPlayItem.id);
+                ref.read(libraryRefreshTickProvider.notifier).bump();
+                if (mounted) {
+                  ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+                    SnackBar(content: Text(l10n.offlineDownloading)),
+                  );
+                }
+              } catch (e) {
+                if (mounted) {
+                  ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+                    SnackBar(content: Text('$e')),
+                  );
+                }
+              }
+            },
+          ),
+        if (primaryPlayItem.id > 0)
+          secondaryBtn(
             Icons.cast_rounded,
             FiraPalette.darkCinemaCyan,
             l10n.castActionLabel,
