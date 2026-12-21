@@ -118,6 +118,144 @@ class FiraSourceListing {
 }
 
 /// 局域网发现的 NAS 服务。
+class FiraHealthSummary {
+  const FiraHealthSummary({
+    this.totalItems = 0,
+    this.duplicateGroupCount = 0,
+    this.missingPosterCount = 0,
+    this.unmatchedMetadataCount = 0,
+    this.missingFileCount = 0,
+  });
+
+  final int totalItems;
+  final int duplicateGroupCount;
+  final int missingPosterCount;
+  final int unmatchedMetadataCount;
+  final int missingFileCount;
+
+  factory FiraHealthSummary.fromDto(rust_api.HealthSummaryDto dto) =>
+      FiraHealthSummary(
+        totalItems: dto.totalItems.toInt(),
+        duplicateGroupCount: dto.duplicateGroupCount.toInt(),
+        missingPosterCount: dto.missingPosterCount.toInt(),
+        unmatchedMetadataCount: dto.unmatchedMetadataCount.toInt(),
+        missingFileCount: dto.missingFileCount.toInt(),
+      );
+}
+
+class FiraDuplicateVideoEntry {
+  const FiraDuplicateVideoEntry({
+    required this.itemId,
+    required this.fileId,
+    required this.sourceId,
+    required this.sourceName,
+    required this.title,
+    required this.path,
+    required this.container,
+    this.resolutionBadge,
+    this.hdrBadge,
+    this.videoCodec,
+    required this.sizeBytes,
+    required this.durationMs,
+    required this.qualityScore,
+    required this.suggestedKeep,
+  });
+
+  final int itemId;
+  final int fileId;
+  final int sourceId;
+  final String sourceName;
+  final String title;
+  final String path;
+  final String container;
+  final String? resolutionBadge;
+  final String? hdrBadge;
+  final String? videoCodec;
+  final int sizeBytes;
+  final int durationMs;
+  final int qualityScore;
+  final bool suggestedKeep;
+
+  factory FiraDuplicateVideoEntry.fromDto(
+    rust_api.DuplicateVideoEntryDto dto,
+  ) => FiraDuplicateVideoEntry(
+    itemId: dto.itemId,
+    fileId: dto.fileId,
+    sourceId: dto.sourceId,
+    sourceName: dto.sourceName,
+    title: dto.title,
+    path: dto.path,
+    container: dto.container,
+    resolutionBadge: dto.resolutionBadge,
+    hdrBadge: dto.hdrBadge,
+    videoCodec: dto.videoCodec,
+    sizeBytes: dto.sizeBytes.toInt(),
+    durationMs: dto.durationMs.toInt(),
+    qualityScore: dto.qualityScore,
+    suggestedKeep: dto.suggestedKeep,
+  );
+}
+
+class FiraDuplicateVideoGroup {
+  const FiraDuplicateVideoGroup({
+    required this.key,
+    required this.title,
+    this.year,
+    required this.keepFileId,
+    required this.entries,
+  });
+
+  final String key;
+  final String title;
+  final int? year;
+  final int keepFileId;
+  final List<FiraDuplicateVideoEntry> entries;
+
+  factory FiraDuplicateVideoGroup.fromDto(
+    rust_api.DuplicateVideoGroupDto dto,
+  ) => FiraDuplicateVideoGroup(
+    key: dto.key,
+    title: dto.title,
+    year: dto.year,
+    keepFileId: dto.keepFileId,
+    entries: dto.entries.map(FiraDuplicateVideoEntry.fromDto).toList(),
+  );
+}
+
+class FiraHealthIssueItem {
+  const FiraHealthIssueItem({
+    required this.kind,
+    required this.itemId,
+    this.fileId,
+    this.sourceId,
+    required this.title,
+    this.year,
+    required this.path,
+    required this.detail,
+  });
+
+  final String kind;
+  final int itemId;
+  final int? fileId;
+  final int? sourceId;
+  final String title;
+  final int? year;
+  final String path;
+  final String detail;
+
+  factory FiraHealthIssueItem.fromDto(rust_api.HealthIssueItemDto dto) =>
+      FiraHealthIssueItem(
+        kind: dto.kind,
+        itemId: dto.itemId,
+        fileId: dto.fileId,
+        sourceId: dto.sourceId,
+        title: dto.title,
+        year: dto.year,
+        path: dto.path,
+        detail: dto.detail,
+      );
+}
+
 class FiraNetworkStatus {
   const FiraNetworkStatus({
     required this.isAway,
@@ -1336,6 +1474,48 @@ class FiraCoreService {
     return (stats.added.toInt(), stats.updated.toInt());
   }
 
+  Future<FiraHealthSummary> healthSummary() async {
+    await ensureInitialized();
+    if (!_nativeAvailable) return const FiraHealthSummary();
+    return FiraHealthSummary.fromDto(await rust_api.healthSummary());
+  }
+
+  Future<List<FiraDuplicateVideoGroup>> healthDuplicates() async {
+    await ensureInitialized();
+    if (!_nativeAvailable) return const [];
+    final list = await rust_api.healthDuplicates();
+    return list.map(FiraDuplicateVideoGroup.fromDto).toList();
+  }
+
+  Future<List<FiraHealthIssueItem>> healthIssues(
+    String kind, {
+    int limit = 200,
+  }) async {
+    await ensureInitialized();
+    if (!_nativeAvailable) return const [];
+    final list = await rust_api.healthIssues(kind: kind, limit: limit);
+    return list.map(FiraHealthIssueItem.fromDto).toList();
+  }
+
+  Future<bool> healthRemoveFile({
+    required int fileId,
+    bool deleteFromDisk = false,
+  }) async {
+    await ensureInitialized();
+    if (!_nativeAvailable) return false;
+    return rust_api.healthRemoveFile(
+      fileId: fileId,
+      deleteFromDisk: deleteFromDisk,
+    );
+  }
+
+  Future<int> healthPruneMissing() async {
+    await ensureInitialized();
+    if (!_nativeAvailable) return 0;
+    final removed = await rust_api.healthPruneMissing();
+    return removed.toInt();
+  }
+
   Future<FiraNetworkStatus> networkStatus() async {
     await ensureInitialized();
     if (!_nativeAvailable) {
@@ -1857,6 +2037,23 @@ class LibraryRefreshTickNotifier extends Notifier<int> {
 
   void bump() => state++;
 }
+
+final healthSummaryProvider = FutureProvider<FiraHealthSummary>((ref) async {
+  ref.watch(libraryRefreshTickProvider);
+  return ref.read(firaCoreProvider).healthSummary();
+});
+
+final healthDuplicatesProvider =
+    FutureProvider<List<FiraDuplicateVideoGroup>>((ref) async {
+      ref.watch(libraryRefreshTickProvider);
+      return ref.read(firaCoreProvider).healthDuplicates();
+    });
+
+final healthIssuesProvider =
+    FutureProvider.family<List<FiraHealthIssueItem>, String>((ref, kind) async {
+      ref.watch(libraryRefreshTickProvider);
+      return ref.read(firaCoreProvider).healthIssues(kind);
+    });
 
 final networkStatusProvider = FutureProvider<FiraNetworkStatus>((ref) async {
   ref.watch(libraryRefreshTickProvider);

@@ -535,6 +535,45 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get networkScanNone => '暂未发现局域网 NAS';
+
+  @override
+  String get healthTitle => '媒体库健康检查';
+
+  @override
+  String get healthDuplicates => '重复片源';
+
+  @override
+  String get healthMissingPosters => '缺失海报';
+
+  @override
+  String get healthUnmatched => '未匹配元数据';
+
+  @override
+  String get healthMissingFiles => '失效文件';
+
+  @override
+  String get healthRecommendedKeep => '推荐保留';
+
+  @override
+  String get healthRemoveEntry => '移出资料库';
+
+  @override
+  String get healthDeleteFile => '删除文件';
+
+  @override
+  String get healthDeleteConfirmTitle => '删除源文件？';
+
+  @override
+  String get healthDeleteConfirmBody => '将从本地磁盘或 NAS 共享中永久删除该视频文件。';
+
+  @override
+  String get healthPruneMissing => '清理失效记录';
+
+  @override
+  String get healthAllGood => '媒体库非常健康，暂无异常';
+
+  @override
+  String get healthEnrichItem => '刮削';
 }
 
 /// The translations for Chinese, as used in Taiwan (`zh_TW`).
@@ -1067,4 +1106,43 @@ class AppLocalizationsZhTw extends AppLocalizationsZh {
 
   @override
   String get networkScanNone => '暫未發現區網 NAS';
+
+  @override
+  String get healthTitle => '媒體庫健康檢查';
+
+  @override
+  String get healthDuplicates => '重複片源';
+
+  @override
+  String get healthMissingPosters => '缺少海報';
+
+  @override
+  String get healthUnmatched => '未配對中繼資料';
+
+  @override
+  String get healthMissingFiles => '失效檔案';
+
+  @override
+  String get healthRecommendedKeep => '建議保留';
+
+  @override
+  String get healthRemoveEntry => '移出資料庫';
+
+  @override
+  String get healthDeleteFile => '刪除檔案';
+
+  @override
+  String get healthDeleteConfirmTitle => '刪除來源檔案？';
+
+  @override
+  String get healthDeleteConfirmBody => '將從本機磁碟或 NAS 共用中永久刪除此影片檔案。';
+
+  @override
+  String get healthPruneMissing => '清理失效紀錄';
+
+  @override
+  String get healthAllGood => '媒體庫非常健康，目前沒有異常';
+
+  @override
+  String get healthEnrichItem => '刮削';
 }

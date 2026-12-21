@@ -17,7 +17,8 @@ pub mod sync_engine;
 pub use discovery::{DiscoveredKind, DiscoveredService, DiscoveryProtocol};
 pub use enrich::{EnrichConfigStatus, EnrichRunStats, CRED_BANGUMI_TOKEN, CRED_TMDB_API_KEY};
 pub use fira_library::{
-    EnrichApplyPayload, EnrichCandidateInput, EnrichCandidateRecord, IngestStats, Library,
+    DuplicateVideoEntry, DuplicateVideoGroup, EnrichApplyPayload, EnrichCandidateInput,
+    EnrichCandidateRecord, HealthIssueItem, HealthIssueKind, HealthSummary, IngestStats, Library,
     MediaItemDetail, SourceRecord,
 };
 pub use fira_vfs::ShareInfo;
@@ -459,6 +460,58 @@ impl FiraCore {
             duration_ms: 0,
             external_subtitles: Vec::new(),
         })
+    }
+
+    /// 获取媒体库健康总览。
+    pub async fn health_summary(&self) -> Result<HealthSummary> {
+        self.library.health_summary().await
+    }
+
+    /// 列出重复影片分组。
+    pub async fn health_duplicates(&self) -> Result<Vec<DuplicateVideoGroup>> {
+        self.library.health_duplicates().await
+    }
+
+    /// 按类型列出库健康问题条目。
+    pub async fn health_issues(
+        &self,
+        kind: HealthIssueKind,
+        limit: u32,
+    ) -> Result<Vec<HealthIssueItem>> {
+        self.library.health_issues(kind, limit).await
+    }
+
+    /// 删除重复影片文件（可选同时从磁盘/NAS 删除源文件）。
+    pub async fn health_remove_file(&self, file_id: i64, delete_from_disk: bool) -> Result<bool> {
+        if delete_from_disk {
+            if let Some(fref) = self.library.get_media_file_ref(file_id).await? {
+                let source = self.library.get_source(fref.source_id).await?;
+                if source.config.kind.is_filesystem() {
+                    let vfs = self.vfs_for_source(&source.config)?;
+                    if let Some(vpath) = VfsPath::parse(&fref.path) {
+                        vfs.delete_file(&vpath).await?;
+                    }
+                }
+            }
+        }
+        let removed = self.library.remove_media_file(file_id).await?;
+        if removed {
+            let _ = self.events.send(CoreEvent::LibraryChanged {
+                scope: LibraryScope::Catalog,
+            });
+        }
+        Ok(removed)
+    }
+
+    /// 清理所有失效的本地文件记录与孤立条目。
+    pub async fn health_prune_missing(&self) -> Result<u64> {
+        let removed = self.library.prune_missing_files().await?;
+        if removed > 0 {
+            let _ = self.events.send(CoreEvent::LibraryChanged {
+                scope: LibraryScope::Catalog,
+            });
+        }
+        Ok(removed)
     }
 
     /// 删除媒体源并释放其 VFS 缓存。

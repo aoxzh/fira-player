@@ -6,6 +6,7 @@
 
 pub mod db;
 pub mod enrich;
+pub mod library_health;
 pub mod migrations;
 pub mod normalize;
 pub mod server_ingest;
@@ -13,6 +14,10 @@ pub mod sync_store;
 
 pub use db::Library;
 pub use enrich::*;
+pub use library_health::{
+    DuplicateVideoEntry, DuplicateVideoGroup, HealthIssueItem, HealthIssueKind, HealthSummary,
+    MediaFileRef,
+};
 pub use server_ingest::ServerMediaEntry;
 pub use sync_store::{is_local_only_setting, SyncApplySummary};
 

@@ -89,6 +89,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   DiscoveredServiceDto dco_decode_discovered_service_dto(dynamic raw);
 
   @protected
+  DuplicateVideoEntryDto dco_decode_duplicate_video_entry_dto(dynamic raw);
+
+  @protected
+  DuplicateVideoGroupDto dco_decode_duplicate_video_group_dto(dynamic raw);
+
+  @protected
   EnrichCandidateDto dco_decode_enrich_candidate_dto(dynamic raw);
 
   @protected
@@ -105,6 +111,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   FileRefDto dco_decode_file_ref_dto(dynamic raw);
+
+  @protected
+  HealthIssueItemDto dco_decode_health_issue_item_dto(dynamic raw);
+
+  @protected
+  HealthSummaryDto dco_decode_health_summary_dto(dynamic raw);
 
   @protected
   int dco_decode_i_32(dynamic raw);
@@ -130,6 +142,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  List<DuplicateVideoEntryDto> dco_decode_list_duplicate_video_entry_dto(
+    dynamic raw,
+  );
+
+  @protected
+  List<DuplicateVideoGroupDto> dco_decode_list_duplicate_video_group_dto(
+    dynamic raw,
+  );
+
+  @protected
   List<EnrichCandidateDto> dco_decode_list_enrich_candidate_dto(dynamic raw);
 
   @protected
@@ -137,6 +159,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<FileRefDto> dco_decode_list_file_ref_dto(dynamic raw);
+
+  @protected
+  List<HealthIssueItemDto> dco_decode_list_health_issue_item_dto(dynamic raw);
 
   @protected
   List<LocalCommandDto> dco_decode_list_local_command_dto(dynamic raw);
@@ -365,6 +390,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  DuplicateVideoEntryDto sse_decode_duplicate_video_entry_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  DuplicateVideoGroupDto sse_decode_duplicate_video_group_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   EnrichCandidateDto sse_decode_enrich_candidate_dto(
     SseDeserializer deserializer,
   );
@@ -387,6 +422,14 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   FileRefDto sse_decode_file_ref_dto(SseDeserializer deserializer);
+
+  @protected
+  HealthIssueItemDto sse_decode_health_issue_item_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  HealthSummaryDto sse_decode_health_summary_dto(SseDeserializer deserializer);
 
   @protected
   int sse_decode_i_32(SseDeserializer deserializer);
@@ -418,6 +461,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  List<DuplicateVideoEntryDto> sse_decode_list_duplicate_video_entry_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<DuplicateVideoGroupDto> sse_decode_list_duplicate_video_group_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   List<EnrichCandidateDto> sse_decode_list_enrich_candidate_dto(
     SseDeserializer deserializer,
   );
@@ -429,6 +482,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<FileRefDto> sse_decode_list_file_ref_dto(SseDeserializer deserializer);
+
+  @protected
+  List<HealthIssueItemDto> sse_decode_list_health_issue_item_dto(
+    SseDeserializer deserializer,
+  );
 
   @protected
   List<LocalCommandDto> sse_decode_list_local_command_dto(
@@ -697,6 +755,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_duplicate_video_entry_dto(
+    DuplicateVideoEntryDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_duplicate_video_group_dto(
+    DuplicateVideoGroupDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_enrich_candidate_dto(
     EnrichCandidateDto self,
     SseSerializer serializer,
@@ -725,6 +795,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_file_ref_dto(FileRefDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_health_issue_item_dto(
+    HealthIssueItemDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_health_summary_dto(
+    HealthSummaryDto self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_i_32(int self, SseSerializer serializer);
@@ -760,6 +842,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_duplicate_video_entry_dto(
+    List<DuplicateVideoEntryDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_duplicate_video_group_dto(
+    List<DuplicateVideoGroupDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_enrich_candidate_dto(
     List<EnrichCandidateDto> self,
     SseSerializer serializer,
@@ -774,6 +868,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_list_file_ref_dto(
     List<FileRefDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_health_issue_item_dto(
+    List<HealthIssueItemDto> self,
     SseSerializer serializer,
   );
 

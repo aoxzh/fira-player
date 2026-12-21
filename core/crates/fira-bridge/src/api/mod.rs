@@ -54,6 +54,58 @@ pub struct SourceListingDto {
     pub imported_folders: Vec<String>,
 }
 
+/// 媒体库健康总览 DTO。
+#[derive(Debug, Clone)]
+pub struct HealthSummaryDto {
+    pub total_items: u64,
+    pub duplicate_group_count: u64,
+    pub missing_poster_count: u64,
+    pub unmatched_metadata_count: u64,
+    pub missing_file_count: u64,
+}
+
+/// 重复影片版本 DTO。
+#[derive(Debug, Clone)]
+pub struct DuplicateVideoEntryDto {
+    pub item_id: i64,
+    pub file_id: i64,
+    pub source_id: i64,
+    pub source_name: String,
+    pub title: String,
+    pub path: String,
+    pub container: String,
+    pub resolution_badge: Option<String>,
+    pub hdr_badge: Option<String>,
+    pub video_codec: Option<String>,
+    pub size_bytes: u64,
+    pub duration_ms: u64,
+    pub quality_score: i64,
+    pub suggested_keep: bool,
+}
+
+/// 重复影片分组 DTO。
+#[derive(Debug, Clone)]
+pub struct DuplicateVideoGroupDto {
+    pub key: String,
+    pub title: String,
+    pub year: Option<i32>,
+    pub keep_file_id: i64,
+    pub entries: Vec<DuplicateVideoEntryDto>,
+}
+
+/// 媒体库健康问题条目 DTO。
+#[derive(Debug, Clone)]
+pub struct HealthIssueItemDto {
+    pub kind: String,
+    pub item_id: i64,
+    pub file_id: Option<i64>,
+    pub source_id: Option<i64>,
+    pub title: String,
+    pub year: Option<i32>,
+    pub path: String,
+    pub detail: String,
+}
+
 /// Home / Away 网络故障转移状态。
 #[derive(Debug, Clone)]
 pub struct NetworkStatusDto {
@@ -440,6 +492,120 @@ pub fn delete_credential(credential_ref: String) -> std::result::Result<(), Stri
     let st = state().map_err(|e| e.to_string())?;
     st.credentials
         .delete(&credential_ref)
+        .map_err(|e| e.to_string())
+}
+
+/// 获取媒体库健康总览。
+#[frb]
+pub fn health_summary() -> std::result::Result<HealthSummaryDto, String> {
+    let st = state().map_err(|e| e.to_string())?;
+    let s = st
+        .runtime
+        .block_on(st.core.health_summary())
+        .map_err(|e| e.to_string())?;
+    Ok(HealthSummaryDto {
+        total_items: s.total_items,
+        duplicate_group_count: s.duplicate_group_count,
+        missing_poster_count: s.missing_poster_count,
+        unmatched_metadata_count: s.unmatched_metadata_count,
+        missing_file_count: s.missing_file_count,
+    })
+}
+
+/// 列出重复影片分组。
+#[frb]
+pub fn health_duplicates() -> std::result::Result<Vec<DuplicateVideoGroupDto>, String> {
+    let st = state().map_err(|e| e.to_string())?;
+    let groups = st
+        .runtime
+        .block_on(st.core.health_duplicates())
+        .map_err(|e| e.to_string())?;
+    Ok(groups
+        .into_iter()
+        .map(|g| DuplicateVideoGroupDto {
+            key: g.key,
+            title: g.title,
+            year: g.year,
+            keep_file_id: g.keep_file_id,
+            entries: g
+                .entries
+                .into_iter()
+                .map(|e| DuplicateVideoEntryDto {
+                    item_id: e.item_id.0,
+                    file_id: e.file_id,
+                    source_id: e.source_id.0,
+                    source_name: e.source_name,
+                    title: e.title,
+                    path: e.path,
+                    container: e.container,
+                    resolution_badge: e.resolution_badge,
+                    hdr_badge: e.hdr_badge,
+                    video_codec: e.video_codec,
+                    size_bytes: e.size_bytes,
+                    duration_ms: e.duration_ms,
+                    quality_score: e.quality_score,
+                    suggested_keep: e.suggested_keep,
+                })
+                .collect(),
+        })
+        .collect())
+}
+
+/// 按类型列出库健康问题（missing_poster / unmatched_metadata / missing_file）。
+#[frb]
+pub fn health_issues(
+    kind: String,
+    limit: u32,
+) -> std::result::Result<Vec<HealthIssueItemDto>, String> {
+    let st = state().map_err(|e| e.to_string())?;
+    let parsed = match kind.trim().to_ascii_lowercase().as_str() {
+        "missing_poster" => fira_core::HealthIssueKind::MissingPoster,
+        "unmatched_metadata" => fira_core::HealthIssueKind::UnmatchedMetadata,
+        "missing_file" => fira_core::HealthIssueKind::MissingFile,
+        other => return Err(format!("unknown health issue kind: {other}")),
+    };
+    let items = st
+        .runtime
+        .block_on(st.core.health_issues(parsed, limit))
+        .map_err(|e| e.to_string())?;
+    Ok(items
+        .into_iter()
+        .map(|i| HealthIssueItemDto {
+            kind: match i.kind {
+                fira_core::HealthIssueKind::MissingPoster => "missing_poster",
+                fira_core::HealthIssueKind::UnmatchedMetadata => "unmatched_metadata",
+                fira_core::HealthIssueKind::MissingFile => "missing_file",
+            }
+            .to_string(),
+            item_id: i.item_id.0,
+            file_id: i.file_id,
+            source_id: i.source_id.map(|s| s.0),
+            title: i.title,
+            year: i.year,
+            path: i.path,
+            detail: i.detail,
+        })
+        .collect())
+}
+
+/// 从资料库移除指定文件记录（可选同步删除磁盘/NAS 文件）。
+#[frb]
+pub fn health_remove_file(
+    file_id: i64,
+    delete_from_disk: bool,
+) -> std::result::Result<bool, String> {
+    let st = state().map_err(|e| e.to_string())?;
+    st.runtime
+        .block_on(st.core.health_remove_file(file_id, delete_from_disk))
+        .map_err(|e| e.to_string())
+}
+
+/// 清理所有失效本地文件记录与孤立条目。
+#[frb]
+pub fn health_prune_missing() -> std::result::Result<u64, String> {
+    let st = state().map_err(|e| e.to_string())?;
+    st.runtime
+        .block_on(st.core.health_prune_missing())
         .map_err(|e| e.to_string())
 }
 

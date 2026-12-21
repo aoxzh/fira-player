@@ -1144,6 +1144,84 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'No LAN NAS found yet'**
   String get networkScanNone;
+
+  /// No description provided for @healthTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Library Health'**
+  String get healthTitle;
+
+  /// No description provided for @healthDuplicates.
+  ///
+  /// In en, this message translates to:
+  /// **'Duplicates'**
+  String get healthDuplicates;
+
+  /// No description provided for @healthMissingPosters.
+  ///
+  /// In en, this message translates to:
+  /// **'Missing posters'**
+  String get healthMissingPosters;
+
+  /// No description provided for @healthUnmatched.
+  ///
+  /// In en, this message translates to:
+  /// **'Unmatched'**
+  String get healthUnmatched;
+
+  /// No description provided for @healthMissingFiles.
+  ///
+  /// In en, this message translates to:
+  /// **'Missing files'**
+  String get healthMissingFiles;
+
+  /// No description provided for @healthRecommendedKeep.
+  ///
+  /// In en, this message translates to:
+  /// **'Keep'**
+  String get healthRecommendedKeep;
+
+  /// No description provided for @healthRemoveEntry.
+  ///
+  /// In en, this message translates to:
+  /// **'Remove'**
+  String get healthRemoveEntry;
+
+  /// No description provided for @healthDeleteFile.
+  ///
+  /// In en, this message translates to:
+  /// **'Delete file'**
+  String get healthDeleteFile;
+
+  /// No description provided for @healthDeleteConfirmTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Delete video file?'**
+  String get healthDeleteConfirmTitle;
+
+  /// No description provided for @healthDeleteConfirmBody.
+  ///
+  /// In en, this message translates to:
+  /// **'This permanently deletes the file from your disk or NAS share.'**
+  String get healthDeleteConfirmBody;
+
+  /// No description provided for @healthPruneMissing.
+  ///
+  /// In en, this message translates to:
+  /// **'Clean up missing'**
+  String get healthPruneMissing;
+
+  /// No description provided for @healthAllGood.
+  ///
+  /// In en, this message translates to:
+  /// **'Everything looks clean!'**
+  String get healthAllGood;
+
+  /// No description provided for @healthEnrichItem.
+  ///
+  /// In en, this message translates to:
+  /// **'Enrich'**
+  String get healthEnrichItem;
 }
 
 class _AppLocalizationsDelegate

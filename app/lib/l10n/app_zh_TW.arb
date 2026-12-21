@@ -176,4 +176,18 @@
   "networkHomeSsidsHint": "逗號分隔（如 Home5G, Home2.4G）",
   "networkScanLan": "掃描區網 NAS",
   "networkScanNone": "暫未發現區網 NAS"
+,
+  "healthTitle": "媒體庫健康檢查",
+  "healthDuplicates": "重複片源",
+  "healthMissingPosters": "缺少海報",
+  "healthUnmatched": "未配對中繼資料",
+  "healthMissingFiles": "失效檔案",
+  "healthRecommendedKeep": "建議保留",
+  "healthRemoveEntry": "移出資料庫",
+  "healthDeleteFile": "刪除檔案",
+  "healthDeleteConfirmTitle": "刪除來源檔案？",
+  "healthDeleteConfirmBody": "將從本機磁碟或 NAS 共用中永久刪除此影片檔案。",
+  "healthPruneMissing": "清理失效紀錄",
+  "healthAllGood": "媒體庫非常健康，目前沒有異常",
+  "healthEnrichItem": "刮削"
 }

@@ -176,4 +176,18 @@
   "networkHomeSsidsHint": "逗号分隔（如 Home5G, Home2.4G）",
   "networkScanLan": "扫描局域网 NAS",
   "networkScanNone": "暂未发现局域网 NAS"
+,
+  "healthTitle": "媒体库健康检查",
+  "healthDuplicates": "重复片源",
+  "healthMissingPosters": "缺失海报",
+  "healthUnmatched": "未匹配元数据",
+  "healthMissingFiles": "失效文件",
+  "healthRecommendedKeep": "推荐保留",
+  "healthRemoveEntry": "移出资料库",
+  "healthDeleteFile": "删除文件",
+  "healthDeleteConfirmTitle": "删除源文件？",
+  "healthDeleteConfirmBody": "将从本地磁盘或 NAS 共享中永久删除该视频文件。",
+  "healthPruneMissing": "清理失效记录",
+  "healthAllGood": "媒体库非常健康，暂无异常",
+  "healthEnrichItem": "刮削"
 }

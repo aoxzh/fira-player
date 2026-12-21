@@ -539,4 +539,43 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get networkScanNone => 'LAN 内に NAS が見つかりません';
+
+  @override
+  String get healthTitle => 'ライブラリ診断';
+
+  @override
+  String get healthDuplicates => '重複ファイル';
+
+  @override
+  String get healthMissingPosters => 'ポスター未設定';
+
+  @override
+  String get healthUnmatched => 'メタデータ未一致';
+
+  @override
+  String get healthMissingFiles => '欠損ファイル';
+
+  @override
+  String get healthRecommendedKeep => '保持推奨';
+
+  @override
+  String get healthRemoveEntry => 'ライブラリから削除';
+
+  @override
+  String get healthDeleteFile => 'ファイルを削除';
+
+  @override
+  String get healthDeleteConfirmTitle => '動画ファイルを削除しますか？';
+
+  @override
+  String get healthDeleteConfirmBody => 'ローカルディスクまたは NAS からこのファイルを完全に削除します。';
+
+  @override
+  String get healthPruneMissing => '欠損エントリを整理';
+
+  @override
+  String get healthAllGood => '問題は見つかりませんでした';
+
+  @override
+  String get healthEnrichItem => '取得';
 }

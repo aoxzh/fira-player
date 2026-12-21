@@ -176,4 +176,18 @@
   "networkHomeSsidsHint": "カンマ区切り（例: Home5G, Home2.4G）",
   "networkScanLan": "LAN 内の NAS をスキャン",
   "networkScanNone": "LAN 内に NAS が見つかりません"
+,
+  "healthTitle": "ライブラリ診断",
+  "healthDuplicates": "重複ファイル",
+  "healthMissingPosters": "ポスター未設定",
+  "healthUnmatched": "メタデータ未一致",
+  "healthMissingFiles": "欠損ファイル",
+  "healthRecommendedKeep": "保持推奨",
+  "healthRemoveEntry": "ライブラリから削除",
+  "healthDeleteFile": "ファイルを削除",
+  "healthDeleteConfirmTitle": "動画ファイルを削除しますか？",
+  "healthDeleteConfirmBody": "ローカルディスクまたは NAS からこのファイルを完全に削除します。",
+  "healthPruneMissing": "欠損エントリを整理",
+  "healthAllGood": "問題は見つかりませんでした",
+  "healthEnrichItem": "取得"
 }

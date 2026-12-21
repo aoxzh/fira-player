@@ -545,4 +545,44 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get networkScanNone => 'No LAN NAS found yet';
+
+  @override
+  String get healthTitle => 'Library Health';
+
+  @override
+  String get healthDuplicates => 'Duplicates';
+
+  @override
+  String get healthMissingPosters => 'Missing posters';
+
+  @override
+  String get healthUnmatched => 'Unmatched';
+
+  @override
+  String get healthMissingFiles => 'Missing files';
+
+  @override
+  String get healthRecommendedKeep => 'Keep';
+
+  @override
+  String get healthRemoveEntry => 'Remove';
+
+  @override
+  String get healthDeleteFile => 'Delete file';
+
+  @override
+  String get healthDeleteConfirmTitle => 'Delete video file?';
+
+  @override
+  String get healthDeleteConfirmBody =>
+      'This permanently deletes the file from your disk or NAS share.';
+
+  @override
+  String get healthPruneMissing => 'Clean up missing';
+
+  @override
+  String get healthAllGood => 'Everything looks clean!';
+
+  @override
+  String get healthEnrichItem => 'Enrich';
 }

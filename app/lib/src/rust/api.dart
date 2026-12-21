@@ -8,7 +8,7 @@ import 'frb_generated.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
 // These functions are ignored because they are not marked as `pub`: `build_temp_source_config`, `cast_kind_str`, `from_cast_device_dto`, `from_media_ref_dto`, `parse_cast_kind`, `parse_control`, `parse_player_state`, `player_state_str`, `to_cast_device_dto`, `to_cast_state_dto`, `to_connect_device_dto`, `to_connect_event_dto`, `to_connect_settings_dto`, `to_local_command_dto`, `to_media_dto`, `to_media_ref_dto`, `to_playback_target_dto`, `to_remote_state_dto`, `to_source_listing_dto`, `to_sync_config_dto`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 /// 初始化核心（幂等）：打开 SQLite、启动本机 `127.0.0.1` 回环 Range 代理。
 Future<int> initCore({required String dataDir}) =>
@@ -26,6 +26,33 @@ Future<void> setCredential({
 /// 删除凭据。
 Future<void> deleteCredential({required String credentialRef}) =>
     RustLib.instance.api.crateApiDeleteCredential(credentialRef: credentialRef);
+
+/// 获取媒体库健康总览。
+Future<HealthSummaryDto> healthSummary() =>
+    RustLib.instance.api.crateApiHealthSummary();
+
+/// 列出重复影片分组。
+Future<List<DuplicateVideoGroupDto>> healthDuplicates() =>
+    RustLib.instance.api.crateApiHealthDuplicates();
+
+/// 按类型列出库健康问题（missing_poster / unmatched_metadata / missing_file）。
+Future<List<HealthIssueItemDto>> healthIssues({
+  required String kind,
+  required int limit,
+}) => RustLib.instance.api.crateApiHealthIssues(kind: kind, limit: limit);
+
+/// 从资料库移除指定文件记录（可选同步删除磁盘/NAS 文件）。
+Future<bool> healthRemoveFile({
+  required PlatformInt64 fileId,
+  required bool deleteFromDisk,
+}) => RustLib.instance.api.crateApiHealthRemoveFile(
+  fileId: fileId,
+  deleteFromDisk: deleteFromDisk,
+);
+
+/// 清理所有失效本地文件记录与孤立条目。
+Future<BigInt> healthPruneMissing() =>
+    RustLib.instance.api.crateApiHealthPruneMissing();
 
 /// 读取 Home / Away 网络故障转移状态。
 Future<NetworkStatusDto> networkStatus() =>
@@ -833,6 +860,114 @@ class DiscoveredServiceDto {
           via == other.via;
 }
 
+/// 重复影片版本 DTO。
+class DuplicateVideoEntryDto {
+  final PlatformInt64 itemId;
+  final PlatformInt64 fileId;
+  final PlatformInt64 sourceId;
+  final String sourceName;
+  final String title;
+  final String path;
+  final String container;
+  final String? resolutionBadge;
+  final String? hdrBadge;
+  final String? videoCodec;
+  final BigInt sizeBytes;
+  final BigInt durationMs;
+  final PlatformInt64 qualityScore;
+  final bool suggestedKeep;
+
+  const DuplicateVideoEntryDto({
+    required this.itemId,
+    required this.fileId,
+    required this.sourceId,
+    required this.sourceName,
+    required this.title,
+    required this.path,
+    required this.container,
+    this.resolutionBadge,
+    this.hdrBadge,
+    this.videoCodec,
+    required this.sizeBytes,
+    required this.durationMs,
+    required this.qualityScore,
+    required this.suggestedKeep,
+  });
+
+  @override
+  int get hashCode =>
+      itemId.hashCode ^
+      fileId.hashCode ^
+      sourceId.hashCode ^
+      sourceName.hashCode ^
+      title.hashCode ^
+      path.hashCode ^
+      container.hashCode ^
+      resolutionBadge.hashCode ^
+      hdrBadge.hashCode ^
+      videoCodec.hashCode ^
+      sizeBytes.hashCode ^
+      durationMs.hashCode ^
+      qualityScore.hashCode ^
+      suggestedKeep.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is DuplicateVideoEntryDto &&
+          runtimeType == other.runtimeType &&
+          itemId == other.itemId &&
+          fileId == other.fileId &&
+          sourceId == other.sourceId &&
+          sourceName == other.sourceName &&
+          title == other.title &&
+          path == other.path &&
+          container == other.container &&
+          resolutionBadge == other.resolutionBadge &&
+          hdrBadge == other.hdrBadge &&
+          videoCodec == other.videoCodec &&
+          sizeBytes == other.sizeBytes &&
+          durationMs == other.durationMs &&
+          qualityScore == other.qualityScore &&
+          suggestedKeep == other.suggestedKeep;
+}
+
+/// 重复影片分组 DTO。
+class DuplicateVideoGroupDto {
+  final String key;
+  final String title;
+  final int? year;
+  final PlatformInt64 keepFileId;
+  final List<DuplicateVideoEntryDto> entries;
+
+  const DuplicateVideoGroupDto({
+    required this.key,
+    required this.title,
+    this.year,
+    required this.keepFileId,
+    required this.entries,
+  });
+
+  @override
+  int get hashCode =>
+      key.hashCode ^
+      title.hashCode ^
+      year.hashCode ^
+      keepFileId.hashCode ^
+      entries.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is DuplicateVideoGroupDto &&
+          runtimeType == other.runtimeType &&
+          key == other.key &&
+          title == other.title &&
+          year == other.year &&
+          keepFileId == other.keepFileId &&
+          entries == other.entries;
+}
+
 /// 刮削待人工确认候选条目 DTO。
 class EnrichCandidateDto {
   final PlatformInt64 id;
@@ -1015,6 +1150,90 @@ class FileRefDto {
           kind == other.kind &&
           addresses == other.addresses &&
           path == other.path;
+}
+
+/// 媒体库健康问题条目 DTO。
+class HealthIssueItemDto {
+  final String kind;
+  final PlatformInt64 itemId;
+  final PlatformInt64? fileId;
+  final PlatformInt64? sourceId;
+  final String title;
+  final int? year;
+  final String path;
+  final String detail;
+
+  const HealthIssueItemDto({
+    required this.kind,
+    required this.itemId,
+    this.fileId,
+    this.sourceId,
+    required this.title,
+    this.year,
+    required this.path,
+    required this.detail,
+  });
+
+  @override
+  int get hashCode =>
+      kind.hashCode ^
+      itemId.hashCode ^
+      fileId.hashCode ^
+      sourceId.hashCode ^
+      title.hashCode ^
+      year.hashCode ^
+      path.hashCode ^
+      detail.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is HealthIssueItemDto &&
+          runtimeType == other.runtimeType &&
+          kind == other.kind &&
+          itemId == other.itemId &&
+          fileId == other.fileId &&
+          sourceId == other.sourceId &&
+          title == other.title &&
+          year == other.year &&
+          path == other.path &&
+          detail == other.detail;
+}
+
+/// 媒体库健康总览 DTO。
+class HealthSummaryDto {
+  final BigInt totalItems;
+  final BigInt duplicateGroupCount;
+  final BigInt missingPosterCount;
+  final BigInt unmatchedMetadataCount;
+  final BigInt missingFileCount;
+
+  const HealthSummaryDto({
+    required this.totalItems,
+    required this.duplicateGroupCount,
+    required this.missingPosterCount,
+    required this.unmatchedMetadataCount,
+    required this.missingFileCount,
+  });
+
+  @override
+  int get hashCode =>
+      totalItems.hashCode ^
+      duplicateGroupCount.hashCode ^
+      missingPosterCount.hashCode ^
+      unmatchedMetadataCount.hashCode ^
+      missingFileCount.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is HealthSummaryDto &&
+          runtimeType == other.runtimeType &&
+          totalItems == other.totalItems &&
+          duplicateGroupCount == other.duplicateGroupCount &&
+          missingPosterCount == other.missingPosterCount &&
+          unmatchedMetadataCount == other.unmatchedMetadataCount &&
+          missingFileCount == other.missingFileCount;
 }
 
 /// 发给本机播放器的远端控制命令 DTO。

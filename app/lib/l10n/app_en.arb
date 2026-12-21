@@ -176,4 +176,18 @@
   "networkHomeSsidsHint": "Comma-separated (e.g. Home5G, Home2.4G)",
   "networkScanLan": "Scan LAN NAS",
   "networkScanNone": "No LAN NAS found yet"
+,
+  "healthTitle": "Library Health",
+  "healthDuplicates": "Duplicates",
+  "healthMissingPosters": "Missing posters",
+  "healthUnmatched": "Unmatched",
+  "healthMissingFiles": "Missing files",
+  "healthRecommendedKeep": "Keep",
+  "healthRemoveEntry": "Remove",
+  "healthDeleteFile": "Delete file",
+  "healthDeleteConfirmTitle": "Delete video file?",
+  "healthDeleteConfirmBody": "This permanently deletes the file from your disk or NAS share.",
+  "healthPruneMissing": "Clean up missing",
+  "healthAllGood": "Everything looks clean!",
+  "healthEnrichItem": "Enrich"
 }
