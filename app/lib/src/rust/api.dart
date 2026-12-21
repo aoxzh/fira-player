@@ -7,8 +7,8 @@ import 'frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `build_temp_source_config`, `to_media_dto`, `to_playback_target_dto`, `to_source_listing_dto`, `to_sync_config_dto`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These functions are ignored because they are not marked as `pub`: `build_temp_source_config`, `cast_kind_str`, `from_cast_device_dto`, `from_media_ref_dto`, `parse_cast_kind`, `parse_control`, `parse_player_state`, `player_state_str`, `to_cast_device_dto`, `to_cast_state_dto`, `to_connect_device_dto`, `to_connect_event_dto`, `to_connect_settings_dto`, `to_local_command_dto`, `to_media_dto`, `to_media_ref_dto`, `to_playback_target_dto`, `to_remote_state_dto`, `to_source_listing_dto`, `to_sync_config_dto`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 /// 初始化核心（幂等）：打开 SQLite、启动本机 `127.0.0.1` 回环 Range 代理。
 Future<int> initCore({required String dataDir}) =>
@@ -318,6 +318,451 @@ Future<void> resolveEnrichCandidate({
   accept: accept,
 );
 
+/// 扫描局域网里的 Chromecast 与 DLNA 设备。
+Future<List<CastDeviceDto>> castDiscover({required int timeoutMs}) =>
+    RustLib.instance.api.crateApiCastDiscover(timeoutMs: timeoutMs);
+
+/// 把片库条目投放到 Chromecast / DLNA 设备。
+Future<CastPlaybackStateDto> castPlay({
+  required CastDeviceDto device,
+  required PlatformInt64 itemId,
+  required BigInt positionMs,
+}) => RustLib.instance.api.crateApiCastPlay(
+  device: device,
+  itemId: itemId,
+  positionMs: positionMs,
+);
+
+/// 暂停当前投放。
+Future<void> castPause() => RustLib.instance.api.crateApiCastPause();
+
+/// 恢复当前投放。
+Future<void> castResume() => RustLib.instance.api.crateApiCastResume();
+
+/// 投放进度跳转（毫秒）。
+Future<void> castSeek({required BigInt positionMs}) =>
+    RustLib.instance.api.crateApiCastSeek(positionMs: positionMs);
+
+/// 设置投放设备音量（0..=1）。
+Future<void> castSetVolume({required double volume}) =>
+    RustLib.instance.api.crateApiCastSetVolume(volume: volume);
+
+/// 停止投放。
+Future<void> castStop() => RustLib.instance.api.crateApiCastStop();
+
+/// 查询当前投放状态（无投放返回 None）。
+Future<CastPlaybackStateDto?> castStatus() =>
+    RustLib.instance.api.crateApiCastStatus();
+
+/// 启动 Connect（监听控制通道 + mDNS 广播/浏览）。重复调用返回已有端口。
+Future<int> connectStart() => RustLib.instance.api.crateApiConnectStart();
+
+/// 停止 Connect 并断开所有连接。
+Future<void> connectStop() => RustLib.instance.api.crateApiConnectStop();
+
+/// 读取 Connect 设置。
+Future<ConnectSettingsDto> connectSettings() =>
+    RustLib.instance.api.crateApiConnectSettings();
+
+/// 修改 Connect 设置。
+Future<ConnectSettingsDto> connectSetSettings({
+  required String deviceName,
+  required bool allowControl,
+}) => RustLib.instance.api.crateApiConnectSetSettings(
+  deviceName: deviceName,
+  allowControl: allowControl,
+);
+
+/// 当前局域网内（含手动添加）的设备列表。
+Future<List<ConnectDeviceDto>> connectDevices() =>
+    RustLib.instance.api.crateApiConnectDevices();
+
+/// 手动按 IP:端口添加设备。
+Future<ConnectDeviceDto> connectAddDevice({
+  required String host,
+  required int port,
+}) => RustLib.instance.api.crateApiConnectAddDevice(host: host, port: port);
+
+/// 发起配对；返回 true 表示对方屏幕上会显示 6 位配对码，需要调用 `connect_pair_confirm`。
+Future<bool> connectPair({required String deviceId}) =>
+    RustLib.instance.api.crateApiConnectPair(deviceId: deviceId);
+
+/// 用 6 位配对码完成配对。
+Future<void> connectPairConfirm({
+  required String deviceId,
+  required String code,
+}) => RustLib.instance.api.crateApiConnectPairConfirm(
+  deviceId: deviceId,
+  code: code,
+);
+
+/// 取消等待中的配对。
+Future<void> connectPairCancel({required String deviceId}) =>
+    RustLib.instance.api.crateApiConnectPairCancel(deviceId: deviceId);
+
+/// 忘记已配对设备。
+Future<void> connectForget({required String deviceId}) =>
+    RustLib.instance.api.crateApiConnectForget(deviceId: deviceId);
+
+/// 断开与指定设备的控制连接（保留配对）。
+Future<void> connectDisconnect({required String deviceId}) =>
+    RustLib.instance.api.crateApiConnectDisconnect(deviceId: deviceId);
+
+/// 读取远端设备当前播放状态。
+Future<RemoteStateDto> connectRemoteState({required String deviceId}) =>
+    RustLib.instance.api.crateApiConnectRemoteState(deviceId: deviceId);
+
+/// 向远端设备发送播放控制动作。
+Future<void> connectControl({
+  required String deviceId,
+  required String kind,
+  BigInt? positionMs,
+  double? volume,
+}) => RustLib.instance.api.crateApiConnectControl(
+  deviceId: deviceId,
+  kind: kind,
+  positionMs: positionMs,
+  volume: volume,
+);
+
+/// 读取远端设备当前队列的一页。
+Future<List<MediaRefDto>> connectRemoteQueue({
+  required String deviceId,
+  required int offset,
+  required int limit,
+}) => RustLib.instance.api.crateApiConnectRemoteQueue(
+  deviceId: deviceId,
+  offset: offset,
+  limit: limit,
+);
+
+/// 让远端设备播放指定片库条目。
+Future<QueueReportDto> connectPlayOn({
+  required String deviceId,
+  required Int64List itemIds,
+  required int start,
+  required BigInt positionMs,
+  required bool play,
+}) => RustLib.instance.api.crateApiConnectPlayOn(
+  deviceId: deviceId,
+  itemIds: itemIds,
+  start: start,
+  positionMs: positionMs,
+  play: play,
+);
+
+/// 被控端本机播放器上报当前播放状态与队列。
+Future<void> connectReportState({required ConnectPlaybackReportDto report}) =>
+    RustLib.instance.api.crateApiConnectReportState(report: report);
+
+/// 取出并清空待处理的 Connect 事件。
+Future<List<ConnectEventDto>> connectPollEvents() =>
+    RustLib.instance.api.crateApiConnectPollEvents();
+
+/// 取出并清空待执行的远端控制命令。
+Future<List<LocalCommandDto>> connectPollCommands() =>
+    RustLib.instance.api.crateApiConnectPollCommands();
+
+/// 可投放设备 DTO。
+class CastDeviceDto {
+  final String id;
+  final String name;
+  final String? model;
+  final String kind;
+  final String host;
+  final int port;
+  final String? locationUrl;
+
+  const CastDeviceDto({
+    required this.id,
+    required this.name,
+    this.model,
+    required this.kind,
+    required this.host,
+    required this.port,
+    this.locationUrl,
+  });
+
+  @override
+  int get hashCode =>
+      id.hashCode ^
+      name.hashCode ^
+      model.hashCode ^
+      kind.hashCode ^
+      host.hashCode ^
+      port.hashCode ^
+      locationUrl.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is CastDeviceDto &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          name == other.name &&
+          model == other.model &&
+          kind == other.kind &&
+          host == other.host &&
+          port == other.port &&
+          locationUrl == other.locationUrl;
+}
+
+/// 投放会话状态 DTO。
+class CastPlaybackStateDto {
+  final String deviceId;
+  final String deviceName;
+  final String kind;
+  final bool isPlaying;
+  final BigInt positionMs;
+  final BigInt durationMs;
+  final double volume;
+  final PlatformInt64? itemId;
+  final String itemUid;
+  final String title;
+  final String subtitle;
+
+  const CastPlaybackStateDto({
+    required this.deviceId,
+    required this.deviceName,
+    required this.kind,
+    required this.isPlaying,
+    required this.positionMs,
+    required this.durationMs,
+    required this.volume,
+    this.itemId,
+    required this.itemUid,
+    required this.title,
+    required this.subtitle,
+  });
+
+  @override
+  int get hashCode =>
+      deviceId.hashCode ^
+      deviceName.hashCode ^
+      kind.hashCode ^
+      isPlaying.hashCode ^
+      positionMs.hashCode ^
+      durationMs.hashCode ^
+      volume.hashCode ^
+      itemId.hashCode ^
+      itemUid.hashCode ^
+      title.hashCode ^
+      subtitle.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is CastPlaybackStateDto &&
+          runtimeType == other.runtimeType &&
+          deviceId == other.deviceId &&
+          deviceName == other.deviceName &&
+          kind == other.kind &&
+          isPlaying == other.isPlaying &&
+          positionMs == other.positionMs &&
+          durationMs == other.durationMs &&
+          volume == other.volume &&
+          itemId == other.itemId &&
+          itemUid == other.itemUid &&
+          title == other.title &&
+          subtitle == other.subtitle;
+}
+
+/// 局域网内的一台 Fira Player DTO。
+class ConnectDeviceDto {
+  final String deviceId;
+  final String name;
+  final String platform;
+  final String host;
+  final int port;
+  final bool paired;
+  final bool connected;
+
+  const ConnectDeviceDto({
+    required this.deviceId,
+    required this.name,
+    required this.platform,
+    required this.host,
+    required this.port,
+    required this.paired,
+    required this.connected,
+  });
+
+  @override
+  int get hashCode =>
+      deviceId.hashCode ^
+      name.hashCode ^
+      platform.hashCode ^
+      host.hashCode ^
+      port.hashCode ^
+      paired.hashCode ^
+      connected.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ConnectDeviceDto &&
+          runtimeType == other.runtimeType &&
+          deviceId == other.deviceId &&
+          name == other.name &&
+          platform == other.platform &&
+          host == other.host &&
+          port == other.port &&
+          paired == other.paired &&
+          connected == other.connected;
+}
+
+/// Connect 事件 DTO（`kind` 决定哪些字段有值）。
+class ConnectEventDto {
+  final String kind;
+  final List<ConnectDeviceDto> devices;
+  final String peerId;
+  final String peerName;
+  final String code;
+  final bool success;
+  final String deviceId;
+  final RemoteStateDto? state;
+  final String reason;
+  final List<String> names;
+
+  const ConnectEventDto({
+    required this.kind,
+    required this.devices,
+    required this.peerId,
+    required this.peerName,
+    required this.code,
+    required this.success,
+    required this.deviceId,
+    this.state,
+    required this.reason,
+    required this.names,
+  });
+
+  @override
+  int get hashCode =>
+      kind.hashCode ^
+      devices.hashCode ^
+      peerId.hashCode ^
+      peerName.hashCode ^
+      code.hashCode ^
+      success.hashCode ^
+      deviceId.hashCode ^
+      state.hashCode ^
+      reason.hashCode ^
+      names.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ConnectEventDto &&
+          runtimeType == other.runtimeType &&
+          kind == other.kind &&
+          devices == other.devices &&
+          peerId == other.peerId &&
+          peerName == other.peerName &&
+          code == other.code &&
+          success == other.success &&
+          deviceId == other.deviceId &&
+          state == other.state &&
+          reason == other.reason &&
+          names == other.names;
+}
+
+/// 被控端本机播放器上报的状态 DTO。
+class ConnectPlaybackReportDto {
+  final String state;
+  final String uid;
+  final String title;
+  final String? subtitle;
+  final String container;
+  final BigInt positionMs;
+  final BigInt durationMs;
+  final double volume;
+  final int queueIndex;
+  final int queueLen;
+  final List<MediaRefDto> queue;
+
+  const ConnectPlaybackReportDto({
+    required this.state,
+    required this.uid,
+    required this.title,
+    this.subtitle,
+    required this.container,
+    required this.positionMs,
+    required this.durationMs,
+    required this.volume,
+    required this.queueIndex,
+    required this.queueLen,
+    required this.queue,
+  });
+
+  @override
+  int get hashCode =>
+      state.hashCode ^
+      uid.hashCode ^
+      title.hashCode ^
+      subtitle.hashCode ^
+      container.hashCode ^
+      positionMs.hashCode ^
+      durationMs.hashCode ^
+      volume.hashCode ^
+      queueIndex.hashCode ^
+      queueLen.hashCode ^
+      queue.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ConnectPlaybackReportDto &&
+          runtimeType == other.runtimeType &&
+          state == other.state &&
+          uid == other.uid &&
+          title == other.title &&
+          subtitle == other.subtitle &&
+          container == other.container &&
+          positionMs == other.positionMs &&
+          durationMs == other.durationMs &&
+          volume == other.volume &&
+          queueIndex == other.queueIndex &&
+          queueLen == other.queueLen &&
+          queue == other.queue;
+}
+
+/// Connect 设置 DTO。
+class ConnectSettingsDto {
+  final String deviceId;
+  final String deviceName;
+  final bool allowControl;
+  final int port;
+  final bool started;
+
+  const ConnectSettingsDto({
+    required this.deviceId,
+    required this.deviceName,
+    required this.allowControl,
+    required this.port,
+    required this.started,
+  });
+
+  @override
+  int get hashCode =>
+      deviceId.hashCode ^
+      deviceName.hashCode ^
+      allowControl.hashCode ^
+      port.hashCode ^
+      started.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ConnectSettingsDto &&
+          runtimeType == other.runtimeType &&
+          deviceId == other.deviceId &&
+          deviceName == other.deviceName &&
+          allowControl == other.allowControl &&
+          port == other.port &&
+          started == other.started;
+}
+
 /// 局域网发现结果 DTO。
 class DiscoveredServiceDto {
   final String kind;
@@ -521,6 +966,71 @@ class ExternalSubtitleDto {
           uri == other.uri;
 }
 
+/// 媒体源文件引用 DTO。
+class FileRefDto {
+  final String kind;
+  final List<String> addresses;
+  final String path;
+
+  const FileRefDto({
+    required this.kind,
+    required this.addresses,
+    required this.path,
+  });
+
+  @override
+  int get hashCode => kind.hashCode ^ addresses.hashCode ^ path.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is FileRefDto &&
+          runtimeType == other.runtimeType &&
+          kind == other.kind &&
+          addresses == other.addresses &&
+          path == other.path;
+}
+
+/// 发给本机播放器的远端控制命令 DTO。
+class LocalCommandDto {
+  final String kind;
+  final BigInt? positionMs;
+  final double? volume;
+  final List<PlaybackTargetDto> targets;
+  final int? start;
+  final bool? play;
+
+  const LocalCommandDto({
+    required this.kind,
+    this.positionMs,
+    this.volume,
+    required this.targets,
+    this.start,
+    this.play,
+  });
+
+  @override
+  int get hashCode =>
+      kind.hashCode ^
+      positionMs.hashCode ^
+      volume.hashCode ^
+      targets.hashCode ^
+      start.hashCode ^
+      play.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is LocalCommandDto &&
+          runtimeType == other.runtimeType &&
+          kind == other.kind &&
+          positionMs == other.positionMs &&
+          volume == other.volume &&
+          targets == other.targets &&
+          start == other.start &&
+          play == other.play;
+}
+
 /// 条目详情 DTO。
 class MediaDetailDto {
   final MediaItemDto summary;
@@ -655,6 +1165,50 @@ class MediaItemDto {
           isWatched == other.isWatched &&
           isFavorite == other.isFavorite &&
           childCount == other.childCount;
+}
+
+/// 远端队列条目 DTO。
+class MediaRefDto {
+  final String uid;
+  final String title;
+  final String? subtitle;
+  final String container;
+  final BigInt durationMs;
+  final String? streamUrl;
+  final List<FileRefDto> files;
+
+  const MediaRefDto({
+    required this.uid,
+    required this.title,
+    this.subtitle,
+    required this.container,
+    required this.durationMs,
+    this.streamUrl,
+    required this.files,
+  });
+
+  @override
+  int get hashCode =>
+      uid.hashCode ^
+      title.hashCode ^
+      subtitle.hashCode ^
+      container.hashCode ^
+      durationMs.hashCode ^
+      streamUrl.hashCode ^
+      files.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is MediaRefDto &&
+          runtimeType == other.runtimeType &&
+          uid == other.uid &&
+          title == other.title &&
+          subtitle == other.subtitle &&
+          container == other.container &&
+          durationMs == other.durationMs &&
+          streamUrl == other.streamUrl &&
+          files == other.files;
 }
 
 /// 媒体流轨道 DTO。
@@ -873,6 +1427,122 @@ class PlexResourceDto {
           owned == other.owned &&
           connections == other.connections &&
           credentialRef == other.credentialRef;
+}
+
+/// 队列解析报告 DTO。
+class QueueReportDto {
+  final int total;
+  final int library_;
+  final int sameSource;
+  final int stream;
+  final int skipped;
+
+  const QueueReportDto({
+    required this.total,
+    required this.library_,
+    required this.sameSource,
+    required this.stream,
+    required this.skipped,
+  });
+
+  @override
+  int get hashCode =>
+      total.hashCode ^
+      library_.hashCode ^
+      sameSource.hashCode ^
+      stream.hashCode ^
+      skipped.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is QueueReportDto &&
+          runtimeType == other.runtimeType &&
+          total == other.total &&
+          library_ == other.library_ &&
+          sameSource == other.sameSource &&
+          stream == other.stream &&
+          skipped == other.skipped;
+}
+
+/// 远端正在播放的视频信息 DTO。
+class RemoteMediaInfoDto {
+  final String uid;
+  final String title;
+  final String? subtitle;
+  final String container;
+  final BigInt durationMs;
+
+  const RemoteMediaInfoDto({
+    required this.uid,
+    required this.title,
+    this.subtitle,
+    required this.container,
+    required this.durationMs,
+  });
+
+  @override
+  int get hashCode =>
+      uid.hashCode ^
+      title.hashCode ^
+      subtitle.hashCode ^
+      container.hashCode ^
+      durationMs.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is RemoteMediaInfoDto &&
+          runtimeType == other.runtimeType &&
+          uid == other.uid &&
+          title == other.title &&
+          subtitle == other.subtitle &&
+          container == other.container &&
+          durationMs == other.durationMs;
+}
+
+/// 远端播放状态 DTO。
+class RemoteStateDto {
+  final String state;
+  final RemoteMediaInfoDto? media;
+  final BigInt positionMs;
+  final BigInt durationMs;
+  final double volume;
+  final int queueIndex;
+  final int queueLen;
+
+  const RemoteStateDto({
+    required this.state,
+    this.media,
+    required this.positionMs,
+    required this.durationMs,
+    required this.volume,
+    required this.queueIndex,
+    required this.queueLen,
+  });
+
+  @override
+  int get hashCode =>
+      state.hashCode ^
+      media.hashCode ^
+      positionMs.hashCode ^
+      durationMs.hashCode ^
+      volume.hashCode ^
+      queueIndex.hashCode ^
+      queueLen.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is RemoteStateDto &&
+          runtimeType == other.runtimeType &&
+          state == other.state &&
+          media == other.media &&
+          positionMs == other.positionMs &&
+          durationMs == other.durationMs &&
+          volume == other.volume &&
+          queueIndex == other.queueIndex &&
+          queueLen == other.queueLen;
 }
 
 /// 远端文件浏览器中的单条视频文件 DTO。

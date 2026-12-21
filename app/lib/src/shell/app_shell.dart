@@ -6,6 +6,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../bridge/fira_core_service.dart';
+import '../features/cast/connect_pairing_host.dart';
+import '../features/cast/connect_runtime.dart';
 import '../features/home/home_page.dart';
 import '../features/library/library_page.dart';
 import '../features/player/video_player_page.dart';
@@ -119,6 +121,11 @@ class _FiraAppShellState extends ConsumerState<FiraAppShell> {
 
   @override
   Widget build(BuildContext context) {
+    ref.watch(connectRuntimeProvider);
+    return ConnectPairingHost(child: _buildShell(context));
+  }
+
+  Widget _buildShell(BuildContext context) {
     final l10n = AppLocalizations.of(context);
     final widthClass = context.widthClass;
     final colors = context.firaColors;

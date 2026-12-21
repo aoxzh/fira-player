@@ -742,6 +742,342 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Sync complete'**
   String get syncReportDone;
+
+  /// No description provided for @castTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Cast to device'**
+  String get castTitle;
+
+  /// No description provided for @castSearching.
+  ///
+  /// In en, this message translates to:
+  /// **'Searching for Chromecast & DLNA devices…'**
+  String get castSearching;
+
+  /// No description provided for @castNoDevices.
+  ///
+  /// In en, this message translates to:
+  /// **'No Chromecast or DLNA devices found'**
+  String get castNoDevices;
+
+  /// No description provided for @castRefresh.
+  ///
+  /// In en, this message translates to:
+  /// **'Refresh'**
+  String get castRefresh;
+
+  /// No description provided for @castStop.
+  ///
+  /// In en, this message translates to:
+  /// **'Stop casting'**
+  String get castStop;
+
+  /// No description provided for @castNowPlaying.
+  ///
+  /// In en, this message translates to:
+  /// **'Casting on'**
+  String get castNowPlaying;
+
+  /// No description provided for @castDeviceKindChromecast.
+  ///
+  /// In en, this message translates to:
+  /// **'Chromecast'**
+  String get castDeviceKindChromecast;
+
+  /// No description provided for @castDeviceKindDlna.
+  ///
+  /// In en, this message translates to:
+  /// **'DLNA'**
+  String get castDeviceKindDlna;
+
+  /// No description provided for @castPlayCurrent.
+  ///
+  /// In en, this message translates to:
+  /// **'Cast current video'**
+  String get castPlayCurrent;
+
+  /// No description provided for @castFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Cast failed'**
+  String get castFailed;
+
+  /// No description provided for @connectSectionTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'LAN Remote & Multi-device'**
+  String get connectSectionTitle;
+
+  /// No description provided for @connectSectionNote.
+  ///
+  /// In en, this message translates to:
+  /// **'Pair Fira Player devices on your local network to control playback remotely or play media on another screen. Pairing uses a 6-digit code and encrypted keys stored in the OS keychain.'**
+  String get connectSectionNote;
+
+  /// No description provided for @connectDeviceName.
+  ///
+  /// In en, this message translates to:
+  /// **'Device name'**
+  String get connectDeviceName;
+
+  /// No description provided for @connectAllowControl.
+  ///
+  /// In en, this message translates to:
+  /// **'Allow remote control'**
+  String get connectAllowControl;
+
+  /// No description provided for @connectAllowControlHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Paired Fira Player devices can control playback on this device.'**
+  String get connectAllowControlHint;
+
+  /// No description provided for @connectStart.
+  ///
+  /// In en, this message translates to:
+  /// **'Enable LAN service'**
+  String get connectStart;
+
+  /// No description provided for @connectStop.
+  ///
+  /// In en, this message translates to:
+  /// **'Stop LAN service'**
+  String get connectStop;
+
+  /// No description provided for @connectRunningOn.
+  ///
+  /// In en, this message translates to:
+  /// **'LAN service port'**
+  String get connectRunningOn;
+
+  /// No description provided for @connectStopped.
+  ///
+  /// In en, this message translates to:
+  /// **'Not enabled'**
+  String get connectStopped;
+
+  /// No description provided for @connectDeviceId.
+  ///
+  /// In en, this message translates to:
+  /// **'Device ID'**
+  String get connectDeviceId;
+
+  /// No description provided for @connectNearby.
+  ///
+  /// In en, this message translates to:
+  /// **'Nearby devices'**
+  String get connectNearby;
+
+  /// No description provided for @connectNoDevices.
+  ///
+  /// In en, this message translates to:
+  /// **'No other Fira Player devices found yet'**
+  String get connectNoDevices;
+
+  /// No description provided for @connectRefresh.
+  ///
+  /// In en, this message translates to:
+  /// **'Refresh'**
+  String get connectRefresh;
+
+  /// No description provided for @connectPair.
+  ///
+  /// In en, this message translates to:
+  /// **'Pair'**
+  String get connectPair;
+
+  /// No description provided for @connectConnect.
+  ///
+  /// In en, this message translates to:
+  /// **'Connect'**
+  String get connectConnect;
+
+  /// No description provided for @connectDisconnect.
+  ///
+  /// In en, this message translates to:
+  /// **'Disconnect'**
+  String get connectDisconnect;
+
+  /// No description provided for @connectForget.
+  ///
+  /// In en, this message translates to:
+  /// **'Forget'**
+  String get connectForget;
+
+  /// No description provided for @connectPaired.
+  ///
+  /// In en, this message translates to:
+  /// **'Paired'**
+  String get connectPaired;
+
+  /// No description provided for @connectConnected.
+  ///
+  /// In en, this message translates to:
+  /// **'Connected'**
+  String get connectConnected;
+
+  /// No description provided for @connectAddByAddress.
+  ///
+  /// In en, this message translates to:
+  /// **'Add by IP address'**
+  String get connectAddByAddress;
+
+  /// No description provided for @connectHost.
+  ///
+  /// In en, this message translates to:
+  /// **'Host / IP'**
+  String get connectHost;
+
+  /// No description provided for @connectPort.
+  ///
+  /// In en, this message translates to:
+  /// **'Port'**
+  String get connectPort;
+
+  /// No description provided for @connectAdd.
+  ///
+  /// In en, this message translates to:
+  /// **'Add'**
+  String get connectAdd;
+
+  /// No description provided for @connectPairTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Enter pairing code'**
+  String get connectPairTitle;
+
+  /// No description provided for @connectPairBody.
+  ///
+  /// In en, this message translates to:
+  /// **'Enter the 6-digit code shown on the other device.'**
+  String get connectPairBody;
+
+  /// No description provided for @connectPairCodeLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'Pairing code'**
+  String get connectPairCodeLabel;
+
+  /// No description provided for @connectPairConfirm.
+  ///
+  /// In en, this message translates to:
+  /// **'Pair'**
+  String get connectPairConfirm;
+
+  /// No description provided for @connectPairFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Pairing failed'**
+  String get connectPairFailed;
+
+  /// No description provided for @connectIncomingPairing.
+  ///
+  /// In en, this message translates to:
+  /// **'Pairing request'**
+  String get connectIncomingPairing;
+
+  /// No description provided for @connectIncomingPairingBody.
+  ///
+  /// In en, this message translates to:
+  /// **'Enter this 6-digit code on the other device:'**
+  String get connectIncomingPairingBody;
+
+  /// No description provided for @connectClose.
+  ///
+  /// In en, this message translates to:
+  /// **'Close'**
+  String get connectClose;
+
+  /// No description provided for @connectCancel.
+  ///
+  /// In en, this message translates to:
+  /// **'Cancel'**
+  String get connectCancel;
+
+  /// No description provided for @connectSave.
+  ///
+  /// In en, this message translates to:
+  /// **'Save'**
+  String get connectSave;
+
+  /// No description provided for @connectSaved.
+  ///
+  /// In en, this message translates to:
+  /// **'Connect settings saved'**
+  String get connectSaved;
+
+  /// No description provided for @connectRemoteControl.
+  ///
+  /// In en, this message translates to:
+  /// **'Remote control'**
+  String get connectRemoteControl;
+
+  /// No description provided for @connectNoActiveDevice.
+  ///
+  /// In en, this message translates to:
+  /// **'Connect to a paired device first.'**
+  String get connectNoActiveDevice;
+
+  /// No description provided for @connectIdle.
+  ///
+  /// In en, this message translates to:
+  /// **'Idle'**
+  String get connectIdle;
+
+  /// No description provided for @connectPlaying.
+  ///
+  /// In en, this message translates to:
+  /// **'Playing'**
+  String get connectPlaying;
+
+  /// No description provided for @connectPaused.
+  ///
+  /// In en, this message translates to:
+  /// **'Paused'**
+  String get connectPaused;
+
+  /// No description provided for @connectBuffering.
+  ///
+  /// In en, this message translates to:
+  /// **'Buffering'**
+  String get connectBuffering;
+
+  /// No description provided for @connectPlay.
+  ///
+  /// In en, this message translates to:
+  /// **'Play'**
+  String get connectPlay;
+
+  /// No description provided for @connectPause.
+  ///
+  /// In en, this message translates to:
+  /// **'Pause'**
+  String get connectPause;
+
+  /// No description provided for @connectVolume.
+  ///
+  /// In en, this message translates to:
+  /// **'Volume'**
+  String get connectVolume;
+
+  /// No description provided for @connectSeekLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'Seek'**
+  String get connectSeekLabel;
+
+  /// No description provided for @connectOpenRemote.
+  ///
+  /// In en, this message translates to:
+  /// **'Remote'**
+  String get connectOpenRemote;
+
+  /// No description provided for @connectDevicesChanged.
+  ///
+  /// In en, this message translates to:
+  /// **'Device list updated'**
+  String get connectDevicesChanged;
 }
 
 class _AppLocalizationsDelegate

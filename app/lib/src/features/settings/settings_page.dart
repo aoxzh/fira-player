@@ -10,6 +10,7 @@ import '../../theme/theme.dart';
 import '../../theme/theme_settings.dart';
 import '../../widgets/fira_mascot.dart';
 import '../../widgets/tech_badge.dart';
+import '../cast/connect_settings_card.dart';
 import '../library/enrich_review_sheet.dart';
 import 'sync_settings_card.dart';
 
@@ -371,6 +372,10 @@ class SettingsPage extends ConsumerWidget {
 
         // 跨设备同步（.fira/sync HLC 观影进度/收藏/设置）
         const SyncSettingsCard(),
+        const SizedBox(height: FiraSpacing.md),
+
+        // 局域网遥控与多设备（配对 / 手动添加 / 遥控）
+        const ConnectSettingsCard(),
         const SizedBox(height: FiraSpacing.md),
 
         // 播放引擎说明

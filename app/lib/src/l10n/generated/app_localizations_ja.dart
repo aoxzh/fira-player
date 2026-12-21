@@ -336,4 +336,174 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get syncReportDone => '同期完了';
+
+  @override
+  String get castTitle => 'デバイスにキャスト';
+
+  @override
+  String get castSearching => 'Chromecast / DLNA デバイスを検索中…';
+
+  @override
+  String get castNoDevices => 'Chromecast または DLNA デバイスが見つかりません';
+
+  @override
+  String get castRefresh => '更新';
+
+  @override
+  String get castStop => 'キャスト停止';
+
+  @override
+  String get castNowPlaying => 'キャスト中';
+
+  @override
+  String get castDeviceKindChromecast => 'Chromecast';
+
+  @override
+  String get castDeviceKindDlna => 'DLNA';
+
+  @override
+  String get castPlayCurrent => '現在の動画をキャスト';
+
+  @override
+  String get castFailed => 'キャストに失敗しました';
+
+  @override
+  String get connectSectionTitle => 'LAN リモコンとマルチデバイス';
+
+  @override
+  String get connectSectionNote =>
+      '同じ LAN 上の Fira Player をペアリングすると、再生を遠隔操作したり別の画面で再生できます。ペアリングは 6 桁コードと OS キーチェーンに保存される暗号化キーを使います。';
+
+  @override
+  String get connectDeviceName => 'デバイス名';
+
+  @override
+  String get connectAllowControl => 'リモート操作を許可';
+
+  @override
+  String get connectAllowControlHint =>
+      'ペアリング済みの Fira Player がこのデバイスの再生を操作できます。';
+
+  @override
+  String get connectStart => 'LAN サービスを有効化';
+
+  @override
+  String get connectStop => 'LAN サービスを停止';
+
+  @override
+  String get connectRunningOn => 'LAN サービスポート';
+
+  @override
+  String get connectStopped => '無効';
+
+  @override
+  String get connectDeviceId => 'デバイス ID';
+
+  @override
+  String get connectNearby => '近くのデバイス';
+
+  @override
+  String get connectNoDevices => '他の Fira Player デバイスはまだ見つかりません';
+
+  @override
+  String get connectRefresh => '更新';
+
+  @override
+  String get connectPair => 'ペアリング';
+
+  @override
+  String get connectConnect => '接続';
+
+  @override
+  String get connectDisconnect => '切断';
+
+  @override
+  String get connectForget => '削除';
+
+  @override
+  String get connectPaired => 'ペアリング済み';
+
+  @override
+  String get connectConnected => '接続済み';
+
+  @override
+  String get connectAddByAddress => 'IP アドレスで追加';
+
+  @override
+  String get connectHost => 'ホスト / IP';
+
+  @override
+  String get connectPort => 'ポート';
+
+  @override
+  String get connectAdd => '追加';
+
+  @override
+  String get connectPairTitle => 'ペアリングコードを入力';
+
+  @override
+  String get connectPairBody => '相手のデバイス画面に表示された 6 桁のコードを入力してください。';
+
+  @override
+  String get connectPairCodeLabel => 'ペアリングコード';
+
+  @override
+  String get connectPairConfirm => 'ペアリング';
+
+  @override
+  String get connectPairFailed => 'ペアリングに失敗しました';
+
+  @override
+  String get connectIncomingPairing => 'ペアリング要求';
+
+  @override
+  String get connectIncomingPairingBody => '相手のデバイスでこの 6 桁コードを入力してください：';
+
+  @override
+  String get connectClose => '閉じる';
+
+  @override
+  String get connectCancel => 'キャンセル';
+
+  @override
+  String get connectSave => '保存';
+
+  @override
+  String get connectSaved => 'リモコン設定を保存しました';
+
+  @override
+  String get connectRemoteControl => 'リモート操作';
+
+  @override
+  String get connectNoActiveDevice => '先にペアリング済みのデバイスへ接続してください。';
+
+  @override
+  String get connectIdle => '待機中';
+
+  @override
+  String get connectPlaying => '再生中';
+
+  @override
+  String get connectPaused => '一時停止';
+
+  @override
+  String get connectBuffering => 'バッファリング中';
+
+  @override
+  String get connectPlay => '再生';
+
+  @override
+  String get connectPause => '一時停止';
+
+  @override
+  String get connectVolume => '音量';
+
+  @override
+  String get connectSeekLabel => 'シーク';
+
+  @override
+  String get connectOpenRemote => 'リモコン';
+
+  @override
+  String get connectDevicesChanged => 'デバイス一覧を更新しました';
 }

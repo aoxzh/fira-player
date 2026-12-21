@@ -30,6 +30,22 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   bool dco_decode_bool(dynamic raw);
 
   @protected
+  bool dco_decode_box_autoadd_bool(dynamic raw);
+
+  @protected
+  CastDeviceDto dco_decode_box_autoadd_cast_device_dto(dynamic raw);
+
+  @protected
+  CastPlaybackStateDto dco_decode_box_autoadd_cast_playback_state_dto(
+    dynamic raw,
+  );
+
+  @protected
+  ConnectPlaybackReportDto dco_decode_box_autoadd_connect_playback_report_dto(
+    dynamic raw,
+  );
+
+  @protected
   double dco_decode_box_autoadd_f_32(dynamic raw);
 
   @protected
@@ -39,10 +55,37 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   PlatformInt64 dco_decode_box_autoadd_i_64(dynamic raw);
 
   @protected
+  RemoteMediaInfoDto dco_decode_box_autoadd_remote_media_info_dto(dynamic raw);
+
+  @protected
+  RemoteStateDto dco_decode_box_autoadd_remote_state_dto(dynamic raw);
+
+  @protected
   int dco_decode_box_autoadd_u_16(dynamic raw);
 
   @protected
   int dco_decode_box_autoadd_u_32(dynamic raw);
+
+  @protected
+  BigInt dco_decode_box_autoadd_u_64(dynamic raw);
+
+  @protected
+  CastDeviceDto dco_decode_cast_device_dto(dynamic raw);
+
+  @protected
+  CastPlaybackStateDto dco_decode_cast_playback_state_dto(dynamic raw);
+
+  @protected
+  ConnectDeviceDto dco_decode_connect_device_dto(dynamic raw);
+
+  @protected
+  ConnectEventDto dco_decode_connect_event_dto(dynamic raw);
+
+  @protected
+  ConnectPlaybackReportDto dco_decode_connect_playback_report_dto(dynamic raw);
+
+  @protected
+  ConnectSettingsDto dco_decode_connect_settings_dto(dynamic raw);
 
   @protected
   DiscoveredServiceDto dco_decode_discovered_service_dto(dynamic raw);
@@ -63,6 +106,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   double dco_decode_f_32(dynamic raw);
 
   @protected
+  FileRefDto dco_decode_file_ref_dto(dynamic raw);
+
+  @protected
   int dco_decode_i_32(dynamic raw);
 
   @protected
@@ -70,6 +116,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<String> dco_decode_list_String(dynamic raw);
+
+  @protected
+  List<CastDeviceDto> dco_decode_list_cast_device_dto(dynamic raw);
+
+  @protected
+  List<ConnectDeviceDto> dco_decode_list_connect_device_dto(dynamic raw);
+
+  @protected
+  List<ConnectEventDto> dco_decode_list_connect_event_dto(dynamic raw);
 
   @protected
   List<DiscoveredServiceDto> dco_decode_list_discovered_service_dto(
@@ -83,13 +138,28 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<ExternalSubtitleDto> dco_decode_list_external_subtitle_dto(dynamic raw);
 
   @protected
+  List<FileRefDto> dco_decode_list_file_ref_dto(dynamic raw);
+
+  @protected
+  List<LocalCommandDto> dco_decode_list_local_command_dto(dynamic raw);
+
+  @protected
   List<MediaItemDto> dco_decode_list_media_item_dto(dynamic raw);
+
+  @protected
+  List<MediaRefDto> dco_decode_list_media_ref_dto(dynamic raw);
 
   @protected
   List<MediaStreamDto> dco_decode_list_media_stream_dto(dynamic raw);
 
   @protected
+  List<PlaybackTargetDto> dco_decode_list_playback_target_dto(dynamic raw);
+
+  @protected
   List<PlexResourceDto> dco_decode_list_plex_resource_dto(dynamic raw);
+
+  @protected
+  Int64List dco_decode_list_prim_i_64_strict(dynamic raw);
 
   @protected
   Uint8List dco_decode_list_prim_u_8_strict(dynamic raw);
@@ -104,16 +174,30 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<SourceShareDto> dco_decode_list_source_share_dto(dynamic raw);
 
   @protected
+  LocalCommandDto dco_decode_local_command_dto(dynamic raw);
+
+  @protected
   MediaDetailDto dco_decode_media_detail_dto(dynamic raw);
 
   @protected
   MediaItemDto dco_decode_media_item_dto(dynamic raw);
 
   @protected
+  MediaRefDto dco_decode_media_ref_dto(dynamic raw);
+
+  @protected
   MediaStreamDto dco_decode_media_stream_dto(dynamic raw);
 
   @protected
   String? dco_decode_opt_String(dynamic raw);
+
+  @protected
+  bool? dco_decode_opt_box_autoadd_bool(dynamic raw);
+
+  @protected
+  CastPlaybackStateDto? dco_decode_opt_box_autoadd_cast_playback_state_dto(
+    dynamic raw,
+  );
 
   @protected
   double? dco_decode_opt_box_autoadd_f_32(dynamic raw);
@@ -125,10 +209,21 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   PlatformInt64? dco_decode_opt_box_autoadd_i_64(dynamic raw);
 
   @protected
+  RemoteMediaInfoDto? dco_decode_opt_box_autoadd_remote_media_info_dto(
+    dynamic raw,
+  );
+
+  @protected
+  RemoteStateDto? dco_decode_opt_box_autoadd_remote_state_dto(dynamic raw);
+
+  @protected
   int? dco_decode_opt_box_autoadd_u_16(dynamic raw);
 
   @protected
   int? dco_decode_opt_box_autoadd_u_32(dynamic raw);
+
+  @protected
+  BigInt? dco_decode_opt_box_autoadd_u_64(dynamic raw);
 
   @protected
   PlaybackTargetDto dco_decode_playback_target_dto(dynamic raw);
@@ -141,6 +236,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   PlexResourceDto dco_decode_plex_resource_dto(dynamic raw);
+
+  @protected
+  QueueReportDto dco_decode_queue_report_dto(dynamic raw);
+
+  @protected
+  RemoteMediaInfoDto dco_decode_remote_media_info_dto(dynamic raw);
+
+  @protected
+  RemoteStateDto dco_decode_remote_state_dto(dynamic raw);
 
   @protected
   RemoteVideoEntryDto dco_decode_remote_video_entry_dto(dynamic raw);
@@ -185,6 +289,24 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   bool sse_decode_bool(SseDeserializer deserializer);
 
   @protected
+  bool sse_decode_box_autoadd_bool(SseDeserializer deserializer);
+
+  @protected
+  CastDeviceDto sse_decode_box_autoadd_cast_device_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  CastPlaybackStateDto sse_decode_box_autoadd_cast_playback_state_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  ConnectPlaybackReportDto sse_decode_box_autoadd_connect_playback_report_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   double sse_decode_box_autoadd_f_32(SseDeserializer deserializer);
 
   @protected
@@ -194,10 +316,47 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   PlatformInt64 sse_decode_box_autoadd_i_64(SseDeserializer deserializer);
 
   @protected
+  RemoteMediaInfoDto sse_decode_box_autoadd_remote_media_info_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  RemoteStateDto sse_decode_box_autoadd_remote_state_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   int sse_decode_box_autoadd_u_16(SseDeserializer deserializer);
 
   @protected
   int sse_decode_box_autoadd_u_32(SseDeserializer deserializer);
+
+  @protected
+  BigInt sse_decode_box_autoadd_u_64(SseDeserializer deserializer);
+
+  @protected
+  CastDeviceDto sse_decode_cast_device_dto(SseDeserializer deserializer);
+
+  @protected
+  CastPlaybackStateDto sse_decode_cast_playback_state_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  ConnectDeviceDto sse_decode_connect_device_dto(SseDeserializer deserializer);
+
+  @protected
+  ConnectEventDto sse_decode_connect_event_dto(SseDeserializer deserializer);
+
+  @protected
+  ConnectPlaybackReportDto sse_decode_connect_playback_report_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  ConnectSettingsDto sse_decode_connect_settings_dto(
+    SseDeserializer deserializer,
+  );
 
   @protected
   DiscoveredServiceDto sse_decode_discovered_service_dto(
@@ -226,6 +385,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   double sse_decode_f_32(SseDeserializer deserializer);
 
   @protected
+  FileRefDto sse_decode_file_ref_dto(SseDeserializer deserializer);
+
+  @protected
   int sse_decode_i_32(SseDeserializer deserializer);
 
   @protected
@@ -233,6 +395,21 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<String> sse_decode_list_String(SseDeserializer deserializer);
+
+  @protected
+  List<CastDeviceDto> sse_decode_list_cast_device_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<ConnectDeviceDto> sse_decode_list_connect_device_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<ConnectEventDto> sse_decode_list_connect_event_dto(
+    SseDeserializer deserializer,
+  );
 
   @protected
   List<DiscoveredServiceDto> sse_decode_list_discovered_service_dto(
@@ -250,9 +427,20 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  List<FileRefDto> sse_decode_list_file_ref_dto(SseDeserializer deserializer);
+
+  @protected
+  List<LocalCommandDto> sse_decode_list_local_command_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   List<MediaItemDto> sse_decode_list_media_item_dto(
     SseDeserializer deserializer,
   );
+
+  @protected
+  List<MediaRefDto> sse_decode_list_media_ref_dto(SseDeserializer deserializer);
 
   @protected
   List<MediaStreamDto> sse_decode_list_media_stream_dto(
@@ -260,9 +448,17 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  List<PlaybackTargetDto> sse_decode_list_playback_target_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   List<PlexResourceDto> sse_decode_list_plex_resource_dto(
     SseDeserializer deserializer,
   );
+
+  @protected
+  Int64List sse_decode_list_prim_i_64_strict(SseDeserializer deserializer);
 
   @protected
   Uint8List sse_decode_list_prim_u_8_strict(SseDeserializer deserializer);
@@ -281,16 +477,30 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  LocalCommandDto sse_decode_local_command_dto(SseDeserializer deserializer);
+
+  @protected
   MediaDetailDto sse_decode_media_detail_dto(SseDeserializer deserializer);
 
   @protected
   MediaItemDto sse_decode_media_item_dto(SseDeserializer deserializer);
 
   @protected
+  MediaRefDto sse_decode_media_ref_dto(SseDeserializer deserializer);
+
+  @protected
   MediaStreamDto sse_decode_media_stream_dto(SseDeserializer deserializer);
 
   @protected
   String? sse_decode_opt_String(SseDeserializer deserializer);
+
+  @protected
+  bool? sse_decode_opt_box_autoadd_bool(SseDeserializer deserializer);
+
+  @protected
+  CastPlaybackStateDto? sse_decode_opt_box_autoadd_cast_playback_state_dto(
+    SseDeserializer deserializer,
+  );
 
   @protected
   double? sse_decode_opt_box_autoadd_f_32(SseDeserializer deserializer);
@@ -302,10 +512,23 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   PlatformInt64? sse_decode_opt_box_autoadd_i_64(SseDeserializer deserializer);
 
   @protected
+  RemoteMediaInfoDto? sse_decode_opt_box_autoadd_remote_media_info_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  RemoteStateDto? sse_decode_opt_box_autoadd_remote_state_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   int? sse_decode_opt_box_autoadd_u_16(SseDeserializer deserializer);
 
   @protected
   int? sse_decode_opt_box_autoadd_u_32(SseDeserializer deserializer);
+
+  @protected
+  BigInt? sse_decode_opt_box_autoadd_u_64(SseDeserializer deserializer);
 
   @protected
   PlaybackTargetDto sse_decode_playback_target_dto(
@@ -320,6 +543,17 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   PlexResourceDto sse_decode_plex_resource_dto(SseDeserializer deserializer);
+
+  @protected
+  QueueReportDto sse_decode_queue_report_dto(SseDeserializer deserializer);
+
+  @protected
+  RemoteMediaInfoDto sse_decode_remote_media_info_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  RemoteStateDto sse_decode_remote_state_dto(SseDeserializer deserializer);
 
   @protected
   RemoteVideoEntryDto sse_decode_remote_video_entry_dto(
@@ -366,6 +600,27 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_bool(bool self, SseSerializer serializer);
 
   @protected
+  void sse_encode_box_autoadd_bool(bool self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_box_autoadd_cast_device_dto(
+    CastDeviceDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_cast_playback_state_dto(
+    CastPlaybackStateDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_connect_playback_report_dto(
+    ConnectPlaybackReportDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_box_autoadd_f_32(double self, SseSerializer serializer);
 
   @protected
@@ -378,10 +633,58 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_box_autoadd_remote_media_info_dto(
+    RemoteMediaInfoDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_remote_state_dto(
+    RemoteStateDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_box_autoadd_u_16(int self, SseSerializer serializer);
 
   @protected
   void sse_encode_box_autoadd_u_32(int self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_box_autoadd_u_64(BigInt self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_cast_device_dto(CastDeviceDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_cast_playback_state_dto(
+    CastPlaybackStateDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_connect_device_dto(
+    ConnectDeviceDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_connect_event_dto(
+    ConnectEventDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_connect_playback_report_dto(
+    ConnectPlaybackReportDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_connect_settings_dto(
+    ConnectSettingsDto self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_discovered_service_dto(
@@ -417,6 +720,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_f_32(double self, SseSerializer serializer);
 
   @protected
+  void sse_encode_file_ref_dto(FileRefDto self, SseSerializer serializer);
+
+  @protected
   void sse_encode_i_32(int self, SseSerializer serializer);
 
   @protected
@@ -424,6 +730,24 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_list_String(List<String> self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_list_cast_device_dto(
+    List<CastDeviceDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_connect_device_dto(
+    List<ConnectDeviceDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_connect_event_dto(
+    List<ConnectEventDto> self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_list_discovered_service_dto(
@@ -444,8 +768,26 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_file_ref_dto(
+    List<FileRefDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_local_command_dto(
+    List<LocalCommandDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_media_item_dto(
     List<MediaItemDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_media_ref_dto(
+    List<MediaRefDto> self,
     SseSerializer serializer,
   );
 
@@ -456,8 +798,20 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_playback_target_dto(
+    List<PlaybackTargetDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_plex_resource_dto(
     List<PlexResourceDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_prim_i_64_strict(
+    Int64List self,
     SseSerializer serializer,
   );
 
@@ -486,6 +840,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_local_command_dto(
+    LocalCommandDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_media_detail_dto(
     MediaDetailDto self,
     SseSerializer serializer,
@@ -495,6 +855,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_media_item_dto(MediaItemDto self, SseSerializer serializer);
 
   @protected
+  void sse_encode_media_ref_dto(MediaRefDto self, SseSerializer serializer);
+
+  @protected
   void sse_encode_media_stream_dto(
     MediaStreamDto self,
     SseSerializer serializer,
@@ -502,6 +865,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_opt_String(String? self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_opt_box_autoadd_bool(bool? self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_opt_box_autoadd_cast_playback_state_dto(
+    CastPlaybackStateDto? self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_opt_box_autoadd_f_32(double? self, SseSerializer serializer);
@@ -516,10 +888,25 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_opt_box_autoadd_remote_media_info_dto(
+    RemoteMediaInfoDto? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_box_autoadd_remote_state_dto(
+    RemoteStateDto? self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_opt_box_autoadd_u_16(int? self, SseSerializer serializer);
 
   @protected
   void sse_encode_opt_box_autoadd_u_32(int? self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_opt_box_autoadd_u_64(BigInt? self, SseSerializer serializer);
 
   @protected
   void sse_encode_playback_target_dto(
@@ -536,6 +923,24 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_plex_resource_dto(
     PlexResourceDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_queue_report_dto(
+    QueueReportDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_remote_media_info_dto(
+    RemoteMediaInfoDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_remote_state_dto(
+    RemoteStateDto self,
     SseSerializer serializer,
   );
 

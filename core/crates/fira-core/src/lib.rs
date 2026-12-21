@@ -4,6 +4,8 @@
 
 //! Fira Player（焰狮影院）核心装配层。
 
+pub mod cast;
+pub mod connect;
 pub mod discovery;
 pub mod enrich;
 pub mod media_server;
@@ -57,6 +59,8 @@ pub struct FiraCore {
     events: broadcast::Sender<CoreEvent>,
     vfs_cache: Arc<RwLock<HashMap<SourceId, Arc<dyn Vfs>>>>,
     credentials: Option<Arc<dyn CredentialStore>>,
+    pub(crate) connect: Arc<connect::ConnectHub>,
+    pub(crate) cast: Arc<cast::CastHub>,
 }
 
 impl FiraCore {
@@ -71,6 +75,15 @@ impl FiraCore {
         let library = Library::open(&db_path)?;
         let proxy = LoopbackStreamProxy::start().await?;
         let (events, _) = broadcast::channel(256);
+        let device_id = library.local_device_id().await?;
+        let tokens = Arc::new(connect::stream::StreamTokens::default());
+        let connect_hub = Arc::new(connect::ConnectHub::new(
+            &data_dir,
+            credentials.clone(),
+            device_id,
+            std::env::consts::OS.to_string(),
+            tokens,
+        ));
 
         Ok(Self {
             data_dir,
@@ -79,6 +92,8 @@ impl FiraCore {
             events,
             vfs_cache: Arc::new(RwLock::new(HashMap::new())),
             credentials,
+            connect: connect_hub,
+            cast: Arc::new(cast::CastHub::new()),
         })
     }
 

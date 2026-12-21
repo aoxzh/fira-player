@@ -1,0 +1,278 @@
+// 局域网遥控面板：查看已连接设备的播放状态并发送播放控制命令。
+
+import 'dart:async';
+
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../../bridge/fira_core_service.dart';
+import '../../l10n/generated/app_localizations.dart';
+import '../../theme/theme.dart';
+import 'connect_runtime.dart';
+
+/// 打开某台已配对 / 已连接设备的遥控面板。
+Future<void> showRemoteControlDialog(
+  BuildContext context, {
+  required FiraConnectDevice device,
+}) {
+  return showDialog<void>(
+    context: context,
+    builder: (_) => RemoteControlDialog(device: device),
+  );
+}
+
+class RemoteControlDialog extends ConsumerStatefulWidget {
+  const RemoteControlDialog({super.key, required this.device});
+
+  final FiraConnectDevice device;
+
+  @override
+  ConsumerState<RemoteControlDialog> createState() =>
+      _RemoteControlDialogState();
+}
+
+class _RemoteControlDialogState extends ConsumerState<RemoteControlDialog> {
+  bool _busy = false;
+  String? _error;
+  int? _seekValue;
+  double? _volumeValue;
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_ping());
+  }
+
+  static String _cleanError(Object e) {
+    final raw = e.toString();
+    return raw.startsWith('Exception: ') ? raw.substring(11) : raw;
+  }
+
+  static String _fmt(int ms) {
+    final total = (ms / 1000).floor().clamp(0, 86400 * 10);
+    final h = total ~/ 3600;
+    final m = (total % 3600) ~/ 60;
+    final s = total % 60;
+    String two(int n) => n.toString().padLeft(2, '0');
+    return h > 0 ? '$h:${two(m)}:${two(s)}' : '${two(m)}:${two(s)}';
+  }
+
+  Future<void> _ping() async {
+    try {
+      await ref
+          .read(connectRuntimeProvider.notifier)
+          .pingRemote(widget.device.deviceId);
+    } catch (e) {
+      if (mounted) setState(() => _error = _cleanError(e));
+    }
+  }
+
+  Future<void> _control(
+    String kind, {
+    int? positionMs,
+    double? volume,
+  }) async {
+    if (_busy) return;
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      await ref
+          .read(firaCoreProvider)
+          .connectControl(
+            deviceId: widget.device.deviceId,
+            kind: kind,
+            positionMs: positionMs,
+            volume: volume,
+          );
+      await ref
+          .read(connectRuntimeProvider.notifier)
+          .pingRemote(widget.device.deviceId);
+    } catch (e) {
+      if (mounted) setState(() => _error = _cleanError(e));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  String _stateLabel(AppLocalizations l10n, String state) {
+    return switch (state) {
+      'playing' => l10n.connectPlaying,
+      'paused' => l10n.connectPaused,
+      'buffering' => l10n.connectBuffering,
+      _ => l10n.connectIdle,
+    };
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context);
+    final colors = context.firaColors;
+    final remote = ref.watch(
+      connectRuntimeProvider.select(
+        (s) => s.remoteStates[widget.device.deviceId],
+      ),
+    );
+    final media = remote?.media;
+    final durationMs = remote?.durationMs ?? 0;
+    final total = durationMs > 0 ? durationMs : 1;
+    final positionMs = (_seekValue ?? remote?.positionMs ?? 0).clamp(0, total);
+    final volume = (_volumeValue ?? remote?.volume ?? 1.0).clamp(0.0, 1.0);
+    final isPlaying = remote?.isPlaying ?? false;
+
+    return AlertDialog(
+      title: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(l10n.connectRemoteControl),
+          const SizedBox(height: 2),
+          Text(
+            widget.device.name,
+            style: Theme.of(
+              context,
+            ).textTheme.bodySmall?.copyWith(color: colors.onSurfaceVariant),
+          ),
+        ],
+      ),
+      content: SizedBox(
+        width: 380,
+        child: remote == null
+            ? const Padding(
+                padding: EdgeInsets.symmetric(vertical: FiraSpacing.xl),
+                child: Center(child: CircularProgressIndicator()),
+              )
+            : Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    media?.title ?? l10n.connectIdle,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    [
+                      _stateLabel(l10n, remote.state),
+                      if (media?.subtitle != null &&
+                          media!.subtitle!.isNotEmpty)
+                        media.subtitle!,
+                      if (remote.queueLen > 1)
+                        '${remote.queueIndex + 1}/${remote.queueLen}',
+                    ].join(' · '),
+                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                      color: colors.onSurfaceVariant,
+                    ),
+                  ),
+                  const SizedBox(height: FiraSpacing.md),
+                  Row(
+                    children: [
+                      Text(
+                        _fmt(positionMs),
+                        style: Theme.of(context).textTheme.bodySmall,
+                      ),
+                      Expanded(
+                        child: Slider(
+                          value: positionMs.toDouble(),
+                          max: total.toDouble(),
+                          onChanged: media == null || _busy
+                              ? null
+                              : (v) => setState(() => _seekValue = v.round()),
+                          onChangeEnd: media == null || _busy
+                              ? null
+                              : (v) {
+                                  final target = v.round();
+                                  setState(() => _seekValue = null);
+                                  unawaited(
+                                    _control('seek', positionMs: target),
+                                  );
+                                },
+                        ),
+                      ),
+                      Text(
+                        _fmt(durationMs),
+                        style: Theme.of(context).textTheme.bodySmall,
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: FiraSpacing.xs),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      IconButton(
+                        tooltip: 'Previous',
+                        onPressed: _busy
+                            ? null
+                            : () => _control('previous'),
+                        icon: const Icon(Icons.skip_previous_rounded),
+                      ),
+                      IconButton(
+                        iconSize: 44,
+                        tooltip: isPlaying
+                            ? l10n.connectPause
+                            : l10n.connectPlay,
+                        onPressed: _busy ? null : () => _control('toggle'),
+                        icon: Icon(
+                          isPlaying
+                              ? Icons.pause_circle_filled_rounded
+                              : Icons.play_circle_filled_rounded,
+                          color: colors.accent,
+                        ),
+                      ),
+                      IconButton(
+                        tooltip: 'Next',
+                        onPressed: _busy ? null : () => _control('next'),
+                        icon: const Icon(Icons.skip_next_rounded),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: FiraSpacing.sm),
+                  Row(
+                    children: [
+                      Icon(
+                        volume <= 0
+                            ? Icons.volume_off_rounded
+                            : Icons.volume_up_rounded,
+                        size: 18,
+                        color: colors.onSurfaceVariant,
+                      ),
+                      Expanded(
+                        child: Slider(
+                          value: volume.toDouble(),
+                          max: 1,
+                          onChanged: _busy
+                              ? null
+                              : (v) => setState(() => _volumeValue = v),
+                          onChangeEnd: (v) {
+                            setState(() => _volumeValue = null);
+                            unawaited(_control('volume', volume: v));
+                          },
+                        ),
+                      ),
+                    ],
+                  ),
+                  if (_error != null && _error!.trim().isNotEmpty) ...[
+                    const SizedBox(height: FiraSpacing.sm),
+                    Text(
+                      _error!,
+                      style: Theme.of(
+                        context,
+                      ).textTheme.bodySmall?.copyWith(color: colors.danger),
+                    ),
+                  ],
+                ],
+              ),
+      ),
+      actions: [
+        FilledButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: Text(l10n.connectClose),
+        ),
+      ],
+    );
+  }
+}

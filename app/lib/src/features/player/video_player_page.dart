@@ -16,6 +16,7 @@ import '../../bridge/fira_core_service.dart';
 import '../../l10n/generated/app_localizations.dart';
 import '../../theme/theme.dart';
 import '../../widgets/tech_badge.dart';
+import '../cast/cast_device_sheet.dart';
 import 'video_player_hud.dart';
 
 enum _DragGestureMode { none, brightness, volume, seek }
@@ -31,9 +32,14 @@ class _TransientFeedback {
 }
 
 class VideoPlayerPage extends ConsumerStatefulWidget {
-  const VideoPlayerPage({super.key, required this.target});
+  const VideoPlayerPage({
+    super.key,
+    required this.target,
+    this.autoPlay = true,
+  });
 
   final FiraPlaybackTarget target;
+  final bool autoPlay;
 
   @override
   ConsumerState<VideoPlayerPage> createState() => _VideoPlayerPageState();
@@ -54,6 +60,8 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage> {
   Timer? _hideTimer;
   Timer? _lockHintTimer;
   Timer? _feedbackTimer;
+  Timer? _connectTimer;
+  int _connectTick = 0;
 
   double _speed = 1.0;
   double _volume = 100.0;
@@ -103,6 +111,10 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage> {
 
     unawaited(_openMedia());
     _scheduleHideOsd();
+    _connectTimer = Timer.periodic(
+      const Duration(milliseconds: 500),
+      (_) => _onConnectTick(),
+    );
   }
 
   Future<void> _openMedia() async {
@@ -119,6 +131,125 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage> {
       await _player.setSubtitleTrack(
         SubtitleTrack.uri(preferred.uri, title: preferred.title, language: preferred.language),
       );
+    }
+    if (!widget.autoPlay) {
+      await _player.pause();
+    }
+  }
+
+  void _onConnectTick() {
+    _connectTick++;
+    if (_connectTick % 2 == 0) {
+      unawaited(_reportConnectState());
+    }
+    unawaited(_pollConnectCommands());
+  }
+
+  Future<void> _reportConnectState() async {
+    if (!mounted) return;
+    final durMs = _duration.inMilliseconds > 0
+        ? _duration.inMilliseconds
+        : widget.target.durationMs;
+    try {
+      await ref.read(firaCoreProvider).connectReportState(
+        FiraConnectPlaybackReport(
+          state: _playing ? 'playing' : 'paused',
+          uid: widget.target.itemUid,
+          title: widget.target.title,
+          subtitle: widget.target.subtitle,
+          container: widget.target.container,
+          positionMs: _position.inMilliseconds,
+          durationMs: durMs,
+          volume: (_volume / 100.0).clamp(0.0, 1.0),
+          queueIndex: 0,
+          queueLen: 1,
+          queue: [
+            FiraMediaRef(
+              uid: widget.target.itemUid,
+              title: widget.target.title,
+              subtitle: widget.target.subtitle,
+              container: widget.target.container,
+              durationMs: durMs,
+            ),
+          ],
+        ),
+      );
+    } catch (_) {}
+  }
+
+  Future<void> _reportConnectIdle() async {
+    try {
+      await ref.read(firaCoreProvider).connectReportState(
+        const FiraConnectPlaybackReport(
+          state: 'idle',
+          uid: '',
+          title: '',
+          container: '',
+          positionMs: 0,
+          durationMs: 0,
+          volume: 1,
+          queueIndex: 0,
+          queueLen: 0,
+        ),
+      );
+    } catch (_) {}
+  }
+
+  Future<void> _pollConnectCommands() async {
+    if (!mounted) return;
+    try {
+      final commands = await ref.read(firaCoreProvider).connectPollCommands();
+      for (final cmd in commands) {
+        if (!mounted) return;
+        await _applyConnectCommand(cmd);
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _applyConnectCommand(FiraLocalCommand cmd) async {
+    switch (cmd.kind) {
+      case 'play':
+        await _player.play();
+      case 'pause':
+        await _player.pause();
+      case 'toggle':
+        await _player.playOrPause();
+      case 'stop':
+        if (mounted) Navigator.of(context).maybePop();
+      case 'seek':
+        final pos = cmd.positionMs;
+        if (pos != null) {
+          await _player.seek(Duration(milliseconds: pos.clamp(0, 1 << 40)));
+        }
+      case 'volume':
+        _setVolumeLevel((cmd.volume ?? 0).clamp(0.0, 1.0) * 100.0);
+      case 'play_queue':
+        if (cmd.targets.isEmpty) return;
+        final index = (cmd.start ?? 0).clamp(0, cmd.targets.length - 1);
+        final raw = cmd.targets[index];
+        final next = FiraPlaybackTarget(
+          itemId: raw.itemId,
+          itemUid: raw.itemUid,
+          title: raw.title,
+          subtitle: raw.subtitle,
+          uri: raw.uri,
+          viaProxy: raw.viaProxy,
+          container: raw.container,
+          sizeBytes: raw.sizeBytes,
+          resumePositionMs: cmd.positionMs ?? raw.resumePositionMs,
+          durationMs: raw.durationMs,
+          externalSubtitles: raw.externalSubtitles,
+        );
+        if (mounted) {
+          await Navigator.of(context).pushReplacement(
+            MaterialPageRoute<void>(
+              builder: (_) => VideoPlayerPage(
+                target: next,
+                autoPlay: cmd.play ?? true,
+              ),
+            ),
+          );
+        }
     }
   }
 
@@ -357,6 +488,8 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage> {
     _hideTimer?.cancel();
     _lockHintTimer?.cancel();
     _feedbackTimer?.cancel();
+    _connectTimer?.cancel();
+    unawaited(_reportConnectIdle());
     for (final s in _subs) { unawaited(s.cancel()); }
     unawaited(_persistProgress());
     unawaited(_player.dispose());
@@ -544,6 +677,12 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage> {
           ),
           const SizedBox(width: FiraSpacing.xs),
           IconButton(
+            tooltip: l10n.castTitle,
+            onPressed: _openCastSheet,
+            icon: const Icon(Icons.cast_rounded, color: Colors.white),
+          ),
+          const SizedBox(width: FiraSpacing.xs),
+          IconButton(
             tooltip: zh ? '媒体信息 HUD (I / Tab)' : 'Media Stats HUD (I / Tab)',
             onPressed: () { setState(() => _showStatsHud = !_showStatsHud); _scheduleHideOsd(); },
             icon: Icon(Icons.query_stats_rounded, color: _showStatsHud ? FiraPalette.darkCinemaCyan : Colors.white),
@@ -619,6 +758,23 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage> {
             ],
           ),
         ],
+      ),
+    );
+  }
+
+  void _openCastSheet() {
+    if (widget.target.itemId <= 0) {
+      final l10n = AppLocalizations.of(context);
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+        SnackBar(content: Text(l10n.castFailed)),
+      );
+      return;
+    }
+    unawaited(
+      showCastDeviceSheet(
+        context,
+        itemId: widget.target.itemId,
+        positionMs: _position.inMilliseconds,
       ),
     );
   }

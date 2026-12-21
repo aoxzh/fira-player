@@ -333,6 +333,175 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get syncReportDone => '同步完成';
+
+  @override
+  String get castTitle => '投屏到设备';
+
+  @override
+  String get castSearching => '正在搜索 Chromecast 与 DLNA 设备…';
+
+  @override
+  String get castNoDevices => '未发现 Chromecast 或 DLNA 设备';
+
+  @override
+  String get castRefresh => '刷新';
+
+  @override
+  String get castStop => '停止投屏';
+
+  @override
+  String get castNowPlaying => '正在投屏到';
+
+  @override
+  String get castDeviceKindChromecast => 'Chromecast';
+
+  @override
+  String get castDeviceKindDlna => 'DLNA';
+
+  @override
+  String get castPlayCurrent => '投屏当前视频';
+
+  @override
+  String get castFailed => '投屏失败';
+
+  @override
+  String get connectSectionTitle => '局域网遥控与多设备';
+
+  @override
+  String get connectSectionNote =>
+      '配对局域网内的其他 Fira Player 设备，即可遥控播放或在另一块屏幕上播放。配对使用 6 位配对码与加密密钥，密钥仅保存于系统钥匙串。';
+
+  @override
+  String get connectDeviceName => '设备名称';
+
+  @override
+  String get connectAllowControl => '允许远程控制';
+
+  @override
+  String get connectAllowControlHint => '已配对的 Fira Player 设备可以控制本机的播放。';
+
+  @override
+  String get connectStart => '启用局域网服务';
+
+  @override
+  String get connectStop => '停止局域网服务';
+
+  @override
+  String get connectRunningOn => '局域网服务端口';
+
+  @override
+  String get connectStopped => '未启用';
+
+  @override
+  String get connectDeviceId => '设备 ID';
+
+  @override
+  String get connectNearby => '附近设备';
+
+  @override
+  String get connectNoDevices => '尚未发现其他 Fira Player 设备';
+
+  @override
+  String get connectRefresh => '刷新';
+
+  @override
+  String get connectPair => '配对';
+
+  @override
+  String get connectConnect => '连接';
+
+  @override
+  String get connectDisconnect => '断开';
+
+  @override
+  String get connectForget => '忘记';
+
+  @override
+  String get connectPaired => '已配对';
+
+  @override
+  String get connectConnected => '已连接';
+
+  @override
+  String get connectAddByAddress => '按 IP 地址添加';
+
+  @override
+  String get connectHost => '主机 / IP';
+
+  @override
+  String get connectPort => '端口';
+
+  @override
+  String get connectAdd => '添加';
+
+  @override
+  String get connectPairTitle => '输入配对码';
+
+  @override
+  String get connectPairBody => '请输入另一台设备屏幕上显示的 6 位配对码。';
+
+  @override
+  String get connectPairCodeLabel => '配对码';
+
+  @override
+  String get connectPairConfirm => '配对';
+
+  @override
+  String get connectPairFailed => '配对失败';
+
+  @override
+  String get connectIncomingPairing => '配对请求';
+
+  @override
+  String get connectIncomingPairingBody => '请在另一台设备上输入此 6 位配对码：';
+
+  @override
+  String get connectClose => '关闭';
+
+  @override
+  String get connectCancel => '取消';
+
+  @override
+  String get connectSave => '保存';
+
+  @override
+  String get connectSaved => '局域网遥控设置已保存';
+
+  @override
+  String get connectRemoteControl => '遥控';
+
+  @override
+  String get connectNoActiveDevice => '请先连接一台已配对的设备。';
+
+  @override
+  String get connectIdle => '空闲';
+
+  @override
+  String get connectPlaying => '播放中';
+
+  @override
+  String get connectPaused => '已暂停';
+
+  @override
+  String get connectBuffering => '缓冲中';
+
+  @override
+  String get connectPlay => '播放';
+
+  @override
+  String get connectPause => '暂停';
+
+  @override
+  String get connectVolume => '音量';
+
+  @override
+  String get connectSeekLabel => '跳转';
+
+  @override
+  String get connectOpenRemote => '遥控';
+
+  @override
+  String get connectDevicesChanged => '设备列表已更新';
 }
 
 /// The translations for Chinese, as used in Taiwan (`zh_TW`).
@@ -663,4 +832,173 @@ class AppLocalizationsZhTw extends AppLocalizationsZh {
 
   @override
   String get syncReportDone => '同步完成';
+
+  @override
+  String get castTitle => '投放至裝置';
+
+  @override
+  String get castSearching => '正在搜尋 Chromecast 與 DLNA 裝置…';
+
+  @override
+  String get castNoDevices => '未發現 Chromecast 或 DLNA 裝置';
+
+  @override
+  String get castRefresh => '重新整理';
+
+  @override
+  String get castStop => '停止投放';
+
+  @override
+  String get castNowPlaying => '正在投放至';
+
+  @override
+  String get castDeviceKindChromecast => 'Chromecast';
+
+  @override
+  String get castDeviceKindDlna => 'DLNA';
+
+  @override
+  String get castPlayCurrent => '投放目前影片';
+
+  @override
+  String get castFailed => '投放失敗';
+
+  @override
+  String get connectSectionTitle => '區網遙控與多裝置';
+
+  @override
+  String get connectSectionNote =>
+      '配對區網內的其他 Fira Player 裝置，即可遙控播放或在另一塊螢幕上播放。配對使用 6 位配對碼與加密金鑰，金鑰僅儲存於系統鑰匙圈。';
+
+  @override
+  String get connectDeviceName => '裝置名稱';
+
+  @override
+  String get connectAllowControl => '允許遠端控制';
+
+  @override
+  String get connectAllowControlHint => '已配對的 Fira Player 裝置可以控制本機的播放。';
+
+  @override
+  String get connectStart => '啟用區網服務';
+
+  @override
+  String get connectStop => '停止區網服務';
+
+  @override
+  String get connectRunningOn => '區網服務連接埠';
+
+  @override
+  String get connectStopped => '未啟用';
+
+  @override
+  String get connectDeviceId => '裝置 ID';
+
+  @override
+  String get connectNearby => '附近裝置';
+
+  @override
+  String get connectNoDevices => '尚未發現其他 Fira Player 裝置';
+
+  @override
+  String get connectRefresh => '重新整理';
+
+  @override
+  String get connectPair => '配對';
+
+  @override
+  String get connectConnect => '連線';
+
+  @override
+  String get connectDisconnect => '中斷連線';
+
+  @override
+  String get connectForget => '忘記';
+
+  @override
+  String get connectPaired => '已配對';
+
+  @override
+  String get connectConnected => '已連線';
+
+  @override
+  String get connectAddByAddress => '以 IP 位址新增';
+
+  @override
+  String get connectHost => '主機 / IP';
+
+  @override
+  String get connectPort => '連接埠';
+
+  @override
+  String get connectAdd => '新增';
+
+  @override
+  String get connectPairTitle => '輸入配對碼';
+
+  @override
+  String get connectPairBody => '請輸入另一台裝置螢幕上顯示的 6 位配對碼。';
+
+  @override
+  String get connectPairCodeLabel => '配對碼';
+
+  @override
+  String get connectPairConfirm => '配對';
+
+  @override
+  String get connectPairFailed => '配對失敗';
+
+  @override
+  String get connectIncomingPairing => '配對請求';
+
+  @override
+  String get connectIncomingPairingBody => '請在另一台裝置上輸入此 6 位配對碼：';
+
+  @override
+  String get connectClose => '關閉';
+
+  @override
+  String get connectCancel => '取消';
+
+  @override
+  String get connectSave => '儲存';
+
+  @override
+  String get connectSaved => '區網遙控設定已儲存';
+
+  @override
+  String get connectRemoteControl => '遙控';
+
+  @override
+  String get connectNoActiveDevice => '請先連線一台已配對的裝置。';
+
+  @override
+  String get connectIdle => '閒置';
+
+  @override
+  String get connectPlaying => '播放中';
+
+  @override
+  String get connectPaused => '已暫停';
+
+  @override
+  String get connectBuffering => '緩衝中';
+
+  @override
+  String get connectPlay => '播放';
+
+  @override
+  String get connectPause => '暫停';
+
+  @override
+  String get connectVolume => '音量';
+
+  @override
+  String get connectSeekLabel => '跳轉';
+
+  @override
+  String get connectOpenRemote => '遙控';
+
+  @override
+  String get connectDevicesChanged => '裝置清單已更新';
 }

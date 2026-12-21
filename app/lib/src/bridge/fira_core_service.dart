@@ -8,6 +8,7 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_rust_bridge/flutter_rust_bridge.dart' show Int64List;
 import 'package:path_provider/path_provider.dart';
 
 import '../rust/api.dart' as rust_api;
@@ -624,6 +625,395 @@ class FiraPlaybackTarget {
       );
 }
 
+
+/// 局域网里可投放的 Chromecast / DLNA 设备。
+class FiraCastDevice {
+  const FiraCastDevice({
+    required this.id,
+    required this.name,
+    this.model,
+    required this.kind,
+    required this.host,
+    required this.port,
+    this.locationUrl,
+  });
+
+  final String id;
+  final String name;
+  final String? model;
+
+  /// `chromecast` 或 `dlna`。
+  final String kind;
+  final String host;
+  final int port;
+  final String? locationUrl;
+
+  bool get isChromecast => kind == 'chromecast';
+
+  factory FiraCastDevice.fromDto(rust_api.CastDeviceDto dto) => FiraCastDevice(
+    id: dto.id,
+    name: dto.name,
+    model: dto.model,
+    kind: dto.kind,
+    host: dto.host,
+    port: dto.port,
+    locationUrl: dto.locationUrl,
+  );
+}
+
+/// 投放会话状态快照。
+class FiraCastPlaybackState {
+  const FiraCastPlaybackState({
+    required this.deviceId,
+    required this.deviceName,
+    required this.kind,
+    required this.isPlaying,
+    required this.positionMs,
+    required this.durationMs,
+    required this.volume,
+    this.itemId,
+    required this.itemUid,
+    required this.title,
+    required this.subtitle,
+  });
+
+  final String deviceId;
+  final String deviceName;
+  final String kind;
+  final bool isPlaying;
+  final int positionMs;
+  final int durationMs;
+  final double volume;
+  final int? itemId;
+  final String itemUid;
+  final String title;
+  final String subtitle;
+
+  factory FiraCastPlaybackState.fromDto(rust_api.CastPlaybackStateDto dto) =>
+      FiraCastPlaybackState(
+        deviceId: dto.deviceId,
+        deviceName: dto.deviceName,
+        kind: dto.kind,
+        isPlaying: dto.isPlaying,
+        positionMs: dto.positionMs.toInt(),
+        durationMs: dto.durationMs.toInt(),
+        volume: dto.volume,
+        itemId: dto.itemId?.toInt(),
+        itemUid: dto.itemUid,
+        title: dto.title,
+        subtitle: dto.subtitle,
+      );
+}
+
+/// Connect 本机设置。
+class FiraConnectSettings {
+  const FiraConnectSettings({
+    required this.deviceId,
+    required this.deviceName,
+    required this.allowControl,
+    required this.port,
+    required this.started,
+  });
+
+  final String deviceId;
+  final String deviceName;
+  final bool allowControl;
+  final int port;
+  final bool started;
+
+  factory FiraConnectSettings.fromDto(rust_api.ConnectSettingsDto dto) =>
+      FiraConnectSettings(
+        deviceId: dto.deviceId,
+        deviceName: dto.deviceName,
+        allowControl: dto.allowControl,
+        port: dto.port,
+        started: dto.started,
+      );
+}
+
+/// 局域网内的一台 Fira Player 设备。
+class FiraConnectDevice {
+  const FiraConnectDevice({
+    required this.deviceId,
+    required this.name,
+    required this.platform,
+    required this.host,
+    required this.port,
+    required this.paired,
+    required this.connected,
+  });
+
+  final String deviceId;
+  final String name;
+  final String platform;
+  final String host;
+  final int port;
+  final bool paired;
+  final bool connected;
+
+  factory FiraConnectDevice.fromDto(rust_api.ConnectDeviceDto dto) =>
+      FiraConnectDevice(
+        deviceId: dto.deviceId,
+        name: dto.name,
+        platform: dto.platform,
+        host: dto.host,
+        port: dto.port,
+        paired: dto.paired,
+        connected: dto.connected,
+      );
+}
+
+/// 远端正在播放的视频信息。
+class FiraRemoteMediaInfo {
+  const FiraRemoteMediaInfo({
+    required this.uid,
+    required this.title,
+    this.subtitle,
+    required this.container,
+    required this.durationMs,
+  });
+
+  final String uid;
+  final String title;
+  final String? subtitle;
+  final String container;
+  final int durationMs;
+
+  factory FiraRemoteMediaInfo.fromDto(rust_api.RemoteMediaInfoDto dto) =>
+      FiraRemoteMediaInfo(
+        uid: dto.uid,
+        title: dto.title,
+        subtitle: dto.subtitle,
+        container: dto.container,
+        durationMs: dto.durationMs.toInt(),
+      );
+}
+
+/// 远端设备播放状态。
+class FiraRemoteState {
+  const FiraRemoteState({
+    required this.state,
+    this.media,
+    required this.positionMs,
+    required this.durationMs,
+    required this.volume,
+    required this.queueIndex,
+    required this.queueLen,
+  });
+
+  /// `idle` / `playing` / `paused` / `buffering`。
+  final String state;
+  final FiraRemoteMediaInfo? media;
+  final int positionMs;
+  final int durationMs;
+  final double volume;
+  final int queueIndex;
+  final int queueLen;
+
+  bool get isPlaying => state == 'playing' || state == 'buffering';
+
+  factory FiraRemoteState.fromDto(rust_api.RemoteStateDto dto) =>
+      FiraRemoteState(
+        state: dto.state,
+        media: dto.media == null
+            ? null
+            : FiraRemoteMediaInfo.fromDto(dto.media!),
+        positionMs: dto.positionMs.toInt(),
+        durationMs: dto.durationMs.toInt(),
+        volume: dto.volume,
+        queueIndex: dto.queueIndex,
+        queueLen: dto.queueLen,
+      );
+}
+
+/// 媒体源文件引用。
+class FiraFileRef {
+  const FiraFileRef({
+    required this.kind,
+    required this.addresses,
+    required this.path,
+  });
+
+  final String kind;
+  final List<String> addresses;
+  final String path;
+
+  factory FiraFileRef.fromDto(rust_api.FileRefDto dto) => FiraFileRef(
+    kind: dto.kind,
+    addresses: dto.addresses,
+    path: dto.path,
+  );
+
+  rust_api.FileRefDto toDto() =>
+      rust_api.FileRefDto(kind: kind, addresses: addresses, path: path);
+}
+
+/// 远端队列条目。
+class FiraMediaRef {
+  const FiraMediaRef({
+    required this.uid,
+    required this.title,
+    this.subtitle,
+    required this.container,
+    required this.durationMs,
+    this.streamUrl,
+    this.files = const [],
+  });
+
+  final String uid;
+  final String title;
+  final String? subtitle;
+  final String container;
+  final int durationMs;
+  final String? streamUrl;
+  final List<FiraFileRef> files;
+
+  factory FiraMediaRef.fromDto(rust_api.MediaRefDto dto) => FiraMediaRef(
+    uid: dto.uid,
+    title: dto.title,
+    subtitle: dto.subtitle,
+    container: dto.container,
+    durationMs: dto.durationMs.toInt(),
+    streamUrl: dto.streamUrl,
+    files: dto.files.map(FiraFileRef.fromDto).toList(),
+  );
+
+  rust_api.MediaRefDto toDto() => rust_api.MediaRefDto(
+    uid: uid,
+    title: title,
+    subtitle: subtitle,
+    container: container,
+    durationMs: BigInt.from(durationMs),
+    streamUrl: streamUrl,
+    files: files.map((f) => f.toDto()).toList(),
+  );
+}
+
+/// 投送队列解析统计。
+class FiraQueueReport {
+  const FiraQueueReport({
+    required this.total,
+    required this.library,
+    required this.sameSource,
+    required this.stream,
+    required this.skipped,
+  });
+
+  final int total;
+  final int library;
+  final int sameSource;
+  final int stream;
+  final int skipped;
+
+  factory FiraQueueReport.fromDto(rust_api.QueueReportDto dto) =>
+      FiraQueueReport(
+        total: dto.total,
+        library: dto.library_,
+        sameSource: dto.sameSource,
+        stream: dto.stream,
+        skipped: dto.skipped,
+      );
+}
+
+/// Connect 事件（`kind` 决定哪些字段有效）。
+class FiraConnectEvent {
+  const FiraConnectEvent({
+    required this.kind,
+    this.devices = const [],
+    this.peerId = '',
+    this.peerName = '',
+    this.code = '',
+    this.success = false,
+    this.deviceId = '',
+    this.state,
+    this.reason = '',
+    this.names = const [],
+  });
+
+  final String kind;
+  final List<FiraConnectDevice> devices;
+  final String peerId;
+  final String peerName;
+  final String code;
+  final bool success;
+  final String deviceId;
+  final FiraRemoteState? state;
+  final String reason;
+  final List<String> names;
+
+  factory FiraConnectEvent.fromDto(rust_api.ConnectEventDto dto) =>
+      FiraConnectEvent(
+        kind: dto.kind,
+        devices: dto.devices.map(FiraConnectDevice.fromDto).toList(),
+        peerId: dto.peerId,
+        peerName: dto.peerName,
+        code: dto.code,
+        success: dto.success,
+        deviceId: dto.deviceId,
+        state: dto.state == null ? null : FiraRemoteState.fromDto(dto.state!),
+        reason: dto.reason,
+        names: dto.names,
+      );
+}
+
+/// 本机播放器上报给控制端的状态。
+class FiraConnectPlaybackReport {
+  const FiraConnectPlaybackReport({
+    required this.state,
+    required this.uid,
+    required this.title,
+    this.subtitle,
+    required this.container,
+    required this.positionMs,
+    required this.durationMs,
+    required this.volume,
+    required this.queueIndex,
+    required this.queueLen,
+    this.queue = const [],
+  });
+
+  final String state;
+  final String uid;
+  final String title;
+  final String? subtitle;
+  final String container;
+  final int positionMs;
+  final int durationMs;
+  final double volume;
+  final int queueIndex;
+  final int queueLen;
+  final List<FiraMediaRef> queue;
+}
+
+/// 远端发给本机播放器的控制命令。
+class FiraLocalCommand {
+  const FiraLocalCommand({
+    required this.kind,
+    this.positionMs,
+    this.volume,
+    this.targets = const [],
+    this.start,
+    this.play,
+  });
+
+  final String kind;
+  final int? positionMs;
+  final double? volume;
+  final List<FiraPlaybackTarget> targets;
+  final int? start;
+  final bool? play;
+
+  factory FiraLocalCommand.fromDto(rust_api.LocalCommandDto dto) =>
+      FiraLocalCommand(
+        kind: dto.kind,
+        positionMs: dto.positionMs?.toInt(),
+        volume: dto.volume,
+        targets: dto.targets.map(FiraPlaybackTarget.fromDto).toList(),
+        start: dto.start,
+        play: dto.play,
+      );
+}
+
 /// Fira 核心门面。
 class FiraCoreService {
   bool _initialized = false;
@@ -1086,6 +1476,292 @@ class FiraCoreService {
     if (!_nativeAvailable) return const FiraSyncReport();
     final dto = await rust_api.syncNow();
     return FiraSyncReport.fromDto(dto);
+  }
+
+  /// 扫描局域网里的 Chromecast 与 DLNA 设备。
+  Future<List<FiraCastDevice>> castDiscover({int timeoutMs = 3000}) async {
+    await ensureInitialized();
+    if (!_nativeAvailable) return const [];
+    final list = await rust_api.castDiscover(timeoutMs: timeoutMs);
+    return list.map(FiraCastDevice.fromDto).toList();
+  }
+
+  /// 把片库条目投放到 Chromecast / DLNA 设备。
+  Future<FiraCastPlaybackState> castPlay({
+    required FiraCastDevice device,
+    required int itemId,
+    int positionMs = 0,
+  }) async {
+    await ensureInitialized();
+    if (!_nativeAvailable) {
+      throw StateError('Native Fira core is unavailable');
+    }
+    final dto = await rust_api.castPlay(
+      device: rust_api.CastDeviceDto(
+        id: device.id,
+        name: device.name,
+        model: device.model,
+        kind: device.kind,
+        host: device.host,
+        port: device.port,
+        locationUrl: device.locationUrl,
+      ),
+      itemId: itemId,
+      positionMs: BigInt.from(positionMs),
+    );
+    return FiraCastPlaybackState.fromDto(dto);
+  }
+
+  Future<void> castPause() async {
+    await ensureInitialized();
+    if (!_nativeAvailable) return;
+    await rust_api.castPause();
+  }
+
+  Future<void> castResume() async {
+    await ensureInitialized();
+    if (!_nativeAvailable) return;
+    await rust_api.castResume();
+  }
+
+  Future<void> castSeek(int positionMs) async {
+    await ensureInitialized();
+    if (!_nativeAvailable) return;
+    await rust_api.castSeek(positionMs: BigInt.from(positionMs));
+  }
+
+  Future<void> castSetVolume(double volume) async {
+    await ensureInitialized();
+    if (!_nativeAvailable) return;
+    await rust_api.castSetVolume(volume: volume.clamp(0.0, 1.0));
+  }
+
+  Future<void> castStop() async {
+    await ensureInitialized();
+    if (!_nativeAvailable) return;
+    await rust_api.castStop();
+  }
+
+  Future<FiraCastPlaybackState?> castStatus() async {
+    await ensureInitialized();
+    if (!_nativeAvailable) return null;
+    final dto = await rust_api.castStatus();
+    return dto == null ? null : FiraCastPlaybackState.fromDto(dto);
+  }
+
+  /// 启动 Connect 局域网服务（监听控制通道 + mDNS）。
+  Future<int> connectStart() async {
+    await ensureInitialized();
+    if (!_nativeAvailable) return 0;
+    return rust_api.connectStart();
+  }
+
+  Future<void> connectStop() async {
+    await ensureInitialized();
+    if (!_nativeAvailable) return;
+    await rust_api.connectStop();
+  }
+
+  Future<FiraConnectSettings> connectSettings() async {
+    await ensureInitialized();
+    if (!_nativeAvailable) {
+      return const FiraConnectSettings(
+        deviceId: '',
+        deviceName: 'Fira Player',
+        allowControl: true,
+        port: 0,
+        started: false,
+      );
+    }
+    return FiraConnectSettings.fromDto(await rust_api.connectSettings());
+  }
+
+  Future<FiraConnectSettings> connectSetSettings({
+    required String deviceName,
+    required bool allowControl,
+  }) async {
+    await ensureInitialized();
+    if (!_nativeAvailable) {
+      return FiraConnectSettings(
+        deviceId: '',
+        deviceName: deviceName,
+        allowControl: allowControl,
+        port: 0,
+        started: false,
+      );
+    }
+    final dto = await rust_api.connectSetSettings(
+      deviceName: deviceName,
+      allowControl: allowControl,
+    );
+    return FiraConnectSettings.fromDto(dto);
+  }
+
+  Future<List<FiraConnectDevice>> connectDevices() async {
+    await ensureInitialized();
+    if (!_nativeAvailable) return const [];
+    final list = await rust_api.connectDevices();
+    return list.map(FiraConnectDevice.fromDto).toList();
+  }
+
+  Future<FiraConnectDevice> connectAddDevice({
+    required String host,
+    required int port,
+  }) async {
+    await ensureInitialized();
+    if (!_nativeAvailable) {
+      return FiraConnectDevice(
+        deviceId: '',
+        name: host,
+        platform: '',
+        host: host,
+        port: port,
+        paired: false,
+        connected: false,
+      );
+    }
+    final dto = await rust_api.connectAddDevice(host: host, port: port);
+    return FiraConnectDevice.fromDto(dto);
+  }
+
+  /// 发起配对；返回 true 表示对方屏幕会显示 6 位配对码。
+  Future<bool> connectPair(String deviceId) async {
+    await ensureInitialized();
+    if (!_nativeAvailable) return false;
+    return rust_api.connectPair(deviceId: deviceId);
+  }
+
+  Future<void> connectPairConfirm(String deviceId, String code) async {
+    await ensureInitialized();
+    if (!_nativeAvailable) return;
+    await rust_api.connectPairConfirm(deviceId: deviceId, code: code);
+  }
+
+  Future<void> connectPairCancel(String deviceId) async {
+    await ensureInitialized();
+    if (!_nativeAvailable) return;
+    await rust_api.connectPairCancel(deviceId: deviceId);
+  }
+
+  Future<void> connectForget(String deviceId) async {
+    await ensureInitialized();
+    if (!_nativeAvailable) return;
+    await rust_api.connectForget(deviceId: deviceId);
+  }
+
+  Future<void> connectDisconnect(String deviceId) async {
+    await ensureInitialized();
+    if (!_nativeAvailable) return;
+    await rust_api.connectDisconnect(deviceId: deviceId);
+  }
+
+  Future<FiraRemoteState> connectRemoteState(String deviceId) async {
+    await ensureInitialized();
+    if (!_nativeAvailable) {
+      return const FiraRemoteState(
+        state: 'idle',
+        positionMs: 0,
+        durationMs: 0,
+        volume: 1,
+        queueIndex: 0,
+        queueLen: 0,
+      );
+    }
+    return FiraRemoteState.fromDto(
+      await rust_api.connectRemoteState(deviceId: deviceId),
+    );
+  }
+
+  Future<void> connectControl({
+    required String deviceId,
+    required String kind,
+    int? positionMs,
+    double? volume,
+  }) async {
+    await ensureInitialized();
+    if (!_nativeAvailable) return;
+    await rust_api.connectControl(
+      deviceId: deviceId,
+      kind: kind,
+      positionMs: positionMs == null ? null : BigInt.from(positionMs),
+      volume: volume,
+    );
+  }
+
+  Future<List<FiraMediaRef>> connectRemoteQueue(
+    String deviceId, {
+    int offset = 0,
+    int limit = 100,
+  }) async {
+    await ensureInitialized();
+    if (!_nativeAvailable) return const [];
+    final list = await rust_api.connectRemoteQueue(
+      deviceId: deviceId,
+      offset: offset,
+      limit: limit,
+    );
+    return list.map(FiraMediaRef.fromDto).toList();
+  }
+
+  Future<FiraQueueReport> connectPlayOn({
+    required String deviceId,
+    required List<int> itemIds,
+    int start = 0,
+    int positionMs = 0,
+    bool play = true,
+  }) async {
+    await ensureInitialized();
+    if (!_nativeAvailable) {
+      return const FiraQueueReport(
+        total: 0,
+        library: 0,
+        sameSource: 0,
+        stream: 0,
+        skipped: 0,
+      );
+    }
+    final dto = await rust_api.connectPlayOn(
+      deviceId: deviceId,
+      itemIds: Int64List.fromList(itemIds),
+      start: start,
+      positionMs: BigInt.from(positionMs),
+      play: play,
+    );
+    return FiraQueueReport.fromDto(dto);
+  }
+
+  Future<void> connectReportState(FiraConnectPlaybackReport report) async {
+    await ensureInitialized();
+    if (!_nativeAvailable) return;
+    await rust_api.connectReportState(
+      report: rust_api.ConnectPlaybackReportDto(
+        state: report.state,
+        uid: report.uid,
+        title: report.title,
+        subtitle: report.subtitle,
+        container: report.container,
+        positionMs: BigInt.from(report.positionMs),
+        durationMs: BigInt.from(report.durationMs),
+        volume: report.volume,
+        queueIndex: report.queueIndex,
+        queueLen: report.queueLen,
+        queue: report.queue.map((m) => m.toDto()).toList(),
+      ),
+    );
+  }
+
+  Future<List<FiraConnectEvent>> connectPollEvents() async {
+    await ensureInitialized();
+    if (!_nativeAvailable) return const [];
+    final list = await rust_api.connectPollEvents();
+    return list.map(FiraConnectEvent.fromDto).toList();
+  }
+
+  Future<List<FiraLocalCommand>> connectPollCommands() async {
+    await ensureInitialized();
+    if (!_nativeAvailable) return const [];
+    final list = await rust_api.connectPollCommands();
+    return list.map(FiraLocalCommand.fromDto).toList();
   }
 }
 

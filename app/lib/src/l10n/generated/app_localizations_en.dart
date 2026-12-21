@@ -340,4 +340,176 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get syncReportDone => 'Sync complete';
+
+  @override
+  String get castTitle => 'Cast to device';
+
+  @override
+  String get castSearching => 'Searching for Chromecast & DLNA devices…';
+
+  @override
+  String get castNoDevices => 'No Chromecast or DLNA devices found';
+
+  @override
+  String get castRefresh => 'Refresh';
+
+  @override
+  String get castStop => 'Stop casting';
+
+  @override
+  String get castNowPlaying => 'Casting on';
+
+  @override
+  String get castDeviceKindChromecast => 'Chromecast';
+
+  @override
+  String get castDeviceKindDlna => 'DLNA';
+
+  @override
+  String get castPlayCurrent => 'Cast current video';
+
+  @override
+  String get castFailed => 'Cast failed';
+
+  @override
+  String get connectSectionTitle => 'LAN Remote & Multi-device';
+
+  @override
+  String get connectSectionNote =>
+      'Pair Fira Player devices on your local network to control playback remotely or play media on another screen. Pairing uses a 6-digit code and encrypted keys stored in the OS keychain.';
+
+  @override
+  String get connectDeviceName => 'Device name';
+
+  @override
+  String get connectAllowControl => 'Allow remote control';
+
+  @override
+  String get connectAllowControlHint =>
+      'Paired Fira Player devices can control playback on this device.';
+
+  @override
+  String get connectStart => 'Enable LAN service';
+
+  @override
+  String get connectStop => 'Stop LAN service';
+
+  @override
+  String get connectRunningOn => 'LAN service port';
+
+  @override
+  String get connectStopped => 'Not enabled';
+
+  @override
+  String get connectDeviceId => 'Device ID';
+
+  @override
+  String get connectNearby => 'Nearby devices';
+
+  @override
+  String get connectNoDevices => 'No other Fira Player devices found yet';
+
+  @override
+  String get connectRefresh => 'Refresh';
+
+  @override
+  String get connectPair => 'Pair';
+
+  @override
+  String get connectConnect => 'Connect';
+
+  @override
+  String get connectDisconnect => 'Disconnect';
+
+  @override
+  String get connectForget => 'Forget';
+
+  @override
+  String get connectPaired => 'Paired';
+
+  @override
+  String get connectConnected => 'Connected';
+
+  @override
+  String get connectAddByAddress => 'Add by IP address';
+
+  @override
+  String get connectHost => 'Host / IP';
+
+  @override
+  String get connectPort => 'Port';
+
+  @override
+  String get connectAdd => 'Add';
+
+  @override
+  String get connectPairTitle => 'Enter pairing code';
+
+  @override
+  String get connectPairBody =>
+      'Enter the 6-digit code shown on the other device.';
+
+  @override
+  String get connectPairCodeLabel => 'Pairing code';
+
+  @override
+  String get connectPairConfirm => 'Pair';
+
+  @override
+  String get connectPairFailed => 'Pairing failed';
+
+  @override
+  String get connectIncomingPairing => 'Pairing request';
+
+  @override
+  String get connectIncomingPairingBody =>
+      'Enter this 6-digit code on the other device:';
+
+  @override
+  String get connectClose => 'Close';
+
+  @override
+  String get connectCancel => 'Cancel';
+
+  @override
+  String get connectSave => 'Save';
+
+  @override
+  String get connectSaved => 'Connect settings saved';
+
+  @override
+  String get connectRemoteControl => 'Remote control';
+
+  @override
+  String get connectNoActiveDevice => 'Connect to a paired device first.';
+
+  @override
+  String get connectIdle => 'Idle';
+
+  @override
+  String get connectPlaying => 'Playing';
+
+  @override
+  String get connectPaused => 'Paused';
+
+  @override
+  String get connectBuffering => 'Buffering';
+
+  @override
+  String get connectPlay => 'Play';
+
+  @override
+  String get connectPause => 'Pause';
+
+  @override
+  String get connectVolume => 'Volume';
+
+  @override
+  String get connectSeekLabel => 'Seek';
+
+  @override
+  String get connectOpenRemote => 'Remote';
+
+  @override
+  String get connectDevicesChanged => 'Device list updated';
 }

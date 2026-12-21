@@ -693,6 +693,23 @@ impl Library {
         .await
     }
 
+    /// 按跨设备稳定 ID 查找本机条目。
+    pub async fn find_media_id_by_uid(&self, uid: String) -> Result<Option<MediaItemId>> {
+        self.read(move |conn| {
+            use rusqlite::OptionalExtension as _;
+            let id: Option<i64> = conn
+                .query_row(
+                    "SELECT id FROM media_item WHERE uid = ?1 LIMIT 1",
+                    params![uid],
+                    |r| r.get(0),
+                )
+                .optional()
+                .db()?;
+            Ok(id.map(MediaItemId))
+        })
+        .await
+    }
+
     /// 获取条目详情（剧集返回分集列表，影片/单集返回主文件与音字幕轨道）。
     pub async fn get_media_detail(&self, id: MediaItemId) -> Result<MediaItemDetail> {
         self.read(move |conn| {

@@ -28,12 +28,22 @@ void main() {
     await tester.tap(find.text('English'));
     await tester.pumpAndSettle();
     expect(find.text('Appearance'), findsOneWidget);
+    final verticalList = find
+        .byWidgetPredicate(
+          (w) => w is Scrollable && w.axisDirection == AxisDirection.down,
+        )
+        .last;
+    await tester.scrollUntilVisible(
+      find.text('Metadata & Scraping (Zero-Key)'),
+      300,
+      scrollable: verticalList,
+    );
+    expect(find.text('Metadata & Scraping (Zero-Key)'), findsOneWidget);
     await tester.scrollUntilVisible(
       find.text('Playback Engine'),
       300,
-      scrollable: find.byType(Scrollable).last,
+      scrollable: verticalList,
     );
-    expect(find.text('Metadata & Scraping (Zero-Key)'), findsOneWidget);
     expect(find.text('Playback Engine'), findsOneWidget);
   });
 }
