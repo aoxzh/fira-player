@@ -54,6 +54,21 @@ pub struct SourceListingDto {
     pub imported_folders: Vec<String>,
 }
 
+/// 观影统计总览 DTO。
+#[derive(Debug, Clone)]
+pub struct ViewingStatsDto {
+    pub total_movies: u64,
+    pub total_series: u64,
+    pub total_episodes: u64,
+    pub watched_count: u64,
+    pub favorite_count: u64,
+    pub total_watch_ms: u64,
+    pub total_library_bytes: u64,
+    pub uhd_4k_count: u64,
+    pub hdr_count: u64,
+    pub recent_watched: Vec<MediaItemDto>,
+}
+
 /// 离线缓存任务 DTO。
 #[derive(Debug, Clone)]
 pub struct OfflineDownloadDto {
@@ -543,6 +558,28 @@ pub fn delete_credential(credential_ref: String) -> std::result::Result<(), Stri
     st.credentials
         .delete(&credential_ref)
         .map_err(|e| e.to_string())
+}
+
+/// 获取观影与片库统计总览。
+#[frb]
+pub fn viewing_stats(recent_limit: u32) -> std::result::Result<ViewingStatsDto, String> {
+    let st = state().map_err(|e| e.to_string())?;
+    let s = st
+        .runtime
+        .block_on(st.core.viewing_stats(recent_limit))
+        .map_err(|e| e.to_string())?;
+    Ok(ViewingStatsDto {
+        total_movies: s.total_movies,
+        total_series: s.total_series,
+        total_episodes: s.total_episodes,
+        watched_count: s.watched_count,
+        favorite_count: s.favorite_count,
+        total_watch_ms: s.total_watch_ms,
+        total_library_bytes: s.total_library_bytes,
+        uhd_4k_count: s.uhd_4k_count,
+        hdr_count: s.hdr_count,
+        recent_watched: s.recent_watched.into_iter().map(to_media_dto).collect(),
+    })
 }
 
 /// 列出全部离线缓存任务。

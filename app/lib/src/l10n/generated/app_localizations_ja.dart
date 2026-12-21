@@ -687,4 +687,85 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get offlineRemove => 'キャッシュ削除';
+
+  @override
+  String get statsTitle => '視聴統計';
+
+  @override
+  String get statsWatchTime => '合計視聴時間';
+
+  @override
+  String get statsMovies => '映画';
+
+  @override
+  String get statsSeries => 'シリーズ';
+
+  @override
+  String get statsEpisodes => 'エピソード数';
+
+  @override
+  String get statsWatched => '視聴済み';
+
+  @override
+  String get statsFavorites => 'お気に入り';
+
+  @override
+  String get stats4kHdr => '4K / HDR';
+
+  @override
+  String get statsLibrarySize => 'ライブラリ容量';
+
+  @override
+  String get statsRecentWatched => '最近視聴した作品';
+
+  @override
+  String get statsEmpty => '動画を視聴すると統計が表示されます';
+
+  @override
+  String get cmdPaletteHint => '作品・画面・操作を検索… (Ctrl+K)';
+
+  @override
+  String get cmdPaletteActions => 'クイックアクション';
+
+  @override
+  String get cmdPaletteMedia => 'ライブラリ一致';
+
+  @override
+  String get cmdPaletteEmpty => '一致する項目がありません';
+
+  @override
+  String get revealInFolder => 'フォルダで表示';
+
+  @override
+  String get updaterTitle => 'アプリの更新';
+
+  @override
+  String get updaterCheck => '更新を確認';
+
+  @override
+  String get updaterChecking => 'GitHub Releases を確認中…';
+
+  @override
+  String get updaterUpToDate => '最新バージョンです';
+
+  @override
+  String get updaterAvailable => '新しいバージョンがあります';
+
+  @override
+  String get updaterDownload => 'リリースページを開く';
+
+  @override
+  String get trayTitle => 'デスクトップトレイ';
+
+  @override
+  String get trayEnable => 'システムトレイにアイコンを表示';
+
+  @override
+  String get trayCloseToTray => 'ウィンドウを閉じるときトレイに格納';
+
+  @override
+  String get trayShowWindow => 'Fira Player を表示';
+
+  @override
+  String get trayQuit => 'Fira Player を終了';
 }

@@ -21,7 +21,7 @@ pub use fira_library::{
     CollectionSummary, DuplicateVideoEntry, DuplicateVideoGroup, EnrichApplyPayload,
     EnrichCandidateInput, EnrichCandidateRecord, HealthIssueItem, HealthIssueKind, HealthSummary,
     IngestStats, Library, MediaItemDetail, OfflineDownloadRecord, OfflineStatus,
-    SmartCollectionRules, SourceRecord,
+    SmartCollectionRules, SourceRecord, ViewingStats,
 };
 pub use fira_vfs::ShareInfo;
 pub use network::{
@@ -465,6 +465,11 @@ impl FiraCore {
             duration_ms: 0,
             external_subtitles: Vec::new(),
         })
+    }
+
+    /// 获取观影与片库统计总览。
+    pub async fn viewing_stats(&self, recent_limit: u32) -> Result<ViewingStats> {
+        self.library.viewing_stats(recent_limit).await
     }
 
     /// 列出全部自定义片单与智能片单。

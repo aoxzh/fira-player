@@ -8,7 +8,7 @@ import 'frb_generated.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
 // These functions are ignored because they are not marked as `pub`: `build_temp_source_config`, `cast_kind_str`, `from_cast_device_dto`, `from_media_ref_dto`, `parse_cast_kind`, `parse_control`, `parse_player_state`, `player_state_str`, `to_cast_device_dto`, `to_cast_state_dto`, `to_connect_device_dto`, `to_connect_event_dto`, `to_connect_settings_dto`, `to_local_command_dto`, `to_media_dto`, `to_media_ref_dto`, `to_offline_dto`, `to_playback_target_dto`, `to_remote_state_dto`, `to_source_listing_dto`, `to_sync_config_dto`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 /// 初始化核心（幂等）：打开 SQLite、启动本机 `127.0.0.1` 回环 Range 代理。
 Future<int> initCore({required String dataDir}) =>
@@ -26,6 +26,10 @@ Future<void> setCredential({
 /// 删除凭据。
 Future<void> deleteCredential({required String credentialRef}) =>
     RustLib.instance.api.crateApiDeleteCredential(credentialRef: credentialRef);
+
+/// 获取观影与片库统计总览。
+Future<ViewingStatsDto> viewingStats({required int recentLimit}) =>
+    RustLib.instance.api.crateApiViewingStats(recentLimit: recentLimit);
 
 /// 列出全部离线缓存任务。
 Future<List<OfflineDownloadDto>> offlineList() =>
@@ -2371,4 +2375,60 @@ class SyncReportDto {
           watchProgress == other.watchProgress &&
           favorites == other.favorites &&
           settings == other.settings;
+}
+
+/// 观影统计总览 DTO。
+class ViewingStatsDto {
+  final BigInt totalMovies;
+  final BigInt totalSeries;
+  final BigInt totalEpisodes;
+  final BigInt watchedCount;
+  final BigInt favoriteCount;
+  final BigInt totalWatchMs;
+  final BigInt totalLibraryBytes;
+  final BigInt uhd4KCount;
+  final BigInt hdrCount;
+  final List<MediaItemDto> recentWatched;
+
+  const ViewingStatsDto({
+    required this.totalMovies,
+    required this.totalSeries,
+    required this.totalEpisodes,
+    required this.watchedCount,
+    required this.favoriteCount,
+    required this.totalWatchMs,
+    required this.totalLibraryBytes,
+    required this.uhd4KCount,
+    required this.hdrCount,
+    required this.recentWatched,
+  });
+
+  @override
+  int get hashCode =>
+      totalMovies.hashCode ^
+      totalSeries.hashCode ^
+      totalEpisodes.hashCode ^
+      watchedCount.hashCode ^
+      favoriteCount.hashCode ^
+      totalWatchMs.hashCode ^
+      totalLibraryBytes.hashCode ^
+      uhd4KCount.hashCode ^
+      hdrCount.hashCode ^
+      recentWatched.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ViewingStatsDto &&
+          runtimeType == other.runtimeType &&
+          totalMovies == other.totalMovies &&
+          totalSeries == other.totalSeries &&
+          totalEpisodes == other.totalEpisodes &&
+          watchedCount == other.watchedCount &&
+          favoriteCount == other.favoriteCount &&
+          totalWatchMs == other.totalWatchMs &&
+          totalLibraryBytes == other.totalLibraryBytes &&
+          uhd4KCount == other.uhd4KCount &&
+          hdrCount == other.hdrCount &&
+          recentWatched == other.recentWatched;
 }

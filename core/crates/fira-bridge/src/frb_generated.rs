@@ -39,7 +39,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.13.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -1914314984;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -865368234;
 
 // Section: executor
 
@@ -3135,6 +3135,39 @@ fn wire__crate__api__update_source_impl(
         },
     )
 }
+fn wire__crate__api__viewing_stats_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "viewing_stats",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_recent_limit = <u32>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, String>((move || {
+                    let output_ok = crate::api::viewing_stats(api_recent_limit)?;
+                    std::result::Result::Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
 
 // Section: dart2rust
 
@@ -4509,6 +4542,34 @@ impl SseDecode for () {
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {}
 }
 
+impl SseDecode for crate::api::ViewingStatsDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_totalMovies = <u64>::sse_decode(deserializer);
+        let mut var_totalSeries = <u64>::sse_decode(deserializer);
+        let mut var_totalEpisodes = <u64>::sse_decode(deserializer);
+        let mut var_watchedCount = <u64>::sse_decode(deserializer);
+        let mut var_favoriteCount = <u64>::sse_decode(deserializer);
+        let mut var_totalWatchMs = <u64>::sse_decode(deserializer);
+        let mut var_totalLibraryBytes = <u64>::sse_decode(deserializer);
+        let mut var_uhd4KCount = <u64>::sse_decode(deserializer);
+        let mut var_hdrCount = <u64>::sse_decode(deserializer);
+        let mut var_recentWatched = <Vec<crate::api::MediaItemDto>>::sse_decode(deserializer);
+        return crate::api::ViewingStatsDto {
+            total_movies: var_totalMovies,
+            total_series: var_totalSeries,
+            total_episodes: var_totalEpisodes,
+            watched_count: var_watchedCount,
+            favorite_count: var_favoriteCount,
+            total_watch_ms: var_totalWatchMs,
+            total_library_bytes: var_totalLibraryBytes,
+            uhd_4k_count: var_uhd4KCount,
+            hdr_count: var_hdrCount,
+            recent_watched: var_recentWatched,
+        };
+    }
+}
+
 fn pde_ffi_dispatcher_primary_impl(
     func_id: i32,
     port: flutter_rust_bridge::for_generated::MessagePort,
@@ -4609,6 +4670,7 @@ fn pde_ffi_dispatcher_primary_impl(
         87 => wire__crate__api__test_source_impl(port, ptr, rust_vec_len, data_len),
         88 => wire__crate__api__update_collection_impl(port, ptr, rust_vec_len, data_len),
         89 => wire__crate__api__update_source_impl(port, ptr, rust_vec_len, data_len),
+        90 => wire__crate__api__viewing_stats_impl(port, ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }
@@ -5564,6 +5626,32 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::SyncReportDto> for crate::api
         self
     }
 }
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::ViewingStatsDto {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.total_movies.into_into_dart().into_dart(),
+            self.total_series.into_into_dart().into_dart(),
+            self.total_episodes.into_into_dart().into_dart(),
+            self.watched_count.into_into_dart().into_dart(),
+            self.favorite_count.into_into_dart().into_dart(),
+            self.total_watch_ms.into_into_dart().into_dart(),
+            self.total_library_bytes.into_into_dart().into_dart(),
+            self.uhd_4k_count.into_into_dart().into_dart(),
+            self.hdr_count.into_into_dart().into_dart(),
+            self.recent_watched.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::api::ViewingStatsDto {}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::ViewingStatsDto>
+    for crate::api::ViewingStatsDto
+{
+    fn into_into_dart(self) -> crate::api::ViewingStatsDto {
+        self
+    }
+}
 
 impl SseEncode for String {
     // Codec=Sse (Serialization based), see doc to use other codecs
@@ -6505,6 +6593,22 @@ impl SseEncode for u8 {
 impl SseEncode for () {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {}
+}
+
+impl SseEncode for crate::api::ViewingStatsDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <u64>::sse_encode(self.total_movies, serializer);
+        <u64>::sse_encode(self.total_series, serializer);
+        <u64>::sse_encode(self.total_episodes, serializer);
+        <u64>::sse_encode(self.watched_count, serializer);
+        <u64>::sse_encode(self.favorite_count, serializer);
+        <u64>::sse_encode(self.total_watch_ms, serializer);
+        <u64>::sse_encode(self.total_library_bytes, serializer);
+        <u64>::sse_encode(self.uhd_4k_count, serializer);
+        <u64>::sse_encode(self.hdr_count, serializer);
+        <Vec<crate::api::MediaItemDto>>::sse_encode(self.recent_watched, serializer);
+    }
 }
 
 #[cfg(not(target_family = "wasm"))]

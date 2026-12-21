@@ -2,11 +2,13 @@
 
 import 'dart:async';
 
+import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../bridge/fira_core_service.dart';
 import '../features/cast/connect_pairing_host.dart';
+import '../features/command_palette/command_palette.dart';
 import '../features/cast/connect_runtime.dart';
 import '../features/home/home_page.dart';
 import '../features/library/library_page.dart';
@@ -122,7 +124,18 @@ class _FiraAppShellState extends ConsumerState<FiraAppShell> {
   @override
   Widget build(BuildContext context) {
     ref.watch(connectRuntimeProvider);
-    return ConnectPairingHost(child: _buildShell(context));
+    return CallbackShortcuts(
+      bindings: {
+        const SingleActivator(LogicalKeyboardKey.keyK, control: true): () =>
+            showCommandPalette(context, onNavigateTab: _goTo),
+        const SingleActivator(LogicalKeyboardKey.keyK, meta: true): () =>
+            showCommandPalette(context, onNavigateTab: _goTo),
+      },
+      child: Focus(
+        autofocus: false,
+        child: ConnectPairingHost(child: _buildShell(context)),
+      ),
+    );
   }
 
   Widget _buildShell(BuildContext context) {

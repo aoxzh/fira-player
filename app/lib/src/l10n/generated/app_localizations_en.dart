@@ -694,4 +694,85 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get offlineRemove => 'Delete cache';
+
+  @override
+  String get statsTitle => 'Viewing Stats';
+
+  @override
+  String get statsWatchTime => 'Watch time';
+
+  @override
+  String get statsMovies => 'Movies';
+
+  @override
+  String get statsSeries => 'Series';
+
+  @override
+  String get statsEpisodes => 'Episodes';
+
+  @override
+  String get statsWatched => 'Completed';
+
+  @override
+  String get statsFavorites => 'Favorites';
+
+  @override
+  String get stats4kHdr => '4K / HDR';
+
+  @override
+  String get statsLibrarySize => 'Library size';
+
+  @override
+  String get statsRecentWatched => 'Recently watched';
+
+  @override
+  String get statsEmpty => 'Start watching to build your cinema stats';
+
+  @override
+  String get cmdPaletteHint => 'Jump to movie, series, or action… (Ctrl+K)';
+
+  @override
+  String get cmdPaletteActions => 'Quick Actions';
+
+  @override
+  String get cmdPaletteMedia => 'Library Matches';
+
+  @override
+  String get cmdPaletteEmpty => 'No matching items or actions';
+
+  @override
+  String get revealInFolder => 'Show in folder';
+
+  @override
+  String get updaterTitle => 'App Updates';
+
+  @override
+  String get updaterCheck => 'Check for updates';
+
+  @override
+  String get updaterChecking => 'Checking GitHub Releases…';
+
+  @override
+  String get updaterUpToDate => 'You are up to date';
+
+  @override
+  String get updaterAvailable => 'New version available';
+
+  @override
+  String get updaterDownload => 'Open release page';
+
+  @override
+  String get trayTitle => 'Desktop System Tray';
+
+  @override
+  String get trayEnable => 'Show system tray icon';
+
+  @override
+  String get trayCloseToTray => 'Minimize to tray on window close';
+
+  @override
+  String get trayShowWindow => 'Show Fira Player';
+
+  @override
+  String get trayQuit => 'Quit Fira Player';
 }

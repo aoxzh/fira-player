@@ -683,6 +683,87 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get offlineRemove => '删除缓存';
+
+  @override
+  String get statsTitle => '观影统计';
+
+  @override
+  String get statsWatchTime => '累计观影时长';
+
+  @override
+  String get statsMovies => '电影';
+
+  @override
+  String get statsSeries => '剧集 / 番剧';
+
+  @override
+  String get statsEpisodes => '总集数';
+
+  @override
+  String get statsWatched => '已看完';
+
+  @override
+  String get statsFavorites => '收藏';
+
+  @override
+  String get stats4kHdr => '4K / HDR';
+
+  @override
+  String get statsLibrarySize => '片库总容量';
+
+  @override
+  String get statsRecentWatched => '最近观看';
+
+  @override
+  String get statsEmpty => '观看影片后将自动生成你的影院统计';
+
+  @override
+  String get cmdPaletteHint => '快速跳转影片、页面或操作… (Ctrl+K)';
+
+  @override
+  String get cmdPaletteActions => '快捷操作';
+
+  @override
+  String get cmdPaletteMedia => '片库匹配';
+
+  @override
+  String get cmdPaletteEmpty => '未找到匹配的影片或操作';
+
+  @override
+  String get revealInFolder => '在文件管理器中显示';
+
+  @override
+  String get updaterTitle => '应用更新';
+
+  @override
+  String get updaterCheck => '检查更新';
+
+  @override
+  String get updaterChecking => '正在检查 GitHub Releases…';
+
+  @override
+  String get updaterUpToDate => '当前已是最新版本';
+
+  @override
+  String get updaterAvailable => '发现新版本';
+
+  @override
+  String get updaterDownload => '打开发布页';
+
+  @override
+  String get trayTitle => '桌面系统托盘';
+
+  @override
+  String get trayEnable => '显示系统托盘图标';
+
+  @override
+  String get trayCloseToTray => '关闭窗口时最小化到托盘';
+
+  @override
+  String get trayShowWindow => '显示 Fira Player';
+
+  @override
+  String get trayQuit => '退出 Fira Player';
 }
 
 /// The translations for Chinese, as used in Taiwan (`zh_TW`).
@@ -1363,4 +1444,85 @@ class AppLocalizationsZhTw extends AppLocalizationsZh {
 
   @override
   String get offlineRemove => '刪除快取';
+
+  @override
+  String get statsTitle => '觀影統計';
+
+  @override
+  String get statsWatchTime => '累計觀影時長';
+
+  @override
+  String get statsMovies => '電影';
+
+  @override
+  String get statsSeries => '劇集 / 番劇';
+
+  @override
+  String get statsEpisodes => '總集數';
+
+  @override
+  String get statsWatched => '已看完';
+
+  @override
+  String get statsFavorites => '收藏';
+
+  @override
+  String get stats4kHdr => '4K / HDR';
+
+  @override
+  String get statsLibrarySize => '片庫總容量';
+
+  @override
+  String get statsRecentWatched => '最近觀看';
+
+  @override
+  String get statsEmpty => '觀看影片後將自動產生你的影院統計';
+
+  @override
+  String get cmdPaletteHint => '快速跳轉影片、頁面或操作… (Ctrl+K)';
+
+  @override
+  String get cmdPaletteActions => '快捷操作';
+
+  @override
+  String get cmdPaletteMedia => '片庫配對';
+
+  @override
+  String get cmdPaletteEmpty => '找不到相符的影片或操作';
+
+  @override
+  String get revealInFolder => '在檔案管理員中顯示';
+
+  @override
+  String get updaterTitle => '應用程式更新';
+
+  @override
+  String get updaterCheck => '檢查更新';
+
+  @override
+  String get updaterChecking => '正在檢查 GitHub Releases…';
+
+  @override
+  String get updaterUpToDate => '目前已是最新版本';
+
+  @override
+  String get updaterAvailable => '發現新版本';
+
+  @override
+  String get updaterDownload => '開啟發佈頁';
+
+  @override
+  String get trayTitle => '桌面系統匣';
+
+  @override
+  String get trayEnable => '顯示系統匣圖示';
+
+  @override
+  String get trayCloseToTray => '關閉視窗時最小化到系統匣';
+
+  @override
+  String get trayShowWindow => '顯示 Fira Player';
+
+  @override
+  String get trayQuit => '結束 Fira Player';
 }

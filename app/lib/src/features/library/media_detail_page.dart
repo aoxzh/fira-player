@@ -8,6 +8,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../bridge/fira_core_service.dart';
 import '../../l10n/generated/app_localizations.dart';
 import '../../layout/window_size.dart';
+import '../../platform/reveal_file.dart';
 import '../../theme/theme.dart';
 import '../../widgets/tech_badge.dart';
 import '../cast/cast_device_sheet.dart';
@@ -445,6 +446,20 @@ class _MediaDetailPageState extends ConsumerState<MediaDetailPage> {
               itemId: primaryPlayItem.id,
               positionMs: primaryPlayItem.positionMs,
             ),
+          ),
+        if (canRevealFiles && primaryPlayItem.id > 0)
+          secondaryBtn(
+            Icons.folder_open_rounded,
+            Colors.white,
+            l10n.revealInFolder,
+            () async {
+              final target = await ref
+                  .read(firaCoreProvider)
+                  .resolvePlayback(primaryPlayItem.id);
+              if (target != null && !target.viaProxy) {
+                await revealFile(target.uri);
+              }
+            },
           ),
         if (widget.onEnrichTap != null)
           secondaryBtn(Icons.auto_awesome_rounded, FiraPalette.darkCinemaCyan, zh ? '重新刮削' : 'Enrich', widget.onEnrichTap!),

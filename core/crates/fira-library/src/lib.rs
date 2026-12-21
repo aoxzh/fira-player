@@ -12,6 +12,7 @@ pub mod migrations;
 pub mod normalize;
 pub mod offline;
 pub mod server_ingest;
+pub mod stats;
 pub mod sync_store;
 
 pub use collections::{CollectionSummary, SmartCollectionRules};
@@ -23,6 +24,7 @@ pub use library_health::{
 };
 pub use offline::{OfflineDownloadRecord, OfflineStatus};
 pub use server_ingest::ServerMediaEntry;
+pub use stats::ViewingStats;
 pub use sync_store::{is_local_only_setting, SyncApplySummary};
 
 use crate::db::DbResultExt;

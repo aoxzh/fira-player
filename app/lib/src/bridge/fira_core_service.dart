@@ -118,6 +118,46 @@ class FiraSourceListing {
 }
 
 /// 局域网发现的 NAS 服务。
+class FiraViewingStats {
+  const FiraViewingStats({
+    this.totalMovies = 0,
+    this.totalSeries = 0,
+    this.totalEpisodes = 0,
+    this.watchedCount = 0,
+    this.favoriteCount = 0,
+    this.totalWatchMs = 0,
+    this.totalLibraryBytes = 0,
+    this.uhd4kCount = 0,
+    this.hdrCount = 0,
+    this.recentWatched = const [],
+  });
+
+  final int totalMovies;
+  final int totalSeries;
+  final int totalEpisodes;
+  final int watchedCount;
+  final int favoriteCount;
+  final int totalWatchMs;
+  final int totalLibraryBytes;
+  final int uhd4kCount;
+  final int hdrCount;
+  final List<FiraMediaItem> recentWatched;
+
+  factory FiraViewingStats.fromDto(rust_api.ViewingStatsDto dto) =>
+      FiraViewingStats(
+        totalMovies: dto.totalMovies.toInt(),
+        totalSeries: dto.totalSeries.toInt(),
+        totalEpisodes: dto.totalEpisodes.toInt(),
+        watchedCount: dto.watchedCount.toInt(),
+        favoriteCount: dto.favoriteCount.toInt(),
+        totalWatchMs: dto.totalWatchMs.toInt(),
+        totalLibraryBytes: dto.totalLibraryBytes.toInt(),
+        uhd4kCount: dto.uhd4KCount.toInt(),
+        hdrCount: dto.hdrCount.toInt(),
+        recentWatched: dto.recentWatched.map(FiraMediaItem.fromDto).toList(),
+      );
+}
+
 class FiraOfflineDownload {
   const FiraOfflineDownload({
     required this.itemId,
@@ -1606,6 +1646,13 @@ class FiraCoreService {
     return (stats.added.toInt(), stats.updated.toInt());
   }
 
+  Future<FiraViewingStats> viewingStats({int recentLimit = 12}) async {
+    await ensureInitialized();
+    if (!_nativeAvailable) return const FiraViewingStats();
+    final dto = await rust_api.viewingStats(recentLimit: recentLimit);
+    return FiraViewingStats.fromDto(dto);
+  }
+
   Future<List<FiraOfflineDownload>> offlineList() async {
     await ensureInitialized();
     if (!_nativeAvailable) return const [];
@@ -2319,6 +2366,11 @@ class LibraryRefreshTickNotifier extends Notifier<int> {
 
   void bump() => state++;
 }
+
+final viewingStatsProvider = FutureProvider<FiraViewingStats>((ref) async {
+  ref.watch(libraryRefreshTickProvider);
+  return ref.read(firaCoreProvider).viewingStats();
+});
 
 final offlineDownloadsProvider = FutureProvider<List<FiraOfflineDownload>>((
   ref,

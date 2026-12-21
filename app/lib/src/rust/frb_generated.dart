@@ -67,7 +67,7 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
   String get codegenVersion => '2.13.0';
 
   @override
-  int get rustContentHash => -1914314984;
+  int get rustContentHash => -865368234;
 
   static const kDefaultExternalLibraryLoaderConfig =
       ExternalLibraryLoaderConfig(
@@ -425,6 +425,8 @@ abstract class RustLibApi extends BaseApi {
     String? username,
     String? credentialRef,
   });
+
+  Future<ViewingStatsDto> crateApiViewingStats({required int recentLimit});
 }
 
 class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
@@ -3321,6 +3323,36 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     ],
   );
 
+  @override
+  Future<ViewingStatsDto> crateApiViewingStats({required int recentLimit}) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_u_32(recentLimit, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 90,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_viewing_stats_dto,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateApiViewingStatsConstMeta,
+        argValues: [recentLimit],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiViewingStatsConstMeta => const TaskConstMeta(
+    debugName: "viewing_stats",
+    argNames: ["recentLimit"],
+  );
+
   @protected
   String dco_decode_String(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
@@ -4381,6 +4413,26 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   void dco_decode_unit(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return;
+  }
+
+  @protected
+  ViewingStatsDto dco_decode_viewing_stats_dto(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 10)
+      throw Exception('unexpected arr length: expect 10 but see ${arr.length}');
+    return ViewingStatsDto(
+      totalMovies: dco_decode_u_64(arr[0]),
+      totalSeries: dco_decode_u_64(arr[1]),
+      totalEpisodes: dco_decode_u_64(arr[2]),
+      watchedCount: dco_decode_u_64(arr[3]),
+      favoriteCount: dco_decode_u_64(arr[4]),
+      totalWatchMs: dco_decode_u_64(arr[5]),
+      totalLibraryBytes: dco_decode_u_64(arr[6]),
+      uhd4KCount: dco_decode_u_64(arr[7]),
+      hdrCount: dco_decode_u_64(arr[8]),
+      recentWatched: dco_decode_list_media_item_dto(arr[9]),
+    );
   }
 
   @protected
@@ -5845,6 +5897,33 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  ViewingStatsDto sse_decode_viewing_stats_dto(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_totalMovies = sse_decode_u_64(deserializer);
+    var var_totalSeries = sse_decode_u_64(deserializer);
+    var var_totalEpisodes = sse_decode_u_64(deserializer);
+    var var_watchedCount = sse_decode_u_64(deserializer);
+    var var_favoriteCount = sse_decode_u_64(deserializer);
+    var var_totalWatchMs = sse_decode_u_64(deserializer);
+    var var_totalLibraryBytes = sse_decode_u_64(deserializer);
+    var var_uhd4KCount = sse_decode_u_64(deserializer);
+    var var_hdrCount = sse_decode_u_64(deserializer);
+    var var_recentWatched = sse_decode_list_media_item_dto(deserializer);
+    return ViewingStatsDto(
+      totalMovies: var_totalMovies,
+      totalSeries: var_totalSeries,
+      totalEpisodes: var_totalEpisodes,
+      watchedCount: var_watchedCount,
+      favoriteCount: var_favoriteCount,
+      totalWatchMs: var_totalWatchMs,
+      totalLibraryBytes: var_totalLibraryBytes,
+      uhd4KCount: var_uhd4KCount,
+      hdrCount: var_hdrCount,
+      recentWatched: var_recentWatched,
+    );
+  }
+
+  @protected
   void sse_encode_String(String self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_list_prim_u_8_strict(utf8.encoder.convert(self), serializer);
@@ -6977,5 +7056,23 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   @protected
   void sse_encode_unit(void self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
+  }
+
+  @protected
+  void sse_encode_viewing_stats_dto(
+    ViewingStatsDto self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_u_64(self.totalMovies, serializer);
+    sse_encode_u_64(self.totalSeries, serializer);
+    sse_encode_u_64(self.totalEpisodes, serializer);
+    sse_encode_u_64(self.watchedCount, serializer);
+    sse_encode_u_64(self.favoriteCount, serializer);
+    sse_encode_u_64(self.totalWatchMs, serializer);
+    sse_encode_u_64(self.totalLibraryBytes, serializer);
+    sse_encode_u_64(self.uhd4KCount, serializer);
+    sse_encode_u_64(self.hdrCount, serializer);
+    sse_encode_list_media_item_dto(self.recentWatched, serializer);
   }
 }

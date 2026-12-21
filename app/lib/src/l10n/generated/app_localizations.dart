@@ -1438,6 +1438,168 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Delete cache'**
   String get offlineRemove;
+
+  /// No description provided for @statsTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Viewing Stats'**
+  String get statsTitle;
+
+  /// No description provided for @statsWatchTime.
+  ///
+  /// In en, this message translates to:
+  /// **'Watch time'**
+  String get statsWatchTime;
+
+  /// No description provided for @statsMovies.
+  ///
+  /// In en, this message translates to:
+  /// **'Movies'**
+  String get statsMovies;
+
+  /// No description provided for @statsSeries.
+  ///
+  /// In en, this message translates to:
+  /// **'Series'**
+  String get statsSeries;
+
+  /// No description provided for @statsEpisodes.
+  ///
+  /// In en, this message translates to:
+  /// **'Episodes'**
+  String get statsEpisodes;
+
+  /// No description provided for @statsWatched.
+  ///
+  /// In en, this message translates to:
+  /// **'Completed'**
+  String get statsWatched;
+
+  /// No description provided for @statsFavorites.
+  ///
+  /// In en, this message translates to:
+  /// **'Favorites'**
+  String get statsFavorites;
+
+  /// No description provided for @stats4kHdr.
+  ///
+  /// In en, this message translates to:
+  /// **'4K / HDR'**
+  String get stats4kHdr;
+
+  /// No description provided for @statsLibrarySize.
+  ///
+  /// In en, this message translates to:
+  /// **'Library size'**
+  String get statsLibrarySize;
+
+  /// No description provided for @statsRecentWatched.
+  ///
+  /// In en, this message translates to:
+  /// **'Recently watched'**
+  String get statsRecentWatched;
+
+  /// No description provided for @statsEmpty.
+  ///
+  /// In en, this message translates to:
+  /// **'Start watching to build your cinema stats'**
+  String get statsEmpty;
+
+  /// No description provided for @cmdPaletteHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Jump to movie, series, or action… (Ctrl+K)'**
+  String get cmdPaletteHint;
+
+  /// No description provided for @cmdPaletteActions.
+  ///
+  /// In en, this message translates to:
+  /// **'Quick Actions'**
+  String get cmdPaletteActions;
+
+  /// No description provided for @cmdPaletteMedia.
+  ///
+  /// In en, this message translates to:
+  /// **'Library Matches'**
+  String get cmdPaletteMedia;
+
+  /// No description provided for @cmdPaletteEmpty.
+  ///
+  /// In en, this message translates to:
+  /// **'No matching items or actions'**
+  String get cmdPaletteEmpty;
+
+  /// No description provided for @revealInFolder.
+  ///
+  /// In en, this message translates to:
+  /// **'Show in folder'**
+  String get revealInFolder;
+
+  /// No description provided for @updaterTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'App Updates'**
+  String get updaterTitle;
+
+  /// No description provided for @updaterCheck.
+  ///
+  /// In en, this message translates to:
+  /// **'Check for updates'**
+  String get updaterCheck;
+
+  /// No description provided for @updaterChecking.
+  ///
+  /// In en, this message translates to:
+  /// **'Checking GitHub Releases…'**
+  String get updaterChecking;
+
+  /// No description provided for @updaterUpToDate.
+  ///
+  /// In en, this message translates to:
+  /// **'You are up to date'**
+  String get updaterUpToDate;
+
+  /// No description provided for @updaterAvailable.
+  ///
+  /// In en, this message translates to:
+  /// **'New version available'**
+  String get updaterAvailable;
+
+  /// No description provided for @updaterDownload.
+  ///
+  /// In en, this message translates to:
+  /// **'Open release page'**
+  String get updaterDownload;
+
+  /// No description provided for @trayTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Desktop System Tray'**
+  String get trayTitle;
+
+  /// No description provided for @trayEnable.
+  ///
+  /// In en, this message translates to:
+  /// **'Show system tray icon'**
+  String get trayEnable;
+
+  /// No description provided for @trayCloseToTray.
+  ///
+  /// In en, this message translates to:
+  /// **'Minimize to tray on window close'**
+  String get trayCloseToTray;
+
+  /// No description provided for @trayShowWindow.
+  ///
+  /// In en, this message translates to:
+  /// **'Show Fira Player'**
+  String get trayShowWindow;
+
+  /// No description provided for @trayQuit.
+  ///
+  /// In en, this message translates to:
+  /// **'Quit Fira Player'**
+  String get trayQuit;
 }
 
 class _AppLocalizationsDelegate

@@ -11,6 +11,7 @@ import '../../widgets/fira_mascot.dart';
 import 'collections_page.dart';
 import 'downloads_page.dart';
 import 'enrich_review_sheet.dart';
+import '../stats/viewing_stats_page.dart';
 import 'library_health_page.dart';
 import 'media_detail_page.dart';
 import 'poster_card.dart';
@@ -149,6 +150,15 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
                 ),
                 icon: const Icon(Icons.health_and_safety_outlined, size: 18),
                 label: Text(l10n.healthTitle),
+              ),
+              OutlinedButton.icon(
+                onPressed: () => Navigator.of(context).push(
+                  MaterialPageRoute<void>(
+                    builder: (_) => const ViewingStatsPage(),
+                  ),
+                ),
+                icon: const Icon(Icons.bar_chart_rounded, size: 18),
+                label: Text(l10n.statsTitle),
               ),
               OutlinedButton.icon(
                 onPressed: _enriching ? null : _runBatchEnrich,
