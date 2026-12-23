@@ -169,9 +169,16 @@ Widget _wrapApp(
 }
 
 void main() {
-  test('app version constant is synced to 0.1.0-beta.2', () {
-    expect(kFiraAppVersion, '0.1.0-beta.2');
-    expect(kBangumiApiHeaders['User-Agent'], contains('0.1.0-beta.2'));
+  test('app version constant matches pubspec.yaml and Bangumi User-Agent', () {
+    final pubspec = File('pubspec.yaml').readAsStringSync();
+    final match = RegExp(
+      r'^version:\s*([^\s+]+)',
+      multiLine: true,
+    ).firstMatch(pubspec);
+    expect(match, isNotNull);
+    final pubspecVersion = match!.group(1)!;
+    expect(kFiraAppVersion, pubspecVersion);
+    expect(kBangumiApiHeaders['User-Agent'], contains('FiraPlayer/$kFiraAppVersion'));
   });
 
   group('KazumiRuleEngine upgrades', () {
@@ -285,7 +292,7 @@ void main() {
 
         final result = await enricher.fetchEnrichment(title: '葬送的芙莉莲 第1季');
         expect(result, isNotNull);
-        expect(capturedUa, contains('FiraPlayer/0.1.0-beta.2'));
+        expect(capturedUa, contains('FiraPlayer/$kFiraAppVersion'));
         expect(result!.subject.id, 400602);
         expect(result.subject.rating, 9.1);
         expect(result.subject.tags, contains('奇幻'));
