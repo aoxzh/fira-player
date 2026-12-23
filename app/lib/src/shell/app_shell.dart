@@ -12,6 +12,7 @@ import '../features/cast/connect_pairing_host.dart';
 import '../features/command_palette/command_palette.dart';
 import '../features/cast/connect_runtime.dart';
 import '../features/home/home_page.dart';
+import '../features/iptv/iptv_page.dart';
 import '../features/library/library_page.dart';
 import '../features/player/video_player_page.dart';
 import '../features/search/search_page.dart';
@@ -171,6 +172,7 @@ class _FiraAppShellState extends ConsumerState<FiraAppShell> {
         l10n.navLibrary,
       ),
       (Icons.live_tv_outlined, Icons.live_tv_rounded, l10n.navAnime),
+      (Icons.tv_outlined, Icons.tv_rounded, l10n.navIptv),
       (Icons.search_rounded, Icons.search_rounded, l10n.navSearch),
       (Icons.dns_outlined, Icons.dns_rounded, l10n.navSources),
       (Icons.settings_outlined, Icons.settings_rounded, l10n.navSettings),
@@ -180,11 +182,13 @@ class _FiraAppShellState extends ConsumerState<FiraAppShell> {
       index: _index,
       children: [
         HomePage(
-          onOpenSources: () => _goTo(4),
+          onOpenSources: () => _goTo(5),
           onOpenAnime: () => _goTo(2),
+          onOpenIptv: () => _goTo(3),
         ),
-        LibraryPage(onOpenSources: () => _goTo(4)),
+        LibraryPage(onOpenSources: () => _goTo(5)),
         const OnlineAnimePage(),
+        const IptvPage(),
         const SearchPage(),
         const SourcesPage(),
         const SettingsPage(),

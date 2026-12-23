@@ -13,6 +13,7 @@ pub mod dlna;
 pub mod failover;
 pub mod local;
 pub mod nfs;
+pub mod openlist;
 pub mod partial;
 pub mod path;
 pub mod sftp;
@@ -32,6 +33,10 @@ pub use dlna::{
     CONTENT_DIRECTORY_BROWSE_ACTION, CONTENT_DIRECTORY_SERVICE_TYPE,
 };
 pub use local::{LocalFolderWatcher, LocalVfs};
+pub use openlist::{
+    parse_iso8601_ms, parse_openlist_headers, OpenListAuth, OpenListConfig, OpenListDirectLink,
+    OpenListEntry, OpenListVfs, DEFAULT_OPENLIST_PER_PAGE,
+};
 pub use path::VfsPath;
 
 /// 目录项类型。

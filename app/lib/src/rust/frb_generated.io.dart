@@ -35,11 +35,29 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  BlurayChapterDto dco_decode_bluray_chapter_dto(dynamic raw);
+
+  @protected
+  BlurayDiscMenuDto dco_decode_bluray_disc_menu_dto(dynamic raw);
+
+  @protected
+  BlurayPlaybackPlanDto dco_decode_bluray_playback_plan_dto(dynamic raw);
+
+  @protected
+  BlurayPlaylistDto dco_decode_bluray_playlist_dto(dynamic raw);
+
+  @protected
+  BlurayStreamSummaryDto dco_decode_bluray_stream_summary_dto(dynamic raw);
+
+  @protected
   bool dco_decode_bool(dynamic raw);
 
   @protected
   BilingualTranslationRequestDto
   dco_decode_box_autoadd_bilingual_translation_request_dto(dynamic raw);
+
+  @protected
+  BlurayPlaylistDto dco_decode_box_autoadd_bluray_playlist_dto(dynamic raw);
 
   @protected
   bool dco_decode_box_autoadd_bool(dynamic raw);
@@ -56,6 +74,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ConnectPlaybackReportDto dco_decode_box_autoadd_connect_playback_report_dto(
     dynamic raw,
   );
+
+  @protected
+  EpgProgramDto dco_decode_box_autoadd_epg_program_dto(dynamic raw);
 
   @protected
   double dco_decode_box_autoadd_f_32(dynamic raw);
@@ -82,6 +103,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   RemoteStateDto dco_decode_box_autoadd_remote_state_dto(dynamic raw);
+
+  @protected
+  ScrobblerConfigDto dco_decode_box_autoadd_scrobbler_config_dto(dynamic raw);
 
   @protected
   int dco_decode_box_autoadd_u_16(dynamic raw);
@@ -150,6 +174,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   EnrichStatsDto dco_decode_enrich_stats_dto(dynamic raw);
 
   @protected
+  EpgProgramDto dco_decode_epg_program_dto(dynamic raw);
+
+  @protected
   ExternalSubtitleDto dco_decode_external_subtitle_dto(dynamic raw);
 
   @protected
@@ -183,6 +210,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   IntroSegmentDto dco_decode_intro_segment_dto(dynamic raw);
 
   @protected
+  IptvChannelDto dco_decode_iptv_channel_dto(dynamic raw);
+
+  @protected
+  IptvNowNextDto dco_decode_iptv_now_next_dto(dynamic raw);
+
+  @protected
+  IptvPlaybackTargetDto dco_decode_iptv_playback_target_dto(dynamic raw);
+
+  @protected
+  IptvPlaylistDto dco_decode_iptv_playlist_dto(dynamic raw);
+
+  @protected
   ItemCreditDto dco_decode_item_credit_dto(dynamic raw);
 
   @protected
@@ -206,10 +245,24 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   KazumiSearchItemDto dco_decode_kazumi_search_item_dto(dynamic raw);
 
   @protected
+  KeyValueDto dco_decode_key_value_dto(dynamic raw);
+
+  @protected
   LibraryFilterDto dco_decode_library_filter_dto(dynamic raw);
 
   @protected
   List<String> dco_decode_list_String(dynamic raw);
+
+  @protected
+  List<BlurayChapterDto> dco_decode_list_bluray_chapter_dto(dynamic raw);
+
+  @protected
+  List<BlurayPlaylistDto> dco_decode_list_bluray_playlist_dto(dynamic raw);
+
+  @protected
+  List<BlurayStreamSummaryDto> dco_decode_list_bluray_stream_summary_dto(
+    dynamic raw,
+  );
 
   @protected
   List<CastDeviceDto> dco_decode_list_cast_device_dto(dynamic raw);
@@ -268,6 +321,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<IntroSegmentDto> dco_decode_list_intro_segment_dto(dynamic raw);
 
   @protected
+  List<IptvChannelDto> dco_decode_list_iptv_channel_dto(dynamic raw);
+
+  @protected
+  List<IptvPlaylistDto> dco_decode_list_iptv_playlist_dto(dynamic raw);
+
+  @protected
   List<ItemCreditDto> dco_decode_list_item_credit_dto(dynamic raw);
 
   @protected
@@ -286,6 +345,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<KazumiSearchItemDto> dco_decode_list_kazumi_search_item_dto(dynamic raw);
+
+  @protected
+  List<KeyValueDto> dco_decode_list_key_value_dto(dynamic raw);
 
   @protected
   List<LocalCommandDto> dco_decode_list_local_command_dto(dynamic raw);
@@ -327,6 +389,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<RemoteVideoEntryDto> dco_decode_list_remote_video_entry_dto(dynamic raw);
+
+  @protected
+  List<ScrobbleReportDto> dco_decode_list_scrobble_report_dto(dynamic raw);
 
   @protected
   List<SourceDto> dco_decode_list_source_dto(dynamic raw);
@@ -376,12 +441,20 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   String? dco_decode_opt_String(dynamic raw);
 
   @protected
+  BlurayPlaylistDto? dco_decode_opt_box_autoadd_bluray_playlist_dto(
+    dynamic raw,
+  );
+
+  @protected
   bool? dco_decode_opt_box_autoadd_bool(dynamic raw);
 
   @protected
   CastPlaybackStateDto? dco_decode_opt_box_autoadd_cast_playback_state_dto(
     dynamic raw,
   );
+
+  @protected
+  EpgProgramDto? dco_decode_opt_box_autoadd_epg_program_dto(dynamic raw);
 
   @protected
   double? dco_decode_opt_box_autoadd_f_32(dynamic raw);
@@ -443,7 +516,21 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   RemoteVideoEntryDto dco_decode_remote_video_entry_dto(dynamic raw);
 
   @protected
+  ResolvedStrmPlaybackDto dco_decode_resolved_strm_playback_dto(dynamic raw);
+
+  @protected
   ScanStatsDto dco_decode_scan_stats_dto(dynamic raw);
+
+  @protected
+  ScrobbleReportDto dco_decode_scrobble_report_dto(dynamic raw);
+
+  @protected
+  ScrobblerConfigDto dco_decode_scrobbler_config_dto(dynamic raw);
+
+  @protected
+  ScrobblerCredentialStatusDto dco_decode_scrobbler_credential_status_dto(
+    dynamic raw,
+  );
 
   @protected
   SourceDto dco_decode_source_dto(dynamic raw);
@@ -459,6 +546,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   SyncReportDto dco_decode_sync_report_dto(dynamic raw);
+
+  @protected
+  TraktDeviceCodeDto dco_decode_trakt_device_code_dto(dynamic raw);
+
+  @protected
+  TraktDevicePollDto dco_decode_trakt_device_poll_dto(dynamic raw);
 
   @protected
   int dco_decode_u_16(dynamic raw);
@@ -492,11 +585,39 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  BlurayChapterDto sse_decode_bluray_chapter_dto(SseDeserializer deserializer);
+
+  @protected
+  BlurayDiscMenuDto sse_decode_bluray_disc_menu_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  BlurayPlaybackPlanDto sse_decode_bluray_playback_plan_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  BlurayPlaylistDto sse_decode_bluray_playlist_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  BlurayStreamSummaryDto sse_decode_bluray_stream_summary_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   bool sse_decode_bool(SseDeserializer deserializer);
 
   @protected
   BilingualTranslationRequestDto
   sse_decode_box_autoadd_bilingual_translation_request_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  BlurayPlaylistDto sse_decode_box_autoadd_bluray_playlist_dto(
     SseDeserializer deserializer,
   );
 
@@ -515,6 +636,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ConnectPlaybackReportDto sse_decode_box_autoadd_connect_playback_report_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  EpgProgramDto sse_decode_box_autoadd_epg_program_dto(
     SseDeserializer deserializer,
   );
 
@@ -549,6 +675,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   RemoteStateDto sse_decode_box_autoadd_remote_state_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  ScrobblerConfigDto sse_decode_box_autoadd_scrobbler_config_dto(
     SseDeserializer deserializer,
   );
 
@@ -649,6 +780,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   EnrichStatsDto sse_decode_enrich_stats_dto(SseDeserializer deserializer);
 
   @protected
+  EpgProgramDto sse_decode_epg_program_dto(SseDeserializer deserializer);
+
+  @protected
   ExternalSubtitleDto sse_decode_external_subtitle_dto(
     SseDeserializer deserializer,
   );
@@ -688,6 +822,20 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   IntroSegmentDto sse_decode_intro_segment_dto(SseDeserializer deserializer);
 
   @protected
+  IptvChannelDto sse_decode_iptv_channel_dto(SseDeserializer deserializer);
+
+  @protected
+  IptvNowNextDto sse_decode_iptv_now_next_dto(SseDeserializer deserializer);
+
+  @protected
+  IptvPlaybackTargetDto sse_decode_iptv_playback_target_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  IptvPlaylistDto sse_decode_iptv_playlist_dto(SseDeserializer deserializer);
+
+  @protected
   ItemCreditDto sse_decode_item_credit_dto(SseDeserializer deserializer);
 
   @protected
@@ -715,10 +863,28 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  KeyValueDto sse_decode_key_value_dto(SseDeserializer deserializer);
+
+  @protected
   LibraryFilterDto sse_decode_library_filter_dto(SseDeserializer deserializer);
 
   @protected
   List<String> sse_decode_list_String(SseDeserializer deserializer);
+
+  @protected
+  List<BlurayChapterDto> sse_decode_list_bluray_chapter_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<BlurayPlaylistDto> sse_decode_list_bluray_playlist_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<BlurayStreamSummaryDto> sse_decode_list_bluray_stream_summary_dto(
+    SseDeserializer deserializer,
+  );
 
   @protected
   List<CastDeviceDto> sse_decode_list_cast_device_dto(
@@ -799,6 +965,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  List<IptvChannelDto> sse_decode_list_iptv_channel_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<IptvPlaylistDto> sse_decode_list_iptv_playlist_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   List<ItemCreditDto> sse_decode_list_item_credit_dto(
     SseDeserializer deserializer,
   );
@@ -827,6 +1003,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<KazumiSearchItemDto> sse_decode_list_kazumi_search_item_dto(
     SseDeserializer deserializer,
   );
+
+  @protected
+  List<KeyValueDto> sse_decode_list_key_value_dto(SseDeserializer deserializer);
 
   @protected
   List<LocalCommandDto> sse_decode_list_local_command_dto(
@@ -888,6 +1067,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  List<ScrobbleReportDto> sse_decode_list_scrobble_report_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   List<SourceDto> sse_decode_list_source_dto(SseDeserializer deserializer);
 
   @protected
@@ -945,10 +1129,20 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   String? sse_decode_opt_String(SseDeserializer deserializer);
 
   @protected
+  BlurayPlaylistDto? sse_decode_opt_box_autoadd_bluray_playlist_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   bool? sse_decode_opt_box_autoadd_bool(SseDeserializer deserializer);
 
   @protected
   CastPlaybackStateDto? sse_decode_opt_box_autoadd_cast_playback_state_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  EpgProgramDto? sse_decode_opt_box_autoadd_epg_program_dto(
     SseDeserializer deserializer,
   );
 
@@ -1024,7 +1218,27 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  ResolvedStrmPlaybackDto sse_decode_resolved_strm_playback_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   ScanStatsDto sse_decode_scan_stats_dto(SseDeserializer deserializer);
+
+  @protected
+  ScrobbleReportDto sse_decode_scrobble_report_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  ScrobblerConfigDto sse_decode_scrobbler_config_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  ScrobblerCredentialStatusDto sse_decode_scrobbler_credential_status_dto(
+    SseDeserializer deserializer,
+  );
 
   @protected
   SourceDto sse_decode_source_dto(SseDeserializer deserializer);
@@ -1040,6 +1254,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   SyncReportDto sse_decode_sync_report_dto(SseDeserializer deserializer);
+
+  @protected
+  TraktDeviceCodeDto sse_decode_trakt_device_code_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  TraktDevicePollDto sse_decode_trakt_device_poll_dto(
+    SseDeserializer deserializer,
+  );
 
   @protected
   int sse_decode_u_16(SseDeserializer deserializer);
@@ -1075,11 +1299,47 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_bluray_chapter_dto(
+    BlurayChapterDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_bluray_disc_menu_dto(
+    BlurayDiscMenuDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_bluray_playback_plan_dto(
+    BlurayPlaybackPlanDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_bluray_playlist_dto(
+    BlurayPlaylistDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_bluray_stream_summary_dto(
+    BlurayStreamSummaryDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_bool(bool self, SseSerializer serializer);
 
   @protected
   void sse_encode_box_autoadd_bilingual_translation_request_dto(
     BilingualTranslationRequestDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_bluray_playlist_dto(
+    BlurayPlaylistDto self,
     SseSerializer serializer,
   );
 
@@ -1101,6 +1361,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_box_autoadd_connect_playback_report_dto(
     ConnectPlaybackReportDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_epg_program_dto(
+    EpgProgramDto self,
     SseSerializer serializer,
   );
 
@@ -1143,6 +1409,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_box_autoadd_remote_state_dto(
     RemoteStateDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_scrobbler_config_dto(
+    ScrobblerConfigDto self,
     SseSerializer serializer,
   );
 
@@ -1267,6 +1539,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_epg_program_dto(EpgProgramDto self, SseSerializer serializer);
+
+  @protected
   void sse_encode_external_subtitle_dto(
     ExternalSubtitleDto self,
     SseSerializer serializer,
@@ -1315,6 +1590,30 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_iptv_channel_dto(
+    IptvChannelDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_iptv_now_next_dto(
+    IptvNowNextDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_iptv_playback_target_dto(
+    IptvPlaybackTargetDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_iptv_playlist_dto(
+    IptvPlaylistDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_item_credit_dto(ItemCreditDto self, SseSerializer serializer);
 
   @protected
@@ -1348,6 +1647,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_key_value_dto(KeyValueDto self, SseSerializer serializer);
+
+  @protected
   void sse_encode_library_filter_dto(
     LibraryFilterDto self,
     SseSerializer serializer,
@@ -1355,6 +1657,24 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_list_String(List<String> self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_list_bluray_chapter_dto(
+    List<BlurayChapterDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_bluray_playlist_dto(
+    List<BlurayPlaylistDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_bluray_stream_summary_dto(
+    List<BlurayStreamSummaryDto> self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_list_cast_device_dto(
@@ -1453,6 +1773,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_iptv_channel_dto(
+    List<IptvChannelDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_iptv_playlist_dto(
+    List<IptvPlaylistDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_item_credit_dto(
     List<ItemCreditDto> self,
     SseSerializer serializer,
@@ -1485,6 +1817,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_list_kazumi_search_item_dto(
     List<KazumiSearchItemDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_key_value_dto(
+    List<KeyValueDto> self,
     SseSerializer serializer,
   );
 
@@ -1563,6 +1901,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_list_remote_video_entry_dto(
     List<RemoteVideoEntryDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_scrobble_report_dto(
+    List<ScrobbleReportDto> self,
     SseSerializer serializer,
   );
 
@@ -1648,11 +1992,23 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_opt_String(String? self, SseSerializer serializer);
 
   @protected
+  void sse_encode_opt_box_autoadd_bluray_playlist_dto(
+    BlurayPlaylistDto? self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_opt_box_autoadd_bool(bool? self, SseSerializer serializer);
 
   @protected
   void sse_encode_opt_box_autoadd_cast_playback_state_dto(
     CastPlaybackStateDto? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_box_autoadd_epg_program_dto(
+    EpgProgramDto? self,
     SseSerializer serializer,
   );
 
@@ -1750,7 +2106,31 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_resolved_strm_playback_dto(
+    ResolvedStrmPlaybackDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_scan_stats_dto(ScanStatsDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_scrobble_report_dto(
+    ScrobbleReportDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_scrobbler_config_dto(
+    ScrobblerConfigDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_scrobbler_credential_status_dto(
+    ScrobblerCredentialStatusDto self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_source_dto(SourceDto self, SseSerializer serializer);
@@ -1772,6 +2152,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_sync_report_dto(SyncReportDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_trakt_device_code_dto(
+    TraktDeviceCodeDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_trakt_device_poll_dto(
+    TraktDevicePollDto self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_u_16(int self, SseSerializer serializer);

@@ -15,6 +15,7 @@ pub mod circuit;
 pub mod danmaku;
 pub mod imdb;
 pub mod itunes;
+pub mod scrobbler;
 pub mod subtitle_search;
 pub mod subtitle_translate;
 pub mod tmdb;
@@ -37,6 +38,12 @@ pub use danmaku::{
 };
 pub use imdb::{ImdbSuggestClient, DEFAULT_IMDB_API_BASE};
 pub use itunes::{ItunesClient, DEFAULT_ITUNES_API_BASE};
+pub use scrobbler::{
+    BangumiScrobblerClient, BangumiWatchingAnime, ScrobbleAction, ScrobbleMediaIds,
+    ScrobbleOutcome, ScrobblerProvider, SimklClient, TraktClient, TraktDeviceCode,
+    TraktDevicePollResult, TraktTokenResponse, WatchedHistoryEntry,
+    DEFAULT_SCROBBLE_WATCHED_THRESHOLD, DEFAULT_SIMKL_API_BASE, DEFAULT_TRAKT_API_BASE,
+};
 pub use subtitle_search::{
     compute_opensubtitles_hash, compute_opensubtitles_hash_from_path,
     compute_opensubtitles_hash_from_reader, opensubtitles_hash_ranges, sanitize_query_text,

@@ -1058,4 +1058,147 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get updaterNoNotes => '変更履歴の詳細は GitHub リリースページをご確認ください。';
+
+  @override
+  String get navIptv => 'ライブ TV';
+
+  @override
+  String get iptvTitle => 'ライブ TV (IPTV)';
+
+  @override
+  String get iptvSubtitle => 'M3U/M3U8 プレイリストと XMLTV 番組表（EPG）に対応。チャンネルは同梱しません。';
+
+  @override
+  String get iptvImportCta => 'M3U リストをインポート';
+
+  @override
+  String get iptvEmptyTitle => 'IPTV プレイリストがまだありません';
+
+  @override
+  String get iptvEmptyBody =>
+      'Fira Player にはチャンネルや配信 URL は同梱されていません。M3U/M3U8 の貼り付け、ローカル .m3u ファイルの読み込み、またはご自身の URL から追加してください。';
+
+  @override
+  String get iptvSearchHint => 'チャンネルや番組を検索…';
+
+  @override
+  String get iptvAllGroups => 'すべて';
+
+  @override
+  String get iptvFavoritesOnly => 'お気に入り';
+
+  @override
+  String get iptvNowPlaying => '放送中';
+
+  @override
+  String get iptvNextUp => '次の番組';
+
+  @override
+  String get iptvNoEpg => 'EPG 番組表なし';
+
+  @override
+  String get iptvImportPaste => 'M3U を貼り付け';
+
+  @override
+  String get iptvImportFile => '.m3u ファイル読込';
+
+  @override
+  String get iptvImportUrl => 'URL からインポート';
+
+  @override
+  String get iptvEpgUrlLabel => 'XMLTV EPG URL（任意）';
+
+  @override
+  String get iptvPlaylistNameLabel => 'プレイリスト名';
+
+  @override
+  String get iptvImportDisclaimer =>
+      'コンプライアンス案内：配信ソースは同梱されていません。利用権限のある M3U / XMLTV のみ取り込んでください。';
+
+  @override
+  String iptvChannelsCount(int count) {
+    return '$count チャンネル';
+  }
+
+  @override
+  String get iptvRefreshEpg => 'EPG を更新';
+
+  @override
+  String get iptvDeletePlaylist => 'リストを削除';
+
+  @override
+  String get subtitleStyleTitle => '字幕外観カスタマイズ';
+
+  @override
+  String get subtitleFontSize => 'フォントサイズ';
+
+  @override
+  String get subtitleBold => '太字';
+
+  @override
+  String get subtitleColor => '文字色';
+
+  @override
+  String get subtitleOutline => '縁取りの太さ';
+
+  @override
+  String get subtitleBgOpacity => '背景ボックス不透明度';
+
+  @override
+  String get subtitleVerticalPos => '垂直位置';
+
+  @override
+  String get subtitleTimeOffset => 'タイミング補正';
+
+  @override
+  String get subtitleResetDefaults => '初期設定に戻す';
+
+  @override
+  String get subtitlePreviewSample => 'Fira Player — 字幕スタイルリアルタイムプレビュー';
+
+  @override
+  String get animeOpenInBrowser => 'ブラウザで開く';
+
+  @override
+  String get animePasteStreamUrl => '再生 URL を手動貼り付け';
+
+  @override
+  String get animePasteStreamHint => 'https://example.invalid/stream.m3u8';
+
+  @override
+  String get animeManualPlayTitle => 'このソースはブラウザ解析が必要です';
+
+  @override
+  String get scrobblerTitle => 'Trakt / Bangumi 視聴履歴同期';
+
+  @override
+  String get scrobblerSubtitle =>
+      'Bangumi パーソナルトークンまたは Trakt Client ID を端末内に保存（マスク表示・ログ非出力）。';
+
+  @override
+  String get scrobblerAutoToggle => '視聴 85% 以上で自動的に視聴済み同期';
+
+  @override
+  String get scrobblerThresholdNote => '再生が 85% に達すると自動的に視聴済みを送信します。';
+
+  @override
+  String get scrobblerBangumiSection => 'Bangumi.tv';
+
+  @override
+  String get scrobblerBangumiUsername => 'Bangumi ユーザー名';
+
+  @override
+  String get scrobblerBangumiToken => 'Personal Access Token';
+
+  @override
+  String get scrobblerTraktSection => 'Trakt.tv';
+
+  @override
+  String get scrobblerTraktClientId => 'Trakt Client ID';
+
+  @override
+  String get scrobblerSaved => '視聴同期設定を保存しました';
+
+  @override
+  String get scrobblerConfiguredBadge => '設定済み';
 }

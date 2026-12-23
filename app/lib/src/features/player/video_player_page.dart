@@ -14,12 +14,14 @@ import '../../platform/wakelock.dart';
 import '../../theme/theme.dart';
 import '../cast/connect_runtime.dart';
 import 'anime4k_shaders.dart';
+import 'bluray_menu_overlay.dart';
 import 'danmaku_engine.dart';
 import 'player_engine.dart';
 import 'player_features.dart';
 import 'player_pro_controls.dart';
 import 'player_session_helpers.dart';
 import 'player_settings_sheet.dart';
+import 'subtitle_style_sheet.dart';
 import 'video_player_hud.dart';
 import 'video_player_osd.dart';
 
@@ -30,6 +32,7 @@ class VideoPlayerPage extends ConsumerStatefulWidget {
     this.autoPlay = true,
     this.queue,
     this.httpHeaders,
+    this.blurayMenu,
     this.onResolveQueueEpisode,
   });
 
@@ -37,6 +40,7 @@ class VideoPlayerPage extends ConsumerStatefulWidget {
   final bool autoPlay;
   final FiraPlaybackQueue? queue;
   final Map<String, String>? httpHeaders;
+  final BlurayDiscMenuData? blurayMenu;
   final Future<(FiraPlaybackTarget, Map<String, String>?)?> Function(
     int nextIndex,
   )?
@@ -577,6 +581,14 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage> {
     ).whenComplete(_scheduleHideOsd);
   }
 
+  void _openSubtitleStyleSheet() {
+    _hideTimer?.cancel();
+    showSubtitleStyleSheet(
+      context, player: _player,
+      onConfigChanged: (cfg) { if (mounted) setState(() => _subDelaySec = cfg.timeOffsetSec); },
+    ).whenComplete(_scheduleHideOsd);
+  }
+
   void _openEngineSettingsSheet() {
     _hideTimer?.cancel();
     showPlayerEngineSettingsModal(
@@ -602,6 +614,7 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage> {
       onShaderOnlySub4kChanged: (v) { setState(() => _shaderOnlySub4k = v); unawaited(_applyShaderPreset()); },
       onImportCustomShader: (p) => unawaited(_applyShaderPreset(customPath: p)),
       onEngineApplied: () { if (_showStatsHud) unawaited(_refreshTelemetry()); },
+      onOpenSubtitleStyle: _openSubtitleStyleSheet,
     ).whenComplete(_scheduleHideOsd);
   }
 
@@ -698,10 +711,19 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage> {
                         proControlsActive: proActive,
                         showMiniWindowToggle: _miniWindow.isSupported,
                         isMiniWindow: _miniWindow.isMiniMode,
+                        hasBlurayMenu: widget.blurayMenu != null || widget.target.uri.toLowerCase().startsWith('bd://'),
                         onBack: () => Navigator.of(context).maybePop(),
                         onOpenChapters: () => showPlayerChaptersModal(
                           context, chapters: _chapters, onSeek: (pos) => unawaited(_player.seek(pos)),
                         ),
+                        onOpenBlurayMenu: () {
+                          _hideTimer?.cancel();
+                          showBlurayMenuModal(
+                            context, player: _player, fallbackTitle: widget.target.title,
+                            uri: widget.target.uri, discMenu: widget.blurayMenu,
+                            onSeekChapter: (pos) => unawaited(_player.seek(pos)),
+                          ).whenComplete(_scheduleHideOsd);
+                        },
                         onOpenDanmaku: _openDanmakuSheet,
                         onCaptureScreenshot: () => unawaited(_captureScreenshot()),
                         onOpenProControls: _openProControlsSheet,
@@ -764,6 +786,7 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage> {
                           externalSubtitles: widget.target.externalSubtitles,
                           subtitleStyle: _subtitleStyle,
                           onStyleChanged: (st) { setState(() => _subtitleStyle = st); unawaited(st.applyToPlayer(_player)); },
+                          onOpenSubtitleStyleSheet: _openSubtitleStyleSheet,
                           onAiTranslateBilingual: () => unawaited(_openAiBilingualTranslateDialog()),
                           onSelect: (t) {
                             unawaited(_player.setSubtitleTrack(t));

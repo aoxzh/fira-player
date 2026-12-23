@@ -1,8 +1,10 @@
 package dev.fira.fira_player
 
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
+import android.os.Bundle
 import android.provider.Settings
 import androidx.core.content.FileProvider
 import io.flutter.embedding.android.FlutterActivity
@@ -14,6 +16,16 @@ class MainActivity : FlutterActivity() {
     companion object {
         private const val UPDATER_CHANNEL = "dev.fira.player/updater"
     }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        // Register JavaVM and applicationContext for Rust JNI (CredentialCipher & ndk-context)
+        // before Dart invokes any FFI calls.
+        System.loadLibrary("fira_bridge")
+        initRustAndroidContext(applicationContext)
+        super.onCreate(savedInstanceState)
+    }
+
+    private external fun initRustAndroidContext(context: Context)
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)

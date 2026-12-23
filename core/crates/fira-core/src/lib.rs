@@ -4,24 +4,32 @@
 
 //! Fira Player（焰狮影院）核心装配层。
 
+pub mod bluray;
 pub mod cast;
 pub mod connect;
 pub mod discovery;
 pub mod enrich;
+pub mod iptv;
 pub mod kazumi;
 pub mod media_server;
 pub mod network;
 pub mod offline;
 pub mod plugins;
+pub mod scrobbler;
 pub mod source_browse;
 pub mod stream_proxy;
 pub mod subtitles_danmaku;
 pub mod sync_engine;
 
+pub use bluray::{BlurayPlaybackPlan, ResolvedStrmPlayback};
 pub use discovery::{DiscoveredKind, DiscoveredService, DiscoveryProtocol};
 pub use enrich::{
     parse_bangumi_subject_genres_and_credits, parse_tmdb_detail_genres_and_credits,
     EnrichConfigStatus, EnrichRunStats, CRED_BANGUMI_TOKEN, CRED_TMDB_API_KEY,
+};
+pub use fira_enrich::{
+    BangumiWatchingAnime, ScrobbleAction, ScrobbleMediaIds, ScrobbleOutcome, TraktDeviceCode,
+    TraktDevicePollResult, TraktTokenResponse, WatchedHistoryEntry,
 };
 pub use fira_library::{
     CachedSubtitleTranslation, CollectionSummary, CreditInput, CreditRole, DuplicateVideoEntry,
@@ -39,7 +47,16 @@ pub use fira_plugin_host::{
     internet_archive_public_domain_rule_json, DistributionChannel, KazumiEpisode, KazumiRoad,
     KazumiRule, KazumiRuleIndexEntry, KazumiSearchItem,
 };
+pub use fira_scanner::bdmv::{
+    BdmvAudioStream, BdmvChapter, BdmvDiscMenu, BdmvPlayItem, BdmvPlaylist, BdmvSubtitleStream,
+    BdmvThumbnail, BdmvTitleEntry, BdmvVideoStream,
+};
 pub use fira_vfs::{DlnaBrowseItem, DlnaBrowsePage, DlnaMediaServer, ShareInfo};
+pub use iptv::{
+    build_catchup_url, gunzip_bounded, parse_m3u, parse_xmltv_timestamp, EpgChannelInfo,
+    EpgProgram, EpgSchedule, IptvChannel, IptvNowNext, IptvPlaybackTarget, IptvPlaylistMeta,
+    IptvPlaylistRecord, ParsedM3u, ParsedM3uChannel,
+};
 pub use kazumi::{KazumiPlaybackResolution, KazumiRuleSearchGroup, StoredKazumiRule};
 pub use media_server::{NegotiatedPlaybackStream, StreamDeliveryMode};
 pub use network::{
@@ -48,6 +65,11 @@ pub use network::{
 };
 pub use offline::{OfflineStorageSummary, DEFAULT_OFFLINE_QUOTA_MB, SETTING_OFFLINE_QUOTA_MB};
 pub use plugins::InstalledPluginInfo;
+pub use scrobbler::{
+    ScrobbleProviderReport, ScrobblerConfig, ScrobblerCredentialStatus, CRED_BANGUMI_ACCESS_TOKEN,
+    CRED_SIMKL_ACCESS_TOKEN, CRED_SIMKL_CLIENT_ID, CRED_TRAKT_ACCESS_TOKEN, CRED_TRAKT_CLIENT_ID,
+    CRED_TRAKT_CLIENT_SECRET, CRED_TRAKT_REFRESH_TOKEN, DEFAULT_AUTO_SCROBBLE_THRESHOLD_PERCENT,
+};
 pub use source_browse::{SourceListing, SourceVideoEntry};
 pub use stream_proxy::LoopbackStreamProxy;
 pub use subtitles_danmaku::{
@@ -100,6 +122,7 @@ pub struct FiraCore {
     pub(crate) offline: Arc<offline::OfflineHub>,
     pub(crate) plugins: Arc<plugins::PluginHub>,
     pub(crate) kazumi: Arc<kazumi::KazumiHub>,
+    pub(crate) iptv: Arc<iptv::IptvHub>,
 }
 
 impl FiraCore {
@@ -135,6 +158,7 @@ impl FiraCore {
         let kazumi_hub = Arc::new(kazumi::KazumiHub::load_from_dir(
             &data_dir.join("kazumi_rules"),
         ));
+        let iptv_hub = Arc::new(iptv::IptvHub::load_from_dir(&data_dir.join("iptv")));
         Ok(Self {
             data_dir,
             library,
@@ -149,6 +173,7 @@ impl FiraCore {
             offline: Arc::new(offline::OfflineHub::default()),
             plugins: plugins_hub,
             kazumi: kazumi_hub,
+            iptv: iptv_hub,
         })
     }
 

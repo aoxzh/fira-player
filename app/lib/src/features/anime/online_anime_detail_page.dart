@@ -3,12 +3,14 @@
 
 import 'dart:async';
 
+import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../bridge/fira_core_service.dart';
 import '../../l10n/generated/app_localizations.dart';
 import '../../layout/window_size.dart';
+import '../../platform/external_url.dart';
 import '../../theme/theme.dart';
 import '../../widgets/fira_mascot.dart';
 import '../../widgets/tech_badge.dart';
@@ -118,18 +120,106 @@ class _OnlineAnimeDetailPageState extends ConsumerState<OnlineAnimeDetailPage> {
     return (target, resolved.httpHeaders);
   }
 
+  Future<void> _showWebviewFallbackDialog(
+    KazumiRoad road,
+    int epIndex,
+    String pageUrl,
+  ) async {
+    final l10n = AppLocalizations.of(context);
+    final ep = road.episodes[epIndex];
+    final pasteCtrl = TextEditingController();
+    final pasted = await showDialog<String?>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(l10n.animeManualPlayTitle),
+        content: SizedBox(
+          width: 440,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                l10n.animeStreamFailed,
+                style: Theme.of(ctx).textTheme.bodySmall?.copyWith(
+                  color: context.firaColors.onSurfaceVariant,
+                ),
+              ),
+              const SizedBox(height: FiraSpacing.md),
+              OutlinedButton.icon(
+                onPressed: () async {
+                  final ok = await openExternalUrl(pageUrl);
+                  if (!ok) {
+                    await Clipboard.setData(ClipboardData(text: pageUrl));
+                  }
+                },
+                icon: const Icon(Icons.open_in_browser_rounded, size: 18),
+                label: Text(l10n.animeOpenInBrowser),
+              ),
+              const SizedBox(height: FiraSpacing.md),
+              TextField(
+                controller: pasteCtrl,
+                decoration: InputDecoration(
+                  labelText: l10n.animePasteStreamUrl,
+                  hintText: l10n.animePasteStreamHint,
+                  border: const OutlineInputBorder(),
+                ),
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: Text(l10n.serverCancel),
+          ),
+          FilledButton.icon(
+            onPressed: () => Navigator.of(ctx).pop(pasteCtrl.text.trim()),
+            icon: const Icon(Icons.play_arrow_rounded, size: 18),
+            label: Text(l10n.actionPlay),
+          ),
+        ],
+      ),
+    );
+    pasteCtrl.dispose();
+    if (pasted == null || pasted.isEmpty || !mounted) return;
+    if (!isValidKazumiHttpUrl(pasted)) {
+      ScaffoldMessenger.maybeOf(
+        context,
+      )?.showSnackBar(SnackBar(content: Text(l10n.animeStreamFailed)));
+      return;
+    }
+    final target = FiraPlaybackTarget(
+      itemId: 0,
+      itemUid: 'kazumi:${_activeRule.name}:${ep.url.hashCode}',
+      title: _activeItem.title,
+      subtitle: '${_activeRule.name} · ${ep.name}',
+      uri: pasted,
+      viaProxy: false,
+      container: pasted.toLowerCase().contains('.m3u8') ? 'hls' : 'mp4',
+      sizeBytes: 0,
+      resumePositionMs: 0,
+      durationMs: 0,
+    );
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => VideoPlayerPage(
+          target: target,
+          httpHeaders: _activeRule.buildRequestHeaders(),
+        ),
+      ),
+    );
+  }
+
   Future<void> _playEpisode(KazumiRoad road, int epIndex) async {
     if (_resolving) return;
-    final l10n = AppLocalizations.of(context);
     final messenger = ScaffoldMessenger.maybeOf(context);
     setState(() => _resolving = true);
     try {
       final resolved = await _resolveEpisodeAt(road, epIndex);
       if (!mounted) return;
       if (resolved == null) {
-        messenger?.showSnackBar(
-          SnackBar(content: Text(l10n.animeStreamFailed)),
-        );
+        setState(() => _resolving = false);
+        await _showWebviewFallbackDialog(road, epIndex, road.episodes[epIndex].url);
         return;
       }
       final queueItems = [

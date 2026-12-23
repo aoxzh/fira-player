@@ -1,0 +1,785 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+//! 观影进度多平台同步与 Scrobbler 装配层（`SCB-01`：Trakt.tv / Bangumi.tv / Simkl）。
+//!
+//! 隐私与安全约定：
+//! - 所有 OAuth Token、Client Secret 与 Personal Access Token 仅通过 [`crate::CredentialStore`]
+//!   保存在系统加密钥匙串中，绝不写入 `<data_dir>/scrobbler.json` 或日志；
+//! - `<data_dir>/scrobbler.json` 仅保存非敏感布尔开关、Bangumi 公开用户名与自动标记已看阈值；
+//! - 多个已启用的 Scrobbler 提供方相互错误隔离，单个提供方限流或网络异常不影响其余平台同步。
+
+use crate::FiraCore;
+use fira_enrich::{
+    BangumiScrobblerClient, BangumiWatchingAnime, ScrobbleAction, ScrobbleMediaIds,
+    ScrobbleOutcome, ScrobblerProvider, SimklClient, TraktClient, TraktDeviceCode,
+    TraktDevicePollResult, WatchedHistoryEntry,
+};
+use fira_types::{ErrorCode, FiraError, MediaItemId, MediaKind, Result};
+use serde::{Deserialize, Serialize};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+/// Trakt OAuth2 Client ID 在系统钥匙串中的引用键名。
+pub const CRED_TRAKT_CLIENT_ID: &str = "scrobbler.trakt_client_id";
+
+/// Trakt OAuth2 Client Secret 在系统钥匙串中的引用键名。
+pub const CRED_TRAKT_CLIENT_SECRET: &str = "scrobbler.trakt_client_secret";
+
+/// Trakt OAuth2 Access Token 在系统钥匙串中的引用键名。
+pub const CRED_TRAKT_ACCESS_TOKEN: &str = "scrobbler.trakt_access_token";
+
+/// Trakt OAuth2 Refresh Token 在系统钥匙串中的引用键名。
+pub const CRED_TRAKT_REFRESH_TOKEN: &str = "scrobbler.trakt_refresh_token";
+
+/// Bangumi Personal Access Token 在系统钥匙串中的引用键名。
+pub const CRED_BANGUMI_ACCESS_TOKEN: &str = "scrobbler.bangumi_access_token";
+
+/// Simkl Client ID 在系统钥匙串中的引用键名。
+pub const CRED_SIMKL_CLIENT_ID: &str = "scrobbler.simkl_client_id";
+
+/// Simkl Access Token 在系统钥匙串中的引用键名。
+pub const CRED_SIMKL_ACCESS_TOKEN: &str = "scrobbler.simkl_access_token";
+
+/// 默认自动标记已看进度百分比阈值（85%）。
+pub const DEFAULT_AUTO_SCROBBLE_THRESHOLD_PERCENT: f32 = 85.0;
+
+/// 持久化保存在 `<data_dir>/scrobbler.json` 的非敏感 Scrobbler 配置。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ScrobblerConfig {
+    /// 是否启用 Trakt.tv 同步。
+    #[serde(default)]
+    pub trakt_enabled: bool,
+    /// 是否启用 Bangumi.tv 追番进度同步。
+    #[serde(default)]
+    pub bangumi_enabled: bool,
+    /// 是否启用 Simkl 同步。
+    #[serde(default)]
+    pub simkl_enabled: bool,
+    /// 可选 Bangumi 公开用户名（用于拉取「在看」番剧列表）。
+    #[serde(default)]
+    pub bangumi_username: Option<String>,
+    /// 播放停止时自动标记为已看的进度百分比阈值（`50.0..=99.0`，默认 `85.0`）。
+    #[serde(default = "default_threshold")]
+    pub auto_scrobble_threshold_percent: f32,
+}
+
+fn default_threshold() -> f32 {
+    DEFAULT_AUTO_SCROBBLE_THRESHOLD_PERCENT
+}
+
+impl Default for ScrobblerConfig {
+    fn default() -> Self {
+        Self {
+            trakt_enabled: false,
+            bangumi_enabled: false,
+            simkl_enabled: false,
+            bangumi_username: None,
+            auto_scrobble_threshold_percent: DEFAULT_AUTO_SCROBBLE_THRESHOLD_PERCENT,
+        }
+    }
+}
+
+/// Scrobbler 凭据配置状态（仅布尔值，绝不暴露任何明文密钥）。
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ScrobblerCredentialStatus {
+    /// 是否已配置 Trakt Client ID。
+    pub has_trakt_client_id: bool,
+    /// 是否已配置 Trakt Client Secret。
+    pub has_trakt_client_secret: bool,
+    /// 是否已完成 Trakt OAuth 授权（已保存 Access Token）。
+    pub has_trakt_access_token: bool,
+    /// 是否已配置 Bangumi Personal Access Token。
+    pub has_bangumi_access_token: bool,
+    /// 是否已配置 Simkl Client ID。
+    pub has_simkl_client_id: bool,
+    /// 是否已配置 Simkl Access Token。
+    pub has_simkl_access_token: bool,
+}
+
+/// 单个 Scrobbler 提供方的上报执行报告（各提供方错误相互隔离）。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ScrobbleProviderReport {
+    /// 提供方名称（`"trakt"` / `"bangumi"` / `"simkl"`）。
+    pub provider: String,
+    /// 成功时的标准化结果。
+    pub outcome: Option<ScrobbleOutcome>,
+    /// 失败时的错误说明（不包含任何敏感令牌）。
+    pub error: Option<String>,
+}
+
+impl FiraCore {
+    /// Scrobbler 非敏感配置文件路径（`<data_dir>/scrobbler.json`）。
+    pub fn scrobbler_config_path(&self) -> PathBuf {
+        self.data_dir.join("scrobbler.json")
+    }
+
+    /// 读取当前 Scrobbler 配置（文件不存在时返回默认值）。
+    pub fn get_scrobbler_config(&self) -> Result<ScrobblerConfig> {
+        let path = self.scrobbler_config_path();
+        if !path.exists() {
+            return Ok(ScrobblerConfig::default());
+        }
+        let raw = std::fs::read_to_string(&path)?;
+        let mut cfg: ScrobblerConfig = serde_json::from_str(&raw).map_err(|e| {
+            FiraError::new(
+                ErrorCode::Decode,
+                format!("failed to parse scrobbler.json: {e}"),
+            )
+        })?;
+        cfg.auto_scrobble_threshold_percent =
+            sanitize_threshold(cfg.auto_scrobble_threshold_percent);
+        cfg.bangumi_username = cfg
+            .bangumi_username
+            .map(|u| u.trim().to_string())
+            .filter(|u| !u.is_empty());
+        Ok(cfg)
+    }
+
+    /// 原子持久化 Scrobbler 配置到 `<data_dir>/scrobbler.json`。
+    pub fn save_scrobbler_config(&self, mut config: ScrobblerConfig) -> Result<ScrobblerConfig> {
+        config.auto_scrobble_threshold_percent =
+            sanitize_threshold(config.auto_scrobble_threshold_percent);
+        config.bangumi_username = config
+            .bangumi_username
+            .map(|u| u.trim().to_string())
+            .filter(|u| !u.is_empty());
+        write_scrobbler_json_atomic(&self.scrobbler_config_path(), &config)?;
+        Ok(config)
+    }
+
+    /// 查询各 Scrobbler 平台凭据是否已配置（绝不返回任何密钥原文）。
+    pub fn scrobbler_credential_status(&self) -> ScrobblerCredentialStatus {
+        ScrobblerCredentialStatus {
+            has_trakt_client_id: self.read_scrobbler_secret(CRED_TRAKT_CLIENT_ID).is_some(),
+            has_trakt_client_secret: self
+                .read_scrobbler_secret(CRED_TRAKT_CLIENT_SECRET)
+                .is_some(),
+            has_trakt_access_token: self
+                .read_scrobbler_secret(CRED_TRAKT_ACCESS_TOKEN)
+                .is_some(),
+            has_bangumi_access_token: self
+                .read_scrobbler_secret(CRED_BANGUMI_ACCESS_TOKEN)
+                .is_some(),
+            has_simkl_client_id: self.read_scrobbler_secret(CRED_SIMKL_CLIENT_ID).is_some(),
+            has_simkl_access_token: self
+                .read_scrobbler_secret(CRED_SIMKL_ACCESS_TOKEN)
+                .is_some(),
+        }
+    }
+
+    /// 写入或清除 Trakt.tv 凭据（仅写入系统加密钥匙串）。
+    pub fn set_trakt_credentials(
+        &self,
+        client_id: Option<&str>,
+        client_secret: Option<&str>,
+        access_token: Option<&str>,
+    ) -> Result<()> {
+        self.write_scrobbler_secret(CRED_TRAKT_CLIENT_ID, client_id)?;
+        self.write_scrobbler_secret(CRED_TRAKT_CLIENT_SECRET, client_secret)?;
+        self.write_scrobbler_secret(CRED_TRAKT_ACCESS_TOKEN, access_token)
+    }
+
+    /// 写入或清除 Bangumi.tv Personal Access Token（仅写入系统加密钥匙串）。
+    pub fn set_bangumi_scrobbler_token(&self, access_token: Option<&str>) -> Result<()> {
+        self.write_scrobbler_secret(CRED_BANGUMI_ACCESS_TOKEN, access_token)
+    }
+
+    /// 写入或清除 Simkl 凭据（仅写入系统加密钥匙串）。
+    pub fn set_simkl_credentials(
+        &self,
+        client_id: Option<&str>,
+        access_token: Option<&str>,
+    ) -> Result<()> {
+        self.write_scrobbler_secret(CRED_SIMKL_CLIENT_ID, client_id)?;
+        self.write_scrobbler_secret(CRED_SIMKL_ACCESS_TOKEN, access_token)
+    }
+
+    fn read_scrobbler_secret(&self, key: &str) -> Option<String> {
+        self.credentials
+            .as_ref()
+            .and_then(|s| s.get(key))
+            .map(|v| v.trim().to_string())
+            .filter(|v| !v.is_empty())
+    }
+
+    fn write_scrobbler_secret(&self, key: &str, value: Option<&str>) -> Result<()> {
+        let store = self
+            .credentials
+            .as_ref()
+            .ok_or_else(|| FiraError::invalid("credential store unavailable"))?;
+        match value.map(str::trim).filter(|v| !v.is_empty()) {
+            Some(secret) => store.set(key, secret),
+            None => store.delete(key),
+        }
+    }
+
+    fn build_trakt_client(&self) -> Result<TraktClient> {
+        let client_id = self
+            .read_scrobbler_secret(CRED_TRAKT_CLIENT_ID)
+            .ok_or_else(|| FiraError::new(ErrorCode::Auth, "Trakt client_id is not configured"))?;
+        let client_secret = self.read_scrobbler_secret(CRED_TRAKT_CLIENT_SECRET);
+        let access_token = self.read_scrobbler_secret(CRED_TRAKT_ACCESS_TOKEN);
+        TraktClient::new(client_id, client_secret, access_token)
+    }
+
+    fn build_bangumi_scrobbler_client(&self) -> Result<BangumiScrobblerClient> {
+        let token = self
+            .read_scrobbler_secret(CRED_BANGUMI_ACCESS_TOKEN)
+            .or_else(|| self.read_scrobbler_secret(crate::CRED_BANGUMI_TOKEN))
+            .ok_or_else(|| {
+                FiraError::new(
+                    ErrorCode::Auth,
+                    "Bangumi Personal Access Token is not configured",
+                )
+            })?;
+        let username = self.get_scrobbler_config()?.bangumi_username;
+        BangumiScrobblerClient::new(token, username)
+    }
+
+    fn build_simkl_client(&self) -> Result<SimklClient> {
+        let client_id = self
+            .read_scrobbler_secret(CRED_SIMKL_CLIENT_ID)
+            .ok_or_else(|| FiraError::new(ErrorCode::Auth, "Simkl client_id is not configured"))?;
+        let access_token = self
+            .read_scrobbler_secret(CRED_SIMKL_ACCESS_TOKEN)
+            .ok_or_else(|| {
+                FiraError::new(ErrorCode::Auth, "Simkl access_token is not configured")
+            })?;
+        SimklClient::new(client_id, access_token)
+    }
+
+    /// 发起 Trakt.tv OAuth2 Device Code 授权流程（返回供用户在浏览器输入的 `user_code` 与激活地址）。
+    pub async fn trakt_request_device_code(&self) -> Result<TraktDeviceCode> {
+        let client = self.build_trakt_client()?;
+        self.trakt_request_device_code_with_client(&client).await
+    }
+
+    /// 使用自定义 [`TraktClient`] 发起 Device Code 流程（便于离线单测）。
+    pub async fn trakt_request_device_code_with_client(
+        &self,
+        client: &TraktClient,
+    ) -> Result<TraktDeviceCode> {
+        client.request_device_code().await
+    }
+
+    /// 轮询 Trakt.tv Device Code 授权状态；一旦返回 `Authorized` 立即将 Token 加密写入系统钥匙串。
+    pub async fn trakt_poll_device_token(
+        &self,
+        device_code: &str,
+    ) -> Result<TraktDevicePollResult> {
+        let client = self.build_trakt_client()?;
+        self.trakt_poll_device_token_with_client(&client, device_code)
+            .await
+    }
+
+    /// 使用自定义 [`TraktClient`] 轮询授权并在授权成功时持久化 Token 到钥匙串。
+    pub async fn trakt_poll_device_token_with_client(
+        &self,
+        client: &TraktClient,
+        device_code: &str,
+    ) -> Result<TraktDevicePollResult> {
+        let res = client.poll_device_token(device_code).await?;
+        if let TraktDevicePollResult::Authorized(ref token) = res {
+            self.write_scrobbler_secret(CRED_TRAKT_ACCESS_TOKEN, Some(&token.access_token))?;
+            if !token.refresh_token.trim().is_empty() {
+                self.write_scrobbler_secret(CRED_TRAKT_REFRESH_TOKEN, Some(&token.refresh_token))?;
+            }
+        }
+        Ok(res)
+    }
+
+    /// 将指定影视条目的播放状态（`Start` / `Pause` / `Stop`）同步到所有已启用的 Scrobbler 平台。
+    ///
+    /// 自动从资料库组装 `ScrobbleMediaIds`（含父剧集的 TMDB / IMDb / Bangumi ID），各平台错误相互隔离。
+    pub async fn scrobble_item_playback(
+        &self,
+        item_id: MediaItemId,
+        action: ScrobbleAction,
+        progress_percent: f32,
+    ) -> Result<Vec<ScrobbleProviderReport>> {
+        let cfg = self.get_scrobbler_config()?;
+        let mut providers: Vec<Arc<dyn ScrobblerProvider>> = Vec::new();
+        let mut reports = Vec::new();
+
+        if cfg.trakt_enabled {
+            match self.build_trakt_client() {
+                Ok(c) => providers.push(Arc::new(c)),
+                Err(e) => reports.push(ScrobbleProviderReport {
+                    provider: "trakt".to_string(),
+                    outcome: None,
+                    error: Some(e.message),
+                }),
+            }
+        }
+        if cfg.bangumi_enabled {
+            match self.build_bangumi_scrobbler_client() {
+                Ok(c) => providers.push(Arc::new(c)),
+                Err(e) => reports.push(ScrobbleProviderReport {
+                    provider: "bangumi".to_string(),
+                    outcome: None,
+                    error: Some(e.message),
+                }),
+            }
+        }
+        if cfg.simkl_enabled {
+            match self.build_simkl_client() {
+                Ok(c) => providers.push(Arc::new(c)),
+                Err(e) => reports.push(ScrobbleProviderReport {
+                    provider: "simkl".to_string(),
+                    outcome: None,
+                    error: Some(e.message),
+                }),
+            }
+        }
+
+        let mut dispatched = self
+            .scrobble_item_playback_with_providers(
+                item_id,
+                action,
+                progress_percent,
+                cfg.auto_scrobble_threshold_percent,
+                &providers,
+            )
+            .await?;
+        reports.append(&mut dispatched);
+        Ok(reports)
+    }
+
+    /// 使用显式注入的提供方列表执行条目 Scrobble（便于离线/回环单测）。
+    pub async fn scrobble_item_playback_with_providers(
+        &self,
+        item_id: MediaItemId,
+        action: ScrobbleAction,
+        progress_percent: f32,
+        threshold_percent: f32,
+        providers: &[Arc<dyn ScrobblerProvider>],
+    ) -> Result<Vec<ScrobbleProviderReport>> {
+        if providers.is_empty() {
+            return Ok(Vec::new());
+        }
+        let media = self.build_scrobble_media_ids(item_id).await?;
+        let clamped_progress = if progress_percent.is_finite() {
+            progress_percent.clamp(0.0, 100.0)
+        } else {
+            0.0
+        };
+        let threshold = sanitize_threshold(threshold_percent);
+        // 若用户调高了阈值且尚未达到，则在 Stop 时向提供方上报略低于 80% 的进度避免误标已看
+        let effective_progress = if action == ScrobbleAction::Stop && clamped_progress < threshold {
+            clamped_progress.min(79.0)
+        } else {
+            clamped_progress
+        };
+
+        let mut reports = Vec::with_capacity(providers.len());
+        for provider in providers {
+            let name = provider.provider_name().to_string();
+            match provider.scrobble(action, &media, effective_progress).await {
+                Ok(outcome) => reports.push(ScrobbleProviderReport {
+                    provider: name,
+                    outcome: Some(outcome),
+                    error: None,
+                }),
+                Err(err) => reports.push(ScrobbleProviderReport {
+                    provider: name,
+                    outcome: None,
+                    error: Some(err.message),
+                }),
+            }
+        }
+        Ok(reports)
+    }
+
+    /// 拉取当前配置 Bangumi 用户的「在看」番剧列表。
+    pub async fn bangumi_fetch_watching_anime(&self) -> Result<Vec<BangumiWatchingAnime>> {
+        let cfg = self.get_scrobbler_config()?;
+        let username = cfg.bangumi_username.ok_or_else(|| {
+            FiraError::invalid("Bangumi username must be configured in scrobbler settings")
+        })?;
+        let client = self.build_bangumi_scrobbler_client()?;
+        self.bangumi_fetch_watching_anime_with_client(&client, &username)
+            .await
+    }
+
+    /// 使用自定义 [`BangumiScrobblerClient`] 拉取「在看」番剧列表。
+    pub async fn bangumi_fetch_watching_anime_with_client(
+        &self,
+        client: &BangumiScrobblerClient,
+        username: &str,
+    ) -> Result<Vec<BangumiWatchingAnime>> {
+        client.fetch_watching_anime(username).await
+    }
+
+    /// 拉取当前 Trakt 账号的最近观影历史记录。
+    pub async fn trakt_pull_watched_history(&self, limit: u32) -> Result<Vec<WatchedHistoryEntry>> {
+        let client = self.build_trakt_client()?;
+        self.trakt_pull_watched_history_with_client(&client, limit)
+            .await
+    }
+
+    /// 使用自定义 [`TraktClient`] 拉取观影历史。
+    pub async fn trakt_pull_watched_history_with_client(
+        &self,
+        client: &TraktClient,
+        limit: u32,
+    ) -> Result<Vec<WatchedHistoryEntry>> {
+        client.pull_watched_history(limit).await
+    }
+
+    async fn build_scrobble_media_ids(&self, item_id: MediaItemId) -> Result<ScrobbleMediaIds> {
+        let detail = self.library.get_media_detail(item_id).await?;
+        let mut ids = ScrobbleMediaIds {
+            title: detail.summary.title.clone(),
+            year: detail.summary.year,
+            season: detail.summary.season_no,
+            episode: detail.summary.episode_no,
+            ..Default::default()
+        };
+        apply_uid_to_scrobble_ids(&detail.summary.uid.0, &mut ids);
+
+        // 单集条目回溯父剧集以补全剧名、年份及 TMDB / Bangumi / IMDb ID
+        if detail.summary.kind == MediaKind::Episode {
+            if let Some(parent_id) = detail.summary.parent_id {
+                if let Ok(parent_detail) = self.library.get_media_detail(parent_id).await {
+                    if !parent_detail.summary.title.trim().is_empty() {
+                        ids.title = parent_detail.summary.title.clone();
+                    }
+                    if ids.year.is_none() {
+                        ids.year = parent_detail.summary.year;
+                    }
+                    apply_uid_to_scrobble_ids(&parent_detail.summary.uid.0, &mut ids);
+                }
+                if let Ok(provider_ids) = self.library.get_series_provider_ids(parent_id).await {
+                    if ids.tmdb_id.is_none() {
+                        ids.tmdb_id = provider_ids.tmdb_id.filter(|&v| v > 0).map(|v| v as u64);
+                    }
+                    if ids.bangumi_id.is_none() {
+                        ids.bangumi_id =
+                            provider_ids.bangumi_id.filter(|&v| v > 0).map(|v| v as u64);
+                    }
+                }
+            }
+        }
+
+        Ok(ids)
+    }
+}
+
+fn apply_uid_to_scrobble_ids(uid: &str, ids: &mut ScrobbleMediaIds) {
+    if let Some(rest) = uid.strip_prefix("tmdb:") {
+        let parts: Vec<&str> = rest.split(':').collect();
+        if parts.len() >= 2 && ids.tmdb_id.is_none() {
+            if let Ok(val) = parts[1].parse::<u64>() {
+                ids.tmdb_id = Some(val);
+            }
+        }
+    } else if let Some(rest) = uid.strip_prefix("imdb:") {
+        let trimmed = rest.trim();
+        if !trimmed.is_empty() && ids.imdb_id.is_none() {
+            ids.imdb_id = Some(trimmed.to_string());
+        }
+    } else if let Some(rest) = uid.strip_prefix("bangumi:") {
+        if ids.bangumi_id.is_none() {
+            if let Ok(val) = rest.trim().parse::<u64>() {
+                ids.bangumi_id = Some(val);
+            }
+        }
+    }
+}
+
+fn sanitize_threshold(raw: f32) -> f32 {
+    if raw.is_finite() {
+        raw.clamp(50.0, 99.0)
+    } else {
+        DEFAULT_AUTO_SCROBBLE_THRESHOLD_PERCENT
+    }
+}
+
+fn write_scrobbler_json_atomic<T: Serialize>(path: &Path, value: &T) -> Result<()> {
+    let parent = path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    std::fs::create_dir_all(parent)?;
+    let tmp = parent.join(format!(".scrobbler.{}.tmp", std::process::id()));
+    let json = serde_json::to_string_pretty(value)
+        .map_err(|e| FiraError::internal(format!("serialize scrobbler config: {e}")))?;
+    std::fs::write(&tmp, json)?;
+    if let Err(err) = std::fs::rename(&tmp, path) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(FiraError::from(err));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod tests {
+    use super::*;
+    use crate::CredentialStore;
+    use axum::extract::Path as AxumPath;
+    use axum::http::StatusCode;
+    use axum::routing::{get, post};
+    use axum::{Json, Router};
+    use fira_types::{now_ms, SourceConfig, SourceKind};
+    use std::collections::{BTreeMap, HashMap};
+    use std::sync::Mutex;
+
+    #[derive(Default)]
+    struct MemoryKeychain {
+        inner: Mutex<HashMap<String, String>>,
+    }
+
+    impl CredentialStore for MemoryKeychain {
+        fn get(&self, key: &str) -> Option<String> {
+            self.inner.lock().unwrap().get(key).cloned()
+        }
+        fn set(&self, key: &str, secret: &str) -> Result<()> {
+            self.inner
+                .lock()
+                .unwrap()
+                .insert(key.to_string(), secret.to_string());
+            Ok(())
+        }
+        fn delete(&self, key: &str) -> Result<()> {
+            self.inner.lock().unwrap().remove(key);
+            Ok(())
+        }
+    }
+
+    fn temp_scrobbler_dir(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "fira_core_scrobbler_{tag}_{}_{}",
+            std::process::id(),
+            now_ms()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[tokio::test]
+    async fn scrobbler_config_keychain_trakt_device_flow_and_playback_dispatch() {
+        let dir = temp_scrobbler_dir("flow");
+        let media_dir = dir.join("media");
+        std::fs::create_dir_all(&media_dir).unwrap();
+        std::fs::write(media_dir.join("Interstellar.2014.mkv"), b"movie").unwrap();
+
+        let keychain = Arc::new(MemoryKeychain::default());
+        let core = FiraCore::open(dir.join("data"), Some(keychain.clone()))
+            .await
+            .unwrap();
+
+        // 1. 保存配置与凭据：确认明文密钥绝不落入 scrobbler.json
+        core.set_trakt_credentials(Some("trakt-cid"), Some("trakt-sec"), None)
+            .unwrap();
+        core.set_bangumi_scrobbler_token(Some("bgm-pat-secret"))
+            .unwrap();
+        core.set_simkl_credentials(Some("simkl-cid"), Some("simkl-tok"))
+            .unwrap();
+
+        let saved_cfg = core
+            .save_scrobbler_config(ScrobblerConfig {
+                trakt_enabled: true,
+                bangumi_enabled: true,
+                simkl_enabled: true,
+                bangumi_username: Some("  fira_tester  ".to_string()),
+                auto_scrobble_threshold_percent: 88.0,
+            })
+            .unwrap();
+        assert_eq!(saved_cfg.bangumi_username.as_deref(), Some("fira_tester"));
+        assert!((saved_cfg.auto_scrobble_threshold_percent - 88.0).abs() < 1e-4);
+
+        let raw_json = std::fs::read_to_string(core.scrobbler_config_path()).unwrap();
+        assert!(!raw_json.contains("trakt-sec"));
+        assert!(!raw_json.contains("bgm-pat-secret"));
+        assert!(!raw_json.contains("simkl-tok"));
+
+        let status = core.scrobbler_credential_status();
+        assert!(status.has_trakt_client_id);
+        assert!(status.has_trakt_client_secret);
+        assert!(!status.has_trakt_access_token);
+        assert!(status.has_bangumi_access_token);
+        assert!(status.has_simkl_access_token);
+
+        // 2. 启动本地 Mock HTTP 服务验证 Trakt Device Code -> Token 持久化 -> Scrobble + 历史拉取 + Bangumi 在看
+        let app = Router::new()
+            .route(
+                "/oauth/device/code",
+                post(|| async {
+                    Json(serde_json::json!({
+                        "device_code": "dev-code-1",
+                        "user_code": "FIRA-8888",
+                        "verification_url": "https://trakt.tv/activate",
+                        "expires_in": 600,
+                        "interval": 5
+                    }))
+                }),
+            )
+            .route(
+                "/oauth/device/token",
+                post(|| async {
+                    Json(serde_json::json!({
+                        "access_token": "issued-trakt-access",
+                        "token_type": "bearer",
+                        "expires_in": 7776000,
+                        "refresh_token": "issued-trakt-refresh",
+                        "scope": "public",
+                        "created_at": 1700000000
+                    }))
+                }),
+            )
+            .route(
+                "/scrobble/stop",
+                post(|| async {
+                    (
+                        StatusCode::CREATED,
+                        Json(serde_json::json!({ "id": 999, "action": "scrobble" })),
+                    )
+                }),
+            )
+            .route(
+                "/sync/history",
+                get(|| async {
+                    Json(serde_json::json!([
+                        {
+                            "watched_at": "2026-12-23T10:00:00Z",
+                            "type": "movie",
+                            "movie": {
+                                "title": "Interstellar",
+                                "year": 2014,
+                                "ids": { "tmdb": 157336, "imdb": "tt0816692" }
+                            }
+                        }
+                    ]))
+                }),
+            )
+            .route(
+                "/v0/users/{user}/collections",
+                get(|AxumPath(user): AxumPath<String>| async move {
+                    assert_eq!(user, "fira_tester");
+                    Json(serde_json::json!({
+                        "data": [
+                            {
+                                "subject_id": 400602,
+                                "ep_status": 5,
+                                "updated_at": "2026-12-23T11:00:00Z",
+                                "subject": {
+                                    "name": "Sousou no Frieren",
+                                    "name_cn": "葬送的芙莉莲",
+                                    "eps": 28
+                                }
+                            }
+                        ]
+                    }))
+                }),
+            );
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let base = format!("http://{addr}");
+        let server = tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+
+        let trakt_unauthed = TraktClient::with_endpoint(
+            &base,
+            "trakt-cid",
+            Some("trakt-sec".to_string()),
+            None,
+            reqwest::Client::new(),
+        )
+        .unwrap();
+        let dc = core
+            .trakt_request_device_code_with_client(&trakt_unauthed)
+            .await
+            .unwrap();
+        assert_eq!(dc.user_code, "FIRA-8888");
+
+        let poll = core
+            .trakt_poll_device_token_with_client(&trakt_unauthed, &dc.device_code)
+            .await
+            .unwrap();
+        assert!(matches!(poll, TraktDevicePollResult::Authorized(_)));
+        // 授权成功后自动落入系统钥匙串
+        assert_eq!(
+            keychain.get(CRED_TRAKT_ACCESS_TOKEN).as_deref(),
+            Some("issued-trakt-access")
+        );
+        assert_eq!(
+            keychain.get(CRED_TRAKT_REFRESH_TOKEN).as_deref(),
+            Some("issued-trakt-refresh")
+        );
+
+        let sid = core
+            .add_source(SourceConfig {
+                id: None,
+                kind: SourceKind::Local,
+                name: "Movies".into(),
+                addresses: vec![media_dir.to_string_lossy().to_string()],
+                root_path: String::new(),
+                credential_ref: None,
+                options: BTreeMap::new(),
+                enabled: true,
+            })
+            .await
+            .unwrap();
+        core.scan_source(sid, false).await.unwrap();
+        let item_id = core.library().list_media(None, 10, 0).await.unwrap()[0].id;
+
+        let trakt_authed = TraktClient::with_endpoint(
+            &base,
+            "trakt-cid",
+            Some("trakt-sec".to_string()),
+            keychain.get(CRED_TRAKT_ACCESS_TOKEN),
+            reqwest::Client::new(),
+        )
+        .unwrap();
+        let bgm_client = BangumiScrobblerClient::with_endpoint(
+            &base,
+            "bgm-pat-secret",
+            Some("fira_tester".to_string()),
+            reqwest::Client::new(),
+        )
+        .unwrap();
+
+        // 多提供方分发：Trakt 成功 + Bangumi（电影无 bangumi_episode_id 报错）相互隔离不崩溃
+        let providers: Vec<Arc<dyn ScrobblerProvider>> =
+            vec![Arc::new(trakt_authed.clone()), Arc::new(bgm_client.clone())];
+        let reports = core
+            .scrobble_item_playback_with_providers(
+                item_id,
+                ScrobbleAction::Stop,
+                92.0,
+                85.0,
+                &providers,
+            )
+            .await
+            .unwrap();
+        assert_eq!(reports.len(), 2);
+        assert!(reports[0].error.is_none());
+        assert!(reports[0].outcome.as_ref().unwrap().marked_watched);
+        assert_eq!(reports[1].provider, "bangumi");
+        assert!(reports[1].error.is_some());
+
+        let history = core
+            .trakt_pull_watched_history_with_client(&trakt_authed, 20)
+            .await
+            .unwrap();
+        assert_eq!(history.len(), 1);
+        assert_eq!(history[0].ids.title, "Interstellar");
+
+        let watching = core
+            .bangumi_fetch_watching_anime_with_client(&bgm_client, "fira_tester")
+            .await
+            .unwrap();
+        assert_eq!(watching.len(), 1);
+        assert_eq!(watching[0].subject_id, 400602);
+        assert_eq!(watching[0].ep_status, 5);
+
+        server.abort();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

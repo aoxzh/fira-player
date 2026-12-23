@@ -27,14 +27,14 @@
 <tr>
 <td width="50%" valign="top">
 
-### 免服务端直连 NAS、全协议 VFS 与自动海报墙
-直连 **本地目录、SMB 2/3、WebDAV（OpenList / Alist / Nextcloud）、NFSv3、SFTP 与 DLNA/UPnP `ContentDirectory:1`**，支持**家庭 / 外出地址自动故障转移**。纯 Rust 轻读头尾容器探测（MKV/MP4/TS）、Kodi/Jellyfin/TMM **NFO 解析与可选原子回写**、**TMDB / Bangumi** 刮削、演职员作品墙与多版本智能聚合，零服务端开箱即用。
+### 免服务端直连 NAS、OpenList v3、`.strm` 与自动海报墙
+直连 **本地目录、SMB 2/3、OpenList / Alist 原生 REST API v3、WebDAV、NFSv3、SFTP、`.strm` 快捷源与 DLNA/UPnP `ContentDirectory:1`**，支持**家庭 / 外出地址自动故障转移**。纯 Rust 轻读头尾容器探测（MKV/MP4/TS）、Kodi/Jellyfin/TMM **NFO 解析与原子回写**、**TMDB / Bangumi** 刮削、演职员作品墙与多版本智能聚合，零服务端开箱即用。
 
 </td>
 <td width="50%" valign="top">
 
-### LGPL `libmpv` 4K HDR / 杜比视界、`libass` 与 Anime4K
-严格遵循 LGPL 动态链接 **`libmpv`**，通过仅监听 **`127.0.0.1` 的一次性 Token Rust 回环 Range 代理**预读串流，零 NAS 凭据泄露。全面支持硬件解码、**4K HDR / Dolby Vision** 色调映射（`libplacebo`）、完整 **`libass`** ASS/SSA 特效字幕渲染与实时 **Anime4K** 动漫超分着色器。
+### LGPL `libmpv` 4K HDR / 杜比视界、蓝光原盘菜单与 Anime4K
+严格遵循 LGPL 动态链接 **`libmpv`**，通过仅监听 **`127.0.0.1` 的一次性 Token Rust 回环 Range 代理**预读串流，零 NAS 凭据泄露。全面支持硬件解码、**4K HDR / Dolby Vision** 色调映射（`libplacebo`）、**Kodi 级蓝光 BDMV 原盘菜单**（HDMV / BD-J + 交互式正片/章节/花絮/PGS 选单与原生 `bd://` `discnav` 遥控）、完整 **`libass`** 特效字幕与实时 **Anime4K** 超分。
 
 </td>
 </tr>
@@ -47,16 +47,16 @@
 </td>
 <td width="50%" valign="top">
 
-### 零内置片源 Kazumi 规则兼容与沙箱插件平台
-纯 Dart 洁净室实现的 **Kazumi JSON / XPath 在线追番规则引擎**，搭配 **Fira Plugin API 1.0**（QuickJS + `wasmi` WASM + 声明式规则 + Ed25519 验签 + 域名白名单 + 应用商店渠道合规过滤）。**本体绝不内置或托管任何第三方侵权片源或规则**，仅附带公版 `archive.org` 经典影片示例。
+### 零内置片源 IPTV 电视直播、Kazumi 规则与沙箱插件
+内置 **IPTV 电视直播中心**（Extended M3U/M3U8 + XMLTV EPG 节目单与正在播出/下一档进度条）、纯 Dart 洁净室 **Kazumi JSON / XPath 追番规则引擎**，搭配 **Fira Plugin API 1.0**（QuickJS + `wasmi` WASM + Ed25519 验签 + 域名白名单 + 商店合规过滤）。**本体绝不内置任何第三方 IPTV 频道、影视源或侵权规则**，仅附带公版 `archive.org` 示例。
 
 </td>
 </tr>
 <tr>
 <td width="50%" valign="top">
 
-### 媒体服务器聚合、无服务器 HLC 同步与 `fira-node`
-原生聚合 **Jellyfin / Emby**（`PlaybackInfo` 直连/转码协商 + `MediaSegments` 片头片尾）与 **Plex**（观影进度双向同步）。通过 NAS 共享目录（`.fira/sync/`）或可选 **`fira-node`** Docker 节点实现跨端 **HLC + LWW** 进度同步，支持 `.part` 真断点续传离线缓存与外挂字幕随带打包。
+### 媒体服务器聚合、Trakt / Bangumi 同步与 `fira-node`
+原生聚合 **Jellyfin / Emby**（`PlaybackInfo` + `MediaSegments`）与 **Plex**，并支持 **Trakt.tv / Bangumi.tv / Simkl** 观影进度自动同步（令牌仅存系统钥匙串）。通过 NAS 共享目录（`.fira/sync/`）或可选 **`fira-node`** Docker 节点实现跨端 **HLC + LWW** 进度同步，支持 `.part` 真断点续传离线缓存。
 
 </td>
 <td width="50%" valign="top">
@@ -175,9 +175,9 @@ docker compose -f docker/docker-compose.yml up -d
 
 | 类别 | 支持详情 |
 |---|---|
-| **视频、HDR 与容器** | MKV、MP4、M4V、MOV、TS / M2TS、WebM、AVI、FLV；H.264、HEVC（H.265）、AV1、VP9；4K HDR10 / HLG / Dolby Vision 色调映射（`libplacebo`）；纯 Rust 轻读头尾容器探测 |
-| **本地与 NAS 协议** | 本地目录、SMB 2/3、WebDAV（OpenList / Alist / Nextcloud）、NFSv3、SFTP、DLNA / UPnP `ContentDirectory:1`，支持家庭 / 外出地址自动故障转移 |
-| **媒体服务器** | Jellyfin / Emby（`PlaybackInfo` 直连与转码协商 + `MediaSegments` 片头片尾拉取）、Plex（观影进度与完播回写） |
+| **视频、HDR 与蓝光原盘** | MKV、MP4、M4V、MOV、TS / M2TS、WebM、AVI、FLV、**蓝光 BDMV 原盘（`index.bdmv` / `MovieObject.bdmv` / `*.mpls` / `STN_table`）与 `.strm`**；H.264、HEVC、AV1、VP9；4K HDR10 / HLG / Dolby Vision（`libplacebo`）、Kodi 级蓝光菜单与原生 `bd://` `discnav` 遥控 |
+| **本地、NAS 与 IPTV** | 本地目录、SMB 2/3、**OpenList / Alist 原生 REST v3**、WebDAV、NFSv3、SFTP、DLNA/UPnP `ContentDirectory:1`、**IPTV 电视直播（Extended M3U/M3U8 + XMLTV EPG，零内置源）**、家庭/外出地址自动故障转移 |
+| **媒体服务器与进度同步** | Jellyfin / Emby（`PlaybackInfo` + `MediaSegments`）、Plex（完播回写）、**Trakt.tv（OAuth2 设备码）/ Bangumi.tv / Simkl** 观影记录同步（系统钥匙串加密） |
 | **播放内核与专业播控** | LGPL 动态链接 `libmpv` + `127.0.0.1` 一次性 Token Rust 回环 Range 代理、硬件解码、Anime4K 超分、A-B 循环、画面旋转/翻转、软件音频增益与夜间 DRC、章节刻度条、BIF / WebVTT Trickplay、片头片尾自动跳过与整季传播、桌面置顶迷你小窗、外部播放器启动器（`mpv` / `IINA` / `PotPlayer` / `VLC` / `MX Player`） |
 | **字幕、AI 翻译与弹幕** | 完整 `libass` ASS/SSA、SRT、WebVTT、PGS/SUP；OpenSubtitles 头尾 64 KiB 哈希搜刮；无损保留特效标签的 **AI 双语字幕翻译**（OpenAI / DeepSeek / Ollama / HY-MT，播放焦点优先调度 + SQLite 缓存）；B 站 XML/JSON 与弹弹 play 弹幕（16 MiB VFS 分段 MD5） |
 | **海报墙、同步与离线** | Kodi/Jellyfin/TMM NFO 解析与原子回写、TMDB / Bangumi 刮削、演职员作品墙（`PersonDetailPage`）、多版本智能选择、HLC + LWW 无服务器同步（`.fira/sync/` 与 `fira-node`）、`.part` Range 真断点续传离线下载与外挂字幕打包 |

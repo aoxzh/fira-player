@@ -135,6 +135,6 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.widgetWithText(ListTile, 'Settings'));
     await tester.pumpAndSettle();
-    expect(navigatedTab, 4);
+    expect(navigatedTab, 6);
   });
 }

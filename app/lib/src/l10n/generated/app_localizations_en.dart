@@ -1070,4 +1070,149 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get updaterNoNotes =>
       'See the GitHub release page for the full changelog.';
+
+  @override
+  String get navIptv => 'Live TV';
+
+  @override
+  String get iptvTitle => 'Live TV (IPTV)';
+
+  @override
+  String get iptvSubtitle =>
+      'Watch M3U/M3U8 live channels with XMLTV EPG timelines — zero bundled streams.';
+
+  @override
+  String get iptvImportCta => 'Import M3U Playlist';
+
+  @override
+  String get iptvEmptyTitle => 'No IPTV Playlists Imported Yet';
+
+  @override
+  String get iptvEmptyBody =>
+      'Fira Player ships zero bundled channels or streams. Paste an M3U/M3U8 playlist, load a local .m3u/.m3u8 file, or import from your own URL.';
+
+  @override
+  String get iptvSearchHint => 'Search channels or programs…';
+
+  @override
+  String get iptvAllGroups => 'All';
+
+  @override
+  String get iptvFavoritesOnly => 'Favorites';
+
+  @override
+  String get iptvNowPlaying => 'Now';
+
+  @override
+  String get iptvNextUp => 'Next';
+
+  @override
+  String get iptvNoEpg => 'No EPG schedule loaded';
+
+  @override
+  String get iptvImportPaste => 'Paste M3U';
+
+  @override
+  String get iptvImportFile => 'Load .m3u File';
+
+  @override
+  String get iptvImportUrl => 'Import URL';
+
+  @override
+  String get iptvEpgUrlLabel => 'Optional XMLTV EPG URL';
+
+  @override
+  String get iptvPlaylistNameLabel => 'Playlist Name';
+
+  @override
+  String get iptvImportDisclaimer =>
+      'Compliance Notice: Zero channels are bundled. Only import M3U/XMLTV sources you are authorized to access.';
+
+  @override
+  String iptvChannelsCount(int count) {
+    return '$count channels';
+  }
+
+  @override
+  String get iptvRefreshEpg => 'Refresh EPG';
+
+  @override
+  String get iptvDeletePlaylist => 'Delete Playlist';
+
+  @override
+  String get subtitleStyleTitle => 'Subtitle Appearance';
+
+  @override
+  String get subtitleFontSize => 'Font Size';
+
+  @override
+  String get subtitleBold => 'Bold Text';
+
+  @override
+  String get subtitleColor => 'Text Color';
+
+  @override
+  String get subtitleOutline => 'Outline Width';
+
+  @override
+  String get subtitleBgOpacity => 'Background Box Opacity';
+
+  @override
+  String get subtitleVerticalPos => 'Vertical Position';
+
+  @override
+  String get subtitleTimeOffset => 'Time Offset';
+
+  @override
+  String get subtitleResetDefaults => 'Reset Defaults';
+
+  @override
+  String get subtitlePreviewSample => 'Fira Player — Live Subtitle Preview';
+
+  @override
+  String get animeOpenInBrowser => 'Open in Browser';
+
+  @override
+  String get animePasteStreamUrl => 'Paste Stream URL';
+
+  @override
+  String get animePasteStreamHint => 'https://example.invalid/stream.m3u8';
+
+  @override
+  String get animeManualPlayTitle => 'Stream Requires Browser Sniffing';
+
+  @override
+  String get scrobblerTitle => 'Trakt & Bangumi Watch Sync';
+
+  @override
+  String get scrobblerSubtitle =>
+      'Sync watched progress to Bangumi.tv or Trakt.tv locally (tokens stored masked on device, never logged).';
+
+  @override
+  String get scrobblerAutoToggle => 'Auto-scrobble when watched ≥ 85%';
+
+  @override
+  String get scrobblerThresholdNote =>
+      'Marks episodes and movies watched automatically once playback passes 85%.';
+
+  @override
+  String get scrobblerBangumiSection => 'Bangumi.tv';
+
+  @override
+  String get scrobblerBangumiUsername => 'Bangumi Username';
+
+  @override
+  String get scrobblerBangumiToken => 'Personal Access Token';
+
+  @override
+  String get scrobblerTraktSection => 'Trakt.tv';
+
+  @override
+  String get scrobblerTraktClientId => 'Trakt Client ID';
+
+  @override
+  String get scrobblerSaved => 'Watch sync settings saved';
+
+  @override
+  String get scrobblerConfiguredBadge => 'CONFIGURED';
 }

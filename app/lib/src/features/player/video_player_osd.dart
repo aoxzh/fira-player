@@ -27,12 +27,14 @@ class VideoPlayerTopBar extends StatelessWidget {
     this.proControlsActive = false,
     this.showMiniWindowToggle = false,
     this.isMiniWindow = false,
+    this.hasBlurayMenu = false,
     required this.onBack,
     required this.onOpenChapters,
     required this.onOpenDanmaku,
     required this.onCaptureScreenshot,
     this.onOpenProControls,
     this.onToggleMiniWindow,
+    this.onOpenBlurayMenu,
     required this.onOpenEngineSettings,
     required this.onOpenCast,
     required this.onToggleStatsHud,
@@ -46,12 +48,14 @@ class VideoPlayerTopBar extends StatelessWidget {
   final bool proControlsActive;
   final bool showMiniWindowToggle;
   final bool isMiniWindow;
+  final bool hasBlurayMenu;
   final VoidCallback onBack;
   final VoidCallback onOpenChapters;
   final VoidCallback onOpenDanmaku;
   final VoidCallback onCaptureScreenshot;
   final VoidCallback? onOpenProControls;
   final VoidCallback? onToggleMiniWindow;
+  final VoidCallback? onOpenBlurayMenu;
   final VoidCallback onOpenEngineSettings;
   final VoidCallback onOpenCast;
   final VoidCallback onToggleStatsHud;
@@ -122,6 +126,16 @@ class VideoPlayerTopBar extends StatelessWidget {
               tooltip: zh ? '章节导航' : 'Chapters',
               onPressed: onOpenChapters,
               icon: const Icon(Icons.bookmarks_outlined, color: Colors.white),
+            ),
+          if (hasBlurayMenu && onOpenBlurayMenu != null)
+            IconButton(
+              key: const Key('osd_bluray_menu_btn'),
+              tooltip: zh ? '蓝光菜单' : 'Disc Menu',
+              onPressed: onOpenBlurayMenu,
+              icon: const Icon(
+                Icons.album_rounded,
+                color: FiraPalette.darkCinemaCyan,
+              ),
             ),
           IconButton(
             tooltip: zh ? '弹幕 (D)' : 'Danmaku (D)',

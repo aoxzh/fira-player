@@ -3729,6 +3729,745 @@ fn from_library_filter_dto(dto: LibraryFilterDto) -> fira_core::LibraryFilter {
     }
 }
 
+// ---------------------------------------------------------------------------
+// Wave 4 Bridge DTOs & APIs: Blu-ray Disc Menu & .strm, IPTV Live TV & EPG,
+// and Watch Sync / Scrobbler (SCB-01)
+// ---------------------------------------------------------------------------
+
+/// 通用键值条目 DTO（用于 HTTP 请求头与 `#KODIPROP:` 属性列表）。
+#[derive(Debug, Clone)]
+pub struct KeyValueDto {
+    pub key: String,
+    pub value: String,
+}
+
+/// 蓝光播放列表章节 DTO。
+#[derive(Debug, Clone)]
+pub struct BlurayChapterDto {
+    pub index: u32,
+    pub title: String,
+    pub start_ms: u64,
+    pub end_ms: Option<u64>,
+    pub play_item_id: u16,
+}
+
+/// 蓝光 `STN_table` 音视频/字幕轨道摘要 DTO。
+#[derive(Debug, Clone)]
+pub struct BlurayStreamSummaryDto {
+    pub codec: String,
+    pub detail: Option<String>,
+    pub language: Option<String>,
+}
+
+/// 蓝光原盘单条 `.mpls` 播放列表 DTO。
+#[derive(Debug, Clone)]
+pub struct BlurayPlaylistDto {
+    pub playlist_id: Option<u32>,
+    pub name: String,
+    pub version: String,
+    pub duration_ms: u64,
+    pub segment_count: u32,
+    pub has_multi_angle: bool,
+    pub chapters: Vec<BlurayChapterDto>,
+    pub video_streams: Vec<BlurayStreamSummaryDto>,
+    pub audio_streams: Vec<BlurayStreamSummaryDto>,
+    pub subtitle_streams: Vec<BlurayStreamSummaryDto>,
+}
+
+/// 蓝光原盘完整菜单与版本分类 DTO（Kodi 级主正片 / 加长版 / 花絮菜单）。
+#[derive(Debug, Clone)]
+pub struct BlurayDiscMenuDto {
+    pub disc_title: Option<String>,
+    pub disc_language: Option<String>,
+    pub thumbnails: Vec<String>,
+    pub has_hdmv_menu: bool,
+    pub has_bdj_menu: bool,
+    pub main_feature: Option<BlurayPlaylistDto>,
+    pub alternate_editions: Vec<BlurayPlaylistDto>,
+    pub extras: Vec<BlurayPlaylistDto>,
+}
+
+/// 蓝光播放列表可执行播放计划 DTO。
+#[derive(Debug, Clone)]
+pub struct BlurayPlaybackPlanDto {
+    pub playlist_id: u32,
+    pub playlist_name: String,
+    pub disc_title: Option<String>,
+    pub native_bd_uri: Option<String>,
+    pub segment_urls: Vec<String>,
+    pub chapters: Vec<BlurayChapterDto>,
+    pub duration_ms: u64,
+}
+
+/// 增强型 `.strm` 快捷方式解析与代理装配结果 DTO。
+#[derive(Debug, Clone)]
+pub struct ResolvedStrmPlaybackDto {
+    pub uri: String,
+    pub raw_target: String,
+    pub via_proxy: bool,
+    pub headers: Vec<KeyValueDto>,
+    pub kodi_props: Vec<KeyValueDto>,
+}
+
+/// IPTV 播放列表记录 DTO。
+#[derive(Debug, Clone)]
+pub struct IptvPlaylistDto {
+    pub id: String,
+    pub name: String,
+    pub source_url: Option<String>,
+    pub epg_urls: Vec<String>,
+    pub channel_count: u64,
+    pub updated_at: i64,
+}
+
+/// IPTV 单个频道 DTO。
+#[derive(Debug, Clone)]
+pub struct IptvChannelDto {
+    pub id: String,
+    pub playlist_id: String,
+    pub name: String,
+    pub stream_url: String,
+    pub tvg_id: Option<String>,
+    pub tvg_name: Option<String>,
+    pub tvg_logo: Option<String>,
+    pub tvg_chno: Option<String>,
+    pub group_title: Option<String>,
+    pub catchup: Option<String>,
+    pub catchup_source: Option<String>,
+    pub catchup_days: Option<u32>,
+    pub user_agent: Option<String>,
+    pub referer: Option<String>,
+    pub extra_headers: Vec<KeyValueDto>,
+    pub is_favorite: bool,
+}
+
+/// XMLTV 单条 EPG 节目 DTO。
+#[derive(Debug, Clone)]
+pub struct EpgProgramDto {
+    pub channel_id: String,
+    pub start_epoch_secs: i64,
+    pub stop_epoch_secs: i64,
+    pub title: String,
+    pub description: Option<String>,
+    pub categories: Vec<String>,
+}
+
+/// 频道当前正在播出与下一档 EPG 节目 DTO。
+#[derive(Debug, Clone)]
+pub struct IptvNowNextDto {
+    pub channel_id: String,
+    pub epg_channel_id: Option<String>,
+    pub now: Option<EpgProgramDto>,
+    pub next: Option<EpgProgramDto>,
+}
+
+/// IPTV 频道播放解析结果 DTO。
+#[derive(Debug, Clone)]
+pub struct IptvPlaybackTargetDto {
+    pub channel_id: String,
+    pub channel_name: String,
+    pub uri: String,
+    pub via_proxy: bool,
+    pub headers: Vec<KeyValueDto>,
+}
+
+/// Scrobbler 非敏感配置 DTO（`SCB-01`）。
+#[derive(Debug, Clone)]
+pub struct ScrobblerConfigDto {
+    pub trakt_enabled: bool,
+    pub bangumi_enabled: bool,
+    pub simkl_enabled: bool,
+    pub bangumi_username: Option<String>,
+    pub auto_scrobble_threshold_percent: f32,
+}
+
+/// Scrobbler 凭据配置状态 DTO（仅布尔值，绝不回传明文令牌）。
+#[derive(Debug, Clone)]
+pub struct ScrobblerCredentialStatusDto {
+    pub has_trakt_client_id: bool,
+    pub has_trakt_client_secret: bool,
+    pub has_trakt_access_token: bool,
+    pub has_bangumi_access_token: bool,
+    pub has_simkl_client_id: bool,
+    pub has_simkl_access_token: bool,
+}
+
+/// Trakt.tv OAuth2 Device Code 授权信息 DTO。
+#[derive(Debug, Clone)]
+pub struct TraktDeviceCodeDto {
+    pub device_code: String,
+    pub user_code: String,
+    pub verification_url: String,
+    pub expires_in: u64,
+    pub interval: u64,
+}
+
+/// Trakt.tv Device Code 轮询结果 DTO（成功时令牌仅写入系统钥匙串，不回传 Dart）。
+#[derive(Debug, Clone)]
+pub struct TraktDevicePollDto {
+    /// `"pending"` | `"slow_down"` | `"authorized"` | `"expired"` | `"denied"`。
+    pub status: String,
+    pub authorized: bool,
+}
+
+/// 单个 Scrobbler 提供方上报结果 DTO。
+#[derive(Debug, Clone)]
+pub struct ScrobbleReportDto {
+    pub provider: String,
+    pub action: Option<String>,
+    pub progress_percent: Option<f32>,
+    pub marked_watched: bool,
+    pub remote_id: Option<String>,
+    pub error: Option<String>,
+}
+
+/// 扫描本机蓝光原盘目录并返回 Kodi 级菜单与版本分类。
+#[frb]
+pub fn inspect_bluray_local(dir_path: String) -> std::result::Result<BlurayDiscMenuDto, String> {
+    let s = state().map_err(|e| e.to_string())?;
+    let menu = s
+        .runtime
+        .block_on(s.core.inspect_bluray_local(std::path::Path::new(&dir_path)))
+        .map_err(|e| e.to_string())?;
+    Ok(to_bluray_disc_menu_dto(menu))
+}
+
+/// 扫描文件系统媒体源中的蓝光原盘目录并返回菜单与版本分类。
+#[frb]
+pub fn inspect_bluray_source(
+    source_id: i64,
+    rel_path: String,
+) -> std::result::Result<BlurayDiscMenuDto, String> {
+    let s = state().map_err(|e| e.to_string())?;
+    let menu = s
+        .runtime
+        .block_on(s.core.inspect_bluray_source(SourceId(source_id), &rel_path))
+        .map_err(|e| e.to_string())?;
+    Ok(to_bluray_disc_menu_dto(menu))
+}
+
+/// 为本机蓝光原盘生成可执行播放计划（`playlist_id` 为空时默认选中主正片）。
+#[frb]
+pub fn resolve_bluray_playlist_local(
+    dir_path: String,
+    playlist_id: Option<u32>,
+) -> std::result::Result<BlurayPlaybackPlanDto, String> {
+    let s = state().map_err(|e| e.to_string())?;
+    let plan = s
+        .runtime
+        .block_on(
+            s.core
+                .resolve_bluray_playlist_local(std::path::Path::new(&dir_path), playlist_id),
+        )
+        .map_err(|e| e.to_string())?;
+    Ok(to_bluray_playback_plan_dto(plan))
+}
+
+/// 为文件系统媒体源上的蓝光原盘生成播放计划（远端源自动通过回环代理注册多片段 `.m2ts`）。
+#[frb]
+pub fn resolve_bluray_playlist_source(
+    source_id: i64,
+    rel_path: String,
+    playlist_id: Option<u32>,
+) -> std::result::Result<BlurayPlaybackPlanDto, String> {
+    let s = state().map_err(|e| e.to_string())?;
+    let plan = s
+        .runtime
+        .block_on(s.core.resolve_bluray_playlist_source(
+            SourceId(source_id),
+            &rel_path,
+            playlist_id,
+        ))
+        .map_err(|e| e.to_string())?;
+    Ok(to_bluray_playback_plan_dto(plan))
+}
+
+/// 解析本机增强型 `.strm` 快捷方式文件（含 `#KODIPROP:`/`#EXTVLCOPT:` 与自定义头回环代理）。
+#[frb]
+pub fn resolve_strm_local(
+    file_path: String,
+) -> std::result::Result<ResolvedStrmPlaybackDto, String> {
+    let s = state().map_err(|e| e.to_string())?;
+    let resolved = s
+        .runtime
+        .block_on(s.core.resolve_strm_local(std::path::Path::new(&file_path)))
+        .map_err(|e| e.to_string())?;
+    Ok(ResolvedStrmPlaybackDto {
+        uri: resolved.uri,
+        raw_target: resolved.raw_target,
+        via_proxy: resolved.via_proxy,
+        headers: resolved
+            .headers
+            .into_iter()
+            .map(|(key, value)| KeyValueDto { key, value })
+            .collect(),
+        kodi_props: resolved
+            .kodi_props
+            .into_iter()
+            .map(|(key, value)| KeyValueDto { key, value })
+            .collect(),
+    })
+}
+
+/// 从 M3U/M3U8 文本导入 IPTV 直播源播放列表。
+#[frb]
+pub fn iptv_import_m3u_text(
+    name: String,
+    content: String,
+    epg_url: Option<String>,
+) -> std::result::Result<IptvPlaylistDto, String> {
+    let s = state().map_err(|e| e.to_string())?;
+    let rec = s
+        .core
+        .iptv_import_m3u_text(&name, &content, epg_url.as_deref())
+        .map_err(|e| e.to_string())?;
+    Ok(to_iptv_playlist_dto(rec))
+}
+
+/// 从 HTTP/HTTPS URL 下载并导入 IPTV M3U/M3U8 播放列表。
+#[frb]
+pub fn iptv_import_m3u_url(
+    name: String,
+    url: String,
+) -> std::result::Result<IptvPlaylistDto, String> {
+    let s = state().map_err(|e| e.to_string())?;
+    let rec = s
+        .runtime
+        .block_on(s.core.iptv_import_m3u_url(&name, &url))
+        .map_err(|e| e.to_string())?;
+    Ok(to_iptv_playlist_dto(rec))
+}
+
+/// 列出全部已导入的 IPTV 播放列表。
+#[frb]
+pub fn iptv_list_playlists() -> std::result::Result<Vec<IptvPlaylistDto>, String> {
+    let s = state().map_err(|e| e.to_string())?;
+    Ok(s.core
+        .iptv_list_playlists()
+        .into_iter()
+        .map(to_iptv_playlist_dto)
+        .collect())
+}
+
+/// 删除指定 IPTV 播放列表。
+#[frb]
+pub fn iptv_delete_playlist(playlist_id: String) -> std::result::Result<bool, String> {
+    let s = state().map_err(|e| e.to_string())?;
+    s.core
+        .iptv_delete_playlist(&playlist_id)
+        .map_err(|e| e.to_string())
+}
+
+/// 按播放列表、分组、关键词与收藏状态列出 IPTV 频道。
+#[frb]
+pub fn iptv_list_channels(
+    playlist_id: Option<String>,
+    group: Option<String>,
+    query: Option<String>,
+    favorites_only: bool,
+) -> std::result::Result<Vec<IptvChannelDto>, String> {
+    let s = state().map_err(|e| e.to_string())?;
+    Ok(s.core
+        .iptv_list_channels(
+            playlist_id.as_deref(),
+            group.as_deref(),
+            query.as_deref(),
+            favorites_only,
+        )
+        .into_iter()
+        .map(to_iptv_channel_dto)
+        .collect())
+}
+
+/// 列出指定播放列表（或全部播放列表）的 IPTV 频道分组列表。
+#[frb]
+pub fn iptv_list_groups(playlist_id: Option<String>) -> std::result::Result<Vec<String>, String> {
+    let s = state().map_err(|e| e.to_string())?;
+    Ok(s.core.iptv_list_groups(playlist_id.as_deref()))
+}
+
+/// 切换指定 IPTV 频道的收藏状态，返回切换后的收藏状态。
+#[frb]
+pub fn iptv_toggle_favorite(channel_id: String) -> std::result::Result<bool, String> {
+    let s = state().map_err(|e| e.to_string())?;
+    s.core
+        .iptv_toggle_favorite(&channel_id)
+        .map_err(|e| e.to_string())
+}
+
+/// 加载 XMLTV EPG 文本，返回加载的节目总数。
+#[frb]
+pub fn iptv_load_epg_xml(xml: String) -> std::result::Result<u64, String> {
+    let s = state().map_err(|e| e.to_string())?;
+    let count = s.core.iptv_load_epg_xml(&xml).map_err(|e| e.to_string())?;
+    Ok(count as u64)
+}
+
+/// 从远端 URL 拉取 XMLTV EPG（支持 `.xml` 与 `.xml.gz`），返回加载的节目总数。
+#[frb]
+pub fn iptv_refresh_epg(epg_url: String) -> std::result::Result<u64, String> {
+    let s = state().map_err(|e| e.to_string())?;
+    let count = s
+        .runtime
+        .block_on(s.core.iptv_refresh_epg(&epg_url))
+        .map_err(|e| e.to_string())?;
+    Ok(count as u64)
+}
+
+/// 查询指定 IPTV 频道在某时间点正在播出与下一档 EPG 节目。
+#[frb]
+pub fn iptv_get_now_next(
+    channel_id: String,
+    now_epoch_secs: i64,
+) -> std::result::Result<IptvNowNextDto, String> {
+    let s = state().map_err(|e| e.to_string())?;
+    let res = s.core.iptv_get_now_next(&channel_id, now_epoch_secs);
+    Ok(IptvNowNextDto {
+        channel_id: res.channel_id,
+        epg_channel_id: res.epg_channel_id,
+        now: res.now.map(to_epg_program_dto),
+        next: res.next.map(to_epg_program_dto),
+    })
+}
+
+/// 解析 IPTV 频道播放地址（带 `User-Agent`/`Referer` 时自动经本机回环代理注入）。
+#[frb]
+pub fn iptv_resolve_playback(
+    channel_id: String,
+) -> std::result::Result<IptvPlaybackTargetDto, String> {
+    let s = state().map_err(|e| e.to_string())?;
+    let target = s
+        .runtime
+        .block_on(s.core.iptv_resolve_playback(&channel_id))
+        .map_err(|e| e.to_string())?;
+    Ok(IptvPlaybackTargetDto {
+        channel_id: target.channel_id,
+        channel_name: target.channel_name,
+        uri: target.uri,
+        via_proxy: target.via_proxy,
+        headers: target
+            .headers
+            .into_iter()
+            .map(|(key, value)| KeyValueDto { key, value })
+            .collect(),
+    })
+}
+
+/// 读取 Scrobbler 非敏感配置（`SCB-01`）。
+#[frb]
+pub fn get_scrobbler_config() -> std::result::Result<ScrobblerConfigDto, String> {
+    let s = state().map_err(|e| e.to_string())?;
+    let cfg = s.core.get_scrobbler_config().map_err(|e| e.to_string())?;
+    Ok(to_scrobbler_config_dto(cfg))
+}
+
+/// 保存 Scrobbler 非敏感配置到 `<data_dir>/scrobbler.json`（`SCB-01`）。
+#[frb]
+pub fn save_scrobbler_config(
+    config: ScrobblerConfigDto,
+) -> std::result::Result<ScrobblerConfigDto, String> {
+    let s = state().map_err(|e| e.to_string())?;
+    let saved = s
+        .core
+        .save_scrobbler_config(fira_core::ScrobblerConfig {
+            trakt_enabled: config.trakt_enabled,
+            bangumi_enabled: config.bangumi_enabled,
+            simkl_enabled: config.simkl_enabled,
+            bangumi_username: config.bangumi_username,
+            auto_scrobble_threshold_percent: config.auto_scrobble_threshold_percent,
+        })
+        .map_err(|e| e.to_string())?;
+    Ok(to_scrobbler_config_dto(saved))
+}
+
+/// 查询 Trakt / Bangumi / Simkl 凭据配置状态（仅布尔值，不回传明文令牌）。
+#[frb]
+pub fn scrobbler_credential_status() -> std::result::Result<ScrobblerCredentialStatusDto, String> {
+    let s = state().map_err(|e| e.to_string())?;
+    let st = s.core.scrobbler_credential_status();
+    Ok(ScrobblerCredentialStatusDto {
+        has_trakt_client_id: st.has_trakt_client_id,
+        has_trakt_client_secret: st.has_trakt_client_secret,
+        has_trakt_access_token: st.has_trakt_access_token,
+        has_bangumi_access_token: st.has_bangumi_access_token,
+        has_simkl_client_id: st.has_simkl_client_id,
+        has_simkl_access_token: st.has_simkl_access_token,
+    })
+}
+
+/// 写入或清除 Trakt.tv 凭据（仅存入系统加密钥匙串）。
+#[frb]
+pub fn set_trakt_credentials(
+    client_id: Option<String>,
+    client_secret: Option<String>,
+    access_token: Option<String>,
+) -> std::result::Result<(), String> {
+    let s = state().map_err(|e| e.to_string())?;
+    s.core
+        .set_trakt_credentials(
+            client_id.as_deref(),
+            client_secret.as_deref(),
+            access_token.as_deref(),
+        )
+        .map_err(|e| e.to_string())
+}
+
+/// 写入或清除 Bangumi.tv Personal Access Token（仅存入系统加密钥匙串）。
+#[frb]
+pub fn set_bangumi_scrobbler_token(
+    access_token: Option<String>,
+) -> std::result::Result<(), String> {
+    let s = state().map_err(|e| e.to_string())?;
+    s.core
+        .set_bangumi_scrobbler_token(access_token.as_deref())
+        .map_err(|e| e.to_string())
+}
+
+/// 写入或清除 Simkl 凭据（仅存入系统加密钥匙串）。
+#[frb]
+pub fn set_simkl_credentials(
+    client_id: Option<String>,
+    access_token: Option<String>,
+) -> std::result::Result<(), String> {
+    let s = state().map_err(|e| e.to_string())?;
+    s.core
+        .set_simkl_credentials(client_id.as_deref(), access_token.as_deref())
+        .map_err(|e| e.to_string())
+}
+
+/// 发起 Trakt.tv OAuth2 Device Code 授权流程。
+#[frb]
+pub fn trakt_request_device_code() -> std::result::Result<TraktDeviceCodeDto, String> {
+    let s = state().map_err(|e| e.to_string())?;
+    let code = s
+        .runtime
+        .block_on(s.core.trakt_request_device_code())
+        .map_err(|e| e.to_string())?;
+    Ok(TraktDeviceCodeDto {
+        device_code: code.device_code,
+        user_code: code.user_code,
+        verification_url: code.verification_url,
+        expires_in: code.expires_in,
+        interval: code.interval,
+    })
+}
+
+/// 轮询 Trakt.tv Device Code 授权状态（授权成功后自动加密保存令牌到钥匙串）。
+#[frb]
+pub fn trakt_poll_device_token(
+    device_code: String,
+) -> std::result::Result<TraktDevicePollDto, String> {
+    let s = state().map_err(|e| e.to_string())?;
+    let poll = s
+        .runtime
+        .block_on(s.core.trakt_poll_device_token(&device_code))
+        .map_err(|e| e.to_string())?;
+    let (status, authorized) = match poll {
+        fira_enrich::TraktDevicePollResult::Pending => ("pending", false),
+        fira_enrich::TraktDevicePollResult::SlowDown => ("slow_down", false),
+        fira_enrich::TraktDevicePollResult::Authorized(_) => ("authorized", true),
+        fira_enrich::TraktDevicePollResult::Expired => ("expired", false),
+        fira_enrich::TraktDevicePollResult::Denied => ("denied", false),
+    };
+    Ok(TraktDevicePollDto {
+        status: status.to_string(),
+        authorized,
+    })
+}
+
+/// 将条目播放进度同步上报至全部已启用的 Scrobbler 平台（`action`: `"start"` / `"pause"` / `"stop"`）。
+#[frb]
+pub fn scrobble_item_playback(
+    item_id: i64,
+    action: String,
+    progress_percent: f32,
+) -> std::result::Result<Vec<ScrobbleReportDto>, String> {
+    let s = state().map_err(|e| e.to_string())?;
+    let parsed_action = match action.trim().to_ascii_lowercase().as_str() {
+        "start" => fira_enrich::ScrobbleAction::Start,
+        "pause" => fira_enrich::ScrobbleAction::Pause,
+        "stop" => fira_enrich::ScrobbleAction::Stop,
+        other => return Err(format!("invalid scrobble action: {other}")),
+    };
+    let reports = s
+        .runtime
+        .block_on(s.core.scrobble_item_playback(
+            MediaItemId(item_id),
+            parsed_action,
+            progress_percent,
+        ))
+        .map_err(|e| e.to_string())?;
+    Ok(reports
+        .into_iter()
+        .map(|r| {
+            let (act, prog, watched, remote_id) = match r.outcome {
+                Some(o) => (
+                    Some(o.action.as_str().to_string()),
+                    Some(o.progress_percent),
+                    o.marked_watched,
+                    o.remote_id,
+                ),
+                None => (None, None, false, None),
+            };
+            ScrobbleReportDto {
+                provider: r.provider,
+                action: act,
+                progress_percent: prog,
+                marked_watched: watched,
+                remote_id,
+                error: r.error,
+            }
+        })
+        .collect())
+}
+
+fn to_bluray_chapter_dto(c: fira_scanner::BdmvChapter) -> BlurayChapterDto {
+    BlurayChapterDto {
+        index: c.index,
+        title: c.title,
+        start_ms: c.start_ms,
+        end_ms: c.end_ms,
+        play_item_id: c.play_item_id,
+    }
+}
+
+fn to_bluray_playlist_dto(p: fira_scanner::BdmvPlaylist) -> BlurayPlaylistDto {
+    let segment_count = p.play_items.len() as u32;
+    let (v_streams, a_streams, s_streams) = p.primary_streams();
+    let video_streams = v_streams
+        .iter()
+        .map(|v| {
+            let parts: Vec<&str> = [
+                v.resolution.as_deref(),
+                v.frame_rate.as_deref(),
+                v.dynamic_range.as_deref(),
+            ]
+            .into_iter()
+            .flatten()
+            .collect();
+            BlurayStreamSummaryDto {
+                codec: v.codec.clone(),
+                detail: (!parts.is_empty()).then(|| parts.join(" ")),
+                language: None,
+            }
+        })
+        .collect();
+    let audio_streams = a_streams
+        .iter()
+        .map(|a| BlurayStreamSummaryDto {
+            codec: a.codec.clone(),
+            detail: a.channels.clone(),
+            language: a.language.clone(),
+        })
+        .collect();
+    let subtitle_streams = s_streams
+        .iter()
+        .map(|s| BlurayStreamSummaryDto {
+            codec: s.codec.clone(),
+            detail: None,
+            language: s.language.clone(),
+        })
+        .collect();
+    BlurayPlaylistDto {
+        playlist_id: p.playlist_id,
+        name: p.name,
+        version: p.version,
+        duration_ms: p.total_duration_ms,
+        segment_count,
+        has_multi_angle: p.has_multi_angle,
+        chapters: p.chapters.into_iter().map(to_bluray_chapter_dto).collect(),
+        video_streams,
+        audio_streams,
+        subtitle_streams,
+    }
+}
+
+fn to_bluray_disc_menu_dto(m: fira_scanner::BdmvDiscMenu) -> BlurayDiscMenuDto {
+    BlurayDiscMenuDto {
+        disc_title: m.disc_title,
+        disc_language: m.disc_language,
+        thumbnails: m.thumbnails.into_iter().map(|t| t.href).collect(),
+        has_hdmv_menu: m.has_hdmv_menu,
+        has_bdj_menu: m.has_bdj_menu,
+        main_feature: m.main_feature.map(to_bluray_playlist_dto),
+        alternate_editions: m
+            .alternate_editions
+            .into_iter()
+            .map(to_bluray_playlist_dto)
+            .collect(),
+        extras: m.extras.into_iter().map(to_bluray_playlist_dto).collect(),
+    }
+}
+
+fn to_bluray_playback_plan_dto(p: fira_core::BlurayPlaybackPlan) -> BlurayPlaybackPlanDto {
+    BlurayPlaybackPlanDto {
+        playlist_id: p.playlist_id,
+        playlist_name: p.playlist_name,
+        disc_title: p.disc_title,
+        native_bd_uri: p.native_bd_uri,
+        segment_urls: p.segment_urls,
+        chapters: p.chapters.into_iter().map(to_bluray_chapter_dto).collect(),
+        duration_ms: p.duration_ms,
+    }
+}
+
+fn to_iptv_playlist_dto(p: fira_core::IptvPlaylistRecord) -> IptvPlaylistDto {
+    IptvPlaylistDto {
+        id: p.id,
+        name: p.name,
+        source_url: p.source_url,
+        epg_urls: p.epg_urls,
+        channel_count: p.channel_count as u64,
+        updated_at: p.updated_at,
+    }
+}
+
+fn to_iptv_channel_dto(c: fira_core::IptvChannel) -> IptvChannelDto {
+    IptvChannelDto {
+        id: c.id,
+        playlist_id: c.playlist_id,
+        name: c.name,
+        stream_url: c.stream_url,
+        tvg_id: c.tvg_id,
+        tvg_name: c.tvg_name,
+        tvg_logo: c.tvg_logo,
+        tvg_chno: c.tvg_chno,
+        group_title: c.group_title,
+        catchup: c.catchup,
+        catchup_source: c.catchup_source,
+        catchup_days: c.catchup_days,
+        user_agent: c.user_agent,
+        referer: c.referer,
+        extra_headers: c
+            .extra_headers
+            .into_iter()
+            .map(|(key, value)| KeyValueDto { key, value })
+            .collect(),
+        is_favorite: c.is_favorite,
+    }
+}
+
+fn to_epg_program_dto(p: fira_core::EpgProgram) -> EpgProgramDto {
+    EpgProgramDto {
+        channel_id: p.channel_id,
+        start_epoch_secs: p.start_epoch_secs,
+        stop_epoch_secs: p.stop_epoch_secs,
+        title: p.title,
+        description: p.description,
+        categories: p.categories,
+    }
+}
+
+fn to_scrobbler_config_dto(c: fira_core::ScrobblerConfig) -> ScrobblerConfigDto {
+    ScrobblerConfigDto {
+        trakt_enabled: c.trakt_enabled,
+        bangumi_enabled: c.bangumi_enabled,
+        simkl_enabled: c.simkl_enabled,
+        bangumi_username: c.bangumi_username,
+        auto_scrobble_threshold_percent: c.auto_scrobble_threshold_percent,
+    }
+}
+
 #[cfg(test)]
 #[allow(clippy::expect_used, clippy::unwrap_used)]
 mod extended_bridge_tests {
@@ -3903,6 +4642,101 @@ mod extended_bridge_tests {
         assert!(kazumi_list_rules()
             .expect("kazumi list after delete")
             .is_empty());
+
+        // Wave 4: IPTV 导入 -> 分组 -> 收藏 -> XMLTV EPG -> 播放解析 -> 删除（仅合成 example.invalid）
+        let m3u = "#EXTM3U\n\
+#EXTINF:-1 tvg-id=\"ch1\" group-title=\"News\",Synthetic News HD\n\
+#EXTVLCOPT:http-user-agent=FiraLive/1.0\n\
+https://live.example.invalid/news/index.m3u8\n";
+        let pl = iptv_import_m3u_text("Test IPTV".into(), m3u.into(), None).expect("iptv import");
+        assert_eq!(pl.channel_count, 1);
+        assert_eq!(iptv_list_playlists().expect("iptv playlists").len(), 1);
+        assert_eq!(
+            iptv_list_groups(Some(pl.id.clone())).expect("iptv groups"),
+            vec!["News".to_string()]
+        );
+        let chs = iptv_list_channels(Some(pl.id.clone()), Some("News".into()), None, false)
+            .expect("iptv channels");
+        assert_eq!(chs.len(), 1);
+        assert!(iptv_toggle_favorite(chs[0].id.clone()).expect("iptv fav"));
+
+        let epg_xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+        <tv>
+          <channel id="ch1"><display-name>Synthetic News HD</display-name></channel>
+          <programme start="20261223100000 +0000" stop="20261223110000 +0000" channel="ch1">
+            <title>Morning Bulletin</title>
+          </programme>
+          <programme start="20261223110000 +0000" stop="20261223120000 +0000" channel="ch1">
+            <title>Noon Report</title>
+          </programme>
+        </tv>"#;
+        let prog_count = iptv_load_epg_xml(epg_xml.into()).expect("load epg");
+        assert_eq!(prog_count, 2);
+        // 2026-12-23T10:30:00Z = 1798021800
+        let nn = iptv_get_now_next(chs[0].id.clone(), 1_798_021_800).expect("now next");
+        assert_eq!(
+            nn.now.as_ref().map(|p| p.title.as_str()),
+            Some("Morning Bulletin")
+        );
+        assert_eq!(
+            nn.next.as_ref().map(|p| p.title.as_str()),
+            Some("Noon Report")
+        );
+
+        let playback = iptv_resolve_playback(chs[0].id.clone()).expect("iptv playback");
+        assert!(playback.via_proxy);
+        assert!(playback.uri.starts_with("http://127.0.0.1:"));
+        assert!(iptv_delete_playlist(pl.id).expect("iptv delete"));
+
+        // Wave 4: Scrobbler 配置与凭据状态（绝不泄露明文）
+        let saved_cfg = save_scrobbler_config(ScrobblerConfigDto {
+            trakt_enabled: true,
+            bangumi_enabled: true,
+            simkl_enabled: false,
+            bangumi_username: Some("demo_user".into()),
+            auto_scrobble_threshold_percent: 88.0,
+        })
+        .expect("save scrobbler");
+        assert!(saved_cfg.trakt_enabled);
+        assert_eq!(
+            get_scrobbler_config()
+                .expect("get scrobbler")
+                .bangumi_username
+                .as_deref(),
+            Some("demo_user")
+        );
+        set_trakt_credentials(
+            Some("trakt-cid".into()),
+            Some("trakt-sec".into()),
+            Some("trakt-tok".into()),
+        )
+        .expect("set trakt");
+        set_bangumi_scrobbler_token(Some("bgm-pat".into())).expect("set bgm");
+        set_simkl_credentials(Some("simkl-cid".into()), Some("simkl-tok".into()))
+            .expect("set simkl");
+        let cred_st = scrobbler_credential_status().expect("cred status");
+        assert!(cred_st.has_trakt_client_id);
+        assert!(cred_st.has_trakt_access_token);
+        assert!(cred_st.has_bangumi_access_token);
+        assert!(cred_st.has_simkl_access_token);
+        set_trakt_credentials(None, None, None).expect("clear trakt");
+        set_bangumi_scrobbler_token(None).expect("clear bgm");
+        set_simkl_credentials(None, None).expect("clear simkl");
+
+        // Wave 4: .strm 本地快捷方式解析
+        let strm_file = media_dir.join("Remote.strm");
+        std::fs::write(
+            &strm_file,
+            "#EXTVLCOPT:http-user-agent=FiraStrm/1.0\nhttps://stream.example.invalid/demo.m3u8\n",
+        )
+        .expect("write strm");
+        let resolved_strm =
+            resolve_strm_local(strm_file.to_string_lossy().to_string()).expect("resolve strm");
+        assert!(resolved_strm.via_proxy);
+        assert_eq!(
+            resolved_strm.raw_target,
+            "https://stream.example.invalid/demo.m3u8"
+        );
 
         let _ = std::fs::remove_dir_all(&base);
     }

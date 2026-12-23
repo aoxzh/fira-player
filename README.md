@@ -27,14 +27,14 @@
 <tr>
 <td width="50%" valign="top">
 
-### Zero-Server NAS, Multi-Protocol VFS & Poster Wall
-Connect straight to **local folders, SMB 2/3, WebDAV (OpenList / Alist / Nextcloud), NFSv3, SFTP, and DLNA/UPnP `ContentDirectory:1`** with automatic **Home / Away** failover. Pure-Rust header/tail container probing (MKV/MP4/TS), Kodi/Jellyfin/TMM **NFO parsing & atomic writeback**, **TMDB / Bangumi** scraping, cast filmography walls, and multi-version deduplication work with zero server software.
+### Zero-Server NAS, OpenList v3, `.strm` & Poster Wall
+Connect straight to **local folders, SMB 2/3, OpenList / Alist native REST API v3, WebDAV, NFSv3, SFTP, `.strm` shortcuts, and DLNA/UPnP `ContentDirectory:1`** with automatic **Home / Away** failover. Pure-Rust header/tail container probing (MKV/MP4/TS), Kodi/Jellyfin/TMM **NFO parsing & atomic writeback**, **TMDB / Bangumi** scraping, cast filmography walls, and multi-version deduplication work with zero server software.
 
 </td>
 <td width="50%" valign="top">
 
-### LGPL `libmpv` 4K HDR / DV, `libass` & Anime4K
-Dynamically linked **LGPL `libmpv`** fed through an in-process **`127.0.0.1`-only one-time-token Rust Range proxy** (zero NAS credentials ever leave the core). Hardware decoding, **4K HDR / Dolby Vision** tone-mapping (`libplacebo`), full **`libass`** stylized ASS/SSA subtitle rendering, and real-time **Anime4K** super-resolution shaders.
+### LGPL `libmpv` 4K HDR / DV, Blu-ray Disc Menu & Anime4K
+Dynamically linked **LGPL `libmpv`** fed through an in-process **`127.0.0.1`-only one-time-token Rust Range proxy** (zero NAS credentials ever leave the core). Hardware decoding, **4K HDR / Dolby Vision** tone-mapping (`libplacebo`), **Kodi-grade Blu-ray BDMV Disc Menus** (HDMV / BD-J + interactive Titles/Chapters/Extras/PGS menu & native `bd://` `discnav` remote), full **`libass`** subtitles, and real-time **Anime4K** shaders.
 
 </td>
 </tr>
@@ -47,16 +47,16 @@ Dynamically linked **LGPL `libmpv`** fed through an in-process **`127.0.0.1`-onl
 </td>
 <td width="50%" valign="top">
 
-### Zero-Source Kazumi Rules & Sandboxed Plugins
-Clean-room pure-Dart **Kazumi JSON/XPath online anime rule engine** plus **Fira Plugin API 1.0** (QuickJS + `wasmi` WASM + declarative rules + Ed25519 signature checks + domain allowlists + app-store channel filtering). **Zero third-party streaming sources or copyrighted rules are bundled** — only a public-domain `archive.org` sample is included.
+### Zero-Source IPTV Live TV, Kazumi Rules & Sandboxed Plugins
+Built-in **IPTV Live TV hub** (Extended M3U/M3U8 + XMLTV EPG timelines & Now/Next bars), clean-room pure-Dart **Kazumi JSON/XPath online anime rule engine**, and **Fira Plugin API 1.0** (QuickJS + `wasmi` WASM + Ed25519 signing + domain allowlists + store-channel filtering). **Zero third-party IPTV channels, streaming sources, or copyrighted rules are bundled** — only a public-domain `archive.org` sample is included.
 
 </td>
 </tr>
 <tr>
 <td width="50%" valign="top">
 
-### Media Servers, Serverless HLC Sync & `fira-node`
-First-class **Jellyfin / Emby** (`PlaybackInfo` direct-play/transcode negotiation + `MediaSegments`) and **Plex** aggregation alongside your NAS. Sync watch progress across devices via **HLC + LWW** over shared NAS folders (`.fira/sync/`) or the optional **`fira-node`** Docker hub, plus resumable `.part` **offline caching** with bundled sidecar subtitles.
+### Media Servers, Trakt / Bangumi Sync & `fira-node`
+First-class **Jellyfin / Emby** (`PlaybackInfo` + `MediaSegments`) and **Plex** aggregation alongside your NAS, plus **Trakt.tv / Bangumi.tv / Simkl** watch-history scrobbling (OS keychain encrypted). Sync watch progress across devices via **HLC + LWW** over shared NAS folders (`.fira/sync/`) or the optional **`fira-node`** Docker hub, plus resumable `.part` **offline caching**.
 
 </td>
 <td width="50%" valign="top">
@@ -175,9 +175,9 @@ See the full **[`fira-node` Docker Deployment Guide](docker/README.md)** and **[
 
 | Category | Details |
 |---|---|
-| **Video, HDR & Containers** | MKV, MP4, M4V, MOV, TS / M2TS, WebM, AVI, FLV; H.264, HEVC (H.265), AV1, VP9; 4K HDR10 / HLG / Dolby Vision tone-mapping (`libplacebo`), pure-Rust header/tail container probing |
-| **Local & NAS VFS** | Local folders, SMB 2/3, WebDAV (OpenList / Alist / Nextcloud), NFSv3, SFTP, DLNA / UPnP `ContentDirectory:1`, automatic Home / Away address failover |
-| **Media Servers** | Jellyfin & Emby (`PlaybackInfo` direct-play / transcode negotiation + `MediaSegments` intro/outro sync), Plex (watch state & progress writeback) |
+| **Video, HDR & Blu-ray** | MKV, MP4, M4V, MOV, TS / M2TS, WebM, AVI, FLV, **Blu-ray BDMV (`index.bdmv` / `MovieObject.bdmv` / `*.mpls` / `STN_table`) & `.strm`**; H.264, HEVC, AV1, VP9; 4K HDR10 / HLG / Dolby Vision (`libplacebo`), Kodi-grade interactive Disc Menu & native `bd://` `discnav` remote |
+| **Local, NAS & IPTV** | Local folders, SMB 2/3, **OpenList / Alist native REST v3**, WebDAV, NFSv3, SFTP, DLNA/UPnP `ContentDirectory:1`, **IPTV Live TV (Extended M3U/M3U8 + XMLTV EPG, zero bundled streams)**, Home/Away failover |
+| **Media Servers & Scrobble** | Jellyfin & Emby (`PlaybackInfo` + `MediaSegments`), Plex (progress writeback), **Trakt.tv (OAuth2 Device Code) / Bangumi.tv / Simkl** watch-progress scrobbling (OS keychain) |
 | **Playback & Pro Controls** | Dynamically linked LGPL `libmpv` + `127.0.0.1` one-time-token Rust Range proxy, hardware acceleration, Anime4K shaders, A-B loop, rotation & mirror flip, software audio boost & Night DRC, chapter seekbar ticks, BIF / WebVTT trickplay, Intro/Outro auto-skip & season propagation, desktop always-on-top mini window, external player launcher (`mpv`, `IINA`, `PotPlayer`, `VLC`, `MX Player`) |
 | **Subtitles, AI & Danmaku** | Full `libass` ASS/SSA, SRT, WebVTT, PGS/SUP; OpenSubtitles hash search (64 KiB head+tail); lossless **AI bilingual subtitle translation** (SRT/VTT/ASS via OpenAI / DeepSeek / Ollama / HY-MT with playback-priority scheduling & SQLite cache); Bilibili XML/JSON & Dandanplay danmaku (16 MiB VFS range MD5) |
 | **Library, Sync & Offline** | Kodi/Jellyfin/TMM NFO parse & atomic writeback, TMDB & Bangumi scraping, cast & crew filmography (`PersonDetailPage`), multi-version smart picker, HLC + LWW serverless sync (`.fira/sync/` & `fira-node`), `.part` Range resumable offline downloads with sidecar subtitles |

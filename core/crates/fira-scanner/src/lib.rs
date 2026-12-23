@@ -4,12 +4,23 @@
 
 //! Fira Player 影视扫描器：目录遍历、视频与外挂字幕/NFO/侧车海报匹配。
 
+pub mod bdmv;
 pub mod filename;
 pub mod intro_detect;
 pub mod nfo;
 pub mod nfo_writer;
 pub mod shared_index;
+pub mod strm;
 
+pub use bdmv::{
+    build_bdmv_disc_menu, detect_bluray_iso_signature, inspect_bdmv_disc, parse_bdmt_xml,
+    parse_index_bdmv, parse_movie_object_bdmv, parse_mpls, resolve_mobj_playlists,
+    select_main_feature_playlist, select_main_feature_playlist_with_min_duration, ticks_to_ms,
+    BdmvAudioStream, BdmvChapter, BdmvDiscMenu, BdmvDiscMetadata, BdmvIndex, BdmvIndexEntry,
+    BdmvMovieObject, BdmvObjectType, BdmvPlayItem, BdmvPlaybackType, BdmvPlaylist,
+    BdmvSubtitleStream, BdmvThumbnail, BdmvTitleEntry, BdmvVideoStream, HdmvPlayCommand,
+    HdmvPlayOpcode, BDMV_CLOCK_HZ, MIN_MAIN_FEATURE_DURATION_MS, MPLS_HEADER_SIZE,
+};
 pub use intro_detect::{
     classify_chapter_title, detect_intro_segments, detect_intro_segments_from_tuples,
     normalize_media_segments, propagate_season_segment, IntroSegment, IntroSegmentKind,
@@ -23,6 +34,7 @@ pub use nfo_writer::{
     NfoArtwork, NfoDocument, NfoRating, NfoWriteOutcome, MOVIE_NFO_FILENAME, SEASON_NFO_FILENAME,
     TVSHOW_NFO_FILENAME, XML_DECLARATION,
 };
+pub use strm::{parse_strm, parse_strm_bytes, ParsedStrm};
 
 use crate::filename::{parse_video_filename, ParsedFilename};
 use crate::shared_index::ShardEntry;

@@ -109,14 +109,24 @@ class _CommandPaletteDialogState extends ConsumerState<CommandPaletteDialog> {
         onRun: () => goTab(1),
       ),
       _QuickAction(
+        label: l10n.navAnime,
+        icon: Icons.live_tv_rounded,
+        onRun: () => goTab(2),
+      ),
+      _QuickAction(
+        label: l10n.navIptv,
+        icon: Icons.tv_rounded,
+        onRun: () => goTab(3),
+      ),
+      _QuickAction(
         label: l10n.navSources,
         icon: Icons.dns_rounded,
-        onRun: () => goTab(3),
+        onRun: () => goTab(5),
       ),
       _QuickAction(
         label: l10n.navSettings,
         icon: Icons.settings_rounded,
-        onRun: () => goTab(4),
+        onRun: () => goTab(6),
       ),
       _QuickAction(
         label: l10n.collectionsTitle,

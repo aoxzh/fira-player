@@ -7,8 +7,8 @@ import 'frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `build_temp_source_config`, `cast_kind_str`, `from_cast_device_dto`, `from_library_filter_dto`, `from_media_ref_dto`, `from_online_subtitle_dto`, `parse_bilingual_mode`, `parse_cast_kind`, `parse_control`, `parse_distribution_channel`, `parse_player_state`, `parse_subtitle_format`, `player_state_str`, `to_cast_device_dto`, `to_cast_state_dto`, `to_connect_device_dto`, `to_connect_event_dto`, `to_connect_settings_dto`, `to_intro_segment_dto`, `to_kazumi_rule_dto`, `to_local_command_dto`, `to_media_dto`, `to_media_ref_dto`, `to_media_version_dto`, `to_offline_dto`, `to_online_subtitle_dto`, `to_playback_target_dto`, `to_plugin_dto`, `to_remote_state_dto`, `to_source_listing_dto`, `to_sync_config_dto`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These functions are ignored because they are not marked as `pub`: `build_temp_source_config`, `cast_kind_str`, `from_cast_device_dto`, `from_library_filter_dto`, `from_media_ref_dto`, `from_online_subtitle_dto`, `parse_bilingual_mode`, `parse_cast_kind`, `parse_control`, `parse_distribution_channel`, `parse_player_state`, `parse_subtitle_format`, `player_state_str`, `to_bluray_chapter_dto`, `to_bluray_disc_menu_dto`, `to_bluray_playback_plan_dto`, `to_bluray_playlist_dto`, `to_cast_device_dto`, `to_cast_state_dto`, `to_connect_device_dto`, `to_connect_event_dto`, `to_connect_settings_dto`, `to_epg_program_dto`, `to_intro_segment_dto`, `to_iptv_channel_dto`, `to_iptv_playlist_dto`, `to_kazumi_rule_dto`, `to_local_command_dto`, `to_media_dto`, `to_media_ref_dto`, `to_media_version_dto`, `to_offline_dto`, `to_online_subtitle_dto`, `to_playback_target_dto`, `to_plugin_dto`, `to_remote_state_dto`, `to_scrobbler_config_dto`, `to_source_listing_dto`, `to_sync_config_dto`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 /// 初始化核心（幂等）：打开 SQLite、启动本机 `127.0.0.1` 回环 Range 代理。
 Future<int> initCore({required String dataDir}) =>
@@ -906,6 +906,167 @@ Future<KazumiPlaybackResolutionDto> resolveKazumiPlayback({
   episodeUrl: episodeUrl,
 );
 
+/// 扫描本机蓝光原盘目录并返回 Kodi 级菜单与版本分类。
+Future<BlurayDiscMenuDto> inspectBlurayLocal({required String dirPath}) =>
+    RustLib.instance.api.crateApiInspectBlurayLocal(dirPath: dirPath);
+
+/// 扫描文件系统媒体源中的蓝光原盘目录并返回菜单与版本分类。
+Future<BlurayDiscMenuDto> inspectBluraySource({
+  required PlatformInt64 sourceId,
+  required String relPath,
+}) => RustLib.instance.api.crateApiInspectBluraySource(
+  sourceId: sourceId,
+  relPath: relPath,
+);
+
+/// 为本机蓝光原盘生成可执行播放计划（`playlist_id` 为空时默认选中主正片）。
+Future<BlurayPlaybackPlanDto> resolveBlurayPlaylistLocal({
+  required String dirPath,
+  int? playlistId,
+}) => RustLib.instance.api.crateApiResolveBlurayPlaylistLocal(
+  dirPath: dirPath,
+  playlistId: playlistId,
+);
+
+/// 为文件系统媒体源上的蓝光原盘生成播放计划（远端源自动通过回环代理注册多片段 `.m2ts`）。
+Future<BlurayPlaybackPlanDto> resolveBlurayPlaylistSource({
+  required PlatformInt64 sourceId,
+  required String relPath,
+  int? playlistId,
+}) => RustLib.instance.api.crateApiResolveBlurayPlaylistSource(
+  sourceId: sourceId,
+  relPath: relPath,
+  playlistId: playlistId,
+);
+
+/// 解析本机增强型 `.strm` 快捷方式文件（含 `#KODIPROP:`/`#EXTVLCOPT:` 与自定义头回环代理）。
+Future<ResolvedStrmPlaybackDto> resolveStrmLocal({required String filePath}) =>
+    RustLib.instance.api.crateApiResolveStrmLocal(filePath: filePath);
+
+/// 从 M3U/M3U8 文本导入 IPTV 直播源播放列表。
+Future<IptvPlaylistDto> iptvImportM3UText({
+  required String name,
+  required String content,
+  String? epgUrl,
+}) => RustLib.instance.api.crateApiIptvImportM3UText(
+  name: name,
+  content: content,
+  epgUrl: epgUrl,
+);
+
+/// 从 HTTP/HTTPS URL 下载并导入 IPTV M3U/M3U8 播放列表。
+Future<IptvPlaylistDto> iptvImportM3UUrl({
+  required String name,
+  required String url,
+}) => RustLib.instance.api.crateApiIptvImportM3UUrl(name: name, url: url);
+
+/// 列出全部已导入的 IPTV 播放列表。
+Future<List<IptvPlaylistDto>> iptvListPlaylists() =>
+    RustLib.instance.api.crateApiIptvListPlaylists();
+
+/// 删除指定 IPTV 播放列表。
+Future<bool> iptvDeletePlaylist({required String playlistId}) =>
+    RustLib.instance.api.crateApiIptvDeletePlaylist(playlistId: playlistId);
+
+/// 按播放列表、分组、关键词与收藏状态列出 IPTV 频道。
+Future<List<IptvChannelDto>> iptvListChannels({
+  String? playlistId,
+  String? group,
+  String? query,
+  required bool favoritesOnly,
+}) => RustLib.instance.api.crateApiIptvListChannels(
+  playlistId: playlistId,
+  group: group,
+  query: query,
+  favoritesOnly: favoritesOnly,
+);
+
+/// 列出指定播放列表（或全部播放列表）的 IPTV 频道分组列表。
+Future<List<String>> iptvListGroups({String? playlistId}) =>
+    RustLib.instance.api.crateApiIptvListGroups(playlistId: playlistId);
+
+/// 切换指定 IPTV 频道的收藏状态，返回切换后的收藏状态。
+Future<bool> iptvToggleFavorite({required String channelId}) =>
+    RustLib.instance.api.crateApiIptvToggleFavorite(channelId: channelId);
+
+/// 加载 XMLTV EPG 文本，返回加载的节目总数。
+Future<BigInt> iptvLoadEpgXml({required String xml}) =>
+    RustLib.instance.api.crateApiIptvLoadEpgXml(xml: xml);
+
+/// 从远端 URL 拉取 XMLTV EPG（支持 `.xml` 与 `.xml.gz`），返回加载的节目总数。
+Future<BigInt> iptvRefreshEpg({required String epgUrl}) =>
+    RustLib.instance.api.crateApiIptvRefreshEpg(epgUrl: epgUrl);
+
+/// 查询指定 IPTV 频道在某时间点正在播出与下一档 EPG 节目。
+Future<IptvNowNextDto> iptvGetNowNext({
+  required String channelId,
+  required PlatformInt64 nowEpochSecs,
+}) => RustLib.instance.api.crateApiIptvGetNowNext(
+  channelId: channelId,
+  nowEpochSecs: nowEpochSecs,
+);
+
+/// 解析 IPTV 频道播放地址（带 `User-Agent`/`Referer` 时自动经本机回环代理注入）。
+Future<IptvPlaybackTargetDto> iptvResolvePlayback({
+  required String channelId,
+}) => RustLib.instance.api.crateApiIptvResolvePlayback(channelId: channelId);
+
+/// 读取 Scrobbler 非敏感配置（`SCB-01`）。
+Future<ScrobblerConfigDto> getScrobblerConfig() =>
+    RustLib.instance.api.crateApiGetScrobblerConfig();
+
+/// 保存 Scrobbler 非敏感配置到 `<data_dir>/scrobbler.json`（`SCB-01`）。
+Future<ScrobblerConfigDto> saveScrobblerConfig({
+  required ScrobblerConfigDto config,
+}) => RustLib.instance.api.crateApiSaveScrobblerConfig(config: config);
+
+/// 查询 Trakt / Bangumi / Simkl 凭据配置状态（仅布尔值，不回传明文令牌）。
+Future<ScrobblerCredentialStatusDto> scrobblerCredentialStatus() =>
+    RustLib.instance.api.crateApiScrobblerCredentialStatus();
+
+/// 写入或清除 Trakt.tv 凭据（仅存入系统加密钥匙串）。
+Future<void> setTraktCredentials({
+  String? clientId,
+  String? clientSecret,
+  String? accessToken,
+}) => RustLib.instance.api.crateApiSetTraktCredentials(
+  clientId: clientId,
+  clientSecret: clientSecret,
+  accessToken: accessToken,
+);
+
+/// 写入或清除 Bangumi.tv Personal Access Token（仅存入系统加密钥匙串）。
+Future<void> setBangumiScrobblerToken({String? accessToken}) => RustLib
+    .instance
+    .api
+    .crateApiSetBangumiScrobblerToken(accessToken: accessToken);
+
+/// 写入或清除 Simkl 凭据（仅存入系统加密钥匙串）。
+Future<void> setSimklCredentials({String? clientId, String? accessToken}) =>
+    RustLib.instance.api.crateApiSetSimklCredentials(
+      clientId: clientId,
+      accessToken: accessToken,
+    );
+
+/// 发起 Trakt.tv OAuth2 Device Code 授权流程。
+Future<TraktDeviceCodeDto> traktRequestDeviceCode() =>
+    RustLib.instance.api.crateApiTraktRequestDeviceCode();
+
+/// 轮询 Trakt.tv Device Code 授权状态（授权成功后自动加密保存令牌到钥匙串）。
+Future<TraktDevicePollDto> traktPollDeviceToken({required String deviceCode}) =>
+    RustLib.instance.api.crateApiTraktPollDeviceToken(deviceCode: deviceCode);
+
+/// 将条目播放进度同步上报至全部已启用的 Scrobbler 平台（`action`: `"start"` / `"pause"` / `"stop"`）。
+Future<List<ScrobbleReportDto>> scrobbleItemPlayback({
+  required PlatformInt64 itemId,
+  required String action,
+  required double progressPercent,
+}) => RustLib.instance.api.crateApiScrobbleItemPlayback(
+  itemId: itemId,
+  action: action,
+  progressPercent: progressPercent,
+);
+
 /// AI 双语字幕翻译请求 DTO（ENR-06）。
 class BilingualTranslationRequestDto {
   final String sourceContent;
@@ -1006,6 +1167,215 @@ class BilingualTranslationResultDto {
           targetLang == other.targetLang &&
           provider == other.provider &&
           fromCache == other.fromCache;
+}
+
+/// 蓝光播放列表章节 DTO。
+class BlurayChapterDto {
+  final int index;
+  final String title;
+  final BigInt startMs;
+  final BigInt? endMs;
+  final int playItemId;
+
+  const BlurayChapterDto({
+    required this.index,
+    required this.title,
+    required this.startMs,
+    this.endMs,
+    required this.playItemId,
+  });
+
+  @override
+  int get hashCode =>
+      index.hashCode ^
+      title.hashCode ^
+      startMs.hashCode ^
+      endMs.hashCode ^
+      playItemId.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is BlurayChapterDto &&
+          runtimeType == other.runtimeType &&
+          index == other.index &&
+          title == other.title &&
+          startMs == other.startMs &&
+          endMs == other.endMs &&
+          playItemId == other.playItemId;
+}
+
+/// 蓝光原盘完整菜单与版本分类 DTO（Kodi 级主正片 / 加长版 / 花絮菜单）。
+class BlurayDiscMenuDto {
+  final String? discTitle;
+  final String? discLanguage;
+  final List<String> thumbnails;
+  final bool hasHdmvMenu;
+  final bool hasBdjMenu;
+  final BlurayPlaylistDto? mainFeature;
+  final List<BlurayPlaylistDto> alternateEditions;
+  final List<BlurayPlaylistDto> extras;
+
+  const BlurayDiscMenuDto({
+    this.discTitle,
+    this.discLanguage,
+    required this.thumbnails,
+    required this.hasHdmvMenu,
+    required this.hasBdjMenu,
+    this.mainFeature,
+    required this.alternateEditions,
+    required this.extras,
+  });
+
+  @override
+  int get hashCode =>
+      discTitle.hashCode ^
+      discLanguage.hashCode ^
+      thumbnails.hashCode ^
+      hasHdmvMenu.hashCode ^
+      hasBdjMenu.hashCode ^
+      mainFeature.hashCode ^
+      alternateEditions.hashCode ^
+      extras.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is BlurayDiscMenuDto &&
+          runtimeType == other.runtimeType &&
+          discTitle == other.discTitle &&
+          discLanguage == other.discLanguage &&
+          thumbnails == other.thumbnails &&
+          hasHdmvMenu == other.hasHdmvMenu &&
+          hasBdjMenu == other.hasBdjMenu &&
+          mainFeature == other.mainFeature &&
+          alternateEditions == other.alternateEditions &&
+          extras == other.extras;
+}
+
+/// 蓝光播放列表可执行播放计划 DTO。
+class BlurayPlaybackPlanDto {
+  final int playlistId;
+  final String playlistName;
+  final String? discTitle;
+  final String? nativeBdUri;
+  final List<String> segmentUrls;
+  final List<BlurayChapterDto> chapters;
+  final BigInt durationMs;
+
+  const BlurayPlaybackPlanDto({
+    required this.playlistId,
+    required this.playlistName,
+    this.discTitle,
+    this.nativeBdUri,
+    required this.segmentUrls,
+    required this.chapters,
+    required this.durationMs,
+  });
+
+  @override
+  int get hashCode =>
+      playlistId.hashCode ^
+      playlistName.hashCode ^
+      discTitle.hashCode ^
+      nativeBdUri.hashCode ^
+      segmentUrls.hashCode ^
+      chapters.hashCode ^
+      durationMs.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is BlurayPlaybackPlanDto &&
+          runtimeType == other.runtimeType &&
+          playlistId == other.playlistId &&
+          playlistName == other.playlistName &&
+          discTitle == other.discTitle &&
+          nativeBdUri == other.nativeBdUri &&
+          segmentUrls == other.segmentUrls &&
+          chapters == other.chapters &&
+          durationMs == other.durationMs;
+}
+
+/// 蓝光原盘单条 `.mpls` 播放列表 DTO。
+class BlurayPlaylistDto {
+  final int? playlistId;
+  final String name;
+  final String version;
+  final BigInt durationMs;
+  final int segmentCount;
+  final bool hasMultiAngle;
+  final List<BlurayChapterDto> chapters;
+  final List<BlurayStreamSummaryDto> videoStreams;
+  final List<BlurayStreamSummaryDto> audioStreams;
+  final List<BlurayStreamSummaryDto> subtitleStreams;
+
+  const BlurayPlaylistDto({
+    this.playlistId,
+    required this.name,
+    required this.version,
+    required this.durationMs,
+    required this.segmentCount,
+    required this.hasMultiAngle,
+    required this.chapters,
+    required this.videoStreams,
+    required this.audioStreams,
+    required this.subtitleStreams,
+  });
+
+  @override
+  int get hashCode =>
+      playlistId.hashCode ^
+      name.hashCode ^
+      version.hashCode ^
+      durationMs.hashCode ^
+      segmentCount.hashCode ^
+      hasMultiAngle.hashCode ^
+      chapters.hashCode ^
+      videoStreams.hashCode ^
+      audioStreams.hashCode ^
+      subtitleStreams.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is BlurayPlaylistDto &&
+          runtimeType == other.runtimeType &&
+          playlistId == other.playlistId &&
+          name == other.name &&
+          version == other.version &&
+          durationMs == other.durationMs &&
+          segmentCount == other.segmentCount &&
+          hasMultiAngle == other.hasMultiAngle &&
+          chapters == other.chapters &&
+          videoStreams == other.videoStreams &&
+          audioStreams == other.audioStreams &&
+          subtitleStreams == other.subtitleStreams;
+}
+
+/// 蓝光 `STN_table` 音视频/字幕轨道摘要 DTO。
+class BlurayStreamSummaryDto {
+  final String codec;
+  final String? detail;
+  final String? language;
+
+  const BlurayStreamSummaryDto({
+    required this.codec,
+    this.detail,
+    this.language,
+  });
+
+  @override
+  int get hashCode => codec.hashCode ^ detail.hashCode ^ language.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is BlurayStreamSummaryDto &&
+          runtimeType == other.runtimeType &&
+          codec == other.codec &&
+          detail == other.detail &&
+          language == other.language;
 }
 
 /// 可投放设备 DTO。
@@ -1888,6 +2258,46 @@ class EnrichStatsDto {
           noMatch == other.noMatch;
 }
 
+/// XMLTV 单条 EPG 节目 DTO。
+class EpgProgramDto {
+  final String channelId;
+  final PlatformInt64 startEpochSecs;
+  final PlatformInt64 stopEpochSecs;
+  final String title;
+  final String? description;
+  final List<String> categories;
+
+  const EpgProgramDto({
+    required this.channelId,
+    required this.startEpochSecs,
+    required this.stopEpochSecs,
+    required this.title,
+    this.description,
+    required this.categories,
+  });
+
+  @override
+  int get hashCode =>
+      channelId.hashCode ^
+      startEpochSecs.hashCode ^
+      stopEpochSecs.hashCode ^
+      title.hashCode ^
+      description.hashCode ^
+      categories.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is EpgProgramDto &&
+          runtimeType == other.runtimeType &&
+          channelId == other.channelId &&
+          startEpochSecs == other.startEpochSecs &&
+          stopEpochSecs == other.stopEpochSecs &&
+          title == other.title &&
+          description == other.description &&
+          categories == other.categories;
+}
+
 /// 外挂字幕播放目标 DTO。
 class ExternalSubtitleDto {
   final String title;
@@ -2169,6 +2579,191 @@ class IntroSegmentDto {
           updatedAt == other.updatedAt;
 }
 
+/// IPTV 单个频道 DTO。
+class IptvChannelDto {
+  final String id;
+  final String playlistId;
+  final String name;
+  final String streamUrl;
+  final String? tvgId;
+  final String? tvgName;
+  final String? tvgLogo;
+  final String? tvgChno;
+  final String? groupTitle;
+  final String? catchup;
+  final String? catchupSource;
+  final int? catchupDays;
+  final String? userAgent;
+  final String? referer;
+  final List<KeyValueDto> extraHeaders;
+  final bool isFavorite;
+
+  const IptvChannelDto({
+    required this.id,
+    required this.playlistId,
+    required this.name,
+    required this.streamUrl,
+    this.tvgId,
+    this.tvgName,
+    this.tvgLogo,
+    this.tvgChno,
+    this.groupTitle,
+    this.catchup,
+    this.catchupSource,
+    this.catchupDays,
+    this.userAgent,
+    this.referer,
+    required this.extraHeaders,
+    required this.isFavorite,
+  });
+
+  @override
+  int get hashCode =>
+      id.hashCode ^
+      playlistId.hashCode ^
+      name.hashCode ^
+      streamUrl.hashCode ^
+      tvgId.hashCode ^
+      tvgName.hashCode ^
+      tvgLogo.hashCode ^
+      tvgChno.hashCode ^
+      groupTitle.hashCode ^
+      catchup.hashCode ^
+      catchupSource.hashCode ^
+      catchupDays.hashCode ^
+      userAgent.hashCode ^
+      referer.hashCode ^
+      extraHeaders.hashCode ^
+      isFavorite.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is IptvChannelDto &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          playlistId == other.playlistId &&
+          name == other.name &&
+          streamUrl == other.streamUrl &&
+          tvgId == other.tvgId &&
+          tvgName == other.tvgName &&
+          tvgLogo == other.tvgLogo &&
+          tvgChno == other.tvgChno &&
+          groupTitle == other.groupTitle &&
+          catchup == other.catchup &&
+          catchupSource == other.catchupSource &&
+          catchupDays == other.catchupDays &&
+          userAgent == other.userAgent &&
+          referer == other.referer &&
+          extraHeaders == other.extraHeaders &&
+          isFavorite == other.isFavorite;
+}
+
+/// 频道当前正在播出与下一档 EPG 节目 DTO。
+class IptvNowNextDto {
+  final String channelId;
+  final String? epgChannelId;
+  final EpgProgramDto? now;
+  final EpgProgramDto? next;
+
+  const IptvNowNextDto({
+    required this.channelId,
+    this.epgChannelId,
+    this.now,
+    this.next,
+  });
+
+  @override
+  int get hashCode =>
+      channelId.hashCode ^ epgChannelId.hashCode ^ now.hashCode ^ next.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is IptvNowNextDto &&
+          runtimeType == other.runtimeType &&
+          channelId == other.channelId &&
+          epgChannelId == other.epgChannelId &&
+          now == other.now &&
+          next == other.next;
+}
+
+/// IPTV 频道播放解析结果 DTO。
+class IptvPlaybackTargetDto {
+  final String channelId;
+  final String channelName;
+  final String uri;
+  final bool viaProxy;
+  final List<KeyValueDto> headers;
+
+  const IptvPlaybackTargetDto({
+    required this.channelId,
+    required this.channelName,
+    required this.uri,
+    required this.viaProxy,
+    required this.headers,
+  });
+
+  @override
+  int get hashCode =>
+      channelId.hashCode ^
+      channelName.hashCode ^
+      uri.hashCode ^
+      viaProxy.hashCode ^
+      headers.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is IptvPlaybackTargetDto &&
+          runtimeType == other.runtimeType &&
+          channelId == other.channelId &&
+          channelName == other.channelName &&
+          uri == other.uri &&
+          viaProxy == other.viaProxy &&
+          headers == other.headers;
+}
+
+/// IPTV 播放列表记录 DTO。
+class IptvPlaylistDto {
+  final String id;
+  final String name;
+  final String? sourceUrl;
+  final List<String> epgUrls;
+  final BigInt channelCount;
+  final PlatformInt64 updatedAt;
+
+  const IptvPlaylistDto({
+    required this.id,
+    required this.name,
+    this.sourceUrl,
+    required this.epgUrls,
+    required this.channelCount,
+    required this.updatedAt,
+  });
+
+  @override
+  int get hashCode =>
+      id.hashCode ^
+      name.hashCode ^
+      sourceUrl.hashCode ^
+      epgUrls.hashCode ^
+      channelCount.hashCode ^
+      updatedAt.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is IptvPlaylistDto &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          name == other.name &&
+          sourceUrl == other.sourceUrl &&
+          epgUrls == other.epgUrls &&
+          channelCount == other.channelCount &&
+          updatedAt == other.updatedAt;
+}
+
 /// 单部影片演职员条目 DTO（LIB-08）。
 class ItemCreditDto {
   final PlatformInt64 personId;
@@ -2425,6 +3020,25 @@ class KazumiSearchItemDto {
           runtimeType == other.runtimeType &&
           name == other.name &&
           url == other.url;
+}
+
+/// 通用键值条目 DTO（用于 HTTP 请求头与 `#KODIPROP:` 属性列表）。
+class KeyValueDto {
+  final String key;
+  final String value;
+
+  const KeyValueDto({required this.key, required this.value});
+
+  @override
+  int get hashCode => key.hashCode ^ value.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is KeyValueDto &&
+          runtimeType == other.runtimeType &&
+          key == other.key &&
+          value == other.value;
 }
 
 /// 资料库多维筛选条件 DTO（LIB-06）。
@@ -3508,6 +4122,42 @@ class RemoteVideoEntryDto {
           imported == other.imported;
 }
 
+/// 增强型 `.strm` 快捷方式解析与代理装配结果 DTO。
+class ResolvedStrmPlaybackDto {
+  final String uri;
+  final String rawTarget;
+  final bool viaProxy;
+  final List<KeyValueDto> headers;
+  final List<KeyValueDto> kodiProps;
+
+  const ResolvedStrmPlaybackDto({
+    required this.uri,
+    required this.rawTarget,
+    required this.viaProxy,
+    required this.headers,
+    required this.kodiProps,
+  });
+
+  @override
+  int get hashCode =>
+      uri.hashCode ^
+      rawTarget.hashCode ^
+      viaProxy.hashCode ^
+      headers.hashCode ^
+      kodiProps.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ResolvedStrmPlaybackDto &&
+          runtimeType == other.runtimeType &&
+          uri == other.uri &&
+          rawTarget == other.rawTarget &&
+          viaProxy == other.viaProxy &&
+          headers == other.headers &&
+          kodiProps == other.kodiProps;
+}
+
 /// 扫描结果统计 DTO。
 class ScanStatsDto {
   final BigInt added;
@@ -3525,6 +4175,122 @@ class ScanStatsDto {
           runtimeType == other.runtimeType &&
           added == other.added &&
           updated == other.updated;
+}
+
+/// 单个 Scrobbler 提供方上报结果 DTO。
+class ScrobbleReportDto {
+  final String provider;
+  final String? action;
+  final double? progressPercent;
+  final bool markedWatched;
+  final String? remoteId;
+  final String? error;
+
+  const ScrobbleReportDto({
+    required this.provider,
+    this.action,
+    this.progressPercent,
+    required this.markedWatched,
+    this.remoteId,
+    this.error,
+  });
+
+  @override
+  int get hashCode =>
+      provider.hashCode ^
+      action.hashCode ^
+      progressPercent.hashCode ^
+      markedWatched.hashCode ^
+      remoteId.hashCode ^
+      error.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ScrobbleReportDto &&
+          runtimeType == other.runtimeType &&
+          provider == other.provider &&
+          action == other.action &&
+          progressPercent == other.progressPercent &&
+          markedWatched == other.markedWatched &&
+          remoteId == other.remoteId &&
+          error == other.error;
+}
+
+/// Scrobbler 非敏感配置 DTO（`SCB-01`）。
+class ScrobblerConfigDto {
+  final bool traktEnabled;
+  final bool bangumiEnabled;
+  final bool simklEnabled;
+  final String? bangumiUsername;
+  final double autoScrobbleThresholdPercent;
+
+  const ScrobblerConfigDto({
+    required this.traktEnabled,
+    required this.bangumiEnabled,
+    required this.simklEnabled,
+    this.bangumiUsername,
+    required this.autoScrobbleThresholdPercent,
+  });
+
+  @override
+  int get hashCode =>
+      traktEnabled.hashCode ^
+      bangumiEnabled.hashCode ^
+      simklEnabled.hashCode ^
+      bangumiUsername.hashCode ^
+      autoScrobbleThresholdPercent.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ScrobblerConfigDto &&
+          runtimeType == other.runtimeType &&
+          traktEnabled == other.traktEnabled &&
+          bangumiEnabled == other.bangumiEnabled &&
+          simklEnabled == other.simklEnabled &&
+          bangumiUsername == other.bangumiUsername &&
+          autoScrobbleThresholdPercent == other.autoScrobbleThresholdPercent;
+}
+
+/// Scrobbler 凭据配置状态 DTO（仅布尔值，绝不回传明文令牌）。
+class ScrobblerCredentialStatusDto {
+  final bool hasTraktClientId;
+  final bool hasTraktClientSecret;
+  final bool hasTraktAccessToken;
+  final bool hasBangumiAccessToken;
+  final bool hasSimklClientId;
+  final bool hasSimklAccessToken;
+
+  const ScrobblerCredentialStatusDto({
+    required this.hasTraktClientId,
+    required this.hasTraktClientSecret,
+    required this.hasTraktAccessToken,
+    required this.hasBangumiAccessToken,
+    required this.hasSimklClientId,
+    required this.hasSimklAccessToken,
+  });
+
+  @override
+  int get hashCode =>
+      hasTraktClientId.hashCode ^
+      hasTraktClientSecret.hashCode ^
+      hasTraktAccessToken.hashCode ^
+      hasBangumiAccessToken.hashCode ^
+      hasSimklClientId.hashCode ^
+      hasSimklAccessToken.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ScrobblerCredentialStatusDto &&
+          runtimeType == other.runtimeType &&
+          hasTraktClientId == other.hasTraktClientId &&
+          hasTraktClientSecret == other.hasTraktClientSecret &&
+          hasTraktAccessToken == other.hasTraktAccessToken &&
+          hasBangumiAccessToken == other.hasBangumiAccessToken &&
+          hasSimklClientId == other.hasSimklClientId &&
+          hasSimklAccessToken == other.hasSimklAccessToken;
 }
 
 /// 媒体源 DTO。
@@ -3736,6 +4502,62 @@ class SyncReportDto {
           watchProgress == other.watchProgress &&
           favorites == other.favorites &&
           settings == other.settings;
+}
+
+/// Trakt.tv OAuth2 Device Code 授权信息 DTO。
+class TraktDeviceCodeDto {
+  final String deviceCode;
+  final String userCode;
+  final String verificationUrl;
+  final BigInt expiresIn;
+  final BigInt interval;
+
+  const TraktDeviceCodeDto({
+    required this.deviceCode,
+    required this.userCode,
+    required this.verificationUrl,
+    required this.expiresIn,
+    required this.interval,
+  });
+
+  @override
+  int get hashCode =>
+      deviceCode.hashCode ^
+      userCode.hashCode ^
+      verificationUrl.hashCode ^
+      expiresIn.hashCode ^
+      interval.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is TraktDeviceCodeDto &&
+          runtimeType == other.runtimeType &&
+          deviceCode == other.deviceCode &&
+          userCode == other.userCode &&
+          verificationUrl == other.verificationUrl &&
+          expiresIn == other.expiresIn &&
+          interval == other.interval;
+}
+
+/// Trakt.tv Device Code 轮询结果 DTO（成功时令牌仅写入系统钥匙串，不回传 Dart）。
+class TraktDevicePollDto {
+  /// `"pending"` | `"slow_down"` | `"authorized"` | `"expired"` | `"denied"`。
+  final String status;
+  final bool authorized;
+
+  const TraktDevicePollDto({required this.status, required this.authorized});
+
+  @override
+  int get hashCode => status.hashCode ^ authorized.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is TraktDevicePollDto &&
+          runtimeType == other.runtimeType &&
+          status == other.status &&
+          authorized == other.authorized;
 }
 
 /// 观影统计总览 DTO。

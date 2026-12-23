@@ -2147,6 +2147,282 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'See the GitHub release page for the full changelog.'**
   String get updaterNoNotes;
+
+  /// No description provided for @navIptv.
+  ///
+  /// In en, this message translates to:
+  /// **'Live TV'**
+  String get navIptv;
+
+  /// No description provided for @iptvTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Live TV (IPTV)'**
+  String get iptvTitle;
+
+  /// No description provided for @iptvSubtitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Watch M3U/M3U8 live channels with XMLTV EPG timelines — zero bundled streams.'**
+  String get iptvSubtitle;
+
+  /// No description provided for @iptvImportCta.
+  ///
+  /// In en, this message translates to:
+  /// **'Import M3U Playlist'**
+  String get iptvImportCta;
+
+  /// No description provided for @iptvEmptyTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'No IPTV Playlists Imported Yet'**
+  String get iptvEmptyTitle;
+
+  /// No description provided for @iptvEmptyBody.
+  ///
+  /// In en, this message translates to:
+  /// **'Fira Player ships zero bundled channels or streams. Paste an M3U/M3U8 playlist, load a local .m3u/.m3u8 file, or import from your own URL.'**
+  String get iptvEmptyBody;
+
+  /// No description provided for @iptvSearchHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Search channels or programs…'**
+  String get iptvSearchHint;
+
+  /// No description provided for @iptvAllGroups.
+  ///
+  /// In en, this message translates to:
+  /// **'All'**
+  String get iptvAllGroups;
+
+  /// No description provided for @iptvFavoritesOnly.
+  ///
+  /// In en, this message translates to:
+  /// **'Favorites'**
+  String get iptvFavoritesOnly;
+
+  /// No description provided for @iptvNowPlaying.
+  ///
+  /// In en, this message translates to:
+  /// **'Now'**
+  String get iptvNowPlaying;
+
+  /// No description provided for @iptvNextUp.
+  ///
+  /// In en, this message translates to:
+  /// **'Next'**
+  String get iptvNextUp;
+
+  /// No description provided for @iptvNoEpg.
+  ///
+  /// In en, this message translates to:
+  /// **'No EPG schedule loaded'**
+  String get iptvNoEpg;
+
+  /// No description provided for @iptvImportPaste.
+  ///
+  /// In en, this message translates to:
+  /// **'Paste M3U'**
+  String get iptvImportPaste;
+
+  /// No description provided for @iptvImportFile.
+  ///
+  /// In en, this message translates to:
+  /// **'Load .m3u File'**
+  String get iptvImportFile;
+
+  /// No description provided for @iptvImportUrl.
+  ///
+  /// In en, this message translates to:
+  /// **'Import URL'**
+  String get iptvImportUrl;
+
+  /// No description provided for @iptvEpgUrlLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'Optional XMLTV EPG URL'**
+  String get iptvEpgUrlLabel;
+
+  /// No description provided for @iptvPlaylistNameLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'Playlist Name'**
+  String get iptvPlaylistNameLabel;
+
+  /// No description provided for @iptvImportDisclaimer.
+  ///
+  /// In en, this message translates to:
+  /// **'Compliance Notice: Zero channels are bundled. Only import M3U/XMLTV sources you are authorized to access.'**
+  String get iptvImportDisclaimer;
+
+  /// No description provided for @iptvChannelsCount.
+  ///
+  /// In en, this message translates to:
+  /// **'{count} channels'**
+  String iptvChannelsCount(int count);
+
+  /// No description provided for @iptvRefreshEpg.
+  ///
+  /// In en, this message translates to:
+  /// **'Refresh EPG'**
+  String get iptvRefreshEpg;
+
+  /// No description provided for @iptvDeletePlaylist.
+  ///
+  /// In en, this message translates to:
+  /// **'Delete Playlist'**
+  String get iptvDeletePlaylist;
+
+  /// No description provided for @subtitleStyleTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Subtitle Appearance'**
+  String get subtitleStyleTitle;
+
+  /// No description provided for @subtitleFontSize.
+  ///
+  /// In en, this message translates to:
+  /// **'Font Size'**
+  String get subtitleFontSize;
+
+  /// No description provided for @subtitleBold.
+  ///
+  /// In en, this message translates to:
+  /// **'Bold Text'**
+  String get subtitleBold;
+
+  /// No description provided for @subtitleColor.
+  ///
+  /// In en, this message translates to:
+  /// **'Text Color'**
+  String get subtitleColor;
+
+  /// No description provided for @subtitleOutline.
+  ///
+  /// In en, this message translates to:
+  /// **'Outline Width'**
+  String get subtitleOutline;
+
+  /// No description provided for @subtitleBgOpacity.
+  ///
+  /// In en, this message translates to:
+  /// **'Background Box Opacity'**
+  String get subtitleBgOpacity;
+
+  /// No description provided for @subtitleVerticalPos.
+  ///
+  /// In en, this message translates to:
+  /// **'Vertical Position'**
+  String get subtitleVerticalPos;
+
+  /// No description provided for @subtitleTimeOffset.
+  ///
+  /// In en, this message translates to:
+  /// **'Time Offset'**
+  String get subtitleTimeOffset;
+
+  /// No description provided for @subtitleResetDefaults.
+  ///
+  /// In en, this message translates to:
+  /// **'Reset Defaults'**
+  String get subtitleResetDefaults;
+
+  /// No description provided for @subtitlePreviewSample.
+  ///
+  /// In en, this message translates to:
+  /// **'Fira Player — Live Subtitle Preview'**
+  String get subtitlePreviewSample;
+
+  /// No description provided for @animeOpenInBrowser.
+  ///
+  /// In en, this message translates to:
+  /// **'Open in Browser'**
+  String get animeOpenInBrowser;
+
+  /// No description provided for @animePasteStreamUrl.
+  ///
+  /// In en, this message translates to:
+  /// **'Paste Stream URL'**
+  String get animePasteStreamUrl;
+
+  /// No description provided for @animePasteStreamHint.
+  ///
+  /// In en, this message translates to:
+  /// **'https://example.invalid/stream.m3u8'**
+  String get animePasteStreamHint;
+
+  /// No description provided for @animeManualPlayTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Stream Requires Browser Sniffing'**
+  String get animeManualPlayTitle;
+
+  /// No description provided for @scrobblerTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Trakt & Bangumi Watch Sync'**
+  String get scrobblerTitle;
+
+  /// No description provided for @scrobblerSubtitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Sync watched progress to Bangumi.tv or Trakt.tv locally (tokens stored masked on device, never logged).'**
+  String get scrobblerSubtitle;
+
+  /// No description provided for @scrobblerAutoToggle.
+  ///
+  /// In en, this message translates to:
+  /// **'Auto-scrobble when watched ≥ 85%'**
+  String get scrobblerAutoToggle;
+
+  /// No description provided for @scrobblerThresholdNote.
+  ///
+  /// In en, this message translates to:
+  /// **'Marks episodes and movies watched automatically once playback passes 85%.'**
+  String get scrobblerThresholdNote;
+
+  /// No description provided for @scrobblerBangumiSection.
+  ///
+  /// In en, this message translates to:
+  /// **'Bangumi.tv'**
+  String get scrobblerBangumiSection;
+
+  /// No description provided for @scrobblerBangumiUsername.
+  ///
+  /// In en, this message translates to:
+  /// **'Bangumi Username'**
+  String get scrobblerBangumiUsername;
+
+  /// No description provided for @scrobblerBangumiToken.
+  ///
+  /// In en, this message translates to:
+  /// **'Personal Access Token'**
+  String get scrobblerBangumiToken;
+
+  /// No description provided for @scrobblerTraktSection.
+  ///
+  /// In en, this message translates to:
+  /// **'Trakt.tv'**
+  String get scrobblerTraktSection;
+
+  /// No description provided for @scrobblerTraktClientId.
+  ///
+  /// In en, this message translates to:
+  /// **'Trakt Client ID'**
+  String get scrobblerTraktClientId;
+
+  /// No description provided for @scrobblerSaved.
+  ///
+  /// In en, this message translates to:
+  /// **'Watch sync settings saved'**
+  String get scrobblerSaved;
+
+  /// No description provided for @scrobblerConfiguredBadge.
+  ///
+  /// In en, this message translates to:
+  /// **'CONFIGURED'**
+  String get scrobblerConfiguredBadge;
 }
 
 class _AppLocalizationsDelegate

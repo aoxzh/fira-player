@@ -98,6 +98,7 @@ void showPlayerSubtitleTracksModal(
   required ValueChanged<SubtitleTrack> onSelect,
   FiraSubtitleStyle? subtitleStyle,
   ValueChanged<FiraSubtitleStyle>? onStyleChanged,
+  VoidCallback? onOpenSubtitleStyleSheet,
   VoidCallback? onAiTranslateBilingual,
 }) {
   final l10n = AppLocalizations.of(context);
@@ -142,6 +143,15 @@ void showPlayerSubtitleTracksModal(
                       icon: const Icon(Icons.folder_open_rounded, size: 16),
                       label: Text(zh ? '加载外挂' : 'Load File'),
                     ),
+                    if (onOpenSubtitleStyleSheet != null)
+                      OutlinedButton.icon(
+                        onPressed: () {
+                          Navigator.of(ctx).pop();
+                          onOpenSubtitleStyleSheet();
+                        },
+                        icon: const Icon(Icons.text_fields_rounded, size: 16),
+                        label: Text(l10n.subtitleStyleTitle),
+                      ),
                     if (onAiTranslateBilingual != null)
                       FilledButton.tonalIcon(
                         onPressed: () {

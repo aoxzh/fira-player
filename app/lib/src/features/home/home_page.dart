@@ -19,10 +19,12 @@ class HomePage extends ConsumerWidget {
     super.key,
     required this.onOpenSources,
     this.onOpenAnime,
+    this.onOpenIptv,
   });
 
   final VoidCallback onOpenSources;
   final VoidCallback? onOpenAnime;
+  final VoidCallback? onOpenIptv;
 
   Future<void> _openLocalVideo(BuildContext context) async {
     final picked = await FilePicker.pickFiles(type: FileType.video);
@@ -127,6 +129,12 @@ class HomePage extends ConsumerWidget {
                 onPressed: onOpenAnime,
                 icon: const Icon(Icons.live_tv_rounded),
                 label: Text(l10n.animeHubTitle),
+              ),
+            if (onOpenIptv != null)
+              FilledButton.tonalIcon(
+                onPressed: onOpenIptv,
+                icon: const Icon(Icons.tv_rounded),
+                label: Text(l10n.iptvTitle),
               ),
             OutlinedButton.icon(
               onPressed: () => _openLocalVideo(context),

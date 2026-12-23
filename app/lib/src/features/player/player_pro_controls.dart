@@ -201,6 +201,22 @@ abstract final class MpvProControls {
       await platform.setProperty('video-rotate', '${rotationDegrees % 360}');
     } catch (_) {}
   }
+
+  /// Applies subtitle appearance/timing properties (`sub-font-size`, `sub-bold`,
+  /// `sub-color`, `sub-border-size`, `sub-back-color`, `sub-pos`, `sub-delay`)
+  /// safely to libmpv (gracefully no-ops in pure-Dart / widget tests).
+  static Future<void> applySubtitleProperties(
+    Player player,
+    Map<String, String> properties,
+  ) async {
+    final platform = player.platform;
+    if (platform is! NativePlayer) return;
+    for (final entry in properties.entries) {
+      try {
+        await platform.setProperty(entry.key, entry.value);
+      } catch (_) {}
+    }
+  }
 }
 
 /// 桌面窗口管理适配器（便于测试注入，不依赖真实桌面窗口句柄）。

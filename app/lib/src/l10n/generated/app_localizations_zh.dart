@@ -1049,6 +1049,149 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get updaterNoNotes => '前往 GitHub 发布页查看完整更新日志。';
+
+  @override
+  String get navIptv => '直播';
+
+  @override
+  String get iptvTitle => '电视直播 (IPTV)';
+
+  @override
+  String get iptvSubtitle => '支持 Extended M3U/M3U8 频道源与 XMLTV 节目单（EPG），零内置直播源。';
+
+  @override
+  String get iptvImportCta => '导入 M3U 频道源';
+
+  @override
+  String get iptvEmptyTitle => '尚未导入 IPTV 直播源';
+
+  @override
+  String get iptvEmptyBody =>
+      'Fira Player 不内置任何频道或第三方直播链接。可粘贴 M3U/M3U8 文本、加载本地 .m3u/.m3u8 文件，或输入自有订阅 URL 开始观看。';
+
+  @override
+  String get iptvSearchHint => '搜索频道名称或当前节目…';
+
+  @override
+  String get iptvAllGroups => '全部';
+
+  @override
+  String get iptvFavoritesOnly => '仅收藏';
+
+  @override
+  String get iptvNowPlaying => '正在播出';
+
+  @override
+  String get iptvNextUp => '下一档';
+
+  @override
+  String get iptvNoEpg => '暂无 EPG 节目单';
+
+  @override
+  String get iptvImportPaste => '粘贴 M3U';
+
+  @override
+  String get iptvImportFile => '导入 .m3u 文件';
+
+  @override
+  String get iptvImportUrl => '从 URL 导入';
+
+  @override
+  String get iptvEpgUrlLabel => '可选 XMLTV EPG 节目单地址';
+
+  @override
+  String get iptvPlaylistNameLabel => '频道列表名称';
+
+  @override
+  String get iptvImportDisclaimer =>
+      '合规提示：应用本体不内置任何直播源，请仅导入您拥有访问权限的合规 M3U / XMLTV 地址。';
+
+  @override
+  String iptvChannelsCount(int count) {
+    return '$count 个频道';
+  }
+
+  @override
+  String get iptvRefreshEpg => '刷新 EPG';
+
+  @override
+  String get iptvDeletePlaylist => '删除列表';
+
+  @override
+  String get subtitleStyleTitle => '字幕外观定制';
+
+  @override
+  String get subtitleFontSize => '字体大小';
+
+  @override
+  String get subtitleBold => '粗体显示';
+
+  @override
+  String get subtitleColor => '字体颜色';
+
+  @override
+  String get subtitleOutline => '描边粗细';
+
+  @override
+  String get subtitleBgOpacity => '背景框不透明度';
+
+  @override
+  String get subtitleVerticalPos => '垂直位置';
+
+  @override
+  String get subtitleTimeOffset => '时间偏移';
+
+  @override
+  String get subtitleResetDefaults => '恢复默认';
+
+  @override
+  String get subtitlePreviewSample => '焰狮影院 Fira Player — 实时字幕样式预览';
+
+  @override
+  String get animeOpenInBrowser => '在浏览器中打开';
+
+  @override
+  String get animePasteStreamUrl => '手动粘贴播放链接';
+
+  @override
+  String get animePasteStreamHint => 'https://example.invalid/stream.m3u8';
+
+  @override
+  String get animeManualPlayTitle => '该源需要浏览器嗅探视频流';
+
+  @override
+  String get scrobblerTitle => 'Trakt / Bangumi 观影进度同步';
+
+  @override
+  String get scrobblerSubtitle =>
+      '配置 Bangumi 个人令牌或 Trakt Client ID 自动记录追番与观影进度（凭据仅存本机并脱敏展示，绝不写入日志）。';
+
+  @override
+  String get scrobblerAutoToggle => '观看满 ≥ 85% 自动同步标记已看';
+
+  @override
+  String get scrobblerThresholdNote => '播放进度达到 85% 时自动推送完播状态。';
+
+  @override
+  String get scrobblerBangumiSection => 'Bangumi.tv 番组计划';
+
+  @override
+  String get scrobblerBangumiUsername => 'Bangumi 用户名';
+
+  @override
+  String get scrobblerBangumiToken => 'Personal Access Token';
+
+  @override
+  String get scrobblerTraktSection => 'Trakt.tv';
+
+  @override
+  String get scrobblerTraktClientId => 'Trakt Client ID';
+
+  @override
+  String get scrobblerSaved => '观影同步配置已保存';
+
+  @override
+  String get scrobblerConfiguredBadge => '已配置';
 }
 
 /// The translations for Chinese, using the Han script (`zh_Hant`).
@@ -2096,6 +2239,149 @@ class AppLocalizationsZhHant extends AppLocalizationsZh {
 
   @override
   String get updaterNoNotes => '前往 GitHub 發佈頁檢視完整更新日誌。';
+
+  @override
+  String get navIptv => '直播';
+
+  @override
+  String get iptvTitle => '電視直播 (IPTV)';
+
+  @override
+  String get iptvSubtitle => '支援 Extended M3U/M3U8 頻道源與 XMLTV 節目單（EPG），零內建直播源。';
+
+  @override
+  String get iptvImportCta => '匯入 M3U 頻道源';
+
+  @override
+  String get iptvEmptyTitle => '尚未匯入 IPTV 直播源';
+
+  @override
+  String get iptvEmptyBody =>
+      'Fira Player 不內建任何頻道或第三方直播連結。可貼上 M3U/M3U8 文字、載入本機 .m3u/.m3u8 檔案，或輸入自有訂閱 URL 開始觀看。';
+
+  @override
+  String get iptvSearchHint => '搜尋頻道名稱或目前節目…';
+
+  @override
+  String get iptvAllGroups => '全部';
+
+  @override
+  String get iptvFavoritesOnly => '僅收藏';
+
+  @override
+  String get iptvNowPlaying => '正在播出';
+
+  @override
+  String get iptvNextUp => '下一檔';
+
+  @override
+  String get iptvNoEpg => '暫無 EPG 節目單';
+
+  @override
+  String get iptvImportPaste => '貼上 M3U';
+
+  @override
+  String get iptvImportFile => '匯入 .m3u 檔案';
+
+  @override
+  String get iptvImportUrl => '從 URL 匯入';
+
+  @override
+  String get iptvEpgUrlLabel => '選填 XMLTV EPG 節目單網址';
+
+  @override
+  String get iptvPlaylistNameLabel => '頻道清單名稱';
+
+  @override
+  String get iptvImportDisclaimer =>
+      '合規提示：應用程式本體不內建任何直播源，請僅匯入您擁有存取權限的合規 M3U / XMLTV 網址。';
+
+  @override
+  String iptvChannelsCount(int count) {
+    return '$count 個頻道';
+  }
+
+  @override
+  String get iptvRefreshEpg => '重新整理 EPG';
+
+  @override
+  String get iptvDeletePlaylist => '刪除清單';
+
+  @override
+  String get subtitleStyleTitle => '字幕外觀自訂';
+
+  @override
+  String get subtitleFontSize => '字體大小';
+
+  @override
+  String get subtitleBold => '粗體顯示';
+
+  @override
+  String get subtitleColor => '字體顏色';
+
+  @override
+  String get subtitleOutline => '外框粗細';
+
+  @override
+  String get subtitleBgOpacity => '背景框不透明度';
+
+  @override
+  String get subtitleVerticalPos => '垂直位置';
+
+  @override
+  String get subtitleTimeOffset => '時間偏移';
+
+  @override
+  String get subtitleResetDefaults => '重設預設值';
+
+  @override
+  String get subtitlePreviewSample => '焰獅影院 Fira Player — 即時字幕樣式預覽';
+
+  @override
+  String get animeOpenInBrowser => '在瀏覽器中開啟';
+
+  @override
+  String get animePasteStreamUrl => '手動貼上播放連結';
+
+  @override
+  String get animePasteStreamHint => 'https://example.invalid/stream.m3u8';
+
+  @override
+  String get animeManualPlayTitle => '該來源需要瀏覽器嗅探串流';
+
+  @override
+  String get scrobblerTitle => 'Trakt / Bangumi 觀影進度同步';
+
+  @override
+  String get scrobblerSubtitle =>
+      '設定 Bangumi 個人權杖或 Trakt Client ID 自動同步追番與觀影進度（憑證僅存本機並遮罩顯示，絕不寫入日誌）。';
+
+  @override
+  String get scrobblerAutoToggle => '觀看達 ≥ 85% 自動同步標記已看';
+
+  @override
+  String get scrobblerThresholdNote => '播放進度達 85% 時自動回報已觀看。';
+
+  @override
+  String get scrobblerBangumiSection => 'Bangumi.tv 番組計畫';
+
+  @override
+  String get scrobblerBangumiUsername => 'Bangumi 使用者名稱';
+
+  @override
+  String get scrobblerBangumiToken => 'Personal Access Token';
+
+  @override
+  String get scrobblerTraktSection => 'Trakt.tv';
+
+  @override
+  String get scrobblerTraktClientId => 'Trakt Client ID';
+
+  @override
+  String get scrobblerSaved => '觀影同步設定已儲存';
+
+  @override
+  String get scrobblerConfiguredBadge => '已設定';
 }
 
 /// The translations for Chinese, as used in Taiwan (`zh_TW`).
@@ -3143,4 +3429,147 @@ class AppLocalizationsZhTw extends AppLocalizationsZh {
 
   @override
   String get updaterNoNotes => '前往 GitHub 發佈頁檢視完整更新日誌。';
+
+  @override
+  String get navIptv => '直播';
+
+  @override
+  String get iptvTitle => '電視直播 (IPTV)';
+
+  @override
+  String get iptvSubtitle => '支援 Extended M3U/M3U8 頻道源與 XMLTV 節目單（EPG），零內建直播源。';
+
+  @override
+  String get iptvImportCta => '匯入 M3U 頻道源';
+
+  @override
+  String get iptvEmptyTitle => '尚未匯入 IPTV 直播源';
+
+  @override
+  String get iptvEmptyBody =>
+      'Fira Player 不內建任何頻道或第三方直播連結。可貼上 M3U/M3U8 文字、載入本機 .m3u/.m3u8 檔案，或輸入自有訂閱 URL 開始觀看。';
+
+  @override
+  String get iptvSearchHint => '搜尋頻道名稱或目前節目…';
+
+  @override
+  String get iptvAllGroups => '全部';
+
+  @override
+  String get iptvFavoritesOnly => '僅收藏';
+
+  @override
+  String get iptvNowPlaying => '正在播出';
+
+  @override
+  String get iptvNextUp => '下一檔';
+
+  @override
+  String get iptvNoEpg => '暫無 EPG 節目單';
+
+  @override
+  String get iptvImportPaste => '貼上 M3U';
+
+  @override
+  String get iptvImportFile => '匯入 .m3u 檔案';
+
+  @override
+  String get iptvImportUrl => '從 URL 匯入';
+
+  @override
+  String get iptvEpgUrlLabel => '選填 XMLTV EPG 節目單網址';
+
+  @override
+  String get iptvPlaylistNameLabel => '頻道清單名稱';
+
+  @override
+  String get iptvImportDisclaimer =>
+      '合規提示：應用程式本體不內建任何直播源，請僅匯入您擁有存取權限的合規 M3U / XMLTV 網址。';
+
+  @override
+  String iptvChannelsCount(int count) {
+    return '$count 個頻道';
+  }
+
+  @override
+  String get iptvRefreshEpg => '重新整理 EPG';
+
+  @override
+  String get iptvDeletePlaylist => '刪除清單';
+
+  @override
+  String get subtitleStyleTitle => '字幕外觀自訂';
+
+  @override
+  String get subtitleFontSize => '字體大小';
+
+  @override
+  String get subtitleBold => '粗體顯示';
+
+  @override
+  String get subtitleColor => '字體顏色';
+
+  @override
+  String get subtitleOutline => '外框粗細';
+
+  @override
+  String get subtitleBgOpacity => '背景框不透明度';
+
+  @override
+  String get subtitleVerticalPos => '垂直位置';
+
+  @override
+  String get subtitleTimeOffset => '時間偏移';
+
+  @override
+  String get subtitleResetDefaults => '重設預設值';
+
+  @override
+  String get subtitlePreviewSample => '焰獅影院 Fira Player — 即時字幕樣式預覽';
+
+  @override
+  String get animeOpenInBrowser => '在瀏覽器中開啟';
+
+  @override
+  String get animePasteStreamUrl => '手動貼上播放連結';
+
+  @override
+  String get animePasteStreamHint => 'https://example.invalid/stream.m3u8';
+
+  @override
+  String get animeManualPlayTitle => '該來源需要瀏覽器嗅探串流';
+
+  @override
+  String get scrobblerTitle => 'Trakt / Bangumi 觀影進度同步';
+
+  @override
+  String get scrobblerSubtitle =>
+      '設定 Bangumi 個人權杖或 Trakt Client ID 自動同步追番與觀影進度（憑證僅存本機並遮罩顯示，絕不寫入日誌）。';
+
+  @override
+  String get scrobblerAutoToggle => '觀看達 ≥ 85% 自動同步標記已看';
+
+  @override
+  String get scrobblerThresholdNote => '播放進度達 85% 時自動回報已觀看。';
+
+  @override
+  String get scrobblerBangumiSection => 'Bangumi.tv 番組計畫';
+
+  @override
+  String get scrobblerBangumiUsername => 'Bangumi 使用者名稱';
+
+  @override
+  String get scrobblerBangumiToken => 'Personal Access Token';
+
+  @override
+  String get scrobblerTraktSection => 'Trakt.tv';
+
+  @override
+  String get scrobblerTraktClientId => 'Trakt Client ID';
+
+  @override
+  String get scrobblerSaved => '觀影同步設定已儲存';
+
+  @override
+  String get scrobblerConfiguredBadge => '已設定';
 }

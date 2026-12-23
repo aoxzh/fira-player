@@ -18,6 +18,7 @@ import 'app_update_dialog.dart';
 import 'app_updater.dart';
 import 'desktop_tray_card.dart';
 import 'playback_engine_card.dart';
+import 'scrobbler_settings_card.dart';
 import 'sync_settings_card.dart';
 import 'tv_external_player_card.dart';
 
@@ -435,6 +436,10 @@ class SettingsPage extends ConsumerWidget {
 
         // 跨设备同步（.fira/sync HLC 观影进度/收藏/设置）
         const SyncSettingsCard(),
+        const SizedBox(height: FiraSpacing.md),
+
+        // Trakt / Bangumi 观影进度同步配置（SCB-01）
+        const ScrobblerSettingsCard(),
         const SizedBox(height: FiraSpacing.md),
 
         // 局域网遥控与多设备（配对 / 手动添加 / 遥控）

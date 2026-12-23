@@ -4,6 +4,8 @@
 
 //! Fira Player Flutter Rust Bridge 入口。
 
+#[cfg(target_os = "android")]
+pub(crate) mod android_context;
 pub mod api;
 pub(crate) mod credentials;
 #[allow(clippy::unwrap_used, clippy::expect_used)]

@@ -28,6 +28,7 @@ class PlayerSettingsSheet extends StatelessWidget {
     this.onShaderPresetChanged,
     this.onShaderOnlySub4kChanged,
     this.onImportCustomShader,
+    this.onOpenSubtitleStyle,
   });
 
   final PlayerEngineSettings settings;
@@ -43,6 +44,7 @@ class PlayerSettingsSheet extends StatelessWidget {
   final ValueChanged<FiraShaderPreset>? onShaderPresetChanged;
   final ValueChanged<bool>? onShaderOnlySub4kChanged;
   final ValueChanged<String>? onImportCustomShader;
+  final VoidCallback? onOpenSubtitleStyle;
 
   @override
   Widget build(BuildContext context) {
@@ -200,6 +202,20 @@ class PlayerSettingsSheet extends StatelessWidget {
               stepSec: 0.1,
               onChanged: onSubDelayChanged,
             ),
+            if (onOpenSubtitleStyle != null) ...[
+              const SizedBox(height: FiraSpacing.md),
+              SizedBox(
+                width: double.infinity,
+                child: FilledButton.tonalIcon(
+                  onPressed: () {
+                    Navigator.of(context).pop();
+                    onOpenSubtitleStyle!();
+                  },
+                  icon: const Icon(Icons.text_fields_rounded, size: 18),
+                  label: Text(zh ? '字幕外观定制（字号 / 描边 / 背景 / 预览）' : 'Customize Subtitle Appearance'),
+                ),
+              ),
+            ],
           ],
         ),
       ),
@@ -325,6 +341,7 @@ Future<void> showPlayerEngineSettingsModal(
   required ValueChanged<bool> onShaderOnlySub4kChanged,
   required ValueChanged<String> onImportCustomShader,
   required VoidCallback onEngineApplied,
+  VoidCallback? onOpenSubtitleStyle,
 }) {
   return showModalBottomSheet<void>(
     context: context,
@@ -370,6 +387,7 @@ Future<void> showPlayerEngineSettingsModal(
               setSheetState(() {});
             },
             onImportCustomShader: onImportCustomShader,
+            onOpenSubtitleStyle: onOpenSubtitleStyle,
           ),
         );
       },

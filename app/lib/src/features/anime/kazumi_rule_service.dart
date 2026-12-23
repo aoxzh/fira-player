@@ -89,6 +89,17 @@ KazumiResolvedStream extractDirectVideoStreamFromHtml({
 }) {
   final doc = parseKazumiHtml(html);
 
+  // 1) Decode common JS player config blocks (e.g. `var player_aaaa = {...}`).
+  final playerConfigUrl = _extractJsPlayerConfigUrl(html, pageUrl);
+  if (playerConfigUrl != null) {
+    return KazumiResolvedStream(
+      streamUrl: playerConfigUrl,
+      pageUrl: pageUrl,
+      httpHeaders: headers,
+    );
+  }
+
+  // 2) Standard HTML5 <video> / <source> elements.
   for (final xpath in const [
     '//video/@src',
     '//video//source/@src',
@@ -106,7 +117,23 @@ KazumiResolvedStream extractDirectVideoStreamFromHtml({
     }
   }
 
+  // 3) JSON / JS `url: "https://...m3u8"` or escaped `https:\/\/...m3u8`.
   final normalized = html.replaceAll(r'\/', '/');
+  final jsUrlMatch = RegExp(
+    r'''["']?url["']?\s*[:=]\s*["'](https?://[^\s"'<>\\]+?(?:\.(?:m3u8|mp4|flv|webm)|/hls/|/m3u8)[^\s"'<>\\]*)["']''',
+    caseSensitive: false,
+  ).firstMatch(normalized);
+  if (jsUrlMatch != null) {
+    final raw = decodeHtmlEntities(jsUrlMatch.group(1)!);
+    if (isValidKazumiHttpUrl(raw)) {
+      return KazumiResolvedStream(
+        streamUrl: raw,
+        pageUrl: pageUrl,
+        httpHeaders: headers,
+      );
+    }
+  }
+
   final mediaMatch = RegExp(
     r'''https?://[^\s"'<>\\]+?\.(?:m3u8|mp4)(?:\?[^\s"'<>\\]*)?''',
     caseSensitive: false,
@@ -142,6 +169,79 @@ KazumiResolvedStream extractDirectVideoStreamFromHtml({
     httpHeaders: headers,
     needsWebviewSniff: true,
   );
+}
+
+/// Decodes common CMS/anime JS player config blocks such as
+/// `var player_aaaa = { "url": "...", "encrypt": 0|1|2 }`.
+String? _extractJsPlayerConfigUrl(String html, String pageUrl) {
+  final blockRe = RegExp(
+    r'(?:var|let|const)?\s*player_(?:aaaa|data|config)\s*=\s*(\{[\s\S]*?\})\s*(?:;|</script>|\n)',
+    caseSensitive: false,
+  );
+  for (final match in blockRe.allMatches(html)) {
+    final rawBlock = match.group(1);
+    if (rawBlock == null || rawBlock.isEmpty) continue;
+    String? rawUrl;
+    var encrypt = 0;
+
+    try {
+      final decoded = jsonDecode(rawBlock);
+      if (decoded is Map<String, dynamic>) {
+        rawUrl = decoded['url']?.toString();
+        final encVal = decoded['encrypt'];
+        encrypt = encVal is int
+            ? encVal
+            : int.tryParse(encVal?.toString() ?? '0') ?? 0;
+      }
+    } catch (_) {
+      final urlM = RegExp(
+        r'''["']url["']\s*:\s*["']([^"']+)["']''',
+      ).firstMatch(rawBlock);
+      final encM = RegExp(
+        r'''["']encrypt["']\s*:\s*["']?(\d+)["']?''',
+      ).firstMatch(rawBlock);
+      rawUrl = urlM?.group(1);
+      encrypt = int.tryParse(encM?.group(1) ?? '0') ?? 0;
+    }
+
+    if (rawUrl == null || rawUrl.trim().isEmpty) continue;
+    final candidate = _decodePlayerConfigUrl(rawUrl.trim(), encrypt);
+    if (candidate == null) continue;
+    final resolved = resolveKazumiUrl(pageUrl, candidate);
+    if (isValidKazumiHttpUrl(resolved)) {
+      return resolved;
+    }
+  }
+  return null;
+}
+
+String? _decodePlayerConfigUrl(String rawUrl, int encrypt) {
+  String unescapeJs(String input) {
+    final uReplaced = input.replaceAllMapped(
+      RegExp(r'%u([0-9a-fA-F]{4})'),
+      (m) => String.fromCharCode(int.parse(m.group(1)!, radix: 16)),
+    );
+    try {
+      return Uri.decodeComponent(uReplaced);
+    } catch (_) {
+      return uReplaced;
+    }
+  }
+
+  var candidate = rawUrl.replaceAll(r'\/', '/');
+  if (encrypt == 1) {
+    candidate = unescapeJs(candidate);
+  } else if (encrypt == 2) {
+    try {
+      final padded = base64.normalize(candidate.replaceAll(RegExp(r'\s+'), ''));
+      final b64Decoded = utf8.decode(base64.decode(padded), allowMalformed: true);
+      candidate = unescapeJs(b64Decoded);
+    } catch (_) {
+      return null;
+    }
+  }
+  candidate = decodeHtmlEntities(candidate.trim());
+  return candidate.isEmpty ? null : candidate;
 }
 
 /// Clean-room Kazumi rule execution engine (`search`, `fetchRoads`, `resolveEpisodeStream`).
@@ -288,24 +388,65 @@ class KazumiRuleEngine {
     );
     if (direct.isPlayable) return direct;
 
+    final originUri = Uri.tryParse(episodeUrl);
+    final visited = <String>{episodeUrl};
+    final nested = await _followIframes(
+      html: html,
+      currentUrl: episodeUrl,
+      originUri: originUri,
+      baseHeaders: headers,
+      remainingHops: 2,
+      visited: visited,
+    );
+    return nested ?? direct;
+  }
+
+  Future<KazumiResolvedStream?> _followIframes({
+    required String html,
+    required String currentUrl,
+    required Uri? originUri,
+    required Map<String, String> baseHeaders,
+    required int remainingHops,
+    required Set<String> visited,
+  }) async {
+    if (remainingHops <= 0) return null;
     final doc = parseKazumiHtml(html);
     for (final rawSrc in evaluateKazumiXPathStrings(doc, '//iframe/@src').take(2)) {
-      final iframeUrl = resolveKazumiUrl(episodeUrl, rawSrc);
-      if (!isValidKazumiHttpUrl(iframeUrl)) continue;
+      final iframeUrl = resolveKazumiUrl(currentUrl, rawSrc);
+      if (!isValidKazumiHttpUrl(iframeUrl) || !visited.add(iframeUrl)) {
+        continue;
+      }
+      // Enforce same-origin when following nested hops (> 1) to stay safe.
+      final iframeUri = Uri.tryParse(iframeUrl);
+      if (remainingHops < 2 &&
+          originUri != null &&
+          iframeUri != null &&
+          iframeUri.host != originUri.host) {
+        continue;
+      }
       try {
         final iframeHtml = await fetcher(
           iframeUrl,
-          headers: {...headers, 'Referer': episodeUrl},
+          headers: {...baseHeaders, 'Referer': currentUrl},
         );
-        final nested = extractDirectVideoStreamFromHtml(
+        final resolved = extractDirectVideoStreamFromHtml(
           html: iframeHtml,
           pageUrl: iframeUrl,
-          headers: {...headers, 'Referer': iframeUrl},
+          headers: {...baseHeaders, 'Referer': iframeUrl},
         );
-        if (nested.isPlayable) return nested;
+        if (resolved.isPlayable) return resolved;
+        final deeper = await _followIframes(
+          html: iframeHtml,
+          currentUrl: iframeUrl,
+          originUri: originUri,
+          baseHeaders: baseHeaders,
+          remainingHops: remainingHops - 1,
+          visited: visited,
+        );
+        if (deeper != null && deeper.isPlayable) return deeper;
       } catch (_) {}
     }
-    return direct;
+    return null;
   }
 
   Future<List<KazumiRuleModel>> fetchRulesFromUrl(String url) async {
