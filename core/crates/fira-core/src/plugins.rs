@@ -6,9 +6,10 @@
 
 use crate::FiraCore;
 use fira_plugin_host::{
-    decode_rule_import_bundle, encode_rule_share_code, verify_manifest_signature, Capability,
-    JsRuntime, Permissions, PluginManifest, PluginRuntime, RuleRuntime, RuleSpec, RuntimeKind,
-    WasmRuntime,
+    decode_rule_import_bundle, encode_rule_share_code, internet_archive_public_domain_rule_json,
+    is_kind_allowed_in_channel, is_manifest_allowed_in_channel, verify_manifest_signature,
+    Capability, DistributionChannel, JsRuntime, Permissions, PluginKind, PluginManifest,
+    PluginRuntime, RuleRuntime, RuleSpec, RuntimeKind, WasmRuntime,
 };
 use fira_types::{now_ms, CoreEvent, FiraError, LibraryScope, Result};
 use serde::{Deserialize, Serialize};
@@ -291,6 +292,47 @@ impl FiraCore {
             .unwrap_or_default();
         list.sort_by_key(|p| p.name.to_lowercase());
         list
+    }
+
+    /// 按分发渠道（开源直装 / 应用商店合规渠道）过滤列出可见的已安装插件（PRD 4.8）。
+    ///
+    /// 在 [`DistributionChannel::AppStore`] 模式下自动隐藏 `source`/`rule` 类插件及
+    /// `runtime == "rule"` 条目，保留 `metadata`/`subtitle`/`danmaku`/`scrobbler`/`theme`/`shader`。
+    pub fn list_plugins_for_channel(
+        &self,
+        channel: DistributionChannel,
+    ) -> Vec<InstalledPluginInfo> {
+        let mut list: Vec<InstalledPluginInfo> = self
+            .plugins
+            .plugins
+            .read()
+            .map(|m| {
+                m.values()
+                    .filter(|loaded| match PluginManifest::parse(&loaded.raw_manifest_json) {
+                        Ok(manifest) => is_manifest_allowed_in_channel(&manifest, channel),
+                        Err(_) => match channel {
+                            DistributionChannel::OpenSource => true,
+                            DistributionChannel::AppStore => {
+                                loaded.info.runtime != "rule"
+                                    && loaded.info.kinds.iter().all(|k| {
+                                        PluginKind::parse(k).is_none_or(|pk| {
+                                            is_kind_allowed_in_channel(pk, channel)
+                                        })
+                                    })
+                            }
+                        },
+                    })
+                    .map(|p| p.info.clone())
+                    .collect()
+            })
+            .unwrap_or_default();
+        list.sort_by_key(|p| p.name.to_lowercase());
+        list
+    }
+
+    /// 返回内置 100% 合规的公有领域示例规则 JSON（Internet Archive 公版经典电影，PRD 4.8）。
+    pub fn builtin_public_domain_rule_json(&self) -> &'static str {
+        internet_archive_public_domain_rule_json()
     }
 
     /// 从本地目录安装插件（需包含 `plugin.json` 及声明的入口文件）。

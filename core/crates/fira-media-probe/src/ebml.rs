@@ -2,10 +2,17 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-//! Matroska / WebM（EBML）头部轻量解析器。
+//! Matroska / WebM（EBML）容器解析器。
+//!
+//! 优先使用开源 `matroska-demuxer`（Zlib/MIT/Apache-2.0）完整解析 `Info`、`Tracks`、
+//! `Colour`（BT.2020 / PQ HDR10 / HLG / MasteringMetadata）与 `Chapters`，并补充扫描
+//! Matroska v4 Dolby Vision `BlockAdditionMapping`（`dvcC` / `dvvC`）。
+//! 当网络分片截断或文件缺少非关键必填字段导致严格解封装失败时，优雅回退至容错头部扫描器。
 
 use crate::{normalize_codec_name, promote_primary_video};
-use fira_types::{HdrFormat, MediaStreamInfo, StreamKind, VideoProbeInfo};
+use fira_types::{ChapterMark, HdrFormat, MediaStreamInfo, StreamKind, VideoProbeInfo};
+use matroska_demuxer::{MatroskaFile, TrackType, TransferCharacteristics};
+use std::io::Cursor;
 
 const ID_SEGMENT: u32 = 0x1853_8067;
 const ID_INFO: u32 = 0x1549_A966;
@@ -28,10 +35,166 @@ const ID_COLOUR: u32 = 0x55B0;
 const ID_TRANSFER_CHARACTERISTICS: u32 = 0x55BA;
 const ID_AUDIO: u32 = 0xE1;
 const ID_CHANNELS: u32 = 0x9F;
+const ID_BLOCK_ADDITION_MAPPING: u32 = 0x41E4;
+const ID_BLOCK_ADD_ID_TYPE: u32 = 0x41E7;
+const ID_CHAPTERS: u32 = 0x1043_A770;
+const ID_EDITION_ENTRY: u32 = 0x45B9;
+const ID_CHAPTER_ATOM: u32 = 0xB6;
+const ID_CHAPTER_TIME_START: u32 = 0x91;
+const ID_CHAPTER_TIME_END: u32 = 0x92;
+const ID_CHAPTER_DISPLAY: u32 = 0x80;
+const ID_CHAP_STRING: u32 = 0x85;
 const ID_CLUSTER: u32 = 0x1F43_B675;
+
+/// Dolby Vision `BlockAddIDType` 魔数（`dvcC` / `dvvC`）。
+const DVCC_ID: u64 = 0x6476_6343;
+const DVVC_ID: u64 = 0x6476_7643;
 
 /// 从文件头部字节切片解析 Matroska / WebM 信息。
 pub fn parse_ebml(buf: &[u8], ext_hint: &str) -> VideoProbeInfo {
+    let has_dv = scan_header_has_dolby_vision(buf);
+
+    if let Some(mut info) = parse_with_matroska_demuxer(buf, ext_hint) {
+        if has_dv {
+            info.hdr = HdrFormat::DolbyVision;
+        }
+        return info;
+    }
+
+    let mut info = parse_ebml_tolerant(buf, ext_hint);
+    if has_dv {
+        info.hdr = HdrFormat::DolbyVision;
+    }
+    info
+}
+
+fn parse_with_matroska_demuxer(buf: &[u8], ext_hint: &str) -> Option<VideoProbeInfo> {
+    let mkv = MatroskaFile::open(Cursor::new(buf)).ok()?;
+
+    let doc_type = mkv.ebml_header().doc_type().trim_end_matches('\0');
+    let container = if ext_hint == "webm" || doc_type == "webm" {
+        "webm".to_string()
+    } else {
+        "mkv".to_string()
+    };
+
+    let mut info = VideoProbeInfo {
+        container,
+        ..Default::default()
+    };
+
+    let ts_scale = mkv.info().timestamp_scale().get() as f64;
+    if let Some(d) = mkv.info().duration() {
+        let ns = d * ts_scale;
+        if ns.is_finite() && ns > 0.0 {
+            info.duration_ms = (ns / 1_000_000.0).round() as u64;
+        }
+    }
+
+    for track in mkv.tracks() {
+        let kind = match track.track_type() {
+            TrackType::Video => StreamKind::Video,
+            TrackType::Audio => StreamKind::Audio,
+            TrackType::Subtitle => StreamKind::Subtitle,
+            _ => continue,
+        };
+
+        let codec = normalize_codec_name(track.codec_id().trim_end_matches('\0'));
+        let language = track
+            .language_bcp47()
+            .or_else(|| track.language())
+            .map(|s| s.trim_end_matches('\0').trim())
+            .filter(|s| !s.is_empty() && *s != "und")
+            .map(ToString::to_string);
+        let title = track
+            .name()
+            .map(|s| s.trim_end_matches('\0').trim())
+            .filter(|s| !s.is_empty())
+            .map(ToString::to_string);
+
+        let (width, height, track_hdr) = if let Some(video) = track.video() {
+            let w = u32::try_from(video.pixel_width().get()).ok();
+            let h = u32::try_from(video.pixel_height().get()).ok();
+            let mut hdr = HdrFormat::Sdr;
+            if let Some(colour) = video.colour() {
+                match colour.transfer_characteristics() {
+                    Some(TransferCharacteristics::Bt2100) => hdr = HdrFormat::Hdr10,
+                    Some(TransferCharacteristics::Hlg) => hdr = HdrFormat::Hlg,
+                    _ => {}
+                }
+            }
+            (w, h, hdr)
+        } else {
+            (None, None, HdrFormat::Sdr)
+        };
+
+        let channels = track
+            .audio()
+            .and_then(|a| u16::try_from(a.channels().get()).ok());
+
+        let stream = MediaStreamInfo {
+            index: i32::try_from(track.track_number().get()).unwrap_or(0),
+            kind,
+            codec,
+            language,
+            title,
+            width,
+            height,
+            channels,
+            is_default: track.flag_default(),
+            is_forced: track.flag_forced(),
+            is_external: false,
+            external_path: None,
+        };
+
+        if kind == StreamKind::Video {
+            promote_primary_video(&mut info, &stream);
+            if track_hdr != HdrFormat::Sdr && info.hdr == HdrFormat::Sdr {
+                info.hdr = track_hdr;
+            }
+        }
+        info.streams.push(stream);
+    }
+
+    if let Some(editions) = mkv.chapters() {
+        if let Some(edition) = editions.first() {
+            for atom in edition.chapter_atoms() {
+                let title = atom
+                    .displays()
+                    .first()
+                    .map(|d| d.string().trim_end_matches('\0').trim().to_string())
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or_else(|| format!("Chapter {}", info.chapters.len() + 1));
+                let start_ms = atom.time_start() / 1_000_000;
+                let end_ms = atom.time_end().map(|ns| ns / 1_000_000);
+                info.chapters.push(ChapterMark {
+                    title,
+                    start_ms,
+                    end_ms,
+                });
+            }
+        }
+    }
+
+    (!info.streams.is_empty() || info.duration_ms > 0).then_some(info)
+}
+
+/// 快速检查 Matroska 头部（Cluster 之前）是否包含 Dolby Vision `dvcC` / `dvvC` 映射。
+fn scan_header_has_dolby_vision(buf: &[u8]) -> bool {
+    let limit = find_cluster_offset(buf).unwrap_or(buf.len());
+    let header = &buf[..limit];
+    header
+        .windows(4)
+        .any(|w| w == b"dvcC" || w == b"dvvC" || w == b"DOVI")
+}
+
+fn find_cluster_offset(buf: &[u8]) -> Option<usize> {
+    buf.windows(4)
+        .position(|w| w == [0x1F, 0x43, 0xB6, 0x75])
+}
+
+/// 容错 EBML 头部扫描器：在网络分片截断或非严格 MKV 文件上兜底解析 Info / Tracks / Chapters。
+fn parse_ebml_tolerant(buf: &[u8], ext_hint: &str) -> VideoProbeInfo {
     let mut info = VideoProbeInfo {
         container: if ext_hint == "webm" {
             "webm".to_string()
@@ -45,7 +208,6 @@ pub fn parse_ebml(buf: &[u8], ext_hint: &str) -> VideoProbeInfo {
     let mut timestamp_scale: u64 = 1_000_000;
     let mut raw_duration: Option<f64> = None;
 
-    // 顶层扫描：跳过 EBML 头，进入 Segment 内部解析 Info 与 Tracks，遇到 Cluster 立即停止。
     while let Some((id, size, body_start)) = read_element(buf, pos) {
         let body_end = body_start.saturating_add(size).min(buf.len());
         if id == ID_SEGMENT {
@@ -95,6 +257,7 @@ fn parse_segment(
         match id {
             ID_INFO => parse_info(&buf[body_start..body_end], timestamp_scale, raw_duration),
             ID_TRACKS => parse_tracks(&buf[body_start..body_end], info),
+            ID_CHAPTERS => parse_chapters(&buf[body_start..body_end], &mut info.chapters),
             _ => {}
         }
         if body_end <= pos {
@@ -143,7 +306,9 @@ fn parse_tracks(buf: &[u8], info: &mut VideoProbeInfo) {
             if let Some((stream, hdr)) = parse_track_entry(&buf[body_start..body_end]) {
                 if stream.kind == StreamKind::Video {
                     promote_primary_video(info, &stream);
-                    if hdr != HdrFormat::Sdr && info.hdr == HdrFormat::Sdr {
+                    if hdr == HdrFormat::DolbyVision
+                        || (hdr != HdrFormat::Sdr && info.hdr == HdrFormat::Sdr)
+                    {
                         info.hdr = hdr;
                     }
                 }
@@ -226,6 +391,9 @@ fn parse_track_entry(buf: &[u8]) -> Option<(MediaStreamInfo, HdrFormat)> {
             }
             ID_VIDEO => parse_video_block(payload, &mut width, &mut height, &mut hdr),
             ID_AUDIO => parse_audio_block(payload, &mut channels),
+            ID_BLOCK_ADDITION_MAPPING if parse_block_addition_is_dv(payload) => {
+                hdr = HdrFormat::DolbyVision;
+            }
             _ => {}
         }
         if body_end <= pos {
@@ -252,6 +420,28 @@ fn parse_track_entry(buf: &[u8]) -> Option<(MediaStreamInfo, HdrFormat)> {
         },
         hdr,
     ))
+}
+
+fn parse_block_addition_is_dv(buf: &[u8]) -> bool {
+    let mut pos = 0;
+    while pos < buf.len() {
+        let Some((id, size, body_start)) = read_element(buf, pos) else {
+            break;
+        };
+        let body_end = body_start.saturating_add(size).min(buf.len());
+        if id == ID_BLOCK_ADD_ID_TYPE {
+            if let Some(val) = read_uint(&buf[body_start..body_end]) {
+                if val == DVCC_ID || val == DVVC_ID {
+                    return true;
+                }
+            }
+        }
+        if body_end <= pos {
+            break;
+        }
+        pos = body_end;
+    }
+    false
 }
 
 fn parse_video_block(
@@ -288,7 +478,7 @@ fn parse_colour_block(buf: &[u8], hdr: &mut HdrFormat) {
         };
         let body_end = body_start.saturating_add(size).min(buf.len());
         let payload = &buf[body_start..body_end];
-        if id == ID_TRANSFER_CHARACTERISTICS {
+        if id == ID_TRANSFER_CHARACTERISTICS && *hdr != HdrFormat::DolbyVision {
             match read_uint(payload) {
                 Some(16) => *hdr = HdrFormat::Hdr10,
                 Some(18) => *hdr = HdrFormat::Hlg,
@@ -317,6 +507,97 @@ fn parse_audio_block(buf: &[u8], channels: &mut Option<u16>) {
         }
         pos = body_end;
     }
+}
+
+fn parse_chapters(buf: &[u8], out: &mut Vec<ChapterMark>) {
+    let mut pos = 0;
+    while pos < buf.len() {
+        let Some((id, size, body_start)) = read_element(buf, pos) else {
+            break;
+        };
+        let body_end = body_start.saturating_add(size).min(buf.len());
+        if id == ID_EDITION_ENTRY {
+            parse_edition_entry(&buf[body_start..body_end], out);
+            break;
+        }
+        if body_end <= pos {
+            break;
+        }
+        pos = body_end;
+    }
+}
+
+fn parse_edition_entry(buf: &[u8], out: &mut Vec<ChapterMark>) {
+    let mut pos = 0;
+    while pos < buf.len() {
+        let Some((id, size, body_start)) = read_element(buf, pos) else {
+            break;
+        };
+        let body_end = body_start.saturating_add(size).min(buf.len());
+        if id == ID_CHAPTER_ATOM {
+            if let Some(mark) = parse_chapter_atom(&buf[body_start..body_end], out.len() + 1) {
+                out.push(mark);
+            }
+        }
+        if body_end <= pos {
+            break;
+        }
+        pos = body_end;
+    }
+}
+
+fn parse_chapter_atom(buf: &[u8], fallback_idx: usize) -> Option<ChapterMark> {
+    let mut pos = 0;
+    let mut start_ns: Option<u64> = None;
+    let mut end_ns: Option<u64> = None;
+    let mut title: Option<String> = None;
+    while pos < buf.len() {
+        let Some((id, size, body_start)) = read_element(buf, pos) else {
+            break;
+        };
+        let body_end = body_start.saturating_add(size).min(buf.len());
+        let payload = &buf[body_start..body_end];
+        match id {
+            ID_CHAPTER_TIME_START => start_ns = read_uint(payload),
+            ID_CHAPTER_TIME_END => end_ns = read_uint(payload),
+            ID_CHAPTER_DISPLAY if title.is_none() => {
+                title = parse_chapter_display(payload);
+            }
+            _ => {}
+        }
+        if body_end <= pos {
+            break;
+        }
+        pos = body_end;
+    }
+    Some(ChapterMark {
+        title: title.unwrap_or_else(|| format!("Chapter {fallback_idx}")),
+        start_ms: start_ns? / 1_000_000,
+        end_ms: end_ns.map(|ns| ns / 1_000_000),
+    })
+}
+
+fn parse_chapter_display(buf: &[u8]) -> Option<String> {
+    let mut pos = 0;
+    while pos < buf.len() {
+        let Some((id, size, body_start)) = read_element(buf, pos) else {
+            break;
+        };
+        let body_end = body_start.saturating_add(size).min(buf.len());
+        if id == ID_CHAP_STRING {
+            if let Ok(s) = std::str::from_utf8(&buf[body_start..body_end]) {
+                let trimmed = s.trim_end_matches('\0').trim();
+                if !trimmed.is_empty() {
+                    return Some(trimmed.to_string());
+                }
+            }
+        }
+        if body_end <= pos {
+            break;
+        }
+        pos = body_end;
+    }
+    None
 }
 
 fn read_element(buf: &[u8], pos: usize) -> Option<(u32, usize, usize)> {
@@ -407,12 +688,22 @@ pub(crate) mod tests {
         out
     }
 
+    fn standard_ebml_header() -> Vec<u8> {
+        let mut hdr_body = Vec::new();
+        hdr_body.extend(elem(&[0x42, 0x82], b"matroska"));
+        hdr_body.extend(elem(&[0x42, 0x87], &[4]));
+        hdr_body.extend(elem(&[0x42, 0x85], &[2]));
+        elem(&[0x1A, 0x45, 0xDF, 0xA3], &hdr_body)
+    }
+
     pub(crate) fn build_sample_mkv() -> Vec<u8> {
-        let ebml_hdr = elem(&[0x1A, 0x45, 0xDF, 0xA3], &[]);
+        let ebml_hdr = standard_ebml_header();
 
         let mut info_body = Vec::new();
         info_body.extend(elem(&[0x2A, 0xD7, 0xB1], &1_000_000u32.to_be_bytes()));
         info_body.extend(elem(&[0x44, 0x89], &120_000.0f64.to_be_bytes()));
+        info_body.extend(elem(&[0x4D, 0x80], b"FiraTestMuxer"));
+        info_body.extend(elem(&[0x57, 0x41], b"FiraTestWriter"));
         let info = elem(&[0x15, 0x49, 0xA9, 0x66], &info_body);
 
         let colour = elem(&[0x55, 0xB0], &elem(&[0x55, 0xBA], &[16]));
@@ -423,12 +714,14 @@ pub(crate) mod tests {
 
         let mut t1 = Vec::new();
         t1.extend(elem(&[0xD7], &[1]));
+        t1.extend(elem(&[0x73, 0xC5], &[101]));
         t1.extend(elem(&[0x83], &[1]));
         t1.extend(elem(&[0x86], b"V_MPEGH/ISO/HEVC"));
         t1.extend(elem(&[0xE0], &video_block));
 
         let mut t2 = Vec::new();
         t2.extend(elem(&[0xD7], &[2]));
+        t2.extend(elem(&[0x73, 0xC5], &[102]));
         t2.extend(elem(&[0x83], &[2]));
         t2.extend(elem(&[0x86], b"A_FLAC"));
         t2.extend(elem(&[0x22, 0xB5, 0x9C], b"jpn"));
@@ -436,6 +729,7 @@ pub(crate) mod tests {
 
         let mut t3 = Vec::new();
         t3.extend(elem(&[0xD7], &[3]));
+        t3.extend(elem(&[0x73, 0xC5], &[103]));
         t3.extend(elem(&[0x83], &[17]));
         t3.extend(elem(&[0x86], b"S_TEXT/ASS"));
         t3.extend(elem(&[0x22, 0xB5, 0x9C], b"chi"));
@@ -447,13 +741,64 @@ pub(crate) mod tests {
         tracks_body.extend(elem(&[0xAE], &t3));
         let tracks = elem(&[0x16, 0x54, 0xAE, 0x6B], &tracks_body);
 
+        // Chapters: Opening (0s) + Episode (90s)
+        let mut ch1 = Vec::new();
+        ch1.extend(elem(&[0x73, 0xC4], &[1]));
+        ch1.extend(elem(&[0x91], &0u64.to_be_bytes()));
+        ch1.extend(elem(&[0x92], &(90_000_000_000u64).to_be_bytes()));
+        ch1.extend(elem(&[0x80], &elem(&[0x85], b"Opening")));
+
+        let mut ch2 = Vec::new();
+        ch2.extend(elem(&[0x73, 0xC4], &[2]));
+        ch2.extend(elem(&[0x91], &(90_000_000_000u64).to_be_bytes()));
+        ch2.extend(elem(&[0x80], &elem(&[0x85], b"Episode")));
+
+        let mut ed_body = Vec::new();
+        ed_body.extend(elem(&[0xB6], &ch1));
+        ed_body.extend(elem(&[0xB6], &ch2));
+        let chapters = elem(&[0x10, 0x43, 0xA7, 0x70], &elem(&[0x45, 0xB9], &ed_body));
+
         let mut seg_body = Vec::new();
         seg_body.extend(info);
         seg_body.extend(tracks);
+        seg_body.extend(chapters);
         let seg = elem(&[0x18, 0x53, 0x80, 0x67], &seg_body);
 
         let mut out = ebml_hdr;
         out.extend(seg);
+        out
+    }
+
+    pub(crate) fn build_sample_dv_mkv() -> Vec<u8> {
+        let ebml_hdr = standard_ebml_header();
+
+        let mut info_body = Vec::new();
+        info_body.extend(elem(&[0x2A, 0xD7, 0xB1], &1_000_000u32.to_be_bytes()));
+        info_body.extend(elem(&[0x44, 0x89], &60_000.0f64.to_be_bytes()));
+        info_body.extend(elem(&[0x4D, 0x80], b"mkvmerge"));
+        info_body.extend(elem(&[0x57, 0x41], b"libebml"));
+        let info = elem(&[0x15, 0x49, 0xA9, 0x66], &info_body);
+
+        let mut video_block = Vec::new();
+        video_block.extend(elem(&[0xB0], &3840u16.to_be_bytes()));
+        video_block.extend(elem(&[0xBA], &2160u16.to_be_bytes()));
+
+        let bam = elem(&[0x41, 0xE4], &elem(&[0x41, 0xE7], b"dvvC"));
+        let mut t1 = Vec::new();
+        t1.extend(elem(&[0xD7], &[1]));
+        t1.extend(elem(&[0x73, 0xC5], &[201]));
+        t1.extend(elem(&[0x83], &[1]));
+        t1.extend(elem(&[0x86], b"V_MPEGH/ISO/HEVC"));
+        t1.extend(elem(&[0xE0], &video_block));
+        t1.extend(bam);
+
+        let tracks = elem(&[0x16, 0x54, 0xAE, 0x6B], &elem(&[0xAE], &t1));
+        let mut seg_body = Vec::new();
+        seg_body.extend(info);
+        seg_body.extend(tracks);
+
+        let mut out = ebml_hdr;
+        out.extend(elem(&[0x18, 0x53, 0x80, 0x67], &seg_body));
         out
     }
 }

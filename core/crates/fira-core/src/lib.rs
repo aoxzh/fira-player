@@ -8,23 +8,40 @@ pub mod cast;
 pub mod connect;
 pub mod discovery;
 pub mod enrich;
+pub mod kazumi;
 pub mod media_server;
 pub mod network;
 pub mod offline;
 pub mod plugins;
 pub mod source_browse;
 pub mod stream_proxy;
+pub mod subtitles_danmaku;
 pub mod sync_engine;
 
 pub use discovery::{DiscoveredKind, DiscoveredService, DiscoveryProtocol};
-pub use enrich::{EnrichConfigStatus, EnrichRunStats, CRED_BANGUMI_TOKEN, CRED_TMDB_API_KEY};
-pub use fira_library::{
-    CollectionSummary, DuplicateVideoEntry, DuplicateVideoGroup, EnrichApplyPayload,
-    EnrichCandidateInput, EnrichCandidateRecord, HealthIssueItem, HealthIssueKind, HealthSummary,
-    IngestStats, Library, MediaItemDetail, OfflineDownloadRecord, OfflineStatus,
-    SmartCollectionRules, SourceRecord, ViewingStats,
+pub use enrich::{
+    parse_bangumi_subject_genres_and_credits, parse_tmdb_detail_genres_and_credits,
+    EnrichConfigStatus, EnrichRunStats, CRED_BANGUMI_TOKEN, CRED_TMDB_API_KEY,
 };
-pub use fira_vfs::ShareInfo;
+pub use fira_library::{
+    CachedSubtitleTranslation, CollectionSummary, CreditInput, CreditRole, DuplicateVideoEntry,
+    DuplicateVideoGroup, EnrichApplyPayload, EnrichCandidateInput, EnrichCandidateRecord,
+    GenreCount, HealthIssueItem, HealthIssueKind, HealthSummary, IngestStats, IntroSegmentInput,
+    IntroSegmentKind, IntroSegmentRecord, ItemCredit, Library, LibraryFilter, LibraryKindFilter,
+    LibrarySortBy, MediaItemDetail, MediaVersionEntry, OfflineDownloadRecord, OfflineStatus,
+    PersonCreditItem, PersonDetail, SmartCollectionRules, SourceRecord, ViewingStats,
+    WatchedStateFilter,
+};
+pub use fira_media_probe::trickplay::{
+    BifFrameEntry, BifHeader, BifIndex, TrickplaySheet, TrickplaySpriteCue,
+};
+pub use fira_plugin_host::{
+    internet_archive_public_domain_rule_json, DistributionChannel, KazumiEpisode, KazumiRoad,
+    KazumiRule, KazumiRuleIndexEntry, KazumiSearchItem,
+};
+pub use fira_vfs::{DlnaBrowseItem, DlnaBrowsePage, DlnaMediaServer, ShareInfo};
+pub use kazumi::{KazumiPlaybackResolution, KazumiRuleSearchGroup, StoredKazumiRule};
+pub use media_server::{NegotiatedPlaybackStream, StreamDeliveryMode};
 pub use network::{
     evaluate_network_away, order_addresses_for_network, NetworkEnvironment, NetworkStatus,
     SETTING_HOME_SSIDS, SETTING_MANUAL_AWAY,
@@ -33,6 +50,11 @@ pub use offline::{OfflineStorageSummary, DEFAULT_OFFLINE_QUOTA_MB, SETTING_OFFLI
 pub use plugins::InstalledPluginInfo;
 pub use source_browse::{SourceListing, SourceVideoEntry};
 pub use stream_proxy::LoopbackStreamProxy;
+pub use subtitles_danmaku::{
+    BilingualTranslationOutcome, BilingualTranslationRequest, DanmakuFetchResult, LoadedTrickplay,
+    NfoWriteReport, OnlineSubtitleDownloadResult, CRED_AI_TRANSLATOR_API_KEY,
+    CRED_DANDANPLAY_APP_ID, CRED_DANDANPLAY_APP_SECRET, CRED_OPENSUBTITLES_API_KEY,
+};
 pub use sync_engine::{SyncConfig, SyncConfigureInput, SyncReport};
 
 use fira_enrich::{ArtworkCache, ArtworkKind};
@@ -77,6 +99,7 @@ pub struct FiraCore {
     pub(crate) cast: Arc<cast::CastHub>,
     pub(crate) offline: Arc<offline::OfflineHub>,
     pub(crate) plugins: Arc<plugins::PluginHub>,
+    pub(crate) kazumi: Arc<kazumi::KazumiHub>,
 }
 
 impl FiraCore {
@@ -109,6 +132,9 @@ impl FiraCore {
             .is_some_and(|v| v == "true");
 
         let plugins_hub = Arc::new(plugins::PluginHub::load_from_dir(&data_dir.join("plugins")));
+        let kazumi_hub = Arc::new(kazumi::KazumiHub::load_from_dir(
+            &data_dir.join("kazumi_rules"),
+        ));
         Ok(Self {
             data_dir,
             library,
@@ -122,6 +148,7 @@ impl FiraCore {
             cast: Arc::new(cast::CastHub::new()),
             offline: Arc::new(offline::OfflineHub::default()),
             plugins: plugins_hub,
+            kazumi: kazumi_hub,
         })
     }
 
@@ -148,6 +175,108 @@ impl FiraCore {
     /// 局域网自动发现 NAS（mDNS / WS-Discovery / SSDP，复用自 `moonmusic`）。
     pub async fn discover_lan(&self, timeout_ms: u64) -> Vec<DiscoveredService> {
         discovery::discover(Duration::from_millis(timeout_ms)).await
+    }
+
+    // -----------------------------------------------------------------------
+    // 演职员、类型标签、多维筛选与多版本聚合（LIB-08 / LIB-06 / SRC-09）
+    // -----------------------------------------------------------------------
+
+    /// 列出指定影片的全部演职员关联（`LIB-08`）。
+    pub async fn list_item_credits(&self, item_id: MediaItemId) -> Result<Vec<ItemCredit>> {
+        self.library.list_item_credits(item_id).await
+    }
+
+    /// 写入或覆盖指定影片的演职员关联（`LIB-08`）。
+    pub async fn upsert_item_credits(
+        &self,
+        item_id: MediaItemId,
+        credits: Vec<CreditInput>,
+    ) -> Result<Vec<ItemCredit>> {
+        self.library.upsert_item_credits(item_id, credits).await
+    }
+
+    /// 查询演职员完整资料及其在本地片库参演/主创的全部电影与剧集（`LIB-08`）。
+    pub async fn get_person_detail(&self, person_id: i64) -> Result<PersonDetail> {
+        self.library.get_person_detail(person_id).await
+    }
+
+    /// 按姓名规范化查找演职员主键 ID（`LIB-08`）。
+    pub async fn find_person_by_name(&self, name: &str) -> Result<Option<i64>> {
+        self.library.find_person_by_name(name).await
+    }
+
+    /// 列出资料库中全部类型标签及各自关联的顶层影片数量（`LIB-06`）。
+    pub async fn list_genres(&self) -> Result<Vec<GenreCount>> {
+        self.library.list_genres().await
+    }
+
+    /// 写入或更新指定影片的类型标签（`LIB-06`）。
+    pub async fn upsert_item_genres(
+        &self,
+        item_id: MediaItemId,
+        genres: Vec<String>,
+    ) -> Result<Vec<String>> {
+        self.library.upsert_item_genres(item_id, genres).await
+    }
+
+    /// 按分类（含独立番剧视图）、类型、年份、HDR、4K/分辨率、观看状态与排序条件多维筛选资料库（`LIB-06`）。
+    pub async fn list_items_filtered(
+        &self,
+        filter: LibraryFilter,
+    ) -> Result<Vec<MediaItemSummary>> {
+        self.library.list_items_filtered(filter).await
+    }
+
+    /// 列出同一影片跨本机 / NAS / 媒体服务器聚合的全部可用媒体版本（`SRC-09`）。
+    pub async fn list_item_versions(
+        &self,
+        item_id: MediaItemId,
+    ) -> Result<Vec<MediaVersionEntry>> {
+        self.library.list_item_versions(item_id).await
+    }
+
+    /// 按本地/局域网优先或画质优先策略为多版本影片智能选择最佳播放版本（`SRC-09`）。
+    pub async fn select_best_version(
+        &self,
+        item_id: MediaItemId,
+        prefer_local: bool,
+    ) -> Result<Option<MediaVersionEntry>> {
+        self.library.select_best_version(item_id, prefer_local).await
+    }
+
+    // -----------------------------------------------------------------------
+    // DLNA / UPnP MediaServer 浏览（SRC-07）
+    // -----------------------------------------------------------------------
+
+    /// 拉取并解析 UPnP DLNA MediaServer 设备描述 XML（提取 `ContentDirectory:1` 控制端点）。
+    pub async fn inspect_dlna_media_server(
+        &self,
+        description_url: &str,
+    ) -> Result<DlnaMediaServer> {
+        let client = fira_vfs::dlna::DlnaBrowserClient::new()?;
+        tokio::time::timeout(
+            REMOTE_OP_TIMEOUT,
+            client.fetch_device_description(description_url),
+        )
+        .await
+        .map_err(|_| FiraError::new(ErrorCode::Network, "dlna inspect timed out"))?
+    }
+
+    /// 浏览 DLNA MediaServer `ContentDirectory:1` 指定容器的子目录与视频列表（根容器通常为 `"0"`）。
+    pub async fn browse_dlna_media_server(
+        &self,
+        control_url: &str,
+        object_id: &str,
+        start: u32,
+        count: u32,
+    ) -> Result<DlnaBrowsePage> {
+        let client = fira_vfs::dlna::DlnaBrowserClient::new()?;
+        tokio::time::timeout(
+            REMOTE_OP_TIMEOUT,
+            client.browse_children(control_url, object_id, start, count),
+        )
+        .await
+        .map_err(|_| FiraError::new(ErrorCode::Network, "dlna browse timed out"))?
     }
 
     /// 当前是否处于「外出网络」状态（影响多地址故障转移优先级）。
@@ -817,6 +946,7 @@ impl FiraCore {
                 let size_bytes = std::fs::metadata(&cached.local_path)
                     .map(|m| m.len())
                     .unwrap_or(cached.bytes_done);
+                let bundled_subs = self.list_offline_bundled_subtitles(detail.summary.id);
                 return Ok(PlaybackTarget {
                     item_id: detail.summary.id,
                     item_uid: detail.summary.uid.0,
@@ -828,7 +958,7 @@ impl FiraCore {
                     size_bytes,
                     resume_position_ms: detail.summary.position_ms,
                     duration_ms: detail.summary.duration_ms,
-                    external_subtitles: Vec::new(),
+                    external_subtitles: bundled_subs,
                 });
             }
         }
@@ -972,15 +1102,62 @@ impl FiraCore {
                     });
                 }
             }
-            (full, false, subs)
+            if is_strm_path(&rel_path) {
+                if let Ok(raw) = std::fs::read_to_string(&full) {
+                    if let Some(target_url) = parse_strm_target(&raw) {
+                        if target_url.starts_with("http://") || target_url.starts_with("https://") {
+                            let proxied = self
+                                .proxy
+                                .register_upstream_video(
+                                    target_url,
+                                    Vec::new(),
+                                    None,
+                                    Some(strm_proxy_filename(&rel_path)),
+                                )
+                                .await?;
+                            (proxied, true, subs)
+                        } else {
+                            (target_url, false, subs)
+                        }
+                    } else {
+                        (full, false, subs)
+                    }
+                } else {
+                    (full, false, subs)
+                }
+            } else {
+                (full, false, subs)
+            }
         } else {
             let vfs = self.vfs_for_source(&source.config)?;
             let vpath = VfsPath::parse(&rel_path)
                 .ok_or_else(|| FiraError::invalid("invalid media relative path"))?;
-            let stream_url = self
-                .proxy
-                .register_video(vfs.clone(), vpath, Some(detail.file_size))
-                .await?;
+            let stream_url = if is_strm_path(&rel_path) {
+                let bytes = vfs.read_range(&vpath, 0..4096).await?;
+                let text = String::from_utf8_lossy(&bytes);
+                if let Some(target_url) = parse_strm_target(&text) {
+                    if target_url.starts_with("http://") || target_url.starts_with("https://") {
+                        self.proxy
+                            .register_upstream_video(
+                                target_url,
+                                Vec::new(),
+                                None,
+                                Some(strm_proxy_filename(&rel_path)),
+                            )
+                            .await?
+                    } else {
+                        target_url
+                    }
+                } else {
+                    self.proxy
+                        .register_video(vfs.clone(), vpath, Some(detail.file_size))
+                        .await?
+                }
+            } else {
+                self.proxy
+                    .register_video(vfs.clone(), vpath, Some(detail.file_size))
+                    .await?
+            };
             let mut subs = Vec::new();
             for s in detail.streams.iter().filter(|s| s.is_external) {
                 if let Some(ref sp) = s.external_path {
@@ -1023,6 +1200,77 @@ impl FiraCore {
             duration_ms: detail.summary.duration_ms,
             external_subtitles,
         })
+    }
+
+    /// 保存本地观影进度，并在条目来自 Jellyfin / Emby 媒体服务器时后台双向回写进度。
+    pub async fn save_watch_progress(&self, progress: WatchProgress) -> Result<()> {
+        let uid = progress.item_uid.clone();
+        let pos_ms = progress.position_ms;
+        let dur_ms = progress.duration_ms;
+        let is_watched = progress.is_watched
+            || (dur_ms > 0 && (pos_ms as f64 / dur_ms as f64) >= 0.90);
+
+        self.library.save_watch_progress(progress).await?;
+
+        if let Ok(Some((source_id, remote_item_id))) =
+            self.library.find_media_file_link_by_uid(uid).await
+        {
+            if let Ok(source) = self.library.get_source(source_id).await {
+                if matches!(source.config.kind, SourceKind::Jellyfin | SourceKind::Emby) {
+                    if let (Ok(base_url), Some(token)) = (
+                        media_server::server_base_url(&source.config),
+                        self.resolve_password(&source.config, None)
+                            .filter(|t| !t.trim().is_empty()),
+                    ) {
+                        let kind = source.config.kind;
+                        tokio::spawn(async move {
+                            if let Err(err) = media_server::jellyfin_report_progress(
+                                kind,
+                                &base_url,
+                                &token,
+                                &remote_item_id,
+                                pos_ms,
+                                is_watched,
+                            )
+                            .await
+                            {
+                                tracing::debug!(
+                                    target: "fira_core::media_server",
+                                    error = %err,
+                                    "jellyfin progress write-back skipped"
+                                );
+                            }
+                        });
+                    }
+                } else if source.config.kind == SourceKind::Plex {
+                    if let (Ok(base_url), Some(token)) = (
+                        media_server::server_base_url(&source.config),
+                        self.resolve_password(&source.config, None)
+                            .filter(|t| !t.trim().is_empty()),
+                    ) {
+                        tokio::spawn(async move {
+                            if let Err(err) = media_server::plex_report_progress(
+                                &base_url,
+                                &token,
+                                &remote_item_id,
+                                pos_ms,
+                                dur_ms,
+                                is_watched,
+                            )
+                            .await
+                            {
+                                tracing::debug!(
+                                    target: "fira_core::media_server",
+                                    error = %err,
+                                    "plex progress write-back skipped"
+                                );
+                            }
+                        });
+                    }
+                }
+            }
+        }
+        Ok(())
     }
 
     async fn prepare_sidecar_artwork(
@@ -1110,7 +1358,7 @@ impl FiraCore {
         resolved
     }
 
-    fn resolve_password(
+    pub(crate) fn resolve_password(
         &self,
         config: &SourceConfig,
         ephemeral_password: Option<String>,
@@ -1124,7 +1372,7 @@ impl FiraCore {
         }
     }
 
-    fn vfs_for_source(&self, config: &SourceConfig) -> Result<Arc<dyn Vfs>> {
+    pub(crate) fn vfs_for_source(&self, config: &SourceConfig) -> Result<Arc<dyn Vfs>> {
         if let Some(id) = config.id {
             if let Ok(cache) = self.vfs_cache.read() {
                 if let Some(existing) = cache.get(&id) {
@@ -1158,6 +1406,35 @@ fn is_media_server(kind: SourceKind) -> bool {
         kind,
         SourceKind::Jellyfin | SourceKind::Emby | SourceKind::Plex
     )
+}
+
+fn is_strm_path(path: &str) -> bool {
+    path.trim().to_ascii_lowercase().ends_with(".strm")
+}
+
+/// 从 `.strm` 快捷方式文件文本中提取首个有效的直链 URL 或目标路径。
+pub(crate) fn parse_strm_target(content: &str) -> Option<String> {
+    for raw_line in content.lines() {
+        let line = raw_line.trim().trim_start_matches('\u{feff}');
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        return Some(line.to_string());
+    }
+    None
+}
+
+fn strm_proxy_filename(rel_path: &str) -> String {
+    let base = rel_path.rsplit(['/', '\\']).next().unwrap_or("stream.mkv");
+    let stem = base
+        .strip_suffix(".strm")
+        .or_else(|| base.strip_suffix(".STRM"))
+        .unwrap_or(base);
+    if stem.contains('.') {
+        stem.to_string()
+    } else {
+        format!("{stem}.mkv")
+    }
 }
 
 fn validate_source_config(config: &SourceConfig) -> Result<()> {
@@ -1229,7 +1506,7 @@ async fn cache_remote_sidecar(
     }
 }
 
-fn join_local_path(base: &str, rel: &str) -> String {
+pub(crate) fn join_local_path(base: &str, rel: &str) -> String {
     let mut path = PathBuf::from(base);
     for seg in rel.split('/').filter(|s| !s.is_empty()) {
         path.push(seg);

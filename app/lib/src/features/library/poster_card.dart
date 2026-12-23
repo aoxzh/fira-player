@@ -19,10 +19,11 @@ class PosterCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final colors = context.firaColors;
     final textTheme = Theme.of(context).textTheme;
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(FiraRadius.posterGrid),
-      child: Column(
+    return RepaintBoundary(
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(FiraRadius.posterGrid),
+        child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Expanded(
@@ -89,6 +90,7 @@ class PosterCard extends StatelessWidget {
           ),
         ],
       ),
+      ),
     );
   }
 
@@ -119,9 +121,10 @@ class ContinueWatchingCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final colors = context.firaColors;
     final textTheme = Theme.of(context).textTheme;
-    return SizedBox(
-      width: FiraSizes.stillCardWidth,
-      child: InkWell(
+    return RepaintBoundary(
+      child: SizedBox(
+        width: FiraSizes.stillCardWidth,
+        child: InkWell(
         onTap: onTap,
         borderRadius: BorderRadius.circular(FiraRadius.stillCard),
         child: Column(
@@ -186,6 +189,7 @@ class ContinueWatchingCard extends StatelessWidget {
           ],
         ),
       ),
+      ),
     );
   }
 }
@@ -201,13 +205,21 @@ class _PosterArtwork extends StatelessWidget {
     final path = preferBackdrop
         ? (item.backdropPath ?? item.posterPath)
         : (item.posterPath ?? item.backdropPath);
-    if (path != null && path.isNotEmpty && File(path).existsSync()) {
+    if (path != null && path.isNotEmpty) {
+      // 严禁在 build() 中同步调用 File.existsSync() 造成滚动掉帧，交由 Image.file 异步解码并兜底占位。
       return Image.file(
         File(path),
         fit: BoxFit.cover,
         cacheWidth: preferBackdrop ? 640 : 400,
+        gaplessPlayback: true,
+        filterQuality: FilterQuality.medium,
+        errorBuilder: (_, _, _) => _buildPlaceholder(),
       );
     }
+    return _buildPlaceholder();
+  }
+
+  Widget _buildPlaceholder() {
 
     // 确定性焰夜渐变海报占位（按片名哈希生成层次感，避免枯燥灰块）
     final hash = item.title.hashCode.abs();

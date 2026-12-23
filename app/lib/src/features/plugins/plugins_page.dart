@@ -9,6 +9,7 @@ import '../../bridge/fira_core_service.dart';
 import '../../l10n/generated/app_localizations.dart';
 import '../../theme/theme.dart';
 import '../../widgets/tech_badge.dart';
+import '../anime/kazumi_rules_sheet.dart';
 
 class PluginsPage extends ConsumerStatefulWidget {
   const PluginsPage({super.key});
@@ -98,6 +99,11 @@ class _PluginsPageState extends ConsumerState<PluginsPage> {
       appBar: AppBar(
         title: Text(l10n.pluginsTitle),
         actions: [
+          TextButton.icon(
+            onPressed: _busy ? null : () => showKazumiRulesSheet(context),
+            icon: const Icon(Icons.live_tv_rounded, size: 18),
+            label: Text(l10n.animeManageRules),
+          ),
           TextButton.icon(
             onPressed: _busy ? null : _importRule,
             icon: const Icon(Icons.code_rounded, size: 18),

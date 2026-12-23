@@ -1,0 +1,460 @@
+// 影视详情页子分区：剧情简介、演职员头像条（LIB-08）、分季单集网格与媒体轨道明细。
+
+import 'package:material_ui/material_ui.dart';
+
+import '../../bridge/fira_core_service.dart';
+import '../../l10n/generated/app_localizations.dart';
+import '../../theme/theme.dart';
+import '../../widgets/tech_badge.dart';
+import 'media_detail_hero.dart';
+import 'person_detail_page.dart';
+
+/// 详情页演职员简要条目（用于点击跳转 [PersonDetailPage]）。
+@immutable
+class MediaCreditPerson {
+  const MediaCreditPerson({
+    required this.name,
+    this.originalName,
+    this.role = PersonRole.actor,
+    this.character,
+    this.avatarPath,
+    this.biography,
+  });
+
+  final String name;
+  final String? originalName;
+  final PersonRole role;
+  final String? character;
+  final String? avatarPath;
+  final String? biography;
+}
+
+/// 剧情简介折叠块。
+class MediaDetailOverviewSection extends StatelessWidget {
+  const MediaDetailOverviewSection({
+    super.key,
+    required this.overview,
+    required this.expanded,
+    required this.onToggle,
+  });
+
+  final String overview;
+  final bool expanded;
+  final VoidCallback onToggle;
+
+  @override
+  Widget build(BuildContext context) {
+    final zh = Localizations.localeOf(context).languageCode.startsWith('zh');
+    final textTheme = Theme.of(context).textTheme;
+    final colors = context.firaColors;
+    final canExpand = overview.length > 120 || overview.contains('\n');
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          zh ? '剧情简介' : 'Overview',
+          style: textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700),
+        ),
+        const SizedBox(height: FiraSpacing.sm),
+        Text(
+          overview,
+          maxLines: expanded ? null : 3,
+          overflow: expanded ? TextOverflow.visible : TextOverflow.ellipsis,
+          style: textTheme.bodyMedium?.copyWith(
+            color: colors.onSurfaceVariant,
+            height: 1.6,
+          ),
+        ),
+        if (canExpand)
+          Align(
+            alignment: Alignment.centerLeft,
+            child: TextButton(
+              style: TextButton.styleFrom(
+                padding: const EdgeInsets.symmetric(vertical: FiraSpacing.xs),
+                minimumSize: const Size(0, 32),
+              ),
+              onPressed: onToggle,
+              child: Text(
+                expanded
+                    ? (zh ? '收起简介' : 'Show less')
+                    : (zh ? '展开全部' : 'Show more'),
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+}
+
+/// 演职员横向芯片列表（LIB-08），点击打开 [PersonDetailPage]。
+class MediaDetailCastSection extends StatelessWidget {
+  const MediaDetailCastSection({
+    super.key,
+    required this.credits,
+    required this.onPersonTap,
+  });
+
+  final List<MediaCreditPerson> credits;
+  final ValueChanged<MediaCreditPerson> onPersonTap;
+
+  String _initials(String name) {
+    final trimmed = name.trim();
+    if (trimmed.isEmpty) return '?';
+    final parts = trimmed.split(RegExp(r'\s+'));
+    if (parts.length >= 2) {
+      return '${parts.first[0]}${parts.last[0]}'.toUpperCase();
+    }
+    return (trimmed.length >= 2 ? trimmed.substring(0, 2) : trimmed)
+        .toUpperCase();
+  }
+
+  String _roleText(AppLocalizations l10n, PersonRole role) => switch (role) {
+    PersonRole.actor => l10n.personRoleActor,
+    PersonRole.director => l10n.personRoleDirector,
+    PersonRole.writer => l10n.personRoleWriter,
+    PersonRole.producer => l10n.personRoleProducer,
+    PersonRole.crew => l10n.personRoleCrew,
+  };
+
+  @override
+  Widget build(BuildContext context) {
+    if (credits.isEmpty) return const SizedBox.shrink();
+    final l10n = AppLocalizations.of(context);
+    final colors = context.firaColors;
+    final textTheme = Theme.of(context).textTheme;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          l10n.personTitle,
+          style: textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700),
+        ),
+        const SizedBox(height: FiraSpacing.md),
+        SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: Row(
+            children: [
+              for (var i = 0; i < credits.length; i++) ...[
+                if (i > 0) const SizedBox(width: FiraSpacing.sm),
+                InkWell(
+                  onTap: () => onPersonTap(credits[i]),
+                  borderRadius: BorderRadius.circular(FiraRadius.pill),
+                  child: Container(
+                    padding: const EdgeInsets.fromLTRB(
+                      FiraSpacing.xs + 2,
+                      FiraSpacing.xs + 2,
+                      FiraSpacing.md,
+                      FiraSpacing.xs + 2,
+                    ),
+                    decoration: BoxDecoration(
+                      color: colors.surfaceElevated,
+                      borderRadius: BorderRadius.circular(FiraRadius.pill),
+                      border: Border.all(
+                        color: colors.outline.withValues(alpha: 0.75),
+                      ),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        CircleAvatar(
+                          radius: 17,
+                          backgroundColor: colors.accentSoft,
+                          child: Text(
+                            _initials(credits[i].name),
+                            style: textTheme.labelSmall?.copyWith(
+                              color: colors.flameGold,
+                              fontWeight: FontWeight.w800,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: FiraSpacing.sm),
+                        Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              credits[i].name,
+                              style: textTheme.bodySmall?.copyWith(
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                            Text(
+                              credits[i].character?.trim().isNotEmpty == true
+                                  ? l10n.personAsCharacter(
+                                      credits[i].character!.trim(),
+                                    )
+                                  : _roleText(l10n, credits[i].role),
+                              style: textTheme.labelSmall?.copyWith(
+                                color: colors.onSurfaceVariant,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// 分季切换与单集剧照列表。
+class MediaDetailEpisodesSection extends StatelessWidget {
+  const MediaDetailEpisodesSection({
+    super.key,
+    required this.seasonKeys,
+    required this.groupedSeasons,
+    required this.activeSeason,
+    required this.onSelectSeason,
+    required this.onPlayEpisode,
+  });
+
+  final List<int> seasonKeys;
+  final Map<int, List<FiraMediaItem>> groupedSeasons;
+  final int? activeSeason;
+  final ValueChanged<int> onSelectSeason;
+  final void Function(FiraMediaItem episode, List<FiraMediaItem> seasonEpisodes)
+  onPlayEpisode;
+
+  @override
+  Widget build(BuildContext context) {
+    final zh = Localizations.localeOf(context).languageCode.startsWith('zh');
+    final textTheme = Theme.of(context).textTheme;
+    final colors = context.firaColors;
+    final episodes = activeSeason != null
+        ? (groupedSeasons[activeSeason] ?? const <FiraMediaItem>[])
+        : const <FiraMediaItem>[];
+    String seasonLabel(int s) =>
+        s == 0 ? (zh ? '特别篇' : 'Specials') : (zh ? '第 $s 季' : 'Season $s');
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            Text(
+              zh ? '分集列表' : 'Episodes',
+              style: textTheme.titleMedium?.copyWith(
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+            const SizedBox(width: FiraSpacing.sm),
+            Text(
+              '(${episodes.length})',
+              style: textTheme.bodyMedium?.copyWith(
+                color: colors.onSurfaceVariant,
+              ),
+            ),
+          ],
+        ),
+        if (seasonKeys.isNotEmpty) ...[
+          const SizedBox(height: FiraSpacing.md),
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              children: [
+                for (var i = 0; i < seasonKeys.length; i++) ...[
+                  if (i > 0) const SizedBox(width: FiraSpacing.sm),
+                  ChoiceChip(
+                    label: Text(seasonLabel(seasonKeys[i])),
+                    selected: seasonKeys[i] == activeSeason,
+                    selectedColor: colors.accent.withValues(alpha: 0.22),
+                    side: BorderSide(
+                      color: seasonKeys[i] == activeSeason
+                          ? colors.accent
+                          : colors.outline,
+                    ),
+                    onSelected: (_) => onSelectSeason(seasonKeys[i]),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ],
+        const SizedBox(height: FiraSpacing.lg),
+        if (episodes.isEmpty)
+          Text(
+            zh ? '暂未扫描到分集文件' : 'No episodes found yet',
+            style: textTheme.bodyMedium?.copyWith(
+              color: colors.onSurfaceVariant,
+            ),
+          )
+        else
+          LayoutBuilder(
+            builder: (context, constraints) {
+              const spacing = FiraSpacing.lg;
+              final cols = constraints.maxWidth >= 1080
+                  ? 3
+                  : (constraints.maxWidth >= 600 ? 2 : 1);
+              final cardWidth =
+                  (constraints.maxWidth - spacing * (cols - 1)) / cols;
+              return Wrap(
+                spacing: spacing,
+                runSpacing: spacing,
+                children: [
+                  for (var i = 0; i < episodes.length; i++)
+                    SizedBox(
+                      width: cardWidth,
+                      child: MediaDetailEpisodeCard(
+                        episode: episodes[i],
+                        fallbackIndex: i + 1,
+                        zh: zh,
+                        onTap: () => onPlayEpisode(episodes[i], episodes),
+                      ),
+                    ),
+                ],
+              );
+            },
+          ),
+      ],
+    );
+  }
+}
+
+/// 媒体视频/音频/字幕轨道明细。
+class MediaDetailStreamsSection extends StatelessWidget {
+  const MediaDetailStreamsSection({super.key, required this.detail});
+
+  final FiraMediaDetail detail;
+
+  @override
+  Widget build(BuildContext context) {
+    final zh = Localizations.localeOf(context).languageCode.startsWith('zh');
+    final colors = context.firaColors;
+    final textTheme = Theme.of(context).textTheme;
+    final videos = detail.streams
+        .where((s) => s.kind.toLowerCase() == 'video')
+        .toList();
+    final audios = detail.streams
+        .where((s) => s.kind.toLowerCase() == 'audio')
+        .toList();
+    final subs = detail.streams
+        .where((s) => s.kind.toLowerCase() == 'subtitle')
+        .toList();
+
+    Widget group(IconData icon, String heading, List<FiraMediaStream> items) =>
+        Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Icon(icon, size: 17, color: colors.accent),
+                const SizedBox(width: FiraSpacing.sm),
+                Text(
+                  heading,
+                  style: textTheme.labelLarge?.copyWith(
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: FiraSpacing.sm),
+            for (var i = 0; i < items.length; i++) ...[
+              if (i > 0) const SizedBox(height: FiraSpacing.sm),
+              _buildStreamRow(textTheme, colors, items[i]),
+            ],
+          ],
+        );
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          zh ? '媒体轨道与字幕' : 'Media Streams & Subtitles',
+          style: textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700),
+        ),
+        const SizedBox(height: FiraSpacing.md),
+        DecoratedBox(
+          decoration: BoxDecoration(
+            color: colors.surfaceElevated,
+            borderRadius: BorderRadius.circular(FiraRadius.lg),
+            border: Border.all(color: colors.outline.withValues(alpha: 0.7)),
+          ),
+          child: Padding(
+            padding: const EdgeInsets.all(FiraSpacing.lg),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                if (videos.isNotEmpty)
+                  group(Icons.videocam_rounded, zh ? '视频轨' : 'Video', videos),
+                if (audios.isNotEmpty) ...[
+                  if (videos.isNotEmpty)
+                    Divider(height: FiraSpacing.xl, color: colors.outline),
+                  group(Icons.audiotrack_rounded, zh ? '音轨' : 'Audio', audios),
+                ],
+                if (subs.isNotEmpty) ...[
+                  if (videos.isNotEmpty || audios.isNotEmpty)
+                    Divider(height: FiraSpacing.xl, color: colors.outline),
+                  group(
+                    Icons.subtitles_rounded,
+                    zh ? '字幕轨' : 'Subtitles',
+                    subs,
+                  ),
+                ],
+                if (videos.isEmpty && audios.isEmpty && subs.isEmpty)
+                  Text(
+                    zh
+                        ? '容器：${detail.container.toUpperCase()} · ${formatMediaFileSize(detail.fileSize)}'
+                        : 'Container: ${detail.container.toUpperCase()} · ${formatMediaFileSize(detail.fileSize)}',
+                    style: textTheme.bodyMedium?.copyWith(
+                      color: colors.onSurfaceVariant,
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildStreamRow(
+    TextTheme textTheme,
+    FiraColors colors,
+    FiraMediaStream s,
+  ) {
+    final details = <String>[
+      if (s.width != null && s.height != null) '${s.width}×${s.height}',
+      if (s.channels != null && s.channels! > 0)
+        formatMediaChannels(s.channels!),
+      if (s.title != null && s.title!.trim().isNotEmpty) s.title!.trim(),
+    ];
+    final tone = switch (s.kind.toLowerCase()) {
+      'video' => TechBadgeTone.cyan,
+      'audio' => TechBadgeTone.flame,
+      _ => TechBadgeTone.neutral,
+    };
+    return Wrap(
+      spacing: FiraSpacing.xs + 2,
+      runSpacing: FiraSpacing.xs,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: [
+        TechBadge(
+          label: s.codec.isEmpty ? 'UNKNOWN' : s.codec.toUpperCase(),
+          tone: tone,
+        ),
+        if (s.language != null && s.language!.trim().isNotEmpty)
+          TechBadge(label: s.language!.trim().toUpperCase()),
+        if (details.isNotEmpty)
+          Text(
+            details.join(' · '),
+            style: textTheme.bodySmall?.copyWith(
+              color: colors.onSurfaceVariant,
+            ),
+          ),
+        if (s.isDefault)
+          const TechBadge(label: 'DEFAULT', tone: TechBadgeTone.cyan),
+        if (s.isForced)
+          const TechBadge(label: 'FORCED', tone: TechBadgeTone.gold),
+        if (s.isExternal)
+          const TechBadge(label: 'EXT', tone: TechBadgeTone.gold),
+      ],
+    );
+  }
+}

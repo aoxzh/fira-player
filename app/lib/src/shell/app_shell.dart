@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../bridge/fira_core_service.dart';
+import '../features/anime/online_anime_page.dart';
 import '../features/cast/connect_pairing_host.dart';
 import '../features/command_palette/command_palette.dart';
 import '../features/cast/connect_runtime.dart';
@@ -14,9 +15,12 @@ import '../features/home/home_page.dart';
 import '../features/library/library_page.dart';
 import '../features/player/video_player_page.dart';
 import '../features/search/search_page.dart';
+import '../features/settings/app_update_dialog.dart';
+import '../features/settings/app_updater.dart';
 import '../features/settings/settings_page.dart';
 import '../features/sources/sources_page.dart';
 import '../l10n/generated/app_localizations.dart';
+import '../layout/tv_focus.dart';
 import '../layout/window_size.dart';
 import '../platform/file_drop.dart';
 import '../theme/theme.dart';
@@ -37,6 +41,22 @@ class _FiraAppShellState extends ConsumerState<FiraAppShell> {
   void initState() {
     super.initState();
     _dropSub = FileDropListener.instance.listen(_handleDroppedPayload);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      unawaited(_checkStartupUpdate());
+    });
+  }
+
+  Future<void> _checkStartupUpdate() async {
+    // 跳过 Widget 测试环境，避免自动化测试触发外部网络请求或假时钟超时。
+    final bindingName = WidgetsBinding.instance.runtimeType.toString();
+    if (bindingName.contains('Test')) return;
+    final res = await checkForFiraUpdate();
+    if (!mounted || res is! AppUpdateAvailable) return;
+    final skipped = await const UpdatePreferencesStore().isVersionSkipped(
+      res.info.version,
+    );
+    if (!mounted || skipped) return;
+    await showAppUpdateDialog(context, info: res.info, allowSkipVersion: true);
   }
 
   @override
@@ -150,6 +170,7 @@ class _FiraAppShellState extends ConsumerState<FiraAppShell> {
         Icons.video_library_rounded,
         l10n.navLibrary,
       ),
+      (Icons.live_tv_outlined, Icons.live_tv_rounded, l10n.navAnime),
       (Icons.search_rounded, Icons.search_rounded, l10n.navSearch),
       (Icons.dns_outlined, Icons.dns_rounded, l10n.navSources),
       (Icons.settings_outlined, Icons.settings_rounded, l10n.navSettings),
@@ -158,13 +179,36 @@ class _FiraAppShellState extends ConsumerState<FiraAppShell> {
     final body = IndexedStack(
       index: _index,
       children: [
-        HomePage(onOpenSources: () => _goTo(3)),
-        LibraryPage(onOpenSources: () => _goTo(3)),
+        HomePage(
+          onOpenSources: () => _goTo(4),
+          onOpenAnime: () => _goTo(2),
+        ),
+        LibraryPage(onOpenSources: () => _goTo(4)),
+        const OnlineAnimePage(),
         const SearchPage(),
         const SourcesPage(),
         const SettingsPage(),
       ],
     );
+
+    if (context.uiProfile.isTv) {
+      return Scaffold(
+        body: TvNavRail(
+          selectedIndex: _index,
+          onDestinationSelected: _goTo,
+          header: const FiraBrandMark(size: 38),
+          destinations: [
+            for (final d in destinations)
+              TvNavDestination(
+                icon: d.$1,
+                selectedIcon: d.$2,
+                label: d.$3,
+              ),
+          ],
+          child: SafeArea(left: false, child: body),
+        ),
+      );
+    }
 
     if (widthClass >= WindowWidthClass.expanded) {
       return Scaffold(

@@ -974,6 +974,12 @@ fn execute_stream(spec: &RuleSpec, ctx: &mut EvalContext<'_>, params: &Value) ->
     let url_val = eval_extractor(&stream.url, &payload, None, ctx)?;
     let url = value_to_nonempty_string(&url_val)
         .ok_or_else(|| FiraError::not_found("规则未能解析出有效的播放地址"))?;
+    if !ctx.host.permissions().allows_url(&url) {
+        return Err(FiraError::new(
+            ErrorCode::PermissionDenied,
+            "规则解析出的播放地址不在已声明的网络域名白名单内",
+        ));
+    }
 
     let mut headers = BTreeMap::new();
     for (k, v) in &stream.headers {
@@ -1245,6 +1251,12 @@ fn execute_video(spec: &RuleSpec, ctx: &mut EvalContext<'_>, params: &Value) -> 
         });
     let url = value_to_nonempty_string(&eval_extractor(&video.url, &payload, None, ctx)?)
         .ok_or_else(|| FiraError::not_found("未能解析出视频页面地址"))?;
+    if !ctx.host.permissions().allows_url(&url) {
+        return Err(FiraError::new(
+            ErrorCode::PermissionDenied,
+            "规则解析出的视频页面地址不在已声明的网络域名白名单内",
+        ));
+    }
     let mut out = json!({ "url": url });
     if let Some(ext) = &video.title {
         if let Some(title) = value_to_nonempty_string(&eval_extractor(ext, &payload, None, ctx)?) {

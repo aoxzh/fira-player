@@ -1,0 +1,293 @@
+// 播放器内实时弹幕面板：本地 XML/JSON 导入、弹弹play 在线检索、透明度/区域/速度与屏蔽调节。
+
+import 'dart:async';
+
+import 'package:file_picker/file_picker.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../../theme/theme.dart';
+import 'danmaku_engine.dart';
+
+class PlayerDanmakuSheet extends StatefulWidget {
+  const PlayerDanmakuSheet({
+    super.key,
+    required this.initialQuery,
+    required this.loadedCount,
+    required this.config,
+    required this.onConfigChanged,
+    required this.onItemsLoaded,
+  });
+
+  final String initialQuery;
+  final int loadedCount;
+  final DanmakuConfig config;
+  final ValueChanged<DanmakuConfig> onConfigChanged;
+  final ValueChanged<List<DanmakuItem>> onItemsLoaded;
+
+  @override
+  State<PlayerDanmakuSheet> createState() => _PlayerDanmakuSheetState();
+}
+
+class _PlayerDanmakuSheetState extends State<PlayerDanmakuSheet> {
+  late DanmakuConfig _cfg;
+  late TextEditingController _searchCtrl;
+  bool _searching = false;
+  List<DandanEpisodeHit> _hits = const [];
+  String? _statusMsg;
+
+  @override
+  void initState() {
+    super.initState();
+    _cfg = widget.config;
+    _searchCtrl = TextEditingController(text: widget.initialQuery);
+  }
+
+  @override
+  void dispose() {
+    _searchCtrl.dispose();
+    super.dispose();
+  }
+
+  void _update(DanmakuConfig next) {
+    setState(() => _cfg = next);
+    widget.onConfigChanged(next);
+  }
+
+  Future<void> _pickLocalFile() async {
+    final picked = await FilePicker.pickFiles(
+      type: FileType.custom,
+      allowedExtensions: const ['xml', 'json'],
+    );
+    final path = picked.isEmpty ? null : picked.first.path;
+    if (path == null) return;
+    try {
+      final items = await loadDanmakuFromFile(path);
+      widget.onItemsLoaded(items);
+      if (mounted) {
+        setState(() => _statusMsg = 'Loaded ${items.length} comments');
+      }
+    } catch (e) {
+      if (mounted) setState(() => _statusMsg = '$e');
+    }
+  }
+
+  Future<void> _searchOnline() async {
+    final q = _searchCtrl.text.trim();
+    if (q.isEmpty || _searching) return;
+    setState(() {
+      _searching = true;
+      _statusMsg = null;
+    });
+    final hits = await DandanplayClient.searchEpisodes(q);
+    if (!mounted) return;
+    setState(() {
+      _searching = false;
+      _hits = hits;
+      if (hits.isEmpty) _statusMsg = 'No online matches';
+    });
+  }
+
+  Future<void> _loadEpisodeComments(DandanEpisodeHit hit) async {
+    setState(() => _searching = true);
+    final items = await DandanplayClient.fetchComments(hit.episodeId);
+    if (!mounted) return;
+    widget.onItemsLoaded(items);
+    setState(() {
+      _searching = false;
+      _statusMsg = '${hit.animeTitle} · ${items.length}';
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final zh = Localizations.localeOf(context).languageCode.startsWith('zh');
+    final colors = context.firaColors;
+
+    return SafeArea(
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.fromLTRB(
+          FiraSpacing.lg,
+          FiraSpacing.md,
+          FiraSpacing.lg,
+          FiraSpacing.xl,
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Icon(Icons.subtitles_outlined, color: colors.cinemaCyan),
+                const SizedBox(width: FiraSpacing.sm),
+                Expanded(
+                  child: Text(
+                    zh
+                        ? '弹幕图层 (${widget.loadedCount} 条)'
+                        : 'Danmaku (${widget.loadedCount})',
+                    style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+                Switch(
+                  value: _cfg.enabled,
+                  onChanged: (v) => _update(_cfg.copyWith(enabled: v)),
+                ),
+              ],
+            ),
+            const SizedBox(height: FiraSpacing.sm),
+            Row(
+              children: [
+                Expanded(
+                  child: TextField(
+                    controller: _searchCtrl,
+                    decoration: InputDecoration(
+                      isDense: true,
+                      hintText: zh ? '搜索弹弹play 番剧弹幕…' : 'Search Dandanplay…',
+                      border: const OutlineInputBorder(),
+                    ),
+                    onSubmitted: (_) => unawaited(_searchOnline()),
+                  ),
+                ),
+                const SizedBox(width: FiraSpacing.sm),
+                FilledButton.tonalIcon(
+                  onPressed: _searching ? null : () => unawaited(_searchOnline()),
+                  icon: const Icon(Icons.search_rounded, size: 18),
+                  label: Text(zh ? '检索' : 'Search'),
+                ),
+                const SizedBox(width: FiraSpacing.xs),
+                OutlinedButton.icon(
+                  onPressed: () => unawaited(_pickLocalFile()),
+                  icon: const Icon(Icons.folder_open_rounded, size: 18),
+                  label: Text(zh ? '本地 XML' : 'Local'),
+                ),
+              ],
+            ),
+            if (_statusMsg != null) ...[
+              const SizedBox(height: FiraSpacing.xs),
+              Text(
+                _statusMsg!,
+                style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                  color: colors.cinemaCyan,
+                ),
+              ),
+            ],
+            if (_hits.isNotEmpty) ...[
+              const SizedBox(height: FiraSpacing.sm),
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxHeight: 160),
+                child: ListView.builder(
+                  shrinkWrap: true,
+                  itemCount: _hits.length,
+                  itemBuilder: (_, idx) {
+                    final hit = _hits[idx];
+                    return ListTile(
+                      dense: true,
+                      title: Text(
+                        hit.animeTitle,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      subtitle: Text(
+                        hit.episodeTitle,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      trailing: const Icon(Icons.download_rounded, size: 18),
+                      onTap: () => unawaited(_loadEpisodeComments(hit)),
+                    );
+                  },
+                ),
+              ),
+            ],
+            const SizedBox(height: FiraSpacing.md),
+            Wrap(
+              spacing: FiraSpacing.xs,
+              children: [
+                FilterChip(
+                  label: Text(zh ? '滚动弹幕' : 'Rolling'),
+                  selected: _cfg.showRolling,
+                  onSelected: (v) => _update(_cfg.copyWith(showRolling: v)),
+                ),
+                FilterChip(
+                  label: Text(zh ? '顶部弹幕' : 'Top'),
+                  selected: _cfg.showTop,
+                  onSelected: (v) => _update(_cfg.copyWith(showTop: v)),
+                ),
+                FilterChip(
+                  label: Text(zh ? '底部弹幕' : 'Bottom'),
+                  selected: _cfg.showBottom,
+                  onSelected: (v) => _update(_cfg.copyWith(showBottom: v)),
+                ),
+              ],
+            ),
+            const SizedBox(height: FiraSpacing.sm),
+            _SliderSettingRow(
+              label: zh ? '不透明度' : 'Opacity',
+              valueLabel: '${(_cfg.opacity * 100).round()}%',
+              value: _cfg.opacity,
+              min: 0.2,
+              max: 1.0,
+              onChanged: (v) => _update(_cfg.copyWith(opacity: v)),
+            ),
+            _SliderSettingRow(
+              label: zh ? '显示区域' : 'Screen Area',
+              valueLabel: '${(_cfg.areaFraction * 100).round()}%',
+              value: _cfg.areaFraction,
+              min: 0.25,
+              max: 1.0,
+              onChanged: (v) => _update(_cfg.copyWith(areaFraction: v)),
+            ),
+            _SliderSettingRow(
+              label: zh ? '字号倍率' : 'Font Scale',
+              valueLabel: '${_cfg.fontScale.toStringAsFixed(1)}×',
+              value: _cfg.fontScale,
+              min: 0.7,
+              max: 1.5,
+              onChanged: (v) => _update(_cfg.copyWith(fontScale: v)),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _SliderSettingRow extends StatelessWidget {
+  const _SliderSettingRow({
+    required this.label,
+    required this.valueLabel,
+    required this.value,
+    required this.min,
+    required this.max,
+    required this.onChanged,
+  });
+
+  final String label;
+  final String valueLabel;
+  final double value;
+  final double min;
+  final double max;
+  final ValueChanged<double> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      children: [
+        SizedBox(width: 78, child: Text(label)),
+        Expanded(
+          child: Slider(
+            value: value.clamp(min, max),
+            min: min,
+            max: max,
+            onChanged: onChanged,
+          ),
+        ),
+        SizedBox(
+          width: 48,
+          child: Text(valueLabel, textAlign: TextAlign.end),
+        ),
+      ],
+    );
+  }
+}

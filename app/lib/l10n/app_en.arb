@@ -270,5 +270,111 @@
   "pluginsExportCode": "Share code",
   "pluginsCopied": "Rule share code copied",
   "pluginsUninstall": "Uninstall",
-  "pluginsVerified": "Verified"
+  "pluginsVerified": "Verified",
+  "personTitle": "Cast & Crew",
+  "personRoleActor": "Actor",
+  "personRoleDirector": "Director",
+  "personRoleWriter": "Writer",
+  "personRoleProducer": "Producer",
+  "personRoleCrew": "Crew",
+  "personBiography": "Biography",
+  "personFilmography": "In Your Library",
+  "personKnownForCount": "{count} titles in library",
+  "@personKnownForCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "personEmptyCredits": "No matching titles found in your library",
+  "personFilterAll": "All",
+  "personFilterMovies": "Movies",
+  "personFilterSeries": "Series",
+  "personWatchedBadge": "Watched",
+  "personAsCharacter": "as {character}",
+  "@personAsCharacter": {
+    "placeholders": {
+      "character": {
+        "type": "String"
+      }
+    }
+  },
+  "externalPlayerTitle": "External Player",
+  "externalPlayerOpenWith": "Open in External Player",
+  "externalPlayerNote": "Hand off the local file or 127.0.0.1 Range proxy URL directly to a desktop or mobile player.",
+  "externalPlayerNoneDetected": "No supported external players detected",
+  "externalPlayerCustomPath": "Custom executable path",
+  "externalPlayerLaunchFailed": "Failed to launch external player",
+  "externalPlayerLaunched": "Opened in {player}",
+  "@externalPlayerLaunched": {
+    "placeholders": {
+      "player": {
+        "type": "String"
+      }
+    }
+  },
+  "tvModeTitle": "TV 10-Foot Mode",
+  "tvModeNote": "Switch to a 10-foot left icon rail and D-Pad focus highlights for living-room screens.",
+  "tvModeAuto": "Auto Detect",
+  "tvModeEnabled": "Force TV Mode",
+  "skipIntroButton": "Skip Intro",
+  "skipOutroButton": "Skip Credits",
+  "skipIntroAutoToggle": "Auto-skip intro & credits",
+  "skipIntroMarkCurrent": "Mark current segment as Intro",
+  "aiSubtitleTitle": "AI Bilingual Subtitles",
+  "aiSubtitleNote": "Translate SRT / ASS / VTT tracks into bilingual subtitles using local HY-MT or an OpenAI-compatible endpoint, cached in SQLite.",
+  "aiSubtitleTranslateNow": "Translate Subtitles",
+  "aiSubtitleTranslating": "Translating subtitles…",
+  "aiSubtitleTargetLang": "Target language",
+  "nfoWritebackTitle": "NFO & Artwork Writeback",
+  "nfoWritebackNote": "Optionally write Kodi / Jellyfin compatible .nfo files and sidecar posters back to your media folder.",
+  "nfoWritebackEnable": "Enable NFO sidecar writeback",
+  "nfoWritebackRun": "Write NFO Now",
+  "firaNodeTitle": "Fira Node (Optional Server)",
+  "firaNodeNote": "Connect an optional headless fira-node for 24/7 background indexing, hardware HLS transcoding, and remote sync.",
+  "firaNodeUrlLabel": "Fira Node URL",
+  "firaNodeConnected": "Node connected",
+  "firaNodeDisconnected": "Not connected",
+  "navAnime": "Anime",
+  "animeHubTitle": "Online Anime",
+  "animeHubSubtitle": "Watch via user-imported Kazumi JSON rules with zero local media sources.",
+  "animeSearchHint": "Search anime across enabled Kazumi rules…",
+  "animeManageRules": "Kazumi Rules",
+  "animeImportRulesCta": "Import Kazumi Rules",
+  "animeEmptyRulesTitle": "No Kazumi Rules Imported Yet",
+  "animeEmptyRulesBody": "Fira Player ships zero third-party anime site rules. Paste a Kazumi JSON rule, load a local .json file, or enter a rule repository index.json URL to begin.",
+  "animeScheduleTitle": "Airing Schedule",
+  "animeFavoritesTitle": "Tracked & Recent",
+  "animeSearchResults": "Search Results",
+  "animeNoSearchResults": "No matches found across enabled rules",
+  "animeRouteLabel": "Source {index}",
+  "@animeRouteLabel": {
+    "placeholders": {
+      "index": {
+        "type": "int"
+      }
+    }
+  },
+  "animeTrackFavorite": "Track Anime",
+  "animeTrackedBadge": "Tracked",
+  "animeResolvingStream": "Resolving stream…",
+  "animeStreamFailed": "No direct video stream found on episode page",
+  "animeRulePasteJson": "Paste JSON",
+  "animeRuleImportFile": "Import .json File",
+  "animeRuleImportUrl": "Import Repo / URL",
+  "animeRuleTestSearch": "Test",
+  "animeRuleDisclaimer": "Compliance Notice: Users are solely responsible for any third-party Kazumi rules they import. No unofficial anime sources are bundled.",
+  "animeTryPublicDomain": "Try Public-Domain Sample",
+  "updaterDownloadInstallApk": "Download & Install APK",
+  "updaterDownloadGithub": "Download on GitHub",
+  "updaterSkipVersion": "Skip This Version",
+  "updaterRemindLater": "Remind Later",
+  "updaterPrerelease": "Pre-release",
+  "updaterStable": "Stable",
+  "updaterDownloading": "Downloading update…",
+  "updaterVerifyingSha256": "Verifying SHA-256 checksum…",
+  "updaterInstallPermissionPrompt": "Allow installing apps from this source in Android Settings, then tap install again.",
+  "updaterLaunchingInstaller": "Launching system installer…",
+  "updaterNoNotes": "See the GitHub release page for the full changelog."
 }

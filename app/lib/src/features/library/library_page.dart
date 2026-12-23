@@ -25,9 +25,40 @@ class LibraryPage extends ConsumerStatefulWidget {
   ConsumerState<LibraryPage> createState() => _LibraryPageState();
 }
 
+enum _LibrarySort { recent, rating, year, title }
+
 class _LibraryPageState extends ConsumerState<LibraryPage> {
   String? _selectedKind;
+  bool _only4k = false;
+  bool _onlyHdr = false;
+  bool _onlyUnwatched = false;
+  bool _onlyFavorites = false;
+  _LibrarySort _sort = _LibrarySort.recent;
   bool _enriching = false;
+
+  List<FiraMediaItem> _filterAndSort(List<FiraMediaItem> source) {
+    final filtered = source.where((item) {
+      if (_only4k && item.resolutionBadge != '4K') return false;
+      if (_onlyHdr && (item.hdrBadge == null || item.hdrBadge!.isEmpty)) {
+        return false;
+      }
+      if (_onlyUnwatched && item.isWatched) return false;
+      if (_onlyFavorites && !item.isFavorite) return false;
+      return true;
+    }).toList();
+
+    switch (_sort) {
+      case _LibrarySort.recent:
+        break;
+      case _LibrarySort.rating:
+        filtered.sort((a, b) => (b.rating ?? 0).compareTo(a.rating ?? 0));
+      case _LibrarySort.year:
+        filtered.sort((a, b) => (b.year ?? 0).compareTo(a.year ?? 0));
+      case _LibrarySort.title:
+        filtered.sort((a, b) => a.title.compareTo(b.title));
+    }
+    return filtered;
+  }
 
   Future<void> _openDetail(FiraMediaItem item) async {
     await Navigator.of(context).push(
@@ -184,6 +215,67 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
             ],
           ),
         ),
+        Padding(
+          padding: EdgeInsets.fromLTRB(gutter, 0, gutter, FiraSpacing.sm),
+          child: Wrap(
+            spacing: FiraSpacing.xs,
+            runSpacing: FiraSpacing.xs,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              FilterChip(
+                label: const Text('4K UHD'),
+                selected: _only4k,
+                onSelected: (v) => setState(() => _only4k = v),
+              ),
+              FilterChip(
+                label: const Text('HDR / DV'),
+                selected: _onlyHdr,
+                onSelected: (v) => setState(() => _onlyHdr = v),
+              ),
+              FilterChip(
+                label: Text(isZh ? '未观看' : 'Unwatched'),
+                selected: _onlyUnwatched,
+                onSelected: (v) => setState(() => _onlyUnwatched = v),
+              ),
+              FilterChip(
+                label: Text(isZh ? '仅收藏' : 'Favorites'),
+                selected: _onlyFavorites,
+                onSelected: (v) => setState(() => _onlyFavorites = v),
+              ),
+              const SizedBox(width: FiraSpacing.sm),
+              PopupMenuButton<_LibrarySort>(
+                onSelected: (s) => setState(() => _sort = s),
+                itemBuilder: (_) => [
+                  PopupMenuItem(
+                    value: _LibrarySort.recent,
+                    child: Text(isZh ? '按最近添加' : 'Recently Added'),
+                  ),
+                  PopupMenuItem(
+                    value: _LibrarySort.rating,
+                    child: Text(isZh ? '按评分最高' : 'Highest Rated'),
+                  ),
+                  PopupMenuItem(
+                    value: _LibrarySort.year,
+                    child: Text(isZh ? '按年份最新' : 'Newest Year'),
+                  ),
+                  PopupMenuItem(
+                    value: _LibrarySort.title,
+                    child: Text(isZh ? '按标题排序' : 'Title A-Z'),
+                  ),
+                ],
+                child: Chip(
+                  avatar: const Icon(Icons.sort_rounded, size: 16),
+                  label: Text(switch (_sort) {
+                    _LibrarySort.recent => isZh ? '最近添加' : 'Recent',
+                    _LibrarySort.rating => isZh ? '评分' : 'Rating',
+                    _LibrarySort.year => isZh ? '年份' : 'Year',
+                    _LibrarySort.title => isZh ? '标题' : 'Title',
+                  }),
+                ),
+              ),
+            ],
+          ),
+        ),
         Expanded(
           child: itemsAsync.when(
             loading: () => const Center(
@@ -194,7 +286,8 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
               title: l10n.navLibrary,
               body: err.toString(),
             ),
-            data: (items) {
+            data: (rawItems) {
+              final items = _filterAndSort(rawItems);
               if (items.isEmpty) {
                 return FiraEmptyState(
                   pose: FiraMascotPose.sad,
@@ -207,6 +300,7 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
                 );
               }
               return GridView.builder(
+                scrollCacheExtent: const ScrollCacheExtent.pixels(640),
                 padding: EdgeInsets.fromLTRB(
                   gutter,
                   FiraSpacing.sm,

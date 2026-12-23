@@ -7,8 +7,8 @@ import 'frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `build_temp_source_config`, `cast_kind_str`, `from_cast_device_dto`, `from_media_ref_dto`, `parse_cast_kind`, `parse_control`, `parse_player_state`, `player_state_str`, `to_cast_device_dto`, `to_cast_state_dto`, `to_connect_device_dto`, `to_connect_event_dto`, `to_connect_settings_dto`, `to_local_command_dto`, `to_media_dto`, `to_media_ref_dto`, `to_offline_dto`, `to_playback_target_dto`, `to_plugin_dto`, `to_remote_state_dto`, `to_source_listing_dto`, `to_sync_config_dto`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These functions are ignored because they are not marked as `pub`: `build_temp_source_config`, `cast_kind_str`, `from_cast_device_dto`, `from_library_filter_dto`, `from_media_ref_dto`, `from_online_subtitle_dto`, `parse_bilingual_mode`, `parse_cast_kind`, `parse_control`, `parse_distribution_channel`, `parse_player_state`, `parse_subtitle_format`, `player_state_str`, `to_cast_device_dto`, `to_cast_state_dto`, `to_connect_device_dto`, `to_connect_event_dto`, `to_connect_settings_dto`, `to_intro_segment_dto`, `to_kazumi_rule_dto`, `to_local_command_dto`, `to_media_dto`, `to_media_ref_dto`, `to_media_version_dto`, `to_offline_dto`, `to_online_subtitle_dto`, `to_playback_target_dto`, `to_plugin_dto`, `to_remote_state_dto`, `to_source_listing_dto`, `to_sync_config_dto`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 /// 初始化核心（幂等）：打开 SQLite、启动本机 `127.0.0.1` 回环 Range 代理。
 Future<int> initCore({required String dataDir}) =>
@@ -661,6 +661,353 @@ Future<List<ConnectEventDto>> connectPollEvents() =>
 Future<List<LocalCommandDto>> connectPollCommands() =>
     RustLib.instance.api.crateApiConnectPollCommands();
 
+/// 写入或清除 OpenSubtitles API Key（存入系统钥匙串，ENR-05）。
+Future<void> setOpensubtitlesApiKey({String? apiKey}) =>
+    RustLib.instance.api.crateApiSetOpensubtitlesApiKey(apiKey: apiKey);
+
+/// 写入或清除弹弹play 开放平台凭据（存入系统钥匙串，ENR-07）。
+Future<void> setDandanplayCredentials({String? appId, String? appSecret}) =>
+    RustLib.instance.api.crateApiSetDandanplayCredentials(
+      appId: appId,
+      appSecret: appSecret,
+    );
+
+/// 写入或清除 AI 双语字幕翻译 API Key（存入系统钥匙串，ENR-06）。
+Future<void> setAiTranslatorApiKey({String? apiKey}) =>
+    RustLib.instance.api.crateApiSetAiTranslatorApiKey(apiKey: apiKey);
+
+/// 在线搜索字幕（支持 OpenSubtitles 64 位头尾哈希匹配与片名/季集检索，ENR-05）。
+Future<List<OnlineSubtitleResultDto>> searchOnlineSubtitles({
+  PlatformInt64? itemId,
+  String? title,
+  String? imdbId,
+  BigInt? tmdbId,
+  int? season,
+  int? episode,
+  required List<String> languages,
+}) => RustLib.instance.api.crateApiSearchOnlineSubtitles(
+  itemId: itemId,
+  title: title,
+  imdbId: imdbId,
+  tmdbId: tmdbId,
+  season: season,
+  episode: episode,
+  languages: languages,
+);
+
+/// 下载在线字幕候选，可选保存到视频同目录侧车或应用本地字幕缓存（ENR-05）。
+Future<OnlineSubtitleDownloadDto> downloadOnlineSubtitle({
+  required OnlineSubtitleResultDto subtitle,
+  PlatformInt64? saveNextToItemId,
+}) => RustLib.instance.api.crateApiDownloadOnlineSubtitle(
+  subtitle: subtitle,
+  saveNextToItemId: saveNextToItemId,
+);
+
+/// AI 双语字幕翻译（优先命中 SQLite 翻译缓存，ENR-06）。
+Future<BilingualTranslationResultDto> translateSubtitleBilingual({
+  required BilingualTranslationRequestDto req,
+}) => RustLib.instance.api.crateApiTranslateSubtitleBilingual(req: req);
+
+/// 拉取影片弹幕（优先本地/VFS 同目录 `.xml`/`.json`，按需回落在线弹弹play，ENR-07）。
+Future<DanmakuFetchResultDto> fetchDanmakuForItem({
+  required PlatformInt64 itemId,
+  required bool allowOnline,
+}) => RustLib.instance.api.crateApiFetchDanmakuForItem(
+  itemId: itemId,
+  allowOnline: allowOnline,
+);
+
+/// 显式写回标准 Kodi / Jellyfin / TMM `.nfo` 侧车文件（`overwrite = false` 保护已有文件，ENR-03）。
+Future<NfoWriteReportDto> writeNfoForItem({
+  required PlatformInt64 itemId,
+  required bool overwrite,
+}) => RustLib.instance.api.crateApiWriteNfoForItem(
+  itemId: itemId,
+  overwrite: overwrite,
+);
+
+/// 获取指定条目的有效片头/片尾/前情提要/预告跳过区间（ENR-08）。
+Future<List<IntroSegmentDto>> getIntroSegmentsForItem({
+  required PlatformInt64 itemId,
+}) => RustLib.instance.api.crateApiGetIntroSegmentsForItem(itemId: itemId);
+
+/// 手动保存单条跳过区间（`source = "manual"`，ENR-08）。
+Future<IntroSegmentDto> saveManualIntroSegment({
+  required PlatformInt64 itemId,
+  required String kind,
+  required BigInt startMs,
+  required BigInt endMs,
+}) => RustLib.instance.api.crateApiSaveManualIntroSegment(
+  itemId: itemId,
+  kind: kind,
+  startMs: startMs,
+  endMs: endMs,
+);
+
+/// 将手动标记的 OP/ED 应用并传播到同剧集同季兄弟单集（ENR-08）。
+Future<List<IntroSegmentDto>> applySeasonIntroSegment({
+  required PlatformInt64 itemId,
+  required String kind,
+  required BigInt startMs,
+  required BigInt endMs,
+}) => RustLib.instance.api.crateApiApplySeasonIntroSegment(
+  itemId: itemId,
+  kind: kind,
+  startMs: startMs,
+  endMs: endMs,
+);
+
+/// 从 Jellyfin / Emby 媒体服务器同步 `MediaSegments` 跳过区间到本地数据库（ENR-08）。
+Future<List<IntroSegmentDto>> syncServerIntroSegments({
+  required PlatformInt64 itemId,
+}) => RustLib.instance.api.crateApiSyncServerIntroSegments(itemId: itemId);
+
+/// 查询指定影片的演职员列表（LIB-08）。
+Future<List<ItemCreditDto>> listItemCredits({required PlatformInt64 itemId}) =>
+    RustLib.instance.api.crateApiListItemCredits(itemId: itemId);
+
+/// 查询演职员详情及其在本机资料库中的全部参演/主创作品（LIB-08）。
+Future<PersonDetailDto> getPersonDetail({required PlatformInt64 personId}) =>
+    RustLib.instance.api.crateApiGetPersonDetail(personId: personId);
+
+/// 按姓名查找演职员主键 ID（LIB-08）。
+Future<PlatformInt64?> findPersonByName({required String name}) =>
+    RustLib.instance.api.crateApiFindPersonByName(name: name);
+
+/// 列出资料库全部类型标签及关联作品数（LIB-06）。
+Future<List<GenreCountDto>> listGenres() =>
+    RustLib.instance.api.crateApiListGenres();
+
+/// 多维筛选与排序查询资料库（含独立番剧、类型、年份、HDR、4K、观看状态，LIB-06）。
+Future<List<MediaItemDto>> listItemsFiltered({
+  required LibraryFilterDto filter,
+}) => RustLib.instance.api.crateApiListItemsFiltered(filter: filter);
+
+/// 列出同一影视条目聚合的全部可用文件版本（SRC-09）。
+Future<List<MediaVersionDto>> listItemVersions({
+  required PlatformInt64 itemId,
+}) => RustLib.instance.api.crateApiListItemVersions(itemId: itemId);
+
+/// 按本地/局域网优先或画质优先策略为多版本影片智能选择最佳版本（SRC-09）。
+Future<MediaVersionDto?> selectBestVersion({
+  required PlatformInt64 itemId,
+  required bool preferLocal,
+}) => RustLib.instance.api.crateApiSelectBestVersion(
+  itemId: itemId,
+  preferLocal: preferLocal,
+);
+
+/// 解析 UPnP DLNA MediaServer 设备描述 XML 并提取 `ContentDirectory:1` 控制端点（SRC-07）。
+Future<DlnaMediaServerDto> inspectDlnaMediaServer({
+  required String descriptionUrl,
+}) => RustLib.instance.api.crateApiInspectDlnaMediaServer(
+  descriptionUrl: descriptionUrl,
+);
+
+/// 浏览 DLNA MediaServer `ContentDirectory:1` 指定容器的子目录与视频列表（SRC-07）。
+Future<DlnaBrowsePageDto> browseDlnaMediaServer({
+  required String controlUrl,
+  required String objectId,
+  required int start,
+  required int count,
+}) => RustLib.instance.api.crateApiBrowseDlnaMediaServer(
+  controlUrl: controlUrl,
+  objectId: objectId,
+  start: start,
+  count: count,
+);
+
+/// 自动清理已看完影片的离线缓存，返回已清理条目 ID 列表（OFF-02）。
+Future<Int64List> autoCleanWatchedDownloads() =>
+    RustLib.instance.api.crateApiAutoCleanWatchedDownloads();
+
+/// 规划剧集接下来待离线缓存的最多 `count` 集未看单集（OFF-02）。
+Future<Int64List> planNextUnwatchedEpisodes({
+  required PlatformInt64 seriesOrEpisodeId,
+  required int count,
+}) => RustLib.instance.api.crateApiPlanNextUnwatchedEpisodes(
+  seriesOrEpisodeId: seriesOrEpisodeId,
+  count: count,
+);
+
+/// 按分发渠道（`"open_source"` / `"app_store"`）过滤列出可见的已安装插件（PRD 4.8）。
+Future<List<InstalledPluginDto>> listPluginsForChannel({
+  required String channel,
+}) => RustLib.instance.api.crateApiListPluginsForChannel(channel: channel);
+
+/// 返回内置 100% 合规的公有领域示例规则 JSON（Internet Archive 公版经典电影，PRD 4.8）。
+Future<String> builtinPublicDomainRuleJson() =>
+    RustLib.instance.api.crateApiBuiltinPublicDomainRuleJson();
+
+/// 列出全部已导入的 Kazumi 规则。
+Future<List<KazumiRuleDto>> kazumiListRules() =>
+    RustLib.instance.api.crateApiKazumiListRules();
+
+/// 按分发渠道（`"open_source"` / `"app_store"`）列出可见的 Kazumi 规则（商店渠道严格返回空列表）。
+Future<List<KazumiRuleDto>> kazumiListRulesForChannel({
+  required String channel,
+}) => RustLib.instance.api.crateApiKazumiListRulesForChannel(channel: channel);
+
+/// 导入单条或数组形式的 Kazumi JSON 规则文本并持久化。
+Future<List<KazumiRuleDto>> kazumiImportRuleJson({required String jsonStr}) =>
+    RustLib.instance.api.crateApiKazumiImportRuleJson(jsonStr: jsonStr);
+
+/// 从用户输入的 HTTP/HTTPS URL 导入单条 Kazumi 规则或仓库 `index.json`。
+Future<List<KazumiRuleDto>> kazumiImportFromUrl({required String url}) =>
+    RustLib.instance.api.crateApiKazumiImportFromUrl(url: url);
+
+/// 切换指定 Kazumi 规则的启用状态并持久化。
+Future<KazumiRuleDto> kazumiSetRuleEnabled({
+  required String ruleId,
+  required bool enabled,
+}) => RustLib.instance.api.crateApiKazumiSetRuleEnabled(
+  ruleId: ruleId,
+  enabled: enabled,
+);
+
+/// 删除指定已导入的 Kazumi 规则及其本地文件。
+Future<bool> kazumiDeleteRule({required String ruleId}) =>
+    RustLib.instance.api.crateApiKazumiDeleteRule(ruleId: ruleId);
+
+/// 导出指定 Kazumi 规则的标准 JSON 文本。
+Future<String> kazumiExportRuleJson({required String ruleId}) =>
+    RustLib.instance.api.crateApiKazumiExportRuleJson(ruleId: ruleId);
+
+/// 使用单条 Kazumi 规则按关键词搜索。
+Future<List<KazumiSearchItemDto>> kazumiSearchRule({
+  required String ruleId,
+  required String keyword,
+}) => RustLib.instance.api.crateApiKazumiSearchRule(
+  ruleId: ruleId,
+  keyword: keyword,
+);
+
+/// 并发搜索全部已启用的 Kazumi 规则（按规则分组返回）。
+Future<List<KazumiRuleSearchGroupDto>> kazumiSearchAll({
+  required String keyword,
+}) => RustLib.instance.api.crateApiKazumiSearchAll(keyword: keyword);
+
+/// 解析番剧详情页的多线路分集列表。
+Future<List<KazumiRoadDto>> kazumiFetchRoads({
+  required String ruleId,
+  required String detailUrl,
+}) => RustLib.instance.api.crateApiKazumiFetchRoads(
+  ruleId: ruleId,
+  detailUrl: detailUrl,
+);
+
+/// 解析单集播放流并自动通过本机回环代理注入 `Referer`/`User-Agent`（或回落 WebView 嗅探）。
+Future<KazumiPlaybackResolutionDto> resolveKazumiPlayback({
+  required String ruleId,
+  required String episodeUrl,
+}) => RustLib.instance.api.crateApiResolveKazumiPlayback(
+  ruleId: ruleId,
+  episodeUrl: episodeUrl,
+);
+
+/// AI 双语字幕翻译请求 DTO（ENR-06）。
+class BilingualTranslationRequestDto {
+  final String sourceContent;
+  final String? formatHint;
+  final BigInt focusTimeMs;
+
+  /// `"bilingual_translated_top"` | `"bilingual_original_top"` | `"translated_only"`。
+  final String mode;
+  final String? secondaryStyleTag;
+  final String baseUrl;
+  final String? apiKey;
+  final String model;
+  final String targetLang;
+  final int? batchSize;
+  final int? concurrency;
+
+  const BilingualTranslationRequestDto({
+    required this.sourceContent,
+    this.formatHint,
+    required this.focusTimeMs,
+    required this.mode,
+    this.secondaryStyleTag,
+    required this.baseUrl,
+    this.apiKey,
+    required this.model,
+    required this.targetLang,
+    this.batchSize,
+    this.concurrency,
+  });
+
+  @override
+  int get hashCode =>
+      sourceContent.hashCode ^
+      formatHint.hashCode ^
+      focusTimeMs.hashCode ^
+      mode.hashCode ^
+      secondaryStyleTag.hashCode ^
+      baseUrl.hashCode ^
+      apiKey.hashCode ^
+      model.hashCode ^
+      targetLang.hashCode ^
+      batchSize.hashCode ^
+      concurrency.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is BilingualTranslationRequestDto &&
+          runtimeType == other.runtimeType &&
+          sourceContent == other.sourceContent &&
+          formatHint == other.formatHint &&
+          focusTimeMs == other.focusTimeMs &&
+          mode == other.mode &&
+          secondaryStyleTag == other.secondaryStyleTag &&
+          baseUrl == other.baseUrl &&
+          apiKey == other.apiKey &&
+          model == other.model &&
+          targetLang == other.targetLang &&
+          batchSize == other.batchSize &&
+          concurrency == other.concurrency;
+}
+
+/// AI 双语字幕翻译结果 DTO（ENR-06）。
+class BilingualTranslationResultDto {
+  final String content;
+  final String format;
+  final String sourceHash;
+  final String targetLang;
+  final String provider;
+  final bool fromCache;
+
+  const BilingualTranslationResultDto({
+    required this.content,
+    required this.format,
+    required this.sourceHash,
+    required this.targetLang,
+    required this.provider,
+    required this.fromCache,
+  });
+
+  @override
+  int get hashCode =>
+      content.hashCode ^
+      format.hashCode ^
+      sourceHash.hashCode ^
+      targetLang.hashCode ^
+      provider.hashCode ^
+      fromCache.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is BilingualTranslationResultDto &&
+          runtimeType == other.runtimeType &&
+          content == other.content &&
+          format == other.format &&
+          sourceHash == other.sourceHash &&
+          targetLang == other.targetLang &&
+          provider == other.provider &&
+          fromCache == other.fromCache;
+}
+
 /// 可投放设备 DTO。
 class CastDeviceDto {
   final String id;
@@ -1013,6 +1360,76 @@ class ConnectSettingsDto {
           started == other.started;
 }
 
+/// 单条弹幕 DTO（ENR-07）。
+class DanmakuCommentDto {
+  final double timeSec;
+
+  /// `"scroll"` | `"top"` | `"bottom"`。
+  final String mode;
+  final int colorRgb;
+  final String text;
+  final String source;
+
+  const DanmakuCommentDto({
+    required this.timeSec,
+    required this.mode,
+    required this.colorRgb,
+    required this.text,
+    required this.source,
+  });
+
+  @override
+  int get hashCode =>
+      timeSec.hashCode ^
+      mode.hashCode ^
+      colorRgb.hashCode ^
+      text.hashCode ^
+      source.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is DanmakuCommentDto &&
+          runtimeType == other.runtimeType &&
+          timeSec == other.timeSec &&
+          mode == other.mode &&
+          colorRgb == other.colorRgb &&
+          text == other.text &&
+          source == other.source;
+}
+
+/// 弹幕拉取结果 DTO（ENR-07）。
+class DanmakuFetchResultDto {
+  final List<DanmakuCommentDto> comments;
+  final String source;
+  final BigInt? matchedEpisodeId;
+  final double shiftSec;
+
+  const DanmakuFetchResultDto({
+    required this.comments,
+    required this.source,
+    this.matchedEpisodeId,
+    required this.shiftSec,
+  });
+
+  @override
+  int get hashCode =>
+      comments.hashCode ^
+      source.hashCode ^
+      matchedEpisodeId.hashCode ^
+      shiftSec.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is DanmakuFetchResultDto &&
+          runtimeType == other.runtimeType &&
+          comments == other.comments &&
+          source == other.source &&
+          matchedEpisodeId == other.matchedEpisodeId &&
+          shiftSec == other.shiftSec;
+}
+
 /// 局域网发现结果 DTO。
 class DiscoveredServiceDto {
   final String kind;
@@ -1055,6 +1472,146 @@ class DiscoveredServiceDto {
           port == other.port &&
           path == other.path &&
           via == other.via;
+}
+
+/// DLNA `ContentDirectory:1` 浏览条目 DTO（SRC-07）。
+class DlnaBrowseItemDto {
+  final String objectId;
+  final String parentId;
+  final String title;
+  final bool isContainer;
+  final BigInt? childCount;
+  final String? upnpClass;
+  final String? streamUrl;
+  final String? mimeType;
+  final BigInt? sizeBytes;
+  final BigInt? durationMs;
+  final int? width;
+  final int? height;
+  final String? albumArtUrl;
+
+  const DlnaBrowseItemDto({
+    required this.objectId,
+    required this.parentId,
+    required this.title,
+    required this.isContainer,
+    this.childCount,
+    this.upnpClass,
+    this.streamUrl,
+    this.mimeType,
+    this.sizeBytes,
+    this.durationMs,
+    this.width,
+    this.height,
+    this.albumArtUrl,
+  });
+
+  @override
+  int get hashCode =>
+      objectId.hashCode ^
+      parentId.hashCode ^
+      title.hashCode ^
+      isContainer.hashCode ^
+      childCount.hashCode ^
+      upnpClass.hashCode ^
+      streamUrl.hashCode ^
+      mimeType.hashCode ^
+      sizeBytes.hashCode ^
+      durationMs.hashCode ^
+      width.hashCode ^
+      height.hashCode ^
+      albumArtUrl.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is DlnaBrowseItemDto &&
+          runtimeType == other.runtimeType &&
+          objectId == other.objectId &&
+          parentId == other.parentId &&
+          title == other.title &&
+          isContainer == other.isContainer &&
+          childCount == other.childCount &&
+          upnpClass == other.upnpClass &&
+          streamUrl == other.streamUrl &&
+          mimeType == other.mimeType &&
+          sizeBytes == other.sizeBytes &&
+          durationMs == other.durationMs &&
+          width == other.width &&
+          height == other.height &&
+          albumArtUrl == other.albumArtUrl;
+}
+
+/// DLNA `ContentDirectory:1` 浏览分页 DTO（SRC-07）。
+class DlnaBrowsePageDto {
+  final List<DlnaBrowseItemDto> items;
+  final BigInt numberReturned;
+  final BigInt totalMatches;
+  final String? updateId;
+
+  const DlnaBrowsePageDto({
+    required this.items,
+    required this.numberReturned,
+    required this.totalMatches,
+    this.updateId,
+  });
+
+  @override
+  int get hashCode =>
+      items.hashCode ^
+      numberReturned.hashCode ^
+      totalMatches.hashCode ^
+      updateId.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is DlnaBrowsePageDto &&
+          runtimeType == other.runtimeType &&
+          items == other.items &&
+          numberReturned == other.numberReturned &&
+          totalMatches == other.totalMatches &&
+          updateId == other.updateId;
+}
+
+/// DLNA MediaServer 设备信息 DTO（SRC-07）。
+class DlnaMediaServerDto {
+  final String udn;
+  final String friendlyName;
+  final String? manufacturer;
+  final String? modelName;
+  final String baseUrl;
+  final String contentDirectoryControlUrl;
+
+  const DlnaMediaServerDto({
+    required this.udn,
+    required this.friendlyName,
+    this.manufacturer,
+    this.modelName,
+    required this.baseUrl,
+    required this.contentDirectoryControlUrl,
+  });
+
+  @override
+  int get hashCode =>
+      udn.hashCode ^
+      friendlyName.hashCode ^
+      manufacturer.hashCode ^
+      modelName.hashCode ^
+      baseUrl.hashCode ^
+      contentDirectoryControlUrl.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is DlnaMediaServerDto &&
+          runtimeType == other.runtimeType &&
+          udn == other.udn &&
+          friendlyName == other.friendlyName &&
+          manufacturer == other.manufacturer &&
+          modelName == other.modelName &&
+          baseUrl == other.baseUrl &&
+          contentDirectoryControlUrl == other.contentDirectoryControlUrl;
 }
 
 /// 本机 DLNA MediaRenderer 接收端状态 DTO。
@@ -1385,6 +1942,31 @@ class FileRefDto {
           path == other.path;
 }
 
+/// 类型标签及关联作品计数 DTO（LIB-06）。
+class GenreCountDto {
+  final PlatformInt64 id;
+  final String name;
+  final BigInt itemCount;
+
+  const GenreCountDto({
+    required this.id,
+    required this.name,
+    required this.itemCount,
+  });
+
+  @override
+  int get hashCode => id.hashCode ^ name.hashCode ^ itemCount.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is GenreCountDto &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          name == other.name &&
+          itemCount == other.itemCount;
+}
+
 /// 媒体库健康问题条目 DTO。
 class HealthIssueItemDto {
   final String kind;
@@ -1535,6 +2117,379 @@ class InstalledPluginDto {
           verified == other.verified &&
           installedAt == other.installedAt &&
           loadError == other.loadError;
+}
+
+/// 片头/片尾/前情提要/预告跳过区间 DTO（ENR-08）。
+class IntroSegmentDto {
+  final PlatformInt64 id;
+  final String itemStableId;
+
+  /// `"intro"` | `"outro"` | `"recap"` | `"preview"`。
+  final String kind;
+  final BigInt startMs;
+  final BigInt endMs;
+  final String source;
+  final double confidence;
+  final PlatformInt64 updatedAt;
+
+  const IntroSegmentDto({
+    required this.id,
+    required this.itemStableId,
+    required this.kind,
+    required this.startMs,
+    required this.endMs,
+    required this.source,
+    required this.confidence,
+    required this.updatedAt,
+  });
+
+  @override
+  int get hashCode =>
+      id.hashCode ^
+      itemStableId.hashCode ^
+      kind.hashCode ^
+      startMs.hashCode ^
+      endMs.hashCode ^
+      source.hashCode ^
+      confidence.hashCode ^
+      updatedAt.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is IntroSegmentDto &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          itemStableId == other.itemStableId &&
+          kind == other.kind &&
+          startMs == other.startMs &&
+          endMs == other.endMs &&
+          source == other.source &&
+          confidence == other.confidence &&
+          updatedAt == other.updatedAt;
+}
+
+/// 单部影片演职员条目 DTO（LIB-08）。
+class ItemCreditDto {
+  final PlatformInt64 personId;
+  final String name;
+  final String? originalName;
+  final PlatformInt64? tmdbId;
+  final String? profileImagePath;
+  final String role;
+  final String? characterName;
+  final int position;
+
+  const ItemCreditDto({
+    required this.personId,
+    required this.name,
+    this.originalName,
+    this.tmdbId,
+    this.profileImagePath,
+    required this.role,
+    this.characterName,
+    required this.position,
+  });
+
+  @override
+  int get hashCode =>
+      personId.hashCode ^
+      name.hashCode ^
+      originalName.hashCode ^
+      tmdbId.hashCode ^
+      profileImagePath.hashCode ^
+      role.hashCode ^
+      characterName.hashCode ^
+      position.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ItemCreditDto &&
+          runtimeType == other.runtimeType &&
+          personId == other.personId &&
+          name == other.name &&
+          originalName == other.originalName &&
+          tmdbId == other.tmdbId &&
+          profileImagePath == other.profileImagePath &&
+          role == other.role &&
+          characterName == other.characterName &&
+          position == other.position;
+}
+
+/// Kazumi 线路中的单集 DTO。
+class KazumiEpisodeDto {
+  final String name;
+  final String url;
+
+  const KazumiEpisodeDto({required this.name, required this.url});
+
+  @override
+  int get hashCode => name.hashCode ^ url.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is KazumiEpisodeDto &&
+          runtimeType == other.runtimeType &&
+          name == other.name &&
+          url == other.url;
+}
+
+/// Kazumi 单集播放流解析与本机防盗链代理装配结果 DTO。
+class KazumiPlaybackResolutionDto {
+  final String ruleId;
+  final String? proxiedStreamUrl;
+  final String? rawStreamUrl;
+  final String? referer;
+  final String? userAgent;
+  final bool needsWebviewSniff;
+  final String pageUrl;
+
+  const KazumiPlaybackResolutionDto({
+    required this.ruleId,
+    this.proxiedStreamUrl,
+    this.rawStreamUrl,
+    this.referer,
+    this.userAgent,
+    required this.needsWebviewSniff,
+    required this.pageUrl,
+  });
+
+  @override
+  int get hashCode =>
+      ruleId.hashCode ^
+      proxiedStreamUrl.hashCode ^
+      rawStreamUrl.hashCode ^
+      referer.hashCode ^
+      userAgent.hashCode ^
+      needsWebviewSniff.hashCode ^
+      pageUrl.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is KazumiPlaybackResolutionDto &&
+          runtimeType == other.runtimeType &&
+          ruleId == other.ruleId &&
+          proxiedStreamUrl == other.proxiedStreamUrl &&
+          rawStreamUrl == other.rawStreamUrl &&
+          referer == other.referer &&
+          userAgent == other.userAgent &&
+          needsWebviewSniff == other.needsWebviewSniff &&
+          pageUrl == other.pageUrl;
+}
+
+/// Kazumi 详情页单条播放线路 DTO。
+class KazumiRoadDto {
+  final String name;
+  final List<KazumiEpisodeDto> episodes;
+
+  const KazumiRoadDto({required this.name, required this.episodes});
+
+  @override
+  int get hashCode => name.hashCode ^ episodes.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is KazumiRoadDto &&
+          runtimeType == other.runtimeType &&
+          name == other.name &&
+          episodes == other.episodes;
+}
+
+/// 已导入的 Kazumi 规则摘要 DTO。
+class KazumiRuleDto {
+  final String id;
+  final bool enabled;
+  final PlatformInt64 installedAt;
+  final String? sourceUrl;
+  final String api;
+  final String kind;
+  final String name;
+  final String version;
+  final bool multiSources;
+  final bool useWebview;
+  final bool useNativePlayer;
+  final bool usePost;
+  final String baseUrl;
+  final String searchUrl;
+  final String? referer;
+  final String? userAgent;
+
+  const KazumiRuleDto({
+    required this.id,
+    required this.enabled,
+    required this.installedAt,
+    this.sourceUrl,
+    required this.api,
+    required this.kind,
+    required this.name,
+    required this.version,
+    required this.multiSources,
+    required this.useWebview,
+    required this.useNativePlayer,
+    required this.usePost,
+    required this.baseUrl,
+    required this.searchUrl,
+    this.referer,
+    this.userAgent,
+  });
+
+  @override
+  int get hashCode =>
+      id.hashCode ^
+      enabled.hashCode ^
+      installedAt.hashCode ^
+      sourceUrl.hashCode ^
+      api.hashCode ^
+      kind.hashCode ^
+      name.hashCode ^
+      version.hashCode ^
+      multiSources.hashCode ^
+      useWebview.hashCode ^
+      useNativePlayer.hashCode ^
+      usePost.hashCode ^
+      baseUrl.hashCode ^
+      searchUrl.hashCode ^
+      referer.hashCode ^
+      userAgent.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is KazumiRuleDto &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          enabled == other.enabled &&
+          installedAt == other.installedAt &&
+          sourceUrl == other.sourceUrl &&
+          api == other.api &&
+          kind == other.kind &&
+          name == other.name &&
+          version == other.version &&
+          multiSources == other.multiSources &&
+          useWebview == other.useWebview &&
+          useNativePlayer == other.useNativePlayer &&
+          usePost == other.usePost &&
+          baseUrl == other.baseUrl &&
+          searchUrl == other.searchUrl &&
+          referer == other.referer &&
+          userAgent == other.userAgent;
+}
+
+/// 多规则并发搜索中按规则分组的检索结果 DTO。
+class KazumiRuleSearchGroupDto {
+  final String ruleId;
+  final String ruleName;
+  final List<KazumiSearchItemDto> items;
+  final String? error;
+
+  const KazumiRuleSearchGroupDto({
+    required this.ruleId,
+    required this.ruleName,
+    required this.items,
+    this.error,
+  });
+
+  @override
+  int get hashCode =>
+      ruleId.hashCode ^ ruleName.hashCode ^ items.hashCode ^ error.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is KazumiRuleSearchGroupDto &&
+          runtimeType == other.runtimeType &&
+          ruleId == other.ruleId &&
+          ruleName == other.ruleName &&
+          items == other.items &&
+          error == other.error;
+}
+
+/// Kazumi 搜索命中的单条番剧/视频 DTO。
+class KazumiSearchItemDto {
+  final String name;
+  final String url;
+
+  const KazumiSearchItemDto({required this.name, required this.url});
+
+  @override
+  int get hashCode => name.hashCode ^ url.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is KazumiSearchItemDto &&
+          runtimeType == other.runtimeType &&
+          name == other.name &&
+          url == other.url;
+}
+
+/// 资料库多维筛选条件 DTO（LIB-06）。
+class LibraryFilterDto {
+  /// `"all"` | `"movie"` | `"series"` | `"anime"` | `"other"`。
+  final String kind;
+  final String? genre;
+  final int? yearMin;
+  final int? yearMax;
+  final bool hdrOnly;
+  final int? minResolutionHeight;
+
+  /// `"all"` | `"unwatched"` | `"in_progress"` | `"watched"`。
+  final String watchedState;
+  final bool favoritesOnly;
+
+  /// `"added_desc"` | `"title_asc"` | `"title_desc"` | `"year_desc"` | `"year_asc"` | `"rating_desc"`。
+  final String sortBy;
+  final int limit;
+  final int offset;
+
+  const LibraryFilterDto({
+    required this.kind,
+    this.genre,
+    this.yearMin,
+    this.yearMax,
+    required this.hdrOnly,
+    this.minResolutionHeight,
+    required this.watchedState,
+    required this.favoritesOnly,
+    required this.sortBy,
+    required this.limit,
+    required this.offset,
+  });
+
+  @override
+  int get hashCode =>
+      kind.hashCode ^
+      genre.hashCode ^
+      yearMin.hashCode ^
+      yearMax.hashCode ^
+      hdrOnly.hashCode ^
+      minResolutionHeight.hashCode ^
+      watchedState.hashCode ^
+      favoritesOnly.hashCode ^
+      sortBy.hashCode ^
+      limit.hashCode ^
+      offset.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is LibraryFilterDto &&
+          runtimeType == other.runtimeType &&
+          kind == other.kind &&
+          genre == other.genre &&
+          yearMin == other.yearMin &&
+          yearMax == other.yearMax &&
+          hdrOnly == other.hdrOnly &&
+          minResolutionHeight == other.minResolutionHeight &&
+          watchedState == other.watchedState &&
+          favoritesOnly == other.favoritesOnly &&
+          sortBy == other.sortBy &&
+          limit == other.limit &&
+          offset == other.offset;
 }
 
 /// 发给本机播放器的远端控制命令 DTO。
@@ -1817,6 +2772,98 @@ class MediaStreamDto {
           isExternal == other.isExternal;
 }
 
+/// 多版本影片单版本 DTO（SRC-09）。
+class MediaVersionDto {
+  final PlatformInt64 itemId;
+  final PlatformInt64 fileId;
+  final PlatformInt64 sourceId;
+  final String sourceName;
+  final String sourceKind;
+  final bool isLocal;
+  final bool isLanDirect;
+  final String path;
+  final String versionLabel;
+  final PlatformInt64 qualityScore;
+  final String container;
+  final int? width;
+  final int? height;
+  final String? resolution;
+  final String hdrType;
+  final String? videoCodec;
+  final BigInt sizeBytes;
+  final BigInt durationMs;
+  final BigInt? bitrateBps;
+
+  const MediaVersionDto({
+    required this.itemId,
+    required this.fileId,
+    required this.sourceId,
+    required this.sourceName,
+    required this.sourceKind,
+    required this.isLocal,
+    required this.isLanDirect,
+    required this.path,
+    required this.versionLabel,
+    required this.qualityScore,
+    required this.container,
+    this.width,
+    this.height,
+    this.resolution,
+    required this.hdrType,
+    this.videoCodec,
+    required this.sizeBytes,
+    required this.durationMs,
+    this.bitrateBps,
+  });
+
+  @override
+  int get hashCode =>
+      itemId.hashCode ^
+      fileId.hashCode ^
+      sourceId.hashCode ^
+      sourceName.hashCode ^
+      sourceKind.hashCode ^
+      isLocal.hashCode ^
+      isLanDirect.hashCode ^
+      path.hashCode ^
+      versionLabel.hashCode ^
+      qualityScore.hashCode ^
+      container.hashCode ^
+      width.hashCode ^
+      height.hashCode ^
+      resolution.hashCode ^
+      hdrType.hashCode ^
+      videoCodec.hashCode ^
+      sizeBytes.hashCode ^
+      durationMs.hashCode ^
+      bitrateBps.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is MediaVersionDto &&
+          runtimeType == other.runtimeType &&
+          itemId == other.itemId &&
+          fileId == other.fileId &&
+          sourceId == other.sourceId &&
+          sourceName == other.sourceName &&
+          sourceKind == other.sourceKind &&
+          isLocal == other.isLocal &&
+          isLanDirect == other.isLanDirect &&
+          path == other.path &&
+          versionLabel == other.versionLabel &&
+          qualityScore == other.qualityScore &&
+          container == other.container &&
+          width == other.width &&
+          height == other.height &&
+          resolution == other.resolution &&
+          hdrType == other.hdrType &&
+          videoCodec == other.videoCodec &&
+          sizeBytes == other.sizeBytes &&
+          durationMs == other.durationMs &&
+          bitrateBps == other.bitrateBps;
+}
+
 /// Home / Away 网络故障转移状态。
 class NetworkStatusDto {
   final bool isAway;
@@ -1847,6 +2894,27 @@ class NetworkStatusDto {
           manualAway == other.manualAway &&
           currentSsid == other.currentSsid &&
           homeSsids == other.homeSsids;
+}
+
+/// NFO 侧车写回报告 DTO（ENR-03）。
+class NfoWriteReportDto {
+  final String path;
+
+  /// `"written"` | `"skipped_existing"`。
+  final String outcome;
+
+  const NfoWriteReportDto({required this.path, required this.outcome});
+
+  @override
+  int get hashCode => path.hashCode ^ outcome.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is NfoWriteReportDto &&
+          runtimeType == other.runtimeType &&
+          path == other.path &&
+          outcome == other.outcome;
 }
 
 /// 离线缓存任务 DTO。
@@ -1943,6 +3011,191 @@ class OfflineStorageDto {
           quotaMb == other.quotaMb &&
           completedCount == other.completedCount &&
           activeCount == other.activeCount;
+}
+
+/// 在线字幕下载结果 DTO（ENR-05）。
+class OnlineSubtitleDownloadDto {
+  final String provider;
+  final String fileId;
+  final String fileName;
+  final String format;
+  final String contentUtf8;
+  final BigInt? remainingDownloads;
+  final String? savedPath;
+
+  const OnlineSubtitleDownloadDto({
+    required this.provider,
+    required this.fileId,
+    required this.fileName,
+    required this.format,
+    required this.contentUtf8,
+    this.remainingDownloads,
+    this.savedPath,
+  });
+
+  @override
+  int get hashCode =>
+      provider.hashCode ^
+      fileId.hashCode ^
+      fileName.hashCode ^
+      format.hashCode ^
+      contentUtf8.hashCode ^
+      remainingDownloads.hashCode ^
+      savedPath.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is OnlineSubtitleDownloadDto &&
+          runtimeType == other.runtimeType &&
+          provider == other.provider &&
+          fileId == other.fileId &&
+          fileName == other.fileName &&
+          format == other.format &&
+          contentUtf8 == other.contentUtf8 &&
+          remainingDownloads == other.remainingDownloads &&
+          savedPath == other.savedPath;
+}
+
+/// 在线字幕检索候选 DTO（ENR-05）。
+class OnlineSubtitleResultDto {
+  final String provider;
+  final String id;
+  final String fileId;
+  final String fileName;
+  final String language;
+  final String format;
+  final double? rating;
+  final BigInt downloadCount;
+  final bool hearingImpaired;
+  final String? release;
+  final double? fps;
+  final bool moviehashMatch;
+  final bool fromTrusted;
+
+  const OnlineSubtitleResultDto({
+    required this.provider,
+    required this.id,
+    required this.fileId,
+    required this.fileName,
+    required this.language,
+    required this.format,
+    this.rating,
+    required this.downloadCount,
+    required this.hearingImpaired,
+    this.release,
+    this.fps,
+    required this.moviehashMatch,
+    required this.fromTrusted,
+  });
+
+  @override
+  int get hashCode =>
+      provider.hashCode ^
+      id.hashCode ^
+      fileId.hashCode ^
+      fileName.hashCode ^
+      language.hashCode ^
+      format.hashCode ^
+      rating.hashCode ^
+      downloadCount.hashCode ^
+      hearingImpaired.hashCode ^
+      release.hashCode ^
+      fps.hashCode ^
+      moviehashMatch.hashCode ^
+      fromTrusted.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is OnlineSubtitleResultDto &&
+          runtimeType == other.runtimeType &&
+          provider == other.provider &&
+          id == other.id &&
+          fileId == other.fileId &&
+          fileName == other.fileName &&
+          language == other.language &&
+          format == other.format &&
+          rating == other.rating &&
+          downloadCount == other.downloadCount &&
+          hearingImpaired == other.hearingImpaired &&
+          release == other.release &&
+          fps == other.fps &&
+          moviehashMatch == other.moviehashMatch &&
+          fromTrusted == other.fromTrusted;
+}
+
+/// 演职员详情页单条本地关联作品 DTO（LIB-08）。
+class PersonCreditItemDto {
+  final MediaItemDto item;
+  final String role;
+  final String? characterName;
+
+  const PersonCreditItemDto({
+    required this.item,
+    required this.role,
+    this.characterName,
+  });
+
+  @override
+  int get hashCode => item.hashCode ^ role.hashCode ^ characterName.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is PersonCreditItemDto &&
+          runtimeType == other.runtimeType &&
+          item == other.item &&
+          role == other.role &&
+          characterName == other.characterName;
+}
+
+/// 演职员详情 DTO（LIB-08）。
+class PersonDetailDto {
+  final PlatformInt64 id;
+  final String name;
+  final String? originalName;
+  final PlatformInt64? tmdbId;
+  final String? biography;
+  final String? profileImagePath;
+  final List<String> roles;
+  final List<PersonCreditItemDto> credits;
+
+  const PersonDetailDto({
+    required this.id,
+    required this.name,
+    this.originalName,
+    this.tmdbId,
+    this.biography,
+    this.profileImagePath,
+    required this.roles,
+    required this.credits,
+  });
+
+  @override
+  int get hashCode =>
+      id.hashCode ^
+      name.hashCode ^
+      originalName.hashCode ^
+      tmdbId.hashCode ^
+      biography.hashCode ^
+      profileImagePath.hashCode ^
+      roles.hashCode ^
+      credits.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is PersonDetailDto &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          name == other.name &&
+          originalName == other.originalName &&
+          tmdbId == other.tmdbId &&
+          biography == other.biography &&
+          profileImagePath == other.profileImagePath &&
+          roles == other.roles &&
+          credits == other.credits;
 }
 
 /// 最终播放目标 DTO（本机路径或 `127.0.0.1` 回环 Range 代理 URL）。

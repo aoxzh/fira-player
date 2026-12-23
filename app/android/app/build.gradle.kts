@@ -1,39 +1,135 @@
+import java.io.File
+import java.util.Base64
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     // The Flutter Gradle Plugin must be applied after the Android and Kotlin Gradle plugins.
     id("dev.flutter.flutter-gradle-plugin")
 }
 
+// ---- Release Signing ----
+// Priority: CI env vars (FIRA_KEYSTORE_BASE64 or FIRA_KEYSTORE_PATH)
+//           > app/android/key.properties (local, gitignored)
+//           > debug signing fallback (with warning; blocked on tag releases in CI).
+data class ReleaseSigning(
+    val storeFile: File,
+    val storePassword: String,
+    val keyAlias: String,
+    val keyPassword: String,
+    val source: String,
+)
+
+fun loadReleaseSigning(): ReleaseSigning? {
+    val envKeystoreB64 = System.getenv("FIRA_KEYSTORE_BASE64")?.trim().orEmpty()
+    val envKeystorePath = System.getenv("FIRA_KEYSTORE_PATH")?.trim().orEmpty()
+    if (envKeystoreB64.isNotEmpty() || envKeystorePath.isNotEmpty()) {
+        val storePassword = System.getenv("FIRA_KEYSTORE_PASSWORD").orEmpty()
+        val alias = System.getenv("FIRA_KEY_ALIAS")?.trim().orEmpty()
+        val keyPassword = System.getenv("FIRA_KEY_PASSWORD")?.takeIf { it.isNotEmpty() } ?: storePassword
+        if (storePassword.isEmpty() || alias.isEmpty()) {
+            logger.warn(
+                "w: FIRA_KEYSTORE_BASE64/FIRA_KEYSTORE_PATH is set but FIRA_KEYSTORE_PASSWORD / FIRA_KEY_ALIAS are missing; ignoring it.",
+            )
+        } else if (envKeystoreB64.isNotEmpty()) {
+            val out = layout.buildDirectory.file("signing/release.jks").get().asFile
+            out.parentFile.mkdirs()
+            out.writeBytes(Base64.getMimeDecoder().decode(envKeystoreB64))
+            return ReleaseSigning(
+                out,
+                storePassword,
+                alias,
+                keyPassword,
+                "environment (FIRA_KEYSTORE_BASE64)",
+            )
+        } else {
+            val file = File(envKeystorePath)
+            if (file.isFile) {
+                return ReleaseSigning(
+                    file,
+                    storePassword,
+                    alias,
+                    keyPassword,
+                    "environment (FIRA_KEYSTORE_PATH)",
+                )
+            } else {
+                logger.warn("w: FIRA_KEYSTORE_PATH does not exist: ${file.path}; ignoring it.")
+            }
+        }
+    }
+
+    val propsFile = rootProject.file("key.properties")
+    if (propsFile.isFile) {
+        val props = Properties().apply { propsFile.inputStream().use { load(it) } }
+        val storeFilePath = props.getProperty("storeFile")?.trim().orEmpty()
+        val storePassword = props.getProperty("storePassword").orEmpty()
+        val alias = props.getProperty("keyAlias")?.trim().orEmpty()
+        val keyPassword = props.getProperty("keyPassword")?.takeIf { it.isNotEmpty() } ?: storePassword
+        val storeFile = if (storeFilePath.isEmpty()) null else rootProject.file(storeFilePath)
+        when {
+            storeFile == null || storePassword.isEmpty() || alias.isEmpty() ->
+                logger.warn(
+                    "w: key.properties is incomplete (need storeFile, storePassword, keyAlias, keyPassword); ignoring it.",
+                )
+            !storeFile.isFile ->
+                logger.warn(
+                    "w: key.properties points to a keystore that does not exist: ${storeFile.path}; ignoring it.",
+                )
+            else -> return ReleaseSigning(storeFile, storePassword, alias, keyPassword, "key.properties")
+        }
+    }
+    return null
+}
+
+val releaseSigning = loadReleaseSigning()
+
 android {
     namespace = "dev.fira.fira_player"
     compileSdk = flutter.compileSdkVersion
-    ndkVersion = flutter.ndkVersion
+    ndkVersion = "28.2.13676358"
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
 
+    dependenciesInfo {
+        // Omit Google's encrypted DependencyInfoBlock for FOSS reproducible builds.
+        includeInApk = false
+        includeInBundle = false
+    }
+
+    signingConfigs {
+        releaseSigning?.let { rs ->
+            create("release") {
+                storeFile = rs.storeFile
+                storePassword = rs.storePassword
+                keyAlias = rs.keyAlias
+                keyPassword = rs.keyPassword
+                // Keep v1 JAR signing alongside v2/v3 for broad OEM installer compatibility.
+                enableV1Signing = true
+                enableV2Signing = true
+                enableV3Signing = true
+            }
+        }
+    }
+
     defaultConfig {
-        // TODO: Specify your own unique Application ID (https://developer.android.com/studio/build/application-id.html).
         applicationId = "dev.fira.fira_player"
-        // You can update the following values to match your application needs.
-        // For more information, see: https://flutter.dev/to/review-gradle-config.
-        minSdk = flutter.minSdkVersion
+        minSdk = maxOf(flutter.minSdkVersion, 24)
         targetSdk = flutter.targetSdkVersion
-        // Uses the version code from pubspec.yaml. When using split APKs, 1000 * ABI_VERSION
-        // is added automatically by Flutter. (https://developer.android.com/studio/build/configure-apk-splits#configure-APK-versions)
-        // You can force using the value of versionCode by specifying the `-P force-version-code-ignoring-abi=true`
-        // flag during build.
         versionCode = flutter.versionCode
         versionName = flutter.versionName
     }
 
     buildTypes {
         release {
-            // TODO: Add your own signing config for the release build.
-            // Signing with the debug keys for now, so `flutter run --release` works.
-            signingConfig = signingConfigs.getByName("debug")
+            if (releaseSigning != null) {
+                signingConfig = signingConfigs.getByName("release")
+            } else {
+                // Local `flutter run --release` fallback; CI tag builds refuse debug-signed APKs.
+                signingConfig = signingConfigs.getByName("debug")
+            }
         }
     }
 }
@@ -46,4 +142,18 @@ kotlin {
 
 flutter {
     source = "../.."
+}
+
+val signingSource = releaseSigning?.source
+if (signingSource != null) {
+    logger.lifecycle("Fira Player: release builds are signed with the release key from $signingSource.")
+} else {
+    gradle.taskGraph.whenReady {
+        if (allTasks.any { it.project == project && it.name.contains("Release") }) {
+            logger.warn(
+                "w: Fira Player: no release keystore found (app/android/key.properties or FIRA_KEYSTORE_BASE64). " +
+                    "Release build is signed with the DEBUG key; do not publish it.",
+            )
+        }
+    }
 }

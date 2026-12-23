@@ -261,6 +261,103 @@ impl TmdbClient {
         Ok(out)
     }
 
+    /// 拉取指定 TMDB 剧集某一季的全部单集元数据（中文标题、分集剧情简介、剧照与评分）。
+    ///
+    /// 调用 `GET /tv/{tv_id}/season/{season_no}?language=zh-CN`。
+    pub async fn fetch_season_episodes(
+        &self,
+        tv_id: i64,
+        season_no: u32,
+    ) -> Result<Vec<crate::EpisodeMatch>> {
+        let Some(key) = self.api_key.as_deref() else {
+            return Ok(Vec::new());
+        };
+        if tv_id <= 0 {
+            return Ok(Vec::new());
+        }
+        let mut url = url::Url::parse(&format!(
+            "{}/tv/{tv_id}/season/{season_no}",
+            self.api_base
+        ))
+        .map_err(|e| FiraError::invalid(format!("invalid TMDB season URL: {e}")))?;
+        {
+            let mut pairs = url.query_pairs_mut();
+            pairs.append_pair("language", "zh-CN");
+            if !is_bearer_token(key) {
+                pairs.append_pair("api_key", key);
+            }
+        }
+        let mut req = self.client.get(url);
+        if is_bearer_token(key) {
+            req = req.bearer_auth(key);
+        }
+        let resp = req.send().await.map_err(|e| {
+            FiraError::new(
+                ErrorCode::Network,
+                format!("TMDB season request failed: {}", e.without_url()),
+            )
+        })?;
+        let status = resp.status();
+        if status.as_u16() == 404 {
+            return Ok(Vec::new());
+        }
+        if !status.is_success() {
+            return Err(FiraError::new(
+                ErrorCode::Network,
+                format!("TMDB season failed with HTTP {}", status.as_u16()),
+            ));
+        }
+
+        let payload: TmdbSeasonResponse = resp.json().await.map_err(|e| {
+            FiraError::new(
+                ErrorCode::Decode,
+                format!("failed to parse TMDB season response: {}", e.without_url()),
+            )
+        })?;
+
+        let mut out = Vec::with_capacity(payload.episodes.len());
+        for ep in payload.episodes {
+            if ep.episode_number == 0 {
+                continue;
+            }
+            let title = ep
+                .name
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(ToString::to_string);
+            let overview = ep
+                .overview
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(ToString::to_string);
+            let still_url = ep
+                .still_path
+                .as_deref()
+                .map(str::trim)
+                .filter(|p| !p.is_empty())
+                .map(|p| format!("{}/w780{}", self.image_base, ensure_leading_slash(p)));
+            let rating = ep
+                .vote_average
+                .filter(|v| v.is_finite() && *v > 0.0)
+                .map(|v| (v as f32).clamp(0.0, 10.0));
+            let duration_ms = ep.runtime.filter(|&m| m > 0).map(|m| m * 60_000);
+
+            out.push(crate::EpisodeMatch {
+                season_no: ep.season_number.unwrap_or(season_no),
+                episode_no: ep.episode_number,
+                title,
+                original_title: None,
+                overview,
+                still_url,
+                rating,
+                duration_ms,
+            });
+        }
+        Ok(out)
+    }
+
     /// 通过内置 HTTP 客户端拉取指定图片 URL 的原始字节。
     pub async fn fetch_image_bytes(&self, url: &str) -> Result<Vec<u8>> {
         let parsed = url::Url::parse(url.trim())
@@ -315,6 +412,23 @@ pub(crate) fn parse_year_prefix(date: &str) -> Option<i32> {
         .parse::<i32>()
         .ok()
         .filter(|y| (1880..=2100).contains(y))
+}
+
+#[derive(Debug, Deserialize)]
+struct TmdbSeasonResponse {
+    #[serde(default)]
+    episodes: Vec<TmdbEpisodeItem>,
+}
+
+#[derive(Debug, Deserialize)]
+struct TmdbEpisodeItem {
+    season_number: Option<u32>,
+    episode_number: u32,
+    name: Option<String>,
+    overview: Option<String>,
+    still_path: Option<String>,
+    vote_average: Option<f64>,
+    runtime: Option<u64>,
 }
 
 #[derive(Debug, Deserialize)]

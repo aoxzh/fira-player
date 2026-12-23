@@ -622,6 +622,371 @@ pub fn jellyfin_subtitle_source(
     ))
 }
 
+/// 将本机观影进度双向回写至 Jellyfin / Emby 服务端（`POST /Sessions/Playing/Stopped`）。
+///
+/// 凭据仅通过 `X-Emby-Token` 请求头传递，超时 6 秒且不阻塞本机退出播放。
+pub async fn jellyfin_report_progress(
+    kind: SourceKind,
+    base_url: &str,
+    token: &str,
+    item_id: &str,
+    position_ms: u64,
+    is_watched: bool,
+) -> Result<()> {
+    let client = JellyfinClient::new(kind, base_url, token.to_string())?;
+    let ticks = position_ms.saturating_mul(10_000);
+    let url = format!("{}/Sessions/Playing/Stopped", client.base_url);
+    let body = serde_json::json!({
+        "ItemId": item_id,
+        "PositionTicks": ticks,
+        "Failed": false,
+        "IsPlayed": is_watched,
+    });
+    let resp = client
+        .client
+        .post(&url)
+        .header(client.auth_header(), &client.token)
+        .timeout(Duration::from_secs(6))
+        .json(&body)
+        .send()
+        .await
+        .map_err(|e| network_err("jellyfin report progress", e))?;
+    if !resp.status().is_success() {
+        return Err(status_err("jellyfin report progress", resp.status()));
+    }
+    Ok(())
+}
+
+/// Jellyfin / Emby 协商后的播放传输方式。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StreamDeliveryMode {
+    /// 原始封装直连播放（无转码）。
+    DirectPlay,
+    /// 服务端 HLS 实时转码流。
+    HlsTranscode,
+}
+
+/// Jellyfin / Emby `PlaybackInfo` 播放流协商结果。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NegotiatedPlaybackStream {
+    /// 最终上游播放地址（直连流或 HLS `master.m3u8`）。
+    pub url: String,
+    /// 需由本机回环代理注入的上游认证请求头（凭据不拼进 URL）。
+    pub headers: Vec<(String, String)>,
+    /// 协商选中的播放模式（直连 / HLS 转码）。
+    pub mode: StreamDeliveryMode,
+    /// 封装格式提示（如 `mkv`、`mp4`、`m3u8`）。
+    pub container: String,
+    /// 选中的 `MediaSourceId`。
+    pub media_source_id: Option<String>,
+    /// 服务端分配的 `PlaySessionId`。
+    pub play_session_id: Option<String>,
+    /// 估算码率（bps）。
+    pub bitrate_bps: Option<u64>,
+}
+
+/// 从 Jellyfin / Emby 拉取条目的片头/片尾跳过区间（优先标准 `/MediaSegments/{id}`，
+/// 不支持时自动回落 Intro Skipper 插件端点 `/Episode/{id}/IntroSkipperSegments` 与 `/IntroTimestamps`）。
+pub async fn jellyfin_fetch_media_segments(
+    kind: SourceKind,
+    base_url: &str,
+    token: &str,
+    item_id: &str,
+) -> Result<Vec<fira_scanner::intro_detect::IntroSegment>> {
+    use fira_scanner::intro_detect::{
+        normalize_media_segments, MediaSegmentPayload, MediaSegmentsResponse, SOURCE_EMBY,
+        SOURCE_JELLYFIN,
+    };
+
+    let client = JellyfinClient::new(kind, base_url, token.to_string())?;
+    let source_name = if kind == SourceKind::Emby {
+        SOURCE_EMBY
+    } else {
+        SOURCE_JELLYFIN
+    };
+    let encoded_id = encode_segment(item_id);
+
+    // 1. 标准 Jellyfin 10.10+ / Emby MediaSegments API
+    let std_url = format!("{}/MediaSegments/{encoded_id}", client.base_url);
+    let std_resp = client
+        .client
+        .get(&std_url)
+        .header(client.auth_header(), &client.token)
+        .timeout(Duration::from_secs(8))
+        .send()
+        .await
+        .map_err(|e| network_err("jellyfin media segments", e))?;
+
+    if std_resp.status().is_success() {
+        let text = std_resp
+            .text()
+            .await
+            .map_err(|e| network_err("jellyfin media segments body", e))?;
+        let payloads = parse_media_segment_payloads(&text);
+        return Ok(normalize_media_segments(&payloads, source_name));
+    }
+
+    if !matches!(
+        std_resp.status().as_u16(),
+        404 | 405 | 501
+    ) {
+        return Err(status_err("jellyfin media segments", std_resp.status()));
+    }
+
+    // 2. 回落 Intro Skipper 插件端点（兼容新版 map 格式与旧版 IntroTimestamps）
+    for fallback_path in [
+        format!("/Episode/{encoded_id}/IntroSkipperSegments"),
+        format!("/Episode/{encoded_id}/IntroTimestamps"),
+    ] {
+        let url = format!("{}{fallback_path}", client.base_url);
+        let Ok(resp) = client
+            .client
+            .get(&url)
+            .header(client.auth_header(), &client.token)
+            .timeout(Duration::from_secs(6))
+            .send()
+            .await
+        else {
+            continue;
+        };
+        if !resp.status().is_success() {
+            continue;
+        }
+        let Ok(text) = resp.text().await else {
+            continue;
+        };
+        let payloads = parse_intro_skipper_fallback(&text);
+        let normalized = normalize_media_segments(&payloads, source_name);
+        if !normalized.is_empty() {
+            return Ok(normalized);
+        }
+    }
+
+    let _ = std::marker::PhantomData::<(MediaSegmentsResponse, MediaSegmentPayload)>;
+    Ok(Vec::new())
+}
+
+fn parse_media_segment_payloads(
+    raw: &str,
+) -> Vec<fira_scanner::intro_detect::MediaSegmentPayload> {
+    use fira_scanner::intro_detect::{MediaSegmentPayload, MediaSegmentsResponse};
+    if let Ok(wrapped) = serde_json::from_str::<MediaSegmentsResponse>(raw) {
+        if !wrapped.items.is_empty() {
+            return wrapped.items;
+        }
+    }
+    serde_json::from_str::<Vec<MediaSegmentPayload>>(raw).unwrap_or_default()
+}
+
+fn parse_intro_skipper_fallback(
+    raw: &str,
+) -> Vec<fira_scanner::intro_detect::MediaSegmentPayload> {
+    use fira_scanner::intro_detect::MediaSegmentPayload;
+    let Ok(val) = serde_json::from_str::<serde_json::Value>(raw) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    if let Some(obj) = val.as_object() {
+        // 旧版 IntroTimestamps: {"IntroStart": 85.0, "IntroEnd": 175.0, "Valid": true}
+        if obj.contains_key("IntroStart") || obj.contains_key("introStart") {
+            let start = obj
+                .get("IntroStart")
+                .or_else(|| obj.get("introStart"))
+                .and_then(|v| v.as_f64());
+            let end = obj
+                .get("IntroEnd")
+                .or_else(|| obj.get("introEnd"))
+                .and_then(|v| v.as_f64());
+            if let (Some(s), Some(e)) = (start, end) {
+                out.push(MediaSegmentPayload {
+                    segment_type: "Intro".to_string(),
+                    start_seconds: Some(s),
+                    end_seconds: Some(e),
+                    ..Default::default()
+                });
+            }
+            return out;
+        }
+
+        // 新版 IntroSkipperSegments: {"Introduction": {"IntroStart": ...}, "Credits": {...}}
+        for (key, seg) in obj {
+            let Some(seg_obj) = seg.as_object() else {
+                continue;
+            };
+            let kind = match key.to_ascii_lowercase().as_str() {
+                "introduction" | "intro" => "Intro",
+                "credits" | "outro" | "ending" => "Outro",
+                "recap" => "Recap",
+                "preview" => "Preview",
+                _ => continue,
+            };
+            let start = seg_obj
+                .get("IntroStart")
+                .or_else(|| seg_obj.get("Start"))
+                .or_else(|| seg_obj.get("start"))
+                .and_then(|v| v.as_f64());
+            let end = seg_obj
+                .get("IntroEnd")
+                .or_else(|| seg_obj.get("End"))
+                .or_else(|| seg_obj.get("end"))
+                .and_then(|v| v.as_f64());
+            if let (Some(s), Some(e)) = (start, end) {
+                out.push(MediaSegmentPayload {
+                    segment_type: kind.to_string(),
+                    start_seconds: Some(s),
+                    end_seconds: Some(e),
+                    ..Default::default()
+                });
+            }
+        }
+    }
+    out
+}
+
+/// 调用 Jellyfin / Emby `POST /Items/{id}/PlaybackInfo` 按最大码率协商 DirectPlay 或 HLS 转码流。
+pub async fn jellyfin_negotiate_playback_stream(
+    kind: SourceKind,
+    base_url: &str,
+    token: &str,
+    item_id: &str,
+    max_bitrate_bps: Option<u64>,
+) -> Result<NegotiatedPlaybackStream> {
+    #[derive(Deserialize)]
+    #[serde(rename_all = "PascalCase")]
+    struct PlaybackInfoResponse {
+        #[serde(default)]
+        media_sources: Vec<PlaybackMediaSource>,
+        #[serde(default)]
+        play_session_id: Option<String>,
+    }
+
+    #[derive(Deserialize)]
+    #[serde(rename_all = "PascalCase")]
+    struct PlaybackMediaSource {
+        #[serde(default)]
+        id: Option<String>,
+        #[serde(default)]
+        container: Option<String>,
+        #[serde(default)]
+        bitrate: Option<u64>,
+        #[serde(default)]
+        supports_direct_play: bool,
+        #[serde(default)]
+        transcoding_url: Option<String>,
+    }
+
+    let client = JellyfinClient::new(kind, base_url, token.to_string())?;
+    let encoded_id = encode_segment(item_id);
+    let url = format!("{}/Items/{encoded_id}/PlaybackInfo", client.base_url);
+    let max_br = max_bitrate_bps.unwrap_or(120_000_000);
+    let body = serde_json::json!({
+        "MaxStreamingBitrate": max_br,
+        "AutoOpenLiveStream": true,
+        "DeviceProfile": {
+            "Name": APP_NAME,
+            "MaxStreamingBitrate": max_br,
+            "DirectPlayProfiles": [
+                { "Type": "Video", "Container": "mkv,mp4,webm,mov,ts" }
+            ],
+            "TranscodingProfiles": [
+                {
+                    "Type": "Video",
+                    "Container": "ts",
+                    "Protocol": "hls",
+                    "VideoCodec": "h264,hevc",
+                    "AudioCodec": "aac,mp3"
+                }
+            ]
+        }
+    });
+
+    let resp = client
+        .client
+        .post(&url)
+        .header(client.auth_header(), &client.token)
+        .timeout(Duration::from_secs(10))
+        .json(&body)
+        .send()
+        .await
+        .map_err(|e| network_err("jellyfin playback info", e))?;
+    if !resp.status().is_success() {
+        return Err(status_err("jellyfin playback info", resp.status()));
+    }
+
+    let info: PlaybackInfoResponse = resp
+        .json()
+        .await
+        .map_err(|e| FiraError::new(ErrorCode::Decode, format!("playback info decode: {e}")))?;
+
+    let headers = vec![(client.auth_header().to_string(), client.token.clone())];
+    let primary = info.media_sources.into_iter().next();
+
+    if let Some(src) = primary {
+        let within_bitrate = match (max_bitrate_bps, src.bitrate) {
+            (Some(cap), Some(br)) => br <= cap,
+            _ => true,
+        };
+        if src.supports_direct_play && within_bitrate {
+            let mut stream_url = client.stream_url(item_id)?;
+            if let Some(ref msid) = src.id {
+                stream_url.push_str("&mediaSourceId=");
+                stream_url.push_str(&encode_segment(msid));
+            }
+            return Ok(NegotiatedPlaybackStream {
+                url: stream_url,
+                headers,
+                mode: StreamDeliveryMode::DirectPlay,
+                container: src
+                    .container
+                    .unwrap_or_else(|| "mkv".to_string())
+                    .to_ascii_lowercase(),
+                media_source_id: src.id,
+                play_session_id: info.play_session_id,
+                bitrate_bps: src.bitrate,
+            });
+        }
+
+        if let Some(transcoding_rel) = src
+            .transcoding_url
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            let resolved = if transcoding_rel.starts_with("http://")
+                || transcoding_rel.starts_with("https://")
+            {
+                transcoding_rel.to_string()
+            } else {
+                reqwest::Url::parse(&client.base_url)
+                    .map_err(|e| FiraError::invalid(format!("invalid server url: {e}")))?
+                    .join(transcoding_rel)
+                    .map_err(|e| FiraError::invalid(format!("invalid transcoding url: {e}")))?
+                    .to_string()
+            };
+            return Ok(NegotiatedPlaybackStream {
+                url: resolved,
+                headers,
+                mode: StreamDeliveryMode::HlsTranscode,
+                container: "m3u8".to_string(),
+                media_source_id: src.id,
+                play_session_id: info.play_session_id,
+                bitrate_bps: max_bitrate_bps.or(src.bitrate),
+            });
+        }
+    }
+
+    // 回退直连流
+    Ok(NegotiatedPlaybackStream {
+        url: client.stream_url(item_id)?,
+        headers,
+        mode: StreamDeliveryMode::DirectPlay,
+        container: "mkv".to_string(),
+        media_source_id: None,
+        play_session_id: info.play_session_id,
+        bitrate_bps: None,
+    })
+}
+
 // ---------------------------------------------------------------------------
 // Plex
 // ---------------------------------------------------------------------------
@@ -1162,6 +1527,70 @@ pub async fn plex_stream_source(
     Ok((url, headers, container, size))
 }
 
+/// 将本机观影进度双向回写至 Plex 服务端（`GET /:/timeline`，当进度 >= 90% 或已看完时追加 `GET /:/scrobble`）。
+///
+/// 凭据仅通过 `X-Plex-Token` 请求头传递，不写入 URL 或日志。
+pub async fn plex_report_progress(
+    base_url: &str,
+    token: &str,
+    rating_key: &str,
+    position_ms: u64,
+    duration_ms: u64,
+    is_watched: bool,
+) -> Result<()> {
+    let client = PlexClient::new(base_url, token.to_string())?;
+    let rk = rating_key.trim();
+    if rk.is_empty() {
+        return Err(FiraError::invalid("plex rating_key is empty"));
+    }
+
+    let mut timeline_url = reqwest::Url::parse(&format!("{}/:/timeline", client.base_url))
+        .map_err(|e| FiraError::invalid(format!("invalid server url: {e}")))?;
+    {
+        let mut pairs = timeline_url.query_pairs_mut();
+        pairs.append_pair("ratingKey", rk);
+        pairs.append_pair("key", &format!("/library/metadata/{rk}"));
+        pairs.append_pair("state", "stopped");
+        pairs.append_pair("time", &position_ms.to_string());
+        if duration_ms > 0 {
+            pairs.append_pair("duration", &duration_ms.to_string());
+        }
+    }
+
+    let resp = client
+        .apply_headers(client.client.get(timeline_url))
+        .timeout(Duration::from_secs(6))
+        .send()
+        .await
+        .map_err(|e| network_err("plex timeline", e))?;
+    if !resp.status().is_success() {
+        return Err(status_err("plex timeline", resp.status()));
+    }
+
+    let should_scrobble = is_watched
+        || (duration_ms > 0 && (position_ms as f64 / duration_ms as f64) >= 0.90);
+    if should_scrobble {
+        let mut scrobble_url = reqwest::Url::parse(&format!("{}/:/scrobble", client.base_url))
+            .map_err(|e| FiraError::invalid(format!("invalid server url: {e}")))?;
+        {
+            let mut pairs = scrobble_url.query_pairs_mut();
+            pairs.append_pair("identifier", "com.plexapp.plugins.library");
+            pairs.append_pair("key", rk);
+        }
+        let scrobble_resp = client
+            .apply_headers(client.client.get(scrobble_url))
+            .timeout(Duration::from_secs(6))
+            .send()
+            .await
+            .map_err(|e| network_err("plex scrobble", e))?;
+        if !scrobble_resp.status().is_success() {
+            return Err(status_err("plex scrobble", scrobble_resp.status()));
+        }
+    }
+
+    Ok(())
+}
+
 fn plex_tv_headers(client_id: &str) -> [(&'static str, String); 4] {
     [
         ("Accept", "application/json".to_string()),
@@ -1663,5 +2092,161 @@ mod tests {
         assert_eq!(servers[0].name, "Home NAS");
         assert_eq!(servers[0].connections[0], "http://192.168.1.50:32400");
         server.join().unwrap();
+    }
+
+    #[tokio::test]
+    async fn jellyfin_media_segments_playback_info_and_plex_progress_work() {
+        use axum::extract::{Path as AxumPath, Query, State};
+        use axum::http::{HeaderMap, StatusCode};
+        use axum::routing::{get, post};
+        use axum::{Json, Router};
+        use std::sync::atomic::{AtomicU32, Ordering};
+        use std::sync::Arc;
+
+        let scrobble_hits = Arc::new(AtomicU32::new(0));
+        let timeline_hits = Arc::new(AtomicU32::new(0));
+
+        let app = Router::new()
+            .without_v07_checks()
+            .route(
+                "/MediaSegments/{id}",
+                get(|AxumPath(id): AxumPath<String>, headers: HeaderMap| async move {
+                    assert_eq!(
+                        headers.get("x-emby-token").and_then(|v| v.to_str().ok()),
+                        Some("jf-tok")
+                    );
+                    if id == "legacy-ep" {
+                        return (StatusCode::NOT_FOUND, Json(serde_json::json!({})));
+                    }
+                    (
+                        StatusCode::OK,
+                        Json(serde_json::json!({
+                            "Items": [
+                                { "Type": "Intro", "StartTicks": 900_000_000i64, "EndTicks": 1_800_000_000i64 },
+                                { "Type": "Outro", "StartTicks": 13_200_000_000i64, "EndTicks": 14_100_000_000i64 }
+                            ]
+                        })),
+                    )
+                }),
+            )
+            .route(
+                "/Episode/legacy-ep/IntroSkipperSegments",
+                get(|| async {
+                    Json(serde_json::json!({
+                        "Introduction": { "IntroStart": 60.0, "IntroEnd": 150.0 }
+                    }))
+                }),
+            )
+            .route(
+                "/Items/{id}/PlaybackInfo",
+                post(|AxumPath(_id): AxumPath<String>, Json(body): Json<serde_json::Value>| async move {
+                    let max_br = body["MaxStreamingBitrate"].as_u64().unwrap_or(0);
+                    let direct = max_br >= 20_000_000;
+                    Json(serde_json::json!({
+                        "PlaySessionId": "sess-123",
+                        "MediaSources": [{
+                            "Id": "ms-1",
+                            "Container": "mkv",
+                            "Bitrate": 25_000_000u64,
+                            "SupportsDirectPlay": direct,
+                            "TranscodingUrl": "/videos/item1/master.m3u8?PlaySessionId=sess-123"
+                        }]
+                    }))
+                }),
+            )
+            .route(
+                "/:/timeline",
+                get(
+                    |State((tl, _)): State<(Arc<AtomicU32>, Arc<AtomicU32>)>,
+                     headers: HeaderMap,
+                     Query(q): Query<HashMap<String, String>>| async move {
+                        assert_eq!(
+                            headers.get("x-plex-token").and_then(|v| v.to_str().ok()),
+                            Some("plex-tok")
+                        );
+                        assert_eq!(q.get("ratingKey").map(String::as_str), Some("88"));
+                        assert_eq!(q.get("state").map(String::as_str), Some("stopped"));
+                        tl.fetch_add(1, Ordering::SeqCst);
+                        StatusCode::OK
+                    },
+                ),
+            )
+            .route(
+                "/:/scrobble",
+                get(
+                    |State((_, sc)): State<(Arc<AtomicU32>, Arc<AtomicU32>)>,
+                     Query(q): Query<HashMap<String, String>>| async move {
+                        assert_eq!(q.get("key").map(String::as_str), Some("88"));
+                        sc.fetch_add(1, Ordering::SeqCst);
+                        StatusCode::OK
+                    },
+                ),
+            )
+            .with_state((timeline_hits.clone(), scrobble_hits.clone()));
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+        let base = format!("http://{addr}");
+
+        // 1. Jellyfin 标准 MediaSegments
+        let segs = jellyfin_fetch_media_segments(SourceKind::Jellyfin, &base, "jf-tok", "ep-1")
+            .await
+            .unwrap();
+        assert_eq!(segs.len(), 2);
+        assert_eq!(segs[0].start_ms, 90_000);
+        assert_eq!(segs[0].end_ms, 180_000);
+
+        // 2. Intro Skipper 插件回落
+        let legacy_segs =
+            jellyfin_fetch_media_segments(SourceKind::Jellyfin, &base, "jf-tok", "legacy-ep")
+                .await
+                .unwrap();
+        assert_eq!(legacy_segs.len(), 1);
+        assert_eq!(legacy_segs[0].start_ms, 60_000);
+        assert_eq!(legacy_segs[0].end_ms, 150_000);
+
+        // 3. PlaybackInfo: 高码率 DirectPlay vs 限速 HLS Transcode
+        let direct = jellyfin_negotiate_playback_stream(
+            SourceKind::Jellyfin,
+            &base,
+            "jf-tok",
+            "item1",
+            Some(40_000_000),
+        )
+        .await
+        .unwrap();
+        assert_eq!(direct.mode, StreamDeliveryMode::DirectPlay);
+        assert!(direct.url.contains("mediaSourceId=ms-1"));
+
+        let hls = jellyfin_negotiate_playback_stream(
+            SourceKind::Jellyfin,
+            &base,
+            "jf-tok",
+            "item1",
+            Some(8_000_000),
+        )
+        .await
+        .unwrap();
+        assert_eq!(hls.mode, StreamDeliveryMode::HlsTranscode);
+        assert!(hls.url.ends_with("/videos/item1/master.m3u8?PlaySessionId=sess-123"));
+        assert_eq!(hls.container, "m3u8");
+
+        // 4. Plex timeline + >=90% scrobble
+        plex_report_progress(&base, "plex-tok", "88", 500_000, 1_000_000, false)
+            .await
+            .unwrap();
+        assert_eq!(timeline_hits.load(Ordering::SeqCst), 1);
+        assert_eq!(scrobble_hits.load(Ordering::SeqCst), 0);
+
+        plex_report_progress(&base, "plex-tok", "88", 920_000, 1_000_000, false)
+            .await
+            .unwrap();
+        assert_eq!(timeline_hits.load(Ordering::SeqCst), 2);
+        assert_eq!(scrobble_hits.load(Ordering::SeqCst), 1);
+
+        server.abort();
     }
 }

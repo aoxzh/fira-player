@@ -10,6 +10,9 @@ publish.workspace = true
 fira-types.workspace = true
 fira-vfs.workspace = true
 bytes.workspace = true
+matroska-demuxer.workspace = true
+mp4parse.workspace = true
+mpeg2ts-reader.workspace = true
 tracing.workspace = true
 
 [dev-dependencies]

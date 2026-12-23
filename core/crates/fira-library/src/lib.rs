@@ -5,19 +5,34 @@
 //! Fira Player 影视资料库（SQLite WAL + FTS5 多语言搜索 + 观影进度）。
 
 pub mod collections;
+pub mod credits;
 pub mod db;
 pub mod enrich;
+pub mod intro_segments;
 pub mod library_health;
 pub mod migrations;
 pub mod normalize;
 pub mod offline;
 pub mod server_ingest;
 pub mod stats;
+pub mod subtitle_cache;
 pub mod sync_store;
+pub mod versions;
 
 pub use collections::{CollectionSummary, SmartCollectionRules};
+pub use credits::{
+    CreditInput, CreditRole, GenreCount, ItemCredit, LibraryFilter, LibraryKindFilter,
+    LibrarySortBy, PersonCreditItem, PersonDetail, WatchedStateFilter,
+};
 pub use db::Library;
+/// [`Library`] 的兼容别名（对应 PRD / 资料库访问句柄命名）。
+pub type LibraryDb = Library;
 pub use enrich::*;
+pub use fira_scanner::intro_detect::{
+    IntroSegmentKind, SOURCE_CHAPTER, SOURCE_EMBY, SOURCE_JELLYFIN, SOURCE_MANUAL,
+    SOURCE_SEASON_PROPAGATED,
+};
+pub use intro_segments::{IntroSegmentInput, IntroSegmentRecord};
 pub use library_health::{
     DuplicateVideoEntry, DuplicateVideoGroup, HealthIssueItem, HealthIssueKind, HealthSummary,
     MediaFileRef,
@@ -25,7 +40,9 @@ pub use library_health::{
 pub use offline::{OfflineDownloadRecord, OfflineStatus};
 pub use server_ingest::ServerMediaEntry;
 pub use stats::ViewingStats;
+pub use subtitle_cache::CachedSubtitleTranslation;
 pub use sync_store::{is_local_only_setting, SyncApplySummary};
+pub use versions::{pick_best_version, MediaVersionEntry};
 
 use crate::db::DbResultExt;
 use crate::normalize::{fts_query, search_keys, sort_key};
@@ -522,6 +539,9 @@ impl Library {
                         video_codec.as_deref(),
                         now,
                     )?;
+                    if let Some(ref snfo) = video.series_nfo {
+                        seed_nfo_credits_and_genres(&tx, series_id, snfo, now)?;
+                    }
 
                     let season_no = video
                         .nfo
@@ -628,6 +648,9 @@ impl Library {
                         now,
                     )?;
                     link_item_file(&tx, movie_id, file_id, res_badge.as_deref().unwrap_or(""))?;
+                    if let Some(ref mnfo) = video.nfo {
+                        seed_nfo_credits_and_genres(&tx, movie_id, mnfo, now)?;
+                    }
                 }
             }
 
@@ -1010,6 +1033,30 @@ impl Library {
         .await
     }
 
+    /// 根据稳定 `item_uid` 查找关联的媒体源 ID 与远端路径（用于向 Jellyfin/Emby 回写进度）。
+    pub async fn find_media_file_link_by_uid(
+        &self,
+        item_uid: String,
+    ) -> Result<Option<(SourceId, String)>> {
+        self.read(move |conn| {
+            let row = conn
+                .query_row(
+                    "SELECT mf.source_id, mf.path
+                     FROM media_item mi
+                     JOIN media_file mf ON mf.media_item_id = mi.id
+                     WHERE mi.uid = ?1
+                     ORDER BY mf.id ASC
+                     LIMIT 1",
+                    params![item_uid],
+                    |r| Ok((SourceId(r.get(0)?), r.get::<_, String>(1)?)),
+                )
+                .optional()
+                .db()?;
+            Ok(row)
+        })
+        .await
+    }
+
     /// 切换收藏状态。
     pub async fn set_favorite(&self, id: MediaItemId, favorite: bool) -> Result<()> {
         self.write(move |conn| {
@@ -1202,6 +1249,69 @@ pub(crate) fn upsert_media_item(
     .db()?;
 
     Ok(item_id)
+}
+
+fn seed_nfo_credits_and_genres(
+    tx: &rusqlite::Transaction<'_>,
+    item_id: i64,
+    nfo: &fira_scanner::ParsedNfo,
+    now: i64,
+) -> Result<()> {
+    if !nfo.genres.is_empty() {
+        let existing_genres: i64 = tx
+            .query_row(
+                "SELECT COUNT(*) FROM media_genre WHERE item_id = ?1",
+                params![item_id],
+                |r| r.get(0),
+            )
+            .db()?;
+        if existing_genres == 0 {
+            crate::credits::upsert_item_genres_tx(tx, item_id, &nfo.genres)?;
+        }
+    }
+
+    if !nfo.directors.is_empty() || !nfo.actors.is_empty() {
+        let existing_credits: i64 = tx
+            .query_row(
+                "SELECT COUNT(*) FROM media_credit WHERE item_id = ?1",
+                params![item_id],
+                |r| r.get(0),
+            )
+            .db()?;
+        if existing_credits == 0 {
+            let mut inputs = Vec::with_capacity(nfo.directors.len() + nfo.actors.len());
+            let mut pos: u32 = 0;
+            for dir in &nfo.directors {
+                inputs.push(CreditInput {
+                    name: dir.clone(),
+                    original_name: None,
+                    tmdb_id: None,
+                    biography: None,
+                    profile_image_path: None,
+                    role: CreditRole::Director,
+                    character_name: None,
+                    position: pos,
+                });
+                pos += 1;
+            }
+            for actor in &nfo.actors {
+                inputs.push(CreditInput {
+                    name: actor.clone(),
+                    original_name: None,
+                    tmdb_id: None,
+                    biography: None,
+                    profile_image_path: None,
+                    role: CreditRole::Actor,
+                    character_name: None,
+                    position: pos,
+                });
+                pos += 1;
+            }
+            crate::credits::upsert_item_credits_tx(tx, item_id, &inputs, now)?;
+        }
+    }
+
+    Ok(())
 }
 
 pub(crate) fn link_item_file(

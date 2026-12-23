@@ -1,12 +1,14 @@
 [package]
 name = "fira-enrich"
-description = "Fira Player 在线元数据刮削（TMDB / Bangumi）、提供方熔断器、置信度打分与本地 WebP 海报缓存。"
+description = "Fira Player 在线元数据刮削（TMDB / Bangumi）、在线字幕搜索、AI 双语字幕翻译、弹幕服务、提供方熔断器与本地 WebP 海报缓存。"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
 
 [dependencies]
+async-trait.workspace = true
+base64.workspace = true
 ferrous-opencc.workspace = true
 fira-types.workspace = true
 hex.workspace = true

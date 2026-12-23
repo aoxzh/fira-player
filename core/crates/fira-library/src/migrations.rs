@@ -8,12 +8,113 @@ use crate::db::DbResultExt;
 use fira_types::Result;
 use rusqlite::Connection;
 
+const MIGRATION_0006_INTRO_AND_SUBTITLE_CACHE: &str = r#"
+-- Fira Player（焰狮影院）片头片尾跳过区间增强与 AI 字幕翻译缓存多提供方主键（Migration 0006）
+
+CREATE TABLE IF NOT EXISTS intro_segment_v2 (
+    id             INTEGER PRIMARY KEY AUTOINCREMENT,
+    item_stable_id TEXT NOT NULL,
+    kind           TEXT NOT NULL,
+    start_ms       INTEGER NOT NULL,
+    end_ms         INTEGER NOT NULL,
+    source         TEXT NOT NULL,
+    confidence     REAL NOT NULL DEFAULT 1.0,
+    updated_at     INTEGER NOT NULL DEFAULT 0,
+    UNIQUE(item_stable_id, kind, source)
+);
+
+INSERT OR REPLACE INTO intro_segment_v2 (
+    id, item_stable_id, kind, start_ms, end_ms, source, confidence, updated_at
+)
+SELECT id, item_uid, kind, start_ms, end_ms, source, 1.0, 0
+FROM intro_segment;
+
+DROP TABLE intro_segment;
+ALTER TABLE intro_segment_v2 RENAME TO intro_segment;
+
+CREATE INDEX IF NOT EXISTS idx_intro_segment_stable_id
+    ON intro_segment(item_stable_id);
+
+CREATE TABLE IF NOT EXISTS subtitle_translation_cache_v2 (
+    source_hash TEXT NOT NULL,
+    target_lang TEXT NOT NULL,
+    provider    TEXT NOT NULL,
+    content     TEXT NOT NULL,
+    created_at  INTEGER NOT NULL,
+    PRIMARY KEY(source_hash, target_lang, provider)
+);
+
+INSERT OR REPLACE INTO subtitle_translation_cache_v2 (
+    source_hash, target_lang, provider, content, created_at
+)
+SELECT source_hash, target_lang, provider, content, created_at
+FROM subtitle_translation_cache;
+
+DROP TABLE subtitle_translation_cache;
+ALTER TABLE subtitle_translation_cache_v2 RENAME TO subtitle_translation_cache;
+
+CREATE INDEX IF NOT EXISTS idx_subtitle_translation_cache_created
+    ON subtitle_translation_cache(created_at ASC);
+"#;
+
+const MIGRATION_0007_CREDITS_AND_GENRES: &str = r#"
+-- Fira Player（焰狮影院）演职员表与类型标签体系（Migration 0007，LIB-08 / LIB-06）
+
+CREATE TABLE IF NOT EXISTS person (
+    id                 INTEGER PRIMARY KEY AUTOINCREMENT,
+    name               TEXT NOT NULL,
+    original_name      TEXT,
+    norm_name          TEXT NOT NULL,
+    tmdb_id            INTEGER,
+    biography          TEXT,
+    profile_image_path TEXT,
+    updated_at         INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_person_tmdb_id
+    ON person(tmdb_id) WHERE tmdb_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_person_norm_name
+    ON person(norm_name);
+
+CREATE TABLE IF NOT EXISTS media_credit (
+    id             INTEGER PRIMARY KEY AUTOINCREMENT,
+    item_id        INTEGER NOT NULL REFERENCES media_item(id) ON DELETE CASCADE,
+    person_id      INTEGER NOT NULL REFERENCES person(id) ON DELETE CASCADE,
+    role           TEXT NOT NULL,
+    character_name TEXT NOT NULL DEFAULT '',
+    position       INTEGER NOT NULL DEFAULT 0,
+    UNIQUE(item_id, person_id, role, character_name)
+);
+
+CREATE INDEX IF NOT EXISTS idx_media_credit_item
+    ON media_credit(item_id, position ASC, id ASC);
+CREATE INDEX IF NOT EXISTS idx_media_credit_person
+    ON media_credit(person_id);
+
+CREATE TABLE IF NOT EXISTS genre (
+    id        INTEGER PRIMARY KEY AUTOINCREMENT,
+    name      TEXT NOT NULL,
+    norm_name TEXT NOT NULL UNIQUE
+);
+
+CREATE TABLE IF NOT EXISTS media_genre (
+    item_id  INTEGER NOT NULL REFERENCES media_item(id) ON DELETE CASCADE,
+    genre_id INTEGER NOT NULL REFERENCES genre(id) ON DELETE CASCADE,
+    PRIMARY KEY(item_id, genre_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_media_genre_genre
+    ON media_genre(genre_id, item_id);
+"#;
+
 const MIGRATIONS: &[(i64, &str)] = &[
     (1, include_str!("../migrations/0001_initial.sql")),
     (2, include_str!("../migrations/0002_enrich.sql")),
     (3, include_str!("../migrations/0003_sync.sql")),
     (4, include_str!("../migrations/0004_collections.sql")),
     (5, include_str!("../migrations/0005_offline.sql")),
+    (6, MIGRATION_0006_INTRO_AND_SUBTITLE_CACHE),
+    (7, MIGRATION_0007_CREDITS_AND_GENRES),
 ];
 
 /// 执行所有未应用的 SQL 迁移，返回是否发生了结构变更。
@@ -50,4 +151,124 @@ pub fn run(conn: &mut Connection) -> Result<bool> {
         changed = true;
     }
     Ok(changed)
+}
+
+#[cfg(test)]
+#[allow(clippy::expect_used, clippy::unwrap_used)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn migration_v6_preserves_legacy_rows_and_upgrades_constraints() {
+        let mut conn = Connection::open_in_memory().expect("open memory db");
+
+        // 模拟老版本数据库仅应用到 Migration 5
+        conn.execute_batch(
+            "CREATE TABLE IF NOT EXISTS _schema_migrations (
+                version INTEGER PRIMARY KEY,
+                applied_at INTEGER NOT NULL
+            );",
+        )
+        .expect("meta table");
+        for &(version, sql) in MIGRATIONS.iter().filter(|(v, _)| *v <= 5) {
+            let tx = conn.transaction().expect("tx");
+            tx.execute_batch(sql).expect("apply legacy migration");
+            tx.execute(
+                "INSERT INTO _schema_migrations(version, applied_at) VALUES (?1, 100)",
+                rusqlite::params![version],
+            )
+            .expect("record version");
+            tx.commit().expect("commit");
+        }
+
+        // 在旧版表结构中写入遗留数据
+        conn.execute(
+            "INSERT INTO intro_segment(item_uid, kind, start_ms, end_ms, source)
+             VALUES ('tmdb:tv:77:s1e1', 'intro', 10000, 95000, 'chapter')",
+            [],
+        )
+        .expect("seed old intro_segment");
+        conn.execute(
+            "INSERT INTO subtitle_translation_cache(source_hash, target_lang, provider, content, created_at)
+             VALUES ('hash1', 'zh-Hans', 'hymt', 'old-sub', 12345)",
+            [],
+        )
+        .expect("seed old subtitle cache");
+
+        // 执行完整迁移至 v6
+        let changed = run(&mut conn).expect("run v6 migration");
+        assert!(changed);
+        let changed_again = run(&mut conn).expect("idempotent rerun");
+        assert!(!changed_again);
+
+        // 验证旧 intro_segment 数据迁移到 item_stable_id 并具备默认值与唯一约束
+        let (stable_id, kind, start_ms, end_ms, source, confidence): (
+            String,
+            String,
+            i64,
+            i64,
+            String,
+            f64,
+        ) = conn
+            .query_row(
+                "SELECT item_stable_id, kind, start_ms, end_ms, source, confidence
+                 FROM intro_segment
+                 WHERE item_stable_id = 'tmdb:tv:77:s1e1'",
+                [],
+                |r| {
+                    Ok((
+                        r.get(0)?,
+                        r.get(1)?,
+                        r.get(2)?,
+                        r.get(3)?,
+                        r.get(4)?,
+                        r.get(5)?,
+                    ))
+                },
+            )
+            .expect("migrated intro row");
+        assert_eq!(stable_id, "tmdb:tv:77:s1e1");
+        assert_eq!(kind, "intro");
+        assert_eq!(start_ms, 10_000);
+        assert_eq!(end_ms, 95_000);
+        assert_eq!(source, "chapter");
+        assert!((confidence - 1.0).abs() < 1e-6);
+
+        // 唯一约束 (item_stable_id, kind, source) 拒绝重复插入
+        let dup_intro = conn.execute(
+            "INSERT INTO intro_segment(item_stable_id, kind, start_ms, end_ms, source, confidence, updated_at)
+             VALUES ('tmdb:tv:77:s1e1', 'intro', 12000, 96000, 'chapter', 0.9, 200)",
+            [],
+        );
+        assert!(dup_intro.is_err());
+
+        // 验证 subtitle_translation_cache 支持同一 (source_hash, target_lang) 下不同 provider 共存
+        conn.execute(
+            "INSERT INTO subtitle_translation_cache(source_hash, target_lang, provider, content, created_at)
+             VALUES ('hash1', 'zh-Hans', 'openai', 'openai-sub', 67890)",
+            [],
+        )
+        .expect("second provider allowed under new PK");
+
+        let count: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM subtitle_translation_cache WHERE source_hash = 'hash1'",
+                [],
+                |r| r.get(0),
+            )
+            .expect("count");
+        assert_eq!(count, 2);
+
+        // 验证 Migration 7 的演职员与类型表已创建
+        for table in ["person", "media_credit", "genre", "media_genre"] {
+            let exists: i64 = conn
+                .query_row(
+                    "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = ?1",
+                    rusqlite::params![table],
+                    |r| r.get(0),
+                )
+                .expect("check table");
+            assert_eq!(exists, 1, "missing table {table}");
+        }
+    }
 }

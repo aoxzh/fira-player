@@ -5,6 +5,7 @@ import 'package:media_kit/media_kit.dart';
 
 import '../../theme/theme.dart';
 import '../../widgets/tech_badge.dart';
+import 'player_engine.dart';
 
 /// 格式化播放器时间轴为 `MM:SS` 或 `H:MM:SS`。
 String formatPlayerDuration(Duration d) {
@@ -38,10 +39,32 @@ String formatPlayerBytes(int bytes) {
   return '$bytes B';
 }
 
+/// 格式化码率（Mbps / Kbps）。
+String formatBitrateBps(double bps) {
+  if (bps >= 1000 * 1000) {
+    return '${(bps / (1000 * 1000)).toStringAsFixed(1)} Mbps';
+  }
+  if (bps >= 1000) {
+    return '${(bps / 1000).toStringAsFixed(0)} Kbps';
+  }
+  return '${bps.round()} bps';
+}
+
+/// 格式化缓冲读取速率（MB/s / KB/s）。
+String formatTransferBytesPerSec(double bytesPerSec) {
+  if (bytesPerSec >= 1024 * 1024) {
+    return '${(bytesPerSec / (1024 * 1024)).toStringAsFixed(1)} MB/s';
+  }
+  if (bytesPerSec >= 1024) {
+    return '${(bytesPerSec / 1024).toStringAsFixed(0)} KB/s';
+  }
+  return '${bytesPerSec.round()} B/s';
+}
+
 /// 影院播放器实时媒体信息 HUD 玻璃态浮窗。
 ///
-/// 展示传输链路（127.0.0.1 Range Proxy / Local Direct）、容器与体积、视频实时分辨率
-/// 与色彩参数、当前音轨与字幕轨、倍速、音量、缓冲进度与当前时间轴。
+/// 展示传输链路（127.0.0.1 Range Proxy / Local Direct）、硬件解码器状态、容器与体积、
+/// 视频实时分辨率、色彩/HDR、帧率与丢帧、码率、缓冲速率、音字幕轨与时间轴。
 class VideoPlayerStatsHud extends StatelessWidget {
   const VideoPlayerStatsHud({
     super.key,
@@ -52,6 +75,7 @@ class VideoPlayerStatsHud extends StatelessWidget {
     this.videoHeight,
     this.videoParams,
     this.activeTrack = const Track(),
+    this.telemetry,
     required this.speed,
     required this.volume,
     required this.position,
@@ -67,6 +91,7 @@ class VideoPlayerStatsHud extends StatelessWidget {
   final int? videoHeight;
   final VideoParams? videoParams;
   final Track activeTrack;
+  final FiraLivePlaybackTelemetry? telemetry;
   final double speed;
   final double volume;
   final Duration position;
@@ -83,13 +108,17 @@ class VideoPlayerStatsHud extends StatelessWidget {
         ? '$w×$h'
         : '--';
 
+    final liveFps = telemetry?.actualFps ?? activeTrack.video.fps;
+    final codecLabel = (activeTrack.video.codec?.isNotEmpty ?? false)
+        ? activeTrack.video.codec!.toUpperCase()
+        : (telemetry?.videoCodec?.isNotEmpty ?? false)
+        ? telemetry!.videoCodec!.toUpperCase()
+        : null;
+
     final videoDetails = <String>[
       resolution,
-      if (activeTrack.video.codec != null &&
-          activeTrack.video.codec!.isNotEmpty)
-        activeTrack.video.codec!.toUpperCase(),
-      if (activeTrack.video.fps != null && activeTrack.video.fps! > 0)
-        '${activeTrack.video.fps!.toStringAsFixed(2)} fps',
+      ?codecLabel,
+      if (liveFps != null && liveFps > 0) '${liveFps.toStringAsFixed(2)} fps',
       if (videoParams?.pixelformat != null &&
           videoParams!.pixelformat!.isNotEmpty)
         videoParams!.pixelformat!,
@@ -100,6 +129,22 @@ class VideoPlayerStatsHud extends StatelessWidget {
         videoParams!.primaries!,
       if (videoParams?.gamma != null && videoParams!.gamma!.isNotEmpty)
         videoParams!.gamma!,
+      if (telemetry?.colorMatrix != null && telemetry!.colorMatrix!.isNotEmpty)
+        telemetry!.colorMatrix!,
+      if (telemetry?.hdrPeak != null && telemetry!.hdrPeak! > 1.05)
+        'peak ${telemetry!.hdrPeak!.toStringAsFixed(1)}×',
+    ];
+
+    final decodeParts = <String>[
+      if (telemetry != null)
+        telemetry!.isHardwareDecoding
+            ? 'HW (${telemetry!.hwdecCurrent})'
+            : (zh ? 'SW 软件解码' : 'SW Software'),
+      if (telemetry?.voCurrent != null) 'VO ${telemetry!.voCurrent}',
+      if (telemetry != null)
+        '${zh ? '丢帧' : 'Drop'} ${telemetry!.droppedFrames}',
+      if (telemetry?.videoBitrateBps != null && telemetry!.videoBitrateBps! > 0)
+        formatBitrateBps(telemetry!.videoBitrateBps!),
     ];
 
     final audioTrack = activeTrack.audio;
@@ -122,9 +167,13 @@ class VideoPlayerStatsHud extends StatelessWidget {
     );
 
     final bufferAhead = buffer > position ? buffer - position : Duration.zero;
+    final cacheSpeedStr =
+        telemetry?.cacheSpeedBps != null && telemetry!.cacheSpeedBps! > 0
+        ? ' · ${formatTransferBytesPerSec(telemetry!.cacheSpeedBps!)}'
+        : '';
     final bufferSummary = bufferAhead > Duration.zero
-        ? '${formatPlayerDuration(buffer)} (+${bufferAhead.inSeconds}s)'
-        : formatPlayerDuration(buffer);
+        ? '${formatPlayerDuration(buffer)} (+${bufferAhead.inSeconds}s)$cacheSpeedStr'
+        : '${formatPlayerDuration(buffer)}$cacheSpeedStr';
 
     return ConstrainedBox(
       constraints: const BoxConstraints(maxWidth: 344),
@@ -190,6 +239,15 @@ class VideoPlayerStatsHud extends StatelessWidget {
                     label: viaProxy ? '127.0.0.1 Range Proxy' : 'Local Direct',
                     tone: viaProxy ? TechBadgeTone.cyan : TechBadgeTone.gold,
                   ),
+                  if (telemetry != null)
+                    TechBadge(
+                      label: telemetry!.isHardwareDecoding
+                          ? 'HW ${telemetry!.hwdecCurrent!.toUpperCase()}'
+                          : 'SW DECODE',
+                      tone: telemetry!.isHardwareDecoding
+                          ? TechBadgeTone.cyan
+                          : TechBadgeTone.flame,
+                    ),
                   if (container.trim().isNotEmpty)
                     TechBadge(
                       label: container.trim().toUpperCase(),
@@ -207,6 +265,11 @@ class VideoPlayerStatsHud extends StatelessWidget {
                 label: zh ? '视频' : 'Video',
                 value: videoDetails.join(' · '),
               ),
+              if (decodeParts.isNotEmpty)
+                _HudMetricRow(
+                  label: zh ? '解码' : 'Decode',
+                  value: decodeParts.join(' · '),
+                ),
               if (colorParts.isNotEmpty)
                 _HudMetricRow(
                   label: zh ? '色彩' : 'Color',
@@ -453,6 +516,248 @@ class ScreenUnlockPill extends StatelessWidget {
             ],
           ),
         ),
+      ),
+    );
+  }
+}
+
+/// 播放器触摸拖拽手势类型。
+enum FiraDragGestureMode { none, brightness, volume, seek }
+
+/// 播放器中央短时反馈提示数据。
+class FiraTransientFeedback {
+  const FiraTransientFeedback({
+    required this.icon,
+    required this.label,
+    this.subtitle,
+    this.progress,
+    this.accentColor,
+  });
+
+  final IconData icon;
+  final String label;
+  final String? subtitle;
+  final double? progress;
+  final Color? accentColor;
+}
+
+/// 构建当前手势拖拽或短时操作的中央胶囊反馈组件。
+Widget? buildPlayerCenterFeedbackPill({
+  required FiraDragGestureMode dragMode,
+  required double brightness,
+  required double volume,
+  required Duration seekOrigin,
+  Duration? scrubPreviewPos,
+  FiraTransientFeedback? transientFeedback,
+}) {
+  if (dragMode == FiraDragGestureMode.brightness) {
+    return GestureOverlayPill(
+      icon: Icons.wb_sunny_rounded,
+      label: '${(brightness * 100).round()}%',
+      progress: brightness,
+      accentColor: FiraPalette.darkFlameGold,
+    );
+  }
+  if (dragMode == FiraDragGestureMode.volume) {
+    return GestureOverlayPill(
+      icon: volume <= 0 ? Icons.volume_off_rounded : Icons.volume_up_rounded,
+      label: '${volume.round()}%',
+      progress: volume / 100.0,
+      accentColor: FiraPalette.darkCinemaCyan,
+    );
+  }
+  if (dragMode == FiraDragGestureMode.seek && scrubPreviewPos != null) {
+    final delta = scrubPreviewPos - seekOrigin;
+    return GestureOverlayPill(
+      icon: delta.isNegative
+          ? Icons.fast_rewind_rounded
+          : Icons.fast_forward_rounded,
+      label: formatPlayerDuration(scrubPreviewPos),
+      subtitle: formatSignedDuration(delta),
+      accentColor: FiraPalette.darkAccent,
+    );
+  }
+  if (transientFeedback case final fb?) {
+    return GestureOverlayPill(
+      icon: fb.icon,
+      label: fb.label,
+      subtitle: fb.subtitle,
+      progress: fb.progress,
+      accentColor: fb.accentColor,
+    );
+  }
+  return null;
+}
+
+/// 播放器手势交互层（双击快进/快退/暂停、长按倍速、左右滑进度、上下滑亮度/音量）。
+class VideoPlayerGestureLayer extends StatefulWidget {
+  const VideoPlayerGestureLayer({
+    super.key,
+    required this.locked,
+    required this.volume,
+    required this.brightness,
+    required this.speed,
+    required this.positionVN,
+    required this.durationVN,
+    required this.onHover,
+    required this.onTapToggleOsd,
+    required this.onRevealLockHint,
+    required this.onSeekRelative,
+    required this.onSeekCommit,
+    required this.onDoubleTapPlayPause,
+    required this.onBrightnessChanged,
+    required this.onVolumeChanged,
+    required this.onDragStateChanged,
+    required this.onSpeedBoostChanged,
+    required this.child,
+  });
+
+  final bool locked;
+  final double volume;
+  final double brightness;
+  final double speed;
+  final ValueNotifier<Duration> positionVN;
+  final ValueNotifier<Duration> durationVN;
+  final VoidCallback onHover;
+  final VoidCallback onTapToggleOsd;
+  final VoidCallback onRevealLockHint;
+  final ValueChanged<Duration> onSeekRelative;
+  final ValueChanged<Duration> onSeekCommit;
+  final VoidCallback onDoubleTapPlayPause;
+  final ValueChanged<double> onBrightnessChanged;
+  final ValueChanged<double> onVolumeChanged;
+  final void Function(
+    FiraDragGestureMode mode,
+    Duration seekOrigin,
+    Duration? scrubPreview,
+  ) onDragStateChanged;
+  final void Function(bool active, double rate) onSpeedBoostChanged;
+  final Widget child;
+
+  @override
+  State<VideoPlayerGestureLayer> createState() =>
+      _VideoPlayerGestureLayerState();
+}
+
+class _VideoPlayerGestureLayerState extends State<VideoPlayerGestureLayer> {
+  Offset? _lastTapDownPos;
+  FiraDragGestureMode _dragMode = FiraDragGestureMode.none;
+  Duration _seekOrigin = Duration.zero;
+  Duration? _scrubPreviewPos;
+  bool _boostActive = false;
+  double _speedBeforeBoost = 1.0;
+
+  void _resetDrag() {
+    if (_dragMode == FiraDragGestureMode.none && _scrubPreviewPos == null) {
+      return;
+    }
+    _dragMode = FiraDragGestureMode.none;
+    _scrubPreviewPos = null;
+    widget.onDragStateChanged(_dragMode, _seekOrigin, null);
+  }
+
+  void _endSpeedBoost() {
+    if (!_boostActive) return;
+    _boostActive = false;
+    widget.onSpeedBoostChanged(false, _speedBeforeBoost);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return MouseRegion(
+      onHover: (_) => widget.onHover(),
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTapDown: (d) => _lastTapDownPos = d.localPosition,
+        onDoubleTapDown: (d) => _lastTapDownPos = d.localPosition,
+        onTap: () => widget.locked
+            ? widget.onRevealLockHint()
+            : widget.onTapToggleOsd(),
+        onDoubleTap: () {
+          if (widget.locked) {
+            widget.onRevealLockHint();
+            return;
+          }
+          final w = MediaQuery.sizeOf(context).width;
+          final dx = _lastTapDownPos?.dx ?? (w / 2);
+          if (dx < w * 0.30) {
+            widget.onSeekRelative(const Duration(seconds: -10));
+          } else if (dx > w * 0.70) {
+            widget.onSeekRelative(const Duration(seconds: 10));
+          } else {
+            widget.onDoubleTapPlayPause();
+          }
+        },
+        onLongPressStart: (_) {
+          if (widget.locked) {
+            widget.onRevealLockHint();
+            return;
+          }
+          _speedBeforeBoost = widget.speed;
+          _boostActive = true;
+          widget.onSpeedBoostChanged(true, widget.speed >= 2.0 ? 3.0 : 2.0);
+        },
+        onLongPressEnd: (_) => _endSpeedBoost(),
+        onLongPressCancel: _endSpeedBoost,
+        onVerticalDragStart: (d) {
+          if (widget.locked) {
+            widget.onRevealLockHint();
+            return;
+          }
+          _dragMode = d.localPosition.dx < MediaQuery.sizeOf(context).width / 2
+              ? FiraDragGestureMode.brightness
+              : FiraDragGestureMode.volume;
+          widget.onDragStateChanged(_dragMode, _seekOrigin, _scrubPreviewPos);
+        },
+        onVerticalDragUpdate: (d) {
+          if (widget.locked) return;
+          final h = MediaQuery.sizeOf(context).height.clamp(240.0, 2000.0);
+          final delta = -d.delta.dy / (h * 0.65);
+          if (_dragMode == FiraDragGestureMode.brightness) {
+            widget.onBrightnessChanged(
+              (widget.brightness + delta).clamp(0.15, 1.0),
+            );
+          } else if (_dragMode == FiraDragGestureMode.volume) {
+            widget.onVolumeChanged(
+              (widget.volume + delta * 100.0).clamp(0.0, 100.0),
+            );
+          }
+        },
+        onVerticalDragEnd: (_) => _resetDrag(),
+        onVerticalDragCancel: _resetDrag,
+        onHorizontalDragStart: (_) {
+          if (widget.locked) {
+            widget.onRevealLockHint();
+            return;
+          }
+          _dragMode = FiraDragGestureMode.seek;
+          _seekOrigin = widget.positionVN.value;
+          _scrubPreviewPos = _seekOrigin;
+          widget.onDragStateChanged(_dragMode, _seekOrigin, _scrubPreviewPos);
+        },
+        onHorizontalDragUpdate: (d) {
+          if (widget.locked || _dragMode != FiraDragGestureMode.seek) return;
+          final w = MediaQuery.sizeOf(context).width.clamp(300.0, 2000.0);
+          final deltaMs = (d.delta.dx / w * 120000).round();
+          final dur = widget.durationVN.value;
+          final maxPos = dur > Duration.zero ? dur : const Duration(hours: 24);
+          final raw =
+              (_scrubPreviewPos ?? _seekOrigin) +
+              Duration(milliseconds: deltaMs);
+          _scrubPreviewPos = raw.isNegative
+              ? Duration.zero
+              : (raw > maxPos ? maxPos : raw);
+          widget.onDragStateChanged(_dragMode, _seekOrigin, _scrubPreviewPos);
+        },
+        onHorizontalDragEnd: (_) {
+          if (_dragMode == FiraDragGestureMode.seek &&
+              _scrubPreviewPos != null) {
+            widget.onSeekCommit(_scrubPreviewPos!);
+          }
+          _resetDrag();
+        },
+        onHorizontalDragCancel: _resetDrag,
+        child: widget.child,
       ),
     );
   }

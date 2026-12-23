@@ -804,6 +804,1298 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get pluginsVerified => '已验签';
+
+  @override
+  String get personTitle => '演职员';
+
+  @override
+  String get personRoleActor => '演员';
+
+  @override
+  String get personRoleDirector => '导演';
+
+  @override
+  String get personRoleWriter => '编剧';
+
+  @override
+  String get personRoleProducer => '制片';
+
+  @override
+  String get personRoleCrew => '幕后';
+
+  @override
+  String get personBiography => '人物简介';
+
+  @override
+  String get personFilmography => '片库参演作品';
+
+  @override
+  String personKnownForCount(int count) {
+    return '片库共 $count 部作品';
+  }
+
+  @override
+  String get personEmptyCredits => '当前片库中暂无该演职员的作品';
+
+  @override
+  String get personFilterAll => '全部';
+
+  @override
+  String get personFilterMovies => '电影';
+
+  @override
+  String get personFilterSeries => '剧集';
+
+  @override
+  String get personWatchedBadge => '已看';
+
+  @override
+  String personAsCharacter(String character) {
+    return '饰 $character';
+  }
+
+  @override
+  String get externalPlayerTitle => '外部播放器';
+
+  @override
+  String get externalPlayerOpenWith => '使用外部播放器打开';
+
+  @override
+  String get externalPlayerNote => '将本地文件或 127.0.0.1 回环代理直链一键交给桌面或移动端外部播放器播放。';
+
+  @override
+  String get externalPlayerNoneDetected => '未检测到已支持的外部播放器';
+
+  @override
+  String get externalPlayerCustomPath => '自定义播放器路径';
+
+  @override
+  String get externalPlayerLaunchFailed => '启动外部播放器失败';
+
+  @override
+  String externalPlayerLaunched(String player) {
+    return '已在 $player 中打开';
+  }
+
+  @override
+  String get tvModeTitle => 'TV 大屏遥控模式';
+
+  @override
+  String get tvModeNote => '切换为 10-foot 左侧图标轨与遥控器 D-Pad 焦点外框，适配客厅大屏。';
+
+  @override
+  String get tvModeAuto => '自动识别';
+
+  @override
+  String get tvModeEnabled => '强制大屏模式';
+
+  @override
+  String get skipIntroButton => '跳过片头';
+
+  @override
+  String get skipOutroButton => '跳过片尾';
+
+  @override
+  String get skipIntroAutoToggle => '自动跳过片头片尾';
+
+  @override
+  String get skipIntroMarkCurrent => '标记当前段落为片头';
+
+  @override
+  String get aiSubtitleTitle => 'AI 双语字幕翻译';
+
+  @override
+  String get aiSubtitleNote =>
+      '调用端侧 HY-MT 或 OpenAI 兼容模型，将 SRT / ASS / VTT 字幕流式或整片翻译为双语并缓存到 SQLite。';
+
+  @override
+  String get aiSubtitleTranslateNow => '开始双语翻译';
+
+  @override
+  String get aiSubtitleTranslating => '正在翻译字幕…';
+
+  @override
+  String get aiSubtitleTargetLang => '目标语言';
+
+  @override
+  String get nfoWritebackTitle => 'NFO 与海报写回';
+
+  @override
+  String get nfoWritebackNote =>
+      '默认仅存本地数据库；可按需写回兼容 Kodi / Jellyfin 的标准 .nfo 与海报侧车文件。';
+
+  @override
+  String get nfoWritebackEnable => '启用 .nfo 侧车写回';
+
+  @override
+  String get nfoWritebackRun => '立即写回 NFO';
+
+  @override
+  String get firaNodeTitle => 'Fira Node 无头节点（可选）';
+
+  @override
+  String get firaNodeNote => '可选连接无头 fira-node 节点，获得 7×24 后台扫描、外网硬件转码与远程同步中枢。';
+
+  @override
+  String get firaNodeUrlLabel => 'Fira Node 地址';
+
+  @override
+  String get firaNodeConnected => '节点已连接';
+
+  @override
+  String get firaNodeDisconnected => '未连接节点';
+
+  @override
+  String get navAnime => '追番';
+
+  @override
+  String get animeHubTitle => '在线追番';
+
+  @override
+  String get animeHubSubtitle => '无需本地片库或 NAS，导入 Kazumi JSON 规则即可多源搜索并流畅追番。';
+
+  @override
+  String get animeSearchHint => '在已启用的 Kazumi 规则中搜索番剧…';
+
+  @override
+  String get animeManageRules => 'Kazumi 规则';
+
+  @override
+  String get animeImportRulesCta => '导入 Kazumi 规则开始追番';
+
+  @override
+  String get animeEmptyRulesTitle => '尚未导入 Kazumi 番剧规则';
+
+  @override
+  String get animeEmptyRulesBody =>
+      'Fira Player 不内置任何第三方影视站点规则。可粘贴 Kazumi JSON 规则、导入本地 .json 文件，或输入自定义规则仓库 index.json 地址开始追番。';
+
+  @override
+  String get animeScheduleTitle => '本周新番 · 每日放送';
+
+  @override
+  String get animeFavoritesTitle => '追番收藏与观看记录';
+
+  @override
+  String get animeSearchResults => '多源搜索结果';
+
+  @override
+  String get animeNoSearchResults => '已启用的规则均未找到匹配番剧';
+
+  @override
+  String animeRouteLabel(int index) {
+    return '线路 $index';
+  }
+
+  @override
+  String get animeTrackFavorite => '追番收藏';
+
+  @override
+  String get animeTrackedBadge => '已追番';
+
+  @override
+  String get animeResolvingStream => '正在解析播放地址…';
+
+  @override
+  String get animeStreamFailed => '未从播放页解析到直连视频流（可能需 WebView 嗅探）';
+
+  @override
+  String get animeRulePasteJson => '粘贴 JSON';
+
+  @override
+  String get animeRuleImportFile => '导入 .json 文件';
+
+  @override
+  String get animeRuleImportUrl => '从 URL / 仓库导入';
+
+  @override
+  String get animeRuleTestSearch => '测试';
+
+  @override
+  String get animeRuleDisclaimer => '合规提示：应用本身不内置或托管任何第三方站点规则，请仅导入您有权访问的合规规则。';
+
+  @override
+  String get animeTryPublicDomain => '试用公共领域示例';
+
+  @override
+  String get updaterDownloadInstallApk => '下载并安装 APK';
+
+  @override
+  String get updaterDownloadGithub => '前往 GitHub 下载';
+
+  @override
+  String get updaterSkipVersion => '跳过此版本';
+
+  @override
+  String get updaterRemindLater => '稍后提醒';
+
+  @override
+  String get updaterPrerelease => '预发布版';
+
+  @override
+  String get updaterStable => '正式版';
+
+  @override
+  String get updaterDownloading => '正在下载安装包…';
+
+  @override
+  String get updaterVerifyingSha256 => '正在校验 SHA-256 签名…';
+
+  @override
+  String get updaterInstallPermissionPrompt => '请在系统设置中允许安装未知来源应用，完成后再次点击安装。';
+
+  @override
+  String get updaterLaunchingInstaller => '正在调起系统安装器…';
+
+  @override
+  String get updaterNoNotes => '前往 GitHub 发布页查看完整更新日志。';
+}
+
+/// The translations for Chinese, using the Han script (`zh_Hant`).
+class AppLocalizationsZhHant extends AppLocalizationsZh {
+  AppLocalizationsZhHant() : super('zh_Hant');
+
+  @override
+  String get appTitle => '焰獅影院';
+
+  @override
+  String get appSubtitle => '本機與 NAS 私人海報牆';
+
+  @override
+  String get navHome => '首頁';
+
+  @override
+  String get navLibrary => '片庫';
+
+  @override
+  String get navSearch => '搜尋';
+
+  @override
+  String get navSources => '片源';
+
+  @override
+  String get navSettings => '設定';
+
+  @override
+  String get homeGreeting => '今晚想看什麼';
+
+  @override
+  String get homeContinueWatching => '繼續觀看';
+
+  @override
+  String get homeRecentlyAdded => '最近新增';
+
+  @override
+  String get homeEmptyTitle => '點亮你的私人影院';
+
+  @override
+  String get homeEmptyBody =>
+      '免部署伺服器，直接新增本機資料夾、SMB / WebDAV（OpenList）NAS 共享，秒建 4K 海報牆與多端進度同步。';
+
+  @override
+  String get actionAddSource => '新增媒體來源';
+
+  @override
+  String get actionOpenLocalFile => '開啟本機影片';
+
+  @override
+  String get actionPlay => '立即播放';
+
+  @override
+  String get actionResume => '繼續觀看';
+
+  @override
+  String get actionScan => '立即掃描';
+
+  @override
+  String get actionDiscoverLan => '探索區域網路 NAS';
+
+  @override
+  String get libraryAll => '全部';
+
+  @override
+  String get libraryMovies => '電影';
+
+  @override
+  String get librarySeries => '影集與番劇';
+
+  @override
+  String get searchHint => '搜尋片名、拼音首字母、簡繁、假名…';
+
+  @override
+  String get searchEmptyPrompt => '支援片名、拼音全拼/首字母、簡繁互通與日文假名極速檢索。';
+
+  @override
+  String get searchNoResults => '找不到符合的影片';
+
+  @override
+  String get sourcesTitle => '媒體來源';
+
+  @override
+  String get sourcesEmpty => '尚未新增本機資料夾或 NAS 共享';
+
+  @override
+  String get sourcesLocalFolder => '本機資料夾';
+
+  @override
+  String get sourcesNetworkShare => 'NAS / SMB / WebDAV';
+
+  @override
+  String get settingsTitle => '設定';
+
+  @override
+  String get settingsAppearance => '外觀與影院主題';
+
+  @override
+  String get settingsThemeDark => '焰夜暗曜（深色）';
+
+  @override
+  String get settingsThemeOled => '純黑 OLED 觀影';
+
+  @override
+  String get settingsThemeLight => '暖象牙白（淺色）';
+
+  @override
+  String get settingsThemeSystem => '跟隨系統';
+
+  @override
+  String get settingsLanguage => '介面語言';
+
+  @override
+  String get settingsEngine => '播放核心';
+
+  @override
+  String get settingsEngineNote =>
+      '全平台統一 libmpv + libass + libplacebo，經 Rust 127.0.0.1 回環 Range 代理直解（LGPL 動態連結）。';
+
+  @override
+  String get playerBack => '返回';
+
+  @override
+  String get playerSpeed => '倍速';
+
+  @override
+  String get playerSubtitles => '字幕';
+
+  @override
+  String get playerAudio => '音軌';
+
+  @override
+  String get playerProxyBadge => 'Rust 回環代理';
+
+  @override
+  String get playerDirectBadge => '本機直通';
+
+  @override
+  String get playerNoSubtitles => '關閉字幕';
+
+  @override
+  String get sourcesMediaServer => 'Jellyfin / Emby / Plex';
+
+  @override
+  String get serverDialogTitleAdd => '新增媒體伺服器';
+
+  @override
+  String get serverDialogTitleEdit => '編輯媒體伺服器';
+
+  @override
+  String get serverKind => '伺服器類型';
+
+  @override
+  String get serverAddress => '伺服器位址 URL';
+
+  @override
+  String get serverAddressHint => 'http://192.168.1.10:8096';
+
+  @override
+  String get serverUsername => '使用者名稱';
+
+  @override
+  String get serverPassword => '密碼';
+
+  @override
+  String get serverPlexToken => 'X-Plex-Token（選填）';
+
+  @override
+  String get serverPlexTokenHint => '使用 PIN 登入後留空即可';
+
+  @override
+  String get serverCredSaved => '憑證已加密儲存在系統鑰匙圈';
+
+  @override
+  String get serverReplaceCred => '更換';
+
+  @override
+  String get serverSignIn => '登入';
+
+  @override
+  String get serverSignedIn => '登入成功，憑證已寫入系統鑰匙圈';
+
+  @override
+  String get serverSignInRequired => '請先登入取得伺服器憑證';
+
+  @override
+  String get serverPlexPin => '使用 Plex PIN 登入';
+
+  @override
+  String get serverName => '顯示名稱';
+
+  @override
+  String get serverTestOk => '連線成功！';
+
+  @override
+  String get serverAddScan => '新增並掃描';
+
+  @override
+  String get serverSave => '儲存變更';
+
+  @override
+  String get serverCancel => '取消';
+
+  @override
+  String get serverTest => '測試連線';
+
+  @override
+  String get plexPinTitle => 'Plex 網頁 / PIN 快速登入';
+
+  @override
+  String get plexPinHint => '在瀏覽器開啟 plex.tv/link 輸入下方代碼，或直接開啟授權頁面：';
+
+  @override
+  String get plexPinOpen => '開啟 Plex 授權頁';
+
+  @override
+  String get plexPinCopyCode => '複製代碼';
+
+  @override
+  String get plexPinCopyLink => '複製授權連結';
+
+  @override
+  String get plexPinWaiting => '正在等待瀏覽器確認授權…';
+
+  @override
+  String get plexPinExpired => '授權碼已過期，請重新產生';
+
+  @override
+  String get plexPinRetry => '重新產生';
+
+  @override
+  String get plexPinChooseServer => '已成功授權 Plex 帳號，請選擇要連線的伺服器：';
+
+  @override
+  String get plexPinNoServers => '此帳號下找不到 Plex Media Server';
+
+  @override
+  String get commonCopied => '已複製到剪貼簿';
+
+  @override
+  String get serverSavedCredNote => '帳號密鑰僅加密儲存在系統鑰匙圈，永不回傳前端。';
+
+  @override
+  String get serverNoCredNote => '密碼僅用於換取伺服器權杖，權杖加密儲存在系統鑰匙圈。';
+
+  @override
+  String get serverAddressRequired => '請先填寫伺服器位址';
+
+  @override
+  String get syncSectionTitle => '跨裝置同步';
+
+  @override
+  String get syncSectionNote =>
+      '透過 NAS 共享目錄（.fira/sync）或 HTTP 同步節點在多台裝置之間同步觀影進度、收藏與設定。憑證僅儲存在系統鑰匙圈。';
+
+  @override
+  String get syncEnabled => '啟用同步';
+
+  @override
+  String get syncChannel => '同步通道';
+
+  @override
+  String get syncChannelNas => '共享目錄（NAS）';
+
+  @override
+  String get syncChannelHttp => 'HTTP 節點';
+
+  @override
+  String get syncSourceLabel => '共享目錄媒體來源';
+
+  @override
+  String get syncSourceNone =>
+      '尚無檔案系統媒體來源，請先新增本機 / SMB / WebDAV / NFS / SFTP 媒體來源。';
+
+  @override
+  String get syncHttpUrl => '節點位址';
+
+  @override
+  String get syncHttpUrlHint => 'https://sync.example.com';
+
+  @override
+  String get syncHttpToken => '節點權杖（選填）';
+
+  @override
+  String get syncHttpTokenSaved => '權杖已儲存至系統鑰匙圈';
+
+  @override
+  String get syncHttpTokenClear => '清除權杖';
+
+  @override
+  String get syncSave => '儲存同步設定';
+
+  @override
+  String get syncSaved => '同步設定已儲存';
+
+  @override
+  String get syncNow => '立即同步';
+
+  @override
+  String get syncRunning => '正在同步…';
+
+  @override
+  String get syncDisabledHint => '請先啟用同步並儲存設定';
+
+  @override
+  String get syncSourceRequired => '請先選擇共享目錄媒體來源';
+
+  @override
+  String get syncDeviceId => '本機裝置 ID';
+
+  @override
+  String get syncLastSync => '最近同步';
+
+  @override
+  String get syncNeverSynced => '尚未同步';
+
+  @override
+  String get syncStatsPushed => '已推送';
+
+  @override
+  String get syncStatsPulled => '已拉取';
+
+  @override
+  String get syncStatsApplied => '已套用';
+
+  @override
+  String get syncLastError => '最近錯誤';
+
+  @override
+  String get syncReportDone => '同步完成';
+
+  @override
+  String get castTitle => '投放至裝置';
+
+  @override
+  String get castSearching => '正在搜尋 Chromecast 與 DLNA 裝置…';
+
+  @override
+  String get castNoDevices => '未發現 Chromecast 或 DLNA 裝置';
+
+  @override
+  String get castRefresh => '重新整理';
+
+  @override
+  String get castStop => '停止投放';
+
+  @override
+  String get castNowPlaying => '正在投放至';
+
+  @override
+  String get castDeviceKindChromecast => 'Chromecast';
+
+  @override
+  String get castDeviceKindDlna => 'DLNA';
+
+  @override
+  String get castPlayCurrent => '投放目前影片';
+
+  @override
+  String get castFailed => '投放失敗';
+
+  @override
+  String get connectSectionTitle => '區網遙控與多裝置';
+
+  @override
+  String get connectSectionNote =>
+      '配對區網內的其他 Fira Player 裝置，即可遙控播放或在另一塊螢幕上播放。配對使用 6 位配對碼與加密金鑰，金鑰僅儲存於系統鑰匙圈。';
+
+  @override
+  String get connectDeviceName => '裝置名稱';
+
+  @override
+  String get connectAllowControl => '允許遠端控制';
+
+  @override
+  String get connectAllowControlHint => '已配對的 Fira Player 裝置可以控制本機的播放。';
+
+  @override
+  String get connectStart => '啟用區網服務';
+
+  @override
+  String get connectStop => '停止區網服務';
+
+  @override
+  String get connectRunningOn => '區網服務連接埠';
+
+  @override
+  String get connectStopped => '未啟用';
+
+  @override
+  String get connectDeviceId => '裝置 ID';
+
+  @override
+  String get connectNearby => '附近裝置';
+
+  @override
+  String get connectNoDevices => '尚未發現其他 Fira Player 裝置';
+
+  @override
+  String get connectRefresh => '重新整理';
+
+  @override
+  String get connectPair => '配對';
+
+  @override
+  String get connectConnect => '連線';
+
+  @override
+  String get connectDisconnect => '中斷連線';
+
+  @override
+  String get connectForget => '忘記';
+
+  @override
+  String get connectPaired => '已配對';
+
+  @override
+  String get connectConnected => '已連線';
+
+  @override
+  String get connectAddByAddress => '以 IP 位址新增';
+
+  @override
+  String get connectHost => '主機 / IP';
+
+  @override
+  String get connectPort => '連接埠';
+
+  @override
+  String get connectAdd => '新增';
+
+  @override
+  String get connectPairTitle => '輸入配對碼';
+
+  @override
+  String get connectPairBody => '請輸入另一台裝置螢幕上顯示的 6 位配對碼。';
+
+  @override
+  String get connectPairCodeLabel => '配對碼';
+
+  @override
+  String get connectPairConfirm => '配對';
+
+  @override
+  String get connectPairFailed => '配對失敗';
+
+  @override
+  String get connectIncomingPairing => '配對請求';
+
+  @override
+  String get connectIncomingPairingBody => '請在另一台裝置上輸入此 6 位配對碼：';
+
+  @override
+  String get connectClose => '關閉';
+
+  @override
+  String get connectCancel => '取消';
+
+  @override
+  String get connectSave => '儲存';
+
+  @override
+  String get connectSaved => '區網遙控設定已儲存';
+
+  @override
+  String get connectRemoteControl => '遙控';
+
+  @override
+  String get connectNoActiveDevice => '請先連線一台已配對的裝置。';
+
+  @override
+  String get connectIdle => '閒置';
+
+  @override
+  String get connectPlaying => '播放中';
+
+  @override
+  String get connectPaused => '已暫停';
+
+  @override
+  String get connectBuffering => '緩衝中';
+
+  @override
+  String get connectPlay => '播放';
+
+  @override
+  String get connectPause => '暫停';
+
+  @override
+  String get connectVolume => '音量';
+
+  @override
+  String get connectSeekLabel => '跳轉';
+
+  @override
+  String get connectOpenRemote => '遙控';
+
+  @override
+  String get connectDevicesChanged => '裝置清單已更新';
+
+  @override
+  String get castFiraDevices => 'Fira 裝置（跨螢幕播放）';
+
+  @override
+  String get castPlayingOnFira => '已傳送至';
+
+  @override
+  String get castActionLabel => '投放';
+
+  @override
+  String get networkFailoverTitle => '家庭 / 外出網路容錯轉移';
+
+  @override
+  String get networkFailoverHome => '在家模式（優先區網位址）';
+
+  @override
+  String get networkFailoverAway => '外出模式（優先公網 / Tailscale 位址）';
+
+  @override
+  String get networkManualAway => '手動切換外出模式';
+
+  @override
+  String get networkHomeSsids => '家庭 Wi-Fi 名稱（SSID）';
+
+  @override
+  String get networkHomeSsidsHint => '逗號分隔（如 Home5G, Home2.4G）';
+
+  @override
+  String get networkScanLan => '掃描區網 NAS';
+
+  @override
+  String get networkScanNone => '暫未發現區網 NAS';
+
+  @override
+  String get healthTitle => '媒體庫健康檢查';
+
+  @override
+  String get healthDuplicates => '重複片源';
+
+  @override
+  String get healthMissingPosters => '缺少海報';
+
+  @override
+  String get healthUnmatched => '未配對中繼資料';
+
+  @override
+  String get healthMissingFiles => '失效檔案';
+
+  @override
+  String get healthRecommendedKeep => '建議保留';
+
+  @override
+  String get healthRemoveEntry => '移出資料庫';
+
+  @override
+  String get healthDeleteFile => '刪除檔案';
+
+  @override
+  String get healthDeleteConfirmTitle => '刪除來源檔案？';
+
+  @override
+  String get healthDeleteConfirmBody => '將從本機磁碟或 NAS 共用中永久刪除此影片檔案。';
+
+  @override
+  String get healthPruneMissing => '清理失效紀錄';
+
+  @override
+  String get healthAllGood => '媒體庫非常健康，目前沒有異常';
+
+  @override
+  String get healthEnrichItem => '刮削';
+
+  @override
+  String get collectionsTitle => '片單與合集';
+
+  @override
+  String get collectionsNewManual => '新建片單';
+
+  @override
+  String get collectionsNewSmart => '新建智慧片單';
+
+  @override
+  String get collectionsSmartBadge => '智慧';
+
+  @override
+  String get collectionsEmpty => '還沒有片單';
+
+  @override
+  String get collectionsNameLabel => '片單名稱';
+
+  @override
+  String get collectionsDescLabel => '簡介備註（選填）';
+
+  @override
+  String get collectionsAddToList => '加入片單';
+
+  @override
+  String get collectionsRemoveFromList => '移出片單';
+
+  @override
+  String get collectionsRuleUnwatched => '僅未觀看影片';
+
+  @override
+  String get collectionsRuleFavorites => '僅已收藏影片';
+
+  @override
+  String get collectionsRuleHdr => '僅 HDR / 杜比視界';
+
+  @override
+  String get collectionsRule4k => '僅 4K 超高畫質';
+
+  @override
+  String get collectionsRuleMinRating => '評分 8.0 及以上';
+
+  @override
+  String get collectionsRuleRecentDays => '最近 7 天入庫';
+
+  @override
+  String get collectionsPreset4kUnwatched => '未看 4K HDR';
+
+  @override
+  String get collectionsPresetTopRated => '高分精選 8.0+';
+
+  @override
+  String get collectionsPresetRecent => '最近入庫';
+
+  @override
+  String get dlnaReceiverTitle => '本機 DLNA 投放接收端';
+
+  @override
+  String get dlnaReceiverNote =>
+      '將本機廣播為標準 UPnP / DLNA MediaRenderer，手機或第三方影片 App 可直接將影片投放至本機 Fira Player 播放。';
+
+  @override
+  String get dlnaReceiverEnable => '啟用本機 DLNA 接收端';
+
+  @override
+  String get dlnaReceiverNameLabel => '區網廣播名稱';
+
+  @override
+  String get dlnaReceiverRunningOn => '監聽連接埠';
+
+  @override
+  String get dlnaReceiverStopped => '已停止';
+
+  @override
+  String get offlineTitle => '離線快取';
+
+  @override
+  String get offlineEmpty => '還沒有離線快取影片';
+
+  @override
+  String get offlineDownload => '離線快取';
+
+  @override
+  String get offlineDownloaded => '已快取';
+
+  @override
+  String get offlineDownloading => '下載中';
+
+  @override
+  String get offlineQueued => '排隊中';
+
+  @override
+  String get offlineFailed => '失敗';
+
+  @override
+  String get offlineCancelled => '已取消';
+
+  @override
+  String get offlineQuota => '容量上限';
+
+  @override
+  String get offlineUnlimited => '不限制';
+
+  @override
+  String get offlineUsed => '已佔用空間';
+
+  @override
+  String get offlineRemove => '刪除快取';
+
+  @override
+  String get statsTitle => '觀影統計';
+
+  @override
+  String get statsWatchTime => '累計觀影時長';
+
+  @override
+  String get statsMovies => '電影';
+
+  @override
+  String get statsSeries => '影集 / 番劇';
+
+  @override
+  String get statsEpisodes => '總集數';
+
+  @override
+  String get statsWatched => '已看完';
+
+  @override
+  String get statsFavorites => '收藏';
+
+  @override
+  String get stats4kHdr => '4K / HDR';
+
+  @override
+  String get statsLibrarySize => '片庫總容量';
+
+  @override
+  String get statsRecentWatched => '最近觀看';
+
+  @override
+  String get statsEmpty => '觀看影片後將自動產生你的影院統計';
+
+  @override
+  String get cmdPaletteHint => '快速跳轉影片、頁面或操作… (Ctrl+K)';
+
+  @override
+  String get cmdPaletteActions => '快捷操作';
+
+  @override
+  String get cmdPaletteMedia => '片庫配對';
+
+  @override
+  String get cmdPaletteEmpty => '找不到相符的影片或操作';
+
+  @override
+  String get revealInFolder => '在檔案管理員中顯示';
+
+  @override
+  String get updaterTitle => '應用程式更新';
+
+  @override
+  String get updaterCheck => '檢查更新';
+
+  @override
+  String get updaterChecking => '正在檢查 GitHub Releases…';
+
+  @override
+  String get updaterUpToDate => '目前已是最新版本';
+
+  @override
+  String get updaterAvailable => '發現新版本';
+
+  @override
+  String get updaterDownload => '開啟發佈頁';
+
+  @override
+  String get trayTitle => '桌面系統匣';
+
+  @override
+  String get trayEnable => '顯示系統匣圖示';
+
+  @override
+  String get trayCloseToTray => '關閉視窗時最小化到系統匣';
+
+  @override
+  String get trayShowWindow => '顯示 Fira Player';
+
+  @override
+  String get trayQuit => '結束 Fira Player';
+
+  @override
+  String get pluginsTitle => '外掛與規則';
+
+  @override
+  String get pluginsNote =>
+      '支援宣告式 JSON 社群規則（API 1.3）、QuickJS 與 wasmi WASM 沙箱外掛，具網域白名單與 Ed25519 簽章驗證。應用程式本身不內建任何第三方版權規則。';
+
+  @override
+  String get pluginsEmpty => '尚未安裝任何外掛或規則';
+
+  @override
+  String get pluginsImportRule => '匯入規則';
+
+  @override
+  String get pluginsInstallFolder => '從資料夾安裝';
+
+  @override
+  String get pluginsRuleInputHint => '貼上宣告式規則 JSON 或 fira://rule/... 分享碼';
+
+  @override
+  String get pluginsTestCall => '測試呼叫';
+
+  @override
+  String get pluginsInvokeQuery => '參數 JSON';
+
+  @override
+  String get pluginsInvokeRun => '執行';
+
+  @override
+  String get pluginsExportCode => '分享碼';
+
+  @override
+  String get pluginsCopied => '已複製規則分享碼';
+
+  @override
+  String get pluginsUninstall => '移除';
+
+  @override
+  String get pluginsVerified => '已驗簽';
+
+  @override
+  String get personTitle => '演職員';
+
+  @override
+  String get personRoleActor => '演員';
+
+  @override
+  String get personRoleDirector => '導演';
+
+  @override
+  String get personRoleWriter => '編劇';
+
+  @override
+  String get personRoleProducer => '製片';
+
+  @override
+  String get personRoleCrew => '幕後';
+
+  @override
+  String get personBiography => '人物簡介';
+
+  @override
+  String get personFilmography => '片庫參演作品';
+
+  @override
+  String personKnownForCount(int count) {
+    return '片庫共 $count 部作品';
+  }
+
+  @override
+  String get personEmptyCredits => '目前片庫中尚無此演職員的作品';
+
+  @override
+  String get personFilterAll => '全部';
+
+  @override
+  String get personFilterMovies => '電影';
+
+  @override
+  String get personFilterSeries => '影集';
+
+  @override
+  String get personWatchedBadge => '已看';
+
+  @override
+  String personAsCharacter(String character) {
+    return '飾 $character';
+  }
+
+  @override
+  String get externalPlayerTitle => '外部播放器';
+
+  @override
+  String get externalPlayerOpenWith => '以外部播放器開啟';
+
+  @override
+  String get externalPlayerNote => '將本機檔案或 127.0.0.1 回環代理直連一鍵交給桌面或行動裝置外部播放器播放。';
+
+  @override
+  String get externalPlayerNoneDetected => '未偵測到支援的外部播放器';
+
+  @override
+  String get externalPlayerCustomPath => '自訂播放器路徑';
+
+  @override
+  String get externalPlayerLaunchFailed => '啟動外部播放器失敗';
+
+  @override
+  String externalPlayerLaunched(String player) {
+    return '已在 $player 中開啟';
+  }
+
+  @override
+  String get tvModeTitle => 'TV 大螢幕遙控模式';
+
+  @override
+  String get tvModeNote => '切換為 10-foot 左側圖示軌與遙控器 D-Pad 焦點外框，適合客廳大螢幕。';
+
+  @override
+  String get tvModeAuto => '自動偵測';
+
+  @override
+  String get tvModeEnabled => '強制大螢幕模式';
+
+  @override
+  String get skipIntroButton => '略過片頭';
+
+  @override
+  String get skipOutroButton => '略過片尾';
+
+  @override
+  String get skipIntroAutoToggle => '自動略過片頭片尾';
+
+  @override
+  String get skipIntroMarkCurrent => '將目前段落標記為片頭';
+
+  @override
+  String get aiSubtitleTitle => 'AI 雙語字幕翻譯';
+
+  @override
+  String get aiSubtitleNote =>
+      '呼叫端側 HY-MT 或 OpenAI 相容模型，將 SRT / ASS / VTT 字幕串流或整片翻譯為雙語並快取至 SQLite。';
+
+  @override
+  String get aiSubtitleTranslateNow => '開始雙語翻譯';
+
+  @override
+  String get aiSubtitleTranslating => '正在翻譯字幕…';
+
+  @override
+  String get aiSubtitleTargetLang => '目標語言';
+
+  @override
+  String get nfoWritebackTitle => 'NFO 與海報寫回';
+
+  @override
+  String get nfoWritebackNote =>
+      '預設僅儲存在本機資料庫；可依需求寫回相容 Kodi / Jellyfin 的標準 .nfo 與海報側車檔案。';
+
+  @override
+  String get nfoWritebackEnable => '啟用 .nfo 側車寫回';
+
+  @override
+  String get nfoWritebackRun => '立即寫回 NFO';
+
+  @override
+  String get firaNodeTitle => 'Fira Node 無頭節點（選用）';
+
+  @override
+  String get firaNodeNote => '可選擇連線無頭 fira-node 節點，享有 7×24 背景掃描、外網硬體轉碼與遠端同步中樞。';
+
+  @override
+  String get firaNodeUrlLabel => 'Fira Node 位址';
+
+  @override
+  String get firaNodeConnected => '節點已連線';
+
+  @override
+  String get firaNodeDisconnected => '未連線節點';
+
+  @override
+  String get navAnime => '追番';
+
+  @override
+  String get animeHubTitle => '線上追番';
+
+  @override
+  String get animeHubSubtitle => '無需本機片庫或 NAS，匯入 Kazumi JSON 規則即可多源搜尋並流暢追番。';
+
+  @override
+  String get animeSearchHint => '在已啟用的 Kazumi 規則中搜尋番劇…';
+
+  @override
+  String get animeManageRules => 'Kazumi 規則';
+
+  @override
+  String get animeImportRulesCta => '匯入 Kazumi 規則開始追番';
+
+  @override
+  String get animeEmptyRulesTitle => '尚未匯入 Kazumi 番劇規則';
+
+  @override
+  String get animeEmptyRulesBody =>
+      'Fira Player 不內建任何第三方影視站點規則。可貼上 Kazumi JSON 規則、匯入本機 .json 檔案，或輸入自訂規則倉庫 index.json 網址開始追番。';
+
+  @override
+  String get animeScheduleTitle => '本週新番 · 每日放送';
+
+  @override
+  String get animeFavoritesTitle => '追番收藏與觀看紀錄';
+
+  @override
+  String get animeSearchResults => '多源搜尋結果';
+
+  @override
+  String get animeNoSearchResults => '已啟用的規則均未找到相符番劇';
+
+  @override
+  String animeRouteLabel(int index) {
+    return '線路 $index';
+  }
+
+  @override
+  String get animeTrackFavorite => '追番收藏';
+
+  @override
+  String get animeTrackedBadge => '已追番';
+
+  @override
+  String get animeResolvingStream => '正在解析播放位址…';
+
+  @override
+  String get animeStreamFailed => '未從播放頁解析到直連影片串流（可能需 WebView 嗅探）';
+
+  @override
+  String get animeRulePasteJson => '貼上 JSON';
+
+  @override
+  String get animeRuleImportFile => '匯入 .json 檔案';
+
+  @override
+  String get animeRuleImportUrl => '從 URL / 倉庫匯入';
+
+  @override
+  String get animeRuleTestSearch => '測試';
+
+  @override
+  String get animeRuleDisclaimer =>
+      '合規提示：應用程式本身不內建或託管任何第三方站點規則，請僅匯入您有權存取的合規規則。';
+
+  @override
+  String get animeTryPublicDomain => '試用公共領域範例';
+
+  @override
+  String get updaterDownloadInstallApk => '下載並安裝 APK';
+
+  @override
+  String get updaterDownloadGithub => '前往 GitHub 下載';
+
+  @override
+  String get updaterSkipVersion => '略過此版本';
+
+  @override
+  String get updaterRemindLater => '稍後提醒';
+
+  @override
+  String get updaterPrerelease => '預發佈版';
+
+  @override
+  String get updaterStable => '正式版';
+
+  @override
+  String get updaterDownloading => '正在下載安裝包…';
+
+  @override
+  String get updaterVerifyingSha256 => '正在驗證 SHA-256 校驗碼…';
+
+  @override
+  String get updaterInstallPermissionPrompt => '請在系統設定中允許安裝未知來源應用程式，完成後再次點擊安裝。';
+
+  @override
+  String get updaterLaunchingInstaller => '正在開啟系統安裝程式…';
+
+  @override
+  String get updaterNoNotes => '前往 GitHub 發佈頁檢視完整更新日誌。';
 }
 
 /// The translations for Chinese, as used in Taiwan (`zh_TW`).
@@ -1605,4 +2897,250 @@ class AppLocalizationsZhTw extends AppLocalizationsZh {
 
   @override
   String get pluginsVerified => '已驗簽';
+
+  @override
+  String get personTitle => '演職員';
+
+  @override
+  String get personRoleActor => '演員';
+
+  @override
+  String get personRoleDirector => '導演';
+
+  @override
+  String get personRoleWriter => '編劇';
+
+  @override
+  String get personRoleProducer => '製片';
+
+  @override
+  String get personRoleCrew => '幕後';
+
+  @override
+  String get personBiography => '人物簡介';
+
+  @override
+  String get personFilmography => '片庫參演作品';
+
+  @override
+  String personKnownForCount(int count) {
+    return '片庫共 $count 部作品';
+  }
+
+  @override
+  String get personEmptyCredits => '目前片庫中尚無此演職員的作品';
+
+  @override
+  String get personFilterAll => '全部';
+
+  @override
+  String get personFilterMovies => '電影';
+
+  @override
+  String get personFilterSeries => '影集';
+
+  @override
+  String get personWatchedBadge => '已看';
+
+  @override
+  String personAsCharacter(String character) {
+    return '飾 $character';
+  }
+
+  @override
+  String get externalPlayerTitle => '外部播放器';
+
+  @override
+  String get externalPlayerOpenWith => '以外部播放器開啟';
+
+  @override
+  String get externalPlayerNote => '將本機檔案或 127.0.0.1 回環代理直連一鍵交給桌面或行動裝置外部播放器播放。';
+
+  @override
+  String get externalPlayerNoneDetected => '未偵測到支援的外部播放器';
+
+  @override
+  String get externalPlayerCustomPath => '自訂播放器路徑';
+
+  @override
+  String get externalPlayerLaunchFailed => '啟動外部播放器失敗';
+
+  @override
+  String externalPlayerLaunched(String player) {
+    return '已在 $player 中開啟';
+  }
+
+  @override
+  String get tvModeTitle => 'TV 大螢幕遙控模式';
+
+  @override
+  String get tvModeNote => '切換為 10-foot 左側圖示軌與遙控器 D-Pad 焦點外框，適合客廳大螢幕。';
+
+  @override
+  String get tvModeAuto => '自動偵測';
+
+  @override
+  String get tvModeEnabled => '強制大螢幕模式';
+
+  @override
+  String get skipIntroButton => '略過片頭';
+
+  @override
+  String get skipOutroButton => '略過片尾';
+
+  @override
+  String get skipIntroAutoToggle => '自動略過片頭片尾';
+
+  @override
+  String get skipIntroMarkCurrent => '將目前段落標記為片頭';
+
+  @override
+  String get aiSubtitleTitle => 'AI 雙語字幕翻譯';
+
+  @override
+  String get aiSubtitleNote =>
+      '呼叫端側 HY-MT 或 OpenAI 相容模型，將 SRT / ASS / VTT 字幕串流或整片翻譯為雙語並快取至 SQLite。';
+
+  @override
+  String get aiSubtitleTranslateNow => '開始雙語翻譯';
+
+  @override
+  String get aiSubtitleTranslating => '正在翻譯字幕…';
+
+  @override
+  String get aiSubtitleTargetLang => '目標語言';
+
+  @override
+  String get nfoWritebackTitle => 'NFO 與海報寫回';
+
+  @override
+  String get nfoWritebackNote =>
+      '預設僅儲存在本機資料庫；可依需求寫回相容 Kodi / Jellyfin 的標準 .nfo 與海報側車檔案。';
+
+  @override
+  String get nfoWritebackEnable => '啟用 .nfo 側車寫回';
+
+  @override
+  String get nfoWritebackRun => '立即寫回 NFO';
+
+  @override
+  String get firaNodeTitle => 'Fira Node 無頭節點（選用）';
+
+  @override
+  String get firaNodeNote => '可選擇連線無頭 fira-node 節點，享有 7×24 背景掃描、外網硬體轉碼與遠端同步中樞。';
+
+  @override
+  String get firaNodeUrlLabel => 'Fira Node 位址';
+
+  @override
+  String get firaNodeConnected => '節點已連線';
+
+  @override
+  String get firaNodeDisconnected => '未連線節點';
+
+  @override
+  String get navAnime => '追番';
+
+  @override
+  String get animeHubTitle => '線上追番';
+
+  @override
+  String get animeHubSubtitle => '無需本機片庫或 NAS，匯入 Kazumi JSON 規則即可多源搜尋並流暢追番。';
+
+  @override
+  String get animeSearchHint => '在已啟用的 Kazumi 規則中搜尋番劇…';
+
+  @override
+  String get animeManageRules => 'Kazumi 規則';
+
+  @override
+  String get animeImportRulesCta => '匯入 Kazumi 規則開始追番';
+
+  @override
+  String get animeEmptyRulesTitle => '尚未匯入 Kazumi 番劇規則';
+
+  @override
+  String get animeEmptyRulesBody =>
+      'Fira Player 不內建任何第三方影視站點規則。可貼上 Kazumi JSON 規則、匯入本機 .json 檔案，或輸入自訂規則倉庫 index.json 網址開始追番。';
+
+  @override
+  String get animeScheduleTitle => '本週新番 · 每日放送';
+
+  @override
+  String get animeFavoritesTitle => '追番收藏與觀看紀錄';
+
+  @override
+  String get animeSearchResults => '多源搜尋結果';
+
+  @override
+  String get animeNoSearchResults => '已啟用的規則均未找到相符番劇';
+
+  @override
+  String animeRouteLabel(int index) {
+    return '線路 $index';
+  }
+
+  @override
+  String get animeTrackFavorite => '追番收藏';
+
+  @override
+  String get animeTrackedBadge => '已追番';
+
+  @override
+  String get animeResolvingStream => '正在解析播放位址…';
+
+  @override
+  String get animeStreamFailed => '未從播放頁解析到直連影片串流（可能需 WebView 嗅探）';
+
+  @override
+  String get animeRulePasteJson => '貼上 JSON';
+
+  @override
+  String get animeRuleImportFile => '匯入 .json 檔案';
+
+  @override
+  String get animeRuleImportUrl => '從 URL / 倉庫匯入';
+
+  @override
+  String get animeRuleTestSearch => '測試';
+
+  @override
+  String get animeRuleDisclaimer =>
+      '合規提示：應用程式本身不內建或託管任何第三方站點規則，請僅匯入您有權存取的合規規則。';
+
+  @override
+  String get animeTryPublicDomain => '試用公共領域範例';
+
+  @override
+  String get updaterDownloadInstallApk => '下載並安裝 APK';
+
+  @override
+  String get updaterDownloadGithub => '前往 GitHub 下載';
+
+  @override
+  String get updaterSkipVersion => '略過此版本';
+
+  @override
+  String get updaterRemindLater => '稍後提醒';
+
+  @override
+  String get updaterPrerelease => '預發佈版';
+
+  @override
+  String get updaterStable => '正式版';
+
+  @override
+  String get updaterDownloading => '正在下載安裝包…';
+
+  @override
+  String get updaterVerifyingSha256 => '正在驗證 SHA-256 校驗碼…';
+
+  @override
+  String get updaterInstallPermissionPrompt => '請在系統設定中允許安裝未知來源應用程式，完成後再次點擊安裝。';
+
+  @override
+  String get updaterLaunchingInstaller => '正在開啟系統安裝程式…';
+
+  @override
+  String get updaterNoNotes => '前往 GitHub 發佈頁檢視完整更新日誌。';
 }

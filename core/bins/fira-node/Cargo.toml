@@ -1,0 +1,70 @@
+[package]
+name = "fira-node"
+description = "Fira Player 可选轻量无头节点：远程同步中枢、7×24 后台扫库与外网硬件转码 HLS。"
+version = "0.1.0-beta.1"
+edition = "2021"
+rust-version = "1.86"
+license = "MPL-2.0"
+publish = false
+
+[lib]
+name = "fira_node"
+path = "src/lib.rs"
+
+[[bin]]
+name = "fira-node"
+path = "src/main.rs"
+
+[dependencies]
+fira-types = { path = "../../crates/fira-types" }
+fira-vfs = { path = "../../crates/fira-vfs" }
+fira-sync = { path = "../../crates/fira-sync" }
+fira-scanner = { path = "../../crates/fira-scanner" }
+fira-library = { path = "../../crates/fira-library" }
+fira-core = { path = "../../crates/fira-core" }
+
+axum = "0.8"
+bytes = "1"
+ciborium = "0.2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+subtle = "2"
+tokio = { version = "1", features = [
+  "rt-multi-thread",
+  "macros",
+  "sync",
+  "time",
+  "fs",
+  "io-util",
+  "net",
+  "process",
+  "signal",
+] }
+tokio-util = { version = "0.7", features = ["io"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+uuid = { version = "1", features = ["v4", "serde"] }
+zstd = "0.14"
+
+[dev-dependencies]
+http-body-util = "0.1"
+tower = { version = "0.5", features = ["util"] }
+
+[lints.rust]
+missing_docs = "warn"
+unsafe_code = "deny"
+
+[lints.clippy]
+unwrap_used = "warn"
+expect_used = "warn"
+panic = "warn"
+dbg_macro = "warn"
+todo = "warn"
+
+# Standalone workspace boundary so `fira-node` builds cleanly via
+# `cargo check --manifest-path core/bins/fira-node/Cargo.toml` without modifying `core/Cargo.toml`.
+[workspace]
+
+[patch.crates-io]
+rquickjs-sys = { path = "../../vendor/rquickjs-sys" }

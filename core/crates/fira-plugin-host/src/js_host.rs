@@ -398,6 +398,11 @@ struct Storage {
 }
 
 impl HostBridge {
+    /// 当前插件生效的权限集合。
+    pub fn permissions(&self) -> &Permissions {
+        &self.permissions
+    }
+
     /// 由清单和权限创建宿主状态。
     pub fn new(
         manifest: &PluginManifest,

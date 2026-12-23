@@ -12,11 +12,17 @@ import '../../widgets/fira_mascot.dart';
 import '../library/media_detail_page.dart';
 import '../library/poster_card.dart';
 import '../player/video_player_page.dart';
+import 'home_hero_banner.dart';
 
 class HomePage extends ConsumerWidget {
-  const HomePage({super.key, required this.onOpenSources});
+  const HomePage({
+    super.key,
+    required this.onOpenSources,
+    this.onOpenAnime,
+  });
 
   final VoidCallback onOpenSources;
+  final VoidCallback? onOpenAnime;
 
   Future<void> _openLocalVideo(BuildContext context) async {
     final picked = await FilePicker.pickFiles(type: FileType.video);
@@ -111,15 +117,29 @@ class HomePage extends ConsumerWidget {
           icon: const Icon(Icons.add_to_drive_rounded),
           label: Text(l10n.actionAddSource),
         ),
-        secondaryAction: OutlinedButton.icon(
-          onPressed: () => _openLocalVideo(context),
-          icon: const Icon(Icons.video_file_outlined),
-          label: Text(l10n.actionOpenLocalFile),
+        secondaryAction: Wrap(
+          spacing: FiraSpacing.sm,
+          runSpacing: FiraSpacing.sm,
+          alignment: WrapAlignment.center,
+          children: [
+            if (onOpenAnime != null)
+              FilledButton.tonalIcon(
+                onPressed: onOpenAnime,
+                icon: const Icon(Icons.live_tv_rounded),
+                label: Text(l10n.animeHubTitle),
+              ),
+            OutlinedButton.icon(
+              onPressed: () => _openLocalVideo(context),
+              icon: const Icon(Icons.video_file_outlined),
+              label: Text(l10n.actionOpenLocalFile),
+            ),
+          ],
         ),
       );
     }
 
     return CustomScrollView(
+      scrollCacheExtent: const ScrollCacheExtent.pixels(640),
       slivers: [
         SliverPadding(
           padding: EdgeInsets.fromLTRB(
@@ -159,6 +179,17 @@ class HomePage extends ConsumerWidget {
             ),
           ),
         ),
+        if (recent.isNotEmpty)
+          SliverPadding(
+            padding: EdgeInsets.fromLTRB(gutter, 0, gutter, FiraSpacing.lg),
+            sliver: SliverToBoxAdapter(
+              child: HomeHeroBanner(
+                items: recent,
+                onPlay: (item) => _playItem(context, ref, item),
+                onOpenDetail: (item) => _openDetail(context, ref, item),
+              ),
+            ),
+          ),
         if (cw.isNotEmpty) ...[
           SliverPadding(
             padding: EdgeInsets.symmetric(horizontal: gutter),

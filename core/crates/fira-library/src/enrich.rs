@@ -87,6 +87,36 @@ pub struct EnrichCandidateRecord {
     pub created_at: i64,
 }
 
+/// 单集刮削更新载荷（标题、分集剧情、剧照与评分）。
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct EpisodeEnrichPayload {
+    /// 季号（0 为特别篇）。
+    pub season_no: u32,
+    /// 集号。
+    pub episode_no: u32,
+    /// 分集标题。
+    pub title: Option<String>,
+    /// 分集原名。
+    pub original_title: Option<String>,
+    /// 分集剧情简介。
+    pub overview: Option<String>,
+    /// 缓存到本地的 WebP 分集剧照路径。
+    pub backdrop_path: Option<String>,
+    /// 分集评分。
+    pub rating: Option<f32>,
+    /// 参考时长（毫秒，仅在原时长为 0 时补填）。
+    pub duration_ms: Option<u64>,
+}
+
+/// 剧集已绑定的外部元数据提供方 ID。
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SeriesProviderIds {
+    /// TMDB TV ID。
+    pub tmdb_id: Option<i64>,
+    /// Bangumi Subject ID。
+    pub bangumi_id: Option<i64>,
+}
+
 /// 将刮削元数据应用到 `media_item` 时的更新载荷。
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct EnrichApplyPayload {
@@ -121,13 +151,18 @@ impl Library {
         self.read(move |conn| {
             let mut stmt = conn
                 .prepare(
-                    "SELECT id, kind, title, original_title, year
-                     FROM media_item
-                     WHERE kind IN ('movie', 'series')
-                       AND ((tmdb_id IS NULL AND bangumi_id IS NULL)
-                            OR poster_path IS NULL OR poster_path = ''
-                            OR overview IS NULL OR overview = '')
-                     ORDER BY added_at DESC, id ASC
+                    "SELECT m.id, m.kind, m.title, m.original_title, m.year
+                     FROM media_item m
+                     WHERE m.kind IN ('movie', 'series')
+                       AND ((m.tmdb_id IS NULL AND m.bangumi_id IS NULL)
+                            OR m.poster_path IS NULL OR m.poster_path = ''
+                            OR m.overview IS NULL OR m.overview = ''
+                            OR (m.kind = 'series' AND EXISTS (
+                                SELECT 1 FROM media_item ep
+                                WHERE ep.parent_id = m.id AND ep.kind = 'episode'
+                                  AND (ep.overview IS NULL OR ep.overview = '')
+                            )))
+                     ORDER BY m.added_at DESC, m.id ASC
                      LIMIT ?1",
                 )
                 .db()?;
@@ -409,6 +444,170 @@ impl Library {
 
             tx.commit().db()?;
             Ok(())
+        })
+        .await
+    }
+
+    /// 读取指定剧集已绑定的 TMDB / Bangumi 外部 ID。
+    pub async fn get_series_provider_ids(&self, series_id: MediaItemId) -> Result<SeriesProviderIds> {
+        self.read(move |conn| {
+            let row = conn
+                .query_row(
+                    "SELECT tmdb_id, bangumi_id FROM media_item WHERE id = ?1",
+                    params![series_id.0],
+                    |r| Ok(SeriesProviderIds { tmdb_id: r.get(0)?, bangumi_id: r.get(1)? }),
+                )
+                .optional()
+                .db()?;
+            Ok(row.unwrap_or_default())
+        })
+        .await
+    }
+
+    /// 批量将分集标题、分集剧情简介（`overview`）、剧照与评分写回指定剧集下的子集条目。
+    ///
+    /// 优先按精确 `(season_no, episode_no)` 匹配；若剧集只有单季且远端提供方（如 Bangumi）
+    /// 仅返回第 1 季，则也兼容按 `episode_no` 匹配。返回实际更新的分集数。
+    pub async fn apply_episode_enrich_batch(
+        &self,
+        series_id: MediaItemId,
+        updates: Vec<EpisodeEnrichPayload>,
+    ) -> Result<u32> {
+        if updates.is_empty() {
+            return Ok(0);
+        }
+        self.write(move |conn| {
+            let tx = conn.transaction().db()?;
+            let mut ep_rows: Vec<(i64, u32, u32, String, Option<String>)> = Vec::new();
+            {
+                let mut stmt = tx
+                    .prepare(
+                        "SELECT id, COALESCE(season_no, 1), COALESCE(episode_no, 0), title, original_title
+                         FROM media_item
+                         WHERE parent_id = ?1 AND kind = 'episode'",
+                    )
+                    .db()?;
+                let rows = stmt
+                    .query_map(params![series_id.0], |r| {
+                        Ok((
+                            r.get::<_, i64>(0)?,
+                            r.get::<_, u32>(1)?,
+                            r.get::<_, u32>(2)?,
+                            r.get::<_, String>(3)?,
+                            r.get::<_, Option<String>>(4)?,
+                        ))
+                    })
+                    .db()?;
+                for row in rows {
+                    ep_rows.push(row.db()?);
+                }
+            }
+            if ep_rows.is_empty() {
+                return Ok(0);
+            }
+
+            let distinct_positive_seasons: std::collections::HashSet<u32> = ep_rows
+                .iter()
+                .filter_map(|(_, s, _, _, _)| (*s > 0).then_some(*s))
+                .collect();
+            let single_season = distinct_positive_seasons.len() == 1;
+
+            let now = now_ms();
+            let mut updated_count = 0u32;
+
+            for (ep_id, s_no, e_no, existing_title, existing_orig) in ep_rows {
+                if e_no == 0 {
+                    continue;
+                }
+                let matched = updates
+                    .iter()
+                    .find(|u| u.season_no == s_no && u.episode_no == e_no)
+                    .or_else(|| {
+                        if single_season && s_no > 0 {
+                            updates
+                                .iter()
+                                .find(|u| u.season_no == 1 && u.episode_no == e_no)
+                        } else {
+                            None
+                        }
+                    });
+
+                let Some(u) = matched else {
+                    continue;
+                };
+
+                let cleaned_title = u.title.as_deref().map(str::trim).filter(|s| !s.is_empty());
+                let final_title = cleaned_title.unwrap_or(&existing_title);
+                let cleaned_orig = u
+                    .original_title
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty());
+                let cleaned_overview = u
+                    .overview
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty());
+                let cleaned_backdrop = u
+                    .backdrop_path
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty());
+
+                if cleaned_title.is_none()
+                    && cleaned_overview.is_none()
+                    && cleaned_backdrop.is_none()
+                    && u.rating.is_none()
+                {
+                    continue;
+                }
+
+                let sort = sort_key(final_title);
+                tx.execute(
+                    "UPDATE media_item SET
+                        title = ?1,
+                        original_title = COALESCE(?2, original_title),
+                        sort_title = ?3,
+                        overview = COALESCE(?4, overview),
+                        rating = COALESCE(?5, rating),
+                        backdrop_path = COALESCE(?6, backdrop_path),
+                        duration_ms = CASE WHEN duration_ms = 0 AND ?7 IS NOT NULL THEN ?7 ELSE duration_ms END,
+                        updated_at = ?8
+                     WHERE id = ?9",
+                    params![
+                        final_title,
+                        cleaned_orig,
+                        sort,
+                        cleaned_overview,
+                        u.rating.map(f64::from),
+                        cleaned_backdrop,
+                        u.duration_ms.map(|d| d as i64),
+                        now,
+                        ep_id,
+                    ],
+                )
+                .db()?;
+
+                // 同步刷新该单集的 FTS5 索引（支持按单集标题检索）
+                let final_orig = cleaned_orig.or(existing_orig.as_deref());
+                let mut parts: Vec<&str> = vec![final_title];
+                if let Some(o) = final_orig {
+                    parts.push(o);
+                }
+                let keys = search_keys(&parts);
+                tx.execute("DELETE FROM search_index WHERE item_id = ?1", params![ep_id])
+                    .db()?;
+                tx.execute(
+                    "INSERT INTO search_index(item_id, title, keys) VALUES (?1, ?2, ?3)",
+                    params![ep_id, final_title, keys],
+                )
+                .db()?;
+
+                updated_count += 1;
+            }
+
+            tx.commit().db()?;
+            Ok(updated_count)
         })
         .await
     }

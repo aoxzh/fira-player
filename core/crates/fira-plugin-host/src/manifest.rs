@@ -4,29 +4,37 @@ use fira_types::{FiraError, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
-/// 插件类型（PLG-01）。
+/// 插件类型（PLG-01 / PRD 4.8 Fira Plugin API 1.0）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PluginKind {
-    /// 音源。
+    /// 媒体源 / 网盘连接器 / 公开归档源。
     Source,
+    /// 声明式社区 JSON 规则（零任意代码执行）。
+    Rule,
     /// 歌词提供方。
     Lyrics,
+    /// 在线字幕搜索与下载提供方（PRD 4.8）。
+    Subtitle,
+    /// 弹幕搜索与拉取提供方（PRD 4.8）。
+    Danmaku,
     /// 封面提供方。
     Artwork,
-    /// 标签 / 元数据提供方。
+    /// 标签 / 影视元数据刮削提供方。
     Metadata,
-    /// Scrobbler。
+    /// 观影 / 听歌记录上报（Trakt / Simkl / Bangumi 等）。
     Scrobbler,
     /// 歌单导入器。
     PlaylistImporter,
     /// 主题（只包含设计 Token，不执行代码）。
     Theme,
+    /// GLSL 着色器包（Anime4K / FSRCNNX 等，不执行脚本代码，PRD 4.8）。
+    Shader,
     /// 歌词样式。
     LyricsStyle,
     /// 可视化。
     Visualizer,
-    /// 官方视频页（音源插件的可选能力）。
+    /// 官方视频页（媒体源插件的可选能力）。
     Video,
 }
 
@@ -35,16 +43,46 @@ impl PluginKind {
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Source => "source",
+            Self::Rule => "rule",
             Self::Lyrics => "lyrics",
+            Self::Subtitle => "subtitle",
+            Self::Danmaku => "danmaku",
             Self::Artwork => "artwork",
             Self::Metadata => "metadata",
             Self::Scrobbler => "scrobbler",
             Self::PlaylistImporter => "playlist_importer",
             Self::Theme => "theme",
+            Self::Shader => "shader",
             Self::LyricsStyle => "lyrics_style",
             Self::Visualizer => "visualizer",
             Self::Video => "video",
         }
+    }
+
+    /// 从清单 JSON 字符串解析插件类型。
+    pub fn parse(raw: &str) -> Option<Self> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "source" => Some(Self::Source),
+            "rule" => Some(Self::Rule),
+            "lyrics" => Some(Self::Lyrics),
+            "subtitle" => Some(Self::Subtitle),
+            "danmaku" => Some(Self::Danmaku),
+            "artwork" => Some(Self::Artwork),
+            "metadata" => Some(Self::Metadata),
+            "scrobbler" => Some(Self::Scrobbler),
+            "playlist_importer" => Some(Self::PlaylistImporter),
+            "theme" => Some(Self::Theme),
+            "shader" => Some(Self::Shader),
+            "lyrics_style" => Some(Self::LyricsStyle),
+            "visualizer" => Some(Self::Visualizer),
+            "video" => Some(Self::Video),
+            _ => None,
+        }
+    }
+
+    /// 是否属于应用商店渠道需隐藏的内容源 / 规则类别（`source` / `rule`）。
+    pub fn is_content_source_kind(self) -> bool {
+        matches!(self, Self::Source | Self::Rule)
     }
 }
 
@@ -398,7 +436,7 @@ fn is_standalone_rule_json(value: &serde_json::Value) -> bool {
     if obj
         .get("schema")
         .and_then(serde_json::Value::as_str)
-        .is_some_and(|s| s.starts_with("lekis-rule/"))
+        .is_some_and(|s| s.starts_with("lekis-rule/") || s.starts_with("fira-rule/"))
     {
         return true;
     }

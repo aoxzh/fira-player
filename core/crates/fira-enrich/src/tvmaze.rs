@@ -166,6 +166,112 @@ impl TvMazeClient {
 
         Ok(out)
     }
+
+    /// 拉取指定 TVMaze 剧集的完整分集列表（含分集标题、清洗后的剧情简介、剧照与评分，无需 API Key）。
+    ///
+    /// 调用 `GET /shows/{show_id}/episodes?specials=1`。
+    pub async fn fetch_episodes(&self, show_id: i64) -> Result<Vec<crate::EpisodeMatch>> {
+        if !self.enabled || show_id <= 0 {
+            return Ok(Vec::new());
+        }
+        let url = format!("{}/shows/{show_id}/episodes?specials=1", self.api_base);
+        let resp = self
+            .client
+            .get(&url)
+            .header(reqwest::header::USER_AGENT, BANGUMI_USER_AGENT)
+            .send()
+            .await
+            .map_err(|e| {
+                FiraError::new(
+                    ErrorCode::Network,
+                    format!("TVMaze episodes request failed: {}", e.without_url()),
+                )
+            })?;
+        let status = resp.status();
+        if status.as_u16() == 404 {
+            return Ok(Vec::new());
+        }
+        if !status.is_success() {
+            return Err(FiraError::new(
+                ErrorCode::Network,
+                format!("TVMaze episodes failed with HTTP {}", status.as_u16()),
+            ));
+        }
+
+        let payload: Vec<TvMazeEpisode> = resp.json().await.map_err(|e| {
+            FiraError::new(
+                ErrorCode::Decode,
+                format!("failed to parse TVMaze episodes: {}", e.without_url()),
+            )
+        })?;
+
+        let mut out = Vec::with_capacity(payload.len());
+        let mut special_counter = 0u32;
+        for ep in payload {
+            let is_special = ep.ep_type.as_deref().is_some_and(|t| t != "regular")
+                || ep.number.is_none();
+            let (season_no, episode_no) = if is_special {
+                special_counter += 1;
+                (0u32, ep.number.unwrap_or(special_counter))
+            } else {
+                let s = ep.season.unwrap_or(1);
+                let n = ep.number.unwrap_or(0);
+                if n == 0 {
+                    continue;
+                }
+                (s, n)
+            };
+
+            let title = ep
+                .name
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(ToString::to_string);
+            let overview = ep
+                .summary
+                .as_deref()
+                .map(strip_html_tags)
+                .filter(|s| !s.is_empty());
+            let still_url = ep.image.and_then(|img| {
+                img.original
+                    .or(img.medium)
+                    .map(|u| u.trim().to_string())
+                    .filter(|u| !u.is_empty())
+            });
+            let rating = ep
+                .rating
+                .and_then(|r| r.average)
+                .filter(|v| v.is_finite() && *v > 0.0)
+                .map(|v| (v as f32).clamp(0.0, 10.0));
+            let duration_ms = ep.runtime.filter(|&m| m > 0).map(|m| m * 60_000);
+
+            out.push(crate::EpisodeMatch {
+                season_no,
+                episode_no,
+                title,
+                original_title: None,
+                overview,
+                still_url,
+                rating,
+                duration_ms,
+            });
+        }
+        Ok(out)
+    }
+}
+
+#[derive(Debug, Deserialize)]
+struct TvMazeEpisode {
+    season: Option<u32>,
+    number: Option<u32>,
+    #[serde(rename = "type")]
+    ep_type: Option<String>,
+    name: Option<String>,
+    summary: Option<String>,
+    runtime: Option<u64>,
+    rating: Option<TvMazeRating>,
+    image: Option<TvMazeImage>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -229,8 +335,35 @@ mod tests {
         Json(serde_json::json!([]))
     }
 
+    async fn mock_tvmaze_episodes() -> Json<serde_json::Value> {
+        Json(serde_json::json!([
+            {
+                "season": 1,
+                "number": 1,
+                "type": "regular",
+                "name": "Pilot",
+                "summary": "<p>Walter White receives a grim diagnosis and turns to cooking meth.</p>",
+                "runtime": 58,
+                "rating": { "average": 8.9 },
+                "image": { "original": "https://static.tvmaze.com/ep1.jpg" }
+            },
+            {
+                "season": 1,
+                "number": 2,
+                "type": "regular",
+                "name": "Cat's in the Bag...",
+                "summary": "<p>Walt and Jesse attempt to tie up loose ends.</p>",
+                "runtime": 48,
+                "rating": { "average": 8.6 },
+                "image": { "medium": "https://static.tvmaze.com/ep2.jpg" }
+            }
+        ]))
+    }
+
     async fn spawn_mock_tvmaze() -> String {
-        let app = Router::new().route("/search/shows", get(mock_tvmaze_search));
+        let app = Router::new()
+            .route("/search/shows", get(mock_tvmaze_search))
+            .route("/shows/{id}/episodes", get(mock_tvmaze_episodes));
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
             .await
             .expect("bind");
@@ -262,5 +395,17 @@ mod tests {
             show.poster_url.as_deref(),
             Some("https://static.tvmaze.com/uploads/images/original_untouched/0/2400.jpg")
         );
+
+        let eps = client.fetch_episodes(169).await.expect("episodes");
+        assert_eq!(eps.len(), 2);
+        assert_eq!(eps[0].season_no, 1);
+        assert_eq!(eps[0].episode_no, 1);
+        assert_eq!(eps[0].title.as_deref(), Some("Pilot"));
+        assert_eq!(
+            eps[0].overview.as_deref(),
+            Some("Walter White receives a grim diagnosis and turns to cooking meth.")
+        );
+        assert_eq!(eps[0].still_url.as_deref(), Some("https://static.tvmaze.com/ep1.jpg"));
+        assert_eq!(eps[0].duration_ms, Some(58 * 60_000));
     }
 }

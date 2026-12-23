@@ -1,0 +1,128 @@
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this
+# file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+name: CI
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  rust:
+    name: Rust Core & fira-node
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install native build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends build-essential pkg-config cmake
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Cache Cargo artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            core -> target
+            core/bins/fira-node -> target
+
+      - name: Check formatting (workspace & fira-node)
+        run: |
+          cargo fmt --manifest-path core/Cargo.toml --all -- --check
+          cargo fmt --manifest-path core/bins/fira-node/Cargo.toml -- --check
+
+      - name: Clippy (Rust workspace)
+        run: cargo clippy --manifest-path core/Cargo.toml --workspace --all-targets -- -D warnings
+
+      - name: Test (Rust workspace)
+        run: cargo test --manifest-path core/Cargo.toml --workspace
+
+      - name: Clippy (fira-node)
+        run: cargo clippy --manifest-path core/bins/fira-node/Cargo.toml --all-targets -- -D warnings
+
+      - name: Test (fira-node)
+        run: cargo test --manifest-path core/bins/fira-node/Cargo.toml
+
+      - name: License & advisory audit (cargo-deny)
+        uses: EmbarkStudios/cargo-deny-action@v2
+        with:
+          manifest-path: core/Cargo.toml
+          command: check
+          arguments: --all-features --config core/deny.toml
+
+  flutter:
+    name: Flutter Analyze & Test
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Install Flutter dependencies
+        working-directory: app
+        run: flutter pub get
+
+      - name: Analyze Flutter app
+        working-directory: app
+        run: flutter analyze
+
+      - name: Run Flutter unit & widget tests
+        working-directory: app
+        run: flutter test
+
+  compliance:
+    name: Privacy & LGPL Compliance
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Run privacy audit (POSIX shell)
+        run: sh tools/check-privacy.sh --tree
+
+      - name: Run privacy audit (PowerShell)
+        run: pwsh -NoProfile -File tools/check-privacy.ps1 -Tree
+
+      - name: Verify LGPL dynamic-linking redline
+        shell: pwsh
+        run: |
+          $mpvBins = Get-ChildItem -Path app -Recurse -Include "libmpv*.dll","libmpv*.so*","libmpv*.dylib" -ErrorAction SilentlyContinue
+          if ($mpvBins.Count -gt 0) {
+            foreach ($bin in $mpvBins) {
+              pwsh -NoProfile -File tools/check-lgpl-mpv.ps1 -BinaryPath $bin.FullName
+              if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            }
+          } else {
+            Write-Host "No bundled libmpv binaries committed in tree (verified)."
+          }
+          if (-not (Test-Path core/deny.toml)) {
+            Write-Error "Missing core/deny.toml license policy"
+            exit 1
+          }
+          $denyText = Get-Content -Raw core/deny.toml
+          if ($denyText -match '"GPL-|"AGPL-') {
+            Write-Error "GPL/AGPL license entry detected in core/deny.toml"
+            exit 1
+          }
+          Write-Host "PASS: LGPL/MPL compliance checks succeeded."

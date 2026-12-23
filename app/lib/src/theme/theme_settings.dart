@@ -27,9 +27,15 @@ class OledBlackNotifier extends Notifier<bool> {
   void set(bool value) => state = value;
 }
 
-/// 应用界面语言（null 表示默认简体中文或随系统，显式设置支持 zh / zh_TW / en / ja）。
+/// 应用界面语言（显式支持四语：简体中文 zh / 繁體中文 zh_Hant / English en / 日本語 ja）。
 final localeProvider = NotifierProvider<LocaleNotifier, Locale>(
   LocaleNotifier.new,
+);
+
+/// 繁體中文标准 Locale（zh_Hant）。
+const Locale kTraditionalChineseLocale = Locale.fromSubtags(
+  languageCode: 'zh',
+  scriptCode: 'Hant',
 );
 
 class LocaleNotifier extends Notifier<Locale> {

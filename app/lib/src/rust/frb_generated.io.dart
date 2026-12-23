@@ -25,7 +25,21 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   String dco_decode_String(dynamic raw);
 
   @protected
+  BilingualTranslationRequestDto dco_decode_bilingual_translation_request_dto(
+    dynamic raw,
+  );
+
+  @protected
+  BilingualTranslationResultDto dco_decode_bilingual_translation_result_dto(
+    dynamic raw,
+  );
+
+  @protected
   bool dco_decode_bool(dynamic raw);
+
+  @protected
+  BilingualTranslationRequestDto
+  dco_decode_box_autoadd_bilingual_translation_request_dto(dynamic raw);
 
   @protected
   bool dco_decode_box_autoadd_bool(dynamic raw);
@@ -51,6 +65,17 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   PlatformInt64 dco_decode_box_autoadd_i_64(dynamic raw);
+
+  @protected
+  LibraryFilterDto dco_decode_box_autoadd_library_filter_dto(dynamic raw);
+
+  @protected
+  MediaVersionDto dco_decode_box_autoadd_media_version_dto(dynamic raw);
+
+  @protected
+  OnlineSubtitleResultDto dco_decode_box_autoadd_online_subtitle_result_dto(
+    dynamic raw,
+  );
 
   @protected
   RemoteMediaInfoDto dco_decode_box_autoadd_remote_media_info_dto(dynamic raw);
@@ -89,7 +114,22 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ConnectSettingsDto dco_decode_connect_settings_dto(dynamic raw);
 
   @protected
+  DanmakuCommentDto dco_decode_danmaku_comment_dto(dynamic raw);
+
+  @protected
+  DanmakuFetchResultDto dco_decode_danmaku_fetch_result_dto(dynamic raw);
+
+  @protected
   DiscoveredServiceDto dco_decode_discovered_service_dto(dynamic raw);
+
+  @protected
+  DlnaBrowseItemDto dco_decode_dlna_browse_item_dto(dynamic raw);
+
+  @protected
+  DlnaBrowsePageDto dco_decode_dlna_browse_page_dto(dynamic raw);
+
+  @protected
+  DlnaMediaServerDto dco_decode_dlna_media_server_dto(dynamic raw);
 
   @protected
   DlnaReceiverStatusDto dco_decode_dlna_receiver_status_dto(dynamic raw);
@@ -116,7 +156,13 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   double dco_decode_f_32(dynamic raw);
 
   @protected
+  double dco_decode_f_64(dynamic raw);
+
+  @protected
   FileRefDto dco_decode_file_ref_dto(dynamic raw);
+
+  @protected
+  GenreCountDto dco_decode_genre_count_dto(dynamic raw);
 
   @protected
   HealthIssueItemDto dco_decode_health_issue_item_dto(dynamic raw);
@@ -132,6 +178,35 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   InstalledPluginDto dco_decode_installed_plugin_dto(dynamic raw);
+
+  @protected
+  IntroSegmentDto dco_decode_intro_segment_dto(dynamic raw);
+
+  @protected
+  ItemCreditDto dco_decode_item_credit_dto(dynamic raw);
+
+  @protected
+  KazumiEpisodeDto dco_decode_kazumi_episode_dto(dynamic raw);
+
+  @protected
+  KazumiPlaybackResolutionDto dco_decode_kazumi_playback_resolution_dto(
+    dynamic raw,
+  );
+
+  @protected
+  KazumiRoadDto dco_decode_kazumi_road_dto(dynamic raw);
+
+  @protected
+  KazumiRuleDto dco_decode_kazumi_rule_dto(dynamic raw);
+
+  @protected
+  KazumiRuleSearchGroupDto dco_decode_kazumi_rule_search_group_dto(dynamic raw);
+
+  @protected
+  KazumiSearchItemDto dco_decode_kazumi_search_item_dto(dynamic raw);
+
+  @protected
+  LibraryFilterDto dco_decode_library_filter_dto(dynamic raw);
 
   @protected
   List<String> dco_decode_list_String(dynamic raw);
@@ -151,9 +226,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<ConnectEventDto> dco_decode_list_connect_event_dto(dynamic raw);
 
   @protected
+  List<DanmakuCommentDto> dco_decode_list_danmaku_comment_dto(dynamic raw);
+
+  @protected
   List<DiscoveredServiceDto> dco_decode_list_discovered_service_dto(
     dynamic raw,
   );
+
+  @protected
+  List<DlnaBrowseItemDto> dco_decode_list_dlna_browse_item_dto(dynamic raw);
 
   @protected
   List<DuplicateVideoEntryDto> dco_decode_list_duplicate_video_entry_dto(
@@ -175,10 +256,36 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<FileRefDto> dco_decode_list_file_ref_dto(dynamic raw);
 
   @protected
+  List<GenreCountDto> dco_decode_list_genre_count_dto(dynamic raw);
+
+  @protected
   List<HealthIssueItemDto> dco_decode_list_health_issue_item_dto(dynamic raw);
 
   @protected
   List<InstalledPluginDto> dco_decode_list_installed_plugin_dto(dynamic raw);
+
+  @protected
+  List<IntroSegmentDto> dco_decode_list_intro_segment_dto(dynamic raw);
+
+  @protected
+  List<ItemCreditDto> dco_decode_list_item_credit_dto(dynamic raw);
+
+  @protected
+  List<KazumiEpisodeDto> dco_decode_list_kazumi_episode_dto(dynamic raw);
+
+  @protected
+  List<KazumiRoadDto> dco_decode_list_kazumi_road_dto(dynamic raw);
+
+  @protected
+  List<KazumiRuleDto> dco_decode_list_kazumi_rule_dto(dynamic raw);
+
+  @protected
+  List<KazumiRuleSearchGroupDto> dco_decode_list_kazumi_rule_search_group_dto(
+    dynamic raw,
+  );
+
+  @protected
+  List<KazumiSearchItemDto> dco_decode_list_kazumi_search_item_dto(dynamic raw);
 
   @protected
   List<LocalCommandDto> dco_decode_list_local_command_dto(dynamic raw);
@@ -193,7 +300,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<MediaStreamDto> dco_decode_list_media_stream_dto(dynamic raw);
 
   @protected
+  List<MediaVersionDto> dco_decode_list_media_version_dto(dynamic raw);
+
+  @protected
   List<OfflineDownloadDto> dco_decode_list_offline_download_dto(dynamic raw);
+
+  @protected
+  List<OnlineSubtitleResultDto> dco_decode_list_online_subtitle_result_dto(
+    dynamic raw,
+  );
+
+  @protected
+  List<PersonCreditItemDto> dco_decode_list_person_credit_item_dto(dynamic raw);
 
   @protected
   List<PlaybackTargetDto> dco_decode_list_playback_target_dto(dynamic raw);
@@ -232,13 +350,27 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   MediaStreamDto dco_decode_media_stream_dto(dynamic raw);
 
   @protected
+  MediaVersionDto dco_decode_media_version_dto(dynamic raw);
+
+  @protected
   NetworkStatusDto dco_decode_network_status_dto(dynamic raw);
+
+  @protected
+  NfoWriteReportDto dco_decode_nfo_write_report_dto(dynamic raw);
 
   @protected
   OfflineDownloadDto dco_decode_offline_download_dto(dynamic raw);
 
   @protected
   OfflineStorageDto dco_decode_offline_storage_dto(dynamic raw);
+
+  @protected
+  OnlineSubtitleDownloadDto dco_decode_online_subtitle_download_dto(
+    dynamic raw,
+  );
+
+  @protected
+  OnlineSubtitleResultDto dco_decode_online_subtitle_result_dto(dynamic raw);
 
   @protected
   String? dco_decode_opt_String(dynamic raw);
@@ -261,6 +393,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   PlatformInt64? dco_decode_opt_box_autoadd_i_64(dynamic raw);
 
   @protected
+  MediaVersionDto? dco_decode_opt_box_autoadd_media_version_dto(dynamic raw);
+
+  @protected
   RemoteMediaInfoDto? dco_decode_opt_box_autoadd_remote_media_info_dto(
     dynamic raw,
   );
@@ -276,6 +411,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   BigInt? dco_decode_opt_box_autoadd_u_64(dynamic raw);
+
+  @protected
+  PersonCreditItemDto dco_decode_person_credit_item_dto(dynamic raw);
+
+  @protected
+  PersonDetailDto dco_decode_person_detail_dto(dynamic raw);
 
   @protected
   PlaybackTargetDto dco_decode_playback_target_dto(dynamic raw);
@@ -341,7 +482,23 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   String sse_decode_String(SseDeserializer deserializer);
 
   @protected
+  BilingualTranslationRequestDto sse_decode_bilingual_translation_request_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  BilingualTranslationResultDto sse_decode_bilingual_translation_result_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   bool sse_decode_bool(SseDeserializer deserializer);
+
+  @protected
+  BilingualTranslationRequestDto
+  sse_decode_box_autoadd_bilingual_translation_request_dto(
+    SseDeserializer deserializer,
+  );
 
   @protected
   bool sse_decode_box_autoadd_bool(SseDeserializer deserializer);
@@ -369,6 +526,21 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   PlatformInt64 sse_decode_box_autoadd_i_64(SseDeserializer deserializer);
+
+  @protected
+  LibraryFilterDto sse_decode_box_autoadd_library_filter_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  MediaVersionDto sse_decode_box_autoadd_media_version_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  OnlineSubtitleResultDto sse_decode_box_autoadd_online_subtitle_result_dto(
+    SseDeserializer deserializer,
+  );
 
   @protected
   RemoteMediaInfoDto sse_decode_box_autoadd_remote_media_info_dto(
@@ -419,7 +591,32 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  DanmakuCommentDto sse_decode_danmaku_comment_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  DanmakuFetchResultDto sse_decode_danmaku_fetch_result_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   DiscoveredServiceDto sse_decode_discovered_service_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  DlnaBrowseItemDto sse_decode_dlna_browse_item_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  DlnaBrowsePageDto sse_decode_dlna_browse_page_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  DlnaMediaServerDto sse_decode_dlna_media_server_dto(
     SseDeserializer deserializer,
   );
 
@@ -460,7 +657,13 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   double sse_decode_f_32(SseDeserializer deserializer);
 
   @protected
+  double sse_decode_f_64(SseDeserializer deserializer);
+
+  @protected
   FileRefDto sse_decode_file_ref_dto(SseDeserializer deserializer);
+
+  @protected
+  GenreCountDto sse_decode_genre_count_dto(SseDeserializer deserializer);
 
   @protected
   HealthIssueItemDto sse_decode_health_issue_item_dto(
@@ -480,6 +683,39 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   InstalledPluginDto sse_decode_installed_plugin_dto(
     SseDeserializer deserializer,
   );
+
+  @protected
+  IntroSegmentDto sse_decode_intro_segment_dto(SseDeserializer deserializer);
+
+  @protected
+  ItemCreditDto sse_decode_item_credit_dto(SseDeserializer deserializer);
+
+  @protected
+  KazumiEpisodeDto sse_decode_kazumi_episode_dto(SseDeserializer deserializer);
+
+  @protected
+  KazumiPlaybackResolutionDto sse_decode_kazumi_playback_resolution_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  KazumiRoadDto sse_decode_kazumi_road_dto(SseDeserializer deserializer);
+
+  @protected
+  KazumiRuleDto sse_decode_kazumi_rule_dto(SseDeserializer deserializer);
+
+  @protected
+  KazumiRuleSearchGroupDto sse_decode_kazumi_rule_search_group_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  KazumiSearchItemDto sse_decode_kazumi_search_item_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  LibraryFilterDto sse_decode_library_filter_dto(SseDeserializer deserializer);
 
   @protected
   List<String> sse_decode_list_String(SseDeserializer deserializer);
@@ -505,7 +741,17 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  List<DanmakuCommentDto> sse_decode_list_danmaku_comment_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   List<DiscoveredServiceDto> sse_decode_list_discovered_service_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<DlnaBrowseItemDto> sse_decode_list_dlna_browse_item_dto(
     SseDeserializer deserializer,
   );
 
@@ -533,12 +779,52 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<FileRefDto> sse_decode_list_file_ref_dto(SseDeserializer deserializer);
 
   @protected
+  List<GenreCountDto> sse_decode_list_genre_count_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   List<HealthIssueItemDto> sse_decode_list_health_issue_item_dto(
     SseDeserializer deserializer,
   );
 
   @protected
   List<InstalledPluginDto> sse_decode_list_installed_plugin_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<IntroSegmentDto> sse_decode_list_intro_segment_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<ItemCreditDto> sse_decode_list_item_credit_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<KazumiEpisodeDto> sse_decode_list_kazumi_episode_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<KazumiRoadDto> sse_decode_list_kazumi_road_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<KazumiRuleDto> sse_decode_list_kazumi_rule_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<KazumiRuleSearchGroupDto> sse_decode_list_kazumi_rule_search_group_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<KazumiSearchItemDto> sse_decode_list_kazumi_search_item_dto(
     SseDeserializer deserializer,
   );
 
@@ -561,7 +847,22 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  List<MediaVersionDto> sse_decode_list_media_version_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   List<OfflineDownloadDto> sse_decode_list_offline_download_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<OnlineSubtitleResultDto> sse_decode_list_online_subtitle_result_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<PersonCreditItemDto> sse_decode_list_person_credit_item_dto(
     SseDeserializer deserializer,
   );
 
@@ -610,7 +911,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   MediaStreamDto sse_decode_media_stream_dto(SseDeserializer deserializer);
 
   @protected
+  MediaVersionDto sse_decode_media_version_dto(SseDeserializer deserializer);
+
+  @protected
   NetworkStatusDto sse_decode_network_status_dto(SseDeserializer deserializer);
+
+  @protected
+  NfoWriteReportDto sse_decode_nfo_write_report_dto(
+    SseDeserializer deserializer,
+  );
 
   @protected
   OfflineDownloadDto sse_decode_offline_download_dto(
@@ -619,6 +928,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   OfflineStorageDto sse_decode_offline_storage_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  OnlineSubtitleDownloadDto sse_decode_online_subtitle_download_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  OnlineSubtitleResultDto sse_decode_online_subtitle_result_dto(
     SseDeserializer deserializer,
   );
 
@@ -643,6 +962,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   PlatformInt64? sse_decode_opt_box_autoadd_i_64(SseDeserializer deserializer);
 
   @protected
+  MediaVersionDto? sse_decode_opt_box_autoadd_media_version_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   RemoteMediaInfoDto? sse_decode_opt_box_autoadd_remote_media_info_dto(
     SseDeserializer deserializer,
   );
@@ -660,6 +984,14 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   BigInt? sse_decode_opt_box_autoadd_u_64(SseDeserializer deserializer);
+
+  @protected
+  PersonCreditItemDto sse_decode_person_credit_item_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  PersonDetailDto sse_decode_person_detail_dto(SseDeserializer deserializer);
 
   @protected
   PlaybackTargetDto sse_decode_playback_target_dto(
@@ -731,7 +1063,25 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_String(String self, SseSerializer serializer);
 
   @protected
+  void sse_encode_bilingual_translation_request_dto(
+    BilingualTranslationRequestDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_bilingual_translation_result_dto(
+    BilingualTranslationResultDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_bool(bool self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_box_autoadd_bilingual_translation_request_dto(
+    BilingualTranslationRequestDto self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_box_autoadd_bool(bool self, SseSerializer serializer);
@@ -763,6 +1113,24 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_box_autoadd_i_64(
     PlatformInt64 self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_library_filter_dto(
+    LibraryFilterDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_media_version_dto(
+    MediaVersionDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_online_subtitle_result_dto(
+    OnlineSubtitleResultDto self,
     SseSerializer serializer,
   );
 
@@ -827,8 +1195,38 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_danmaku_comment_dto(
+    DanmakuCommentDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_danmaku_fetch_result_dto(
+    DanmakuFetchResultDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_discovered_service_dto(
     DiscoveredServiceDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_dlna_browse_item_dto(
+    DlnaBrowseItemDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_dlna_browse_page_dto(
+    DlnaBrowsePageDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_dlna_media_server_dto(
+    DlnaMediaServerDto self,
     SseSerializer serializer,
   );
 
@@ -878,7 +1276,13 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_f_32(double self, SseSerializer serializer);
 
   @protected
+  void sse_encode_f_64(double self, SseSerializer serializer);
+
+  @protected
   void sse_encode_file_ref_dto(FileRefDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_genre_count_dto(GenreCountDto self, SseSerializer serializer);
 
   @protected
   void sse_encode_health_issue_item_dto(
@@ -901,6 +1305,51 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_installed_plugin_dto(
     InstalledPluginDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_intro_segment_dto(
+    IntroSegmentDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_item_credit_dto(ItemCreditDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_kazumi_episode_dto(
+    KazumiEpisodeDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_kazumi_playback_resolution_dto(
+    KazumiPlaybackResolutionDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_kazumi_road_dto(KazumiRoadDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_kazumi_rule_dto(KazumiRuleDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_kazumi_rule_search_group_dto(
+    KazumiRuleSearchGroupDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_kazumi_search_item_dto(
+    KazumiSearchItemDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_library_filter_dto(
+    LibraryFilterDto self,
     SseSerializer serializer,
   );
 
@@ -932,8 +1381,20 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_danmaku_comment_dto(
+    List<DanmakuCommentDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_discovered_service_dto(
     List<DiscoveredServiceDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_dlna_browse_item_dto(
+    List<DlnaBrowseItemDto> self,
     SseSerializer serializer,
   );
 
@@ -968,6 +1429,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_genre_count_dto(
+    List<GenreCountDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_health_issue_item_dto(
     List<HealthIssueItemDto> self,
     SseSerializer serializer,
@@ -976,6 +1443,48 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_list_installed_plugin_dto(
     List<InstalledPluginDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_intro_segment_dto(
+    List<IntroSegmentDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_item_credit_dto(
+    List<ItemCreditDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_kazumi_episode_dto(
+    List<KazumiEpisodeDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_kazumi_road_dto(
+    List<KazumiRoadDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_kazumi_rule_dto(
+    List<KazumiRuleDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_kazumi_rule_search_group_dto(
+    List<KazumiRuleSearchGroupDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_kazumi_search_item_dto(
+    List<KazumiSearchItemDto> self,
     SseSerializer serializer,
   );
 
@@ -1004,8 +1513,26 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_media_version_dto(
+    List<MediaVersionDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_offline_download_dto(
     List<OfflineDownloadDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_online_subtitle_result_dto(
+    List<OnlineSubtitleResultDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_person_credit_item_dto(
+    List<PersonCreditItemDto> self,
     SseSerializer serializer,
   );
 
@@ -1076,8 +1603,20 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_media_version_dto(
+    MediaVersionDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_network_status_dto(
     NetworkStatusDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_nfo_write_report_dto(
+    NfoWriteReportDto self,
     SseSerializer serializer,
   );
 
@@ -1090,6 +1629,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_offline_storage_dto(
     OfflineStorageDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_online_subtitle_download_dto(
+    OnlineSubtitleDownloadDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_online_subtitle_result_dto(
+    OnlineSubtitleResultDto self,
     SseSerializer serializer,
   );
 
@@ -1118,6 +1669,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_opt_box_autoadd_media_version_dto(
+    MediaVersionDto? self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_opt_box_autoadd_remote_media_info_dto(
     RemoteMediaInfoDto? self,
     SseSerializer serializer,
@@ -1137,6 +1694,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_opt_box_autoadd_u_64(BigInt? self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_person_credit_item_dto(
+    PersonCreditItemDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_person_detail_dto(
+    PersonDetailDto self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_playback_target_dto(

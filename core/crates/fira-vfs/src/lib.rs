@@ -9,6 +9,7 @@
 //! - 写入只用于 `.fira/` 目录（共享索引、同步日志），并且要能在只读共享上降级
 //!   （[`VfsCapabilities::writable`]）。
 
+pub mod dlna;
 pub mod failover;
 pub mod local;
 pub mod nfs;
@@ -24,6 +25,12 @@ use fira_types::{FiraError, Result, SourceConfig, SourceKind};
 use std::ops::Range;
 use std::sync::Arc;
 
+pub use dlna::{
+    build_browse_soap_envelope, extract_browse_response, extract_mime_from_protocol_info,
+    parse_device_description_xml, parse_didl_lite_xml, parse_dlna_duration_ms,
+    parse_dlna_resolution, DlnaBrowseItem, DlnaBrowsePage, DlnaBrowserClient, DlnaMediaServer,
+    CONTENT_DIRECTORY_BROWSE_ACTION, CONTENT_DIRECTORY_SERVICE_TYPE,
+};
 pub use local::{LocalFolderWatcher, LocalVfs};
 pub use path::VfsPath;
 

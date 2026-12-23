@@ -1621,7 +1621,7 @@ pub fn save_watch_progress(
 ) -> std::result::Result<(), String> {
     let st = state().map_err(|e| e.to_string())?;
     st.runtime
-        .block_on(st.core.library().save_watch_progress(WatchProgress {
+        .block_on(st.core.save_watch_progress(WatchProgress {
             item_uid,
             position_ms,
             duration_ms,
@@ -2585,5 +2585,1309 @@ fn to_media_dto(m: MediaItemSummary) -> MediaItemDto {
         is_watched: m.is_watched,
         is_favorite: m.is_favorite,
         child_count: m.child_count,
+    }
+}
+
+// ---------------------------------------------------------------------------
+// PRD Phase 2/3 Extended Bridge DTOs & APIs (ENR-03/05/06/07/08, LIB-06/08,
+// SRC-07/09, OFF-02, Plugin Store Channel)
+// ---------------------------------------------------------------------------
+
+/// 在线字幕检索候选 DTO（ENR-05）。
+#[derive(Debug, Clone)]
+pub struct OnlineSubtitleResultDto {
+    pub provider: String,
+    pub id: String,
+    pub file_id: String,
+    pub file_name: String,
+    pub language: String,
+    pub format: String,
+    pub rating: Option<f32>,
+    pub download_count: u64,
+    pub hearing_impaired: bool,
+    pub release: Option<String>,
+    pub fps: Option<f32>,
+    pub moviehash_match: bool,
+    pub from_trusted: bool,
+}
+
+/// 在线字幕下载结果 DTO（ENR-05）。
+#[derive(Debug, Clone)]
+pub struct OnlineSubtitleDownloadDto {
+    pub provider: String,
+    pub file_id: String,
+    pub file_name: String,
+    pub format: String,
+    pub content_utf8: String,
+    pub remaining_downloads: Option<u64>,
+    pub saved_path: Option<String>,
+}
+
+/// AI 双语字幕翻译请求 DTO（ENR-06）。
+#[derive(Debug, Clone)]
+pub struct BilingualTranslationRequestDto {
+    pub source_content: String,
+    pub format_hint: Option<String>,
+    pub focus_time_ms: u64,
+    /// `"bilingual_translated_top"` | `"bilingual_original_top"` | `"translated_only"`。
+    pub mode: String,
+    pub secondary_style_tag: Option<String>,
+    pub base_url: String,
+    pub api_key: Option<String>,
+    pub model: String,
+    pub target_lang: String,
+    pub batch_size: Option<u32>,
+    pub concurrency: Option<u32>,
+}
+
+/// AI 双语字幕翻译结果 DTO（ENR-06）。
+#[derive(Debug, Clone)]
+pub struct BilingualTranslationResultDto {
+    pub content: String,
+    pub format: String,
+    pub source_hash: String,
+    pub target_lang: String,
+    pub provider: String,
+    pub from_cache: bool,
+}
+
+/// 单条弹幕 DTO（ENR-07）。
+#[derive(Debug, Clone)]
+pub struct DanmakuCommentDto {
+    pub time_sec: f64,
+    /// `"scroll"` | `"top"` | `"bottom"`。
+    pub mode: String,
+    pub color_rgb: u32,
+    pub text: String,
+    pub source: String,
+}
+
+/// 弹幕拉取结果 DTO（ENR-07）。
+#[derive(Debug, Clone)]
+pub struct DanmakuFetchResultDto {
+    pub comments: Vec<DanmakuCommentDto>,
+    pub source: String,
+    pub matched_episode_id: Option<u64>,
+    pub shift_sec: f64,
+}
+
+/// NFO 侧车写回报告 DTO（ENR-03）。
+#[derive(Debug, Clone)]
+pub struct NfoWriteReportDto {
+    pub path: String,
+    /// `"written"` | `"skipped_existing"`。
+    pub outcome: String,
+}
+
+/// 片头/片尾/前情提要/预告跳过区间 DTO（ENR-08）。
+#[derive(Debug, Clone)]
+pub struct IntroSegmentDto {
+    pub id: i64,
+    pub item_stable_id: String,
+    /// `"intro"` | `"outro"` | `"recap"` | `"preview"`。
+    pub kind: String,
+    pub start_ms: u64,
+    pub end_ms: u64,
+    pub source: String,
+    pub confidence: f32,
+    pub updated_at: i64,
+}
+
+/// 单部影片演职员条目 DTO（LIB-08）。
+#[derive(Debug, Clone)]
+pub struct ItemCreditDto {
+    pub person_id: i64,
+    pub name: String,
+    pub original_name: Option<String>,
+    pub tmdb_id: Option<i64>,
+    pub profile_image_path: Option<String>,
+    pub role: String,
+    pub character_name: Option<String>,
+    pub position: u32,
+}
+
+/// 演职员详情页单条本地关联作品 DTO（LIB-08）。
+#[derive(Debug, Clone)]
+pub struct PersonCreditItemDto {
+    pub item: MediaItemDto,
+    pub role: String,
+    pub character_name: Option<String>,
+}
+
+/// 演职员详情 DTO（LIB-08）。
+#[derive(Debug, Clone)]
+pub struct PersonDetailDto {
+    pub id: i64,
+    pub name: String,
+    pub original_name: Option<String>,
+    pub tmdb_id: Option<i64>,
+    pub biography: Option<String>,
+    pub profile_image_path: Option<String>,
+    pub roles: Vec<String>,
+    pub credits: Vec<PersonCreditItemDto>,
+}
+
+/// 类型标签及关联作品计数 DTO（LIB-06）。
+#[derive(Debug, Clone)]
+pub struct GenreCountDto {
+    pub id: i64,
+    pub name: String,
+    pub item_count: u64,
+}
+
+/// 资料库多维筛选条件 DTO（LIB-06）。
+#[derive(Debug, Clone)]
+pub struct LibraryFilterDto {
+    /// `"all"` | `"movie"` | `"series"` | `"anime"` | `"other"`。
+    pub kind: String,
+    pub genre: Option<String>,
+    pub year_min: Option<i32>,
+    pub year_max: Option<i32>,
+    pub hdr_only: bool,
+    pub min_resolution_height: Option<u32>,
+    /// `"all"` | `"unwatched"` | `"in_progress"` | `"watched"`。
+    pub watched_state: String,
+    pub favorites_only: bool,
+    /// `"added_desc"` | `"title_asc"` | `"title_desc"` | `"year_desc"` | `"year_asc"` | `"rating_desc"`。
+    pub sort_by: String,
+    pub limit: u32,
+    pub offset: u32,
+}
+
+/// 多版本影片单版本 DTO（SRC-09）。
+#[derive(Debug, Clone)]
+pub struct MediaVersionDto {
+    pub item_id: i64,
+    pub file_id: i64,
+    pub source_id: i64,
+    pub source_name: String,
+    pub source_kind: String,
+    pub is_local: bool,
+    pub is_lan_direct: bool,
+    pub path: String,
+    pub version_label: String,
+    pub quality_score: i64,
+    pub container: String,
+    pub width: Option<u32>,
+    pub height: Option<u32>,
+    pub resolution: Option<String>,
+    pub hdr_type: String,
+    pub video_codec: Option<String>,
+    pub size_bytes: u64,
+    pub duration_ms: u64,
+    pub bitrate_bps: Option<u64>,
+}
+
+/// DLNA MediaServer 设备信息 DTO（SRC-07）。
+#[derive(Debug, Clone)]
+pub struct DlnaMediaServerDto {
+    pub udn: String,
+    pub friendly_name: String,
+    pub manufacturer: Option<String>,
+    pub model_name: Option<String>,
+    pub base_url: String,
+    pub content_directory_control_url: String,
+}
+
+/// DLNA `ContentDirectory:1` 浏览条目 DTO（SRC-07）。
+#[derive(Debug, Clone)]
+pub struct DlnaBrowseItemDto {
+    pub object_id: String,
+    pub parent_id: String,
+    pub title: String,
+    pub is_container: bool,
+    pub child_count: Option<u64>,
+    pub upnp_class: Option<String>,
+    pub stream_url: Option<String>,
+    pub mime_type: Option<String>,
+    pub size_bytes: Option<u64>,
+    pub duration_ms: Option<u64>,
+    pub width: Option<u32>,
+    pub height: Option<u32>,
+    pub album_art_url: Option<String>,
+}
+
+/// DLNA `ContentDirectory:1` 浏览分页 DTO（SRC-07）。
+#[derive(Debug, Clone)]
+pub struct DlnaBrowsePageDto {
+    pub items: Vec<DlnaBrowseItemDto>,
+    pub number_returned: u64,
+    pub total_matches: u64,
+    pub update_id: Option<String>,
+}
+
+/// 写入或清除 OpenSubtitles API Key（存入系统钥匙串，ENR-05）。
+#[frb]
+pub fn set_opensubtitles_api_key(api_key: Option<String>) -> std::result::Result<(), String> {
+    let s = state().map_err(|e| e.to_string())?;
+    s.core
+        .set_opensubtitles_api_key(api_key.as_deref())
+        .map_err(|e| e.to_string())
+}
+
+/// 写入或清除弹弹play 开放平台凭据（存入系统钥匙串，ENR-07）。
+#[frb]
+pub fn set_dandanplay_credentials(
+    app_id: Option<String>,
+    app_secret: Option<String>,
+) -> std::result::Result<(), String> {
+    let s = state().map_err(|e| e.to_string())?;
+    s.core
+        .set_dandanplay_credentials(app_id.as_deref(), app_secret.as_deref())
+        .map_err(|e| e.to_string())
+}
+
+/// 写入或清除 AI 双语字幕翻译 API Key（存入系统钥匙串，ENR-06）。
+#[frb]
+pub fn set_ai_translator_api_key(api_key: Option<String>) -> std::result::Result<(), String> {
+    let s = state().map_err(|e| e.to_string())?;
+    s.core
+        .set_ai_translator_api_key(api_key.as_deref())
+        .map_err(|e| e.to_string())
+}
+
+/// 在线搜索字幕（支持 OpenSubtitles 64 位头尾哈希匹配与片名/季集检索，ENR-05）。
+#[frb]
+pub fn search_online_subtitles(
+    item_id: Option<i64>,
+    title: Option<String>,
+    imdb_id: Option<String>,
+    tmdb_id: Option<u64>,
+    season: Option<u32>,
+    episode: Option<u32>,
+    languages: Vec<String>,
+) -> std::result::Result<Vec<OnlineSubtitleResultDto>, String> {
+    let s = state().map_err(|e| e.to_string())?;
+    let mut query = fira_enrich::SubtitleSearchQuery::new();
+    if let Some(t) = title {
+        query = query.with_title(t);
+    }
+    if let Some(imdb) = imdb_id {
+        query = query.with_imdb_id(imdb);
+    }
+    if let Some(tmdb) = tmdb_id {
+        query = query.with_tmdb_id(tmdb);
+    }
+    query.season = season;
+    query.episode = episode;
+    if !languages.is_empty() {
+        query = query.with_languages(languages);
+    }
+    let results = s
+        .runtime
+        .block_on(s.core.search_online_subtitles(item_id.map(MediaItemId), query))
+        .map_err(|e| e.to_string())?;
+    Ok(results.into_iter().map(to_online_subtitle_dto).collect())
+}
+
+/// 下载在线字幕候选，可选保存到视频同目录侧车或应用本地字幕缓存（ENR-05）。
+#[frb]
+pub fn download_online_subtitle(
+    subtitle: OnlineSubtitleResultDto,
+    save_next_to_item_id: Option<i64>,
+) -> std::result::Result<OnlineSubtitleDownloadDto, String> {
+    let s = state().map_err(|e| e.to_string())?;
+    let input = from_online_subtitle_dto(subtitle);
+    let downloaded = s
+        .runtime
+        .block_on(
+            s.core
+                .download_online_subtitle(&input, save_next_to_item_id.map(MediaItemId)),
+        )
+        .map_err(|e| e.to_string())?;
+    Ok(OnlineSubtitleDownloadDto {
+        provider: downloaded.subtitle.provider.clone(),
+        file_id: downloaded.subtitle.file_id.clone(),
+        file_name: downloaded.subtitle.file_name.clone(),
+        format: downloaded.subtitle.format.clone(),
+        content_utf8: downloaded.subtitle.to_utf8_lossy(),
+        remaining_downloads: downloaded.subtitle.remaining_downloads,
+        saved_path: downloaded.saved_path,
+    })
+}
+
+/// AI 双语字幕翻译（优先命中 SQLite 翻译缓存，ENR-06）。
+#[frb]
+pub fn translate_subtitle_bilingual(
+    req: BilingualTranslationRequestDto,
+) -> std::result::Result<BilingualTranslationResultDto, String> {
+    let s = state().map_err(|e| e.to_string())?;
+    let mut cfg = fira_enrich::SubtitleTranslatorConfig::new(req.base_url, req.model, req.target_lang)
+        .with_api_key(req.api_key);
+    if let Some(batch) = req.batch_size {
+        cfg = cfg.with_batching(batch as usize, req.concurrency.unwrap_or(3) as usize);
+    } else if let Some(conc) = req.concurrency {
+        let default_batch = cfg.batch_size;
+        cfg = cfg.with_batching(default_batch, conc as usize);
+    }
+    let core_req = fira_core::BilingualTranslationRequest {
+        source_content: req.source_content,
+        format_hint: req
+            .format_hint
+            .as_deref()
+            .and_then(parse_subtitle_format),
+        focus_time_ms: req.focus_time_ms,
+        mode: parse_bilingual_mode(&req.mode),
+        ass_options: fira_enrich::AssBilingualOptions {
+            secondary_style_tag: req.secondary_style_tag,
+        },
+        translator_config: cfg,
+    };
+    let outcome = s
+        .runtime
+        .block_on(s.core.translate_subtitle_bilingual(core_req))
+        .map_err(|e| e.to_string())?;
+    Ok(BilingualTranslationResultDto {
+        content: outcome.content,
+        format: outcome.format.extension().to_string(),
+        source_hash: outcome.cache_key.source_hash,
+        target_lang: outcome.cache_key.target_lang,
+        provider: outcome.cache_key.provider,
+        from_cache: outcome.from_cache,
+    })
+}
+
+/// 拉取影片弹幕（优先本地/VFS 同目录 `.xml`/`.json`，按需回落在线弹弹play，ENR-07）。
+#[frb]
+pub fn fetch_danmaku_for_item(
+    item_id: i64,
+    allow_online: bool,
+) -> std::result::Result<DanmakuFetchResultDto, String> {
+    let s = state().map_err(|e| e.to_string())?;
+    let fetched = s
+        .runtime
+        .block_on(s.core.fetch_danmaku_for_item(MediaItemId(item_id), allow_online))
+        .map_err(|e| e.to_string())?;
+    Ok(DanmakuFetchResultDto {
+        comments: fetched
+            .comments
+            .into_iter()
+            .map(|c| DanmakuCommentDto {
+                time_sec: c.time_sec,
+                mode: match c.mode {
+                    fira_enrich::DanmakuMode::Scroll => "scroll".to_string(),
+                    fira_enrich::DanmakuMode::Top => "top".to_string(),
+                    fira_enrich::DanmakuMode::Bottom => "bottom".to_string(),
+                },
+                color_rgb: c.color_rgb,
+                text: c.text,
+                source: c.source,
+            })
+            .collect(),
+        source: fetched.source,
+        matched_episode_id: fetched.matched_episode_id,
+        shift_sec: fetched.shift_sec,
+    })
+}
+
+/// 显式写回标准 Kodi / Jellyfin / TMM `.nfo` 侧车文件（`overwrite = false` 保护已有文件，ENR-03）。
+#[frb]
+pub fn write_nfo_for_item(
+    item_id: i64,
+    overwrite: bool,
+) -> std::result::Result<NfoWriteReportDto, String> {
+    let s = state().map_err(|e| e.to_string())?;
+    let report = s
+        .runtime
+        .block_on(s.core.write_nfo_for_item(MediaItemId(item_id), overwrite))
+        .map_err(|e| e.to_string())?;
+    Ok(NfoWriteReportDto {
+        path: report.path,
+        outcome: match report.outcome {
+            fira_scanner::NfoWriteOutcome::Written => "written".to_string(),
+            fira_scanner::NfoWriteOutcome::SkippedExisting => "skipped_existing".to_string(),
+        },
+    })
+}
+
+/// 获取指定条目的有效片头/片尾/前情提要/预告跳过区间（ENR-08）。
+#[frb]
+pub fn get_intro_segments_for_item(
+    item_id: i64,
+) -> std::result::Result<Vec<IntroSegmentDto>, String> {
+    let s = state().map_err(|e| e.to_string())?;
+    let list = s
+        .runtime
+        .block_on(s.core.get_intro_segments_for_item(MediaItemId(item_id)))
+        .map_err(|e| e.to_string())?;
+    Ok(list.into_iter().map(to_intro_segment_dto).collect())
+}
+
+/// 手动保存单条跳过区间（`source = "manual"`，ENR-08）。
+#[frb]
+pub fn save_manual_intro_segment(
+    item_id: i64,
+    kind: String,
+    start_ms: u64,
+    end_ms: u64,
+) -> std::result::Result<IntroSegmentDto, String> {
+    let s = state().map_err(|e| e.to_string())?;
+    let parsed_kind = fira_core::IntroSegmentKind::parse(&kind)
+        .ok_or_else(|| format!("invalid intro segment kind: {kind}"))?;
+    let rec = s
+        .runtime
+        .block_on(s.core.save_manual_intro_segment(
+            MediaItemId(item_id),
+            parsed_kind,
+            start_ms,
+            end_ms,
+        ))
+        .map_err(|e| e.to_string())?;
+    Ok(to_intro_segment_dto(rec))
+}
+
+/// 将手动标记的 OP/ED 应用并传播到同剧集同季兄弟单集（ENR-08）。
+#[frb]
+pub fn apply_season_intro_segment(
+    item_id: i64,
+    kind: String,
+    start_ms: u64,
+    end_ms: u64,
+) -> std::result::Result<Vec<IntroSegmentDto>, String> {
+    let s = state().map_err(|e| e.to_string())?;
+    let parsed_kind = fira_core::IntroSegmentKind::parse(&kind)
+        .ok_or_else(|| format!("invalid intro segment kind: {kind}"))?;
+    let recs = s
+        .runtime
+        .block_on(s.core.apply_season_intro_segment(
+            MediaItemId(item_id),
+            parsed_kind,
+            start_ms,
+            end_ms,
+        ))
+        .map_err(|e| e.to_string())?;
+    Ok(recs.into_iter().map(to_intro_segment_dto).collect())
+}
+
+/// 从 Jellyfin / Emby 媒体服务器同步 `MediaSegments` 跳过区间到本地数据库（ENR-08）。
+#[frb]
+pub fn sync_server_intro_segments(
+    item_id: i64,
+) -> std::result::Result<Vec<IntroSegmentDto>, String> {
+    let s = state().map_err(|e| e.to_string())?;
+    let recs = s
+        .runtime
+        .block_on(s.core.sync_server_intro_segments(MediaItemId(item_id)))
+        .map_err(|e| e.to_string())?;
+    Ok(recs.into_iter().map(to_intro_segment_dto).collect())
+}
+
+/// 查询指定影片的演职员列表（LIB-08）。
+#[frb]
+pub fn list_item_credits(item_id: i64) -> std::result::Result<Vec<ItemCreditDto>, String> {
+    let s = state().map_err(|e| e.to_string())?;
+    let list = s
+        .runtime
+        .block_on(s.core.list_item_credits(MediaItemId(item_id)))
+        .map_err(|e| e.to_string())?;
+    Ok(list
+        .into_iter()
+        .map(|c| ItemCreditDto {
+            person_id: c.person_id,
+            name: c.name,
+            original_name: c.original_name,
+            tmdb_id: c.tmdb_id,
+            profile_image_path: c.profile_image_path,
+            role: c.role.as_str().to_string(),
+            character_name: c.character_name,
+            position: c.position,
+        })
+        .collect())
+}
+
+/// 查询演职员详情及其在本机资料库中的全部参演/主创作品（LIB-08）。
+#[frb]
+pub fn get_person_detail(person_id: i64) -> std::result::Result<PersonDetailDto, String> {
+    let s = state().map_err(|e| e.to_string())?;
+    let detail = s
+        .runtime
+        .block_on(s.core.get_person_detail(person_id))
+        .map_err(|e| e.to_string())?;
+    Ok(PersonDetailDto {
+        id: detail.id,
+        name: detail.name,
+        original_name: detail.original_name,
+        tmdb_id: detail.tmdb_id,
+        biography: detail.biography,
+        profile_image_path: detail.profile_image_path,
+        roles: detail
+            .roles
+            .into_iter()
+            .map(|r| r.as_str().to_string())
+            .collect(),
+        credits: detail
+            .credits
+            .into_iter()
+            .map(|c| PersonCreditItemDto {
+                item: to_media_dto(c.item),
+                role: c.role.as_str().to_string(),
+                character_name: c.character_name,
+            })
+            .collect(),
+    })
+}
+
+/// 按姓名查找演职员主键 ID（LIB-08）。
+#[frb]
+pub fn find_person_by_name(name: String) -> std::result::Result<Option<i64>, String> {
+    let s = state().map_err(|e| e.to_string())?;
+    s.runtime
+        .block_on(s.core.find_person_by_name(&name))
+        .map_err(|e| e.to_string())
+}
+
+/// 列出资料库全部类型标签及关联作品数（LIB-06）。
+#[frb]
+pub fn list_genres() -> std::result::Result<Vec<GenreCountDto>, String> {
+    let s = state().map_err(|e| e.to_string())?;
+    let list = s
+        .runtime
+        .block_on(s.core.list_genres())
+        .map_err(|e| e.to_string())?;
+    Ok(list
+        .into_iter()
+        .map(|g| GenreCountDto {
+            id: g.id,
+            name: g.name,
+            item_count: g.item_count,
+        })
+        .collect())
+}
+
+/// 多维筛选与排序查询资料库（含独立番剧、类型、年份、HDR、4K、观看状态，LIB-06）。
+#[frb]
+pub fn list_items_filtered(
+    filter: LibraryFilterDto,
+) -> std::result::Result<Vec<MediaItemDto>, String> {
+    let s = state().map_err(|e| e.to_string())?;
+    let core_filter = from_library_filter_dto(filter);
+    let items = s
+        .runtime
+        .block_on(s.core.list_items_filtered(core_filter))
+        .map_err(|e| e.to_string())?;
+    Ok(items.into_iter().map(to_media_dto).collect())
+}
+
+/// 列出同一影视条目聚合的全部可用文件版本（SRC-09）。
+#[frb]
+pub fn list_item_versions(item_id: i64) -> std::result::Result<Vec<MediaVersionDto>, String> {
+    let s = state().map_err(|e| e.to_string())?;
+    let list = s
+        .runtime
+        .block_on(s.core.list_item_versions(MediaItemId(item_id)))
+        .map_err(|e| e.to_string())?;
+    Ok(list.into_iter().map(to_media_version_dto).collect())
+}
+
+/// 按本地/局域网优先或画质优先策略为多版本影片智能选择最佳版本（SRC-09）。
+#[frb]
+pub fn select_best_version(
+    item_id: i64,
+    prefer_local: bool,
+) -> std::result::Result<Option<MediaVersionDto>, String> {
+    let s = state().map_err(|e| e.to_string())?;
+    let best = s
+        .runtime
+        .block_on(s.core.select_best_version(MediaItemId(item_id), prefer_local))
+        .map_err(|e| e.to_string())?;
+    Ok(best.map(to_media_version_dto))
+}
+
+/// 解析 UPnP DLNA MediaServer 设备描述 XML 并提取 `ContentDirectory:1` 控制端点（SRC-07）。
+#[frb]
+pub fn inspect_dlna_media_server(
+    description_url: String,
+) -> std::result::Result<DlnaMediaServerDto, String> {
+    let s = state().map_err(|e| e.to_string())?;
+    let server = s
+        .runtime
+        .block_on(s.core.inspect_dlna_media_server(&description_url))
+        .map_err(|e| e.to_string())?;
+    Ok(DlnaMediaServerDto {
+        udn: server.udn,
+        friendly_name: server.friendly_name,
+        manufacturer: server.manufacturer,
+        model_name: server.model_name,
+        base_url: server.base_url,
+        content_directory_control_url: server.content_directory_control_url,
+    })
+}
+
+/// 浏览 DLNA MediaServer `ContentDirectory:1` 指定容器的子目录与视频列表（SRC-07）。
+#[frb]
+pub fn browse_dlna_media_server(
+    control_url: String,
+    object_id: String,
+    start: u32,
+    count: u32,
+) -> std::result::Result<DlnaBrowsePageDto, String> {
+    let s = state().map_err(|e| e.to_string())?;
+    let page = s
+        .runtime
+        .block_on(
+            s.core
+                .browse_dlna_media_server(&control_url, &object_id, start, count),
+        )
+        .map_err(|e| e.to_string())?;
+    Ok(DlnaBrowsePageDto {
+        items: page
+            .items
+            .into_iter()
+            .map(|it| DlnaBrowseItemDto {
+                object_id: it.object_id,
+                parent_id: it.parent_id,
+                title: it.title,
+                is_container: it.is_container,
+                child_count: it.child_count,
+                upnp_class: it.upnp_class,
+                stream_url: it.stream_url,
+                mime_type: it.mime_type,
+                size_bytes: it.size_bytes,
+                duration_ms: it.duration_ms,
+                width: it.resolution.map(|(w, _)| w),
+                height: it.resolution.map(|(_, h)| h),
+                album_art_url: it.album_art_url,
+            })
+            .collect(),
+        number_returned: page.number_returned,
+        total_matches: page.total_matches,
+        update_id: page.update_id,
+    })
+}
+
+/// 自动清理已看完影片的离线缓存，返回已清理条目 ID 列表（OFF-02）。
+#[frb]
+pub fn auto_clean_watched_downloads() -> std::result::Result<Vec<i64>, String> {
+    let s = state().map_err(|e| e.to_string())?;
+    let removed = s
+        .runtime
+        .block_on(s.core.auto_clean_watched_downloads())
+        .map_err(|e| e.to_string())?;
+    Ok(removed.into_iter().map(|id| id.0).collect())
+}
+
+/// 规划剧集接下来待离线缓存的最多 `count` 集未看单集（OFF-02）。
+#[frb]
+pub fn plan_next_unwatched_episodes(
+    series_or_episode_id: i64,
+    count: u32,
+) -> std::result::Result<Vec<i64>, String> {
+    let s = state().map_err(|e| e.to_string())?;
+    let ids = s
+        .runtime
+        .block_on(
+            s.core
+                .plan_next_unwatched_episodes(MediaItemId(series_or_episode_id), count as usize),
+        )
+        .map_err(|e| e.to_string())?;
+    Ok(ids.into_iter().map(|id| id.0).collect())
+}
+
+/// 按分发渠道（`"open_source"` / `"app_store"`）过滤列出可见的已安装插件（PRD 4.8）。
+#[frb]
+pub fn list_plugins_for_channel(
+    channel: String,
+) -> std::result::Result<Vec<InstalledPluginDto>, String> {
+    let s = state().map_err(|e| e.to_string())?;
+    let parsed = parse_distribution_channel(&channel);
+    Ok(s.core
+        .list_plugins_for_channel(parsed)
+        .into_iter()
+        .map(to_plugin_dto)
+        .collect())
+}
+
+/// 返回内置 100% 合规的公有领域示例规则 JSON（Internet Archive 公版经典电影，PRD 4.8）。
+#[frb]
+pub fn builtin_public_domain_rule_json() -> String {
+    fira_core::internet_archive_public_domain_rule_json().to_string()
+}
+
+// ---------------------------------------------------------------------------
+// Kazumi Rule Compatibility & Proxied Playback Bridge DTOs & APIs
+// ---------------------------------------------------------------------------
+
+/// 已导入的 Kazumi 规则摘要 DTO。
+#[derive(Debug, Clone)]
+pub struct KazumiRuleDto {
+    pub id: String,
+    pub enabled: bool,
+    pub installed_at: i64,
+    pub source_url: Option<String>,
+    pub api: String,
+    pub kind: String,
+    pub name: String,
+    pub version: String,
+    pub multi_sources: bool,
+    pub use_webview: bool,
+    pub use_native_player: bool,
+    pub use_post: bool,
+    pub base_url: String,
+    pub search_url: String,
+    pub referer: Option<String>,
+    pub user_agent: Option<String>,
+}
+
+/// Kazumi 搜索命中的单条番剧/视频 DTO。
+#[derive(Debug, Clone)]
+pub struct KazumiSearchItemDto {
+    pub name: String,
+    pub url: String,
+}
+
+/// 多规则并发搜索中按规则分组的检索结果 DTO。
+#[derive(Debug, Clone)]
+pub struct KazumiRuleSearchGroupDto {
+    pub rule_id: String,
+    pub rule_name: String,
+    pub items: Vec<KazumiSearchItemDto>,
+    pub error: Option<String>,
+}
+
+/// Kazumi 线路中的单集 DTO。
+#[derive(Debug, Clone)]
+pub struct KazumiEpisodeDto {
+    pub name: String,
+    pub url: String,
+}
+
+/// Kazumi 详情页单条播放线路 DTO。
+#[derive(Debug, Clone)]
+pub struct KazumiRoadDto {
+    pub name: String,
+    pub episodes: Vec<KazumiEpisodeDto>,
+}
+
+/// Kazumi 单集播放流解析与本机防盗链代理装配结果 DTO。
+#[derive(Debug, Clone)]
+pub struct KazumiPlaybackResolutionDto {
+    pub rule_id: String,
+    pub proxied_stream_url: Option<String>,
+    pub raw_stream_url: Option<String>,
+    pub referer: Option<String>,
+    pub user_agent: Option<String>,
+    pub needs_webview_sniff: bool,
+    pub page_url: String,
+}
+
+/// 列出全部已导入的 Kazumi 规则。
+#[frb]
+pub fn kazumi_list_rules() -> std::result::Result<Vec<KazumiRuleDto>, String> {
+    let s = state().map_err(|e| e.to_string())?;
+    Ok(s.core
+        .kazumi_list_rules()
+        .into_iter()
+        .map(to_kazumi_rule_dto)
+        .collect())
+}
+
+/// 按分发渠道（`"open_source"` / `"app_store"`）列出可见的 Kazumi 规则（商店渠道严格返回空列表）。
+#[frb]
+pub fn kazumi_list_rules_for_channel(
+    channel: String,
+) -> std::result::Result<Vec<KazumiRuleDto>, String> {
+    let s = state().map_err(|e| e.to_string())?;
+    let parsed = parse_distribution_channel(&channel);
+    Ok(s.core
+        .kazumi_list_rules_for_channel(parsed)
+        .into_iter()
+        .map(to_kazumi_rule_dto)
+        .collect())
+}
+
+/// 导入单条或数组形式的 Kazumi JSON 规则文本并持久化。
+#[frb]
+pub fn kazumi_import_rule_json(
+    json_str: String,
+) -> std::result::Result<Vec<KazumiRuleDto>, String> {
+    let s = state().map_err(|e| e.to_string())?;
+    let imported = s
+        .core
+        .kazumi_import_rule_json(&json_str)
+        .map_err(|e| e.to_string())?;
+    Ok(imported.into_iter().map(to_kazumi_rule_dto).collect())
+}
+
+/// 从用户输入的 HTTP/HTTPS URL 导入单条 Kazumi 规则或仓库 `index.json`。
+#[frb]
+pub fn kazumi_import_from_url(url: String) -> std::result::Result<Vec<KazumiRuleDto>, String> {
+    let s = state().map_err(|e| e.to_string())?;
+    let imported = s
+        .runtime
+        .block_on(s.core.kazumi_import_from_url(&url))
+        .map_err(|e| e.to_string())?;
+    Ok(imported.into_iter().map(to_kazumi_rule_dto).collect())
+}
+
+/// 切换指定 Kazumi 规则的启用状态并持久化。
+#[frb]
+pub fn kazumi_set_rule_enabled(
+    rule_id: String,
+    enabled: bool,
+) -> std::result::Result<KazumiRuleDto, String> {
+    let s = state().map_err(|e| e.to_string())?;
+    let updated = s
+        .core
+        .kazumi_set_rule_enabled(&rule_id, enabled)
+        .map_err(|e| e.to_string())?;
+    Ok(to_kazumi_rule_dto(updated))
+}
+
+/// 删除指定已导入的 Kazumi 规则及其本地文件。
+#[frb]
+pub fn kazumi_delete_rule(rule_id: String) -> std::result::Result<bool, String> {
+    let s = state().map_err(|e| e.to_string())?;
+    s.core
+        .kazumi_delete_rule(&rule_id)
+        .map_err(|e| e.to_string())
+}
+
+/// 导出指定 Kazumi 规则的标准 JSON 文本。
+#[frb]
+pub fn kazumi_export_rule_json(rule_id: String) -> std::result::Result<String, String> {
+    let s = state().map_err(|e| e.to_string())?;
+    s.core
+        .kazumi_export_rule_json(&rule_id)
+        .map_err(|e| e.to_string())
+}
+
+/// 使用单条 Kazumi 规则按关键词搜索。
+#[frb]
+pub fn kazumi_search_rule(
+    rule_id: String,
+    keyword: String,
+) -> std::result::Result<Vec<KazumiSearchItemDto>, String> {
+    let s = state().map_err(|e| e.to_string())?;
+    let items = s
+        .runtime
+        .block_on(s.core.kazumi_search_rule(&rule_id, &keyword))
+        .map_err(|e| e.to_string())?;
+    Ok(items
+        .into_iter()
+        .map(|it| KazumiSearchItemDto {
+            name: it.name,
+            url: it.url,
+        })
+        .collect())
+}
+
+/// 并发搜索全部已启用的 Kazumi 规则（按规则分组返回）。
+#[frb]
+pub fn kazumi_search_all(
+    keyword: String,
+) -> std::result::Result<Vec<KazumiRuleSearchGroupDto>, String> {
+    let s = state().map_err(|e| e.to_string())?;
+    let groups = s
+        .runtime
+        .block_on(s.core.kazumi_search_all(&keyword))
+        .map_err(|e| e.to_string())?;
+    Ok(groups
+        .into_iter()
+        .map(|g| KazumiRuleSearchGroupDto {
+            rule_id: g.rule_id,
+            rule_name: g.rule_name,
+            items: g
+                .items
+                .into_iter()
+                .map(|it| KazumiSearchItemDto {
+                    name: it.name,
+                    url: it.url,
+                })
+                .collect(),
+            error: g.error,
+        })
+        .collect())
+}
+
+/// 解析番剧详情页的多线路分集列表。
+#[frb]
+pub fn kazumi_fetch_roads(
+    rule_id: String,
+    detail_url: String,
+) -> std::result::Result<Vec<KazumiRoadDto>, String> {
+    let s = state().map_err(|e| e.to_string())?;
+    let roads = s
+        .runtime
+        .block_on(s.core.kazumi_fetch_roads(&rule_id, &detail_url))
+        .map_err(|e| e.to_string())?;
+    Ok(roads
+        .into_iter()
+        .map(|r| KazumiRoadDto {
+            name: r.name,
+            episodes: r
+                .episodes
+                .into_iter()
+                .map(|e| KazumiEpisodeDto {
+                    name: e.name,
+                    url: e.url,
+                })
+                .collect(),
+        })
+        .collect())
+}
+
+/// 解析单集播放流并自动通过本机回环代理注入 `Referer`/`User-Agent`（或回落 WebView 嗅探）。
+#[frb]
+pub fn resolve_kazumi_playback(
+    rule_id: String,
+    episode_url: String,
+) -> std::result::Result<KazumiPlaybackResolutionDto, String> {
+    let s = state().map_err(|e| e.to_string())?;
+    let res = s
+        .runtime
+        .block_on(s.core.resolve_kazumi_playback(&rule_id, &episode_url))
+        .map_err(|e| e.to_string())?;
+    let referer = res
+        .headers
+        .iter()
+        .find(|(k, _)| k.eq_ignore_ascii_case("referer"))
+        .map(|(_, v)| v.clone());
+    let user_agent = res
+        .headers
+        .iter()
+        .find(|(k, _)| k.eq_ignore_ascii_case("user-agent"))
+        .map(|(_, v)| v.clone());
+    Ok(KazumiPlaybackResolutionDto {
+        rule_id: res.rule_id,
+        proxied_stream_url: res.proxy_stream_url,
+        raw_stream_url: res.direct_stream_url,
+        referer,
+        user_agent,
+        needs_webview_sniff: res.needs_webview_sniff,
+        page_url: res.page_url,
+    })
+}
+
+fn to_kazumi_rule_dto(stored: fira_core::StoredKazumiRule) -> KazumiRuleDto {
+    let referer = (!stored.rule.referer.trim().is_empty()).then_some(stored.rule.referer);
+    let user_agent =
+        (!stored.rule.user_agent.trim().is_empty()).then_some(stored.rule.user_agent);
+    KazumiRuleDto {
+        id: stored.id,
+        enabled: stored.enabled,
+        installed_at: stored.installed_at,
+        source_url: stored.source_url,
+        api: stored.rule.api,
+        kind: stored.rule.kind,
+        name: stored.rule.name,
+        version: stored.rule.version,
+        multi_sources: stored.rule.multi_sources,
+        use_webview: stored.rule.use_webview,
+        use_native_player: stored.rule.use_native_player,
+        use_post: stored.rule.use_post,
+        base_url: stored.rule.base_url,
+        search_url: stored.rule.search_url,
+        referer,
+        user_agent,
+    }
+}
+
+fn to_online_subtitle_dto(r: fira_enrich::SubtitleSearchResult) -> OnlineSubtitleResultDto {
+    OnlineSubtitleResultDto {
+        provider: r.provider,
+        id: r.id,
+        file_id: r.file_id,
+        file_name: r.file_name,
+        language: r.language,
+        format: r.format,
+        rating: r.rating,
+        download_count: r.download_count,
+        hearing_impaired: r.hearing_impaired,
+        release: r.release,
+        fps: r.fps,
+        moviehash_match: r.moviehash_match,
+        from_trusted: r.from_trusted,
+    }
+}
+
+fn from_online_subtitle_dto(dto: OnlineSubtitleResultDto) -> fira_enrich::SubtitleSearchResult {
+    fira_enrich::SubtitleSearchResult {
+        provider: dto.provider,
+        id: dto.id,
+        file_id: dto.file_id,
+        file_name: dto.file_name,
+        language: dto.language,
+        format: dto.format,
+        rating: dto.rating,
+        download_count: dto.download_count,
+        hearing_impaired: dto.hearing_impaired,
+        release: dto.release,
+        fps: dto.fps,
+        moviehash_match: dto.moviehash_match,
+        from_trusted: dto.from_trusted,
+    }
+}
+
+fn parse_subtitle_format(raw: &str) -> Option<fira_enrich::SubtitleFormat> {
+    match raw.trim().trim_start_matches('.').to_ascii_lowercase().as_str() {
+        "srt" => Some(fira_enrich::SubtitleFormat::Srt),
+        "vtt" | "webvtt" => Some(fira_enrich::SubtitleFormat::WebVtt),
+        "ass" | "ssa" => Some(fira_enrich::SubtitleFormat::Ass),
+        _ => None,
+    }
+}
+
+fn parse_bilingual_mode(raw: &str) -> fira_enrich::BilingualMode {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "bilingual_original_top" | "original_top" => {
+            fira_enrich::BilingualMode::BilingualOriginalTop
+        }
+        "translated_only" => fira_enrich::BilingualMode::TranslatedOnly,
+        _ => fira_enrich::BilingualMode::BilingualTranslatedTop,
+    }
+}
+
+fn parse_distribution_channel(raw: &str) -> fira_core::DistributionChannel {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "app_store" | "appstore" | "store" => fira_core::DistributionChannel::AppStore,
+        _ => fira_core::DistributionChannel::OpenSource,
+    }
+}
+
+fn to_intro_segment_dto(rec: fira_core::IntroSegmentRecord) -> IntroSegmentDto {
+    IntroSegmentDto {
+        id: rec.id,
+        item_stable_id: rec.item_stable_id,
+        kind: rec.kind.as_str().to_string(),
+        start_ms: rec.start_ms,
+        end_ms: rec.end_ms,
+        source: rec.source,
+        confidence: rec.confidence,
+        updated_at: rec.updated_at,
+    }
+}
+
+fn to_media_version_dto(v: fira_core::MediaVersionEntry) -> MediaVersionDto {
+    MediaVersionDto {
+        item_id: v.item_id.0,
+        file_id: v.file_id,
+        source_id: v.source_id.0,
+        source_name: v.source_name,
+        source_kind: v.source_kind.as_str().to_string(),
+        is_local: v.is_local,
+        is_lan_direct: v.is_lan_direct,
+        path: v.path,
+        version_label: v.version_label,
+        quality_score: v.quality_score,
+        container: v.container,
+        width: v.width,
+        height: v.height,
+        resolution: v.resolution,
+        hdr_type: v.hdr_type.as_str().to_string(),
+        video_codec: v.video_codec,
+        size_bytes: v.size_bytes,
+        duration_ms: v.duration_ms,
+        bitrate_bps: v.bitrate_bps,
+    }
+}
+
+fn from_library_filter_dto(dto: LibraryFilterDto) -> fira_core::LibraryFilter {
+    let kind = match dto.kind.trim().to_ascii_lowercase().as_str() {
+        "movie" => fira_core::LibraryKindFilter::Movie,
+        "series" => fira_core::LibraryKindFilter::Series,
+        "anime" => fira_core::LibraryKindFilter::Anime,
+        "other" => fira_core::LibraryKindFilter::Other,
+        _ => fira_core::LibraryKindFilter::All,
+    };
+    let watched_state = match dto.watched_state.trim().to_ascii_lowercase().as_str() {
+        "unwatched" => fira_core::WatchedStateFilter::Unwatched,
+        "in_progress" => fira_core::WatchedStateFilter::InProgress,
+        "watched" => fira_core::WatchedStateFilter::Watched,
+        _ => fira_core::WatchedStateFilter::All,
+    };
+    let sort_by = match dto.sort_by.trim().to_ascii_lowercase().as_str() {
+        "title_asc" => fira_core::LibrarySortBy::TitleAsc,
+        "title_desc" => fira_core::LibrarySortBy::TitleDesc,
+        "year_desc" => fira_core::LibrarySortBy::YearDesc,
+        "year_asc" => fira_core::LibrarySortBy::YearAsc,
+        "rating_desc" => fira_core::LibrarySortBy::RatingDesc,
+        _ => fira_core::LibrarySortBy::AddedDesc,
+    };
+    fira_core::LibraryFilter {
+        kind,
+        genre: dto.genre,
+        year_min: dto.year_min,
+        year_max: dto.year_max,
+        hdr_only: dto.hdr_only,
+        min_resolution_height: dto.min_resolution_height,
+        watched_state,
+        favorites_only: dto.favorites_only,
+        sort_by,
+        limit: dto.limit,
+        offset: dto.offset,
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::expect_used, clippy::unwrap_used)]
+mod extended_bridge_tests {
+    use super::*;
+
+    #[test]
+    fn extended_bridge_end_to_end_flows() {
+        let base = std::env::temp_dir().join(format!("fira_bridge_e2e_{}", std::process::id()));
+        let data_dir = base.join("data");
+        let media_dir = base.join("media");
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&media_dir).expect("mkdir media");
+
+        // 准备一部带 NFO 与本地侧车弹幕的测试电影
+        std::fs::write(media_dir.join("Inception (2010) 2160p HDR10.mkv"), b"dummy-mkv")
+            .expect("write mkv");
+        std::fs::write(
+            media_dir.join("Inception (2010) 2160p HDR10.xml"),
+            r#"<i><d p="12.5,1,25,16777215,1700000000,0,abc,1">梦境开始</d></i>"#,
+        )
+        .expect("write danmaku");
+        std::fs::write(
+            media_dir.join("movie.nfo"),
+            r#"<?xml version="1.0" encoding="utf-8"?>
+            <movie>
+              <title>盗梦空间</title>
+              <year>2010</year>
+              <rating>8.8</rating>
+              <uniqueid type="tmdb">27205</uniqueid>
+              <genre>科幻</genre>
+              <director>Christopher Nolan</director>
+              <actor><name>Leonardo DiCaprio</name></actor>
+            </movie>"#,
+        )
+        .expect("write nfo");
+
+        let port = init_core(data_dir.to_string_lossy().to_string()).expect("init_core");
+        assert!(port > 0);
+
+        // 凭据写入与清除不报错
+        set_opensubtitles_api_key(Some("os-test-key".into())).expect("set os key");
+        set_dandanplay_credentials(Some("dd-id".into()), Some("dd-sec".into())).expect("set dd");
+        set_ai_translator_api_key(Some("ai-key".into())).expect("set ai");
+        set_opensubtitles_api_key(None).expect("clear os key");
+
+        // 公有领域内置规则与商店渠道插件过滤
+        let rule_json = builtin_public_domain_rule_json();
+        assert!(rule_json.contains("archive.org"));
+        let store_plugins = list_plugins_for_channel("app_store".into()).expect("store plugins");
+        assert!(store_plugins.is_empty());
+
+        // 添加本机源并扫描入库
+        let sid = add_source(
+            "local".into(),
+            "TestMedia".into(),
+            media_dir.to_string_lossy().to_string(),
+            String::new(),
+            None,
+            None,
+        )
+        .expect("add_source");
+        scan_source(sid, false).expect("scan_source");
+
+        // 筛选 + 类型 + 演职员 + 多版本
+        let genres = list_genres().expect("list_genres");
+        assert!(genres.iter().any(|g| g.name == "科幻"));
+
+        let filtered = list_items_filtered(LibraryFilterDto {
+            kind: "movie".into(),
+            genre: Some("科幻".into()),
+            year_min: Some(2005),
+            year_max: Some(2015),
+            hdr_only: true,
+            min_resolution_height: Some(2160),
+            watched_state: "unwatched".into(),
+            favorites_only: false,
+            sort_by: "rating_desc".into(),
+            limit: 20,
+            offset: 0,
+        })
+        .expect("list_items_filtered");
+        assert_eq!(filtered.len(), 1);
+        let item_id = filtered[0].id;
+
+        let credits = list_item_credits(item_id).expect("list_item_credits");
+        assert_eq!(credits.len(), 2);
+        let nolan_id = find_person_by_name("Christopher Nolan".into())
+            .expect("find_person")
+            .expect("nolan id");
+        let nolan = get_person_detail(nolan_id).expect("get_person_detail");
+        assert_eq!(nolan.credits.len(), 1);
+
+        let versions = list_item_versions(item_id).expect("list_item_versions");
+        assert_eq!(versions.len(), 1);
+        let best = select_best_version(item_id, true)
+            .expect("select_best_version")
+            .expect("best exists");
+        assert!(best.is_local);
+
+        // 本地侧车弹幕拉取
+        let dm = fetch_danmaku_for_item(item_id, false).expect("fetch_danmaku");
+        assert_eq!(dm.source, "sidecar_xml");
+        assert_eq!(dm.comments.len(), 1);
+        assert_eq!(dm.comments[0].text, "梦境开始");
+
+        // 手动保存片头跳过并读取
+        let intro = save_manual_intro_segment(item_id, "intro".into(), 10_000, 95_000)
+            .expect("save_manual_intro");
+        assert_eq!(intro.kind, "intro");
+        let segs = get_intro_segments_for_item(item_id).expect("get_intro_segments");
+        assert_eq!(segs.len(), 1);
+        assert_eq!(segs[0].start_ms, 10_000);
+
+        // NFO 原子写回（首次写入同名 nfo，二次 overwrite=false 跳过）
+        let first_write = write_nfo_for_item(item_id, false).expect("write_nfo 1");
+        assert_eq!(first_write.outcome, "written");
+        let second_write = write_nfo_for_item(item_id, false).expect("write_nfo 2");
+        assert_eq!(second_write.outcome, "skipped_existing");
+
+        // 离线智能清理与续集规划（无异常）
+        let cleaned = auto_clean_watched_downloads().expect("auto_clean");
+        assert!(cleaned.is_empty());
+        let planned = plan_next_unwatched_episodes(item_id, 3).expect("plan_next");
+        assert!(planned.is_empty());
+
+        // Kazumi 规则导入 -> 列出 -> 商店渠道隐藏 -> 禁用 -> 导出 -> 删除（仅使用合成 example.invalid 夹具）
+        let sample_kazumi_json = r#"{
+            "api": "1",
+            "type": "anime",
+            "name": "Synthetic Fixture Rule",
+            "version": "1.0",
+            "muliSources": true,
+            "useWebview": false,
+            "useNativePlayer": true,
+            "usePost": false,
+            "baseURL": "https://fixture.example.invalid",
+            "searchURL": "https://fixture.example.invalid/search?q=@keyword",
+            "searchList": "//div[@class='card']",
+            "searchName": ".//a/text()",
+            "searchResult": ".//a/@href",
+            "chapterRoads": "//ul[@class='road']",
+            "chapterResult": ".//a"
+        }"#;
+        let imported = kazumi_import_rule_json(sample_kazumi_json.into()).expect("kazumi import");
+        assert_eq!(imported.len(), 1);
+        let rule_id = imported[0].id.clone();
+        assert!(imported[0].enabled);
+        assert!(imported[0].multi_sources);
+
+        let all_rules = kazumi_list_rules().expect("kazumi list");
+        assert_eq!(all_rules.len(), 1);
+        assert_eq!(all_rules[0].name, "Synthetic Fixture Rule");
+
+        let open_rules =
+            kazumi_list_rules_for_channel("open_source".into()).expect("kazumi open_source");
+        assert_eq!(open_rules.len(), 1);
+        let store_rules =
+            kazumi_list_rules_for_channel("app_store".into()).expect("kazumi app_store");
+        assert!(store_rules.is_empty());
+
+        let disabled = kazumi_set_rule_enabled(rule_id.clone(), false).expect("kazumi disable");
+        assert!(!disabled.enabled);
+
+        let exported = kazumi_export_rule_json(rule_id.clone()).expect("kazumi export");
+        assert!(exported.contains("fixture.example.invalid"));
+
+        let deleted = kazumi_delete_rule(rule_id).expect("kazumi delete");
+        assert!(deleted);
+        assert!(kazumi_list_rules().expect("kazumi list after delete").is_empty());
+
+        let _ = std::fs::remove_dir_all(&base);
     }
 }

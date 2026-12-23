@@ -1,0 +1,442 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+//! 同片多版本聚合与智能源版本选择（SRC-09）。
+
+use crate::db::{DbResultExt, Library};
+use fira_types::{HdrFormat, MediaItemId, Result, SourceId, SourceKind};
+use rusqlite::{params, Row};
+use serde::{Deserialize, Serialize};
+
+/// 同一影视条目下的单个媒体文件版本（跨本机、NAS 与媒体服务器）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MediaVersionEntry {
+    /// 关联的影视条目 ID。
+    pub item_id: MediaItemId,
+    /// `media_file` 主键 ID。
+    pub file_id: i64,
+    /// 所属媒体源 ID。
+    pub source_id: SourceId,
+    /// 所属媒体源名称。
+    pub source_name: String,
+    /// 所属媒体源类型。
+    pub source_kind: SourceKind,
+    /// 是否为本机磁盘直读源（`SourceKind::Local`）。
+    pub is_local: bool,
+    /// 是否为局域网直连文件系统源（`Local` / `Smb` / `Nfs`）。
+    pub is_lan_direct: bool,
+    /// 源内相对路径。
+    pub path: String,
+    /// 版本标签（如 `4K`、`1080p`、`Remux`）。
+    pub version_label: String,
+    /// 入库质量分（`media_item_file.quality_score`）。
+    pub quality_score: i64,
+    /// 封装容器格式。
+    pub container: String,
+    /// 视频宽度（像素，可选）。
+    pub width: Option<u32>,
+    /// 视频高度（像素，可选）。
+    pub height: Option<u32>,
+    /// 归一化分辨率分级（`8K` / `4K` / `2K` / `1080p` / `720p` / `SD`）。
+    pub resolution: Option<String>,
+    /// HDR 动态范围格式。
+    pub hdr_type: HdrFormat,
+    /// 主视频编码（如 `hevc`、`av1`、`h264`）。
+    pub video_codec: Option<String>,
+    /// 文件大小（字节）。
+    pub size_bytes: u64,
+    /// 时长（毫秒）。
+    pub duration_ms: u64,
+    /// 估算总码率（bps，可选）。
+    pub bitrate_bps: Option<u64>,
+}
+
+impl MediaVersionEntry {
+    /// 计算版本综合优先级分（供自动选择播放源使用）。
+    ///
+    /// - `prefer_local = true`：优先本机与局域网直连原盘/文件（避免远端服务器转码或带宽受限），
+    ///   同层级内按分辨率、HDR、编码与码率择优；
+    /// - `prefer_local = false`：优先最高画质（4K/HDR/杜比视界/高码率），
+    ///   同画质时优先本机或局域网直连版本。
+    pub fn selection_score(&self, prefer_local: bool) -> i64 {
+        let locality_score: i64 = if prefer_local {
+            match self.source_kind {
+                SourceKind::Local => 10_000,
+                SourceKind::Smb | SourceKind::Nfs => 6_000,
+                SourceKind::WebDav | SourceKind::Sftp | SourceKind::Dlna => 2_500,
+                SourceKind::Jellyfin | SourceKind::Emby | SourceKind::Plex | SourceKind::Plugin => {
+                    1_000
+                }
+            }
+        } else {
+            match self.source_kind {
+                SourceKind::Local => 300,
+                SourceKind::Smb | SourceKind::Nfs => 200,
+                SourceKind::WebDav | SourceKind::Sftp | SourceKind::Dlna => 100,
+                SourceKind::Jellyfin | SourceKind::Emby | SourceKind::Plex | SourceKind::Plugin => {
+                    0
+                }
+            }
+        };
+
+        let res_score: i64 = match self.resolution.as_deref() {
+            Some("8K") => 2_500,
+            Some("4K") => 2_000,
+            Some("2K") => 1_500,
+            Some("1080p") => 1_000,
+            Some("720p") => 500,
+            Some("SD") => 200,
+            _ => 0,
+        };
+
+        let hdr_score: i64 = match self.hdr_type {
+            HdrFormat::DolbyVision => 400,
+            HdrFormat::Hdr10Plus => 300,
+            HdrFormat::Hdr10 | HdrFormat::Hlg => 200,
+            HdrFormat::Sdr => 0,
+        };
+
+        let codec_score: i64 = match self.video_codec.as_deref() {
+            Some("av1" | "hevc") => 100,
+            Some("vp9" | "h264") => 50,
+            _ => 0,
+        };
+
+        let base_quality = self.quality_score.clamp(0, 1_000);
+        locality_score + res_score + hdr_score + codec_score + base_quality
+    }
+}
+
+fn infer_resolution(
+    width: Option<u32>,
+    height: Option<u32>,
+    version_label: &str,
+) -> Option<String> {
+    let w = width.unwrap_or(0);
+    let h = height.unwrap_or(0);
+    if w >= 7200 || h >= 4000 {
+        return Some("8K".to_string());
+    }
+    if w >= 3600 || h >= 2000 {
+        return Some("4K".to_string());
+    }
+    if w >= 2400 || h >= 1350 {
+        return Some("2K".to_string());
+    }
+    if w >= 1800 || h >= 1000 {
+        return Some("1080p".to_string());
+    }
+    if w >= 1200 || h >= 680 {
+        return Some("720p".to_string());
+    }
+    if w > 0 || h > 0 {
+        return Some("SD".to_string());
+    }
+    let up = version_label.trim().to_ascii_uppercase();
+    if up.contains("8K") || up.contains("4320") {
+        Some("8K".to_string())
+    } else if up.contains("4K") || up.contains("2160") {
+        Some("4K".to_string())
+    } else if up.contains("2K") || up.contains("1440") {
+        Some("2K".to_string())
+    } else if up.contains("1080") {
+        Some("1080p".to_string())
+    } else if up.contains("720") {
+        Some("720p".to_string())
+    } else if up.contains("SD") || up.contains("480") {
+        Some("SD".to_string())
+    } else {
+        None
+    }
+}
+
+fn map_version_row(r: &Row<'_>) -> rusqlite::Result<MediaVersionEntry> {
+    let source_kind_raw: String = r.get(4)?;
+    let source_kind = SourceKind::parse(&source_kind_raw).unwrap_or(SourceKind::Local);
+    let version_label: String = r.get(6)?;
+    let width = r.get::<_, Option<i64>>(9)?.map(|v| v.max(0) as u32);
+    let height = r.get::<_, Option<i64>>(10)?.map(|v| v.max(0) as u32);
+    let hdr_raw: String = r.get(11)?;
+    let resolution = infer_resolution(width, height, &version_label);
+
+    Ok(MediaVersionEntry {
+        item_id: MediaItemId(r.get(0)?),
+        file_id: r.get(1)?,
+        source_id: SourceId(r.get(2)?),
+        source_name: r.get(3)?,
+        source_kind,
+        is_local: source_kind == SourceKind::Local,
+        is_lan_direct: matches!(
+            source_kind,
+            SourceKind::Local | SourceKind::Smb | SourceKind::Nfs
+        ),
+        path: r.get(5)?,
+        version_label,
+        quality_score: r.get(7)?,
+        container: r.get(8)?,
+        width,
+        height,
+        resolution,
+        hdr_type: HdrFormat::parse(&hdr_raw),
+        video_codec: r.get(12)?,
+        size_bytes: r.get::<_, i64>(13)?.max(0) as u64,
+        duration_ms: r.get::<_, i64>(14)?.max(0) as u64,
+        bitrate_bps: r.get::<_, Option<i64>>(15)?.map(|v| v.max(0) as u64),
+    })
+}
+
+/// 纯函数版本选择器：从候选列表中按 `prefer_local` 选出综合评分最高的版本。
+pub fn pick_best_version(
+    versions: &[MediaVersionEntry],
+    prefer_local: bool,
+) -> Option<&MediaVersionEntry> {
+    versions.iter().max_by(|a, b| {
+        a.selection_score(prefer_local)
+            .cmp(&b.selection_score(prefer_local))
+            .then_with(|| a.size_bytes.cmp(&b.size_bytes))
+            .then_with(|| b.file_id.cmp(&a.file_id))
+    })
+}
+
+impl Library {
+    /// 列出指定影视条目关联的全部媒体文件版本（按画质与文件大小降序）。
+    pub async fn list_item_versions(&self, item_id: MediaItemId) -> Result<Vec<MediaVersionEntry>> {
+        self.read(move |conn| {
+            let mut stmt = conn
+                .prepare(
+                    "SELECT mif.item_id, mf.id, s.id, s.name, s.kind, mf.path,
+                            mif.version_label, mif.quality_score, mf.container,
+                            mf.width, mf.height, mf.hdr_type, mf.video_codec,
+                            mf.size, mf.duration_ms, mf.bitrate_bps
+                     FROM media_item_file mif
+                     INNER JOIN media_file mf ON mf.id = mif.file_id
+                     INNER JOIN source s ON s.id = mf.source_id
+                     WHERE mif.item_id = ?1
+                     ORDER BY mif.quality_score DESC, mf.size DESC, mf.id ASC",
+                )
+                .db()?;
+            let rows = stmt.query_map(params![item_id.0], map_version_row).db()?;
+            let mut out = Vec::new();
+            for row in rows {
+                out.push(row.db()?);
+            }
+            out.sort_by(|a, b| {
+                b.selection_score(false)
+                    .cmp(&a.selection_score(false))
+                    .then_with(|| b.size_bytes.cmp(&a.size_bytes))
+                    .then_with(|| a.file_id.cmp(&b.file_id))
+            });
+            Ok(out)
+        })
+        .await
+    }
+
+    /// 为指定影视条目智能选出最佳播放版本（`prefer_local` 控制优先本机/局域网直连或画质优先）。
+    pub async fn select_best_version(
+        &self,
+        item_id: MediaItemId,
+        prefer_local: bool,
+    ) -> Result<Option<MediaVersionEntry>> {
+        let versions = self.list_item_versions(item_id).await?;
+        Ok(pick_best_version(&versions, prefer_local).cloned())
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::expect_used, clippy::unwrap_used)]
+mod tests {
+    use super::*;
+    use fira_scanner::filename::parse_video_filename;
+    use fira_scanner::{NfoKind, ParsedNfo, ScannedVideo};
+    use fira_types::{SourceConfig, VideoProbeInfo};
+    use fira_vfs::VfsPath;
+    use std::collections::BTreeMap;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    fn temp_db(tag: &str) -> std::path::PathBuf {
+        static COUNTER: AtomicU64 = AtomicU64::new(0);
+        let n = COUNTER.fetch_add(1, Ordering::Relaxed);
+        let path = std::env::temp_dir().join(format!(
+            "fira_versions_{tag}_{}_{n}.sqlite",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_file(&path);
+        path
+    }
+
+    #[tokio::test]
+    async fn lists_multi_source_versions_and_selects_best_by_locality_or_quality() {
+        let db_path = temp_db("multi");
+        let lib = Library::open(&db_path).expect("open db");
+
+        let local_sid = lib
+            .add_source(SourceConfig {
+                id: None,
+                kind: SourceKind::Local,
+                name: "Local SSD".into(),
+                addresses: vec![r"D:\Media\Movies".into()],
+                root_path: String::new(),
+                credential_ref: None,
+                options: BTreeMap::new(),
+                enabled: true,
+            })
+            .await
+            .expect("local source");
+
+        let smb_sid = lib
+            .add_source(SourceConfig {
+                id: None,
+                kind: SourceKind::Smb,
+                name: "Home NAS".into(),
+                addresses: vec!["smb://192.168.1.10/Media".into()],
+                root_path: String::new(),
+                credential_ref: None,
+                options: BTreeMap::new(),
+                enabled: true,
+            })
+            .await
+            .expect("smb source");
+
+        let jellyfin_sid = lib
+            .add_source(SourceConfig {
+                id: None,
+                kind: SourceKind::Jellyfin,
+                name: "Remote Jellyfin".into(),
+                addresses: vec!["https://media.example.invalid".into()],
+                root_path: String::new(),
+                credential_ref: None,
+                options: BTreeMap::new(),
+                enabled: true,
+            })
+            .await
+            .expect("jellyfin source");
+
+        let shared_nfo = || {
+            Some(ParsedNfo {
+                kind: Some(NfoKind::Movie),
+                title: Some("沙丘".into()),
+                year: Some(2021),
+                tmdb_id: Some(438_631),
+                ..Default::default()
+            })
+        };
+
+        // 1. 本机 1080p SDR 版本
+        lib.ingest_scanned_videos(
+            local_sid,
+            vec![ScannedVideo {
+                path: VfsPath::parse("Dune.2021.1080p.x264.mkv").expect("p1"),
+                size: 6_000_000_000,
+                mtime_ms: 1_700_000_000_000,
+                parsed: parse_video_filename("Dune.2021.1080p.x264.mkv", None),
+                nfo: shared_nfo(),
+                series_nfo: None,
+                probe: Some(VideoProbeInfo {
+                    container: "mkv".into(),
+                    duration_ms: 9_300_000,
+                    video_codec: Some("h264".into()),
+                    width: Some(1920),
+                    height: Some(1080),
+                    hdr: HdrFormat::Sdr,
+                    ..Default::default()
+                }),
+                external_subtitles: vec![],
+                sidecar_poster: None,
+                sidecar_backdrop: None,
+            }],
+        )
+        .await
+        .expect("ingest local");
+
+        // 2. 局域网 SMB 4K HDR10 版本
+        lib.ingest_scanned_videos(
+            smb_sid,
+            vec![ScannedVideo {
+                path: VfsPath::parse("Movies/Dune.2021.2160p.HDR10.mkv").expect("p2"),
+                size: 28_000_000_000,
+                mtime_ms: 1_700_000_000_000,
+                parsed: parse_video_filename("Dune.2021.2160p.HDR10.mkv", Some("Movies")),
+                nfo: shared_nfo(),
+                series_nfo: None,
+                probe: Some(VideoProbeInfo {
+                    container: "mkv".into(),
+                    duration_ms: 9_300_000,
+                    video_codec: Some("hevc".into()),
+                    width: Some(3840),
+                    height: Some(2160),
+                    hdr: HdrFormat::Hdr10,
+                    ..Default::default()
+                }),
+                external_subtitles: vec![],
+                sidecar_poster: None,
+                sidecar_backdrop: None,
+            }],
+        )
+        .await
+        .expect("ingest smb");
+
+        // 3. 远端 Jellyfin 4K 杜比视界版本
+        lib.ingest_scanned_videos(
+            jellyfin_sid,
+            vec![ScannedVideo {
+                path: VfsPath::parse("jellyfin/438631/Dune.2021.2160p.DV.mkv").expect("p3"),
+                size: 42_000_000_000,
+                mtime_ms: 1_700_000_000_000,
+                parsed: parse_video_filename("Dune.2021.2160p.DV.mkv", None),
+                nfo: shared_nfo(),
+                series_nfo: None,
+                probe: Some(VideoProbeInfo {
+                    container: "mkv".into(),
+                    duration_ms: 9_300_000,
+                    video_codec: Some("hevc".into()),
+                    width: Some(3840),
+                    height: Some(2160),
+                    hdr: HdrFormat::DolbyVision,
+                    ..Default::default()
+                }),
+                external_subtitles: vec![],
+                sidecar_poster: None,
+                sidecar_backdrop: None,
+            }],
+        )
+        .await
+        .expect("ingest jellyfin");
+
+        let movies = lib
+            .list_media(Some(fira_types::MediaKind::Movie), 10, 0)
+            .await
+            .expect("list");
+        assert_eq!(movies.len(), 1);
+        let dune_id = movies[0].id;
+
+        let versions = lib.list_item_versions(dune_id).await.expect("versions");
+        assert_eq!(versions.len(), 3);
+        // 默认画质列表按最高画质降序，杜比视界 4K 排在最前
+        assert_eq!(versions[0].source_kind, SourceKind::Jellyfin);
+        assert_eq!(versions[0].hdr_type, HdrFormat::DolbyVision);
+        assert!(!versions[0].is_local);
+
+        // prefer_local = true 时优先本机直读版本
+        let best_local = lib
+            .select_best_version(dune_id, true)
+            .await
+            .expect("best local")
+            .expect("some");
+        assert_eq!(best_local.source_kind, SourceKind::Local);
+        assert!(best_local.is_local);
+        assert!(best_local.is_lan_direct);
+
+        // prefer_local = false 时优先画质最高的 4K DV 版本
+        let best_quality = lib
+            .select_best_version(dune_id, false)
+            .await
+            .expect("best quality")
+            .expect("some");
+        assert_eq!(best_quality.source_kind, SourceKind::Jellyfin);
+        assert_eq!(best_quality.hdr_type, HdrFormat::DolbyVision);
+        assert_eq!(best_quality.resolution.as_deref(), Some("4K"));
+
+        let _ = std::fs::remove_file(&db_path);
+    }
+}

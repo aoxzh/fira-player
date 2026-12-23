@@ -816,4 +816,258 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get pluginsVerified => 'Verified';
+
+  @override
+  String get personTitle => 'Cast & Crew';
+
+  @override
+  String get personRoleActor => 'Actor';
+
+  @override
+  String get personRoleDirector => 'Director';
+
+  @override
+  String get personRoleWriter => 'Writer';
+
+  @override
+  String get personRoleProducer => 'Producer';
+
+  @override
+  String get personRoleCrew => 'Crew';
+
+  @override
+  String get personBiography => 'Biography';
+
+  @override
+  String get personFilmography => 'In Your Library';
+
+  @override
+  String personKnownForCount(int count) {
+    return '$count titles in library';
+  }
+
+  @override
+  String get personEmptyCredits => 'No matching titles found in your library';
+
+  @override
+  String get personFilterAll => 'All';
+
+  @override
+  String get personFilterMovies => 'Movies';
+
+  @override
+  String get personFilterSeries => 'Series';
+
+  @override
+  String get personWatchedBadge => 'Watched';
+
+  @override
+  String personAsCharacter(String character) {
+    return 'as $character';
+  }
+
+  @override
+  String get externalPlayerTitle => 'External Player';
+
+  @override
+  String get externalPlayerOpenWith => 'Open in External Player';
+
+  @override
+  String get externalPlayerNote =>
+      'Hand off the local file or 127.0.0.1 Range proxy URL directly to a desktop or mobile player.';
+
+  @override
+  String get externalPlayerNoneDetected =>
+      'No supported external players detected';
+
+  @override
+  String get externalPlayerCustomPath => 'Custom executable path';
+
+  @override
+  String get externalPlayerLaunchFailed => 'Failed to launch external player';
+
+  @override
+  String externalPlayerLaunched(String player) {
+    return 'Opened in $player';
+  }
+
+  @override
+  String get tvModeTitle => 'TV 10-Foot Mode';
+
+  @override
+  String get tvModeNote =>
+      'Switch to a 10-foot left icon rail and D-Pad focus highlights for living-room screens.';
+
+  @override
+  String get tvModeAuto => 'Auto Detect';
+
+  @override
+  String get tvModeEnabled => 'Force TV Mode';
+
+  @override
+  String get skipIntroButton => 'Skip Intro';
+
+  @override
+  String get skipOutroButton => 'Skip Credits';
+
+  @override
+  String get skipIntroAutoToggle => 'Auto-skip intro & credits';
+
+  @override
+  String get skipIntroMarkCurrent => 'Mark current segment as Intro';
+
+  @override
+  String get aiSubtitleTitle => 'AI Bilingual Subtitles';
+
+  @override
+  String get aiSubtitleNote =>
+      'Translate SRT / ASS / VTT tracks into bilingual subtitles using local HY-MT or an OpenAI-compatible endpoint, cached in SQLite.';
+
+  @override
+  String get aiSubtitleTranslateNow => 'Translate Subtitles';
+
+  @override
+  String get aiSubtitleTranslating => 'Translating subtitles…';
+
+  @override
+  String get aiSubtitleTargetLang => 'Target language';
+
+  @override
+  String get nfoWritebackTitle => 'NFO & Artwork Writeback';
+
+  @override
+  String get nfoWritebackNote =>
+      'Optionally write Kodi / Jellyfin compatible .nfo files and sidecar posters back to your media folder.';
+
+  @override
+  String get nfoWritebackEnable => 'Enable NFO sidecar writeback';
+
+  @override
+  String get nfoWritebackRun => 'Write NFO Now';
+
+  @override
+  String get firaNodeTitle => 'Fira Node (Optional Server)';
+
+  @override
+  String get firaNodeNote =>
+      'Connect an optional headless fira-node for 24/7 background indexing, hardware HLS transcoding, and remote sync.';
+
+  @override
+  String get firaNodeUrlLabel => 'Fira Node URL';
+
+  @override
+  String get firaNodeConnected => 'Node connected';
+
+  @override
+  String get firaNodeDisconnected => 'Not connected';
+
+  @override
+  String get navAnime => 'Anime';
+
+  @override
+  String get animeHubTitle => 'Online Anime';
+
+  @override
+  String get animeHubSubtitle =>
+      'Watch via user-imported Kazumi JSON rules with zero local media sources.';
+
+  @override
+  String get animeSearchHint => 'Search anime across enabled Kazumi rules…';
+
+  @override
+  String get animeManageRules => 'Kazumi Rules';
+
+  @override
+  String get animeImportRulesCta => 'Import Kazumi Rules';
+
+  @override
+  String get animeEmptyRulesTitle => 'No Kazumi Rules Imported Yet';
+
+  @override
+  String get animeEmptyRulesBody =>
+      'Fira Player ships zero third-party anime site rules. Paste a Kazumi JSON rule, load a local .json file, or enter a rule repository index.json URL to begin.';
+
+  @override
+  String get animeScheduleTitle => 'Airing Schedule';
+
+  @override
+  String get animeFavoritesTitle => 'Tracked & Recent';
+
+  @override
+  String get animeSearchResults => 'Search Results';
+
+  @override
+  String get animeNoSearchResults => 'No matches found across enabled rules';
+
+  @override
+  String animeRouteLabel(int index) {
+    return 'Source $index';
+  }
+
+  @override
+  String get animeTrackFavorite => 'Track Anime';
+
+  @override
+  String get animeTrackedBadge => 'Tracked';
+
+  @override
+  String get animeResolvingStream => 'Resolving stream…';
+
+  @override
+  String get animeStreamFailed =>
+      'No direct video stream found on episode page';
+
+  @override
+  String get animeRulePasteJson => 'Paste JSON';
+
+  @override
+  String get animeRuleImportFile => 'Import .json File';
+
+  @override
+  String get animeRuleImportUrl => 'Import Repo / URL';
+
+  @override
+  String get animeRuleTestSearch => 'Test';
+
+  @override
+  String get animeRuleDisclaimer =>
+      'Compliance Notice: Users are solely responsible for any third-party Kazumi rules they import. No unofficial anime sources are bundled.';
+
+  @override
+  String get animeTryPublicDomain => 'Try Public-Domain Sample';
+
+  @override
+  String get updaterDownloadInstallApk => 'Download & Install APK';
+
+  @override
+  String get updaterDownloadGithub => 'Download on GitHub';
+
+  @override
+  String get updaterSkipVersion => 'Skip This Version';
+
+  @override
+  String get updaterRemindLater => 'Remind Later';
+
+  @override
+  String get updaterPrerelease => 'Pre-release';
+
+  @override
+  String get updaterStable => 'Stable';
+
+  @override
+  String get updaterDownloading => 'Downloading update…';
+
+  @override
+  String get updaterVerifyingSha256 => 'Verifying SHA-256 checksum…';
+
+  @override
+  String get updaterInstallPermissionPrompt =>
+      'Allow installing apps from this source in Android Settings, then tap install again.';
+
+  @override
+  String get updaterLaunchingInstaller => 'Launching system installer…';
+
+  @override
+  String get updaterNoNotes =>
+      'See the GitHub release page for the full changelog.';
 }

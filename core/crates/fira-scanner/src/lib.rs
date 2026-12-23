@@ -5,11 +5,26 @@
 //! Fira Player 影视扫描器：目录遍历、视频与外挂字幕/NFO/侧车海报匹配。
 
 pub mod filename;
+pub mod intro_detect;
 pub mod nfo;
+pub mod nfo_writer;
 pub mod shared_index;
 
+pub use intro_detect::{
+    classify_chapter_title, detect_intro_segments, detect_intro_segments_from_tuples,
+    normalize_media_segments, propagate_season_segment, IntroSegment, IntroSegmentKind,
+    MediaSegmentPayload, MediaSegmentsResponse, PropagatedIntroSegment, SeasonEpisodeSpec,
+    SOURCE_CHAPTER, SOURCE_EMBY, SOURCE_JELLYFIN, SOURCE_MANUAL, SOURCE_SEASON_PROPAGATED,
+};
+pub use nfo::{parse_nfo, NfoKind, ParsedNfo};
+pub use nfo_writer::{
+    escape_xml_attr, escape_xml_text, nfo_filename_for_video, render_episode_nfo,
+    render_movie_nfo, render_nfo, render_season_nfo, render_tvshow_nfo, write_nfo_atomic,
+    write_nfo_vfs, NfoActor, NfoArtwork, NfoDocument, NfoRating, NfoWriteOutcome,
+    MOVIE_NFO_FILENAME, SEASON_NFO_FILENAME, TVSHOW_NFO_FILENAME, XML_DECLARATION,
+};
+
 use crate::filename::{parse_video_filename, ParsedFilename};
-use crate::nfo::{parse_nfo, ParsedNfo};
 use crate::shared_index::ShardEntry;
 use fira_types::{MediaStreamInfo, Result, StreamKind, VideoProbeInfo};
 use fira_vfs::{EntryKind, Vfs, VfsPath};

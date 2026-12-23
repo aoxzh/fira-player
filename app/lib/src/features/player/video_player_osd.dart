@@ -1,0 +1,692 @@
+// 播放器顶部/底部 OSD 控制栏（含进度条章节刻度 PLY-09）、音轨/字幕/章节抽屉与辅助浮层。
+// 全部颜色严格来自 tokens.dart（零硬编码十六进制色值）。
+
+import 'package:material_ui/material_ui.dart';
+import 'package:media_kit/media_kit.dart';
+
+import '../../bridge/fira_core_service.dart';
+import '../../l10n/generated/app_localizations.dart';
+import '../../theme/theme.dart';
+import '../../widgets/tech_badge.dart';
+import 'intro_skip_overlay.dart';
+import 'player_engine.dart';
+import 'player_features.dart';
+import 'player_pro_controls.dart';
+import 'video_player_hud.dart';
+
+export 'intro_skip_overlay.dart';
+export 'player_track_modals.dart';
+
+class VideoPlayerTopBar extends StatelessWidget {
+  const VideoPlayerTopBar({
+    super.key,
+    required this.target,
+    required this.hasChapters,
+    required this.showStatsHud,
+    this.danmakuEnabled = false,
+    this.proControlsActive = false,
+    this.showMiniWindowToggle = false,
+    this.isMiniWindow = false,
+    required this.onBack,
+    required this.onOpenChapters,
+    required this.onOpenDanmaku,
+    required this.onCaptureScreenshot,
+    this.onOpenProControls,
+    this.onToggleMiniWindow,
+    required this.onOpenEngineSettings,
+    required this.onOpenCast,
+    required this.onToggleStatsHud,
+    required this.onToggleLock,
+  });
+
+  final FiraPlaybackTarget target;
+  final bool hasChapters;
+  final bool showStatsHud;
+  final bool danmakuEnabled;
+  final bool proControlsActive;
+  final bool showMiniWindowToggle;
+  final bool isMiniWindow;
+  final VoidCallback onBack;
+  final VoidCallback onOpenChapters;
+  final VoidCallback onOpenDanmaku;
+  final VoidCallback onCaptureScreenshot;
+  final VoidCallback? onOpenProControls;
+  final VoidCallback? onToggleMiniWindow;
+  final VoidCallback onOpenEngineSettings;
+  final VoidCallback onOpenCast;
+  final VoidCallback onToggleStatsHud;
+  final VoidCallback onToggleLock;
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context);
+    final zh = Localizations.localeOf(context).languageCode.startsWith('zh');
+    return Container(
+      padding: EdgeInsets.fromLTRB(
+        FiraSpacing.lg,
+        MediaQuery.paddingOf(context).top + FiraSpacing.sm,
+        FiraSpacing.lg,
+        FiraSpacing.lg,
+      ),
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [
+            FiraPalette.oledBackground.withValues(alpha: 0.8),
+            Colors.transparent,
+          ],
+        ),
+      ),
+      child: Row(
+        children: [
+          IconButton(
+            tooltip: l10n.playerBack,
+            onPressed: onBack,
+            icon: const Icon(Icons.arrow_back_rounded, color: Colors.white),
+          ),
+          const SizedBox(width: FiraSpacing.sm),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  target.title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontSize: 17,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                if (target.subtitle != null)
+                  Text(
+                    target.subtitle!,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(color: Colors.white70, fontSize: 12),
+                  ),
+              ],
+            ),
+          ),
+          TechBadge(
+            label: target.viaProxy
+                ? l10n.playerProxyBadge
+                : l10n.playerDirectBadge,
+            tone: target.viaProxy ? TechBadgeTone.cyan : TechBadgeTone.gold,
+          ),
+          const SizedBox(width: FiraSpacing.xs),
+          if (hasChapters)
+            IconButton(
+              tooltip: zh ? '章节导航' : 'Chapters',
+              onPressed: onOpenChapters,
+              icon: const Icon(Icons.bookmarks_outlined, color: Colors.white),
+            ),
+          IconButton(
+            tooltip: zh ? '弹幕 (D)' : 'Danmaku (D)',
+            onPressed: onOpenDanmaku,
+            icon: Icon(
+              Icons.comment_outlined,
+              color: danmakuEnabled ? FiraPalette.darkFlameGold : Colors.white,
+            ),
+          ),
+          IconButton(
+            tooltip: zh ? '截图 (F12)' : 'Screenshot (F12)',
+            onPressed: onCaptureScreenshot,
+            icon: const Icon(Icons.photo_camera_outlined, color: Colors.white),
+          ),
+          if (onOpenProControls != null)
+            IconButton(
+              tooltip: zh ? 'A-B 复读 / 旋转 / 音频增益' : 'Pro Controls (A-B / Rotate / DRC)',
+              onPressed: onOpenProControls,
+              icon: Icon(
+                Icons.auto_fix_high_rounded,
+                color: proControlsActive
+                    ? FiraPalette.darkFlameGold
+                    : Colors.white,
+              ),
+            ),
+          if (showMiniWindowToggle && onToggleMiniWindow != null)
+            IconButton(
+              tooltip: zh ? '置顶小窗' : 'Always-on-Top Mini Window',
+              onPressed: onToggleMiniWindow,
+              icon: Icon(
+                Icons.picture_in_picture_alt_rounded,
+                color: isMiniWindow ? FiraPalette.darkCinemaCyan : Colors.white,
+              ),
+            ),
+          IconButton(
+            tooltip: zh ? '4K HDR / Anime4K 与解码设置' : 'Video, HDR & Shaders',
+            onPressed: onOpenEngineSettings,
+            icon: const Icon(Icons.tune_rounded, color: Colors.white),
+          ),
+          IconButton(
+            tooltip: l10n.castTitle,
+            onPressed: onOpenCast,
+            icon: const Icon(Icons.cast_rounded, color: Colors.white),
+          ),
+          IconButton(
+            tooltip: zh ? '媒体信息 HUD (I / Tab)' : 'Media Stats HUD (I / Tab)',
+            onPressed: onToggleStatsHud,
+            icon: Icon(
+              Icons.query_stats_rounded,
+              color: showStatsHud ? FiraPalette.darkCinemaCyan : Colors.white,
+            ),
+          ),
+          IconButton(
+            tooltip: zh ? '锁定屏幕 (L)' : 'Lock Screen (L)',
+            onPressed: onToggleLock,
+            icon: const Icon(Icons.lock_outline_rounded, color: Colors.white),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// 带章节刻度点（PLY-09）的进度滑块。
+class ChapterSeekbarTrack extends StatelessWidget {
+  const ChapterSeekbarTrack({
+    super.key,
+    required this.valueMs,
+    required this.bufferMs,
+    required this.maxMs,
+    required this.chapters,
+    required this.activeColor,
+    required this.onChangeStart,
+    required this.onChanged,
+    required this.onChangeEnd,
+  });
+
+  final double valueMs;
+  final double bufferMs;
+  final double maxMs;
+  final List<FiraPlayerChapter> chapters;
+  final Color activeColor;
+  final VoidCallback onChangeStart;
+  final ValueChanged<double> onChanged;
+  final ValueChanged<double> onChangeEnd;
+
+  @override
+  Widget build(BuildContext context) {
+    return Stack(
+      alignment: Alignment.center,
+      children: [
+        Slider(
+          value: valueMs,
+          secondaryTrackValue: bufferMs,
+          max: maxMs,
+          activeColor: activeColor,
+          secondaryActiveColor: Colors.white38,
+          inactiveColor: Colors.white24,
+          onChangeStart: (_) => onChangeStart(),
+          onChanged: onChanged,
+          onChangeEnd: onChangeEnd,
+        ),
+        if (chapters.isNotEmpty && maxMs > 0)
+          Positioned.fill(
+            child: IgnorePointer(
+              child: CustomPaint(
+                painter: _ChapterTicksPainter(
+                  chapters: chapters,
+                  maxMs: maxMs,
+                  tickColor: FiraPalette.darkFlameGold,
+                ),
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+}
+
+class _ChapterTicksPainter extends CustomPainter {
+  const _ChapterTicksPainter({
+    required this.chapters,
+    required this.maxMs,
+    required this.tickColor,
+  });
+
+  final List<FiraPlayerChapter> chapters;
+  final double maxMs;
+  final Color tickColor;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    // Flutter Material Slider 默认左右轨道内边距约 24dp。
+    const horizontalInset = 24.0;
+    final trackWidth = size.width - horizontalInset * 2;
+    if (trackWidth <= 0 || maxMs <= 0) return;
+
+    final paint = Paint()
+      ..color = tickColor.withValues(alpha: 0.9)
+      ..strokeWidth = 2.0
+      ..strokeCap = StrokeCap.round;
+    final centerY = size.height / 2;
+
+    for (final ch in chapters) {
+      final ms = ch.start.inMilliseconds;
+      if (ms <= 0 || ms >= maxMs) continue;
+      final fraction = (ms / maxMs).clamp(0.0, 1.0);
+      final x = horizontalInset + trackWidth * fraction;
+      canvas.drawLine(
+        Offset(x, centerY - 5),
+        Offset(x, centerY + 5),
+        paint,
+      );
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _ChapterTicksPainter oldDelegate) =>
+      oldDelegate.chapters != chapters ||
+      oldDelegate.maxMs != maxMs ||
+      oldDelegate.tickColor != tickColor;
+}
+
+class VideoPlayerBottomBar extends StatelessWidget {
+  const VideoPlayerBottomBar({
+    super.key,
+    required this.timelineListenable,
+    required this.positionVN,
+    required this.durationVN,
+    required this.bufferVN,
+    required this.scrubPreviewPos,
+    required this.sliderDragMs,
+    required this.playing,
+    required this.volume,
+    required this.speed,
+    required this.speedSteps,
+    this.chapters = const [],
+    this.hasPreviousEpisode = false,
+    this.hasNextEpisode = false,
+    this.onPreviousEpisode,
+    this.onNextEpisode,
+    required this.onSliderStart,
+    required this.onSliderChange,
+    required this.onSliderEnd,
+    required this.onSeekRelative,
+    required this.onPlayOrPause,
+    required this.onToggleMute,
+    required this.onSelectSpeed,
+    required this.onOpenAudioTracks,
+    required this.onOpenSubtitleTracks,
+  });
+
+  final Listenable timelineListenable;
+  final ValueNotifier<Duration> positionVN;
+  final ValueNotifier<Duration> durationVN;
+  final ValueNotifier<Duration> bufferVN;
+  final Duration? scrubPreviewPos;
+  final double? sliderDragMs;
+  final bool playing;
+  final double volume;
+  final double speed;
+  final List<double> speedSteps;
+  final List<FiraPlayerChapter> chapters;
+  final bool hasPreviousEpisode;
+  final bool hasNextEpisode;
+  final VoidCallback? onPreviousEpisode;
+  final VoidCallback? onNextEpisode;
+  final VoidCallback onSliderStart;
+  final ValueChanged<double> onSliderChange;
+  final ValueChanged<double> onSliderEnd;
+  final ValueChanged<Duration> onSeekRelative;
+  final VoidCallback onPlayOrPause;
+  final VoidCallback onToggleMute;
+  final ValueChanged<double> onSelectSpeed;
+  final VoidCallback onOpenAudioTracks;
+  final VoidCallback onOpenSubtitleTracks;
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context);
+    final colors = context.firaColors;
+
+    return Container(
+      padding: EdgeInsets.fromLTRB(
+        FiraSpacing.lg,
+        FiraSpacing.xl,
+        FiraSpacing.lg,
+        MediaQuery.paddingOf(context).bottom + FiraSpacing.md,
+      ),
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.bottomCenter,
+          end: Alignment.topCenter,
+          colors: [
+            FiraPalette.oledBackground.withValues(alpha: 0.85),
+            Colors.transparent,
+          ],
+        ),
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          AnimatedBuilder(
+            animation: timelineListenable,
+            builder: (_, _) {
+              final dur = durationVN.value;
+              final totalMs = dur.inMilliseconds.clamp(1, 1 << 40);
+              final livePos = scrubPreviewPos ??
+                  (sliderDragMs != null
+                      ? Duration(milliseconds: sliderDragMs!.round())
+                      : positionVN.value);
+              final posMs = livePos.inMilliseconds.clamp(0, totalMs);
+              final bufMs = bufferVN.value.inMilliseconds.clamp(0, totalMs);
+              return Row(
+                children: [
+                  Text(
+                    formatPlayerDuration(livePos),
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 12,
+                      fontFeatures: [FontFeature.tabularFigures()],
+                    ),
+                  ),
+                  Expanded(
+                    child: ChapterSeekbarTrack(
+                      valueMs: posMs.toDouble(),
+                      bufferMs: bufMs.toDouble(),
+                      maxMs: totalMs.toDouble(),
+                      chapters: chapters,
+                      activeColor: colors.accent,
+                      onChangeStart: onSliderStart,
+                      onChanged: onSliderChange,
+                      onChangeEnd: onSliderEnd,
+                    ),
+                  ),
+                  Text(
+                    formatPlayerDuration(dur),
+                    style: const TextStyle(
+                      color: Colors.white70,
+                      fontSize: 12,
+                      fontFeatures: [FontFeature.tabularFigures()],
+                    ),
+                  ),
+                ],
+              );
+            },
+          ),
+          Row(
+            children: [
+              if (hasPreviousEpisode && onPreviousEpisode != null)
+                IconButton(
+                  tooltip: 'Previous',
+                  onPressed: onPreviousEpisode,
+                  icon: const Icon(
+                    Icons.skip_previous_rounded,
+                    color: Colors.white,
+                  ),
+                ),
+              IconButton(
+                onPressed: () => onSeekRelative(const Duration(seconds: -10)),
+                icon: const Icon(Icons.replay_10_rounded, color: Colors.white),
+              ),
+              IconButton(
+                iconSize: 36,
+                onPressed: onPlayOrPause,
+                icon: Icon(
+                  playing
+                      ? Icons.pause_circle_filled_rounded
+                      : Icons.play_circle_filled_rounded,
+                  color: colors.accent,
+                ),
+              ),
+              IconButton(
+                onPressed: () => onSeekRelative(const Duration(seconds: 10)),
+                icon: const Icon(Icons.forward_10_rounded, color: Colors.white),
+              ),
+              if (hasNextEpisode && onNextEpisode != null)
+                IconButton(
+                  tooltip: 'Next',
+                  onPressed: onNextEpisode,
+                  icon: const Icon(Icons.skip_next_rounded, color: Colors.white),
+                ),
+              IconButton(
+                onPressed: onToggleMute,
+                icon: Icon(
+                  volume <= 0
+                      ? Icons.volume_off_rounded
+                      : Icons.volume_up_rounded,
+                  color: Colors.white,
+                ),
+              ),
+              const Spacer(),
+              PopupMenuButton<double>(
+                tooltip: l10n.playerSpeed,
+                onSelected: onSelectSpeed,
+                itemBuilder: (_) => speedSteps
+                    .map(
+                      (s) =>
+                          PopupMenuItem<double>(value: s, child: Text('${s}x')),
+                    )
+                    .toList(),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: FiraSpacing.sm,
+                    vertical: FiraSpacing.xs,
+                  ),
+                  child: Text(
+                    '${speed}x',
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+              ),
+              IconButton(
+                tooltip: l10n.playerAudio,
+                onPressed: onOpenAudioTracks,
+                icon: const Icon(Icons.audiotrack_rounded, color: Colors.white),
+              ),
+              IconButton(
+                tooltip: l10n.playerSubtitles,
+                onPressed: onOpenSubtitleTracks,
+                icon: const Icon(Icons.subtitles_rounded, color: Colors.white),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// 播放器叠加层集合（缓冲、OP/ED 跳过、A-B 徽标、连播倒计时、Stats HUD、倍速/手势/锁屏提示）。
+class VideoPlayerAuxOverlays extends StatelessWidget {
+  const VideoPlayerAuxOverlays({
+    super.key,
+    required this.topPad,
+    required this.target,
+    required this.bufferingVN,
+    required this.positionVN,
+    required this.durationVN,
+    required this.bufferVN,
+    required this.timelineListenable,
+    required this.telemetryVN,
+    required this.locked,
+    required this.showLockHint,
+    required this.showStatsHud,
+    required this.speedBoostActive,
+    required this.boostSpeed,
+    required this.speed,
+    required this.volume,
+    required this.brightness,
+    required this.videoWidth,
+    required this.videoHeight,
+    required this.videoParams,
+    required this.activeTrack,
+    required this.skipSegments,
+    required this.queue,
+    required this.autoNextSecondsLeft,
+    required this.dragMode,
+    required this.seekOrigin,
+    required this.scrubPreviewPos,
+    required this.transientFeedback,
+    required this.onSkipTo,
+    required this.onPlayNextEpisode,
+    required this.onCancelAutoNext,
+    required this.onToggleStatsHud,
+    required this.onUnlockScreen,
+    this.showOsd = false,
+    this.autoSkipIntro = false,
+    this.onMarkIntroHere,
+    this.abRepeat = const PlayerAbRepeatState(),
+    this.onClearAbRepeat,
+  });
+
+  final double topPad;
+  final FiraPlaybackTarget target;
+  final ValueNotifier<bool> bufferingVN;
+  final ValueNotifier<Duration> positionVN;
+  final ValueNotifier<Duration> durationVN;
+  final ValueNotifier<Duration> bufferVN;
+  final Listenable timelineListenable;
+  final ValueNotifier<FiraLivePlaybackTelemetry> telemetryVN;
+  final bool locked;
+  final bool showLockHint;
+  final bool showStatsHud;
+  final bool speedBoostActive;
+  final double boostSpeed;
+  final double speed;
+  final double volume;
+  final double brightness;
+  final int? videoWidth;
+  final int? videoHeight;
+  final VideoParams videoParams;
+  final Track activeTrack;
+  final List<FiraSkipSegment> skipSegments;
+  final FiraPlaybackQueue? queue;
+  final int? autoNextSecondsLeft;
+  final FiraDragGestureMode dragMode;
+  final Duration seekOrigin;
+  final Duration? scrubPreviewPos;
+  final FiraTransientFeedback? transientFeedback;
+  final ValueChanged<Duration> onSkipTo;
+  final VoidCallback? onPlayNextEpisode;
+  final VoidCallback onCancelAutoNext;
+  final VoidCallback onToggleStatsHud;
+  final VoidCallback onUnlockScreen;
+  final bool showOsd;
+  final bool autoSkipIntro;
+  final VoidCallback? onMarkIntroHere;
+  final PlayerAbRepeatState abRepeat;
+  final VoidCallback? onClearAbRepeat;
+
+  @override
+  Widget build(BuildContext context) {
+    final centerPill = buildPlayerCenterFeedbackPill(
+      dragMode: dragMode,
+      brightness: brightness,
+      volume: volume,
+      seekOrigin: seekOrigin,
+      scrubPreviewPos: scrubPreviewPos,
+      transientFeedback: transientFeedback,
+    );
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        ValueListenableBuilder<bool>(
+          valueListenable: bufferingVN,
+          builder: (_, buffering, _) => buffering
+              ? const IgnorePointer(
+                  child: Center(
+                    child: CircularProgressIndicator(
+                      strokeWidth: 3,
+                      color: FiraPalette.darkAccent,
+                    ),
+                  ),
+                )
+              : const SizedBox.shrink(),
+        ),
+        if (abRepeat.hasA && onClearAbRepeat != null && !locked)
+          Positioned(
+            top: topPad + 68,
+            right: FiraSpacing.lg,
+            child: AbRepeatBadgePill(
+              state: abRepeat,
+              onClear: onClearAbRepeat!,
+            ),
+          ),
+        if (!locked &&
+            (skipSegments.isNotEmpty || (showOsd && onMarkIntroHere != null)))
+          Positioned(
+            right: FiraSpacing.xl,
+            bottom: 112,
+            child: IntroSkipOverlay(
+              positionListenable: positionVN,
+              skipSegments: skipSegments,
+              hasNextEpisode: queue?.hasNext ?? false,
+              autoSkipEnabled: autoSkipIntro,
+              showMarkIntroAction: showOsd,
+              onSkipTo: onSkipTo,
+              onNextEpisode: onPlayNextEpisode,
+              onMarkIntroHere: onMarkIntroHere,
+            ),
+          ),
+        if (autoNextSecondsLeft != null && queue?.nextItem != null)
+          Positioned(
+            right: FiraSpacing.xl,
+            bottom: 112,
+            child: NextEpisodeCountdownCard(
+              nextTitle: queue!.nextItem!.title,
+              secondsLeft: autoNextSecondsLeft!,
+              onPlayNow: onPlayNextEpisode ?? () {},
+              onCancel: onCancelAutoNext,
+            ),
+          ),
+        if (showStatsHud)
+          Positioned(
+            top: topPad + 68,
+            left: FiraSpacing.lg,
+            child: AnimatedBuilder(
+              animation: Listenable.merge([timelineListenable, telemetryVN]),
+              builder: (_, _) => VideoPlayerStatsHud(
+                viaProxy: target.viaProxy,
+                container: target.container,
+                fileSizeBytes: target.sizeBytes,
+                videoWidth: videoWidth,
+                videoHeight: videoHeight,
+                videoParams: videoParams,
+                activeTrack: activeTrack,
+                telemetry: telemetryVN.value,
+                speed: speedBoostActive ? boostSpeed : speed,
+                volume: volume,
+                position: positionVN.value,
+                duration: durationVN.value,
+                buffer: bufferVN.value,
+                onClose: onToggleStatsHud,
+              ),
+            ),
+          ),
+        if (speedBoostActive)
+          Positioned(
+            top: topPad + FiraSpacing.xl,
+            left: 0,
+            right: 0,
+            child: IgnorePointer(
+              child: Center(
+                child: GestureOverlayPill(
+                  icon: Icons.bolt_rounded,
+                  label: '${boostSpeed.toStringAsFixed(1)}×',
+                  accentColor: FiraPalette.darkFlameGold,
+                  compact: true,
+                ),
+              ),
+            ),
+          ),
+        if (centerPill != null) IgnorePointer(child: Center(child: centerPill)),
+        if (locked && showLockHint)
+          Positioned(
+            left: FiraSpacing.lg,
+            top: 0,
+            bottom: 0,
+            child: Center(child: ScreenUnlockPill(onUnlock: onUnlockScreen)),
+          ),
+      ],
+    );
+  }
+}

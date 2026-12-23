@@ -12,7 +12,9 @@ crate-type = ["cdylib", "staticlib", "rlib"]
 
 [dependencies]
 fira-core.workspace = true
+fira-enrich.workspace = true
 fira-library.workspace = true
+fira-scanner.workspace = true
 fira-types.workspace = true
 base64.workspace = true
 flutter_rust_bridge = "=2.13.0"

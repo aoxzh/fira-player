@@ -14,8 +14,12 @@ import '../cast/connect_settings_card.dart';
 import '../cast/dlna_receiver_card.dart';
 import '../library/enrich_review_sheet.dart';
 import '../plugins/plugins_page.dart';
+import 'app_update_dialog.dart';
+import 'app_updater.dart';
 import 'desktop_tray_card.dart';
+import 'playback_engine_card.dart';
 import 'sync_settings_card.dart';
+import 'tv_external_player_card.dart';
 
 class SettingsPage extends ConsumerWidget {
   const SettingsPage({super.key});
@@ -86,6 +90,31 @@ class SettingsPage extends ConsumerWidget {
           ),
         ),
       );
+    }
+  }
+
+  Future<void> _checkAppUpdateManual(BuildContext context) async {
+    final l10n = AppLocalizations.of(context);
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    messenger?.showSnackBar(SnackBar(content: Text(l10n.updaterChecking)));
+    final res = await checkForFiraUpdate();
+    if (!context.mounted) return;
+    messenger?.hideCurrentSnackBar();
+    switch (res) {
+      case AppUpdateAvailable(:final info):
+        await showAppUpdateDialog(
+          context,
+          info: info,
+          allowSkipVersion: false,
+        );
+      case AppUpdateUpToDate(:final currentVersion):
+        messenger?.showSnackBar(
+          SnackBar(
+            content: Text('${l10n.updaterUpToDate} (v$currentVersion)'),
+          ),
+        );
+      case AppUpdateError(:final message):
+        messenger?.showSnackBar(SnackBar(content: Text(message)));
     }
   }
 
@@ -163,12 +192,25 @@ class SettingsPage extends ConsumerWidget {
                             label: 'LGPL LIBMPV',
                             tone: TechBadgeTone.cyan,
                           ),
+                          const TechBadge(
+                            label: 'v$kFiraAppVersion',
+                            tone: TechBadgeTone.neutral,
+                          ),
                           if (core.proxyPort != null)
                             TechBadge(
                               label: 'PROXY 127.0.0.1:${core.proxyPort}',
                               tone: TechBadgeTone.gold,
                             ),
                         ],
+                      ),
+                      const SizedBox(height: FiraSpacing.sm),
+                      OutlinedButton.icon(
+                        onPressed: () => _checkAppUpdateManual(context),
+                        icon: const Icon(
+                          Icons.system_update_alt_rounded,
+                          size: 16,
+                        ),
+                        label: Text(l10n.updaterCheck),
                       ),
                     ],
                   ),
@@ -247,7 +289,7 @@ class SettingsPage extends ConsumerWidget {
                   children: [
                     for (final entry in const [
                       (Locale('zh'), '简体中文'),
-                      (Locale('zh', 'TW'), '繁體中文'),
+                      (kTraditionalChineseLocale, '繁體中文'),
                       (Locale('en'), 'English'),
                       (Locale('ja'), '日本語'),
                     ])
@@ -255,7 +297,9 @@ class SettingsPage extends ConsumerWidget {
                         label: Text(entry.$2),
                         selected:
                             locale.languageCode == entry.$1.languageCode &&
-                            locale.countryCode == entry.$1.countryCode,
+                            (locale.scriptCode == entry.$1.scriptCode ||
+                                (entry.$1.scriptCode == 'Hant' &&
+                                    locale.countryCode == 'TW')),
                         onSelected: (_) =>
                             ref.read(localeProvider.notifier).set(entry.$1),
                       ),
@@ -421,6 +465,14 @@ class SettingsPage extends ConsumerWidget {
 
         // 桌面托盘与 GitHub Releases 应用更新检查
         const DesktopProductivityCard(),
+        const SizedBox(height: FiraSpacing.md),
+
+        // TV 10-Foot 遥控模式与外部播放器逃生舱（PLY-12）
+        const TvAndExternalPlayerSettingsCard(),
+        const SizedBox(height: FiraSpacing.md),
+
+        // 播放引擎与 4K HDR / 硬解调优
+        const PlaybackEngineSettingsCard(),
         const SizedBox(height: FiraSpacing.md),
 
         // 播放引擎说明

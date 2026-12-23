@@ -1,0 +1,17 @@
+# Build context exclusions for docker/Dockerfile (built from repository root).
+.git
+.github
+.vscode
+.idea
+app/
+design/
+private/
+tools/
+core/target/
+core/bins/fira-node/target/
+**/target/
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+*.log
+docker/fira-data/

@@ -7,6 +7,7 @@
 //!   64 字节签名（base64）；
 //! - 更新检查（[`is_newer_semver`] / [`find_available_updates`]）：比对已安装插件与社区目录清单。
 
+use crate::manifest::{PluginKind, RuntimeKind};
 use base64::Engine as _;
 use fira_types::{ErrorCode, FiraError, Result};
 use ring::signature::{UnparsedPublicKey, ED25519};
@@ -89,8 +90,14 @@ pub struct CatalogPluginEntry {
     pub id: String,
     /// 最新版本号（SemVer）。
     pub version: String,
-    /// 打包下载链接（`.zip`）。
+    /// 打包下载链接（`.zip` 或规则 `.json`）。
     pub download_url: String,
+    /// 插件声明的类型分类（用于应用商店分发渠道合规过滤）。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub kinds: Vec<PluginKind>,
+    /// 插件运行时类型（`rule` / `js` / `wasm` / `none`）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub runtime: Option<RuntimeKind>,
     /// 可选 SHA-256 校验和。
     #[serde(default)]
     pub sha256: Option<String>,
@@ -236,6 +243,8 @@ mod tests {
                 id: "dev.lekis.a".into(),
                 version: "1.1.0".into(),
                 download_url: "https://example.com/a-1.1.0.zip".into(),
+                kinds: vec![PluginKind::Metadata],
+                runtime: Some(RuntimeKind::Js),
                 sha256: None,
                 signature: None,
                 changelog: Some("fixes".into()),
@@ -244,6 +253,8 @@ mod tests {
                 id: "dev.lekis.b".into(),
                 version: "2.1.0".into(),
                 download_url: "https://example.com/b-2.1.0.zip".into(),
+                kinds: vec![PluginKind::Subtitle],
+                runtime: Some(RuntimeKind::Wasm),
                 sha256: None,
                 signature: None,
                 changelog: None,

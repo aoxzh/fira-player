@@ -98,6 +98,7 @@ abstract class AppLocalizations {
     Locale('en'),
     Locale('ja'),
     Locale('zh'),
+    Locale.fromSubtags(languageCode: 'zh', scriptCode: 'Hant'),
     Locale('zh', 'TW'),
   ];
 
@@ -1678,6 +1679,474 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Verified'**
   String get pluginsVerified;
+
+  /// No description provided for @personTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Cast & Crew'**
+  String get personTitle;
+
+  /// No description provided for @personRoleActor.
+  ///
+  /// In en, this message translates to:
+  /// **'Actor'**
+  String get personRoleActor;
+
+  /// No description provided for @personRoleDirector.
+  ///
+  /// In en, this message translates to:
+  /// **'Director'**
+  String get personRoleDirector;
+
+  /// No description provided for @personRoleWriter.
+  ///
+  /// In en, this message translates to:
+  /// **'Writer'**
+  String get personRoleWriter;
+
+  /// No description provided for @personRoleProducer.
+  ///
+  /// In en, this message translates to:
+  /// **'Producer'**
+  String get personRoleProducer;
+
+  /// No description provided for @personRoleCrew.
+  ///
+  /// In en, this message translates to:
+  /// **'Crew'**
+  String get personRoleCrew;
+
+  /// No description provided for @personBiography.
+  ///
+  /// In en, this message translates to:
+  /// **'Biography'**
+  String get personBiography;
+
+  /// No description provided for @personFilmography.
+  ///
+  /// In en, this message translates to:
+  /// **'In Your Library'**
+  String get personFilmography;
+
+  /// No description provided for @personKnownForCount.
+  ///
+  /// In en, this message translates to:
+  /// **'{count} titles in library'**
+  String personKnownForCount(int count);
+
+  /// No description provided for @personEmptyCredits.
+  ///
+  /// In en, this message translates to:
+  /// **'No matching titles found in your library'**
+  String get personEmptyCredits;
+
+  /// No description provided for @personFilterAll.
+  ///
+  /// In en, this message translates to:
+  /// **'All'**
+  String get personFilterAll;
+
+  /// No description provided for @personFilterMovies.
+  ///
+  /// In en, this message translates to:
+  /// **'Movies'**
+  String get personFilterMovies;
+
+  /// No description provided for @personFilterSeries.
+  ///
+  /// In en, this message translates to:
+  /// **'Series'**
+  String get personFilterSeries;
+
+  /// No description provided for @personWatchedBadge.
+  ///
+  /// In en, this message translates to:
+  /// **'Watched'**
+  String get personWatchedBadge;
+
+  /// No description provided for @personAsCharacter.
+  ///
+  /// In en, this message translates to:
+  /// **'as {character}'**
+  String personAsCharacter(String character);
+
+  /// No description provided for @externalPlayerTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'External Player'**
+  String get externalPlayerTitle;
+
+  /// No description provided for @externalPlayerOpenWith.
+  ///
+  /// In en, this message translates to:
+  /// **'Open in External Player'**
+  String get externalPlayerOpenWith;
+
+  /// No description provided for @externalPlayerNote.
+  ///
+  /// In en, this message translates to:
+  /// **'Hand off the local file or 127.0.0.1 Range proxy URL directly to a desktop or mobile player.'**
+  String get externalPlayerNote;
+
+  /// No description provided for @externalPlayerNoneDetected.
+  ///
+  /// In en, this message translates to:
+  /// **'No supported external players detected'**
+  String get externalPlayerNoneDetected;
+
+  /// No description provided for @externalPlayerCustomPath.
+  ///
+  /// In en, this message translates to:
+  /// **'Custom executable path'**
+  String get externalPlayerCustomPath;
+
+  /// No description provided for @externalPlayerLaunchFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Failed to launch external player'**
+  String get externalPlayerLaunchFailed;
+
+  /// No description provided for @externalPlayerLaunched.
+  ///
+  /// In en, this message translates to:
+  /// **'Opened in {player}'**
+  String externalPlayerLaunched(String player);
+
+  /// No description provided for @tvModeTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'TV 10-Foot Mode'**
+  String get tvModeTitle;
+
+  /// No description provided for @tvModeNote.
+  ///
+  /// In en, this message translates to:
+  /// **'Switch to a 10-foot left icon rail and D-Pad focus highlights for living-room screens.'**
+  String get tvModeNote;
+
+  /// No description provided for @tvModeAuto.
+  ///
+  /// In en, this message translates to:
+  /// **'Auto Detect'**
+  String get tvModeAuto;
+
+  /// No description provided for @tvModeEnabled.
+  ///
+  /// In en, this message translates to:
+  /// **'Force TV Mode'**
+  String get tvModeEnabled;
+
+  /// No description provided for @skipIntroButton.
+  ///
+  /// In en, this message translates to:
+  /// **'Skip Intro'**
+  String get skipIntroButton;
+
+  /// No description provided for @skipOutroButton.
+  ///
+  /// In en, this message translates to:
+  /// **'Skip Credits'**
+  String get skipOutroButton;
+
+  /// No description provided for @skipIntroAutoToggle.
+  ///
+  /// In en, this message translates to:
+  /// **'Auto-skip intro & credits'**
+  String get skipIntroAutoToggle;
+
+  /// No description provided for @skipIntroMarkCurrent.
+  ///
+  /// In en, this message translates to:
+  /// **'Mark current segment as Intro'**
+  String get skipIntroMarkCurrent;
+
+  /// No description provided for @aiSubtitleTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'AI Bilingual Subtitles'**
+  String get aiSubtitleTitle;
+
+  /// No description provided for @aiSubtitleNote.
+  ///
+  /// In en, this message translates to:
+  /// **'Translate SRT / ASS / VTT tracks into bilingual subtitles using local HY-MT or an OpenAI-compatible endpoint, cached in SQLite.'**
+  String get aiSubtitleNote;
+
+  /// No description provided for @aiSubtitleTranslateNow.
+  ///
+  /// In en, this message translates to:
+  /// **'Translate Subtitles'**
+  String get aiSubtitleTranslateNow;
+
+  /// No description provided for @aiSubtitleTranslating.
+  ///
+  /// In en, this message translates to:
+  /// **'Translating subtitles…'**
+  String get aiSubtitleTranslating;
+
+  /// No description provided for @aiSubtitleTargetLang.
+  ///
+  /// In en, this message translates to:
+  /// **'Target language'**
+  String get aiSubtitleTargetLang;
+
+  /// No description provided for @nfoWritebackTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'NFO & Artwork Writeback'**
+  String get nfoWritebackTitle;
+
+  /// No description provided for @nfoWritebackNote.
+  ///
+  /// In en, this message translates to:
+  /// **'Optionally write Kodi / Jellyfin compatible .nfo files and sidecar posters back to your media folder.'**
+  String get nfoWritebackNote;
+
+  /// No description provided for @nfoWritebackEnable.
+  ///
+  /// In en, this message translates to:
+  /// **'Enable NFO sidecar writeback'**
+  String get nfoWritebackEnable;
+
+  /// No description provided for @nfoWritebackRun.
+  ///
+  /// In en, this message translates to:
+  /// **'Write NFO Now'**
+  String get nfoWritebackRun;
+
+  /// No description provided for @firaNodeTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Fira Node (Optional Server)'**
+  String get firaNodeTitle;
+
+  /// No description provided for @firaNodeNote.
+  ///
+  /// In en, this message translates to:
+  /// **'Connect an optional headless fira-node for 24/7 background indexing, hardware HLS transcoding, and remote sync.'**
+  String get firaNodeNote;
+
+  /// No description provided for @firaNodeUrlLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'Fira Node URL'**
+  String get firaNodeUrlLabel;
+
+  /// No description provided for @firaNodeConnected.
+  ///
+  /// In en, this message translates to:
+  /// **'Node connected'**
+  String get firaNodeConnected;
+
+  /// No description provided for @firaNodeDisconnected.
+  ///
+  /// In en, this message translates to:
+  /// **'Not connected'**
+  String get firaNodeDisconnected;
+
+  /// No description provided for @navAnime.
+  ///
+  /// In en, this message translates to:
+  /// **'Anime'**
+  String get navAnime;
+
+  /// No description provided for @animeHubTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Online Anime'**
+  String get animeHubTitle;
+
+  /// No description provided for @animeHubSubtitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Watch via user-imported Kazumi JSON rules with zero local media sources.'**
+  String get animeHubSubtitle;
+
+  /// No description provided for @animeSearchHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Search anime across enabled Kazumi rules…'**
+  String get animeSearchHint;
+
+  /// No description provided for @animeManageRules.
+  ///
+  /// In en, this message translates to:
+  /// **'Kazumi Rules'**
+  String get animeManageRules;
+
+  /// No description provided for @animeImportRulesCta.
+  ///
+  /// In en, this message translates to:
+  /// **'Import Kazumi Rules'**
+  String get animeImportRulesCta;
+
+  /// No description provided for @animeEmptyRulesTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'No Kazumi Rules Imported Yet'**
+  String get animeEmptyRulesTitle;
+
+  /// No description provided for @animeEmptyRulesBody.
+  ///
+  /// In en, this message translates to:
+  /// **'Fira Player ships zero third-party anime site rules. Paste a Kazumi JSON rule, load a local .json file, or enter a rule repository index.json URL to begin.'**
+  String get animeEmptyRulesBody;
+
+  /// No description provided for @animeScheduleTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Airing Schedule'**
+  String get animeScheduleTitle;
+
+  /// No description provided for @animeFavoritesTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Tracked & Recent'**
+  String get animeFavoritesTitle;
+
+  /// No description provided for @animeSearchResults.
+  ///
+  /// In en, this message translates to:
+  /// **'Search Results'**
+  String get animeSearchResults;
+
+  /// No description provided for @animeNoSearchResults.
+  ///
+  /// In en, this message translates to:
+  /// **'No matches found across enabled rules'**
+  String get animeNoSearchResults;
+
+  /// No description provided for @animeRouteLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'Source {index}'**
+  String animeRouteLabel(int index);
+
+  /// No description provided for @animeTrackFavorite.
+  ///
+  /// In en, this message translates to:
+  /// **'Track Anime'**
+  String get animeTrackFavorite;
+
+  /// No description provided for @animeTrackedBadge.
+  ///
+  /// In en, this message translates to:
+  /// **'Tracked'**
+  String get animeTrackedBadge;
+
+  /// No description provided for @animeResolvingStream.
+  ///
+  /// In en, this message translates to:
+  /// **'Resolving stream…'**
+  String get animeResolvingStream;
+
+  /// No description provided for @animeStreamFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'No direct video stream found on episode page'**
+  String get animeStreamFailed;
+
+  /// No description provided for @animeRulePasteJson.
+  ///
+  /// In en, this message translates to:
+  /// **'Paste JSON'**
+  String get animeRulePasteJson;
+
+  /// No description provided for @animeRuleImportFile.
+  ///
+  /// In en, this message translates to:
+  /// **'Import .json File'**
+  String get animeRuleImportFile;
+
+  /// No description provided for @animeRuleImportUrl.
+  ///
+  /// In en, this message translates to:
+  /// **'Import Repo / URL'**
+  String get animeRuleImportUrl;
+
+  /// No description provided for @animeRuleTestSearch.
+  ///
+  /// In en, this message translates to:
+  /// **'Test'**
+  String get animeRuleTestSearch;
+
+  /// No description provided for @animeRuleDisclaimer.
+  ///
+  /// In en, this message translates to:
+  /// **'Compliance Notice: Users are solely responsible for any third-party Kazumi rules they import. No unofficial anime sources are bundled.'**
+  String get animeRuleDisclaimer;
+
+  /// No description provided for @animeTryPublicDomain.
+  ///
+  /// In en, this message translates to:
+  /// **'Try Public-Domain Sample'**
+  String get animeTryPublicDomain;
+
+  /// No description provided for @updaterDownloadInstallApk.
+  ///
+  /// In en, this message translates to:
+  /// **'Download & Install APK'**
+  String get updaterDownloadInstallApk;
+
+  /// No description provided for @updaterDownloadGithub.
+  ///
+  /// In en, this message translates to:
+  /// **'Download on GitHub'**
+  String get updaterDownloadGithub;
+
+  /// No description provided for @updaterSkipVersion.
+  ///
+  /// In en, this message translates to:
+  /// **'Skip This Version'**
+  String get updaterSkipVersion;
+
+  /// No description provided for @updaterRemindLater.
+  ///
+  /// In en, this message translates to:
+  /// **'Remind Later'**
+  String get updaterRemindLater;
+
+  /// No description provided for @updaterPrerelease.
+  ///
+  /// In en, this message translates to:
+  /// **'Pre-release'**
+  String get updaterPrerelease;
+
+  /// No description provided for @updaterStable.
+  ///
+  /// In en, this message translates to:
+  /// **'Stable'**
+  String get updaterStable;
+
+  /// No description provided for @updaterDownloading.
+  ///
+  /// In en, this message translates to:
+  /// **'Downloading update…'**
+  String get updaterDownloading;
+
+  /// No description provided for @updaterVerifyingSha256.
+  ///
+  /// In en, this message translates to:
+  /// **'Verifying SHA-256 checksum…'**
+  String get updaterVerifyingSha256;
+
+  /// No description provided for @updaterInstallPermissionPrompt.
+  ///
+  /// In en, this message translates to:
+  /// **'Allow installing apps from this source in Android Settings, then tap install again.'**
+  String get updaterInstallPermissionPrompt;
+
+  /// No description provided for @updaterLaunchingInstaller.
+  ///
+  /// In en, this message translates to:
+  /// **'Launching system installer…'**
+  String get updaterLaunchingInstaller;
+
+  /// No description provided for @updaterNoNotes.
+  ///
+  /// In en, this message translates to:
+  /// **'See the GitHub release page for the full changelog.'**
+  String get updaterNoNotes;
 }
 
 class _AppLocalizationsDelegate
@@ -1698,6 +2167,18 @@ class _AppLocalizationsDelegate
 }
 
 AppLocalizations lookupAppLocalizations(Locale locale) {
+  // Lookup logic when language+script codes are specified.
+  switch (locale.languageCode) {
+    case 'zh':
+      {
+        switch (locale.scriptCode) {
+          case 'Hant':
+            return AppLocalizationsZhHant();
+        }
+        break;
+      }
+  }
+
   // Lookup logic when language+country codes are specified.
   switch (locale.languageCode) {
     case 'zh':

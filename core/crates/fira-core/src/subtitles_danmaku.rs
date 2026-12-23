@@ -1,0 +1,1654 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+//! 字幕在线搜索、AI 双语字幕翻译、弹幕拉取、NFO 侧车写回与片头片尾跳过（`FiraCore` 装配层）。
+//!
+//! 将 Wave 1 产出的 `fira-enrich`、`fira-scanner` 与 `fira-library` 能力统一接入 `FiraCore`：
+//! - `ENR-05`: OpenSubtitles 64 位头尾哈希（经 `Vfs::read_range` 零整文件读取）+ 搜索与一键下载（支持侧车写回）；
+//! - `ENR-06`: AI 双语字幕翻译（优先命中 SQLite `subtitle_translation_cache`，未命中则围绕当前播放时间优先流式翻译并落库）；
+//! - `ENR-07`: 本地/VFS 同目录 `.xml`/`.json` 弹幕优先，回落弹弹play 前 16 MiB MD5 匹配与关联弹幕拉取；
+//! - `ENR-03`: 显式按需 Kodi/Jellyfin/TMM `.nfo` 侧车原子写回（默认不覆盖已有 `.nfo`）；
+//! - `ENR-08`: 章节智能识别、Jellyfin/Emby `MediaSegments` 同步、手动标记与同季兄弟集传播。
+
+use crate::FiraCore;
+use bytes::Bytes;
+use fira_enrich::{
+    compute_dandanplay_file_hash, compute_opensubtitles_hash, compute_translation_cache_key,
+    opensubtitles_hash_ranges, parse_danmaku_auto, AssBilingualOptions, BilingualMode,
+    DanmakuComment, DanmakuMatchQuery, DanmakuProvider, DandanplayClient, DandanplayCredentials,
+    DownloadedSubtitle, OpenSubtitlesClient, SubtitleDocument, SubtitleFormat, SubtitleProvider,
+    SubtitleSearchQuery, SubtitleSearchResult, SubtitleTranslator, SubtitleTranslatorConfig,
+    TranslationCacheKey, DANDANPLAY_HASH_WINDOW_BYTES,
+};
+use fira_library::{
+    IntroSegmentInput, IntroSegmentKind, IntroSegmentRecord, SOURCE_CHAPTER, SOURCE_MANUAL,
+};
+use fira_media_probe::trickplay::{
+    parse_trickplay_vtt, read_bif_index_vfs, read_bif_jpeg_at_vfs, BifIndex, TrickplaySheet,
+};
+use fira_scanner::intro_detect::detect_intro_segments;
+use fira_scanner::nfo_writer::{
+    nfo_filename_for_video, render_nfo, write_nfo_atomic, write_nfo_vfs, NfoDocument,
+    NfoWriteOutcome, TVSHOW_NFO_FILENAME,
+};
+use fira_types::{
+    ChapterMark, ErrorCode, FiraError, MediaItemId, MediaKind, Result, SourceKind,
+};
+use fira_vfs::VfsPath;
+use serde::{Deserialize, Serialize};
+use std::path::{Path, PathBuf};
+
+/// OpenSubtitles API Key 在系统钥匙串中的引用键名。
+pub const CRED_OPENSUBTITLES_API_KEY: &str = "enrich.opensubtitles_api_key";
+
+/// 弹弹play 开放平台 AppId 在系统钥匙串中的引用键名。
+pub const CRED_DANDANPLAY_APP_ID: &str = "enrich.dandanplay_app_id";
+
+/// 弹弹play 开放平台 AppSecret 在系统钥匙串中的引用键名。
+pub const CRED_DANDANPLAY_APP_SECRET: &str = "enrich.dandanplay_app_secret";
+
+/// AI 双语字幕翻译 API Key 在系统钥匙串中的引用键名。
+pub const CRED_AI_TRANSLATOR_API_KEY: &str = "enrich.ai_translator_api_key";
+
+/// 本地/远端侧车弹幕允许读取的最大字节数（16 MiB）。
+const MAX_SIDECAR_DANMAKU_BYTES: u64 = 16 * 1024 * 1024;
+
+/// 计算弹弹play 16 MiB 前缀 MD5 时的 VFS 单次分片大小（1 MiB）。
+const VFS_HASH_CHUNK_BYTES: u64 = 1024 * 1024;
+
+/// 在线字幕下载结果（含可选侧车保存路径）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OnlineSubtitleDownloadResult {
+    /// 下载得到的原始字幕数据与元信息。
+    pub subtitle: DownloadedSubtitle,
+    /// 若请求了本地或侧车保存，返回落盘后的绝对路径或 VFS 相对路径。
+    pub saved_path: Option<String>,
+}
+
+/// AI 双语字幕翻译请求参数。
+#[derive(Debug, Clone)]
+pub struct BilingualTranslationRequest {
+    /// 源字幕全文（支持 SRT / WebVTT / ASS / SSA）。
+    pub source_content: String,
+    /// 可选字幕格式提示（为空时自动探测）。
+    pub format_hint: Option<SubtitleFormat>,
+    /// 当前播放器进度（毫秒），用于围绕播放位置优先调度翻译批次。
+    pub focus_time_ms: u64,
+    /// 双语排版输出模式。
+    pub mode: BilingualMode,
+    /// ASS 双语副样式标签选项。
+    pub ass_options: AssBilingualOptions,
+    /// OpenAI 兼容 / Ollama / HY-MT 翻译器配置（若 `api_key` 为空将自动回退读取钥匙串）。
+    pub translator_config: SubtitleTranslatorConfig,
+}
+
+/// AI 双语字幕翻译返回结果。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BilingualTranslationOutcome {
+    /// 翻译并按指定模式排版后的完整字幕全文。
+    pub content: String,
+    /// 识别或指定的字幕格式。
+    pub format: SubtitleFormat,
+    /// 对应 `subtitle_translation_cache` 的确定性缓存键。
+    pub cache_key: TranslationCacheKey,
+    /// 是否直接命中本地 SQLite 翻译缓存（`true` 表示零 LLM 网络调用）。
+    pub from_cache: bool,
+}
+
+/// 弹幕拉取结果（本地侧车或在线弹弹play）。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DanmakuFetchResult {
+    /// 按出现时间升序排列的弹幕列表。
+    pub comments: Vec<DanmakuComment>,
+    /// 弹幕来源标识（如 `"sidecar_xml"`、`"sidecar_json"`、`"dandanplay"`、`"none"`）。
+    pub source: String,
+    /// 在线匹配命中的剧集 ID（本地侧车为 `None`）。
+    pub matched_episode_id: Option<u64>,
+    /// 建议弹幕时间偏移（秒）。
+    pub shift_sec: f64,
+}
+
+/// NFO 侧车写回结果报告。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NfoWriteReport {
+    /// 目标 `.nfo` 文件路径（本机绝对路径或远端 VFS 相对路径）。
+    pub path: String,
+    /// 写回结果（已写入或因已存在跳过）。
+    pub outcome: NfoWriteOutcome,
+}
+
+/// 进度条缩略图预览侧车加载结果（PRD `PLY-09`：BIF 二进制索引或 WebVTT 雪碧图）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LoadedTrickplay {
+    /// Roku / Jellyfin 标准 `.bif` 二进制索引（仅加载 64B 头与索引表，按需 Range 读取单帧 JPEG）。
+    Bif {
+        /// `.bif` 文件在源内的相对路径。
+        path: String,
+        /// 已解析的 BIF 帧索引表。
+        index: BifIndex,
+    },
+    /// WebVTT / Jellyfin Trickplay 雪碧图时间表（`.vtt`）。
+    WebVtt {
+        /// `.vtt` 文件在源内的相对路径。
+        path: String,
+        /// 已解析的雪碧图裁剪条目表。
+        sheet: TrickplaySheet,
+    },
+}
+
+/// WebVTT Trickplay 侧车允许读取的最大字节数（4 MiB）。
+const MAX_TRICKPLAY_VTT_BYTES: u64 = 4 * 1024 * 1024;
+
+impl FiraCore {
+    /// 写入或清除 OpenSubtitles API Key（持久化到系统钥匙串）。
+    pub fn set_opensubtitles_api_key(&self, api_key: Option<&str>) -> Result<()> {
+        self.set_credential_optional(CRED_OPENSUBTITLES_API_KEY, api_key)
+    }
+
+    /// 写入或清除弹弹play 开放平台凭据（持久化到系统钥匙串）。
+    pub fn set_dandanplay_credentials(
+        &self,
+        app_id: Option<&str>,
+        app_secret: Option<&str>,
+    ) -> Result<()> {
+        self.set_credential_optional(CRED_DANDANPLAY_APP_ID, app_id)?;
+        self.set_credential_optional(CRED_DANDANPLAY_APP_SECRET, app_secret)
+    }
+
+    /// 写入或清除 AI 字幕翻译 API Key（持久化到系统钥匙串）。
+    pub fn set_ai_translator_api_key(&self, api_key: Option<&str>) -> Result<()> {
+        self.set_credential_optional(CRED_AI_TRANSLATOR_API_KEY, api_key)
+    }
+
+    fn set_credential_optional(&self, key: &str, value: Option<&str>) -> Result<()> {
+        let store = self
+            .credentials
+            .as_ref()
+            .ok_or_else(|| FiraError::invalid("credential store unavailable"))?;
+        match value.map(str::trim).filter(|v| !v.is_empty()) {
+            Some(secret) => store.set(key, secret),
+            None => store.delete(key),
+        }
+    }
+
+    fn read_credential(&self, key: &str) -> Option<String> {
+        self.credentials
+            .as_ref()
+            .and_then(|s| s.get(key))
+            .map(|v| v.trim().to_string())
+            .filter(|v| !v.is_empty())
+    }
+
+    fn build_opensubtitles_client(&self) -> Result<OpenSubtitlesClient> {
+        OpenSubtitlesClient::new(self.read_credential(CRED_OPENSUBTITLES_API_KEY))
+    }
+
+    fn build_dandanplay_client(&self) -> Result<DandanplayClient> {
+        let creds = match (
+            self.read_credential(CRED_DANDANPLAY_APP_ID),
+            self.read_credential(CRED_DANDANPLAY_APP_SECRET),
+        ) {
+            (Some(id), Some(secret)) => DandanplayCredentials::new(id, secret),
+            _ => None,
+        };
+        DandanplayClient::new(creds)
+    }
+
+    /// 通过 `Vfs::read_range` 仅读取头尾各 64 KiB 计算指定条目的 OpenSubtitles 64 位哈希（零整文件读取）。
+    pub async fn compute_item_opensubtitles_hash(
+        &self,
+        item_id: MediaItemId,
+    ) -> Result<Option<String>> {
+        let detail = self.library.get_media_detail(item_id).await?;
+        let (Some(source_id), Some(rel_path)) = (detail.source_id, detail.file_path.as_deref())
+        else {
+            return Ok(None);
+        };
+        let source = self.library.get_source(source_id).await?;
+        if !source.config.kind.is_filesystem() {
+            return Ok(None);
+        }
+
+        let vfs = self.vfs_for_source(&source.config)?;
+        let Some(vpath) = VfsPath::parse(rel_path) else {
+            return Ok(None);
+        };
+        let file_size = if detail.file_size > 0 {
+            detail.file_size
+        } else {
+            vfs.stat(&vpath).await.map(|m| m.size).unwrap_or(0)
+        };
+        let Ok(((head_off, head_len), (tail_off, tail_len))) = opensubtitles_hash_ranges(file_size)
+        else {
+            return Ok(None);
+        };
+
+        let head = vfs.read_range(&vpath, head_off..(head_off + head_len)).await?;
+        let tail = vfs.read_range(&vpath, tail_off..(tail_off + tail_len)).await?;
+        let hash = compute_opensubtitles_hash(file_size, &head, &tail)?;
+        Ok(Some(hash))
+    }
+
+    /// 在线搜索字幕（当传入 `item_id` 时自动补全片名/季集并经 `Vfs::read_range` 计算 64 位文件哈希）。
+    pub async fn search_online_subtitles(
+        &self,
+        item_id: Option<MediaItemId>,
+        query: SubtitleSearchQuery,
+    ) -> Result<Vec<SubtitleSearchResult>> {
+        let client = self.build_opensubtitles_client()?;
+        self.search_online_subtitles_with_client(item_id, query, &client)
+            .await
+    }
+
+    /// 使用指定 [`OpenSubtitlesClient`] 检索在线字幕（便于代理端点与离线单测注入）。
+    pub async fn search_online_subtitles_with_client(
+        &self,
+        item_id: Option<MediaItemId>,
+        mut query: SubtitleSearchQuery,
+        client: &OpenSubtitlesClient,
+    ) -> Result<Vec<SubtitleSearchResult>> {
+        if let Some(id) = item_id {
+            if let Ok(detail) = self.library.get_media_detail(id).await {
+                if query.title.is_none() {
+                    query.title = Some(detail.summary.title.clone());
+                }
+                if query.season.is_none() {
+                    query.season = detail.summary.season_no;
+                }
+                if query.episode.is_none() {
+                    query.episode = detail.summary.episode_no;
+                }
+                if query.file_size.is_none() && detail.file_size > 0 {
+                    query.file_size = Some(detail.file_size);
+                }
+                extract_uid_into_subtitle_query(&detail.summary.uid.0, &mut query);
+            }
+            if query.file_hash.is_none() {
+                if let Ok(Some(hash)) = self.compute_item_opensubtitles_hash(id).await {
+                    query.file_hash = Some(hash);
+                }
+            }
+        }
+        client.search(&query).await
+    }
+
+    /// 下载指定候选字幕；当 `save_next_to_item` 为 `Some(item_id)` 时优先保存到视频同目录侧车（只读源自动回落本地字幕缓存目录）。
+    pub async fn download_online_subtitle(
+        &self,
+        result: &SubtitleSearchResult,
+        save_next_to_item: Option<MediaItemId>,
+    ) -> Result<OnlineSubtitleDownloadResult> {
+        let client = self.build_opensubtitles_client()?;
+        self.download_online_subtitle_with_client(result, save_next_to_item, &client)
+            .await
+    }
+
+    /// 使用指定 [`OpenSubtitlesClient`] 下载字幕并执行可选侧车保存。
+    pub async fn download_online_subtitle_with_client(
+        &self,
+        result: &SubtitleSearchResult,
+        save_next_to_item: Option<MediaItemId>,
+        client: &OpenSubtitlesClient,
+    ) -> Result<OnlineSubtitleDownloadResult> {
+        let subtitle = client.download(result).await?;
+        let saved_path = if let Some(item_id) = save_next_to_item {
+            Some(
+                self.save_subtitle_sidecar_or_cache(item_id, &result.language, &subtitle)
+                    .await?,
+            )
+        } else {
+            None
+        };
+        Ok(OnlineSubtitleDownloadResult {
+            subtitle,
+            saved_path,
+        })
+    }
+
+    async fn save_subtitle_sidecar_or_cache(
+        &self,
+        item_id: MediaItemId,
+        lang: &str,
+        subtitle: &DownloadedSubtitle,
+    ) -> Result<String> {
+        let lang_suffix = sanitize_lang_suffix(lang);
+        let ext = if subtitle.format.trim().is_empty() {
+            "srt"
+        } else {
+            subtitle.format.trim()
+        };
+
+        if let Ok(detail) = self.library.get_media_detail(item_id).await {
+            if let (Some(source_id), Some(rel_path)) =
+                (detail.source_id, detail.file_path.as_deref())
+            {
+                if let Ok(source) = self.library.get_source(source_id).await {
+                    let sidecar_rel = build_sidecar_rel_path(rel_path, &lang_suffix, ext);
+                    if source.config.kind == SourceKind::Local {
+                        if let Some(base) = source.config.addresses.first() {
+                            let target = PathBuf::from(crate::join_local_path(base, &sidecar_rel));
+                            if let Some(parent) = target.parent() {
+                                let _ = std::fs::create_dir_all(parent);
+                            }
+                            if std::fs::write(&target, &subtitle.content).is_ok() {
+                                return Ok(target.to_string_lossy().to_string());
+                            }
+                        }
+                    } else if source.config.kind.is_filesystem() {
+                        if let (Ok(vfs), Some(vpath)) =
+                            (self.vfs_for_source(&source.config), VfsPath::parse(&sidecar_rel))
+                        {
+                            if vfs.capabilities().writable
+                                && vfs
+                                    .write_atomic(&vpath, Bytes::copy_from_slice(&subtitle.content))
+                                    .await
+                                    .is_ok()
+                            {
+                                return Ok(sidecar_rel);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 只读远端源或媒体服务器：安全回落到本机应用字幕缓存目录
+        let sub_dir = self.data_dir.join("subtitles");
+        std::fs::create_dir_all(&sub_dir)?;
+        let file_name = if lang_suffix.is_empty() {
+            format!("item_{}.{ext}", item_id.0)
+        } else {
+            format!("item_{}.{lang_suffix}.{ext}", item_id.0)
+        };
+        let target = sub_dir.join(file_name);
+        std::fs::write(&target, &subtitle.content)?;
+        Ok(target.to_string_lossy().to_string())
+    }
+
+    /// AI 双语字幕翻译（优先查询 SQLite `subtitle_translation_cache`，未命中则围绕当前播放时间优先分批翻译并永久缓存）。
+    pub async fn translate_subtitle_bilingual(
+        &self,
+        request: BilingualTranslationRequest,
+    ) -> Result<BilingualTranslationOutcome> {
+        let mut cfg = request.translator_config;
+        if cfg.api_key.as_deref().map(str::trim).unwrap_or("").is_empty() {
+            cfg.api_key = self.read_credential(CRED_AI_TRANSLATOR_API_KEY);
+        }
+
+        let format = request
+            .format_hint
+            .unwrap_or_else(|| SubtitleFormat::detect(&request.source_content, None));
+        let translator = SubtitleTranslator::new(cfg)?;
+        let provider_id = translator.provider_cache_id();
+        let cache_key = compute_translation_cache_key(
+            &request.source_content,
+            &translator.config().target_lang,
+            &provider_id,
+            request.mode,
+        );
+
+        if let Some(hit) = self
+            .library
+            .get_cached_subtitle_translation(
+                &cache_key.source_hash,
+                &cache_key.target_lang,
+                Some(&cache_key.provider),
+            )
+            .await?
+        {
+            return Ok(BilingualTranslationOutcome {
+                content: hit.content,
+                format,
+                cache_key,
+                from_cache: true,
+            });
+        }
+
+        let doc = SubtitleDocument::parse(&request.source_content, Some(format))?;
+        let rendered = translator
+            .translate_document(
+                &doc,
+                request.focus_time_ms,
+                request.mode,
+                &request.ass_options,
+            )
+            .await?;
+
+        self.library
+            .put_cached_subtitle_translation(
+                &cache_key.source_hash,
+                &cache_key.target_lang,
+                &cache_key.provider,
+                &rendered,
+            )
+            .await?;
+
+        Ok(BilingualTranslationOutcome {
+            content: rendered,
+            format,
+            cache_key,
+            from_cache: false,
+        })
+    }
+
+    /// 为指定影片拉取弹幕：优先加载视频同目录侧车 `.xml`/`.json`，未命中且 `allow_online == true`
+    /// 时经 `Vfs::read_range` 计算前 16 MiB MD5 并调用弹弹play 匹配拉取。
+    pub async fn fetch_danmaku_for_item(
+        &self,
+        item_id: MediaItemId,
+        allow_online: bool,
+    ) -> Result<DanmakuFetchResult> {
+        let client = self.build_dandanplay_client()?;
+        self.fetch_danmaku_for_item_with_client(item_id, allow_online, &client)
+            .await
+    }
+
+    /// 使用指定 [`DandanplayClient`] 拉取弹幕（便于离线单测与代理端点注入）。
+    pub async fn fetch_danmaku_for_item_with_client(
+        &self,
+        item_id: MediaItemId,
+        allow_online: bool,
+        client: &DandanplayClient,
+    ) -> Result<DanmakuFetchResult> {
+        let detail = self.library.get_media_detail(item_id).await?;
+
+        // 1. 优先检查本地 / VFS 视频同目录同名 `.xml` / `.json` 侧车弹幕
+        if let (Some(source_id), Some(rel_path)) = (detail.source_id, detail.file_path.as_deref()) {
+            if let Ok(source) = self.library.get_source(source_id).await {
+                if source.config.kind.is_filesystem() {
+                    if let Some((ext, raw)) = self
+                        .try_read_sidecar_danmaku(&source.config, rel_path)
+                        .await
+                    {
+                        if let Ok(comments) = parse_danmaku_auto(&raw, Some(ext)) {
+                            if !comments.is_empty() {
+                                return Ok(DanmakuFetchResult {
+                                    comments,
+                                    source: format!("sidecar_{ext}"),
+                                    matched_episode_id: None,
+                                    shift_sec: 0.0,
+                                });
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if !allow_online || !client.is_enabled() {
+            return Ok(DanmakuFetchResult {
+                comments: Vec::new(),
+                source: "none".to_string(),
+                matched_episode_id: None,
+                shift_sec: 0.0,
+            });
+        }
+
+        // 2. 在线弹弹play：通过 Vfs::read_range 计算前 16 MiB MD5 哈希（不下载整片）
+        let file_hash = self
+            .compute_item_dandanplay_hash(&detail)
+            .await
+            .ok()
+            .flatten();
+        let file_name = detail
+            .file_path
+            .as_deref()
+            .and_then(|p| p.rsplit(['/', '\\']).next())
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or(&detail.summary.title)
+            .to_string();
+
+        let match_query = DanmakuMatchQuery {
+            file_name,
+            file_hash,
+            file_size: (detail.file_size > 0).then_some(detail.file_size),
+            video_duration_sec: (detail.summary.duration_ms > 0)
+                .then_some(detail.summary.duration_ms / 1000),
+            match_mode: None,
+        };
+
+        let mut matches = client.match_episode(&match_query).await.unwrap_or_default();
+        if matches.is_empty() {
+            let ep_hint = detail.summary.episode_no.map(|n| n.to_string());
+            matches = client
+                .search_episodes(&detail.summary.title, ep_hint.as_deref())
+                .await
+                .unwrap_or_default();
+        }
+
+        let Some(best) = matches.into_iter().next() else {
+            return Ok(DanmakuFetchResult {
+                comments: Vec::new(),
+                source: "none".to_string(),
+                matched_episode_id: None,
+                shift_sec: 0.0,
+            });
+        };
+
+        let comments = client.fetch_comments(best.episode_id, true).await?;
+        Ok(DanmakuFetchResult {
+            comments,
+            source: client.provider_id().to_string(),
+            matched_episode_id: Some(best.episode_id),
+            shift_sec: best.shift_sec,
+        })
+    }
+
+    async fn try_read_sidecar_danmaku(
+        &self,
+        config: &fira_types::SourceConfig,
+        rel_path: &str,
+    ) -> Option<(&'static str, String)> {
+        let stem_rel = strip_extension_rel(rel_path);
+        for ext in ["xml", "json"] {
+            let candidate_rel = format!("{stem_rel}.{ext}");
+            if config.kind == SourceKind::Local {
+                if let Some(base) = config.addresses.first() {
+                    let full = PathBuf::from(crate::join_local_path(base, &candidate_rel));
+                    if let Ok(meta) = std::fs::metadata(&full) {
+                        if meta.is_file() && meta.len() > 0 && meta.len() <= MAX_SIDECAR_DANMAKU_BYTES {
+                            if let Ok(raw) = std::fs::read_to_string(&full) {
+                                return Some((ext, raw));
+                            }
+                        }
+                    }
+                }
+            } else if let (Ok(vfs), Some(vpath)) =
+                (self.vfs_for_source(config), VfsPath::parse(&candidate_rel))
+            {
+                if let Ok(meta) = vfs.stat(&vpath).await {
+                    if meta.kind == fira_vfs::EntryKind::File
+                        && meta.size > 0
+                        && meta.size <= MAX_SIDECAR_DANMAKU_BYTES
+                    {
+                        if let Ok(bytes) = vfs.read_range(&vpath, 0..meta.size).await {
+                            let raw = String::from_utf8_lossy(&bytes).into_owned();
+                            return Some((ext, raw));
+                        }
+                    }
+                }
+            }
+        }
+        None
+    }
+
+    async fn compute_item_dandanplay_hash(
+        &self,
+        detail: &fira_library::MediaItemDetail,
+    ) -> Result<Option<String>> {
+        let (Some(source_id), Some(rel_path)) = (detail.source_id, detail.file_path.as_deref())
+        else {
+            return Ok(None);
+        };
+        let source = self.library.get_source(source_id).await?;
+        if !source.config.kind.is_filesystem() {
+            return Ok(None);
+        }
+        let vfs = self.vfs_for_source(&source.config)?;
+        let Some(vpath) = VfsPath::parse(rel_path) else {
+            return Ok(None);
+        };
+        let file_size = if detail.file_size > 0 {
+            detail.file_size
+        } else {
+            vfs.stat(&vpath).await.map(|m| m.size).unwrap_or(0)
+        };
+        if file_size == 0 {
+            return Ok(None);
+        }
+
+        let target_len = file_size.min(DANDANPLAY_HASH_WINDOW_BYTES as u64);
+        let mut buf = Vec::with_capacity(target_len as usize);
+        let mut offset = 0u64;
+        while offset < target_len {
+            let end = (offset + VFS_HASH_CHUNK_BYTES).min(target_len);
+            let chunk = vfs.read_range(&vpath, offset..end).await?;
+            if chunk.is_empty() {
+                break;
+            }
+            buf.extend_from_slice(&chunk);
+            offset = offset.saturating_add(chunk.len() as u64);
+        }
+        if buf.is_empty() {
+            return Ok(None);
+        }
+        Ok(Some(compute_dandanplay_file_hash(&buf)))
+    }
+
+    /// 显式写回标准 Kodi / Jellyfin / TinyMediaManager `.nfo` 侧车文件（`overwrite == false` 时绝不覆写已有 `.nfo`）。
+    pub async fn write_nfo_for_item(
+        &self,
+        item_id: MediaItemId,
+        overwrite: bool,
+    ) -> Result<NfoWriteReport> {
+        let detail = self.library.get_media_detail(item_id).await?;
+        let doc = build_nfo_document(&detail.summary);
+        let xml = render_nfo(&doc)?;
+
+        // 剧集主条目自身可能未直接挂 file_path，优先从第一集推导剧集目录
+        let (source_id, rel_path, is_series_dir) = if let (Some(sid), Some(rp)) =
+            (detail.source_id, detail.file_path.clone())
+        {
+            (sid, rp, detail.summary.kind == MediaKind::Series)
+        } else if detail.summary.kind == MediaKind::Series {
+            let first_ep = detail
+                .episodes
+                .first()
+                .ok_or_else(|| FiraError::not_found("series has no episode to locate NFO folder"))?;
+            let ep_detail = self.library.get_media_detail(first_ep.id).await?;
+            let sid = ep_detail
+                .source_id
+                .ok_or_else(|| FiraError::not_found("series episode has no linked source"))?;
+            let rp = ep_detail
+                .file_path
+                .ok_or_else(|| FiraError::not_found("series episode has no file path"))?;
+            (sid, rp, true)
+        } else {
+            return Err(FiraError::not_found(
+                "media item has no linked source file for NFO writeback",
+            ));
+        };
+
+        let source = self.library.get_source(source_id).await?;
+        if !source.config.kind.is_filesystem() {
+            return Err(FiraError::unsupported(
+                "NFO sidecar writeback is only supported on filesystem sources",
+            ));
+        }
+
+        let target_rel = if is_series_dir {
+            parent_dir_join_rel(&rel_path, TVSHOW_NFO_FILENAME)
+        } else {
+            let file_name = rel_path.rsplit('/').next().unwrap_or(&rel_path);
+            let nfo_name = nfo_filename_for_video(file_name);
+            parent_dir_join_rel(&rel_path, &nfo_name)
+        };
+
+        if source.config.kind == SourceKind::Local {
+            let base = source
+                .config
+                .addresses
+                .first()
+                .ok_or_else(|| FiraError::invalid("local source missing root folder"))?;
+            let full = PathBuf::from(crate::join_local_path(base, &target_rel));
+            let outcome = write_nfo_atomic(&full, &xml, overwrite)?;
+            return Ok(NfoWriteReport {
+                path: full.to_string_lossy().to_string(),
+                outcome,
+            });
+        }
+
+        let vfs = self.vfs_for_source(&source.config)?;
+        let vpath = VfsPath::parse(&target_rel)
+            .ok_or_else(|| FiraError::invalid("invalid target NFO VFS path"))?;
+        let outcome = write_nfo_vfs(vfs.as_ref(), &vpath, &xml, overwrite).await?;
+        Ok(NfoWriteReport {
+            path: target_rel,
+            outcome,
+        })
+    }
+
+    /// 读取指定条目的有效跳过区间（按 PRD 优先级 `manual > chapter > jellyfin/emby > season_propagated` 解析）。
+    pub async fn get_intro_segments_for_item(
+        &self,
+        item_id: MediaItemId,
+    ) -> Result<Vec<IntroSegmentRecord>> {
+        let detail = self.library.get_media_detail(item_id).await?;
+        self.library
+            .resolve_effective_intro_segments(&detail.summary.uid.0)
+            .await
+    }
+
+    /// 从视频内封章节列表智能识别 OP/ED/前情提要/下集预告并持久化到 `intro_segment` 表。
+    pub async fn detect_and_store_chapter_intros(
+        &self,
+        item_id: MediaItemId,
+        chapters: &[ChapterMark],
+        total_duration_ms: Option<u64>,
+    ) -> Result<Vec<IntroSegmentRecord>> {
+        let detail = self.library.get_media_detail(item_id).await?;
+        let duration = total_duration_ms.unwrap_or(detail.summary.duration_ms);
+        let detected = detect_intro_segments(chapters, duration);
+
+        let mut stored = Vec::with_capacity(detected.len());
+        for seg in detected {
+            let rec = self
+                .library
+                .upsert_intro_segment(IntroSegmentInput {
+                    item_stable_id: detail.summary.uid.0.clone(),
+                    kind: seg.kind,
+                    start_ms: seg.start_ms,
+                    end_ms: seg.end_ms,
+                    source: SOURCE_CHAPTER.to_string(),
+                    confidence: seg.confidence,
+                })
+                .await?;
+            stored.push(rec);
+        }
+        Ok(stored)
+    }
+
+    /// 手动标记单条跳过区间（`source = "manual"`，最高优先级）。
+    pub async fn save_manual_intro_segment(
+        &self,
+        item_id: MediaItemId,
+        kind: IntroSegmentKind,
+        start_ms: u64,
+        end_ms: u64,
+    ) -> Result<IntroSegmentRecord> {
+        let detail = self.library.get_media_detail(item_id).await?;
+        self.library
+            .upsert_intro_segment(IntroSegmentInput {
+                item_stable_id: detail.summary.uid.0,
+                kind,
+                start_ms,
+                end_ms,
+                source: SOURCE_MANUAL.to_string(),
+                confidence: 1.0,
+            })
+            .await
+    }
+
+    /// 将当前单集手动标记的 OP/ED 保存并传播应用到同剧集同季的所有兄弟单集。
+    pub async fn apply_season_intro_segment(
+        &self,
+        item_id: MediaItemId,
+        kind: IntroSegmentKind,
+        start_ms: u64,
+        end_ms: u64,
+    ) -> Result<Vec<IntroSegmentRecord>> {
+        let detail = self.library.get_media_detail(item_id).await?;
+        self.library
+            .apply_season_intro_segments(&detail.summary.uid.0, kind, start_ms, end_ms)
+            .await
+    }
+
+    /// 若条目来自 Jellyfin / Emby 媒体服务器，拉取远端 `MediaSegments` 并持久化到本机 `intro_segment` 表。
+    pub async fn sync_server_intro_segments(
+        &self,
+        item_id: MediaItemId,
+    ) -> Result<Vec<IntroSegmentRecord>> {
+        let detail = self.library.get_media_detail(item_id).await?;
+        let (Some(source_id), Some(remote_item_id)) =
+            (detail.source_id, detail.file_path.as_deref())
+        else {
+            return Ok(Vec::new());
+        };
+        let source = self.library.get_source(source_id).await?;
+        if !matches!(source.config.kind, SourceKind::Jellyfin | SourceKind::Emby) {
+            return Ok(Vec::new());
+        }
+        let base_url = crate::media_server::server_base_url(&source.config)?;
+        let token = self
+            .resolve_password(&source.config, None)
+            .filter(|t| !t.trim().is_empty())
+            .ok_or_else(|| FiraError::new(ErrorCode::Auth, "missing media server credential"))?;
+
+        let segments = crate::media_server::jellyfin_fetch_media_segments(
+            source.config.kind,
+            &base_url,
+            &token,
+            remote_item_id,
+        )
+        .await?;
+
+        let mut stored = Vec::with_capacity(segments.len());
+        for seg in segments {
+            let rec = self
+                .library
+                .upsert_intro_segment(IntroSegmentInput {
+                    item_stable_id: detail.summary.uid.0.clone(),
+                    kind: seg.kind,
+                    start_ms: seg.start_ms,
+                    end_ms: seg.end_ms,
+                    source: seg.source,
+                    confidence: seg.confidence,
+                })
+                .await?;
+            stored.push(rec);
+        }
+        Ok(stored)
+    }
+
+    /// 检查并加载视频同目录的进度条缩略图预览侧车（`.bif` 优先，其次 `.trickplay.vtt` / `.vtt`，PRD `PLY-09`）。
+    ///
+    /// - 对于 `.bif` 文件仅经 `Vfs::read_range` 读取 64 字节头部 + 索引表，绝不下载整片缩略图载荷；
+    /// - 未找到侧车或文件不属于文件系统源时返回 `Ok(None)`。
+    pub async fn load_trickplay_for_item(
+        &self,
+        item_id: MediaItemId,
+    ) -> Result<Option<LoadedTrickplay>> {
+        let detail = self.library.get_media_detail(item_id).await?;
+        let (Some(source_id), Some(rel_path)) = (detail.source_id, detail.file_path.as_deref())
+        else {
+            return Ok(None);
+        };
+        let source = self.library.get_source(source_id).await?;
+        if !source.config.kind.is_filesystem() {
+            return Ok(None);
+        }
+
+        let vfs = self.vfs_for_source(&source.config)?;
+        let stem_rel = strip_extension_rel(rel_path);
+
+        // 1. 优先尝试同目录 `<stem>.bif`（仅读头 + 索引）
+        let bif_rel = format!("{stem_rel}.bif");
+        if let Some(vpath) = VfsPath::parse(&bif_rel) {
+            if let Ok(meta) = vfs.stat(&vpath).await {
+                if meta.kind == fira_vfs::EntryKind::File && meta.size >= 64 {
+                    let index = read_bif_index_vfs(vfs.as_ref(), &vpath).await?;
+                    return Ok(Some(LoadedTrickplay::Bif {
+                        path: bif_rel,
+                        index,
+                    }));
+                }
+            }
+        }
+
+        // 2. 回退尝试 `<stem>.trickplay.vtt` 或 `<stem>.vtt`（仅保留含 `#xywh=` 雪碧图坐标的清单）
+        for suffix in ["trickplay.vtt", "vtt"] {
+            let vtt_rel = format!("{stem_rel}.{suffix}");
+            let Some(vpath) = VfsPath::parse(&vtt_rel) else {
+                continue;
+            };
+            let Ok(meta) = vfs.stat(&vpath).await else {
+                continue;
+            };
+            if meta.kind != fira_vfs::EntryKind::File
+                || meta.size == 0
+                || meta.size > MAX_TRICKPLAY_VTT_BYTES
+            {
+                continue;
+            }
+            if let Ok(bytes) = vfs.read_range(&vpath, 0..meta.size).await {
+                let text = String::from_utf8_lossy(&bytes);
+                if let Ok(sheet) = parse_trickplay_vtt(&text) {
+                    if !sheet.cues.is_empty() {
+                        return Ok(Some(LoadedTrickplay::WebVtt {
+                            path: vtt_rel,
+                            sheet,
+                        }));
+                    }
+                }
+            }
+        }
+
+        Ok(None)
+    }
+
+    /// 配合 [`Self::load_trickplay_for_item`] 按需通过 `Vfs::read_range` 读取 `.bif` 中指定时间点的单帧 JPEG 字节。
+    pub async fn read_trickplay_bif_frame(
+        &self,
+        item_id: MediaItemId,
+        bif_rel_path: &str,
+        index: &BifIndex,
+        timestamp_ms: u64,
+    ) -> Result<Option<Vec<u8>>> {
+        let detail = self.library.get_media_detail(item_id).await?;
+        let Some(source_id) = detail.source_id else {
+            return Ok(None);
+        };
+        let source = self.library.get_source(source_id).await?;
+        if !source.config.kind.is_filesystem() {
+            return Ok(None);
+        }
+        let vfs = self.vfs_for_source(&source.config)?;
+        let vpath = VfsPath::parse(bif_rel_path)
+            .ok_or_else(|| FiraError::invalid("invalid trickplay BIF relative path"))?;
+        let frame = read_bif_jpeg_at_vfs(vfs.as_ref(), &vpath, index, timestamp_ms).await?;
+        Ok(frame.map(|b| b.to_vec()))
+    }
+}
+
+fn build_nfo_document(summary: &fira_types::MediaItemSummary) -> NfoDocument {
+    let mut doc = match summary.kind {
+        MediaKind::Series => NfoDocument::tvshow(&summary.title),
+        MediaKind::Season => NfoDocument::season(summary.season_no.unwrap_or(1), &summary.title),
+        MediaKind::Episode => NfoDocument::episode(
+            summary.season_no.unwrap_or(1),
+            summary.episode_no.unwrap_or(1),
+            &summary.title,
+        ),
+        MediaKind::Movie | MediaKind::Other => NfoDocument::movie(&summary.title),
+    };
+    doc.original_title = summary.original_title.clone();
+    doc.plot = summary.overview.clone();
+    doc.year = summary.year;
+    doc.rating = summary.rating;
+    if summary.duration_ms >= 60_000 {
+        doc.runtime_minutes = Some((summary.duration_ms / 60_000) as u32);
+    }
+
+    let uid = summary.uid.0.as_str();
+    if let Some(rest) = uid.strip_prefix("tmdb:") {
+        let parts: Vec<&str> = rest.split(':').collect();
+        if parts.len() >= 2 {
+            if let Ok(id) = parts[1].parse::<i64>() {
+                doc.tmdb_id = Some(id);
+            }
+        }
+    } else if let Some(rest) = uid.strip_prefix("imdb:") {
+        if !rest.trim().is_empty() {
+            doc.imdb_id = Some(rest.trim().to_string());
+        }
+    } else if let Some(rest) = uid.strip_prefix("bangumi:") {
+        if let Ok(id) = rest.trim().parse::<i64>() {
+            doc.bangumi_id = Some(id);
+        }
+    }
+
+    doc
+}
+
+fn extract_uid_into_subtitle_query(uid: &str, query: &mut SubtitleSearchQuery) {
+    if query.tmdb_id.is_none() {
+        if let Some(rest) = uid.strip_prefix("tmdb:") {
+            let parts: Vec<&str> = rest.split(':').collect();
+            if parts.len() >= 2 {
+                if let Ok(id) = parts[1].parse::<u64>() {
+                    query.tmdb_id = Some(id);
+                }
+            }
+        }
+    }
+    if query.imdb_id.is_none() {
+        if let Some(rest) = uid.strip_prefix("imdb:") {
+            if !rest.trim().is_empty() {
+                query.imdb_id = Some(rest.trim().to_string());
+            }
+        }
+    }
+}
+
+fn strip_extension_rel(rel_path: &str) -> String {
+    let normalized = rel_path.replace('\\', "/");
+    match normalized.rsplit_once('/') {
+        Some((dir, file)) => {
+            let stem = Path::new(file)
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .unwrap_or(file);
+            format!("{dir}/{stem}")
+        }
+        None => Path::new(&normalized)
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or(&normalized)
+            .to_string(),
+    }
+}
+
+fn parent_dir_join_rel(rel_path: &str, file_name: &str) -> String {
+    let normalized = rel_path.replace('\\', "/");
+    match normalized.rsplit_once('/') {
+        Some((dir, _)) if !dir.is_empty() => format!("{dir}/{file_name}"),
+        _ => file_name.to_string(),
+    }
+}
+
+fn build_sidecar_rel_path(video_rel_path: &str, lang_suffix: &str, ext: &str) -> String {
+    let stem = strip_extension_rel(video_rel_path);
+    if lang_suffix.is_empty() {
+        format!("{stem}.{ext}")
+    } else {
+        format!("{stem}.{lang_suffix}.{ext}")
+    }
+}
+
+fn sanitize_lang_suffix(lang: &str) -> String {
+    let cleaned: String = lang
+        .trim()
+        .to_ascii_lowercase()
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
+        .collect();
+    if cleaned.is_empty() || cleaned == "und" {
+        String::new()
+    } else {
+        cleaned
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod tests {
+    use super::*;
+    use axum::extract::{Path as AxumPath, Query, State};
+    use axum::routing::{get, post};
+    use axum::{Json, Router};
+    use fira_enrich::{
+        compute_opensubtitles_hash, DandanplayClient, OpenSubtitlesClient,
+        OPENSUBTITLES_HASH_CHUNK_SIZE,
+    };
+    use fira_scanner::nfo::parse_nfo;
+    use fira_types::SourceConfig;
+    use std::collections::{BTreeMap, HashMap};
+    use std::sync::atomic::{AtomicU32, Ordering};
+    use std::sync::Arc;
+    use std::time::Duration;
+
+    fn temp_test_dir(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "fira_core_sub_danmaku_{tag}_{}_{}",
+            std::process::id(),
+            fira_types::now_ms()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[tokio::test]
+    async fn subtitles_hash_search_download_and_sidecar_save_work_end_to_end() {
+        let dir = temp_test_dir("os");
+        let media_dir = dir.join("media");
+        std::fs::create_dir_all(&media_dir).unwrap();
+
+        // 创建一个 140 KiB 的模拟视频文件，计算预期 OpenSubtitles 哈希
+        let video_bytes = vec![0x2Au8; OPENSUBTITLES_HASH_CHUNK_SIZE * 2 + 8192];
+        let expected_hash = compute_opensubtitles_hash(
+            video_bytes.len() as u64,
+            &video_bytes[..OPENSUBTITLES_HASH_CHUNK_SIZE],
+            &video_bytes[video_bytes.len() - OPENSUBTITLES_HASH_CHUNK_SIZE..],
+        )
+        .unwrap();
+        let video_path = media_dir.join("Arrival.2016.mkv");
+        std::fs::write(&video_path, &video_bytes).unwrap();
+
+        let core = FiraCore::open(dir.join("data"), None).await.unwrap();
+        let sid = core
+            .add_source(SourceConfig {
+                id: None,
+                kind: SourceKind::Local,
+                name: "Local".into(),
+                addresses: vec![media_dir.to_string_lossy().to_string()],
+                root_path: String::new(),
+                credential_ref: None,
+                options: BTreeMap::new(),
+                enabled: true,
+            })
+            .await
+            .unwrap();
+        core.scan_source(sid, false).await.unwrap();
+        let items = core.library().list_media(None, 10, 0).await.unwrap();
+        let item_id = items[0].id;
+
+        let computed = core
+            .compute_item_opensubtitles_hash(item_id)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(computed, expected_hash);
+
+        let base_holder = Arc::new(tokio::sync::Mutex::new(String::new()));
+        let expected_hash_clone = expected_hash.clone();
+        let app = Router::new()
+            .route(
+                "/api/v1/subtitles",
+                get({
+                    let h = expected_hash_clone;
+                    move |Query(params): Query<HashMap<String, String>>| {
+                        let expected = h.clone();
+                        async move {
+                            assert_eq!(
+                                params.get("moviehash").map(String::as_str),
+                                Some(expected.as_str())
+                            );
+                            Json(serde_json::json!({
+                                "data": [{
+                                    "id": "sub-99",
+                                    "attributes": {
+                                        "language": "zh-cn",
+                                        "download_count": 42,
+                                        "ratings": 9.2,
+                                        "moviehash_match": true,
+                                        "files": [{ "file_id": 777, "file_name": "arrival.zh-cn.srt" }]
+                                    }
+                                }]
+                            }))
+                        }
+                    }
+                }),
+            )
+            .route(
+                "/api/v1/download",
+                post(
+                    |State(base): State<Arc<tokio::sync::Mutex<String>>>,
+                     Json(_body): Json<serde_json::Value>| async move {
+                        let b = base.lock().await.clone();
+                        Json(serde_json::json!({
+                            "link": format!("{b}/dl/777.srt"),
+                            "file_name": "arrival.zh-cn.srt",
+                            "remaining": 10
+                        }))
+                    },
+                ),
+            )
+            .route(
+                "/dl/777.srt",
+                get(|| async { "1\n00:00:01,000 --> 00:00:03,000\n降临\n" }),
+            )
+            .with_state(base_holder.clone());
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        *base_holder.lock().await = format!("http://{addr}");
+        let server = tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+
+        let client = OpenSubtitlesClient::with_endpoint(
+            format!("http://{addr}/api/v1"),
+            None,
+            reqwest::Client::new(),
+        )
+        .unwrap()
+        .with_min_interval(Duration::ZERO);
+
+        let results = core
+            .search_online_subtitles_with_client(
+                Some(item_id),
+                SubtitleSearchQuery::new().with_languages(["zh-cn"]),
+                &client,
+            )
+            .await
+            .unwrap();
+        assert_eq!(results.len(), 1);
+        assert!(results[0].moviehash_match);
+
+        let dl = core
+            .download_online_subtitle_with_client(&results[0], Some(item_id), &client)
+            .await
+            .unwrap();
+        let saved = dl.saved_path.expect("saved sidecar path");
+        assert!(Path::new(&saved).is_file());
+        assert!(saved.ends_with("Arrival.2016.zh-cn.srt"));
+        assert!(std::fs::read_to_string(&saved).unwrap().contains("降临"));
+
+        server.abort();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn bilingual_translation_uses_sqlite_cache_on_second_call() {
+        let dir = temp_test_dir("translate");
+        let core = FiraCore::open(dir.join("data"), None).await.unwrap();
+        let llm_calls = Arc::new(AtomicU32::new(0));
+
+        let app = Router::new()
+            .route(
+                "/v1/chat/completions",
+                post(
+                    |State(calls): State<Arc<AtomicU32>>,
+                     Json(body): Json<serde_json::Value>| async move {
+                        calls.fetch_add(1, Ordering::SeqCst);
+                        let content = body["messages"][1]["content"]
+                            .as_str()
+                            .unwrap_or("")
+                            .lines()
+                            .filter_map(|l| l.split_once('|'))
+                            .map(|(n, txt)| format!("{n}|译:{txt}"))
+                            .collect::<Vec<_>>()
+                            .join("\n");
+                        Json(serde_json::json!({
+                            "choices": [{ "message": { "content": content } }]
+                        }))
+                    },
+                ),
+            )
+            .with_state(llm_calls.clone());
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+
+        let srt = "1\n00:00:01,000 --> 00:00:03,000\nHello there\n\n2\n00:00:04,000 --> 00:00:06,000\nGeneral Kenobi\n";
+        let make_req = || BilingualTranslationRequest {
+            source_content: srt.to_string(),
+            format_hint: None,
+            focus_time_ms: 4_500,
+            mode: BilingualMode::BilingualTranslatedTop,
+            ass_options: AssBilingualOptions::default(),
+            translator_config: SubtitleTranslatorConfig::new(
+                format!("http://{addr}/v1"),
+                "hy-mt1.5-1.8b",
+                "zh-CN",
+            )
+            .with_batching(10, 2),
+        };
+
+        let first = core.translate_subtitle_bilingual(make_req()).await.unwrap();
+        assert!(!first.from_cache);
+        assert!(first.content.contains("译:Hello there\nHello there"));
+        assert_eq!(llm_calls.load(Ordering::SeqCst), 1);
+
+        // 第二次调用应直接命中 SQLite 缓存，不触发 LLM HTTP 请求
+        let second = core.translate_subtitle_bilingual(make_req()).await.unwrap();
+        assert!(second.from_cache);
+        assert_eq!(second.content, first.content);
+        assert_eq!(llm_calls.load(Ordering::SeqCst), 1);
+
+        server.abort();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn danmaku_prefers_sidecar_and_falls_back_to_dandanplay_16mb_md5() {
+        let dir = temp_test_dir("danmaku");
+        let media_dir = dir.join("media");
+        std::fs::create_dir_all(&media_dir).unwrap();
+
+        let video1 = media_dir.join("LocalEp.mp4");
+        std::fs::write(&video1, b"local-ep-bytes").unwrap();
+        std::fs::write(
+            media_dir.join("LocalEp.xml"),
+            r#"<i><d p="1.5,1,25,16777215,0,0,0,0">Local sidecar hit</d></i>"#,
+        )
+        .unwrap();
+
+        let video2 = media_dir.join("OnlineEp.mp4");
+        let video2_bytes = b"online-ep-payload-for-md5";
+        std::fs::write(&video2, video2_bytes).unwrap();
+        let expected_md5 = compute_dandanplay_file_hash(video2_bytes);
+
+        let core = FiraCore::open(dir.join("data"), None).await.unwrap();
+        let sid = core
+            .add_source(SourceConfig {
+                id: None,
+                kind: SourceKind::Local,
+                name: "Anime".into(),
+                addresses: vec![media_dir.to_string_lossy().to_string()],
+                root_path: String::new(),
+                credential_ref: None,
+                options: BTreeMap::new(),
+                enabled: true,
+            })
+            .await
+            .unwrap();
+        core.scan_source(sid, false).await.unwrap();
+        let items = core.library().list_media(None, 10, 0).await.unwrap();
+        let local_item = items
+            .iter()
+            .find(|i| i.title.contains("LocalEp"))
+            .unwrap()
+            .id;
+        let online_item = items
+            .iter()
+            .find(|i| i.title.contains("OnlineEp"))
+            .unwrap()
+            .id;
+
+        let expected_md5_clone = expected_md5.clone();
+        let app = Router::new()
+            .route(
+                "/api/v2/match",
+                post(move |Json(body): Json<serde_json::Value>| {
+                    let md5 = expected_md5_clone.clone();
+                    async move {
+                        assert_eq!(body["fileHash"], md5);
+                        assert_eq!(body["fileName"], "OnlineEp.mp4");
+                        Json(serde_json::json!({
+                            "isMatched": true,
+                            "matches": [{
+                                "episodeId": 4242,
+                                "animeTitle": "OnlineEp",
+                                "episodeTitle": "Ep 1",
+                                "shift": 0.0
+                            }]
+                        }))
+                    }
+                }),
+            )
+            .route(
+                "/api/v2/comment/{ep_id}",
+                get(|AxumPath(ep_id): AxumPath<u64>| async move {
+                    assert_eq!(ep_id, 4242);
+                    Json(serde_json::json!({
+                        "count": 1,
+                        "comments": [{ "p": "10.0,1,16777215,u1", "m": "Dandanplay online hit" }]
+                    }))
+                }),
+            );
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+        let client = DandanplayClient::with_endpoint(
+            format!("http://{addr}/api/v2"),
+            None,
+            reqwest::Client::new(),
+        )
+        .unwrap()
+        .with_min_interval(Duration::ZERO);
+
+        // 1. 有侧车时直接命中本地 XML，不触发在线查询
+        let local_res = core
+            .fetch_danmaku_for_item_with_client(local_item, true, &client)
+            .await
+            .unwrap();
+        assert_eq!(local_res.source, "sidecar_xml");
+        assert_eq!(local_res.comments.len(), 1);
+        assert_eq!(local_res.comments[0].text, "Local sidecar hit");
+
+        // 2. 无侧车时通过 VFS MD5 命中弹弹play 在线弹幕
+        let online_res = core
+            .fetch_danmaku_for_item_with_client(online_item, true, &client)
+            .await
+            .unwrap();
+        assert_eq!(online_res.source, "dandanplay");
+        assert_eq!(online_res.matched_episode_id, Some(4242));
+        assert_eq!(online_res.comments[0].text, "Dandanplay online hit");
+
+        server.abort();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn nfo_writeback_and_intro_segment_lifecycle_work() {
+        let dir = temp_test_dir("nfo_intro");
+        let media_dir = dir.join("media");
+        std::fs::create_dir_all(&media_dir).unwrap();
+        std::fs::write(media_dir.join("Frieren.S01E01.mkv"), b"ep1").unwrap();
+        std::fs::write(media_dir.join("Frieren.S01E02.mkv"), b"ep2").unwrap();
+
+        let core = FiraCore::open(dir.join("data"), None).await.unwrap();
+        let sid = core
+            .add_source(SourceConfig {
+                id: None,
+                kind: SourceKind::Local,
+                name: "Shows".into(),
+                addresses: vec![media_dir.to_string_lossy().to_string()],
+                root_path: String::new(),
+                credential_ref: None,
+                options: BTreeMap::new(),
+                enabled: true,
+            })
+            .await
+            .unwrap();
+        core.scan_source(sid, false).await.unwrap();
+
+        let series_list = core
+            .library()
+            .list_media(Some(MediaKind::Series), 10, 0)
+            .await
+            .unwrap();
+        let series_detail = core.library().get_media_detail(series_list[0].id).await.unwrap();
+        assert_eq!(series_detail.episodes.len(), 2);
+        let ep1 = series_detail.episodes[0].id;
+        let ep2 = series_detail.episodes[1].id;
+
+        // NFO 写回：首次写入，第二次 overwrite=false 安全跳过
+        let first_write = core.write_nfo_for_item(ep1, false).await.unwrap();
+        assert_eq!(first_write.outcome, NfoWriteOutcome::Written);
+        let xml = std::fs::read_to_string(&first_write.path).unwrap();
+        let parsed = parse_nfo(&xml).unwrap();
+        assert!(parsed.title.is_some());
+
+        let second_write = core.write_nfo_for_item(ep1, false).await.unwrap();
+        assert_eq!(second_write.outcome, NfoWriteOutcome::SkippedExisting);
+
+        // 章节 OP/ED 智能识别与存储
+        let chapters = vec![
+            ChapterMark {
+                title: "OP".to_string(),
+                start_ms: 90_000,
+                end_ms: Some(180_000),
+            },
+            ChapterMark {
+                title: "Main".to_string(),
+                start_ms: 180_000,
+                end_ms: Some(1_320_000),
+            },
+            ChapterMark {
+                title: "Ending".to_string(),
+                start_ms: 1_320_000,
+                end_ms: Some(1_410_000),
+            },
+        ];
+        let detected = core
+            .detect_and_store_chapter_intros(ep1, &chapters, Some(1_440_000))
+            .await
+            .unwrap();
+        assert_eq!(detected.len(), 2);
+
+        // 手动标记并传播至整季兄弟集，manual 覆盖 ep1 的 chapter
+        let propagated = core
+            .apply_season_intro_segment(ep1, IntroSegmentKind::Intro, 85_000, 175_000)
+            .await
+            .unwrap();
+        assert_eq!(propagated.len(), 2);
+
+        let ep1_effective = core.get_intro_segments_for_item(ep1).await.unwrap();
+        let ep1_intro = ep1_effective
+            .iter()
+            .find(|s| s.kind == IntroSegmentKind::Intro)
+            .unwrap();
+        assert_eq!(ep1_intro.source, SOURCE_MANUAL);
+        assert_eq!(ep1_intro.start_ms, 85_000);
+
+        let ep2_effective = core.get_intro_segments_for_item(ep2).await.unwrap();
+        assert_eq!(ep2_effective.len(), 1);
+        assert_eq!(ep2_effective[0].start_ms, 85_000);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn wave3a_credits_genres_versions_plugins_dlna_and_trickplay_work() {
+        use crate::{
+            parse_bangumi_subject_genres_and_credits, parse_tmdb_detail_genres_and_credits,
+            DistributionChannel, LibraryFilter, LibraryKindFilter,
+        };
+        use axum::http::header;
+        use fira_media_probe::trickplay::BIF_MAGIC;
+
+        let dir = temp_test_dir("wave3a");
+        let media_dir = dir.join("media");
+        std::fs::create_dir_all(&media_dir).unwrap();
+        std::fs::write(media_dir.join("Dune.2021.mkv"), b"dune-4k").unwrap();
+        std::fs::write(media_dir.join("BifMovie.2024.mkv"), b"bif-movie").unwrap();
+
+        // 1. 写入 WebVTT Trickplay 侧车（Dune.2021.trickplay.vtt）
+        std::fs::write(
+            media_dir.join("Dune.2021.trickplay.vtt"),
+            "WEBVTT\n\n00:00:00.000 --> 00:00:10.000\ntiles_0.jpg#xywh=0,0,320,180\n\n00:00:10.000 --> 00:00:20.000\ntiles_0.jpg#xywh=320,0,320,180\n",
+        )
+        .unwrap();
+
+        // 2. 写入合成标准 BIF 侧车（BifMovie.2024.bif，2 帧 JPEG）
+        let frame0 = b"\xFF\xD8FRAME0\xFF\xD9";
+        let frame1 = b"\xFF\xD8FRAME1\xFF\xD9";
+        let mut bif = Vec::new();
+        bif.extend_from_slice(&BIF_MAGIC);
+        bif.extend_from_slice(&0u32.to_le_bytes()); // version
+        bif.extend_from_slice(&2u32.to_le_bytes()); // image_count
+        bif.extend_from_slice(&10_000u32.to_le_bytes()); // multiplier = 10s
+        bif.resize(64, 0);
+        let data_start = 64u32 + (2 + 1) * 8;
+        let off0 = data_start;
+        let off1 = off0 + frame0.len() as u32;
+        let end_off = off1 + frame1.len() as u32;
+        bif.extend_from_slice(&0u32.to_le_bytes());
+        bif.extend_from_slice(&off0.to_le_bytes());
+        bif.extend_from_slice(&1u32.to_le_bytes());
+        bif.extend_from_slice(&off1.to_le_bytes());
+        bif.extend_from_slice(&u32::MAX.to_le_bytes());
+        bif.extend_from_slice(&end_off.to_le_bytes());
+        bif.extend_from_slice(frame0);
+        bif.extend_from_slice(frame1);
+        std::fs::write(media_dir.join("BifMovie.2024.bif"), &bif).unwrap();
+
+        let core = FiraCore::open(dir.join("data"), None).await.unwrap();
+        let sid = core
+            .add_source(SourceConfig {
+                id: None,
+                kind: SourceKind::Local,
+                name: "Local4K".into(),
+                addresses: vec![media_dir.to_string_lossy().to_string()],
+                root_path: String::new(),
+                credential_ref: None,
+                options: BTreeMap::new(),
+                enabled: true,
+            })
+            .await
+            .unwrap();
+        core.scan_source(sid, false).await.unwrap();
+        let items = core.library().list_media(None, 20, 0).await.unwrap();
+        let dune_id = items.iter().find(|i| i.title.contains("Dune")).unwrap().id;
+        let bif_id = items
+            .iter()
+            .find(|i| i.title.contains("BifMovie"))
+            .unwrap()
+            .id;
+
+        // 3. 验证 TMDB & Bangumi genres/credits 解析与 FiraCore 委托查询
+        let (tmdb_genres, tmdb_credits) = parse_tmdb_detail_genres_and_credits(&serde_json::json!({
+            "genres": [{ "id": 878, "name": "Sci-Fi" }, { "id": 12, "name": "Adventure" }],
+            "credits": {
+                "cast": [{ "id": 1190668, "name": "Timothee Chalamet", "character": "Paul Atreides", "order": 0 }],
+                "crew": [{ "id": 137427, "name": "Denis Villeneuve", "job": "Director" }]
+            }
+        }));
+        core.apply_enriched_genres_and_credits(dune_id, tmdb_genres, tmdb_credits)
+            .await
+            .unwrap();
+
+        let (bgm_genres, bgm_credits) = parse_bangumi_subject_genres_and_credits(
+            &serde_json::json!({ "type": 2, "tags": [{ "name": "奇幻" }] }),
+            &[serde_json::json!({ "name": "斋藤圭一郎", "relation": "导演" })],
+        );
+        core.apply_enriched_genres_and_credits(bif_id, bgm_genres, bgm_credits)
+            .await
+            .unwrap();
+
+        let dune_credits = core.list_item_credits(dune_id).await.unwrap();
+        assert_eq!(dune_credits.len(), 2);
+        let director_id = core
+            .find_person_by_name("Denis Villeneuve")
+            .await
+            .unwrap()
+            .expect("director person_id");
+        let person = core.get_person_detail(director_id).await.unwrap();
+        assert_eq!(person.credits.len(), 1);
+        assert_eq!(person.credits[0].item.id, dune_id);
+
+        let genres = core.list_genres().await.unwrap();
+        assert!(genres.iter().any(|g| g.name == "Sci-Fi"));
+        let anime_only = core
+            .list_items_filtered(LibraryFilter {
+                kind: LibraryKindFilter::Anime,
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        assert_eq!(anime_only.len(), 1);
+        assert_eq!(anime_only[0].id, bif_id);
+
+        let versions = core.list_item_versions(dune_id).await.unwrap();
+        assert_eq!(versions.len(), 1);
+        let best = core.select_best_version(dune_id, true).await.unwrap().unwrap();
+        assert!(best.is_local);
+
+        // 4. 验证 Trickplay WebVTT 与 BIF 按需读取单帧
+        match core.load_trickplay_for_item(dune_id).await.unwrap().unwrap() {
+            LoadedTrickplay::WebVtt { sheet, .. } => {
+                let cue = sheet.lookup_sprite_at(15_000).unwrap();
+                assert_eq!(cue.x, 320);
+            }
+            other => panic!("expected WebVtt trickplay, got {other:?}"),
+        }
+        match core.load_trickplay_for_item(bif_id).await.unwrap().unwrap() {
+            LoadedTrickplay::Bif { path, index } => {
+                let jpeg = core
+                    .read_trickplay_bif_frame(bif_id, &path, &index, 12_000)
+                    .await
+                    .unwrap()
+                    .unwrap();
+                assert_eq!(jpeg, frame1);
+            }
+            other => panic!("expected Bif trickplay, got {other:?}"),
+        }
+
+        // 5. 验证插件商店渠道过滤与内置合规公版规则
+        let rule_json = core.builtin_public_domain_rule_json();
+        assert!(rule_json.contains("archive.org"));
+        let installed = core.plugin_import_rule(rule_json).unwrap();
+        assert_eq!(installed.len(), 1);
+        assert_eq!(
+            core.list_plugins_for_channel(DistributionChannel::OpenSource)
+                .len(),
+            1
+        );
+        assert!(core
+            .list_plugins_for_channel(DistributionChannel::AppStore)
+            .is_empty());
+
+        // 6. 验证 DLNA MediaServer 设备解析与容器浏览
+        let dlna_app = Router::new()
+            .route(
+                "/desc.xml",
+                get(|| async {
+                    (
+                        [(header::CONTENT_TYPE, "text/xml")],
+                        r#"<?xml version="1.0"?>
+<root xmlns="urn:schemas-upnp-org:device-1-0">
+  <device>
+    <friendlyName>Fira Test NAS</friendlyName>
+    <UDN>uuid:fira-test-dlna-1</UDN>
+    <serviceList>
+      <service>
+        <serviceType>urn:schemas-upnp-org:service:ContentDirectory:1</serviceType>
+        <controlURL>/ctl/ContentDir</controlURL>
+      </service>
+    </serviceList>
+  </device>
+</root>"#,
+                    )
+                }),
+            )
+            .route(
+                "/ctl/ContentDir",
+                post(|| async {
+                    (
+                        [(header::CONTENT_TYPE, "text/xml")],
+                        r#"<?xml version="1.0"?>
+<s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/">
+  <s:Body>
+    <u:BrowseResponse xmlns:u="urn:schemas-upnp-org:service:ContentDirectory:1">
+      <Result>&lt;DIDL-Lite xmlns="urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/" xmlns:dc="http://purl.org/dc/elements/1.1/"&gt;&lt;item id="101" parentID="0"&gt;&lt;dc:title&gt;Big Buck Bunny&lt;/dc:title&gt;&lt;res protocolInfo="http-get:*:video/mp4:*" resolution="1920x1080"&gt;http://127.0.0.1/bunny.mp4&lt;/res&gt;&lt;/item&gt;&lt;/DIDL-Lite&gt;</Result>
+      <NumberReturned>1</NumberReturned>
+      <TotalMatches>1</TotalMatches>
+    </u:BrowseResponse>
+  </s:Body>
+</s:Envelope>"#,
+                    )
+                }),
+            );
+        let dlna_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let dlna_addr = dlna_listener.local_addr().unwrap();
+        let dlna_server = tokio::spawn(async move {
+            let _ = axum::serve(dlna_listener, dlna_app).await;
+        });
+
+        let desc = core
+            .inspect_dlna_media_server(&format!("http://{dlna_addr}/desc.xml"))
+            .await
+            .unwrap();
+        assert_eq!(desc.friendly_name, "Fira Test NAS");
+        let page = core
+            .browse_dlna_media_server(&desc.content_directory_control_url, "0", 0, 20)
+            .await
+            .unwrap();
+        assert_eq!(page.items.len(), 1);
+        assert_eq!(page.items[0].title, "Big Buck Bunny");
+        assert_eq!(page.items[0].resolution, Some((1920, 1080)));
+
+        dlna_server.abort();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

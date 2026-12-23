@@ -1,0 +1,68 @@
+# Fira Player — Optional Headless Node (fira-node)
+# Ready for Synology DSM, fnOS (飞牛), Unraid, and TrueNAS SCALE.
+#
+# Quick start:
+#   1. Replace FIRA_NODE_TOKEN with a strong random secret (e.g. `openssl rand -hex 32`).
+#   2. Adjust the /data and /media volume paths to match your NAS folders.
+#   3. Run: docker compose -f docker/docker-compose.yml up -d
+
+services:
+  fira-node:
+    image: ghcr.io/firaplayer/fira-node:latest
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile
+    container_name: fira-node
+    restart: unless-stopped
+    ports:
+      - "4533:4533"
+    environment:
+      # HTTP listen address inside the container
+      FIRA_NODE_BIND: "0.0.0.0:4533"
+      # Writable SQLite + sync log + HLS scratch directory
+      FIRA_NODE_DATA_DIR: "/data"
+      # Comma-separated media directories to scan & allow for HLS transcoding
+      FIRA_NODE_MEDIA_DIRS: "/media"
+      # REQUIRED for remote/WAN exposure: Bearer token shared with Fira Player clients
+      FIRA_NODE_TOKEN: "${FIRA_NODE_TOKEN:-change-me-to-a-long-random-token}"
+      # Hardware transcoding mode: auto | vaapi | qsv | nvenc | videotoolbox | none
+      FIRA_NODE_HWACCEL: "${FIRA_NODE_HWACCEL:-auto}"
+      # Periodic library scan interval in seconds (0 disables scheduled scans)
+      FIRA_NODE_SCAN_INTERVAL_SECS: "${FIRA_NODE_SCAN_INTERVAL_SECS:-3600}"
+      # Idle HLS session reaper timeout in seconds
+      FIRA_NODE_TRANSCODE_IDLE_SECS: "${FIRA_NODE_TRANSCODE_IDLE_SECS:-300}"
+      TZ: "${TZ:-UTC}"
+    volumes:
+      # Persistent node data (library DB, sync logs under /data/sync, transcode scratch)
+      - ./fira-data:/data
+      # Mount your NAS video libraries read-only
+      - /path/to/your/media:/media:ro
+
+    # ------------------------------------------------------------------
+    # Optional: Intel / AMD Hardware Transcoding (VAAPI / QSV)
+    # Uncomment on Synology / fnOS / Unraid / TrueNAS with Intel/AMD iGPU:
+    # ------------------------------------------------------------------
+    # devices:
+    #   - /dev/dri:/dev/dri
+    # group_add:
+    #   - "render"
+    #   - "video"
+
+    # ------------------------------------------------------------------
+    # Optional: NVIDIA NVENC Hardware Transcoding
+    # Requires nvidia-container-toolkit on host:
+    # ------------------------------------------------------------------
+    # deploy:
+    #   resources:
+    #     reservations:
+    #       devices:
+    #         - driver: nvidia
+    #           count: 1
+    #           capabilities: [gpu, video]
+
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/fira-node", "--healthcheck"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s

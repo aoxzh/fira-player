@@ -1,0 +1,1251 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+//! 演职员关联（LIB-08）、类型标签与多维影视筛选查询（LIB-06）。
+
+use crate::db::{DbResultExt, Library};
+use crate::normalize::norm_key;
+use fira_types::{now_ms, FiraError, MediaItemId, MediaItemSummary, MediaKind, MediaUid, Result};
+use rusqlite::types::Value;
+use rusqlite::{params, Connection, OptionalExtension, Row, Transaction};
+use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
+
+/// 演职员职别枚举（与前端 `PersonRole` 及 PRD 5.3 对齐）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CreditRole {
+    /// 演员。
+    Actor,
+    /// 导演。
+    Director,
+    /// 编剧。
+    Writer,
+    /// 制片人。
+    Producer,
+    /// 制作公司 / 工作室。
+    Studio,
+    /// 其他主创。
+    Crew,
+}
+
+impl CreditRole {
+    /// 稳定数据库存储字符串。
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Actor => "actor",
+            Self::Director => "director",
+            Self::Writer => "writer",
+            Self::Producer => "producer",
+            Self::Studio => "studio",
+            Self::Crew => "crew",
+        }
+    }
+
+    /// 从字符串解析职别（不区分大小写）。
+    pub fn parse(raw: &str) -> Self {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "actor" | "cast" => Self::Actor,
+            "director" => Self::Director,
+            "writer" | "screenplay" | "author" => Self::Writer,
+            "producer" => Self::Producer,
+            "studio" | "company" => Self::Studio,
+            _ => Self::Crew,
+        }
+    }
+}
+
+/// 写入单条演职员关联时的输入载荷。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CreditInput {
+    /// 演职员姓名。
+    pub name: String,
+    /// 原名（可选）。
+    pub original_name: Option<String>,
+    /// TMDB 人物 ID（可选，优先用于去重归并）。
+    pub tmdb_id: Option<i64>,
+    /// 人物简介（可选）。
+    pub biography: Option<String>,
+    /// 本地或远端头像路径（可选）。
+    pub profile_image_path: Option<String>,
+    /// 职别。
+    pub role: CreditRole,
+    /// 饰演角色名（仅演员常见）。
+    pub character_name: Option<String>,
+    /// 排序位置（0 起，越小越靠前）。
+    pub position: u32,
+}
+
+/// 单部影片关联的演职员记录。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ItemCredit {
+    /// 人物主键 ID。
+    pub person_id: i64,
+    /// 演职员姓名。
+    pub name: String,
+    /// 原名（可选）。
+    pub original_name: Option<String>,
+    /// TMDB 人物 ID（可选）。
+    pub tmdb_id: Option<i64>,
+    /// 头像路径（可选）。
+    pub profile_image_path: Option<String>,
+    /// 职别。
+    pub role: CreditRole,
+    /// 饰演角色名（可选）。
+    pub character_name: Option<String>,
+    /// 排序位置。
+    pub position: u32,
+}
+
+/// 演职员详情页中的单条关联本地作品记录。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PersonCreditItem {
+    /// 本地影视条目摘要。
+    pub item: MediaItemSummary,
+    /// 该演职员在本作品中的职别。
+    pub role: CreditRole,
+    /// 饰演角色名（可选）。
+    pub character_name: Option<String>,
+}
+
+/// 演职员完整详情（供 `PersonDetailPage` 直接消费）。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PersonDetail {
+    /// 人物主键 ID。
+    pub id: i64,
+    /// 姓名。
+    pub name: String,
+    /// 原名（可选）。
+    pub original_name: Option<String>,
+    /// TMDB 人物 ID（可选）。
+    pub tmdb_id: Option<i64>,
+    /// 人物简介（可选）。
+    pub biography: Option<String>,
+    /// 头像路径（可选）。
+    pub profile_image_path: Option<String>,
+    /// 去重后的主要职别列表。
+    pub roles: Vec<CreditRole>,
+    /// 本地片库内全部参演/主创电影与剧集（按年份倒序、标题升序）。
+    pub credits: Vec<PersonCreditItem>,
+}
+
+/// 资料库类型标签及其关联影片数量。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GenreCount {
+    /// 类型主键 ID。
+    pub id: i64,
+    /// 显示名称。
+    pub name: String,
+    /// 关联的顶层影视条目数。
+    pub item_count: u64,
+}
+
+/// 资料库浏览分类过滤（支持独立番剧视图）。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LibraryKindFilter {
+    /// 全部顶层条目（电影、剧集、其他）。
+    #[default]
+    All,
+    /// 仅电影。
+    Movie,
+    /// 仅剧集。
+    Series,
+    /// 独立番剧分类（命中 Bangumi ID 或动画/番剧类型标签）。
+    Anime,
+    /// 其他独立视频。
+    Other,
+}
+
+/// 观看状态筛选条件。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WatchedStateFilter {
+    /// 全部状态。
+    #[default]
+    All,
+    /// 未看（无进度且未标已看）。
+    Unwatched,
+    /// 观看中（有进度且未标已看）。
+    InProgress,
+    /// 已看完。
+    Watched,
+}
+
+/// 资料库筛选排序方式。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LibrarySortBy {
+    /// 最近添加优先。
+    #[default]
+    AddedDesc,
+    /// 标题升序（按 `sort_title`）。
+    TitleAsc,
+    /// 标题降序。
+    TitleDesc,
+    /// 年份降序。
+    YearDesc,
+    /// 年份升序。
+    YearAsc,
+    /// 评分降序。
+    RatingDesc,
+}
+
+/// 多维资料库筛选条件（PRD `LIB-06`）。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct LibraryFilter {
+    /// 分类（全部 / 电影 / 剧集 / 番剧 / 其他）。
+    #[serde(default)]
+    pub kind: LibraryKindFilter,
+    /// 按类型名称筛选（忽略大小写与简繁规范化）。
+    #[serde(default)]
+    pub genre: Option<String>,
+    /// 最小年份（含）。
+    #[serde(default)]
+    pub year_min: Option<i32>,
+    /// 最大年份（含）。
+    #[serde(default)]
+    pub year_max: Option<i32>,
+    /// 仅显示 HDR / 杜比视界影片。
+    #[serde(default)]
+    pub hdr_only: bool,
+    /// 最低分辨率高度（如 `2160` 表示 4K、`1080` 表示 1080p、`720` 表示 720p）。
+    #[serde(default)]
+    pub min_resolution_height: Option<u32>,
+    /// 观看状态过滤。
+    #[serde(default)]
+    pub watched_state: WatchedStateFilter,
+    /// 仅收藏影片。
+    #[serde(default)]
+    pub favorites_only: bool,
+    /// 排序方式。
+    #[serde(default)]
+    pub sort_by: LibrarySortBy,
+    /// 分页条数上限（0 表示使用默认 120）。
+    #[serde(default = "default_filter_limit")]
+    pub limit: u32,
+    /// 分页偏移量。
+    #[serde(default)]
+    pub offset: u32,
+}
+
+fn default_filter_limit() -> u32 {
+    120
+}
+
+impl Default for LibraryFilter {
+    fn default() -> Self {
+        Self {
+            kind: LibraryKindFilter::All,
+            genre: None,
+            year_min: None,
+            year_max: None,
+            hdr_only: false,
+            min_resolution_height: None,
+            watched_state: WatchedStateFilter::All,
+            favorites_only: false,
+            sort_by: LibrarySortBy::AddedDesc,
+            limit: default_filter_limit(),
+            offset: 0,
+        }
+    }
+}
+
+const ANIME_GENRE_KEYS: &[&str] = &[
+    "animation",
+    "anime",
+    "动画",
+    "動畫",
+    "番剧",
+    "番劇",
+    "动漫",
+    "動漫",
+    "アニメ",
+];
+
+fn map_summary_row(r: &Row<'_>) -> rusqlite::Result<MediaItemSummary> {
+    let kind_str: String = r.get(2)?;
+    Ok(MediaItemSummary {
+        id: MediaItemId(r.get(0)?),
+        uid: MediaUid(r.get(1)?),
+        kind: MediaKind::parse(&kind_str).unwrap_or(MediaKind::Other),
+        parent_id: r.get::<_, Option<i64>>(3)?.map(MediaItemId),
+        season_no: r.get::<_, Option<i64>>(4)?.map(|v| v.max(0) as u32),
+        episode_no: r.get::<_, Option<i64>>(5)?.map(|v| v.max(0) as u32),
+        title: r.get(6)?,
+        original_title: r.get(7)?,
+        year: r.get(8)?,
+        overview: r.get(9)?,
+        rating: r.get::<_, Option<f64>>(10)?.map(|v| v as f32),
+        duration_ms: r.get::<_, i64>(11)?.max(0) as u64,
+        poster_path: r.get(12)?,
+        backdrop_path: r.get(13)?,
+        resolution_badge: r.get(14)?,
+        hdr_badge: r.get(15)?,
+        video_codec: r.get(16)?,
+        position_ms: r.get::<_, i64>(17)?.max(0) as u64,
+        is_watched: r.get::<_, i32>(18)? != 0,
+        is_favorite: r.get::<_, i32>(19)? != 0,
+        child_count: r.get::<_, i64>(20)?.max(0) as u32,
+    })
+}
+
+fn upsert_person_tx(tx: &Transaction<'_>, input: &CreditInput, now: i64) -> Result<i64> {
+    let name = input.name.trim();
+    let norm = norm_key(name);
+    let orig = input
+        .original_name
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let bio = input
+        .biography
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let profile = input
+        .profile_image_path
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+
+    let existing: Option<i64> = if let Some(tid) = input.tmdb_id {
+        tx.query_row(
+            "SELECT id FROM person WHERE tmdb_id = ?1",
+            params![tid],
+            |r| r.get(0),
+        )
+        .optional()
+        .db()?
+        .or(tx
+            .query_row(
+                "SELECT id FROM person WHERE norm_name = ?1 ORDER BY id ASC LIMIT 1",
+                params![norm],
+                |r| r.get(0),
+            )
+            .optional()
+            .db()?)
+    } else {
+        tx.query_row(
+            "SELECT id FROM person WHERE norm_name = ?1 ORDER BY id ASC LIMIT 1",
+            params![norm],
+            |r| r.get(0),
+        )
+        .optional()
+        .db()?
+    };
+
+    if let Some(person_id) = existing {
+        tx.execute(
+            "UPDATE person SET
+                name = ?1,
+                original_name = COALESCE(?2, original_name),
+                norm_name = ?3,
+                tmdb_id = COALESCE(?4, tmdb_id),
+                biography = COALESCE(?5, biography),
+                profile_image_path = COALESCE(?6, profile_image_path),
+                updated_at = ?7
+             WHERE id = ?8",
+            params![name, orig, norm, input.tmdb_id, bio, profile, now, person_id],
+        )
+        .db()?;
+        Ok(person_id)
+    } else {
+        tx.execute(
+            "INSERT INTO person (name, original_name, norm_name, tmdb_id, biography, profile_image_path, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            params![name, orig, norm, input.tmdb_id, bio, profile, now],
+        )
+        .db()?;
+        Ok(tx.last_insert_rowid())
+    }
+}
+
+pub(crate) fn upsert_item_credits_tx(
+    tx: &Transaction<'_>,
+    item_id: i64,
+    credits: &[CreditInput],
+    now: i64,
+) -> Result<()> {
+    tx.execute(
+        "DELETE FROM media_credit WHERE item_id = ?1",
+        params![item_id],
+    )
+    .db()?;
+
+    for credit in credits {
+        if credit.name.trim().is_empty() {
+            continue;
+        }
+        let person_id = upsert_person_tx(tx, credit, now)?;
+        let character = credit
+            .character_name
+            .as_deref()
+            .map(str::trim)
+            .unwrap_or_default();
+        tx.execute(
+            "INSERT INTO media_credit (item_id, person_id, role, character_name, position)
+             VALUES (?1, ?2, ?3, ?4, ?5)
+             ON CONFLICT(item_id, person_id, role, character_name) DO UPDATE SET
+                position = MIN(media_credit.position, excluded.position)",
+            params![
+                item_id,
+                person_id,
+                credit.role.as_str(),
+                character,
+                i64::from(credit.position),
+            ],
+        )
+        .db()?;
+    }
+    Ok(())
+}
+
+pub(crate) fn upsert_item_genres_tx(
+    tx: &Transaction<'_>,
+    item_id: i64,
+    genres: &[String],
+) -> Result<Vec<String>> {
+    tx.execute(
+        "DELETE FROM media_genre WHERE item_id = ?1",
+        params![item_id],
+    )
+    .db()?;
+
+    let mut seen = HashSet::new();
+    let mut saved = Vec::new();
+    for raw in genres {
+        let name = raw.trim();
+        if name.is_empty() {
+            continue;
+        }
+        let norm = norm_key(name);
+        if norm.is_empty() || !seen.insert(norm.clone()) {
+            continue;
+        }
+
+        let genre_id: i64 = match tx
+            .query_row(
+                "SELECT id FROM genre WHERE norm_name = ?1",
+                params![norm],
+                |r| r.get(0),
+            )
+            .optional()
+            .db()?
+        {
+            Some(id) => id,
+            None => {
+                tx.execute(
+                    "INSERT INTO genre (name, norm_name) VALUES (?1, ?2)",
+                    params![name, norm],
+                )
+                .db()?;
+                tx.last_insert_rowid()
+            }
+        };
+
+        tx.execute(
+            "INSERT OR IGNORE INTO media_genre (item_id, genre_id) VALUES (?1, ?2)",
+            params![item_id, genre_id],
+        )
+        .db()?;
+        saved.push(name.to_string());
+    }
+    Ok(saved)
+}
+
+fn query_item_credits(conn: &Connection, item_id: i64) -> Result<Vec<ItemCredit>> {
+    let mut stmt = conn
+        .prepare(
+            "SELECT p.id, p.name, p.original_name, p.tmdb_id, p.profile_image_path,
+                    mc.role, mc.character_name, mc.position
+             FROM media_credit mc
+             INNER JOIN person p ON p.id = mc.person_id
+             WHERE mc.item_id = ?1
+             ORDER BY mc.position ASC, mc.id ASC",
+        )
+        .db()?;
+    let rows = stmt
+        .query_map(params![item_id], |r| {
+            let role_raw: String = r.get(5)?;
+            let char_raw: String = r.get(6)?;
+            Ok(ItemCredit {
+                person_id: r.get(0)?,
+                name: r.get(1)?,
+                original_name: r.get(2)?,
+                tmdb_id: r.get(3)?,
+                profile_image_path: r.get(4)?,
+                role: CreditRole::parse(&role_raw),
+                character_name: (!char_raw.is_empty()).then_some(char_raw),
+                position: r.get::<_, i64>(7)?.max(0) as u32,
+            })
+        })
+        .db()?;
+    let mut out = Vec::new();
+    for row in rows {
+        out.push(row.db()?);
+    }
+    Ok(out)
+}
+
+fn min_width_for_height(min_h: u32) -> u32 {
+    if min_h >= 4000 {
+        7200
+    } else if min_h >= 2000 {
+        3600
+    } else if min_h >= 1350 {
+        2400
+    } else if min_h >= 1000 {
+        1800
+    } else if min_h >= 680 {
+        1200
+    } else {
+        0
+    }
+}
+
+fn matching_badges_for_height(min_h: u32) -> &'static [&'static str] {
+    if min_h >= 4000 {
+        &["8K"]
+    } else if min_h >= 2000 {
+        &["8K", "4K"]
+    } else if min_h >= 1350 {
+        &["8K", "4K", "2K"]
+    } else if min_h >= 1000 {
+        &["8K", "4K", "2K", "1080p"]
+    } else if min_h >= 680 {
+        &["8K", "4K", "2K", "1080p", "720p"]
+    } else {
+        &["8K", "4K", "2K", "1080p", "720p", "SD"]
+    }
+}
+
+impl Library {
+    /// 替换并保存单部影视条目的演职员清单（自动按 TMDB ID 或规范化姓名去重归并 `person`）。
+    pub async fn upsert_item_credits(
+        &self,
+        item_id: MediaItemId,
+        credits: Vec<CreditInput>,
+    ) -> Result<Vec<ItemCredit>> {
+        let now = now_ms();
+        self.write(move |conn| {
+            let exists: Option<i64> = conn
+                .query_row(
+                    "SELECT id FROM media_item WHERE id = ?1",
+                    params![item_id.0],
+                    |r| r.get(0),
+                )
+                .optional()
+                .db()?;
+            if exists.is_none() {
+                return Err(FiraError::not_found(format!(
+                    "media item {item_id} not found"
+                )));
+            }
+
+            let tx = conn.transaction().db()?;
+            upsert_item_credits_tx(&tx, item_id.0, &credits, now)?;
+            tx.commit().db()?;
+            query_item_credits(conn, item_id.0)
+        })
+        .await
+    }
+
+    /// 查询单部影视条目的演职员列表（按 `position` 升序）。
+    pub async fn list_item_credits(&self, item_id: MediaItemId) -> Result<Vec<ItemCredit>> {
+        self.read(move |conn| query_item_credits(conn, item_id.0))
+            .await
+    }
+
+    /// 按姓名查找演职员主键 ID（简繁与大小写规范化匹配）。
+    pub async fn find_person_by_name(&self, name: &str) -> Result<Option<i64>> {
+        let norm = norm_key(name);
+        if norm.is_empty() {
+            return Ok(None);
+        }
+        self.read(move |conn| {
+            conn.query_row(
+                "SELECT id FROM person WHERE norm_name = ?1 ORDER BY id ASC LIMIT 1",
+                params![norm],
+                |r| r.get(0),
+            )
+            .optional()
+            .db()
+        })
+        .await
+    }
+
+    /// 获取演职员详情及其在本地资料库中参演/主创的全部电影与剧集（LIB-08）。
+    pub async fn get_person_detail(&self, person_id: i64) -> Result<PersonDetail> {
+        self.read(move |conn| {
+            let (id, name, original_name, tmdb_id, biography, profile_image_path): (
+                i64,
+                String,
+                Option<String>,
+                Option<i64>,
+                Option<String>,
+                Option<String>,
+            ) = conn
+                .query_row(
+                    "SELECT id, name, original_name, tmdb_id, biography, profile_image_path
+                     FROM person
+                     WHERE id = ?1",
+                    params![person_id],
+                    |r| {
+                        Ok((
+                            r.get(0)?,
+                            r.get(1)?,
+                            r.get(2)?,
+                            r.get(3)?,
+                            r.get(4)?,
+                            r.get(5)?,
+                        ))
+                    },
+                )
+                .optional()
+                .db()?
+                .ok_or_else(|| FiraError::not_found(format!("person {person_id} not found")))?;
+
+            let mut stmt = conn
+                .prepare(
+                    "SELECT mi.id, mi.uid, mi.kind, mi.parent_id, mi.season_no, mi.episode_no,
+                            mi.title, mi.original_title, mi.year, mi.overview, mi.rating,
+                            mi.duration_ms, mi.poster_path, mi.backdrop_path, mi.resolution_badge,
+                            mi.hdr_badge, mi.video_codec, COALESCE(wp.position_ms, 0),
+                            COALESCE(wp.is_watched, 0), mi.is_favorite,
+                            (SELECT COUNT(*) FROM media_item ch WHERE ch.parent_id = mi.id),
+                            mc.role, mc.character_name
+                     FROM media_credit mc
+                     INNER JOIN media_item mi ON mi.id = mc.item_id
+                     LEFT JOIN watch_progress wp ON wp.item_uid = mi.uid
+                     WHERE mc.person_id = ?1
+                       AND mi.kind IN ('movie', 'series', 'other')
+                     ORDER BY COALESCE(mi.year, 0) DESC, mi.sort_title ASC, mc.position ASC",
+                )
+                .db()?;
+
+            let rows = stmt
+                .query_map(params![person_id], |r| {
+                    let item = map_summary_row(r)?;
+                    let role_raw: String = r.get(21)?;
+                    let char_raw: String = r.get(22)?;
+                    Ok(PersonCreditItem {
+                        item,
+                        role: CreditRole::parse(&role_raw),
+                        character_name: (!char_raw.is_empty()).then_some(char_raw),
+                    })
+                })
+                .db()?;
+
+            let mut credits = Vec::new();
+            let mut roles = Vec::new();
+            let mut seen_roles = HashSet::new();
+            for row in rows {
+                let entry = row.db()?;
+                if seen_roles.insert(entry.role) {
+                    roles.push(entry.role);
+                }
+                credits.push(entry);
+            }
+
+            Ok(PersonDetail {
+                id,
+                name,
+                original_name,
+                tmdb_id,
+                biography,
+                profile_image_path,
+                roles,
+                credits,
+            })
+        })
+        .await
+    }
+
+    /// 替换并保存单部影视条目的类型标签列表。
+    pub async fn upsert_item_genres(
+        &self,
+        item_id: MediaItemId,
+        genres: Vec<String>,
+    ) -> Result<Vec<String>> {
+        self.write(move |conn| {
+            let exists: Option<i64> = conn
+                .query_row(
+                    "SELECT id FROM media_item WHERE id = ?1",
+                    params![item_id.0],
+                    |r| r.get(0),
+                )
+                .optional()
+                .db()?;
+            if exists.is_none() {
+                return Err(FiraError::not_found(format!(
+                    "media item {item_id} not found"
+                )));
+            }
+
+            let tx = conn.transaction().db()?;
+            let saved = upsert_item_genres_tx(&tx, item_id.0, &genres)?;
+            tx.commit().db()?;
+            Ok(saved)
+        })
+        .await
+    }
+
+    /// 查询单部影视条目的全部类型标签名。
+    pub async fn list_item_genres(&self, item_id: MediaItemId) -> Result<Vec<String>> {
+        self.read(move |conn| {
+            let mut stmt = conn
+                .prepare(
+                    "SELECT g.name
+                     FROM media_genre mg
+                     INNER JOIN genre g ON g.id = mg.genre_id
+                     WHERE mg.item_id = ?1
+                     ORDER BY g.name ASC",
+                )
+                .db()?;
+            let rows = stmt.query_map(params![item_id.0], |r| r.get(0)).db()?;
+            let mut out = Vec::new();
+            for row in rows {
+                out.push(row.db()?);
+            }
+            Ok(out)
+        })
+        .await
+    }
+
+    /// 列出资料库内全部已关联影视条目的类型标签及数量（按作品数降序）。
+    pub async fn list_genres(&self) -> Result<Vec<GenreCount>> {
+        self.read(|conn| {
+            let mut stmt = conn
+                .prepare(
+                    "SELECT g.id, g.name, COUNT(mg.item_id) AS cnt
+                     FROM genre g
+                     INNER JOIN media_genre mg ON mg.genre_id = g.id
+                     INNER JOIN media_item mi ON mi.id = mg.item_id
+                     WHERE mi.kind IN ('movie', 'series', 'other')
+                     GROUP BY g.id, g.name
+                     HAVING cnt > 0
+                     ORDER BY cnt DESC, g.name ASC",
+                )
+                .db()?;
+            let rows = stmt
+                .query_map([], |r| {
+                    Ok(GenreCount {
+                        id: r.get(0)?,
+                        name: r.get(1)?,
+                        item_count: r.get::<_, i64>(2)?.max(0) as u64,
+                    })
+                })
+                .db()?;
+            let mut out = Vec::new();
+            for row in rows {
+                out.push(row.db()?);
+            }
+            Ok(out)
+        })
+        .await
+    }
+
+    /// 多维筛选与排序查询资料库顶层条目（支持独立番剧分类、类型、年份区间、HDR、最低分辨率、观看状态与排序）。
+    pub async fn list_items_filtered(
+        &self,
+        filter: LibraryFilter,
+    ) -> Result<Vec<MediaItemSummary>> {
+        self.read(move |conn| {
+            let mut sql = String::from(
+                "SELECT mi.id, mi.uid, mi.kind, mi.parent_id, mi.season_no, mi.episode_no,
+                        mi.title, mi.original_title, mi.year, mi.overview, mi.rating,
+                        mi.duration_ms, mi.poster_path, mi.backdrop_path, mi.resolution_badge,
+                        mi.hdr_badge, mi.video_codec, COALESCE(wp.position_ms, 0),
+                        COALESCE(wp.is_watched, 0), mi.is_favorite,
+                        (SELECT COUNT(*) FROM media_item ch WHERE ch.parent_id = mi.id)
+                 FROM media_item mi
+                 LEFT JOIN watch_progress wp ON wp.item_uid = mi.uid
+                 WHERE 1 = 1",
+            );
+            let mut values: Vec<Value> = Vec::new();
+
+            match filter.kind {
+                LibraryKindFilter::All => {
+                    sql.push_str(" AND mi.kind IN ('movie', 'series', 'other')");
+                }
+                LibraryKindFilter::Movie => {
+                    sql.push_str(" AND mi.kind = 'movie'");
+                }
+                LibraryKindFilter::Series => {
+                    sql.push_str(" AND mi.kind = 'series'");
+                }
+                LibraryKindFilter::Other => {
+                    sql.push_str(" AND mi.kind = 'other'");
+                }
+                LibraryKindFilter::Anime => {
+                    sql.push_str(" AND mi.kind IN ('movie', 'series') AND (mi.bangumi_id IS NOT NULL OR EXISTS (SELECT 1 FROM media_genre mg INNER JOIN genre g ON g.id = mg.genre_id WHERE mg.item_id = mi.id AND g.norm_name IN (");
+                    for (idx, kw) in ANIME_GENRE_KEYS.iter().enumerate() {
+                        if idx > 0 {
+                            sql.push_str(", ");
+                        }
+                        values.push(Value::Text(norm_key(kw)));
+                        sql.push_str(&format!("?{}", values.len()));
+                    }
+                    sql.push_str(")))");
+                }
+            }
+
+            if let Some(ref genre) = filter.genre {
+                let norm = norm_key(genre);
+                if !norm.is_empty() {
+                    values.push(Value::Text(norm));
+                    sql.push_str(&format!(
+                        " AND EXISTS (
+                            SELECT 1 FROM media_genre mg
+                            INNER JOIN genre g ON g.id = mg.genre_id
+                            WHERE mg.item_id = mi.id AND g.norm_name = ?{}
+                        )",
+                        values.len()
+                    ));
+                }
+            }
+
+            if let Some(year_min) = filter.year_min {
+                values.push(Value::Integer(i64::from(year_min)));
+                sql.push_str(&format!(" AND mi.year IS NOT NULL AND mi.year >= ?{}", values.len()));
+            }
+            if let Some(year_max) = filter.year_max {
+                values.push(Value::Integer(i64::from(year_max)));
+                sql.push_str(&format!(" AND mi.year IS NOT NULL AND mi.year <= ?{}", values.len()));
+            }
+
+            if filter.hdr_only {
+                sql.push_str(
+                    " AND (
+                        (mi.hdr_badge IS NOT NULL AND TRIM(mi.hdr_badge) != '')
+                        OR EXISTS (
+                            SELECT 1 FROM media_item_file mif
+                            INNER JOIN media_file mf ON mf.id = mif.file_id
+                            WHERE mif.item_id = mi.id AND mf.hdr_type != 'sdr'
+                        )
+                        OR EXISTS (
+                            SELECT 1 FROM media_item ep
+                            INNER JOIN media_item_file mif ON mif.item_id = ep.id
+                            INNER JOIN media_file mf ON mf.id = mif.file_id
+                            WHERE ep.parent_id = mi.id AND mf.hdr_type != 'sdr'
+                        )
+                    )",
+                );
+            }
+
+            if let Some(min_h) = filter.min_resolution_height.filter(|&h| h > 0) {
+                let min_w = min_width_for_height(min_h);
+                let badges = matching_badges_for_height(min_h);
+
+                values.push(Value::Integer(i64::from(min_h)));
+                let h_param = values.len();
+                values.push(Value::Integer(i64::from(min_w)));
+                let w_param = values.len();
+
+                sql.push_str(&format!(
+                    " AND (
+                        EXISTS (
+                            SELECT 1 FROM media_item_file mif
+                            INNER JOIN media_file mf ON mf.id = mif.file_id
+                            WHERE mif.item_id = mi.id
+                              AND (COALESCE(mf.height, 0) >= ?{h_param} OR (?{w_param} > 0 AND COALESCE(mf.width, 0) >= ?{w_param}))
+                        )
+                        OR EXISTS (
+                            SELECT 1 FROM media_item ep
+                            INNER JOIN media_item_file mif ON mif.item_id = ep.id
+                            INNER JOIN media_file mf ON mf.id = mif.file_id
+                            WHERE ep.parent_id = mi.id
+                              AND (COALESCE(mf.height, 0) >= ?{h_param} OR (?{w_param} > 0 AND COALESCE(mf.width, 0) >= ?{w_param}))
+                        )
+                        OR UPPER(COALESCE(mi.resolution_badge, '')) IN ("
+                ));
+                for (idx, badge) in badges.iter().enumerate() {
+                    if idx > 0 {
+                        sql.push_str(", ");
+                    }
+                    values.push(Value::Text(badge.to_ascii_uppercase()));
+                    sql.push_str(&format!("?{}", values.len()));
+                }
+                sql.push_str("))");
+            }
+
+            match filter.watched_state {
+                WatchedStateFilter::All => {}
+                WatchedStateFilter::Unwatched => {
+                    sql.push_str(
+                        " AND COALESCE(wp.is_watched, 0) = 0 AND COALESCE(wp.position_ms, 0) = 0",
+                    );
+                }
+                WatchedStateFilter::InProgress => {
+                    sql.push_str(
+                        " AND COALESCE(wp.is_watched, 0) = 0 AND COALESCE(wp.position_ms, 0) > 0",
+                    );
+                }
+                WatchedStateFilter::Watched => {
+                    sql.push_str(" AND COALESCE(wp.is_watched, 0) != 0");
+                }
+            }
+
+            if filter.favorites_only {
+                sql.push_str(" AND mi.is_favorite = 1");
+            }
+
+            let order_clause = match filter.sort_by {
+                LibrarySortBy::AddedDesc => " ORDER BY mi.added_at DESC, mi.sort_title ASC",
+                LibrarySortBy::TitleAsc => " ORDER BY mi.sort_title ASC, mi.id ASC",
+                LibrarySortBy::TitleDesc => " ORDER BY mi.sort_title DESC, mi.id DESC",
+                LibrarySortBy::YearDesc => " ORDER BY COALESCE(mi.year, 0) DESC, mi.sort_title ASC",
+                LibrarySortBy::YearAsc => " ORDER BY COALESCE(mi.year, 9999) ASC, mi.sort_title ASC",
+                LibrarySortBy::RatingDesc => {
+                    " ORDER BY COALESCE(mi.rating, 0.0) DESC, mi.sort_title ASC"
+                }
+            };
+            sql.push_str(order_clause);
+
+            let limit = if filter.limit == 0 { 120 } else { filter.limit };
+            values.push(Value::Integer(i64::from(limit)));
+            let limit_param = values.len();
+            values.push(Value::Integer(i64::from(filter.offset)));
+            let offset_param = values.len();
+            sql.push_str(&format!(" LIMIT ?{limit_param} OFFSET ?{offset_param}"));
+
+            let mut stmt = conn.prepare(&sql).db()?;
+            let rows = stmt
+                .query_map(rusqlite::params_from_iter(values.iter()), map_summary_row)
+                .db()?;
+            let mut out = Vec::new();
+            for row in rows {
+                out.push(row.db()?);
+            }
+            Ok(out)
+        })
+        .await
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::expect_used, clippy::unwrap_used)]
+mod tests {
+    use super::*;
+    use fira_scanner::filename::parse_video_filename;
+    use fira_scanner::{NfoKind, ParsedNfo, ScannedVideo};
+    use fira_types::{HdrFormat, SourceConfig, SourceKind, VideoProbeInfo, WatchProgress};
+    use fira_vfs::VfsPath;
+    use std::collections::BTreeMap;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    fn temp_db(tag: &str) -> std::path::PathBuf {
+        static COUNTER: AtomicU64 = AtomicU64::new(0);
+        let n = COUNTER.fetch_add(1, Ordering::Relaxed);
+        let path = std::env::temp_dir().join(format!(
+            "fira_credits_{tag}_{}_{n}.sqlite",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_file(&path);
+        path
+    }
+
+    async fn seed_library(lib: &Library) -> (MediaItemId, MediaItemId, MediaItemId) {
+        let sid = lib
+            .add_source(SourceConfig {
+                id: None,
+                kind: SourceKind::Local,
+                name: "Movies".into(),
+                addresses: vec![r"D:\Media\Library".into()],
+                root_path: String::new(),
+                credential_ref: None,
+                options: BTreeMap::new(),
+                enabled: true,
+            })
+            .await
+            .expect("add source");
+
+        let scanned = vec![
+            ScannedVideo {
+                path: VfsPath::parse("Inception (2010) 2160p HDR10.mkv").expect("p1"),
+                size: 20_000_000_000,
+                mtime_ms: 1_700_000_000_000,
+                parsed: parse_video_filename("Inception (2010) 2160p HDR10.mkv", None),
+                nfo: Some(ParsedNfo {
+                    kind: Some(NfoKind::Movie),
+                    title: Some("盗梦空间".into()),
+                    year: Some(2010),
+                    rating: Some(8.8),
+                    tmdb_id: Some(27205),
+                    genres: vec!["科幻".into(), "悬疑".into()],
+                    directors: vec!["Christopher Nolan".into()],
+                    actors: vec!["Leonardo DiCaprio".into()],
+                    ..Default::default()
+                }),
+                series_nfo: None,
+                probe: Some(VideoProbeInfo {
+                    container: "mkv".into(),
+                    duration_ms: 8_880_000,
+                    video_codec: Some("hevc".into()),
+                    width: Some(3840),
+                    height: Some(2160),
+                    hdr: HdrFormat::Hdr10,
+                    ..Default::default()
+                }),
+                external_subtitles: vec![],
+                sidecar_poster: None,
+                sidecar_backdrop: None,
+            },
+            ScannedVideo {
+                path: VfsPath::parse("Interstellar (2014) 1080p.mkv").expect("p2"),
+                size: 8_000_000_000,
+                mtime_ms: 1_700_000_001_000,
+                parsed: parse_video_filename("Interstellar (2014) 1080p.mkv", None),
+                nfo: Some(ParsedNfo {
+                    kind: Some(NfoKind::Movie),
+                    title: Some("星际穿越".into()),
+                    year: Some(2014),
+                    rating: Some(9.2),
+                    tmdb_id: Some(157336),
+                    genres: vec!["科幻".into(), "冒险".into()],
+                    directors: vec!["Christopher Nolan".into()],
+                    actors: vec!["Matthew McConaughey".into()],
+                    ..Default::default()
+                }),
+                series_nfo: None,
+                probe: Some(VideoProbeInfo {
+                    container: "mkv".into(),
+                    duration_ms: 10_140_000,
+                    video_codec: Some("h264".into()),
+                    width: Some(1920),
+                    height: Some(1080),
+                    hdr: HdrFormat::Sdr,
+                    ..Default::default()
+                }),
+                external_subtitles: vec![],
+                sidecar_poster: None,
+                sidecar_backdrop: None,
+            },
+            ScannedVideo {
+                path: VfsPath::parse("Frieren/Frieren S01E01.mkv").expect("p3"),
+                size: 1_200_000_000,
+                mtime_ms: 1_700_000_002_000,
+                parsed: parse_video_filename("Frieren S01E01.mkv", Some("Frieren")),
+                nfo: None,
+                series_nfo: Some(ParsedNfo {
+                    kind: Some(NfoKind::TvShow),
+                    title: Some("葬送的芙莉莲".into()),
+                    year: Some(2023),
+                    rating: Some(9.1),
+                    bangumi_id: Some(400_602),
+                    genres: vec!["动画".into(), "奇幻".into()],
+                    ..Default::default()
+                }),
+                probe: Some(VideoProbeInfo {
+                    container: "mkv".into(),
+                    duration_ms: 1_440_000,
+                    video_codec: Some("hevc".into()),
+                    width: Some(1920),
+                    height: Some(1080),
+                    hdr: HdrFormat::Sdr,
+                    ..Default::default()
+                }),
+                external_subtitles: vec![],
+                sidecar_poster: None,
+                sidecar_backdrop: None,
+            },
+        ];
+
+        lib.ingest_scanned_videos(sid, scanned)
+            .await
+            .expect("ingest");
+
+        let all = lib.list_media(None, 20, 0).await.expect("list");
+        let inception = all.iter().find(|m| m.title == "盗梦空间").expect("inc").id;
+        let interstellar = all.iter().find(|m| m.title == "星际穿越").expect("int").id;
+        let frieren = all
+            .iter()
+            .find(|m| m.title == "葬送的芙莉莲")
+            .expect("fri")
+            .id;
+        (inception, interstellar, frieren)
+    }
+
+    #[tokio::test]
+    async fn credits_and_person_detail_roundtrip_and_dedup() {
+        let db_path = temp_db("person");
+        let lib = Library::open(&db_path).expect("open db");
+        let (inception, interstellar, _frieren) = seed_library(&lib).await;
+
+        // NFO 入库时自动关联了导演与演员，支持按姓名查找
+        let nolan_id = lib
+            .find_person_by_name("Christopher Nolan")
+            .await
+            .expect("find")
+            .expect("nolan exists");
+        let nolan = lib.get_person_detail(nolan_id).await.expect("nolan detail");
+        assert_eq!(nolan.credits.len(), 2);
+        assert_eq!(nolan.roles, vec![CreditRole::Director]);
+        assert_eq!(nolan.credits[0].item.title, "星际穿越"); // 2014 before 2010
+        assert_eq!(nolan.credits[1].item.title, "盗梦空间");
+
+        // 通过 upsert_item_credits 更新丰富人物信息（TMDB ID + 角色名 + 简介）
+        let updated = lib
+            .upsert_item_credits(
+                inception,
+                vec![
+                    CreditInput {
+                        name: "Christopher Nolan".into(),
+                        original_name: Some("Christopher Edward Nolan".into()),
+                        tmdb_id: Some(525),
+                        biography: Some("British-American filmmaker.".into()),
+                        profile_image_path: Some("/cache/nolan.webp".into()),
+                        role: CreditRole::Director,
+                        character_name: None,
+                        position: 0,
+                    },
+                    CreditInput {
+                        name: "Leonardo DiCaprio".into(),
+                        original_name: None,
+                        tmdb_id: Some(6193),
+                        biography: None,
+                        profile_image_path: Some("/cache/leo.webp".into()),
+                        role: CreditRole::Actor,
+                        character_name: Some("Dom Cobb".into()),
+                        position: 1,
+                    },
+                ],
+            )
+            .await
+            .expect("upsert credits");
+        assert_eq!(updated.len(), 2);
+        assert_eq!(updated[1].character_name.as_deref(), Some("Dom Cobb"));
+
+        // 校验同一个人按 norm_name 归并，未产生重复 person 记录
+        let nolan_enriched = lib.get_person_detail(nolan_id).await.expect("detail 2");
+        assert_eq!(nolan_enriched.tmdb_id, Some(525));
+        assert_eq!(
+            nolan_enriched.biography.as_deref(),
+            Some("British-American filmmaker.")
+        );
+        assert_eq!(nolan_enriched.credits.len(), 2);
+
+        let inc_credits = lib.list_item_credits(inception).await.expect("list");
+        assert_eq!(inc_credits.len(), 2);
+        assert_eq!(inc_credits[0].name, "Christopher Nolan");
+
+        // 确认另一部影片的关联不受影响
+        let int_credits = lib.list_item_credits(interstellar).await.expect("list int");
+        assert_eq!(int_credits.len(), 2);
+
+        let _ = std::fs::remove_file(&db_path);
+    }
+
+    #[tokio::test]
+    async fn genres_and_multidimensional_library_filters_work() {
+        let db_path = temp_db("filters");
+        let lib = Library::open(&db_path).expect("open db");
+        let (inception, interstellar, frieren) = seed_library(&lib).await;
+
+        // 补充/覆盖类型并验证 list_genres 统计
+        lib.upsert_item_genres(inception, vec!["科幻".into(), "悬疑".into(), "动作".into()])
+            .await
+            .expect("upsert genres");
+        let inc_genres = lib.list_item_genres(inception).await.expect("item genres");
+        assert_eq!(inc_genres.len(), 3);
+
+        let genres = lib.list_genres().await.expect("list genres");
+        let scifi = genres.iter().find(|g| g.name == "科幻").expect("scifi");
+        assert_eq!(scifi.item_count, 2);
+
+        // 标记星际穿越已看、盗梦空间观看中
+        let inc_detail = lib.get_media_detail(inception).await.expect("inc");
+        let int_detail = lib.get_media_detail(interstellar).await.expect("int");
+        lib.save_watch_progress(WatchProgress {
+            item_uid: inc_detail.summary.uid.0.clone(),
+            position_ms: 1_200_000,
+            duration_ms: 8_880_000,
+            is_watched: false,
+            ..Default::default()
+        })
+        .await
+        .expect("progress inc");
+        lib.save_watch_progress(WatchProgress {
+            item_uid: int_detail.summary.uid.0.clone(),
+            position_ms: 10_140_000,
+            duration_ms: 10_140_000,
+            is_watched: true,
+            ..Default::default()
+        })
+        .await
+        .expect("progress int");
+
+        // 1. 独立番剧分类过滤
+        let anime = lib
+            .list_items_filtered(LibraryFilter {
+                kind: LibraryKindFilter::Anime,
+                ..Default::default()
+            })
+            .await
+            .expect("anime filter");
+        assert_eq!(anime.len(), 1);
+        assert_eq!(anime[0].id, frieren);
+
+        // 2. 4K + HDR 组合过滤
+        let uhd_hdr = lib
+            .list_items_filtered(LibraryFilter {
+                hdr_only: true,
+                min_resolution_height: Some(2160),
+                ..Default::default()
+            })
+            .await
+            .expect("4k hdr filter");
+        assert_eq!(uhd_hdr.len(), 1);
+        assert_eq!(uhd_hdr[0].id, inception);
+
+        // 3. 类型 + 年份区间 + 评分排序
+        let scifi_sorted = lib
+            .list_items_filtered(LibraryFilter {
+                genre: Some("科幻".into()),
+                year_min: Some(2010),
+                year_max: Some(2015),
+                sort_by: LibrarySortBy::RatingDesc,
+                ..Default::default()
+            })
+            .await
+            .expect("scifi sorted");
+        assert_eq!(scifi_sorted.len(), 2);
+        assert_eq!(scifi_sorted[0].id, interstellar); // 9.2
+        assert_eq!(scifi_sorted[1].id, inception); // 8.8
+
+        // 4. 观看状态过滤（in_progress / watched / unwatched）
+        let in_prog = lib
+            .list_items_filtered(LibraryFilter {
+                watched_state: WatchedStateFilter::InProgress,
+                ..Default::default()
+            })
+            .await
+            .expect("in_progress");
+        assert_eq!(in_prog.len(), 1);
+        assert_eq!(in_prog[0].id, inception);
+
+        let watched = lib
+            .list_items_filtered(LibraryFilter {
+                watched_state: WatchedStateFilter::Watched,
+                ..Default::default()
+            })
+            .await
+            .expect("watched");
+        assert_eq!(watched.len(), 1);
+        assert_eq!(watched[0].id, interstellar);
+
+        let unwatched = lib
+            .list_items_filtered(LibraryFilter {
+                watched_state: WatchedStateFilter::Unwatched,
+                ..Default::default()
+            })
+            .await
+            .expect("unwatched");
+        assert_eq!(unwatched.len(), 1);
+        assert_eq!(unwatched[0].id, frieren);
+
+        let _ = std::fs::remove_file(&db_path);
+    }
+}

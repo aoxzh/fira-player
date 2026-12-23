@@ -808,4 +808,254 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get pluginsVerified => '署名検証済み';
+
+  @override
+  String get personTitle => 'キャスト・スタッフ';
+
+  @override
+  String get personRoleActor => '出演';
+
+  @override
+  String get personRoleDirector => '監督';
+
+  @override
+  String get personRoleWriter => '脚本';
+
+  @override
+  String get personRoleProducer => 'プロデューサー';
+
+  @override
+  String get personRoleCrew => 'スタッフ';
+
+  @override
+  String get personBiography => 'プロフィール';
+
+  @override
+  String get personFilmography => 'ライブラリ内の出演作';
+
+  @override
+  String personKnownForCount(int count) {
+    return 'ライブラリ内 $count 作品';
+  }
+
+  @override
+  String get personEmptyCredits => 'この人物の関連作品はライブラリに見つかりません';
+
+  @override
+  String get personFilterAll => 'すべて';
+
+  @override
+  String get personFilterMovies => '映画';
+
+  @override
+  String get personFilterSeries => 'シリーズ';
+
+  @override
+  String get personWatchedBadge => '視聴済';
+
+  @override
+  String personAsCharacter(String character) {
+    return '$character 役';
+  }
+
+  @override
+  String get externalPlayerTitle => '外部プレイヤー';
+
+  @override
+  String get externalPlayerOpenWith => '外部プレイヤーで開く';
+
+  @override
+  String get externalPlayerNote =>
+      'ローカルファイルや 127.0.0.1 Range プロキシ URL を外部プレイヤーへ直接渡して再生します。';
+
+  @override
+  String get externalPlayerNoneDetected => '対応する外部プレイヤーが見つかりません';
+
+  @override
+  String get externalPlayerCustomPath => 'カスタム実行ファイルパス';
+
+  @override
+  String get externalPlayerLaunchFailed => '外部プレイヤーの起動に失敗しました';
+
+  @override
+  String externalPlayerLaunched(String player) {
+    return '$player で開きました';
+  }
+
+  @override
+  String get tvModeTitle => 'TV 10フィートモード';
+
+  @override
+  String get tvModeNote => 'リビングの大画面向けに 10 フィート左レールとリモコン D-Pad フォーカス表示へ切り替えます。';
+
+  @override
+  String get tvModeAuto => '自動判定';
+
+  @override
+  String get tvModeEnabled => 'TV モードを強制';
+
+  @override
+  String get skipIntroButton => 'イントロをスキップ';
+
+  @override
+  String get skipOutroButton => 'エンディングをスキップ';
+
+  @override
+  String get skipIntroAutoToggle => 'イントロ・エンディングを自動スキップ';
+
+  @override
+  String get skipIntroMarkCurrent => '現在の区間をイントロとして登録';
+
+  @override
+  String get aiSubtitleTitle => 'AI バイリンガル字幕翻訳';
+
+  @override
+  String get aiSubtitleNote =>
+      'ローカル HY-MT または OpenAI 互換 API で SRT / ASS / VTT 字幕をバイリンガル翻訳し SQLite にキャッシュします。';
+
+  @override
+  String get aiSubtitleTranslateNow => '字幕を翻訳';
+
+  @override
+  String get aiSubtitleTranslating => '字幕を翻訳中…';
+
+  @override
+  String get aiSubtitleTargetLang => '翻訳先言語';
+
+  @override
+  String get nfoWritebackTitle => 'NFO・アートワーク書き戻し';
+
+  @override
+  String get nfoWritebackNote =>
+      '既定ではローカル DB のみに保存します。必要に応じて Kodi / Jellyfin 互換の .nfo とポスターを書き戻せます。';
+
+  @override
+  String get nfoWritebackEnable => '.nfo サイドカー書き戻しを有効化';
+
+  @override
+  String get nfoWritebackRun => '今すぐ NFO を書き戻す';
+
+  @override
+  String get firaNodeTitle => 'Fira Node（任意サーバー）';
+
+  @override
+  String get firaNodeNote =>
+      '任意のヘッドレス fira-node に接続し、常時インデックス、ハードウェア HLS トランスコード、外部同期を有効にします。';
+
+  @override
+  String get firaNodeUrlLabel => 'Fira Node URL';
+
+  @override
+  String get firaNodeConnected => 'ノード接続済み';
+
+  @override
+  String get firaNodeDisconnected => '未接続';
+
+  @override
+  String get navAnime => 'アニメ';
+
+  @override
+  String get animeHubTitle => 'オンラインアニメ';
+
+  @override
+  String get animeHubSubtitle =>
+      'ローカルライブラリ不要。Kazumi JSON ルールを取り込んでオンライン視聴できます。';
+
+  @override
+  String get animeSearchHint => '有効な Kazumi ルールでアニメを検索…';
+
+  @override
+  String get animeManageRules => 'Kazumi ルール';
+
+  @override
+  String get animeImportRulesCta => 'Kazumi ルールをインポート';
+
+  @override
+  String get animeEmptyRulesTitle => 'Kazumi ルールがまだありません';
+
+  @override
+  String get animeEmptyRulesBody =>
+      'Fira Player はサードパーティのルールを同梱しません。Kazumi JSON の貼り付け、.json ファイル読み込み、またはリポジトリ index.json URL から追加してください。';
+
+  @override
+  String get animeScheduleTitle => '今週の放送スケジュール';
+
+  @override
+  String get animeFavoritesTitle => 'お気に入り・視聴履歴';
+
+  @override
+  String get animeSearchResults => '検索結果';
+
+  @override
+  String get animeNoSearchResults => '有効なルールで一致する作品が見つかりませんでした';
+
+  @override
+  String animeRouteLabel(int index) {
+    return 'ルート $index';
+  }
+
+  @override
+  String get animeTrackFavorite => 'お気に入り登録';
+
+  @override
+  String get animeTrackedBadge => '登録済み';
+
+  @override
+  String get animeResolvingStream => 'ストリームを解析中…';
+
+  @override
+  String get animeStreamFailed => '直接再生可能な動画ストリームが見つかりませんでした';
+
+  @override
+  String get animeRulePasteJson => 'JSON を貼り付け';
+
+  @override
+  String get animeRuleImportFile => '.json 読込';
+
+  @override
+  String get animeRuleImportUrl => 'URL / リポジトリ';
+
+  @override
+  String get animeRuleTestSearch => 'テスト';
+
+  @override
+  String get animeRuleDisclaimer =>
+      'コンプライアンス案内：サードパーティのルールは同梱されていません。利用権限のあるルールのみインポートしてください。';
+
+  @override
+  String get animeTryPublicDomain => 'パブリックドメイン例を試す';
+
+  @override
+  String get updaterDownloadInstallApk => 'APK をダウンロードしてインストール';
+
+  @override
+  String get updaterDownloadGithub => 'GitHub でダウンロード';
+
+  @override
+  String get updaterSkipVersion => 'このバージョンをスキップ';
+
+  @override
+  String get updaterRemindLater => 'あとで通知';
+
+  @override
+  String get updaterPrerelease => 'プレリリース';
+
+  @override
+  String get updaterStable => '安定版';
+
+  @override
+  String get updaterDownloading => 'アップデートをダウンロード中…';
+
+  @override
+  String get updaterVerifyingSha256 => 'SHA-256 チェックサムを検証中…';
+
+  @override
+  String get updaterInstallPermissionPrompt =>
+      'Android 設定でこの提供元からのアプリインストールを許可してから再度タップしてください。';
+
+  @override
+  String get updaterLaunchingInstaller => 'システムインストーラーを起動中…';
+
+  @override
+  String get updaterNoNotes => '変更履歴の詳細は GitHub リリースページをご確認ください。';
 }

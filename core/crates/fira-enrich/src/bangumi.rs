@@ -247,6 +247,120 @@ impl BangumiClient {
 
         Ok(body.list.into_iter().filter_map(subject_to_match).collect())
     }
+
+    /// 拉取指定 Bangumi 条目的分集列表（含中文分集标题、原名与分集剧情简介 `desc`，无需 API Key）。
+    ///
+    /// 调用 `GET /v0/episodes?subject_id={subject_id}&limit=100`；`type = 0` 映射为第 1 季正片，
+    /// `type = 1`（SP）映射为第 0 季特别篇。
+    pub async fn fetch_episodes(&self, subject_id: i64) -> Result<Vec<crate::EpisodeMatch>> {
+        if !self.enabled || subject_id <= 0 {
+            return Ok(Vec::new());
+        }
+        let mut all = Vec::new();
+        for page in 0..2usize {
+            let offset = page * 100;
+            let url = format!(
+                "{}/v0/episodes?subject_id={subject_id}&limit=100&offset={offset}",
+                self.api_base
+            );
+            let mut req = self
+                .client
+                .get(&url)
+                .header(reqwest::header::USER_AGENT, BANGUMI_USER_AGENT);
+            if let Some(token) = self.access_token.as_deref() {
+                req = req.bearer_auth(token);
+            }
+            let resp = req.send().await.map_err(|e| {
+                FiraError::new(
+                    ErrorCode::Network,
+                    format!("Bangumi episodes request failed: {}", e.without_url()),
+                )
+            })?;
+            let status = resp.status().as_u16();
+            if status == 404 {
+                break;
+            }
+            if !resp.status().is_success() {
+                return Err(map_bangumi_status(status));
+            }
+            let body: BgmEpisodesResponse = resp.json().await.map_err(|e| {
+                FiraError::new(
+                    ErrorCode::Decode,
+                    format!("failed to parse Bangumi episodes response: {}", e.without_url()),
+                )
+            })?;
+            let batch_len = body.data.len();
+            for ep in body.data {
+                let season_no = match ep.ep_type {
+                    0 => 1u32,
+                    1 => 0u32,
+                    _ => continue,
+                };
+                let raw_no = ep.ep.or(ep.sort).unwrap_or(0.0);
+                if raw_no <= 0.0 {
+                    continue;
+                }
+                let episode_no = raw_no.round() as u32;
+                let name_cn = ep
+                    .name_cn
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(ToString::to_string);
+                let name_orig = ep
+                    .name
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(ToString::to_string);
+                let title = name_cn.clone().or_else(|| name_orig.clone());
+                let overview = ep
+                    .desc
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(ToString::to_string);
+                let duration_ms = ep
+                    .duration_seconds
+                    .filter(|&s| s > 0)
+                    .map(|s| s * 1000);
+                all.push(crate::EpisodeMatch {
+                    season_no,
+                    episode_no,
+                    title,
+                    original_title: name_orig,
+                    overview,
+                    still_url: None,
+                    rating: None,
+                    duration_ms,
+                });
+            }
+            if batch_len < 100 || all.len() >= body.total {
+                break;
+            }
+        }
+        Ok(all)
+    }
+}
+
+#[derive(Debug, Deserialize)]
+struct BgmEpisodesResponse {
+    #[serde(default)]
+    total: usize,
+    #[serde(default)]
+    data: Vec<BgmEpisodeItem>,
+}
+
+#[derive(Debug, Deserialize)]
+struct BgmEpisodeItem {
+    #[serde(rename = "type", default)]
+    ep_type: u8,
+    ep: Option<f64>,
+    sort: Option<f64>,
+    name: Option<String>,
+    name_cn: Option<String>,
+    desc: Option<String>,
+    duration_seconds: Option<u64>,
 }
 
 fn map_bangumi_status(status: u16) -> FiraError {

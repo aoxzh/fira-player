@@ -12,8 +12,11 @@ pub mod anilist;
 pub mod artwork;
 pub mod bangumi;
 pub mod circuit;
+pub mod danmaku;
 pub mod imdb;
 pub mod itunes;
+pub mod subtitle_search;
+pub mod subtitle_translate;
 pub mod tmdb;
 pub mod tvmaze;
 
@@ -24,8 +27,31 @@ pub use artwork::{
 };
 pub use bangumi::{BangumiClient, BANGUMI_USER_AGENT, DEFAULT_BANGUMI_API_BASE};
 pub use circuit::{CircuitBreaker, CircuitState, DEFAULT_COOLDOWN, DEFAULT_FAILURE_THRESHOLD};
+pub use danmaku::{
+    compute_dandanplay_file_hash, compute_dandanplay_file_hash_from_reader, parse_bilibili_xml,
+    parse_bilibili_xml_with_source, parse_danmaku_auto, parse_danmaku_json,
+    parse_danmaku_json_with_source, sanitize_file_basename, serialize_bilibili_xml,
+    serialize_danmaku_json, DanmakuComment, DanmakuEpisodeMatch, DanmakuMatchQuery, DanmakuMode,
+    DanmakuProvider, DandanplayClient, DandanplayCredentials, DANDANPLAY_HASH_WINDOW_BYTES,
+    DEFAULT_DANDANPLAY_API_BASE,
+};
 pub use imdb::{ImdbSuggestClient, DEFAULT_IMDB_API_BASE};
 pub use itunes::{ItunesClient, DEFAULT_ITUNES_API_BASE};
+pub use subtitle_search::{
+    compute_opensubtitles_hash, compute_opensubtitles_hash_from_path,
+    compute_opensubtitles_hash_from_reader, opensubtitles_hash_ranges, sanitize_query_text,
+    DownloadedSubtitle, OpenSubtitlesClient, SubtitleProvider, SubtitleSearchHub,
+    SubtitleSearchQuery, SubtitleSearchResult, DEFAULT_OPENSUBTITLES_API_BASE,
+    MAX_SUBTITLE_DOWNLOAD_BYTES, OPENSUBTITLES_HASH_CHUNK_SIZE, OPENSUBTITLES_USER_AGENT,
+};
+pub use subtitle_translate::{
+    compute_subtitle_source_hash, compute_translation_cache_key, extract_ass_plain_text, parse_ass,
+    parse_srt, parse_vtt, plan_prioritized_batches, render_bilingual_ass, render_bilingual_srt,
+    serialize_ass, serialize_srt, serialize_vtt, AssBilingualOptions, AssDialogueEvent,
+    AssDocument, AssLine, BilingualMode, SubtitleCue, SubtitleDocument, SubtitleFormat,
+    SubtitleTranslator, SubtitleTranslatorConfig, TranslatedBatchChunk, TranslationCacheKey,
+    VttCue, DEFAULT_TRANSLATE_BATCH_SIZE, DEFAULT_TRANSLATE_CONCURRENCY,
+};
 pub use tmdb::{TmdbClient, DEFAULT_TMDB_API_BASE, DEFAULT_TMDB_IMAGE_BASE};
 pub use tvmaze::{TvMazeClient, DEFAULT_TVMAZE_API_BASE};
 
@@ -145,6 +171,27 @@ pub enum EnrichOutcome {
     PendingReview(Vec<EnrichCandidate>),
     /// 无达到阈值的候选结果。
     NoMatch,
+}
+
+/// 单集元数据（分集标题、分集剧情简介、剧照 URL、评分与时长）。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct EpisodeMatch {
+    /// 季号（0 表示特别篇 / Specials）。
+    pub season_no: u32,
+    /// 集号（从 1 开始）。
+    pub episode_no: u32,
+    /// 分集标题（优先中文）。
+    pub title: Option<String>,
+    /// 分集原名（可选）。
+    pub original_title: Option<String>,
+    /// 分集具体剧情简介。
+    pub overview: Option<String>,
+    /// 分集 16:9 剧照 URL。
+    pub still_url: Option<String>,
+    /// 分集评分（0.0–10.0）。
+    pub rating: Option<f32>,
+    /// 分集参考时长（毫秒）。
+    pub duration_ms: Option<u64>,
 }
 
 /// 本地 WebP 海报与剧照下载缓存结果。
@@ -590,6 +637,133 @@ impl EnrichService {
         }
 
         results.into_iter().flatten().collect()
+    }
+
+    /// 为指定剧集拉取全部单集标题、分集剧情简介（overview）与剧照 URL。
+    ///
+    /// 级联策略：TMDB（若已配置 Key 且有 `tmdb_id`）→ Bangumi（零 Key 中文番剧/剧集分集简介）→
+    /// TVMaze（零 Key 全剧集分集剧情与 16:9 剧照），并自动跨源补齐缺失字段。
+    #[allow(clippy::too_many_arguments)]
+    pub async fn fetch_series_episodes(
+        &self,
+        tmdb_id: Option<i64>,
+        bangumi_id: Option<i64>,
+        tvmaze_id: Option<i64>,
+        series_title: &str,
+        original_title: Option<&str>,
+        seasons: &[u32],
+        prefer_anime: bool,
+    ) -> Vec<EpisodeMatch> {
+        use std::collections::BTreeMap;
+        let mut by_key: BTreeMap<(u32, u32), EpisodeMatch> = BTreeMap::new();
+
+        let merge_list = |map: &mut BTreeMap<(u32, u32), EpisodeMatch>, list: Vec<EpisodeMatch>| {
+            for ep in list {
+                let key = (ep.season_no, ep.episode_no);
+                map.entry(key)
+                    .and_modify(|existing| {
+                        if existing.title.as_deref().is_none_or(str::is_empty) {
+                            existing.title = ep.title.clone();
+                        }
+                        if existing.original_title.as_deref().is_none_or(str::is_empty) {
+                            existing.original_title = ep.original_title.clone();
+                        }
+                        if existing.overview.as_deref().is_none_or(str::is_empty) {
+                            existing.overview = ep.overview.clone();
+                        }
+                        if existing.still_url.as_deref().is_none_or(str::is_empty) {
+                            existing.still_url = ep.still_url.clone();
+                        }
+                        if existing.rating.is_none() {
+                            existing.rating = ep.rating;
+                        }
+                        if existing.duration_ms.is_none() {
+                            existing.duration_ms = ep.duration_ms;
+                        }
+                    })
+                    .or_insert(ep);
+            }
+        };
+
+        // 1. TMDB（若有 Key 与 tmdb_id，按季拉取完整中文分集剧情与高清剧照）
+        if let Some(tid) = tmdb_id.filter(|&id| id > 0) {
+            if self.inner.tmdb.is_configured() {
+                let mut uniq_seasons: Vec<u32> = if seasons.is_empty() {
+                    vec![1]
+                } else {
+                    seasons.to_vec()
+                };
+                uniq_seasons.sort_unstable();
+                uniq_seasons.dedup();
+                for s in uniq_seasons.into_iter().take(12) {
+                    if let Ok(eps) = self.inner.tmdb.fetch_season_episodes(tid, s).await {
+                        merge_list(&mut by_key, eps);
+                    }
+                }
+            }
+        }
+
+        // 2. Bangumi（免 Key，提供中文番剧/亚洲剧集分集标题与详细剧情 desc）
+        let mut resolved_bgm_id = bangumi_id.filter(|&id| id > 0);
+        if resolved_bgm_id.is_none() && by_key.is_empty() && prefer_anime && self.inner.bangumi.is_enabled() {
+            if let Ok(hits) = self.inner.bangumi.search(series_title, true, 3).await {
+                if let Some(first) = hits.first() {
+                    resolved_bgm_id = first.provider_id.parse::<i64>().ok();
+                }
+            }
+        }
+        if let Some(bid) = resolved_bgm_id {
+            if self.inner.bangumi.is_enabled() {
+                if let Ok(eps) = self.inner.bangumi.fetch_episodes(bid).await {
+                    merge_list(&mut by_key, eps);
+                }
+            }
+        }
+
+        // 3. TVMaze（免 Key，补全欧美/多季剧集分集剧情与 16:9 剧照）
+        let need_tvmaze = by_key.is_empty()
+            || by_key.values().all(|e| e.overview.is_none())
+            || by_key.values().all(|e| e.still_url.is_none());
+        if need_tvmaze && self.inner.tvmaze.is_enabled() {
+            let mut resolved_tvmaze_id = tvmaze_id.filter(|&id| id > 0);
+            if resolved_tvmaze_id.is_none() {
+                let candidates = [original_title, Some(series_title)];
+                for kw in candidates.into_iter().flatten() {
+                    let kw = kw.trim();
+                    if kw.is_empty() {
+                        continue;
+                    }
+                    if let Ok(hits) = self.inner.tvmaze.search_shows(kw).await {
+                        if let Some(first) = hits.first() {
+                            resolved_tvmaze_id = first.provider_id.parse::<i64>().ok();
+                            if resolved_tvmaze_id.is_some() {
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
+            if let Some(show_id) = resolved_tvmaze_id {
+                if let Ok(eps) = self.inner.tvmaze.fetch_episodes(show_id).await {
+                    merge_list(&mut by_key, eps);
+                }
+            }
+        }
+
+        by_key.into_values().collect()
+    }
+
+    /// 并发下载单张剧照并缓存到本地 WebP（供分集 16:9 剧照使用）。
+    pub async fn download_episode_still(&self, still_url: &str) -> Option<PathBuf> {
+        let trimmed = still_url.trim();
+        if trimmed.is_empty() {
+            return None;
+        }
+        self.inner
+            .artwork
+            .fetch_and_cache(ArtworkKind::Backdrop, trimmed)
+            .await
+            .ok()
     }
 
     /// 并发下载海报与横幅剧照并转码写入本地 WebP 缓存。

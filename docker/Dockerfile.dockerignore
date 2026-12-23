@@ -1,0 +1,18 @@
+# BuildKit dockerfile-specific ignore file for `docker build -f docker/Dockerfile .`
+# (built from the repository root).
+.git
+.github
+.vscode
+.idea
+app/
+design/
+private/
+tools/
+core/target/
+core/bins/fira-node/target/
+**/target/
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+*.log
+docker/fira-data/
