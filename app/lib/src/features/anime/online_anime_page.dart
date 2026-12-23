@@ -1,8 +1,9 @@
 // 在线追番主舞台（零本地片源可用）：
-// - 顶部多源 Kazumi 规则并发搜索栏 + 规则管理入口
+// - 首次进入（无规则且未提示过时）弹出第三方社区源免责声明与 opt-in 开关（默认关闭）
+// - 顶部多源 Kazumi 规则并发搜索栏 + 规则管理与社区源同步入口
 // - 追番收藏与观看记录横向条（点击续播）
-// - Bangumi 本周新番每日放送表（点选任意新番一键跨规则搜源）
-// - 空规则合规引导（不内置任何第三方侵权站点，支持导入 JSON / URL / 公共领域示例）
+// - 搜索结果 2:3 番剧封面卡片（结合 HTML 封面 + Bangumi 评分/简介/日期富化）
+// - Bangumi 本周新番每日放送表（含 2:3 封面与评分，一键跨规则搜源并携带 subjectId）
 
 import 'dart:async';
 
@@ -14,12 +15,18 @@ import '../../layout/window_size.dart';
 import '../../theme/theme.dart';
 import '../../widgets/fira_mascot.dart';
 import '../../widgets/tech_badge.dart';
+import 'bangumi_anime_enricher.dart';
+import 'community_sources_consent.dart';
 import 'kazumi_rule_service.dart';
 import 'kazumi_rules_sheet.dart';
+import 'online_anime_cards.dart';
 import 'online_anime_detail_page.dart';
 
 class OnlineAnimePage extends ConsumerStatefulWidget {
-  const OnlineAnimePage({super.key});
+  const OnlineAnimePage({super.key, this.autoPromptCommunitySources});
+
+  /// Optional test override controlling first-run community consent auto-prompt.
+  final bool? autoPromptCommunitySources;
 
   @override
   ConsumerState<OnlineAnimePage> createState() => _OnlineAnimePageState();
@@ -28,9 +35,11 @@ class OnlineAnimePage extends ConsumerStatefulWidget {
 class _OnlineAnimePageState extends ConsumerState<OnlineAnimePage> {
   final TextEditingController _searchCtrl = TextEditingController();
   bool _searching = false;
+  bool _promptScheduled = false;
   String _lastQuery = '';
   List<KazumiRuleSearchGroup> _groups = const [];
   int _selectedWeekday = DateTime.now().weekday.clamp(1, 7);
+  BangumiAiringItem? _selectedBangumiHint;
 
   @override
   void dispose() {
@@ -38,12 +47,41 @@ class _OnlineAnimePageState extends ConsumerState<OnlineAnimePage> {
     super.dispose();
   }
 
-  Future<void> _runSearch(String rawQuery) async {
+  void _maybeScheduleFirstRunConsent(
+    CommunitySourcesState community,
+    List<KazumiRuleModel> rules,
+    bool isAppStore,
+  ) {
+    if (_promptScheduled || isAppStore) return;
+    final allowAuto =
+        widget.autoPromptCommunitySources ??
+        !ref.read(kazumiStoreProvider).memoryOnly;
+    if (!allowAuto) return;
+    if (!community.hydrated ||
+        community.hasPromptedFor(CommunitySourceDomain.anime) ||
+        rules.isNotEmpty) {
+      return;
+    }
+    _promptScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      unawaited(
+        showCommunitySourcesConsentDialog(
+          context,
+          ref,
+          domain: CommunitySourceDomain.anime,
+        ),
+      );
+    });
+  }
+
+  Future<void> _runSearch(String rawQuery, {BangumiAiringItem? hint}) async {
     final q = rawQuery.trim();
     if (q.isEmpty) {
       setState(() {
         _lastQuery = '';
         _groups = const [];
+        _selectedBangumiHint = null;
       });
       return;
     }
@@ -65,6 +103,7 @@ class _OnlineAnimePageState extends ConsumerState<OnlineAnimePage> {
     setState(() {
       _searching = true;
       _lastQuery = q;
+      _selectedBangumiHint = hint;
     });
     try {
       final groups = await ref
@@ -80,6 +119,8 @@ class _OnlineAnimePageState extends ConsumerState<OnlineAnimePage> {
     KazumiRuleModel rule,
     KazumiSearchItem item, {
     int initialRoad = 0,
+    int? bangumiSubjectId,
+    String? initialCoverUrl,
   }) {
     final alts = <(KazumiRuleModel, KazumiSearchItem)>[
       for (final g in _groups)
@@ -87,6 +128,18 @@ class _OnlineAnimePageState extends ConsumerState<OnlineAnimePage> {
           if (candidate.title.toLowerCase() == item.title.toLowerCase())
             (g.rule, candidate),
     ];
+    final hint = _selectedBangumiHint;
+    final resolvedSubjectId =
+        bangumiSubjectId ??
+        (hint != null &&
+                hint.id > 0 &&
+                (item.title.toLowerCase().contains(hint.title.toLowerCase()) ||
+                    hint.title.toLowerCase().contains(item.title.toLowerCase()))
+            ? hint.id
+            : null);
+    final resolvedCover =
+        initialCoverUrl ?? item.coverUrl ?? hint?.coverUrl;
+
     Navigator.of(context).push(
       MaterialPageRoute<void>(
         builder: (_) => OnlineAnimeDetailPage(
@@ -94,6 +147,8 @@ class _OnlineAnimePageState extends ConsumerState<OnlineAnimePage> {
           item: item,
           alternatives: alts,
           initialRoadIndex: initialRoad,
+          bangumiSubjectId: resolvedSubjectId,
+          initialCoverUrl: resolvedCover,
         ),
       ),
     );
@@ -108,6 +163,10 @@ class _OnlineAnimePageState extends ConsumerState<OnlineAnimePage> {
     final enabledCount = rules.where((r) => r.enabled).length;
     final history = ref.watch(kazumiHistoryProvider);
     final calendarAsync = ref.watch(bangumiCalendarProvider);
+    final community = ref.watch(communitySourcesProvider);
+    final isAppStore = ref.watch(communityAppStoreChannelProvider);
+    _maybeScheduleFirstRunConsent(community, rules, isAppStore);
+
     final gutter = context.widthClass >= WindowWidthClass.expanded
         ? FiraSpacing.pageGutterDesktop
         : FiraSpacing.pageGutter;
@@ -125,33 +184,54 @@ class _OnlineAnimePageState extends ConsumerState<OnlineAnimePage> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Row(
+                Wrap(
+                  spacing: FiraSpacing.md,
+                  runSpacing: FiraSpacing.sm,
+                  alignment: WrapAlignment.spaceBetween,
+                  crossAxisAlignment: WrapCrossAlignment.center,
                   children: [
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            l10n.animeHubTitle,
-                            style: textTheme.headlineMedium?.copyWith(
-                              fontWeight: FontWeight.w700,
-                            ),
+                    Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          l10n.animeHubTitle,
+                          style: textTheme.headlineMedium?.copyWith(
+                            fontWeight: FontWeight.w700,
                           ),
-                          const SizedBox(height: FiraSpacing.xxs),
-                          Text(
-                            l10n.animeHubSubtitle,
-                            style: textTheme.bodySmall?.copyWith(
-                              color: colors.onSurfaceVariant,
-                            ),
+                        ),
+                        const SizedBox(height: FiraSpacing.xxs),
+                        Text(
+                          l10n.animeHubSubtitle,
+                          style: textTheme.bodySmall?.copyWith(
+                            color: colors.onSurfaceVariant,
                           ),
-                        ],
-                      ),
+                        ),
+                      ],
                     ),
-                    const SizedBox(width: FiraSpacing.sm),
-                    FilledButton.tonalIcon(
-                      onPressed: () => showKazumiRulesSheet(context),
-                      icon: const Icon(Icons.rule_folder_rounded, size: 18),
-                      label: Text('${l10n.animeManageRules} ($enabledCount)'),
+                    Wrap(
+                      spacing: FiraSpacing.xs,
+                      runSpacing: FiraSpacing.xs,
+                      children: [
+                        if (!isAppStore)
+                          OutlinedButton.icon(
+                            onPressed: community.syncing
+                                ? null
+                                : () => showCommunitySourcesConsentDialog(
+                                    context,
+                                    ref,
+                                    domain: CommunitySourceDomain.anime,
+                                  ),
+                            icon: const Icon(Icons.public_rounded, size: 18),
+                            label: Text(l10n.communitySourcesSyncNow),
+                          ),
+                        FilledButton.tonalIcon(
+                          onPressed: () => showKazumiRulesSheet(context),
+                          icon: const Icon(Icons.rule_folder_rounded, size: 18),
+                          label: Text(
+                            '${l10n.animeManageRules} ($enabledCount)',
+                          ),
+                        ),
+                      ],
                     ),
                   ],
                 ),
@@ -162,7 +242,7 @@ class _OnlineAnimePageState extends ConsumerState<OnlineAnimePage> {
                       child: TextField(
                         controller: _searchCtrl,
                         textInputAction: TextInputAction.search,
-                        onSubmitted: _runSearch,
+                        onSubmitted: (q) => _runSearch(q),
                         decoration: InputDecoration(
                           prefixIcon: const Icon(Icons.search_rounded),
                           hintText: l10n.animeSearchHint,
@@ -173,6 +253,7 @@ class _OnlineAnimePageState extends ConsumerState<OnlineAnimePage> {
                                     setState(() {
                                       _lastQuery = '';
                                       _groups = const [];
+                                      _selectedBangumiHint = null;
                                     });
                                   },
                                   icon: const Icon(Icons.clear_rounded),
@@ -190,7 +271,7 @@ class _OnlineAnimePageState extends ConsumerState<OnlineAnimePage> {
                     ),
                   ],
                 ),
-                if (_searching)
+                if (_searching || community.syncing)
                   const Padding(
                     padding: EdgeInsets.only(top: FiraSpacing.sm),
                     child: LinearProgressIndicator(),
@@ -233,10 +314,12 @@ class _OnlineAnimePageState extends ConsumerState<OnlineAnimePage> {
                             .where((r) => r.name == rec.ruleName)
                             .firstOrNull;
                         return SizedBox(
-                          width: 240,
+                          width: 248,
                           child: Card(
                             child: InkWell(
-                              borderRadius: BorderRadius.circular(FiraRadius.lg),
+                              borderRadius: BorderRadius.circular(
+                                FiraRadius.lg,
+                              ),
                               onTap: rule == null
                                   ? null
                                   : () => _openDetail(
@@ -248,47 +331,69 @@ class _OnlineAnimePageState extends ConsumerState<OnlineAnimePage> {
                                         coverUrl: rec.coverUrl,
                                       ),
                                       initialRoad: rec.lastRoadIndex,
+                                      initialCoverUrl: rec.coverUrl,
                                     ),
                               child: Padding(
-                                padding: const EdgeInsets.all(FiraSpacing.md),
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  mainAxisAlignment: MainAxisAlignment.center,
+                                padding: const EdgeInsets.all(FiraSpacing.sm),
+                                child: Row(
                                   children: [
-                                    Row(
-                                      children: [
-                                        if (rec.isFavorite)
-                                          Icon(
-                                            Icons.bookmark_rounded,
-                                            size: 14,
-                                            color: colors.flameGold,
+                                    AnimeSmallPosterThumb(
+                                      url: rec.coverUrl,
+                                      width: 48,
+                                      height: 72,
+                                    ),
+                                    const SizedBox(width: FiraSpacing.sm),
+                                    Expanded(
+                                      child: Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        mainAxisAlignment:
+                                            MainAxisAlignment.center,
+                                        children: [
+                                          Row(
+                                            children: [
+                                              if (rec.isFavorite)
+                                                Icon(
+                                                  Icons.bookmark_rounded,
+                                                  size: 14,
+                                                  color: colors.flameGold,
+                                                ),
+                                              if (rec.isFavorite)
+                                                const SizedBox(width: 4),
+                                              Expanded(
+                                                child: Text(
+                                                  rec.title,
+                                                  maxLines: 1,
+                                                  overflow:
+                                                      TextOverflow.ellipsis,
+                                                  style: textTheme.bodyMedium
+                                                      ?.copyWith(
+                                                        fontWeight:
+                                                            FontWeight.w700,
+                                                      ),
+                                                ),
+                                              ),
+                                            ],
                                           ),
-                                        if (rec.isFavorite)
-                                          const SizedBox(width: 4),
-                                        Expanded(
-                                          child: Text(
-                                            rec.title,
+                                          const SizedBox(
+                                            height: FiraSpacing.xs,
+                                          ),
+                                          Text(
+                                            [
+                                              rec.ruleName,
+                                              if (rec.lastEpisodeName
+                                                  .isNotEmpty)
+                                                rec.lastEpisodeName,
+                                            ].join(' · '),
                                             maxLines: 1,
                                             overflow: TextOverflow.ellipsis,
-                                            style: textTheme.bodyMedium
+                                            style: textTheme.bodySmall
                                                 ?.copyWith(
-                                                  fontWeight: FontWeight.w700,
+                                                  color:
+                                                      colors.onSurfaceVariant,
                                                 ),
                                           ),
-                                        ),
-                                      ],
-                                    ),
-                                    const SizedBox(height: FiraSpacing.xs),
-                                    Text(
-                                      [
-                                        rec.ruleName,
-                                        if (rec.lastEpisodeName.isNotEmpty)
-                                          rec.lastEpisodeName,
-                                      ].join(' · '),
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: textTheme.bodySmall?.copyWith(
-                                        color: colors.onSurfaceVariant,
+                                        ],
                                       ),
                                     ),
                                   ],
@@ -305,7 +410,7 @@ class _OnlineAnimePageState extends ConsumerState<OnlineAnimePage> {
             ),
           ),
 
-        // 多源搜索结果
+        // 多源搜索结果（2:3 海报 + Bangumi 评分/简介富化卡片）
         if (_lastQuery.isNotEmpty && !_searching)
           SliverToBoxAdapter(
             child: Padding(
@@ -317,7 +422,12 @@ class _OnlineAnimePageState extends ConsumerState<OnlineAnimePage> {
               ),
               child: _SearchGroupsSection(
                 groups: _groups,
-                onItemTap: (rule, item) => _openDetail(rule, item),
+                onItemTap: (rule, item, bangumi) => _openDetail(
+                  rule,
+                  item,
+                  bangumiSubjectId: bangumi?.id,
+                  initialCoverUrl: item.coverUrl ?? bangumi?.coverUrl,
+                ),
               ),
             ),
           ),
@@ -337,13 +447,23 @@ class _OnlineAnimePageState extends ConsumerState<OnlineAnimePage> {
                   icon: const Icon(Icons.add_circle_outline_rounded),
                   label: Text(l10n.animeImportRulesCta),
                 ),
-                secondaryAction: OutlinedButton.icon(
-                  onPressed: () => ref
-                      .read(kazumiRulesProvider.notifier)
-                      .addPublicDomainSample(),
-                  icon: const Icon(Icons.public_rounded),
-                  label: Text(l10n.animeTryPublicDomain),
-                ),
+                secondaryAction: !isAppStore
+                    ? OutlinedButton.icon(
+                        onPressed: () => showCommunitySourcesConsentDialog(
+                          context,
+                          ref,
+                          domain: CommunitySourceDomain.anime,
+                        ),
+                        icon: const Icon(Icons.public_rounded),
+                        label: Text(l10n.communitySourcesSyncNow),
+                      )
+                    : OutlinedButton.icon(
+                        onPressed: () => ref
+                            .read(kazumiRulesProvider.notifier)
+                            .addPublicDomainSample(),
+                        icon: const Icon(Icons.public_rounded),
+                        label: Text(l10n.animeTryPublicDomain),
+                      ),
               ),
             ),
           ),
@@ -357,11 +477,11 @@ class _OnlineAnimePageState extends ConsumerState<OnlineAnimePage> {
               gutter,
               FiraSpacing.xxxl,
             ),
-            child: _BangumiScheduleSection(
+            child: BangumiScheduleSection(
               calendarAsync: calendarAsync,
               selectedWeekday: _selectedWeekday,
               onSelectWeekday: (d) => setState(() => _selectedWeekday = d),
-              onTapAnime: (title) => unawaited(_runSearch(title)),
+              onTapAnime: (item) => unawaited(_runSearch(item.title, hint: item)),
             ),
           ),
         ),
@@ -377,7 +497,12 @@ class _SearchGroupsSection extends StatelessWidget {
   });
 
   final List<KazumiRuleSearchGroup> groups;
-  final void Function(KazumiRuleModel rule, KazumiSearchItem item) onItemTap;
+  final void Function(
+    KazumiRuleModel rule,
+    KazumiSearchItem item,
+    BangumiSubjectDetail? bangumi,
+  )
+  onItemTap;
 
   @override
   Widget build(BuildContext context) {
@@ -390,17 +515,17 @@ class _SearchGroupsSection extends StatelessWidget {
       children: [
         Text(
           '${l10n.animeSearchResults} ($totalHits)',
-          style: Theme.of(context).textTheme.titleMedium?.copyWith(
-            fontWeight: FontWeight.w700,
-          ),
+          style: Theme.of(
+            context,
+          ).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700),
         ),
         const SizedBox(height: FiraSpacing.sm),
         if (totalHits == 0 && groups.every((g) => g.error == null))
           Text(
             l10n.animeNoSearchResults,
-            style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-              color: colors.onSurfaceVariant,
-            ),
+            style: Theme.of(
+              context,
+            ).textTheme.bodyMedium?.copyWith(color: colors.onSurfaceVariant),
           )
         else
           for (final g in groups) ...[
@@ -433,19 +558,16 @@ class _SearchGroupsSection extends StatelessWidget {
                       ],
                     ),
                     if (g.items.isNotEmpty) ...[
-                      const SizedBox(height: FiraSpacing.sm),
+                      const SizedBox(height: FiraSpacing.md),
                       Wrap(
-                        spacing: FiraSpacing.sm,
-                        runSpacing: FiraSpacing.sm,
+                        spacing: FiraSpacing.md,
+                        runSpacing: FiraSpacing.md,
                         children: [
                           for (final item in g.items)
-                            ActionChip(
-                              avatar: const Icon(
-                                Icons.play_circle_outline_rounded,
-                                size: 18,
-                              ),
-                              label: Text(item.title),
-                              onPressed: () => onItemTap(g.rule, item),
+                            AnimeSearchPosterCard(
+                              rule: g.rule,
+                              item: item,
+                              onTap: (bgm) => onItemTap(g.rule, item, bgm),
                             ),
                         ],
                       ),
@@ -456,133 +578,6 @@ class _SearchGroupsSection extends StatelessWidget {
             ),
             const SizedBox(height: FiraSpacing.sm),
           ],
-      ],
-    );
-  }
-}
-
-class _BangumiScheduleSection extends StatelessWidget {
-  const _BangumiScheduleSection({
-    required this.calendarAsync,
-    required this.selectedWeekday,
-    required this.onSelectWeekday,
-    required this.onTapAnime,
-  });
-
-  final AsyncValue<List<BangumiAiringItem>> calendarAsync;
-  final int selectedWeekday;
-  final ValueChanged<int> onSelectWeekday;
-  final ValueChanged<String> onTapAnime;
-
-  static const _dayLabelsZh = ['周一', '周二', '周三', '周四', '周五', '周六', '周日'];
-  static const _dayLabelsEn = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
-
-  @override
-  Widget build(BuildContext context) {
-    final l10n = AppLocalizations.of(context);
-    final zh = Localizations.localeOf(context).languageCode.startsWith('zh');
-    final colors = context.firaColors;
-    final items = (calendarAsync.asData?.value ?? const <BangumiAiringItem>[])
-        .where((e) => e.weekday == selectedWeekday)
-        .toList(growable: false);
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Row(
-          children: [
-            Icon(Icons.calendar_month_rounded, color: colors.flameGold, size: 20),
-            const SizedBox(width: FiraSpacing.sm),
-            Text(
-              l10n.animeScheduleTitle,
-              style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                fontWeight: FontWeight.w700,
-              ),
-            ),
-          ],
-        ),
-        const SizedBox(height: FiraSpacing.sm),
-        SingleChildScrollView(
-          scrollDirection: Axis.horizontal,
-          child: Row(
-            children: [
-              for (var d = 1; d <= 7; d++) ...[
-                if (d > 1) const SizedBox(width: FiraSpacing.xs),
-                ChoiceChip(
-                  label: Text(zh ? _dayLabelsZh[d - 1] : _dayLabelsEn[d - 1]),
-                  selected: selectedWeekday == d,
-                  onSelected: (_) => onSelectWeekday(d),
-                ),
-              ],
-            ],
-          ),
-        ),
-        const SizedBox(height: FiraSpacing.md),
-        if (calendarAsync.isLoading)
-          const LinearProgressIndicator()
-        else if (items.isEmpty)
-          Text(
-            zh ? '离线模式或暂无今日放送数据' : 'Schedule unavailable offline',
-            style: Theme.of(context).textTheme.bodySmall?.copyWith(
-              color: colors.onSurfaceVariant,
-            ),
-          )
-        else
-          Wrap(
-            spacing: FiraSpacing.sm,
-            runSpacing: FiraSpacing.sm,
-            children: [
-              for (final item in items)
-                SizedBox(
-                  width: 220,
-                  child: Card(
-                    child: InkWell(
-                      borderRadius: BorderRadius.circular(FiraRadius.lg),
-                      onTap: () => onTapAnime(item.title),
-                      child: Padding(
-                        padding: const EdgeInsets.all(FiraSpacing.md),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              item.title,
-                              maxLines: 2,
-                              overflow: TextOverflow.ellipsis,
-                              style: Theme.of(context).textTheme.bodyMedium
-                                  ?.copyWith(fontWeight: FontWeight.w700),
-                            ),
-                            if (item.score != null && item.score! > 0) ...[
-                              const SizedBox(height: FiraSpacing.xs),
-                              Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  Icon(
-                                    Icons.star_rounded,
-                                    size: 14,
-                                    color: colors.flameGold,
-                                  ),
-                                  const SizedBox(width: 3),
-                                  Text(
-                                    item.score!.toStringAsFixed(1),
-                                    style: Theme.of(context)
-                                        .textTheme
-                                        .labelSmall
-                                        ?.copyWith(
-                                          color: colors.flameGold,
-                                          fontWeight: FontWeight.w700,
-                                        ),
-                                  ),
-                                ],
-                              ),
-                            ],
-                          ],
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-            ],
-          ),
       ],
     );
   }

@@ -764,18 +764,21 @@ Widget _buildArtworkImage(String? rawPath, {required Widget fallback}) {
     return Image.network(
       path,
       fit: BoxFit.cover,
+      cacheWidth: 400,
+      gaplessPlayback: true,
+      filterQuality: FilterQuality.medium,
       errorBuilder: (context, error, stack) => fallback,
     );
   }
   if (path.isNotEmpty) {
-    final file = File(path);
-    if (file.existsSync()) {
-      return Image.file(
-        file,
-        fit: BoxFit.cover,
-        errorBuilder: (context, error, stack) => fallback,
-      );
-    }
+    return Image.file(
+      File(path),
+      fit: BoxFit.cover,
+      cacheWidth: 400,
+      gaplessPlayback: true,
+      filterQuality: FilterQuality.medium,
+      errorBuilder: (context, error, stack) => fallback,
+    );
   }
   return fallback;
 }

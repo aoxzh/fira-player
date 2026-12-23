@@ -1001,6 +1001,7 @@ mod tests {
                 external_subtitles: vec![],
                 sidecar_poster: None,
                 sidecar_backdrop: None,
+                sidecar_episode_thumb: None,
             },
             ScannedVideo {
                 path: VfsPath::parse("Interstellar (2014) 1080p.mkv").expect("p2"),
@@ -1031,6 +1032,7 @@ mod tests {
                 external_subtitles: vec![],
                 sidecar_poster: None,
                 sidecar_backdrop: None,
+                sidecar_episode_thumb: None,
             },
             ScannedVideo {
                 path: VfsPath::parse("Frieren/Frieren S01E01.mkv").expect("p3"),
@@ -1059,6 +1061,7 @@ mod tests {
                 external_subtitles: vec![],
                 sidecar_poster: None,
                 sidecar_backdrop: None,
+                sidecar_episode_thumb: None,
             },
         ];
 

@@ -394,5 +394,19 @@
   "scrobblerTraktSection": "Trakt.tv",
   "scrobblerTraktClientId": "Trakt Client ID",
   "scrobblerSaved": "視聴同期設定を保存しました",
-  "scrobblerConfiguredBadge": "設定済み"
+  "scrobblerConfiguredBadge": "設定済み",
+  "communitySourcesTitle": "サードパーティ公開コミュニティソースを有効にしますか？",
+  "communitySourcesDisclaimerTitle": "サードパーティ公開ソース免責事項",
+  "communitySourcesDisclaimerBody": "Fira Player はオープンソースのローカル／ネットワーク再生プレイヤーであり、サードパーティの動画ルールやライブ配信をホスト・運営・管理していません。有効化すると外部 GitHub コミュニティリポジトリの公開インデックスを直接取得します。利用は各自の責任と法令遵守のもと行ってください。",
+  "communitySourcesKeepOff": "オフのまま（ローカル／手動インポートのみ）",
+  "communitySourcesAgreeEnable": "同意してコミュニティソースを有効化",
+  "communitySourcesToggleLabel": "コミュニティソース購読",
+  "communitySourcesSyncNow": "コミュニティソースを同期",
+  "communitySourcesIptvChinese": "中国語公開チャンネル (zho.m3u)",
+  "communitySourcesIptvGlobal": "グローバル公開チャンネル (index.m3u)",
+  "communitySourcesSyncSuccess": "{count} 件のコミュニティソースを同期しました",
+  "communitySourcesSyncedOff": "コミュニティソース購読をオフにしました",
+  "animeSynopsisTitle": "あらすじ",
+  "animeEpisodePlotEmpty": "エピソードのあらすじはありません",
+  "animeBangumiEnriching": "Bangumi カバーとエピソード情報を取得中..."
 }

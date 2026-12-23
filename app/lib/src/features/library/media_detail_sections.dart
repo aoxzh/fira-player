@@ -213,6 +213,7 @@ class MediaDetailEpisodesSection extends StatelessWidget {
     required this.activeSeason,
     required this.onSelectSeason,
     required this.onPlayEpisode,
+    this.seriesBackdropPath,
   });
 
   final List<int> seasonKeys;
@@ -221,6 +222,7 @@ class MediaDetailEpisodesSection extends StatelessWidget {
   final ValueChanged<int> onSelectSeason;
   final void Function(FiraMediaItem episode, List<FiraMediaItem> seasonEpisodes)
   onPlayEpisode;
+  final String? seriesBackdropPath;
 
   @override
   Widget build(BuildContext context) {
@@ -305,6 +307,7 @@ class MediaDetailEpisodesSection extends StatelessWidget {
                         episode: episodes[i],
                         fallbackIndex: i + 1,
                         zh: zh,
+                        seriesBackdropPath: seriesBackdropPath,
                         onTap: () => onPlayEpisode(episodes[i], episodes),
                       ),
                     ),

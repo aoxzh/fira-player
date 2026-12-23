@@ -390,6 +390,7 @@ class _MediaDetailPageState extends ConsumerState<MediaDetailPage> {
                   seasonKeys: seasonKeys,
                   groupedSeasons: groupedSeasons,
                   activeSeason: activeSeason,
+                  seriesBackdropPath: summary.backdropPath ?? summary.posterPath,
                   onSelectSeason: (s) => setState(() => _selectedSeason = s),
                   onPlayEpisode: (ep, list) =>
                       _playItem(ep, orderedEpisodes: list),

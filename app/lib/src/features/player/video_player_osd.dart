@@ -1,6 +1,7 @@
 // 播放器顶部/底部 OSD 控制栏（含进度条章节刻度 PLY-09）、音轨/字幕/章节抽屉与辅助浮层。
 // 全部颜色严格来自 tokens.dart（零硬编码十六进制色值）。
 
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:material_ui/material_ui.dart';
 import 'package:media_kit/media_kit.dart';
 
@@ -306,8 +307,13 @@ class VideoPlayerBottomBar extends StatelessWidget {
     required this.positionVN,
     required this.durationVN,
     required this.bufferVN,
-    required this.scrubPreviewPos,
-    required this.sliderDragMs,
+    this.osdVisibleListenable,
+    this.sliderDragMsListenable,
+    this.scrubPreviewPosListenable,
+    this.playingListenable,
+    this.volumeListenable,
+    this.scrubPreviewPos,
+    this.sliderDragMs,
     required this.playing,
     required this.volume,
     required this.speed,
@@ -332,6 +338,11 @@ class VideoPlayerBottomBar extends StatelessWidget {
   final ValueNotifier<Duration> positionVN;
   final ValueNotifier<Duration> durationVN;
   final ValueNotifier<Duration> bufferVN;
+  final ValueListenable<bool>? osdVisibleListenable;
+  final ValueListenable<double?>? sliderDragMsListenable;
+  final ValueListenable<Duration?>? scrubPreviewPosListenable;
+  final ValueListenable<bool>? playingListenable;
+  final ValueListenable<double>? volumeListenable;
   final Duration? scrubPreviewPos;
   final double? sliderDragMs;
   final bool playing;
@@ -358,6 +369,60 @@ class VideoPlayerBottomBar extends StatelessWidget {
     final l10n = AppLocalizations.of(context);
     final colors = context.firaColors;
 
+    final seekAnimation = Listenable.merge([
+      timelineListenable,
+      ?sliderDragMsListenable,
+      ?scrubPreviewPosListenable,
+    ]);
+
+    Widget buildSeekRow() => AnimatedBuilder(
+      animation: seekAnimation,
+      builder: (_, _) {
+        final dur = durationVN.value;
+        final totalMs = dur.inMilliseconds.clamp(1, 1 << 40);
+        final activeScrub = scrubPreviewPosListenable?.value ?? scrubPreviewPos;
+        final activeDrag = sliderDragMsListenable?.value ?? sliderDragMs;
+        final livePos = activeScrub ??
+            (activeDrag != null
+                ? Duration(milliseconds: activeDrag.round())
+                : positionVN.value);
+        final posMs = livePos.inMilliseconds.clamp(0, totalMs);
+        final bufMs = bufferVN.value.inMilliseconds.clamp(0, totalMs);
+        return Row(
+          children: [
+            Text(
+              formatPlayerDuration(livePos),
+              style: const TextStyle(
+                color: Colors.white,
+                fontSize: 12,
+                fontFeatures: [FontFeature.tabularFigures()],
+              ),
+            ),
+            Expanded(
+              child: ChapterSeekbarTrack(
+                valueMs: posMs.toDouble(),
+                bufferMs: bufMs.toDouble(),
+                maxMs: totalMs.toDouble(),
+                chapters: chapters,
+                activeColor: colors.accent,
+                onChangeStart: onSliderStart,
+                onChanged: onSliderChange,
+                onChangeEnd: onSliderEnd,
+              ),
+            ),
+            Text(
+              formatPlayerDuration(dur),
+              style: const TextStyle(
+                color: Colors.white70,
+                fontSize: 12,
+                fontFeatures: [FontFeature.tabularFigures()],
+              ),
+            ),
+          ],
+        );
+      },
+    );
+
     return Container(
       padding: EdgeInsets.fromLTRB(
         FiraSpacing.lg,
@@ -378,51 +443,15 @@ class VideoPlayerBottomBar extends StatelessWidget {
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          AnimatedBuilder(
-            animation: timelineListenable,
-            builder: (_, _) {
-              final dur = durationVN.value;
-              final totalMs = dur.inMilliseconds.clamp(1, 1 << 40);
-              final livePos = scrubPreviewPos ??
-                  (sliderDragMs != null
-                      ? Duration(milliseconds: sliderDragMs!.round())
-                      : positionVN.value);
-              final posMs = livePos.inMilliseconds.clamp(0, totalMs);
-              final bufMs = bufferVN.value.inMilliseconds.clamp(0, totalMs);
-              return Row(
-                children: [
-                  Text(
-                    formatPlayerDuration(livePos),
-                    style: const TextStyle(
-                      color: Colors.white,
-                      fontSize: 12,
-                      fontFeatures: [FontFeature.tabularFigures()],
-                    ),
-                  ),
-                  Expanded(
-                    child: ChapterSeekbarTrack(
-                      valueMs: posMs.toDouble(),
-                      bufferMs: bufMs.toDouble(),
-                      maxMs: totalMs.toDouble(),
-                      chapters: chapters,
-                      activeColor: colors.accent,
-                      onChangeStart: onSliderStart,
-                      onChanged: onSliderChange,
-                      onChangeEnd: onSliderEnd,
-                    ),
-                  ),
-                  Text(
-                    formatPlayerDuration(dur),
-                    style: const TextStyle(
-                      color: Colors.white70,
-                      fontSize: 12,
-                      fontFeatures: [FontFeature.tabularFigures()],
-                    ),
-                  ),
-                ],
-              );
-            },
-          ),
+          if (osdVisibleListenable != null)
+            ValueListenableBuilder<bool>(
+              valueListenable: osdVisibleListenable!,
+              builder: (_, visible, _) => visible
+                  ? buildSeekRow()
+                  : const SizedBox(height: 48),
+            )
+          else
+            buildSeekRow(),
           Row(
             children: [
               if (hasPreviousEpisode && onPreviousEpisode != null)
@@ -438,16 +467,31 @@ class VideoPlayerBottomBar extends StatelessWidget {
                 onPressed: () => onSeekRelative(const Duration(seconds: -10)),
                 icon: const Icon(Icons.replay_10_rounded, color: Colors.white),
               ),
-              IconButton(
-                iconSize: 36,
-                onPressed: onPlayOrPause,
-                icon: Icon(
-                  playing
-                      ? Icons.pause_circle_filled_rounded
-                      : Icons.play_circle_filled_rounded,
-                  color: colors.accent,
+              if (playingListenable != null)
+                ValueListenableBuilder<bool>(
+                  valueListenable: playingListenable!,
+                  builder: (_, isPlaying, _) => IconButton(
+                    iconSize: 36,
+                    onPressed: onPlayOrPause,
+                    icon: Icon(
+                      isPlaying
+                          ? Icons.pause_circle_filled_rounded
+                          : Icons.play_circle_filled_rounded,
+                      color: colors.accent,
+                    ),
+                  ),
+                )
+              else
+                IconButton(
+                  iconSize: 36,
+                  onPressed: onPlayOrPause,
+                  icon: Icon(
+                    playing
+                        ? Icons.pause_circle_filled_rounded
+                        : Icons.play_circle_filled_rounded,
+                    color: colors.accent,
+                  ),
                 ),
-              ),
               IconButton(
                 onPressed: () => onSeekRelative(const Duration(seconds: 10)),
                 icon: const Icon(Icons.forward_10_rounded, color: Colors.white),
@@ -458,15 +502,29 @@ class VideoPlayerBottomBar extends StatelessWidget {
                   onPressed: onNextEpisode,
                   icon: const Icon(Icons.skip_next_rounded, color: Colors.white),
                 ),
-              IconButton(
-                onPressed: onToggleMute,
-                icon: Icon(
-                  volume <= 0
-                      ? Icons.volume_off_rounded
-                      : Icons.volume_up_rounded,
-                  color: Colors.white,
+              if (volumeListenable != null)
+                ValueListenableBuilder<double>(
+                  valueListenable: volumeListenable!,
+                  builder: (_, vol, _) => IconButton(
+                    onPressed: onToggleMute,
+                    icon: Icon(
+                      vol <= 0
+                          ? Icons.volume_off_rounded
+                          : Icons.volume_up_rounded,
+                      color: Colors.white,
+                    ),
+                  ),
+                )
+              else
+                IconButton(
+                  onPressed: onToggleMute,
+                  icon: Icon(
+                    volume <= 0
+                        ? Icons.volume_off_rounded
+                        : Icons.volume_up_rounded,
+                    color: Colors.white,
+                  ),
                 ),
-              ),
               const Spacer(),
               PopupMenuButton<double>(
                 tooltip: l10n.playerSpeed,

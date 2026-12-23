@@ -712,6 +712,7 @@ mod tests {
             external_subtitles: vec![],
             sidecar_poster: None,
             sidecar_backdrop: None,
+            sidecar_episode_thumb: None,
         };
         let v_4k = ScannedVideo {
             path: VfsPath::parse("Dune.2021.2160p.HDR10.mkv").unwrap(),
@@ -732,6 +733,7 @@ mod tests {
             external_subtitles: vec![],
             sidecar_poster: None,
             sidecar_backdrop: None,
+            sidecar_episode_thumb: None,
         };
 
         lib.ingest_scanned_videos(src_id, vec![v_1080, v_4k])

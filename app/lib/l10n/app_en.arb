@@ -429,5 +429,26 @@
   "scrobblerTraktSection": "Trakt.tv",
   "scrobblerTraktClientId": "Trakt Client ID",
   "scrobblerSaved": "Watch sync settings saved",
-  "scrobblerConfiguredBadge": "CONFIGURED"
+  "scrobblerConfiguredBadge": "CONFIGURED",
+  "communitySourcesTitle": "Enable Third-Party Community Sources?",
+  "communitySourcesDisclaimerTitle": "Third-Party Community Disclaimer",
+  "communitySourcesDisclaimerBody": "Fira Player is an open-source local and network media player. It does NOT host, operate, or maintain any third-party video rules or live streams. Enabling this option fetches public index metadata directly from external GitHub community repositories at your own discretion and legal responsibility.",
+  "communitySourcesKeepOff": "Keep Disabled (Local / Manual Only)",
+  "communitySourcesAgreeEnable": "Agree & Enable Community Sources",
+  "communitySourcesToggleLabel": "Community Source Subscription",
+  "communitySourcesSyncNow": "Sync Community Sources",
+  "communitySourcesIptvChinese": "Chinese FTA (zho.m3u)",
+  "communitySourcesIptvGlobal": "Global FTA (index.m3u)",
+  "communitySourcesSyncSuccess": "Synced {count} community items",
+  "@communitySourcesSyncSuccess": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "communitySourcesSyncedOff": "Community source subscription disabled",
+  "animeSynopsisTitle": "Synopsis",
+  "animeEpisodePlotEmpty": "No episode summary available yet",
+  "animeBangumiEnriching": "Loading Bangumi cover & episode info..."
 }

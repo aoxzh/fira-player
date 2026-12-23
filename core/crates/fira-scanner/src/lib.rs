@@ -73,6 +73,8 @@ pub struct ScannedVideo {
     pub sidecar_poster: Option<VfsPath>,
     /// 同目录横幅剧照路径（如有）。
     pub sidecar_backdrop: Option<VfsPath>,
+    /// 单集专属侧车缩略图 / 剧照路径（如 `<ep_stem>-thumb.{jpg,jpeg,png,webp}` 或 `<ep_stem>.{jpg,jpeg,png,webp}`）。
+    pub sidecar_episode_thumb: Option<VfsPath>,
 }
 
 /// 扫描选项。
@@ -181,6 +183,7 @@ pub async fn scan_directory(
         let mut videos = Vec::new();
         let mut subtitles = Vec::new();
         let mut nfo_files = Vec::new();
+        let mut image_files = Vec::new();
         let mut poster: Option<VfsPath> = None;
         let mut backdrop: Option<VfsPath> = None;
 
@@ -202,14 +205,27 @@ pub async fn scan_directory(
                         nfo_files.push(entry.path);
                     } else if matches!(
                         lower.as_str(),
-                        "poster.jpg" | "poster.png" | "poster.webp" | "folder.jpg" | "cover.jpg"
+                        "poster.jpg"
+                            | "poster.jpeg"
+                            | "poster.png"
+                            | "poster.webp"
+                            | "folder.jpg"
+                            | "folder.jpeg"
+                            | "cover.jpg"
                     ) {
                         poster = Some(entry.path);
                     } else if matches!(
                         lower.as_str(),
-                        "fanart.jpg" | "fanart.png" | "backdrop.jpg" | "backdrop.webp"
+                        "fanart.jpg"
+                            | "fanart.jpeg"
+                            | "fanart.png"
+                            | "backdrop.jpg"
+                            | "backdrop.jpeg"
+                            | "backdrop.webp"
                     ) {
                         backdrop = Some(entry.path);
+                    } else if is_image_file(&lower) {
+                        image_files.push(entry.path);
                     }
                 }
                 EntryKind::Other => {}
@@ -356,6 +372,8 @@ pub async fn scan_directory(
                 probe: probe.clone(),
             });
 
+            let sidecar_episode_thumb = find_episode_sidecar_thumb(&image_files, &v_stem_lower);
+
             results.push(ScannedVideo {
                 path: video.path,
                 size: video.meta.size,
@@ -367,6 +385,7 @@ pub async fn scan_directory(
                 external_subtitles: ext_subs,
                 sidecar_poster: poster.clone(),
                 sidecar_backdrop: backdrop.clone(),
+                sidecar_episode_thumb,
             });
         }
 
@@ -387,6 +406,32 @@ pub async fn scan_directory(
     }
 
     Ok(results)
+}
+
+fn is_image_file(lower_name: &str) -> bool {
+    matches!(
+        ext_lower(lower_name).as_deref(),
+        Some("jpg" | "jpeg" | "png" | "webp")
+    )
+}
+
+fn find_episode_sidecar_thumb(image_files: &[VfsPath], video_stem_lower: &str) -> Option<VfsPath> {
+    let thumb_stem = format!("{video_stem_lower}-thumb");
+    // 优先 `<ep_stem>-thumb.{jpg,jpeg,png,webp}`（Kodi/Jellyfin/TMM 标准分集剧照）
+    if let Some(found) = image_files.iter().find(|p| {
+        let name = p.file_name().unwrap_or_default().to_ascii_lowercase();
+        stem_of(&name) == thumb_stem
+    }) {
+        return Some(found.clone());
+    }
+    // 其次 `<ep_stem>.{jpg,jpeg,png,webp}`
+    image_files
+        .iter()
+        .find(|p| {
+            let name = p.file_name().unwrap_or_default().to_ascii_lowercase();
+            stem_of(&name) == video_stem_lower
+        })
+        .cloned()
 }
 
 async fn read_nfo_file(vfs: &dyn Vfs, path: &VfsPath) -> Option<ParsedNfo> {
@@ -524,6 +569,61 @@ mod tests {
             Some("沙丘")
         );
         assert_eq!(vfs.non_index_reads.load(Ordering::Relaxed), 0);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn detects_episode_sidecar_thumbs_with_thumb_suffix_priority() {
+        let dir = std::env::temp_dir().join(format!("fira_ep_thumb_scan_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("mkdir");
+        std::fs::write(dir.join("poster.jpeg"), b"series-poster").expect("write poster");
+        std::fs::write(dir.join("Show.S01E01.mkv"), b"ep1").expect("write ep1");
+        std::fs::write(dir.join("Show.S01E01.png"), b"bare-thumb").expect("write bare");
+        std::fs::write(dir.join("Show.S01E01-thumb.jpg"), b"preferred-thumb")
+            .expect("write preferred");
+        std::fs::write(dir.join("Show.S01E02.mkv"), b"ep2").expect("write ep2");
+        std::fs::write(dir.join("Show.S01E02.webp"), b"ep2-thumb").expect("write ep2 thumb");
+        std::fs::write(dir.join("Show.S01E03.mkv"), b"ep3").expect("write ep3");
+
+        let vfs = LocalVfs::new(&dir).expect("vfs");
+        let scanned = scan_directory(&vfs, &VfsPath::root(), &ScanOptions::default())
+            .await
+            .expect("scan");
+        assert_eq!(scanned.len(), 3);
+
+        let ep1 = scanned
+            .iter()
+            .find(|v| v.path.file_name() == Some("Show.S01E01.mkv"))
+            .expect("ep1");
+        assert_eq!(
+            ep1.sidecar_episode_thumb
+                .as_ref()
+                .and_then(|p| p.file_name()),
+            Some("Show.S01E01-thumb.jpg")
+        );
+        assert_eq!(
+            ep1.sidecar_poster.as_ref().and_then(|p| p.file_name()),
+            Some("poster.jpeg")
+        );
+
+        let ep2 = scanned
+            .iter()
+            .find(|v| v.path.file_name() == Some("Show.S01E02.mkv"))
+            .expect("ep2");
+        assert_eq!(
+            ep2.sidecar_episode_thumb
+                .as_ref()
+                .and_then(|p| p.file_name()),
+            Some("Show.S01E02.webp")
+        );
+
+        let ep3 = scanned
+            .iter()
+            .find(|v| v.path.file_name() == Some("Show.S01E03.mkv"))
+            .expect("ep3");
+        assert!(ep3.sidecar_episode_thumb.is_none());
 
         let _ = std::fs::remove_dir_all(&dir);
     }

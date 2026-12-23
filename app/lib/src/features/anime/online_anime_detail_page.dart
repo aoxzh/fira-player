@@ -1,5 +1,5 @@
-// 在线番剧详情与选集页：多线路标签（线路 1 / 线路 2）、剧集网格、已看标记、追番收藏、
-// 规则源切换，点击剧集直接解析视频流并携带 Referer / User-Agent 启动 VideoPlayerPage。
+// 在线番剧详情与选集页：Bangumi 封面/评分/标签/剧情简介、多线路标签、
+// 分集中文标题与单集剧情概要、已看标记、追番收藏、规则源切换，点击剧集直接解析视频流启动播放。
 
 import 'dart:async';
 
@@ -16,6 +16,7 @@ import '../../widgets/fira_mascot.dart';
 import '../../widgets/tech_badge.dart';
 import '../player/player_features.dart';
 import '../player/video_player_page.dart';
+import 'bangumi_anime_enricher.dart';
 import 'kazumi_rule_service.dart';
 
 class OnlineAnimeDetailPage extends ConsumerStatefulWidget {
@@ -25,6 +26,8 @@ class OnlineAnimeDetailPage extends ConsumerStatefulWidget {
     required this.item,
     this.alternatives = const [],
     this.initialRoadIndex = 0,
+    this.bangumiSubjectId,
+    this.initialCoverUrl,
   });
 
   final KazumiRuleModel rule;
@@ -33,6 +36,12 @@ class OnlineAnimeDetailPage extends ConsumerStatefulWidget {
   /// 同名番剧在其他规则中的备选条目，支持一键换源。
   final List<(KazumiRuleModel, KazumiSearchItem)> alternatives;
   final int initialRoadIndex;
+
+  /// 可选预匹配的 Bangumi Subject ID（从每日放送表或搜索卡片带入）。
+  final int? bangumiSubjectId;
+
+  /// 可选预加载海报封面 URL。
+  final String? initialCoverUrl;
 
   @override
   ConsumerState<OnlineAnimeDetailPage> createState() =>
@@ -44,6 +53,7 @@ class _OnlineAnimeDetailPageState extends ConsumerState<OnlineAnimeDetailPage> {
   late KazumiSearchItem _activeItem;
   bool _loading = true;
   bool _resolving = false;
+  bool _synopsisExpanded = false;
   String? _error;
   List<KazumiRoad> _roads = const [];
   int _selectedRoad = 0;
@@ -83,6 +93,7 @@ class _OnlineAnimeDetailPageState extends ConsumerState<OnlineAnimeDetailPage> {
   Future<(FiraPlaybackTarget, Map<String, String>?)?> _resolveEpisodeAt(
     KazumiRoad road,
     int epIndex,
+    String? coverUrl,
   ) async {
     if (epIndex < 0 || epIndex >= road.episodes.length) return null;
     final ep = road.episodes[epIndex];
@@ -97,7 +108,7 @@ class _OnlineAnimeDetailPageState extends ConsumerState<OnlineAnimeDetailPage> {
           ruleName: _activeRule.name,
           title: _activeItem.title,
           detailUrl: _activeItem.detailUrl,
-          coverUrl: _activeItem.coverUrl,
+          coverUrl: coverUrl ?? _activeItem.coverUrl,
           roadIndex: _selectedRoad,
           episodeIndex: epIndex,
           episodeName: ep.name,
@@ -210,16 +221,24 @@ class _OnlineAnimeDetailPageState extends ConsumerState<OnlineAnimeDetailPage> {
     );
   }
 
-  Future<void> _playEpisode(KazumiRoad road, int epIndex) async {
+  Future<void> _playEpisode(
+    KazumiRoad road,
+    int epIndex,
+    String? coverUrl,
+  ) async {
     if (_resolving) return;
     final messenger = ScaffoldMessenger.maybeOf(context);
     setState(() => _resolving = true);
     try {
-      final resolved = await _resolveEpisodeAt(road, epIndex);
+      final resolved = await _resolveEpisodeAt(road, epIndex, coverUrl);
       if (!mounted) return;
       if (resolved == null) {
         setState(() => _resolving = false);
-        await _showWebviewFallbackDialog(road, epIndex, road.episodes[epIndex].url);
+        await _showWebviewFallbackDialog(
+          road,
+          epIndex,
+          road.episodes[epIndex].url,
+        );
         return;
       }
       final queueItems = [
@@ -243,7 +262,8 @@ class _OnlineAnimeDetailPageState extends ConsumerState<OnlineAnimeDetailPage> {
             target: resolved.$1,
             httpHeaders: resolved.$2,
             queue: FiraPlaybackQueue(items: queueItems, currentIndex: epIndex),
-            onResolveQueueEpisode: (nextIdx) => _resolveEpisodeAt(road, nextIdx),
+            onResolveQueueEpisode: (nextIdx) =>
+                _resolveEpisodeAt(road, nextIdx, coverUrl),
           ),
         ),
       );
@@ -266,6 +286,19 @@ class _OnlineAnimeDetailPageState extends ConsumerState<OnlineAnimeDetailPage> {
         .where((r) => r.key == '${_activeRule.name}::${_activeItem.detailUrl}')
         .firstOrNull;
     final isFavorite = record?.isFavorite ?? false;
+    final enrichAsync = ref.watch(
+      bangumiAnimeEnrichmentProvider((
+        title: _activeItem.title,
+        subjectId: widget.bangumiSubjectId,
+      )),
+    );
+    final enrichment = enrichAsync.asData?.value;
+    final subject = enrichment?.subject;
+    final effectiveCover =
+        _activeItem.coverUrl ?? widget.initialCoverUrl ?? subject?.coverUrl;
+    final hasEpisodePlots =
+        enrichment != null && enrichment.episodesByNumber.isNotEmpty;
+
     final gutter = context.widthClass >= WindowWidthClass.expanded
         ? FiraSpacing.pageGutterDesktop
         : FiraSpacing.pageGutter;
@@ -289,10 +322,12 @@ class _OnlineAnimeDetailPageState extends ConsumerState<OnlineAnimeDetailPage> {
                   ruleName: _activeRule.name,
                   title: _activeItem.title,
                   detailUrl: _activeItem.detailUrl,
-                  coverUrl: _activeItem.coverUrl,
+                  coverUrl: effectiveCover,
                 ),
             icon: Icon(
-              isFavorite ? Icons.bookmark_rounded : Icons.bookmark_border_rounded,
+              isFavorite
+                  ? Icons.bookmark_rounded
+                  : Icons.bookmark_border_rounded,
               color: isFavorite ? colors.flameGold : null,
             ),
           ),
@@ -319,34 +354,118 @@ class _OnlineAnimeDetailPageState extends ConsumerState<OnlineAnimeDetailPage> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Wrap(
-                        spacing: FiraSpacing.sm,
-                        runSpacing: FiraSpacing.xs,
-                        crossAxisAlignment: WrapCrossAlignment.center,
+                      Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          TechBadge(
-                            label: _activeRule.name,
-                            tone: TechBadgeTone.flame,
+                          _DetailPosterCover(url: effectiveCover),
+                          const SizedBox(width: FiraSpacing.lg),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Wrap(
+                                  spacing: FiraSpacing.sm,
+                                  runSpacing: FiraSpacing.xs,
+                                  crossAxisAlignment: WrapCrossAlignment.center,
+                                  children: [
+                                    TechBadge(
+                                      label: _activeRule.name,
+                                      tone: TechBadgeTone.flame,
+                                    ),
+                                    if (subject?.rating != null &&
+                                        subject!.rating! > 0)
+                                      TechBadge(
+                                        label:
+                                            '★ ${subject.rating!.toStringAsFixed(1)}',
+                                        tone: TechBadgeTone.gold,
+                                      ),
+                                    if (isFavorite)
+                                      TechBadge(
+                                        label: l10n.animeTrackedBadge,
+                                        tone: TechBadgeTone.gold,
+                                      ),
+                                    if (record != null &&
+                                        record.lastEpisodeName.isNotEmpty)
+                                      TechBadge(
+                                        label: record.lastEpisodeName,
+                                        tone: TechBadgeTone.cyan,
+                                      ),
+                                  ],
+                                ),
+                                const SizedBox(height: FiraSpacing.sm),
+                                Text(
+                                  _activeItem.title,
+                                  style: textTheme.headlineSmall?.copyWith(
+                                    fontWeight: FontWeight.w800,
+                                  ),
+                                ),
+                                if (subject?.originalTitle != null &&
+                                    subject!.originalTitle!.isNotEmpty) ...[
+                                  const SizedBox(height: 2),
+                                  Text(
+                                    subject.originalTitle!,
+                                    style: textTheme.bodySmall?.copyWith(
+                                      color: colors.onSurfaceVariant,
+                                    ),
+                                  ),
+                                ],
+                                if (subject?.airDate != null &&
+                                    subject!.airDate!.isNotEmpty) ...[
+                                  const SizedBox(height: FiraSpacing.xs),
+                                  Text(
+                                    subject.airDate!,
+                                    style: textTheme.labelMedium?.copyWith(
+                                      color: colors.onSurfaceVariant,
+                                    ),
+                                  ),
+                                ],
+                                if (subject != null &&
+                                    subject.tags.isNotEmpty) ...[
+                                  const SizedBox(height: FiraSpacing.sm),
+                                  Wrap(
+                                    spacing: FiraSpacing.xs,
+                                    runSpacing: FiraSpacing.xs,
+                                    children: [
+                                      for (final tag in subject.tags)
+                                        TechBadge(
+                                          label: tag,
+                                          tone: TechBadgeTone.neutral,
+                                        ),
+                                    ],
+                                  ),
+                                ],
+                              ],
+                            ),
                           ),
-                          if (isFavorite)
-                            TechBadge(
-                              label: l10n.animeTrackedBadge,
-                              tone: TechBadgeTone.gold,
-                            ),
-                          if (record != null && record.lastEpisodeName.isNotEmpty)
-                            TechBadge(
-                              label: record.lastEpisodeName,
-                              tone: TechBadgeTone.cyan,
-                            ),
                         ],
                       ),
-                      const SizedBox(height: FiraSpacing.sm),
-                      Text(
-                        _activeItem.title,
-                        style: textTheme.headlineSmall?.copyWith(
-                          fontWeight: FontWeight.w800,
+                      if (subject?.summary != null &&
+                          subject!.summary!.isNotEmpty) ...[
+                        const SizedBox(height: FiraSpacing.md),
+                        Text(
+                          l10n.animeSynopsisTitle,
+                          style: textTheme.labelLarge?.copyWith(
+                            fontWeight: FontWeight.w700,
+                          ),
                         ),
-                      ),
+                        const SizedBox(height: FiraSpacing.xs),
+                        GestureDetector(
+                          onTap: () => setState(
+                            () => _synopsisExpanded = !_synopsisExpanded,
+                          ),
+                          child: Text(
+                            subject.summary!,
+                            maxLines: _synopsisExpanded ? null : 3,
+                            overflow: _synopsisExpanded
+                                ? TextOverflow.visible
+                                : TextOverflow.ellipsis,
+                            style: textTheme.bodySmall?.copyWith(
+                              color: colors.onSurfaceVariant,
+                              height: 1.5,
+                            ),
+                          ),
+                        ),
+                      ],
                       if (widget.alternatives.length > 1) ...[
                         const SizedBox(height: FiraSpacing.md),
                         Wrap(
@@ -444,7 +563,36 @@ class _OnlineAnimeDetailPageState extends ConsumerState<OnlineAnimeDetailPage> {
                 ),
               ),
             ),
-            if (activeRoad != null)
+            if (activeRoad != null && hasEpisodePlots)
+              SliverPadding(
+                padding: EdgeInsets.fromLTRB(
+                  gutter,
+                  0,
+                  gutter,
+                  FiraSpacing.xxxl,
+                ),
+                sliver: SliverList.separated(
+                  itemCount: activeRoad.episodes.length,
+                  separatorBuilder: (_, _) =>
+                      const SizedBox(height: FiraSpacing.sm),
+                  itemBuilder: (context, idx) {
+                    final ep = activeRoad.episodes[idx];
+                    final epMeta = enrichment.matchEpisode(ep.name, idx);
+                    final isLastWatched =
+                        record != null &&
+                        record.lastRoadIndex == _selectedRoad &&
+                        record.lastEpisodeIndex == idx;
+                    return _EnrichedEpisodeTile(
+                      episode: ep,
+                      meta: epMeta,
+                      isLastWatched: isLastWatched,
+                      disabled: _resolving,
+                      onTap: () => _playEpisode(activeRoad, idx, effectiveCover),
+                    );
+                  },
+                ),
+              )
+            else if (activeRoad != null)
               SliverPadding(
                 padding: EdgeInsets.fromLTRB(
                   gutter,
@@ -462,7 +610,7 @@ class _OnlineAnimeDetailPageState extends ConsumerState<OnlineAnimeDetailPage> {
                     return InkWell(
                       onTap: _resolving
                           ? null
-                          : () => _playEpisode(activeRoad, idx),
+                          : () => _playEpisode(activeRoad, idx, effectiveCover),
                       borderRadius: BorderRadius.circular(FiraRadius.md),
                       child: Container(
                         alignment: Alignment.center,
@@ -506,6 +654,153 @@ class _OnlineAnimeDetailPageState extends ConsumerState<OnlineAnimeDetailPage> {
               ),
           ],
         ],
+      ),
+    );
+  }
+}
+
+class _DetailPosterCover extends StatelessWidget {
+  const _DetailPosterCover({required this.url});
+
+  final String? url;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.firaColors;
+    final hasUrl = url != null && url!.trim().isNotEmpty;
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(FiraRadius.md),
+      child: Container(
+        width: 108,
+        height: 162,
+        color: colors.surfaceVariant,
+        child: hasUrl
+            ? Image.network(
+                url!,
+                width: 108,
+                height: 162,
+                fit: BoxFit.cover,
+                gaplessPlayback: true,
+                cacheWidth: 240,
+                errorBuilder: (_, _, _) => Center(
+                  child: Icon(
+                    Icons.auto_awesome_rounded,
+                    color: colors.onSurfaceVariant,
+                    size: 32,
+                  ),
+                ),
+              )
+            : Center(
+                child: Icon(
+                  Icons.auto_awesome_rounded,
+                  color: colors.onSurfaceVariant,
+                  size: 32,
+                ),
+              ),
+      ),
+    );
+  }
+}
+
+class _EnrichedEpisodeTile extends StatelessWidget {
+  const _EnrichedEpisodeTile({
+    required this.episode,
+    required this.meta,
+    required this.isLastWatched,
+    required this.disabled,
+    required this.onTap,
+  });
+
+  final KazumiEpisode episode;
+  final BangumiEpisodeMeta? meta;
+  final bool isLastWatched;
+  final bool disabled;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.firaColors;
+    final textTheme = Theme.of(context).textTheme;
+    final headline = meta != null ? meta!.formattedHeadline() : episode.name;
+    final metadataLine = [
+      if (meta?.airDate != null && meta!.airDate!.isNotEmpty) meta!.airDate!,
+      if (meta?.duration != null && meta!.duration!.isNotEmpty)
+        meta!.duration!,
+    ].join(' · ');
+
+    return Material(
+      color: isLastWatched ? colors.accentSoft : colors.surfaceElevated,
+      borderRadius: BorderRadius.circular(FiraRadius.md),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: disabled ? null : onTap,
+        child: Container(
+          decoration: BoxDecoration(
+            border: Border.all(
+              color: isLastWatched ? colors.accent : colors.outline,
+            ),
+            borderRadius: BorderRadius.circular(FiraRadius.md),
+          ),
+          padding: const EdgeInsets.all(FiraSpacing.md),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  TechBadge(
+                    label: episode.name,
+                    tone: isLastWatched
+                        ? TechBadgeTone.flame
+                        : TechBadgeTone.neutral,
+                  ),
+                  const SizedBox(width: FiraSpacing.sm),
+                  Expanded(
+                    child: Text(
+                      headline,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: textTheme.titleSmall?.copyWith(
+                        fontWeight: FontWeight.w700,
+                        color: isLastWatched
+                            ? colors.accent
+                            : Theme.of(context).colorScheme.onSurface,
+                      ),
+                    ),
+                  ),
+                  if (metadataLine.isNotEmpty) ...[
+                    const SizedBox(width: FiraSpacing.sm),
+                    Text(
+                      metadataLine,
+                      style: textTheme.labelSmall?.copyWith(
+                        color: colors.onSurfaceVariant,
+                      ),
+                    ),
+                  ],
+                  const SizedBox(width: FiraSpacing.xs),
+                  Icon(
+                    Icons.play_circle_outline_rounded,
+                    size: 20,
+                    color: isLastWatched
+                        ? colors.accent
+                        : colors.onSurfaceVariant,
+                  ),
+                ],
+              ),
+              if (meta?.summary != null && meta!.summary!.isNotEmpty) ...[
+                const SizedBox(height: FiraSpacing.xs),
+                Text(
+                  meta!.summary!,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: textTheme.bodySmall?.copyWith(
+                    color: colors.onSurfaceVariant,
+                    height: 1.4,
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
       ),
     );
   }

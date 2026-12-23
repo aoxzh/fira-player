@@ -177,6 +177,7 @@ class PlayerEngineSettings {
   }
 
   /// 解析当前平台对应的 libmpv `--hwdec` 参数值。
+  /// Windows 默认优先零拷贝 `d3d11va`（避免 `*-copy` GPU→CPU→GPU 回读引发声画不同步与掉帧）。
   String resolveHwdecValue({
     required bool isWindows,
     required bool isAndroid,
@@ -186,7 +187,11 @@ class PlayerEngineSettings {
   }) {
     return switch (hwdecMode) {
       FiraHwdecMode.software => 'no',
-      FiraHwdecMode.auto => isAndroid ? 'mediacodec-copy' : 'auto-safe',
+      FiraHwdecMode.auto => isWindows
+          ? 'd3d11va'
+          : isAndroid
+          ? 'mediacodec-copy'
+          : 'auto-safe',
       FiraHwdecMode.gpuCopy => isWindows
           ? 'd3d11va-copy'
           : isAndroid
@@ -206,7 +211,7 @@ class PlayerEngineSettings {
     };
   }
 
-  /// 生成下发给 libmpv 的完整性能、4K 解码、HDR 色域映射与网络缓存属性表。
+  /// 生成下发给 libmpv 的完整性能、A/V 同步、4K 解码、HDR 色域映射与网络缓存属性表。
   Map<String, String> buildMpvProperties({
     required bool isWindows,
     required bool isAndroid,
@@ -221,18 +226,25 @@ class PlayerEngineSettings {
       isIOS: isIOS,
       isLinux: isLinux,
     );
-    final backBytesMb = (bufferSizeMb ~/ 3).clamp(24, 100);
+    final backBytesMb = (bufferSizeMb ~/ 3).clamp(32, 100);
+    final useFastScale =
+        renderProfile == FiraRenderProfile.smooth ||
+        (isWindows && renderProfile == FiraRenderProfile.balanced);
 
     final props = <String, String>{
-      // 1. 硬件解码与多线程解码管线（覆盖 4K H.264 / HEVC 10bit / AV1 / VP9）
+      // 1. 硬件解码与声画同步管线（覆盖 4K H.264 / HEVC 10bit / AV1 / VP9）
       'hwdec': hwdec,
       'hwdec-codecs': 'all',
       'vd-lavc-threads': '0',
       'vd-lavc-dr': 'yes',
       'vd-lavc-fast': renderProfile == FiraRenderProfile.smooth ? 'yes' : 'no',
+      'video-sync': 'audio',
+      'autosync': '30',
+      'initial-audio-sync': 'yes',
+      'audio-buffer': '0.2',
       'framedrop': 'vo',
 
-      // 2. 高码率 4K 缓冲与精准快速 Seek
+      // 2. 高码率 4K 缓冲与精准快速 Seek（默认 ≥128 MiB 前向缓冲 + ≥32 MiB 回退缓冲）
       'cache': 'yes',
       'demuxer-max-bytes': '${bufferSizeMb}MiB',
       'demuxer-max-back-bytes': '${backBytesMb}MiB',
@@ -261,27 +273,24 @@ class PlayerEngineSettings {
       'target-colorspace-hint':
           hdrToneMapping == FiraHdrToneMapping.passthrough ? 'yes' : 'no',
 
-      // 4. 缩放与画质滤镜档位（防止 ANGLE/核显在 4K 画面下着色器过载卡顿）
-      'scale': switch (renderProfile) {
-        FiraRenderProfile.smooth => 'bilinear',
-        FiraRenderProfile.balanced => 'spline36',
-        FiraRenderProfile.cinema => 'ewa_lanczossharp',
-      },
-      'dscale': switch (renderProfile) {
-        FiraRenderProfile.smooth => 'bilinear',
-        FiraRenderProfile.balanced => 'mitchell',
-        FiraRenderProfile.cinema => 'mitchell',
-      },
-      'cscale': switch (renderProfile) {
-        FiraRenderProfile.smooth => 'bilinear',
-        FiraRenderProfile.balanced => 'bilinear',
-        FiraRenderProfile.cinema => 'spline36',
-      },
-      'correct-downscaling':
-          renderProfile == FiraRenderProfile.smooth ? 'no' : 'yes',
+      // 4. 缩放与画质滤镜档位（Windows ANGLE 默认轻量缩放，杜绝多 Pass 着色器掉帧）
+      'scale': useFastScale
+          ? 'bilinear'
+          : (renderProfile == FiraRenderProfile.cinema
+                ? 'ewa_lanczossharp'
+                : 'spline36'),
+      'dscale': useFastScale ? 'bilinear' : 'mitchell',
+      'cscale': renderProfile == FiraRenderProfile.cinema
+          ? 'spline36'
+          : 'bilinear',
+      'correct-downscaling': useFastScale ? 'no' : 'yes',
       'deband': renderProfile == FiraRenderProfile.cinema ? 'yes' : 'no',
 
-      // 5. 字幕（内嵌字体 / ASS 特效 / 自动匹配）与音频直通
+      // 5. 默认关闭重型 GLSL / 音频滤镜链，仅在用户主动开启时下发
+      'glsl-shaders': '',
+      'af': '',
+
+      // 6. 字幕（内嵌字体 / ASS 特效 / 自动匹配）与音频直通
       'embeddedfonts': 'yes',
       'sub-ass-override': 'no',
       'sub-auto': 'fuzzy',

@@ -179,14 +179,14 @@ class VideoPlayerStatsHud extends StatelessWidget {
       constraints: const BoxConstraints(maxWidth: 344),
       child: DecoratedBox(
         decoration: BoxDecoration(
-          color: const Color(0xD90E0B12),
+          color: FiraPalette.darkSurfaceElevated.withValues(alpha: 0.9),
           borderRadius: BorderRadius.circular(FiraRadius.md),
           border: Border.all(color: Colors.white.withValues(alpha: 0.16)),
-          boxShadow: const [
+          boxShadow: [
             BoxShadow(
-              color: Color(0x88000000),
+              color: FiraPalette.oledBackground.withValues(alpha: 0.55),
               blurRadius: 16,
-              offset: Offset(0, 8),
+              offset: const Offset(0, 8),
             ),
           ],
         ),
@@ -398,16 +398,16 @@ class GestureOverlayPill extends StatelessWidget {
 
     return DecoratedBox(
       decoration: BoxDecoration(
-        color: const Color(0xDE120F15),
+        color: FiraPalette.darkSurface.withValues(alpha: 0.87),
         borderRadius: BorderRadius.circular(
           hasProgress ? FiraRadius.lg : FiraRadius.pill,
         ),
         border: Border.all(color: accent.withValues(alpha: 0.55), width: 1),
-        boxShadow: const [
+        boxShadow: [
           BoxShadow(
-            color: Color(0x88000000),
+            color: FiraPalette.oledBackground.withValues(alpha: 0.53),
             blurRadius: 16,
-            offset: Offset(0, 6),
+            offset: const Offset(0, 6),
           ),
         ],
       ),
@@ -482,7 +482,7 @@ class ScreenUnlockPill extends StatelessWidget {
   Widget build(BuildContext context) {
     final zh = Localizations.localeOf(context).languageCode.startsWith('zh');
     return Material(
-      color: const Color(0xDE120F15),
+      color: FiraPalette.darkSurface.withValues(alpha: 0.87),
       shape: StadiumBorder(
         side: BorderSide(
           color: FiraPalette.darkFlameGold.withValues(alpha: 0.65),

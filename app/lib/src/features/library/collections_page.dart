@@ -129,10 +129,6 @@ class _CollectionsPageState extends ConsumerState<CollectionsPage> {
             separatorBuilder: (_, _) => const SizedBox(height: FiraSpacing.sm),
             itemBuilder: (context, index) {
               final col = collections[index];
-              final hasPoster =
-                  col.coverPosterPath != null &&
-                  col.coverPosterPath!.isNotEmpty &&
-                  File(col.coverPosterPath!).existsSync();
               return Card(
                 child: ListTile(
                   leading: ClipRRect(
@@ -140,10 +136,28 @@ class _CollectionsPageState extends ConsumerState<CollectionsPage> {
                     child: SizedBox(
                       width: 44,
                       height: 60,
-                      child: hasPoster
+                      child:
+                          (col.coverPosterPath != null &&
+                              col.coverPosterPath!.isNotEmpty)
                           ? Image.file(
                               File(col.coverPosterPath!),
                               fit: BoxFit.cover,
+                              cacheWidth: 160,
+                              gaplessPlayback: true,
+                              filterQuality: FilterQuality.medium,
+                              errorBuilder: (_, _, _) => DecoratedBox(
+                                decoration: BoxDecoration(
+                                  color: colors.surfaceElevated,
+                                ),
+                                child: Icon(
+                                  col.isSmart
+                                      ? Icons.auto_awesome_rounded
+                                      : Icons.video_collection_rounded,
+                                  color: col.isSmart
+                                      ? colors.flameGold
+                                      : colors.cinemaCyan,
+                                ),
+                              ),
                             )
                           : DecoratedBox(
                               decoration: BoxDecoration(

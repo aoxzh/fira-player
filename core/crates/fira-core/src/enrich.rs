@@ -240,7 +240,9 @@ impl FiraCore {
     }
 
     /// 为指定剧集下的所有分集拉取并写入单集标题、具体分集剧情简介（overview）与 16:9 剧照。
-    async fn enrich_series_episodes(
+    ///
+    /// 同时回写单集的 `poster_path` 与 `backdrop_path`，并使用有界并发下载缓存本地 WebP 缩略图。
+    pub(crate) async fn enrich_series_episodes(
         &self,
         service: &EnrichService,
         series_id: MediaItemId,
@@ -251,13 +253,16 @@ impl FiraCore {
         if detail.summary.kind != MediaKind::Series || detail.episodes.is_empty() {
             return Ok(0);
         }
-        // 若所有分集均已有剧情简介且均有剧照，则跳过重复联网请求
+        // 若所有分集均已有剧情简介且均有本地封面/剧照（非未缓存的远端 HTTP URL），则跳过重复联网请求
+        let is_local_art = |p: Option<&str>| {
+            p.map(str::trim).is_some_and(|s| {
+                !s.is_empty() && !s.starts_with("http://") && !s.starts_with("https://")
+            })
+        };
         let needs_ep_enrich = detail.episodes.iter().any(|ep| {
             ep.overview.as_deref().is_none_or(|s| s.trim().is_empty())
-                || ep
-                    .backdrop_path
-                    .as_deref()
-                    .is_none_or(|s| s.trim().is_empty())
+                || !is_local_art(ep.poster_path.as_deref())
+                || !is_local_art(ep.backdrop_path.as_deref())
         });
         if !needs_ep_enrich {
             return Ok(0);
@@ -304,10 +309,18 @@ impl FiraCore {
             return Ok(0);
         }
 
-        // 仅对本地实际存在的单集下载剧照（避免为 1000 集远端列表无谓下载）
+        // 仅对本地实际存在且尚无本地剧照的单集并发下载剧照（最多 120 集，6 路并发，不阻塞大库扫库）
         let local_keys: std::collections::HashSet<(u32, u32)> = detail
             .episodes
             .iter()
+            .filter_map(|ep| Some((ep.season_no.unwrap_or(1), ep.episode_no?)))
+            .collect();
+        let has_local_art_keys: std::collections::HashSet<(u32, u32)> = detail
+            .episodes
+            .iter()
+            .filter(|ep| {
+                is_local_art(ep.poster_path.as_deref()) && is_local_art(ep.backdrop_path.as_deref())
+            })
             .filter_map(|ep| Some((ep.season_no.unwrap_or(1), ep.episode_no?)))
             .collect();
         let single_season = local_keys
@@ -317,33 +330,56 @@ impl FiraCore {
             .len()
             == 1;
 
-        let mut payloads = Vec::with_capacity(remote_eps.len());
-        let mut downloaded_stills = 0usize;
-        for ep in remote_eps {
+        let sem = std::sync::Arc::new(tokio::sync::Semaphore::new(6));
+        let mut download_set = tokio::task::JoinSet::new();
+        let mut scheduled_downloads = 0usize;
+        let mut downloaded_map: std::collections::HashMap<usize, String> =
+            std::collections::HashMap::new();
+
+        for (idx, ep) in remote_eps.iter().enumerate() {
             let matches_local = local_keys.contains(&(ep.season_no, ep.episode_no))
                 || (single_season
                     && ep.season_no == 1
                     && local_keys.iter().any(|(_, e)| *e == ep.episode_no));
-            let backdrop_path = if matches_local && downloaded_stills < 24 {
+            let already_has_local_art = has_local_art_keys.contains(&(ep.season_no, ep.episode_no))
+                || (single_season
+                    && ep.season_no == 1
+                    && has_local_art_keys.iter().any(|(_, e)| *e == ep.episode_no));
+            if matches_local && !already_has_local_art && scheduled_downloads < 120 {
                 if let Some(ref url) = ep.still_url {
-                    let cached = service.download_episode_still(url).await;
-                    if cached.is_some() {
-                        downloaded_stills += 1;
-                    }
-                    cached.map(|p| p.to_string_lossy().to_string())
-                } else {
-                    None
+                    scheduled_downloads += 1;
+                    let svc = service.clone();
+                    let u = url.clone();
+                    let permit_sem = sem.clone();
+                    download_set.spawn(async move {
+                        let _permit = permit_sem.acquire_owned().await;
+                        let path = svc
+                            .download_episode_still(&u)
+                            .await
+                            .map(|p| p.to_string_lossy().to_string());
+                        (idx, path)
+                    });
                 }
-            } else {
-                None
-            };
+            }
+        }
+
+        while let Some(joined) = download_set.join_next().await {
+            if let Ok((idx, Some(local_path))) = joined {
+                downloaded_map.insert(idx, local_path);
+            }
+        }
+
+        let mut payloads = Vec::with_capacity(remote_eps.len());
+        for (idx, ep) in remote_eps.into_iter().enumerate() {
+            let still_path = downloaded_map.remove(&idx);
             payloads.push(EpisodeEnrichPayload {
                 season_no: ep.season_no,
                 episode_no: ep.episode_no,
                 title: ep.title,
                 original_title: ep.original_title,
                 overview: ep.overview,
-                backdrop_path,
+                poster_path: still_path.clone(),
+                backdrop_path: still_path,
                 rating: ep.rating,
                 duration_ms: ep.duration_ms,
             });
@@ -804,4 +840,308 @@ fn should_prefer_anime(kind: MediaKind, title: &str, original: Option<&str>) -> 
 fn contains_kana(s: &str) -> bool {
     s.chars()
         .any(|c| ('\u{3040}'..='\u{309F}').contains(&c) || ('\u{30A0}'..='\u{30FF}').contains(&c))
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod tests {
+    use super::*;
+    use axum::routing::get;
+    use axum::{Json, Router};
+    use fira_enrich::{AniListClient, ImdbSuggestClient, ItunesClient, TvMazeClient};
+    use std::collections::BTreeMap;
+    use std::path::Path;
+
+    const TINY_PNG: &[u8] = &[
+        0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44,
+        0x52, 0x00, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00, 0x01, 0x08, 0x02, 0x00, 0x00, 0x00, 0x7B,
+        0x40, 0xE8, 0xDD, 0x00, 0x00, 0x00, 0x0F, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9C, 0x63, 0xF8,
+        0xCF, 0xC0, 0xC0, 0xF0, 0x9F, 0x01, 0x00, 0x07, 0xFF, 0x01, 0xFF, 0x01, 0x7F, 0x89, 0xA7,
+        0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82,
+    ];
+
+    #[tokio::test]
+    async fn episode_stills_populate_from_local_sidecar_and_tmdb_online_enrichment() {
+        let dir = std::env::temp_dir().join(format!(
+            "fira_ep_stills_test_{}_{}",
+            std::process::id(),
+            now_ms()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        let show_dir = dir.join("media").join("Frieren");
+        std::fs::create_dir_all(&show_dir).unwrap();
+
+        // Ep1 有本地 `<ep_stem>-thumb.png` 侧车；Ep2 无侧车，等待 TMDB 在线刮削补全剧照与剧情
+        std::fs::write(show_dir.join("poster.png"), TINY_PNG).unwrap();
+        std::fs::write(show_dir.join("Frieren.S01E01.mkv"), b"ep1").unwrap();
+        std::fs::write(show_dir.join("Frieren.S01E01-thumb.png"), TINY_PNG).unwrap();
+        std::fs::write(show_dir.join("Frieren.S01E02.mkv"), b"ep2").unwrap();
+
+        let core = FiraCore::open(dir.join("data"), None).await.unwrap();
+        let sid = core
+            .add_source(SourceConfig {
+                id: None,
+                kind: SourceKind::Local,
+                name: "TV".into(),
+                addresses: vec![dir.join("media").to_string_lossy().to_string()],
+                root_path: String::new(),
+                credential_ref: None,
+                options: BTreeMap::new(),
+                enabled: true,
+            })
+            .await
+            .unwrap();
+        core.scan_source(sid, false).await.unwrap();
+
+        let series_list = core
+            .library()
+            .list_media(Some(MediaKind::Series), 10, 0)
+            .await
+            .unwrap();
+        let series_id = series_list[0].id;
+        let before = core.library().get_media_detail(series_id).await.unwrap();
+        assert_eq!(before.episodes.len(), 2);
+
+        // Ep1 已命中本地 -thumb.png，Ep2 尚未被父目录 poster.png 污染
+        let ep1_before = before
+            .episodes
+            .iter()
+            .find(|e| e.episode_no == Some(1))
+            .unwrap();
+        assert!(ep1_before
+            .poster_path
+            .as_deref()
+            .unwrap()
+            .ends_with("Frieren.S01E01-thumb.png"));
+        let ep2_before = before
+            .episodes
+            .iter()
+            .find(|e| e.episode_no == Some(2))
+            .unwrap();
+        assert!(ep2_before.poster_path.is_none());
+
+        // 启动本地 Mock TMDB 季分集与剧照图片服务
+        let app = Router::new()
+            .route(
+                "/3/tv/209867/season/1",
+                get(|| async {
+                    Json(serde_json::json!({
+                        "episodes": [
+                            {
+                                "season_number": 1,
+                                "episode_number": 1,
+                                "name": "冒险的终点",
+                                "overview": "勇者一行结束了十年讨伐之旅。",
+                                "still_path": "/ep1_still.png",
+                                "vote_average": 8.9,
+                                "runtime": 28
+                            },
+                            {
+                                "season_number": 1,
+                                "episode_number": 2,
+                                "name": "没必要是魔法",
+                                "overview": "芙莉莲带着菲伦踏上新旅程。",
+                                "still_path": "/ep2_still.png",
+                                "vote_average": 8.7,
+                                "runtime": 24
+                            }
+                        ]
+                    }))
+                }),
+            )
+            .route("/img/w500/ep1_still.png", get(|| async { TINY_PNG }))
+            .route("/img/w500/ep2_still.png", get(|| async { TINY_PNG }));
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+
+        let http = reqwest::Client::new();
+        let tmdb = TmdbClient::with_endpoints(
+            format!("http://{addr}/3"),
+            format!("http://{addr}/img"),
+            Some("mock-tmdb-key".to_string()),
+            http.clone(),
+        )
+        .unwrap();
+        let artwork = ArtworkCache::new(dir.join("data").join("artwork")).unwrap();
+        let service = EnrichService::with_all_clients(
+            tmdb,
+            BangumiClient::disabled(),
+            ItunesClient::disabled(),
+            TvMazeClient::disabled(),
+            AniListClient::disabled(),
+            ImdbSuggestClient::disabled(),
+            artwork,
+        );
+
+        let updated = core
+            .enrich_series_episodes(&service, series_id, Some("tmdb"), Some("209867"))
+            .await
+            .unwrap();
+        assert_eq!(updated, 2);
+
+        let after = core.library().get_media_detail(series_id).await.unwrap();
+        let ep1_after = after
+            .episodes
+            .iter()
+            .find(|e| e.episode_no == Some(1))
+            .unwrap();
+        assert_eq!(ep1_after.title, "冒险的终点");
+        assert!(ep1_after
+            .poster_path
+            .as_deref()
+            .unwrap()
+            .ends_with("Frieren.S01E01-thumb.png"));
+
+        let ep2_after = after
+            .episodes
+            .iter()
+            .find(|e| e.episode_no == Some(2))
+            .unwrap();
+        assert_eq!(ep2_after.title, "没必要是魔法");
+        assert_eq!(
+            ep2_after.overview.as_deref(),
+            Some("芙莉莲带着菲伦踏上新旅程。")
+        );
+        let cached_still = ep2_after.poster_path.as_deref().expect("ep2 poster_path");
+        assert!(cached_still.ends_with(".webp"));
+        assert!(Path::new(cached_still).is_file());
+        assert_eq!(ep2_after.backdrop_path.as_deref(), Some(cached_still));
+
+        server.abort();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn episode_stills_merge_bangumi_cn_overview_with_tvmaze_stills() {
+        let dir = std::env::temp_dir().join(format!(
+            "fira_ep_bgm_tvmaze_test_{}_{}",
+            std::process::id(),
+            now_ms()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        let show_dir = dir.join("media").join("Frieren");
+        std::fs::create_dir_all(&show_dir).unwrap();
+        std::fs::write(show_dir.join("Frieren.S01E01.mkv"), b"ep1").unwrap();
+
+        let core = FiraCore::open(dir.join("data"), None).await.unwrap();
+        let sid = core
+            .add_source(SourceConfig {
+                id: None,
+                kind: SourceKind::Local,
+                name: "Anime".into(),
+                addresses: vec![dir.join("media").to_string_lossy().to_string()],
+                root_path: String::new(),
+                credential_ref: None,
+                options: BTreeMap::new(),
+                enabled: true,
+            })
+            .await
+            .unwrap();
+        core.scan_source(sid, false).await.unwrap();
+
+        let series_id = core
+            .library()
+            .list_media(Some(MediaKind::Series), 10, 0)
+            .await
+            .unwrap()[0]
+            .id;
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let still_url = format!("http://{addr}/tvmaze/ep1.png");
+        let app = Router::new()
+            .route(
+                "/v0/episodes",
+                get(|| async {
+                    Json(serde_json::json!({
+                        "data": [{
+                            "ep": 1,
+                            "sort": 1,
+                            "type": 0,
+                            "name": "冒険の終わり",
+                            "name_cn": "冒险的终点",
+                            "desc": "魔王被讨伐后的告别。",
+                            "duration_seconds": 1680
+                        }]
+                    }))
+                }),
+            )
+            .route(
+                "/search/shows",
+                get(|| async {
+                    Json(serde_json::json!([{
+                        "score": 1.0,
+                        "show": {
+                            "id": 777,
+                            "name": "Frieren",
+                            "premiered": "2023-09-29"
+                        }
+                    }]))
+                }),
+            )
+            .route(
+                "/shows/777/episodes",
+                get({
+                    let still_url = still_url.clone();
+                    move || {
+                        let still_url = still_url.clone();
+                        async move {
+                            Json(serde_json::json!([{
+                                "season": 1,
+                                "number": 1,
+                                "name": "The Journey's End",
+                                "summary": "<p>English summary</p>",
+                                "runtime": 28,
+                                "image": {
+                                    "medium": still_url,
+                                    "original": still_url
+                                }
+                            }]))
+                        }
+                    }
+                }),
+            )
+            .route("/tvmaze/ep1.png", get(|| async { TINY_PNG }));
+
+        let server = tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+
+        let http = reqwest::Client::new();
+        let bgm =
+            BangumiClient::with_endpoint(format!("http://{addr}"), None, http.clone()).unwrap();
+        let tvmaze = TvMazeClient::with_endpoint(format!("http://{addr}"), http.clone()).unwrap();
+        let artwork = ArtworkCache::new(dir.join("data").join("artwork")).unwrap();
+        let service = EnrichService::with_all_clients(
+            TmdbClient::new(None).unwrap(),
+            bgm,
+            ItunesClient::disabled(),
+            tvmaze,
+            AniListClient::disabled(),
+            ImdbSuggestClient::disabled(),
+            artwork,
+        );
+
+        let updated = core
+            .enrich_series_episodes(&service, series_id, Some("bangumi"), Some("400602"))
+            .await
+            .unwrap();
+        assert_eq!(updated, 1);
+
+        let after = core.library().get_media_detail(series_id).await.unwrap();
+        let ep1 = &after.episodes[0];
+        assert_eq!(ep1.title, "冒险的终点");
+        assert_eq!(ep1.overview.as_deref(), Some("魔王被讨伐后的告别。"));
+        let still = ep1.poster_path.as_deref().expect("tvmaze still cached");
+        assert!(still.ends_with(".webp"));
+        assert!(Path::new(still).is_file());
+        assert_eq!(ep1.backdrop_path.as_deref(), Some(still));
+
+        server.abort();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

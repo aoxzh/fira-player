@@ -386,5 +386,19 @@
   "scrobblerTraktSection": "Trakt.tv",
   "scrobblerTraktClientId": "Trakt Client ID",
   "scrobblerSaved": "觀影同步設定已儲存",
-  "scrobblerConfiguredBadge": "已設定"
+  "scrobblerConfiguredBadge": "已設定",
+  "communitySourcesTitle": "是否開啟第三方社群公開來源？",
+  "communitySourcesDisclaimerTitle": "第三方社群來源免責聲明",
+  "communitySourcesDisclaimerBody": "Fira Player 是開源本機與網路媒體播放器，不託管、不營運、不維護任何第三方影片規則或直播串流。開啟後將由您的裝置直接從外部 GitHub 社群倉庫擷取公開索引，請自行評估並遵守當地法規。",
+  "communitySourcesKeepOff": "保持關閉（僅本機／手動匯入）",
+  "communitySourcesAgreeEnable": "同意並啟用社群公開來源",
+  "communitySourcesToggleLabel": "社群公開來源訂閱",
+  "communitySourcesSyncNow": "一鍵同步社群來源",
+  "communitySourcesIptvChinese": "中文公開頻道 (zho.m3u)",
+  "communitySourcesIptvGlobal": "全球公開頻道 (index.m3u)",
+  "communitySourcesSyncSuccess": "已同步 {count} 筆社群來源項目",
+  "communitySourcesSyncedOff": "已關閉社群公開來源訂閱",
+  "animeSynopsisTitle": "劇情簡介",
+  "animeEpisodePlotEmpty": "暫無分集劇情簡介",
+  "animeBangumiEnriching": "正在取得 Bangumi 封面與分集資訊..."
 }

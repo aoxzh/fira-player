@@ -334,7 +334,7 @@ impl TmdbClient {
                 .as_deref()
                 .map(str::trim)
                 .filter(|p| !p.is_empty())
-                .map(|p| format!("{}/w780{}", self.image_base, ensure_leading_slash(p)));
+                .map(|p| format!("{}/w500{}", self.image_base, ensure_leading_slash(p)));
             let rating = ep
                 .vote_average
                 .filter(|v| v.is_finite() && *v > 0.0)

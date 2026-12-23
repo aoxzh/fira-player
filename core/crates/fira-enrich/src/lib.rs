@@ -692,9 +692,26 @@ impl EnrichService {
             }
         };
 
-        // 1. TMDB（若有 Key 与 tmdb_id，按季拉取完整中文分集剧情与高清剧照）
-        if let Some(tid) = tmdb_id.filter(|&id| id > 0) {
-            if self.inner.tmdb.is_configured() {
+        // 1. TMDB（若有 Key：优先用已知 tmdb_id，否则按剧名反查 TMDB TV ID 后按季拉取完整中文分集剧情与剧照）
+        if self.inner.tmdb.is_configured() {
+            let mut resolved_tmdb_id = tmdb_id.filter(|&id| id > 0);
+            if resolved_tmdb_id.is_none() {
+                for kw in [Some(series_title), original_title].into_iter().flatten() {
+                    let kw = kw.trim();
+                    if kw.is_empty() {
+                        continue;
+                    }
+                    if let Ok(hits) = self.inner.tmdb.search(MediaKind::Series, kw, None).await {
+                        if let Some(first) = hits.first() {
+                            resolved_tmdb_id = first.provider_id.parse::<i64>().ok();
+                            if resolved_tmdb_id.is_some() {
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
+            if let Some(tid) = resolved_tmdb_id {
                 let mut uniq_seasons: Vec<u32> = if seasons.is_empty() {
                     vec![1]
                 } else {

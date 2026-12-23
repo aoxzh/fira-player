@@ -462,7 +462,7 @@ class MediaDetailHeroBanner extends StatelessWidget {
   }
 }
 
-/// 16:9 分集剧照卡片。
+/// 16:9 分集剧照卡片（优先显示分集剧照，缺失时降级至剧集横幅或影院渐变占位，含进度条、时长与两行剧情）。
 class MediaDetailEpisodeCard extends StatelessWidget {
   const MediaDetailEpisodeCard({
     super.key,
@@ -470,86 +470,123 @@ class MediaDetailEpisodeCard extends StatelessWidget {
     required this.fallbackIndex,
     required this.zh,
     required this.onTap,
+    this.seriesBackdropPath,
   });
 
   final FiraMediaItem episode;
   final int fallbackIndex;
   final bool zh;
   final VoidCallback onTap;
+  final String? seriesBackdropPath;
 
   @override
   Widget build(BuildContext context) {
     final colors = context.firaColors;
     final textTheme = Theme.of(context).textTheme;
-    final epBadge =
-        'E${(episode.episodeNo ?? fallbackIndex).toString().padLeft(2, '0')}';
+    final epNo = episode.episodeNo ?? fallbackIndex;
+    final epBadge = episode.seasonNo != null && episode.seasonNo! > 0
+        ? 'S${episode.seasonNo.toString().padLeft(2, '0')} · E${epNo.toString().padLeft(2, '0')}'
+        : 'E${epNo.toString().padLeft(2, '0')}';
+    final stillPath = episode.backdropPath ?? episode.posterPath;
+    final resolvedArtwork = (stillPath != null && stillPath.trim().isNotEmpty)
+        ? stillPath
+        : seriesBackdropPath;
+    final hasDedicatedStill = stillPath != null && stillPath.trim().isNotEmpty;
 
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(FiraRadius.stillCard),
-      child: DecoratedBox(
-        decoration: BoxDecoration(
-          color: colors.surfaceElevated,
-          borderRadius: BorderRadius.circular(FiraRadius.stillCard),
-          border: Border.all(color: colors.outline.withValues(alpha: 0.7)),
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            AspectRatio(
-              aspectRatio: 16 / 9,
-              child: ClipRRect(
-                borderRadius: const BorderRadius.vertical(
-                  top: Radius.circular(FiraRadius.stillCard),
-                ),
-                child: Stack(
-                  fit: StackFit.expand,
-                  children: [
-                    MediaDetailArtwork(
-                      path: episode.backdropPath ?? episode.posterPath,
-                      seed: '${episode.title}_$epBadge',
-                      isBackdrop: true,
-                    ),
-                    DecoratedBox(
-                      decoration: BoxDecoration(
-                        gradient: LinearGradient(
-                          begin: Alignment.topCenter,
-                          end: Alignment.bottomCenter,
-                          colors: [
-                            FiraPalette.oledBackground.withValues(alpha: 0.25),
-                            FiraPalette.oledBackground.withValues(alpha: 0.6),
-                          ],
-                        ),
+    return RepaintBoundary(
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(FiraRadius.stillCard),
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            color: colors.surfaceElevated,
+            borderRadius: BorderRadius.circular(FiraRadius.stillCard),
+            border: Border.all(color: colors.outline.withValues(alpha: 0.7)),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              AspectRatio(
+                aspectRatio: 16 / 9,
+                child: ClipRRect(
+                  borderRadius: const BorderRadius.vertical(
+                    top: Radius.circular(FiraRadius.stillCard),
+                  ),
+                  child: Stack(
+                    fit: StackFit.expand,
+                    children: [
+                      MediaDetailArtwork(
+                        key: ValueKey('episode_still_${episode.id}'),
+                        path: resolvedArtwork,
+                        seed: '${episode.title}_$epBadge',
+                        isBackdrop: true,
+                        showFilmPlaceholderIcon: !hasDedicatedStill,
                       ),
-                    ),
-                    Positioned(
-                      top: FiraSpacing.sm,
-                      left: FiraSpacing.sm,
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: FiraSpacing.sm,
-                          vertical: 3,
-                        ),
+                      DecoratedBox(
                         decoration: BoxDecoration(
-                          color: FiraPalette.darkBackground.withValues(
-                            alpha: 0.8,
-                          ),
-                          borderRadius: BorderRadius.circular(FiraRadius.xs),
-                          border: Border.all(
-                            color: Colors.white.withValues(alpha: 0.2),
-                          ),
-                        ),
-                        child: Text(
-                          epBadge,
-                          style: const TextStyle(
-                            color: Colors.white,
-                            fontSize: 11,
-                            fontWeight: FontWeight.w700,
-                            letterSpacing: 0.4,
+                          gradient: LinearGradient(
+                            begin: Alignment.topCenter,
+                            end: Alignment.bottomCenter,
+                            colors: [
+                              FiraPalette.oledBackground.withValues(alpha: 0.18),
+                              FiraPalette.oledBackground.withValues(alpha: 0.62),
+                            ],
                           ),
                         ),
                       ),
-                    ),
+                      Positioned(
+                        top: FiraSpacing.sm,
+                        left: FiraSpacing.sm,
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: FiraSpacing.sm,
+                            vertical: 3,
+                          ),
+                          decoration: BoxDecoration(
+                            color: FiraPalette.darkBackground.withValues(
+                              alpha: 0.84,
+                            ),
+                            borderRadius: BorderRadius.circular(FiraRadius.xs),
+                            border: Border.all(
+                              color: Colors.white.withValues(alpha: 0.2),
+                            ),
+                          ),
+                          child: Text(
+                            epBadge,
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 11,
+                              fontWeight: FontWeight.w700,
+                              letterSpacing: 0.4,
+                            ),
+                          ),
+                        ),
+                      ),
+                      if (episode.durationMs > 0)
+                        Positioned(
+                          right: FiraSpacing.sm,
+                          bottom: FiraSpacing.sm,
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: FiraSpacing.xs + 2,
+                              vertical: 2,
+                            ),
+                            decoration: BoxDecoration(
+                              color: FiraPalette.oledBackground.withValues(
+                                alpha: 0.8,
+                              ),
+                              borderRadius: BorderRadius.circular(FiraRadius.xs),
+                            ),
+                            child: Text(
+                              formatMediaRuntime(episode.durationMs, zh: zh),
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontSize: 10.5,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ),
+                        ),
                     if (episode.isWatched)
                       Positioned(
                         top: FiraSpacing.sm,
@@ -633,7 +670,7 @@ class MediaDetailEpisodeCard extends StatelessWidget {
                     const SizedBox(height: FiraSpacing.xs + 2),
                     Text(
                       episode.overview!.trim(),
-                      maxLines: 3,
+                      maxLines: 2,
                       overflow: TextOverflow.ellipsis,
                       style: textTheme.bodySmall?.copyWith(
                         color: colors.onSurfaceVariant,
@@ -671,31 +708,47 @@ class MediaDetailEpisodeCard extends StatelessWidget {
           ],
         ),
       ),
+      ),
     );
   }
 }
 
-/// 详情页海报/剧照渲染（支持本地缓存文件及渐变降级）。
+/// 详情页海报/剧照渲染（支持本地缓存文件、HTTP(S) 剧照链接及影院渐变降级）。
 class MediaDetailArtwork extends StatelessWidget {
   const MediaDetailArtwork({
     super.key,
     required this.path,
     required this.seed,
     required this.isBackdrop,
+    this.showFilmPlaceholderIcon = false,
   });
 
   final String? path;
   final String seed;
   final bool isBackdrop;
+  final bool showFilmPlaceholderIcon;
 
   @override
   Widget build(BuildContext context) {
-    if (path != null && path!.isNotEmpty) {
-      return Image.file(
-        File(path!),
+    final trimmed = path?.trim() ?? '';
+    final targetWidth = isBackdrop ? 640 : 400;
+    if (trimmed.startsWith('http://') || trimmed.startsWith('https://')) {
+      return Image.network(
+        trimmed,
         fit: BoxFit.cover,
-        cacheWidth: isBackdrop ? 1280 : 480,
+        cacheWidth: targetWidth,
         gaplessPlayback: true,
+        filterQuality: FilterQuality.medium,
+        errorBuilder: (_, _, _) => _fallback(),
+      );
+    }
+    if (trimmed.isNotEmpty) {
+      return Image.file(
+        File(trimmed),
+        fit: BoxFit.cover,
+        cacheWidth: targetWidth,
+        gaplessPlayback: true,
+        filterQuality: FilterQuality.medium,
         errorBuilder: (_, _, _) => _fallback(),
       );
     }
@@ -724,7 +777,7 @@ class MediaDetailArtwork extends StatelessWidget {
           colors: [top, bottom],
         ),
       ),
-      child: isBackdrop
+      child: (isBackdrop && !showFilmPlaceholderIcon)
           ? const SizedBox.expand()
           : Center(
               child: Icon(

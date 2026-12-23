@@ -513,6 +513,7 @@ mod tests {
             external_subtitles: vec![],
             sidecar_poster: None,
             sidecar_backdrop: None,
+            sidecar_episode_thumb: None,
         };
 
         let scanned = vec![

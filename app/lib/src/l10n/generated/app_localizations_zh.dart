@@ -1192,6 +1192,51 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get scrobblerConfiguredBadge => '已配置';
+
+  @override
+  String get communitySourcesTitle => '是否开启第三方社区公开源？';
+
+  @override
+  String get communitySourcesDisclaimerTitle => '第三方社区源免责声明';
+
+  @override
+  String get communitySourcesDisclaimerBody =>
+      'Fira Player 是开源本地与网络媒体播放器，不托管、不运营、不维护任何第三方视频规则或直播流。开启后将由您的设备直接从外部 GitHub 社区仓库拉取公开索引，请自行评估并遵守当地法律法规。';
+
+  @override
+  String get communitySourcesKeepOff => '保持关闭（仅本地/手动导入）';
+
+  @override
+  String get communitySourcesAgreeEnable => '同意并启用社区公开源';
+
+  @override
+  String get communitySourcesToggleLabel => '社区公开源订阅';
+
+  @override
+  String get communitySourcesSyncNow => '一键同步社区源';
+
+  @override
+  String get communitySourcesIptvChinese => '中文公开频道 (zho.m3u)';
+
+  @override
+  String get communitySourcesIptvGlobal => '全球公开频道 (index.m3u)';
+
+  @override
+  String communitySourcesSyncSuccess(int count) {
+    return '已同步 $count 条社区源内容';
+  }
+
+  @override
+  String get communitySourcesSyncedOff => '已关闭社区公开源订阅';
+
+  @override
+  String get animeSynopsisTitle => '剧情简介';
+
+  @override
+  String get animeEpisodePlotEmpty => '暂无分集剧情简介';
+
+  @override
+  String get animeBangumiEnriching => '正在获取 Bangumi 封面与分集信息...';
 }
 
 /// The translations for Chinese, using the Han script (`zh_Hant`).
@@ -2382,6 +2427,51 @@ class AppLocalizationsZhHant extends AppLocalizationsZh {
 
   @override
   String get scrobblerConfiguredBadge => '已設定';
+
+  @override
+  String get communitySourcesTitle => '是否開啟第三方社群公開來源？';
+
+  @override
+  String get communitySourcesDisclaimerTitle => '第三方社群來源免責聲明';
+
+  @override
+  String get communitySourcesDisclaimerBody =>
+      'Fira Player 是開源本機與網路媒體播放器，不託管、不營運、不維護任何第三方影片規則或直播串流。開啟後將由您的裝置直接從外部 GitHub 社群倉庫擷取公開索引，請自行評估並遵守當地法規。';
+
+  @override
+  String get communitySourcesKeepOff => '保持關閉（僅本機／手動匯入）';
+
+  @override
+  String get communitySourcesAgreeEnable => '同意並啟用社群公開來源';
+
+  @override
+  String get communitySourcesToggleLabel => '社群公開來源訂閱';
+
+  @override
+  String get communitySourcesSyncNow => '一鍵同步社群來源';
+
+  @override
+  String get communitySourcesIptvChinese => '中文公開頻道 (zho.m3u)';
+
+  @override
+  String get communitySourcesIptvGlobal => '全球公開頻道 (index.m3u)';
+
+  @override
+  String communitySourcesSyncSuccess(int count) {
+    return '已同步 $count 筆社群來源項目';
+  }
+
+  @override
+  String get communitySourcesSyncedOff => '已關閉社群公開來源訂閱';
+
+  @override
+  String get animeSynopsisTitle => '劇情簡介';
+
+  @override
+  String get animeEpisodePlotEmpty => '暫無分集劇情簡介';
+
+  @override
+  String get animeBangumiEnriching => '正在取得 Bangumi 封面與分集資訊...';
 }
 
 /// The translations for Chinese, as used in Taiwan (`zh_TW`).
@@ -3572,4 +3662,49 @@ class AppLocalizationsZhTw extends AppLocalizationsZh {
 
   @override
   String get scrobblerConfiguredBadge => '已設定';
+
+  @override
+  String get communitySourcesTitle => '是否開啟第三方社群公開來源？';
+
+  @override
+  String get communitySourcesDisclaimerTitle => '第三方社群來源免責聲明';
+
+  @override
+  String get communitySourcesDisclaimerBody =>
+      'Fira Player 是開源本機與網路媒體播放器，不託管、不營運、不維護任何第三方影片規則或直播串流。開啟後將由您的裝置直接從外部 GitHub 社群倉庫擷取公開索引，請自行評估並遵守當地法規。';
+
+  @override
+  String get communitySourcesKeepOff => '保持關閉（僅本機／手動匯入）';
+
+  @override
+  String get communitySourcesAgreeEnable => '同意並啟用社群公開來源';
+
+  @override
+  String get communitySourcesToggleLabel => '社群公開來源訂閱';
+
+  @override
+  String get communitySourcesSyncNow => '一鍵同步社群來源';
+
+  @override
+  String get communitySourcesIptvChinese => '中文公開頻道 (zho.m3u)';
+
+  @override
+  String get communitySourcesIptvGlobal => '全球公開頻道 (index.m3u)';
+
+  @override
+  String communitySourcesSyncSuccess(int count) {
+    return '已同步 $count 筆社群來源項目';
+  }
+
+  @override
+  String get communitySourcesSyncedOff => '已關閉社群公開來源訂閱';
+
+  @override
+  String get animeSynopsisTitle => '劇情簡介';
+
+  @override
+  String get animeEpisodePlotEmpty => '暫無分集劇情簡介';
+
+  @override
+  String get animeBangumiEnriching => '正在取得 Bangumi 封面與分集資訊...';
 }

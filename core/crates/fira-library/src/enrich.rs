@@ -100,7 +100,10 @@ pub struct EpisodeEnrichPayload {
     pub original_title: Option<String>,
     /// 分集剧情简介。
     pub overview: Option<String>,
-    /// 缓存到本地的 WebP 分集剧照路径。
+    /// 缓存到本地的 WebP 分集封面/剧照路径（写入单集 `poster_path`）。
+    #[serde(default)]
+    pub poster_path: Option<String>,
+    /// 缓存到本地的 WebP 分集剧照路径（写入单集 `backdrop_path`）。
     pub backdrop_path: Option<String>,
     /// 分集评分。
     pub rating: Option<f32>,
@@ -160,7 +163,9 @@ impl Library {
                             OR (m.kind = 'series' AND EXISTS (
                                 SELECT 1 FROM media_item ep
                                 WHERE ep.parent_id = m.id AND ep.kind = 'episode'
-                                  AND (ep.overview IS NULL OR ep.overview = '')
+                                  AND (ep.overview IS NULL OR ep.overview = ''
+                                       OR ep.poster_path IS NULL OR ep.poster_path = ''
+                                       OR ep.backdrop_path IS NULL OR ep.backdrop_path = '')
                             )))
                      ORDER BY m.added_at DESC, m.id ASC
                      LIMIT ?1",
@@ -561,10 +566,17 @@ impl Library {
                     .as_deref()
                     .map(str::trim)
                     .filter(|s| !s.is_empty());
+                let cleaned_poster = u
+                    .poster_path
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .or(cleaned_backdrop);
 
                 if cleaned_title.is_none()
                     && cleaned_overview.is_none()
                     && cleaned_backdrop.is_none()
+                    && cleaned_poster.is_none()
                     && u.rating.is_none()
                 {
                     continue;
@@ -578,16 +590,18 @@ impl Library {
                         sort_title = ?3,
                         overview = COALESCE(?4, overview),
                         rating = COALESCE(?5, rating),
-                        backdrop_path = COALESCE(?6, backdrop_path),
-                        duration_ms = CASE WHEN duration_ms = 0 AND ?7 IS NOT NULL THEN ?7 ELSE duration_ms END,
-                        updated_at = ?8
-                     WHERE id = ?9",
+                        poster_path = COALESCE(?6, poster_path),
+                        backdrop_path = COALESCE(?7, backdrop_path),
+                        duration_ms = CASE WHEN duration_ms = 0 AND ?8 IS NOT NULL THEN ?8 ELSE duration_ms END,
+                        updated_at = ?9
+                     WHERE id = ?10",
                     params![
                         final_title,
                         cleaned_orig,
                         sort,
                         cleaned_overview,
                         u.rating.map(f64::from),
+                        cleaned_poster,
                         cleaned_backdrop,
                         u.duration_ms.map(|d| d as i64),
                         now,
@@ -687,6 +701,7 @@ mod tests {
             external_subtitles: vec![],
             sidecar_poster: None,
             sidecar_backdrop: None,
+            sidecar_episode_thumb: None,
         }];
         lib.ingest_scanned_videos(sid, scanned)
             .await

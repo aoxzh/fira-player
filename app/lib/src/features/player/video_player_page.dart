@@ -63,11 +63,16 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage> {
   final _durationVN = ValueNotifier<Duration>(Duration.zero);
   final _bufferVN = ValueNotifier<Duration>(Duration.zero);
   final _bufferingVN = ValueNotifier<bool>(false);
+  final _osdVisibleVN = ValueNotifier<bool>(true);
+  final _playingVN = ValueNotifier<bool>(false);
+  final _volumeVN = ValueNotifier<double>(100.0);
+  final _brightnessVN = ValueNotifier<double>(1.0);
+  final _sliderDragMsVN = ValueNotifier<double?>(null);
+  final _scrubPreviewPosVN = ValueNotifier<Duration?>(null);
   final _telemetryVN = ValueNotifier<FiraLivePlaybackTelemetry>(
     const FiraLivePlaybackTelemetry(),
   );
 
-  bool _showOsd = true;
   bool _locked = false;
   bool _showLockHint = false;
   bool _showStatsHud = false;
@@ -76,7 +81,6 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage> {
   DateTime _lastAbSeekAt = DateTime.fromMillisecondsSinceEpoch(0);
 
   Timer? _hideTimer, _lockHintTimer, _feedbackTimer, _connectTimer, _telemetryTimer, _autoNextTimer;
-  int _connectTick = 0;
 
   double _speed = 1.0, _volume = 100.0, _preMuteVolume = 100.0, _brightness = 1.0;
   double _audioDelaySec = 0.0, _subDelaySec = 0.0;
@@ -104,8 +108,6 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage> {
 
   FiraDragGestureMode _dragMode = FiraDragGestureMode.none;
   Duration _seekOrigin = Duration.zero;
-  Duration? _scrubPreviewPos;
-  double? _sliderDragMs;
   bool _speedBoostActive = false;
   double _boostRate = 2.0;
   FiraTransientFeedback? _transientFeedback;
@@ -143,7 +145,11 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage> {
       _subs.add(stream.listen((v) { if (mounted) setState(() => apply(v)); }));
     }
 
-    onUi(_player.stream.playing, (v) { _playing = v; FiraWakelock.setKeepScreenOn(v); });
+    _subs.add(_player.stream.playing.listen((v) {
+      _playing = v;
+      _playingVN.value = v;
+      FiraWakelock.setKeepScreenOn(v);
+    }));
     onUi(_player.stream.tracks, (v) {
       _tracks = v;
       if (!_trackPrefApplied && (v.audio.length > 2 || v.subtitle.length > 2)) {
@@ -158,14 +164,17 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage> {
     });
     onUi(_player.stream.height, (v) => _videoHeight = v);
     onUi(_player.stream.videoParams, (v) => _videoParams = v);
-    onUi(_player.stream.volume, (v) {
-      if (_dragMode != FiraDragGestureMode.volume) _volume = v.clamp(0.0, 200.0);
-    });
+    _subs.add(_player.stream.volume.listen((v) {
+      if (_dragMode != FiraDragGestureMode.volume) {
+        _volume = v.clamp(0.0, 200.0);
+        _volumeVN.value = _volume;
+      }
+    }));
 
     unawaited(_openMedia(engineSettings));
     _scheduleHideOsd();
     ref.read(connectRuntimeProvider.notifier).setPlayerActive(true);
-    _connectTimer = Timer.periodic(const Duration(milliseconds: 500), (_) => _onConnectTick());
+    _connectTimer = Timer.periodic(const Duration(seconds: 2), (_) => _onConnectTick());
   }
 
   void _onPositionUpdate(Duration pos) {
@@ -350,31 +359,33 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage> {
     _telemetryTimer?.cancel();
     if (next) {
       unawaited(_refreshTelemetry());
-      _telemetryTimer = Timer.periodic(const Duration(seconds: 1), (_) => unawaited(_refreshTelemetry()));
+      _telemetryTimer = Timer.periodic(const Duration(milliseconds: 1200), (_) => unawaited(_refreshTelemetry()));
     }
   }
 
   Future<void> _refreshTelemetry() async {
     if (!mounted || !_showStatsHud) return;
     final snapshot = await MpvEngineConfigurator.queryTelemetry(_player);
-    if (mounted) _telemetryVN.value = snapshot;
+    if (mounted && _showStatsHud) _telemetryVN.value = snapshot;
   }
 
   void _onConnectTick() {
-    _connectTick++;
-    if (_connectTick % 2 == 0 && mounted) {
-      unawaited(
-        reportPlayerConnectState(
-          core: ref.read(firaCoreProvider),
-          target: widget.target,
-          playing: _playing,
-          position: _positionVN.value,
-          duration: _durationVN.value,
-          volume: _volume.clamp(0.0, 100.0),
-          queue: widget.queue,
-        ),
-      );
+    if (!mounted) return;
+    final cs = ref.read(connectRuntimeProvider);
+    if (!cs.started || !cs.settings.allowControl || (cs.devices.isEmpty && cs.controllers.isEmpty)) {
+      return;
     }
+    unawaited(
+      reportPlayerConnectState(
+        core: ref.read(firaCoreProvider),
+        target: widget.target,
+        playing: _playing,
+        position: _positionVN.value,
+        duration: _durationVN.value,
+        volume: _volume.clamp(0.0, 100.0),
+        queue: widget.queue,
+      ),
+    );
     unawaited(_pollConnectCommands());
   }
 
@@ -405,8 +416,8 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage> {
   void _scheduleHideOsd() {
     _hideTimer?.cancel();
     _hideTimer = Timer(FiraDurations.osdAutoHide, () {
-      if (mounted && _playing && _dragMode == FiraDragGestureMode.none && _sliderDragMs == null) {
-        setState(() => _showOsd = false);
+      if (mounted && _playing && _dragMode == FiraDragGestureMode.none && _sliderDragMsVN.value == null) {
+        _osdVisibleVN.value = false;
       }
     });
   }
@@ -415,10 +426,10 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage> {
     if (_locked) return;
     if (fromHover) {
       final now = DateTime.now();
-      if (_showOsd && now.difference(_lastHoverReset) < const Duration(milliseconds: 250)) return;
+      if (_osdVisibleVN.value && now.difference(_lastHoverReset) < const Duration(milliseconds: 250)) return;
       _lastHoverReset = now;
     }
-    if (!_showOsd) setState(() => _showOsd = true);
+    if (!_osdVisibleVN.value) _osdVisibleVN.value = true;
     _scheduleHideOsd();
   }
 
@@ -432,15 +443,18 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage> {
 
   void _toggleScreenLock() {
     final nextLocked = !_locked;
+    if (nextLocked) {
+      _osdVisibleVN.value = false;
+      _scrubPreviewPosVN.value = null;
+    } else {
+      _osdVisibleVN.value = true;
+    }
     setState(() {
       _locked = nextLocked;
       if (nextLocked) {
-        _showOsd = false;
         _dragMode = FiraDragGestureMode.none;
-        _scrubPreviewPos = null;
       } else {
         _showLockHint = false;
-        _showOsd = true;
       }
     });
     if (nextLocked) { _revealLockHint(); } else { _scheduleHideOsd(); }
@@ -472,7 +486,8 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage> {
 
   void _setVolumeLevel(double target) {
     final next = target.clamp(0.0, 200.0);
-    setState(() => _volume = next);
+    _volume = next;
+    _volumeVN.value = next;
     unawaited(_player.setVolume(next));
     _showTransient(
       FiraTransientFeedback(
@@ -633,12 +648,13 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage> {
     for (final s in _subs) { unawaited(s.cancel()); }
     unawaited(_persistProgress());
     unawaited(_player.dispose());
-    _positionVN.dispose();
-    _durationVN.dispose();
-    _bufferVN.dispose();
-    _bufferingVN.dispose();
-    _telemetryVN.dispose();
-    _focusNode.dispose();
+    for (final n in <ChangeNotifier>[
+      _positionVN, _durationVN, _bufferVN, _bufferingVN, _osdVisibleVN,
+      _playingVN, _volumeVN, _brightnessVN, _sliderDragMsVN, _scrubPreviewPosVN,
+      _telemetryVN, _focusNode,
+    ]) {
+      n.dispose();
+    }
     super.dispose();
   }
 
@@ -664,18 +680,21 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage> {
           durationVN: _durationVN,
           onHover: () => _revealOsd(fromHover: true),
           onTapToggleOsd: () {
-            setState(() => _showOsd = !_showOsd);
-            if (_showOsd) _scheduleHideOsd();
+            _osdVisibleVN.value = !_osdVisibleVN.value;
+            if (_osdVisibleVN.value) _scheduleHideOsd();
           },
           onRevealLockHint: _revealLockHint,
           onSeekRelative: _seekRelative,
           onSeekCommit: (pos) => unawaited(_player.seek(pos)),
           onDoubleTapPlayPause: _handleDoubleTapPlayPause,
-          onBrightnessChanged: (b) => setState(() => _brightness = b),
-          onVolumeChanged: (v) { setState(() => _volume = v); unawaited(_player.setVolume(v)); },
-          onDragStateChanged: (mode, origin, preview) => setState(() {
-            _dragMode = mode; _seekOrigin = origin; _scrubPreviewPos = preview;
-          }),
+          onBrightnessChanged: (b) { _brightness = b; _brightnessVN.value = b; },
+          onVolumeChanged: (v) { _volume = v; _volumeVN.value = v; unawaited(_player.setVolume(v)); },
+          onDragStateChanged: (mode, origin, preview) {
+            _scrubPreviewPosVN.value = preview;
+            if (mode != _dragMode || origin != _seekOrigin) {
+              setState(() { _dragMode = mode; _seekOrigin = origin; });
+            }
+          },
           onSpeedBoostChanged: (active, rate) {
             setState(() { _speedBoostActive = active; if (active) _boostRate = rate; });
             unawaited(_player.setRate(rate));
@@ -690,154 +709,134 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage> {
                 ),
               ),
               DanmakuOverlay(items: _danmakuItems, positionListenable: _positionVN, config: _danmakuConfig),
-              if (_brightness < 0.999)
-                IgnorePointer(
-                  child: ColoredBox(
-                    color: Colors.black.withValues(alpha: (1.0 - _brightness).clamp(0.0, 0.85)),
-                  ),
+              ValueListenableBuilder<double>(
+                valueListenable: _brightnessVN,
+                builder: (_, b, _) => b < 0.999
+                    ? IgnorePointer(
+                        child: ColoredBox(
+                          color: Colors.black.withValues(alpha: (1.0 - b).clamp(0.0, 0.85)),
+                        ),
+                      )
+                    : const SizedBox.shrink(),
+              ),
+              ValueListenableBuilder<bool>(
+                valueListenable: _osdVisibleVN,
+                builder: (_, showOsd, child) => AnimatedOpacity(
+                  opacity: (showOsd && !_locked) ? 1 : 0,
+                  duration: FiraDurations.fast,
+                  child: IgnorePointer(ignoring: !showOsd || _locked, child: child),
                 ),
-              AnimatedOpacity(
-                opacity: (_showOsd && !_locked) ? 1 : 0,
-                duration: FiraDurations.fast,
-                child: IgnorePointer(
-                  ignoring: !_showOsd || _locked,
-                  child: Column(
-                    children: [
-                      VideoPlayerTopBar(
-                        target: widget.target,
-                        hasChapters: _chapters.isNotEmpty,
-                        showStatsHud: _showStatsHud,
-                        danmakuEnabled: _danmakuItems.isNotEmpty && _danmakuConfig.enabled,
-                        proControlsActive: proActive,
-                        showMiniWindowToggle: _miniWindow.isSupported,
-                        isMiniWindow: _miniWindow.isMiniMode,
-                        hasBlurayMenu: widget.blurayMenu != null || widget.target.uri.toLowerCase().startsWith('bd://'),
-                        onBack: () => Navigator.of(context).maybePop(),
-                        onOpenChapters: () => showPlayerChaptersModal(
-                          context, chapters: _chapters, onSeek: (pos) => unawaited(_player.seek(pos)),
-                        ),
-                        onOpenBlurayMenu: () {
-                          _hideTimer?.cancel();
-                          showBlurayMenuModal(
-                            context, player: _player, fallbackTitle: widget.target.title,
-                            uri: widget.target.uri, discMenu: widget.blurayMenu,
-                            onSeekChapter: (pos) => unawaited(_player.seek(pos)),
-                          ).whenComplete(_scheduleHideOsd);
-                        },
-                        onOpenDanmaku: _openDanmakuSheet,
-                        onCaptureScreenshot: () => unawaited(_captureScreenshot()),
-                        onOpenProControls: _openProControlsSheet,
-                        onToggleMiniWindow: () => unawaited(_toggleMiniWindow()),
-                        onOpenEngineSettings: _openEngineSettingsSheet,
-                        onOpenCast: () => openPlayerCastSheet(
-                          context,
-                          itemId: widget.target.itemId,
-                          positionMs: _positionVN.value.inMilliseconds,
-                        ),
-                        onToggleStatsHud: () { _toggleStatsHud(); _scheduleHideOsd(); },
-                        onToggleLock: _toggleScreenLock,
+                child: Column(
+                  children: [
+                    VideoPlayerTopBar(
+                      target: widget.target,
+                      hasChapters: _chapters.isNotEmpty,
+                      showStatsHud: _showStatsHud,
+                      danmakuEnabled: _danmakuItems.isNotEmpty && _danmakuConfig.enabled,
+                      proControlsActive: proActive,
+                      showMiniWindowToggle: _miniWindow.isSupported,
+                      isMiniWindow: _miniWindow.isMiniMode,
+                      hasBlurayMenu: widget.blurayMenu != null || widget.target.uri.toLowerCase().startsWith('bd://'),
+                      onBack: () => Navigator.of(context).maybePop(),
+                      onOpenChapters: () => showPlayerChaptersModal(
+                        context, chapters: _chapters, onSeek: (pos) => unawaited(_player.seek(pos)),
                       ),
-                      const Spacer(),
-                      VideoPlayerBottomBar(
-                        timelineListenable: _timelineListenable,
-                        positionVN: _positionVN,
-                        durationVN: _durationVN,
-                        bufferVN: _bufferVN,
-                        scrubPreviewPos: _scrubPreviewPos,
-                        sliderDragMs: _sliderDragMs,
-                        playing: _playing,
-                        volume: _volume,
-                        speed: _speed,
-                        speedSteps: _speedSteps,
-                        chapters: _chapters,
-                        hasPreviousEpisode: queue?.hasPrevious ?? false,
-                        hasNextEpisode: queue?.hasNext ?? false,
-                        onPreviousEpisode: queue?.hasPrevious ?? false
-                            ? () => unawaited(_playQueuedEpisode(queue!.currentIndex - 1))
-                            : null,
-                        onNextEpisode: queue?.hasNext ?? false
-                            ? () => unawaited(_playQueuedEpisode(queue!.currentIndex + 1))
-                            : null,
-                        onSliderStart: () => _hideTimer?.cancel(),
-                        onSliderChange: (v) => setState(() => _sliderDragMs = v),
-                        onSliderEnd: (v) {
-                          setState(() => _sliderDragMs = null);
-                          unawaited(_player.seek(Duration(milliseconds: v.round())));
-                          _scheduleHideOsd();
-                        },
-                        onSeekRelative: _seekRelative,
-                        onPlayOrPause: _player.playOrPause,
-                        onToggleMute: _toggleMute,
-                        onSelectSpeed: (v) { setState(() => _speed = v); _player.setRate(v); },
-                        onOpenAudioTracks: () => showPlayerAudioTracksModal(
-                          context,
-                          tracks: _tracks,
-                          activeTrack: _activeTrack,
-                          onSelect: (t) {
-                            unawaited(_player.setAudioTrack(t));
-                            _activeTrack = _activeTrack.copyWith(audio: t);
-                            _saveTrackPreferences();
-                          },
-                        ),
-                        onOpenSubtitleTracks: () => showPlayerSubtitleTracksModal(
-                          context,
-                          tracks: _tracks,
-                          activeTrack: _activeTrack,
-                          externalSubtitles: widget.target.externalSubtitles,
-                          subtitleStyle: _subtitleStyle,
-                          onStyleChanged: (st) { setState(() => _subtitleStyle = st); unawaited(st.applyToPlayer(_player)); },
-                          onOpenSubtitleStyleSheet: _openSubtitleStyleSheet,
-                          onAiTranslateBilingual: () => unawaited(_openAiBilingualTranslateDialog()),
-                          onSelect: (t) {
-                            unawaited(_player.setSubtitleTrack(t));
-                            _activeTrack = _activeTrack.copyWith(subtitle: t);
-                            _saveTrackPreferences();
-                          },
-                        ),
+                      onOpenBlurayMenu: () {
+                        _hideTimer?.cancel();
+                        showBlurayMenuModal(
+                          context, player: _player, fallbackTitle: widget.target.title,
+                          uri: widget.target.uri, discMenu: widget.blurayMenu,
+                          onSeekChapter: (pos) => unawaited(_player.seek(pos)),
+                        ).whenComplete(_scheduleHideOsd);
+                      },
+                      onOpenDanmaku: _openDanmakuSheet,
+                      onCaptureScreenshot: () => unawaited(_captureScreenshot()),
+                      onOpenProControls: _openProControlsSheet,
+                      onToggleMiniWindow: () => unawaited(_toggleMiniWindow()),
+                      onOpenEngineSettings: _openEngineSettingsSheet,
+                      onOpenCast: () => openPlayerCastSheet(
+                        context, itemId: widget.target.itemId, positionMs: _positionVN.value.inMilliseconds,
                       ),
-                    ],
-                  ),
+                      onToggleStatsHud: () { _toggleStatsHud(); _scheduleHideOsd(); },
+                      onToggleLock: _toggleScreenLock,
+                    ),
+                    const Spacer(),
+                    VideoPlayerBottomBar(
+                      timelineListenable: _timelineListenable,
+                      positionVN: _positionVN,
+                      durationVN: _durationVN,
+                      bufferVN: _bufferVN,
+                      osdVisibleListenable: _osdVisibleVN,
+                      sliderDragMsListenable: _sliderDragMsVN,
+                      scrubPreviewPosListenable: _scrubPreviewPosVN,
+                      playingListenable: _playingVN,
+                      volumeListenable: _volumeVN,
+                      playing: _playing,
+                      volume: _volume,
+                      speed: _speed,
+                      speedSteps: _speedSteps,
+                      chapters: _chapters,
+                      hasPreviousEpisode: queue?.hasPrevious ?? false,
+                      hasNextEpisode: queue?.hasNext ?? false,
+                      onPreviousEpisode: queue?.hasPrevious ?? false
+                          ? () => unawaited(_playQueuedEpisode(queue!.currentIndex - 1))
+                          : null,
+                      onNextEpisode: queue?.hasNext ?? false
+                          ? () => unawaited(_playQueuedEpisode(queue!.currentIndex + 1))
+                          : null,
+                      onSliderStart: () => _hideTimer?.cancel(),
+                      onSliderChange: (v) => _sliderDragMsVN.value = v,
+                      onSliderEnd: (v) {
+                        _sliderDragMsVN.value = null;
+                        unawaited(_player.seek(Duration(milliseconds: v.round())));
+                        _scheduleHideOsd();
+                      },
+                      onSeekRelative: _seekRelative,
+                      onPlayOrPause: _player.playOrPause,
+                      onToggleMute: _toggleMute,
+                      onSelectSpeed: (v) { setState(() => _speed = v); _player.setRate(v); },
+                      onOpenAudioTracks: () => showPlayerAudioTracksModal(
+                        context, tracks: _tracks, activeTrack: _activeTrack,
+                        onSelect: (t) {
+                          unawaited(_player.setAudioTrack(t));
+                          _activeTrack = _activeTrack.copyWith(audio: t);
+                          _saveTrackPreferences();
+                        },
+                      ),
+                      onOpenSubtitleTracks: () => showPlayerSubtitleTracksModal(
+                        context, tracks: _tracks, activeTrack: _activeTrack,
+                        externalSubtitles: widget.target.externalSubtitles, subtitleStyle: _subtitleStyle,
+                        onStyleChanged: (st) { setState(() => _subtitleStyle = st); unawaited(st.applyToPlayer(_player)); },
+                        onOpenSubtitleStyleSheet: _openSubtitleStyleSheet,
+                        onAiTranslateBilingual: () => unawaited(_openAiBilingualTranslateDialog()),
+                        onSelect: (t) {
+                          unawaited(_player.setSubtitleTrack(t));
+                          _activeTrack = _activeTrack.copyWith(subtitle: t);
+                          _saveTrackPreferences();
+                        },
+                      ),
+                    ),
+                  ],
                 ),
               ),
               VideoPlayerAuxOverlays(
-                topPad: topPad,
-                target: widget.target,
-                bufferingVN: _bufferingVN,
-                positionVN: _positionVN,
-                durationVN: _durationVN,
-                bufferVN: _bufferVN,
-                timelineListenable: _timelineListenable,
-                telemetryVN: _telemetryVN,
-                locked: _locked,
-                showLockHint: _showLockHint,
-                showStatsHud: _showStatsHud,
-                speedBoostActive: _speedBoostActive,
-                boostSpeed: _boostRate,
-                speed: _speed,
-                volume: _volume,
-                brightness: _brightness,
-                videoWidth: _videoWidth,
-                videoHeight: _videoHeight,
-                videoParams: _videoParams,
-                activeTrack: _activeTrack,
-                skipSegments: _skipSegments,
-                queue: queue,
-                autoNextSecondsLeft: _autoNextSecondsLeft,
-                dragMode: _dragMode,
-                seekOrigin: _seekOrigin,
-                scrubPreviewPos: _scrubPreviewPos,
-                transientFeedback: _transientFeedback,
-                showOsd: _showOsd,
-                autoSkipIntro: _autoSkipIntro,
-                onMarkIntroHere: _markCurrentAsIntro,
-                abRepeat: _abRepeat,
-                onClearAbRepeat: () => setState(() => _abRepeat = _abRepeat.clear()),
+                topPad: topPad, target: widget.target, bufferingVN: _bufferingVN,
+                positionVN: _positionVN, durationVN: _durationVN, bufferVN: _bufferVN,
+                timelineListenable: _timelineListenable, telemetryVN: _telemetryVN,
+                locked: _locked, showLockHint: _showLockHint, showStatsHud: _showStatsHud,
+                speedBoostActive: _speedBoostActive, boostSpeed: _boostRate,
+                speed: _speed, volume: _volume, brightness: _brightness,
+                videoWidth: _videoWidth, videoHeight: _videoHeight, videoParams: _videoParams,
+                activeTrack: _activeTrack, skipSegments: _skipSegments, queue: queue,
+                autoNextSecondsLeft: _autoNextSecondsLeft, dragMode: _dragMode,
+                seekOrigin: _seekOrigin, scrubPreviewPos: _scrubPreviewPosVN.value,
+                transientFeedback: _transientFeedback, showOsd: _osdVisibleVN.value,
+                autoSkipIntro: _autoSkipIntro, onMarkIntroHere: _markCurrentAsIntro,
+                abRepeat: _abRepeat, onClearAbRepeat: () => setState(() => _abRepeat = _abRepeat.clear()),
                 onSkipTo: (pos) => unawaited(_player.seek(pos)),
                 onPlayNextEpisode: queue?.hasNext ?? false
-                    ? () => unawaited(_playQueuedEpisode(queue!.currentIndex + 1))
-                    : null,
-                onCancelAutoNext: _cancelAutoNext,
-                onToggleStatsHud: _toggleStatsHud,
+                    ? () => unawaited(_playQueuedEpisode(queue!.currentIndex + 1)) : null,
+                onCancelAutoNext: _cancelAutoNext, onToggleStatsHud: _toggleStatsHud,
                 onUnlockScreen: _toggleScreenLock,
               ),
             ],

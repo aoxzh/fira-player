@@ -138,12 +138,15 @@ class ContinueWatchingCard extends StatelessWidget {
                   fit: StackFit.expand,
                   children: [
                     _PosterArtwork(item: item, preferBackdrop: true),
-                    const DecoratedBox(
+                    DecoratedBox(
                       decoration: BoxDecoration(
                         gradient: LinearGradient(
                           begin: Alignment.topCenter,
                           end: Alignment.bottomCenter,
-                          colors: [Colors.transparent, Color(0xBA000000)],
+                          colors: [
+                            Colors.transparent,
+                            FiraPalette.oledBackground.withValues(alpha: 0.73),
+                          ],
                         ),
                       ),
                     ),

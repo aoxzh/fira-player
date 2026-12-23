@@ -292,9 +292,23 @@ class KazumiRuleEngine {
       }
       final imgs = evaluateKazumiXPathStrings(
         card,
-        './/img/@data-original|.//img/@data-src|.//img/@src',
+        './/img/@data-original|.//img/@data-src|.//img/@data-lazy-src|.//img/@src',
       );
-      final cover = imgs.isNotEmpty ? resolveKazumiUrl(base, imgs.first) : null;
+      String? rawCover = imgs.isNotEmpty ? imgs.first : null;
+      if (rawCover == null || rawCover.trim().isEmpty) {
+        final styles = evaluateKazumiXPathStrings(card, './/@style');
+        for (final style in styles) {
+          final bg = RegExp(
+            r'''background(?:-image)?\s*:\s*url\(\s*['"]?([^'")\s]+)['"]?\s*\)''',
+            caseSensitive: false,
+          ).firstMatch(style);
+          if (bg != null) {
+            rawCover = bg.group(1);
+            break;
+          }
+        }
+      }
+      final cover = rawCover != null ? resolveKazumiUrl(base, rawCover) : null;
       out.add(
         KazumiSearchItem(
           ruleName: rule.name,
@@ -455,10 +469,19 @@ class KazumiRuleEngine {
     }
     final raw = await fetcher(url);
     final decoded = jsonDecode(raw.trim());
-    if (decoded is Map<String, dynamic>) return parseKazumiRulesJson(raw);
-    if (decoded is List) {
+    List<dynamic>? entries;
+    if (decoded is Map<String, dynamic>) {
+      if (decoded.containsKey('baseURL') && decoded.containsKey('searchURL')) {
+        return parseKazumiRulesJson(raw);
+      }
+      final nested = decoded['rules'] ?? decoded['plugins'] ?? decoded['list'];
+      if (nested is List) entries = nested;
+    } else if (decoded is List) {
+      entries = decoded;
+    }
+    if (entries != null) {
       final direct = <KazumiRuleModel>[
-        for (final e in decoded)
+        for (final e in entries)
           if (e is Map<String, dynamic> &&
               e.containsKey('baseURL') &&
               e.containsKey('searchURL'))
@@ -467,15 +490,21 @@ class KazumiRuleEngine {
       if (direct.isNotEmpty) return direct;
 
       final baseUri = Uri.parse(url);
-      final out = <KazumiRuleModel>[];
-      for (final entry in decoded.take(30)) {
+      final candidateUrls = <String>[];
+      for (final entry in entries.take(40)) {
         String? ruleUrl;
         if (entry is String && isValidKazumiHttpUrl(entry)) {
           ruleUrl = entry;
         } else if (entry is Map<String, dynamic>) {
-          final explicit = entry['url']?.toString() ?? '';
+          final explicit =
+              (entry['rule_url'] ?? entry['ruleUrl'] ?? entry['url'])
+                  ?.toString()
+                  .trim() ??
+              '';
           if (isValidKazumiHttpUrl(explicit)) {
             ruleUrl = explicit;
+          } else if (explicit.isNotEmpty && !explicit.contains(':')) {
+            ruleUrl = baseUri.resolve(explicit).toString();
           } else {
             final name = entry['name']?.toString().trim() ?? '';
             if (name.isNotEmpty) {
@@ -485,10 +514,31 @@ class KazumiRuleEngine {
             }
           }
         }
-        if (ruleUrl == null) continue;
-        try {
-          out.addAll(parseKazumiRulesJson(await fetcher(ruleUrl)));
-        } catch (_) {}
+        if (ruleUrl != null && isValidKazumiHttpUrl(ruleUrl)) {
+          candidateUrls.add(ruleUrl);
+        }
+      }
+
+      // Bounded concurrency (6 parallel fetches) with graceful per-rule error skipping.
+      final out = <KazumiRuleModel>[];
+      const batchSize = 6;
+      for (var i = 0; i < candidateUrls.length; i += batchSize) {
+        final slice = candidateUrls.sublist(
+          i,
+          (i + batchSize).clamp(0, candidateUrls.length),
+        );
+        final results = await Future.wait(
+          slice.map((ruleUrl) async {
+            try {
+              return parseKazumiRulesJson(await fetcher(ruleUrl));
+            } catch (_) {
+              return const <KazumiRuleModel>[];
+            }
+          }),
+        );
+        for (final group in results) {
+          out.addAll(group);
+        }
       }
       if (out.isNotEmpty) return out;
     }

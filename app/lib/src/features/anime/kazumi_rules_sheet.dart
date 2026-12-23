@@ -12,6 +12,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../l10n/generated/app_localizations.dart';
 import '../../theme/theme.dart';
 import '../../widgets/tech_badge.dart';
+import 'community_sources_consent.dart';
 import 'kazumi_rule_service.dart';
 
 /// 弹出 Kazumi 规则管理抽屉。
@@ -249,6 +250,8 @@ class _KazumiRulesSheetState extends ConsumerState<KazumiRulesSheet> {
     final l10n = AppLocalizations.of(context);
     final colors = context.firaColors;
     final rules = ref.watch(kazumiRulesProvider);
+    final community = ref.watch(communitySourcesProvider);
+    final isAppStore = ref.watch(communityAppStoreChannelProvider);
 
     return SafeArea(
       child: Column(
@@ -298,6 +301,75 @@ class _KazumiRulesSheetState extends ConsumerState<KazumiRulesSheet> {
             ),
           ),
           const SizedBox(height: FiraSpacing.md),
+          if (!isAppStore) ...[
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: FiraSpacing.lg),
+              child: Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: FiraSpacing.md,
+                  vertical: FiraSpacing.xs,
+                ),
+                decoration: BoxDecoration(
+                  color: colors.surfaceElevated,
+                  borderRadius: BorderRadius.circular(FiraRadius.md),
+                  border: Border.all(color: colors.outline),
+                ),
+                child: Row(
+                  children: [
+                    Icon(
+                      Icons.public_rounded,
+                      size: 18,
+                      color: colors.flameGold,
+                    ),
+                    const SizedBox(width: FiraSpacing.sm),
+                    Expanded(
+                      child: Text(
+                        l10n.communitySourcesToggleLabel,
+                        style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                    TextButton.icon(
+                      onPressed: _busy || community.syncing
+                          ? null
+                          : () => showCommunitySourcesConsentDialog(
+                              context,
+                              ref,
+                              domain: CommunitySourceDomain.anime,
+                            ),
+                      icon: const Icon(Icons.sync_rounded, size: 16),
+                      label: Text(l10n.communitySourcesSyncNow),
+                    ),
+                    FilterChip(
+                      selected: community.enabled,
+                      showCheckmark: true,
+                      label: Text(
+                        community.enabled ? 'ON' : 'OFF',
+                      ),
+                      onSelected: _busy || community.syncing
+                          ? null
+                          : (v) async {
+                              if (v) {
+                                await showCommunitySourcesConsentDialog(
+                                  context,
+                                  ref,
+                                  domain: CommunitySourceDomain.anime,
+                                );
+                              } else {
+                                await ref
+                                    .read(communitySourcesProvider.notifier)
+                                    .setEnabled(false);
+                                _snack(l10n.communitySourcesSyncedOff);
+                              }
+                            },
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            const SizedBox(height: FiraSpacing.md),
+          ],
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: FiraSpacing.lg),
             child: Wrap(

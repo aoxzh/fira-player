@@ -39,6 +39,8 @@ const TOKEN_TTL: Duration = Duration::from_secs(12 * 3600);
 const READ_CHUNK_SIZE: u64 = 1024 * 1024;
 /// 后台预读缓冲通道槽数（16 × 1 MiB = 16 MiB 超前缓冲，避免高码率 4K 抖动卡顿）。
 const PREFETCH_SLOTS: usize = 16;
+/// 上游 HTTP 流后台预读缓冲通道槽数（解耦上游网络抖动与 libmpv 解复用节奏，防止卡顿与声画不同步）。
+const HTTP_PREFETCH_SLOTS: usize = 32;
 /// 热块缓存对齐粒度（256 KiB，专为 mpv 头尾探测与 MKV Cues / MP4 moov 随机 Seek 设计）。
 const CACHE_BLOCK_SIZE: u64 = 256 * 1024;
 /// 全局热块缓存上限（64 × 256 KiB = 16 MiB 硬上限）。
@@ -116,6 +118,21 @@ struct ProxyState {
     tokens: Arc<Mutex<HashMap<String, RegisteredStream>>>,
     block_cache: Arc<Mutex<BlockLruCache>>,
     rng: Arc<SystemRandom>,
+    http_no_redirect: reqwest::Client,
+    http_follow_redirect: reqwest::Client,
+}
+
+fn build_pooled_http_client(redirect: reqwest::redirect::Policy) -> Result<reqwest::Client> {
+    reqwest::Client::builder()
+        .redirect(redirect)
+        .connect_timeout(Duration::from_secs(10))
+        .read_timeout(Duration::from_secs(30))
+        .pool_max_idle_per_host(16)
+        .pool_idle_timeout(Duration::from_secs(90))
+        .tcp_nodelay(true)
+        .tcp_keepalive(Duration::from_secs(30))
+        .build()
+        .map_err(|e| FiraError::internal(format!("build pooled stream proxy client: {e}")))
 }
 
 /// 仅监听 `127.0.0.1` 随机端口的回环 Range 代理句柄。
@@ -135,6 +152,8 @@ impl LoopbackStreamProxy {
             tokens: Arc::new(Mutex::new(HashMap::new())),
             block_cache: Arc::new(Mutex::new(BlockLruCache::default())),
             rng: Arc::new(SystemRandom::new()),
+            http_no_redirect: build_pooled_http_client(reqwest::redirect::Policy::none())?,
+            http_follow_redirect: build_pooled_http_client(reqwest::redirect::Policy::limited(5))?,
         };
         let (shutdown_tx, mut shutdown_rx) = tokio::sync::watch::channel(false);
 
@@ -228,13 +247,7 @@ impl LoopbackStreamProxy {
         size_hint: Option<u64>,
         file_name: Option<String>,
     ) -> Result<String> {
-        let client = reqwest::Client::builder()
-            .redirect(reqwest::redirect::Policy::none())
-            .connect_timeout(Duration::from_secs(10))
-            .read_timeout(Duration::from_secs(30))
-            .tcp_nodelay(true)
-            .build()
-            .map_err(|e| FiraError::internal(format!("build upstream client: {e}")))?;
+        let client = self.state.http_no_redirect.clone();
         let size = match size_hint {
             Some(s) if s > 0 => s,
             _ => probe_upstream_size(&client, &url, &headers)
@@ -268,13 +281,7 @@ impl LoopbackStreamProxy {
         headers: Vec<(String, String)>,
         file_name: Option<String>,
     ) -> Result<String> {
-        let client = reqwest::Client::builder()
-            .redirect(reqwest::redirect::Policy::none())
-            .connect_timeout(Duration::from_secs(10))
-            .read_timeout(Duration::from_secs(30))
-            .tcp_nodelay(true)
-            .build()
-            .map_err(|e| FiraError::internal(format!("build upstream client: {e}")))?;
+        let client = self.state.http_no_redirect.clone();
         let name = file_name
             .filter(|n| !n.trim().is_empty())
             .unwrap_or_else(|| "subtitle.srt".to_string());
@@ -333,13 +340,7 @@ impl LoopbackStreamProxy {
             })
             .collect();
 
-        let client = reqwest::Client::builder()
-            .redirect(reqwest::redirect::Policy::limited(5))
-            .connect_timeout(Duration::from_secs(10))
-            .read_timeout(Duration::from_secs(30))
-            .tcp_nodelay(true)
-            .build()
-            .map_err(|e| FiraError::internal(format!("build remote stream client: {e}")))?;
+        let client = self.state.http_follow_redirect.clone();
 
         let file_name = infer_remote_filename(&parsed);
         let is_hls = looks_like_hls_url(&parsed);
@@ -606,6 +607,9 @@ fn vfs_body(
         let mut cursor = start;
         let stop_exclusive = end + 1;
         while cursor < stop_exclusive {
+            if tx.is_closed() {
+                break;
+            }
             if use_cache {
                 let block_idx = cursor / CACHE_BLOCK_SIZE;
                 let block_start = block_idx * CACHE_BLOCK_SIZE;
@@ -616,20 +620,27 @@ fn vfs_body(
                     .and_then(|mut c| c.get(&token, block_idx));
                 let block = match cached {
                     Some(b) => b,
-                    None => match vfs.read_range(&path, block_start..block_end).await {
-                        Ok(b) if b.is_empty() => break,
-                        Ok(b) => {
-                            if let Ok(mut c) = block_cache.lock() {
-                                c.insert(&token, block_idx, b.clone());
+                    None => {
+                        let read_res = tokio::select! {
+                            biased;
+                            _ = tx.closed() => break,
+                            res = vfs.read_range(&path, block_start..block_end) => res,
+                        };
+                        match read_res {
+                            Ok(b) if b.is_empty() => break,
+                            Ok(b) => {
+                                if let Ok(mut c) = block_cache.lock() {
+                                    c.insert(&token, block_idx, b.clone());
+                                }
+                                b
                             }
-                            b
+                            Err(err) => {
+                                tracing::debug!(target: "fira_core::stream_proxy", error = %err, "vfs cached block read failed");
+                                let _ = tx.send(Err(std::io::Error::other(err.to_string()))).await;
+                                break;
+                            }
                         }
-                        Err(err) => {
-                            tracing::debug!(target: "fira_core::stream_proxy", error = %err, "vfs cached block read failed");
-                            let _ = tx.send(Err(std::io::Error::other(err.to_string()))).await;
-                            break;
-                        }
-                    },
+                    }
                 };
                 let slice_start = (cursor - block_start) as usize;
                 if slice_start >= block.len() {
@@ -646,7 +657,12 @@ fn vfs_body(
             }
 
             let next_end = cursor.saturating_add(READ_CHUNK_SIZE).min(stop_exclusive);
-            match vfs.read_range(&path, cursor..next_end).await {
+            let read_res = tokio::select! {
+                biased;
+                _ = tx.closed() => break,
+                res = vfs.read_range(&path, cursor..next_end) => res,
+            };
+            match read_res {
                 Ok(chunk) if chunk.is_empty() => break,
                 Ok(chunk) => {
                     let n = chunk.len() as u64;
@@ -1047,9 +1063,33 @@ fn infer_remote_filename(url: &reqwest::Url) -> String {
 }
 
 fn http_stream_body(resp: reqwest::Response) -> Body {
-    let stream = resp
-        .bytes_stream()
-        .map(|res| res.map_err(std::io::Error::other));
+    // 使用有界后台预读通道平滑上游网络抖动；当 libmpv Seek 断开连接时 `tx.closed()` 立即中止旧拉取。
+    let (tx, rx) = mpsc::channel::<std::result::Result<Bytes, std::io::Error>>(HTTP_PREFETCH_SLOTS);
+    tokio::spawn(async move {
+        let mut upstream = resp.bytes_stream();
+        loop {
+            let next_chunk = tokio::select! {
+                biased;
+                _ = tx.closed() => break,
+                item = upstream.next() => item,
+            };
+            match next_chunk {
+                Some(Ok(chunk)) => {
+                    if tx.send(Ok(chunk)).await.is_err() {
+                        break;
+                    }
+                }
+                Some(Err(err)) => {
+                    let _ = tx.send(Err(std::io::Error::other(err))).await;
+                    break;
+                }
+                None => break,
+            }
+        }
+    });
+    let stream = futures_util::stream::unfold(rx, |mut rx| async move {
+        rx.recv().await.map(|item| (item, rx))
+    });
     Body::from_stream(stream)
 }
 
@@ -1412,6 +1452,160 @@ mod tests {
         assert_eq!(
             seg_resp.bytes().await.unwrap().as_ref(),
             b"TS-SEGMENT-PAYLOAD"
+        );
+    }
+
+    #[tokio::test]
+    async fn vfs_stream_aborts_read_ahead_promptly_on_client_seek_disconnect() {
+        use fira_types::SourceKind;
+        use fira_vfs::{DirEntry, EntryKind, FileMeta, VfsCapabilities};
+        use std::future::Future;
+        use std::ops::Range;
+        use std::pin::Pin;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        struct SlowCountingVfs {
+            size: u64,
+            reads: Arc<AtomicUsize>,
+        }
+
+        impl Vfs for SlowCountingVfs {
+            fn kind(&self) -> SourceKind {
+                SourceKind::Smb
+            }
+            fn capabilities(&self) -> VfsCapabilities {
+                VfsCapabilities {
+                    writable: false,
+                    watch: false,
+                    reliable_dir_mtime: false,
+                    suggested_concurrency: 2,
+                }
+            }
+            fn list_dir<'life0, 'life1, 'async_trait>(
+                &'life0 self,
+                _dir: &'life1 VfsPath,
+            ) -> Pin<Box<dyn Future<Output = Result<Vec<DirEntry>>> + Send + 'async_trait>>
+            where
+                'life0: 'async_trait,
+                'life1: 'async_trait,
+                Self: 'async_trait,
+            {
+                Box::pin(async { Ok(Vec::new()) })
+            }
+            fn stat<'life0, 'life1, 'async_trait>(
+                &'life0 self,
+                _path: &'life1 VfsPath,
+            ) -> Pin<Box<dyn Future<Output = Result<FileMeta>> + Send + 'async_trait>>
+            where
+                'life0: 'async_trait,
+                'life1: 'async_trait,
+                Self: 'async_trait,
+            {
+                let size = self.size;
+                Box::pin(async move {
+                    Ok(FileMeta {
+                        kind: EntryKind::File,
+                        size,
+                        mtime_ms: 0,
+                    })
+                })
+            }
+            fn read_range<'life0, 'life1, 'async_trait>(
+                &'life0 self,
+                _path: &'life1 VfsPath,
+                range: Range<u64>,
+            ) -> Pin<Box<dyn Future<Output = Result<Bytes>> + Send + 'async_trait>>
+            where
+                'life0: 'async_trait,
+                'life1: 'async_trait,
+                Self: 'async_trait,
+            {
+                let reads = self.reads.clone();
+                Box::pin(async move {
+                    let n = reads.fetch_add(1, Ordering::SeqCst);
+                    if n >= 2 {
+                        tokio::time::sleep(Duration::from_millis(80)).await;
+                    }
+                    let len = range.end.saturating_sub(range.start) as usize;
+                    Ok(Bytes::from(vec![0x5Au8; len]))
+                })
+            }
+            fn write_atomic<'life0, 'life1, 'async_trait>(
+                &'life0 self,
+                _path: &'life1 VfsPath,
+                _data: Bytes,
+            ) -> Pin<Box<dyn Future<Output = Result<()>> + Send + 'async_trait>>
+            where
+                'life0: 'async_trait,
+                'life1: 'async_trait,
+                Self: 'async_trait,
+            {
+                Box::pin(async { Ok(()) })
+            }
+            fn create_dir_all<'life0, 'life1, 'async_trait>(
+                &'life0 self,
+                _path: &'life1 VfsPath,
+            ) -> Pin<Box<dyn Future<Output = Result<()>> + Send + 'async_trait>>
+            where
+                'life0: 'async_trait,
+                'life1: 'async_trait,
+                Self: 'async_trait,
+            {
+                Box::pin(async { Ok(()) })
+            }
+        }
+
+        let total_size: u64 = 16 * 1024 * 1024; // 16 MiB = 64 chunks of 256 KiB
+        let reads = Arc::new(AtomicUsize::new(0));
+        let vfs: Arc<dyn Vfs> = Arc::new(SlowCountingVfs {
+            size: total_size,
+            reads: reads.clone(),
+        });
+
+        let proxy = LoopbackStreamProxy::start().await.expect("proxy");
+        let url = proxy
+            .register_video(
+                vfs,
+                VfsPath::parse("movie.mkv").expect("path"),
+                Some(total_size),
+            )
+            .await
+            .expect("register");
+
+        let client = reqwest::Client::new();
+        let mut resp = client.get(&url).send().await.expect("get");
+        assert_eq!(resp.status(), StatusCode::OK);
+        assert_eq!(
+            resp.headers()
+                .get(header::ACCEPT_RANGES)
+                .and_then(|v| v.to_str().ok()),
+            Some("bytes")
+        );
+        assert_eq!(
+            resp.headers()
+                .get(header::CONTENT_LENGTH)
+                .and_then(|v| v.to_str().ok()),
+            Some("16777216")
+        );
+
+        // Read first chunk then drop response immediately to simulate player seek cancel
+        let first = resp.chunk().await.expect("chunk").expect("some");
+        assert!(!first.is_empty());
+        drop(resp);
+
+        tokio::time::sleep(Duration::from_millis(120)).await;
+        let reads_after_drop = reads.load(Ordering::SeqCst);
+        // Should have aborted well before reading all 64 chunks
+        assert!(
+            reads_after_drop < 20,
+            "producer kept reading after disconnect: {reads_after_drop} reads"
+        );
+        // After another pause, no further reads should occur
+        tokio::time::sleep(Duration::from_millis(180)).await;
+        assert_eq!(
+            reads.load(Ordering::SeqCst),
+            reads_after_drop,
+            "producer did not stop after disconnect"
         );
     }
 }

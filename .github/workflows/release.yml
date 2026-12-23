@@ -218,7 +218,11 @@ jobs:
           flutter pub get
           flutter build windows --release
 
-      - name: Copy VC++ runtime DLLs & verify LGPL libmpv compliance
+      - name: Package Windows portable zip (VC++ runtime & LGPL libmpv check)
+        shell: pwsh
+        run: ./tools/package-windows.ps1 -SkipBuild -Version "$env:VERSION"
+
+      - name: Build Windows Inno Setup installer (.exe)
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -227,28 +231,23 @@ jobs:
             $src = Join-Path $env:SystemRoot "System32\$dll"
             if (Test-Path $src) { Copy-Item $src $release -Force }
           }
-          $mpv = @(Get-ChildItem -Path $release -Filter "libmpv*.dll" -ErrorAction SilentlyContinue)
-          if ($mpv.Count -eq 0) {
-            Write-Error "Expected libmpv DLL in Windows release bundle; refusing to skip LGPL gate."
-            exit 1
+          $iscc = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe'
+          if (-not (Test-Path $iscc)) {
+            choco install innosetup --yes --no-progress
+            $iscc = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe'
           }
-          foreach ($dll in $mpv) {
-            pwsh -NoProfile -File tools/check-lgpl-mpv.ps1 -BinaryPath $dll.FullName
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          }
+          if (-not (Test-Path $iscc)) { throw 'Inno Setup compiler (ISCC.exe) not found' }
+          New-Item -ItemType Directory -Force dist | Out-Null
+          & $iscc "/DVersion=$env:VERSION" "/DFiraPayloadDir=$release" "/DFiraOutDir=$((Resolve-Path dist).Path)" 'tools\fira-installer.iss'
+          if ($LASTEXITCODE -ne 0) { throw "ISCC failed with exit code $LASTEXITCODE" }
 
-      - name: Package Windows zip
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          New-Item -ItemType Directory -Force -Path dist | Out-Null
-          Compress-Archive -Path app/build/windows/x64/runner/Release/* -DestinationPath "dist/fira-player-$($env:VERSION)-windows-x64.zip" -Force
-
-      - name: Upload Windows artifact
+      - name: Upload Windows artifacts
         uses: actions/upload-artifact@v7
         with:
           name: fira-player-windows-x64
-          path: dist/*.zip
+          path: |
+            dist/*.zip
+            dist/*-setup.exe
           if-no-files-found: error
 
   linux:
@@ -266,9 +265,10 @@ jobs:
           export DEBIAN_FRONTEND=noninteractive
           sudo -E apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 update
           sudo -E apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 install -y --no-install-recommends \
-            build-essential clang cmake ninja-build pkg-config \
+            build-essential clang cmake ninja-build pkg-config patchelf \
             libgtk-3-dev liblzma-dev libasound2-dev \
             libx11-dev libxi-dev libayatana-appindicator3-dev \
+            libglib2.0-bin libgdk-pixbuf-2.0-dev desktop-file-utils appstream \
             libmpv-dev mpv
 
       - name: Install Rust toolchain (x86_64-unknown-linux-gnu)
@@ -294,20 +294,199 @@ jobs:
           flutter pub get
           flutter build linux --release
 
-      - name: Package Linux tar.gz
+      - name: Package Linux tar.gz and AppImage
         run: |
           set -euo pipefail
           mkdir -p dist
+          bundle=app/build/linux/x64/release/bundle
           stage="dist/fira-player-${VERSION}-linux-x64"
           rm -rf "$stage"
-          cp -a app/build/linux/x64/release/bundle "$stage"
+          cp -a "$bundle" "$stage"
           tar -C dist -czf "dist/fira-player-${VERSION}-linux-x64.tar.gz" "fira-player-${VERSION}-linux-x64"
 
-      - name: Upload Linux artifact
+          appdir="dist/fira-player-${VERSION}-linux-x64.AppDir"
+          rm -rf "$appdir"
+          mkdir -p "$appdir/usr/bin" "$appdir/usr/lib" \
+            "$appdir/usr/share/applications" \
+            "$appdir/usr/share/icons/hicolor/512x512/apps" \
+            "$appdir/usr/share/metainfo"
+          cp -a "$bundle/." "$appdir/usr/bin/"
+          cp app/assets/brand/mark.png "$appdir/fira_player.png"
+          cp app/assets/brand/mark.png "$appdir/usr/share/icons/hicolor/512x512/apps/fira_player.png"
+
+          cat > "$appdir/dev.fira.fira_player.desktop" <<'EOF'
+          [Desktop Entry]
+          Name=Fira Player
+          Name[zh_CN]=焰狮影院
+          Name[zh_TW]=焰獅影院
+          Name[zh_HK]=焰獅影院
+          GenericName=Cinema Video Player
+          GenericName[zh_CN]=本地与 NAS 影音播放器
+          Comment=Open-source local & NAS cinema player with personal poster wall
+          Comment[zh_CN]=开源跨平台本地与 NAS 影音播放器与个人海报墙
+          Keywords=video;cinema;movie;anime;player;nas;mpv;fira;播放器;影院;
+          Exec=fira_player %U
+          Icon=fira_player
+          Type=Application
+          Categories=AudioVideo;Video;Player;
+          StartupWMClass=dev.fira.fira_player
+          Terminal=false
+          EOF
+          cp "$appdir/dev.fira.fira_player.desktop" "$appdir/usr/share/applications/dev.fira.fira_player.desktop"
+          desktop-file-validate "$appdir/dev.fira.fira_player.desktop"
+
+          RELEASE_DATE=$(date -u +%Y-%m-%d)
+          cat > "$appdir/usr/share/metainfo/dev.fira.fira_player.appdata.xml" <<EOF
+          <?xml version="1.0" encoding="UTF-8"?>
+          <component type="desktop-application">
+            <id>dev.fira.fira_player</id>
+            <metadata_license>CC0-1.0</metadata_license>
+            <project_license>MPL-2.0</project_license>
+            <name>Fira Player</name>
+            <name xml:lang="zh-CN">焰狮影院</name>
+            <summary>Open-source local &amp; NAS cinema player with personal poster wall</summary>
+            <summary xml:lang="zh-CN">开源跨平台本地与 NAS 影音播放器与个人海报墙</summary>
+            <description>
+              <p>Fira Player is a cross-platform cinema player with a Rust media and VFS core for local libraries, SMB/WebDAV/NFS/SFTP shares, and Jellyfin/Emby/Plex media servers.</p>
+            </description>
+            <launchable type="desktop-id">dev.fira.fira_player.desktop</launchable>
+            <url type="homepage">https://github.com/aoxzh/fira-player</url>
+            <developer_name>aoxzh</developer_name>
+            <provides>
+              <binary>fira_player</binary>
+            </provides>
+            <releases>
+              <release version="$VERSION" date="$RELEASE_DATE"/>
+            </releases>
+            <content_rating type="oars-1.1"/>
+          </component>
+          EOF
+          appstreamcli validate --no-net "$appdir/usr/share/metainfo/dev.fira.fira_player.appdata.xml"
+
+          linuxdeploy=$(mktemp)
+          curl -fsSL -o "$linuxdeploy" \
+            https://github.com/linuxdeploy/linuxdeploy/releases/download/continuous/linuxdeploy-x86_64.AppImage
+          chmod +x "$linuxdeploy"
+
+          # Collect non-base desktop shared libraries into usr/lib while skipping libapp.so
+          # (patchelf on Flutter's AOT snapshot ELF breaks section layout and causes SIGSEGV)
+          # and excluding distro libmpv/FFmpeg/GPL codecs so libmpv remains dynamically linked
+          # against the host LGPL/system library.
+          ld_args=(
+            --appdir "$appdir"
+            --executable "$stage/fira_player"
+            --desktop-file "$appdir/dev.fira.fira_player.desktop"
+            --icon-file "app/assets/brand/mark.png"
+            --icon-filename fira_player
+            --exclude-library "libmpv.so*"
+            --exclude-library "libav*.so*"
+            --exclude-library "libsw*.so*"
+            --exclude-library "libpostproc*.so*"
+            --exclude-library "libx264*.so*"
+            --exclude-library "libx265*.so*"
+            --exclude-library "libxvid*.so*"
+          )
+          for so in "$stage"/lib/*.so "$stage"/lib/*.so.*; do
+            [ -e "$so" ] || continue
+            [ "$(basename "$so")" = "libapp.so" ] && continue
+            ld_args+=(--library "$so")
+          done
+          APPIMAGE_EXTRACT_AND_RUN=1 "$linuxdeploy" "${ld_args[@]}"
+
+          # Bundle GLib GSettings schemas for minimal GTK3 environments.
+          if [ -d /usr/share/glib-2.0/schemas ]; then
+            mkdir -p "$appdir/usr/share/glib-2.0/schemas"
+            cp -a /usr/share/glib-2.0/schemas/. "$appdir/usr/share/glib-2.0/schemas/"
+            glib-compile-schemas "$appdir/usr/share/glib-2.0/schemas"
+          fi
+
+          # Bundle relocatable gdk-pixbuf loaders.
+          pixbuf_dir="/usr/lib/x86_64-linux-gnu/gdk-pixbuf-2.0/2.10.0"
+          pixbuf_query="/usr/lib/x86_64-linux-gnu/gdk-pixbuf-2.0/gdk-pixbuf-query-loaders"
+          if [ -d "$pixbuf_dir/loaders" ] && [ -x "$pixbuf_query" ]; then
+            mkdir -p "$appdir/usr/lib/gdk-pixbuf-2.0/2.10.0"
+            "$pixbuf_query" > "$appdir/usr/lib/gdk-pixbuf-2.0/2.10.0/loaders.cache"
+            sed -i "s|$pixbuf_dir/loaders/||g" "$appdir/usr/lib/gdk-pixbuf-2.0/2.10.0/loaders.cache"
+            pixbuf_libs=()
+            for loader in "$pixbuf_dir"/loaders/*.so; do
+              [ -e "$loader" ] || continue
+              pixbuf_libs+=(--library "$loader")
+            done
+            if [ "${#pixbuf_libs[@]}" -gt 0 ]; then
+              APPIMAGE_EXTRACT_AND_RUN=1 "$linuxdeploy" --appdir "$appdir" "${pixbuf_libs[@]}"
+            fi
+          fi
+
+          # Restore pristine Flutter bundle into usr/bin (unmodified by patchelf) and prune
+          # duplicate Flutter private libraries plus any transitive GPL/distro FFmpeg libs.
+          rm -rf "$appdir/usr/bin"
+          mkdir -p "$appdir/usr/bin"
+          cp -a "$bundle/." "$appdir/usr/bin/"
+          for so in "$appdir"/usr/bin/lib/*.so "$appdir"/usr/bin/lib/*.so.*; do
+            [ -e "$so" ] || continue
+            rm -f "$appdir/usr/lib/$(basename "$so")"
+          done
+          rm -f "$appdir"/usr/lib/libmpv* "$appdir"/usr/lib/libav* \
+                "$appdir"/usr/lib/libsw* "$appdir"/usr/lib/libpostproc* \
+                "$appdir"/usr/lib/libx264* "$appdir"/usr/lib/libx265* \
+                "$appdir"/usr/lib/libxvid*
+
+          # Custom AppRun: remove linuxdeploy's symlink first so redirection doesn't clobber usr/bin/fira_player.
+          rm -f "$appdir/AppRun"
+          cat > "$appdir/AppRun" <<'EOF'
+          #!/bin/sh
+          HERE="$(dirname "$(readlink -f "$0")")"
+          export LD_LIBRARY_PATH="$HERE/usr/bin/lib:$HERE/usr/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+          export XDG_DATA_DIRS="$HERE/usr/share:${XDG_DATA_DIRS:-/usr/local/share:/usr/share}"
+          if [ -d "$HERE/usr/share/glib-2.0/schemas" ]; then
+            export GSETTINGS_SCHEMA_DIR="$HERE/usr/share/glib-2.0/schemas${GSETTINGS_SCHEMA_DIR:+:$GSETTINGS_SCHEMA_DIR}"
+          fi
+          if [ -f "$HERE/usr/lib/gdk-pixbuf-2.0/2.10.0/loaders.cache" ]; then
+            export GDK_PIXBUF_MODULE_FILE="$HERE/usr/lib/gdk-pixbuf-2.0/2.10.0/loaders.cache"
+          fi
+          exec "$HERE/usr/bin/fira_player" "$@"
+          EOF
+          chmod +x "$appdir/AppRun"
+
+          tool=$(mktemp)
+          curl -fsSL -o "$tool" \
+            https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
+          chmod +x "$tool"
+          ARCH=x86_64 APPIMAGE_EXTRACT_AND_RUN=1 "$tool" "$appdir" \
+            "dist/fira-player-${VERSION}-linux-x64.AppImage"
+          rm -rf "$tool" "$linuxdeploy" "$appdir" "$stage"
+
+      - name: Verify Linux AppImage (GLIBC <= 2.35 & zero GPL codec libs)
+        run: |
+          set -euo pipefail
+          appimage="$(realpath "dist/fira-player-${VERSION}-linux-x64.AppImage")"
+          tmpdir=$(mktemp -d)
+          (cd "$tmpdir" && "$appimage" --appimage-extract >/dev/null)
+          bad_glibc=$(objdump -T "$tmpdir/squashfs-root/usr/bin/fira_player" "$tmpdir"/squashfs-root/usr/bin/lib/*.so 2>/dev/null \
+            | grep -oE 'GLIBC_2\.[0-9]+' | sort -Vu \
+            | awk -F. '$2 > 35 { print }' || true)
+          if [ -n "$bad_glibc" ]; then
+            echo "::error::AppImage references GLIBC > 2.35: $bad_glibc"
+            rm -rf "$tmpdir"
+            exit 1
+          fi
+          gpl_libs=$(find "$tmpdir/squashfs-root" -type f \( -name 'libx264*' -o -name 'libx265*' -o -name 'libxvid*' \) || true)
+          if [ -n "$gpl_libs" ]; then
+            echo "::error::Forbidden GPL codec libraries found inside AppImage: $gpl_libs"
+            rm -rf "$tmpdir"
+            exit 1
+          fi
+          test -x "$tmpdir/squashfs-root/AppRun"
+          rm -rf "$tmpdir"
+          echo "Linux AppImage verification passed!"
+
+      - name: Upload Linux artifacts
         uses: actions/upload-artifact@v7
         with:
           name: fira-player-linux-x64
-          path: dist/*.tar.gz
+          path: |
+            dist/*.tar.gz
+            dist/*.AppImage
           if-no-files-found: error
 
   macos:
@@ -319,6 +498,14 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
+
+      - name: Require Apple Silicon runner
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = "arm64" || {
+            echo '::error::macOS releases are Apple Silicon only; this runner is not arm64'
+            exit 1
+          }
 
       - name: Install Rust toolchain (aarch64-apple-darwin)
         uses: dtolnay/rust-toolchain@stable
@@ -348,17 +535,33 @@ jobs:
           fi
           flutter build macos --release
 
-      - name: Package macOS tar.gz
+      - name: Package macOS tar.gz and dmg
         run: |
           set -euo pipefail
-          mkdir -p dist
-          tar -C app/build/macos/Build/Products/Release -czf "dist/fira-player-${VERSION}-macos-arm64.tar.gz" .
+          mkdir -p dist/dmg
+          APP_PATH=$(ls -d app/build/macos/Build/Products/Release/*.app | head -n1)
+          test -d "$APP_PATH"
+          exe=$(find "$APP_PATH/Contents/MacOS" -maxdepth 1 -type f -perm -111 | head -n1)
+          archs=$(lipo -archs "$exe")
+          echo "app binary architectures: $archs"
+          test "$archs" = "arm64" || {
+            echo "::error::expected an arm64-only app, got: $archs"
+            exit 1
+          }
+          tar -C app/build/macos/Build/Products/Release -czf "dist/fira-player-${VERSION}-macos-arm64.tar.gz" "$(basename "$APP_PATH")"
+          cp -R "$APP_PATH" dist/dmg/
+          ln -s /Applications dist/dmg/Applications
+          hdiutil create -volname "Fira Player $VERSION" -srcfolder dist/dmg -ov -format UDZO \
+            "dist/fira-player-${VERSION}-macos-arm64.dmg"
+          rm -rf dist/dmg
 
-      - name: Upload macOS artifact
+      - name: Upload macOS artifacts
         uses: actions/upload-artifact@v7
         with:
           name: fira-player-macos-arm64
-          path: dist/*.tar.gz
+          path: |
+            dist/*macos-arm64*.tar.gz
+            dist/*macos-arm64*.dmg
           if-no-files-found: error
 
   fira-node:
@@ -562,11 +765,30 @@ jobs:
           merge-multiple: true
           pattern: "!*.dockerbuild"
 
-      - name: Generate SHA256SUMS.txt
+      - name: Verify required assets & generate SHA256SUMS.txt
         if: steps.newest.outputs.superseded != 'true'
         working-directory: release-assets
         run: |
           set -euo pipefail
+          required=(
+            "fira-player-${VERSION}-android-arm64.apk"
+            "fira-player-${VERSION}-windows-x64.zip"
+            "fira-player-${VERSION}-windows-x64-setup.exe"
+            "fira-player-${VERSION}-linux-x64.tar.gz"
+            "fira-player-${VERSION}-linux-x64.AppImage"
+            "fira-node-${VERSION}-linux-x64.tar.gz"
+            "fira-node-${VERSION}-linux-arm64.tar.gz"
+            "fira-node-${VERSION}-windows-x64.zip"
+          )
+          if [ "${{ needs.macos.result }}" = "success" ]; then
+            required+=(
+              "fira-player-${VERSION}-macos-arm64.dmg"
+              "fira-player-${VERSION}-macos-arm64.tar.gz"
+            )
+          fi
+          for f in "${required[@]}"; do
+            test -s "$f" || { echo "::error::Missing or empty required release asset: $f"; exit 1; }
+          done
           find . -maxdepth 1 -type f ! -name 'SHA256SUMS.txt' -printf '%P\n' | sort |
             while IFS= read -r file; do sha256sum "$file"; done > SHA256SUMS.txt
           cat SHA256SUMS.txt
@@ -582,7 +804,4 @@ jobs:
           generate_release_notes: true
           fail_on_unmatched_files: true
           files: |
-            release-assets/*.apk
-            release-assets/*.zip
-            release-assets/*.tar.gz
-            release-assets/SHA256SUMS.txt
+            release-assets/*

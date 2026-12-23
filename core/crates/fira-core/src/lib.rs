@@ -1322,6 +1322,41 @@ impl FiraCore {
                         resolved.insert(raw.to_string(), join_local_path(base, raw));
                     }
                 }
+                if let Some(ref p) = video.sidecar_episode_thumb {
+                    let raw = p.as_str();
+                    if !Path::new(raw).is_absolute() {
+                        resolved.insert(raw.to_string(), join_local_path(base, raw));
+                    }
+                }
+            }
+            // 若本地剧集单集 .nfo 中携带相对路径 <thumb>，也解析为本机路径
+            for video in videos.iter() {
+                if let Some(ref nfo) = video.nfo {
+                    if let Some(thumb) = nfo.thumbs.first() {
+                        let t = thumb.trim();
+                        if !t.is_empty()
+                            && !t.starts_with("http://")
+                            && !t.starts_with("https://")
+                            && !Path::new(t).is_absolute()
+                        {
+                            let video_dir = video
+                                .path
+                                .as_str()
+                                .rsplit_once('/')
+                                .map(|(d, _)| d)
+                                .unwrap_or("");
+                            let rel = if video_dir.is_empty() {
+                                t.to_string()
+                            } else {
+                                format!("{video_dir}/{t}")
+                            };
+                            let candidate = join_local_path(base, &rel);
+                            if Path::new(&candidate).is_file() {
+                                resolved.insert(t.to_string(), candidate);
+                            }
+                        }
+                    }
+                }
             }
             return resolved;
         }
@@ -1337,6 +1372,7 @@ impl FiraCore {
                 for video in videos.iter_mut() {
                     video.sidecar_poster = None;
                     video.sidecar_backdrop = None;
+                    video.sidecar_episode_thumb = None;
                 }
                 return resolved;
             }
@@ -1375,6 +1411,23 @@ impl FiraCore {
                     resolved.insert(vpath.as_str().to_string(), local_path);
                 } else {
                     video.sidecar_backdrop = None;
+                }
+            }
+
+            if let Some(ref vpath) = video.sidecar_episode_thumb {
+                let key = (ArtworkKind::Backdrop, vpath.as_str().to_string());
+                let cached = if let Some(existing) = dedup.get(&key) {
+                    existing.clone()
+                } else {
+                    let stored =
+                        cache_remote_sidecar(vfs, &artwork, ArtworkKind::Backdrop, vpath).await;
+                    dedup.insert(key, stored.clone());
+                    stored
+                };
+                if let Some(local_path) = cached {
+                    resolved.insert(vpath.as_str().to_string(), local_path);
+                } else {
+                    video.sidecar_episode_thumb = None;
                 }
             }
         }

@@ -1215,4 +1215,51 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get scrobblerConfiguredBadge => 'CONFIGURED';
+
+  @override
+  String get communitySourcesTitle => 'Enable Third-Party Community Sources?';
+
+  @override
+  String get communitySourcesDisclaimerTitle =>
+      'Third-Party Community Disclaimer';
+
+  @override
+  String get communitySourcesDisclaimerBody =>
+      'Fira Player is an open-source local and network media player. It does NOT host, operate, or maintain any third-party video rules or live streams. Enabling this option fetches public index metadata directly from external GitHub community repositories at your own discretion and legal responsibility.';
+
+  @override
+  String get communitySourcesKeepOff => 'Keep Disabled (Local / Manual Only)';
+
+  @override
+  String get communitySourcesAgreeEnable => 'Agree & Enable Community Sources';
+
+  @override
+  String get communitySourcesToggleLabel => 'Community Source Subscription';
+
+  @override
+  String get communitySourcesSyncNow => 'Sync Community Sources';
+
+  @override
+  String get communitySourcesIptvChinese => 'Chinese FTA (zho.m3u)';
+
+  @override
+  String get communitySourcesIptvGlobal => 'Global FTA (index.m3u)';
+
+  @override
+  String communitySourcesSyncSuccess(int count) {
+    return 'Synced $count community items';
+  }
+
+  @override
+  String get communitySourcesSyncedOff =>
+      'Community source subscription disabled';
+
+  @override
+  String get animeSynopsisTitle => 'Synopsis';
+
+  @override
+  String get animeEpisodePlotEmpty => 'No episode summary available yet';
+
+  @override
+  String get animeBangumiEnriching => 'Loading Bangumi cover & episode info...';
 }

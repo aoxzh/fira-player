@@ -574,6 +574,29 @@ impl Library {
                         )
                     };
 
+                    let ep_thumb_path = video
+                        .sidecar_episode_thumb
+                        .as_ref()
+                        .map(|p| {
+                            resolved_artwork
+                                .get(p.as_str())
+                                .cloned()
+                                .unwrap_or_else(|| p.as_str().to_string())
+                        })
+                        .or_else(|| {
+                            video
+                                .nfo
+                                .as_ref()
+                                .and_then(|n| n.thumbs.first())
+                                .map(|t| {
+                                    resolved_artwork
+                                        .get(t.as_str())
+                                        .cloned()
+                                        .unwrap_or_else(|| t.clone())
+                                })
+                                .filter(|s| !s.trim().is_empty())
+                        });
+
                     let ep_id = upsert_media_item(
                         &tx,
                         &ep_uid.0,
@@ -590,8 +613,8 @@ impl Library {
                         video.nfo.as_ref().and_then(|n| n.tmdb_id),
                         video.nfo.as_ref().and_then(|n| n.imdb_id.as_deref()),
                         video.nfo.as_ref().and_then(|n| n.bangumi_id),
-                        poster_path.as_deref(),
-                        backdrop_path.as_deref(),
+                        ep_thumb_path.as_deref(),
+                        ep_thumb_path.as_deref(),
                         res_badge.as_deref(),
                         hdr_badge.as_deref(),
                         video_codec.as_deref(),
@@ -1447,6 +1470,7 @@ mod tests {
             external_subtitles: vec![],
             sidecar_poster: None,
             sidecar_backdrop: None,
+            sidecar_episode_thumb: None,
         }];
 
         let stats = lib
@@ -1548,6 +1572,7 @@ mod tests {
                 external_subtitles: vec![],
                 sidecar_poster: None,
                 sidecar_backdrop: None,
+                sidecar_episode_thumb: None,
             },
             ScannedVideo {
                 path: VfsPath::parse("Movies/Dune.2021.mkv").expect("path"),
@@ -1560,6 +1585,7 @@ mod tests {
                 external_subtitles: vec![],
                 sidecar_poster: None,
                 sidecar_backdrop: None,
+                sidecar_episode_thumb: None,
             },
             ScannedVideo {
                 path: VfsPath::parse("Movies/SciFi/Arrival.2016.mkv").expect("path"),
@@ -1572,6 +1598,7 @@ mod tests {
                 external_subtitles: vec![],
                 sidecar_poster: None,
                 sidecar_backdrop: None,
+                sidecar_episode_thumb: None,
             },
         ];
         lib.ingest_scanned_videos(sid, scanned)

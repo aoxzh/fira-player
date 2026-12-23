@@ -256,8 +256,8 @@ void main() {
 
       expect(find.text('Season 1'), findsOneWidget);
       expect(find.text('Specials'), findsOneWidget);
-      expect(find.text('E01'), findsOneWidget);
-      expect(find.text('E02'), findsOneWidget);
+      expect(find.text('S01 · E01'), findsOneWidget);
+      expect(find.text('S01 · E02'), findsOneWidget);
       expect(find.text('The Journey\'s End'), findsOneWidget);
       expect(find.text('It Didn\'t Have to Be Magic...'), findsOneWidget);
       expect(find.text('Magic of the Mini Frieren'), findsNothing);

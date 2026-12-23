@@ -1201,4 +1201,49 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get scrobblerConfiguredBadge => '設定済み';
+
+  @override
+  String get communitySourcesTitle => 'サードパーティ公開コミュニティソースを有効にしますか？';
+
+  @override
+  String get communitySourcesDisclaimerTitle => 'サードパーティ公開ソース免責事項';
+
+  @override
+  String get communitySourcesDisclaimerBody =>
+      'Fira Player はオープンソースのローカル／ネットワーク再生プレイヤーであり、サードパーティの動画ルールやライブ配信をホスト・運営・管理していません。有効化すると外部 GitHub コミュニティリポジトリの公開インデックスを直接取得します。利用は各自の責任と法令遵守のもと行ってください。';
+
+  @override
+  String get communitySourcesKeepOff => 'オフのまま（ローカル／手動インポートのみ）';
+
+  @override
+  String get communitySourcesAgreeEnable => '同意してコミュニティソースを有効化';
+
+  @override
+  String get communitySourcesToggleLabel => 'コミュニティソース購読';
+
+  @override
+  String get communitySourcesSyncNow => 'コミュニティソースを同期';
+
+  @override
+  String get communitySourcesIptvChinese => '中国語公開チャンネル (zho.m3u)';
+
+  @override
+  String get communitySourcesIptvGlobal => 'グローバル公開チャンネル (index.m3u)';
+
+  @override
+  String communitySourcesSyncSuccess(int count) {
+    return '$count 件のコミュニティソースを同期しました';
+  }
+
+  @override
+  String get communitySourcesSyncedOff => 'コミュニティソース購読をオフにしました';
+
+  @override
+  String get animeSynopsisTitle => 'あらすじ';
+
+  @override
+  String get animeEpisodePlotEmpty => 'エピソードのあらすじはありません';
+
+  @override
+  String get animeBangumiEnriching => 'Bangumi カバーとエピソード情報を取得中...';
 }

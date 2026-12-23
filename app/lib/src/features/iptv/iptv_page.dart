@@ -17,17 +17,26 @@ import '../../layout/window_size.dart';
 import '../../theme/theme.dart';
 import '../../widgets/fira_mascot.dart';
 import '../../widgets/tech_badge.dart';
+import '../anime/community_sources_consent.dart';
 import '../player/video_player_page.dart';
 import 'iptv_service.dart';
 
 class IptvPage extends ConsumerStatefulWidget {
-  const IptvPage({super.key, this.clock, this.onPlayChannel});
+  const IptvPage({
+    super.key,
+    this.clock,
+    this.onPlayChannel,
+    this.autoPromptCommunitySources,
+  });
 
   /// Injectable clock for deterministic EPG progress bar tests.
   final DateTime Function()? clock;
 
   /// Optional custom channel launch callback for tests.
   final ValueChanged<IptvChannel>? onPlayChannel;
+
+  /// Optional test override controlling first-run community consent auto-prompt.
+  final bool? autoPromptCommunitySources;
 
   @override
   ConsumerState<IptvPage> createState() => _IptvPageState();
@@ -38,6 +47,35 @@ class _IptvPageState extends ConsumerState<IptvPage> {
   String _query = '';
   String? _selectedGroup;
   bool _favoritesOnly = false;
+  bool _promptScheduled = false;
+
+  void _maybeScheduleFirstRunConsent(
+    CommunitySourcesState community,
+    IptvState state,
+    bool isAppStore,
+  ) {
+    if (_promptScheduled || isAppStore) return;
+    final allowAuto =
+        widget.autoPromptCommunitySources ??
+        !ref.read(iptvStoreProvider).memoryOnly;
+    if (!allowAuto) return;
+    if (!community.hydrated ||
+        community.hasPromptedFor(CommunitySourceDomain.iptv) ||
+        state.playlists.isNotEmpty) {
+      return;
+    }
+    _promptScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      unawaited(
+        showCommunitySourcesConsentDialog(
+          context,
+          ref,
+          domain: CommunitySourceDomain.iptv,
+        ),
+      );
+    });
+  }
 
   @override
   void dispose() {
@@ -263,6 +301,9 @@ class _IptvPageState extends ConsumerState<IptvPage> {
     final colors = context.firaColors;
     final textTheme = Theme.of(context).textTheme;
     final state = ref.watch(iptvStateProvider);
+    final community = ref.watch(communitySourcesProvider);
+    final isAppStore = ref.watch(communityAppStoreChannelProvider);
+    _maybeScheduleFirstRunConsent(community, state, isAppStore);
     final now = _now;
     final gutter = context.widthClass >= WindowWidthClass.expanded
         ? FiraSpacing.pageGutterDesktop
@@ -278,6 +319,19 @@ class _IptvPageState extends ConsumerState<IptvPage> {
           icon: const Icon(Icons.live_tv_rounded),
           label: Text(l10n.iptvImportCta),
         ),
+        secondaryAction: !isAppStore
+            ? OutlinedButton.icon(
+                onPressed: community.syncing
+                    ? null
+                    : () => showCommunitySourcesConsentDialog(
+                        context,
+                        ref,
+                        domain: CommunitySourceDomain.iptv,
+                      ),
+                icon: const Icon(Icons.public_rounded),
+                label: Text(l10n.communitySourcesSyncNow),
+              )
+            : null,
       );
     }
 
@@ -338,6 +392,18 @@ class _IptvPageState extends ConsumerState<IptvPage> {
                       spacing: FiraSpacing.xs,
                       runSpacing: FiraSpacing.xs,
                       children: [
+                        if (!isAppStore)
+                          OutlinedButton.icon(
+                            onPressed: community.syncing
+                                ? null
+                                : () => showCommunitySourcesConsentDialog(
+                                    context,
+                                    ref,
+                                    domain: CommunitySourceDomain.iptv,
+                                  ),
+                            icon: const Icon(Icons.public_rounded, size: 18),
+                            label: Text(l10n.communitySourcesSyncNow),
+                          ),
                         OutlinedButton.icon(
                           onPressed: state.isRefreshingEpg
                               ? null

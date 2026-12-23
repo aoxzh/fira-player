@@ -2423,6 +2423,90 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'CONFIGURED'**
   String get scrobblerConfiguredBadge;
+
+  /// No description provided for @communitySourcesTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Enable Third-Party Community Sources?'**
+  String get communitySourcesTitle;
+
+  /// No description provided for @communitySourcesDisclaimerTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Third-Party Community Disclaimer'**
+  String get communitySourcesDisclaimerTitle;
+
+  /// No description provided for @communitySourcesDisclaimerBody.
+  ///
+  /// In en, this message translates to:
+  /// **'Fira Player is an open-source local and network media player. It does NOT host, operate, or maintain any third-party video rules or live streams. Enabling this option fetches public index metadata directly from external GitHub community repositories at your own discretion and legal responsibility.'**
+  String get communitySourcesDisclaimerBody;
+
+  /// No description provided for @communitySourcesKeepOff.
+  ///
+  /// In en, this message translates to:
+  /// **'Keep Disabled (Local / Manual Only)'**
+  String get communitySourcesKeepOff;
+
+  /// No description provided for @communitySourcesAgreeEnable.
+  ///
+  /// In en, this message translates to:
+  /// **'Agree & Enable Community Sources'**
+  String get communitySourcesAgreeEnable;
+
+  /// No description provided for @communitySourcesToggleLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'Community Source Subscription'**
+  String get communitySourcesToggleLabel;
+
+  /// No description provided for @communitySourcesSyncNow.
+  ///
+  /// In en, this message translates to:
+  /// **'Sync Community Sources'**
+  String get communitySourcesSyncNow;
+
+  /// No description provided for @communitySourcesIptvChinese.
+  ///
+  /// In en, this message translates to:
+  /// **'Chinese FTA (zho.m3u)'**
+  String get communitySourcesIptvChinese;
+
+  /// No description provided for @communitySourcesIptvGlobal.
+  ///
+  /// In en, this message translates to:
+  /// **'Global FTA (index.m3u)'**
+  String get communitySourcesIptvGlobal;
+
+  /// No description provided for @communitySourcesSyncSuccess.
+  ///
+  /// In en, this message translates to:
+  /// **'Synced {count} community items'**
+  String communitySourcesSyncSuccess(int count);
+
+  /// No description provided for @communitySourcesSyncedOff.
+  ///
+  /// In en, this message translates to:
+  /// **'Community source subscription disabled'**
+  String get communitySourcesSyncedOff;
+
+  /// No description provided for @animeSynopsisTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Synopsis'**
+  String get animeSynopsisTitle;
+
+  /// No description provided for @animeEpisodePlotEmpty.
+  ///
+  /// In en, this message translates to:
+  /// **'No episode summary available yet'**
+  String get animeEpisodePlotEmpty;
+
+  /// No description provided for @animeBangumiEnriching.
+  ///
+  /// In en, this message translates to:
+  /// **'Loading Bangumi cover & episode info...'**
+  String get animeBangumiEnriching;
 }
 
 class _AppLocalizationsDelegate
