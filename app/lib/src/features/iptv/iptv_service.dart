@@ -7,6 +7,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path_provider/path_provider.dart';
@@ -443,10 +444,13 @@ class IptvController extends Notifier<IptvState> {
     required String content,
     String? sourceUrl,
     String? epgUrl,
+    bool autoFetchEpg = true,
   }) async {
     final trimmedName = name.trim().isEmpty ? 'My IPTV' : name.trim();
     final id = 'pl_${DateTime.now().microsecondsSinceEpoch}';
-    final parsed = parseIptvM3u(content, playlistId: id);
+    final parsed = content.length >= 4096
+        ? await Isolate.run(() => parseIptvM3u(content, playlistId: id))
+        : parseIptvM3u(content, playlistId: id);
     if (parsed.channels.isEmpty) {
       throw const FormatException(
         'No valid HTTP(S) channels found in M3U playlist.',
@@ -468,6 +472,13 @@ class IptvController extends Notifier<IptvState> {
     await ref
         .read(iptvStoreProvider)
         .save(updated, state.favoriteChannelIds);
+    if (autoFetchEpg &&
+        resolvedEpg != null &&
+        isValidIptvHttpUrl(resolvedEpg)) {
+      unawaited(
+        refreshEpg(explicitEpgUrl: resolvedEpg).catchError((_) => 0),
+      );
+    }
     return record;
   }
 
@@ -533,7 +544,9 @@ class IptvController extends Notifier<IptvState> {
       final mergedNames = <String, String>{};
       for (final url in urls) {
         final xml = await fetcher(url);
-        final parsed = parseXmltvEpg(xml);
+        final parsed = xml.length >= 4096
+            ? await Isolate.run(() => parseXmltvEpg(xml))
+            : parseXmltvEpg(xml);
         parsed.programsByChannel.forEach((k, v) {
           mergedPrograms.putIfAbsent(k, () => <IptvEpgProgram>[]).addAll(v);
         });

@@ -1,5 +1,6 @@
 // 影院播放器实时媒体信息 HUD、手势反馈胶囊与屏幕锁解锁悬浮组件。
 
+import 'package:flutter/gestures.dart' show PointerDeviceKind, PointerScrollEvent;
 import 'package:material_ui/material_ui.dart';
 import 'package:media_kit/media_kit.dart';
 
@@ -589,7 +590,7 @@ Widget? buildPlayerCenterFeedbackPill({
   return null;
 }
 
-/// 播放器手势交互层（双击快进/快退/暂停、长按倍速、左右滑进度、上下滑亮度/音量）。
+/// 播放器手势交互层（鼠标滚轮调音、桌面双击全屏、触控双击快进/快退/暂停、长按倍速、左右滑进度、上下滑亮度/音量）。
 class VideoPlayerGestureLayer extends StatefulWidget {
   const VideoPlayerGestureLayer({
     super.key,
@@ -605,6 +606,8 @@ class VideoPlayerGestureLayer extends StatefulWidget {
     required this.onSeekRelative,
     required this.onSeekCommit,
     required this.onDoubleTapPlayPause,
+    this.onMouseWheelVolumeDelta,
+    this.onDoubleClickToggleFullscreen,
     required this.onBrightnessChanged,
     required this.onVolumeChanged,
     required this.onDragStateChanged,
@@ -624,6 +627,8 @@ class VideoPlayerGestureLayer extends StatefulWidget {
   final ValueChanged<Duration> onSeekRelative;
   final ValueChanged<Duration> onSeekCommit;
   final VoidCallback onDoubleTapPlayPause;
+  final ValueChanged<double>? onMouseWheelVolumeDelta;
+  final VoidCallback? onDoubleClickToggleFullscreen;
   final ValueChanged<double> onBrightnessChanged;
   final ValueChanged<double> onVolumeChanged;
   final void Function(
@@ -641,6 +646,7 @@ class VideoPlayerGestureLayer extends StatefulWidget {
 
 class _VideoPlayerGestureLayerState extends State<VideoPlayerGestureLayer> {
   Offset? _lastTapDownPos;
+  PointerDeviceKind? _lastTapKind;
   FiraDragGestureMode _dragMode = FiraDragGestureMode.none;
   Duration _seekOrigin = Duration.zero;
   Duration? _scrubPreviewPos;
@@ -664,30 +670,51 @@ class _VideoPlayerGestureLayerState extends State<VideoPlayerGestureLayer> {
 
   @override
   Widget build(BuildContext context) {
-    return MouseRegion(
-      onHover: (_) => widget.onHover(),
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTapDown: (d) => _lastTapDownPos = d.localPosition,
-        onDoubleTapDown: (d) => _lastTapDownPos = d.localPosition,
-        onTap: () => widget.locked
-            ? widget.onRevealLockHint()
-            : widget.onTapToggleOsd(),
-        onDoubleTap: () {
-          if (widget.locked) {
-            widget.onRevealLockHint();
-            return;
-          }
-          final w = MediaQuery.sizeOf(context).width;
-          final dx = _lastTapDownPos?.dx ?? (w / 2);
-          if (dx < w * 0.30) {
-            widget.onSeekRelative(const Duration(seconds: -10));
-          } else if (dx > w * 0.70) {
-            widget.onSeekRelative(const Duration(seconds: 10));
-          } else {
-            widget.onDoubleTapPlayPause();
-          }
-        },
+    return Listener(
+      behavior: HitTestBehavior.translucent,
+      onPointerSignal: (signal) {
+        if (signal is PointerScrollEvent &&
+            !widget.locked &&
+            widget.onMouseWheelVolumeDelta != null &&
+            signal.scrollDelta.dy != 0) {
+          widget.onMouseWheelVolumeDelta!(signal.scrollDelta.dy < 0 ? 5.0 : -5.0);
+        }
+      },
+      child: MouseRegion(
+        onHover: (_) => widget.onHover(),
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTapDown: (d) {
+            _lastTapDownPos = d.localPosition;
+            _lastTapKind = d.kind;
+          },
+          onDoubleTapDown: (d) {
+            _lastTapDownPos = d.localPosition;
+            _lastTapKind = d.kind;
+          },
+          onTap: () => widget.locked
+              ? widget.onRevealLockHint()
+              : widget.onTapToggleOsd(),
+          onDoubleTap: () {
+            if (widget.locked) {
+              widget.onRevealLockHint();
+              return;
+            }
+            if (_lastTapKind == PointerDeviceKind.mouse &&
+                widget.onDoubleClickToggleFullscreen != null) {
+              widget.onDoubleClickToggleFullscreen!();
+              return;
+            }
+            final w = MediaQuery.sizeOf(context).width;
+            final dx = _lastTapDownPos?.dx ?? (w / 2);
+            if (dx < w * 0.30) {
+              widget.onSeekRelative(const Duration(seconds: -10));
+            } else if (dx > w * 0.70) {
+              widget.onSeekRelative(const Duration(seconds: 10));
+            } else {
+              widget.onDoubleTapPlayPause();
+            }
+          },
         onLongPressStart: (_) {
           if (widget.locked) {
             widget.onRevealLockHint();
@@ -758,6 +785,7 @@ class _VideoPlayerGestureLayerState extends State<VideoPlayerGestureLayer> {
         },
         onHorizontalDragCancel: _resetDrag,
         child: widget.child,
+      ),
       ),
     );
   }

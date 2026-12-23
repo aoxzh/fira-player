@@ -251,6 +251,120 @@ FiraTransientFeedback buildVolumeFeedback(double next) =>
       accentColor: FiraPalette.darkCinemaCyan,
     );
 
+FiraTransientFeedback buildFullscreenFeedback(
+  bool isFullScreen, {
+  required bool zh,
+}) => FiraTransientFeedback(
+  icon: isFullScreen ? Icons.fullscreen_rounded : Icons.fullscreen_exit_rounded,
+  label: isFullScreen
+      ? (zh ? '已进入全屏' : 'Fullscreen')
+      : (zh ? '已退出全屏' : 'Windowed'),
+  accentColor: FiraPalette.darkCinemaCyan,
+);
+
+/// 将持久化跳过区间（Rust `getIntroSegmentsForItem`）与章节识别区间合并（持久化优先）。
+List<FiraSkipSegment> mergeIntroSegments({
+  required List<FiraIntroSegment> persisted,
+  required List<FiraPlayerChapter> chapters,
+  required Duration totalDuration,
+}) {
+  final out = <FiraSkipSegment>[];
+  final coveredKinds = <FiraSkipSegmentKind>{};
+  for (final s in persisted) {
+    if (s.endMs <= s.startMs) continue;
+    final kind = (s.kind == 'outro' || s.kind == 'preview')
+        ? FiraSkipSegmentKind.outro
+        : FiraSkipSegmentKind.intro;
+    coveredKinds.add(kind);
+    out.add(
+      FiraSkipSegment(
+        kind: kind,
+        title: kind == FiraSkipSegmentKind.intro ? 'OP' : 'ED',
+        start: Duration(milliseconds: s.startMs),
+        end: Duration(milliseconds: s.endMs),
+      ),
+    );
+  }
+  for (final ch in detectChapterSkipSegments(chapters, totalDuration)) {
+    if (!coveredKinds.contains(ch.kind)) out.add(ch);
+  }
+  return out;
+}
+
+/// 加载并合并当前影片的持久化片头/片尾跳过区间（ENR-08）。
+Future<List<FiraSkipSegment>> loadMergedIntroSegments({
+  required FiraCoreService core,
+  required int itemId,
+  required List<FiraPlayerChapter> chapters,
+  required Duration totalDuration,
+}) async {
+  List<FiraIntroSegment> persisted = const [];
+  if (itemId > 0) {
+    try {
+      persisted = await core.getIntroSegmentsForItem(itemId);
+    } catch (_) {}
+  }
+  return mergeIntroSegments(
+    persisted: persisted,
+    chapters: chapters,
+    totalDuration: totalDuration,
+  );
+}
+
+/// 持久化手动标记的片头区间并传播至同剧集同季单集（ENR-08）。
+Future<void> persistManualIntroSegment({
+  required FiraCoreService core,
+  required int itemId,
+  required FiraSkipSegment segment,
+}) async {
+  if (itemId <= 0) return;
+  final kind = segment.kind == FiraSkipSegmentKind.outro ? 'outro' : 'intro';
+  final startMs = segment.start.inMilliseconds;
+  final endMs = segment.end.inMilliseconds;
+  try {
+    await core.saveManualIntroSegment(
+      itemId: itemId,
+      kind: kind,
+      startMs: startMs,
+      endMs: endMs,
+    );
+  } catch (_) {}
+  try {
+    await core.applySeasonIntroSegment(
+      itemId: itemId,
+      kind: kind,
+      startMs: startMs,
+      endMs: endMs,
+    );
+  } catch (_) {}
+}
+
+/// 创建基于 Rust `getTrickplayFrameForItem` 的实时进度条缩略图加载器。
+TrickplayFrameLoader createLiveTrickplayLoader({
+  required FiraCoreService core,
+  required int itemId,
+}) => (Duration position) async {
+  if (itemId <= 0) return null;
+  try {
+    final frame = await core.getTrickplayFrameForItem(
+      itemId,
+      position.inMilliseconds,
+    );
+    if (frame == null) return null;
+    return TrickplayPreviewFrame(
+      position: Duration(milliseconds: frame.timestampMs),
+      imageBytes: frame.jpegBytes,
+      imageUrl: frame.imageUrl,
+      spriteX: frame.x,
+      spriteY: frame.y,
+      spriteW: frame.w,
+      spriteH: frame.h,
+    );
+  } catch (_) {
+    return null;
+  }
+};
+
 FiraTransientFeedback buildSpeedFeedback(double nextSpeed) =>
     FiraTransientFeedback(
       icon: Icons.speed_rounded,

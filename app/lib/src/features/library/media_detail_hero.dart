@@ -37,6 +37,9 @@ class MediaDetailHeroBanner extends StatelessWidget {
     this.selectedSubtitleIndex = 0,
     this.onSelectAudioIndex,
     this.onSelectSubtitleIndex,
+    this.versions = const [],
+    this.selectedVersionIndex = 0,
+    this.onPickVersion,
   });
 
   final FiraMediaDetail detail;
@@ -61,6 +64,9 @@ class MediaDetailHeroBanner extends StatelessWidget {
   final int selectedSubtitleIndex;
   final ValueChanged<int>? onSelectAudioIndex;
   final ValueChanged<int>? onSelectSubtitleIndex;
+  final List<FiraMediaVersion> versions;
+  final int selectedVersionIndex;
+  final VoidCallback? onPickVersion;
 
   @override
   Widget build(BuildContext context) {
@@ -442,13 +448,23 @@ class MediaDetailHeroBanner extends StatelessWidget {
               ),
           ],
         ),
-        if ((audioTracks.isNotEmpty && onSelectAudioIndex != null) ||
+        if ((versions.length > 1 && onPickVersion != null) ||
+            (audioTracks.isNotEmpty && onSelectAudioIndex != null) ||
             (subTracks.isNotEmpty && onSelectSubtitleIndex != null)) ...[
           const SizedBox(height: FiraSpacing.sm + 2),
           Wrap(
             spacing: FiraSpacing.xs + 2,
             runSpacing: FiraSpacing.xs,
             children: [
+              if (versions.length > 1 && onPickVersion != null)
+                ActionChip(
+                  key: const Key('preplay_version_chip'),
+                  avatar: const Icon(Icons.layers_rounded, size: 15),
+                  label: Text(
+                    '${zh ? '版本' : 'Version'}: ${versions[selectedVersionIndex.clamp(0, versions.length - 1)].versionLabel}',
+                  ),
+                  onPressed: onPickVersion,
+                ),
               if (audioTracks.isNotEmpty && onSelectAudioIndex != null)
                 ActionChip(
                   key: const Key('preplay_audio_chip'),
@@ -774,35 +790,15 @@ class MediaDetailArtwork extends StatelessWidget {
 
   Widget _fallback() {
     final hueShift = (seed.hashCode.abs() % 40) - 20;
-    final top = HSLColor.fromAHSL(
-      1,
-      (252 + hueShift) % 360,
-      0.36,
-      isBackdrop ? 0.13 : 0.16,
-    ).toColor();
-    final bottom = HSLColor.fromAHSL(
-      1,
-      (18 + (hueShift ~/ 2)) % 360,
-      0.66,
-      isBackdrop ? 0.20 : 0.24,
-    ).toColor();
+    final top = HSLColor.fromAHSL(1, (252 + hueShift) % 360, 0.36, isBackdrop ? 0.13 : 0.16).toColor();
+    final bottom = HSLColor.fromAHSL(1, (18 + (hueShift ~/ 2)) % 360, 0.66, isBackdrop ? 0.20 : 0.24).toColor();
     return DecoratedBox(
       decoration: BoxDecoration(
-        gradient: LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: [top, bottom],
-        ),
+        gradient: LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: [top, bottom]),
       ),
       child: (isBackdrop && !showFilmPlaceholderIcon)
           ? const SizedBox.expand()
-          : Center(
-              child: Icon(
-                Icons.local_fire_department_rounded,
-                size: 36,
-                color: Colors.white.withValues(alpha: 0.55),
-              ),
-            ),
+          : Center(child: Icon(Icons.local_fire_department_rounded, size: 36, color: Colors.white.withValues(alpha: 0.55))),
     );
   }
 }
@@ -811,13 +807,9 @@ String formatMediaChannels(int ch) =>
     switch (ch) { 1 => '1.0', 2 => '2.0', 6 => '5.1', 8 => '7.1', _ => '${ch}ch' };
 
 String formatMediaFileSize(int bytes) {
-  if (bytes >= 1024 * 1024 * 1024) {
-    return '${(bytes / (1024 * 1024 * 1024)).toStringAsFixed(1)} GB';
-  }
-  if (bytes >= 1024 * 1024) {
-    return '${(bytes / (1024 * 1024)).toStringAsFixed(0)} MB';
-  }
-  if (bytes >= 1024) return '${(bytes / 1024).toStringAsFixed(0)} KB';
+  if (bytes >= 1 << 30) return '${(bytes / (1 << 30)).toStringAsFixed(1)} GB';
+  if (bytes >= 1 << 20) return '${(bytes / (1 << 20)).toStringAsFixed(0)} MB';
+  if (bytes >= 1 << 10) return '${(bytes / (1 << 10)).toStringAsFixed(0)} KB';
   return '$bytes B';
 }
 
@@ -827,8 +819,7 @@ String formatMediaRuntime(int durationMs, {required bool zh}) {
   final h = mins ~/ 60;
   final m = mins % 60;
   if (h > 0 && m > 0) return zh ? '$h 小时 $m 分钟' : '${h}h ${m}m';
-  if (h > 0) return zh ? '$h 小时' : '${h}h';
-  return zh ? '$m 分钟' : '${m}m';
+  return h > 0 ? (zh ? '$h 小时' : '${h}h') : (zh ? '$m 分钟' : '${m}m');
 }
 
 String formatMediaTimestamp(Duration d) {
@@ -836,8 +827,6 @@ String formatMediaTimestamp(Duration d) {
   final h = sec ~/ 3600;
   final m = (sec % 3600) ~/ 60;
   final s = sec % 60;
-  if (h > 0) {
-    return '$h:${m.toString().padLeft(2, '0')}:${s.toString().padLeft(2, '0')}';
-  }
-  return '${m.toString().padLeft(2, '0')}:${s.toString().padLeft(2, '0')}';
+  final ms = '${m.toString().padLeft(2, '0')}:${s.toString().padLeft(2, '0')}';
+  return h > 0 ? '$h:$ms' : ms;
 }

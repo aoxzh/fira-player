@@ -898,7 +898,7 @@ impl Library {
         .await
     }
 
-    /// 保存观影进度（播放超过 92% 自动标为已看）。
+    /// 保存观影进度（播放超过 92% 自动标为已看；`position_ms == 0` 且未标已看时绝不抹除已有的断点或已看状态）。
     pub async fn save_watch_progress(&self, mut progress: WatchProgress) -> Result<()> {
         if progress.duration_ms > 0 && progress.position_ms * 100 >= progress.duration_ms * 92 {
             progress.is_watched = true;
@@ -914,11 +914,26 @@ impl Library {
                   selected_audio_lang, selected_sub_lang, sub_offset_ms, audio_offset_ms)
                  VALUES (?1, ?2, ?3, ?4, MAX(1, ?5), ?6, ?7, ?8, ?9, ?10)
                  ON CONFLICT(item_uid) DO UPDATE SET
-                   position_ms = excluded.position_ms,
+                   position_ms = CASE
+                     WHEN excluded.position_ms = 0 AND excluded.is_watched = 0
+                          AND (watch_progress.position_ms > 0 OR watch_progress.is_watched = 1)
+                     THEN watch_progress.position_ms
+                     ELSE excluded.position_ms
+                   END,
                    duration_ms = CASE WHEN excluded.duration_ms > 0 THEN excluded.duration_ms ELSE watch_progress.duration_ms END,
-                   is_watched = excluded.is_watched,
+                   is_watched = CASE
+                     WHEN excluded.position_ms = 0 AND excluded.is_watched = 0
+                          AND (watch_progress.position_ms > 0 OR watch_progress.is_watched = 1)
+                     THEN watch_progress.is_watched
+                     ELSE excluded.is_watched
+                   END,
                    play_count = CASE WHEN excluded.is_watched = 1 AND watch_progress.is_watched = 0 THEN watch_progress.play_count + 1 ELSE watch_progress.play_count END,
-                   last_played_at = excluded.last_played_at,
+                   last_played_at = CASE
+                     WHEN excluded.position_ms = 0 AND excluded.is_watched = 0
+                          AND (watch_progress.position_ms > 0 OR watch_progress.is_watched = 1)
+                     THEN watch_progress.last_played_at
+                     ELSE excluded.last_played_at
+                   END,
                    selected_audio_lang = COALESCE(excluded.selected_audio_lang, watch_progress.selected_audio_lang),
                    selected_sub_lang = COALESCE(excluded.selected_sub_lang, watch_progress.selected_sub_lang),
                    sub_offset_ms = excluded.sub_offset_ms,

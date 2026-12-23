@@ -37,6 +37,7 @@ class _OnlineAnimePageState extends ConsumerState<OnlineAnimePage> {
   final TextEditingController _searchCtrl = TextEditingController();
   bool _searching = false;
   bool _promptScheduled = false;
+  int _searchGeneration = 0;
   String _lastQuery = '';
   List<KazumiRuleSearchGroup> _groups = const [];
   int _selectedWeekday = DateTime.now().weekday.clamp(1, 7);
@@ -86,9 +87,11 @@ class _OnlineAnimePageState extends ConsumerState<OnlineAnimePage> {
     int? subjectId,
     String? coverUrl,
   }) async {
+    final gen = ++_searchGeneration;
     final q = rawQuery.trim();
     if (q.isEmpty) {
       setState(() {
+        _searching = false;
         _lastQuery = '';
         _groups = const [];
         _hintSubjectId = null;
@@ -123,9 +126,13 @@ class _OnlineAnimePageState extends ConsumerState<OnlineAnimePage> {
       final groups = await ref
           .read(kazumiEngineProvider)
           .searchAllEnabled(enabled, q);
-      if (mounted) setState(() => _groups = groups);
+      if (mounted && gen == _searchGeneration) {
+        setState(() => _groups = groups);
+      }
     } finally {
-      if (mounted) setState(() => _searching = false);
+      if (mounted && gen == _searchGeneration) {
+        setState(() => _searching = false);
+      }
     }
   }
 
@@ -268,8 +275,10 @@ class _OnlineAnimePageState extends ConsumerState<OnlineAnimePage> {
                           suffixIcon: _searchCtrl.text.isNotEmpty
                               ? IconButton(
                                   onPressed: () {
+                                    _searchGeneration++;
                                     _searchCtrl.clear();
                                     setState(() {
+                                      _searching = false;
                                       _lastQuery = '';
                                       _groups = const [];
                                       _hintSubjectId = null;

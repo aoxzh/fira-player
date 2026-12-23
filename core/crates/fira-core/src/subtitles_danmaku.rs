@@ -15,11 +15,11 @@ use crate::FiraCore;
 use bytes::Bytes;
 use fira_enrich::{
     compute_dandanplay_file_hash, compute_opensubtitles_hash, compute_translation_cache_key,
-    opensubtitles_hash_ranges, parse_danmaku_auto, AssBilingualOptions, BilingualMode,
-    DandanplayClient, DandanplayCredentials, DanmakuComment, DanmakuMatchQuery, DanmakuProvider,
-    DownloadedSubtitle, OpenSubtitlesClient, SubtitleDocument, SubtitleFormat, SubtitleProvider,
-    SubtitleSearchQuery, SubtitleSearchResult, SubtitleTranslator, SubtitleTranslatorConfig,
-    TranslationCacheKey, DANDANPLAY_HASH_WINDOW_BYTES,
+    decode_subtitle_bytes, opensubtitles_hash_ranges, parse_danmaku_auto, AssBilingualOptions,
+    BilingualMode, DandanplayClient, DandanplayCredentials, DanmakuComment, DanmakuMatchQuery,
+    DanmakuProvider, DownloadedSubtitle, OpenSubtitlesClient, SubtitleDocument, SubtitleFormat,
+    SubtitleProvider, SubtitleSearchQuery, SubtitleSearchResult, SubtitleTranslator,
+    SubtitleTranslatorConfig, TranslationCacheKey, DANDANPLAY_HASH_WINDOW_BYTES,
 };
 use fira_library::{
     IntroSegmentInput, IntroSegmentKind, IntroSegmentRecord, SOURCE_CHAPTER, SOURCE_MANUAL,
@@ -342,6 +342,9 @@ impl FiraCore {
         } else {
             subtitle.format.trim()
         };
+        // 将 GB18030/GBK/UTF-16LE/BE 等非 UTF-8 字幕统一转码为干净 UTF-8 落盘，防止播放器乱码
+        let normalized_utf8 = decode_subtitle_bytes(&subtitle.content);
+        let normalized_bytes = normalized_utf8.as_bytes();
 
         if let Ok(detail) = self.library.get_media_detail(item_id).await {
             if let (Some(source_id), Some(rel_path)) =
@@ -355,7 +358,7 @@ impl FiraCore {
                             if let Some(parent) = target.parent() {
                                 let _ = std::fs::create_dir_all(parent);
                             }
-                            if std::fs::write(&target, &subtitle.content).is_ok() {
+                            if std::fs::write(&target, normalized_bytes).is_ok() {
                                 return Ok(target.to_string_lossy().to_string());
                             }
                         }
@@ -366,7 +369,7 @@ impl FiraCore {
                         ) {
                             if vfs.capabilities().writable
                                 && vfs
-                                    .write_atomic(&vpath, Bytes::copy_from_slice(&subtitle.content))
+                                    .write_atomic(&vpath, Bytes::copy_from_slice(normalized_bytes))
                                     .await
                                     .is_ok()
                             {
@@ -387,8 +390,34 @@ impl FiraCore {
             format!("item_{}.{lang_suffix}.{ext}", item_id.0)
         };
         let target = sub_dir.join(file_name);
-        std::fs::write(&target, &subtitle.content)?;
+        std::fs::write(&target, normalized_bytes)?;
         Ok(target.to_string_lossy().to_string())
+    }
+
+    /// 从任意文件系统源读取外挂字幕文件并自动解码非 UTF-8 编码（UTF-16LE/BE BOM、GB18030/GBK、Shift-JIS 等）。
+    pub async fn read_subtitle_text_from_vfs(
+        &self,
+        source_id: fira_types::SourceId,
+        rel_path: &str,
+    ) -> Result<String> {
+        let source = self.library.get_source(source_id).await?;
+        if !source.config.kind.is_filesystem() {
+            return Err(FiraError::unsupported(
+                "subtitle VFS read requires a filesystem source",
+            ));
+        }
+        let vpath = VfsPath::parse(rel_path)
+            .ok_or_else(|| FiraError::invalid("invalid subtitle relative path"))?;
+        let vfs = self.vfs_for_source(&source.config)?;
+        let meta = vfs.stat(&vpath).await?;
+        if meta.kind != fira_vfs::EntryKind::File {
+            return Err(FiraError::not_found("subtitle path is not a file"));
+        }
+        if meta.size > MAX_SIDECAR_DANMAKU_BYTES {
+            return Err(FiraError::invalid("subtitle file exceeds 16 MiB limit"));
+        }
+        let bytes = vfs.read_range(&vpath, 0..meta.size).await?;
+        Ok(decode_subtitle_bytes(&bytes))
     }
 
     /// AI 双语字幕翻译（优先查询 SQLite `subtitle_translation_cache`，未命中则围绕当前播放时间优先分批翻译并永久缓存）。
@@ -582,8 +611,8 @@ impl FiraCore {
                             && meta.len() > 0
                             && meta.len() <= MAX_SIDECAR_DANMAKU_BYTES
                         {
-                            if let Ok(raw) = std::fs::read_to_string(&full) {
-                                return Some((ext, raw));
+                            if let Ok(bytes) = std::fs::read(&full) {
+                                return Some((ext, decode_subtitle_bytes(&bytes)));
                             }
                         }
                     }
@@ -597,7 +626,7 @@ impl FiraCore {
                         && meta.size <= MAX_SIDECAR_DANMAKU_BYTES
                     {
                         if let Ok(bytes) = vfs.read_range(&vpath, 0..meta.size).await {
-                            let raw = String::from_utf8_lossy(&bytes).into_owned();
+                            let raw = decode_subtitle_bytes(&bytes);
                             return Some((ext, raw));
                         }
                     }
@@ -894,7 +923,7 @@ impl FiraCore {
                 continue;
             }
             if let Ok(bytes) = vfs.read_range(&vpath, 0..meta.size).await {
-                let text = String::from_utf8_lossy(&bytes);
+                let text = decode_subtitle_bytes(&bytes);
                 if let Ok(sheet) = parse_trickplay_vtt(&text) {
                     if !sheet.cues.is_empty() {
                         return Ok(Some(LoadedTrickplay::WebVtt {
@@ -1925,6 +1954,58 @@ mod tests {
             resp.bytes().await.unwrap().as_ref(),
             b"\xFF\xD8\xFF\xE0SPRITE\xFF\xD9"
         );
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn read_subtitle_text_from_vfs_decodes_utf16le_and_gbk_subtitles() {
+        let dir = temp_test_dir("non_utf8_sub");
+        let media_dir = dir.join("media");
+        std::fs::create_dir_all(&media_dir).unwrap();
+
+        let zh_srt = "1\r\n00:00:01,000 --> 00:00:03,000\r\n星际穿越中文测试\r\n";
+        // UTF-16LE BOM 字幕
+        let mut utf16 = vec![0xFF, 0xFE];
+        for u in zh_srt.encode_utf16() {
+            utf16.extend_from_slice(&u.to_le_bytes());
+        }
+        std::fs::write(media_dir.join("utf16.srt"), &utf16).unwrap();
+
+        // GBK/GB18030 中文字节（“你好世界” = C4 E3 BA C3 CA C0 BD E7）
+        let mut gbk = b"1\r\n00:00:01,000 --> 00:00:03,000\r\n".to_vec();
+        gbk.extend_from_slice(&[0xC4, 0xE3, 0xBA, 0xC3, 0xCA, 0xC0, 0xBD, 0xE7]);
+        gbk.extend_from_slice(b"\r\n");
+        std::fs::write(media_dir.join("gbk.srt"), &gbk).unwrap();
+
+        let core = FiraCore::open(dir.join("data"), None).await.unwrap();
+        let sid = core
+            .add_source(SourceConfig {
+                id: None,
+                kind: SourceKind::Local,
+                name: "Subs".into(),
+                addresses: vec![media_dir.to_string_lossy().to_string()],
+                root_path: String::new(),
+                credential_ref: None,
+                options: BTreeMap::new(),
+                enabled: true,
+            })
+            .await
+            .unwrap();
+
+        let decoded_utf16 = core
+            .read_subtitle_text_from_vfs(sid, "utf16.srt")
+            .await
+            .unwrap();
+        assert_eq!(decoded_utf16, zh_srt);
+
+        let decoded_gbk = core
+            .read_subtitle_text_from_vfs(sid, "gbk.srt")
+            .await
+            .unwrap();
+        assert!(decoded_gbk.contains("你好世界"));
+        let doc = SubtitleDocument::parse(&decoded_gbk, Some(SubtitleFormat::Srt)).unwrap();
+        assert_eq!(doc.extract_translatable_cues()[0].text, "你好世界");
 
         let _ = std::fs::remove_dir_all(&dir);
     }

@@ -18,12 +18,22 @@ class TrickplayPreviewFrame {
     this.imageBytes,
     this.imageUrl,
     this.chapterTitle,
+    this.spriteX = 0,
+    this.spriteY = 0,
+    this.spriteW = 0,
+    this.spriteH = 0,
   });
 
   final Duration position;
   final Uint8List? imageBytes;
   final String? imageUrl;
   final String? chapterTitle;
+  final int spriteX;
+  final int spriteY;
+  final int spriteW;
+  final int spriteH;
+
+  bool get hasSpriteCrop => spriteW > 0 && spriteH > 0;
 
   bool get hasArtwork =>
       (imageBytes != null && imageBytes!.isNotEmpty) ||
@@ -84,6 +94,17 @@ class SeekbarThumbnailBubble extends StatelessWidget {
                     fit: BoxFit.cover,
                     gaplessPlayback: true,
                     cacheWidth: 352,
+                  )
+                else if (frame?.imageUrl != null &&
+                    frame!.imageUrl!.isNotEmpty &&
+                    frame!.hasSpriteCrop)
+                  _SpriteTileCrop(
+                    imageUrl: frame!.imageUrl!,
+                    x: frame!.spriteX,
+                    y: frame!.spriteY,
+                    w: frame!.spriteW,
+                    h: frame!.spriteH,
+                    colors: colors,
                   )
                 else if (frame?.imageUrl != null &&
                     frame!.imageUrl!.isNotEmpty)
@@ -154,6 +175,57 @@ class SeekbarThumbnailBubble extends StatelessWidget {
   }
 }
 
+class _SpriteTileCrop extends StatelessWidget {
+  const _SpriteTileCrop({
+    required this.imageUrl,
+    required this.x,
+    required this.y,
+    required this.w,
+    required this.h,
+    required this.colors,
+  });
+
+  final String imageUrl;
+  final int x;
+  final int y;
+  final int w;
+  final int h;
+  final FiraColors colors;
+
+  @override
+  Widget build(BuildContext context) {
+    return LayoutBuilder(
+      builder: (_, constraints) {
+        final scaleX = w > 0 ? constraints.maxWidth / w : 1.0;
+        final scaleY = h > 0 ? constraints.maxHeight / h : 1.0;
+        final scale = scaleX > scaleY ? scaleX : scaleY;
+        return ClipRect(
+          child: Transform.translate(
+            offset: Offset(-x * scale, -y * scale),
+            child: Transform.scale(
+              scale: scale,
+              alignment: Alignment.topLeft,
+              child: OverflowBox(
+                alignment: Alignment.topLeft,
+                minWidth: 0,
+                minHeight: 0,
+                maxWidth: double.infinity,
+                maxHeight: double.infinity,
+                child: Image.network(
+                  imageUrl,
+                  gaplessPlayback: true,
+                  errorBuilder: (_, _, _) =>
+                      _FallbackPreviewBackdrop(colors: colors),
+                ),
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
+
 class _FallbackPreviewBackdrop extends StatelessWidget {
   const _FallbackPreviewBackdrop({required this.colors});
 
@@ -215,6 +287,14 @@ class _ChapterSeekbarTrackState extends State<ChapterSeekbarTrack> {
   double? _hoverFraction;
   TrickplayPreviewFrame? _cachedFrame;
   int _lastRequestedSec = -1;
+  int _requestGen = 0;
+  Timer? _debounceTimer;
+
+  @override
+  void dispose() {
+    _debounceTimer?.cancel();
+    super.dispose();
+  }
 
   String? _chapterTitleFor(Duration pos) {
     FiraPlayerChapter? match;
@@ -230,11 +310,18 @@ class _ChapterSeekbarTrackState extends State<ChapterSeekbarTrack> {
     final bucket = pos.inSeconds ~/ 2;
     if (bucket == _lastRequestedSec) return;
     _lastRequestedSec = bucket;
-    unawaited(
-      loader(pos).then((frame) {
-        if (mounted && frame != null) setState(() => _cachedFrame = frame);
-      }),
-    );
+    final gen = ++_requestGen;
+    _debounceTimer?.cancel();
+    _debounceTimer = Timer(const Duration(milliseconds: 90), () {
+      if (!mounted || gen != _requestGen) return;
+      unawaited(
+        loader(pos).then((frame) {
+          if (mounted && gen == _requestGen && frame != null) {
+            setState(() => _cachedFrame = frame);
+          }
+        }).catchError((_) {}),
+      );
+    });
   }
 
   @override

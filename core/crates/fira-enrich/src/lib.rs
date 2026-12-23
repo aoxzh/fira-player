@@ -52,12 +52,13 @@ pub use subtitle_search::{
     MAX_SUBTITLE_DOWNLOAD_BYTES, OPENSUBTITLES_HASH_CHUNK_SIZE, OPENSUBTITLES_USER_AGENT,
 };
 pub use subtitle_translate::{
-    compute_subtitle_source_hash, compute_translation_cache_key, extract_ass_plain_text, parse_ass,
-    parse_srt, parse_vtt, plan_prioritized_batches, render_bilingual_ass, render_bilingual_srt,
-    serialize_ass, serialize_srt, serialize_vtt, AssBilingualOptions, AssDialogueEvent,
-    AssDocument, AssLine, BilingualMode, SubtitleCue, SubtitleDocument, SubtitleFormat,
-    SubtitleTranslator, SubtitleTranslatorConfig, TranslatedBatchChunk, TranslationCacheKey,
-    VttCue, DEFAULT_TRANSLATE_BATCH_SIZE, DEFAULT_TRANSLATE_CONCURRENCY,
+    compute_subtitle_source_hash, compute_translation_cache_key, decode_subtitle_bytes,
+    extract_ass_plain_text, parse_ass, parse_srt, parse_vtt, plan_prioritized_batches,
+    render_bilingual_ass, render_bilingual_srt, serialize_ass, serialize_srt, serialize_vtt,
+    AssBilingualOptions, AssDialogueEvent, AssDocument, AssLine, BilingualMode, SubtitleCue,
+    SubtitleDocument, SubtitleFormat, SubtitleTranslator, SubtitleTranslatorConfig,
+    TranslatedBatchChunk, TranslationCacheKey, VttCue, DEFAULT_TRANSLATE_BATCH_SIZE,
+    DEFAULT_TRANSLATE_CONCURRENCY,
 };
 pub use tmdb::{TmdbClient, DEFAULT_TMDB_API_BASE, DEFAULT_TMDB_IMAGE_BASE};
 pub use tvmaze::{TvMazeClient, DEFAULT_TVMAZE_API_BASE};

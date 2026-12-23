@@ -18,8 +18,49 @@ import '../../theme/theme.dart';
 import '../../widgets/fira_mascot.dart';
 import '../../widgets/tech_badge.dart';
 import '../anime/community_sources_consent.dart';
+import '../player/player_features.dart';
 import '../player/video_player_page.dart';
 import 'iptv_service.dart';
+
+/// Builds a [FiraPlaybackQueue] over the active filtered Live TV channel list
+/// so users can zap Next/Prev channels directly inside [VideoPlayerPage].
+FiraPlaybackQueue buildIptvChannelQueue(
+  List<IptvChannel> channels,
+  int currentIndex,
+) => FiraPlaybackQueue(
+  items: [
+    for (var i = 0; i < channels.length; i++)
+      FiraMediaItem(
+        id: i + 1,
+        uid: 'iptv:${channels[i].id}',
+        kind: 'live',
+        episodeNo: i + 1,
+        title: channels[i].name,
+        durationMs: 0,
+        positionMs: 0,
+        isWatched: false,
+        isFavorite: false,
+        childCount: 0,
+      ),
+  ],
+  currentIndex: currentIndex.clamp(0, (channels.length - 1).clamp(0, 1 << 30)),
+);
+
+FiraPlaybackTarget buildIptvPlaybackTarget(IptvChannel channel) =>
+    FiraPlaybackTarget(
+      itemId: 0,
+      itemUid: 'iptv:${channel.id}',
+      title: channel.name,
+      subtitle: channel.group,
+      uri: channel.streamUrl,
+      viaProxy: false,
+      container: channel.streamUrl.toLowerCase().contains('.m3u8')
+          ? 'hls'
+          : 'ts',
+      sizeBytes: 0,
+      resumePositionMs: 0,
+      durationMs: 0,
+    );
 
 class IptvPage extends ConsumerStatefulWidget {
   const IptvPage({
@@ -44,6 +85,7 @@ class IptvPage extends ConsumerStatefulWidget {
 
 class _IptvPageState extends ConsumerState<IptvPage> {
   final TextEditingController _searchCtrl = TextEditingController();
+  Timer? _searchDebounce;
   String _query = '';
   String? _selectedGroup;
   bool _favoritesOnly = false;
@@ -79,36 +121,55 @@ class _IptvPageState extends ConsumerState<IptvPage> {
 
   @override
   void dispose() {
+    _searchDebounce?.cancel();
     _searchCtrl.dispose();
     super.dispose();
   }
 
+  void _onSearchChanged(String value) {
+    _searchDebounce?.cancel();
+    if (value.isEmpty) {
+      setState(() => _query = '');
+      return;
+    }
+    _searchDebounce = Timer(const Duration(milliseconds: 200), () {
+      if (mounted) setState(() => _query = value);
+    });
+  }
+
   DateTime get _now => widget.clock?.call() ?? DateTime.now().toUtc();
 
-  Future<void> _launchChannel(IptvChannel channel) async {
+  Future<void> _launchChannel(
+    IptvChannel channel,
+    List<IptvChannel> filteredChannels,
+  ) async {
     if (widget.onPlayChannel != null) {
       widget.onPlayChannel!(channel);
       return;
     }
-    final target = FiraPlaybackTarget(
-      itemId: 0,
-      itemUid: 'iptv:${channel.id}',
-      title: channel.name,
-      subtitle: channel.group,
-      uri: channel.streamUrl,
-      viaProxy: false,
-      container: channel.streamUrl.toLowerCase().contains('.m3u8')
-          ? 'hls'
-          : 'ts',
-      sizeBytes: 0,
-      resumePositionMs: 0,
-      durationMs: 0,
-    );
+    final target = buildIptvPlaybackTarget(channel);
+    final idx = filteredChannels.indexWhere((c) => c.id == channel.id);
+    final queue = filteredChannels.length > 1 && idx >= 0
+        ? buildIptvChannelQueue(filteredChannels, idx)
+        : null;
     await Navigator.of(context).push(
       MaterialPageRoute<void>(
         builder: (_) => VideoPlayerPage(
           target: target,
           httpHeaders: channel.httpHeaders.isEmpty ? null : channel.httpHeaders,
+          queue: queue,
+          onResolveQueueEpisode: queue == null
+              ? null
+              : (nextIdx) async {
+                  if (nextIdx < 0 || nextIdx >= filteredChannels.length) {
+                    return null;
+                  }
+                  final nextCh = filteredChannels[nextIdx];
+                  return (
+                    buildIptvPlaybackTarget(nextCh),
+                    nextCh.httpHeaders.isEmpty ? null : nextCh.httpHeaders,
+                  );
+                },
         ),
       ),
     );
@@ -450,16 +511,17 @@ class _IptvPageState extends ConsumerState<IptvPage> {
                     Expanded(
                       child: TextField(
                         controller: _searchCtrl,
-                        onChanged: (v) => setState(() => _query = v),
+                        onChanged: _onSearchChanged,
                         decoration: InputDecoration(
                           prefixIcon: const Icon(Icons.search_rounded),
                           hintText: l10n.iptvSearchHint,
                           isDense: true,
                           border: const OutlineInputBorder(),
-                          suffixIcon: _query.isEmpty
+                          suffixIcon: _searchCtrl.text.isEmpty && _query.isEmpty
                               ? null
                               : IconButton(
                                   onPressed: () {
+                                    _searchDebounce?.cancel();
                                     _searchCtrl.clear();
                                     setState(() => _query = '');
                                   },
@@ -540,7 +602,7 @@ class _IptvPageState extends ConsumerState<IptvPage> {
                   nowProgram: nowProg,
                   nextProgram: nextProg,
                   now: now,
-                  onTap: () => unawaited(_launchChannel(ch)),
+                  onTap: () => unawaited(_launchChannel(ch, filtered)),
                   onToggleFavorite: () => ref
                       .read(iptvStateProvider.notifier)
                       .toggleFavorite(ch.id),

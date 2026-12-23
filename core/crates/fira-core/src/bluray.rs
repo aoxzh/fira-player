@@ -100,18 +100,10 @@ impl FiraCore {
         let segment_urls: Vec<String> = selected
             .play_items
             .iter()
-            .map(|item| {
-                stream_dir
-                    .join(&item.clip_file_name)
-                    .to_string_lossy()
-                    .to_string()
-            })
+            .map(|item| normalize_path_for_uri(&stream_dir.join(&item.clip_file_name)))
             .collect();
 
-        let native_bd_uri = Some(format!(
-            "bd://{resolved_id}/{}",
-            disc_root.to_string_lossy()
-        ));
+        let native_bd_uri = Some(format_bd_uri(resolved_id, &disc_root));
 
         Ok(BlurayPlaybackPlan {
             playlist_id: resolved_id,
@@ -253,28 +245,66 @@ impl FiraCore {
 }
 
 fn normalize_local_bdmv_root(dir_path: &Path) -> Result<(PathBuf, VfsPath)> {
-    if !dir_path.is_dir() {
+    // 兼容传入光盘根目录、`BDMV` 目录、或指向 `BDMV/index.bdmv` / `BDMV\STREAM\00001.m2ts` 的文件路径
+    let base_dir = if dir_path.is_file() {
+        dir_path
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .ok_or_else(|| FiraError::not_found("Blu-ray path has no parent folder"))?
+    } else if dir_path.is_dir() {
+        dir_path
+    } else {
         return Err(FiraError::not_found(
             "Blu-ray directory does not exist or is not a folder",
         ));
+    };
+
+    for ancestor in base_dir.ancestors() {
+        if ancestor
+            .file_name()
+            .and_then(|s| s.to_str())
+            .is_some_and(|n| n.eq_ignore_ascii_case("BDMV"))
+        {
+            let parent = ancestor
+                .parent()
+                .filter(|p| !p.as_os_str().is_empty())
+                .ok_or_else(|| FiraError::invalid("BDMV folder has no parent directory"))?;
+            return Ok((parent.to_path_buf(), VfsPath::root()));
+        }
     }
-    let is_bdmv_leaf = dir_path
-        .file_name()
-        .and_then(|s| s.to_str())
-        .is_some_and(|n| n.eq_ignore_ascii_case("BDMV"));
-    if is_bdmv_leaf {
-        let parent = dir_path
-            .parent()
-            .filter(|p| !p.as_os_str().is_empty())
-            .ok_or_else(|| FiraError::invalid("BDMV folder has no parent directory"))?;
-        Ok((parent.to_path_buf(), VfsPath::root()))
+
+    Ok((base_dir.to_path_buf(), VfsPath::root()))
+}
+
+/// 将本机路径规范化为跨平台 POSIX `/` 风格字符串（剥离 Windows `\\?\` 前缀），
+/// 确保 `bd://` URI 与 `.m2ts` 片段路径在 Windows 与 Linux 上行为一致。
+pub(crate) fn normalize_path_for_uri(path: &Path) -> String {
+    let raw = path.to_string_lossy();
+    let stripped = if let Some(unc) = raw.strip_prefix(r"\\?\UNC\") {
+        format!("//{}", unc.replace('\\', "/"))
+    } else if let Some(rest) = raw.strip_prefix(r"\\?\") {
+        rest.replace('\\', "/")
     } else {
-        Ok((dir_path.to_path_buf(), VfsPath::root()))
+        raw.replace('\\', "/")
+    };
+    // 保留裸盘符根目录（如 `D:/`）或 POSIX 根目录 `/`，去除普通目录尾部多余 `/`
+    let is_bare_drive_root =
+        stripped.len() == 3 && stripped.as_bytes()[1] == b':' && stripped.ends_with('/');
+    if stripped == "/" || is_bare_drive_root {
+        stripped
+    } else {
+        stripped.trim_end_matches('/').to_string()
     }
 }
 
+/// 构造跨平台 `bd://<playlist_id>/<disc_root>` URI（在 Windows 上自动将 `\` 转为 `/` 并剥离 `\\?\`）。
+pub(crate) fn format_bd_uri(playlist_id: u32, disc_root: &Path) -> String {
+    format!("bd://{playlist_id}/{}", normalize_path_for_uri(disc_root))
+}
+
 fn parse_rel_or_root(rel_path: &str) -> Result<VfsPath> {
-    let trimmed = rel_path.trim().trim_matches('/');
+    let normalized = rel_path.trim().replace('\\', "/");
+    let trimmed = normalized.trim_matches('/');
     if trimmed.is_empty() {
         Ok(VfsPath::root())
     } else {
@@ -526,6 +556,66 @@ mod tests {
         assert!(rel_resolved.uri.ends_with("episode01.mkv"));
 
         server.abort();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn bluray_windows_backslash_and_bd_uri_normalization() {
+        // 1. format_bd_uri & normalize_path_for_uri strip Windows backslashes & \\?\ verbatim prefix
+        assert_eq!(
+            format_bd_uri(800, Path::new(r"D:\Media\Dune_UHD\")),
+            "bd://800/D:/Media/Dune_UHD"
+        );
+        assert_eq!(
+            format_bd_uri(0, Path::new(r"\\?\D:\Media\Dune_UHD")),
+            "bd://0/D:/Media/Dune_UHD"
+        );
+        assert_eq!(
+            format_bd_uri(1, Path::new("/mnt/media/Dune_UHD/")),
+            "bd://1//mnt/media/Dune_UHD"
+        );
+        assert_eq!(
+            normalize_path_for_uri(Path::new(r"D:\Media\Disc\BDMV\STREAM\00001.m2ts")),
+            "D:/Media/Disc/BDMV/STREAM/00001.m2ts"
+        );
+
+        // 2. parse_rel_or_root accepts Windows backslashes identically to POSIX slashes
+        assert_eq!(
+            parse_rel_or_root(r"\Movies\Dune\BDMV\STREAM\00001.m2ts")
+                .unwrap()
+                .as_str(),
+            "Movies/Dune/BDMV/STREAM/00001.m2ts"
+        );
+        assert_eq!(
+            parse_rel_or_root(r"Movies\Dune\BDMV\").unwrap().as_str(),
+            "Movies/Dune/BDMV"
+        );
+
+        // 3. End-to-end local inspect/resolve when passing BDMV/STREAM/00001.m2ts directly
+        let dir = temp_bdmv_dir("win_norm");
+        let disc_root = dir.join("BladeRunner_BDMV");
+        let bdmv = disc_root.join("BDMV");
+        std::fs::create_dir_all(bdmv.join("PLAYLIST")).unwrap();
+        std::fs::create_dir_all(bdmv.join("STREAM")).unwrap();
+        let mpls = build_synthetic_mpls(&[("00001", 0, 600 * 45_000)], &[(0, 0)]);
+        std::fs::write(bdmv.join("PLAYLIST").join("00800.mpls"), mpls).unwrap();
+        let m2ts = bdmv.join("STREAM").join("00001.m2ts");
+        std::fs::write(&m2ts, b"clip").unwrap();
+
+        let core = FiraCore::open(dir.join("data"), None).await.unwrap();
+        let plan = core
+            .resolve_bluray_playlist_local(&m2ts, None)
+            .await
+            .unwrap();
+        let bd_uri = plan.native_bd_uri.as_deref().unwrap();
+        assert!(bd_uri.starts_with("bd://800/"));
+        assert!(
+            !bd_uri.contains('\\'),
+            "bd_uri contained backslash: {bd_uri}"
+        );
+        assert!(plan.segment_urls[0].ends_with("/BDMV/STREAM/00001.m2ts"));
+        assert!(!plan.segment_urls[0].contains('\\'));
+
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

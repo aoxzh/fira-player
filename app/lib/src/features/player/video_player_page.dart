@@ -39,6 +39,9 @@ class VideoPlayerPage extends ConsumerStatefulWidget {
     this.initialRouteIndex = 0,
     this.onResolveRouteEpisode,
     this.onRequestTrickplayFrame,
+    this.onPreviousChannel,
+    this.onNextChannel,
+    this.fullscreenController,
   });
 
   final FiraPlaybackTarget target;
@@ -53,6 +56,9 @@ class VideoPlayerPage extends ConsumerStatefulWidget {
   final Future<(FiraPlaybackTarget, Map<String, String>?)?> Function(int routeIndex, int episodeIndex)?
   onResolveRouteEpisode;
   final TrickplayFrameLoader? onRequestTrickplayFrame;
+  final VoidCallback? onPreviousChannel;
+  final VoidCallback? onNextChannel;
+  final DesktopFullscreenController? fullscreenController;
 
   @override
   ConsumerState<VideoPlayerPage> createState() => _VideoPlayerPageState();
@@ -64,6 +70,7 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage> {
   late final Player _player;
   late final VideoController _controller;
   late final Listenable _timelineListenable;
+  late final DesktopFullscreenController _fullscreen;
   final FocusNode _focusNode = FocusNode();
   final DesktopMiniWindowController _miniWindow = DesktopMiniWindowController();
 
@@ -77,6 +84,7 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage> {
   final _brightnessVN = ValueNotifier<double>(1.0);
   final _sliderDragMsVN = ValueNotifier<double?>(null);
   final _scrubPreviewPosVN = ValueNotifier<Duration?>(null);
+  final _transientFeedbackVN = ValueNotifier<FiraTransientFeedback?>(null);
   final _telemetryVN = ValueNotifier<FiraLivePlaybackTelemetry>(const FiraLivePlaybackTelemetry());
   bool _locked = false, _showLockHint = false, _showStatsHud = false, _autoSkipIntro = false;
   DateTime _lastHoverReset = DateTime.fromMillisecondsSinceEpoch(0);
@@ -100,11 +108,11 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage> {
   VideoParams _videoParams = const VideoParams();
   List<FiraPlayerChapter> _chapters = const [];
   List<FiraSkipSegment> _skipSegments = const [];
+  List<FiraIntroSegment> _persistedIntros = const [];
   FiraDragGestureMode _dragMode = FiraDragGestureMode.none;
   Duration _seekOrigin = Duration.zero;
   bool _speedBoostActive = false;
   double _boostRate = 2.0;
-  FiraTransientFeedback? _transientFeedback;
   late final PlayerSleepTimerController _sleepTimer;
   late final SyncPlayController _syncPlay;
   PlayerQualityPreset _qualityPreset = PlayerQualityPreset.original;
@@ -113,13 +121,13 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage> {
   @override
   void initState() {
     super.initState();
+    _fullscreen = widget.fullscreenController ?? DesktopFullscreenController();
     _sleepTimer = PlayerSleepTimerController(
       onTriggerPause: () {
         unawaited(_player.pause());
         if (mounted) {
           _showTransient(FiraTransientFeedback(
-            icon: Icons.bedtime_rounded,
-            label: AppLocalizations.of(context).playerSleepTimerTitle,
+            icon: Icons.bedtime_rounded, label: AppLocalizations.of(context).playerSleepTimerTitle,
             accentColor: FiraPalette.darkFlameGold,
           ));
         }
@@ -132,59 +140,39 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage> {
     );
     final engineSettings = ref.read(playerEngineSettingsProvider);
     _videoFit = engineSettings.defaultVideoFit;
-    _player = Player(
-      configuration: MpvEngineConfigurator.createPlayerConfiguration(engineSettings),
-    );
-    _controller = VideoController(
-      _player,
-      configuration: MpvEngineConfigurator.createVideoControllerConfiguration(engineSettings),
-    );
+    _player = Player(configuration: MpvEngineConfigurator.createPlayerConfiguration(engineSettings));
+    _controller = VideoController(_player, configuration: MpvEngineConfigurator.createVideoControllerConfiguration(engineSettings));
     _timelineListenable = Listenable.merge([_positionVN, _durationVN, _bufferVN]);
 
     _subs.add(_player.stream.position.listen(_onPositionUpdate));
     _subs.add(_player.stream.duration.listen((v) {
       _durationVN.value = v;
-      if (_chapters.isNotEmpty) {
-        _skipSegments = detectChapterSkipSegments(_chapters, v);
+      if (_chapters.isNotEmpty || _persistedIntros.isNotEmpty) {
+        _skipSegments = mergeIntroSegments(persisted: _persistedIntros, chapters: _chapters, totalDuration: v);
       }
     }));
     _subs.add(_player.stream.buffer.listen((v) => _bufferVN.value = v));
     _subs.add(_player.stream.buffering.listen((v) => _bufferingVN.value = v));
     _subs.add(_player.stream.completed.listen((done) {
-      if (done && mounted) {
-        if (_sleepTimer.handleEpisodeCompleted()) return;
-        _triggerAutoNextCountdown();
-      }
+      if (done && mounted && !_sleepTimer.handleEpisodeCompleted()) _triggerAutoNextCountdown();
     }));
 
-    void onUi<T>(Stream<T> stream, void Function(T value) apply) {
-      _subs.add(stream.listen((v) { if (mounted) setState(() => apply(v)); }));
-    }
+    void onUi<T>(Stream<T> stream, void Function(T value) apply) =>
+        _subs.add(stream.listen((v) { if (mounted) setState(() => apply(v)); }));
 
-    _subs.add(_player.stream.playing.listen((v) {
-      _playing = v;
-      _playingVN.value = v;
-      FiraWakelock.setKeepScreenOn(v);
-    }));
+    _subs.add(_player.stream.playing.listen((v) { _playing = v; _playingVN.value = v; FiraWakelock.setKeepScreenOn(v); }));
     onUi(_player.stream.tracks, (v) {
       _tracks = v;
       if (!_trackPrefApplied && (v.audio.length > 2 || v.subtitle.length > 2)) {
-        _trackPrefApplied = true;
-        unawaited(_restoreTrackPreferences(v));
+        _trackPrefApplied = true; unawaited(_restoreTrackPreferences(v));
       }
     });
     onUi(_player.stream.track, (v) => _activeTrack = v);
-    onUi(_player.stream.width, (v) {
-      _videoWidth = v;
-      if (_shaderPreset != FiraShaderPreset.off) unawaited(_applyShaderPreset());
-    });
+    onUi(_player.stream.width, (v) { _videoWidth = v; if (_shaderPreset != FiraShaderPreset.off) unawaited(_applyShaderPreset()); });
     onUi(_player.stream.height, (v) => _videoHeight = v);
     onUi(_player.stream.videoParams, (v) => _videoParams = v);
     _subs.add(_player.stream.volume.listen((v) {
-      if (_dragMode != FiraDragGestureMode.volume) {
-        _volume = v.clamp(0.0, 200.0);
-        _volumeVN.value = _volume;
-      }
+      if (_dragMode != FiraDragGestureMode.volume) { _volume = v.clamp(0.0, 200.0); _volumeVN.value = _volume; }
     }));
 
     unawaited(_openMedia(engineSettings));
@@ -206,22 +194,33 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage> {
 
   Future<void> _openMedia(PlayerEngineSettings engineSettings) async {
     await openPlayerMediaTarget(
-      player: _player,
-      target: widget.target,
-      engineSettings: engineSettings,
-      autoPlay: widget.autoPlay,
-      isMounted: () => mounted,
-      httpHeaders: widget.httpHeaders,
+      player: _player, target: widget.target, engineSettings: engineSettings,
+      autoPlay: widget.autoPlay, isMounted: () => mounted, httpHeaders: widget.httpHeaders,
     );
-    if (mounted) unawaited(_loadChaptersDelayed());
+    if (mounted) {
+      unawaited(_loadPersistedIntros());
+      unawaited(_loadChaptersDelayed());
+    }
+  }
+
+  Future<void> _loadPersistedIntros() async {
+    if (widget.target.itemId <= 0) return;
+    try {
+      final list = await ref.read(firaCoreProvider).getIntroSegmentsForItem(widget.target.itemId);
+      if (!mounted || list.isEmpty) return;
+      setState(() {
+        _persistedIntros = list;
+        _skipSegments = mergeIntroSegments(
+          persisted: list, chapters: _chapters, totalDuration: _durationVN.value,
+        );
+      });
+    } catch (_) {}
   }
 
   Future<void> _restoreTrackPreferences(Tracks tracks) async {
     final delays = await restorePlayerTrackPref(
-      core: ref.read(firaCoreProvider),
-      player: _player,
-      itemUid: widget.target.itemUid,
-      tracks: tracks,
+      core: ref.read(firaCoreProvider), player: _player,
+      itemUid: widget.target.itemUid, tracks: tracks,
     );
     if (delays != null && mounted && (delays.$1 != 0 || delays.$2 != 0)) {
       setState(() { _audioDelaySec = delays.$1; _subDelaySec = delays.$2; });
@@ -229,11 +228,8 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage> {
   }
 
   void _saveTrackPreferences() => persistPlayerTrackPref(
-    core: ref.read(firaCoreProvider),
-    itemUid: widget.target.itemUid,
-    activeTrack: _activeTrack,
-    audioDelaySec: _audioDelaySec,
-    subDelaySec: _subDelaySec,
+    core: ref.read(firaCoreProvider), itemUid: widget.target.itemUid,
+    activeTrack: _activeTrack, audioDelaySec: _audioDelaySec, subDelaySec: _subDelaySec,
   );
 
   Future<void> _loadChaptersDelayed() async {
@@ -243,20 +239,17 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage> {
     if (mounted && list.isNotEmpty) {
       setState(() {
         _chapters = list;
-        _skipSegments = detectChapterSkipSegments(list, _durationVN.value);
+        _skipSegments = mergeIntroSegments(
+          persisted: _persistedIntros, chapters: list, totalDuration: _durationVN.value,
+        );
       });
     }
   }
 
-  Future<void> _applyShaderPreset({String? customPath}) =>
-      FiraShaderManager.applyToPlayer(
-        _player,
-        preset: _shaderPreset,
-        onlySub4k: _shaderOnlySub4k,
-        videoWidth: _videoWidth,
-        videoHeight: _videoHeight,
-        customShaderPath: customPath,
-      );
+  Future<void> _applyShaderPreset({String? customPath}) => FiraShaderManager.applyToPlayer(
+    _player, preset: _shaderPreset, onlySub4k: _shaderOnlySub4k,
+    videoWidth: _videoWidth, videoHeight: _videoHeight, customShaderPath: customPath,
+  );
 
   void _triggerAutoNextCountdown() {
     final queue = widget.queue;
@@ -266,8 +259,7 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage> {
       if (!mounted) { t.cancel(); return; }
       final left = (_autoNextSecondsLeft ?? 1) - 1;
       if (left <= 0) {
-        t.cancel();
-        _autoNextTimer = null;
+        t.cancel(); _autoNextTimer = null;
         unawaited(_playQueuedEpisode(queue.currentIndex + 1));
       } else {
         setState(() => _autoNextSecondsLeft = left);
@@ -276,38 +268,33 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage> {
   }
 
   void _cancelAutoNext() {
-    _autoNextTimer?.cancel();
-    _autoNextTimer = null;
+    _autoNextTimer?.cancel(); _autoNextTimer = null;
     setState(() { _autoNextSecondsLeft = null; _autoNextDismissed = true; });
   }
 
   Future<void> _playQueuedEpisode(int nextIndex) async {
     final queue = widget.queue;
     if (queue == null || _switchingEpisode || nextIndex < 0 || nextIndex >= queue.items.length) return;
-    _switchingEpisode = true;
-    _autoNextTimer?.cancel();
+    _switchingEpisode = true; _autoNextTimer?.cancel();
     try {
       await _persistProgress();
       FiraPlaybackTarget? target;
       Map<String, String>? nextHeaders = widget.httpHeaders;
       if (widget.onResolveQueueEpisode != null) {
         final resolved = await widget.onResolveQueueEpisode!(nextIndex);
-        target = resolved?.$1;
-        nextHeaders = resolved?.$2;
+        target = resolved?.$1; nextHeaders = resolved?.$2;
       } else {
         target = await ref.read(firaCoreProvider).resolvePlayback(queue.items[nextIndex].id);
       }
       if (target == null || !mounted) { _switchingEpisode = false; return; }
-      await Navigator.of(context).pushReplacement(
-        MaterialPageRoute<void>(
-          builder: (_) => VideoPlayerPage(
-            target: target!,
-            queue: queue.withIndex(nextIndex),
-            httpHeaders: nextHeaders,
-            onResolveQueueEpisode: widget.onResolveQueueEpisode,
-          ),
+      await Navigator.of(context).pushReplacement(MaterialPageRoute<void>(
+        builder: (_) => VideoPlayerPage(
+          target: target!, queue: queue.withIndex(nextIndex), httpHeaders: nextHeaders,
+          onResolveQueueEpisode: widget.onResolveQueueEpisode,
+          onRequestTrickplayFrame: widget.onRequestTrickplayFrame,
+          onPreviousChannel: widget.onPreviousChannel, onNextChannel: widget.onNextChannel,
         ),
-      );
+      ));
     } catch (_) {
       _switchingEpisode = false;
     }
@@ -331,14 +318,16 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage> {
     setState(() {
       _skipSegments = [..._skipSegments.where((s) => s.kind != FiraSkipSegmentKind.intro), seg];
     });
-    _showTransient(
-      FiraTransientFeedback(
-        icon: Icons.flag_rounded,
-        label: AppLocalizations.of(context).skipIntroButton,
-        subtitle: '${formatPlayerDuration(seg.start)}–${formatPlayerDuration(seg.end)}',
-        accentColor: FiraPalette.darkFlameGold,
-      ),
-    );
+    if (widget.target.itemId > 0) {
+      unawaited(persistManualIntroSegment(
+        core: ref.read(firaCoreProvider), itemId: widget.target.itemId, segment: seg,
+      ));
+    }
+    _showTransient(FiraTransientFeedback(
+      icon: Icons.flag_rounded, label: AppLocalizations.of(context).skipIntroButton,
+      subtitle: '${formatPlayerDuration(seg.start)}–${formatPlayerDuration(seg.end)}',
+      accentColor: FiraPalette.darkFlameGold,
+    ));
   }
 
   Future<void> _toggleMiniWindow() async {
@@ -346,28 +335,22 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage> {
     if (mounted) setState(() {});
   }
 
-  void _openProControlsSheet() {
-    _hideTimer?.cancel();
-    showPlayerProControlsModal(
-      context,
-      getAbRepeat: () => _abRepeat,
-      getVideoTransform: () => _videoTransform,
-      getAudioEnhance: () => _audioEnhance,
-      getIsMiniWindow: () => _miniWindow.isMiniMode,
-      canMiniWindow: _miniWindow.isSupported,
-      getAutoSkipIntro: () => _autoSkipIntro,
-      onAutoSkipIntroChanged: (v) => setState(() => _autoSkipIntro = v),
-      onSetPointA: () => setState(() => _abRepeat = _abRepeat.setA(_positionVN.value)),
-      onSetPointB: () => setState(() => _abRepeat = _abRepeat.setB(_positionVN.value)),
-      onClearAb: () => setState(() => _abRepeat = _abRepeat.clear()),
-      onTransformChanged: (next) => setState(() => _videoTransform = next),
-      onAudioEnhanceChanged: (next) {
-        setState(() { _audioEnhance = next; _volume = next.clampedGain; });
-        unawaited(MpvProControls.applyAudioEnhance(_player, next));
-      },
-      onToggleMiniWindow: () => unawaited(_toggleMiniWindow()),
-    ).whenComplete(_scheduleHideOsd);
-  }
+  void _openProControlsSheet() => _openModalWithOsdHold(showPlayerProControlsModal(
+    context,
+    getAbRepeat: () => _abRepeat, getVideoTransform: () => _videoTransform,
+    getAudioEnhance: () => _audioEnhance, getIsMiniWindow: () => _miniWindow.isMiniMode,
+    canMiniWindow: _miniWindow.isSupported, getAutoSkipIntro: () => _autoSkipIntro,
+    onAutoSkipIntroChanged: (v) => setState(() => _autoSkipIntro = v),
+    onSetPointA: () => setState(() => _abRepeat = _abRepeat.setA(_positionVN.value)),
+    onSetPointB: () => setState(() => _abRepeat = _abRepeat.setB(_positionVN.value)),
+    onClearAb: () => setState(() => _abRepeat = _abRepeat.clear()),
+    onTransformChanged: (next) => setState(() => _videoTransform = next),
+    onAudioEnhanceChanged: (next) {
+      setState(() { _audioEnhance = next; _volume = next.clampedGain; });
+      unawaited(MpvProControls.applyAudioEnhance(_player, next));
+    },
+    onToggleMiniWindow: () => unawaited(_toggleMiniWindow()),
+  ));
 
   void _toggleStatsHud() {
     final next = !_showStatsHud;
@@ -388,40 +371,28 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage> {
   void _onConnectTick() {
     if (!mounted) return;
     final cs = ref.read(connectRuntimeProvider);
-    if (!cs.started || !cs.settings.allowControl || (cs.devices.isEmpty && cs.controllers.isEmpty)) {
-      return;
-    }
-    unawaited(
-      reportPlayerConnectState(
-        core: ref.read(firaCoreProvider),
-        target: widget.target,
-        playing: _playing,
-        position: _positionVN.value,
-        duration: _durationVN.value,
-        volume: _volume.clamp(0.0, 100.0),
-        queue: widget.queue,
-      ),
-    );
+    if (!cs.started || !cs.settings.allowControl || (cs.devices.isEmpty && cs.controllers.isEmpty)) return;
+    unawaited(reportPlayerConnectState(
+      core: ref.read(firaCoreProvider), target: widget.target, playing: _playing,
+      position: _positionVN.value, duration: _durationVN.value,
+      volume: _volume.clamp(0.0, 100.0), queue: widget.queue,
+    ));
     unawaited(_pollConnectCommands());
   }
 
   Future<void> _pollConnectCommands() async {
     if (!mounted) return;
     try {
-      final commands = await ref.read(firaCoreProvider).connectPollCommands();
-      for (final cmd in commands) {
+      for (final cmd in await ref.read(firaCoreProvider).connectPollCommands()) {
         if (!mounted) return;
         await applyPlayerConnectCommand(
-          cmd: cmd,
-          player: _player,
+          cmd: cmd, player: _player,
           onStop: () { if (mounted) Navigator.of(context).maybePop(); },
           onSetVolume: _setVolumeLevel,
           onOpenQueueTarget: (next, autoPlay) async {
             if (!mounted) return;
             await Navigator.of(context).pushReplacement(
-              MaterialPageRoute<void>(
-                builder: (_) => VideoPlayerPage(target: next, autoPlay: autoPlay),
-              ),
+              MaterialPageRoute<void>(builder: (_) => VideoPlayerPage(target: next, autoPlay: autoPlay)),
             );
           },
         );
@@ -478,10 +449,38 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage> {
 
   void _showTransient(FiraTransientFeedback feedback) {
     _feedbackTimer?.cancel();
-    setState(() => _transientFeedback = feedback);
+    _transientFeedbackVN.value = feedback;
     _feedbackTimer = Timer(const Duration(milliseconds: 900), () {
-      if (mounted) setState(() => _transientFeedback = null);
+      if (mounted) _transientFeedbackVN.value = null;
     });
+  }
+
+  Future<void> _toggleFullscreen() async {
+    if (!_fullscreen.isSupported) { _handleDoubleTapPlayPause(); return; }
+    final next = await _fullscreen.toggleFullScreen();
+    if (!mounted) return;
+    final zh = Localizations.localeOf(context).languageCode.startsWith('zh');
+    _showTransient(buildFullscreenFeedback(next, zh: zh));
+  }
+
+  Future<void> _handleExit() async {
+    if (await _fullscreen.handleEscapeKey()) {
+      if (!mounted) return;
+      final zh = Localizations.localeOf(context).languageCode.startsWith('zh');
+      _showTransient(buildFullscreenFeedback(false, zh: zh));
+      return;
+    }
+    if (mounted) await Navigator.of(context).maybePop();
+  }
+
+  void _zapPrevious() {
+    if (widget.onPreviousChannel != null) { widget.onPreviousChannel!(); return; }
+    if (widget.queue?.hasPrevious ?? false) unawaited(_playQueuedEpisode(widget.queue!.currentIndex - 1));
+  }
+
+  void _zapNext() {
+    if (widget.onNextChannel != null) { widget.onNextChannel!(); return; }
+    if (widget.queue?.hasNext ?? false) unawaited(_playQueuedEpisode(widget.queue!.currentIndex + 1));
   }
 
   void _seekRelative(Duration delta) {
@@ -538,7 +537,7 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage> {
     locked: _locked,
     onToggleStatsHud: _toggleStatsHud,
     onToggleLock: _toggleScreenLock,
-    onExit: () => Navigator.of(context).maybePop(),
+    onExit: () => unawaited(_handleExit()),
     onRevealLockHint: _revealLockHint,
     onPlayOrPause: () { unawaited(_player.playOrPause()); _revealOsd(); },
     onSeekRelative: (d) { _seekRelative(d); _revealOsd(); },
@@ -551,16 +550,11 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage> {
       final seg = _skipSegments.where((s) => s.contains(_positionVN.value)).firstOrNull;
       if (seg != null) unawaited(_player.seek(seg.end));
     },
-    onNextEpisode: () {
-      if (widget.queue?.hasNext ?? false) {
-        unawaited(_playQueuedEpisode(widget.queue!.currentIndex + 1));
-      }
-    },
-    onPreviousEpisode: () {
-      if (widget.queue?.hasPrevious ?? false) {
-        unawaited(_playQueuedEpisode(widget.queue!.currentIndex - 1));
-      }
-    },
+    onNextEpisode: _zapNext,
+    onPreviousEpisode: _zapPrevious,
+    onPreviousChannel: _zapPrevious,
+    onNextChannel: _zapNext,
+    onToggleFullscreen: () => unawaited(_toggleFullscreen()),
     onCaptureScreenshot: () => unawaited(_captureScreenshot()),
     onStepSpeed: _stepSpeed,
     onStepFrame: (fwd) => unawaited(MpvEngineConfigurator.stepFrame(_player, forward: fwd)),
@@ -570,8 +564,7 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage> {
     context, tracks: _tracks, activeTrack: _activeTrack,
     onSelect: (t) {
       unawaited(_player.setAudioTrack(t));
-      _activeTrack = _activeTrack.copyWith(audio: t);
-      _saveTrackPreferences();
+      _activeTrack = _activeTrack.copyWith(audio: t); _saveTrackPreferences();
     },
   );
 
@@ -583,29 +576,22 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage> {
     onAiTranslateBilingual: () => unawaited(_openAiBilingualTranslateDialog()),
     onSelect: (t) {
       unawaited(_player.setSubtitleTrack(t));
-      _activeTrack = _activeTrack.copyWith(subtitle: t);
-      _saveTrackPreferences();
+      _activeTrack = _activeTrack.copyWith(subtitle: t); _saveTrackPreferences();
     },
   );
 
-  void _openModalWithOsdHold(Future<void> modal) {
-    _hideTimer?.cancel();
-    modal.whenComplete(_scheduleHideOsd);
-  }
+  void _openModalWithOsdHold(Future<void> modal) { _hideTimer?.cancel(); modal.whenComplete(_scheduleHideOsd); }
 
   void _openDanmakuSheet() => _openModalWithOsdHold(showPlayerDanmakuModal(
-    context, title: widget.target.title, loadedCount: _danmakuItems.length,
-    config: _danmakuConfig,
+    context, title: widget.target.title, loadedCount: _danmakuItems.length, config: _danmakuConfig,
     onConfigChanged: (cfg) => setState(() => _danmakuConfig = cfg),
     onItemsLoaded: (items) => setState(() {
-      _danmakuItems = items;
-      _danmakuConfig = _danmakuConfig.copyWith(enabled: true);
+      _danmakuItems = items; _danmakuConfig = _danmakuConfig.copyWith(enabled: true);
     }),
   ));
 
   void _openSubtitleStyleSheet() => _openModalWithOsdHold(showSubtitleStyleSheet(
-    context, player: _player,
-    onConfigChanged: (cfg) { if (mounted) setState(() => _subDelaySec = cfg.timeOffsetSec); },
+    context, player: _player, onConfigChanged: (cfg) { if (mounted) setState(() => _subDelaySec = cfg.timeOffsetSec); },
   ));
 
   void _openEngineSettingsSheet() => _openModalWithOsdHold(showPlayerEngineSettingsModal(
@@ -616,13 +602,11 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage> {
     onVideoFitChanged: (fit) => setState(() => _videoFit = fit),
     onAudioDelayChanged: (sec) {
       setState(() => _audioDelaySec = sec);
-      unawaited(MpvEngineConfigurator.setDelays(_player, audioDelaySec: sec));
-      _saveTrackPreferences();
+      unawaited(MpvEngineConfigurator.setDelays(_player, audioDelaySec: sec)); _saveTrackPreferences();
     },
     onSubDelayChanged: (sec) {
       setState(() => _subDelaySec = sec);
-      unawaited(MpvEngineConfigurator.setDelays(_player, subDelaySec: sec));
-      _saveTrackPreferences();
+      unawaited(MpvEngineConfigurator.setDelays(_player, subDelaySec: sec)); _saveTrackPreferences();
     },
     onShaderPresetChanged: (preset) { setState(() => _shaderPreset = preset); unawaited(_applyShaderPreset()); },
     onShaderOnlySub4kChanged: (v) { setState(() => _shaderOnlySub4k = v); unawaited(_applyShaderPreset()); },
@@ -640,9 +624,7 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage> {
       final resolved = await resolver(routeIdx, epIdx);
       if (resolved == null || !mounted) { _switchingEpisode = false; return; }
       final nextQueue = buildPlayerRouteQueue(
-        episodes: widget.routes[routeIdx].episodes,
-        baseUid: resolved.$1.itemUid,
-        currentIndex: epIdx,
+        episodes: widget.routes[routeIdx].episodes, baseUid: resolved.$1.itemUid, currentIndex: epIdx,
       );
       await Navigator.of(context).pushReplacement(MaterialPageRoute<void>(
         builder: (_) => VideoPlayerPage(
@@ -661,15 +643,13 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage> {
     if (preset == _qualityPreset) return;
     final resumePos = _positionVN.value;
     setState(() => _qualityPreset = preset);
-    final nextUri = preset.buildStreamUri(widget.target.uri);
     await _player.open(
-      Media(nextUri, httpHeaders: widget.httpHeaders, start: resumePos),
+      Media(preset.buildStreamUri(widget.target.uri), httpHeaders: widget.httpHeaders, start: resumePos),
       play: _playing,
     );
     if (mounted) {
       _showTransient(FiraTransientFeedback(
-        icon: Icons.high_quality_rounded, label: preset.shortLabel,
-        accentColor: FiraPalette.darkCinemaCyan,
+        icon: Icons.high_quality_rounded, label: preset.shortLabel, accentColor: FiraPalette.darkCinemaCyan,
       ));
     }
   }
@@ -677,6 +657,7 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage> {
   @override
   void dispose() {
     FiraWakelock.setKeepScreenOn(false);
+    unawaited(_fullscreen.restoreIfNeeded());
     unawaited(_miniWindow.restoreIfNeeded());
     _hideTimer?.cancel(); _lockHintTimer?.cancel(); _feedbackTimer?.cancel();
     _connectTimer?.cancel(); _telemetryTimer?.cancel(); _autoNextTimer?.cancel();
@@ -688,7 +669,7 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage> {
     for (final n in <ChangeNotifier>[
       _positionVN, _durationVN, _bufferVN, _bufferingVN, _osdVisibleVN,
       _playingVN, _volumeVN, _brightnessVN, _sliderDragMsVN, _scrubPreviewPosVN,
-      _telemetryVN, _focusNode, _sleepTimer, _syncPlay,
+      _transientFeedbackVN, _telemetryVN, _focusNode, _sleepTimer, _syncPlay,
     ]) { n.dispose(); }
     super.dispose();
   }
@@ -697,6 +678,12 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage> {
   Widget build(BuildContext context) {
     final topPad = MediaQuery.paddingOf(context).top;
     final queue = widget.queue;
+    final hasPrev = widget.onPreviousChannel != null || (queue?.hasPrevious ?? false);
+    final hasNext = widget.onNextChannel != null || (queue?.hasNext ?? false);
+    final trickplayLoader = widget.onRequestTrickplayFrame ??
+        (widget.target.itemId > 0
+            ? createLiveTrickplayLoader(core: ref.read(firaCoreProvider), itemId: widget.target.itemId)
+            : null);
     final proActive = _abRepeat.hasA || !_videoTransform.isIdentity ||
         _audioEnhance.hasFilters || _audioEnhance.clampedGain > 100.5;
 
@@ -712,6 +699,8 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage> {
           onRevealLockHint: _revealLockHint, onSeekRelative: _seekRelative,
           onSeekCommit: (pos) => unawaited(_player.seek(pos)),
           onDoubleTapPlayPause: _handleDoubleTapPlayPause,
+          onMouseWheelVolumeDelta: (delta) => _setVolumeLevel(_volume + delta),
+          onDoubleClickToggleFullscreen: () => unawaited(_toggleFullscreen()),
           onBrightnessChanged: (b) { _brightness = b; _brightnessVN.value = b; },
           onVolumeChanged: (v) { _volume = v; _volumeVN.value = v; unawaited(_player.setVolume(v)); },
           onDragStateChanged: (mode, origin, preview) {
@@ -782,13 +771,13 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage> {
                       sliderDragMsListenable: _sliderDragMsVN, scrubPreviewPosListenable: _scrubPreviewPosVN,
                       playingListenable: _playingVN, volumeListenable: _volumeVN,
                       playing: _playing, volume: _volume, speed: _speed, speedSteps: _speedSteps,
-                      chapters: _chapters, hasPreviousEpisode: queue?.hasPrevious ?? false,
-                      hasNextEpisode: queue?.hasNext ?? false,
+                      chapters: _chapters, hasPreviousEpisode: hasPrev,
+                      hasNextEpisode: hasNext,
                       hasRouteSwitcher: widget.routes.isNotEmpty && widget.onResolveRouteEpisode != null,
                       qualityLabel: _qualityPreset == PlayerQualityPreset.original ? null : _qualityPreset.shortLabel,
-                      onRequestTrickplayFrame: widget.onRequestTrickplayFrame,
-                      onPreviousEpisode: queue?.hasPrevious ?? false ? () => unawaited(_playQueuedEpisode(queue!.currentIndex - 1)) : null,
-                      onNextEpisode: queue?.hasNext ?? false ? () => unawaited(_playQueuedEpisode(queue!.currentIndex + 1)) : null,
+                      onRequestTrickplayFrame: trickplayLoader,
+                      onPreviousEpisode: hasPrev ? _zapPrevious : null,
+                      onNextEpisode: hasNext ? _zapNext : null,
                       onOpenRoutes: widget.routes.isNotEmpty && widget.onResolveRouteEpisode != null
                           ? () => _openModalWithOsdHold(showPlayerRoutesAndEpisodesSheet(
                               context, routes: widget.routes, activeRouteIndex: widget.initialRouteIndex,
@@ -831,7 +820,8 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage> {
                 activeTrack: _activeTrack, skipSegments: _skipSegments, queue: queue,
                 autoNextSecondsLeft: _autoNextSecondsLeft, dragMode: _dragMode,
                 seekOrigin: _seekOrigin, scrubPreviewPos: _scrubPreviewPosVN.value,
-                transientFeedback: _transientFeedback, showOsd: _osdVisibleVN.value,
+                transientFeedback: null,
+                transientFeedbackListenable: _transientFeedbackVN, showOsd: _osdVisibleVN.value,
                 autoSkipIntro: _autoSkipIntro, onMarkIntroHere: _markCurrentAsIntro,
                 abRepeat: _abRepeat, onClearAbRepeat: () => setState(() => _abRepeat = _abRepeat.clear()),
                 onSkipTo: (pos) => unawaited(_player.seek(pos)),

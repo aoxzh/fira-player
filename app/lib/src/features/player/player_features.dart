@@ -323,6 +323,9 @@ KeyEventResult dispatchPlayerKeyShortcut(
   required VoidCallback onCaptureScreenshot,
   required ValueChanged<int> onStepSpeed,
   required ValueChanged<bool> onStepFrame,
+  VoidCallback? onPreviousChannel,
+  VoidCallback? onNextChannel,
+  VoidCallback? onToggleFullscreen,
 }) {
   if (event is! KeyDownEvent) return KeyEventResult.ignored;
   final key = event.logicalKey;
@@ -363,6 +366,14 @@ KeyEventResult dispatchPlayerKeyShortcut(
       onNextEpisode();
     case LogicalKeyboardKey.keyP:
       onPreviousEpisode();
+    case LogicalKeyboardKey.pageUp:
+      (onPreviousChannel ?? onPreviousEpisode)();
+    case LogicalKeyboardKey.pageDown:
+      (onNextChannel ?? onNextEpisode)();
+    case LogicalKeyboardKey.keyF:
+    case LogicalKeyboardKey.f11:
+      if (onToggleFullscreen == null) return KeyEventResult.ignored;
+      onToggleFullscreen();
     case LogicalKeyboardKey.f12:
       onCaptureScreenshot();
     case LogicalKeyboardKey.bracketLeft:

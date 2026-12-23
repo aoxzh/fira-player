@@ -333,6 +333,83 @@ class DesktopMiniWindowController {
   }
 }
 
+/// 桌面端全屏切换适配器（独立于 [DesktopWindowAdapter]，便于测试注入）。
+abstract class DesktopFullscreenAdapter {
+  bool get isSupported;
+  Future<bool> getFullScreen();
+  Future<void> setFullScreen(bool fullscreen);
+}
+
+class _RealFullscreenAdapter implements DesktopFullscreenAdapter {
+  const _RealFullscreenAdapter();
+
+  @override
+  bool get isSupported =>
+      !kIsWeb && (Platform.isWindows || Platform.isMacOS || Platform.isLinux);
+
+  Window? get _win => WindowManager.instance.getCurrent();
+
+  @override
+  Future<bool> getFullScreen() async => _win?.isFullScreen ?? false;
+
+  @override
+  Future<void> setFullScreen(bool fullscreen) async {
+    final win = _win;
+    if (win != null) win.isFullScreen = fullscreen;
+  }
+}
+
+/// 桌面端影院全屏状态控制器（支持双击切换全屏、Esc 优先退出全屏、退出播放器自动恢复窗口）。
+class DesktopFullscreenController {
+  DesktopFullscreenController({DesktopFullscreenAdapter? adapter})
+    : _adapter = adapter ?? const _RealFullscreenAdapter();
+
+  final DesktopFullscreenAdapter _adapter;
+  bool _isFullScreen = false;
+
+  bool get isSupported => _adapter.isSupported;
+  bool get isFullScreen => _isFullScreen;
+
+  Future<bool> syncState() async {
+    if (!_adapter.isSupported) return false;
+    try {
+      _isFullScreen = await _adapter.getFullScreen();
+    } catch (_) {}
+    return _isFullScreen;
+  }
+
+  Future<bool> setFullScreen(bool value) async {
+    if (!_adapter.isSupported) return false;
+    try {
+      await _adapter.setFullScreen(value);
+      _isFullScreen = value;
+    } catch (_) {
+      return _isFullScreen;
+    }
+    return _isFullScreen;
+  }
+
+  Future<bool> toggleFullScreen() async {
+    await syncState();
+    return setFullScreen(!_isFullScreen);
+  }
+
+  /// 处理 Esc 键：若当前处于全屏则仅退出全屏并返回 `true`，否则返回 `false` 交由上层退出页面。
+  Future<bool> handleEscapeKey() async {
+    if (!_adapter.isSupported) return false;
+    await syncState();
+    if (!_isFullScreen) return false;
+    await setFullScreen(false);
+    return true;
+  }
+
+  Future<void> restoreIfNeeded() async {
+    if (_isFullScreen) {
+      await setFullScreen(false);
+    }
+  }
+}
+
 /// 播放器悬浮 A-B 复读状态胶囊。
 class AbRepeatBadgePill extends StatelessWidget {
   const AbRepeatBadgePill({

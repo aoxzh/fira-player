@@ -593,7 +593,7 @@ impl OpenListVfs {
 #[async_trait]
 impl Vfs for OpenListVfs {
     fn kind(&self) -> SourceKind {
-        SourceKind::WebDav
+        SourceKind::OpenList
     }
 
     fn capabilities(&self) -> VfsCapabilities {

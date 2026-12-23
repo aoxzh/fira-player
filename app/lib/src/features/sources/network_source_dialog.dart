@@ -152,7 +152,7 @@ class _NetworkSourceDialogState extends ConsumerState<_NetworkSourceDialog> {
       'smb' => 'smb://$raw',
       'nfs' => 'nfs://$raw',
       'sftp' => 'sftp://$raw',
-      'webdav' => 'http://$raw',
+      'webdav' || 'openlist' => 'http://$raw',
       _ => raw,
     };
   }
@@ -179,7 +179,7 @@ class _NetworkSourceDialogState extends ConsumerState<_NetworkSourceDialog> {
     if (_kind == 'sftp' && !rawHost.contains('://')) {
       return 'sftp://$rawHost';
     }
-    if (_kind == 'webdav' && !rawHost.contains('://')) {
+    if ((_kind == 'webdav' || _kind == 'openlist') && !rawHost.contains('://')) {
       return 'http://$rawHost';
     }
     return rawHost;
@@ -507,8 +507,12 @@ class _NetworkSourceDialogState extends ConsumerState<_NetworkSourceDialog> {
                   items: const [
                     DropdownMenuItem(value: 'smb', child: Text('SMB 2 / 3 (NAS)')),
                     DropdownMenuItem(
+                      value: 'openlist',
+                      child: Text('OpenList / Alist'),
+                    ),
+                    DropdownMenuItem(
                       value: 'webdav',
-                      child: Text('WebDAV / OpenList / Alist'),
+                      child: Text('WebDAV (HTTP/HTTPS)'),
                     ),
                     DropdownMenuItem(value: 'nfs', child: Text('NFS v3')),
                     DropdownMenuItem(value: 'sftp', child: Text('SFTP (SSH)')),
@@ -536,6 +540,7 @@ class _NetworkSourceDialogState extends ConsumerState<_NetworkSourceDialog> {
                       : (isZh ? '服务器地址 URL' : 'Server URL'),
                   hintText: switch (_kind) {
                     'smb' => '192.168.1.10 或 nas.local',
+                    'openlist' => 'https://alist.example.invalid:5244',
                     'nfs' => '192.168.1.10',
                     'sftp' => 'sftp://192.168.1.10:22/media',
                     _ => 'https://nas.local:5244/dav',
@@ -588,7 +593,11 @@ class _NetworkSourceDialogState extends ConsumerState<_NetworkSourceDialog> {
                     obscureText: true,
                     decoration: InputDecoration(
                       labelText: _hasSavedCred
-                          ? (isZh ? '新密码' : 'New Password')
+                          ? (isZh ? '新密码 / Token' : 'New Password / Token')
+                          : _kind == 'openlist'
+                          ? (isZh
+                                ? '密码或 API Token（写入系统钥匙串）'
+                                : 'Password or API Token (OS Keychain)')
                           : (isZh
                                 ? '密码（写入系统钥匙串）'
                                 : 'Password (OS Keychain)'),

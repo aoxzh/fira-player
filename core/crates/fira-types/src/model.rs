@@ -16,8 +16,10 @@ pub enum SourceKind {
     Local,
     /// SMB 2/3 共享。
     Smb,
-    /// WebDAV（含 OpenList / Alist、Nextcloud、群晖 WebDAV）。
+    /// WebDAV（Nextcloud、群晖 WebDAV 等）。
     WebDav,
+    /// OpenList / Alist 原生 REST API v3 网盘聚合源。
+    OpenList,
     /// NFS v3 共享。
     Nfs,
     /// SFTP。
@@ -39,7 +41,7 @@ impl SourceKind {
     pub fn is_filesystem(self) -> bool {
         matches!(
             self,
-            Self::Local | Self::Smb | Self::WebDav | Self::Nfs | Self::Sftp
+            Self::Local | Self::Smb | Self::WebDav | Self::OpenList | Self::Nfs | Self::Sftp
         )
     }
 
@@ -49,6 +51,7 @@ impl SourceKind {
             Self::Local => "local",
             Self::Smb => "smb",
             Self::WebDav => "webdav",
+            Self::OpenList => "openlist",
             Self::Nfs => "nfs",
             Self::Sftp => "sftp",
             Self::Jellyfin => "jellyfin",
@@ -61,10 +64,11 @@ impl SourceKind {
 
     /// 从字符串解析。
     pub fn parse(s: &str) -> Option<Self> {
-        match s {
+        match s.trim().to_ascii_lowercase().as_str() {
             "local" => Some(Self::Local),
             "smb" => Some(Self::Smb),
             "webdav" => Some(Self::WebDav),
+            "openlist" | "alist" => Some(Self::OpenList),
             "nfs" => Some(Self::Nfs),
             "sftp" => Some(Self::Sftp),
             "jellyfin" => Some(Self::Jellyfin),

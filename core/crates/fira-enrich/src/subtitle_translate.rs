@@ -31,6 +31,139 @@ pub const DEFAULT_TRANSLATE_CONCURRENCY: usize = 3;
 /// 默认 LLM 请求超时（秒）。
 pub const DEFAULT_TRANSLATE_TIMEOUT_SECS: u64 = 60;
 
+/// 自动识别并解码现实世界字幕字节流为干净的 UTF-8 文本（剥离 BOM）。
+///
+/// 按优先级检测：
+/// 1. UTF-8 BOM (`EF BB BF`)、UTF-16LE BOM (`FF FE`)、UTF-16BE BOM (`FE FF`)；
+/// 2. 无 BOM UTF-16LE / UTF-16BE 启发式（常见于老旧 Windows 字幕工具导出的 `.srt`/`.ass`）；
+/// 3. 严格合法 UTF-8；
+/// 4. 传统东亚多字节编码（GB18030 / GBK、Shift-JIS、Big5、EUC-KR），基于零解码错误与有效 CJK/假名/谚文打分择优，
+///    最后回落 Windows-1252 / lossy UTF-8。
+pub fn decode_subtitle_bytes(bytes: &[u8]) -> String {
+    if bytes.is_empty() {
+        return String::new();
+    }
+
+    // 1. 显式 BOM 优先
+    if let Some(rest) = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]) {
+        return match std::str::from_utf8(rest) {
+            Ok(s) => s.to_string(),
+            Err(_) => String::from_utf8_lossy(rest).into_owned(),
+        };
+    }
+    if let Some(rest) = bytes.strip_prefix(&[0xFF, 0xFE]) {
+        let (cow, _) = encoding_rs::UTF_16LE.decode_without_bom_handling(rest);
+        return cow.strip_prefix('\u{FEFF}').unwrap_or(&cow).to_string();
+    }
+    if let Some(rest) = bytes.strip_prefix(&[0xFE, 0xFF]) {
+        let (cow, _) = encoding_rs::UTF_16BE.decode_without_bom_handling(rest);
+        return cow.strip_prefix('\u{FEFF}').unwrap_or(&cow).to_string();
+    }
+
+    // 2. 无 BOM UTF-16LE / UTF-16BE 启发式（检查前 512 字节中奇偶位 0x00 占比）
+    if bytes.len() >= 4 && bytes.len() % 2 == 0 {
+        let sample_len = bytes.len().min(512) & !1;
+        let pairs = sample_len / 2;
+        let mut even_zeros = 0usize;
+        let mut odd_zeros = 0usize;
+        for chunk in bytes[..sample_len].chunks_exact(2) {
+            if chunk[0] == 0 {
+                even_zeros += 1;
+            }
+            if chunk[1] == 0 {
+                odd_zeros += 1;
+            }
+        }
+        let threshold = (pairs / 4).max(1);
+        if odd_zeros >= threshold && even_zeros == 0 {
+            let (cow, _) = encoding_rs::UTF_16LE.decode_without_bom_handling(bytes);
+            return cow.strip_prefix('\u{FEFF}').unwrap_or(&cow).to_string();
+        }
+        if even_zeros >= threshold && odd_zeros == 0 {
+            let (cow, _) = encoding_rs::UTF_16BE.decode_without_bom_handling(bytes);
+            return cow.strip_prefix('\u{FEFF}').unwrap_or(&cow).to_string();
+        }
+    }
+
+    // 3. 严格合法 UTF-8
+    if let Ok(s) = std::str::from_utf8(bytes) {
+        return s.strip_prefix('\u{FEFF}').unwrap_or(s).to_string();
+    }
+
+    // 4. 非 UTF-8 传统编码（GB18030/GBK、Shift-JIS、Big5、EUC-KR、Windows-1252）
+    let candidates: &[(&'static encoding_rs::Encoding, i32)] = &[
+        (encoding_rs::GB18030, 20),
+        (encoding_rs::SHIFT_JIS, 10),
+        (encoding_rs::BIG5, 2),
+        (encoding_rs::EUC_KR, 1),
+        (encoding_rs::WINDOWS_1252, 0),
+    ];
+
+    let mut best_text: Option<String> = None;
+    let mut best_score = i64::MIN;
+
+    for &(enc, tie_bonus) in candidates {
+        let (cow, had_errors) = enc.decode_without_bom_handling(bytes);
+        let text = cow.as_ref();
+        let score = score_decoded_subtitle(enc, text, had_errors, tie_bonus);
+        if score > best_score {
+            best_score = score;
+            best_text = Some(text.strip_prefix('\u{FEFF}').unwrap_or(text).to_string());
+        }
+    }
+
+    best_text.unwrap_or_else(|| String::from_utf8_lossy(bytes).into_owned())
+}
+
+fn score_decoded_subtitle(
+    enc: &'static encoding_rs::Encoding,
+    text: &str,
+    had_errors: bool,
+    tie_bonus: i32,
+) -> i64 {
+    let mut cjk = 0i64;
+    let mut kana = 0i64;
+    let mut halfwidth_kana = 0i64;
+    let mut hangul = 0i64;
+    let mut cjk_punct = 0i64;
+    let mut bad = 0i64;
+    let mut latin_ext = 0i64;
+
+    for ch in text.chars() {
+        match ch {
+            '\u{FFFD}' => bad += 10,
+            '\u{0000}'..='\u{0008}' | '\u{000B}' | '\u{000C}' | '\u{000E}'..='\u{001F}' => {
+                bad += 4;
+            }
+            '\u{E000}'..='\u{F8FF}' => bad += 5,
+            '\u{4E00}'..='\u{9FFF}' => cjk += 1,
+            '\u{3041}'..='\u{3096}' | '\u{30A1}'..='\u{30F6}' => kana += 1,
+            '\u{FF61}'..='\u{FF9F}' => halfwidth_kana += 1,
+            '\u{AC00}'..='\u{D7AF}' => hangul += 1,
+            '\u{3000}'..='\u{303F}' | '\u{FF01}'..='\u{FF5E}' => cjk_punct += 1,
+            '\u{00C0}'..='\u{00FF}' => latin_ext += 1,
+            _ => {}
+        }
+    }
+
+    let mut score = if had_errors { -500 } else { 500 };
+    score -= bad * 25;
+    if enc == encoding_rs::GB18030 {
+        // GB18030/GBK 为简体中文事实标准，同无错条件下优先于字节区间重叠的 EUC-KR/Big5
+        score += cjk * 6 + cjk_punct * 4 + kana * 2;
+    } else if enc == encoding_rs::SHIFT_JIS {
+        // 真实日文字幕含大量全角平/片假名，而 GBK 误解为 Shift-JIS 会产生大量半角片假名
+        score += kana * 12 + cjk * 4 + cjk_punct * 3 - halfwidth_kana * 8;
+    } else if enc == encoding_rs::EUC_KR {
+        score += hangul * 4 + cjk * 3;
+    } else if enc == encoding_rs::WINDOWS_1252 {
+        score += latin_ext * 2;
+    } else {
+        score += cjk * 4 + cjk_punct * 3;
+    }
+    score + i64::from(tie_bonus)
+}
+
 /// 字幕文本容器格式。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -1597,5 +1730,58 @@ mod tests {
         );
 
         server.abort();
+    }
+
+    #[test]
+    fn decode_subtitle_bytes_handles_utf8_bom_utf16le_utf16be_gb18030_and_shift_jis() {
+        let zh_srt = "1\r\n00:00:01,000 --> 00:00:03,500\r\n欢迎来到焰狮影院，请坐好！\r\n";
+
+        // 1. UTF-8 BOM
+        let mut utf8_bom = vec![0xEF, 0xBB, 0xBF];
+        utf8_bom.extend_from_slice(zh_srt.as_bytes());
+        assert_eq!(decode_subtitle_bytes(&utf8_bom), zh_srt);
+
+        // 2. UTF-16LE BOM
+        let mut utf16le_bom = vec![0xFF, 0xFE];
+        for unit in zh_srt.encode_utf16() {
+            utf16le_bom.extend_from_slice(&unit.to_le_bytes());
+        }
+        assert_eq!(decode_subtitle_bytes(&utf16le_bom), zh_srt);
+
+        // 3. UTF-16BE BOM
+        let mut utf16be_bom = vec![0xFE, 0xFF];
+        for unit in zh_srt.encode_utf16() {
+            utf16be_bom.extend_from_slice(&unit.to_be_bytes());
+        }
+        assert_eq!(decode_subtitle_bytes(&utf16be_bom), zh_srt);
+
+        // 4. BOM-less UTF-16LE
+        let mut utf16le_nobom = Vec::new();
+        for unit in zh_srt.encode_utf16() {
+            utf16le_nobom.extend_from_slice(&unit.to_le_bytes());
+        }
+        assert_eq!(decode_subtitle_bytes(&utf16le_nobom), zh_srt);
+
+        // 5. GB18030 / GBK Chinese SRT & ASS
+        let (gbk_bytes, _, had_err) = encoding_rs::GB18030.encode(zh_srt);
+        assert!(!had_err);
+        let decoded_gbk = decode_subtitle_bytes(&gbk_bytes);
+        assert_eq!(decoded_gbk, zh_srt);
+        let parsed = SubtitleDocument::parse(&decoded_gbk, Some(SubtitleFormat::Srt)).unwrap();
+        assert_eq!(
+            parsed.extract_translatable_cues()[0].text,
+            "欢迎来到焰狮影院，请坐好！"
+        );
+
+        let zh_ass = "[Script Info]\r\nTitle: 测试字幕\r\n[Events]\r\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\r\nDialogue: 0,0:00:01.00,0:00:04.00,Default,,0,0,0,,{\\an8}你好，世界！\r\n";
+        let (gbk_ass, _, _) = encoding_rs::GB18030.encode(zh_ass);
+        let decoded_ass = decode_subtitle_bytes(&gbk_ass);
+        assert_eq!(decoded_ass, zh_ass);
+
+        // 6. Shift-JIS Japanese SRT
+        let jp_srt = "1\n00:00:02,000 --> 00:00:05,000\nこれは日本語の字幕テストです。\n";
+        let (sjis_bytes, _, sjis_err) = encoding_rs::SHIFT_JIS.encode(jp_srt);
+        assert!(!sjis_err);
+        assert_eq!(decode_subtitle_bytes(&sjis_bytes), jp_srt);
     }
 }

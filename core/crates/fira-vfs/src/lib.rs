@@ -155,6 +155,52 @@ fn build_backend(
         SourceKind::Local => Arc::new(local::LocalVfs::new(address)?),
         SourceKind::Smb => Arc::new(smb::SmbVfs::connect(address, password)?),
         SourceKind::WebDav => Arc::new(webdav::WebDavVfs::new(address, password)?),
+        SourceKind::OpenList => {
+            // OpenList / Alist REST API v3：将可能混入地址的 userinfo 剥离，统一通过 OpenListAuth 传给 API，
+            // 绝不把 token/密码写入 URL 或日志；root_path 由上层 VfsPath 统一驱动避免重复拼接。
+            let mut parsed = url::Url::parse(address).map_err(|e| {
+                FiraError::invalid(format!("invalid OpenList/Alist server URL: {e}"))
+            })?;
+            let url_user = (!parsed.username().is_empty()).then(|| {
+                percent_encoding::percent_decode_str(parsed.username())
+                    .decode_utf8_lossy()
+                    .into_owned()
+            });
+            let _ = parsed.set_username("");
+            let _ = parsed.set_password(None);
+
+            let username = url_user.or_else(|| {
+                config
+                    .options
+                    .get("username")
+                    .map(|s| s.trim().to_string())
+                    .filter(|s| !s.is_empty())
+            });
+            let force_token = config
+                .options
+                .get("auth")
+                .is_some_and(|v| v.trim().eq_ignore_ascii_case("token"));
+
+            let mut ol_cfg = openlist::OpenListConfig::new(parsed.to_string());
+            if let Some(secret) = password.filter(|s| !s.trim().is_empty()) {
+                if force_token {
+                    ol_cfg = ol_cfg.with_token(secret);
+                } else if let Some(user) = username {
+                    ol_cfg = ol_cfg.with_credentials(user, secret);
+                } else {
+                    ol_cfg = ol_cfg.with_token(secret);
+                }
+            }
+            if let Some(fp) = config
+                .options
+                .get("folder_password")
+                .map(String::as_str)
+                .filter(|s| !s.is_empty())
+            {
+                ol_cfg = ol_cfg.with_folder_password(fp);
+            }
+            Arc::new(openlist::OpenListVfs::new(ol_cfg)?)
+        }
         SourceKind::Nfs => Arc::new(nfs::NfsVfs::connect(address)?),
         SourceKind::Sftp => {
             // `options["auth"] = "key"`：凭据库里存的是私钥本身，不是密码。

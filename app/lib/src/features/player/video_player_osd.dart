@@ -606,7 +606,8 @@ class VideoPlayerAuxOverlays extends StatelessWidget {
     required this.dragMode,
     required this.seekOrigin,
     required this.scrubPreviewPos,
-    required this.transientFeedback,
+    this.transientFeedback,
+    this.transientFeedbackListenable,
     required this.onSkipTo,
     required this.onPlayNextEpisode,
     required this.onCancelAutoNext,
@@ -646,6 +647,7 @@ class VideoPlayerAuxOverlays extends StatelessWidget {
   final Duration seekOrigin;
   final Duration? scrubPreviewPos;
   final FiraTransientFeedback? transientFeedback;
+  final ValueListenable<FiraTransientFeedback?>? transientFeedbackListenable;
   final ValueChanged<Duration> onSkipTo;
   final VoidCallback? onPlayNextEpisode;
   final VoidCallback onCancelAutoNext;
@@ -659,14 +661,20 @@ class VideoPlayerAuxOverlays extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final centerPill = buildPlayerCenterFeedbackPill(
-      dragMode: dragMode,
-      brightness: brightness,
-      volume: volume,
-      seekOrigin: seekOrigin,
-      scrubPreviewPos: scrubPreviewPos,
-      transientFeedback: transientFeedback,
-    );
+    Widget buildFeedback(FiraTransientFeedback? fb) {
+      final pill = buildPlayerCenterFeedbackPill(
+        dragMode: dragMode,
+        brightness: brightness,
+        volume: volume,
+        seekOrigin: seekOrigin,
+        scrubPreviewPos: scrubPreviewPos,
+        transientFeedback: fb,
+      );
+      return pill != null
+          ? IgnorePointer(child: Center(child: pill))
+          : const SizedBox.shrink();
+    }
+
     return Stack(
       fit: StackFit.expand,
       children: [
@@ -759,7 +767,13 @@ class VideoPlayerAuxOverlays extends StatelessWidget {
               ),
             ),
           ),
-        if (centerPill != null) IgnorePointer(child: Center(child: centerPill)),
+        if (transientFeedbackListenable != null)
+          ValueListenableBuilder<FiraTransientFeedback?>(
+            valueListenable: transientFeedbackListenable!,
+            builder: (_, fb, _) => buildFeedback(fb ?? transientFeedback),
+          )
+        else
+          buildFeedback(transientFeedback),
         if (locked && showLockHint)
           Positioned(
             left: FiraSpacing.lg,

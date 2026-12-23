@@ -64,7 +64,9 @@ impl MediaVersionEntry {
             match self.source_kind {
                 SourceKind::Local => 10_000,
                 SourceKind::Smb | SourceKind::Nfs => 6_000,
-                SourceKind::WebDav | SourceKind::Sftp | SourceKind::Dlna => 2_500,
+                SourceKind::WebDav | SourceKind::OpenList | SourceKind::Sftp | SourceKind::Dlna => {
+                    2_500
+                }
                 SourceKind::Jellyfin | SourceKind::Emby | SourceKind::Plex | SourceKind::Plugin => {
                     1_000
                 }
@@ -73,7 +75,9 @@ impl MediaVersionEntry {
             match self.source_kind {
                 SourceKind::Local => 300,
                 SourceKind::Smb | SourceKind::Nfs => 200,
-                SourceKind::WebDav | SourceKind::Sftp | SourceKind::Dlna => 100,
+                SourceKind::WebDav | SourceKind::OpenList | SourceKind::Sftp | SourceKind::Dlna => {
+                    100
+                }
                 SourceKind::Jellyfin | SourceKind::Emby | SourceKind::Plex | SourceKind::Plugin => {
                     0
                 }

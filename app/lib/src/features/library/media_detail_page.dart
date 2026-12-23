@@ -25,6 +25,7 @@ class MediaDetailPage extends ConsumerStatefulWidget {
     this.initialDetail,
     this.initialCredits = const [],
     this.initialSimilarItems,
+    this.initialVersions,
     this.onEnrichTap,
   });
 
@@ -33,11 +34,14 @@ class MediaDetailPage extends ConsumerStatefulWidget {
   /// 可选预加载详情（用于离线兜底与 Widget 测试直接注入）。
   final FiraMediaDetail? initialDetail;
 
-  /// 可选预加载演职员名单（支持点击跳转 [PersonDetailPage]，待 Rust DB 接口就绪后自动灌入）。
+  /// 可选预加载演职员名单（未注入时自动从 Rust `listItemCredits` 实时加载）。
   final List<MediaCreditPerson> initialCredits;
 
-  /// 可选相似影片推荐列表（More Like This；未提供时自动按片库同类型匹配）。
+  /// 可选相似影片推荐列表（未注入时自动从 Rust `listSimilarItems` 实时加载）。
   final List<FiraMediaItem>? initialSimilarItems;
+
+  /// 可选多版本列表（未注入时自动从 Rust `listItemVersions` 实时加载）。
+  final List<FiraMediaVersion>? initialVersions;
 
   /// 可选元数据重新刮削回调（由上层接入 TMDB / Bangumi 刮削流程）。
   final VoidCallback? onEnrichTap;
@@ -49,8 +53,10 @@ class MediaDetailPage extends ConsumerStatefulWidget {
 class _MediaDetailPageState extends ConsumerState<MediaDetailPage> {
   bool? _favoriteOverride;
   bool? _watchedOverride;
+  final Set<int> _locallyWatchedEpisodeIds = <int>{};
   bool _overviewExpanded = false;
   int? _selectedSeason;
+  int _selectedVersionIndex = 0;
   int _selectedAudioIndex = 0;
   int _selectedSubtitleIndex = 0;
   bool _resolvingPlayback = false;
@@ -69,30 +75,157 @@ class _MediaDetailPageState extends ConsumerState<MediaDetailPage> {
     }
   }
 
-  Future<void> _toggleWatched(FiraMediaItem summary, bool current) async {
+  Future<void> _toggleWatched(
+    FiraMediaItem summary,
+    bool current, {
+    bool isSeries = false,
+  }) async {
     final next = !current;
     setState(() => _watchedOverride = next);
+    final core = ref.read(firaCoreProvider);
     final durMs = summary.durationMs > 0 ? summary.durationMs : 1000;
     try {
-      await ref.read(firaCoreProvider).saveWatchProgress(
-        itemUid: summary.uid,
-        positionMs: next ? durMs : 0,
-        durationMs: durMs,
-      );
+      if (isSeries && summary.id > 0) {
+        final updated = await core.markSeriesOrSeasonWatched(
+          seriesId: summary.id,
+          seasonNo: null,
+          watched: next,
+        );
+        if (updated == 0) {
+          await core.saveWatchProgress(
+            itemUid: summary.uid,
+            positionMs: next ? durMs : 0,
+            durationMs: durMs,
+          );
+        }
+      } else {
+        await core.saveWatchProgress(
+          itemUid: summary.uid,
+          positionMs: next ? durMs : 0,
+          durationMs: durMs,
+        );
+      }
       ref.read(libraryRefreshTickProvider.notifier).bump();
+      ref.invalidate(mediaDetailProvider(widget.initialItem.id));
     } catch (_) {
       if (mounted) setState(() => _watchedOverride = current);
+    }
+  }
+
+  Future<FiraPlaybackTarget?> _resolveTargetForVersion(
+    FiraMediaItem item,
+    FiraMediaVersion? version,
+  ) async {
+    final core = ref.read(firaCoreProvider);
+    final base = await core.resolvePlayback(item.id);
+    if (version == null) return base;
+    if (version.isLocal && version.path.isNotEmpty) {
+      return FiraPlaybackTarget(
+        itemId: item.id,
+        itemUid: item.uid,
+        title: base?.title ?? item.title,
+        subtitle: base?.subtitle ?? version.versionLabel,
+        uri: version.path,
+        viaProxy: false,
+        container: version.container,
+        sizeBytes: version.sizeBytes,
+        resumePositionMs: base?.resumePositionMs ?? item.positionMs,
+        durationMs: version.durationMs > 0
+            ? version.durationMs
+            : (base?.durationMs ?? item.durationMs),
+        externalSubtitles: base?.externalSubtitles ?? const [],
+      );
+    }
+    if (version.sourceId > 0 && version.path.isNotEmpty) {
+      final remote = await core.resolveRemoteFilePlayback(
+        version.sourceId,
+        version.path,
+      );
+      if (remote != null) {
+        return FiraPlaybackTarget(
+          itemId: item.id,
+          itemUid: item.uid,
+          title: base?.title ?? item.title,
+          subtitle: version.versionLabel,
+          uri: remote.uri,
+          viaProxy: remote.viaProxy,
+          container: version.container.isNotEmpty
+              ? version.container
+              : remote.container,
+          sizeBytes: version.sizeBytes > 0 ? version.sizeBytes : remote.sizeBytes,
+          resumePositionMs: base?.resumePositionMs ?? item.positionMs,
+          durationMs: version.durationMs > 0
+              ? version.durationMs
+              : (base?.durationMs ?? item.durationMs),
+          externalSubtitles: base?.externalSubtitles ?? remote.externalSubtitles,
+        );
+      }
+    }
+    return base;
+  }
+
+  Future<void> _showVersionPickerSheet(List<FiraMediaVersion> versions) async {
+    final zh = _isZh(context);
+    final colors = context.firaColors;
+    final picked = await showModalBottomSheet<int>(
+      context: context,
+      builder: (ctx) => SafeArea(
+        child: ListView(
+          shrinkWrap: true,
+          children: [
+            ListTile(
+              title: Text(
+                zh ? '选择播放版本' : 'Select Version',
+                style: const TextStyle(fontWeight: FontWeight.w700),
+              ),
+            ),
+            for (var i = 0; i < versions.length; i++)
+              ListTile(
+                key: Key('version_option_$i'),
+                leading: Icon(
+                  i == _selectedVersionIndex
+                      ? Icons.radio_button_checked_rounded
+                      : Icons.radio_button_off_rounded,
+                  color: i == _selectedVersionIndex
+                      ? colors.accent
+                      : colors.onSurfaceVariant,
+                ),
+                title: Text(versions[i].versionLabel),
+                subtitle: Text(
+                  [
+                    if (versions[i].resolution != null) versions[i].resolution!,
+                    if (versions[i].hdrType.isNotEmpty &&
+                        versions[i].hdrType.toLowerCase() != 'sdr')
+                      versions[i].hdrType,
+                    if (versions[i].videoCodec != null)
+                      versions[i].videoCodec!.toUpperCase(),
+                    if (versions[i].sizeBytes > 0)
+                      formatMediaFileSize(versions[i].sizeBytes),
+                    versions[i].sourceName,
+                  ].join(' · '),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                onTap: () => Navigator.of(ctx).pop(i),
+              ),
+          ],
+        ),
+      ),
+    );
+    if (picked != null && mounted) {
+      setState(() => _selectedVersionIndex = picked);
     }
   }
 
   Future<void> _playItem(
     FiraMediaItem item, {
     List<FiraMediaItem> orderedEpisodes = const [],
+    FiraMediaVersion? selectedVersion,
   }) async {
     if (_resolvingPlayback) return;
     setState(() => _resolvingPlayback = true);
     try {
-      final target = await ref.read(firaCoreProvider).resolvePlayback(item.id);
+      final target = await _resolveTargetForVersion(item, selectedVersion);
       if (!mounted) return;
       if (target == null) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -212,13 +345,42 @@ class _MediaDetailPageState extends ConsumerState<MediaDetailPage> {
     );
   }
 
-  void _openPersonDetail(
+  Future<void> _openPersonDetail(
     BuildContext context,
     MediaCreditPerson person,
     FiraMediaItem currentSummary,
-  ) {
+  ) async {
+    final core = ref.read(firaCoreProvider);
     final allLibrary =
         ref.read(libraryMediaProvider(null)).asData?.value ?? const [];
+    PersonDetailData? liveData;
+    try {
+      final resolvedId =
+          person.personId ?? await core.findPersonByName(person.name);
+      if (resolvedId != null && resolvedId > 0) {
+        final detail = await core.getPersonDetail(resolvedId);
+        if (detail != null) {
+          final parsedRoles = detail.roles.map(parsePersonRole).toSet().toList();
+          liveData = PersonDetailData(
+            name: detail.name,
+            originalName: detail.originalName ?? person.originalName,
+            avatarPath: detail.profileImagePath ?? person.avatarPath,
+            roles: parsedRoles.isEmpty ? [person.role] : parsedRoles,
+            biography: detail.biography ?? person.biography,
+            credits: [
+              for (final c in detail.credits)
+                PersonCreditEntry.fromMediaItem(
+                  c.item,
+                  role: parsePersonRole(c.role),
+                  character: c.characterName,
+                ),
+            ],
+          );
+        }
+      }
+    } catch (_) {}
+
+    if (!context.mounted) return;
     final matching = <PersonCreditEntry>[
       PersonCreditEntry.fromMediaItem(
         currentSummary,
@@ -237,17 +399,21 @@ class _MediaDetailPageState extends ConsumerState<MediaDetailPage> {
       }
     }
 
-    Navigator.of(context).push(
+    final personData =
+        liveData ??
+        PersonDetailData(
+          name: person.name,
+          originalName: person.originalName,
+          avatarPath: person.avatarPath,
+          roles: [person.role],
+          biography: person.biography,
+          credits: matching,
+        );
+
+    await Navigator.of(context).push(
       MaterialPageRoute<void>(
         builder: (_) => PersonDetailPage(
-          person: PersonDetailData(
-            name: person.name,
-            originalName: person.originalName,
-            avatarPath: person.avatarPath,
-            roles: [person.role],
-            biography: person.biography,
-            credits: matching,
-          ),
+          person: personData,
           onCreditTap: (credit) {
             final match = allLibrary
                 .where((m) => m.id == credit.itemId)
@@ -267,26 +433,44 @@ class _MediaDetailPageState extends ConsumerState<MediaDetailPage> {
     );
   }
 
-  Future<void> _markSeasonWatched(List<FiraMediaItem> seasonEpisodes) async {
+  Future<void> _markSeasonWatched(
+    int seriesId,
+    int? seasonNo,
+    List<FiraMediaItem> seasonEpisodes,
+  ) async {
     final zh = _isZh(context);
     final core = ref.read(firaCoreProvider);
-    for (final ep in seasonEpisodes) {
-      final durMs = ep.durationMs > 0 ? ep.durationMs : 1000;
-      await core.saveWatchProgress(
-        itemUid: ep.uid,
-        positionMs: durMs,
-        durationMs: durMs,
-      );
+    final updatedCount = seriesId > 0
+        ? await core.markSeriesOrSeasonWatched(
+            seriesId: seriesId,
+            seasonNo: seasonNo,
+            watched: true,
+          )
+        : 0;
+    if (updatedCount == 0) {
+      for (final ep in seasonEpisodes) {
+        final durMs = ep.durationMs > 0 ? ep.durationMs : 1000;
+        await core.saveWatchProgress(
+          itemUid: ep.uid,
+          positionMs: durMs,
+          durationMs: durMs,
+        );
+      }
     }
-    setState(() => _watchedOverride = true);
+    setState(() {
+      _watchedOverride = true;
+      for (final ep in seasonEpisodes) {
+        _locallyWatchedEpisodeIds.add(ep.id);
+      }
+    });
     ref.read(libraryRefreshTickProvider.notifier).bump();
+    ref.invalidate(mediaDetailProvider(widget.initialItem.id));
     if (!mounted) return;
+    final count = updatedCount > 0 ? updatedCount : seasonEpisodes.length;
     ScaffoldMessenger.maybeOf(context)?.showSnackBar(
       SnackBar(
         content: Text(
-          zh
-              ? '已标记本季 ${seasonEpisodes.length} 集为已观看'
-              : 'Marked ${seasonEpisodes.length} episodes as watched',
+          zh ? '已标记本季 $count 集为已观看' : 'Marked $count episodes as watched',
         ),
       ),
     );
@@ -294,11 +478,27 @@ class _MediaDetailPageState extends ConsumerState<MediaDetailPage> {
 
   List<FiraMediaItem> _resolveSimilarItems(FiraMediaItem summary) {
     if (widget.initialSimilarItems != null) return widget.initialSimilarItems!;
+    final live =
+        ref.watch(similarItemsProvider(summary.id)).asData?.value ?? const [];
+    if (live.isNotEmpty) return live;
     final all = ref.watch(libraryMediaProvider(null)).asData?.value ?? const [];
     return all
         .where((m) => m.id != summary.id && m.kind == summary.kind)
         .take(10)
         .toList(growable: false);
+  }
+
+  List<MediaCreditPerson> _resolveCredits(FiraMediaItem summary) {
+    if (widget.initialCredits.isNotEmpty) return widget.initialCredits;
+    final live =
+        ref.watch(itemCreditsProvider(summary.id)).asData?.value ?? const [];
+    return live.map(MediaCreditPerson.fromCore).toList(growable: false);
+  }
+
+  List<FiraMediaVersion> _resolveVersions(FiraMediaItem primaryPlayItem) {
+    if (widget.initialVersions != null) return widget.initialVersions!;
+    return ref.watch(itemVersionsProvider(primaryPlayItem.id)).asData?.value ??
+        const [];
   }
 
   @override
@@ -313,7 +513,36 @@ class _MediaDetailPageState extends ConsumerState<MediaDetailPage> {
     final isFavorite = _favoriteOverride ?? summary.isFavorite;
     final isWatched = _watchedOverride ?? summary.isWatched;
     final isSeries = summary.kind == 'series' || detail.episodes.isNotEmpty;
-    final groupedSeasons = _groupSeasons(detail.episodes);
+    final episodes = _locallyWatchedEpisodeIds.isEmpty
+        ? detail.episodes
+        : [
+            for (final ep in detail.episodes)
+              _locallyWatchedEpisodeIds.contains(ep.id) && !ep.isWatched
+                  ? FiraMediaItem(
+                      id: ep.id,
+                      uid: ep.uid,
+                      kind: ep.kind,
+                      title: ep.title,
+                      originalTitle: ep.originalTitle,
+                      year: ep.year,
+                      overview: ep.overview,
+                      rating: ep.rating,
+                      seasonNo: ep.seasonNo,
+                      episodeNo: ep.episodeNo,
+                      posterPath: ep.posterPath,
+                      backdropPath: ep.backdropPath,
+                      resolutionBadge: ep.resolutionBadge,
+                      hdrBadge: ep.hdrBadge,
+                      videoCodec: ep.videoCodec,
+                      durationMs: ep.durationMs,
+                      positionMs: ep.durationMs > 0 ? ep.durationMs : 1000,
+                      isWatched: true,
+                      isFavorite: ep.isFavorite,
+                      childCount: ep.childCount,
+                    )
+                  : ep,
+          ];
+    final groupedSeasons = _groupSeasons(episodes);
     final seasonKeys = _sortedSeasonKeys(groupedSeasons.keys);
     final activeSeason =
         _selectedSeason != null && groupedSeasons.containsKey(_selectedSeason)
@@ -324,6 +553,12 @@ class _MediaDetailPageState extends ConsumerState<MediaDetailPage> {
       groupedSeasons,
       seasonKeys,
     );
+    final versions = _resolveVersions(primaryPlayItem);
+    final activeVersion = versions.length > 1
+        ? versions[_selectedVersionIndex.clamp(0, versions.length - 1)]
+        : null;
+    final credits = _resolveCredits(summary);
+    final similarItems = _resolveSimilarItems(summary);
     final gutter = context.widthClass >= WindowWidthClass.expanded
         ? FiraSpacing.pageGutterDesktop
         : FiraSpacing.pageGutter;
@@ -343,9 +578,13 @@ class _MediaDetailPageState extends ConsumerState<MediaDetailPage> {
               canRevealFile: canRevealFiles,
               onBack: () => Navigator.of(context).maybePop(),
               onToggleFavorite: () => _toggleFavorite(summary, isFavorite),
-              onToggleWatched: () => _toggleWatched(summary, isWatched),
-              onPlayPrimary: () =>
-                  _playItem(primaryPlayItem, orderedEpisodes: detail.episodes),
+              onToggleWatched: () =>
+                  _toggleWatched(summary, isWatched, isSeries: isSeries),
+              onPlayPrimary: () => _playItem(
+                primaryPlayItem,
+                orderedEpisodes: episodes,
+                selectedVersion: activeVersion,
+              ),
               onAddToCollection: () =>
                   showCollectionPickerSheet(context, itemId: summary.id),
               onOfflineDownload: () async {
@@ -388,6 +627,11 @@ class _MediaDetailPageState extends ConsumerState<MediaDetailPage> {
                   setState(() => _selectedAudioIndex = i),
               onSelectSubtitleIndex: (i) =>
                   setState(() => _selectedSubtitleIndex = i),
+              versions: versions,
+              selectedVersionIndex: _selectedVersionIndex,
+              onPickVersion: versions.length > 1
+                  ? () => _showVersionPickerSheet(versions)
+                  : null,
             ),
           ),
           if (summary.overview != null && summary.overview!.trim().isNotEmpty)
@@ -407,7 +651,7 @@ class _MediaDetailPageState extends ConsumerState<MediaDetailPage> {
                 ),
               ),
             ),
-          if (widget.initialCredits.isNotEmpty)
+          if (credits.isNotEmpty)
             SliverToBoxAdapter(
               child: Padding(
                 padding: EdgeInsets.fromLTRB(
@@ -417,7 +661,7 @@ class _MediaDetailPageState extends ConsumerState<MediaDetailPage> {
                   FiraSpacing.sm,
                 ),
                 child: MediaDetailCastSection(
-                  credits: widget.initialCredits,
+                  credits: credits,
                   onPersonTap: (person) =>
                       _openPersonDetail(context, person, summary),
                 ),
@@ -442,13 +686,15 @@ class _MediaDetailPageState extends ConsumerState<MediaDetailPage> {
                       _playItem(ep, orderedEpisodes: list),
                   onMarkSeasonWatched: activeSeason != null
                       ? () => _markSeasonWatched(
+                          summary.id,
+                          activeSeason,
                           groupedSeasons[activeSeason] ?? const [],
                         )
                       : null,
                 ),
               ),
             ),
-          if (_resolveSimilarItems(summary).isNotEmpty)
+          if (similarItems.isNotEmpty)
             SliverToBoxAdapter(
               child: Padding(
                 padding: EdgeInsets.fromLTRB(
@@ -458,7 +704,7 @@ class _MediaDetailPageState extends ConsumerState<MediaDetailPage> {
                   FiraSpacing.sm,
                 ),
                 child: MediaDetailSimilarSection(
-                  items: _resolveSimilarItems(summary),
+                  items: similarItems,
                   onTapItem: (sim) => Navigator.of(context).push(
                     MaterialPageRoute<void>(
                       builder: (_) => MediaDetailPage(initialItem: sim),

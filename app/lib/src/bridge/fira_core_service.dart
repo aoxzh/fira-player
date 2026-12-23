@@ -14,6 +14,233 @@ import 'package:path_provider/path_provider.dart';
 import '../rust/api.dart' as rust_api;
 import '../rust/frb_generated.dart';
 
+/// 单影片可选多版本文件条目（如 4K Remux 与 1080p，来自 `listItemVersions`）。
+class FiraMediaVersion {
+  const FiraMediaVersion({
+    required this.itemId,
+    required this.fileId,
+    required this.sourceId,
+    required this.sourceName,
+    required this.sourceKind,
+    required this.isLocal,
+    required this.isLanDirect,
+    required this.path,
+    required this.versionLabel,
+    required this.qualityScore,
+    required this.container,
+    this.width,
+    this.height,
+    this.resolution,
+    required this.hdrType,
+    this.videoCodec,
+    required this.sizeBytes,
+    required this.durationMs,
+    this.bitrateBps,
+  });
+
+  final int itemId;
+  final int fileId;
+  final int sourceId;
+  final String sourceName;
+  final String sourceKind;
+  final bool isLocal;
+  final bool isLanDirect;
+  final String path;
+  final String versionLabel;
+  final int qualityScore;
+  final String container;
+  final int? width;
+  final int? height;
+  final String? resolution;
+  final String hdrType;
+  final String? videoCodec;
+  final int sizeBytes;
+  final int durationMs;
+  final int? bitrateBps;
+
+  factory FiraMediaVersion.fromDto(rust_api.MediaVersionDto dto) =>
+      FiraMediaVersion(
+        itemId: dto.itemId,
+        fileId: dto.fileId,
+        sourceId: dto.sourceId,
+        sourceName: dto.sourceName,
+        sourceKind: dto.sourceKind,
+        isLocal: dto.isLocal,
+        isLanDirect: dto.isLanDirect,
+        path: dto.path,
+        versionLabel: dto.versionLabel,
+        qualityScore: dto.qualityScore,
+        container: dto.container,
+        width: dto.width,
+        height: dto.height,
+        resolution: dto.resolution,
+        hdrType: dto.hdrType,
+        videoCodec: dto.videoCodec,
+        sizeBytes: dto.sizeBytes.toInt(),
+        durationMs: dto.durationMs.toInt(),
+        bitrateBps: dto.bitrateBps?.toInt(),
+      );
+}
+
+/// 影视演职员条目（来自 `listItemCredits`，LIB-08）。
+class FiraItemCredit {
+  const FiraItemCredit({
+    required this.personId,
+    required this.name,
+    this.originalName,
+    this.tmdbId,
+    this.profileImagePath,
+    required this.role,
+    this.characterName,
+    required this.position,
+  });
+
+  final int personId;
+  final String name;
+  final String? originalName;
+  final int? tmdbId;
+  final String? profileImagePath;
+  final String role;
+  final String? characterName;
+  final int position;
+
+  factory FiraItemCredit.fromDto(rust_api.ItemCreditDto dto) => FiraItemCredit(
+    personId: dto.personId,
+    name: dto.name,
+    originalName: dto.originalName,
+    tmdbId: dto.tmdbId,
+    profileImagePath: dto.profileImagePath,
+    role: dto.role,
+    characterName: dto.characterName,
+    position: dto.position,
+  );
+}
+
+/// 演职员参演作品记录（来自 `getPersonDetail`，LIB-08）。
+class FiraPersonCreditItem {
+  const FiraPersonCreditItem({
+    required this.item,
+    required this.role,
+    this.characterName,
+  });
+
+  final FiraMediaItem item;
+  final String role;
+  final String? characterName;
+
+  factory FiraPersonCreditItem.fromDto(rust_api.PersonCreditItemDto dto) =>
+      FiraPersonCreditItem(
+        item: FiraMediaItem.fromDto(dto.item),
+        role: dto.role,
+        characterName: dto.characterName,
+      );
+}
+
+/// 演职员详情及其本机片库作品列表（来自 `getPersonDetail`，LIB-08）。
+class FiraPersonDetail {
+  const FiraPersonDetail({
+    required this.id,
+    required this.name,
+    this.originalName,
+    this.tmdbId,
+    this.biography,
+    this.profileImagePath,
+    this.roles = const [],
+    this.credits = const [],
+  });
+
+  final int id;
+  final String name;
+  final String? originalName;
+  final int? tmdbId;
+  final String? biography;
+  final String? profileImagePath;
+  final List<String> roles;
+  final List<FiraPersonCreditItem> credits;
+
+  factory FiraPersonDetail.fromDto(rust_api.PersonDetailDto dto) =>
+      FiraPersonDetail(
+        id: dto.id,
+        name: dto.name,
+        originalName: dto.originalName,
+        tmdbId: dto.tmdbId,
+        biography: dto.biography,
+        profileImagePath: dto.profileImagePath,
+        roles: dto.roles,
+        credits: dto.credits.map(FiraPersonCreditItem.fromDto).toList(),
+      );
+}
+
+/// 进度条缩略图预览帧（支持 BIF JPEG 字节或 WebVTT 雪碧图裁剪坐标）。
+class FiraTrickplayFrame {
+  const FiraTrickplayFrame({
+    required this.kind,
+    required this.timestampMs,
+    this.jpegBytes,
+    this.imageUrl,
+    this.x = 0,
+    this.y = 0,
+    this.w = 0,
+    this.h = 0,
+  });
+
+  final String kind;
+  final int timestampMs;
+  final Uint8List? jpegBytes;
+  final String? imageUrl;
+  final int x;
+  final int y;
+  final int w;
+  final int h;
+
+  factory FiraTrickplayFrame.fromDto(rust_api.TrickplayFrameDto dto) =>
+      FiraTrickplayFrame(
+        kind: dto.kind,
+        timestampMs: dto.timestampMs.toInt(),
+        jpegBytes: dto.jpegBytes,
+        imageUrl: dto.imageUrl,
+        x: dto.x,
+        y: dto.y,
+        w: dto.w,
+        h: dto.h,
+      );
+}
+
+/// 持久化片头/片尾跳过区间（ENR-08）。
+class FiraIntroSegment {
+  const FiraIntroSegment({
+    required this.id,
+    required this.itemStableId,
+    required this.kind,
+    required this.startMs,
+    required this.endMs,
+    required this.source,
+    required this.confidence,
+    required this.updatedAt,
+  });
+
+  final int id;
+  final String itemStableId;
+  final String kind;
+  final int startMs;
+  final int endMs;
+  final String source;
+  final double confidence;
+  final int updatedAt;
+
+  factory FiraIntroSegment.fromDto(rust_api.IntroSegmentDto dto) =>
+      FiraIntroSegment(
+        id: dto.id,
+        itemStableId: dto.itemStableId,
+        kind: dto.kind,
+        startMs: dto.startMs.toInt(),
+        endMs: dto.endMs.toInt(),
+        source: dto.source,
+        confidence: dto.confidence,
+        updatedAt: dto.updatedAt,
+      );
+}
+
 /// 媒体源视图模型。
 class FiraSource {
   const FiraSource({
@@ -2466,6 +2693,151 @@ class FiraCoreService {
     final list = await rust_api.connectPollCommands();
     return list.map(FiraLocalCommand.fromDto).toList();
   }
+
+  /// 获取 Jellyfin 风格的「接下来看（Next Up）」下一集正片列表。
+  Future<List<FiraMediaItem>> listNextUpEpisodes({int limit = 12}) async {
+    await ensureInitialized();
+    if (!_nativeAvailable) return const [];
+    final list = await rust_api.listNextUpEpisodes(limit: limit);
+    return list.map(FiraMediaItem.fromDto).toList();
+  }
+
+  /// 获取本地相似影视推荐列表（More Like This）。
+  Future<List<FiraMediaItem>> listSimilarItems(
+    int itemId, {
+    int limit = 10,
+  }) async {
+    await ensureInitialized();
+    if (!_nativeAvailable || itemId <= 0) return const [];
+    final list = await rust_api.listSimilarItems(itemId: itemId, limit: limit);
+    return list.map(FiraMediaItem.fromDto).toList();
+  }
+
+  /// 原子批量标记整部剧集或指定季为已看/未看，返回更新的单集数量。
+  Future<int> markSeriesOrSeasonWatched({
+    required int seriesId,
+    int? seasonNo,
+    required bool watched,
+  }) async {
+    await ensureInitialized();
+    if (!_nativeAvailable || seriesId <= 0) return 0;
+    return rust_api.markSeriesOrSeasonWatched(
+      seriesId: seriesId,
+      seasonNo: seasonNo,
+      watched: watched,
+    );
+  }
+
+  /// 列出同一部影视关联的全部可用版本（多分辨率 / 本地与 NAS 副本）。
+  Future<List<FiraMediaVersion>> listItemVersions(int itemId) async {
+    await ensureInitialized();
+    if (!_nativeAvailable || itemId <= 0) return const [];
+    final list = await rust_api.listItemVersions(itemId: itemId);
+    return list.map(FiraMediaVersion.fromDto).toList();
+  }
+
+  /// 自动选择最佳播放版本。
+  Future<FiraMediaVersion?> selectBestVersion(
+    int itemId, {
+    bool preferLocal = true,
+  }) async {
+    await ensureInitialized();
+    if (!_nativeAvailable || itemId <= 0) return null;
+    final dto = await rust_api.selectBestVersion(
+      itemId: itemId,
+      preferLocal: preferLocal,
+    );
+    return dto == null ? null : FiraMediaVersion.fromDto(dto);
+  }
+
+  /// 查询指定影视的演职员列表（LIB-08）。
+  Future<List<FiraItemCredit>> listItemCredits(int itemId) async {
+    await ensureInitialized();
+    if (!_nativeAvailable || itemId <= 0) return const [];
+    final list = await rust_api.listItemCredits(itemId: itemId);
+    return list.map(FiraItemCredit.fromDto).toList();
+  }
+
+  /// 查询演职员详情及其本机片库参演作品（LIB-08）。
+  Future<FiraPersonDetail?> getPersonDetail(int personId) async {
+    await ensureInitialized();
+    if (!_nativeAvailable || personId <= 0) return null;
+    final dto = await rust_api.getPersonDetail(personId: personId);
+    return FiraPersonDetail.fromDto(dto);
+  }
+
+  /// 按姓名查找演职员主键 ID（LIB-08）。
+  Future<int?> findPersonByName(String name) async {
+    await ensureInitialized();
+    if (!_nativeAvailable || name.trim().isEmpty) return null;
+    return rust_api.findPersonByName(name: name.trim());
+  }
+
+  /// 查询进度条缩略图预览帧（支持 `.bif` JPEG 与 WebVTT 雪碧图）。
+  Future<FiraTrickplayFrame?> getTrickplayFrameForItem(
+    int itemId,
+    int positionMs,
+  ) async {
+    await ensureInitialized();
+    if (!_nativeAvailable || itemId <= 0 || positionMs < 0) return null;
+    final dto = await rust_api.getTrickplayFrameForItem(
+      itemId: itemId,
+      positionMs: BigInt.from(positionMs),
+    );
+    return dto == null ? null : FiraTrickplayFrame.fromDto(dto);
+  }
+
+  /// 查询持久化片头/片尾跳过区间（ENR-08）。
+  Future<List<FiraIntroSegment>> getIntroSegmentsForItem(int itemId) async {
+    await ensureInitialized();
+    if (!_nativeAvailable || itemId <= 0) return const [];
+    final list = await rust_api.getIntroSegmentsForItem(itemId: itemId);
+    return list.map(FiraIntroSegment.fromDto).toList();
+  }
+
+  /// 保存单集手动标记的 OP/ED 区间（ENR-08）。
+  Future<FiraIntroSegment?> saveManualIntroSegment({
+    required int itemId,
+    required String kind,
+    required int startMs,
+    required int endMs,
+  }) async {
+    await ensureInitialized();
+    if (!_nativeAvailable || itemId <= 0) return null;
+    final dto = await rust_api.saveManualIntroSegment(
+      itemId: itemId,
+      kind: kind,
+      startMs: BigInt.from(startMs),
+      endMs: BigInt.from(endMs),
+    );
+    return FiraIntroSegment.fromDto(dto);
+  }
+
+  /// 将手动标记的 OP/ED 传播应用至同剧集同季全部单集（ENR-08）。
+  Future<List<FiraIntroSegment>> applySeasonIntroSegment({
+    required int itemId,
+    required String kind,
+    required int startMs,
+    required int endMs,
+  }) async {
+    await ensureInitialized();
+    if (!_nativeAvailable || itemId <= 0) return const [];
+    final list = await rust_api.applySeasonIntroSegment(
+      itemId: itemId,
+      kind: kind,
+      startMs: BigInt.from(startMs),
+      endMs: BigInt.from(endMs),
+    );
+    return list.map(FiraIntroSegment.fromDto).toList();
+  }
+
+  /// 从 Jellyfin / Emby 媒体服务器同步跳过区间到本地库（ENR-08）。
+  Future<List<FiraIntroSegment>> syncServerIntroSegments(int itemId) async {
+    await ensureInitialized();
+    if (!_nativeAvailable || itemId <= 0) return const [];
+    final list = await rust_api.syncServerIntroSegments(itemId: itemId);
+    return list.map(FiraIntroSegment.fromDto).toList();
+  }
 }
 
 final firaCoreProvider = Provider<FiraCoreService>((ref) => FiraCoreService());
@@ -2566,6 +2938,34 @@ final continueWatchingProvider = FutureProvider<List<FiraMediaItem>>((
 ) async {
   ref.watch(libraryRefreshTickProvider);
   return ref.read(firaCoreProvider).listContinueWatching();
+});
+
+final nextUpEpisodesProvider = FutureProvider<List<FiraMediaItem>>((ref) async {
+  ref.watch(libraryRefreshTickProvider);
+  return ref.read(firaCoreProvider).listNextUpEpisodes(limit: 12);
+});
+
+final similarItemsProvider = FutureProvider.family<List<FiraMediaItem>, int>((
+  ref,
+  itemId,
+) async {
+  ref.watch(libraryRefreshTickProvider);
+  return ref.read(firaCoreProvider).listSimilarItems(itemId, limit: 10);
+});
+
+final itemVersionsProvider = FutureProvider.family<List<FiraMediaVersion>, int>(
+  (ref, itemId) async {
+    ref.watch(libraryRefreshTickProvider);
+    return ref.read(firaCoreProvider).listItemVersions(itemId);
+  },
+);
+
+final itemCreditsProvider = FutureProvider.family<List<FiraItemCredit>, int>((
+  ref,
+  itemId,
+) async {
+  ref.watch(libraryRefreshTickProvider);
+  return ref.read(firaCoreProvider).listItemCredits(itemId);
 });
 
 final libraryMediaProvider = FutureProvider.family<List<FiraMediaItem>, String?>(

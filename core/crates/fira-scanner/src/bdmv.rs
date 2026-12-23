@@ -552,9 +552,9 @@ fn parse_bdmt_thumbnail_attrs(e: &quick_xml::events::BytesStart<'_>) -> Option<B
             .unwrap_or_else(|_| attr.value.to_string());
         match k.as_str() {
             "href" => {
-                let clean = v.trim();
+                let clean = v.trim().replace('\\', "/");
                 if !clean.is_empty() {
-                    href = Some(clean.to_string());
+                    href = Some(clean);
                 }
             }
             "size" => size = parse_size_pair(&v),
@@ -1451,17 +1451,30 @@ pub fn build_bdmv_disc_menu(
     }
 }
 
-/// 异步扫描 VFS 中的蓝光原盘根目录（支持传入包含 `BDMV/` 的父目录或直接传入 `BDMV` 目录），
-/// 返回完整的 [`BdmvDiscMenu`] 模型。
-pub async fn inspect_bdmv_disc(vfs: &dyn Vfs, root: &VfsPath) -> Result<BdmvDiscMenu> {
-    let bdmv_dir = if root
-        .file_name()
-        .is_some_and(|n| n.eq_ignore_ascii_case("BDMV"))
-    {
-        root.clone()
+/// 将任意相对蓝光路径（支持 Windows `\` 与 POSIX `/`）规范化为 [`VfsPath`]。
+pub fn normalize_bdmv_rel_path(raw: &str) -> Option<VfsPath> {
+    let normalized = raw.trim().replace('\\', "/");
+    let trimmed = normalized.trim_matches('/');
+    if trimmed.is_empty() {
+        Some(VfsPath::root())
     } else {
-        root.join("BDMV")
-    };
+        VfsPath::parse(trimmed)
+    }
+}
+
+fn resolve_bdmv_dir(root: &VfsPath) -> VfsPath {
+    let parts: Vec<&str> = root.as_str().split('/').filter(|s| !s.is_empty()).collect();
+    if let Some(pos) = parts.iter().position(|p| p.eq_ignore_ascii_case("BDMV")) {
+        let joined = parts[..=pos].join("/");
+        return VfsPath::parse(&joined).unwrap_or_else(|| root.clone());
+    }
+    root.join("BDMV")
+}
+
+/// 异步扫描 VFS 中的蓝光原盘根目录（支持传入包含 `BDMV/` 的父目录、直接传入 `BDMV` 目录、
+/// 或 `BDMV/STREAM` 等子目录），返回完整的 [`BdmvDiscMenu`] 模型。
+pub async fn inspect_bdmv_disc(vfs: &dyn Vfs, root: &VfsPath) -> Result<BdmvDiscMenu> {
+    let bdmv_dir = resolve_bdmv_dir(root);
 
     let index = match read_small_file(vfs, &bdmv_dir.join("index.bdmv")).await {
         Some(bytes) => parse_index_bdmv(&bytes).ok(),
@@ -2009,5 +2022,17 @@ mod tests {
             build_synthetic_mpls(b"0200", &[("00001", 0, 45_000 * 600, false)], &[], true);
         truncated.truncate(48);
         assert!(parse_mpls("trunc.mpls", &truncated).is_err());
+    }
+
+    #[test]
+    fn normalizes_windows_backslash_bdmv_paths_and_bdmt_thumbnail_href() {
+        let p = normalize_bdmv_rel_path(r"\Movies\Disc\BDMV\STREAM\00001.m2ts").expect("path");
+        assert_eq!(p.as_str(), "Movies/Disc/BDMV/STREAM/00001.m2ts");
+        assert_eq!(resolve_bdmv_dir(&p).as_str(), "Movies/Disc/BDMV");
+        assert!(normalize_bdmv_rel_path(r"Movies\..\secret\BDMV").is_none());
+
+        let xml = r#"<disclib><di:discinfo xmlns:di="urn:BDA:bdmv;discinfo"><di:title><di:name>Demo</di:name></di:title><di:description><di:thumbnail href="META\DL\cover.jpg" size="640x360"/></di:description></di:discinfo></disclib>"#;
+        let meta = parse_bdmt_xml(xml, Some("zho")).expect("bdmt");
+        assert_eq!(meta.thumbnails[0].href, "META/DL/cover.jpg");
     }
 }

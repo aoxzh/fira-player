@@ -100,8 +100,10 @@ class HomePage extends ConsumerWidget {
   List<FiraMediaItem> _deriveNextUp(
     List<FiraMediaItem> cw,
     List<FiraMediaItem> recent,
+    List<FiraMediaItem> liveNextUp,
   ) {
     if (initialNextUp != null) return initialNextUp!;
+    if (liveNextUp.isNotEmpty) return liveNextUp;
     final cwIds = {for (final item in cw) item.id};
     return recent
         .where(
@@ -127,13 +129,17 @@ class HomePage extends ConsumerWidget {
     final cwAsync = initialContinueWatching == null
         ? ref.watch(continueWatchingProvider)
         : AsyncValue.data(initialContinueWatching!);
+    final nextUpAsync = initialNextUp == null
+        ? ref.watch(nextUpEpisodesProvider)
+        : AsyncValue.data(initialNextUp!);
     final recentAsync = initialRecent == null
         ? ref.watch(libraryMediaProvider(null))
         : AsyncValue.data(initialRecent!);
 
     final cw = cwAsync.value ?? const <FiraMediaItem>[];
+    final liveNextUp = nextUpAsync.value ?? const <FiraMediaItem>[];
     final recent = recentAsync.value ?? const <FiraMediaItem>[];
-    final nextUp = _deriveNextUp(cw, recent);
+    final nextUp = _deriveNextUp(cw, recent, liveNextUp);
     final isLoading = cwAsync.isLoading && recentAsync.isLoading;
 
     if (isLoading) {
@@ -282,7 +288,9 @@ class HomePage extends ConsumerWidget {
                     subtitleOverride: item.year != null
                         ? '${item.year}${item.childCount > 0 ? ' · ${item.childCount} EP' : ''}'
                         : null,
-                    onTap: () => _openDetail(context, ref, item),
+                    onTap: () => item.kind == 'episode'
+                        ? _playItem(context, ref, item)
+                        : _openDetail(context, ref, item),
                   );
                 },
               ),

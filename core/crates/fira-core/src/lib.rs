@@ -28,8 +28,8 @@ pub use enrich::{
     EnrichConfigStatus, EnrichRunStats, CRED_BANGUMI_TOKEN, CRED_TMDB_API_KEY,
 };
 pub use fira_enrich::{
-    BangumiWatchingAnime, ScrobbleAction, ScrobbleMediaIds, ScrobbleOutcome, TraktDeviceCode,
-    TraktDevicePollResult, TraktTokenResponse, WatchedHistoryEntry,
+    decode_subtitle_bytes, BangumiWatchingAnime, ScrobbleAction, ScrobbleMediaIds, ScrobbleOutcome,
+    TraktDeviceCode, TraktDevicePollResult, TraktTokenResponse, WatchedHistoryEntry,
 };
 pub use fira_library::{
     CachedSubtitleTranslation, CollectionSummary, CreditInput, CreditRole, DuplicateVideoEntry,
@@ -1260,7 +1260,10 @@ impl FiraCore {
         })
     }
 
-    /// 保存本地观影进度，并在条目来自 Jellyfin / Emby 媒体服务器时后台双向回写进度。
+    /// 保存本地观影进度，并在条目来自 Jellyfin / Emby / Plex 媒体服务器时后台双向回写进度。
+    ///
+    /// 防护：当播放器在首帧前关闭或出错上报 `position_ms == 0 && !is_watched` 时，
+    /// 若本机已有断点或已看状态，则既不抹除本机进度也不向远端服务器回写 0。
     pub async fn save_watch_progress(&self, progress: WatchProgress) -> Result<()> {
         let uid = progress.item_uid.clone();
         let pos_ms = progress.position_ms;
@@ -1268,7 +1271,22 @@ impl FiraCore {
         let is_watched =
             progress.is_watched || (dur_ms > 0 && (pos_ms as f64 / dur_ms as f64) >= 0.90);
 
+        let skip_remote_zero_wipe = if pos_ms == 0 && !is_watched {
+            self.library
+                .watch_progress(uid.clone())
+                .await
+                .ok()
+                .flatten()
+                .is_some_and(|existing| existing.position_ms > 0 || existing.is_watched)
+        } else {
+            false
+        };
+
         self.library.save_watch_progress(progress).await?;
+
+        if skip_remote_zero_wipe {
+            return Ok(());
+        }
 
         if let Ok(Some((source_id, remote_item_id))) =
             self.library.find_media_file_link_by_uid(uid).await
@@ -1749,6 +1767,283 @@ mod tests {
         .expect("cached webp path");
         assert!(cached.ends_with(".webp"));
         assert!(Path::new(&cached).is_file());
+
+        let _ = std::fs::remove_dir_all(&base_tmp);
+    }
+
+    #[tokio::test]
+    async fn openlist_source_end_to_end_test_browse_and_playback_via_keychain() {
+        use axum::http::{header, HeaderMap, StatusCode};
+        use axum::routing::{get, post};
+        use axum::{Json, Router};
+        use std::sync::Mutex;
+
+        struct MemCredStore(Mutex<HashMap<String, String>>);
+        impl CredentialStore for MemCredStore {
+            fn get(&self, key: &str) -> Option<String> {
+                self.0.lock().ok()?.get(key).cloned()
+            }
+            fn set(&self, key: &str, secret: &str) -> Result<()> {
+                if let Ok(mut map) = self.0.lock() {
+                    map.insert(key.to_string(), secret.to_string());
+                }
+                Ok(())
+            }
+            fn delete(&self, key: &str) -> Result<()> {
+                if let Ok(mut map) = self.0.lock() {
+                    map.remove(key);
+                }
+                Ok(())
+            }
+        }
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let raw_cdn_url = format!("http://{addr}/cdn/movie.mkv");
+
+        let app = Router::new()
+            .route(
+                "/api/auth/login",
+                post(|Json(body): Json<serde_json::Value>| async move {
+                    if body.get("username").and_then(|v| v.as_str()) == Some("alice")
+                        && body.get("password").and_then(|v| v.as_str()) == Some("topsecret")
+                    {
+                        Json(serde_json::json!({
+                            "code": 200,
+                            "message": "success",
+                            "data": { "token": "jwt-openlist-token" }
+                        }))
+                    } else {
+                        Json(serde_json::json!({
+                            "code": 401,
+                            "message": "invalid credentials",
+                            "data": null
+                        }))
+                    }
+                }),
+            )
+            .route(
+                "/api/fs/list",
+                post(|headers: HeaderMap, Json(body): Json<serde_json::Value>| async move {
+                    if headers.get(header::AUTHORIZATION).and_then(|v| v.to_str().ok())
+                        != Some("jwt-openlist-token")
+                    {
+                        return Json(serde_json::json!({ "code": 401, "message": "unauth", "data": null }));
+                    }
+                    let path = body.get("path").and_then(|v| v.as_str()).unwrap_or("/");
+                    if path == "/Movies" {
+                        Json(serde_json::json!({
+                            "code": 200,
+                            "message": "success",
+                            "data": {
+                                "content": [{
+                                    "name": "Inception.2010.mkv",
+                                    "size": 16,
+                                    "is_dir": false,
+                                    "modified": "2026-01-01T00:00:00Z"
+                                }],
+                                "total": 1
+                            }
+                        }))
+                    } else {
+                        Json(serde_json::json!({
+                            "code": 200,
+                            "message": "success",
+                            "data": {
+                                "content": [{
+                                    "name": "Movies",
+                                    "size": 0,
+                                    "is_dir": true,
+                                    "modified": "2026-01-01T00:00:00Z"
+                                }],
+                                "total": 1
+                            }
+                        }))
+                    }
+                }),
+            )
+            .route(
+                "/api/fs/get",
+                post({
+                    let cdn = raw_cdn_url.clone();
+                    move |headers: HeaderMap, Json(_body): Json<serde_json::Value>| {
+                        let cdn = cdn.clone();
+                        async move {
+                            if headers.get(header::AUTHORIZATION).and_then(|v| v.to_str().ok())
+                                != Some("jwt-openlist-token")
+                            {
+                                return Json(serde_json::json!({ "code": 401, "message": "unauth", "data": null }));
+                            }
+                            Json(serde_json::json!({
+                                "code": 200,
+                                "message": "success",
+                                "data": {
+                                    "name": "Inception.2010.mkv",
+                                    "size": 16,
+                                    "is_dir": false,
+                                    "modified": "2026-01-01T00:00:00Z",
+                                    "raw_url": cdn
+                                }
+                            }))
+                        }
+                    }
+                }),
+            )
+            .route(
+                "/cdn/movie.mkv",
+                get(|| async { (StatusCode::OK, b"OPENLIST-STREAM!".to_vec()) }),
+            );
+
+        let server = tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+
+        let base_tmp = std::env::temp_dir().join(format!(
+            "fira_core_openlist_test_{}_{}",
+            std::process::id(),
+            now_ms()
+        ));
+        let _ = std::fs::remove_dir_all(&base_tmp);
+        let creds = Arc::new(MemCredStore(Mutex::new(HashMap::new())));
+        creds.set("cred_ol_1", "topsecret").expect("set cred");
+
+        let core = FiraCore::open(base_tmp.join("data"), Some(creds))
+            .await
+            .expect("open core");
+
+        assert_eq!(SourceKind::parse("alist"), Some(SourceKind::OpenList));
+        assert_eq!(SourceKind::parse("openlist"), Some(SourceKind::OpenList));
+
+        let mut options = std::collections::BTreeMap::new();
+        options.insert("username".to_string(), "alice".to_string());
+        let cfg = SourceConfig {
+            id: None,
+            kind: SourceKind::OpenList,
+            name: "Cloud OpenList".into(),
+            addresses: vec![format!("http://{addr}")],
+            root_path: "/Movies".into(),
+            credential_ref: Some("cred_ol_1".into()),
+            options,
+            enabled: true,
+        };
+
+        // 1. test_source authenticates via keychain credentials and lists /Movies
+        core.test_source(cfg.clone(), None)
+            .await
+            .expect("test_source openlist");
+
+        // 2. add_source + browse_saved_source + resolve_remote_file_playback
+        let sid = core.add_source(cfg).await.expect("add_source openlist");
+        let listing = core
+            .browse_saved_source(sid, "Movies")
+            .await
+            .expect("browse openlist");
+        assert_eq!(listing.files.len(), 1);
+        assert_eq!(listing.files[0].name, "Inception.2010.mkv");
+
+        let target = core
+            .resolve_remote_file_playback(sid, "Movies/Inception.2010.mkv")
+            .await
+            .expect("resolve openlist playback");
+        assert!(target.via_proxy);
+        assert!(target.uri.starts_with("http://127.0.0.1:"));
+        assert!(!target.uri.contains("topsecret"));
+        assert!(!target.uri.contains("jwt-openlist-token"));
+
+        let body = reqwest::get(&target.uri)
+            .await
+            .expect("fetch proxied openlist")
+            .bytes()
+            .await
+            .expect("bytes");
+        assert_eq!(body.as_ref(), b"OPENLIST-STREAM!");
+
+        server.abort();
+        let _ = std::fs::remove_dir_all(&base_tmp);
+    }
+
+    #[tokio::test]
+    async fn save_watch_progress_zero_position_never_wipes_resume_or_watched_state() {
+        let base_tmp = std::env::temp_dir().join(format!(
+            "fira_core_progress_guard_{}_{}",
+            std::process::id(),
+            now_ms()
+        ));
+        let _ = std::fs::remove_dir_all(&base_tmp);
+        let core = FiraCore::open(base_tmp.join("data"), None)
+            .await
+            .expect("open core");
+
+        let uid = "tmdb:movie:27205".to_string();
+        // 1. Save mid-playback resume position (25 min / 2 hr)
+        core.save_watch_progress(WatchProgress {
+            item_uid: uid.clone(),
+            position_ms: 1_500_000,
+            duration_ms: 7_200_000,
+            is_watched: false,
+            play_count: 1,
+            last_played_at: 10_000,
+            ..Default::default()
+        })
+        .await
+        .expect("save resume");
+
+        // Accidental close before first frame (position_ms == 0, is_watched == false) must NOT wipe 1_500_000
+        core.save_watch_progress(WatchProgress {
+            item_uid: uid.clone(),
+            position_ms: 0,
+            duration_ms: 7_200_000,
+            is_watched: false,
+            play_count: 0,
+            last_played_at: 20_000,
+            ..Default::default()
+        })
+        .await
+        .expect("zero close");
+
+        let wp = core
+            .library()
+            .watch_progress(uid.clone())
+            .await
+            .expect("read")
+            .expect("exists");
+        assert_eq!(wp.position_ms, 1_500_000);
+        assert!(!wp.is_watched);
+        assert_eq!(wp.last_played_at, 10_000);
+
+        // 2. Finish watching (>92% auto-marks watched), then accidental 0 close must NOT clear is_watched
+        core.save_watch_progress(WatchProgress {
+            item_uid: uid.clone(),
+            position_ms: 7_000_000,
+            duration_ms: 7_200_000,
+            is_watched: false,
+            play_count: 1,
+            last_played_at: 30_000,
+            ..Default::default()
+        })
+        .await
+        .expect("save finished");
+
+        core.save_watch_progress(WatchProgress {
+            item_uid: uid.clone(),
+            position_ms: 0,
+            duration_ms: 0,
+            is_watched: false,
+            play_count: 0,
+            last_played_at: 40_000,
+            ..Default::default()
+        })
+        .await
+        .expect("zero close after watched");
+
+        let wp2 = core
+            .library()
+            .watch_progress(uid)
+            .await
+            .expect("read2")
+            .expect("exists2");
+        assert!(wp2.is_watched);
+        assert_eq!(wp2.position_ms, 7_000_000);
 
         let _ = std::fs::remove_dir_all(&base_tmp);
     }

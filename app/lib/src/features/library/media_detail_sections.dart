@@ -10,10 +10,20 @@ import 'media_detail_hero.dart';
 import 'person_detail_page.dart';
 import 'poster_card.dart';
 
+/// 将核心库演职员角色字符串映射为 [PersonRole]。
+PersonRole parsePersonRole(String raw) => switch (raw.trim().toLowerCase()) {
+  'director' => PersonRole.director,
+  'writer' || 'screenplay' || 'author' => PersonRole.writer,
+  'producer' || 'executive producer' => PersonRole.producer,
+  'actor' || 'actress' || 'cast' || 'voice' => PersonRole.actor,
+  _ => PersonRole.crew,
+};
+
 /// 详情页演职员简要条目（用于点击跳转 [PersonDetailPage]）。
 @immutable
 class MediaCreditPerson {
   const MediaCreditPerson({
+    this.personId,
     required this.name,
     this.originalName,
     this.role = PersonRole.actor,
@@ -22,12 +32,22 @@ class MediaCreditPerson {
     this.biography,
   });
 
+  final int? personId;
   final String name;
   final String? originalName;
   final PersonRole role;
   final String? character;
   final String? avatarPath;
   final String? biography;
+
+  factory MediaCreditPerson.fromCore(FiraItemCredit c) => MediaCreditPerson(
+    personId: c.personId,
+    name: c.name,
+    originalName: c.originalName,
+    role: parsePersonRole(c.role),
+    character: c.characterName,
+    avatarPath: c.profileImagePath,
+  );
 }
 
 /// 剧情简介折叠块。

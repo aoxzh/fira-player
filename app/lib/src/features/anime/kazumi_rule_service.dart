@@ -9,11 +9,12 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:path_provider/path_provider.dart';
 
+import 'kazumi_local_store.dart';
 import 'kazumi_models.dart';
 import 'kazumi_xpath.dart';
 
+export 'kazumi_local_store.dart';
 export 'kazumi_models.dart';
 
 /// Injectable HTTP fetcher signature for clean offline unit/widget testing.
@@ -24,37 +25,138 @@ typedef KazumiHttpFetcher =
       Map<String, String> headers,
     });
 
-/// Default pure-Dart HTTP fetcher using `dart:io` [HttpClient].
+/// Progress callback for multi-rule community index imports.
+typedef KazumiSyncProgressCallback = void Function(int completed, int total);
+
+/// Decodes HTTP response bytes as UTF-8, falling back cleanly to Latin-1
+/// instead of throwing [FormatException] on legacy/misconfigured servers.
+String decodeKazumiHttpBytes(List<int> bytes) {
+  try {
+    return utf8.decode(bytes);
+  } on FormatException {
+    return latin1.decode(bytes);
+  }
+}
+
+/// Resolves a single `Predidit/KazumiRules` `index.json` entry into a safe
+/// percent-encoded HTTP(S) rule URL (handles CJK names, spaces, and relative
+/// `rule_url` paths cleanly).
+String? resolveKazumiIndexEntryUrl(Uri baseUri, dynamic entry) {
+  if (entry is String) {
+    final trimmed = entry.trim();
+    if (isValidKazumiHttpUrl(trimmed)) return trimmed;
+    if (trimmed.isNotEmpty && !trimmed.contains(':')) {
+      final segs = trimmed
+          .split('/')
+          .where((s) => s.isNotEmpty)
+          .map(Uri.encodeComponent)
+          .join('/');
+      final resolved = baseUri.resolve(segs).toString();
+      return isValidKazumiHttpUrl(resolved) ? resolved : null;
+    }
+    return null;
+  }
+  if (entry is Map) {
+    final map = entry.cast<String, dynamic>();
+    final explicit =
+        (map['rule_url'] ?? map['ruleUrl'] ?? map['url'])?.toString().trim() ??
+        '';
+    if (isValidKazumiHttpUrl(explicit)) return explicit;
+    if (explicit.isNotEmpty && !explicit.contains(':')) {
+      final segs = explicit
+          .split('/')
+          .where((s) => s.isNotEmpty)
+          .map(Uri.encodeComponent)
+          .join('/');
+      final resolved = baseUri.resolve(segs).toString();
+      return isValidKazumiHttpUrl(resolved) ? resolved : null;
+    }
+    final name = map['name']?.toString().trim() ?? '';
+    if (name.isNotEmpty) {
+      final fileName = name.toLowerCase().endsWith('.json')
+          ? name
+          : '$name.json';
+      final resolved = baseUri
+          .resolve(Uri.encodeComponent(fileName))
+          .toString();
+      return isValidKazumiHttpUrl(resolved) ? resolved : null;
+    }
+  }
+  return null;
+}
+
+/// Default pure-Dart HTTP fetcher using `dart:io` [HttpClient]:
+/// - Follows 301/302/303/307/308 redirects safely (up to 5 hops).
+/// - Sends `usePost: true` search query params as `application/x-www-form-urlencoded`
+///   POST body to the queryless endpoint.
+/// - Decodes UTF-8 with graceful Latin-1 fallback.
 Future<String> defaultKazumiHttpFetch(
   String url, {
   bool usePost = false,
   Map<String, String> headers = const {},
 }) async {
-  final uri = Uri.parse(url);
-  if (uri.scheme != 'http' && uri.scheme != 'https') {
+  var currentUri = Uri.parse(url);
+  if (currentUri.scheme != 'http' && currentUri.scheme != 'https') {
     throw FormatException('Blocked non-HTTP(S) URL: $url');
   }
+  var currentPost = usePost;
   final client = HttpClient()..connectionTimeout = const Duration(seconds: 12);
   try {
-    final req = usePost ? await client.postUrl(uri) : await client.getUrl(uri);
-    headers.forEach(req.headers.set);
-    if (usePost && uri.hasQuery) {
-      req.headers.contentType = ContentType(
-        'application',
-        'x-www-form-urlencoded',
-        charset: 'utf-8',
+    for (var hop = 0; hop < 6; hop++) {
+      final postBody = (currentPost && currentUri.hasQuery)
+          ? currentUri.query
+          : null;
+      final reqUri = postBody != null
+          ? Uri(
+              scheme: currentUri.scheme,
+              userInfo: currentUri.userInfo,
+              host: currentUri.host,
+              port: currentUri.hasPort ? currentUri.port : null,
+              path: currentUri.path,
+            )
+          : currentUri;
+      final req = currentPost
+          ? await client.postUrl(reqUri)
+          : await client.getUrl(reqUri);
+      req.followRedirects = false;
+      headers.forEach(req.headers.set);
+      if (postBody != null) {
+        final bodyBytes = utf8.encode(postBody);
+        req.headers.contentType = ContentType(
+          'application',
+          'x-www-form-urlencoded',
+          charset: 'utf-8',
+        );
+        req.headers.contentLength = bodyBytes.length;
+        req.add(bodyBytes);
+      }
+      final resp = await req.close().timeout(const Duration(seconds: 15));
+      if (const {301, 302, 303, 307, 308}.contains(resp.statusCode)) {
+        final loc = resp.headers.value(HttpHeaders.locationHeader);
+        await resp.drain<void>();
+        if (loc == null || loc.trim().isEmpty) {
+          throw HttpException('Redirect without Location', uri: currentUri);
+        }
+        currentUri = currentUri.resolve(loc.trim());
+        if (currentUri.scheme != 'http' && currentUri.scheme != 'https') {
+          throw FormatException('Blocked redirect URL: $currentUri');
+        }
+        if (resp.statusCode != 307 && resp.statusCode != 308) {
+          currentPost = false;
+        }
+        continue;
+      }
+      if (resp.statusCode >= 400) {
+        await resp.drain<void>();
+        throw HttpException('HTTP ${resp.statusCode}', uri: currentUri);
+      }
+      final bytes = await resp.fold<List<int>>(
+        <int>[],
+        (acc, chunk) => acc..addAll(chunk),
       );
-      req.write(uri.query);
+      return decodeKazumiHttpBytes(bytes);
     }
-    final resp = await req.close().timeout(const Duration(seconds: 15));
-    if (resp.statusCode >= 400) {
-      throw HttpException('HTTP ${resp.statusCode}', uri: uri);
-    }
-    final bytes = await resp.fold<List<int>>(
-      <int>[],
-      (acc, chunk) => acc..addAll(chunk),
-    );
-    return utf8.decode(bytes, allowMalformed: true);
+    throw HttpException('Too many redirects', uri: currentUri);
   } finally {
     client.close(force: true);
   }
@@ -463,7 +565,10 @@ class KazumiRuleEngine {
     return null;
   }
 
-  Future<List<KazumiRuleModel>> fetchRulesFromUrl(String url) async {
+  Future<List<KazumiRuleModel>> fetchRulesFromUrl(
+    String url, {
+    KazumiSyncProgressCallback? onProgress,
+  }) async {
     if (!isValidKazumiHttpUrl(url)) {
       throw FormatException('Invalid HTTP(S) rule URL: $url');
     }
@@ -472,7 +577,9 @@ class KazumiRuleEngine {
     List<dynamic>? entries;
     if (decoded is Map<String, dynamic>) {
       if (decoded.containsKey('baseURL') && decoded.containsKey('searchURL')) {
-        return parseKazumiRulesJson(raw);
+        final rules = parseKazumiRulesJson(raw);
+        onProgress?.call(rules.length, rules.length);
+        return rules;
       }
       final nested = decoded['rules'] ?? decoded['plugins'] ?? decoded['list'];
       if (nested is List) entries = nested;
@@ -487,45 +594,27 @@ class KazumiRuleEngine {
               e.containsKey('searchURL'))
             KazumiRuleModel.fromJson(e)..validate(),
       ];
-      if (direct.isNotEmpty) return direct;
-
-      final baseUri = Uri.parse(url);
-      final candidateUrls = <String>[];
-      for (final entry in entries.take(40)) {
-        String? ruleUrl;
-        if (entry is String && isValidKazumiHttpUrl(entry)) {
-          ruleUrl = entry;
-        } else if (entry is Map<String, dynamic>) {
-          final explicit =
-              (entry['rule_url'] ?? entry['ruleUrl'] ?? entry['url'])
-                  ?.toString()
-                  .trim() ??
-              '';
-          if (isValidKazumiHttpUrl(explicit)) {
-            ruleUrl = explicit;
-          } else if (explicit.isNotEmpty && !explicit.contains(':')) {
-            ruleUrl = baseUri.resolve(explicit).toString();
-          } else {
-            final name = entry['name']?.toString().trim() ?? '';
-            if (name.isNotEmpty) {
-              ruleUrl = baseUri
-                  .resolve('${Uri.encodeComponent(name)}.json')
-                  .toString();
-            }
-          }
-        }
-        if (ruleUrl != null && isValidKazumiHttpUrl(ruleUrl)) {
-          candidateUrls.add(ruleUrl);
-        }
+      if (direct.isNotEmpty) {
+        onProgress?.call(direct.length, direct.length);
+        return direct;
       }
 
-      // Bounded concurrency (6 parallel fetches) with graceful per-rule error skipping.
+      final baseUri = Uri.parse(url);
+      final candidateUrls = <String>[
+        for (final entry in entries.take(40))
+          ?resolveKazumiIndexEntryUrl(baseUri, entry),
+      ];
+
+      // Bounded concurrency (6 parallel fetches) with live progress & graceful skip.
       final out = <KazumiRuleModel>[];
+      final total = candidateUrls.length;
+      var completed = 0;
+      onProgress?.call(0, total);
       const batchSize = 6;
-      for (var i = 0; i < candidateUrls.length; i += batchSize) {
+      for (var i = 0; i < total; i += batchSize) {
         final slice = candidateUrls.sublist(
           i,
-          (i + batchSize).clamp(0, candidateUrls.length),
+          (i + batchSize).clamp(0, total),
         );
         final results = await Future.wait(
           slice.map((ruleUrl) async {
@@ -533,6 +622,9 @@ class KazumiRuleEngine {
               return parseKazumiRulesJson(await fetcher(ruleUrl));
             } catch (_) {
               return const <KazumiRuleModel>[];
+            } finally {
+              completed++;
+              onProgress?.call(completed, total);
             }
           }),
         );
@@ -543,125 +635,6 @@ class KazumiRuleEngine {
       if (out.isNotEmpty) return out;
     }
     throw const FormatException('URL did not return valid Kazumi rules.');
-  }
-}
-
-/// Fetches Bangumi public daily airing calendar (`https://api.bgm.tv/calendar`).
-Future<List<BangumiAiringItem>> fetchBangumiCalendar({
-  KazumiHttpFetcher fetcher = defaultKazumiHttpFetch,
-}) async {
-  try {
-    final raw = await fetcher(
-      'https://api.bgm.tv/calendar',
-      headers: const {'User-Agent': 'FiraPlayer/0.1 (MPL-2.0)'},
-    );
-    final decoded = jsonDecode(raw);
-    if (decoded is! List) return const [];
-    final out = <BangumiAiringItem>[];
-    for (final day in decoded) {
-      if (day is! Map<String, dynamic>) continue;
-      final weekday = (day['weekday']?['id'] as num?)?.toInt() ?? 1;
-      final items = day['items'];
-      if (items is! List) continue;
-      for (final item in items) {
-        if (item is! Map<String, dynamic>) continue;
-        final cn = item['name_cn']?.toString().trim() ?? '';
-        final orig = item['name']?.toString().trim() ?? '';
-        final title = cn.isNotEmpty ? cn : orig;
-        if (title.isEmpty) continue;
-        final imgs = item['images'];
-        out.add(
-          BangumiAiringItem(
-            id: (item['id'] as num?)?.toInt() ?? 0,
-            title: title,
-            originalTitle: orig != title ? orig : null,
-            coverUrl: imgs is Map
-                ? (imgs['common'] ?? imgs['large'] ?? imgs['medium'])
-                      ?.toString()
-                : null,
-            score: (item['rating']?['score'] as num?)?.toDouble(),
-            weekday: weekday.clamp(1, 7),
-          ),
-        );
-      }
-    }
-    return out;
-  } catch (_) {
-    return const [];
-  }
-}
-
-/// Local JSON persistence helper under `<appSupportDir>/fira_kazumi/`.
-class KazumiLocalStore {
-  const KazumiLocalStore({this.overrideDir, this.memoryOnly = false});
-
-  final Directory? overrideDir;
-  final bool memoryOnly;
-
-  Future<File?> _file(String name) async {
-    if (memoryOnly) return null;
-    try {
-      final root = overrideDir ?? await getApplicationSupportDirectory();
-      final dir = Directory('${root.path}${Platform.pathSeparator}fira_kazumi');
-      if (!dir.existsSync()) dir.createSync(recursive: true);
-      return File('${dir.path}${Platform.pathSeparator}$name');
-    } catch (_) {
-      return null;
-    }
-  }
-
-  Future<List<KazumiRuleModel>> loadRules() async {
-    try {
-      final f = await _file('rules.json');
-      if (f == null || !f.existsSync()) return const [];
-      final decoded = jsonDecode(f.readAsStringSync());
-      if (decoded is! List) return const [];
-      return decoded
-          .whereType<Map<String, dynamic>>()
-          .map(KazumiRuleModel.fromJson)
-          .toList(growable: false);
-    } catch (_) {
-      return const [];
-    }
-  }
-
-  Future<void> saveRules(List<KazumiRuleModel> rules) async {
-    try {
-      final f = await _file('rules.json');
-      if (f == null) return;
-      f.writeAsStringSync(
-        const JsonEncoder.withIndent('  ').convert(
-          rules.map((r) => r.toJson()).toList(growable: false),
-        ),
-        flush: true,
-      );
-    } catch (_) {}
-  }
-
-  Future<List<KazumiWatchRecord>> loadHistory() async {
-    try {
-      final f = await _file('history.json');
-      if (f == null || !f.existsSync()) return const [];
-      final decoded = jsonDecode(f.readAsStringSync());
-      if (decoded is! List) return const [];
-      return decoded
-          .whereType<Map<String, dynamic>>()
-          .map(KazumiWatchRecord.fromJson)
-          .toList(growable: false);
-    } catch (_) {
-      return const [];
-    }
-  }
-
-  Future<void> saveHistory(List<KazumiWatchRecord> items) async {
-    try {
-      final f = await _file('history.json');
-      if (f == null) return;
-      f.writeAsStringSync(
-        jsonEncode(items.map((r) => r.toJson()).toList(growable: false)),
-        flush: true,
-      );
-    } catch (_) {}
   }
 }
 
@@ -688,8 +661,14 @@ class KazumiRulesNotifier extends Notifier<List<KazumiRuleModel>> {
   Future<int> importFromJsonString(String rawJson) =>
       _mergeRules(parseKazumiRulesJson(rawJson));
 
-  Future<int> importFromUrl(String url) async =>
-      _mergeRules(await ref.read(kazumiEngineProvider).fetchRulesFromUrl(url));
+  Future<int> importFromUrl(
+    String url, {
+    KazumiSyncProgressCallback? onProgress,
+  }) async => _mergeRules(
+    await ref
+        .read(kazumiEngineProvider)
+        .fetchRulesFromUrl(url, onProgress: onProgress),
+  );
 
   Future<int> addPublicDomainSample() =>
       _mergeRules([KazumiRuleModel.publicDomainSample()]);

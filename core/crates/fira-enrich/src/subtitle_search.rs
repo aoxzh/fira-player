@@ -193,13 +193,9 @@ pub struct DownloadedSubtitle {
 }
 
 impl DownloadedSubtitle {
-    /// 将字幕字节内容解码为 UTF-8 文本（自动去除 UTF-8 BOM，非法字节使用替换字符）。
+    /// 将字幕字节内容自动检测编码（UTF-8/BOM、UTF-16LE/BE、GB18030/GBK、Shift-JIS、Big5 等）并解码为 UTF-8 文本。
     pub fn to_utf8_lossy(&self) -> String {
-        let stripped = self
-            .content
-            .strip_prefix(&[0xEF, 0xBB, 0xBF])
-            .unwrap_or(&self.content);
-        String::from_utf8_lossy(stripped).into_owned()
+        crate::subtitle_translate::decode_subtitle_bytes(&self.content)
     }
 }
 

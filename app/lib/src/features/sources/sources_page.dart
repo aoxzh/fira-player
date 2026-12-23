@@ -10,6 +10,7 @@ import '../../layout/window_size.dart';
 import '../../theme/theme.dart';
 import '../../widgets/fira_mascot.dart';
 import '../../widgets/tech_badge.dart';
+import 'bluray_folder_opener.dart';
 import 'network_failover_card.dart';
 import 'network_source_dialog.dart';
 import 'remote_folder_picker.dart';
@@ -41,6 +42,13 @@ class _SourcesPageState extends ConsumerState<SourcesPage> {
     if (id != null) {
       await _scanSource(id);
     }
+  }
+
+  Future<void> _openBlurayFolder() async {
+    // ignore: deprecated_member_use
+    final folder = await FilePicker.getDirectoryPath();
+    if (folder == null || folder.trim().isEmpty || !mounted) return;
+    await openLocalBlurayFolder(context, folder);
   }
 
   Future<void> _discoverLan() async {
@@ -198,6 +206,14 @@ class _SourcesPageState extends ConsumerState<SourcesPage> {
                   onPressed: _addLocalFolder,
                   icon: const Icon(Icons.folder_open_rounded),
                   label: Text(l10n.sourcesLocalFolder),
+                ),
+                OutlinedButton.icon(
+                  key: const Key('sources_open_bluray_btn'),
+                  onPressed: _openBlurayFolder,
+                  icon: const Icon(Icons.album_outlined),
+                  label: Text(
+                    isZh ? '打开蓝光原盘 (BDMV)' : 'Open Blu-ray Folder (BDMV)',
+                  ),
                 ),
                 OutlinedButton.icon(
                   onPressed: () => _openNetworkDialog(),

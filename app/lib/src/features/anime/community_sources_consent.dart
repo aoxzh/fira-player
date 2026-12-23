@@ -70,6 +70,8 @@ class CommunitySourcesState {
     this.iptvRegion = CommunityIptvRegion.chineseFta,
     this.hydrated = false,
     this.syncing = false,
+    this.syncCompleted = 0,
+    this.syncTotal = 0,
   });
 
   final bool hasPrompted;
@@ -79,6 +81,8 @@ class CommunitySourcesState {
   final CommunityIptvRegion iptvRegion;
   final bool hydrated;
   final bool syncing;
+  final int syncCompleted;
+  final int syncTotal;
 
   bool hasPromptedFor(CommunitySourceDomain domain) => switch (domain) {
     CommunitySourceDomain.anime => hasPrompted || animePrompted,
@@ -93,6 +97,8 @@ class CommunitySourcesState {
     CommunityIptvRegion? iptvRegion,
     bool? hydrated,
     bool? syncing,
+    int? syncCompleted,
+    int? syncTotal,
   }) => CommunitySourcesState(
     hasPrompted: hasPrompted ?? this.hasPrompted,
     enabled: enabled ?? this.enabled,
@@ -101,6 +107,8 @@ class CommunitySourcesState {
     iptvRegion: iptvRegion ?? this.iptvRegion,
     hydrated: hydrated ?? this.hydrated,
     syncing: syncing ?? this.syncing,
+    syncCompleted: syncCompleted ?? this.syncCompleted,
+    syncTotal: syncTotal ?? this.syncTotal,
   );
 
   Map<String, dynamic> toJson() => {
@@ -251,11 +259,19 @@ class CommunitySourcesNotifier extends Notifier<CommunitySourcesState> {
     await ref.read(communitySourcesStoreProvider).save(next);
   }
 
-  Future<int> syncCommunityKazumiRules() async {
-    state = state.copyWith(syncing: true);
+  Future<int> syncCommunityKazumiRules({
+    KazumiSyncProgressCallback? onProgress,
+  }) async {
+    state = state.copyWith(syncing: true, syncCompleted: 0, syncTotal: 0);
     try {
       final url = ref.read(communityKazumiIndexUrlProvider);
-      return await ref.read(kazumiRulesProvider.notifier).importFromUrl(url);
+      return await ref.read(kazumiRulesProvider.notifier).importFromUrl(
+        url,
+        onProgress: (done, total) {
+          state = state.copyWith(syncCompleted: done, syncTotal: total);
+          onProgress?.call(done, total);
+        },
+      );
     } finally {
       state = state.copyWith(syncing: false);
     }
@@ -295,6 +311,8 @@ Future<bool?> showCommunitySourcesConsentDialog(
   final colors = context.firaColors;
   var selectedRegion = ref.read(communitySourcesProvider).iptvRegion;
   var syncing = false;
+  var syncDone = 0;
+  var syncTotal = 0;
   String? errorText;
 
   return showDialog<bool>(
@@ -401,7 +419,24 @@ Future<bool?> showCommunitySourcesConsentDialog(
                   ),
                   if (syncing) ...[
                     const SizedBox(height: FiraSpacing.md),
-                    const LinearProgressIndicator(),
+                    LinearProgressIndicator(
+                      value: syncTotal > 0
+                          ? (syncDone / syncTotal).clamp(0.0, 1.0)
+                          : null,
+                    ),
+                    if (syncTotal > 0) ...[
+                      const SizedBox(height: FiraSpacing.xs),
+                      Text(
+                        Localizations.localeOf(
+                          ctx,
+                        ).languageCode.startsWith('zh')
+                            ? '正在同步规则 $syncDone/$syncTotal...'
+                            : 'Syncing rules $syncDone/$syncTotal...',
+                        style: Theme.of(ctx).textTheme.bodySmall?.copyWith(
+                          color: colors.onSurfaceVariant,
+                        ),
+                      ),
+                    ],
                   ],
                   if (errorText != null) ...[
                     const SizedBox(height: FiraSpacing.sm),
@@ -434,6 +469,8 @@ Future<bool?> showCommunitySourcesConsentDialog(
                   : () async {
                       setDialogState(() {
                         syncing = true;
+                        syncDone = 0;
+                        syncTotal = 0;
                         errorText = null;
                       });
                       try {
@@ -445,7 +482,16 @@ Future<bool?> showCommunitySourcesConsentDialog(
                           domain: domain,
                         );
                         final count = domain == CommunitySourceDomain.anime
-                            ? await notifier.syncCommunityKazumiRules()
+                            ? await notifier.syncCommunityKazumiRules(
+                                onProgress: (done, total) {
+                                  if (ctx.mounted) {
+                                    setDialogState(() {
+                                      syncDone = done;
+                                      syncTotal = total;
+                                    });
+                                  }
+                                },
+                              )
                             : await notifier.syncCommunityIptvPlaylist(
                                 region: selectedRegion,
                               );
