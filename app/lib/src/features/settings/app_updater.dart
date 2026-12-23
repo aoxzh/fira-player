@@ -11,7 +11,7 @@ import 'package:flutter/services.dart'
 import 'package:path_provider/path_provider.dart';
 
 /// 当前应用版本号（与 `app/pubspec.yaml` 保持一致）。
-const String kFiraAppVersion = '0.2.0-beta.2';
+const String kFiraAppVersion = '0.2.0-beta.3';
 
 const String kFiraReleasesApiUrl =
     'https://api.github.com/repos/aoxzh/fira-player/releases?per_page=10';

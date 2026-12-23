@@ -17,39 +17,150 @@ import 'player_features.dart';
 import 'subtitle_tools.dart';
 import 'video_player_hud.dart';
 
+/// 播放器安全停播与销毁引擎适配接口（便于纯 Dart 单元测试直接验证停播/销毁顺序与防竞态守卫）。
+abstract class PlayerEngineControl {
+  Future<void> setVolume(double volume);
+  Future<void> pause();
+  Future<void> stop();
+  Future<void> dispose();
+}
+
+/// 包装真实 `media_kit` [Player] 的引擎控制适配器。
+class MediaKitPlayerControl implements PlayerEngineControl {
+  const MediaKitPlayerControl(this.player);
+  final Player player;
+
+  @override
+  Future<void> setVolume(double volume) => player.setVolume(volume);
+
+  @override
+  Future<void> pause() => player.pause();
+
+  @override
+  Future<void> stop() => player.stop();
+
+  @override
+  Future<void> dispose() => player.dispose();
+}
+
+/// 播放器防泄漏停播与销毁协调器：
+/// - 维护 `_isDisposed` 异步竞态守卫（任意 `await` 前后可检查）；
+/// - 显式退出（返回键 / Esc / PopScope / 切集）立即 0ms 静音+暂停+停止；
+/// - `dispose()` 保证优先安全停播并销毁底层 `libmpv`，任何外围清理抛错均不可阻断销毁。
+class PlayerTeardownCoordinator {
+  PlayerTeardownCoordinator(this._engine);
+
+  final PlayerEngineControl _engine;
+  bool _isDisposed = false;
+  bool _disposeScheduled = false;
+
+  bool get isDisposed => _isDisposed;
+  bool get isDisposeScheduled => _disposeScheduled;
+
+  /// 立即标记已退出并同步触发静音 → 暂停 → 停止（幂等、绝不抛异常）。
+  Future<void> stopImmediately() {
+    _isDisposed = true;
+    return _silenceAndStop();
+  }
+
+  /// 保证停止并销毁底层播放器（幂等、且会在每个步骤隔离异常）。
+  Future<void> shutdownAndDispose({
+    List<void Function()> safeCleanups = const [],
+  }) {
+    _isDisposed = true;
+    final Future<void> teardown;
+    if (!_disposeScheduled) {
+      _disposeScheduled = true;
+      teardown = _silenceStopAndDispose();
+    } else {
+      teardown = Future<void>.value();
+    }
+    for (final cleanup in safeCleanups) {
+      try {
+        cleanup();
+      } catch (_) {}
+    }
+    return teardown;
+  }
+
+  /// 在异步打开/切集等 `await` 完成后调用：若期间已退出则立即再次静音停止，防止竞态复活播放。
+  Future<bool> abortIfDisposed() async {
+    if (!_isDisposed) return false;
+    await _silenceAndStop();
+    return true;
+  }
+
+  Future<void> _silenceAndStop() async {
+    try { await _engine.setVolume(0); } catch (_) {}
+    try { await _engine.pause(); } catch (_) {}
+    try { await _engine.stop(); } catch (_) {}
+  }
+
+  Future<void> _silenceStopAndDispose() async {
+    await _silenceAndStop();
+    try { await _engine.dispose(); } catch (_) {}
+  }
+}
+
 /// 应用 libmpv 引擎配置、打开媒体并在存在外挂字幕时自动挂载首选字幕轨。
+/// 全程检查 [isDisposed] / [isMounted]，若在 `await player.open()` 期间页面退出则立即静音并停播。
 Future<void> openPlayerMediaTarget({
   required Player player,
   required FiraPlaybackTarget target,
   required PlayerEngineSettings engineSettings,
   required bool autoPlay,
   required bool Function() isMounted,
+  bool Function()? isDisposed,
+  PlayerTeardownCoordinator? teardown,
   Map<String, String>? httpHeaders,
 }) async {
-  await MpvEngineConfigurator.applySettings(player, engineSettings);
-  if (!isMounted()) return;
-  await player.open(
-    Media(
-      target.uri,
-      httpHeaders: httpHeaders,
-      start: target.resumePositionMs > 0
-          ? Duration(milliseconds: target.resumePositionMs)
-          : null,
-    ),
-    play: autoPlay,
-  );
+  bool aborted() => (isDisposed?.call() ?? false) || !isMounted();
+  if (aborted()) return;
+  try {
+    await MpvEngineConfigurator.applySettings(player, engineSettings);
+  } catch (_) {}
+  if (aborted()) {
+    await teardown?.abortIfDisposed();
+    return;
+  }
+  try {
+    await player.open(
+      Media(
+        target.uri,
+        httpHeaders: httpHeaders,
+        start: target.resumePositionMs > 0
+            ? Duration(milliseconds: target.resumePositionMs)
+            : null,
+      ),
+      play: autoPlay,
+    );
+  } catch (_) {
+    return;
+  }
+  if (aborted()) {
+    if (teardown != null) {
+      await teardown.abortIfDisposed();
+    } else {
+      try { await player.setVolume(0); } catch (_) {}
+      try { await player.pause(); } catch (_) {}
+      try { await player.stop(); } catch (_) {}
+    }
+    return;
+  }
   if (target.externalSubtitles.isNotEmpty) {
     final preferred = target.externalSubtitles.firstWhere(
       (s) => (s.language ?? '').startsWith('zh'),
       orElse: () => target.externalSubtitles.first,
     );
-    await player.setSubtitleTrack(
-      SubtitleTrack.uri(
-        preferred.uri,
-        title: preferred.title,
-        language: preferred.language,
-      ),
-    );
+    try {
+      await player.setSubtitleTrack(
+        SubtitleTrack.uri(
+          preferred.uri,
+          title: preferred.title,
+          language: preferred.language,
+        ),
+      );
+    } catch (_) {}
   }
 }
 
