@@ -385,6 +385,7 @@ jobs:
             archive: zip
             ext: ".exe"
     runs-on: ${{ matrix.os }}
+    continue-on-error: ${{ matrix.os == 'macos-latest' }}
     env:
       VERSION: ${{ needs.version.outputs.version }}
     steps:
@@ -514,12 +515,24 @@ jobs:
     name: Checksums & GitHub Release
     needs:
       - version
+      - preflight
       - android
       - windows
       - linux
       - macos
       - fira-node
-    if: startsWith(github.ref, 'refs/tags/')
+    # Publish as long as core/Android/Windows/Linux/fira-node succeed; do not let
+    # GitHub hosted macOS runner queue outages block the entire release.
+    if: >-
+      always()
+      && !cancelled()
+      && startsWith(github.ref, 'refs/tags/')
+      && needs.version.result == 'success'
+      && needs.preflight.result == 'success'
+      && needs.android.result == 'success'
+      && needs.windows.result == 'success'
+      && needs.linux.result == 'success'
+      && needs.fira-node.result == 'success'
     runs-on: ubuntu-latest
     permissions:
       contents: write
