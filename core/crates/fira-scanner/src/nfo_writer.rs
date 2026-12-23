@@ -203,7 +203,9 @@ pub fn nfo_filename_for_video(video_file_name: &str) -> String {
 /// 渲染标准 UTF-8 `.nfo` XML 文本（兼容 Kodi / Jellyfin / TinyMediaManager）。
 pub fn render_nfo(doc: &NfoDocument) -> Result<String> {
     if doc.title.trim().is_empty() {
-        return Err(FiraError::invalid("NFO document requires a non-empty title"));
+        return Err(FiraError::invalid(
+            "NFO document requires a non-empty title",
+        ));
     }
 
     let root = doc.kind.root_tag();

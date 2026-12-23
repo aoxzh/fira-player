@@ -347,7 +347,16 @@ fn upsert_person_tx(tx: &Transaction<'_>, input: &CreditInput, now: i64) -> Resu
                 profile_image_path = COALESCE(?6, profile_image_path),
                 updated_at = ?7
              WHERE id = ?8",
-            params![name, orig, norm, input.tmdb_id, bio, profile, now, person_id],
+            params![
+                name,
+                orig,
+                norm,
+                input.tmdb_id,
+                bio,
+                profile,
+                now,
+                person_id
+            ],
         )
         .db()?;
         Ok(person_id)

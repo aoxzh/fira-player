@@ -16,7 +16,7 @@ use bytes::Bytes;
 use fira_enrich::{
     compute_dandanplay_file_hash, compute_opensubtitles_hash, compute_translation_cache_key,
     opensubtitles_hash_ranges, parse_danmaku_auto, AssBilingualOptions, BilingualMode,
-    DanmakuComment, DanmakuMatchQuery, DanmakuProvider, DandanplayClient, DandanplayCredentials,
+    DandanplayClient, DandanplayCredentials, DanmakuComment, DanmakuMatchQuery, DanmakuProvider,
     DownloadedSubtitle, OpenSubtitlesClient, SubtitleDocument, SubtitleFormat, SubtitleProvider,
     SubtitleSearchQuery, SubtitleSearchResult, SubtitleTranslator, SubtitleTranslatorConfig,
     TranslationCacheKey, DANDANPLAY_HASH_WINDOW_BYTES,
@@ -32,9 +32,7 @@ use fira_scanner::nfo_writer::{
     nfo_filename_for_video, render_nfo, write_nfo_atomic, write_nfo_vfs, NfoDocument,
     NfoWriteOutcome, TVSHOW_NFO_FILENAME,
 };
-use fira_types::{
-    ChapterMark, ErrorCode, FiraError, MediaItemId, MediaKind, Result, SourceKind,
-};
+use fira_types::{ChapterMark, ErrorCode, FiraError, MediaItemId, MediaKind, Result, SourceKind};
 use fira_vfs::VfsPath;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
@@ -224,8 +222,12 @@ impl FiraCore {
             return Ok(None);
         };
 
-        let head = vfs.read_range(&vpath, head_off..(head_off + head_len)).await?;
-        let tail = vfs.read_range(&vpath, tail_off..(tail_off + tail_len)).await?;
+        let head = vfs
+            .read_range(&vpath, head_off..(head_off + head_len))
+            .await?;
+        let tail = vfs
+            .read_range(&vpath, tail_off..(tail_off + tail_len))
+            .await?;
         let hash = compute_opensubtitles_hash(file_size, &head, &tail)?;
         Ok(Some(hash))
     }
@@ -336,9 +338,10 @@ impl FiraCore {
                             }
                         }
                     } else if source.config.kind.is_filesystem() {
-                        if let (Ok(vfs), Some(vpath)) =
-                            (self.vfs_for_source(&source.config), VfsPath::parse(&sidecar_rel))
-                        {
+                        if let (Ok(vfs), Some(vpath)) = (
+                            self.vfs_for_source(&source.config),
+                            VfsPath::parse(&sidecar_rel),
+                        ) {
                             if vfs.capabilities().writable
                                 && vfs
                                     .write_atomic(&vpath, Bytes::copy_from_slice(&subtitle.content))
@@ -372,7 +375,13 @@ impl FiraCore {
         request: BilingualTranslationRequest,
     ) -> Result<BilingualTranslationOutcome> {
         let mut cfg = request.translator_config;
-        if cfg.api_key.as_deref().map(str::trim).unwrap_or("").is_empty() {
+        if cfg
+            .api_key
+            .as_deref()
+            .map(str::trim)
+            .unwrap_or("")
+            .is_empty()
+        {
             cfg.api_key = self.read_credential(CRED_AI_TRANSLATOR_API_KEY);
         }
 
@@ -547,7 +556,10 @@ impl FiraCore {
                 if let Some(base) = config.addresses.first() {
                     let full = PathBuf::from(crate::join_local_path(base, &candidate_rel));
                     if let Ok(meta) = std::fs::metadata(&full) {
-                        if meta.is_file() && meta.len() > 0 && meta.len() <= MAX_SIDECAR_DANMAKU_BYTES {
+                        if meta.is_file()
+                            && meta.len() > 0
+                            && meta.len() <= MAX_SIDECAR_DANMAKU_BYTES
+                        {
                             if let Ok(raw) = std::fs::read_to_string(&full) {
                                 return Some((ext, raw));
                             }
@@ -627,28 +639,26 @@ impl FiraCore {
         let xml = render_nfo(&doc)?;
 
         // 剧集主条目自身可能未直接挂 file_path，优先从第一集推导剧集目录
-        let (source_id, rel_path, is_series_dir) = if let (Some(sid), Some(rp)) =
-            (detail.source_id, detail.file_path.clone())
-        {
-            (sid, rp, detail.summary.kind == MediaKind::Series)
-        } else if detail.summary.kind == MediaKind::Series {
-            let first_ep = detail
-                .episodes
-                .first()
-                .ok_or_else(|| FiraError::not_found("series has no episode to locate NFO folder"))?;
-            let ep_detail = self.library.get_media_detail(first_ep.id).await?;
-            let sid = ep_detail
-                .source_id
-                .ok_or_else(|| FiraError::not_found("series episode has no linked source"))?;
-            let rp = ep_detail
-                .file_path
-                .ok_or_else(|| FiraError::not_found("series episode has no file path"))?;
-            (sid, rp, true)
-        } else {
-            return Err(FiraError::not_found(
-                "media item has no linked source file for NFO writeback",
-            ));
-        };
+        let (source_id, rel_path, is_series_dir) =
+            if let (Some(sid), Some(rp)) = (detail.source_id, detail.file_path.clone()) {
+                (sid, rp, detail.summary.kind == MediaKind::Series)
+            } else if detail.summary.kind == MediaKind::Series {
+                let first_ep = detail.episodes.first().ok_or_else(|| {
+                    FiraError::not_found("series has no episode to locate NFO folder")
+                })?;
+                let ep_detail = self.library.get_media_detail(first_ep.id).await?;
+                let sid = ep_detail
+                    .source_id
+                    .ok_or_else(|| FiraError::not_found("series episode has no linked source"))?;
+                let rp = ep_detail
+                    .file_path
+                    .ok_or_else(|| FiraError::not_found("series episode has no file path"))?;
+                (sid, rp, true)
+            } else {
+                return Err(FiraError::not_found(
+                    "media item has no linked source file for NFO writeback",
+                ));
+            };
 
         let source = self.library.get_source(source_id).await?;
         if !source.config.kind.is_filesystem() {
@@ -1176,28 +1186,29 @@ mod tests {
         let core = FiraCore::open(dir.join("data"), None).await.unwrap();
         let llm_calls = Arc::new(AtomicU32::new(0));
 
-        let app = Router::new()
-            .route(
-                "/v1/chat/completions",
-                post(
-                    |State(calls): State<Arc<AtomicU32>>,
-                     Json(body): Json<serde_json::Value>| async move {
-                        calls.fetch_add(1, Ordering::SeqCst);
-                        let content = body["messages"][1]["content"]
-                            .as_str()
-                            .unwrap_or("")
-                            .lines()
-                            .filter_map(|l| l.split_once('|'))
-                            .map(|(n, txt)| format!("{n}|译:{txt}"))
-                            .collect::<Vec<_>>()
-                            .join("\n");
-                        Json(serde_json::json!({
-                            "choices": [{ "message": { "content": content } }]
-                        }))
-                    },
-                ),
-            )
-            .with_state(llm_calls.clone());
+        let app =
+            Router::new()
+                .route(
+                    "/v1/chat/completions",
+                    post(
+                        |State(calls): State<Arc<AtomicU32>>,
+                         Json(body): Json<serde_json::Value>| async move {
+                            calls.fetch_add(1, Ordering::SeqCst);
+                            let content = body["messages"][1]["content"]
+                                .as_str()
+                                .unwrap_or("")
+                                .lines()
+                                .filter_map(|l| l.split_once('|'))
+                                .map(|(n, txt)| format!("{n}|译:{txt}"))
+                                .collect::<Vec<_>>()
+                                .join("\n");
+                            Json(serde_json::json!({
+                                "choices": [{ "message": { "content": content } }]
+                            }))
+                        },
+                    ),
+                )
+                .with_state(llm_calls.clone());
 
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
@@ -1377,7 +1388,11 @@ mod tests {
             .list_media(Some(MediaKind::Series), 10, 0)
             .await
             .unwrap();
-        let series_detail = core.library().get_media_detail(series_list[0].id).await.unwrap();
+        let series_detail = core
+            .library()
+            .get_media_detail(series_list[0].id)
+            .await
+            .unwrap();
         assert_eq!(series_detail.episodes.len(), 2);
         let ep1 = series_detail.episodes[0].id;
         let ep2 = series_detail.episodes[1].id;
@@ -1507,13 +1522,15 @@ mod tests {
             .id;
 
         // 3. 验证 TMDB & Bangumi genres/credits 解析与 FiraCore 委托查询
-        let (tmdb_genres, tmdb_credits) = parse_tmdb_detail_genres_and_credits(&serde_json::json!({
-            "genres": [{ "id": 878, "name": "Sci-Fi" }, { "id": 12, "name": "Adventure" }],
-            "credits": {
-                "cast": [{ "id": 1190668, "name": "Timothee Chalamet", "character": "Paul Atreides", "order": 0 }],
-                "crew": [{ "id": 137427, "name": "Denis Villeneuve", "job": "Director" }]
-            }
-        }));
+        let (tmdb_genres, tmdb_credits) = parse_tmdb_detail_genres_and_credits(
+            &serde_json::json!({
+                "genres": [{ "id": 878, "name": "Sci-Fi" }, { "id": 12, "name": "Adventure" }],
+                "credits": {
+                    "cast": [{ "id": 1190668, "name": "Timothee Chalamet", "character": "Paul Atreides", "order": 0 }],
+                    "crew": [{ "id": 137427, "name": "Denis Villeneuve", "job": "Director" }]
+                }
+            }),
+        );
         core.apply_enriched_genres_and_credits(dune_id, tmdb_genres, tmdb_credits)
             .await
             .unwrap();
@@ -1551,11 +1568,20 @@ mod tests {
 
         let versions = core.list_item_versions(dune_id).await.unwrap();
         assert_eq!(versions.len(), 1);
-        let best = core.select_best_version(dune_id, true).await.unwrap().unwrap();
+        let best = core
+            .select_best_version(dune_id, true)
+            .await
+            .unwrap()
+            .unwrap();
         assert!(best.is_local);
 
         // 4. 验证 Trickplay WebVTT 与 BIF 按需读取单帧
-        match core.load_trickplay_for_item(dune_id).await.unwrap().unwrap() {
+        match core
+            .load_trickplay_for_item(dune_id)
+            .await
+            .unwrap()
+            .unwrap()
+        {
             LoadedTrickplay::WebVtt { sheet, .. } => {
                 let cue = sheet.lookup_sprite_at(15_000).unwrap();
                 assert_eq!(cue.x, 320);

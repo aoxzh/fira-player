@@ -272,7 +272,9 @@ impl FiraCore {
     ) -> DownloadSource {
         if let (Some(source_id), Some(rel_path)) = (detail.source_id, detail.file_path.as_deref()) {
             if let Ok(source) = self.library.get_source(source_id).await {
-                if source.config.kind.is_filesystem() && !rel_path.to_ascii_lowercase().ends_with(".strm") {
+                if source.config.kind.is_filesystem()
+                    && !rel_path.to_ascii_lowercase().ends_with(".strm")
+                {
                     if let (Ok(vfs), Some(vpath)) = (
                         self.vfs_for_source(&source.config),
                         VfsPath::parse(rel_path),
@@ -423,7 +425,16 @@ async fn run_download_task(
 
     let res = match source {
         DownloadSource::Vfs { vfs, path } => {
-            download_vfs_resumable(&core, item_id, vfs.as_ref(), &path, &part, expected_size, cancel_rx).await
+            download_vfs_resumable(
+                &core,
+                item_id,
+                vfs.as_ref(),
+                &path,
+                &part,
+                expected_size,
+                cancel_rx,
+            )
+            .await
         }
         DownloadSource::Http { url } => {
             download_http_resumable(&core, item_id, &url, &part, expected_size, cancel_rx).await
@@ -615,7 +626,10 @@ async fn download_http_resumable(
     let resumed = existing_len > 0 && resp.status() == reqwest::StatusCode::PARTIAL_CONTENT;
     let total = if resumed {
         parse_content_range_total(resp.headers())
-            .or_else(|| resp.content_length().map(|rem| existing_len.saturating_add(rem)))
+            .or_else(|| {
+                resp.content_length()
+                    .map(|rem| existing_len.saturating_add(rem))
+            })
             .unwrap_or(expected_size)
     } else {
         resp.content_length().unwrap_or(expected_size)
@@ -841,10 +855,7 @@ async fn bundle_sidecar_subtitles(
 }
 
 fn parse_content_range_total(headers: &reqwest::header::HeaderMap) -> Option<u64> {
-    let val = headers
-        .get(reqwest::header::CONTENT_RANGE)?
-        .to_str()
-        .ok()?;
+    let val = headers.get(reqwest::header::CONTENT_RANGE)?.to_str().ok()?;
     let (_, total_str) = val.rsplit_once('/')?;
     total_str.trim().parse::<u64>().ok()
 }
@@ -888,11 +899,7 @@ mod tests {
         let src_file = media_dir.join("Blade Runner (1982) 1080p.mp4");
         std::fs::write(&src_file, &payload).unwrap();
         let sidecar_sub = media_dir.join("Blade Runner (1982) 1080p.zh.srt");
-        std::fs::write(
-            &sidecar_sub,
-            "1\n00:00:01,000 --> 00:00:03,000\n银翼杀手\n",
-        )
-        .unwrap();
+        std::fs::write(&sidecar_sub, "1\n00:00:01,000 --> 00:00:03,000\n银翼杀手\n").unwrap();
 
         let core = FiraCore::open(dir.join("data"), None).await.unwrap();
         let source_id = core

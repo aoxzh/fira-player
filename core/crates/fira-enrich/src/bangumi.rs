@@ -286,7 +286,10 @@ impl BangumiClient {
             let body: BgmEpisodesResponse = resp.json().await.map_err(|e| {
                 FiraError::new(
                     ErrorCode::Decode,
-                    format!("failed to parse Bangumi episodes response: {}", e.without_url()),
+                    format!(
+                        "failed to parse Bangumi episodes response: {}",
+                        e.without_url()
+                    ),
                 )
             })?;
             let batch_len = body.data.len();
@@ -320,10 +323,7 @@ impl BangumiClient {
                     .map(str::trim)
                     .filter(|s| !s.is_empty())
                     .map(ToString::to_string);
-                let duration_ms = ep
-                    .duration_seconds
-                    .filter(|&s| s > 0)
-                    .map(|s| s * 1000);
+                let duration_ms = ep.duration_seconds.filter(|&s| s > 0).map(|s| s * 1000);
                 all.push(crate::EpisodeMatch {
                     season_no,
                     episode_no,

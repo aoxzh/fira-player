@@ -167,11 +167,9 @@ impl Library {
     pub async fn count_cached_subtitle_translations(&self) -> Result<u64> {
         self.read(|conn| {
             let count: i64 = conn
-                .query_row(
-                    "SELECT COUNT(*) FROM subtitle_translation_cache",
-                    [],
-                    |r| r.get(0),
-                )
+                .query_row("SELECT COUNT(*) FROM subtitle_translation_cache", [], |r| {
+                    r.get(0)
+                })
                 .db()?;
             Ok(count.max(0) as u64)
         })
@@ -201,15 +199,27 @@ mod tests {
         let db_path = temp_db("pk");
         let lib = Library::open(&db_path).expect("open db");
 
-        lib.put_cached_subtitle_translation("sha256:abc", "zh-Hans", "hymt", "1\n00:00:01,000 --> 00:00:03,000\n你好\nHello\n")
-            .await
-            .expect("put hymt");
-        lib.put_cached_subtitle_translation("sha256:abc", "zh-Hans", "openai", "1\n00:00:01,000 --> 00:00:03,000\n您好\nHello\n")
-            .await
-            .expect("put openai");
+        lib.put_cached_subtitle_translation(
+            "sha256:abc",
+            "zh-Hans",
+            "hymt",
+            "1\n00:00:01,000 --> 00:00:03,000\n你好\nHello\n",
+        )
+        .await
+        .expect("put hymt");
+        lib.put_cached_subtitle_translation(
+            "sha256:abc",
+            "zh-Hans",
+            "openai",
+            "1\n00:00:01,000 --> 00:00:03,000\n您好\nHello\n",
+        )
+        .await
+        .expect("put openai");
 
         assert_eq!(
-            lib.count_cached_subtitle_translations().await.expect("count"),
+            lib.count_cached_subtitle_translations()
+                .await
+                .expect("count"),
             2
         );
 
@@ -283,7 +293,9 @@ mod tests {
             .expect("prune");
         assert_eq!(pruned, 2);
         assert_eq!(
-            lib.count_cached_subtitle_translations().await.expect("count"),
+            lib.count_cached_subtitle_translations()
+                .await
+                .expect("count"),
             2
         );
         assert!(lib

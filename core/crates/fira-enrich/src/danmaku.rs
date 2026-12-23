@@ -348,18 +348,18 @@ pub fn serialize_danmaku_json(comments: &[DanmakuComment]) -> Result<String> {
         count: items.len(),
         comments: items,
     };
-    serde_json::to_string(&envelope).map_err(|e| {
-        FiraError::internal(format!("failed to serialize danmaku JSON: {e}"))
-    })
+    serde_json::to_string(&envelope)
+        .map_err(|e| FiraError::internal(format!("failed to serialize danmaku JSON: {e}")))
 }
 
 /// 自动识别本地 `.xml` / `.json` 弹幕内容并解析。
-pub fn parse_danmaku_auto(
-    raw: &str,
-    extension_hint: Option<&str>,
-) -> Result<Vec<DanmakuComment>> {
+pub fn parse_danmaku_auto(raw: &str, extension_hint: Option<&str>) -> Result<Vec<DanmakuComment>> {
     let is_json = extension_hint
-        .map(|e| e.trim().trim_start_matches('.').eq_ignore_ascii_case("json"))
+        .map(|e| {
+            e.trim()
+                .trim_start_matches('.')
+                .eq_ignore_ascii_case("json")
+        })
         .unwrap_or(false)
         || {
             let trimmed = raw.strip_prefix('\u{FEFF}').unwrap_or(raw).trim_start();
@@ -477,7 +477,10 @@ impl DandanplayCredentials {
 
     /// 计算弹弹play OpenAPI v2 签名：`Base64(SHA256(appId + timestamp + path + appSecret))`。
     pub fn sign_request(&self, api_path: &str, timestamp_secs: u64) -> String {
-        let payload = format!("{}{}{}{}", self.app_id, timestamp_secs, api_path, self.app_secret);
+        let payload = format!(
+            "{}{}{}{}",
+            self.app_id, timestamp_secs, api_path, self.app_secret
+        );
         let digest = Sha256::digest(payload.as_bytes());
         base64::engine::general_purpose::STANDARD.encode(digest)
     }
@@ -597,10 +600,7 @@ impl DandanplayClient {
     }
 
     /// 调用 `POST /match` 按文件前 16 MiB MD5 哈希、大小与纯文件名匹配剧集。
-    pub async fn match_video(
-        &self,
-        query: &DanmakuMatchQuery,
-    ) -> Result<Vec<DanmakuEpisodeMatch>> {
+    pub async fn match_video(&self, query: &DanmakuMatchQuery) -> Result<Vec<DanmakuEpisodeMatch>> {
         if !self.enabled {
             return Ok(Vec::new());
         }
@@ -797,7 +797,10 @@ impl DandanplayClient {
             self.breaker.record_failure();
             FiraError::new(
                 ErrorCode::Network,
-                format!("failed to read Dandanplay comments body: {}", e.without_url()),
+                format!(
+                    "failed to read Dandanplay comments body: {}",
+                    e.without_url()
+                ),
             )
         })?;
 
@@ -1137,15 +1140,69 @@ impl Md5Hasher {
     ];
 
     const K: [u32; 64] = [
-        0xd76a_a478, 0xe8c7_b756, 0x2420_70db, 0xc1bd_ceee, 0xf57c_0faf, 0x4787_c62a, 0xa830_4613,
-        0xfd46_9501, 0x6980_98d8, 0x8b44_f7af, 0xffff_5bb1, 0x895c_d7be, 0x6b90_1122, 0xfd98_7193,
-        0xa679_438e, 0x49b4_0821, 0xf61e_2562, 0xc040_b340, 0x265e_5a51, 0xe9b6_c7aa, 0xd62f_105d,
-        0x0244_1453, 0xd8a1_e681, 0xe7d3_fbc8, 0x21e1_cde6, 0xc337_07d6, 0xf4d5_0d87, 0x455a_14ed,
-        0xa9e3_e905, 0xfcef_a3f8, 0x676f_02d9, 0x8d2a_4c8a, 0xfffa_3942, 0x8771_f681, 0x6d9d_6122,
-        0xfde5_380c, 0xa4be_ea44, 0x4bde_cfa9, 0xf6bb_4b60, 0xbebf_bc70, 0x289b_7ec6, 0xeaa1_27fa,
-        0xd4ef_3085, 0x0488_1d05, 0xd9d4_d039, 0xe6db_99e5, 0x1fa2_7cf8, 0xc4ac_5665, 0xf429_2244,
-        0x432a_ff97, 0xab94_23a7, 0xfc93_a039, 0x655b_59c3, 0x8f0c_cc92, 0xffef_f47d, 0x8584_5dd1,
-        0x6fa8_7e4f, 0xfe2c_e6e0, 0xa301_4314, 0x4e08_11a1, 0xf753_7e82, 0xbd3a_f235, 0x2ad7_d2bb,
+        0xd76a_a478,
+        0xe8c7_b756,
+        0x2420_70db,
+        0xc1bd_ceee,
+        0xf57c_0faf,
+        0x4787_c62a,
+        0xa830_4613,
+        0xfd46_9501,
+        0x6980_98d8,
+        0x8b44_f7af,
+        0xffff_5bb1,
+        0x895c_d7be,
+        0x6b90_1122,
+        0xfd98_7193,
+        0xa679_438e,
+        0x49b4_0821,
+        0xf61e_2562,
+        0xc040_b340,
+        0x265e_5a51,
+        0xe9b6_c7aa,
+        0xd62f_105d,
+        0x0244_1453,
+        0xd8a1_e681,
+        0xe7d3_fbc8,
+        0x21e1_cde6,
+        0xc337_07d6,
+        0xf4d5_0d87,
+        0x455a_14ed,
+        0xa9e3_e905,
+        0xfcef_a3f8,
+        0x676f_02d9,
+        0x8d2a_4c8a,
+        0xfffa_3942,
+        0x8771_f681,
+        0x6d9d_6122,
+        0xfde5_380c,
+        0xa4be_ea44,
+        0x4bde_cfa9,
+        0xf6bb_4b60,
+        0xbebf_bc70,
+        0x289b_7ec6,
+        0xeaa1_27fa,
+        0xd4ef_3085,
+        0x0488_1d05,
+        0xd9d4_d039,
+        0xe6db_99e5,
+        0x1fa2_7cf8,
+        0xc4ac_5665,
+        0xf429_2244,
+        0x432a_ff97,
+        0xab94_23a7,
+        0xfc93_a039,
+        0x655b_59c3,
+        0x8f0c_cc92,
+        0xffef_f47d,
+        0x8584_5dd1,
+        0x6fa8_7e4f,
+        0xfe2c_e6e0,
+        0xa301_4314,
+        0x4e08_11a1,
+        0xf753_7e82,
+        0xbd3a_f235,
+        0x2ad7_d2bb,
         0xeb86_d391,
     ];
 
@@ -1347,26 +1404,28 @@ mod tests {
         let app = Router::new()
             .route(
                 "/api/v2/match",
-                post(|headers: HeaderMap, Json(body): Json<serde_json::Value>| async move {
-                    // 验证凭据签名头存在且文件名已剥离路径前缀
-                    assert_eq!(
-                        headers.get("x-appid").and_then(|v| v.to_str().ok()),
-                        Some("demo-app")
-                    );
-                    assert!(headers.get("x-signature").is_some());
-                    assert_eq!(body["fileName"], "Frieren - 01.mkv");
-                    assert_eq!(body["fileHash"], "d41d8cd98f00b204e9800998ecf8427e");
-                    Json(serde_json::json!({
-                        "isMatched": true,
-                        "matches": [{
-                            "episodeId": 10001,
-                            "animeId": 500,
-                            "animeTitle": "葬送的芙莉莲",
-                            "episodeTitle": "第1话 冒险的终点",
-                            "shift": 0.5
-                        }]
-                    }))
-                }),
+                post(
+                    |headers: HeaderMap, Json(body): Json<serde_json::Value>| async move {
+                        // 验证凭据签名头存在且文件名已剥离路径前缀
+                        assert_eq!(
+                            headers.get("x-appid").and_then(|v| v.to_str().ok()),
+                            Some("demo-app")
+                        );
+                        assert!(headers.get("x-signature").is_some());
+                        assert_eq!(body["fileName"], "Frieren - 01.mkv");
+                        assert_eq!(body["fileHash"], "d41d8cd98f00b204e9800998ecf8427e");
+                        Json(serde_json::json!({
+                            "isMatched": true,
+                            "matches": [{
+                                "episodeId": 10001,
+                                "animeId": 500,
+                                "animeTitle": "葬送的芙莉莲",
+                                "episodeTitle": "第1话 冒险的终点",
+                                "shift": 0.5
+                            }]
+                        }))
+                    },
+                ),
             )
             .route(
                 "/api/v2/search/episodes",

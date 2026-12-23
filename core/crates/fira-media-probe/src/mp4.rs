@@ -380,7 +380,14 @@ fn parse_trak(trak: &[u8], index: i32) -> Option<(MediaStreamInfo, HdrFormat)> {
             b"minf" => {
                 if let Some(stbl) = find_child(payload, b"stbl") {
                     if let Some(stsd) = find_child(stbl, b"stsd") {
-                        parse_stsd(stsd, &mut codec, &mut width, &mut height, &mut channels, &mut hdr);
+                        parse_stsd(
+                            stsd,
+                            &mut codec,
+                            &mut width,
+                            &mut height,
+                            &mut channels,
+                            &mut hdr,
+                        );
                     }
                 }
             }
@@ -512,10 +519,7 @@ fn parse_stsd(
             }
         }
         // 扫描子盒中的 Dolby Vision (`dvcC`/`dvvC`) 与 `colr` (`nclx` PQ=16 / HLG=18)
-        if entry_body
-            .windows(4)
-            .any(|w| w == b"dvcC" || w == b"dvvC")
-        {
+        if entry_body.windows(4).any(|w| w == b"dvcC" || w == b"dvvC") {
             *hdr = HdrFormat::DolbyVision;
         } else if let Some(colr_hdr) = detect_colr_hdr(entry_body) {
             *hdr = colr_hdr;

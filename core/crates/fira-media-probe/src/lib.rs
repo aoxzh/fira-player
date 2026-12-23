@@ -124,7 +124,10 @@ pub(crate) fn normalize_codec_name(raw: &str) -> String {
         || up.contains("DVHE")
     {
         "hevc".to_string()
-    } else if up.contains("AVC") || up.contains("H264") || up.contains("DVA1") || up.contains("DVAV")
+    } else if up.contains("AVC")
+        || up.contains("H264")
+        || up.contains("DVA1")
+        || up.contains("DVAV")
     {
         "h264".to_string()
     } else if up.contains("AV01") || up.contains("AV1") || up.contains("DAV1") {
@@ -239,8 +242,14 @@ mod tests {
         let info = ts::parse_mpeg_ts(&head, Some(&tail), "m2ts").expect("valid ts");
         assert_eq!(info.container, "m2ts");
         assert_eq!(info.video_codec.as_deref(), Some("hevc"));
-        assert!(info.streams.iter().any(|s| s.kind == StreamKind::Video && s.codec == "hevc"));
-        assert!(info.streams.iter().any(|s| s.kind == StreamKind::Audio && s.codec == "ac3"));
+        assert!(info
+            .streams
+            .iter()
+            .any(|s| s.kind == StreamKind::Video && s.codec == "hevc"));
+        assert!(info
+            .streams
+            .iter()
+            .any(|s| s.kind == StreamKind::Audio && s.codec == "ac3"));
         assert_eq!(info.duration_ms, 120_000);
     }
 }

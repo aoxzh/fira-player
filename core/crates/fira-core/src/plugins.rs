@@ -308,20 +308,22 @@ impl FiraCore {
             .read()
             .map(|m| {
                 m.values()
-                    .filter(|loaded| match PluginManifest::parse(&loaded.raw_manifest_json) {
-                        Ok(manifest) => is_manifest_allowed_in_channel(&manifest, channel),
-                        Err(_) => match channel {
-                            DistributionChannel::OpenSource => true,
-                            DistributionChannel::AppStore => {
-                                loaded.info.runtime != "rule"
-                                    && loaded.info.kinds.iter().all(|k| {
-                                        PluginKind::parse(k).is_none_or(|pk| {
-                                            is_kind_allowed_in_channel(pk, channel)
+                    .filter(
+                        |loaded| match PluginManifest::parse(&loaded.raw_manifest_json) {
+                            Ok(manifest) => is_manifest_allowed_in_channel(&manifest, channel),
+                            Err(_) => match channel {
+                                DistributionChannel::OpenSource => true,
+                                DistributionChannel::AppStore => {
+                                    loaded.info.runtime != "rule"
+                                        && loaded.info.kinds.iter().all(|k| {
+                                            PluginKind::parse(k).is_none_or(|pk| {
+                                                is_kind_allowed_in_channel(pk, channel)
+                                            })
                                         })
-                                    })
-                            }
+                                }
+                            },
                         },
-                    })
+                    )
                     .map(|p| p.info.clone())
                     .collect()
             })

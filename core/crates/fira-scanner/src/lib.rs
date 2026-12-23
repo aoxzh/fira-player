@@ -18,10 +18,10 @@ pub use intro_detect::{
 };
 pub use nfo::{parse_nfo, NfoKind, ParsedNfo};
 pub use nfo_writer::{
-    escape_xml_attr, escape_xml_text, nfo_filename_for_video, render_episode_nfo,
-    render_movie_nfo, render_nfo, render_season_nfo, render_tvshow_nfo, write_nfo_atomic,
-    write_nfo_vfs, NfoActor, NfoArtwork, NfoDocument, NfoRating, NfoWriteOutcome,
-    MOVIE_NFO_FILENAME, SEASON_NFO_FILENAME, TVSHOW_NFO_FILENAME, XML_DECLARATION,
+    escape_xml_attr, escape_xml_text, nfo_filename_for_video, render_episode_nfo, render_movie_nfo,
+    render_nfo, render_season_nfo, render_tvshow_nfo, write_nfo_atomic, write_nfo_vfs, NfoActor,
+    NfoArtwork, NfoDocument, NfoRating, NfoWriteOutcome, MOVIE_NFO_FILENAME, SEASON_NFO_FILENAME,
+    TVSHOW_NFO_FILENAME, XML_DECLARATION,
 };
 
 use crate::filename::{parse_video_filename, ParsedFilename};

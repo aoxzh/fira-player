@@ -275,11 +275,8 @@ impl TmdbClient {
         if tv_id <= 0 {
             return Ok(Vec::new());
         }
-        let mut url = url::Url::parse(&format!(
-            "{}/tv/{tv_id}/season/{season_no}",
-            self.api_base
-        ))
-        .map_err(|e| FiraError::invalid(format!("invalid TMDB season URL: {e}")))?;
+        let mut url = url::Url::parse(&format!("{}/tv/{tv_id}/season/{season_no}", self.api_base))
+            .map_err(|e| FiraError::invalid(format!("invalid TMDB season URL: {e}")))?;
         {
             let mut pairs = url.query_pairs_mut();
             pairs.append_pair("language", "zh-CN");

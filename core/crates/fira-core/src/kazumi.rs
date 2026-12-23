@@ -537,11 +537,12 @@ fn persist_stored_rule(dir: &Path, stored: &StoredKazumiRule) -> Result<()> {
 }
 
 async fn fetch_bounded_text(client: &reqwest::Client, url: &str) -> Result<String> {
-    let resp = client
-        .get(url)
-        .send()
-        .await
-        .map_err(|e| FiraError::new(ErrorCode::Network, format!("fetch rule URL failed: {}", e.without_url())))?;
+    let resp = client.get(url).send().await.map_err(|e| {
+        FiraError::new(
+            ErrorCode::Network,
+            format!("fetch rule URL failed: {}", e.without_url()),
+        )
+    })?;
     if !resp.status().is_success() {
         return Err(FiraError::new(
             ErrorCode::Network,
@@ -550,15 +551,21 @@ async fn fetch_bounded_text(client: &reqwest::Client, url: &str) -> Result<Strin
     }
     if let Some(len) = resp.content_length() {
         if len as usize > MAX_REMOTE_RULE_BYTES {
-            return Err(FiraError::invalid("remote Kazumi rule file exceeds 4 MiB limit"));
+            return Err(FiraError::invalid(
+                "remote Kazumi rule file exceeds 4 MiB limit",
+            ));
         }
     }
-    let bytes = resp
-        .bytes()
-        .await
-        .map_err(|e| FiraError::new(ErrorCode::Network, format!("read rule body failed: {}", e.without_url())))?;
+    let bytes = resp.bytes().await.map_err(|e| {
+        FiraError::new(
+            ErrorCode::Network,
+            format!("read rule body failed: {}", e.without_url()),
+        )
+    })?;
     if bytes.len() > MAX_REMOTE_RULE_BYTES {
-        return Err(FiraError::invalid("remote Kazumi rule file exceeds 4 MiB limit"));
+        return Err(FiraError::invalid(
+            "remote Kazumi rule file exceeds 4 MiB limit",
+        ));
     }
     Ok(String::from_utf8_lossy(&bytes).into_owned())
 }

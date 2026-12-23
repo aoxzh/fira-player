@@ -228,10 +228,7 @@ impl FiraCore {
     }
 
     /// 列出同一影片跨本机 / NAS / 媒体服务器聚合的全部可用媒体版本（`SRC-09`）。
-    pub async fn list_item_versions(
-        &self,
-        item_id: MediaItemId,
-    ) -> Result<Vec<MediaVersionEntry>> {
+    pub async fn list_item_versions(&self, item_id: MediaItemId) -> Result<Vec<MediaVersionEntry>> {
         self.library.list_item_versions(item_id).await
     }
 
@@ -241,7 +238,9 @@ impl FiraCore {
         item_id: MediaItemId,
         prefer_local: bool,
     ) -> Result<Option<MediaVersionEntry>> {
-        self.library.select_best_version(item_id, prefer_local).await
+        self.library
+            .select_best_version(item_id, prefer_local)
+            .await
     }
 
     // -----------------------------------------------------------------------
@@ -1207,8 +1206,8 @@ impl FiraCore {
         let uid = progress.item_uid.clone();
         let pos_ms = progress.position_ms;
         let dur_ms = progress.duration_ms;
-        let is_watched = progress.is_watched
-            || (dur_ms > 0 && (pos_ms as f64 / dur_ms as f64) >= 0.90);
+        let is_watched =
+            progress.is_watched || (dur_ms > 0 && (pos_ms as f64 / dur_ms as f64) >= 0.90);
 
         self.library.save_watch_progress(progress).await?;
 

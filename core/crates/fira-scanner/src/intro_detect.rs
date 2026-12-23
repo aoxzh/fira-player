@@ -118,7 +118,12 @@ impl IntroSegment {
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct MediaSegmentPayload {
     /// 区间类型（如 `Intro` / `Outro` / `Recap` / `Preview` / `Commercial`）。
-    #[serde(rename = "Type", alias = "type", alias = "SegmentType", alias = "segment_type")]
+    #[serde(
+        rename = "Type",
+        alias = "type",
+        alias = "SegmentType",
+        alias = "segment_type"
+    )]
     pub segment_type: String,
     /// 起始时间（Jellyfin/Emby Ticks，10,000 ticks = 1 ms）。
     #[serde(rename = "StartTicks", alias = "start_ticks")]
@@ -199,10 +204,57 @@ fn matchers() -> &'static ChapterMatchers {
     })
 }
 
-const PREVIEW_CJK: &[&str] = &["下集预告", "下集預告", "下回预告", "下回預告", "次回予告", "次回预告", "次回預告", "预告", "預告", "予告"];
-const RECAP_CJK: &[&str] = &["前情提要", "前情回顾", "前情回顧", "上集回顾", "上集回顧", "剧情回顾", "劇情回顧", "前回のあらすじ", "あらすじ", "これまでのお話"];
-const INTRO_CJK: &[&str] = &["片头曲", "片頭曲", "片头", "片頭", "前奏", "主题曲", "主題曲", "主題歌", "オープニング", "开场", "開場"];
-const OUTRO_CJK: &[&str] = &["片尾曲", "片尾", "演职员表", "演職員表", "制作人员", "製作人員", "エンディング", "スタッフロール", "エンドロール", "クレジット", "谢幕", "謝幕"];
+const PREVIEW_CJK: &[&str] = &[
+    "下集预告",
+    "下集預告",
+    "下回预告",
+    "下回預告",
+    "次回予告",
+    "次回预告",
+    "次回預告",
+    "预告",
+    "預告",
+    "予告",
+];
+const RECAP_CJK: &[&str] = &[
+    "前情提要",
+    "前情回顾",
+    "前情回顧",
+    "上集回顾",
+    "上集回顧",
+    "剧情回顾",
+    "劇情回顧",
+    "前回のあらすじ",
+    "あらすじ",
+    "これまでのお話",
+];
+const INTRO_CJK: &[&str] = &[
+    "片头曲",
+    "片頭曲",
+    "片头",
+    "片頭",
+    "前奏",
+    "主题曲",
+    "主題曲",
+    "主題歌",
+    "オープニング",
+    "开场",
+    "開場",
+];
+const OUTRO_CJK: &[&str] = &[
+    "片尾曲",
+    "片尾",
+    "演职员表",
+    "演職員表",
+    "制作人员",
+    "製作人員",
+    "エンディング",
+    "スタッフロール",
+    "エンドロール",
+    "クレジット",
+    "谢幕",
+    "謝幕",
+];
 
 /// 根据章节标题识别其跳过区间类型（支持中/英/日多语言与 `OP`/`ED` 简写）。
 ///
@@ -253,13 +305,8 @@ pub fn detect_intro_segments(
     let mut sorted: Vec<&ChapterMark> = chapters.iter().collect();
     sorted.sort_by_key(|c| c.start_ms);
 
-    let inferred_total = total_duration_ms.max(
-        sorted
-            .iter()
-            .filter_map(|c| c.end_ms)
-            .max()
-            .unwrap_or(0),
-    );
+    let inferred_total =
+        total_duration_ms.max(sorted.iter().filter_map(|c| c.end_ms).max().unwrap_or(0));
 
     let mut resolved = Vec::with_capacity(sorted.len());
     for (idx, chapter) in sorted.iter().enumerate() {
@@ -289,7 +336,8 @@ pub fn detect_intro_segments_from_tuples(
         let Some(kind) = classify_chapter_title(title) else {
             continue;
         };
-        let Some(confidence) = evaluate_heuristics(kind, start_ms, end_ms, total_duration_ms) else {
+        let Some(confidence) = evaluate_heuristics(kind, start_ms, end_ms, total_duration_ms)
+        else {
             continue;
         };
 
@@ -303,9 +351,7 @@ pub fn detect_intro_segments_from_tuples(
 
         match best_by_kind.get(&kind) {
             Some(existing) if existing.confidence > candidate.confidence => {}
-            Some(existing)
-                if (existing.confidence - candidate.confidence).abs() < f32::EPSILON =>
-            {
+            Some(existing) if (existing.confidence - candidate.confidence).abs() < f32::EPSILON => {
                 let prefer_candidate = match kind {
                     IntroSegmentKind::Intro | IntroSegmentKind::Recap => {
                         candidate.start_ms < existing.start_ms
@@ -490,7 +536,8 @@ pub fn propagate_season_segment(
 
     let mut out = Vec::new();
     for sibling in siblings {
-        if sibling.item_stable_id == source_item_stable_id || sibling.item_stable_id.trim().is_empty()
+        if sibling.item_stable_id == source_item_stable_id
+            || sibling.item_stable_id.trim().is_empty()
         {
             continue;
         }
@@ -705,8 +752,8 @@ mod tests {
         let payloads = vec![
             MediaSegmentPayload {
                 segment_type: "Intro".into(),
-                start_ticks: Some(120_000_000),   // 12,000 ms
-                end_ticks: Some(1_020_000_000),   // 102,000 ms
+                start_ticks: Some(120_000_000), // 12,000 ms
+                end_ticks: Some(1_020_000_000), // 102,000 ms
                 ..Default::default()
             },
             MediaSegmentPayload {

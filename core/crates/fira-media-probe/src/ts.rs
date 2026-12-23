@@ -162,11 +162,7 @@ fn detect_packet_layout(buf: &[u8]) -> Option<(usize, usize)> {
     None
 }
 
-fn iter_ts_packets(
-    buf: &[u8],
-    stride: usize,
-    start_offset: usize,
-) -> impl Iterator<Item = &[u8]> {
+fn iter_ts_packets(buf: &[u8], stride: usize, start_offset: usize) -> impl Iterator<Item = &[u8]> {
     let mut pos = start_offset;
     std::iter::from_fn(move || {
         while pos + TS_PACKET_SIZE <= buf.len() {
@@ -249,9 +245,7 @@ fn classify_stream(
         StreamType::ISO_11172_AUDIO | StreamType::ISO_138183_AUDIO => {
             (Some(StreamKind::Audio), "mp3".to_string(), false)
         }
-        StreamType::ATSC_DOLBY_DIGITAL_AUDIO => {
-            (Some(StreamKind::Audio), "ac3".to_string(), false)
-        }
+        StreamType::ATSC_DOLBY_DIGITAL_AUDIO => (Some(StreamKind::Audio), "ac3".to_string(), false),
         // Blu-ray / ATSC 常见扩展流类型：
         // 0x80 LPCM, 0x82/0x85/0x86 DTS/DTS-HD, 0x83 TrueHD, 0x84/0x87 E-AC-3, 0x90 PGS 字幕
         _ => match raw {
@@ -341,8 +335,7 @@ pub(crate) mod tests {
             0x02, // table_id PMT
             0xB0, 0x17, // section_length = 23 (5 syntax + 4 hdr + 10 streams + 4 crc)
             0x00, 0x01, // program_number = 1
-            0xC1, 0x00, 0x00,
-            0xF0, 0x11, // PCR PID = 0x1011
+            0xC1, 0x00, 0x00, 0xF0, 0x11, // PCR PID = 0x1011
             0xF0, 0x00, // program_info_length = 0
             0x24, 0xF0, 0x11, 0xF0, 0x00, // HEVC video
             0x81, 0xF1, 0x00, 0xF0, 0x00, // AC-3 audio
@@ -357,7 +350,12 @@ pub(crate) mod tests {
 
         let mut tail = Vec::new();
         // End PCR = 90_000 + 120 * 90_000 = 10_890_000 (+120s)
-        tail.extend(wrap_m2ts(&make_ts_packet(0x1011, false, Some(10_890_000), &[])));
+        tail.extend(wrap_m2ts(&make_ts_packet(
+            0x1011,
+            false,
+            Some(10_890_000),
+            &[],
+        )));
         tail.extend(wrap_m2ts(&make_ts_packet(0x1011, false, None, &[])));
         tail.extend(wrap_m2ts(&make_ts_packet(0x1011, false, None, &[])));
 

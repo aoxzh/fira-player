@@ -2875,7 +2875,10 @@ pub fn search_online_subtitles(
     }
     let results = s
         .runtime
-        .block_on(s.core.search_online_subtitles(item_id.map(MediaItemId), query))
+        .block_on(
+            s.core
+                .search_online_subtitles(item_id.map(MediaItemId), query),
+        )
         .map_err(|e| e.to_string())?;
     Ok(results.into_iter().map(to_online_subtitle_dto).collect())
 }
@@ -2912,8 +2915,9 @@ pub fn translate_subtitle_bilingual(
     req: BilingualTranslationRequestDto,
 ) -> std::result::Result<BilingualTranslationResultDto, String> {
     let s = state().map_err(|e| e.to_string())?;
-    let mut cfg = fira_enrich::SubtitleTranslatorConfig::new(req.base_url, req.model, req.target_lang)
-        .with_api_key(req.api_key);
+    let mut cfg =
+        fira_enrich::SubtitleTranslatorConfig::new(req.base_url, req.model, req.target_lang)
+            .with_api_key(req.api_key);
     if let Some(batch) = req.batch_size {
         cfg = cfg.with_batching(batch as usize, req.concurrency.unwrap_or(3) as usize);
     } else if let Some(conc) = req.concurrency {
@@ -2922,10 +2926,7 @@ pub fn translate_subtitle_bilingual(
     }
     let core_req = fira_core::BilingualTranslationRequest {
         source_content: req.source_content,
-        format_hint: req
-            .format_hint
-            .as_deref()
-            .and_then(parse_subtitle_format),
+        format_hint: req.format_hint.as_deref().and_then(parse_subtitle_format),
         focus_time_ms: req.focus_time_ms,
         mode: parse_bilingual_mode(&req.mode),
         ass_options: fira_enrich::AssBilingualOptions {
@@ -2956,7 +2957,10 @@ pub fn fetch_danmaku_for_item(
     let s = state().map_err(|e| e.to_string())?;
     let fetched = s
         .runtime
-        .block_on(s.core.fetch_danmaku_for_item(MediaItemId(item_id), allow_online))
+        .block_on(
+            s.core
+                .fetch_danmaku_for_item(MediaItemId(item_id), allow_online),
+        )
         .map_err(|e| e.to_string())?;
     Ok(DanmakuFetchResultDto {
         comments: fetched
@@ -3188,7 +3192,10 @@ pub fn select_best_version(
     let s = state().map_err(|e| e.to_string())?;
     let best = s
         .runtime
-        .block_on(s.core.select_best_version(MediaItemId(item_id), prefer_local))
+        .block_on(
+            s.core
+                .select_best_version(MediaItemId(item_id), prefer_local),
+        )
         .map_err(|e| e.to_string())?;
     Ok(best.map(to_media_version_dto))
 }
@@ -3560,8 +3567,7 @@ pub fn resolve_kazumi_playback(
 
 fn to_kazumi_rule_dto(stored: fira_core::StoredKazumiRule) -> KazumiRuleDto {
     let referer = (!stored.rule.referer.trim().is_empty()).then_some(stored.rule.referer);
-    let user_agent =
-        (!stored.rule.user_agent.trim().is_empty()).then_some(stored.rule.user_agent);
+    let user_agent = (!stored.rule.user_agent.trim().is_empty()).then_some(stored.rule.user_agent);
     KazumiRuleDto {
         id: stored.id,
         enabled: stored.enabled,
@@ -3619,7 +3625,12 @@ fn from_online_subtitle_dto(dto: OnlineSubtitleResultDto) -> fira_enrich::Subtit
 }
 
 fn parse_subtitle_format(raw: &str) -> Option<fira_enrich::SubtitleFormat> {
-    match raw.trim().trim_start_matches('.').to_ascii_lowercase().as_str() {
+    match raw
+        .trim()
+        .trim_start_matches('.')
+        .to_ascii_lowercase()
+        .as_str()
+    {
         "srt" => Some(fira_enrich::SubtitleFormat::Srt),
         "vtt" | "webvtt" => Some(fira_enrich::SubtitleFormat::WebVtt),
         "ass" | "ssa" => Some(fira_enrich::SubtitleFormat::Ass),
@@ -3732,8 +3743,11 @@ mod extended_bridge_tests {
         std::fs::create_dir_all(&media_dir).expect("mkdir media");
 
         // 准备一部带 NFO 与本地侧车弹幕的测试电影
-        std::fs::write(media_dir.join("Inception (2010) 2160p HDR10.mkv"), b"dummy-mkv")
-            .expect("write mkv");
+        std::fs::write(
+            media_dir.join("Inception (2010) 2160p HDR10.mkv"),
+            b"dummy-mkv",
+        )
+        .expect("write mkv");
         std::fs::write(
             media_dir.join("Inception (2010) 2160p HDR10.xml"),
             r#"<i><d p="12.5,1,25,16777215,1700000000,0,abc,1">梦境开始</d></i>"#,
@@ -3886,7 +3900,9 @@ mod extended_bridge_tests {
 
         let deleted = kazumi_delete_rule(rule_id).expect("kazumi delete");
         assert!(deleted);
-        assert!(kazumi_list_rules().expect("kazumi list after delete").is_empty());
+        assert!(kazumi_list_rules()
+            .expect("kazumi list after delete")
+            .is_empty());
 
         let _ = std::fs::remove_dir_all(&base);
     }

@@ -31,9 +31,9 @@ pub use danmaku::{
     compute_dandanplay_file_hash, compute_dandanplay_file_hash_from_reader, parse_bilibili_xml,
     parse_bilibili_xml_with_source, parse_danmaku_auto, parse_danmaku_json,
     parse_danmaku_json_with_source, sanitize_file_basename, serialize_bilibili_xml,
-    serialize_danmaku_json, DanmakuComment, DanmakuEpisodeMatch, DanmakuMatchQuery, DanmakuMode,
-    DanmakuProvider, DandanplayClient, DandanplayCredentials, DANDANPLAY_HASH_WINDOW_BYTES,
-    DEFAULT_DANDANPLAY_API_BASE,
+    serialize_danmaku_json, DandanplayClient, DandanplayCredentials, DanmakuComment,
+    DanmakuEpisodeMatch, DanmakuMatchQuery, DanmakuMode, DanmakuProvider,
+    DANDANPLAY_HASH_WINDOW_BYTES, DEFAULT_DANDANPLAY_API_BASE,
 };
 pub use imdb::{ImdbSuggestClient, DEFAULT_IMDB_API_BASE};
 pub use itunes::{ItunesClient, DEFAULT_ITUNES_API_BASE};
@@ -705,7 +705,11 @@ impl EnrichService {
 
         // 2. Bangumi（免 Key，提供中文番剧/亚洲剧集分集标题与详细剧情 desc）
         let mut resolved_bgm_id = bangumi_id.filter(|&id| id > 0);
-        if resolved_bgm_id.is_none() && by_key.is_empty() && prefer_anime && self.inner.bangumi.is_enabled() {
+        if resolved_bgm_id.is_none()
+            && by_key.is_empty()
+            && prefer_anime
+            && self.inner.bangumi.is_enabled()
+        {
             if let Ok(hits) = self.inner.bangumi.search(series_title, true, 3).await {
                 if let Some(first) = hits.first() {
                     resolved_bgm_id = first.provider_id.parse::<i64>().ok();

@@ -501,15 +501,8 @@ async fn handle_stream(
                 .body(Body::empty())
                 .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response());
         }
-        return fetch_and_rewrite_hls(
-            client,
-            url,
-            upstream_headers,
-            &token,
-            sub_urls,
-            next_sub_id,
-        )
-        .await;
+        return fetch_and_rewrite_hls(client, url, upstream_headers, &token, sub_urls, next_sub_id)
+            .await;
     }
 
     // 上游流大小未知时退化透传（仍转发 Range 与自定义请求头）。
@@ -1005,7 +998,9 @@ fn register_hls_sub_url(
             .next()
             .and_then(|seg| seg.rsplit_once('.'))
             .map(|(_, e)| e.to_ascii_lowercase())
-            .filter(|e| !e.is_empty() && e.len() <= 6 && e.chars().all(|c| c.is_ascii_alphanumeric()))
+            .filter(|e| {
+                !e.is_empty() && e.len() <= 6 && e.chars().all(|c| c.is_ascii_alphanumeric())
+            })
             .as_deref()
             .map(|e| match e {
                 "ts" => "ts",
@@ -1276,15 +1271,12 @@ mod tests {
 
     #[tokio::test]
     async fn remote_http_stream_forwards_referer_and_user_agent_for_mp4_and_hls() {
-        let mp4_bytes: Arc<Vec<u8>> =
-            Arc::new((0..65_536u32).map(|i| (i % 199) as u8).collect());
+        let mp4_bytes: Arc<Vec<u8>> = Arc::new((0..65_536u32).map(|i| (i % 199) as u8).collect());
         let mp4_for_get = mp4_bytes.clone();
         let mp4_for_head = mp4_bytes.clone();
 
         let check_headers = |headers: &HeaderMap| -> bool {
-            headers
-                .get(header::REFERER)
-                .and_then(|v| v.to_str().ok())
+            headers.get(header::REFERER).and_then(|v| v.to_str().ok())
                 == Some("https://cdn.example.invalid/watch/1")
                 && headers
                     .get(header::USER_AGENT)
@@ -1403,10 +1395,7 @@ mod tests {
 
         // 2. HLS .m3u8 manifest rewrite + segment & key header forwarding
         let hls_proxy_url = proxy
-            .register_remote_http_stream(
-                format!("http://{addr}/hls/master.m3u8"),
-                custom_headers,
-            )
+            .register_remote_http_stream(format!("http://{addr}/hls/master.m3u8"), custom_headers)
             .await
             .expect("register hls");
         let playlist_resp = client.get(&hls_proxy_url).send().await.expect("get m3u8");
@@ -1420,6 +1409,9 @@ mod tests {
         let seg_url = format!("http://{}{seg_line}", proxy.local_addr());
         let seg_resp = client.get(&seg_url).send().await.expect("get seg");
         assert_eq!(seg_resp.status(), StatusCode::OK);
-        assert_eq!(seg_resp.bytes().await.unwrap().as_ref(), b"TS-SEGMENT-PAYLOAD");
+        assert_eq!(
+            seg_resp.bytes().await.unwrap().as_ref(),
+            b"TS-SEGMENT-PAYLOAD"
+        );
     }
 }

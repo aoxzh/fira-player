@@ -47,7 +47,10 @@ impl BifHeader {
             ));
         }
         if bytes[..8] != BIF_MAGIC {
-            return Err(FiraError::new(ErrorCode::Decode, "bif: invalid magic bytes"));
+            return Err(FiraError::new(
+                ErrorCode::Decode,
+                "bif: invalid magic bytes",
+            ));
         }
 
         let version = read_u32_le(bytes, 8)?;
@@ -118,7 +121,10 @@ impl BifIndex {
         let header = BifHeader::parse(bytes)?;
         let index_range = header.index_byte_range();
         let required = usize::try_from(index_range.end).map_err(|_| {
-            FiraError::new(ErrorCode::Decode, "bif: index size overflows platform usize")
+            FiraError::new(
+                ErrorCode::Decode,
+                "bif: index size overflows platform usize",
+            )
         })?;
         if bytes.len() < required {
             return Err(FiraError::new(
@@ -200,7 +206,9 @@ impl BifIndex {
         if self.frames.is_empty() {
             return None;
         }
-        let pos = self.frames.partition_point(|f| f.timestamp_ms <= timestamp_ms);
+        let pos = self
+            .frames
+            .partition_point(|f| f.timestamp_ms <= timestamp_ms);
         let idx = pos.saturating_sub(1);
         self.frames.get(idx)
     }

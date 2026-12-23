@@ -201,8 +201,7 @@ impl Library {
                 Some(cur) => {
                     let cur_key = (source_priority(&cur.source), cur.updated_at);
                     let new_key = (source_priority(&seg.source), seg.updated_at);
-                    if new_key > cur_key
-                        || (new_key == cur_key && seg.confidence > cur.confidence)
+                    if new_key > cur_key || (new_key == cur_key && seg.confidence > cur.confidence)
                     {
                         chosen.insert(seg.kind, seg);
                     }

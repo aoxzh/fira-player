@@ -208,8 +208,8 @@ impl TvMazeClient {
         let mut out = Vec::with_capacity(payload.len());
         let mut special_counter = 0u32;
         for ep in payload {
-            let is_special = ep.ep_type.as_deref().is_some_and(|t| t != "regular")
-                || ep.number.is_none();
+            let is_special =
+                ep.ep_type.as_deref().is_some_and(|t| t != "regular") || ep.number.is_none();
             let (season_no, episode_no) = if is_special {
                 special_counter += 1;
                 (0u32, ep.number.unwrap_or(special_counter))
@@ -405,7 +405,10 @@ mod tests {
             eps[0].overview.as_deref(),
             Some("Walter White receives a grim diagnosis and turns to cooking meth.")
         );
-        assert_eq!(eps[0].still_url.as_deref(), Some("https://static.tvmaze.com/ep1.jpg"));
+        assert_eq!(
+            eps[0].still_url.as_deref(),
+            Some("https://static.tvmaze.com/ep1.jpg")
+        );
         assert_eq!(eps[0].duration_ms, Some(58 * 60_000));
     }
 }

@@ -726,10 +726,7 @@ pub async fn jellyfin_fetch_media_segments(
         return Ok(normalize_media_segments(&payloads, source_name));
     }
 
-    if !matches!(
-        std_resp.status().as_u16(),
-        404 | 405 | 501
-    ) {
+    if !matches!(std_resp.status().as_u16(), 404 | 405 | 501) {
         return Err(status_err("jellyfin media segments", std_resp.status()));
     }
 
@@ -766,9 +763,7 @@ pub async fn jellyfin_fetch_media_segments(
     Ok(Vec::new())
 }
 
-fn parse_media_segment_payloads(
-    raw: &str,
-) -> Vec<fira_scanner::intro_detect::MediaSegmentPayload> {
+fn parse_media_segment_payloads(raw: &str) -> Vec<fira_scanner::intro_detect::MediaSegmentPayload> {
     use fira_scanner::intro_detect::{MediaSegmentPayload, MediaSegmentsResponse};
     if let Ok(wrapped) = serde_json::from_str::<MediaSegmentsResponse>(raw) {
         if !wrapped.items.is_empty() {
@@ -778,9 +773,7 @@ fn parse_media_segment_payloads(
     serde_json::from_str::<Vec<MediaSegmentPayload>>(raw).unwrap_or_default()
 }
 
-fn parse_intro_skipper_fallback(
-    raw: &str,
-) -> Vec<fira_scanner::intro_detect::MediaSegmentPayload> {
+fn parse_intro_skipper_fallback(raw: &str) -> Vec<fira_scanner::intro_detect::MediaSegmentPayload> {
     use fira_scanner::intro_detect::MediaSegmentPayload;
     let Ok(val) = serde_json::from_str::<serde_json::Value>(raw) else {
         return Vec::new();
@@ -1567,8 +1560,8 @@ pub async fn plex_report_progress(
         return Err(status_err("plex timeline", resp.status()));
     }
 
-    let should_scrobble = is_watched
-        || (duration_ms > 0 && (position_ms as f64 / duration_ms as f64) >= 0.90);
+    let should_scrobble =
+        is_watched || (duration_ms > 0 && (position_ms as f64 / duration_ms as f64) >= 0.90);
     if should_scrobble {
         let mut scrobble_url = reqwest::Url::parse(&format!("{}/:/scrobble", client.base_url))
             .map_err(|e| FiraError::invalid(format!("invalid server url: {e}")))?;
@@ -2231,7 +2224,9 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(hls.mode, StreamDeliveryMode::HlsTranscode);
-        assert!(hls.url.ends_with("/videos/item1/master.m3u8?PlaySessionId=sess-123"));
+        assert!(hls
+            .url
+            .ends_with("/videos/item1/master.m3u8?PlaySessionId=sess-123"));
         assert_eq!(hls.container, "m3u8");
 
         // 4. Plex timeline + >=90% scrobble

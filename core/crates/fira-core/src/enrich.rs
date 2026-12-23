@@ -254,7 +254,10 @@ impl FiraCore {
         // 若所有分集均已有剧情简介且均有剧照，则跳过重复联网请求
         let needs_ep_enrich = detail.episodes.iter().any(|ep| {
             ep.overview.as_deref().is_none_or(|s| s.trim().is_empty())
-                || ep.backdrop_path.as_deref().is_none_or(|s| s.trim().is_empty())
+                || ep
+                    .backdrop_path
+                    .as_deref()
+                    .is_none_or(|s| s.trim().is_empty())
         });
         if !needs_ep_enrich {
             return Ok(0);
@@ -443,9 +446,13 @@ impl FiraCore {
                     .map(|s| s.trim().to_string())
                     .filter(|s| !s.is_empty())
                 {
-                    if let Ok((g, c)) =
-                        fetch_tmdb_genres_and_credits(DEFAULT_TMDB_API_BASE, &key, kind, provider_id)
-                            .await
+                    if let Ok((g, c)) = fetch_tmdb_genres_and_credits(
+                        DEFAULT_TMDB_API_BASE,
+                        &key,
+                        kind,
+                        provider_id,
+                    )
+                    .await
                     {
                         genres = g;
                         credits = c;
@@ -636,7 +643,10 @@ pub fn parse_bangumi_subject_genres_and_credits(
             .unwrap_or_default();
         let role = if relation.contains("导演") || relation.contains("监督") {
             CreditRole::Director
-        } else if relation.contains("脚本") || relation.contains("系列构成") || relation.contains("原作") {
+        } else if relation.contains("脚本")
+            || relation.contains("系列构成")
+            || relation.contains("原作")
+        {
             CreditRole::Writer
         } else if relation.contains("动画制作") || relation.contains("制作") {
             CreditRole::Studio
@@ -666,7 +676,11 @@ async fn fetch_tmdb_genres_and_credits(
     kind: MediaKind,
     tmdb_id: &str,
 ) -> Result<(Vec<String>, Vec<CreditInput>)> {
-    let seg = if kind == MediaKind::Series { "tv" } else { "movie" };
+    let seg = if kind == MediaKind::Series {
+        "tv"
+    } else {
+        "movie"
+    };
     let client = reqwest::Client::builder()
         .user_agent(fira_enrich::BANGUMI_USER_AGENT)
         .timeout(Duration::from_secs(6))
@@ -717,7 +731,10 @@ async fn fetch_bangumi_genres_and_credits(
         .build()
         .map_err(|e| FiraError::internal(format!("bangumi detail client: {e}")))?;
 
-    let subj_url = format!("{}/v0/subjects/{subject_id}", api_base.trim_end_matches('/'));
+    let subj_url = format!(
+        "{}/v0/subjects/{subject_id}",
+        api_base.trim_end_matches('/')
+    );
     let mut req = client.get(&subj_url);
     if let Some(t) = token {
         req = req.bearer_auth(t);
@@ -746,7 +763,10 @@ async fn fetch_bangumi_genres_and_credits(
         preq = preq.bearer_auth(t);
     }
     let persons = match preq.send().await {
-        Ok(pr) if pr.status().is_success() => pr.json::<Vec<serde_json::Value>>().await.unwrap_or_default(),
+        Ok(pr) if pr.status().is_success() => pr
+            .json::<Vec<serde_json::Value>>()
+            .await
+            .unwrap_or_default(),
         _ => Vec::new(),
     };
     Ok(parse_bangumi_subject_genres_and_credits(&subject, &persons))

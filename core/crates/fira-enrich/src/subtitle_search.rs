@@ -789,7 +789,10 @@ impl OpenSubtitlesClient {
             let mut guard = self.last_request.lock().await;
             let now = Instant::now();
             let wait = guard
-                .and_then(|prev| self.min_interval.checked_sub(now.saturating_duration_since(prev)))
+                .and_then(|prev| {
+                    self.min_interval
+                        .checked_sub(now.saturating_duration_since(prev))
+                })
                 .unwrap_or(Duration::ZERO);
             *guard = Some(now + wait);
             wait
@@ -911,11 +914,7 @@ fn sort_subtitle_results(results: &mut [SubtitleSearchResult]) {
         b.moviehash_match
             .cmp(&a.moviehash_match)
             .then_with(|| b.from_trusted.cmp(&a.from_trusted))
-            .then_with(|| {
-                b.rating
-                    .unwrap_or(0.0)
-                    .total_cmp(&a.rating.unwrap_or(0.0))
-            })
+            .then_with(|| b.rating.unwrap_or(0.0).total_cmp(&a.rating.unwrap_or(0.0)))
             .then_with(|| b.download_count.cmp(&a.download_count))
             .then_with(|| a.id.cmp(&b.id))
     });
@@ -1005,7 +1004,10 @@ fn os_entry_to_result(entry: OsSubtitleEntry) -> Option<SubtitleSearchResult> {
         file_name,
         language,
         format,
-        rating: entry.attributes.ratings.filter(|r| r.is_finite() && *r > 0.0),
+        rating: entry
+            .attributes
+            .ratings
+            .filter(|r| r.is_finite() && *r > 0.0),
         download_count: entry.attributes.download_count,
         hearing_impaired: entry.attributes.hearing_impaired.unwrap_or(false),
         release,

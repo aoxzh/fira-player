@@ -10,7 +10,7 @@
 use fira_types::{ErrorCode, FiraError, Result};
 use quick_xml::events::Event;
 use quick_xml::Reader;
-use reqwest::header::{CONTENT_TYPE, HeaderValue};
+use reqwest::header::{HeaderValue, CONTENT_TYPE};
 use std::time::Duration;
 use url::Url;
 
@@ -103,22 +103,24 @@ impl DlnaBrowserClient {
 
     /// 拉取并解析 UPnP 设备描述 XML（例如 SSDP `LOCATION` 指向的 `desc.xml`）。
     pub async fn fetch_device_description(&self, description_url: &str) -> Result<DlnaMediaServer> {
-        let resp = self
-            .client
-            .get(description_url)
-            .send()
-            .await
-            .map_err(|e| FiraError::new(ErrorCode::Network, format!("dlna: fetch description failed: {e}")))?;
+        let resp = self.client.get(description_url).send().await.map_err(|e| {
+            FiraError::new(
+                ErrorCode::Network,
+                format!("dlna: fetch description failed: {e}"),
+            )
+        })?;
         if !resp.status().is_success() {
-            return Err(FiraError::new(ErrorCode::Network, format!(
-                "dlna: device description HTTP {}",
-                resp.status()
-            )));
+            return Err(FiraError::new(
+                ErrorCode::Network,
+                format!("dlna: device description HTTP {}", resp.status()),
+            ));
         }
-        let body = resp
-            .text()
-            .await
-            .map_err(|e| FiraError::new(ErrorCode::Network, format!("dlna: read description body failed: {e}")))?;
+        let body = resp.text().await.map_err(|e| {
+            FiraError::new(
+                ErrorCode::Network,
+                format!("dlna: read description body failed: {e}"),
+            )
+        })?;
         parse_device_description_xml(description_url, &body)
     }
 
@@ -145,19 +147,29 @@ impl DlnaBrowserClient {
             .body(envelope)
             .send()
             .await
-            .map_err(|e| FiraError::new(ErrorCode::Network, format!("dlna: browse SOAP request failed: {e}")))?;
+            .map_err(|e| {
+                FiraError::new(
+                    ErrorCode::Network,
+                    format!("dlna: browse SOAP request failed: {e}"),
+                )
+            })?;
 
         let status = resp.status();
-        let body = resp
-            .text()
-            .await
-            .map_err(|e| FiraError::new(ErrorCode::Network, format!("dlna: read browse response failed: {e}")))?;
+        let body = resp.text().await.map_err(|e| {
+            FiraError::new(
+                ErrorCode::Network,
+                format!("dlna: read browse response failed: {e}"),
+            )
+        })?;
 
         if !status.is_success() {
-            return Err(FiraError::new(ErrorCode::Network, format!(
-                "dlna: browse SOAP HTTP {status}: {}",
-                body.chars().take(240).collect::<String>()
-            )));
+            return Err(FiraError::new(
+                ErrorCode::Network,
+                format!(
+                    "dlna: browse SOAP HTTP {status}: {}",
+                    body.chars().take(240).collect::<String>()
+                ),
+            ));
         }
 
         extract_browse_response(&body)
@@ -351,9 +363,10 @@ pub fn extract_browse_response(soap_xml: &str) -> Result<DlnaBrowsePage> {
     }
 
     if let Some(fault) = fault_string {
-        return Err(FiraError::new(ErrorCode::Network, format!(
-            "dlna: SOAP Browse fault: {fault}"
-        )));
+        return Err(FiraError::new(
+            ErrorCode::Network,
+            format!("dlna: SOAP Browse fault: {fault}"),
+        ));
     }
 
     let items = match result_xml {
@@ -479,8 +492,7 @@ pub fn parse_didl_lite_xml(didl_xml: &str) -> Result<Vec<DlnaBrowseItem>> {
                                 mime_type = extract_mime_from_protocol_info(&v);
                                 let up = v.to_ascii_uppercase();
                                 is_transcoded = up.contains("DLNA.ORG_CI=1");
-                                is_thumbnail =
-                                    up.contains("JPEG_TN") || up.contains("PNG_TN");
+                                is_thumbnail = up.contains("JPEG_TN") || up.contains("PNG_TN");
                             }
                             "size" => size_bytes = v.parse::<u64>().ok(),
                             "duration" => duration_ms = parse_dlna_duration_ms(&v),
@@ -553,9 +565,8 @@ pub fn parse_didl_lite_xml(didl_xml: &str) -> Result<Vec<DlnaBrowseItem>> {
                                         })
                                         .map(|r| r.url.clone());
                                 }
-                                if let Some(best) = current_res_list
-                                    .iter()
-                                    .max_by_key(|r| r.video_rank())
+                                if let Some(best) =
+                                    current_res_list.iter().max_by_key(|r| r.video_rank())
                                 {
                                     item.stream_url = Some(best.url.clone());
                                     item.mime_type = best.mime_type.clone();

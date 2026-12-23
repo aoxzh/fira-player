@@ -47,7 +47,12 @@ impl SubtitleFormat {
     /// 根据文件内容与可选扩展名提示自动检测字幕格式。
     pub fn detect(raw: &str, extension_hint: Option<&str>) -> Self {
         if let Some(ext) = extension_hint {
-            match ext.trim().trim_start_matches('.').to_ascii_lowercase().as_str() {
+            match ext
+                .trim()
+                .trim_start_matches('.')
+                .to_ascii_lowercase()
+                .as_str()
+            {
                 "ass" | "ssa" => return Self::Ass,
                 "vtt" => return Self::WebVtt,
                 "srt" => return Self::Srt,
@@ -550,8 +555,7 @@ pub fn render_bilingual_ass(
                     .unwrap_or("");
                 tr_cursor += 1;
 
-                let rendered_text =
-                    merge_ass_bilingual(&ev.raw_text, translated, mode, options);
+                let rendered_text = merge_ass_bilingual(&ev.raw_text, translated, mode, options);
                 out_lines.push(format_ass_dialogue_line(ev, &rendered_text));
             }
         }
@@ -721,11 +725,7 @@ pub fn compute_translation_cache_key(
 ) -> TranslationCacheKey {
     let source_hash = compute_subtitle_source_hash(source_content);
     let norm_lang = target_lang.trim().to_ascii_lowercase();
-    let norm_provider = format!(
-        "{}:{}",
-        provider.trim().to_ascii_lowercase(),
-        mode.as_str()
-    );
+    let norm_provider = format!("{}:{}", provider.trim().to_ascii_lowercase(), mode.as_str());
 
     let mut composite_hasher = Sha256::new();
     composite_hasher.update(source_hash.as_bytes());
@@ -898,7 +898,9 @@ impl SubtitleTranslator {
             .pool_max_idle_per_host(config.concurrency.clamp(1, 16))
             .build()
             .map_err(|e| {
-                FiraError::internal(format!("failed to build subtitle translator HTTP client: {e}"))
+                FiraError::internal(format!(
+                    "failed to build subtitle translator HTTP client: {e}"
+                ))
             })?;
         Self::with_client(config, client)
     }
@@ -1310,12 +1312,7 @@ fn parse_ass_dialogue_line(
 }
 
 fn format_ass_dialogue_line(ev: &AssDialogueEvent, text: &str) -> String {
-    format!(
-        "{}: {},{}",
-        ev.descriptor,
-        ev.prefix_fields.join(","),
-        text
-    )
+    format!("{}: {},{}", ev.descriptor, ev.prefix_fields.join(","), text)
 }
 
 fn detect_ass_drawing_mode(tag_block: &str) -> Option<bool> {
@@ -1460,7 +1457,8 @@ mod tests {
             &opts,
         );
         assert!(rendered.contains("[V4+ Styles]\nFormat: Name, Fontname, Fontsize"));
-        assert!(rendered.contains("Comment: 0,0:00:00.00,0:00:01.00,Default,,0,0,0,,Keep comment untouched"));
+        assert!(rendered
+            .contains("Comment: 0,0:00:00.00,0:00:01.00,Default,,0,0,0,,Keep comment untouched"));
         assert!(rendered.contains(
             "Dialogue: 0,0:00:02.00,0:00:05.50,Default,Hero,0,0,0,,{\\an8\\pos(960,80)}你好，世界！\\N我们出发吧\\N{\\rSecondary}Hello, {\\i1}world{\\i0}!\\NLet's go"
         ));
@@ -1558,13 +1556,10 @@ mod tests {
             let _ = axum::serve(listener, app).await;
         });
 
-        let cfg = SubtitleTranslatorConfig::new(
-            format!("http://{addr}/v1"),
-            "hy-mt1.5-1.8b",
-            "简体中文",
-        )
-        .with_api_key(Some("secret-key".to_string()))
-        .with_batching(2, 1);
+        let cfg =
+            SubtitleTranslatorConfig::new(format!("http://{addr}/v1"), "hy-mt1.5-1.8b", "简体中文")
+                .with_api_key(Some("secret-key".to_string()))
+                .with_batching(2, 1);
 
         // Debug 脱敏检查
         let dbg_text = format!("{cfg:?}");
@@ -1593,9 +1588,7 @@ mod tests {
 
         assert_eq!(
             out,
-            vec![
-                "[ZH]Cue0", "[ZH]Cue1", "[ZH]Cue2", "[ZH]Cue3", "[ZH]Cue4", "[ZH]Cue5"
-            ]
+            vec!["[ZH]Cue0", "[ZH]Cue1", "[ZH]Cue2", "[ZH]Cue3", "[ZH]Cue4", "[ZH]Cue5"]
         );
         assert_eq!(callback_ranges, vec![2..4, 4..6, 0..2]);
         assert_eq!(

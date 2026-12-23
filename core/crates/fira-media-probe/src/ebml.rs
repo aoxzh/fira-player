@@ -189,8 +189,7 @@ fn scan_header_has_dolby_vision(buf: &[u8]) -> bool {
 }
 
 fn find_cluster_offset(buf: &[u8]) -> Option<usize> {
-    buf.windows(4)
-        .position(|w| w == [0x1F, 0x43, 0xB6, 0x75])
+    buf.windows(4).position(|w| w == [0x1F, 0x43, 0xB6, 0x75])
 }
 
 /// 容错 EBML 头部扫描器：在网络分片截断或非严格 MKV 文件上兜底解析 Info / Tracks / Chapters。

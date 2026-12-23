@@ -6,7 +6,7 @@
 # Build from the repository root:
 #   docker build -f docker/Dockerfile -t fira-node:latest .
 
-FROM rust:1.86-slim-bookworm AS builder
+FROM rust:1-slim-bookworm AS builder
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
       build-essential \

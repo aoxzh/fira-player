@@ -449,13 +449,21 @@ impl Library {
     }
 
     /// 读取指定剧集已绑定的 TMDB / Bangumi 外部 ID。
-    pub async fn get_series_provider_ids(&self, series_id: MediaItemId) -> Result<SeriesProviderIds> {
+    pub async fn get_series_provider_ids(
+        &self,
+        series_id: MediaItemId,
+    ) -> Result<SeriesProviderIds> {
         self.read(move |conn| {
             let row = conn
                 .query_row(
                     "SELECT tmdb_id, bangumi_id FROM media_item WHERE id = ?1",
                     params![series_id.0],
-                    |r| Ok(SeriesProviderIds { tmdb_id: r.get(0)?, bangumi_id: r.get(1)? }),
+                    |r| {
+                        Ok(SeriesProviderIds {
+                            tmdb_id: r.get(0)?,
+                            bangumi_id: r.get(1)?,
+                        })
+                    },
                 )
                 .optional()
                 .db()?;
