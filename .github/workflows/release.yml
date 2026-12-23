@@ -579,16 +579,11 @@ jobs:
             os: ubuntu-24.04-arm
             archive: tar.gz
             ext: ""
-          - label: macos-arm64
-            os: macos-latest
-            archive: tar.gz
-            ext: ""
           - label: windows-x64
             os: windows-latest
             archive: zip
             ext: ".exe"
     runs-on: ${{ matrix.os }}
-    continue-on-error: ${{ matrix.os == 'macos-latest' }}
     env:
       VERSION: ${{ needs.version.outputs.version }}
     steps:
@@ -647,9 +642,49 @@ jobs:
             dist/*.zip
           if-no-files-found: error
 
+  fira-node-macos:
+    name: fira-node Binary (macos-arm64)
+    needs: [version, preflight]
+    runs-on: macos-latest
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: core/bins/fira-node
+          prefix-key: fira-node-macos-arm64
+
+      - name: Build fira-node release binary
+        run: cargo build --release --manifest-path core/bins/fira-node/Cargo.toml
+
+      - name: Package fira-node (macOS)
+        run: |
+          set -euo pipefail
+          mkdir -p dist stage
+          cp "core/bins/fira-node/target/release/fira-node" stage/fira-node
+          if command -v strip >/dev/null 2>&1; then
+            strip stage/fira-node || true
+          fi
+          cp LICENSE stage/LICENSE
+          tar -czf "dist/fira-node-${VERSION}-macos-arm64.tar.gz" -C stage fira-node LICENSE
+
+      - name: Upload fira-node macOS artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: fira-node-macos-arm64
+          path: dist/*.tar.gz
+          if-no-files-found: error
+
   docker-fira-node:
     name: Docker fira-node (ghcr amd64/arm64)
-    needs: [version, fira-node]
+    needs: [version, preflight, fira-node]
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -724,8 +759,9 @@ jobs:
       - linux
       - macos
       - fira-node
+      - fira-node-macos
     # Publish as long as core/Android/Windows/Linux/fira-node succeed; do not let
-    # GitHub hosted macOS runner queue outages block the entire release.
+    # GitHub hosted macOS runner queue outages block Docker pushes or GitHub Releases.
     if: >-
       always()
       && !cancelled()
@@ -784,6 +820,11 @@ jobs:
             required+=(
               "fira-player-${VERSION}-macos-arm64.dmg"
               "fira-player-${VERSION}-macos-arm64.tar.gz"
+            )
+          fi
+          if [ "${{ needs.fira-node-macos.result }}" = "success" ]; then
+            required+=(
+              "fira-node-${VERSION}-macos-arm64.tar.gz"
             )
           fi
           for f in "${required[@]}"; do
