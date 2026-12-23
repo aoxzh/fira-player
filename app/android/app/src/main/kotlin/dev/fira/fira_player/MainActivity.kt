@@ -15,7 +15,10 @@ import java.io.File
 class MainActivity : FlutterActivity() {
     companion object {
         private const val UPDATER_CHANNEL = "dev.fira.player/updater"
+        private const val SNIFFER_CHANNEL = "dev.fira.player/sniffer"
     }
+
+    private var webViewSniffer: WebViewSniffer? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         // Register JavaVM and applicationContext for Rust JNI (CredentialCipher & ndk-context)
@@ -92,5 +95,65 @@ class MainActivity : FlutterActivity() {
                 else -> result.notImplemented()
             }
         }
+
+        val sniffer = WebViewSniffer(this).also { webViewSniffer = it }
+        MethodChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
+            SNIFFER_CHANNEL,
+        ).setMethodCallHandler { call, result ->
+            when (call.method) {
+                "sniffVideoUrl" -> {
+                    val url = call.argument<String>("url")?.trim()
+                    if (url.isNullOrEmpty() ||
+                        (!url.startsWith("http://") && !url.startsWith("https://"))
+                    ) {
+                        result.error("INVALID_URL", "Valid http(s) URL is required", null)
+                        return@setMethodCallHandler
+                    }
+                    val userAgent = call.argument<String>("userAgent")
+                    val referer = call.argument<String>("referer")
+                    val adBlocker = call.argument<Boolean>("adBlocker") ?: true
+                    val timeoutMs = (call.argument<Number>("timeoutMs")?.toLong()) ?: 15_000L
+
+                    sniffer.sniff(
+                        url = url,
+                        userAgent = userAgent,
+                        referer = referer,
+                        adBlocker = adBlocker,
+                        timeoutMs = timeoutMs,
+                    ) { streamUrl, error ->
+                        if (streamUrl != null) {
+                            result.success(
+                                mapOf(
+                                    "streamUrl" to streamUrl,
+                                    "usedNativeWebView" to true,
+                                ),
+                            )
+                        } else {
+                            result.success(
+                                mapOf(
+                                    "streamUrl" to null,
+                                    "error" to (error ?: "NO_STREAM_FOUND"),
+                                    "usedNativeWebView" to true,
+                                ),
+                            )
+                        }
+                    }
+                }
+
+                "cancelSniff" -> {
+                    sniffer.cancel()
+                    result.success(true)
+                }
+
+                else -> result.notImplemented()
+            }
+        }
+    }
+
+    override fun onDestroy() {
+        webViewSniffer?.cancel()
+        webViewSniffer = null
+        super.onDestroy()
     }
 }

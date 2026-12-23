@@ -8,7 +8,7 @@ import 'frb_generated.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
 // These functions are ignored because they are not marked as `pub`: `build_temp_source_config`, `cast_kind_str`, `from_cast_device_dto`, `from_library_filter_dto`, `from_media_ref_dto`, `from_online_subtitle_dto`, `parse_bilingual_mode`, `parse_cast_kind`, `parse_control`, `parse_distribution_channel`, `parse_player_state`, `parse_subtitle_format`, `player_state_str`, `to_bluray_chapter_dto`, `to_bluray_disc_menu_dto`, `to_bluray_playback_plan_dto`, `to_bluray_playlist_dto`, `to_cast_device_dto`, `to_cast_state_dto`, `to_connect_device_dto`, `to_connect_event_dto`, `to_connect_settings_dto`, `to_epg_program_dto`, `to_intro_segment_dto`, `to_iptv_channel_dto`, `to_iptv_playlist_dto`, `to_kazumi_rule_dto`, `to_local_command_dto`, `to_media_dto`, `to_media_ref_dto`, `to_media_version_dto`, `to_offline_dto`, `to_online_subtitle_dto`, `to_playback_target_dto`, `to_plugin_dto`, `to_remote_state_dto`, `to_scrobbler_config_dto`, `to_source_listing_dto`, `to_sync_config_dto`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 /// 初始化核心（幂等）：打开 SQLite、启动本机 `127.0.0.1` 回环 Range 代理。
 Future<int> initCore({required String dataDir}) =>
@@ -396,6 +396,37 @@ Future<ScanStatsDto> scanSource({
 /// 获取「继续观看」列表。
 Future<List<MediaItemDto>> listContinueWatching({required int limit}) =>
     RustLib.instance.api.crateApiListContinueWatching(limit: limit);
+
+/// 获取 Jellyfin 风格的「接下来观看（Next Up）」下一集正片列表。
+Future<List<MediaItemDto>> listNextUpEpisodes({required int limit}) =>
+    RustLib.instance.api.crateApiListNextUpEpisodes(limit: limit);
+
+/// 获取 Jellyfin 风格的「更多类似内容（More Like This）」本地相似影视推荐。
+Future<List<MediaItemDto>> listSimilarItems({
+  required PlatformInt64 itemId,
+  required int limit,
+}) =>
+    RustLib.instance.api.crateApiListSimilarItems(itemId: itemId, limit: limit);
+
+/// 原子批量标记整部剧集或指定季的全部单集为「已看」或「未看」，并写入 HLC 跨设备同步操作。
+Future<int> markSeriesOrSeasonWatched({
+  required PlatformInt64 seriesId,
+  int? seasonNo,
+  required bool watched,
+}) => RustLib.instance.api.crateApiMarkSeriesOrSeasonWatched(
+  seriesId: seriesId,
+  seasonNo: seasonNo,
+  watched: watched,
+);
+
+/// 查询指定影片在 `position_ms` 处的进度条缩略图预览帧（支持 `.bif` 与 WebVTT 雪碧图）。
+Future<TrickplayFrameDto?> getTrickplayFrameForItem({
+  required PlatformInt64 itemId,
+  required BigInt positionMs,
+}) => RustLib.instance.api.crateApiGetTrickplayFrameForItem(
+  itemId: itemId,
+  positionMs: positionMs,
+);
 
 /// 按类型列出片库条目（`kind` 为空时返回全部顶层电影与剧集）。
 Future<List<MediaItemDto>> listMedia({
@@ -4558,6 +4589,69 @@ class TraktDevicePollDto {
           runtimeType == other.runtimeType &&
           status == other.status &&
           authorized == other.authorized;
+}
+
+/// 进度条悬停预览单帧 DTO（`.bif` 单帧 JPEG 字节或 WebVTT 雪碧图裁剪坐标）。
+class TrickplayFrameDto {
+  /// 来源类型：`"bif"` 或 `"sprite"`。
+  final String kind;
+
+  /// 命中帧的时间戳（毫秒）。
+  final BigInt timestampMs;
+
+  /// BIF 模式下的单帧 JPEG 字节（雪碧图模式下为 `None`）。
+  final Uint8List? jpegBytes;
+
+  /// 雪碧图模式下的图片 URL（BIF 模式下为 `None`）。
+  final String? imageUrl;
+
+  /// 雪碧图裁剪起点 X（像素）。
+  final int x;
+
+  /// 雪碧图裁剪起点 Y（像素）。
+  final int y;
+
+  /// 雪碧图裁剪宽度（像素）。
+  final int w;
+
+  /// 雪碧图裁剪高度（像素）。
+  final int h;
+
+  const TrickplayFrameDto({
+    required this.kind,
+    required this.timestampMs,
+    this.jpegBytes,
+    this.imageUrl,
+    required this.x,
+    required this.y,
+    required this.w,
+    required this.h,
+  });
+
+  @override
+  int get hashCode =>
+      kind.hashCode ^
+      timestampMs.hashCode ^
+      jpegBytes.hashCode ^
+      imageUrl.hashCode ^
+      x.hashCode ^
+      y.hashCode ^
+      w.hashCode ^
+      h.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is TrickplayFrameDto &&
+          runtimeType == other.runtimeType &&
+          kind == other.kind &&
+          timestampMs == other.timestampMs &&
+          jpegBytes == other.jpegBytes &&
+          imageUrl == other.imageUrl &&
+          x == other.x &&
+          y == other.y &&
+          w == other.w &&
+          h == other.h;
 }
 
 /// 观影统计总览 DTO。

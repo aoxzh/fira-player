@@ -1143,6 +1143,9 @@ fn mime_for_filename(name: &str) -> &'static str {
         "ass" | "ssa" => "text/x-ssa; charset=utf-8",
         "srt" => "application/x-subrip; charset=utf-8",
         "vtt" => "text/vtt; charset=utf-8",
+        "jpg" | "jpeg" => "image/jpeg",
+        "png" => "image/png",
+        "webp" => "image/webp",
         _ => "application/octet-stream",
     }
 }

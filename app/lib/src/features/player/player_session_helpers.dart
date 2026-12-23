@@ -10,6 +10,7 @@ import '../../l10n/generated/app_localizations.dart';
 import '../../theme/theme.dart';
 import '../cast/cast_device_sheet.dart';
 import 'danmaku_engine.dart';
+import 'player_cinema_drawers.dart';
 import 'player_danmaku_sheet.dart';
 import 'player_engine.dart';
 import 'player_features.dart';
@@ -208,3 +209,58 @@ void openPlayerCastSheet(
     showCastDeviceSheet(context, itemId: itemId, positionMs: positionMs),
   );
 }
+
+/// 根据线路剧集列表构造播放队列，便于在全屏播放器内无缝切线路/切集。
+FiraPlaybackQueue buildPlayerRouteQueue({
+  required List<PlayerRouteEpisode> episodes,
+  required String baseUid,
+  required int currentIndex,
+}) => FiraPlaybackQueue(
+  items: [
+    for (var i = 0; i < episodes.length; i++)
+      FiraMediaItem(
+        id: i + 1,
+        uid: '$baseUid:$i',
+        kind: 'episode',
+        episodeNo: i + 1,
+        title: episodes[i].name,
+        durationMs: 0,
+        positionMs: 0,
+        isWatched: false,
+        isFavorite: false,
+        childCount: 0,
+      ),
+  ],
+  currentIndex: currentIndex,
+);
+
+/// 根据播放进度增减构建瞬时提示气泡（快进/快退/音量/倍速）。
+FiraTransientFeedback buildSeekFeedback(Duration delta, Duration clamped) =>
+    FiraTransientFeedback(
+      icon: delta.isNegative ? Icons.replay_10_rounded : Icons.forward_10_rounded,
+      label: delta.isNegative ? '${delta.inSeconds}s' : '+${delta.inSeconds}s',
+      subtitle: formatPlayerDuration(clamped),
+      accentColor: FiraPalette.darkAccent,
+    );
+
+FiraTransientFeedback buildVolumeFeedback(double next) =>
+    FiraTransientFeedback(
+      icon: next <= 0 ? Icons.volume_off_rounded : Icons.volume_up_rounded,
+      label: '${next.round()}%',
+      progress: (next / 100.0).clamp(0.0, 1.0),
+      accentColor: FiraPalette.darkCinemaCyan,
+    );
+
+FiraTransientFeedback buildSpeedFeedback(double nextSpeed) =>
+    FiraTransientFeedback(
+      icon: Icons.speed_rounded,
+      label: '$nextSpeed×',
+      accentColor: FiraPalette.darkFlameGold,
+    );
+
+FiraTransientFeedback buildPlayPauseFeedback(bool willPlay) =>
+    FiraTransientFeedback(
+      icon: willPlay ? Icons.play_arrow_rounded : Icons.pause_rounded,
+      label: willPlay ? 'Play' : 'Pause',
+      accentColor: FiraPalette.darkAccent,
+    );

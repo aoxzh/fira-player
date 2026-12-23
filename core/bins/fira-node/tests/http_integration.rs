@@ -4,21 +4,26 @@
 
 //! HTTP integration tests for `fira-node` APIs, Bearer auth, `HttpSyncChannel`, and HLS transcode.
 
-#![allow(clippy::unwrap_used, clippy::expect_used)]
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use axum::body::Body;
 use axum::http::{header, Method, Request, StatusCode};
 use fira_library::{CreditInput, CreditRole, IntroSegmentInput};
 use fira_node::config::NodeConfig;
+use fira_node::syncplay::{SyncPlayServerMessage, ROOM_CODE_LEN};
 use fira_node::transcode::HwAccelKind;
 use fira_node::{init_app_with_mode, run_healthcheck};
 use fira_scanner::intro_detect::IntroSegmentKind;
 use fira_sync::{EntityKind, HlcClock, HttpSyncChannel, SyncChannel, SyncOp};
 use fira_types::{ErrorCode, MediaItemId};
+use futures_util::{SinkExt, StreamExt};
 use http_body_util::BodyExt;
 use serde_json::{json, Value};
 use std::path::PathBuf;
+use std::time::Duration;
 use tokio::net::TcpListener;
+use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+use tokio_tungstenite::tungstenite::Message as WsMsg;
 use tower::ServiceExt;
 
 fn temp_workspace(label: &str) -> PathBuf {
@@ -611,5 +616,397 @@ async fn genres_people_versions_and_intro_segments_endpoints() {
         .unwrap();
     assert_eq!(missing_versions.status(), StatusCode::NOT_FOUND);
 
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+async fn next_syncplay_msg<S>(stream: &mut S) -> SyncPlayServerMessage
+where
+    S: StreamExt<Item = Result<WsMsg, tokio_tungstenite::tungstenite::Error>> + Unpin,
+{
+    let frame = tokio::time::timeout(Duration::from_secs(5), stream.next())
+        .await
+        .expect("timed out waiting for SyncPlay WS frame")
+        .expect("WebSocket stream closed unexpectedly")
+        .expect("WebSocket read error");
+    match frame {
+        WsMsg::Text(text) => serde_json::from_str(text.as_str()).expect("valid SyncPlay JSON"),
+        other => panic!("expected text WS frame, got {other:?}"),
+    }
+}
+
+async fn recv_until<S, F>(stream: &mut S, mut pred: F) -> SyncPlayServerMessage
+where
+    S: StreamExt<Item = Result<WsMsg, tokio_tungstenite::tungstenite::Error>> + Unpin,
+    F: FnMut(&SyncPlayServerMessage) -> bool,
+{
+    for _ in 0..12 {
+        let msg = next_syncplay_msg(stream).await;
+        if pred(&msg) {
+            return msg;
+        }
+    }
+    panic!("did not receive expected SyncPlay message within 12 frames");
+}
+
+#[tokio::test]
+async fn syncplay_two_client_room_play_seek_host_handoff_and_cleanup() {
+    let root = temp_workspace("syncplay_ws");
+    let token = "syncplay-secret-token";
+    let cfg = test_config(root.join("data"), vec![], Some(token));
+    let (state, router) = init_app_with_mode(cfg, true).await.unwrap();
+    let auth_header = format!("Bearer {token}");
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let server_router = router.clone();
+    let server = tokio::spawn(async move {
+        let _ = axum::serve(listener, server_router).await;
+    });
+
+    // 1. Create room via POST /api/syncplay/v1/rooms
+    let create_resp = router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/syncplay/v1/rooms")
+                .header(header::AUTHORIZATION, &auth_header)
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    json!({
+                        "media_id": "anime:frieren:ep1",
+                        "title": "Episode 1 — Journey's End"
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(create_resp.status(), StatusCode::CREATED);
+    let created = read_json(create_resp).await;
+    let code = created["room_code"].as_str().unwrap().to_string();
+    assert_eq!(code.len(), ROOM_CODE_LEN);
+    assert!(code.bytes().all(|b| b.is_ascii_uppercase()));
+    assert_eq!(created["media_id"], "anime:frieren:ep1");
+    assert_eq!(created["title"], "Episode 1 — Journey's End");
+    assert_eq!(created["ws_path"], format!("/api/syncplay/v1/ws/{code}"));
+
+    // Invalid room code -> 400; missing room -> 404.
+    let bad_code = router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::GET)
+                .uri("/api/syncplay/v1/rooms/BAD")
+                .header(header::AUTHORIZATION, &auth_header)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(bad_code.status(), StatusCode::BAD_REQUEST);
+
+    let missing_room = router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::GET)
+                .uri("/api/syncplay/v1/rooms/ZZZZZZ")
+                .header(header::AUTHORIZATION, &auth_header)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(missing_room.status(), StatusCode::NOT_FOUND);
+
+    // 2. Client A (Alice) connects with Bearer Authorization header.
+    let mut req_a = format!("ws://{addr}/api/syncplay/v1/ws/{code}?client_id=alice&name=Alice")
+        .into_client_request()
+        .unwrap();
+    req_a
+        .headers_mut()
+        .insert(header::AUTHORIZATION, auth_header.parse().unwrap());
+    let (mut ws_a, _) = tokio_tungstenite::connect_async(req_a).await.unwrap();
+
+    let sync_a = next_syncplay_msg(&mut ws_a).await;
+    match sync_a {
+        SyncPlayServerMessage::StateSync {
+            room_code,
+            host_client_id,
+            participant_count,
+            server_time_ms,
+            ..
+        } => {
+            assert_eq!(room_code, code);
+            assert_eq!(host_client_id.as_deref(), Some("alice"));
+            assert_eq!(participant_count, 1);
+            assert!(server_time_ms > 0);
+        }
+        other => panic!("expected initial StateSync for alice, got {other:?}"),
+    }
+
+    // 3. Client B (Bob) connects using `?token=` query fallback.
+    let url_b =
+        format!("ws://{addr}/api/syncplay/v1/ws/{code}?client_id=bob&name=Bob&token={token}");
+    let (mut ws_b, _) = tokio_tungstenite::connect_async(&url_b).await.unwrap();
+
+    let sync_b = next_syncplay_msg(&mut ws_b).await;
+    match sync_b {
+        SyncPlayServerMessage::StateSync {
+            host_client_id,
+            participant_count,
+            ..
+        } => {
+            assert_eq!(host_client_id.as_deref(), Some("alice"));
+            assert_eq!(participant_count, 2);
+        }
+        other => panic!("expected initial StateSync for bob, got {other:?}"),
+    }
+
+    // Alice observes Bob joining.
+    let join_for_a = recv_until(
+        &mut ws_a,
+        |m| matches!(m, SyncPlayServerMessage::Join { client_id, .. } if client_id == "bob"),
+    )
+    .await;
+    if let SyncPlayServerMessage::Join {
+        participant_count,
+        is_host,
+        ..
+    } = join_for_a
+    {
+        assert_eq!(participant_count, 2);
+        assert!(!is_host);
+    }
+
+    // GET /api/syncplay/v1/rooms/{code} reports 2 participants.
+    let info_resp = router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::GET)
+                .uri(format!("/api/syncplay/v1/rooms/{code}"))
+                .header(header::AUTHORIZATION, &auth_header)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(info_resp.status(), StatusCode::OK);
+    let info = read_json(info_resp).await;
+    assert_eq!(info["participant_count"], 2);
+    assert_eq!(info["host_client_id"], "alice");
+
+    // 4. Play -> Seek -> Buffering -> Pause -> Heartbeat -> ChangeMedia sync.
+    ws_a.send(WsMsg::Text(
+        json!({"type": "Play", "position_ms": 15_000, "playback_rate": 1.0})
+            .to_string()
+            .into(),
+    ))
+    .await
+    .unwrap();
+    let play_b = recv_until(&mut ws_b, |m| {
+        matches!(m, SyncPlayServerMessage::Play { .. })
+    })
+    .await;
+    match play_b {
+        SyncPlayServerMessage::Play {
+            client_id,
+            position_ms,
+            playback_rate,
+            server_time_ms,
+        } => {
+            assert_eq!(client_id, "alice");
+            assert_eq!(position_ms, 15_000);
+            assert!((playback_rate - 1.0).abs() < f64::EPSILON);
+            assert!(server_time_ms > 0);
+        }
+        _ => unreachable!(),
+    }
+
+    ws_a.send(WsMsg::Text(
+        json!({"type": "Seek", "position_ms": 42_000})
+            .to_string()
+            .into(),
+    ))
+    .await
+    .unwrap();
+    let seek_b = recv_until(&mut ws_b, |m| {
+        matches!(m, SyncPlayServerMessage::Seek { .. })
+    })
+    .await;
+    assert!(matches!(
+        seek_b,
+        SyncPlayServerMessage::Seek {
+            position_ms: 42_000,
+            ..
+        }
+    ));
+
+    ws_a.send(WsMsg::Text(
+        json!({"type": "Buffering", "buffering": true})
+            .to_string()
+            .into(),
+    ))
+    .await
+    .unwrap();
+    let buf_b = recv_until(&mut ws_b, |m| {
+        matches!(m, SyncPlayServerMessage::Buffering { .. })
+    })
+    .await;
+    assert!(matches!(
+        buf_b,
+        SyncPlayServerMessage::Buffering {
+            buffering: true,
+            ..
+        }
+    ));
+
+    ws_a.send(WsMsg::Text(
+        json!({"type": "Pause", "position_ms": 42_500})
+            .to_string()
+            .into(),
+    ))
+    .await
+    .unwrap();
+    let pause_b = recv_until(&mut ws_b, |m| {
+        matches!(m, SyncPlayServerMessage::Pause { .. })
+    })
+    .await;
+    assert!(matches!(
+        pause_b,
+        SyncPlayServerMessage::Pause {
+            position_ms: 42_500,
+            ..
+        }
+    ));
+
+    ws_b.send(WsMsg::Text(
+        json!({
+            "type": "Heartbeat",
+            "position_ms": 42_100,
+            "playing": false,
+            "client_time_ms": 999_001
+        })
+        .to_string()
+        .into(),
+    ))
+    .await
+    .unwrap();
+    let hb_b = recv_until(&mut ws_b, |m| {
+        matches!(m, SyncPlayServerMessage::Heartbeat { .. })
+    })
+    .await;
+    match hb_b {
+        SyncPlayServerMessage::Heartbeat {
+            position_ms,
+            playing,
+            client_time_ms,
+            server_time_ms,
+            ..
+        } => {
+            assert_eq!(position_ms, 42_500);
+            assert!(!playing);
+            assert_eq!(client_time_ms, Some(999_001));
+            assert!(server_time_ms > 0);
+        }
+        _ => unreachable!(),
+    }
+
+    ws_a.send(WsMsg::Text(
+        json!({"type": "ChangeMedia", "media_id": "anime:frieren:ep2", "title": "Episode 2"})
+            .to_string()
+            .into(),
+    ))
+    .await
+    .unwrap();
+    let cm_b = recv_until(&mut ws_b, |m| {
+        matches!(m, SyncPlayServerMessage::ChangeMedia { .. })
+    })
+    .await;
+    match cm_b {
+        SyncPlayServerMessage::ChangeMedia {
+            media_id, title, ..
+        } => {
+            assert_eq!(media_id, "anime:frieren:ep2");
+            assert_eq!(title, "Episode 2");
+        }
+        _ => unreachable!(),
+    }
+
+    // 5. Automatic host handoff when Alice disconnects.
+    let _ = ws_a.close(None).await;
+    drop(ws_a);
+
+    let leave_b = recv_until(
+        &mut ws_b,
+        |m| matches!(m, SyncPlayServerMessage::Leave { client_id, .. } if client_id == "alice"),
+    )
+    .await;
+    match leave_b {
+        SyncPlayServerMessage::Leave {
+            new_host_client_id,
+            participant_count,
+            ..
+        } => {
+            assert_eq!(new_host_client_id.as_deref(), Some("bob"));
+            assert_eq!(participant_count, 1);
+        }
+        _ => unreachable!(),
+    }
+
+    let handoff_sync = recv_until(&mut ws_b, |m| {
+        matches!(
+            m,
+            SyncPlayServerMessage::StateSync {
+                host_client_id: Some(ref h),
+                participant_count: 1,
+                ..
+            } if h == "bob"
+        )
+    })
+    .await;
+    assert!(matches!(
+        handoff_sync,
+        SyncPlayServerMessage::StateSync { .. }
+    ));
+
+    // 6. Bob disconnects & idle room reaper cleans up empty room.
+    let _ = ws_b.close(None).await;
+    drop(ws_b);
+
+    for _ in 0..20 {
+        if let Some(info) = state.syncplay.get_room(&code).await {
+            if info.participant_count == 0 {
+                break;
+            }
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    let empty_info = state.syncplay.get_room(&code).await.unwrap();
+    assert_eq!(empty_info.participant_count, 0);
+    assert!(empty_info.host_client_id.is_none());
+
+    let reaped = state.syncplay.reap_idle_rooms(Duration::ZERO).await;
+    assert_eq!(reaped, 1);
+    assert_eq!(state.syncplay.active_room_count().await, 0);
+
+    let after_reap = router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::GET)
+                .uri(format!("/api/syncplay/v1/rooms/{code}"))
+                .header(header::AUTHORIZATION, &auth_header)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(after_reap.status(), StatusCode::NOT_FOUND);
+
+    server.abort();
     let _ = std::fs::remove_dir_all(&root);
 }

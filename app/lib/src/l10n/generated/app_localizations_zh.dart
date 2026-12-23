@@ -1237,6 +1237,85 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get animeBangumiEnriching => '正在获取 Bangumi 封面与分集信息...';
+
+  @override
+  String get animeTabSchedule => '每日放送';
+
+  @override
+  String get animeTabTrending => '热门排行';
+
+  @override
+  String get animeTabWatchlist => '我的追番';
+
+  @override
+  String get animeStatusAll => '全部';
+
+  @override
+  String get animeStatusWatching => '在看';
+
+  @override
+  String get animeStatusPlan => '想看';
+
+  @override
+  String get animeStatusCompleted => '看过';
+
+  @override
+  String get animeTagAll => '全部';
+
+  @override
+  String get animeWatchlistEmpty => '当前分类暂无追番记录';
+
+  @override
+  String get animeSniffingStream => '正在嗅探视频直链...';
+
+  @override
+  String get playerRoutesTitle => '线路与选集';
+
+  @override
+  String get playerQualityTitle => '画质与码率';
+
+  @override
+  String get playerQualityOriginal => '原画';
+
+  @override
+  String get playerSleepTimerTitle => '定时关闭';
+
+  @override
+  String get playerSleepOff => '关闭';
+
+  @override
+  String get playerSleepEndOfEpisode => '播完当前集';
+
+  @override
+  String playerSleepActive(String time) {
+    return '$time 后暂停';
+  }
+
+  @override
+  String get syncPlayTitle => '一起看 (SyncPlay)';
+
+  @override
+  String get syncPlayCreateRoom => '创建房间';
+
+  @override
+  String get syncPlayJoinRoom => '加入房间';
+
+  @override
+  String get syncPlayRoomCodeHint => '6 位房间码（如 ABCDEF）';
+
+  @override
+  String get syncPlayServerHint => 'fira-node 服务器地址（https://...）';
+
+  @override
+  String get syncPlayLeaveRoom => '退出房间';
+
+  @override
+  String syncPlayParticipants(int count) {
+    return '$count 人一起看';
+  }
+
+  @override
+  String get syncPlayCopyCode => '复制房间码';
 }
 
 /// The translations for Chinese, using the Han script (`zh_Hant`).
@@ -2472,6 +2551,85 @@ class AppLocalizationsZhHant extends AppLocalizationsZh {
 
   @override
   String get animeBangumiEnriching => '正在取得 Bangumi 封面與分集資訊...';
+
+  @override
+  String get animeTabSchedule => '每日放送';
+
+  @override
+  String get animeTabTrending => '熱門排行';
+
+  @override
+  String get animeTabWatchlist => '我的追番';
+
+  @override
+  String get animeStatusAll => '全部';
+
+  @override
+  String get animeStatusWatching => '在看';
+
+  @override
+  String get animeStatusPlan => '想看';
+
+  @override
+  String get animeStatusCompleted => '看過';
+
+  @override
+  String get animeTagAll => '全部';
+
+  @override
+  String get animeWatchlistEmpty => '目前分類尚無追番紀錄';
+
+  @override
+  String get animeSniffingStream => '正在嗅探影片串流...';
+
+  @override
+  String get playerRoutesTitle => '線路與選集';
+
+  @override
+  String get playerQualityTitle => '畫質與位元率';
+
+  @override
+  String get playerQualityOriginal => '原畫';
+
+  @override
+  String get playerSleepTimerTitle => '定時關閉';
+
+  @override
+  String get playerSleepOff => '關閉';
+
+  @override
+  String get playerSleepEndOfEpisode => '播完本集';
+
+  @override
+  String playerSleepActive(String time) {
+    return '$time 後暫停';
+  }
+
+  @override
+  String get syncPlayTitle => '一起看 (SyncPlay)';
+
+  @override
+  String get syncPlayCreateRoom => '建立房間';
+
+  @override
+  String get syncPlayJoinRoom => '加入房間';
+
+  @override
+  String get syncPlayRoomCodeHint => '6 碼房間代碼（如 ABCDEF）';
+
+  @override
+  String get syncPlayServerHint => 'fira-node 伺服器網址（https://...）';
+
+  @override
+  String get syncPlayLeaveRoom => '離開房間';
+
+  @override
+  String syncPlayParticipants(int count) {
+    return '$count 人一起看';
+  }
+
+  @override
+  String get syncPlayCopyCode => '複製代碼';
 }
 
 /// The translations for Chinese, as used in Taiwan (`zh_TW`).
@@ -3707,4 +3865,83 @@ class AppLocalizationsZhTw extends AppLocalizationsZh {
 
   @override
   String get animeBangumiEnriching => '正在取得 Bangumi 封面與分集資訊...';
+
+  @override
+  String get animeTabSchedule => '每日放送';
+
+  @override
+  String get animeTabTrending => '熱門排行';
+
+  @override
+  String get animeTabWatchlist => '我的追番';
+
+  @override
+  String get animeStatusAll => '全部';
+
+  @override
+  String get animeStatusWatching => '在看';
+
+  @override
+  String get animeStatusPlan => '想看';
+
+  @override
+  String get animeStatusCompleted => '看過';
+
+  @override
+  String get animeTagAll => '全部';
+
+  @override
+  String get animeWatchlistEmpty => '目前分類尚無追番紀錄';
+
+  @override
+  String get animeSniffingStream => '正在嗅探影片串流...';
+
+  @override
+  String get playerRoutesTitle => '線路與選集';
+
+  @override
+  String get playerQualityTitle => '畫質與位元率';
+
+  @override
+  String get playerQualityOriginal => '原畫';
+
+  @override
+  String get playerSleepTimerTitle => '定時關閉';
+
+  @override
+  String get playerSleepOff => '關閉';
+
+  @override
+  String get playerSleepEndOfEpisode => '播完本集';
+
+  @override
+  String playerSleepActive(String time) {
+    return '$time 後暫停';
+  }
+
+  @override
+  String get syncPlayTitle => '一起看 (SyncPlay)';
+
+  @override
+  String get syncPlayCreateRoom => '建立房間';
+
+  @override
+  String get syncPlayJoinRoom => '加入房間';
+
+  @override
+  String get syncPlayRoomCodeHint => '6 碼房間代碼（如 ABCDEF）';
+
+  @override
+  String get syncPlayServerHint => 'fira-node 伺服器網址（https://...）';
+
+  @override
+  String get syncPlayLeaveRoom => '離開房間';
+
+  @override
+  String syncPlayParticipants(int count) {
+    return '$count 人一起看';
+  }
+
+  @override
+  String get syncPlayCopyCode => '複製代碼';
 }

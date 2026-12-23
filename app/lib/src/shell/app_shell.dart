@@ -1,20 +1,25 @@
-// 响应式主外壳：宽屏左侧边栏（248dp）、中屏 NavigationRail、手机底部导航栏。
+// 2026 影院响应式主外壳：
+// - 桌面端（>= expanded）：212dp / 68dp 可折叠悬浮影院导航轨（顶部 5 项核心观影入口 + 底部低噪工具栏）
+// - 中屏（medium）：极简 NavigationRail
+// - 手机端：5 项核心底部导航栏（零音乐 App 式冗长菜单）
 
 import 'dart:async';
 
 import 'package:flutter/services.dart' show LogicalKeyboardKey;
-import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../bridge/fira_core_service.dart';
 import '../features/anime/online_anime_page.dart';
 import '../features/cast/connect_pairing_host.dart';
-import '../features/command_palette/command_palette.dart';
 import '../features/cast/connect_runtime.dart';
+import '../features/command_palette/command_palette.dart';
 import '../features/home/home_page.dart';
 import '../features/iptv/iptv_page.dart';
+import '../features/library/downloads_page.dart';
 import '../features/library/library_page.dart';
 import '../features/player/video_player_page.dart';
+import '../features/plugins/plugins_page.dart';
 import '../features/search/search_page.dart';
 import '../features/settings/app_update_dialog.dart';
 import '../features/settings/app_updater.dart';
@@ -36,6 +41,7 @@ class FiraAppShell extends ConsumerStatefulWidget {
 
 class _FiraAppShellState extends ConsumerState<FiraAppShell> {
   int _index = 0;
+  bool _compactRail = false;
   StreamSubscription<FiraDroppedPayload>? _dropSub;
 
   @override
@@ -48,7 +54,6 @@ class _FiraAppShellState extends ConsumerState<FiraAppShell> {
   }
 
   Future<void> _checkStartupUpdate() async {
-    // 跳过 Widget 测试环境，避免自动化测试触发外部网络请求或假时钟超时。
     final bindingName = WidgetsBinding.instance.runtimeType.toString();
     if (bindingName.contains('Test')) return;
     final res = await checkForFiraUpdate();
@@ -142,6 +147,10 @@ class _FiraAppShellState extends ConsumerState<FiraAppShell> {
 
   void _goTo(int idx) => setState(() => _index = idx);
 
+  void _openRoute(Widget page) {
+    Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => page));
+  }
+
   @override
   Widget build(BuildContext context) {
     ref.watch(connectRuntimeProvider);
@@ -164,18 +173,24 @@ class _FiraAppShellState extends ConsumerState<FiraAppShell> {
     final widthClass = context.widthClass;
     final colors = context.firaColors;
 
-    final destinations = [
-      (Icons.home_outlined, Icons.home_rounded, l10n.navHome),
+    // 5 primary cinema destinations (Discover/Home, Library, Anime, Live TV, Search)
+    final primaryDestinations = [
+      (0, Icons.explore_outlined, Icons.explore_rounded, l10n.navHome),
       (
+        1,
         Icons.video_library_outlined,
         Icons.video_library_rounded,
         l10n.navLibrary,
       ),
-      (Icons.live_tv_outlined, Icons.live_tv_rounded, l10n.navAnime),
-      (Icons.tv_outlined, Icons.tv_rounded, l10n.navIptv),
-      (Icons.search_rounded, Icons.search_rounded, l10n.navSearch),
-      (Icons.dns_outlined, Icons.dns_rounded, l10n.navSources),
-      (Icons.settings_outlined, Icons.settings_rounded, l10n.navSettings),
+      (2, Icons.live_tv_outlined, Icons.live_tv_rounded, l10n.navAnime),
+      (3, Icons.tv_outlined, Icons.tv_rounded, l10n.navIptv),
+      (4, Icons.search_rounded, Icons.search_rounded, l10n.navSearch),
+    ];
+
+    final allDestinations = [
+      ...primaryDestinations,
+      (5, Icons.dns_outlined, Icons.dns_rounded, l10n.navSources),
+      (6, Icons.settings_outlined, Icons.settings_rounded, l10n.navSettings),
     ];
 
     final body = IndexedStack(
@@ -202,12 +217,8 @@ class _FiraAppShellState extends ConsumerState<FiraAppShell> {
           onDestinationSelected: _goTo,
           header: const FiraBrandMark(size: 38),
           destinations: [
-            for (final d in destinations)
-              TvNavDestination(
-                icon: d.$1,
-                selectedIcon: d.$2,
-                label: d.$3,
-              ),
+            for (final d in allDestinations)
+              TvNavDestination(icon: d.$2, selectedIcon: d.$3, label: d.$4),
           ],
           child: SafeArea(left: false, child: body),
         ),
@@ -215,102 +226,189 @@ class _FiraAppShellState extends ConsumerState<FiraAppShell> {
     }
 
     if (widthClass >= WindowWidthClass.expanded) {
+      final railWidth = _compactRail
+          ? FiraSizes.desktopSidebarCompactWidth
+          : FiraSizes.desktopSidebarWidth;
+
       return Scaffold(
         body: Row(
           children: [
-            SizedBox(
-              width: FiraSizes.desktopSidebarWidth,
-              child: Material(
+            AnimatedContainer(
+              duration: FiraDurations.fast,
+              curve: Curves.easeOutCubic,
+              width: railWidth,
+              decoration: BoxDecoration(
                 color: Theme.of(context).colorScheme.surface,
-                child: DecoratedBox(
-                  position: DecorationPosition.foreground,
-                  decoration: BoxDecoration(
-                    border: Border(right: BorderSide(color: colors.outline)),
-                  ),
-                  child: SafeArea(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
+                border: Border(
+                  right: BorderSide(color: colors.hairlineBorder, width: 0.75),
+                ),
+              ),
+              child: SafeArea(
+                child: LayoutBuilder(
+                  builder: (ctx, railConstraints) {
+                    final showCompact =
+                        _compactRail || railConstraints.maxWidth < 150;
+                    return Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
+                        // Minimal cinema brand header + rail collapse toggle
                         Padding(
-                          padding: const EdgeInsets.fromLTRB(
+                          padding: EdgeInsets.fromLTRB(
+                            showCompact ? FiraSpacing.sm : FiraSpacing.md + 2,
                             FiraSpacing.lg,
-                            FiraSpacing.xl,
-                            FiraSpacing.lg,
+                            showCompact ? FiraSpacing.sm : FiraSpacing.sm,
                             FiraSpacing.lg,
                           ),
                           child: Row(
+                            mainAxisAlignment: showCompact
+                                ? MainAxisAlignment.center
+                                : MainAxisAlignment.start,
                             children: [
-                              const FiraBrandMark(size: 38),
-                              const SizedBox(width: FiraSpacing.md),
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Text(
-                                      l10n.appTitle,
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: Theme.of(context)
-                                          .textTheme
-                                          .titleMedium
-                                          ?.copyWith(
-                                            fontWeight: FontWeight.w700,
-                                          ),
-                                    ),
-                                    Text(
-                                      'Fira Player',
-                                      style: Theme.of(context)
-                                          .textTheme
-                                          .bodySmall
-                                          ?.copyWith(
-                                            color: colors.onSurfaceVariant,
-                                          ),
-                                    ),
-                                  ],
+                              const FiraBrandMark(size: 30),
+                              if (!showCompact) ...[
+                                const SizedBox(width: FiraSpacing.sm + 2),
+                                Expanded(
+                                  child: Text(
+                                    l10n.appTitle,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: Theme.of(context).textTheme.titleSmall
+                                        ?.copyWith(
+                                          fontWeight: FontWeight.w700,
+                                          letterSpacing: -0.2,
+                                        ),
+                                  ),
                                 ),
-                              ),
+                                IconButton(
+                                  key: const Key('cinema_rail_collapse_btn'),
+                                  visualDensity: VisualDensity.compact,
+                                  tooltip: 'Compact Rail',
+                                  onPressed: () =>
+                                      setState(() => _compactRail = !_compactRail),
+                                  icon: Icon(
+                                    Icons.keyboard_double_arrow_left_rounded,
+                                    size: 17,
+                                    color: colors.onSurfaceVariant,
+                                  ),
+                                ),
+                              ],
                             ],
                           ),
                         ),
-                        for (int i = 0; i < destinations.length; i++)
-                          Padding(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: FiraSpacing.md,
-                              vertical: 2,
-                            ),
-                            child: ListTile(
-                              dense: true,
-                              selected: _index == i,
-                              selectedTileColor: colors.accentSoft,
-                              selectedColor: colors.accent,
-                              shape: RoundedRectangleBorder(
-                                borderRadius: BorderRadius.circular(
-                                  FiraRadius.md,
-                                ),
+                        if (showCompact)
+                          Center(
+                            child: IconButton(
+                              key: const Key('cinema_rail_expand_btn'),
+                              visualDensity: VisualDensity.compact,
+                              tooltip: 'Expand Rail',
+                              onPressed: () =>
+                                  setState(() => _compactRail = false),
+                              icon: Icon(
+                                Icons.keyboard_double_arrow_right_rounded,
+                                size: 17,
+                                color: colors.onSurfaceVariant,
                               ),
-                              leading: Icon(
-                                _index == i
-                                    ? destinations[i].$2
-                                    : destinations[i].$1,
-                              ),
-                              title: Text(
-                                destinations[i].$3,
-                                style: TextStyle(
-                                  fontWeight: _index == i
-                                      ? FontWeight.w700
-                                      : FontWeight.w500,
-                                ),
-                              ),
-                              onTap: () => _goTo(i),
                             ),
                           ),
+                        const SizedBox(height: FiraSpacing.xs),
+
+                        // 5 Primary Cinema Destinations
+                        for (final d in primaryDestinations)
+                          _CinemaRailItem(
+                            icon: d.$2,
+                            selectedIcon: d.$3,
+                            label: d.$4,
+                            selected: _index == d.$1,
+                            compact: showCompact,
+                            onTap: () => _goTo(d.$1),
+                          ),
+
+                        const Spacer(),
+
+                        // Quiet Bottom Utility Cluster (Downloads / Plugins / Sources / Settings)
+                        Padding(
+                          padding: EdgeInsets.symmetric(
+                            horizontal:
+                                showCompact ? FiraSpacing.xs : FiraSpacing.md,
+                            vertical: FiraSpacing.xs,
+                          ),
+                          child: Divider(
+                            height: 1,
+                            color: colors.hairlineBorder,
+                          ),
+                        ),
+                        if (showCompact) ...[
+                          _CinemaUtilityIcon(
+                            icon: Icons.download_for_offline_outlined,
+                            tooltip: l10n.offlineTitle,
+                            onTap: () => _openRoute(const DownloadsPage()),
+                          ),
+                          _CinemaUtilityIcon(
+                            icon: Icons.extension_outlined,
+                            tooltip: l10n.pluginsTitle,
+                            onTap: () => _openRoute(const PluginsPage()),
+                          ),
+                          _CinemaUtilityIcon(
+                            icon: Icons.dns_outlined,
+                            tooltip: l10n.navSources,
+                            selected: _index == 5,
+                            onTap: () => _goTo(5),
+                          ),
+                          _CinemaUtilityIcon(
+                            icon: Icons.settings_outlined,
+                            tooltip: l10n.navSettings,
+                            selected: _index == 6,
+                            onTap: () => _goTo(6),
+                          ),
+                          const SizedBox(height: FiraSpacing.sm),
+                        ] else ...[
+                          Padding(
+                            padding: const EdgeInsets.fromLTRB(
+                              FiraSpacing.sm,
+                              FiraSpacing.xs,
+                              FiraSpacing.sm,
+                              FiraSpacing.xs,
+                            ),
+                            child: Row(
+                              mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                              children: [
+                                _CinemaUtilityIcon(
+                                  icon: Icons.download_for_offline_outlined,
+                                  tooltip: l10n.offlineTitle,
+                                  onTap: () => _openRoute(const DownloadsPage()),
+                                ),
+                                _CinemaUtilityIcon(
+                                  icon: Icons.extension_outlined,
+                                  tooltip: l10n.pluginsTitle,
+                                  onTap: () => _openRoute(const PluginsPage()),
+                                ),
+                                _CinemaUtilityIcon(
+                                  icon: Icons.dns_outlined,
+                                  tooltip: l10n.navSources,
+                                  selected: _index == 5,
+                                  onTap: () => _goTo(5),
+                                ),
+                              ],
+                            ),
+                          ),
+                          _CinemaRailItem(
+                            icon: Icons.settings_outlined,
+                            selectedIcon: Icons.settings_rounded,
+                            label: l10n.navSettings,
+                            selected: _index == 6,
+                            compact: false,
+                            quiet: true,
+                            onTap: () => _goTo(6),
+                          ),
+                          const SizedBox(height: FiraSpacing.sm),
+                        ],
                       ],
-                    ),
-                  ),
+                    );
+                  },
                 ),
               ),
             ),
-            Expanded(child: SafeArea(child: body)),
+            Expanded(child: SafeArea(left: false, child: body)),
           ],
         ),
       );
@@ -326,37 +424,176 @@ class _FiraAppShellState extends ConsumerState<FiraAppShell> {
               labelType: NavigationRailLabelType.all,
               leading: const Padding(
                 padding: EdgeInsets.symmetric(vertical: FiraSpacing.md),
-                child: FiraBrandMark(size: 34),
+                child: FiraBrandMark(size: 32),
               ),
               destinations: [
-                for (final d in destinations)
+                for (final d in allDestinations)
                   NavigationRailDestination(
-                    icon: Icon(d.$1),
-                    selectedIcon: Icon(d.$2),
-                    label: Text(d.$3),
+                    icon: Icon(d.$2),
+                    selectedIcon: Icon(d.$3),
+                    label: Text(d.$4),
                   ),
               ],
             ),
-            VerticalDivider(width: 1, color: colors.outline),
+            VerticalDivider(width: 1, color: colors.hairlineBorder),
             Expanded(child: SafeArea(child: body)),
           ],
         ),
       );
     }
 
+    // Compact mobile bottom bar: 5 clean cinema destinations (Home, Library, Anime, Live TV, Settings)
+    const mobileIndices = [0, 1, 2, 3, 6];
+    final mobileSelected = mobileIndices.indexOf(_index).clamp(0, 4);
+    final mobileDestinations = [
+      (Icons.explore_outlined, Icons.explore_rounded, l10n.navHome),
+      (
+        Icons.video_library_outlined,
+        Icons.video_library_rounded,
+        l10n.navLibrary,
+      ),
+      (Icons.live_tv_outlined, Icons.live_tv_rounded, l10n.navAnime),
+      (Icons.tv_outlined, Icons.tv_rounded, l10n.navIptv),
+      (Icons.settings_outlined, Icons.settings_rounded, l10n.navSettings),
+    ];
+
     return Scaffold(
       body: SafeArea(child: body),
       bottomNavigationBar: NavigationBar(
-        selectedIndex: _index,
-        onDestinationSelected: _goTo,
+        selectedIndex: mobileSelected,
+        onDestinationSelected: (i) => _goTo(mobileIndices[i]),
         destinations: [
-          for (final d in destinations)
+          for (final d in mobileDestinations)
             NavigationDestination(
               icon: Icon(d.$1),
               selectedIcon: Icon(d.$2),
               label: d.$3,
             ),
         ],
+      ),
+    );
+  }
+}
+
+class _CinemaRailItem extends StatelessWidget {
+  const _CinemaRailItem({
+    required this.icon,
+    required this.selectedIcon,
+    required this.label,
+    required this.selected,
+    required this.compact,
+    required this.onTap,
+    this.quiet = false,
+  });
+
+  final IconData icon;
+  final IconData selectedIcon;
+  final String label;
+  final bool selected;
+  final bool compact;
+  final VoidCallback onTap;
+  final bool quiet;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.firaColors;
+    final fg = selected
+        ? Theme.of(context).colorScheme.onSurface
+        : colors.onSurfaceVariant;
+
+    final content = InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(FiraRadius.md),
+      child: AnimatedContainer(
+        duration: FiraDurations.fast,
+        height: 40,
+        padding: EdgeInsets.symmetric(
+          horizontal: compact ? 0 : FiraSpacing.sm + 4,
+        ),
+        decoration: BoxDecoration(
+          color: selected ? colors.surfaceVariant : Colors.transparent,
+          borderRadius: BorderRadius.circular(FiraRadius.md),
+        ),
+        child: Row(
+          mainAxisAlignment:
+              compact ? MainAxisAlignment.center : MainAxisAlignment.start,
+          children: [
+            // Focused ember indicator pill ONLY on the active nav item
+            if (!compact)
+              AnimatedContainer(
+                duration: FiraDurations.fast,
+                width: 3,
+                height: selected ? 16 : 0,
+                margin: const EdgeInsets.only(right: FiraSpacing.sm),
+                decoration: BoxDecoration(
+                  color: colors.accent,
+                  borderRadius: BorderRadius.circular(FiraRadius.pill),
+                ),
+              ),
+            Icon(
+              selected ? selectedIcon : icon,
+              size: quiet ? 18 : 20,
+              color: selected ? colors.accent : fg,
+            ),
+            if (!compact) ...[
+              const SizedBox(width: FiraSpacing.sm + 2),
+              Expanded(
+                child: Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                    fontSize: quiet ? 13 : 13.5,
+                    fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+                    color: fg,
+                  ),
+                ),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+
+    return Padding(
+      padding: EdgeInsets.symmetric(
+        horizontal: compact ? FiraSpacing.sm : FiraSpacing.sm + 2,
+        vertical: 2,
+      ),
+      child: compact ? Tooltip(message: label, child: content) : content,
+    );
+  }
+}
+
+class _CinemaUtilityIcon extends StatelessWidget {
+  const _CinemaUtilityIcon({
+    required this.icon,
+    required this.tooltip,
+    required this.onTap,
+    this.selected = false,
+  });
+
+  final IconData icon;
+  final String tooltip;
+  final VoidCallback onTap;
+  final bool selected;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.firaColors;
+    return Tooltip(
+      message: tooltip,
+      child: IconButton(
+        visualDensity: VisualDensity.compact,
+        onPressed: onTap,
+        style: selected
+            ? IconButton.styleFrom(backgroundColor: colors.surfaceVariant)
+            : null,
+        icon: Icon(
+          icon,
+          size: 19,
+          color: selected ? colors.accent : colors.onSurfaceVariant,
+        ),
       ),
     );
   }

@@ -1,8 +1,8 @@
-// 首页海报墙：问候头 + 继续观看 + 最近添加 + 空库烈焰狮引导与快捷本地视频播控。
+// 2026 无边框影院首页：全幅 58vh Theatrical Hero + 16:9「继续观看」+ 16:9「下一集 (Next Up)」+ 无边框 2:3「最近添加」海报墙。
 
 import 'package:file_picker/file_picker.dart';
-import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../../bridge/fira_core_service.dart';
 import '../../l10n/generated/app_localizations.dart';
@@ -20,11 +20,19 @@ class HomePage extends ConsumerWidget {
     required this.onOpenSources,
     this.onOpenAnime,
     this.onOpenIptv,
+    this.initialContinueWatching,
+    this.initialNextUp,
+    this.initialRecent,
   });
 
   final VoidCallback onOpenSources;
   final VoidCallback? onOpenAnime;
   final VoidCallback? onOpenIptv;
+
+  /// 测试中可选注入的数据集（避免依赖真实 FFI 动态库）。
+  final List<FiraMediaItem>? initialContinueWatching;
+  final List<FiraMediaItem>? initialNextUp;
+  final List<FiraMediaItem>? initialRecent;
 
   Future<void> _openLocalVideo(BuildContext context) async {
     final picked = await FilePicker.pickFiles(type: FileType.video);
@@ -89,18 +97,43 @@ class HomePage extends ConsumerWidget {
     );
   }
 
+  List<FiraMediaItem> _deriveNextUp(
+    List<FiraMediaItem> cw,
+    List<FiraMediaItem> recent,
+  ) {
+    if (initialNextUp != null) return initialNextUp!;
+    final cwIds = {for (final item in cw) item.id};
+    return recent
+        .where(
+          (m) =>
+              (m.kind == 'series' || m.kind == 'episode') &&
+              !m.isWatched &&
+              !cwIds.contains(m.id),
+        )
+        .take(10)
+        .toList(growable: false);
+  }
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final l10n = AppLocalizations.of(context);
-    final gutter = context.widthClass >= WindowWidthClass.expanded
+    final zh = Localizations.localeOf(context).languageCode.startsWith('zh');
+    final colors = context.firaColors;
+    final wide = context.widthClass >= WindowWidthClass.expanded;
+    final gutter = wide
         ? FiraSpacing.pageGutterDesktop
         : FiraSpacing.pageGutter;
 
-    final cwAsync = ref.watch(continueWatchingProvider);
-    final recentAsync = ref.watch(libraryMediaProvider(null));
+    final cwAsync = initialContinueWatching == null
+        ? ref.watch(continueWatchingProvider)
+        : AsyncValue.data(initialContinueWatching!);
+    final recentAsync = initialRecent == null
+        ? ref.watch(libraryMediaProvider(null))
+        : AsyncValue.data(initialRecent!);
 
     final cw = cwAsync.value ?? const <FiraMediaItem>[];
     final recent = recentAsync.value ?? const <FiraMediaItem>[];
+    final nextUp = _deriveNextUp(cw, recent);
     final isLoading = cwAsync.isLoading && recentAsync.isLoading;
 
     if (isLoading) {
@@ -115,6 +148,10 @@ class HomePage extends ConsumerWidget {
         title: l10n.homeEmptyTitle,
         body: l10n.homeEmptyBody,
         primaryAction: FilledButton.icon(
+          style: FilledButton.styleFrom(
+            backgroundColor: colors.cinemaWhiteButton,
+            foregroundColor: colors.cinemaWhiteInk,
+          ),
           onPressed: onOpenSources,
           icon: const Icon(Icons.add_to_drive_rounded),
           label: Text(l10n.actionAddSource),
@@ -125,20 +162,20 @@ class HomePage extends ConsumerWidget {
           alignment: WrapAlignment.center,
           children: [
             if (onOpenAnime != null)
-              FilledButton.tonalIcon(
+              OutlinedButton.icon(
                 onPressed: onOpenAnime,
-                icon: const Icon(Icons.live_tv_rounded),
+                icon: const Icon(Icons.live_tv_rounded, size: 18),
                 label: Text(l10n.animeHubTitle),
               ),
             if (onOpenIptv != null)
-              FilledButton.tonalIcon(
+              OutlinedButton.icon(
                 onPressed: onOpenIptv,
-                icon: const Icon(Icons.tv_rounded),
+                icon: const Icon(Icons.tv_rounded, size: 18),
                 label: Text(l10n.iptvTitle),
               ),
             OutlinedButton.icon(
               onPressed: () => _openLocalVideo(context),
-              icon: const Icon(Icons.video_file_outlined),
+              icon: const Icon(Icons.video_file_outlined, size: 18),
               label: Text(l10n.actionOpenLocalFile),
             ),
           ],
@@ -146,84 +183,59 @@ class HomePage extends ConsumerWidget {
       );
     }
 
+    final heroItems = recent.isNotEmpty ? recent : cw;
+
     return CustomScrollView(
       scrollCacheExtent: const ScrollCacheExtent.pixels(640),
       slivers: [
-        SliverPadding(
-          padding: EdgeInsets.fromLTRB(
-            gutter,
-            FiraSpacing.xl,
-            gutter,
-            FiraSpacing.md,
-          ),
-          sliver: SliverToBoxAdapter(
-            child: Row(
-              children: [
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        l10n.homeGreeting,
-                        style: Theme.of(context).textTheme.headlineMedium
-                            ?.copyWith(fontWeight: FontWeight.w700),
-                      ),
-                      const SizedBox(height: 2),
-                      Text(
-                        l10n.appSubtitle,
-                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                          color: context.firaColors.onSurfaceVariant,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                OutlinedButton.icon(
-                  onPressed: () => _openLocalVideo(context),
-                  icon: const Icon(Icons.play_arrow_rounded, size: 18),
-                  label: Text(l10n.actionOpenLocalFile),
-                ),
-              ],
+        // Edge-to-edge full-bleed theatrical hero stage (no boxy card wrapper!)
+        SliverToBoxAdapter(
+          child: HomeHeroBanner(
+            items: heroItems,
+            fullBleed: true,
+            onPlay: (item) => _playItem(context, ref, item),
+            onOpenDetail: (item) => _openDetail(context, ref, item),
+            trailingTopAction: OutlinedButton.icon(
+              style: OutlinedButton.styleFrom(
+                backgroundColor: colors.glassSurface,
+                foregroundColor: FiraPalette.cinemaWhiteButton,
+                side: BorderSide(color: colors.hairlineBorder),
+                visualDensity: VisualDensity.compact,
+              ),
+              onPressed: () => _openLocalVideo(context),
+              icon: const Icon(Icons.folder_open_rounded, size: 16),
+              label: Text(l10n.actionOpenLocalFile),
             ),
           ),
         ),
-        if (recent.isNotEmpty)
-          SliverPadding(
-            padding: EdgeInsets.fromLTRB(gutter, 0, gutter, FiraSpacing.lg),
-            sliver: SliverToBoxAdapter(
-              child: HomeHeroBanner(
-                items: recent,
-                onPlay: (item) => _playItem(context, ref, item),
-                onOpenDetail: (item) => _openDetail(context, ref, item),
-              ),
-            ),
-          ),
+
+        // 16:9 Widescreen "Continue Watching" Shelf
         if (cw.isNotEmpty) ...[
           SliverPadding(
-            padding: EdgeInsets.symmetric(horizontal: gutter),
+            padding: EdgeInsets.fromLTRB(
+              gutter,
+              FiraSpacing.lg,
+              gutter,
+              FiraSpacing.md,
+            ),
             sliver: SliverToBoxAdapter(
               child: Text(
                 l10n.homeContinueWatching,
-                style: Theme.of(
-                  context,
-                ).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700),
+                style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                  fontWeight: FontWeight.w700,
+                ),
               ),
             ),
           ),
           SliverToBoxAdapter(
             child: SizedBox(
-              height: 204,
+              height: 236,
               child: ListView.separated(
-                padding: EdgeInsets.fromLTRB(
-                  gutter,
-                  FiraSpacing.md,
-                  gutter,
-                  FiraSpacing.lg,
-                ),
+                padding: EdgeInsets.fromLTRB(gutter, 4, gutter, FiraSpacing.md),
                 scrollDirection: Axis.horizontal,
                 itemCount: cw.length,
                 separatorBuilder: (_, _) =>
-                    const SizedBox(width: FiraSpacing.md),
+                    const SizedBox(width: FiraSpacing.md + 4),
                 itemBuilder: (context, idx) => ContinueWatchingCard(
                   item: cw[idx],
                   onTap: () => _playItem(context, ref, cw[idx]),
@@ -232,40 +244,89 @@ class HomePage extends ConsumerWidget {
             ),
           ),
         ],
-        SliverPadding(
-          padding: EdgeInsets.fromLTRB(
-            gutter,
-            FiraSpacing.sm,
-            gutter,
-            FiraSpacing.md,
-          ),
-          sliver: SliverToBoxAdapter(
-            child: Text(
-              l10n.homeRecentlyAdded,
-              style: Theme.of(
-                context,
-              ).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700),
+
+        // 16:9 Widescreen "Next Up" Shelf (Jellyfin Parity)
+        if (nextUp.isNotEmpty) ...[
+          SliverPadding(
+            padding: EdgeInsets.fromLTRB(
+              gutter,
+              FiraSpacing.md,
+              gutter,
+              FiraSpacing.md,
             ),
-          ),
-        ),
-        SliverPadding(
-          padding: EdgeInsets.fromLTRB(gutter, 0, gutter, FiraSpacing.xxl),
-          sliver: SliverGrid(
-            gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
-              maxCrossAxisExtent: 196,
-              childAspectRatio: 0.58,
-              mainAxisSpacing: FiraSpacing.lg,
-              crossAxisSpacing: FiraSpacing.md,
-            ),
-            delegate: SliverChildBuilderDelegate(
-              (context, idx) => PosterCard(
-                item: recent[idx],
-                onTap: () => _openDetail(context, ref, recent[idx]),
+            sliver: SliverToBoxAdapter(
+              child: Text(
+                zh ? '接下来看 · Next Up' : 'Next Up',
+                style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                  fontWeight: FontWeight.w700,
+                ),
               ),
-              childCount: recent.length,
             ),
           ),
-        ),
+          SliverToBoxAdapter(
+            child: SizedBox(
+              height: 252,
+              child: ListView.separated(
+                padding: EdgeInsets.fromLTRB(gutter, 4, gutter, FiraSpacing.md),
+                scrollDirection: Axis.horizontal,
+                itemCount: nextUp.length,
+                separatorBuilder: (_, _) =>
+                    const SizedBox(width: FiraSpacing.md + 4),
+                itemBuilder: (context, idx) {
+                  final item = nextUp[idx];
+                  return ContinueWatchingCard(
+                    item: item,
+                    badgeText: item.episodeNo != null
+                        ? 'S${(item.seasonNo ?? 1).toString().padLeft(2, '0')}E${item.episodeNo.toString().padLeft(2, '0')}'
+                        : (zh ? '待播剧集' : 'NEXT UP'),
+                    subtitleOverride: item.year != null
+                        ? '${item.year}${item.childCount > 0 ? ' · ${item.childCount} EP' : ''}'
+                        : null,
+                    onTap: () => _openDetail(context, ref, item),
+                  );
+                },
+              ),
+            ),
+          ),
+        ],
+
+        // Frameless 2:3 Theatrical Poster Grid ("Recently Added")
+        if (recent.isNotEmpty) ...[
+          SliverPadding(
+            padding: EdgeInsets.fromLTRB(
+              gutter,
+              FiraSpacing.md,
+              gutter,
+              FiraSpacing.md,
+            ),
+            sliver: SliverToBoxAdapter(
+              child: Text(
+                l10n.homeRecentlyAdded,
+                style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ),
+          ),
+          SliverPadding(
+            padding: EdgeInsets.fromLTRB(gutter, 0, gutter, FiraSpacing.xxxl),
+            sliver: SliverGrid(
+              gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
+                maxCrossAxisExtent: 188,
+                childAspectRatio: 0.56,
+                mainAxisSpacing: FiraSpacing.xl,
+                crossAxisSpacing: FiraSpacing.md + 4,
+              ),
+              delegate: SliverChildBuilderDelegate(
+                (context, idx) => PosterCard(
+                  item: recent[idx],
+                  onTap: () => _openDetail(context, ref, recent[idx]),
+                ),
+                childCount: recent.length,
+              ),
+            ),
+          ),
+        ],
       ],
     );
   }

@@ -758,6 +758,7 @@ class KazumiHistoryNotifier extends Notifier<List<KazumiWatchRecord>> {
       detailUrl: detailUrl,
       coverUrl: coverUrl ?? existing?.coverUrl,
       isFavorite: existing?.isFavorite ?? false,
+      watchStatus: existing?.watchStatus ?? KazumiWatchStatus.watching,
       lastRoadIndex: roadIndex,
       lastEpisodeIndex: episodeIndex,
       lastEpisodeName: episodeName,
@@ -787,6 +788,37 @@ class KazumiHistoryNotifier extends Notifier<List<KazumiWatchRecord>> {
             detailUrl: detailUrl,
             coverUrl: coverUrl,
             isFavorite: true,
+            updatedAtMs: now,
+          );
+    state = [updated, ...state.where((e) => e.key != key)]
+        .take(80)
+        .toList(growable: false);
+    await ref.read(kazumiStoreProvider).saveHistory(state);
+  }
+
+  Future<void> setWatchStatus({
+    required String ruleName,
+    required String title,
+    required String detailUrl,
+    required KazumiWatchStatus status,
+    String? coverUrl,
+  }) async {
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final key = '$ruleName::$detailUrl';
+    final existing = state.where((e) => e.key == key).firstOrNull;
+    final updated = existing != null
+        ? existing.copyWith(
+            isFavorite: true,
+            watchStatus: status,
+            updatedAtMs: now,
+          )
+        : KazumiWatchRecord(
+            ruleName: ruleName,
+            title: title,
+            detailUrl: detailUrl,
+            coverUrl: coverUrl,
+            isFavorite: true,
+            watchStatus: status,
             updatedAtMs: now,
           );
     state = [updated, ...state.where((e) => e.key != key)]

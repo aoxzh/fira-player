@@ -33,6 +33,10 @@ class MediaDetailHeroBanner extends StatelessWidget {
     required this.onOpenExternalPlayer,
     required this.onRevealFile,
     this.onEnrichTap,
+    this.selectedAudioIndex = 0,
+    this.selectedSubtitleIndex = 0,
+    this.onSelectAudioIndex,
+    this.onSelectSubtitleIndex,
   });
 
   final FiraMediaDetail detail;
@@ -53,6 +57,10 @@ class MediaDetailHeroBanner extends StatelessWidget {
   final VoidCallback onOpenExternalPlayer;
   final VoidCallback onRevealFile;
   final VoidCallback? onEnrichTap;
+  final int selectedAudioIndex;
+  final int selectedSubtitleIndex;
+  final ValueChanged<int>? onSelectAudioIndex;
+  final ValueChanged<int>? onSelectSubtitleIndex;
 
   @override
   Widget build(BuildContext context) {
@@ -187,17 +195,10 @@ class MediaDetailHeroBanner extends StatelessWidget {
 
   Widget _posterBox(FiraMediaItem item, double width, double height) =>
       Container(
-        width: width,
-        height: height,
+        width: width, height: height,
         decoration: BoxDecoration(
           borderRadius: BorderRadius.circular(FiraRadius.posterGrid),
-          boxShadow: [
-            BoxShadow(
-              color: FiraPalette.oledBackground.withValues(alpha: 0.54),
-              blurRadius: 20,
-              offset: const Offset(0, 10),
-            ),
-          ],
+          boxShadow: [BoxShadow(color: FiraPalette.oledBackground.withValues(alpha: 0.54), blurRadius: 20, offset: const Offset(0, 10))],
         ),
         child: ClipRRect(
           borderRadius: BorderRadius.circular(FiraRadius.posterGrid),
@@ -252,51 +253,25 @@ class MediaDetailHeroBanner extends StatelessWidget {
           crossAxisAlignment: WrapCrossAlignment.center,
           children: [
             if (summary.rating != null && summary.rating! > 0)
-              Container(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: FiraSpacing.sm,
-                  vertical: 3,
-                ),
-                decoration: BoxDecoration(
-                  color: FiraPalette.darkFlameGold.withValues(alpha: 0.2),
-                  borderRadius: BorderRadius.circular(FiraRadius.pill),
-                  border: Border.all(
-                    color: FiraPalette.darkFlameGold.withValues(alpha: 0.65),
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Icon(Icons.star_rounded, size: 15, color: FiraPalette.darkFlameGold),
+                  const SizedBox(width: 3),
+                  Text(
+                    summary.rating!.toStringAsFixed(1),
+                    style: const TextStyle(
+                      color: FiraPalette.cinemaWhiteButton,
+                      fontSize: 13,
+                      fontWeight: FontWeight.w700,
+                    ),
                   ),
-                ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    const Icon(
-                      Icons.star_rounded,
-                      size: 14,
-                      color: FiraPalette.darkFlameGold,
-                    ),
-                    const SizedBox(width: 4),
-                    Text(
-                      summary.rating!.toStringAsFixed(1),
-                      style: const TextStyle(
-                        color: FiraPalette.darkFlameGold,
-                        fontSize: 12,
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                  ],
-                ),
+                ],
               ),
             if (summary.year != null) Text('${summary.year}', style: metaStyle),
-            if (summary.durationMs > 0)
-              Text(
-                formatMediaRuntime(summary.durationMs, zh: zh),
-                style: metaStyle,
-              ),
+            if (summary.durationMs > 0) Text(formatMediaRuntime(summary.durationMs, zh: zh), style: metaStyle),
             if (isSeries && detail.episodes.isNotEmpty)
-              Text(
-                zh
-                    ? '共 ${detail.episodes.length} 集'
-                    : '${detail.episodes.length} Episodes',
-                style: metaStyle,
-              ),
+              Text(zh ? '共 ${detail.episodes.length} 集' : '${detail.episodes.length} Episodes', style: metaStyle),
           ],
         ),
       ],
@@ -310,18 +285,11 @@ class MediaDetailHeroBanner extends StatelessWidget {
       spacing: FiraSpacing.xs + 2,
       runSpacing: FiraSpacing.xs + 2,
       children: [
-        if (s.resolutionBadge != null && s.resolutionBadge!.isNotEmpty)
-          TechBadge(label: s.resolutionBadge!, tone: TechBadgeTone.cyan),
-        if (s.hdrBadge != null && s.hdrBadge!.isNotEmpty)
-          TechBadge(label: s.hdrBadge!, tone: TechBadgeTone.gold),
-        if (s.videoCodec != null && s.videoCodec!.isNotEmpty)
-          TechBadge(
-            label: s.videoCodec!.toUpperCase(),
-            tone: TechBadgeTone.flame,
-          ),
+        if (s.resolutionBadge?.isNotEmpty == true) TechBadge(label: s.resolutionBadge!, tone: TechBadgeTone.cyan),
+        if (s.hdrBadge?.isNotEmpty == true) TechBadge(label: s.hdrBadge!, tone: TechBadgeTone.gold),
+        if (s.videoCodec?.isNotEmpty == true) TechBadge(label: s.videoCodec!.toUpperCase()),
         if (container.isNotEmpty) TechBadge(label: container),
-        if (detail.fileSize > 0)
-          TechBadge(label: formatMediaFileSize(detail.fileSize)),
+        if (detail.fileSize > 0) TechBadge(label: formatMediaFileSize(detail.fileSize)),
       ],
     );
   }
@@ -355,108 +323,157 @@ class MediaDetailHeroBanner extends StatelessWidget {
       VoidCallback onPressed,
     ) => OutlinedButton.icon(
       style: OutlinedButton.styleFrom(
-        foregroundColor: Colors.white,
-        backgroundColor: FiraPalette.darkSurfaceElevated.withValues(alpha: 0.48),
-        side: BorderSide(color: Colors.white.withValues(alpha: 0.24)),
+        foregroundColor: FiraPalette.cinemaWhiteButton,
+        backgroundColor: colors.glassSurface,
+        side: BorderSide(color: colors.hairlineBorder),
         padding: const EdgeInsets.symmetric(
-          horizontal: FiraSpacing.lg,
+          horizontal: FiraSpacing.md + 2,
           vertical: FiraSpacing.sm,
         ),
       ),
       onPressed: onPressed,
-      icon: Icon(icon, size: 18, color: iconColor),
+      icon: Icon(icon, size: 17, color: iconColor),
       label: Text(label),
     );
 
-    return Wrap(
-      spacing: FiraSpacing.sm,
-      runSpacing: FiraSpacing.sm,
-      crossAxisAlignment: WrapCrossAlignment.center,
+    final audioTracks = detail.streams
+        .where((s) => s.kind.toLowerCase() == 'audio')
+        .toList(growable: false);
+    final subTracks = detail.streams
+        .where((s) => s.kind.toLowerCase() == 'subtitle')
+        .toList(growable: false);
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        FilledButton.icon(
-          style: FilledButton.styleFrom(
-            backgroundColor: FiraPalette.darkAccent,
-            foregroundColor: Colors.white,
-            padding: const EdgeInsets.symmetric(
-              horizontal: FiraSpacing.xl,
-              vertical: FiraSpacing.md,
+        Wrap(
+          spacing: FiraSpacing.sm,
+          runSpacing: FiraSpacing.sm,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            FilledButton.icon(
+              key: const Key('detail_primary_play_cta'),
+              style: FilledButton.styleFrom(
+                backgroundColor: FiraPalette.cinemaWhiteButton,
+                foregroundColor: FiraPalette.cinemaWhiteInk,
+                padding: const EdgeInsets.symmetric(
+                  horizontal: FiraSpacing.xl,
+                  vertical: FiraSpacing.md,
+                ),
+              ),
+              onPressed: resolvingPlayback ? null : onPlayPrimary,
+              icon: resolvingPlayback
+                  ? const SizedBox.square(
+                      dimension: 18,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        color: FiraPalette.cinemaWhiteInk,
+                      ),
+                    )
+                  : const Icon(Icons.play_arrow_rounded, size: 22),
+              label: Text(
+                playLabel,
+                style: const TextStyle(fontWeight: FontWeight.w700),
+              ),
             ),
-          ),
-          onPressed: resolvingPlayback ? null : onPlayPrimary,
-          icon: resolvingPlayback
-              ? const SizedBox.square(
-                  dimension: 18,
-                  child: CircularProgressIndicator(
-                    strokeWidth: 2,
-                    color: Colors.white,
+            secondaryBtn(
+              isFavorite
+                  ? Icons.favorite_rounded
+                  : Icons.favorite_border_rounded,
+              isFavorite ? colors.danger : FiraPalette.cinemaWhiteButton,
+              zh
+                  ? (isFavorite ? '已收藏' : '收藏')
+                  : (isFavorite ? 'Favorited' : 'Favorite'),
+              onToggleFavorite,
+            ),
+            secondaryBtn(
+              isWatched
+                  ? Icons.check_circle_rounded
+                  : Icons.check_circle_outline_rounded,
+              isWatched
+                  ? FiraPalette.darkFlameGold
+                  : FiraPalette.cinemaWhiteButton,
+              zh
+                  ? (isWatched ? '已观看' : '标记已看')
+                  : (isWatched ? 'Watched' : 'Mark Watched'),
+              onToggleWatched,
+            ),
+            if (summary.id > 0)
+              secondaryBtn(
+                Icons.playlist_add_rounded,
+                FiraPalette.cinemaWhiteButton,
+                l10n.collectionsAddToList,
+                onAddToCollection,
+              ),
+            if (primaryPlayItem.id > 0)
+              secondaryBtn(
+                Icons.download_for_offline_outlined,
+                FiraPalette.cinemaWhiteButton,
+                l10n.offlineDownload,
+                onOfflineDownload,
+              ),
+            if (primaryPlayItem.id > 0)
+              secondaryBtn(
+                Icons.cast_rounded,
+                FiraPalette.cinemaWhiteButton,
+                l10n.castActionLabel,
+                onCast,
+              ),
+            if (primaryPlayItem.id > 0)
+              secondaryBtn(
+                Icons.open_in_new_rounded,
+                FiraPalette.cinemaWhiteButton,
+                l10n.externalPlayerOpenWith,
+                onOpenExternalPlayer,
+              ),
+            if (canRevealFile && primaryPlayItem.id > 0)
+              secondaryBtn(
+                Icons.folder_open_rounded,
+                FiraPalette.cinemaWhiteButton,
+                l10n.revealInFolder,
+                onRevealFile,
+              ),
+            if (onEnrichTap != null)
+              secondaryBtn(
+                Icons.auto_awesome_rounded,
+                FiraPalette.cinemaWhiteButton,
+                zh ? '重新刮削' : 'Enrich',
+                onEnrichTap!,
+              ),
+          ],
+        ),
+        if ((audioTracks.isNotEmpty && onSelectAudioIndex != null) ||
+            (subTracks.isNotEmpty && onSelectSubtitleIndex != null)) ...[
+          const SizedBox(height: FiraSpacing.sm + 2),
+          Wrap(
+            spacing: FiraSpacing.xs + 2,
+            runSpacing: FiraSpacing.xs,
+            children: [
+              if (audioTracks.isNotEmpty && onSelectAudioIndex != null)
+                ActionChip(
+                  key: const Key('preplay_audio_chip'),
+                  avatar: const Icon(Icons.audiotrack_rounded, size: 15),
+                  label: Text(
+                    '${zh ? '音轨' : 'Audio'}: ${audioTracks[selectedAudioIndex.clamp(0, audioTracks.length - 1)].language?.toUpperCase() ?? audioTracks[selectedAudioIndex.clamp(0, audioTracks.length - 1)].codec.toUpperCase()}',
                   ),
-                )
-              : const Icon(Icons.play_arrow_rounded, size: 22),
-          label: Text(
-            playLabel,
-            style: const TextStyle(fontWeight: FontWeight.w700),
+                  onPressed: () => onSelectAudioIndex!(
+                    (selectedAudioIndex + 1) % audioTracks.length,
+                  ),
+                ),
+              if (subTracks.isNotEmpty && onSelectSubtitleIndex != null)
+                ActionChip(
+                  key: const Key('preplay_sub_chip'),
+                  avatar: const Icon(Icons.subtitles_rounded, size: 15),
+                  label: Text(
+                    '${zh ? '字幕' : 'Sub'}: ${subTracks[selectedSubtitleIndex.clamp(0, subTracks.length - 1)].language?.toUpperCase() ?? subTracks[selectedSubtitleIndex.clamp(0, subTracks.length - 1)].codec.toUpperCase()}',
+                  ),
+                  onPressed: () => onSelectSubtitleIndex!(
+                    (selectedSubtitleIndex + 1) % subTracks.length,
+                  ),
+                ),
+            ],
           ),
-        ),
-        secondaryBtn(
-          isFavorite ? Icons.favorite_rounded : Icons.favorite_border_rounded,
-          isFavorite ? colors.danger : Colors.white,
-          zh
-              ? (isFavorite ? '已收藏' : '收藏')
-              : (isFavorite ? 'Favorited' : 'Favorite'),
-          onToggleFavorite,
-        ),
-        secondaryBtn(
-          isWatched
-              ? Icons.check_circle_rounded
-              : Icons.check_circle_outline_rounded,
-          isWatched ? FiraPalette.darkFlameGold : Colors.white,
-          zh
-              ? (isWatched ? '已观看' : '标记已看')
-              : (isWatched ? 'Watched' : 'Mark Watched'),
-          onToggleWatched,
-        ),
-        if (summary.id > 0)
-          secondaryBtn(
-            Icons.playlist_add_rounded,
-            Colors.white,
-            l10n.collectionsAddToList,
-            onAddToCollection,
-          ),
-        if (primaryPlayItem.id > 0)
-          secondaryBtn(
-            Icons.download_for_offline_outlined,
-            FiraPalette.darkFlameGold,
-            l10n.offlineDownload,
-            onOfflineDownload,
-          ),
-        if (primaryPlayItem.id > 0)
-          secondaryBtn(
-            Icons.cast_rounded,
-            FiraPalette.darkCinemaCyan,
-            l10n.castActionLabel,
-            onCast,
-          ),
-        if (primaryPlayItem.id > 0)
-          secondaryBtn(
-            Icons.open_in_new_rounded,
-            FiraPalette.darkFlameGold,
-            l10n.externalPlayerOpenWith,
-            onOpenExternalPlayer,
-          ),
-        if (canRevealFile && primaryPlayItem.id > 0)
-          secondaryBtn(
-            Icons.folder_open_rounded,
-            Colors.white,
-            l10n.revealInFolder,
-            onRevealFile,
-          ),
-        if (onEnrichTap != null)
-          secondaryBtn(
-            Icons.auto_awesome_rounded,
-            FiraPalette.darkCinemaCyan,
-            zh ? '重新刮削' : 'Enrich',
-            onEnrichTap!,
-          ),
+        ],
       ],
     );
   }
@@ -501,7 +518,7 @@ class MediaDetailEpisodeCard extends StatelessWidget {
           decoration: BoxDecoration(
             color: colors.surfaceElevated,
             borderRadius: BorderRadius.circular(FiraRadius.stillCard),
-            border: Border.all(color: colors.outline.withValues(alpha: 0.7)),
+            border: Border.all(color: colors.hairlineBorder, width: 0.75),
           ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,

@@ -1,0 +1,363 @@
+// Minimalist 2026 Cinema seekbar track with chapter tick markers (PLY-09) and
+// floating 16:9 Trickplay / BIF thumbnail preview bubble on hover & scrub.
+
+import 'dart:async';
+import 'dart:typed_data';
+
+import 'package:material_ui/material_ui.dart';
+
+import '../../theme/theme.dart';
+import 'player_engine.dart';
+import 'video_player_hud.dart';
+
+/// Preview frame returned by Trickplay / BIF lookup for seekbar hover & scrub.
+@immutable
+class TrickplayPreviewFrame {
+  const TrickplayPreviewFrame({
+    required this.position,
+    this.imageBytes,
+    this.imageUrl,
+    this.chapterTitle,
+  });
+
+  final Duration position;
+  final Uint8List? imageBytes;
+  final String? imageUrl;
+  final String? chapterTitle;
+
+  bool get hasArtwork =>
+      (imageBytes != null && imageBytes!.isNotEmpty) ||
+      (imageUrl != null && imageUrl!.isNotEmpty);
+}
+
+typedef TrickplayFrameLoader =
+    Future<TrickplayPreviewFrame?> Function(Duration position);
+
+/// Sleek floating 16:9 thumbnail preview card positioned above the seekbar thumb.
+class SeekbarThumbnailBubble extends StatelessWidget {
+  const SeekbarThumbnailBubble({
+    super.key,
+    required this.position,
+    this.chapterTitle,
+    this.frame,
+  });
+
+  final Duration position;
+  final String? chapterTitle;
+  final TrickplayPreviewFrame? frame;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.firaColors;
+    final effectiveChapter =
+        (frame?.chapterTitle != null && frame!.chapterTitle!.isNotEmpty)
+        ? frame!.chapterTitle
+        : chapterTitle;
+
+    return Container(
+      key: const Key('seekbar_thumbnail_bubble'),
+      width: 176,
+      decoration: BoxDecoration(
+        color: FiraPalette.oledBackground.withValues(alpha: 0.94),
+        borderRadius: BorderRadius.circular(FiraRadius.md),
+        border: Border.all(color: Colors.white.withValues(alpha: 0.16)),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: 0.6),
+            blurRadius: 18,
+            offset: const Offset(0, 6),
+          ),
+        ],
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          AspectRatio(
+            aspectRatio: 16 / 9,
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                if (frame?.imageBytes != null && frame!.imageBytes!.isNotEmpty)
+                  Image.memory(
+                    frame!.imageBytes!,
+                    fit: BoxFit.cover,
+                    gaplessPlayback: true,
+                    cacheWidth: 352,
+                  )
+                else if (frame?.imageUrl != null &&
+                    frame!.imageUrl!.isNotEmpty)
+                  Image.network(
+                    frame!.imageUrl!,
+                    fit: BoxFit.cover,
+                    gaplessPlayback: true,
+                    cacheWidth: 352,
+                    errorBuilder: (_, _, _) =>
+                        _FallbackPreviewBackdrop(colors: colors),
+                  )
+                else
+                  _FallbackPreviewBackdrop(colors: colors),
+                Positioned(
+                  left: 0,
+                  right: 0,
+                  bottom: 0,
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: FiraSpacing.sm,
+                      vertical: 4,
+                    ),
+                    decoration: BoxDecoration(
+                      gradient: LinearGradient(
+                        begin: Alignment.bottomCenter,
+                        end: Alignment.topCenter,
+                        colors: [
+                          FiraPalette.oledBackground.withValues(alpha: 0.9),
+                          Colors.transparent,
+                        ],
+                      ),
+                    ),
+                    child: Text(
+                      formatPlayerDuration(position),
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                        fontFeatures: [FontFeature.tabularFigures()],
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          if (effectiveChapter != null && effectiveChapter.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.symmetric(
+                horizontal: FiraSpacing.sm,
+                vertical: 5,
+              ),
+              child: Text(
+                effectiveChapter,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  color: Colors.white70,
+                  fontSize: 11,
+                  fontWeight: FontWeight.w500,
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+class _FallbackPreviewBackdrop extends StatelessWidget {
+  const _FallbackPreviewBackdrop({required this.colors});
+
+  final FiraColors colors;
+
+  @override
+  Widget build(BuildContext context) {
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [colors.surfaceElevated, FiraPalette.oledBackground],
+        ),
+      ),
+      child: Center(
+        child: Icon(
+          Icons.movie_creation_outlined,
+          size: 24,
+          color: Colors.white.withValues(alpha: 0.35),
+        ),
+      ),
+    );
+  }
+}
+
+/// 带章节刻度点（PLY-09）与悬浮/拖动 16:9 缩略图气泡的极简影院进度滑块。
+class ChapterSeekbarTrack extends StatefulWidget {
+  const ChapterSeekbarTrack({
+    super.key,
+    required this.valueMs,
+    required this.bufferMs,
+    required this.maxMs,
+    required this.chapters,
+    required this.activeColor,
+    this.isScrubbing = false,
+    this.onRequestTrickplayFrame,
+    required this.onChangeStart,
+    required this.onChanged,
+    required this.onChangeEnd,
+  });
+
+  final double valueMs;
+  final double bufferMs;
+  final double maxMs;
+  final List<FiraPlayerChapter> chapters;
+  final Color activeColor;
+  final bool isScrubbing;
+  final TrickplayFrameLoader? onRequestTrickplayFrame;
+  final VoidCallback onChangeStart;
+  final ValueChanged<double> onChanged;
+  final ValueChanged<double> onChangeEnd;
+
+  @override
+  State<ChapterSeekbarTrack> createState() => _ChapterSeekbarTrackState();
+}
+
+class _ChapterSeekbarTrackState extends State<ChapterSeekbarTrack> {
+  double? _hoverFraction;
+  TrickplayPreviewFrame? _cachedFrame;
+  int _lastRequestedSec = -1;
+
+  String? _chapterTitleFor(Duration pos) {
+    FiraPlayerChapter? match;
+    for (final ch in widget.chapters) {
+      if (ch.start <= pos) match = ch;
+    }
+    return match?.title;
+  }
+
+  void _maybeFetchFrame(Duration pos) {
+    final loader = widget.onRequestTrickplayFrame;
+    if (loader == null) return;
+    final bucket = pos.inSeconds ~/ 2;
+    if (bucket == _lastRequestedSec) return;
+    _lastRequestedSec = bucket;
+    unawaited(
+      loader(pos).then((frame) {
+        if (mounted && frame != null) setState(() => _cachedFrame = frame);
+      }),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final activeFraction = widget.isScrubbing && widget.maxMs > 0
+        ? (widget.valueMs / widget.maxMs).clamp(0.0, 1.0)
+        : _hoverFraction;
+    final previewPos = activeFraction != null && widget.maxMs > 0
+        ? Duration(milliseconds: (activeFraction * widget.maxMs).round())
+        : null;
+    if (previewPos != null) _maybeFetchFrame(previewPos);
+
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final width = constraints.maxWidth;
+        const inset = 24.0;
+        final trackW = (width - inset * 2).clamp(1.0, double.infinity);
+
+        return MouseRegion(
+          onHover: (ev) {
+            final frac = ((ev.localPosition.dx - inset) / trackW).clamp(
+              0.0,
+              1.0,
+            );
+            setState(() => _hoverFraction = frac);
+          },
+          onExit: (_) => setState(() => _hoverFraction = null),
+          child: Stack(
+            clipBehavior: Clip.none,
+            alignment: Alignment.center,
+            children: [
+              if (previewPos != null && activeFraction != null)
+                Positioned(
+                  bottom: 44,
+                  left: ((inset + trackW * activeFraction) - 88).clamp(
+                    0.0,
+                    (width - 176).clamp(0.0, double.infinity),
+                  ),
+                  child: IgnorePointer(
+                    child: SeekbarThumbnailBubble(
+                      position: previewPos,
+                      chapterTitle: _chapterTitleFor(previewPos),
+                      frame: _cachedFrame,
+                    ),
+                  ),
+                ),
+              SliderTheme(
+                data: SliderTheme.of(context).copyWith(
+                  trackHeight: 3.0,
+                  thumbShape: const RoundSliderThumbShape(
+                    enabledThumbRadius: 6.0,
+                  ),
+                  overlayShape: const RoundSliderOverlayShape(
+                    overlayRadius: 13.0,
+                  ),
+                ),
+                child: Slider(
+                  value: widget.valueMs,
+                  secondaryTrackValue: widget.bufferMs,
+                  max: widget.maxMs,
+                  activeColor: widget.activeColor,
+                  secondaryActiveColor: Colors.white38,
+                  inactiveColor: Colors.white24,
+                  onChangeStart: (_) => widget.onChangeStart(),
+                  onChanged: widget.onChanged,
+                  onChangeEnd: widget.onChangeEnd,
+                ),
+              ),
+              if (widget.chapters.isNotEmpty && widget.maxMs > 0)
+                Positioned.fill(
+                  child: IgnorePointer(
+                    child: CustomPaint(
+                      painter: _ChapterTicksPainter(
+                        chapters: widget.chapters,
+                        maxMs: widget.maxMs,
+                        tickColor: FiraPalette.darkFlameGold,
+                      ),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+}
+
+class _ChapterTicksPainter extends CustomPainter {
+  const _ChapterTicksPainter({
+    required this.chapters,
+    required this.maxMs,
+    required this.tickColor,
+  });
+
+  final List<FiraPlayerChapter> chapters;
+  final double maxMs;
+  final Color tickColor;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    const horizontalInset = 24.0;
+    final trackWidth = size.width - horizontalInset * 2;
+    if (trackWidth <= 0 || maxMs <= 0) return;
+
+    final paint = Paint()
+      ..color = tickColor.withValues(alpha: 0.9)
+      ..strokeWidth = 2.0
+      ..strokeCap = StrokeCap.round;
+    final centerY = size.height / 2;
+
+    for (final ch in chapters) {
+      final ms = ch.start.inMilliseconds;
+      if (ms <= 0 || ms >= maxMs) continue;
+      final fraction = (ms / maxMs).clamp(0.0, 1.0);
+      final x = horizontalInset + trackWidth * fraction;
+      canvas.drawLine(Offset(x, centerY - 5), Offset(x, centerY + 5), paint);
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _ChapterTicksPainter oldDelegate) =>
+      oldDelegate.chapters != chapters ||
+      oldDelegate.maxMs != maxMs ||
+      oldDelegate.tickColor != tickColor;
+}

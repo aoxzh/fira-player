@@ -91,6 +91,18 @@ pub fn extract_bearer_token(header_value: &str) -> Option<&str> {
     }
 }
 
+fn extract_query_token(query: Option<&str>) -> Option<&str> {
+    let query = query?;
+    for pair in query.split('&') {
+        if let Some((k, v)) = pair.split_once('=') {
+            if k == "token" && !v.trim().is_empty() {
+                return Some(v.trim());
+            }
+        }
+    }
+    None
+}
+
 /// Axum middleware enforcing Bearer authentication on all paths except `/healthz`.
 pub async fn bearer_auth_middleware(
     State(auth): State<Arc<BearerAuth>>,
@@ -111,6 +123,17 @@ pub async fn bearer_auth_middleware(
 
     if auth.verify_authorization_header(header_value) {
         return next.run(request).await;
+    }
+
+    // WebSocket clients in restricted environments (e.g. browsers) cannot attach
+    // custom Authorization headers; accept `?token=<secret>` strictly on WS routes
+    // using the same constant-time SHA-256 verification and never logging the value.
+    if request.uri().path().starts_with("/api/syncplay/v1/ws/") {
+        if let Some(query_token) = extract_query_token(request.uri().query()) {
+            if auth.verify_token(query_token) {
+                return next.run(request).await;
+            }
+        }
     }
 
     (

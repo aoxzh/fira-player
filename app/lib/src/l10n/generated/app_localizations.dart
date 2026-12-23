@@ -2507,6 +2507,156 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Loading Bangumi cover & episode info...'**
   String get animeBangumiEnriching;
+
+  /// No description provided for @animeTabSchedule.
+  ///
+  /// In en, this message translates to:
+  /// **'Airing Schedule'**
+  String get animeTabSchedule;
+
+  /// No description provided for @animeTabTrending.
+  ///
+  /// In en, this message translates to:
+  /// **'Trending'**
+  String get animeTabTrending;
+
+  /// No description provided for @animeTabWatchlist.
+  ///
+  /// In en, this message translates to:
+  /// **'Watchlist'**
+  String get animeTabWatchlist;
+
+  /// No description provided for @animeStatusAll.
+  ///
+  /// In en, this message translates to:
+  /// **'All'**
+  String get animeStatusAll;
+
+  /// No description provided for @animeStatusWatching.
+  ///
+  /// In en, this message translates to:
+  /// **'Watching'**
+  String get animeStatusWatching;
+
+  /// No description provided for @animeStatusPlan.
+  ///
+  /// In en, this message translates to:
+  /// **'Plan to Watch'**
+  String get animeStatusPlan;
+
+  /// No description provided for @animeStatusCompleted.
+  ///
+  /// In en, this message translates to:
+  /// **'Completed'**
+  String get animeStatusCompleted;
+
+  /// No description provided for @animeTagAll.
+  ///
+  /// In en, this message translates to:
+  /// **'All'**
+  String get animeTagAll;
+
+  /// No description provided for @animeWatchlistEmpty.
+  ///
+  /// In en, this message translates to:
+  /// **'No anime in this list yet'**
+  String get animeWatchlistEmpty;
+
+  /// No description provided for @animeSniffingStream.
+  ///
+  /// In en, this message translates to:
+  /// **'Sniffing video stream...'**
+  String get animeSniffingStream;
+
+  /// No description provided for @playerRoutesTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Routes & Episodes'**
+  String get playerRoutesTitle;
+
+  /// No description provided for @playerQualityTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Stream Quality'**
+  String get playerQualityTitle;
+
+  /// No description provided for @playerQualityOriginal.
+  ///
+  /// In en, this message translates to:
+  /// **'Original'**
+  String get playerQualityOriginal;
+
+  /// No description provided for @playerSleepTimerTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Sleep Timer'**
+  String get playerSleepTimerTitle;
+
+  /// No description provided for @playerSleepOff.
+  ///
+  /// In en, this message translates to:
+  /// **'Off'**
+  String get playerSleepOff;
+
+  /// No description provided for @playerSleepEndOfEpisode.
+  ///
+  /// In en, this message translates to:
+  /// **'End of Episode'**
+  String get playerSleepEndOfEpisode;
+
+  /// No description provided for @playerSleepActive.
+  ///
+  /// In en, this message translates to:
+  /// **'Sleep in {time}'**
+  String playerSleepActive(String time);
+
+  /// No description provided for @syncPlayTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'SyncPlay (Watch Together)'**
+  String get syncPlayTitle;
+
+  /// No description provided for @syncPlayCreateRoom.
+  ///
+  /// In en, this message translates to:
+  /// **'Create Room'**
+  String get syncPlayCreateRoom;
+
+  /// No description provided for @syncPlayJoinRoom.
+  ///
+  /// In en, this message translates to:
+  /// **'Join Room'**
+  String get syncPlayJoinRoom;
+
+  /// No description provided for @syncPlayRoomCodeHint.
+  ///
+  /// In en, this message translates to:
+  /// **'6-char Room Code (e.g. ABCDEF)'**
+  String get syncPlayRoomCodeHint;
+
+  /// No description provided for @syncPlayServerHint.
+  ///
+  /// In en, this message translates to:
+  /// **'fira-node Server URL (https://...)'**
+  String get syncPlayServerHint;
+
+  /// No description provided for @syncPlayLeaveRoom.
+  ///
+  /// In en, this message translates to:
+  /// **'Leave Room'**
+  String get syncPlayLeaveRoom;
+
+  /// No description provided for @syncPlayParticipants.
+  ///
+  /// In en, this message translates to:
+  /// **'{count} watching'**
+  String syncPlayParticipants(int count);
+
+  /// No description provided for @syncPlayCopyCode.
+  ///
+  /// In en, this message translates to:
+  /// **'Copy Code'**
+  String get syncPlayCopyCode;
 }
 
 class _AppLocalizationsDelegate

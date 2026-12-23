@@ -9,6 +9,7 @@ pub mod credits;
 pub mod db;
 pub mod enrich;
 pub mod intro_segments;
+pub mod jellyfin_parity;
 pub mod library_health;
 pub mod migrations;
 pub mod normalize;

@@ -1,9 +1,8 @@
-// 在线追番主舞台（零本地片源可用）：
+// 在线追番主舞台（2026 极简影院风，零本地片源可用）：
 // - 首次进入（无规则且未提示过时）弹出第三方社区源免责声明与 opt-in 开关（默认关闭）
 // - 顶部多源 Kazumi 规则并发搜索栏 + 规则管理与社区源同步入口
-// - 追番收藏与观看记录横向条（点击续播）
+// - 无重边框 3 标签发现舞台：每日放送 (Airing Schedule) / 热门排行 (Trending + 标签筛选) / 我的追番 (Watchlist + 状态筛选)
 // - 搜索结果 2:3 番剧封面卡片（结合 HTML 封面 + Bangumi 评分/简介/日期富化）
-// - Bangumi 本周新番每日放送表（含 2:3 封面与评分，一键跨规则搜源并携带 subjectId）
 
 import 'dart:async';
 
@@ -22,6 +21,8 @@ import 'kazumi_rules_sheet.dart';
 import 'online_anime_cards.dart';
 import 'online_anime_detail_page.dart';
 
+enum _AnimeDiscoveryTab { schedule, trending, watchlist }
+
 class OnlineAnimePage extends ConsumerStatefulWidget {
   const OnlineAnimePage({super.key, this.autoPromptCommunitySources});
 
@@ -39,7 +40,12 @@ class _OnlineAnimePageState extends ConsumerState<OnlineAnimePage> {
   String _lastQuery = '';
   List<KazumiRuleSearchGroup> _groups = const [];
   int _selectedWeekday = DateTime.now().weekday.clamp(1, 7);
-  BangumiAiringItem? _selectedBangumiHint;
+  _AnimeDiscoveryTab _activeTab = _AnimeDiscoveryTab.schedule;
+  String? _selectedTrendingTag;
+  KazumiWatchStatus? _selectedWatchStatus;
+  int? _hintSubjectId;
+  String? _hintTitle;
+  String? _hintCoverUrl;
 
   @override
   void dispose() {
@@ -75,13 +81,19 @@ class _OnlineAnimePageState extends ConsumerState<OnlineAnimePage> {
     });
   }
 
-  Future<void> _runSearch(String rawQuery, {BangumiAiringItem? hint}) async {
+  Future<void> _runSearch(
+    String rawQuery, {
+    int? subjectId,
+    String? coverUrl,
+  }) async {
     final q = rawQuery.trim();
     if (q.isEmpty) {
       setState(() {
         _lastQuery = '';
         _groups = const [];
-        _selectedBangumiHint = null;
+        _hintSubjectId = null;
+        _hintTitle = null;
+        _hintCoverUrl = null;
       });
       return;
     }
@@ -103,7 +115,9 @@ class _OnlineAnimePageState extends ConsumerState<OnlineAnimePage> {
     setState(() {
       _searching = true;
       _lastQuery = q;
-      _selectedBangumiHint = hint;
+      _hintSubjectId = subjectId;
+      _hintTitle = subjectId != null ? q : null;
+      _hintCoverUrl = coverUrl;
     });
     try {
       final groups = await ref
@@ -128,17 +142,19 @@ class _OnlineAnimePageState extends ConsumerState<OnlineAnimePage> {
           if (candidate.title.toLowerCase() == item.title.toLowerCase())
             (g.rule, candidate),
     ];
-    final hint = _selectedBangumiHint;
+    final hintTitle = _hintTitle;
+    final hintMatches =
+        hintTitle != null &&
+        _hintSubjectId != null &&
+        _hintSubjectId! > 0 &&
+        (item.title.toLowerCase().contains(hintTitle.toLowerCase()) ||
+            hintTitle.toLowerCase().contains(item.title.toLowerCase()));
     final resolvedSubjectId =
-        bangumiSubjectId ??
-        (hint != null &&
-                hint.id > 0 &&
-                (item.title.toLowerCase().contains(hint.title.toLowerCase()) ||
-                    hint.title.toLowerCase().contains(item.title.toLowerCase()))
-            ? hint.id
-            : null);
+        bangumiSubjectId ?? (hintMatches ? _hintSubjectId : null);
     final resolvedCover =
-        initialCoverUrl ?? item.coverUrl ?? hint?.coverUrl;
+        initialCoverUrl ??
+        item.coverUrl ??
+        (hintMatches ? _hintCoverUrl : null);
 
     Navigator.of(context).push(
       MaterialPageRoute<void>(
@@ -163,6 +179,9 @@ class _OnlineAnimePageState extends ConsumerState<OnlineAnimePage> {
     final enabledCount = rules.where((r) => r.enabled).length;
     final history = ref.watch(kazumiHistoryProvider);
     final calendarAsync = ref.watch(bangumiCalendarProvider);
+    final trendingAsync = _activeTab == _AnimeDiscoveryTab.trending
+        ? ref.watch(bangumiTrendingProvider(_selectedTrendingTag))
+        : const AsyncValue<List<BangumiSubjectDetail>>.data([]);
     final community = ref.watch(communitySourcesProvider);
     final isAppStore = ref.watch(communityAppStoreChannelProvider);
     _maybeScheduleFirstRunConsent(community, rules, isAppStore);
@@ -253,7 +272,9 @@ class _OnlineAnimePageState extends ConsumerState<OnlineAnimePage> {
                                     setState(() {
                                       _lastQuery = '';
                                       _groups = const [];
-                                      _selectedBangumiHint = null;
+                                      _hintSubjectId = null;
+                                      _hintTitle = null;
+                                      _hintCoverUrl = null;
                                     });
                                   },
                                   icon: const Icon(Icons.clear_rounded),
@@ -281,136 +302,7 @@ class _OnlineAnimePageState extends ConsumerState<OnlineAnimePage> {
           ),
         ),
 
-        // 追番收藏与观看记录横向条
-        if (history.isNotEmpty)
-          SliverToBoxAdapter(
-            child: Padding(
-              padding: EdgeInsets.fromLTRB(
-                gutter,
-                FiraSpacing.sm,
-                gutter,
-                FiraSpacing.md,
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    l10n.animeFavoritesTitle,
-                    style: textTheme.titleMedium?.copyWith(
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                  const SizedBox(height: FiraSpacing.sm),
-                  SizedBox(
-                    height: 92,
-                    child: ListView.separated(
-                      scrollDirection: Axis.horizontal,
-                      itemCount: history.length,
-                      separatorBuilder: (_, _) =>
-                          const SizedBox(width: FiraSpacing.sm),
-                      itemBuilder: (_, idx) {
-                        final rec = history[idx];
-                        final rule = rules
-                            .where((r) => r.name == rec.ruleName)
-                            .firstOrNull;
-                        return SizedBox(
-                          width: 248,
-                          child: Card(
-                            child: InkWell(
-                              borderRadius: BorderRadius.circular(
-                                FiraRadius.lg,
-                              ),
-                              onTap: rule == null
-                                  ? null
-                                  : () => _openDetail(
-                                      rule,
-                                      KazumiSearchItem(
-                                        ruleName: rec.ruleName,
-                                        title: rec.title,
-                                        detailUrl: rec.detailUrl,
-                                        coverUrl: rec.coverUrl,
-                                      ),
-                                      initialRoad: rec.lastRoadIndex,
-                                      initialCoverUrl: rec.coverUrl,
-                                    ),
-                              child: Padding(
-                                padding: const EdgeInsets.all(FiraSpacing.sm),
-                                child: Row(
-                                  children: [
-                                    AnimeSmallPosterThumb(
-                                      url: rec.coverUrl,
-                                      width: 48,
-                                      height: 72,
-                                    ),
-                                    const SizedBox(width: FiraSpacing.sm),
-                                    Expanded(
-                                      child: Column(
-                                        crossAxisAlignment:
-                                            CrossAxisAlignment.start,
-                                        mainAxisAlignment:
-                                            MainAxisAlignment.center,
-                                        children: [
-                                          Row(
-                                            children: [
-                                              if (rec.isFavorite)
-                                                Icon(
-                                                  Icons.bookmark_rounded,
-                                                  size: 14,
-                                                  color: colors.flameGold,
-                                                ),
-                                              if (rec.isFavorite)
-                                                const SizedBox(width: 4),
-                                              Expanded(
-                                                child: Text(
-                                                  rec.title,
-                                                  maxLines: 1,
-                                                  overflow:
-                                                      TextOverflow.ellipsis,
-                                                  style: textTheme.bodyMedium
-                                                      ?.copyWith(
-                                                        fontWeight:
-                                                            FontWeight.w700,
-                                                      ),
-                                                ),
-                                              ),
-                                            ],
-                                          ),
-                                          const SizedBox(
-                                            height: FiraSpacing.xs,
-                                          ),
-                                          Text(
-                                            [
-                                              rec.ruleName,
-                                              if (rec.lastEpisodeName
-                                                  .isNotEmpty)
-                                                rec.lastEpisodeName,
-                                            ].join(' · '),
-                                            maxLines: 1,
-                                            overflow: TextOverflow.ellipsis,
-                                            style: textTheme.bodySmall
-                                                ?.copyWith(
-                                                  color:
-                                                      colors.onSurfaceVariant,
-                                                ),
-                                          ),
-                                        ],
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            ),
-                          ),
-                        );
-                      },
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-
-        // 多源搜索结果（2:3 海报 + Bangumi 评分/简介富化卡片）
+        // 多源搜索结果（无重边框 2:3 海报 + Bangumi 评分/简介富化卡片）
         if (_lastQuery.isNotEmpty && !_searching)
           SliverToBoxAdapter(
             child: Padding(
@@ -468,24 +360,180 @@ class _OnlineAnimePageState extends ConsumerState<OnlineAnimePage> {
             ),
           ),
 
-        // Bangumi 本周新番每日放送表
+        // 2026 无边界 3 标签发现栏：每日放送 / 热门排行 / 我的追番
         SliverToBoxAdapter(
           child: Padding(
             padding: EdgeInsets.fromLTRB(
               gutter,
               FiraSpacing.lg,
               gutter,
-              FiraSpacing.xxxl,
+              FiraSpacing.md,
             ),
-            child: BangumiScheduleSection(
-              calendarAsync: calendarAsync,
-              selectedWeekday: _selectedWeekday,
-              onSelectWeekday: (d) => setState(() => _selectedWeekday = d),
-              onTapAnime: (item) => unawaited(_runSearch(item.title, hint: item)),
+            child: _DiscoveryTabBar(
+              active: _activeTab,
+              watchlistCount: history.length,
+              onSelect: (tab) => setState(() => _activeTab = tab),
             ),
           ),
         ),
+
+        SliverToBoxAdapter(
+          child: Padding(
+            padding: EdgeInsets.fromLTRB(
+              gutter,
+              FiraSpacing.xs,
+              gutter,
+              FiraSpacing.xxxl,
+            ),
+            child: switch (_activeTab) {
+              _AnimeDiscoveryTab.schedule => BangumiScheduleSection(
+                calendarAsync: calendarAsync,
+                selectedWeekday: _selectedWeekday,
+                onSelectWeekday: (d) => setState(() => _selectedWeekday = d),
+                onTapAnime: (item) => unawaited(
+                  _runSearch(
+                    item.title,
+                    subjectId: item.id,
+                    coverUrl: item.coverUrl,
+                  ),
+                ),
+              ),
+              _AnimeDiscoveryTab.trending => BangumiTrendingSection(
+                trendingAsync: trendingAsync,
+                selectedTag: _selectedTrendingTag,
+                onSelectTag: (tag) =>
+                    setState(() => _selectedTrendingTag = tag),
+                onTapSubject: (subject) => unawaited(
+                  _runSearch(
+                    subject.title,
+                    subjectId: subject.id,
+                    coverUrl: subject.coverUrl,
+                  ),
+                ),
+              ),
+              _AnimeDiscoveryTab.watchlist => AnimeWatchlistSection(
+                records: history,
+                rules: rules,
+                selectedStatus: _selectedWatchStatus,
+                onSelectStatus: (st) =>
+                    setState(() => _selectedWatchStatus = st),
+                onChangeStatus: (rec, next) => unawaited(
+                  ref
+                      .read(kazumiHistoryProvider.notifier)
+                      .setWatchStatus(
+                        ruleName: rec.ruleName,
+                        title: rec.title,
+                        detailUrl: rec.detailUrl,
+                        status: next,
+                        coverUrl: rec.coverUrl,
+                      ),
+                ),
+                onOpenRecord: (rule, rec) => _openDetail(
+                  rule,
+                  KazumiSearchItem(
+                    ruleName: rec.ruleName,
+                    title: rec.title,
+                    detailUrl: rec.detailUrl,
+                    coverUrl: rec.coverUrl,
+                  ),
+                  initialRoad: rec.lastRoadIndex,
+                  initialCoverUrl: rec.coverUrl,
+                ),
+              ),
+            },
+          ),
+        ),
       ],
+    );
+  }
+}
+
+class _DiscoveryTabBar extends StatelessWidget {
+  const _DiscoveryTabBar({
+    required this.active,
+    required this.watchlistCount,
+    required this.onSelect,
+  });
+
+  final _AnimeDiscoveryTab active;
+  final int watchlistCount;
+  final ValueChanged<_AnimeDiscoveryTab> onSelect;
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context);
+    final colors = context.firaColors;
+
+    final tabs = [
+      (_AnimeDiscoveryTab.schedule, Icons.calendar_month_rounded, l10n.animeTabSchedule),
+      (_AnimeDiscoveryTab.trending, Icons.local_fire_department_rounded, l10n.animeTabTrending),
+      (
+        _AnimeDiscoveryTab.watchlist,
+        Icons.bookmark_border_rounded,
+        watchlistCount > 0
+            ? '${l10n.animeTabWatchlist} ($watchlistCount)'
+            : l10n.animeTabWatchlist,
+      ),
+    ];
+
+    return Container(
+      decoration: BoxDecoration(
+        border: Border(
+          bottom: BorderSide(color: colors.outline.withValues(alpha: 0.4)),
+        ),
+      ),
+      child: SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        child: Row(
+          children: [
+            for (final (tab, icon, label) in tabs)
+              InkWell(
+                onTap: () => onSelect(tab),
+                borderRadius: BorderRadius.circular(FiraRadius.sm),
+                child: Container(
+                  padding: const EdgeInsets.fromLTRB(
+                    FiraSpacing.sm,
+                    FiraSpacing.sm,
+                    FiraSpacing.md,
+                    FiraSpacing.sm + 2,
+                  ),
+                  decoration: BoxDecoration(
+                    border: Border(
+                      bottom: BorderSide(
+                        color: active == tab ? colors.accent : Colors.transparent,
+                        width: 2.5,
+                      ),
+                    ),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        icon,
+                        size: 18,
+                        color: active == tab
+                            ? Theme.of(context).colorScheme.onSurface
+                            : colors.onSurfaceVariant,
+                      ),
+                      const SizedBox(width: FiraSpacing.xs),
+                      Text(
+                        label,
+                        style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                          color: active == tab
+                              ? Theme.of(context).colorScheme.onSurface
+                              : colors.onSurfaceVariant,
+                          fontWeight: active == tab
+                              ? FontWeight.w700
+                              : FontWeight.w500,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+          ],
+        ),
+      ),
     );
   }
 }
@@ -520,63 +568,65 @@ class _SearchGroupsSection extends StatelessWidget {
           ).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700),
         ),
         const SizedBox(height: FiraSpacing.sm),
-        if (totalHits == 0 && groups.every((g) => g.error == null))
+        if (groups.isEmpty)
           Text(
-            l10n.animeNoSearchResults,
+            l10n.cmdPaletteEmpty,
             style: Theme.of(
               context,
             ).textTheme.bodyMedium?.copyWith(color: colors.onSurfaceVariant),
           )
         else
           for (final g in groups) ...[
-            Card(
-              child: Padding(
-                padding: const EdgeInsets.all(FiraSpacing.md),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
+            Padding(
+              padding: const EdgeInsets.only(bottom: FiraSpacing.md),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      TechBadge(
+                        label: g.rule.name,
+                        tone: g.error == null
+                            ? TechBadgeTone.cyan
+                            : TechBadgeTone.neutral,
+                      ),
+                      const SizedBox(width: FiraSpacing.sm),
+                      if (g.error != null)
+                        Expanded(
+                          child: Text(
+                            g.error!,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: Theme.of(context).textTheme.labelSmall
+                                ?.copyWith(color: colors.danger),
+                          ),
+                        )
+                      else
+                        Text(
+                          '${g.items.length}',
+                          style: Theme.of(context).textTheme.labelMedium
+                              ?.copyWith(color: colors.onSurfaceVariant),
+                        ),
+                    ],
+                  ),
+                  if (g.items.isNotEmpty) ...[
+                    const SizedBox(height: FiraSpacing.sm),
+                    Wrap(
+                      spacing: FiraSpacing.md,
+                      runSpacing: FiraSpacing.md,
                       children: [
-                        TechBadge(label: g.rule.name, tone: TechBadgeTone.flame),
-                        const SizedBox(width: FiraSpacing.sm),
-                        if (g.error != null)
-                          Expanded(
-                            child: Text(
-                              g.error!,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: Theme.of(context).textTheme.labelSmall
-                                  ?.copyWith(color: colors.danger),
-                            ),
-                          )
-                        else
-                          Text(
-                            '${g.items.length}',
-                            style: Theme.of(context).textTheme.labelMedium
-                                ?.copyWith(color: colors.onSurfaceVariant),
+                        for (final item in g.items)
+                          AnimeSearchPosterCard(
+                            rule: g.rule,
+                            item: item,
+                            onTap: (bgm) => onItemTap(g.rule, item, bgm),
                           ),
                       ],
                     ),
-                    if (g.items.isNotEmpty) ...[
-                      const SizedBox(height: FiraSpacing.md),
-                      Wrap(
-                        spacing: FiraSpacing.md,
-                        runSpacing: FiraSpacing.md,
-                        children: [
-                          for (final item in g.items)
-                            AnimeSearchPosterCard(
-                              rule: g.rule,
-                              item: item,
-                              onTap: (bgm) => onItemTap(g.rule, item, bgm),
-                            ),
-                        ],
-                      ),
-                    ],
                   ],
-                ),
+                ],
               ),
             ),
-            const SizedBox(height: FiraSpacing.sm),
           ],
       ],
     );

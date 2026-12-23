@@ -36,6 +36,7 @@ use fira_types::{ChapterMark, ErrorCode, FiraError, MediaItemId, MediaKind, Resu
 use fira_vfs::VfsPath;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 /// OpenSubtitles API Key 在系统钥匙串中的引用键名。
 pub const CRED_OPENSUBTITLES_API_KEY: &str = "enrich.opensubtitles_api_key";
@@ -114,6 +115,27 @@ pub struct NfoWriteReport {
     pub path: String,
     /// 写回结果（已写入或因已存在跳过）。
     pub outcome: NfoWriteOutcome,
+}
+
+/// 进度条缩略图预览单帧结果（`.bif` 直读 JPEG 字节，或 WebVTT 雪碧图裁剪坐标）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TrickplayFrame {
+    /// 来源类型：`"bif"` 或 `"sprite"`。
+    pub kind: String,
+    /// 该预览帧对应的实际时间戳（毫秒）。
+    pub timestamp_ms: u64,
+    /// BIF 模式下的单帧 JPEG 原始字节（雪碧图模式下为 `None`）。
+    pub jpeg_bytes: Option<Vec<u8>>,
+    /// 雪碧图模式下的可访问图片 URL（BIF 模式下为 `None`）。
+    pub image_url: Option<String>,
+    /// 雪碧图裁剪起点 X（像素）。
+    pub x: u32,
+    /// 雪碧图裁剪起点 Y（像素）。
+    pub y: u32,
+    /// 雪碧图裁剪宽度（像素）。
+    pub w: u32,
+    /// 雪碧图裁剪高度（像素）。
+    pub h: u32,
 }
 
 /// 进度条缩略图预览侧车加载结果（PRD `PLY-09`：BIF 二进制索引或 WebVTT 雪碧图）。
@@ -909,6 +931,113 @@ impl FiraCore {
         let frame = read_bif_jpeg_at_vfs(vfs.as_ref(), &vpath, index, timestamp_ms).await?;
         Ok(frame.map(|b| b.to_vec()))
     }
+
+    /// 获取指定影片在播放进度 `position_ms` 处的进度条悬停预览帧（内存缓存 `.bif` 索引与 `.vtt` 雪碧图）。
+    ///
+    /// - 命中 `.bif` 时仅经 `Vfs::read_range` 读取单帧 JPEG 字节；
+    /// - 命中 `.trickplay.vtt` / `.vtt` 时自动通过回环代理（或直连 URL）签发可复用的雪碧图 `image_url` 及裁剪坐标 `(x, y, w, h)`；
+    /// - 无侧车预览文件时记忆负缓存并返回 `Ok(None)`，避免高频悬停重复探测 NAS。
+    pub async fn get_trickplay_frame_for_item(
+        &self,
+        item_id: MediaItemId,
+        position_ms: u64,
+    ) -> Result<Option<TrickplayFrame>> {
+        let cached = self
+            .trickplay_cache
+            .read()
+            .ok()
+            .and_then(|map| map.get(&item_id).cloned());
+
+        let loaded = match cached {
+            Some(entry) => entry,
+            None => {
+                let fetched = self.load_trickplay_for_item(item_id).await?.map(Arc::new);
+                if let Ok(mut map) = self.trickplay_cache.write() {
+                    if map.len() >= 64 {
+                        map.clear();
+                    }
+                    map.insert(item_id, fetched.clone());
+                }
+                fetched
+            }
+        };
+
+        let Some(loaded) = loaded else {
+            return Ok(None);
+        };
+
+        match loaded.as_ref() {
+            LoadedTrickplay::Bif { path, index } => {
+                let Some(entry) = index.lookup_frame_at(position_ms) else {
+                    return Ok(None);
+                };
+                let Some(bytes) = self
+                    .read_trickplay_bif_frame(item_id, path, index, position_ms)
+                    .await?
+                else {
+                    return Ok(None);
+                };
+                Ok(Some(TrickplayFrame {
+                    kind: "bif".to_string(),
+                    timestamp_ms: entry.timestamp_ms,
+                    jpeg_bytes: Some(bytes),
+                    image_url: None,
+                    x: 0,
+                    y: 0,
+                    w: 0,
+                    h: 0,
+                }))
+            }
+            LoadedTrickplay::WebVtt { path, sheet } => {
+                let Some(cue) = sheet.lookup_sprite_at(position_ms) else {
+                    return Ok(None);
+                };
+                let image_url = if cue.image_path.starts_with("http://")
+                    || cue.image_path.starts_with("https://")
+                {
+                    cue.image_path.clone()
+                } else {
+                    let cache_key = (item_id, cue.image_path.clone());
+                    let existing_url = self
+                        .trickplay_sprite_urls
+                        .read()
+                        .ok()
+                        .and_then(|m| m.get(&cache_key).cloned());
+                    if let Some(url) = existing_url {
+                        url
+                    } else {
+                        let detail = self.library.get_media_detail(item_id).await?;
+                        let Some(source_id) = detail.source_id else {
+                            return Ok(None);
+                        };
+                        let source = self.library.get_source(source_id).await?;
+                        let vfs = self.vfs_for_source(&source.config)?;
+                        let rel = parent_dir_join_rel(path, &cue.image_path);
+                        let vpath = VfsPath::parse(&rel)
+                            .ok_or_else(|| FiraError::invalid("invalid trickplay sprite path"))?;
+                        let url = self.proxy.register_subtitle(vfs, vpath).await?;
+                        if let Ok(mut map) = self.trickplay_sprite_urls.write() {
+                            if map.len() >= 128 {
+                                map.clear();
+                            }
+                            map.insert(cache_key, url.clone());
+                        }
+                        url
+                    }
+                };
+                Ok(Some(TrickplayFrame {
+                    kind: "sprite".to_string(),
+                    timestamp_ms: cue.start_ms,
+                    jpeg_bytes: None,
+                    image_url: Some(image_url),
+                    x: cue.x,
+                    y: cue.y,
+                    w: cue.width,
+                    h: cue.height,
+                }))
+            }
+        }
+    }
 }
 
 fn build_nfo_document(summary: &fira_types::MediaItemSummary) -> NfoDocument {
@@ -1035,7 +1164,6 @@ mod tests {
     use fira_types::SourceConfig;
     use std::collections::{BTreeMap, HashMap};
     use std::sync::atomic::{AtomicU32, Ordering};
-    use std::sync::Arc;
     use std::time::Duration;
 
     fn temp_test_dir(tag: &str) -> PathBuf {
@@ -1675,6 +1803,129 @@ mod tests {
         assert_eq!(page.items[0].resolution, Some((1920, 1080)));
 
         dlna_server.abort();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn trickplay_frame_lookup_serves_cached_bif_jpeg_and_vtt_sprite_proxy_url() {
+        let dir = temp_test_dir("trickplay_frame");
+        let media_dir = dir.join("media");
+        std::fs::create_dir_all(&media_dir).unwrap();
+
+        // 1. 构建含 2 帧 JPEG 的合法 BIF 文件
+        let frame0 = b"\xFF\xD8\xFF\xE0FRAME0\xFF\xD9";
+        let frame1 = b"\xFF\xD8\xFF\xE0FRAME1_SECOND\xFF\xD9";
+        let mut bif = Vec::new();
+        bif.extend_from_slice(&fira_media_probe::trickplay::BIF_MAGIC);
+        bif.extend_from_slice(&0u32.to_le_bytes()); // version
+        bif.extend_from_slice(&2u32.to_le_bytes()); // image_count
+        bif.extend_from_slice(&10000u32.to_le_bytes()); // 10s multiplier
+        bif.resize(64, 0);
+        let data_start: u32 = 64 + 3 * 8;
+        let off1 = data_start + frame0.len() as u32;
+        let off_end = off1 + frame1.len() as u32;
+        bif.extend_from_slice(&0u32.to_le_bytes());
+        bif.extend_from_slice(&data_start.to_le_bytes());
+        bif.extend_from_slice(&1u32.to_le_bytes());
+        bif.extend_from_slice(&off1.to_le_bytes());
+        bif.extend_from_slice(&u32::MAX.to_le_bytes());
+        bif.extend_from_slice(&off_end.to_le_bytes());
+        bif.extend_from_slice(frame0);
+        bif.extend_from_slice(frame1);
+
+        std::fs::write(media_dir.join("Alpha (2024).mkv"), b"dummy-mkv-a").unwrap();
+        std::fs::write(media_dir.join("Alpha (2024).bif"), &bif).unwrap();
+
+        // 2. 构建 WebVTT 雪碧图与 JPG 文件
+        std::fs::write(media_dir.join("Beta (2024).mkv"), b"dummy-mkv-b").unwrap();
+        std::fs::write(
+            media_dir.join("Beta (2024).trickplay.vtt"),
+            "WEBVTT\n\n00:00:00.000 --> 00:00:10.000\ntiles_0.jpg#xywh=0,0,320,180\n\n00:00:10.000 --> 00:00:20.000\ntiles_0.jpg#xywh=320,0,320,180\n",
+        )
+        .unwrap();
+        std::fs::write(
+            media_dir.join("tiles_0.jpg"),
+            b"\xFF\xD8\xFF\xE0SPRITE\xFF\xD9",
+        )
+        .unwrap();
+
+        let core = FiraCore::open(dir.join("data"), None).await.unwrap();
+        let sid = core
+            .add_source(SourceConfig {
+                id: None,
+                kind: SourceKind::Local,
+                name: "Trickplay".into(),
+                addresses: vec![media_dir.to_string_lossy().to_string()],
+                root_path: String::new(),
+                credential_ref: None,
+                options: BTreeMap::new(),
+                enabled: true,
+            })
+            .await
+            .unwrap();
+        core.scan_source(sid, false).await.unwrap();
+
+        let items = core
+            .library()
+            .list_media(Some(MediaKind::Movie), 10, 0)
+            .await
+            .unwrap();
+        let alpha_id = items.iter().find(|m| m.title.contains("Alpha")).unwrap().id;
+        let beta_id = items.iter().find(|m| m.title.contains("Beta")).unwrap().id;
+
+        // BIF lookup at 12_000 ms -> frame 1 (10_000 ms)
+        let bif_frame = core
+            .get_trickplay_frame_for_item(alpha_id, 12_000)
+            .await
+            .unwrap()
+            .expect("bif frame");
+        assert_eq!(bif_frame.kind, "bif");
+        assert_eq!(bif_frame.timestamp_ms, 10_000);
+        assert_eq!(bif_frame.jpeg_bytes.as_deref(), Some(frame1.as_slice()));
+        assert!(bif_frame.image_url.is_none());
+
+        // Second lookup hits in-memory cache cleanly
+        let bif_frame0 = core
+            .get_trickplay_frame_for_item(alpha_id, 2_500)
+            .await
+            .unwrap()
+            .expect("bif frame 0");
+        assert_eq!(bif_frame0.timestamp_ms, 0);
+        assert_eq!(bif_frame0.jpeg_bytes.as_deref(), Some(frame0.as_slice()));
+
+        // WebVTT sprite lookup at 15_000 ms -> second tile + proxy URL serving image/jpeg
+        let sprite_frame = core
+            .get_trickplay_frame_for_item(beta_id, 15_000)
+            .await
+            .unwrap()
+            .expect("sprite frame");
+        assert_eq!(sprite_frame.kind, "sprite");
+        assert_eq!(sprite_frame.timestamp_ms, 10_000);
+        assert_eq!(
+            (
+                sprite_frame.x,
+                sprite_frame.y,
+                sprite_frame.w,
+                sprite_frame.h
+            ),
+            (320, 0, 320, 180)
+        );
+        let url = sprite_frame.image_url.expect("sprite url");
+        assert!(url.starts_with("http://127.0.0.1:"));
+
+        let resp = reqwest::get(&url).await.unwrap();
+        assert_eq!(resp.status(), reqwest::StatusCode::OK);
+        assert_eq!(
+            resp.headers()
+                .get(reqwest::header::CONTENT_TYPE)
+                .and_then(|v| v.to_str().ok()),
+            Some("image/jpeg")
+        );
+        assert_eq!(
+            resp.bytes().await.unwrap().as_ref(),
+            b"\xFF\xD8\xFF\xE0SPRITE\xFF\xD9"
+        );
+
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

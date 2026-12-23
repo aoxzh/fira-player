@@ -90,6 +90,25 @@ ThemeData _buildTheme({
             displayColor: onBackground,
           );
 
+  final cinemaText = baseText.copyWith(
+    displaySmall: baseText.displaySmall?.copyWith(
+      fontWeight: FontWeight.w800,
+      letterSpacing: -0.6,
+    ),
+    headlineMedium: baseText.headlineMedium?.copyWith(
+      fontWeight: FontWeight.w700,
+      letterSpacing: -0.4,
+    ),
+    titleLarge: baseText.titleLarge?.copyWith(
+      fontWeight: FontWeight.w700,
+      letterSpacing: -0.25,
+    ),
+    titleMedium: baseText.titleMedium?.copyWith(
+      fontWeight: FontWeight.w600,
+      letterSpacing: -0.15,
+    ),
+  );
+
   return ThemeData(
     useMaterial3: true,
     brightness: brightness,
@@ -97,8 +116,8 @@ ThemeData _buildTheme({
     scaffoldBackgroundColor: background,
     canvasColor: surface,
     cardColor: colors.surfaceElevated,
-    dividerColor: colors.outline,
-    textTheme: baseText,
+    dividerColor: colors.hairlineBorder,
+    textTheme: cinemaText,
     extensions: <ThemeExtension<dynamic>>[colors],
     appBarTheme: AppBarTheme(
       backgroundColor: Colors.transparent,
@@ -110,6 +129,7 @@ ThemeData _buildTheme({
     filledButtonTheme: FilledButtonThemeData(
       style: FilledButton.styleFrom(
         minimumSize: const Size(0, FiraSizes.buttonHeight),
+        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 10),
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(FiraRadius.button),
         ),
@@ -118,7 +138,8 @@ ThemeData _buildTheme({
     outlinedButtonTheme: OutlinedButtonThemeData(
       style: OutlinedButton.styleFrom(
         minimumSize: const Size(0, FiraSizes.buttonHeight),
-        side: BorderSide(color: colors.outline),
+        padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 10),
+        side: BorderSide(color: colors.hairlineBorder),
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(FiraRadius.button),
         ),
@@ -127,9 +148,18 @@ ThemeData _buildTheme({
     cardTheme: CardThemeData(
       color: colors.surfaceElevated,
       elevation: 0,
+      margin: EdgeInsets.zero,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(FiraRadius.lg),
-        side: BorderSide(color: colors.outline.withValues(alpha: 0.7)),
+        side: BorderSide(color: colors.hairlineBorder, width: 0.75),
+      ),
+    ),
+    chipTheme: ChipThemeData(
+      backgroundColor: colors.surfaceVariant,
+      selectedColor: colors.cinemaWhiteButton.withValues(alpha: 0.14),
+      side: BorderSide(color: colors.hairlineBorder, width: 0.75),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(FiraRadius.pill),
       ),
     ),
     inputDecorationTheme: InputDecorationTheme(
@@ -137,15 +167,15 @@ ThemeData _buildTheme({
       fillColor: colors.surfaceVariant,
       border: OutlineInputBorder(
         borderRadius: BorderRadius.circular(FiraRadius.md),
-        borderSide: BorderSide(color: colors.outline),
+        borderSide: BorderSide(color: colors.hairlineBorder),
       ),
       enabledBorder: OutlineInputBorder(
         borderRadius: BorderRadius.circular(FiraRadius.md),
-        borderSide: BorderSide(color: colors.outline),
+        borderSide: BorderSide(color: colors.hairlineBorder),
       ),
       focusedBorder: OutlineInputBorder(
         borderRadius: BorderRadius.circular(FiraRadius.md),
-        borderSide: BorderSide(color: colors.accent, width: 1.5),
+        borderSide: BorderSide(color: colors.accent, width: 1.25),
       ),
     ),
   );

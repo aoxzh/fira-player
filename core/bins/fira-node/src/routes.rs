@@ -8,11 +8,15 @@ use crate::auth::{bearer_auth_middleware, BearerAuth};
 use crate::config::NodeConfig;
 use crate::scanner::{ScanManager, ScanRunResult, ScanStatus};
 use crate::sync_hub::SyncHub;
+use crate::syncplay::{
+    normalize_room_code, CreateRoomRequest, CreateRoomResponse, RoomInfoResponse, SyncPlayHub,
+};
 use crate::transcode::{
     content_type_for_segment, validate_media_input_path, HwAccelCapabilities, QualityPreset,
     TranscodeManager, TranscodeSessionInfo,
 };
 use axum::body::Body;
+use axum::extract::ws::WebSocketUpgrade;
 use axum::extract::{Path as AxumPath, Query, State};
 use axum::http::{header, StatusCode};
 use axum::middleware;
@@ -41,6 +45,8 @@ pub struct AppState {
     pub core: FiraCore,
     /// Persistent remote sync hub (`NOD-04`).
     pub sync_hub: Arc<SyncHub>,
+    /// Real-time SyncPlay Watch-Together room hub.
+    pub syncplay: Arc<SyncPlayHub>,
     /// Background & manual library scan manager (`NOD-02`).
     pub scanner: Arc<ScanManager>,
     /// Adaptive hardware HLS transcoder manager (`NOD-03`).
@@ -124,6 +130,9 @@ pub fn build_router(state: AppState) -> Router {
         .route("/api/sync/v1/push", post(sync_push))
         .route("/api/sync/v1/pull", post(sync_pull))
         .route("/api/sync/v1/devices", get(sync_devices))
+        .route("/api/syncplay/v1/rooms", post(create_syncplay_room))
+        .route("/api/syncplay/v1/rooms/{code}", get(get_syncplay_room))
+        .route("/api/syncplay/v1/ws/{code}", get(syncplay_ws_upgrade))
         .route("/api/v1/transcode/sessions", post(create_transcode_session))
         .route(
             "/api/v1/transcode/{id}/master.m3u8",
@@ -166,6 +175,7 @@ struct NodeInfoResponse {
     scan: ScanStatus,
     sync_devices: usize,
     active_transcode_sessions: usize,
+    active_syncplay_rooms: usize,
 }
 
 #[derive(Debug, Serialize)]
@@ -183,6 +193,7 @@ async fn node_info(State(state): State<AppState>) -> Result<Json<NodeInfoRespons
     let scan = state.scanner.status().await;
     let sync_devices = state.sync_hub.list_devices().await?.len();
     let active_transcode_sessions = state.transcoder.active_session_count().await;
+    let active_syncplay_rooms = state.syncplay.active_room_count().await;
 
     Ok(Json(NodeInfoResponse {
         service: "fira-node",
@@ -200,6 +211,7 @@ async fn node_info(State(state): State<AppState>) -> Result<Json<NodeInfoRespons
         scan,
         sync_devices,
         active_transcode_sessions,
+        active_syncplay_rooms,
     }))
 }
 
@@ -523,4 +535,64 @@ async fn delete_transcode_session(
     } else {
         Err(ApiError::not_found("transcode session not found"))
     }
+}
+
+async fn create_syncplay_room(
+    State(state): State<AppState>,
+    payload: Option<Json<CreateRoomRequest>>,
+) -> (StatusCode, Json<CreateRoomResponse>) {
+    let req = payload.map(|Json(r)| r).unwrap_or_default();
+    let created = state.syncplay.create_room(req).await;
+    (StatusCode::CREATED, Json(created))
+}
+
+async fn get_syncplay_room(
+    State(state): State<AppState>,
+    AxumPath(code): AxumPath<String>,
+) -> Result<Json<RoomInfoResponse>, ApiError> {
+    let normalized = normalize_room_code(&code).ok_or_else(|| {
+        ApiError::bad_request("invalid SyncPlay room code (expected 6 alphanumeric characters)")
+    })?;
+    let info = state
+        .syncplay
+        .get_room(&normalized)
+        .await
+        .ok_or_else(|| ApiError::not_found("SyncPlay room not found"))?;
+    Ok(Json(info))
+}
+
+#[derive(Debug, Deserialize)]
+struct SyncPlayWsQuery {
+    client_id: Option<String>,
+    name: Option<String>,
+}
+
+async fn syncplay_ws_upgrade(
+    State(state): State<AppState>,
+    AxumPath(code): AxumPath<String>,
+    Query(query): Query<SyncPlayWsQuery>,
+    ws: WebSocketUpgrade,
+) -> Result<Response, ApiError> {
+    let normalized = normalize_room_code(&code).ok_or_else(|| {
+        ApiError::bad_request("invalid SyncPlay room code (expected 6 alphanumeric characters)")
+    })?;
+    if !state.syncplay.room_exists(&normalized).await {
+        return Err(ApiError::not_found("SyncPlay room not found"));
+    }
+
+    let client_id = query
+        .client_id
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| uuid::Uuid::new_v4().simple().to_string());
+    let name = query
+        .name
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "Guest".to_string());
+    let hub = Arc::clone(&state.syncplay);
+
+    Ok(ws.on_upgrade(move |socket| async move {
+        hub.handle_socket(socket, normalized, client_id, name).await;
+    }))
 }

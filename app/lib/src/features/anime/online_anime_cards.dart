@@ -1,5 +1,9 @@
-// Poster cards and Bangumi airing schedule section extracted from
-// `online_anime_page.dart` to keep each feature file concise and modular.
+// 2026 Minimalist Cinema poster cards and 3-tab discovery sections
+// (Airing Schedule, Bangumi Trending/Ranking with tag filters, and Watchlist
+// with status filters) for `OnlineAnimePage`.
+//
+// Zero heavy bordered boxes; frameless 2:3 posters + subtle hairlines; all
+// colors strictly sourced from `tokens.dart`.
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
@@ -31,18 +35,14 @@ class AnimeSearchPosterCard extends ConsumerWidget {
     final effectiveCover = item.coverUrl ?? bgm?.coverUrl;
 
     return SizedBox(
-      width: 280,
+      width: 284,
       child: Material(
-        color: colors.surfaceElevated,
+        color: colors.surfaceVariant.withValues(alpha: 0.65),
         borderRadius: BorderRadius.circular(FiraRadius.md),
         clipBehavior: Clip.antiAlias,
         child: InkWell(
           onTap: () => onTap(bgm),
-          child: Container(
-            decoration: BoxDecoration(
-              border: Border.all(color: colors.outline),
-              borderRadius: BorderRadius.circular(FiraRadius.md),
-            ),
+          child: Padding(
             padding: const EdgeInsets.all(FiraSpacing.sm),
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -108,30 +108,40 @@ class AnimeSearchPosterCard extends ConsumerWidget {
   }
 }
 
+/// Frameless 2:3 poster thumbnail with subtle specular hairline rim.
 class AnimeSmallPosterThumb extends StatelessWidget {
   const AnimeSmallPosterThumb({
     super.key,
     required this.url,
     required this.width,
     required this.height,
+    this.badgeText,
   });
 
   final String? url;
   final double width;
   final double height;
+  final String? badgeText;
 
   @override
   Widget build(BuildContext context) {
     final colors = context.firaColors;
     final hasUrl = url != null && url!.trim().isNotEmpty;
     return ClipRRect(
-      borderRadius: BorderRadius.circular(FiraRadius.sm),
+      borderRadius: BorderRadius.circular(FiraRadius.md),
       child: Container(
         width: width,
         height: height,
-        color: colors.surfaceVariant,
-        child: hasUrl
-            ? Image.network(
+        decoration: BoxDecoration(
+          color: colors.surfaceVariant,
+          border: Border.all(color: colors.outline.withValues(alpha: 0.35)),
+          borderRadius: BorderRadius.circular(FiraRadius.md),
+        ),
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            if (hasUrl)
+              Image.network(
                 url!,
                 width: width,
                 height: height,
@@ -146,18 +156,45 @@ class AnimeSmallPosterThumb extends StatelessWidget {
                   ),
                 ),
               )
-            : Center(
+            else
+              Center(
                 child: Icon(
                   Icons.movie_filter_rounded,
                   color: colors.onSurfaceVariant,
                   size: 24,
                 ),
               ),
+            if (badgeText != null && badgeText!.isNotEmpty)
+              Positioned(
+                top: 6,
+                right: 6,
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 6,
+                    vertical: 2,
+                  ),
+                  decoration: BoxDecoration(
+                    color: FiraPalette.oledBackground.withValues(alpha: 0.78),
+                    borderRadius: BorderRadius.circular(FiraRadius.xs),
+                  ),
+                  child: Text(
+                    badgeText!,
+                    style: TextStyle(
+                      color: colors.flameGold,
+                      fontSize: 10,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+              ),
+          ],
+        ),
       ),
     );
   }
 }
 
+/// Tab 1: Bangumi Airing Schedule with sleek weekday pills and frameless 2:3 posters.
 class BangumiScheduleSection extends StatelessWidget {
   const BangumiScheduleSection({
     super.key,
@@ -177,7 +214,6 @@ class BangumiScheduleSection extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final l10n = AppLocalizations.of(context);
     final zh = Localizations.localeOf(context).languageCode.startsWith('zh');
     final colors = context.firaColors;
     final items = (calendarAsync.asData?.value ?? const <BangumiAiringItem>[])
@@ -187,23 +223,6 @@ class BangumiScheduleSection extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Row(
-          children: [
-            Icon(
-              Icons.calendar_month_rounded,
-              color: colors.flameGold,
-              size: 20,
-            ),
-            const SizedBox(width: FiraSpacing.sm),
-            Text(
-              l10n.animeScheduleTitle,
-              style: Theme.of(
-                context,
-              ).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700),
-            ),
-          ],
-        ),
-        const SizedBox(height: FiraSpacing.sm),
         SingleChildScrollView(
           scrollDirection: Axis.horizontal,
           child: Row(
@@ -231,77 +250,342 @@ class BangumiScheduleSection extends StatelessWidget {
           )
         else
           Wrap(
-            spacing: FiraSpacing.sm,
-            runSpacing: FiraSpacing.sm,
+            spacing: FiraSpacing.md,
+            runSpacing: FiraSpacing.lg,
             children: [
               for (final item in items)
-                SizedBox(
-                  width: 248,
-                  child: Card(
-                    child: InkWell(
-                      borderRadius: BorderRadius.circular(FiraRadius.lg),
-                      onTap: () => onTapAnime(item),
-                      child: Padding(
-                        padding: const EdgeInsets.all(FiraSpacing.sm),
-                        child: Row(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            AnimeSmallPosterThumb(
-                              url: item.coverUrl,
-                              width: 56,
-                              height: 84,
-                            ),
-                            const SizedBox(width: FiraSpacing.sm),
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(
-                                    item.title,
-                                    maxLines: 2,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: Theme.of(context)
-                                        .textTheme
-                                        .bodyMedium
-                                        ?.copyWith(fontWeight: FontWeight.w700),
-                                  ),
-                                  if (item.score != null &&
-                                      item.score! > 0) ...[
-                                    const SizedBox(height: FiraSpacing.xs),
-                                    Row(
-                                      mainAxisSize: MainAxisSize.min,
-                                      children: [
-                                        Icon(
-                                          Icons.star_rounded,
-                                          size: 14,
-                                          color: colors.flameGold,
-                                        ),
-                                        const SizedBox(width: 3),
-                                        Text(
-                                          item.score!.toStringAsFixed(1),
-                                          style: Theme.of(context)
-                                              .textTheme
-                                              .labelSmall
-                                              ?.copyWith(
-                                                color: colors.flameGold,
-                                                fontWeight: FontWeight.w700,
-                                              ),
-                                        ),
-                                      ],
-                                    ),
-                                  ],
-                                ],
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ),
+                _FramelessAnimePosterTile(
+                  title: item.title,
+                  coverUrl: item.coverUrl,
+                  rating: item.score,
+                  onTap: () => onTapAnime(item),
                 ),
             ],
           ),
       ],
+    );
+  }
+}
+
+/// Tab 2: Bangumi Trending / Ranking with curated genre tag filter chips.
+class BangumiTrendingSection extends StatelessWidget {
+  const BangumiTrendingSection({
+    super.key,
+    required this.trendingAsync,
+    required this.selectedTag,
+    required this.onSelectTag,
+    required this.onTapSubject,
+  });
+
+  final AsyncValue<List<BangumiSubjectDetail>> trendingAsync;
+  final String? selectedTag;
+  final ValueChanged<String?> onSelectTag;
+  final ValueChanged<BangumiSubjectDetail> onTapSubject;
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context);
+    final colors = context.firaColors;
+    final items = trendingAsync.asData?.value ?? const <BangumiSubjectDetail>[];
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: Row(
+            children: [
+              ChoiceChip(
+                label: Text(l10n.animeTagAll),
+                selected: selectedTag == null,
+                onSelected: (_) => onSelectTag(null),
+              ),
+              for (final tag in BangumiAnimeEnricher.discoveryTags) ...[
+                const SizedBox(width: FiraSpacing.xs),
+                ChoiceChip(
+                  label: Text(tag),
+                  selected: selectedTag == tag,
+                  onSelected: (_) => onSelectTag(tag),
+                ),
+              ],
+            ],
+          ),
+        ),
+        const SizedBox(height: FiraSpacing.md),
+        if (trendingAsync.isLoading)
+          const LinearProgressIndicator()
+        else if (items.isEmpty)
+          Text(
+            l10n.animeWatchlistEmpty,
+            style: Theme.of(
+              context,
+            ).textTheme.bodySmall?.copyWith(color: colors.onSurfaceVariant),
+          )
+        else
+          Wrap(
+            spacing: FiraSpacing.md,
+            runSpacing: FiraSpacing.lg,
+            children: [
+              for (final subject in items)
+                _FramelessAnimePosterTile(
+                  title: subject.title,
+                  subtitle: subject.airDate,
+                  coverUrl: subject.coverUrl,
+                  rating: subject.rating,
+                  onTap: () => onTapSubject(subject),
+                ),
+            ],
+          ),
+      ],
+    );
+  }
+}
+
+/// Tab 3: Watchlist ("我的追番") with status filters (`全部 / 在看 / 想看 / 看过`).
+class AnimeWatchlistSection extends StatelessWidget {
+  const AnimeWatchlistSection({
+    super.key,
+    required this.records,
+    required this.rules,
+    required this.selectedStatus,
+    required this.onSelectStatus,
+    required this.onChangeStatus,
+    required this.onOpenRecord,
+  });
+
+  final List<KazumiWatchRecord> records;
+  final List<KazumiRuleModel> rules;
+  final KazumiWatchStatus? selectedStatus;
+  final ValueChanged<KazumiWatchStatus?> onSelectStatus;
+  final void Function(KazumiWatchRecord record, KazumiWatchStatus next)
+  onChangeStatus;
+  final void Function(KazumiRuleModel rule, KazumiWatchRecord record)
+  onOpenRecord;
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context);
+    final colors = context.firaColors;
+    final filtered = selectedStatus == null
+        ? records
+        : records
+              .where((r) => r.watchStatus == selectedStatus)
+              .toList(growable: false);
+
+    String statusLabel(KazumiWatchStatus status) => switch (status) {
+      KazumiWatchStatus.watching => l10n.animeStatusWatching,
+      KazumiWatchStatus.planToWatch => l10n.animeStatusPlan,
+      KazumiWatchStatus.completed => l10n.animeStatusCompleted,
+    };
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: Row(
+            children: [
+              ChoiceChip(
+                label: Text(l10n.animeStatusAll),
+                selected: selectedStatus == null,
+                onSelected: (_) => onSelectStatus(null),
+              ),
+              for (final st in KazumiWatchStatus.values) ...[
+                const SizedBox(width: FiraSpacing.xs),
+                ChoiceChip(
+                  label: Text(statusLabel(st)),
+                  selected: selectedStatus == st,
+                  onSelected: (_) => onSelectStatus(st),
+                ),
+              ],
+            ],
+          ),
+        ),
+        const SizedBox(height: FiraSpacing.md),
+        if (filtered.isEmpty)
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: FiraSpacing.xl),
+            child: Text(
+              l10n.animeWatchlistEmpty,
+              style: Theme.of(
+                context,
+              ).textTheme.bodyMedium?.copyWith(color: colors.onSurfaceVariant),
+            ),
+          )
+        else
+          Wrap(
+            spacing: FiraSpacing.md,
+            runSpacing: FiraSpacing.md,
+            children: [
+              for (final rec in filtered)
+                _WatchlistTile(
+                  record: rec,
+                  rule: rules
+                      .where((r) => r.name == rec.ruleName)
+                      .firstOrNull,
+                  statusLabel: statusLabel(rec.watchStatus),
+                  allStatusLabel: statusLabel,
+                  onOpen: (rule) => onOpenRecord(rule, rec),
+                  onChangeStatus: (st) => onChangeStatus(rec, st),
+                ),
+            ],
+          ),
+      ],
+    );
+  }
+}
+
+class _WatchlistTile extends StatelessWidget {
+  const _WatchlistTile({
+    required this.record,
+    required this.rule,
+    required this.statusLabel,
+    required this.allStatusLabel,
+    required this.onOpen,
+    required this.onChangeStatus,
+  });
+
+  final KazumiWatchRecord record;
+  final KazumiRuleModel? rule;
+  final String statusLabel;
+  final String Function(KazumiWatchStatus) allStatusLabel;
+  final ValueChanged<KazumiRuleModel> onOpen;
+  final ValueChanged<KazumiWatchStatus> onChangeStatus;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.firaColors;
+    final textTheme = Theme.of(context).textTheme;
+    return SizedBox(
+      width: 288,
+      child: Material(
+        color: colors.surfaceVariant.withValues(alpha: 0.55),
+        borderRadius: BorderRadius.circular(FiraRadius.md),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: rule == null ? null : () => onOpen(rule!),
+          child: Padding(
+            padding: const EdgeInsets.all(FiraSpacing.sm),
+            child: Row(
+              children: [
+                AnimeSmallPosterThumb(
+                  url: record.coverUrl,
+                  width: 56,
+                  height: 84,
+                ),
+                const SizedBox(width: FiraSpacing.sm),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        record.title,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: textTheme.bodyMedium?.copyWith(
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        [
+                          record.ruleName,
+                          if (record.lastEpisodeName.isNotEmpty)
+                            record.lastEpisodeName,
+                        ].join(' · '),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: textTheme.bodySmall?.copyWith(
+                          color: colors.onSurfaceVariant,
+                        ),
+                      ),
+                      const SizedBox(height: FiraSpacing.xs),
+                      PopupMenuButton<KazumiWatchStatus>(
+                        initialValue: record.watchStatus,
+                        onSelected: onChangeStatus,
+                        itemBuilder: (_) => [
+                          for (final st in KazumiWatchStatus.values)
+                            PopupMenuItem(
+                              value: st,
+                              child: Text(allStatusLabel(st)),
+                            ),
+                        ],
+                        child: TechBadge(
+                          label: statusLabel,
+                          tone: TechBadgeTone.cyan,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _FramelessAnimePosterTile extends StatelessWidget {
+  const _FramelessAnimePosterTile({
+    required this.title,
+    this.subtitle,
+    this.coverUrl,
+    this.rating,
+    required this.onTap,
+  });
+
+  final String title;
+  final String? subtitle;
+  final String? coverUrl;
+  final double? rating;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.firaColors;
+    final textTheme = Theme.of(context).textTheme;
+    return SizedBox(
+      width: 132,
+      child: InkWell(
+        borderRadius: BorderRadius.circular(FiraRadius.md),
+        onTap: onTap,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            AnimeSmallPosterThumb(
+              url: coverUrl,
+              width: 132,
+              height: 198,
+              badgeText: (rating != null && rating! > 0)
+                  ? '★ ${rating!.toStringAsFixed(1)}'
+                  : null,
+            ),
+            const SizedBox(height: FiraSpacing.xs),
+            Text(
+              title,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: textTheme.bodySmall?.copyWith(
+                fontWeight: FontWeight.w600,
+                height: 1.25,
+              ),
+            ),
+            if (subtitle != null && subtitle!.isNotEmpty) ...[
+              const SizedBox(height: 2),
+              Text(
+                subtitle!,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: textTheme.labelSmall?.copyWith(
+                  color: colors.onSurfaceVariant,
+                ),
+              ),
+            ],
+          ],
+        ),
+      ),
     );
   }
 }

@@ -1524,6 +1524,94 @@ pub fn list_continue_watching(limit: u32) -> std::result::Result<Vec<MediaItemDt
     Ok(items.into_iter().map(to_media_dto).collect())
 }
 
+/// 获取 Jellyfin 风格的「接下来观看（Next Up）」下一集正片列表。
+#[frb]
+pub fn list_next_up_episodes(limit: u32) -> std::result::Result<Vec<MediaItemDto>, String> {
+    let st = state().map_err(|e| e.to_string())?;
+    let items = st
+        .runtime
+        .block_on(st.core.list_next_up_episodes(limit))
+        .map_err(|e| e.to_string())?;
+    Ok(items.into_iter().map(to_media_dto).collect())
+}
+
+/// 获取 Jellyfin 风格的「更多类似内容（More Like This）」本地相似影视推荐。
+#[frb]
+pub fn list_similar_items(
+    item_id: i64,
+    limit: u32,
+) -> std::result::Result<Vec<MediaItemDto>, String> {
+    let st = state().map_err(|e| e.to_string())?;
+    let items = st
+        .runtime
+        .block_on(st.core.list_similar_items(MediaItemId(item_id), limit))
+        .map_err(|e| e.to_string())?;
+    Ok(items.into_iter().map(to_media_dto).collect())
+}
+
+/// 原子批量标记整部剧集或指定季的全部单集为「已看」或「未看」，并写入 HLC 跨设备同步操作。
+#[frb]
+pub fn mark_series_or_season_watched(
+    series_id: i64,
+    season_no: Option<i32>,
+    watched: bool,
+) -> std::result::Result<u32, String> {
+    let st = state().map_err(|e| e.to_string())?;
+    st.runtime
+        .block_on(
+            st.core
+                .mark_series_or_season_watched(MediaItemId(series_id), season_no, watched),
+        )
+        .map_err(|e| e.to_string())
+}
+
+/// 进度条悬停预览单帧 DTO（`.bif` 单帧 JPEG 字节或 WebVTT 雪碧图裁剪坐标）。
+#[derive(Debug, Clone)]
+pub struct TrickplayFrameDto {
+    /// 来源类型：`"bif"` 或 `"sprite"`。
+    pub kind: String,
+    /// 命中帧的时间戳（毫秒）。
+    pub timestamp_ms: u64,
+    /// BIF 模式下的单帧 JPEG 字节（雪碧图模式下为 `None`）。
+    pub jpeg_bytes: Option<Vec<u8>>,
+    /// 雪碧图模式下的图片 URL（BIF 模式下为 `None`）。
+    pub image_url: Option<String>,
+    /// 雪碧图裁剪起点 X（像素）。
+    pub x: u32,
+    /// 雪碧图裁剪起点 Y（像素）。
+    pub y: u32,
+    /// 雪碧图裁剪宽度（像素）。
+    pub w: u32,
+    /// 雪碧图裁剪高度（像素）。
+    pub h: u32,
+}
+
+/// 查询指定影片在 `position_ms` 处的进度条缩略图预览帧（支持 `.bif` 与 WebVTT 雪碧图）。
+#[frb]
+pub fn get_trickplay_frame_for_item(
+    item_id: i64,
+    position_ms: u64,
+) -> std::result::Result<Option<TrickplayFrameDto>, String> {
+    let st = state().map_err(|e| e.to_string())?;
+    let frame = st
+        .runtime
+        .block_on(
+            st.core
+                .get_trickplay_frame_for_item(MediaItemId(item_id), position_ms),
+        )
+        .map_err(|e| e.to_string())?;
+    Ok(frame.map(|f| TrickplayFrameDto {
+        kind: f.kind,
+        timestamp_ms: f.timestamp_ms,
+        jpeg_bytes: f.jpeg_bytes,
+        image_url: f.image_url,
+        x: f.x,
+        y: f.y,
+        w: f.w,
+        h: f.h,
+    }))
+}
+
 /// 按类型列出片库条目（`kind` 为空时返回全部顶层电影与剧集）。
 #[frb]
 pub fn list_media(
@@ -4737,6 +4825,72 @@ https://live.example.invalid/news/index.m3u8\n";
             resolved_strm.raw_target,
             "https://stream.example.invalid/demo.m3u8"
         );
+
+        // Wave 6: Jellyfin 后端对齐（Next Up / More Like This / 批量标记季已看 / Trickplay 帧查询）
+        let show_dir = media_dir.join("Frieren");
+        std::fs::create_dir_all(&show_dir).expect("mkdir show");
+        std::fs::write(show_dir.join("Frieren.S01E01.mkv"), b"ep1").expect("write ep1");
+        std::fs::write(show_dir.join("Frieren.S01E02.mkv"), b"ep2").expect("write ep2");
+        std::fs::write(show_dir.join("Frieren.S02E01.mkv"), b"ep3").expect("write ep3");
+        // 同类科幻片用于 More Like This 验证
+        std::fs::write(media_dir.join("Interstellar (2014).mkv"), b"interstellar")
+            .expect("write interstellar");
+        std::fs::write(
+            media_dir.join("Interstellar (2014).nfo"),
+            r#"<movie><title>星际穿越</title><year>2014</year><genre>科幻</genre><director>Christopher Nolan</director></movie>"#,
+        )
+        .expect("write interstellar nfo");
+        // 为 Inception 添加 WebVTT Trickplay 侧车
+        std::fs::write(
+            media_dir.join("Inception (2010) 2160p HDR10.trickplay.vtt"),
+            "WEBVTT\n\n00:00:00.000 --> 00:00:10.000\nsprite_0.jpg#xywh=160,90,320,180\n",
+        )
+        .expect("write vtt");
+        std::fs::write(
+            media_dir.join("sprite_0.jpg"),
+            b"\xFF\xD8\xFF\xE0IMG\xFF\xD9",
+        )
+        .expect("write sprite");
+
+        scan_source(sid, false).expect("rescan");
+
+        // 1. More Like This: Inception -> Interstellar
+        let similar = list_similar_items(item_id, 5).expect("list_similar_items");
+        assert!(similar.iter().any(|m| m.title == "星际穿越"));
+
+        // 2. Bulk mark Season 1 watched -> Next Up points to S02E01
+        let series_list = list_media(Some("series".into()), 10, 0).expect("list series");
+        let frieren_id = series_list
+            .iter()
+            .find(|s| s.title.contains("Frieren"))
+            .expect("frieren")
+            .id;
+        let marked_s1 =
+            mark_series_or_season_watched(frieren_id, Some(1), true).expect("mark s1 watched");
+        assert_eq!(marked_s1, 2);
+
+        let next_up = list_next_up_episodes(5).expect("list_next_up_episodes");
+        assert_eq!(next_up.len(), 1);
+        assert_eq!(next_up[0].season_no, Some(2));
+        assert_eq!(next_up[0].episode_no, Some(1));
+
+        let unmarked =
+            mark_series_or_season_watched(frieren_id, None, false).expect("unmark series");
+        assert_eq!(unmarked, 3);
+        assert!(list_next_up_episodes(5)
+            .expect("next_up after unmark")
+            .is_empty());
+
+        // 3. Trickplay WebVTT frame lookup over FRB
+        let tp = get_trickplay_frame_for_item(item_id, 3_500)
+            .expect("get_trickplay_frame_for_item")
+            .expect("trickplay frame");
+        assert_eq!(tp.kind, "sprite");
+        assert_eq!((tp.x, tp.y, tp.w, tp.h), (160, 90, 320, 180));
+        assert!(tp
+            .image_url
+            .as_deref()
+            .is_some_and(|u| u.starts_with("http://127.0.0.1:")));
 
         let _ = std::fs::remove_dir_all(&base);
     }

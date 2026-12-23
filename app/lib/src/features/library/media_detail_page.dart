@@ -24,6 +24,7 @@ class MediaDetailPage extends ConsumerStatefulWidget {
     required this.initialItem,
     this.initialDetail,
     this.initialCredits = const [],
+    this.initialSimilarItems,
     this.onEnrichTap,
   });
 
@@ -34,6 +35,9 @@ class MediaDetailPage extends ConsumerStatefulWidget {
 
   /// 可选预加载演职员名单（支持点击跳转 [PersonDetailPage]，待 Rust DB 接口就绪后自动灌入）。
   final List<MediaCreditPerson> initialCredits;
+
+  /// 可选相似影片推荐列表（More Like This；未提供时自动按片库同类型匹配）。
+  final List<FiraMediaItem>? initialSimilarItems;
 
   /// 可选元数据重新刮削回调（由上层接入 TMDB / Bangumi 刮削流程）。
   final VoidCallback? onEnrichTap;
@@ -47,6 +51,8 @@ class _MediaDetailPageState extends ConsumerState<MediaDetailPage> {
   bool? _watchedOverride;
   bool _overviewExpanded = false;
   int? _selectedSeason;
+  int _selectedAudioIndex = 0;
+  int _selectedSubtitleIndex = 0;
   bool _resolvingPlayback = false;
 
   bool _isZh(BuildContext context) =>
@@ -261,6 +267,40 @@ class _MediaDetailPageState extends ConsumerState<MediaDetailPage> {
     );
   }
 
+  Future<void> _markSeasonWatched(List<FiraMediaItem> seasonEpisodes) async {
+    final zh = _isZh(context);
+    final core = ref.read(firaCoreProvider);
+    for (final ep in seasonEpisodes) {
+      final durMs = ep.durationMs > 0 ? ep.durationMs : 1000;
+      await core.saveWatchProgress(
+        itemUid: ep.uid,
+        positionMs: durMs,
+        durationMs: durMs,
+      );
+    }
+    setState(() => _watchedOverride = true);
+    ref.read(libraryRefreshTickProvider.notifier).bump();
+    if (!mounted) return;
+    ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+      SnackBar(
+        content: Text(
+          zh
+              ? '已标记本季 ${seasonEpisodes.length} 集为已观看'
+              : 'Marked ${seasonEpisodes.length} episodes as watched',
+        ),
+      ),
+    );
+  }
+
+  List<FiraMediaItem> _resolveSimilarItems(FiraMediaItem summary) {
+    if (widget.initialSimilarItems != null) return widget.initialSimilarItems!;
+    final all = ref.watch(libraryMediaProvider(null)).asData?.value ?? const [];
+    return all
+        .where((m) => m.id != summary.id && m.kind == summary.kind)
+        .take(10)
+        .toList(growable: false);
+  }
+
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
@@ -342,6 +382,12 @@ class _MediaDetailPageState extends ConsumerState<MediaDetailPage> {
                 }
               },
               onEnrichTap: widget.onEnrichTap,
+              selectedAudioIndex: _selectedAudioIndex,
+              selectedSubtitleIndex: _selectedSubtitleIndex,
+              onSelectAudioIndex: (i) =>
+                  setState(() => _selectedAudioIndex = i),
+              onSelectSubtitleIndex: (i) =>
+                  setState(() => _selectedSubtitleIndex = i),
             ),
           ),
           if (summary.overview != null && summary.overview!.trim().isNotEmpty)
@@ -394,6 +440,30 @@ class _MediaDetailPageState extends ConsumerState<MediaDetailPage> {
                   onSelectSeason: (s) => setState(() => _selectedSeason = s),
                   onPlayEpisode: (ep, list) =>
                       _playItem(ep, orderedEpisodes: list),
+                  onMarkSeasonWatched: activeSeason != null
+                      ? () => _markSeasonWatched(
+                          groupedSeasons[activeSeason] ?? const [],
+                        )
+                      : null,
+                ),
+              ),
+            ),
+          if (_resolveSimilarItems(summary).isNotEmpty)
+            SliverToBoxAdapter(
+              child: Padding(
+                padding: EdgeInsets.fromLTRB(
+                  gutter,
+                  FiraSpacing.xl,
+                  gutter,
+                  FiraSpacing.sm,
+                ),
+                child: MediaDetailSimilarSection(
+                  items: _resolveSimilarItems(summary),
+                  onTapItem: (sim) => Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                      builder: (_) => MediaDetailPage(initialItem: sim),
+                    ),
+                  ),
                 ),
               ),
             ),

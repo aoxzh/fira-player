@@ -5,6 +5,7 @@
 //! `fira-node` binary entry point.
 
 use fira_node::config::{CliAction, NodeConfig};
+use fira_node::syncplay::DEFAULT_ROOM_IDLE_SECS;
 use fira_node::{init_app, run_healthcheck};
 use std::process::ExitCode;
 use std::time::Duration;
@@ -85,9 +86,13 @@ async fn serve(config: NodeConfig) -> std::result::Result<(), Box<dyn std::error
     let scan_handle = state
         .scanner
         .spawn_background_scheduler(scan_interval_secs, shutdown_rx.clone());
-    let reaper_handle = state
-        .transcoder
-        .spawn_reaper(Duration::from_secs(transcode_idle_secs), shutdown_rx);
+    let reaper_handle = state.transcoder.spawn_reaper(
+        Duration::from_secs(transcode_idle_secs),
+        shutdown_rx.clone(),
+    );
+    let syncplay_reaper_handle = state
+        .syncplay
+        .spawn_reaper(Duration::from_secs(DEFAULT_ROOM_IDLE_SECS), shutdown_rx);
 
     let listener = TcpListener::bind(bind).await?;
     info!(local_addr = %listener.local_addr()?, "fira-node listening");
@@ -103,6 +108,7 @@ async fn serve(config: NodeConfig) -> std::result::Result<(), Box<dyn std::error
         let _ = handle.await;
     }
     let _ = reaper_handle.await;
+    let _ = syncplay_reaper_handle.await;
 
     info!("fira-node stopped cleanly");
     Ok(())

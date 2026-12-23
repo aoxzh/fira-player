@@ -14,10 +14,12 @@ import '../../platform/external_url.dart';
 import '../../theme/theme.dart';
 import '../../widgets/fira_mascot.dart';
 import '../../widgets/tech_badge.dart';
+import '../player/player_cinema_drawers.dart';
 import '../player/player_features.dart';
 import '../player/video_player_page.dart';
 import 'bangumi_anime_enricher.dart';
 import 'kazumi_rule_service.dart';
+import 'kazumi_webview_sniffer.dart';
 
 class OnlineAnimeDetailPage extends ConsumerStatefulWidget {
   const OnlineAnimeDetailPage({
@@ -93,14 +95,36 @@ class _OnlineAnimeDetailPageState extends ConsumerState<OnlineAnimeDetailPage> {
   Future<(FiraPlaybackTarget, Map<String, String>?)?> _resolveEpisodeAt(
     KazumiRoad road,
     int epIndex,
-    String? coverUrl,
-  ) async {
+    String? coverUrl, {
+    int? roadIndexOverride,
+  }) async {
     if (epIndex < 0 || epIndex >= road.episodes.length) return null;
     final ep = road.episodes[epIndex];
-    final resolved = await ref
-        .read(kazumiEngineProvider)
-        .resolveEpisodeStream(_activeRule, ep.url);
-    if (!resolved.isPlayable) return null;
+    final resolvedRoadIdx = roadIndexOverride ?? _selectedRoad;
+    String? streamUrl;
+    var headers = _activeRule.buildRequestHeaders();
+
+    if (!_activeRule.useWebview) {
+      final resolved = await ref
+          .read(kazumiEngineProvider)
+          .resolveEpisodeStream(_activeRule, ep.url);
+      if (resolved.isPlayable) {
+        streamUrl = resolved.streamUrl;
+        headers = resolved.httpHeaders;
+      }
+    }
+
+    if (streamUrl == null || streamUrl.isEmpty) {
+      final sniffed = await ref
+          .read(kazumiWebViewSnifferProvider)
+          .sniff(rule: _activeRule, pageUrl: ep.url);
+      if (sniffed.isPlayable) {
+        streamUrl = sniffed.streamUrl;
+        headers = sniffed.httpHeaders;
+      }
+    }
+
+    if (streamUrl == null || streamUrl.isEmpty) return null;
 
     await ref
         .read(kazumiHistoryProvider.notifier)
@@ -109,7 +133,7 @@ class _OnlineAnimeDetailPageState extends ConsumerState<OnlineAnimeDetailPage> {
           title: _activeItem.title,
           detailUrl: _activeItem.detailUrl,
           coverUrl: coverUrl ?? _activeItem.coverUrl,
-          roadIndex: _selectedRoad,
+          roadIndex: resolvedRoadIdx,
           episodeIndex: epIndex,
           episodeName: ep.name,
         );
@@ -119,16 +143,14 @@ class _OnlineAnimeDetailPageState extends ConsumerState<OnlineAnimeDetailPage> {
       itemUid: 'kazumi:${_activeRule.name}:${ep.url.hashCode}',
       title: _activeItem.title,
       subtitle: '${_activeRule.name} · ${ep.name}',
-      uri: resolved.streamUrl!,
+      uri: streamUrl,
       viaProxy: false,
-      container: resolved.streamUrl!.toLowerCase().contains('.m3u8')
-          ? 'hls'
-          : 'mp4',
+      container: streamUrl.toLowerCase().contains('.m3u8') ? 'hls' : 'mp4',
       sizeBytes: 0,
       resumePositionMs: 0,
       durationMs: 0,
     );
-    return (target, resolved.httpHeaders);
+    return (target, headers);
   }
 
   Future<void> _showWebviewFallbackDialog(
@@ -256,6 +278,16 @@ class _OnlineAnimeDetailPageState extends ConsumerState<OnlineAnimeDetailPage> {
             childCount: 0,
           ),
       ];
+      final routeOptions = [
+        for (final r in _roads)
+          PlayerRouteOption(
+            name: r.name,
+            episodes: [
+              for (final ep in r.episodes)
+                PlayerRouteEpisode(name: ep.name, url: ep.url),
+            ],
+          ),
+      ];
       await Navigator.of(context).push(
         MaterialPageRoute<void>(
           builder: (_) => VideoPlayerPage(
@@ -264,6 +296,19 @@ class _OnlineAnimeDetailPageState extends ConsumerState<OnlineAnimeDetailPage> {
             queue: FiraPlaybackQueue(items: queueItems, currentIndex: epIndex),
             onResolveQueueEpisode: (nextIdx) =>
                 _resolveEpisodeAt(road, nextIdx, coverUrl),
+            routes: routeOptions,
+            initialRouteIndex: _selectedRoad,
+            onResolveRouteEpisode: (routeIdx, epIdx) {
+              if (routeIdx < 0 || routeIdx >= _roads.length) {
+                return Future.value(null);
+              }
+              return _resolveEpisodeAt(
+                _roads[routeIdx],
+                epIdx,
+                coverUrl,
+                roadIndexOverride: routeIdx,
+              );
+            },
           ),
         ),
       );
@@ -729,18 +774,14 @@ class _EnrichedEpisodeTile extends StatelessWidget {
     ].join(' · ');
 
     return Material(
-      color: isLastWatched ? colors.accentSoft : colors.surfaceElevated,
+      color: isLastWatched
+          ? colors.accentSoft
+          : colors.surfaceVariant.withValues(alpha: 0.55),
       borderRadius: BorderRadius.circular(FiraRadius.md),
       clipBehavior: Clip.antiAlias,
       child: InkWell(
         onTap: disabled ? null : onTap,
-        child: Container(
-          decoration: BoxDecoration(
-            border: Border.all(
-              color: isLastWatched ? colors.accent : colors.outline,
-            ),
-            borderRadius: BorderRadius.circular(FiraRadius.md),
-          ),
+        child: Padding(
           padding: const EdgeInsets.all(FiraSpacing.md),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,

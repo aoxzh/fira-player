@@ -74,7 +74,7 @@ pub use source_browse::{SourceListing, SourceVideoEntry};
 pub use stream_proxy::LoopbackStreamProxy;
 pub use subtitles_danmaku::{
     BilingualTranslationOutcome, BilingualTranslationRequest, DanmakuFetchResult, LoadedTrickplay,
-    NfoWriteReport, OnlineSubtitleDownloadResult, CRED_AI_TRANSLATOR_API_KEY,
+    NfoWriteReport, OnlineSubtitleDownloadResult, TrickplayFrame, CRED_AI_TRANSLATOR_API_KEY,
     CRED_DANDANPLAY_APP_ID, CRED_DANDANPLAY_APP_SECRET, CRED_OPENSUBTITLES_API_KEY,
 };
 pub use sync_engine::{SyncConfig, SyncConfigureInput, SyncReport};
@@ -123,6 +123,8 @@ pub struct FiraCore {
     pub(crate) plugins: Arc<plugins::PluginHub>,
     pub(crate) kazumi: Arc<kazumi::KazumiHub>,
     pub(crate) iptv: Arc<iptv::IptvHub>,
+    pub(crate) trickplay_cache: Arc<RwLock<HashMap<MediaItemId, Option<Arc<LoadedTrickplay>>>>>,
+    pub(crate) trickplay_sprite_urls: Arc<RwLock<HashMap<(MediaItemId, String), String>>>,
 }
 
 impl FiraCore {
@@ -174,6 +176,8 @@ impl FiraCore {
             plugins: plugins_hub,
             kazumi: kazumi_hub,
             iptv: iptv_hub,
+            trickplay_cache: Arc::new(RwLock::new(HashMap::new())),
+            trickplay_sprite_urls: Arc::new(RwLock::new(HashMap::new())),
         })
     }
 
@@ -200,6 +204,36 @@ impl FiraCore {
     /// 局域网自动发现 NAS（mDNS / WS-Discovery / SSDP，复用自 `moonmusic`）。
     pub async fn discover_lan(&self, timeout_ms: u64) -> Vec<DiscoveredService> {
         discovery::discover(Duration::from_millis(timeout_ms)).await
+    }
+
+    // -----------------------------------------------------------------------
+    // Jellyfin 对齐能力：Next Up、相似推荐与整季/整剧批量标记已看
+    // -----------------------------------------------------------------------
+
+    /// 获取 Jellyfin 风格的「接下来观看（Next Up）」分集列表。
+    pub async fn list_next_up_episodes(&self, limit: u32) -> Result<Vec<MediaItemSummary>> {
+        self.library.list_next_up_episodes(limit).await
+    }
+
+    /// 获取 Jellyfin 风格的「更多类似内容（More Like This）」本地相似影视推荐。
+    pub async fn list_similar_items(
+        &self,
+        item_id: MediaItemId,
+        limit: u32,
+    ) -> Result<Vec<MediaItemSummary>> {
+        self.library.list_similar_items(item_id, limit).await
+    }
+
+    /// 原子批量标记整部剧集或指定季的全部单集为「已看」或「未看」，并写入 HLC 跨设备同步操作。
+    pub async fn mark_series_or_season_watched(
+        &self,
+        series_id: MediaItemId,
+        season_no: Option<i32>,
+        watched: bool,
+    ) -> Result<u32> {
+        self.library
+            .mark_series_or_season_watched(series_id, season_no, watched)
+            .await
     }
 
     // -----------------------------------------------------------------------

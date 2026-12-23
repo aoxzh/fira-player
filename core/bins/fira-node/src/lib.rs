@@ -8,18 +8,21 @@
 //! - Remote HLC Sync Hub (`/api/sync/v1/*`) compatible with `fira-sync::HttpSyncChannel`
 //! - 7×24 background library scanner and catalog query API (`/api/v1/scan`, `/api/v1/library/summary`, `/api/v1/items`)
 //! - Adaptive hardware HLS transcoder (`/api/v1/transcode/*`) with VAAPI/QSV/NVENC/VideoToolbox/software fallback
+//! - Real-time SyncPlay Watch-Together WebSocket hub (`/api/syncplay/v1/*`)
 
 pub mod auth;
 pub mod config;
 pub mod routes;
 pub mod scanner;
 pub mod sync_hub;
+pub mod syncplay;
 pub mod transcode;
 
 use crate::config::NodeConfig;
 use crate::routes::{build_router, AppState};
 use crate::scanner::ScanManager;
 use crate::sync_hub::SyncHub;
+use crate::syncplay::SyncPlayHub;
 use crate::transcode::{detect_hwaccel, TranscodeManager};
 use axum::Router;
 use fira_core::FiraCore;
@@ -63,11 +66,14 @@ pub async fn init_app_with_mode(
         )?)
     };
 
+    let syncplay = Arc::new(SyncPlayHub::new());
+
     let state = AppState {
         config: Arc::new(config),
         started_at: Instant::now(),
         core,
         sync_hub,
+        syncplay,
         scanner,
         transcoder,
         hwaccel_caps,

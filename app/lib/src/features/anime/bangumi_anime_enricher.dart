@@ -195,6 +195,79 @@ class BangumiAnimeEnricher {
 
   final Map<String, BangumiSubjectDetail?> _searchCache = {};
   final Map<int, BangumiAnimeEnrichment?> _detailCache = {};
+  final Map<String, List<BangumiSubjectDetail>> _trendingCache = {};
+
+  /// Curated Bangumi discovery genre tags for the Trending / Ranking tab.
+  static const List<String> discoveryTags = [
+    '奇幻',
+    '科幻',
+    '热血',
+    '治愈',
+    '悬疑',
+    '日常',
+  ];
+
+  /// Fetches Bangumi trending/top-ranked anime subjects, optionally filtered by [tag].
+  Future<List<BangumiSubjectDetail>> fetchTrendingSubjects({
+    String? tag,
+    int limit = 24,
+  }) async {
+    final cleanTag = tag?.trim() ?? '';
+    final cacheKey = '${cleanTag.isEmpty ? "_all_" : cleanTag}_$limit';
+    if (_trendingCache.containsKey(cacheKey)) {
+      return _trendingCache[cacheKey]!;
+    }
+    final diskHit = await _readDiskTrending(cacheKey);
+    if (diskHit != null && diskHit.isNotEmpty) {
+      _trendingCache[cacheKey] = diskHit;
+      return diskHit;
+    }
+
+    final out = <BangumiSubjectDetail>[];
+    try {
+      if (cleanTag.isEmpty) {
+        final raw = await _fetcher(
+          'https://api.bgm.tv/v0/subjects?type=2&sort=rank&limit=$limit',
+          headers: kBangumiApiHeaders,
+        );
+        final decoded = jsonDecode(raw);
+        final data = decoded is Map
+            ? (decoded['data'] as List? ?? const [])
+            : const [];
+        for (final entry in data.whereType<Map>()) {
+          final item = _parseV0Subject(entry.cast<String, dynamic>());
+          if (item.id > 0 && item.title.isNotEmpty) out.add(item);
+        }
+      } else {
+        final raw = await _fetcher(
+          'https://api.bgm.tv/search/subject/${Uri.encodeComponent(cleanTag)}'
+          '?type=2&responseGroup=small&max_results=$limit',
+          headers: kBangumiApiHeaders,
+        );
+        final decoded = jsonDecode(raw);
+        final list = decoded is Map
+            ? (decoded['list'] as List? ??
+                  decoded['data'] as List? ??
+                  const [])
+            : const [];
+        for (final entry in list.whereType<Map>()) {
+          final map = entry.cast<String, dynamic>();
+          final item = map.containsKey('date')
+              ? _parseV0Subject(map)
+              : _parseSearchSubject(map);
+          if (item.id > 0 && item.title.isNotEmpty) out.add(item);
+        }
+      }
+    } catch (_) {
+      // Return empty gracefully when offline or rate-limited.
+    }
+
+    if (out.isNotEmpty) {
+      _trendingCache[cacheKey] = out;
+      await _writeDiskTrending(cacheKey, out);
+    }
+    return out;
+  }
 
   /// Searches Bangumi for the best-matching anime subject by keyword.
   Future<BangumiSubjectDetail?> searchSubject(String rawTitle) async {
@@ -464,6 +537,34 @@ class BangumiAnimeEnricher {
       f?.writeAsStringSync(jsonEncode(enrichment.toJson()), flush: true);
     } catch (_) {}
   }
+
+  Future<List<BangumiSubjectDetail>?> _readDiskTrending(String key) async {
+    try {
+      final f = await _cacheFile('t_${_hashKey(key)}.json');
+      if (f == null || !f.existsSync()) return null;
+      final decoded = jsonDecode(f.readAsStringSync());
+      if (decoded is! List) return null;
+      return [
+        for (final e in decoded.whereType<Map>())
+          BangumiSubjectDetail.fromJson(e.cast<String, dynamic>()),
+      ];
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<void> _writeDiskTrending(
+    String key,
+    List<BangumiSubjectDetail> items,
+  ) async {
+    try {
+      final f = await _cacheFile('t_${_hashKey(key)}.json');
+      f?.writeAsStringSync(
+        jsonEncode([for (final e in items) e.toJson()]),
+        flush: true,
+      );
+    } catch (_) {}
+  }
 }
 
 final bangumiEnricherProvider = Provider<BangumiAnimeEnricher>(
@@ -472,6 +573,12 @@ final bangumiEnricherProvider = Provider<BangumiAnimeEnricher>(
     memoryOnly: ref.read(kazumiStoreProvider).memoryOnly,
   ),
 );
+
+final bangumiTrendingProvider =
+    FutureProvider.family<List<BangumiSubjectDetail>, String?>(
+      (ref, tag) =>
+          ref.watch(bangumiEnricherProvider).fetchTrendingSubjects(tag: tag),
+    );
 
 final bangumiSearchSubjectProvider =
     FutureProvider.family<BangumiSubjectDetail?, String>(

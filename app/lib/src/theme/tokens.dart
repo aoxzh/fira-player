@@ -1,4 +1,5 @@
-// Fira Player（焰狮影院）设计 Token。唯一来源：design/tokens.json。
+// Fira Player（焰狮影院）2026 Cinema 设计 Token（Obsidian / Apple TV / Infuse 风格）。
+// 唯一来源：design/tokens.json；保留全部公开标识符向后兼容。
 
 import 'package:material_ui/material_ui.dart';
 
@@ -12,84 +13,92 @@ abstract final class FiraSpacing {
   static const double xl = 24;
   static const double xxl = 32;
   static const double xxxl = 48;
-  static const double pageGutter = 16;
-  static const double pageGutterDesktop = 32;
+  static const double pageGutter = 18;
+  static const double pageGutterDesktop = 36;
 }
 
 /// 圆角标尺（逻辑像素）。
 abstract final class FiraRadius {
-  static const double xs = 4;
+  static const double xs = 5;
   static const double sm = 8;
   static const double md = 12;
-  static const double lg = 18;
-  static const double xl = 28;
-  static const double posterGrid = 12;
+  static const double lg = 16;
+  static const double xl = 24;
+  static const double posterGrid = 10;
   static const double posterList = 8;
   static const double stillCard = 12;
   static const double heroBackdrop = 20;
   static const double pill = 999;
-  static const double button = 14;
-  static const double panel = 28;
+  static const double button = 999;
+  static const double panel = 24;
 }
 
 /// 固定组件尺寸（逻辑像素）。
 abstract final class FiraSizes {
   static const double posterGridMin = 156;
-  static const double stillCardWidth = 280;
-  static const double desktopSidebarWidth = 248;
+  static const double stillCardWidth = 304;
+  static const double desktopSidebarWidth = 212;
+  static const double desktopSidebarCompactWidth = 68;
   static const double playerDrawerWidth = 340;
   static const double touchTargetMin = 48;
-  static const double buttonHeight = 40;
+  static const double buttonHeight = 42;
   static const double segmentedHeight = 36;
 }
 
 /// 动效时长标尺。
 abstract final class FiraDurations {
-  static const Duration fast = Duration(milliseconds: 150);
-  static const Duration normal = Duration(milliseconds: 250);
-  static const Duration slow = Duration(milliseconds: 400);
+  static const Duration fast = Duration(milliseconds: 160);
+  static const Duration normal = Duration(milliseconds: 240);
+  static const Duration slow = Duration(milliseconds: 380);
   static const Duration osdAutoHide = Duration(milliseconds: 3000);
 }
 
-/// 焰夜影院色板（与 design/tokens.json 严格一致）。
+/// 2026 影院色板（92% 纯黑曜石灰度层次 + 苹果影院高对比纯白主 CTA + 克制焰橙点缀）。
 abstract final class FiraPalette {
   // Light（暖象牙白）
   static const Color lightBackground = Color(0xFFFAF8F5);
   static const Color lightSurface = Color(0xFFFFFFFF);
-  static const Color lightSurfaceVariant = Color(0xFFF2ECE6);
+  static const Color lightSurfaceVariant = Color(0xFFF2EFEA);
   static const Color lightSurfaceElevated = Color(0xFFFFFFFF);
-  static const Color lightOnBackground = Color(0xFF1C1614);
-  static const Color lightOnSurface = Color(0xFF1C1614);
-  static const Color lightOnSurfaceVariant = Color(0xFF6B5F58);
-  static const Color lightOutline = Color(0xFFE4DCD4);
+  static const Color lightOnBackground = Color(0xFF141418);
+  static const Color lightOnSurface = Color(0xFF141418);
+  static const Color lightOnSurfaceVariant = Color(0xFF63636B);
+  static const Color lightOutline = Color(0x1F141418);
   static const Color lightAccent = Color(0xFFD94E0A);
-  static const Color lightAccentSoft = Color(0xFFFFE9D9);
+  static const Color lightAccentSoft = Color(0xFFFFEFE5);
   static const Color lightFlameGold = Color(0xFFA36200);
   static const Color lightCinemaCyan = Color(0xFF0E7490);
   static const Color lightDanger = Color(0xFFC41E3A);
   static const Color lightScrim = Color(0x66000000);
 
-  // Dark（焰夜暗曜，默认主主题）
-  static const Color darkBackground = Color(0xFF0A080C);
-  static const Color darkSurface = Color(0xFF120F15);
-  static const Color darkSurfaceVariant = Color(0xFF1C1720);
-  static const Color darkSurfaceElevated = Color(0xFF17131B);
-  static const Color darkOnBackground = Color(0xFFF8F4F1);
-  static const Color darkOnSurface = Color(0xFFF8F4F1);
-  static const Color darkOnSurfaceVariant = Color(0xFFACA3AE);
-  static const Color darkOutline = Color(0xFF2E2633);
+  // Dark（2026 影院黑曜石：#07070A / #101015 / #181820）
+  static const Color darkBackground = Color(0xFF07070A);
+  static const Color darkSurface = Color(0xFF101015);
+  static const Color darkSurfaceVariant = Color(0xFF181820);
+  static const Color darkSurfaceElevated = Color(0xFF121218);
+  static const Color darkOnBackground = Color(0xFFF5F5F7);
+  static const Color darkOnSurface = Color(0xFFF5F5F7);
+  static const Color darkOnSurfaceVariant = Color(0xFF9E9EA8);
+  static const Color darkOutline = Color(0x14FFFFFF);
   static const Color darkAccent = Color(0xFFFF6B1A);
-  static const Color darkAccentSoft = Color(0xFF2F1A11);
-  static const Color darkFlameGold = Color(0xFFFFB838);
-  static const Color darkCinemaCyan = Color(0xFF5CE1FF);
+  static const Color darkAccentSoft = Color(0x26FF6B1A);
+  static const Color darkFlameGold = Color(0xFFFFC14D);
+  static const Color darkCinemaCyan = Color(0xFF6CE3FF);
   static const Color darkDanger = Color(0xFFFF4D6D);
   static const Color darkScrim = Color(0xB8000000);
 
+  // 2026 Cinema Specular & High-Contrast White CTA Tokens
+  static const Color cinemaWhiteButton = Color(0xFFF5F5F7);
+  static const Color cinemaWhiteInk = Color(0xFF07070A);
+  static const Color hairlineBorder = Color(0x12FFFFFF);
+  static const Color glassSurface = Color(0x1AFFFFFF);
+  static const Color glassSurfaceStrong = Color(0x26FFFFFF);
+
   // Pure Black OLED
   static const Color oledBackground = Color(0xFF000000);
-  static const Color oledSurface = Color(0xFF09070B);
-  static const Color oledSurfaceVariant = Color(0xFF141017);
-  static const Color oledSurfaceElevated = Color(0xFF0E0B11);
+  static const Color oledSurface = Color(0xFF08080B);
+  static const Color oledSurfaceVariant = Color(0xFF121217);
+  static const Color oledSurfaceElevated = Color(0xFF0D0D12);
 }
 
 /// 语义扩展色板（通过 `context.firaColors` 访问）。
@@ -107,6 +116,11 @@ class FiraColors extends ThemeExtension<FiraColors> {
     required this.cinemaCyan,
     required this.danger,
     required this.scrim,
+    this.cinemaWhiteButton = FiraPalette.cinemaWhiteButton,
+    this.cinemaWhiteInk = FiraPalette.cinemaWhiteInk,
+    this.hairlineBorder = FiraPalette.hairlineBorder,
+    this.glassSurface = FiraPalette.glassSurface,
+    this.onSurface = FiraPalette.darkOnSurface,
   });
 
   final Color surfaceVariant;
@@ -120,6 +134,11 @@ class FiraColors extends ThemeExtension<FiraColors> {
   final Color cinemaCyan;
   final Color danger;
   final Color scrim;
+  final Color cinemaWhiteButton;
+  final Color cinemaWhiteInk;
+  final Color hairlineBorder;
+  final Color glassSurface;
+  final Color onSurface;
 
   static const FiraColors light = FiraColors(
     surfaceVariant: FiraPalette.lightSurfaceVariant,
@@ -133,6 +152,11 @@ class FiraColors extends ThemeExtension<FiraColors> {
     cinemaCyan: FiraPalette.lightCinemaCyan,
     danger: FiraPalette.lightDanger,
     scrim: FiraPalette.lightScrim,
+    cinemaWhiteButton: FiraPalette.lightOnBackground,
+    cinemaWhiteInk: Colors.white,
+    hairlineBorder: FiraPalette.lightOutline,
+    glassSurface: FiraPalette.lightSurfaceVariant,
+    onSurface: FiraPalette.lightOnSurface,
   );
 
   static const FiraColors dark = FiraColors(
@@ -147,6 +171,11 @@ class FiraColors extends ThemeExtension<FiraColors> {
     cinemaCyan: FiraPalette.darkCinemaCyan,
     danger: FiraPalette.darkDanger,
     scrim: FiraPalette.darkScrim,
+    cinemaWhiteButton: FiraPalette.cinemaWhiteButton,
+    cinemaWhiteInk: FiraPalette.cinemaWhiteInk,
+    hairlineBorder: FiraPalette.hairlineBorder,
+    glassSurface: FiraPalette.glassSurface,
+    onSurface: FiraPalette.darkOnSurface,
   );
 
   @override
@@ -162,6 +191,10 @@ class FiraColors extends ThemeExtension<FiraColors> {
     Color? cinemaCyan,
     Color? danger,
     Color? scrim,
+    Color? cinemaWhiteButton,
+    Color? cinemaWhiteInk,
+    Color? hairlineBorder,
+    Color? glassSurface,
   }) => FiraColors(
     surfaceVariant: surfaceVariant ?? this.surfaceVariant,
     surfaceElevated: surfaceElevated ?? this.surfaceElevated,
@@ -174,6 +207,10 @@ class FiraColors extends ThemeExtension<FiraColors> {
     cinemaCyan: cinemaCyan ?? this.cinemaCyan,
     danger: danger ?? this.danger,
     scrim: scrim ?? this.scrim,
+    cinemaWhiteButton: cinemaWhiteButton ?? this.cinemaWhiteButton,
+    cinemaWhiteInk: cinemaWhiteInk ?? this.cinemaWhiteInk,
+    hairlineBorder: hairlineBorder ?? this.hairlineBorder,
+    glassSurface: glassSurface ?? this.glassSurface,
   );
 
   @override
@@ -191,6 +228,11 @@ class FiraColors extends ThemeExtension<FiraColors> {
       cinemaCyan: Color.lerp(cinemaCyan, other.cinemaCyan, t)!,
       danger: Color.lerp(danger, other.danger, t)!,
       scrim: Color.lerp(scrim, other.scrim, t)!,
+      cinemaWhiteButton:
+          Color.lerp(cinemaWhiteButton, other.cinemaWhiteButton, t)!,
+      cinemaWhiteInk: Color.lerp(cinemaWhiteInk, other.cinemaWhiteInk, t)!,
+      hairlineBorder: Color.lerp(hairlineBorder, other.hairlineBorder, t)!,
+      glassSurface: Color.lerp(glassSurface, other.glassSurface, t)!,
     );
   }
 }

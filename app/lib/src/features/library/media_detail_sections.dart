@@ -8,6 +8,7 @@ import '../../theme/theme.dart';
 import '../../widgets/tech_badge.dart';
 import 'media_detail_hero.dart';
 import 'person_detail_page.dart';
+import 'poster_card.dart';
 
 /// 详情页演职员简要条目（用于点击跳转 [PersonDetailPage]）。
 @immutable
@@ -214,6 +215,7 @@ class MediaDetailEpisodesSection extends StatelessWidget {
     required this.onSelectSeason,
     required this.onPlayEpisode,
     this.seriesBackdropPath,
+    this.onMarkSeasonWatched,
   });
 
   final List<int> seasonKeys;
@@ -223,6 +225,7 @@ class MediaDetailEpisodesSection extends StatelessWidget {
   final void Function(FiraMediaItem episode, List<FiraMediaItem> seasonEpisodes)
   onPlayEpisode;
   final String? seriesBackdropPath;
+  final VoidCallback? onMarkSeasonWatched;
 
   @override
   Widget build(BuildContext context) {
@@ -253,6 +256,14 @@ class MediaDetailEpisodesSection extends StatelessWidget {
                 color: colors.onSurfaceVariant,
               ),
             ),
+            const Spacer(),
+            if (onMarkSeasonWatched != null && episodes.isNotEmpty)
+              TextButton.icon(
+                key: const Key('mark_season_watched_btn'),
+                onPressed: onMarkSeasonWatched,
+                icon: const Icon(Icons.done_all_rounded, size: 17),
+                label: Text(zh ? '标记整季已看' : 'Mark Season Watched'),
+              ),
           ],
         ),
         if (seasonKeys.isNotEmpty) ...[
@@ -315,6 +326,52 @@ class MediaDetailEpisodesSection extends StatelessWidget {
               );
             },
           ),
+      ],
+    );
+  }
+}
+
+/// 「相似推荐 / More Like This」2:3 电影海报横排（Jellyfin / Infuse 体验对等）。
+class MediaDetailSimilarSection extends StatelessWidget {
+  const MediaDetailSimilarSection({
+    super.key,
+    required this.items,
+    required this.onTapItem,
+  });
+
+  final List<FiraMediaItem> items;
+  final ValueChanged<FiraMediaItem> onTapItem;
+
+  @override
+  Widget build(BuildContext context) {
+    if (items.isEmpty) return const SizedBox.shrink();
+    final zh = Localizations.localeOf(context).languageCode.startsWith('zh');
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          zh ? '相似推荐 · More Like This' : 'More Like This',
+          style: Theme.of(
+            context,
+          ).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700),
+        ),
+        const SizedBox(height: FiraSpacing.md),
+        SizedBox(
+          height: 274,
+          child: ListView.separated(
+            scrollDirection: Axis.horizontal,
+            itemCount: items.length,
+            separatorBuilder: (_, _) =>
+                const SizedBox(width: FiraSpacing.md + 2),
+            itemBuilder: (_, idx) => SizedBox(
+              width: 146,
+              child: PosterCard(
+                item: items[idx],
+                onTap: () => onTapItem(items[idx]),
+              ),
+            ),
+          ),
+        ),
       ],
     );
   }

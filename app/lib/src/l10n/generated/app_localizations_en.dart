@@ -1262,4 +1262,83 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get animeBangumiEnriching => 'Loading Bangumi cover & episode info...';
+
+  @override
+  String get animeTabSchedule => 'Airing Schedule';
+
+  @override
+  String get animeTabTrending => 'Trending';
+
+  @override
+  String get animeTabWatchlist => 'Watchlist';
+
+  @override
+  String get animeStatusAll => 'All';
+
+  @override
+  String get animeStatusWatching => 'Watching';
+
+  @override
+  String get animeStatusPlan => 'Plan to Watch';
+
+  @override
+  String get animeStatusCompleted => 'Completed';
+
+  @override
+  String get animeTagAll => 'All';
+
+  @override
+  String get animeWatchlistEmpty => 'No anime in this list yet';
+
+  @override
+  String get animeSniffingStream => 'Sniffing video stream...';
+
+  @override
+  String get playerRoutesTitle => 'Routes & Episodes';
+
+  @override
+  String get playerQualityTitle => 'Stream Quality';
+
+  @override
+  String get playerQualityOriginal => 'Original';
+
+  @override
+  String get playerSleepTimerTitle => 'Sleep Timer';
+
+  @override
+  String get playerSleepOff => 'Off';
+
+  @override
+  String get playerSleepEndOfEpisode => 'End of Episode';
+
+  @override
+  String playerSleepActive(String time) {
+    return 'Sleep in $time';
+  }
+
+  @override
+  String get syncPlayTitle => 'SyncPlay (Watch Together)';
+
+  @override
+  String get syncPlayCreateRoom => 'Create Room';
+
+  @override
+  String get syncPlayJoinRoom => 'Join Room';
+
+  @override
+  String get syncPlayRoomCodeHint => '6-char Room Code (e.g. ABCDEF)';
+
+  @override
+  String get syncPlayServerHint => 'fira-node Server URL (https://...)';
+
+  @override
+  String get syncPlayLeaveRoom => 'Leave Room';
+
+  @override
+  String syncPlayParticipants(int count) {
+    return '$count watching';
+  }
+
+  @override
+  String get syncPlayCopyCode => 'Copy Code';
 }

@@ -260,6 +260,19 @@ class KazumiResolvedStream {
   bool get isPlayable => streamUrl != null && streamUrl!.isNotEmpty;
 }
 
+/// User watchlist status for an online anime entry.
+enum KazumiWatchStatus {
+  watching,
+  planToWatch,
+  completed;
+
+  static KazumiWatchStatus fromString(String? raw) => switch (raw) {
+    'planToWatch' => KazumiWatchStatus.planToWatch,
+    'completed' => KazumiWatchStatus.completed,
+    _ => KazumiWatchStatus.watching,
+  };
+}
+
 /// Persistent online anime favorite ("追番收藏") and watch resume record.
 @immutable
 class KazumiWatchRecord {
@@ -269,6 +282,7 @@ class KazumiWatchRecord {
     required this.detailUrl,
     this.coverUrl,
     this.isFavorite = false,
+    this.watchStatus = KazumiWatchStatus.watching,
     this.lastRoadIndex = 0,
     this.lastEpisodeIndex = 0,
     this.lastEpisodeName = '',
@@ -281,6 +295,7 @@ class KazumiWatchRecord {
   final String detailUrl;
   final String? coverUrl;
   final bool isFavorite;
+  final KazumiWatchStatus watchStatus;
   final int lastRoadIndex;
   final int lastEpisodeIndex;
   final String lastEpisodeName;
@@ -296,6 +311,7 @@ class KazumiWatchRecord {
         detailUrl: j['detailUrl']?.toString() ?? '',
         coverUrl: j['coverUrl']?.toString(),
         isFavorite: j['isFavorite'] == true,
+        watchStatus: KazumiWatchStatus.fromString(j['watchStatus']?.toString()),
         lastRoadIndex: (j['lastRoadIndex'] as num?)?.toInt() ?? 0,
         lastEpisodeIndex: (j['lastEpisodeIndex'] as num?)?.toInt() ?? 0,
         lastEpisodeName: j['lastEpisodeName']?.toString() ?? '',
@@ -309,6 +325,7 @@ class KazumiWatchRecord {
     'detailUrl': detailUrl,
     'coverUrl': coverUrl,
     'isFavorite': isFavorite,
+    'watchStatus': watchStatus.name,
     'lastRoadIndex': lastRoadIndex,
     'lastEpisodeIndex': lastEpisodeIndex,
     'lastEpisodeName': lastEpisodeName,
@@ -318,6 +335,7 @@ class KazumiWatchRecord {
 
   KazumiWatchRecord copyWith({
     bool? isFavorite,
+    KazumiWatchStatus? watchStatus,
     int? lastRoadIndex,
     int? lastEpisodeIndex,
     String? lastEpisodeName,
@@ -329,6 +347,7 @@ class KazumiWatchRecord {
     detailUrl: detailUrl,
     coverUrl: coverUrl,
     isFavorite: isFavorite ?? this.isFavorite,
+    watchStatus: watchStatus ?? this.watchStatus,
     lastRoadIndex: lastRoadIndex ?? this.lastRoadIndex,
     lastEpisodeIndex: lastEpisodeIndex ?? this.lastEpisodeIndex,
     lastEpisodeName: lastEpisodeName ?? this.lastEpisodeName,

@@ -450,5 +450,44 @@
   "communitySourcesSyncedOff": "Community source subscription disabled",
   "animeSynopsisTitle": "Synopsis",
   "animeEpisodePlotEmpty": "No episode summary available yet",
-  "animeBangumiEnriching": "Loading Bangumi cover & episode info..."
+  "animeBangumiEnriching": "Loading Bangumi cover & episode info...",
+  "animeTabSchedule": "Airing Schedule",
+  "animeTabTrending": "Trending",
+  "animeTabWatchlist": "Watchlist",
+  "animeStatusAll": "All",
+  "animeStatusWatching": "Watching",
+  "animeStatusPlan": "Plan to Watch",
+  "animeStatusCompleted": "Completed",
+  "animeTagAll": "All",
+  "animeWatchlistEmpty": "No anime in this list yet",
+  "animeSniffingStream": "Sniffing video stream...",
+  "playerRoutesTitle": "Routes & Episodes",
+  "playerQualityTitle": "Stream Quality",
+  "playerQualityOriginal": "Original",
+  "playerSleepTimerTitle": "Sleep Timer",
+  "playerSleepOff": "Off",
+  "playerSleepEndOfEpisode": "End of Episode",
+  "playerSleepActive": "Sleep in {time}",
+  "@playerSleepActive": {
+    "placeholders": {
+      "time": {
+        "type": "String"
+      }
+    }
+  },
+  "syncPlayTitle": "SyncPlay (Watch Together)",
+  "syncPlayCreateRoom": "Create Room",
+  "syncPlayJoinRoom": "Join Room",
+  "syncPlayRoomCodeHint": "6-char Room Code (e.g. ABCDEF)",
+  "syncPlayServerHint": "fira-node Server URL (https://...)",
+  "syncPlayLeaveRoom": "Leave Room",
+  "syncPlayParticipants": "{count} watching",
+  "@syncPlayParticipants": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "syncPlayCopyCode": "Copy Code"
 }

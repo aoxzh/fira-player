@@ -108,6 +108,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ScrobblerConfigDto dco_decode_box_autoadd_scrobbler_config_dto(dynamic raw);
 
   @protected
+  TrickplayFrameDto dco_decode_box_autoadd_trickplay_frame_dto(dynamic raw);
+
+  @protected
   int dco_decode_box_autoadd_u_16(dynamic raw);
 
   @protected
@@ -477,6 +480,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   RemoteStateDto? dco_decode_opt_box_autoadd_remote_state_dto(dynamic raw);
 
   @protected
+  TrickplayFrameDto? dco_decode_opt_box_autoadd_trickplay_frame_dto(
+    dynamic raw,
+  );
+
+  @protected
   int? dco_decode_opt_box_autoadd_u_16(dynamic raw);
 
   @protected
@@ -484,6 +492,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   BigInt? dco_decode_opt_box_autoadd_u_64(dynamic raw);
+
+  @protected
+  Uint8List? dco_decode_opt_list_prim_u_8_strict(dynamic raw);
 
   @protected
   PersonCreditItemDto dco_decode_person_credit_item_dto(dynamic raw);
@@ -552,6 +563,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   TraktDevicePollDto dco_decode_trakt_device_poll_dto(dynamic raw);
+
+  @protected
+  TrickplayFrameDto dco_decode_trickplay_frame_dto(dynamic raw);
 
   @protected
   int dco_decode_u_16(dynamic raw);
@@ -680,6 +694,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ScrobblerConfigDto sse_decode_box_autoadd_scrobbler_config_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  TrickplayFrameDto sse_decode_box_autoadd_trickplay_frame_dto(
     SseDeserializer deserializer,
   );
 
@@ -1171,6 +1190,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  TrickplayFrameDto? sse_decode_opt_box_autoadd_trickplay_frame_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   int? sse_decode_opt_box_autoadd_u_16(SseDeserializer deserializer);
 
   @protected
@@ -1178,6 +1202,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   BigInt? sse_decode_opt_box_autoadd_u_64(SseDeserializer deserializer);
+
+  @protected
+  Uint8List? sse_decode_opt_list_prim_u_8_strict(SseDeserializer deserializer);
 
   @protected
   PersonCreditItemDto sse_decode_person_credit_item_dto(
@@ -1262,6 +1289,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   TraktDevicePollDto sse_decode_trakt_device_poll_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  TrickplayFrameDto sse_decode_trickplay_frame_dto(
     SseDeserializer deserializer,
   );
 
@@ -1415,6 +1447,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_box_autoadd_scrobbler_config_dto(
     ScrobblerConfigDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_trickplay_frame_dto(
+    TrickplayFrameDto self,
     SseSerializer serializer,
   );
 
@@ -2043,6 +2081,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_opt_box_autoadd_trickplay_frame_dto(
+    TrickplayFrameDto? self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_opt_box_autoadd_u_16(int? self, SseSerializer serializer);
 
   @protected
@@ -2050,6 +2094,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_opt_box_autoadd_u_64(BigInt? self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_opt_list_prim_u_8_strict(
+    Uint8List? self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_person_credit_item_dto(
@@ -2162,6 +2212,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_trakt_device_poll_dto(
     TraktDevicePollDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_trickplay_frame_dto(
+    TrickplayFrameDto self,
     SseSerializer serializer,
   );
 

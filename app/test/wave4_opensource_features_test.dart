@@ -220,7 +220,7 @@ https://stream.example.invalid/2.m3u8
       final props = cfg.toMpvProperties();
       expect(props['sub-font-size'], '60');
       expect(props['sub-bold'], 'yes');
-      expect(props['sub-color'], '#FFB838');
+      expect(props['sub-color'], formatMpvColor(FiraPalette.darkFlameGold));
       expect(props['sub-border-size'], '3.5');
       expect(props['sub-back-color'], '#80000000');
       expect(props['sub-pos'], '88');

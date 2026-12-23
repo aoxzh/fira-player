@@ -8,14 +8,15 @@ import 'package:media_kit/media_kit.dart';
 import '../../bridge/fira_core_service.dart';
 import '../../l10n/generated/app_localizations.dart';
 import '../../theme/theme.dart';
-import '../../widgets/tech_badge.dart';
 import 'intro_skip_overlay.dart';
+import 'player_cinema_drawers.dart';
 import 'player_engine.dart';
 import 'player_features.dart';
 import 'player_pro_controls.dart';
 import 'video_player_hud.dart';
 
 export 'intro_skip_overlay.dart';
+export 'player_cinema_drawers.dart';
 export 'player_track_modals.dart';
 
 class VideoPlayerTopBar extends StatelessWidget {
@@ -29,6 +30,8 @@ class VideoPlayerTopBar extends StatelessWidget {
     this.showMiniWindowToggle = false,
     this.isMiniWindow = false,
     this.hasBlurayMenu = false,
+    this.sleepTimerLabel,
+    this.syncPlayParticipants = 0,
     required this.onBack,
     required this.onOpenChapters,
     required this.onOpenDanmaku,
@@ -36,6 +39,8 @@ class VideoPlayerTopBar extends StatelessWidget {
     this.onOpenProControls,
     this.onToggleMiniWindow,
     this.onOpenBlurayMenu,
+    this.onOpenSleepTimer,
+    this.onOpenSyncPlay,
     required this.onOpenEngineSettings,
     required this.onOpenCast,
     required this.onToggleStatsHud,
@@ -50,6 +55,8 @@ class VideoPlayerTopBar extends StatelessWidget {
   final bool showMiniWindowToggle;
   final bool isMiniWindow;
   final bool hasBlurayMenu;
+  final String? sleepTimerLabel;
+  final int syncPlayParticipants;
   final VoidCallback onBack;
   final VoidCallback onOpenChapters;
   final VoidCallback onOpenDanmaku;
@@ -57,6 +64,8 @@ class VideoPlayerTopBar extends StatelessWidget {
   final VoidCallback? onOpenProControls;
   final VoidCallback? onToggleMiniWindow;
   final VoidCallback? onOpenBlurayMenu;
+  final VoidCallback? onOpenSleepTimer;
+  final VoidCallback? onOpenSyncPlay;
   final VoidCallback onOpenEngineSettings;
   final VoidCallback onOpenCast;
   final VoidCallback onToggleStatsHud;
@@ -71,16 +80,18 @@ class VideoPlayerTopBar extends StatelessWidget {
         FiraSpacing.lg,
         MediaQuery.paddingOf(context).top + FiraSpacing.sm,
         FiraSpacing.lg,
-        FiraSpacing.lg,
+        FiraSpacing.xl,
       ),
       decoration: BoxDecoration(
         gradient: LinearGradient(
           begin: Alignment.topCenter,
           end: Alignment.bottomCenter,
           colors: [
-            FiraPalette.oledBackground.withValues(alpha: 0.8),
+            FiraPalette.oledBackground.withValues(alpha: 0.88),
+            FiraPalette.oledBackground.withValues(alpha: 0.35),
             Colors.transparent,
           ],
+          stops: const [0.0, 0.55, 1.0],
         ),
       ),
       child: Row(
@@ -103,6 +114,7 @@ class VideoPlayerTopBar extends StatelessWidget {
                     color: Colors.white,
                     fontSize: 17,
                     fontWeight: FontWeight.w600,
+                    letterSpacing: -0.2,
                   ),
                 ),
                 if (target.subtitle != null)
@@ -110,16 +122,31 @@ class VideoPlayerTopBar extends StatelessWidget {
                     target.subtitle!,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(color: Colors.white70, fontSize: 12),
+                    style: TextStyle(
+                      color: Colors.white.withValues(alpha: 0.68),
+                      fontSize: 12,
+                    ),
                   ),
               ],
             ),
           ),
-          TechBadge(
-            label: target.viaProxy
-                ? l10n.playerProxyBadge
-                : l10n.playerDirectBadge,
-            tone: target.viaProxy ? TechBadgeTone.cyan : TechBadgeTone.gold,
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+            decoration: BoxDecoration(
+              color: Colors.white.withValues(alpha: 0.1),
+              borderRadius: BorderRadius.circular(FiraRadius.xs),
+            ),
+            child: Text(
+              target.viaProxy
+                  ? l10n.playerProxyBadge
+                  : l10n.playerDirectBadge,
+              style: TextStyle(
+                color: Colors.white.withValues(alpha: 0.82),
+                fontSize: 10,
+                fontWeight: FontWeight.w600,
+                letterSpacing: 0.4,
+              ),
+            ),
           ),
           const SizedBox(width: FiraSpacing.xs),
           if (hasChapters)
@@ -136,6 +163,46 @@ class VideoPlayerTopBar extends StatelessWidget {
               icon: const Icon(
                 Icons.album_rounded,
                 color: FiraPalette.darkCinemaCyan,
+              ),
+            ),
+          if (onOpenSyncPlay != null)
+            IconButton(
+              key: const Key('osd_syncplay_btn'),
+              tooltip: l10n.syncPlayTitle,
+              onPressed: onOpenSyncPlay,
+              icon: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(
+                    Icons.groups_outlined,
+                    color: syncPlayParticipants > 0
+                        ? FiraPalette.darkCinemaCyan
+                        : Colors.white,
+                  ),
+                  if (syncPlayParticipants > 0) ...[
+                    const SizedBox(width: 3),
+                    Text(
+                      '$syncPlayParticipants',
+                      style: const TextStyle(
+                        color: FiraPalette.darkCinemaCyan,
+                        fontSize: 11,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          if (onOpenSleepTimer != null)
+            IconButton(
+              key: const Key('osd_sleep_timer_btn'),
+              tooltip: l10n.playerSleepTimerTitle,
+              onPressed: onOpenSleepTimer,
+              icon: Icon(
+                Icons.bedtime_outlined,
+                color: sleepTimerLabel != null
+                    ? FiraPalette.darkFlameGold
+                    : Colors.white,
               ),
             ),
           IconButton(
@@ -200,106 +267,6 @@ class VideoPlayerTopBar extends StatelessWidget {
   }
 }
 
-/// 带章节刻度点（PLY-09）的进度滑块。
-class ChapterSeekbarTrack extends StatelessWidget {
-  const ChapterSeekbarTrack({
-    super.key,
-    required this.valueMs,
-    required this.bufferMs,
-    required this.maxMs,
-    required this.chapters,
-    required this.activeColor,
-    required this.onChangeStart,
-    required this.onChanged,
-    required this.onChangeEnd,
-  });
-
-  final double valueMs;
-  final double bufferMs;
-  final double maxMs;
-  final List<FiraPlayerChapter> chapters;
-  final Color activeColor;
-  final VoidCallback onChangeStart;
-  final ValueChanged<double> onChanged;
-  final ValueChanged<double> onChangeEnd;
-
-  @override
-  Widget build(BuildContext context) {
-    return Stack(
-      alignment: Alignment.center,
-      children: [
-        Slider(
-          value: valueMs,
-          secondaryTrackValue: bufferMs,
-          max: maxMs,
-          activeColor: activeColor,
-          secondaryActiveColor: Colors.white38,
-          inactiveColor: Colors.white24,
-          onChangeStart: (_) => onChangeStart(),
-          onChanged: onChanged,
-          onChangeEnd: onChangeEnd,
-        ),
-        if (chapters.isNotEmpty && maxMs > 0)
-          Positioned.fill(
-            child: IgnorePointer(
-              child: CustomPaint(
-                painter: _ChapterTicksPainter(
-                  chapters: chapters,
-                  maxMs: maxMs,
-                  tickColor: FiraPalette.darkFlameGold,
-                ),
-              ),
-            ),
-          ),
-      ],
-    );
-  }
-}
-
-class _ChapterTicksPainter extends CustomPainter {
-  const _ChapterTicksPainter({
-    required this.chapters,
-    required this.maxMs,
-    required this.tickColor,
-  });
-
-  final List<FiraPlayerChapter> chapters;
-  final double maxMs;
-  final Color tickColor;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    // Flutter Material Slider 默认左右轨道内边距约 24dp。
-    const horizontalInset = 24.0;
-    final trackWidth = size.width - horizontalInset * 2;
-    if (trackWidth <= 0 || maxMs <= 0) return;
-
-    final paint = Paint()
-      ..color = tickColor.withValues(alpha: 0.9)
-      ..strokeWidth = 2.0
-      ..strokeCap = StrokeCap.round;
-    final centerY = size.height / 2;
-
-    for (final ch in chapters) {
-      final ms = ch.start.inMilliseconds;
-      if (ms <= 0 || ms >= maxMs) continue;
-      final fraction = (ms / maxMs).clamp(0.0, 1.0);
-      final x = horizontalInset + trackWidth * fraction;
-      canvas.drawLine(
-        Offset(x, centerY - 5),
-        Offset(x, centerY + 5),
-        paint,
-      );
-    }
-  }
-
-  @override
-  bool shouldRepaint(covariant _ChapterTicksPainter oldDelegate) =>
-      oldDelegate.chapters != chapters ||
-      oldDelegate.maxMs != maxMs ||
-      oldDelegate.tickColor != tickColor;
-}
-
 class VideoPlayerBottomBar extends StatelessWidget {
   const VideoPlayerBottomBar({
     super.key,
@@ -321,8 +288,13 @@ class VideoPlayerBottomBar extends StatelessWidget {
     this.chapters = const [],
     this.hasPreviousEpisode = false,
     this.hasNextEpisode = false,
+    this.hasRouteSwitcher = false,
+    this.qualityLabel,
+    this.onRequestTrickplayFrame,
     this.onPreviousEpisode,
     this.onNextEpisode,
+    this.onOpenRoutes,
+    this.onOpenQuality,
     required this.onSliderStart,
     required this.onSliderChange,
     required this.onSliderEnd,
@@ -352,8 +324,13 @@ class VideoPlayerBottomBar extends StatelessWidget {
   final List<FiraPlayerChapter> chapters;
   final bool hasPreviousEpisode;
   final bool hasNextEpisode;
+  final bool hasRouteSwitcher;
+  final String? qualityLabel;
+  final TrickplayFrameLoader? onRequestTrickplayFrame;
   final VoidCallback? onPreviousEpisode;
   final VoidCallback? onNextEpisode;
+  final VoidCallback? onOpenRoutes;
+  final VoidCallback? onOpenQuality;
   final VoidCallback onSliderStart;
   final ValueChanged<double> onSliderChange;
   final ValueChanged<double> onSliderEnd;
@@ -405,6 +382,8 @@ class VideoPlayerBottomBar extends StatelessWidget {
                 maxMs: totalMs.toDouble(),
                 chapters: chapters,
                 activeColor: colors.accent,
+                isScrubbing: activeDrag != null || activeScrub != null,
+                onRequestTrickplayFrame: onRequestTrickplayFrame,
                 onChangeStart: onSliderStart,
                 onChanged: onSliderChange,
                 onChangeEnd: onSliderEnd,
@@ -526,6 +505,36 @@ class VideoPlayerBottomBar extends StatelessWidget {
                   ),
                 ),
               const Spacer(),
+              if (hasRouteSwitcher && onOpenRoutes != null)
+                IconButton(
+                  key: const Key('osd_routes_btn'),
+                  tooltip: l10n.playerRoutesTitle,
+                  onPressed: onOpenRoutes,
+                  icon: const Icon(
+                    Icons.playlist_play_rounded,
+                    color: Colors.white,
+                  ),
+                ),
+              if (onOpenQuality != null)
+                TextButton(
+                  key: const Key('osd_quality_btn'),
+                  onPressed: onOpenQuality,
+                  style: TextButton.styleFrom(
+                    foregroundColor: Colors.white,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: FiraSpacing.sm,
+                    ),
+                    minimumSize: const Size(0, 36),
+                  ),
+                  child: Text(
+                    qualityLabel ?? l10n.playerQualityOriginal,
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
               PopupMenuButton<double>(
                 tooltip: l10n.playerSpeed,
                 onSelected: onSelectSpeed,

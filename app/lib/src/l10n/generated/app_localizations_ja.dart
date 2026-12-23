@@ -1246,4 +1246,83 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get animeBangumiEnriching => 'Bangumi カバーとエピソード情報を取得中...';
+
+  @override
+  String get animeTabSchedule => '放送スケジュール';
+
+  @override
+  String get animeTabTrending => '人気ランキング';
+
+  @override
+  String get animeTabWatchlist => 'マイリスト';
+
+  @override
+  String get animeStatusAll => 'すべて';
+
+  @override
+  String get animeStatusWatching => '視聴中';
+
+  @override
+  String get animeStatusPlan => '見たい';
+
+  @override
+  String get animeStatusCompleted => '視聴済み';
+
+  @override
+  String get animeTagAll => 'すべて';
+
+  @override
+  String get animeWatchlistEmpty => 'このリストにアニメはありません';
+
+  @override
+  String get animeSniffingStream => '動画ストリームを取得中...';
+
+  @override
+  String get playerRoutesTitle => '回線とエピソード';
+
+  @override
+  String get playerQualityTitle => '画質・ビットレート';
+
+  @override
+  String get playerQualityOriginal => 'オリジナル';
+
+  @override
+  String get playerSleepTimerTitle => 'スリープタイマー';
+
+  @override
+  String get playerSleepOff => 'オフ';
+
+  @override
+  String get playerSleepEndOfEpisode => 'このエピソードの終了時';
+
+  @override
+  String playerSleepActive(String time) {
+    return 'あと $time で停止';
+  }
+
+  @override
+  String get syncPlayTitle => '同時視聴 (SyncPlay)';
+
+  @override
+  String get syncPlayCreateRoom => 'ルーム作成';
+
+  @override
+  String get syncPlayJoinRoom => 'ルーム参加';
+
+  @override
+  String get syncPlayRoomCodeHint => '6桁ルームコード（例: ABCDEF）';
+
+  @override
+  String get syncPlayServerHint => 'fira-node サーバー URL (https://...)';
+
+  @override
+  String get syncPlayLeaveRoom => '退出';
+
+  @override
+  String syncPlayParticipants(int count) {
+    return '$count 人が視聴中';
+  }
+
+  @override
+  String get syncPlayCopyCode => 'コードをコピー';
 }
