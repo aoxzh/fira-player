@@ -1341,4 +1341,34 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get syncPlayCopyCode => 'Copy Code';
+
+  @override
+  String get updaterDownloadAndRestart => 'Download & Restart';
+
+  @override
+  String get updaterExtracting => 'Extracting update package…';
+
+  @override
+  String get updaterRestarting => 'Applying update & restarting…';
+
+  @override
+  String get updaterCancel => 'Cancel';
+
+  @override
+  String get updaterRetry => 'Retry';
+
+  @override
+  String get updaterReadOnlyFallbackHint =>
+      'Install folder is read-only — please download and install manually from GitHub.';
+
+  @override
+  String get updaterMacOsVolumeFallbackHint =>
+      'Running from a read-only disk image — move Fira Player to Applications to enable in-app updates.';
+
+  @override
+  String get updaterAssetMissingFallbackHint =>
+      'No direct self-update package for this platform in this release — open GitHub Releases to download.';
+
+  @override
+  String get updaterViewReleasePage => 'Release Page';
 }

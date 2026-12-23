@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:fira_player/src/features/settings/app_update_dialog.dart';
 import 'package:fira_player/src/features/settings/app_updater.dart';
+import 'package:fira_player/src/features/settings/desktop_self_updater.dart';
 import 'package:fira_player/src/l10n/generated/app_localizations.dart';
 import 'package:fira_player/src/theme/theme.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -310,28 +311,39 @@ e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855 *./fira-player-
       );
     });
 
-    testWidgets('Desktop flow opens GitHub download URL cleanly', (tester) async {
-      String? openedUrl;
-      await tester.pumpWidget(
-        _wrapApp(
-          Scaffold(
-            body: AppUpdateDialog(
-              info: sampleInfo,
-              isAndroidOverride: false,
-              openUrl: (url) async {
-                openedUrl = url;
-                return true;
-              },
+    testWidgets(
+      'Desktop read-only install falls back to GitHub download URL cleanly',
+      (tester) async {
+        String? openedUrl;
+        await tester.pumpWidget(
+          _wrapApp(
+            Scaffold(
+              body: AppUpdateDialog(
+                info: sampleInfo,
+                isAndroidOverride: false,
+                operatingSystemOverride: 'windows',
+                desktopCapabilityOverride: const SelfUpdateCapability(
+                  supported: false,
+                  mode: DesktopInstallMode.windowsPortable,
+                  unsupportedReason:
+                      SelfUpdateUnsupportedReason.installDirNotWritable,
+                ),
+                openUrl: (url) async {
+                  openedUrl = url;
+                  return true;
+                },
+              ),
             ),
           ),
-        ),
-      );
-      await tester.pumpAndSettle();
+        );
+        await tester.pumpAndSettle();
 
-      expect(find.text('Download on GitHub'), findsOneWidget);
-      await tester.tap(find.text('Download on GitHub'));
-      await tester.pumpAndSettle();
-      expect(openedUrl, isNotNull);
-    });
+        expect(find.text('Download on GitHub'), findsOneWidget);
+        expect(find.textContaining('read-only'), findsOneWidget);
+        await tester.tap(find.text('Download on GitHub'));
+        await tester.pumpAndSettle();
+        expect(openedUrl, isNotNull);
+      },
+    );
   });
 }

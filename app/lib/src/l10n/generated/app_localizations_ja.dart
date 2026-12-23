@@ -1325,4 +1325,34 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get syncPlayCopyCode => 'コードをコピー';
+
+  @override
+  String get updaterDownloadAndRestart => 'ダウンロードして再起動';
+
+  @override
+  String get updaterExtracting => 'アップデートを展開中…';
+
+  @override
+  String get updaterRestarting => 'アップデートを適用して再起動中…';
+
+  @override
+  String get updaterCancel => 'キャンセル';
+
+  @override
+  String get updaterRetry => '再試行';
+
+  @override
+  String get updaterReadOnlyFallbackHint =>
+      'インストール先に書き込み権限がないため、GitHub から手動で更新してください。';
+
+  @override
+  String get updaterMacOsVolumeFallbackHint =>
+      '読み取り専用ディスクイメージから実行中です。アプリケーションフォルダへ移動するとアプリ内更新が利用できます。';
+
+  @override
+  String get updaterAssetMissingFallbackHint =>
+      'このリリースには対応パッケージが含まれていません。GitHub リリースページからダウンロードしてください。';
+
+  @override
+  String get updaterViewReleasePage => 'リリースページ';
 }

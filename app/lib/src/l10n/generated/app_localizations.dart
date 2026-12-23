@@ -2657,6 +2657,60 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Copy Code'**
   String get syncPlayCopyCode;
+
+  /// No description provided for @updaterDownloadAndRestart.
+  ///
+  /// In en, this message translates to:
+  /// **'Download & Restart'**
+  String get updaterDownloadAndRestart;
+
+  /// No description provided for @updaterExtracting.
+  ///
+  /// In en, this message translates to:
+  /// **'Extracting update package…'**
+  String get updaterExtracting;
+
+  /// No description provided for @updaterRestarting.
+  ///
+  /// In en, this message translates to:
+  /// **'Applying update & restarting…'**
+  String get updaterRestarting;
+
+  /// No description provided for @updaterCancel.
+  ///
+  /// In en, this message translates to:
+  /// **'Cancel'**
+  String get updaterCancel;
+
+  /// No description provided for @updaterRetry.
+  ///
+  /// In en, this message translates to:
+  /// **'Retry'**
+  String get updaterRetry;
+
+  /// No description provided for @updaterReadOnlyFallbackHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Install folder is read-only — please download and install manually from GitHub.'**
+  String get updaterReadOnlyFallbackHint;
+
+  /// No description provided for @updaterMacOsVolumeFallbackHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Running from a read-only disk image — move Fira Player to Applications to enable in-app updates.'**
+  String get updaterMacOsVolumeFallbackHint;
+
+  /// No description provided for @updaterAssetMissingFallbackHint.
+  ///
+  /// In en, this message translates to:
+  /// **'No direct self-update package for this platform in this release — open GitHub Releases to download.'**
+  String get updaterAssetMissingFallbackHint;
+
+  /// No description provided for @updaterViewReleasePage.
+  ///
+  /// In en, this message translates to:
+  /// **'Release Page'**
+  String get updaterViewReleasePage;
 }
 
 class _AppLocalizationsDelegate

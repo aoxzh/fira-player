@@ -1316,6 +1316,35 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get syncPlayCopyCode => '复制房间码';
+
+  @override
+  String get updaterDownloadAndRestart => '立即更新并重启';
+
+  @override
+  String get updaterExtracting => '正在解压更新包…';
+
+  @override
+  String get updaterRestarting => '正在应用更新并重启…';
+
+  @override
+  String get updaterCancel => '取消';
+
+  @override
+  String get updaterRetry => '重试';
+
+  @override
+  String get updaterReadOnlyFallbackHint => '当前安装目录无写入权限，请前往 GitHub 手动下载更新。';
+
+  @override
+  String get updaterMacOsVolumeFallbackHint =>
+      '当前正在从只读镜像运行，请先拖入“应用程序”后再使用应用内更新。';
+
+  @override
+  String get updaterAssetMissingFallbackHint =>
+      '当前版本未包含适用于此平台的直链更新包，请前往 GitHub 发布页下载。';
+
+  @override
+  String get updaterViewReleasePage => '打开发布页';
 }
 
 /// The translations for Chinese, using the Han script (`zh_Hant`).
@@ -2630,6 +2659,35 @@ class AppLocalizationsZhHant extends AppLocalizationsZh {
 
   @override
   String get syncPlayCopyCode => '複製代碼';
+
+  @override
+  String get updaterDownloadAndRestart => '立即更新並重新啟動';
+
+  @override
+  String get updaterExtracting => '正在解壓縮更新套件…';
+
+  @override
+  String get updaterRestarting => '正在套用更新並重新啟動…';
+
+  @override
+  String get updaterCancel => '取消';
+
+  @override
+  String get updaterRetry => '重試';
+
+  @override
+  String get updaterReadOnlyFallbackHint => '目前安裝目錄無寫入權限，請前往 GitHub 手動下載更新。';
+
+  @override
+  String get updaterMacOsVolumeFallbackHint =>
+      '目前正從唯讀映像檔執行，請先拖曳至「應用程式」後再使用應用程式內更新。';
+
+  @override
+  String get updaterAssetMissingFallbackHint =>
+      '目前版本未包含適用於此平台的直鏈更新套件，請前往 GitHub 發佈頁下載。';
+
+  @override
+  String get updaterViewReleasePage => '開啟發佈頁';
 }
 
 /// The translations for Chinese, as used in Taiwan (`zh_TW`).
@@ -3944,4 +4002,33 @@ class AppLocalizationsZhTw extends AppLocalizationsZh {
 
   @override
   String get syncPlayCopyCode => '複製代碼';
+
+  @override
+  String get updaterDownloadAndRestart => '立即更新並重新啟動';
+
+  @override
+  String get updaterExtracting => '正在解壓縮更新套件…';
+
+  @override
+  String get updaterRestarting => '正在套用更新並重新啟動…';
+
+  @override
+  String get updaterCancel => '取消';
+
+  @override
+  String get updaterRetry => '重試';
+
+  @override
+  String get updaterReadOnlyFallbackHint => '目前安裝目錄無寫入權限，請前往 GitHub 手動下載更新。';
+
+  @override
+  String get updaterMacOsVolumeFallbackHint =>
+      '目前正從唯讀映像檔執行，請先拖曳至「應用程式」後再使用應用程式內更新。';
+
+  @override
+  String get updaterAssetMissingFallbackHint =>
+      '目前版本未包含適用於此平台的直鏈更新套件，請前往 GitHub 發佈頁下載。';
+
+  @override
+  String get updaterViewReleasePage => '開啟發佈頁';
 }

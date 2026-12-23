@@ -433,5 +433,14 @@
   "syncPlayServerHint": "fira-node 服务器地址（https://...）",
   "syncPlayLeaveRoom": "退出房间",
   "syncPlayParticipants": "{count} 人一起看",
-  "syncPlayCopyCode": "复制房间码"
+  "syncPlayCopyCode": "复制房间码",
+  "updaterDownloadAndRestart": "立即更新并重启",
+  "updaterExtracting": "正在解压更新包…",
+  "updaterRestarting": "正在应用更新并重启…",
+  "updaterCancel": "取消",
+  "updaterRetry": "重试",
+  "updaterReadOnlyFallbackHint": "当前安装目录无写入权限，请前往 GitHub 手动下载更新。",
+  "updaterMacOsVolumeFallbackHint": "当前正在从只读镜像运行，请先拖入“应用程序”后再使用应用内更新。",
+  "updaterAssetMissingFallbackHint": "当前版本未包含适用于此平台的直链更新包，请前往 GitHub 发布页下载。",
+  "updaterViewReleasePage": "打开发布页"
 }

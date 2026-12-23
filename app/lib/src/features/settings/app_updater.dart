@@ -18,6 +18,9 @@ const String kFiraReleasesApiUrl =
 const String kFiraReleasesPageUrl =
     'https://github.com/aoxzh/fira-player/releases';
 
+/// 单个可下载资产描述（URL、文件名、字节数）。
+typedef UpdateAssetDescriptor = ({String url, String name, int? sizeBytes});
+
 /// 单条 GitHub Release 解析后的全平台资产与元数据。
 @immutable
 class AppUpdateInfo {
@@ -30,8 +33,19 @@ class AppUpdateInfo {
     this.apkAssetName,
     this.apkSizeBytes,
     this.windowsZipUrl,
+    this.windowsZipName,
+    this.windowsZipSizeBytes,
+    this.windowsInstallerUrl,
     this.macosArchiveUrl,
+    this.macosArchiveName,
+    this.macosArchiveSizeBytes,
+    this.macosDmgUrl,
     this.linuxArchiveUrl,
+    this.linuxArchiveName,
+    this.linuxArchiveSizeBytes,
+    this.linuxAppImageUrl,
+    this.linuxAppImageName,
+    this.linuxAppImageSizeBytes,
     this.sha256SumsUrl,
   });
 
@@ -43,18 +57,46 @@ class AppUpdateInfo {
   final String? apkAssetName;
   final int? apkSizeBytes;
   final String? windowsZipUrl;
+  final String? windowsZipName;
+  final int? windowsZipSizeBytes;
+  final String? windowsInstallerUrl;
   final String? macosArchiveUrl;
+  final String? macosArchiveName;
+  final int? macosArchiveSizeBytes;
+  final String? macosDmgUrl;
   final String? linuxArchiveUrl;
+  final String? linuxArchiveName;
+  final int? linuxArchiveSizeBytes;
+  final String? linuxAppImageUrl;
+  final String? linuxAppImageName;
+  final int? linuxAppImageSizeBytes;
   final String? sha256SumsUrl;
 
   /// 按当前操作系统选择最合适的下载直链，缺失时回落至 Release 网页。
-  String preferredDownloadUrlForPlatform([String? osOverride]) {
+  String preferredDownloadUrlForPlatform([
+    String? osOverride,
+    bool preferAppImage = false,
+  ]) {
     final os = osOverride ?? (kIsWeb ? 'web' : Platform.operatingSystem);
     return switch (os) {
       'android' => apkDownloadUrl ?? releaseUrl,
-      'windows' => windowsZipUrl ?? releaseUrl,
-      'macos' => macosArchiveUrl ?? releaseUrl,
-      'linux' => linuxArchiveUrl ?? releaseUrl,
+      'windows' => windowsZipUrl ?? windowsInstallerUrl ?? releaseUrl,
+      'macos' => macosArchiveUrl ?? macosDmgUrl ?? releaseUrl,
+      'linux' => preferAppImage
+          ? (linuxAppImageUrl ?? linuxArchiveUrl ?? releaseUrl)
+          : (linuxArchiveUrl ?? linuxAppImageUrl ?? releaseUrl),
+      _ => releaseUrl,
+    };
+  }
+
+  /// 桌面端只读安装目录或手动降级下载时优先选择安装包（Windows `.exe` / macOS `.dmg` / Linux `.AppImage`）。
+  String preferredFallbackDownloadUrlForPlatform([String? osOverride]) {
+    final os = osOverride ?? (kIsWeb ? 'web' : Platform.operatingSystem);
+    return switch (os) {
+      'android' => apkDownloadUrl ?? releaseUrl,
+      'windows' => windowsInstallerUrl ?? windowsZipUrl ?? releaseUrl,
+      'macos' => macosDmgUrl ?? macosArchiveUrl ?? releaseUrl,
+      'linux' => linuxAppImageUrl ?? linuxArchiveUrl ?? releaseUrl,
       _ => releaseUrl,
     };
   }
@@ -86,6 +128,14 @@ class UpdateVerificationException implements Exception {
 
   @override
   String toString() => 'UpdateVerificationException: $message';
+}
+
+/// 用户主动取消更新下载时抛出。
+class UpdateCancelledException implements Exception {
+  const UpdateCancelledException();
+
+  @override
+  String toString() => 'UpdateCancelledException';
 }
 
 /// 下载并校验后的结果对象。
@@ -165,12 +215,24 @@ typedef ParsedReleaseAssets = ({
   String? apkAssetName,
   int? apkSizeBytes,
   String? windowsZipUrl,
+  String? windowsZipName,
+  int? windowsZipSizeBytes,
+  String? windowsInstallerUrl,
   String? macosArchiveUrl,
+  String? macosArchiveName,
+  int? macosArchiveSizeBytes,
+  String? macosDmgUrl,
   String? linuxArchiveUrl,
+  String? linuxArchiveName,
+  int? linuxArchiveSizeBytes,
+  String? linuxAppImageUrl,
+  String? linuxAppImageName,
+  int? linuxAppImageSizeBytes,
   String? sha256SumsUrl,
 });
 
-/// 从 GitHub Releases `assets[]` 提取全平台安装包链接与 `SHA256SUMS.txt`。
+/// 从 GitHub Releases `assets[]` 提取全平台客户端安装包链接与 `SHA256SUMS.txt`
+/// （自动跳过伴随发布的 `fira-node-*` 服务端二进制包）。
 ParsedReleaseAssets parseReleaseAssetLinks(List<dynamic> assets) {
   String? apkArm64Url;
   String? apkArm64Name;
@@ -179,8 +241,22 @@ ParsedReleaseAssets parseReleaseAssetLinks(List<dynamic> assets) {
   String? apkFallbackName;
   int? apkFallbackSize;
   String? windowsZipUrl;
-  String? macosArchiveUrl;
+  String? windowsZipName;
+  int? windowsZipSizeBytes;
+  String? windowsInstallerUrl;
+  String? macosTarUrl;
+  String? macosTarName;
+  int? macosTarSizeBytes;
+  String? macosZipUrl;
+  String? macosZipName;
+  int? macosZipSizeBytes;
+  String? macosDmgUrl;
   String? linuxArchiveUrl;
+  String? linuxArchiveName;
+  int? linuxArchiveSizeBytes;
+  String? linuxAppImageUrl;
+  String? linuxAppImageName;
+  int? linuxAppImageSizeBytes;
   String? sha256SumsUrl;
 
   for (final raw in assets) {
@@ -193,7 +269,12 @@ ParsedReleaseAssets parseReleaseAssetLinks(List<dynamic> assets) {
 
     if (lower == 'sha256sums.txt') {
       sha256SumsUrl = url;
-    } else if (lower.endsWith('.apk')) {
+      continue;
+    }
+    // 跳过 fira-node 服务端构建产物，避免抢占桌面客户端自更新包。
+    if (lower.startsWith('fira-node')) continue;
+
+    if (lower.endsWith('.apk')) {
       if (lower.contains('arm64')) {
         apkArm64Url ??= url;
         apkArm64Name ??= name;
@@ -203,18 +284,36 @@ ParsedReleaseAssets parseReleaseAssetLinks(List<dynamic> assets) {
         apkFallbackName ??= name;
         apkFallbackSize ??= size;
       }
-    } else if (lower.contains('windows') && lower.endsWith('.zip')) {
-      windowsZipUrl ??= url;
-    } else if (lower.contains('macos') &&
-        (lower.endsWith('.tar.gz') ||
-            lower.endsWith('.zip') ||
-            lower.endsWith('.dmg'))) {
-      macosArchiveUrl ??= url;
-    } else if (lower.contains('linux') &&
-        (lower.endsWith('.tar.gz') ||
-            lower.endsWith('.appimage') ||
-            lower.endsWith('.deb'))) {
-      linuxArchiveUrl ??= url;
+    } else if (lower.contains('windows')) {
+      if (lower.endsWith('.zip')) {
+        windowsZipUrl ??= url;
+        windowsZipName ??= name;
+        windowsZipSizeBytes ??= size;
+      } else if (lower.endsWith('.exe')) {
+        windowsInstallerUrl ??= url;
+      }
+    } else if (lower.contains('macos')) {
+      if (lower.endsWith('.tar.gz') || lower.endsWith('.tgz')) {
+        macosTarUrl ??= url;
+        macosTarName ??= name;
+        macosTarSizeBytes ??= size;
+      } else if (lower.endsWith('.zip')) {
+        macosZipUrl ??= url;
+        macosZipName ??= name;
+        macosZipSizeBytes ??= size;
+      } else if (lower.endsWith('.dmg')) {
+        macosDmgUrl ??= url;
+      }
+    } else if (lower.contains('linux')) {
+      if (lower.endsWith('.appimage')) {
+        linuxAppImageUrl ??= url;
+        linuxAppImageName ??= name;
+        linuxAppImageSizeBytes ??= size;
+      } else if (lower.endsWith('.tar.gz') || lower.endsWith('.tgz')) {
+        linuxArchiveUrl ??= url;
+        linuxArchiveName ??= name;
+        linuxArchiveSizeBytes ??= size;
+      }
     }
   }
 
@@ -223,8 +322,19 @@ ParsedReleaseAssets parseReleaseAssetLinks(List<dynamic> assets) {
     apkAssetName: apkArm64Name ?? apkFallbackName,
     apkSizeBytes: apkArm64Size ?? apkFallbackSize,
     windowsZipUrl: windowsZipUrl,
-    macosArchiveUrl: macosArchiveUrl,
+    windowsZipName: windowsZipName,
+    windowsZipSizeBytes: windowsZipSizeBytes,
+    windowsInstallerUrl: windowsInstallerUrl,
+    macosArchiveUrl: macosTarUrl ?? macosZipUrl,
+    macosArchiveName: macosTarName ?? macosZipName,
+    macosArchiveSizeBytes: macosTarSizeBytes ?? macosZipSizeBytes,
+    macosDmgUrl: macosDmgUrl,
     linuxArchiveUrl: linuxArchiveUrl,
+    linuxArchiveName: linuxArchiveName,
+    linuxArchiveSizeBytes: linuxArchiveSizeBytes,
+    linuxAppImageUrl: linuxAppImageUrl,
+    linuxAppImageName: linuxAppImageName,
+    linuxAppImageSizeBytes: linuxAppImageSizeBytes,
     sha256SumsUrl: sha256SumsUrl,
   );
 }
@@ -256,8 +366,19 @@ AppUpdateCheckResult parseReleasesPayload(
       apkAssetName: assets.apkAssetName,
       apkSizeBytes: assets.apkSizeBytes,
       windowsZipUrl: assets.windowsZipUrl,
+      windowsZipName: assets.windowsZipName,
+      windowsZipSizeBytes: assets.windowsZipSizeBytes,
+      windowsInstallerUrl: assets.windowsInstallerUrl,
       macosArchiveUrl: assets.macosArchiveUrl,
+      macosArchiveName: assets.macosArchiveName,
+      macosArchiveSizeBytes: assets.macosArchiveSizeBytes,
+      macosDmgUrl: assets.macosDmgUrl,
       linuxArchiveUrl: assets.linuxArchiveUrl,
+      linuxArchiveName: assets.linuxArchiveName,
+      linuxArchiveSizeBytes: assets.linuxArchiveSizeBytes,
+      linuxAppImageUrl: assets.linuxAppImageUrl,
+      linuxAppImageName: assets.linuxAppImageName,
+      linuxAppImageSizeBytes: assets.linuxAppImageSizeBytes,
       sha256SumsUrl: assets.sha256SumsUrl,
     );
   }
@@ -311,11 +432,17 @@ Map<String, String> parseSha256Sums(String content) {
   return map;
 }
 
-/// 在 `SHA256SUMS.txt` 文本中查找指定资产文件名的 SHA-256 摘要。
+/// 在 `SHA256SUMS.txt` 文本中查找指定资产文件名的 SHA-256 摘要（支持大小写不敏感回退）。
 String? lookupSha256ForAsset(String sumsContent, String assetName) {
   final parsed = parseSha256Sums(sumsContent);
   final target = assetName.trim().replaceAll('\\', '/').split('/').last;
-  return parsed[target];
+  final exact = parsed[target];
+  if (exact != null) return exact;
+  final targetLower = target.toLowerCase();
+  for (final entry in parsed.entries) {
+    if (entry.key.toLowerCase() == targetLower) return entry.value;
+  }
+  return null;
 }
 
 /// 下载文本资产（如 `SHA256SUMS.txt`），失败返回 null。
@@ -325,6 +452,8 @@ Future<String?> fetchTextAsset(String url, {HttpClient? httpClient}) async {
       httpClient ?? (HttpClient()..connectionTimeout = const Duration(seconds: 10));
   try {
     final req = await client.getUrl(Uri.parse(url));
+    req.followRedirects = true;
+    req.maxRedirects = 8;
     req.headers.set(HttpHeaders.userAgentHeader, 'FiraPlayer/$kFiraAppVersion');
     final resp = await req.close().timeout(const Duration(seconds: 15));
     if (resp.statusCode < 200 || resp.statusCode >= 300) return null;
@@ -342,6 +471,7 @@ Future<DownloadedUpdateFile> downloadAndVerifyUpdateAsset({
   required String destPath,
   String? expectedSha256,
   void Function(int receivedBytes, int? totalBytes)? onProgress,
+  bool Function()? isCancelled,
   HttpClient? httpClient,
 }) async {
   final uri = Uri.parse(url);
@@ -363,7 +493,10 @@ Future<DownloadedUpdateFile> downloadAndVerifyUpdateAsset({
   IOSink? sink;
 
   try {
+    if (isCancelled?.call() == true) throw const UpdateCancelledException();
     final req = await client.getUrl(uri);
+    req.followRedirects = true;
+    req.maxRedirects = 8;
     req.headers.set(HttpHeaders.userAgentHeader, 'FiraPlayer/$kFiraAppVersion');
     final resp = await req.close().timeout(const Duration(seconds: 30));
     if (resp.statusCode < 200 || resp.statusCode >= 300) {
@@ -374,6 +507,7 @@ Future<DownloadedUpdateFile> downloadAndVerifyUpdateAsset({
     var received = 0;
     sink = partFile.openWrite();
     await for (final chunk in resp) {
+      if (isCancelled?.call() == true) throw const UpdateCancelledException();
       sink.add(chunk);
       hasher.add(chunk);
       received += chunk.length;
@@ -383,6 +517,7 @@ Future<DownloadedUpdateFile> downloadAndVerifyUpdateAsset({
     await sink.close();
     sink = null;
 
+    if (isCancelled?.call() == true) throw const UpdateCancelledException();
     final actualSha = hasher.digestHex();
     final expected = expectedSha256?.trim().toLowerCase();
     var verified = false;

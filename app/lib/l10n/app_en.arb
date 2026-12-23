@@ -489,5 +489,14 @@
       }
     }
   },
-  "syncPlayCopyCode": "Copy Code"
+  "syncPlayCopyCode": "Copy Code",
+  "updaterDownloadAndRestart": "Download & Restart",
+  "updaterExtracting": "Extracting update package…",
+  "updaterRestarting": "Applying update & restarting…",
+  "updaterCancel": "Cancel",
+  "updaterRetry": "Retry",
+  "updaterReadOnlyFallbackHint": "Install folder is read-only — please download and install manually from GitHub.",
+  "updaterMacOsVolumeFallbackHint": "Running from a read-only disk image — move Fira Player to Applications to enable in-app updates.",
+  "updaterAssetMissingFallbackHint": "No direct self-update package for this platform in this release — open GitHub Releases to download.",
+  "updaterViewReleasePage": "Release Page"
 }
