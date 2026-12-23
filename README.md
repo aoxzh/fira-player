@@ -70,58 +70,27 @@ Full **English, 简体中文, 繁體中文, and 日本語** localization crafted
 
 ---
 
-## Brand Identity & Flame Lion Mascot
-
-Fira Player uses the **Flame Cinema** palette (`#0A080C` Ember Night, `#FF6B1A` Accent Ember, `#FFB838` Flame Gold, `#5CE1FF` Cinema Cyan) and an 8-pose **Flame Lion** mascot woven into onboarding, empty states, playback status, and scan feedback.
+## Screenshots & Showcase
 
 <table>
 <tr>
 <td width="50%" align="center">
-<img src="app/assets/brand/alt_ready_to_play.webp" alt="Fira Player — Ready to Play" width="220" />
-<br /><sub><strong>Ready to Play — Flame Cinema Identity</strong></sub>
+<img src="docs/screenshots/desktop-poster-wall.jpg" alt="Desktop Home &amp; 4K Poster Wall" width="100%" />
+<br /><sub><strong>Desktop Home &amp; 4K Poster Wall</strong></sub>
 </td>
 <td width="50%" align="center">
-<img src="app/assets/brand/alt_headphones.webp" alt="Fira Player — Late-Night Cinema Mode" width="220" />
-<br /><sub><strong>Late-Night Cinema &amp; Spatial Audio</strong></sub>
-</td>
-</tr>
-</table>
-
-<table>
-<tr>
-<td width="25%" align="center">
-<img src="app/assets/brand/mascot/happy.webp" alt="Happy Mascot" width="96" />
-<br /><sub><strong>Happy</strong><br />Welcome &amp; Onboarding</sub>
-</td>
-<td width="25%" align="center">
-<img src="app/assets/brand/mascot/roaring.webp" alt="Roaring Mascot" width="96" />
-<br /><sub><strong>Roaring</strong><br />4K HDR &amp; Anime4K</sub>
-</td>
-<td width="25%" align="center">
-<img src="app/assets/brand/mascot/flying.webp" alt="Flying Mascot" width="96" />
-<br /><sub><strong>Flying</strong><br />Scanning &amp; Scraping</sub>
-</td>
-<td width="25%" align="center">
-<img src="app/assets/brand/mascot/thinking.webp" alt="Thinking Mascot" width="96" />
-<br /><sub><strong>Thinking</strong><br />Search &amp; Review Queue</sub>
+<img src="docs/screenshots/desktop-cinema-player.jpg" alt="Cinema Playback OSD, AI Bilingual Subtitles &amp; Anime4K Studio" width="100%" />
+<br /><sub><strong>Cinema Playback OSD, AI Bilingual Subtitles &amp; Anime4K Studio</strong></sub>
 </td>
 </tr>
 <tr>
-<td width="25%" align="center">
-<img src="app/assets/brand/mascot/cheering.webp" alt="Cheering Mascot" width="96" />
-<br /><sub><strong>Cheering</strong><br />Library Ready &amp; Favorites</sub>
+<td width="50%" align="center">
+<img src="docs/screenshots/mobile-showcase.jpg" alt="Mobile Home, Media Detail &amp; Zero-Source Online Anime" width="100%" />
+<br /><sub><strong>Mobile Home, Media Detail &amp; Zero-Source Online Anime</strong></sub>
 </td>
-<td width="25%" align="center">
-<img src="app/assets/brand/mascot/sleeping.webp" alt="Sleeping Mascot" width="96" />
-<br /><sub><strong>Sleeping</strong><br />Sleep Timer &amp; Idle</sub>
-</td>
-<td width="25%" align="center">
-<img src="app/assets/brand/mascot/shocked.webp" alt="Shocked Mascot" width="96" />
-<br /><sub><strong>Shocked</strong><br />Network &amp; Playback Alert</sub>
-</td>
-<td width="25%" align="center">
-<img src="app/assets/brand/mascot/sad.webp" alt="Sad Mascot" width="96" />
-<br /><sub><strong>Sad</strong><br />Offline &amp; Empty States</sub>
+<td width="50%" align="center">
+<img src="docs/screenshots/desktop-bluray-menu.jpg" alt="Kodi-Grade Interactive Blu-ray Disc Menu (BDMV / HDMV / BD-J)" width="100%" />
+<br /><sub><strong>Kodi-Grade Interactive Blu-ray Disc Menu (BDMV / HDMV / BD-J)</strong></sub>
 </td>
 </tr>
 </table>

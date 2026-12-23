@@ -70,58 +70,27 @@
 
 ---
 
-## 品牌视觉与焰狮吉祥物
-
-焰狮影院采用 **Flame Cinema** 暗夜影院色板（`#0A080C` 暗夜底色、`#FF6B1A` 焰橙主色、`#FFB838` 鎏金高亮、`#5CE1FF` 影院青光），并打造了 8 套姿态的 **焰狮吉祥物（FiraMascot）** 贯穿引导、扫库、播控与空状态反馈。
+## 界面预览
 
 <table>
 <tr>
 <td width="50%" align="center">
-<img src="app/assets/brand/alt_ready_to_play.webp" alt="焰狮影院 — 准备就绪" width="220" />
-<br /><sub><strong>Ready to Play · 焰影影院视觉</strong></sub>
+<img src="docs/screenshots/desktop-poster-wall.jpg" alt="桌面端首页与 4K 海报墙" width="100%" />
+<br /><sub><strong>桌面端首页与 4K 海报墙</strong></sub>
 </td>
 <td width="50%" align="center">
-<img src="app/assets/brand/alt_headphones.webp" alt="焰狮影院 — 深夜沉浸观影" width="220" />
-<br /><sub><strong>深夜沉浸观影与空间声效</strong></sub>
-</td>
-</tr>
-</table>
-
-<table>
-<tr>
-<td width="25%" align="center">
-<img src="app/assets/brand/mascot/happy.webp" alt="开心焰狮" width="96" />
-<br /><sub><strong>Happy</strong><br />欢迎与初次引导</sub>
-</td>
-<td width="25%" align="center">
-<img src="app/assets/brand/mascot/roaring.webp" alt="咆哮焰狮" width="96" />
-<br /><sub><strong>Roaring</strong><br />4K HDR 与 Anime4K</sub>
-</td>
-<td width="25%" align="center">
-<img src="app/assets/brand/mascot/flying.webp" alt="飞驰焰狮" width="96" />
-<br /><sub><strong>Flying</strong><br />扫库与刮削中</sub>
-</td>
-<td width="25%" align="center">
-<img src="app/assets/brand/mascot/thinking.webp" alt="思考焰狮" width="96" />
-<br /><sub><strong>Thinking</strong><br />检索与匹配复核</sub>
+<img src="docs/screenshots/desktop-cinema-player.jpg" alt="影院播放 OSD、AI 双语字幕与 Anime4K / 字幕样式工作台" width="100%" />
+<br /><sub><strong>影院播放 OSD、AI 双语字幕与 Anime4K / 字幕样式工作台</strong></sub>
 </td>
 </tr>
 <tr>
-<td width="25%" align="center">
-<img src="app/assets/brand/mascot/cheering.webp" alt="欢呼焰狮" width="96" />
-<br /><sub><strong>Cheering</strong><br />入库完成与收藏</sub>
+<td width="50%" align="center">
+<img src="docs/screenshots/mobile-showcase.jpg" alt="移动端首页、影片详情与零片源在线追番" width="100%" />
+<br /><sub><strong>移动端首页、影片详情与零片源在线追番</strong></sub>
 </td>
-<td width="25%" align="center">
-<img src="app/assets/brand/mascot/sleeping.webp" alt="睡眠焰狮" width="96" />
-<br /><sub><strong>Sleeping</strong><br />定时休眠与待机</sub>
-</td>
-<td width="25%" align="center">
-<img src="app/assets/brand/mascot/shocked.webp" alt="惊愕焰狮" width="96" />
-<br /><sub><strong>Shocked</strong><br />网络或播放异常提示</sub>
-</td>
-<td width="25%" align="center">
-<img src="app/assets/brand/mascot/sad.webp" alt="失落焰狮" width="96" />
-<br /><sub><strong>Sad</strong><br />离线与空列表状态</sub>
+<td width="50%" align="center">
+<img src="docs/screenshots/desktop-bluray-menu.jpg" alt="Kodi 级交互式蓝光原盘菜单（BDMV / HDMV / BD-J）" width="100%" />
+<br /><sub><strong>Kodi 级交互式蓝光原盘菜单（BDMV / HDMV / BD-J）</strong></sub>
 </td>
 </tr>
 </table>
