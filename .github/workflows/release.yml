@@ -141,7 +141,19 @@ jobs:
         run: |
           set -euo pipefail
           flutter pub get
-          flutter build apk --release --target-platform android-arm64
+          # Retry transient Gradle Plugin Portal / Maven Central network outages
+          # (e.g. "Repository Gradle Central Plugin Repository is disabled").
+          for attempt in 1 2 3; do
+            if flutter build apk --release --target-platform android-arm64; then
+              break
+            fi
+            if [ "$attempt" -eq 3 ]; then
+              echo "::error::flutter build apk failed after 3 attempts"
+              exit 1
+            fi
+            echo "::warning::flutter build apk attempt $attempt failed; retrying in $((attempt * 30))s"
+            sleep $((attempt * 30))
+          done
           mkdir -p ../dist
           cp build/app/outputs/flutter-apk/app-release.apk "../dist/fira-player-${VERSION}-android-arm64.apk"
 

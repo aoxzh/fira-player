@@ -99,33 +99,54 @@ impl SmbVfs {
 
     /// 确保会话已建立，并在锁内执行 `f`。
     ///
-    /// 连接失败时不缓存失败状态，下次调用会重连（NAS 重启、Wi-Fi 漫游后自愈）。
+    /// - 连接失败时不缓存失败状态，下次调用会重连（NAS 重启、Wi-Fi 漫游后自愈）；
+    /// - 已建立的会话一旦报告连接断开 / 超时 / 会话过期（NAS 空闲踢掉会话、休眠唤醒后最常见），
+    ///   立即丢弃旧会话并**自动重连重试一次**，避免缓存的 `SmbVfs` 永久失效直到重启 App。
     async fn with_session<T, F>(&self, f: F) -> Result<T>
     where
-        F: for<'a> FnOnce(
+        F: for<'a> Fn(
             &'a mut smb2::SmbClient,
             &'a mut smb2::Tree,
         ) -> futures_util::future::BoxFuture<'a, smb2::Result<T>>,
     {
         let mut guard = self.session.lock().await;
-        if guard.is_none() {
-            tracing::debug!(target: "vfs::smb", addr = %self.target.addr, "建立 SMB 会话");
-            // 和 list_shares 走同一套映射：主机不可达是 network，不是 io。
-            let mut client = smb2::connect(&self.target.addr, &self.target.user, &self.password)
-                .await
-                .map_err(smb_auth_err)?;
-            let tree = client
-                .connect_share(&self.target.share)
-                .await
-                .map_err(smb_auth_err)?;
-            *guard = Some(SmbSession { client, tree });
+        let mut attempt = 0u8;
+        loop {
+            attempt += 1;
+            let reused = guard.is_some();
+            if guard.is_none() {
+                tracing::debug!(target: "vfs::smb", addr = %self.target.addr, "建立 SMB 会话");
+                // 和 list_shares 走同一套映射：主机不可达是 network，不是 io。
+                let mut client =
+                    smb2::connect(&self.target.addr, &self.target.user, &self.password)
+                        .await
+                        .map_err(smb_auth_err)?;
+                let tree = client
+                    .connect_share(&self.target.share)
+                    .await
+                    .map_err(smb_auth_err)?;
+                *guard = Some(SmbSession { client, tree });
+            }
+            let session = guard
+                .as_mut()
+                .ok_or_else(|| FiraError::internal("smb: 会话初始化失败（内部状态异常）"))?;
+            match f(&mut session.client, &mut session.tree).await {
+                Ok(v) => return Ok(v),
+                Err(err) if is_session_fatal(err.kind()) => {
+                    tracing::debug!(
+                        target: "vfs::smb",
+                        addr = %self.target.addr,
+                        error = %err,
+                        "SMB 会话已失效，丢弃并重连"
+                    );
+                    *guard = None;
+                    if !(reused && attempt == 1) {
+                        return Err(smb_err(err));
+                    }
+                }
+                Err(err) => return Err(smb_err(err)),
+            }
         }
-        let session = guard
-            .as_mut()
-            .ok_or_else(|| FiraError::internal("smb: 会话初始化失败（内部状态异常）"))?;
-        f(&mut session.client, &mut session.tree)
-            .await
-            .map_err(smb_err)
     }
 }
 
@@ -148,7 +169,8 @@ impl Vfs for SmbVfs {
     async fn list_dir(&self, dir: &VfsPath) -> Result<Vec<DirEntry>> {
         let remote = self.remote_path(dir)?;
         let entries = self
-            .with_session(move |client, tree| {
+            .with_session(|client, tree| {
+                let remote = remote.clone();
                 Box::pin(async move { client.list_directory(tree, &remote).await })
             })
             .await?;
@@ -177,7 +199,8 @@ impl Vfs for SmbVfs {
     async fn stat(&self, path: &VfsPath) -> Result<FileMeta> {
         let remote = self.remote_path(path)?;
         let info = self
-            .with_session(move |client, tree| {
+            .with_session(|client, tree| {
+                let remote = remote.clone();
                 Box::pin(async move { client.stat(tree, &remote).await })
             })
             .await?;
@@ -204,7 +227,8 @@ impl Vfs for SmbVfs {
         // 只借 `&mut client` 一会儿拿到句柄；`FileReader` 是 'static 的，
         // 之后的分块读在锁外进行，多个并发读共享同一个 SMB 会话。
         let reader = self
-            .with_session(move |client, tree| {
+            .with_session(|client, tree| {
+                let remote = remote.clone();
                 Box::pin(async move { client.open_file_reader(&*tree, &remote).await })
             })
             .await?;
@@ -228,7 +252,10 @@ impl Vfs for SmbVfs {
         let tmp_remote = self.remote_path(&tmp_path)?;
         let payload = data.to_vec();
 
-        self.with_session(move |client, tree| {
+        self.with_session(|client, tree| {
+            let tmp_remote = tmp_remote.clone();
+            let remote = remote.clone();
+            let payload = payload.clone();
             Box::pin(async move {
                 // 先整块写临时文件（crate 内部按 MaxWriteSize 自动分包），再原子改名覆盖。
                 client.write_file(&*tree, &tmp_remote, &payload).await?;
@@ -251,7 +278,8 @@ impl Vfs for SmbVfs {
             return Err(FiraError::invalid("smb: 不能删除共享根目录"));
         }
         let remote = self.remote_path(path)?;
-        self.with_session(move |client, tree| {
+        self.with_session(|client, tree| {
+            let remote = remote.clone();
             Box::pin(async move {
                 match client.delete_file(&*tree, &remote).await {
                     Ok(()) => Ok(()),
@@ -273,7 +301,8 @@ impl Vfs for SmbVfs {
             prefix = prefix.join(part);
             remotes.push(self.remote_path(&prefix)?);
         }
-        self.with_session(move |client, tree| {
+        self.with_session(|client, tree| {
+            let remotes = remotes.clone();
             Box::pin(async move {
                 for remote in &remotes {
                     match client.create_directory(&*tree, remote).await {
@@ -288,6 +317,16 @@ impl Vfs for SmbVfs {
         })
         .await
     }
+}
+
+/// 会话级致命错误：连接断开、超时或会话过期时需要丢弃缓存会话并重连。
+fn is_session_fatal(kind: smb2::ErrorKind) -> bool {
+    matches!(
+        kind,
+        smb2::ErrorKind::ConnectionLost
+            | smb2::ErrorKind::TimedOut
+            | smb2::ErrorKind::SessionExpired
+    )
 }
 
 /// `FileTime`（100ns since 1601）→ Unix 毫秒。
@@ -309,7 +348,9 @@ fn smb_err(err: smb2::Error) -> FiraError {
         | smb2::ErrorKind::SigningRequired
         | smb2::ErrorKind::GuestSessionRefused => ErrorCode::Auth,
         smb2::ErrorKind::Unsupported => ErrorCode::Unsupported,
-        smb2::ErrorKind::TimedOut | smb2::ErrorKind::ConnectionLost => ErrorCode::Network,
+        smb2::ErrorKind::TimedOut
+        | smb2::ErrorKind::ConnectionLost
+        | smb2::ErrorKind::SessionExpired => ErrorCode::Network,
         smb2::ErrorKind::Cancelled => ErrorCode::Cancelled,
         smb2::ErrorKind::AlreadyExists
         | smb2::ErrorKind::IsADirectory

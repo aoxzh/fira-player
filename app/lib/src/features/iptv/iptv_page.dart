@@ -468,11 +468,32 @@ class _IptvPageState extends ConsumerState<IptvPage> {
                         OutlinedButton.icon(
                           onPressed: state.isRefreshingEpg
                               ? null
-                              : () => unawaited(
-                                  ref
+                              : () async {
+                                  final count = await ref
                                       .read(iptvStateProvider.notifier)
-                                      .refreshEpg(),
-                                ),
+                                      .refreshEpg();
+                                  if (!context.mounted) return;
+                                  final err = ref
+                                      .read(iptvStateProvider)
+                                      .epgError;
+                                  if (err.isNotEmpty) {
+                                    ScaffoldMessenger.maybeOf(
+                                      context,
+                                    )?.showSnackBar(
+                                      SnackBar(content: Text(err)),
+                                    );
+                                  } else if (count > 0) {
+                                    ScaffoldMessenger.maybeOf(
+                                      context,
+                                    )?.showSnackBar(
+                                      SnackBar(
+                                        content: Text(
+                                          '${l10n.iptvRefreshEpg}: $count',
+                                        ),
+                                      ),
+                                    );
+                                  }
+                                },
                           icon: const Icon(Icons.schedule_rounded, size: 18),
                           label: Text(l10n.iptvRefreshEpg),
                         ),
@@ -667,18 +688,25 @@ class _IptvChannelCard extends StatelessWidget {
                       borderRadius: BorderRadius.circular(FiraRadius.sm),
                       border: Border.all(color: colors.outline),
                     ),
-                    child: channel.tvgChno.isNotEmpty
-                        ? Text(
-                            channel.tvgChno,
-                            style: textTheme.labelMedium?.copyWith(
-                              color: colors.accent,
-                              fontWeight: FontWeight.w800,
+                    clipBehavior: Clip.antiAlias,
+                    child: channel.tvgLogo.isNotEmpty
+                        ? Image.network(
+                            channel.tvgLogo,
+                            width: 40,
+                            height: 40,
+                            fit: BoxFit.contain,
+                            cacheWidth: 80,
+                            gaplessPlayback: true,
+                            errorBuilder: (_, _, _) => _ChannelFallbackAvatar(
+                              channel: channel,
+                              colors: colors,
+                              textTheme: textTheme,
                             ),
                           )
-                        : Icon(
-                            Icons.live_tv_rounded,
-                            color: colors.accent,
-                            size: 20,
+                        : _ChannelFallbackAvatar(
+                            channel: channel,
+                            colors: colors,
+                            textTheme: textTheme,
                           ),
                   ),
                   const SizedBox(width: FiraSpacing.sm),
@@ -766,4 +794,27 @@ class _IptvChannelCard extends StatelessWidget {
       ),
     );
   }
+}
+
+class _ChannelFallbackAvatar extends StatelessWidget {
+  const _ChannelFallbackAvatar({
+    required this.channel,
+    required this.colors,
+    required this.textTheme,
+  });
+
+  final IptvChannel channel;
+  final FiraColors colors;
+  final TextTheme textTheme;
+
+  @override
+  Widget build(BuildContext context) => channel.tvgChno.isNotEmpty
+      ? Text(
+          channel.tvgChno,
+          style: textTheme.labelMedium?.copyWith(
+            color: colors.accent,
+            fontWeight: FontWeight.w800,
+          ),
+        )
+      : Icon(Icons.live_tv_rounded, color: colors.accent, size: 20);
 }

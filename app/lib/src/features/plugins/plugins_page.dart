@@ -220,10 +220,14 @@ class _PluginsPageState extends ConsumerState<PluginsPage> {
                                   onChanged: _busy
                                       ? null
                                       : (v) async {
-                                          await ref
-                                              .read(firaCoreProvider)
-                                              .pluginSetEnabled(p.id, v);
-                                          _refresh();
+                                          try {
+                                            await ref
+                                                .read(firaCoreProvider)
+                                                .pluginSetEnabled(p.id, v);
+                                            _refresh();
+                                          } catch (e) {
+                                            _snack('$e');
+                                          }
                                         },
                                 ),
                               ],
@@ -273,10 +277,14 @@ class _PluginsPageState extends ConsumerState<PluginsPage> {
                                   onPressed: _busy
                                       ? null
                                       : () async {
-                                          await ref
-                                              .read(firaCoreProvider)
-                                              .pluginUninstall(p.id);
-                                          _refresh();
+                                          try {
+                                            await ref
+                                                .read(firaCoreProvider)
+                                                .pluginUninstall(p.id);
+                                            _refresh();
+                                          } catch (e) {
+                                            _snack('$e');
+                                          }
                                         },
                                   child: Text(
                                     l10n.pluginsUninstall,
@@ -371,7 +379,9 @@ class _PluginInvokeDialogState extends ConsumerState<_PluginInvokeDialog> {
   @override
   void initState() {
     super.initState();
-    _capability = widget.plugin.capabilities.first;
+    _capability = widget.plugin.capabilities.isNotEmpty
+        ? widget.plugin.capabilities.first
+        : '';
   }
 
   @override
@@ -413,17 +423,18 @@ class _PluginInvokeDialogState extends ConsumerState<_PluginInvokeDialog> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              DropdownButtonFormField<String>(
-                initialValue: _capability,
-                isExpanded: true,
-                items: [
-                  for (final c in widget.plugin.capabilities)
-                    DropdownMenuItem(value: c, child: Text(c)),
-                ],
-                onChanged: (v) {
-                  if (v != null) setState(() => _capability = v);
-                },
-              ),
+              if (widget.plugin.capabilities.isNotEmpty)
+                DropdownButtonFormField<String>(
+                  initialValue: _capability,
+                  isExpanded: true,
+                  items: [
+                    for (final c in widget.plugin.capabilities)
+                      DropdownMenuItem(value: c, child: Text(c)),
+                  ],
+                  onChanged: (v) {
+                    if (v != null) setState(() => _capability = v);
+                  },
+                ),
               const SizedBox(height: FiraSpacing.sm),
               TextField(
                 controller: _paramsCtrl,
@@ -457,7 +468,7 @@ class _PluginInvokeDialogState extends ConsumerState<_PluginInvokeDialog> {
           child: Text(l10n.connectClose),
         ),
         FilledButton(
-          onPressed: _running ? null : _run,
+          onPressed: (_running || _capability.isEmpty) ? null : _run,
           child: Text(l10n.pluginsInvokeRun),
         ),
       ],

@@ -1577,6 +1577,10 @@ fn validate_source_config(config: &SourceConfig) -> Result<()> {
     }
     if is_media_server(config.kind) {
         media_server::server_base_url(config)?;
+    } else if config.kind.is_filesystem() && config.kind != SourceKind::Local {
+        // 尽早校验远程源地址格式（如 SMB 缺少共享名、WebDAV/OpenList 缺少 http(s)://），
+        // 避免保存无效地址后在扫描阶段才报模糊错误。
+        let _ = fira_vfs::open(config, None)?;
     }
     Ok(())
 }
@@ -2045,6 +2049,355 @@ mod tests {
         assert!(wp2.is_watched);
         assert_eq!(wp2.position_ms, 7_000_000);
 
+        let _ = std::fs::remove_dir_all(&base_tmp);
+    }
+
+    #[tokio::test]
+    async fn webdav_nas_end_to_end_handles_301_redirects_cjk_namespaces_readonly_and_playback() {
+        use axum::body::Body;
+        use axum::extract::Request;
+        use axum::http::{header, StatusCode};
+        use axum::response::{IntoResponse, Response};
+        use axum::Router;
+        use std::sync::Mutex;
+
+        struct MemCredStore(Mutex<HashMap<String, String>>);
+        impl CredentialStore for MemCredStore {
+            fn get(&self, key: &str) -> Option<String> {
+                self.0.lock().ok()?.get(key).cloned()
+            }
+            fn set(&self, key: &str, secret: &str) -> Result<()> {
+                if let Ok(mut map) = self.0.lock() {
+                    map.insert(key.to_string(), secret.to_string());
+                }
+                Ok(())
+            }
+            fn delete(&self, key: &str) -> Result<()> {
+                if let Ok(mut map) = self.0.lock() {
+                    map.remove(key);
+                }
+                Ok(())
+            }
+        }
+
+        // base64("nasuser:naspass") == "bmFzdXNlcjpuYXNwYXNz"
+        let expected_auth = "Basic bmFzdXNlcjpuYXNwYXNz".to_string();
+        let movie_payload = b"WEBDAV-INCEPTION-MKV-BYTES".to_vec();
+        let ep_payload = b"WEBDAV-FRIEREN-EP1-BYTES".to_vec();
+
+        // 模拟真实群晖/Apache WebDAV 行为：
+        // 1. 要求 Basic 认证（401 on bad creds）；
+        // 2. 混合 D: / d: / 无前缀 XML 命名空间；
+        // 3. 目录不带结尾 `/` 返回 301 到带 `/` 地址（验证 PROPFIND 跳转不被改写为 GET）；
+        // 4. 含中文路径、大写 .MKV、Season 01 子目录与父目录 tvshow.nfo；
+        // 5. 只读共享：MKCOL / PUT 返回 403 Forbidden，共享索引写入应优雅降级。
+        let app = Router::new().fallback({
+            let expected_auth = expected_auth.clone();
+            let movie_payload = movie_payload.clone();
+            let ep_payload = ep_payload.clone();
+            move |req: Request| {
+                let expected_auth = expected_auth.clone();
+                let movie_payload = movie_payload.clone();
+                let ep_payload = ep_payload.clone();
+                async move {
+                    let auth = req
+                        .headers()
+                        .get(header::AUTHORIZATION)
+                        .and_then(|v| v.to_str().ok());
+                    if auth != Some(expected_auth.as_str()) {
+                        return (
+                            StatusCode::UNAUTHORIZED,
+                            [(header::WWW_AUTHENTICATE, "Basic realm=\"NAS\"")],
+                            "Unauthorized",
+                        )
+                            .into_response();
+                    }
+                    let method = req.method().as_str().to_string();
+                    let raw_path = req.uri().path().to_string();
+                    let decoded = percent_encoding::percent_decode_str(&raw_path)
+                        .decode_utf8_lossy()
+                        .into_owned();
+
+                    if method == "MKCOL" || method == "PUT" {
+                        return (StatusCode::FORBIDDEN, "read-only share").into_response();
+                    }
+
+                    if method == "PROPFIND" {
+                        // 模拟 Apache/Synology：对不带结尾 `/` 的目录返回 301 跳转
+                        if matches!(
+                            decoded.as_str(),
+                            "/dav"
+                                | "/dav/电影"
+                                | "/dav/电影/盗梦空间 (2010)"
+                                | "/dav/TV"
+                                | "/dav/TV/Frieren"
+                                | "/dav/TV/Frieren/Season 01"
+                        ) {
+                            return Response::builder()
+                                .status(StatusCode::MOVED_PERMANENTLY)
+                                .header(header::LOCATION, format!("{raw_path}/"))
+                                .body(Body::empty())
+                                .unwrap();
+                        }
+
+                        let xml: Option<&str> = match decoded.as_str() {
+                            "/dav/" => Some(
+                                r#"<?xml version="1.0" encoding="utf-8"?>
+<D:multistatus xmlns:D="DAV:">
+  <D:response>
+    <D:href>/dav/</D:href>
+    <D:propstat><D:prop><D:resourcetype><D:collection/></D:resourcetype></D:prop></D:propstat>
+  </D:response>
+  <D:response>
+    <D:href>/dav/%E7%94%B5%E5%BD%B1/</D:href>
+    <D:propstat><D:prop><D:resourcetype><D:collection/></D:resourcetype></D:prop></D:propstat>
+  </D:response>
+  <d:response xmlns:d="DAV:">
+    <d:href>/dav/TV/</d:href>
+    <d:propstat><d:prop><d:resourcetype><d:collection/></d:resourcetype></d:prop></d:propstat>
+  </d:response>
+  <response>
+    <href>/dav/@eaDir/</href>
+    <propstat><prop><resourcetype><collection/></resourcetype></prop></propstat>
+  </response>
+</D:multistatus>"#,
+                            ),
+                            "/dav/电影/" => Some(
+                                r#"<?xml version="1.0" encoding="utf-8"?>
+<D:multistatus xmlns:D="DAV:">
+  <D:response>
+    <D:href>/dav/%E7%94%B5%E5%BD%B1/</D:href>
+    <D:propstat><D:prop><D:resourcetype><D:collection/></D:resourcetype></D:prop></D:propstat>
+  </D:response>
+  <D:response>
+    <D:href>/dav/%E7%94%B5%E5%BD%B1/%E7%9B%97%E6%A2%A6%E7%A9%BA%E9%97%B4%20(2010)/</D:href>
+    <D:propstat><D:prop><D:resourcetype><D:collection/></D:resourcetype></D:prop></D:propstat>
+  </D:response>
+</D:multistatus>"#,
+                            ),
+                            "/dav/电影/盗梦空间 (2010)/" => Some(
+                                r#"<?xml version="1.0" encoding="utf-8"?>
+<D:multistatus xmlns:D="DAV:">
+  <D:response>
+    <D:href>/dav/%E7%94%B5%E5%BD%B1/%E7%9B%97%E6%A2%A6%E7%A9%BA%E9%97%B4%20(2010)/</D:href>
+    <D:propstat><D:prop><D:resourcetype><D:collection/></D:resourcetype></D:prop></D:propstat>
+  </D:response>
+  <D:response>
+    <D:href>/dav/%E7%94%B5%E5%BD%B1/%E7%9B%97%E6%A2%A6%E7%A9%BA%E9%97%B4%20(2010)/Inception.2010.1080p.MKV</D:href>
+    <D:propstat><D:prop><D:resourcetype/><D:getcontentlength>26</D:getcontentlength></D:prop></D:propstat>
+  </D:response>
+  <D:response>
+    <D:href>/dav/%E7%94%B5%E5%BD%B1/%E7%9B%97%E6%A2%A6%E7%A9%BA%E9%97%B4%20(2010)/movie.nfo</D:href>
+    <D:propstat><D:prop><D:resourcetype/><D:getcontentlength>82</D:getcontentlength></D:prop></D:propstat>
+  </D:response>
+</D:multistatus>"#,
+                            ),
+                            "/dav/TV/" => Some(
+                                r#"<?xml version="1.0" encoding="utf-8"?>
+<d:multistatus xmlns:d="DAV:">
+  <d:response>
+    <d:href>/dav/TV/</d:href>
+    <d:propstat><d:prop><d:resourcetype><d:collection/></d:resourcetype></d:prop></d:propstat>
+  </d:response>
+  <d:response>
+    <d:href>/dav/TV/Frieren/</d:href>
+    <d:propstat><d:prop><d:resourcetype><d:collection/></d:resourcetype></d:prop></d:propstat>
+  </d:response>
+</d:multistatus>"#,
+                            ),
+                            "/dav/TV/Frieren/" => Some(
+                                r#"<?xml version="1.0" encoding="utf-8"?>
+<d:multistatus xmlns:d="DAV:">
+  <d:response>
+    <d:href>/dav/TV/Frieren/</d:href>
+    <d:propstat><d:prop><d:resourcetype><d:collection/></d:resourcetype></d:prop></d:propstat>
+  </d:response>
+  <d:response>
+    <d:href>/dav/TV/Frieren/tvshow.nfo</d:href>
+    <d:propstat><d:prop><d:resourcetype/><d:getcontentlength>90</d:getcontentlength></d:prop></d:propstat>
+  </d:response>
+  <d:response>
+    <d:href>/dav/TV/Frieren/Season%2001/</d:href>
+    <d:propstat><d:prop><d:resourcetype><d:collection/></d:resourcetype></d:prop></d:propstat>
+  </d:response>
+</d:multistatus>"#,
+                            ),
+                            "/dav/TV/Frieren/Season 01/" => Some(
+                                r#"<?xml version="1.0" encoding="utf-8"?>
+<d:multistatus xmlns:d="DAV:">
+  <d:response>
+    <d:href>/dav/TV/Frieren/Season%2001/</d:href>
+    <d:propstat><d:prop><d:resourcetype><d:collection/></d:resourcetype></d:prop></d:propstat>
+  </d:response>
+  <d:response>
+    <d:href>/dav/TV/Frieren/Season%2001/%5BSubsPlease%5D%20Sousou%20no%20Frieren%20-%2001%20(1080p).mkv</d:href>
+    <d:propstat><d:prop><d:resourcetype/><d:getcontentlength>24</d:getcontentlength></d:prop></d:propstat>
+  </d:response>
+</d:multistatus>"#,
+                            ),
+                            "/dav/电影/盗梦空间 (2010)/Inception.2010.1080p.MKV" => Some(
+                                r#"<?xml version="1.0" encoding="utf-8"?>
+<D:multistatus xmlns:D="DAV:">
+  <D:response>
+    <D:href>/dav/%E7%94%B5%E5%BD%B1/%E7%9B%97%E6%A2%A6%E7%A9%BA%E9%97%B4%20(2010)/Inception.2010.1080p.MKV</D:href>
+    <D:propstat><D:prop><D:resourcetype/><D:getcontentlength>26</D:getcontentlength></D:prop></D:propstat>
+  </D:response>
+</D:multistatus>"#,
+                            ),
+                            _ => None,
+                        };
+                        return match xml {
+                            Some(body) => Response::builder()
+                                .status(StatusCode::MULTI_STATUS)
+                                .header(header::CONTENT_TYPE, "application/xml; charset=utf-8")
+                                .body(Body::from(body))
+                                .unwrap(),
+                            None => StatusCode::NOT_FOUND.into_response(),
+                        };
+                    }
+
+                    if method == "GET" {
+                        let bytes: Option<Vec<u8>> = match decoded.as_str() {
+                            "/dav/电影/盗梦空间 (2010)/movie.nfo" => Some(
+                                b"<movie><title>\xE7\x9B\x97\xE6\xA2\xA6\xE7\xA9\xBA\xE9\x97\xB4</title><year>2010</year><uniqueid type=\"tmdb\">27205</uniqueid></movie>".to_vec(),
+                            ),
+                            "/dav/TV/Frieren/tvshow.nfo" => Some(
+                                b"<tvshow><title>\xE8\x91\xAC\xE9\x80\x81\xE7\x9A\x84\xE8\x8A\x99\xE8\x8E\x89\xE8\x8E\xB2</title><year>2023</year><uniqueid type=\"tmdb\">209867</uniqueid></tvshow>".to_vec(),
+                            ),
+                            "/dav/电影/盗梦空间 (2010)/Inception.2010.1080p.MKV" => {
+                                Some(movie_payload.clone())
+                            }
+                            "/dav/TV/Frieren/Season 01/[SubsPlease] Sousou no Frieren - 01 (1080p).mkv" => {
+                                Some(ep_payload.clone())
+                            }
+                            _ => None,
+                        };
+                        return match bytes {
+                            Some(b) => (StatusCode::OK, b).into_response(),
+                            None => StatusCode::NOT_FOUND.into_response(),
+                        };
+                    }
+
+                    StatusCode::METHOD_NOT_ALLOWED.into_response()
+                }
+            }
+        });
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+
+        let base_tmp = std::env::temp_dir().join(format!(
+            "fira_core_webdav_e2e_{}_{}",
+            std::process::id(),
+            now_ms()
+        ));
+        let _ = std::fs::remove_dir_all(&base_tmp);
+        let creds = Arc::new(MemCredStore(Mutex::new(HashMap::new())));
+        creds.set("src_webdav_1", "naspass").unwrap();
+        creds.set("src_webdav_bad", "wrongpass").unwrap();
+
+        let core = FiraCore::open(base_tmp.join("data"), Some(creds))
+            .await
+            .expect("open core");
+
+        // 1. 错误密码扫描必须返回 Err 并写回 last_scan_error（绝不能静默返回 added=0）
+        let mut bad_opts = BTreeMap::new();
+        bad_opts.insert("username".to_string(), "nasuser".to_string());
+        let bad_sid = core
+            .add_source(SourceConfig {
+                id: None,
+                kind: SourceKind::WebDav,
+                name: "Bad Creds NAS".into(),
+                addresses: vec![format!("http://{addr}/dav")],
+                root_path: String::new(),
+                credential_ref: Some("src_webdav_bad".into()),
+                options: bad_opts,
+                enabled: true,
+            })
+            .await
+            .expect("add bad source");
+        let scan_err = core
+            .scan_source(bad_sid, false)
+            .await
+            .expect_err("bad creds scan must fail");
+        assert_eq!(scan_err.code, ErrorCode::Auth);
+        let bad_rec = core.library().get_source(bad_sid).await.unwrap();
+        assert!(bad_rec.last_scan_error.is_some());
+
+        // 2. 正确配置（完全模拟 Flutter network_source_dialog.dart 输出）
+        let mut opts = BTreeMap::new();
+        opts.insert("username".to_string(), "nasuser".to_string());
+        let sid = core
+            .add_source(SourceConfig {
+                id: None,
+                kind: SourceKind::WebDav,
+                name: "Synology WebDAV".into(),
+                addresses: vec![format!("http://{addr}/dav")],
+                root_path: String::new(),
+                credential_ref: Some("src_webdav_1".into()),
+                options: opts,
+                enabled: true,
+            })
+            .await
+            .expect("add webdav source");
+
+        let stats = core.scan_source(sid, false).await.expect("scan webdav");
+        assert_eq!(stats.added, 2);
+
+        // 3. list_media 必须立即可见电影（盗梦空间）与剧集（葬送的芙莉莲，继承父目录 tvshow.nfo）
+        let items = core.library().list_media(None, 20, 0).await.unwrap();
+        assert_eq!(items.len(), 2);
+        let movie = items
+            .iter()
+            .find(|m| m.kind == MediaKind::Movie)
+            .expect("movie present");
+        assert_eq!(movie.title, "盗梦空间");
+        assert_eq!(movie.year, Some(2010));
+
+        let series = items
+            .iter()
+            .find(|m| m.kind == MediaKind::Series)
+            .expect("series present");
+        assert_eq!(series.title, "葬送的芙莉莲");
+        assert_eq!(series.child_count, 1);
+
+        let detail = core.library().get_media_detail(series.id).await.unwrap();
+        assert_eq!(detail.episodes.len(), 1);
+        assert_eq!(detail.episodes[0].season_no, Some(1));
+        assert_eq!(detail.episodes[0].episode_no, Some(1));
+
+        // 4. resolve_playback 经回环 Range 代理成功拉取字节且不泄露密码
+        let target = core.resolve_playback(movie.id).await.expect("playback");
+        assert!(target.via_proxy);
+        assert!(target.uri.starts_with("http://127.0.0.1:"));
+        assert!(!target.uri.contains("naspass"));
+        let streamed = reqwest::get(&target.uri)
+            .await
+            .unwrap()
+            .bytes()
+            .await
+            .unwrap();
+        assert_eq!(streamed.as_ref(), movie_payload.as_slice());
+
+        // 5. SMB 缺少共享名应在 add_source 阶段即被拦截
+        let missing_share = core
+            .add_source(SourceConfig {
+                id: None,
+                kind: SourceKind::Smb,
+                name: "Missing Share".into(),
+                addresses: vec!["smb://192.168.1.10".into()],
+                root_path: String::new(),
+                credential_ref: None,
+                options: BTreeMap::new(),
+                enabled: true,
+            })
+            .await;
+        assert!(missing_share.is_err());
+
+        server.abort();
         let _ = std::fs::remove_dir_all(&base_tmp);
     }
 }

@@ -1,5 +1,7 @@
 // 多语言极速检索页（拼音全拼/首字母、简繁互通、日文假名/罗马字）。
 
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -20,25 +22,51 @@ class SearchPage extends ConsumerStatefulWidget {
 
 class _SearchPageState extends ConsumerState<SearchPage> {
   final TextEditingController _controller = TextEditingController();
+  Timer? _debounce;
   List<FiraMediaItem> _results = const [];
   bool _searching = false;
+  int _searchGen = 0;
+  String? _error;
 
-  Future<void> _onQueryChanged(String value) async {
+  void _onQueryChanged(String value) {
+    _debounce?.cancel();
     final q = value.trim();
     if (q.isEmpty) {
+      _searchGen++;
       setState(() {
         _results = const [];
         _searching = false;
+        _error = null;
       });
       return;
     }
-    setState(() => _searching = true);
-    final hits = await ref.read(firaCoreProvider).searchMedia(q);
-    if (!mounted || _controller.text.trim() != q) return;
     setState(() {
-      _results = hits;
-      _searching = false;
+      _searching = true;
+      _error = null;
     });
+    _debounce = Timer(const Duration(milliseconds: 120), () {
+      unawaited(_runSearch(q));
+    });
+  }
+
+  Future<void> _runSearch(String q) async {
+    final gen = ++_searchGen;
+    try {
+      final hits = await ref.read(firaCoreProvider).searchMedia(q);
+      if (!mounted || gen != _searchGen || _controller.text.trim() != q) return;
+      setState(() {
+        _results = hits;
+        _searching = false;
+        _error = null;
+      });
+    } catch (e) {
+      if (!mounted || gen != _searchGen) return;
+      setState(() {
+        _results = const [];
+        _searching = false;
+        _error = '$e';
+      });
+    }
   }
 
   Future<void> _openDetail(FiraMediaItem item) async {
@@ -51,6 +79,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
 
   @override
   void dispose() {
+    _debounce?.cancel();
     _controller.dispose();
     super.dispose();
   }
@@ -61,6 +90,14 @@ class _SearchPageState extends ConsumerState<SearchPage> {
     final gutter = context.widthClass >= WindowWidthClass.expanded
         ? FiraSpacing.pageGutterDesktop
         : FiraSpacing.pageGutter;
+
+    // Automatically re-run active search whenever a NAS/local scan completes.
+    ref.listen<int>(libraryRefreshTickProvider, (prev, next) {
+      if (prev != next) {
+        final q = _controller.text.trim();
+        if (q.isNotEmpty) unawaited(_runSearch(q));
+      }
+    });
 
     return Column(
       children: [
@@ -99,6 +136,12 @@ class _SearchPageState extends ConsumerState<SearchPage> {
                   pose: FiraMascotPose.thinking,
                   title: l10n.navSearch,
                   body: l10n.searchEmptyPrompt,
+                )
+              : _error != null
+              ? FiraEmptyState(
+                  pose: FiraMascotPose.shocked,
+                  title: l10n.navSearch,
+                  body: _error,
                 )
               : _results.isEmpty
               ? FiraEmptyState(

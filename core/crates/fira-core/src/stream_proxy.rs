@@ -85,11 +85,18 @@ impl BlockLruCache {
     }
 }
 
+/// 文本字幕自动转码 UTF-8 允许的最大字节数（16 MiB；超过或二进制字幕如 `.sup`/`.sub`/`.idx` 原样透传）。
+const MAX_TRANSCODE_SUBTITLE_BYTES: u64 = 16 * 1024 * 1024;
+
 #[derive(Clone)]
 enum StreamBacking {
     Vfs {
         vfs: Arc<dyn Vfs>,
         path: VfsPath,
+    },
+    /// 内存静态字节（用于已自动转码为 UTF-8 的非 UTF-8 外挂文本字幕）。
+    Memory {
+        bytes: Bytes,
     },
     Http {
         client: reqwest::Client,
@@ -220,16 +227,45 @@ impl LoopbackStreamProxy {
     }
 
     /// 为指定 VFS 外挂字幕文件签发回环访问地址。
+    ///
+    /// 对于文本字幕格式（`.srt`/`.ass`/`.ssa`/`.vtt`/`.lrc`）且大小 ≤ 16 MiB，
+    /// 会自动探测并转码 GB18030/GBK/UTF-16LE/BE/Shift-JIS 等非 UTF-8 编码为干净 UTF-8，
+    /// 彻底避免 `libmpv` 在 NAS 外挂中文字幕上出现乱码；二进制字幕（`.sup`/`.sub`/`.idx`）及雪碧图原样按需分块传输。
     pub async fn register_subtitle(&self, vfs: Arc<dyn Vfs>, path: VfsPath) -> Result<String> {
         let size = vfs.stat(&path).await?.size;
         let file_name = path.file_name().unwrap_or("subtitle.bin").to_string();
         let content_type = mime_for_filename(&file_name);
-        let backing = StreamBacking::Vfs { vfs, path };
+
+        let (backing, effective_size) = if is_text_subtitle_filename(&file_name)
+            && size > 0
+            && size <= MAX_TRANSCODE_SUBTITLE_BYTES
+        {
+            match vfs.read_range(&path, 0..size).await {
+                Ok(raw) => {
+                    let utf8 = fira_enrich::decode_subtitle_bytes(&raw);
+                    let bytes = Bytes::from(utf8.into_bytes());
+                    let len = bytes.len() as u64;
+                    (StreamBacking::Memory { bytes }, len)
+                }
+                Err(err) => {
+                    tracing::debug!(
+                        target: "fira_core::stream_proxy",
+                        path = %path.as_str(),
+                        error = %err,
+                        "subtitle pre-read for UTF-8 transcode failed, falling back to streaming VFS"
+                    );
+                    (StreamBacking::Vfs { vfs, path }, size)
+                }
+            }
+        } else {
+            (StreamBacking::Vfs { vfs, path }, size)
+        };
+
         self.insert_stream(
             "sub",
             &TokenSpec {
                 backing,
-                size,
+                size: effective_size,
                 content_type,
                 file_name: &file_name,
             },
@@ -574,6 +610,13 @@ async fn handle_stream(
             token,
             state.block_cache.clone(),
         ),
+        StreamBacking::Memory { bytes } => {
+            let s = usize::try_from(start).unwrap_or(0).min(bytes.len());
+            let e_excl = usize::try_from(end.saturating_add(1))
+                .unwrap_or(bytes.len())
+                .min(bytes.len());
+            Body::from(bytes.slice(s..e_excl))
+        }
         StreamBacking::Http {
             client,
             url,
@@ -1126,6 +1169,14 @@ fn random_hex_token(rng: &SystemRandom) -> Result<String> {
     Ok(hex::encode(buf))
 }
 
+fn is_text_subtitle_filename(name: &str) -> bool {
+    let ext = name
+        .rsplit_once('.')
+        .map(|(_, e)| e.to_ascii_lowercase())
+        .unwrap_or_default();
+    matches!(ext.as_str(), "srt" | "ass" | "ssa" | "vtt" | "lrc")
+}
+
 fn mime_for_filename(name: &str) -> &'static str {
     let ext = name
         .rsplit_once('.')
@@ -1143,6 +1194,7 @@ fn mime_for_filename(name: &str) -> &'static str {
         "ass" | "ssa" => "text/x-ssa; charset=utf-8",
         "srt" => "application/x-subrip; charset=utf-8",
         "vtt" => "text/vtt; charset=utf-8",
+        "lrc" => "text/plain; charset=utf-8",
         "jpg" | "jpeg" => "image/jpeg",
         "png" => "image/png",
         "webp" => "image/webp",
@@ -1610,5 +1662,58 @@ mod tests {
             reads_after_drop,
             "producer did not stop after disconnect"
         );
+    }
+
+    #[tokio::test]
+    async fn subtitle_proxy_transcodes_gbk_text_subtitles_to_utf8_and_preserves_binary_sup() {
+        let dir = std::env::temp_dir().join(format!(
+            "fira_proxy_sub_utf8_{}_{}",
+            std::process::id(),
+            fira_types::now_ms()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("mkdir");
+
+        // GBK 编码中文字幕（"你好世界" = C4 E3 BA C3 CA C0 BD E7）
+        let mut gbk_srt = b"1\r\n00:00:01,000 --> 00:00:03,000\r\n".to_vec();
+        gbk_srt.extend_from_slice(&[0xC4, 0xE3, 0xBA, 0xC3, 0xCA, 0xC0, 0xBD, 0xE7]);
+        gbk_srt.extend_from_slice(b"\r\n");
+        std::fs::write(dir.join("movie.chs.srt"), &gbk_srt).expect("write srt");
+
+        // 二进制 PGS .sup 字幕必须保持原始字节不变
+        let raw_sup: Vec<u8> = vec![0x50, 0x47, 0x00, 0xFF, 0xFE, 0xC4, 0xE3];
+        std::fs::write(dir.join("movie.sup"), &raw_sup).expect("write sup");
+
+        let vfs: Arc<dyn Vfs> = Arc::new(LocalVfs::new(&dir).expect("vfs"));
+        let proxy = LoopbackStreamProxy::start().await.expect("proxy");
+
+        let srt_url = proxy
+            .register_subtitle(vfs.clone(), VfsPath::parse("movie.chs.srt").expect("path"))
+            .await
+            .expect("register srt");
+        let resp = reqwest::get(&srt_url).await.expect("get srt");
+        assert_eq!(resp.status(), StatusCode::OK);
+        assert_eq!(
+            resp.headers()
+                .get(header::CONTENT_TYPE)
+                .and_then(|v| v.to_str().ok()),
+            Some("application/x-subrip; charset=utf-8")
+        );
+        let text = resp.text().await.expect("utf8 text");
+        assert!(text.contains("你好世界"), "unexpected text: {text}");
+
+        let sup_url = proxy
+            .register_subtitle(vfs, VfsPath::parse("movie.sup").expect("path"))
+            .await
+            .expect("register sup");
+        let sup_bytes = reqwest::get(&sup_url)
+            .await
+            .expect("get sup")
+            .bytes()
+            .await
+            .expect("bytes");
+        assert_eq!(sup_bytes.as_ref(), raw_sup.as_slice());
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

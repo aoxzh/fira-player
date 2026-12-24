@@ -105,12 +105,16 @@ class _OnlineAnimeDetailPageState extends ConsumerState<OnlineAnimeDetailPage> {
     var headers = _activeRule.buildRequestHeaders();
 
     if (!_activeRule.useWebview) {
-      final resolved = await ref
-          .read(kazumiEngineProvider)
-          .resolveEpisodeStream(_activeRule, ep.url);
-      if (resolved.isPlayable) {
-        streamUrl = resolved.streamUrl;
-        headers = resolved.httpHeaders;
+      try {
+        final resolved = await ref
+            .read(kazumiEngineProvider)
+            .resolveEpisodeStream(_activeRule, ep.url);
+        if (resolved.isPlayable) {
+          streamUrl = resolved.streamUrl;
+          headers = resolved.httpHeaders;
+        }
+      } catch (_) {
+        // HTTP 403/5xx or parse failure: fall through to WebView sniffing.
       }
     }
 
@@ -294,28 +298,18 @@ class _OnlineAnimeDetailPageState extends ConsumerState<OnlineAnimeDetailPage> {
             target: resolved.$1,
             httpHeaders: resolved.$2,
             queue: FiraPlaybackQueue(items: queueItems, currentIndex: epIndex),
-            onResolveQueueEpisode: (nextIdx) =>
-                _resolveEpisodeAt(road, nextIdx, coverUrl),
+            onResolveQueueEpisode: (nextIdx) => _resolveEpisodeAt(road, nextIdx, coverUrl),
             routes: routeOptions,
             initialRouteIndex: _selectedRoad,
-            onResolveRouteEpisode: (routeIdx, epIdx) {
-              if (routeIdx < 0 || routeIdx >= _roads.length) {
-                return Future.value(null);
-              }
-              return _resolveEpisodeAt(
-                _roads[routeIdx],
-                epIdx,
-                coverUrl,
-                roadIndexOverride: routeIdx,
-              );
-            },
+            onResolveRouteEpisode: (routeIdx, epIdx) =>
+                (routeIdx < 0 || routeIdx >= _roads.length)
+                    ? Future.value(null)
+                    : _resolveEpisodeAt(_roads[routeIdx], epIdx, coverUrl, roadIndexOverride: routeIdx),
           ),
         ),
       );
     } catch (e) {
-      if (mounted) {
-        messenger?.showSnackBar(SnackBar(content: Text('$e')));
-      }
+      if (mounted) messenger?.showSnackBar(SnackBar(content: Text('$e')));
     } finally {
       if (mounted) setState(() => _resolving = false);
     }

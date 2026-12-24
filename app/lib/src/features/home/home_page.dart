@@ -90,11 +90,33 @@ class HomePage extends ConsumerWidget {
     WidgetRef ref,
     FiraMediaItem item,
   ) async {
-    final target = await ref.read(firaCoreProvider).resolvePlayback(item.id);
-    if (target == null || !context.mounted) return;
-    await Navigator.of(context).push(
-      MaterialPageRoute<void>(builder: (_) => VideoPlayerPage(target: target)),
-    );
+    final isZh = Localizations.localeOf(context).languageCode.startsWith('zh');
+    try {
+      final target = await ref.read(firaCoreProvider).resolvePlayback(item.id);
+      if (!context.mounted) return;
+      if (target == null) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              isZh ? '当前媒体暂无可用播放源' : 'Playback source unavailable',
+            ),
+          ),
+        );
+        return;
+      }
+      await Navigator.of(context).push(
+        MaterialPageRoute<void>(builder: (_) => VideoPlayerPage(target: target)),
+      );
+    } catch (e) {
+      if (!context.mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            isZh ? '无法打开播放源：$e' : 'Failed to open playback: $e',
+          ),
+        ),
+      );
+    }
   }
 
   List<FiraMediaItem> _deriveNextUp(
@@ -148,7 +170,7 @@ class HomePage extends ConsumerWidget {
       );
     }
 
-    if (cw.isEmpty && recent.isEmpty) {
+    if (cw.isEmpty && recent.isEmpty && nextUp.isEmpty) {
       return FiraEmptyState(
         pose: FiraMascotPose.happy,
         title: l10n.homeEmptyTitle,
@@ -189,7 +211,9 @@ class HomePage extends ConsumerWidget {
       );
     }
 
-    final heroItems = recent.isNotEmpty ? recent : cw;
+    final heroItems = recent.isNotEmpty
+        ? recent
+        : (cw.isNotEmpty ? cw : nextUp);
 
     return CustomScrollView(
       scrollCacheExtent: const ScrollCacheExtent.pixels(640),

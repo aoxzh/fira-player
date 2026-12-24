@@ -63,7 +63,41 @@ const Set<String> _voidHtmlTags = <String>{
   'link', 'meta', 'param', 'source', 'track', 'wbr',
 };
 
-const Set<String> _rawTextTags = <String>{'script', 'style'};
+const Set<String> _rawTextTags = <String>{'script', 'style', 'textarea'};
+
+const Set<String> _pClosingBlockTags = <String>{
+  'address', 'article', 'aside', 'blockquote', 'details', 'div', 'dl',
+  'fieldset', 'figcaption', 'figure', 'footer', 'form', 'h1', 'h2', 'h3',
+  'h4', 'h5', 'h6', 'header', 'hr', 'main', 'menu', 'nav', 'ol', 'p', 'pre',
+  'section', 'table', 'ul',
+};
+
+/// HTML5 implied end-tag rules: `(open tags to auto-close, scope boundaries)`.
+(Set<String>, Set<String>)? _impliedCloseRule(String opening) => switch (opening) {
+  'li' => (const {'li'}, const {'ul', 'ol', 'menu', 'table'}),
+  'dt' || 'dd' => (const {'dt', 'dd'}, const {'dl', 'table'}),
+  'option' => (const {'option'}, const {'select', 'datalist', 'optgroup'}),
+  'optgroup' => (const {'option', 'optgroup'}, const {'select', 'datalist'}),
+  'tr' => (const {'tr', 'td', 'th'}, const {'table', 'thead', 'tbody', 'tfoot'}),
+  'td' || 'th' => (const {'td', 'th'}, const {'tr', 'table'}),
+  'thead' || 'tbody' || 'tfoot' => (const {'tr', 'td', 'th', 'thead', 'tbody', 'tfoot'}, const {'table'}),
+  _ when _pClosingBlockTags.contains(opening) => (const {'p'}, const {'table', 'td', 'th', 'button', 'html'}),
+  _ => null,
+};
+
+void _closeImpliedTags(List<KazumiHtmlNode> stack, String opening) {
+  final rule = _impliedCloseRule(opening);
+  if (rule == null) return;
+  final (targets, boundaries) = rule;
+  for (var k = stack.length - 1; k >= 1; k--) {
+    final open = stack[k].tag;
+    if (boundaries.contains(open)) return;
+    if (targets.contains(open)) {
+      stack.removeRange(k, stack.length);
+      k = stack.length;
+    }
+  }
+}
 
 /// Decodes common HTML entities including decimal and hex character references.
 String decodeHtmlEntities(String input) {
@@ -79,13 +113,10 @@ String decodeHtmlEntities(String input) {
       return code != null ? String.fromCharCode(code) : m.group(0)!;
     }
     return switch (token) {
-      'amp' => '&',
-      'lt' => '<',
-      'gt' => '>',
-      'quot' => '"',
-      'apos' => "'",
-      'nbsp' => ' ',
-      _ => m.group(0)!,
+      'amp' => '&', 'lt' => '<', 'gt' => '>', 'quot' => '"', 'apos' => "'",
+      'nbsp' => ' ', 'hellip' => '…', 'mdash' => '—', 'ndash' => '–',
+      'middot' => '·', 'ldquo' => '“', 'rdquo' => '”', 'lsquo' => '‘',
+      'rsquo' => '’', 'times' => '×', 'copy' => '©', _ => m.group(0)!,
     };
   });
 }
@@ -150,6 +181,7 @@ KazumiHtmlNode parseKazumiHtml(String html) {
       continue;
     }
     final (tag, attrs, selfClosing, nextIdx) = parsed;
+    _closeImpliedTags(stack, tag);
     final node = KazumiHtmlNode(
       tag: tag,
       attributes: attrs,
@@ -386,14 +418,6 @@ class _XPathStep {
   final bool fromRoot;
 }
 
-KazumiHtmlNode _rootOf(KazumiHtmlNode node) {
-  var cur = node;
-  while (cur.parent != null) {
-    cur = cur.parent!;
-  }
-  return cur;
-}
-
 List<KazumiHtmlNode> _descendantsAndSelf(KazumiHtmlNode node) {
   final out = <KazumiHtmlNode>[];
   void walk(KazumiHtmlNode cur) {
@@ -406,18 +430,38 @@ List<KazumiHtmlNode> _descendantsAndSelf(KazumiHtmlNode node) {
   return out;
 }
 
+/// Runs location steps. Like Kazumi's `xpath_selector`, a leading `/` or `//`
+/// evaluated on an element (e.g. a `searchList` card or `chapterRoads` route)
+/// is relative to that element, never the whole document; if nothing matches,
+/// the element itself is also allowed to satisfy the first `//` step.
 List<KazumiHtmlNode> _runSteps(
   KazumiHtmlNode contextNode,
   List<_XPathStep> steps,
 ) {
   if (steps.isEmpty) return const [];
-  var current = steps.first.fromRoot
-      ? <KazumiHtmlNode>[_rootOf(contextNode)]
-      : <KazumiHtmlNode>[contextNode];
+  final out = _runStepsFrom(contextNode, steps, includeSelf: false);
+  if (out.isEmpty &&
+      steps.first.fromRoot &&
+      steps.first.axis == _Axis.descendant &&
+      !contextNode.isDocument) {
+    return _runStepsFrom(contextNode, steps, includeSelf: true);
+  }
+  return out;
+}
+
+List<KazumiHtmlNode> _runStepsFrom(
+  KazumiHtmlNode contextNode,
+  List<_XPathStep> steps, {
+  required bool includeSelf,
+}) {
+  var current = <KazumiHtmlNode>[contextNode];
+  var isFirst = true;
 
   for (final step in steps) {
     final next = <KazumiHtmlNode>[];
     final seen = <KazumiHtmlNode>{};
+    final selfOk = includeSelf && isFirst;
+    isFirst = false;
     for (final base in current) {
       final candidates = switch (step.axis) {
         _Axis.self => <KazumiHtmlNode>[base],
@@ -425,11 +469,16 @@ List<KazumiHtmlNode> _runSteps(
           base.parent != null ? <KazumiHtmlNode>[base.parent!] : const <KazumiHtmlNode>[],
         _Axis.child => base.elementChildren,
         _Axis.descendant => _descendantsAndSelf(base)
-            .where((n) => n.isElement && !identical(n, base))
+            .where((n) => n.isElement && (selfOk || !identical(n, base)))
             .toList(growable: false),
       };
       final tagFiltered = _filterByNodeTest(candidates, step.nodeTest);
-      final predFiltered = _applyPredicates(tagFiltered, step.predicates);
+      // `//div[2]` means "2nd div child of its parent": positional predicates
+      // on the descendant axis are evaluated per sibling group.
+      final predFiltered =
+          step.axis == _Axis.descendant && step.predicates.isNotEmpty
+          ? _applyPredicatesPerParent(tagFiltered, step.predicates)
+          : _applyPredicates(tagFiltered, step.predicates);
       for (final node in predFiltered) {
         if (seen.add(node)) next.add(node);
       }
@@ -449,6 +498,21 @@ List<KazumiHtmlNode> _filterByNodeTest(
   }
   final lower = test.toLowerCase();
   return candidates.where((n) => n.tag == lower).toList(growable: false);
+}
+
+List<KazumiHtmlNode> _applyPredicatesPerParent(
+  List<KazumiHtmlNode> nodes,
+  List<String> predicates,
+) {
+  final groups = <KazumiHtmlNode?, List<KazumiHtmlNode>>{};
+  for (final n in nodes) {
+    (groups[n.parent] ??= <KazumiHtmlNode>[]).add(n);
+  }
+  final keep = <KazumiHtmlNode>{};
+  for (final g in groups.values) {
+    keep.addAll(_applyPredicates(g, predicates));
+  }
+  return nodes.where(keep.contains).toList(growable: false);
 }
 
 List<KazumiHtmlNode> _applyPredicates(
@@ -733,6 +797,30 @@ List<String> _splitKeyword(String input, String keyword) {
   }
   parts.add(input.substring(start));
   return parts;
+}
+
+/// Extracts link values for Kazumi `searchResult` / `chapterResult` XPaths.
+/// Attribute/text expressions return their strings; element expressions such
+/// as real KazumiRules' `//div/div[2]/a` return each element's `href`.
+List<String> evaluateKazumiXPathLinks(KazumiHtmlNode ctx, String xpath) {
+  final expr = xpath.trim();
+  if (expr.isEmpty) return const [];
+  final lastSeg = expr.split('/').last.trim();
+  if (lastSeg.startsWith('@') ||
+      lastSeg.startsWith('text()') ||
+      expr.startsWith('string(') ||
+      expr.startsWith('normalize-space(')) {
+    return evaluateKazumiXPathStrings(ctx, expr);
+  }
+  final out = <String>[];
+  for (final n in evaluateKazumiXPathNodes(ctx, expr)) {
+    final href =
+        n.attr('href') ??
+        n.attr('data-href') ??
+        evaluateKazumiXPathStrings(n, './/a/@href').firstOrNull;
+    if (href != null && href.trim().isNotEmpty) out.add(href.trim());
+  }
+  return out;
 }
 
 /// Safely resolves a relative href/src URL against a page or rule base URL.

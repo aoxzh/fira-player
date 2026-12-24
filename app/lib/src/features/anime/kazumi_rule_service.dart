@@ -164,7 +164,7 @@ Future<String> defaultKazumiHttpFetch(
 
 /// Parses a single Kazumi rule JSON object or an array of rule JSON objects.
 List<KazumiRuleModel> parseKazumiRulesJson(String rawJson) {
-  final decoded = jsonDecode(rawJson.trim());
+  final decoded = jsonDecode(stripKazumiBom(rawJson));
   final out = <KazumiRuleModel>[];
   if (decoded is Map<String, dynamic>) {
     out.add(KazumiRuleModel.fromJson(decoded)..validate());
@@ -360,7 +360,7 @@ class KazumiRuleEngine {
     if (q.isEmpty) return const [];
     final url = rule.searchURL.replaceAll(
       '@keyword',
-      Uri.encodeQueryComponent(q),
+      Uri.encodeComponent(q),
     );
     final html = await fetcher(
       url,
@@ -383,7 +383,7 @@ class KazumiRuleEngine {
 
     for (final card in cards) {
       final names = evaluateKazumiXPathStrings(card, rule.searchName);
-      final links = evaluateKazumiXPathStrings(card, rule.searchResult);
+      final links = evaluateKazumiXPathLinks(card, rule.searchResult);
       if (names.isEmpty || links.isEmpty) continue;
       final title = names.first.trim();
       final detailUrl = resolveKazumiUrl(base, links.first);
@@ -436,8 +436,13 @@ class KazumiRuleEngine {
         try {
           return KazumiRuleSearchGroup(
             rule: rule,
-            items: await search(rule, keyword),
+            items: await search(
+              rule,
+              keyword,
+            ).timeout(const Duration(seconds: 25)),
           );
+        } on TimeoutException {
+          return KazumiRuleSearchGroup(rule: rule, error: 'Timeout (25s)');
         } catch (e) {
           return KazumiRuleSearchGroup(rule: rule, error: '$e');
         }
@@ -572,8 +577,8 @@ class KazumiRuleEngine {
     if (!isValidKazumiHttpUrl(url)) {
       throw FormatException('Invalid HTTP(S) rule URL: $url');
     }
-    final raw = await fetcher(url);
-    final decoded = jsonDecode(raw.trim());
+    final raw = stripKazumiBom(await fetcher(url));
+    final decoded = jsonDecode(raw);
     List<dynamic>? entries;
     if (decoded is Map<String, dynamic>) {
       if (decoded.containsKey('baseURL') && decoded.containsKey('searchURL')) {
@@ -601,7 +606,7 @@ class KazumiRuleEngine {
 
       final baseUri = Uri.parse(url);
       final candidateUrls = <String>[
-        for (final entry in entries.take(40))
+        for (final entry in entries.take(200))
           ?resolveKazumiIndexEntryUrl(baseUri, entry),
       ];
 

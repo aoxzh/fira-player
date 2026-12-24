@@ -3,6 +3,7 @@
 
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:media_kit/media_kit.dart';
@@ -25,6 +26,8 @@ import 'subtitle_style_sheet.dart';
 import 'syncplay_sheet.dart';
 import 'video_player_hud.dart';
 import 'video_player_osd.dart';
+
+part 'video_player_page_sheets.dart';
 
 class VideoPlayerPage extends ConsumerStatefulWidget {
   const VideoPlayerPage({
@@ -91,6 +94,7 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage> {
   final _sliderDragMsVN = ValueNotifier<double?>(null);
   final _scrubPreviewPosVN = ValueNotifier<Duration?>(null);
   final _transientFeedbackVN = ValueNotifier<FiraTransientFeedback?>(null);
+  final _playbackErrorVN = ValueNotifier<String?>(null);
   final _telemetryVN = ValueNotifier<FiraLivePlaybackTelemetry>(const FiraLivePlaybackTelemetry());
   bool _locked = false, _showLockHint = false, _showStatsHud = false, _autoSkipIntro = false;
   DateTime _lastHoverReset = DateTime.fromMillisecondsSinceEpoch(0);
@@ -164,6 +168,9 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage> {
       }
     }));
     _subs.add(_player.stream.buffer.listen((v) { if (!_teardown.isDisposed) _bufferVN.value = v; }));
+    _subs.add(_player.stream.error.listen((e) {
+      if (!_teardown.isDisposed && e.trim().isNotEmpty) _playbackErrorVN.value = e.trim();
+    }));
     _subs.add(_player.stream.buffering.listen((v) { if (!_teardown.isDisposed) _bufferingVN.value = v; }));
     _subs.add(_player.stream.completed.listen((done) {
       if (done && mounted && !_teardown.isDisposed && !_sleepTimer.handleEpisodeCompleted()) _triggerAutoNextCountdown();
@@ -610,102 +617,7 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage> {
     onStepFrame: (fwd) => unawaited(MpvEngineConfigurator.stepFrame(_player, forward: fwd)),
   );
 
-  void _openAudioTracksModal() => showPlayerAudioTracksModal(
-    context, tracks: _tracks, activeTrack: _activeTrack,
-    onSelect: (t) {
-      unawaited(_player.setAudioTrack(t));
-      _activeTrack = _activeTrack.copyWith(audio: t); _saveTrackPreferences();
-    },
-  );
-
-  void _openSubtitleTracksModal() => showPlayerSubtitleTracksModal(
-    context, tracks: _tracks, activeTrack: _activeTrack,
-    externalSubtitles: widget.target.externalSubtitles, subtitleStyle: _subtitleStyle,
-    onStyleChanged: (st) { setState(() => _subtitleStyle = st); unawaited(st.applyToPlayer(_player)); },
-    onOpenSubtitleStyleSheet: _openSubtitleStyleSheet,
-    onAiTranslateBilingual: () => unawaited(_openAiBilingualTranslateDialog()),
-    onSelect: (t) {
-      unawaited(_player.setSubtitleTrack(t));
-      _activeTrack = _activeTrack.copyWith(subtitle: t); _saveTrackPreferences();
-    },
-  );
-
-  void _openModalWithOsdHold(Future<void> modal) { _hideTimer?.cancel(); modal.whenComplete(_scheduleHideOsd); }
-
-  void _openDanmakuSheet() => _openModalWithOsdHold(showPlayerDanmakuModal(
-    context, title: widget.target.title, loadedCount: _danmakuItems.length, config: _danmakuConfig,
-    onConfigChanged: (cfg) => setState(() => _danmakuConfig = cfg),
-    onItemsLoaded: (items) => setState(() {
-      _danmakuItems = items; _danmakuConfig = _danmakuConfig.copyWith(enabled: true);
-    }),
-  ));
-
-  void _openSubtitleStyleSheet() => _openModalWithOsdHold(showSubtitleStyleSheet(
-    context, player: _player, onConfigChanged: (cfg) { if (mounted) setState(() => _subDelaySec = cfg.timeOffsetSec); },
-  ));
-
-  void _openEngineSettingsSheet() => _openModalWithOsdHold(showPlayerEngineSettingsModal(
-    context, player: _player,
-    getVideoFit: () => _videoFit, getAudioDelaySec: () => _audioDelaySec,
-    getSubDelaySec: () => _subDelaySec, getShaderPreset: () => _shaderPreset,
-    getShaderOnlySub4k: () => _shaderOnlySub4k,
-    onVideoFitChanged: (fit) => setState(() => _videoFit = fit),
-    onAudioDelayChanged: (sec) {
-      setState(() => _audioDelaySec = sec);
-      unawaited(MpvEngineConfigurator.setDelays(_player, audioDelaySec: sec)); _saveTrackPreferences();
-    },
-    onSubDelayChanged: (sec) {
-      setState(() => _subDelaySec = sec);
-      unawaited(MpvEngineConfigurator.setDelays(_player, subDelaySec: sec)); _saveTrackPreferences();
-    },
-    onShaderPresetChanged: (preset) { setState(() => _shaderPreset = preset); unawaited(_applyShaderPreset()); },
-    onShaderOnlySub4kChanged: (v) { setState(() => _shaderOnlySub4k = v); unawaited(_applyShaderPreset()); },
-    onImportCustomShader: (p) => unawaited(_applyShaderPreset(customPath: p)),
-    onEngineApplied: () { if (_showStatsHud) unawaited(_refreshTelemetry()); },
-    onOpenSubtitleStyle: _openSubtitleStyleSheet,
-  ));
-
-  Future<void> _switchRouteEpisode(int routeIdx, int epIdx) async {
-    final resolver = widget.onResolveRouteEpisode;
-    if (resolver == null || _switchingEpisode || _teardown.isDisposed) return;
-    _switchingEpisode = true;
-    try {
-      await _persistProgress();
-      if (_teardown.isDisposed || !mounted) return;
-      final resolved = await resolver(routeIdx, epIdx);
-      if (resolved == null || !mounted || _teardown.isDisposed) { _switchingEpisode = false; return; }
-      _stopAndSilenceSync();
-      final nextQueue = buildPlayerRouteQueue(
-        episodes: widget.routes[routeIdx].episodes, baseUid: resolved.$1.itemUid, currentIndex: epIdx,
-      );
-      await Navigator.of(context).pushReplacement(MaterialPageRoute<void>(
-        builder: (_) => VideoPlayerPage(
-          target: resolved.$1, httpHeaders: resolved.$2, queue: nextQueue,
-          routes: widget.routes, initialRouteIndex: routeIdx,
-          onResolveRouteEpisode: widget.onResolveRouteEpisode,
-          onResolveQueueEpisode: (idx) => resolver(routeIdx, idx),
-        ),
-      ));
-    } catch (_) {
-      _switchingEpisode = false;
-    }
-  }
-
-  Future<void> _applyQualityPreset(PlayerQualityPreset preset) async {
-    if (preset == _qualityPreset || _teardown.isDisposed) return;
-    final resumePos = _positionVN.value;
-    setState(() => _qualityPreset = preset);
-    await _player.open(
-      Media(preset.buildStreamUri(widget.target.uri), httpHeaders: widget.httpHeaders, start: resumePos),
-      play: _playing,
-    );
-    if (await _teardown.abortIfDisposed()) return;
-    if (mounted) {
-      _showTransient(FiraTransientFeedback(
-        icon: Icons.high_quality_rounded, label: preset.shortLabel, accentColor: FiraPalette.darkCinemaCyan,
-      ));
-    }
-  }
+  void _update(VoidCallback fn) { if (mounted && !_teardown.isDisposed) setState(fn); }
 
   @override
   void dispose() {
@@ -721,7 +633,7 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage> {
     for (final n in <ChangeNotifier>[
       _positionVN, _durationVN, _bufferVN, _bufferingVN, _osdVisibleVN,
       _playingVN, _volumeVN, _brightnessVN, _sliderDragMsVN, _scrubPreviewPosVN,
-      _transientFeedbackVN, _telemetryVN, _focusNode, _sleepTimer, _syncPlay,
+      _transientFeedbackVN, _playbackErrorVN, _telemetryVN, _focusNode, _sleepTimer, _syncPlay,
     ]) {
       try { n.dispose(); } catch (_) {}
     }
@@ -886,6 +798,12 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage> {
                     ? () => unawaited(_playQueuedEpisode(queue!.currentIndex + 1)) : null,
                 onCancelAutoNext: _cancelAutoNext, onToggleStatsHud: _toggleStatsHud,
                 onUnlockScreen: _toggleScreenLock,
+              ),
+              _PlaybackErrorBanner(
+                errorListenable: _playbackErrorVN,
+                topPad: topPad,
+                onDismiss: () => _playbackErrorVN.value = null,
+                onExit: () => unawaited(_exitPlayer()),
               ),
             ],
           ),

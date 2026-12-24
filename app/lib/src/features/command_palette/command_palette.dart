@@ -53,6 +53,7 @@ class _CommandPaletteDialogState extends ConsumerState<CommandPaletteDialog> {
   Timer? _debounce;
   List<FiraMediaItem> _matches = const [];
   bool _searching = false;
+  int _searchGen = 0;
 
   @override
   void dispose() {
@@ -65,6 +66,7 @@ class _CommandPaletteDialogState extends ConsumerState<CommandPaletteDialog> {
     _debounce?.cancel();
     final q = raw.trim();
     if (q.isEmpty) {
+      _searchGen++;
       setState(() {
         _matches = const [];
         _searching = false;
@@ -73,15 +75,18 @@ class _CommandPaletteDialogState extends ConsumerState<CommandPaletteDialog> {
     }
     setState(() => _searching = true);
     _debounce = Timer(const Duration(milliseconds: 140), () async {
+      final gen = ++_searchGen;
       try {
         final found = await ref.read(firaCoreProvider).searchMedia(q, limit: 12);
-        if (!mounted) return;
+        if (!mounted || gen != _searchGen || _queryCtrl.text.trim() != q) {
+          return;
+        }
         setState(() {
           _matches = found;
           _searching = false;
         });
       } catch (_) {
-        if (mounted) setState(() => _searching = false);
+        if (mounted && gen == _searchGen) setState(() => _searching = false);
       }
     });
   }

@@ -10,6 +10,11 @@ bool isValidKazumiHttpUrl(String raw) {
       uri.host.isNotEmpty;
 }
 
+/// Strips a leading UTF-8 BOM (common in Windows-saved rule/playlist files)
+/// and surrounding whitespace before JSON decoding.
+String stripKazumiBom(String raw) =>
+    (raw.startsWith('\uFEFF') ? raw.substring(1) : raw).trim();
+
 /// Standard Kazumi JSON rule model (accepting both `muliSources` and `multiSources`).
 @immutable
 class KazumiRuleModel {
@@ -81,7 +86,12 @@ class KazumiRuleModel {
   factory KazumiRuleModel.fromJson(Map<String, dynamic> json) {
     bool readBool(Object? v, bool fallback) {
       if (v is bool) return v;
-      if (v is String) return v.toLowerCase() == 'true';
+      if (v is num) return v != 0;
+      if (v is String) {
+        final s = v.trim().toLowerCase();
+        if (s == 'true' || s == '1') return true;
+        if (s == 'false' || s == '0') return false;
+      }
       return fallback;
     }
 

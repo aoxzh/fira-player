@@ -44,7 +44,8 @@ use std::collections::{HashMap, VecDeque};
 
 /// 支持的视频文件扩展名（小写）。
 pub const VIDEO_EXTENSIONS: &[&str] = &[
-    "mkv", "mp4", "m4v", "mov", "webm", "avi", "ts", "m2ts", "flv", "wmv", "rmvb", "strm",
+    "mkv", "mp4", "m4v", "mov", "webm", "avi", "ts", "m2ts", "flv", "wmv", "rmvb", "mpg", "mpeg",
+    "strm",
 ];
 
 /// 支持的外挂字幕文件扩展名（小写）。
@@ -170,11 +171,24 @@ pub async fn scan_directory(
     let mut queue = VecDeque::new();
     queue.push_back(root.clone());
     let mut results = Vec::new();
+    // 缓存剧集根目录的 `tvshow.nfo` 与侧车海报/剧照，以便 `Show/Season 01/ep.mkv` 的子目录继承
+    let mut dir_tvshow_cache: HashMap<String, ParsedNfo> = HashMap::new();
+    let mut dir_artwork_cache: HashMap<String, (Option<VfsPath>, Option<VfsPath>)> = HashMap::new();
+    let mut shared_index_writable = options.write_shared_index && vfs.capabilities().writable;
+    let mut first_dir = true;
 
     while let Some(dir) = queue.pop_front() {
         let entries = match vfs.list_dir(&dir).await {
-            Ok(e) => e,
+            Ok(e) => {
+                first_dir = false;
+                e
+            }
             Err(err) => {
+                if first_dir {
+                    // 根目录本身列目录失败（断连 / 认证失败 / 路径不存在）必须把错误冒泡给调用方，
+                    // 绝不能静默返回空列表假装“扫描成功 0 个文件”。
+                    return Err(err);
+                }
                 tracing::warn!(target: "fira_scanner", dir = %dir.as_str(), error = %err, "list_dir failed");
                 continue;
             }
@@ -232,8 +246,50 @@ pub async fn scan_directory(
             }
         }
 
+        // 即使当前目录不含直属视频（典型结构：`Show/tvshow.nfo` + `Show/poster.jpg` + `Show/Season 01/ep.mkv`），
+        // 也先记录该目录的 `tvshow.nfo` 与侧车海报供子目录继承。
+        let mut dir_tvshow_nfo: Option<ParsedNfo> = None;
+        if options.read_nfo {
+            if let Some(tv_path) = nfo_files.iter().find(|p| {
+                p.file_name()
+                    .unwrap_or_default()
+                    .eq_ignore_ascii_case("tvshow.nfo")
+            }) {
+                dir_tvshow_nfo = read_nfo_file(vfs, tv_path).await;
+                if let Some(ref parsed_tv) = dir_tvshow_nfo {
+                    dir_tvshow_cache.insert(dir.as_str().to_string(), parsed_tv.clone());
+                }
+            }
+        }
+        if poster.is_some() || backdrop.is_some() {
+            dir_artwork_cache.insert(dir.as_str().to_string(), (poster.clone(), backdrop.clone()));
+        }
+
         if videos.is_empty() {
             continue;
+        }
+
+        // 若本目录无 `tvshow.nfo` 或海报（如位于 `Show/Season 01/` 下），自动向父目录回退继承
+        if dir_tvshow_nfo.is_none() {
+            if let Some(parent) = dir.parent() {
+                if let Some(inherited) = dir_tvshow_cache.get(parent.as_str()) {
+                    dir_tvshow_nfo = Some(inherited.clone());
+                }
+            }
+        }
+        if poster.is_none() || backdrop.is_none() {
+            if let Some(parent) = dir.parent() {
+                if let Some((parent_poster, parent_backdrop)) =
+                    dir_artwork_cache.get(parent.as_str())
+                {
+                    if poster.is_none() {
+                        poster = parent_poster.clone();
+                    }
+                    if backdrop.is_none() {
+                        backdrop = parent_backdrop.clone();
+                    }
+                }
+            }
         }
 
         // 若存在 `Subs` / `Subtitles` 子目录，顺带收集外挂字幕
@@ -263,9 +319,9 @@ pub async fn scan_directory(
         };
 
         let mut dir_nfo_loaded = false;
-        let mut dir_tvshow_nfo: Option<ParsedNfo> = None;
         let mut dir_movie_nfo: Option<ParsedNfo> = None;
-        let parent_dir_name = dir.file_name().map(str::to_string);
+        // 如果所在目录名为 `Season 01` / `S01` / `第1季` 等季目录，则把祖父目录名作为剧集名提示
+        let parent_dir_name = resolve_series_hint_dir(&dir);
         let mut shard_entries: Vec<ShardEntry> = Vec::with_capacity(videos.len());
         let mut shard_dirty = cached_map.len() != videos.len();
 
@@ -321,9 +377,7 @@ pub async fn scan_directory(
                             .file_name()
                             .unwrap_or_default()
                             .to_ascii_lowercase();
-                        if lower == "tvshow.nfo" {
-                            dir_tvshow_nfo = read_nfo_file(vfs, nfo_path).await;
-                        } else if lower == "movie.nfo" {
+                        if lower == "movie.nfo" {
                             dir_movie_nfo = read_nfo_file(vfs, nfo_path).await;
                         }
                     }
@@ -389,12 +443,22 @@ pub async fn scan_directory(
             });
         }
 
-        if options.write_shared_index && shard_dirty && vfs.capabilities().writable {
+        if shared_index_writable && shard_dirty {
             let dir_mtime = vfs.stat(&dir).await.map(|m| m.mtime_ms).unwrap_or(0);
             if let Err(err) =
                 shared_index::write_shard(vfs, &dir, dir_mtime, &options.device_id, &shard_entries)
                     .await
             {
+                if matches!(
+                    err.code,
+                    fira_types::ErrorCode::PermissionDenied
+                        | fira_types::ErrorCode::Auth
+                        | fira_types::ErrorCode::Unsupported
+                ) {
+                    // 只读 NAS 共享 / 不支持 MKCOL/PUT 的 WebDAV：立即降级为本次扫描不再尝试写入，
+                    // 避免每个子目录都触发多次无谓的 MKCOL/PUT 403/405 往返。
+                    shared_index_writable = false;
+                }
                 tracing::warn!(
                     target: "fira_scanner::shared_index",
                     dir = %dir.as_str(),
@@ -413,6 +477,34 @@ fn is_image_file(lower_name: &str) -> bool {
         ext_lower(lower_name).as_deref(),
         Some("jpg" | "jpeg" | "png" | "webp")
     )
+}
+
+fn is_season_dir_name(name: &str) -> bool {
+    let trimmed = name.trim();
+    let lower = trimmed.to_ascii_lowercase();
+    if lower == "specials" || lower == "extras" || lower == "ova" || lower == "sp" {
+        return true;
+    }
+    if let Some(rest) = lower.strip_prefix("season") {
+        let r = rest.trim_start_matches([' ', '_', '-', '.']);
+        return !r.is_empty() && r.chars().all(|c| c.is_ascii_digit());
+    }
+    if let Some(rest) = lower.strip_prefix('s') {
+        return (1..=3).contains(&rest.len()) && rest.chars().all(|c| c.is_ascii_digit());
+    }
+    trimmed.starts_with('第') && (trimmed.ends_with('季') || trimmed.ends_with('部'))
+}
+
+fn resolve_series_hint_dir(dir: &VfsPath) -> Option<String> {
+    let name = dir.file_name()?;
+    if is_season_dir_name(name) {
+        if let Some(parent) = dir.parent() {
+            if let Some(pname) = parent.file_name() {
+                return Some(pname.to_string());
+            }
+        }
+    }
+    Some(name.to_string())
 }
 
 fn find_episode_sidecar_thumb(image_files: &[VfsPath], video_stem_lower: &str) -> Option<VfsPath> {
@@ -624,6 +716,97 @@ mod tests {
             .find(|v| v.path.file_name() == Some("Show.S01E03.mkv"))
             .expect("ep3");
         assert!(ep3.sidecar_episode_thumb.is_none());
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn root_list_dir_failure_propagates_and_season_dir_inherits_parent_tvshow_nfo() {
+        use async_trait::async_trait;
+        use bytes::Bytes;
+        use fira_types::{ErrorCode, FiraError, SourceKind};
+        use fira_vfs::{DirEntry, FileMeta, VfsCapabilities};
+        use std::ops::Range;
+
+        struct FailingRootVfs;
+
+        #[async_trait]
+        impl Vfs for FailingRootVfs {
+            fn kind(&self) -> SourceKind {
+                SourceKind::WebDav
+            }
+            fn capabilities(&self) -> VfsCapabilities {
+                VfsCapabilities {
+                    writable: false,
+                    watch: false,
+                    reliable_dir_mtime: false,
+                    suggested_concurrency: 2,
+                }
+            }
+            async fn list_dir(&self, _dir: &VfsPath) -> Result<Vec<DirEntry>> {
+                Err(FiraError::new(ErrorCode::Auth, "401 Unauthorized"))
+            }
+            async fn stat(&self, _path: &VfsPath) -> Result<FileMeta> {
+                Err(FiraError::new(ErrorCode::Auth, "401 Unauthorized"))
+            }
+            async fn read_range(&self, _path: &VfsPath, _range: Range<u64>) -> Result<Bytes> {
+                Err(FiraError::new(ErrorCode::Auth, "401 Unauthorized"))
+            }
+            async fn write_atomic(&self, _path: &VfsPath, _data: Bytes) -> Result<()> {
+                Err(FiraError::new(ErrorCode::PermissionDenied, "read-only"))
+            }
+            async fn create_dir_all(&self, _path: &VfsPath) -> Result<()> {
+                Err(FiraError::new(ErrorCode::PermissionDenied, "read-only"))
+            }
+        }
+
+        // 1. Root list_dir error must surface (never return Ok(vec![]))
+        let err = scan_directory(&FailingRootVfs, &VfsPath::root(), &ScanOptions::default())
+            .await
+            .expect_err("root failure must return Err");
+        assert_eq!(err.code, ErrorCode::Auth);
+
+        // 2. Standard NAS layout: TV/Frieren/tvshow.nfo + poster.jpg + Season 01/S01E01.MKV
+        let dir =
+            std::env::temp_dir().join(format!("fira_season_inherit_test_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let show_dir = dir.join("TV").join("Frieren");
+        let season_dir = show_dir.join("Season 01");
+        std::fs::create_dir_all(&season_dir).expect("mkdir season");
+        std::fs::write(
+            show_dir.join("tvshow.nfo"),
+            "<tvshow><title>葬送的芙莉莲</title><year>2023</year><uniqueid type=\"tmdb\">209867</uniqueid></tvshow>",
+        )
+        .expect("write tvshow.nfo");
+        std::fs::write(show_dir.join("poster.jpg"), b"poster-bytes").expect("write poster");
+        std::fs::write(season_dir.join("S01E01.MKV"), b"ep1").expect("write ep1");
+
+        let vfs = LocalVfs::new(&dir).expect("vfs");
+        let scanned = scan_directory(
+            &vfs,
+            &VfsPath::root(),
+            &ScanOptions {
+                probe_headers: false,
+                ..ScanOptions::default()
+            },
+        )
+        .await
+        .expect("scan");
+
+        assert_eq!(scanned.len(), 1);
+        let ep = &scanned[0];
+        assert_eq!(ep.parsed.title, "Frieren");
+        assert_eq!(ep.parsed.season, Some(1));
+        assert_eq!(ep.parsed.episode, Some(1));
+        assert_eq!(
+            ep.series_nfo.as_ref().and_then(|n| n.title.as_deref()),
+            Some("葬送的芙莉莲")
+        );
+        assert_eq!(ep.series_nfo.as_ref().and_then(|n| n.tmdb_id), Some(209867));
+        assert_eq!(
+            ep.sidecar_poster.as_ref().map(|p| p.as_str()),
+            Some("TV/Frieren/poster.jpg")
+        );
 
         let _ = std::fs::remove_dir_all(&dir);
     }

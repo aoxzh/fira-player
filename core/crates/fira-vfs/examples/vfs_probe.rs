@@ -1,15 +1,24 @@
-//! 手动连通性探针：列出一个 SMB / WebDAV 源的目录并读第一个音频文件的文件头。
+//! 手动连通性探针：列出一个 SMB / WebDAV 源的目录并读第一个视频文件的文件头。
 //!
 //! ```text
-//! cargo run -p fira-vfs --example vfs_probe -- smb://192.168.1.10/Share/Music
+//! cargo run -p fira-vfs --example vfs_probe -- smb://192.168.1.10/Share/Movies
 //! ```
 //!
-//! 密码只从环境变量 `LEKIS_PROBE_PASSWORD` 读取（不放命令行、不打印）；不设置时按访客 / 匿名连接。
+//! 密码只从环境变量 `FIRA_PROBE_PASSWORD` 读取（不放命令行、不打印）；不设置时按访客 / 匿名连接。
 //! 用户名写在 URL 里（`smb://user@host/share`）。
 
 use fira_types::{SourceConfig, SourceKind};
-use fira_vfs::{is_audio_file, EntryKind, VfsPath};
+use fira_vfs::{EntryKind, VfsPath};
 use std::collections::BTreeMap;
+
+fn is_video_probe_file(path: &VfsPath) -> bool {
+    const VIDEO_EXTS: &[&str] = &[
+        "mkv", "mp4", "m4v", "mov", "webm", "avi", "ts", "m2ts", "flv", "wmv", "rmvb", "mpg",
+        "mpeg",
+    ];
+    path.extension()
+        .is_some_and(|ext| VIDEO_EXTS.contains(&ext.to_ascii_lowercase().as_str()))
+}
 
 #[tokio::main(flavor = "multi_thread")]
 async fn main() {
@@ -22,7 +31,7 @@ async fn main() {
     } else {
         SourceKind::WebDav
     };
-    let password = std::env::var("LEKIS_PROBE_PASSWORD").ok();
+    let password = std::env::var("FIRA_PROBE_PASSWORD").ok();
     let config = SourceConfig {
         addresses: vec![url.clone()],
         kind,
@@ -48,7 +57,7 @@ async fn main() {
     for e in entries.iter().take(10) {
         println!("  {:?} {} {}B", e.meta.kind, e.path.as_str(), e.meta.size);
     }
-    // 广度优先找第一个音频文件（最多翻 50 个目录）。
+    // 广度优先找第一个视频文件（最多翻 50 个目录）。
     let mut queue: Vec<VfsPath> = vec![root];
     let mut visited = 0;
     while let Some(dir) = queue.pop() {
@@ -61,11 +70,11 @@ async fn main() {
         };
         for e in list {
             match e.meta.kind {
-                EntryKind::File if is_audio_file(&e.path) => {
+                EntryKind::File if is_video_probe_file(&e.path) => {
                     let head = vfs.read_range(&e.path, 0..16).await;
                     match head {
                         Ok(b) => println!(
-                            "音频文件 {} ({}B) 头 16 字节: {:02x?}",
+                            "视频文件 {} ({}B) 头 16 字节: {:02x?}",
                             e.path.as_str(),
                             e.meta.size,
                             &b[..]

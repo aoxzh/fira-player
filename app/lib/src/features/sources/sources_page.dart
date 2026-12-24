@@ -30,17 +30,26 @@ class _SourcesPageState extends ConsumerState<SourcesPage> {
   final Set<int> _scanningIds = {};
 
   Future<void> _addLocalFolder() async {
+    final isZh = Localizations.localeOf(context).languageCode.startsWith('zh');
     // LocalVfs 需要真实文件系统目录路径，暂保留 getDirectoryPath（与 moonmusic 一致）。
     // ignore: deprecated_member_use
     final folder = await FilePicker.getDirectoryPath();
     if (folder == null || folder.trim().isEmpty) return;
     final name = folder.split(RegExp(r'[/\\]')).where((s) => s.isNotEmpty).last;
-    final id = await ref
-        .read(firaCoreProvider)
-        .addSource(kind: 'local', name: name, address: folder);
-    ref.read(libraryRefreshTickProvider.notifier).bump();
-    if (id != null) {
-      await _scanSource(id);
+    try {
+      final id = await ref
+          .read(firaCoreProvider)
+          .addSource(kind: 'local', name: name, address: folder);
+      ref.read(libraryRefreshTickProvider.notifier).bump();
+      if (id != null && mounted) {
+        await _scanSource(id);
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(isZh ? '添加目录失败：$e' : 'Failed to add folder: $e')),
+        );
+      }
     }
   }
 
@@ -70,20 +79,22 @@ class _SourcesPageState extends ConsumerState<SourcesPage> {
           .scanSource(sourceId);
       ref.read(libraryRefreshTickProvider.notifier).bump();
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              isZh
+        final msg = (added == 0 && updated == 0)
+            ? (isZh
+                  ? '扫描完成：未发现新视频（请检查共享名、子目录或权限）'
+                  : 'Scan complete: 0 new videos found (check share, subfolder, or permissions)')
+            : (isZh
                   ? '扫描完成：新增 $added，更新 $updated'
-                  : 'Scan complete: +$added / ~$updated',
-            ),
-          ),
-        );
+                  : 'Scan complete: +$added / ~$updated');
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
       }
-      if (mounted && ref.read(autoEnrichAfterScanProvider)) {
+      if (mounted &&
+          (added > 0 || updated > 0) &&
+          ref.read(autoEnrichAfterScanProvider)) {
         await _runAutoEnrich();
       }
     } catch (e) {
+      ref.read(libraryRefreshTickProvider.notifier).bump();
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
@@ -134,18 +145,14 @@ class _SourcesPageState extends ConsumerState<SourcesPage> {
     );
     if (savedId == null || !mounted) return;
     ref.read(libraryRefreshTickProvider.notifier).bump();
-    if (existing == null) {
-      await _scanSource(savedId);
-    }
+    await _scanSource(savedId);
   }
 
   Future<void> _openServerDialog({FiraSource? existing}) async {
     final savedId = await showServerSourceDialog(context, existing: existing);
     if (savedId == null || !mounted) return;
     ref.read(libraryRefreshTickProvider.notifier).bump();
-    if (existing == null) {
-      await _scanSource(savedId);
-    }
+    await _scanSource(savedId);
   }
 
   @override
@@ -157,6 +164,10 @@ class _SourcesPageState extends ConsumerState<SourcesPage> {
         ? FiraSpacing.pageGutterDesktop
         : FiraSpacing.pageGutter;
     final sourcesAsync = ref.watch(sourcesProvider);
+    final coreStatus = ref.watch(firaCoreStatusProvider).asData?.value;
+    final coreUnavailableErr = (coreStatus != null && !coreStatus.$1)
+        ? (coreStatus.$2 ?? 'Native bridge unavailable')
+        : null;
 
     return ListView(
       padding: EdgeInsets.fromLTRB(
@@ -166,6 +177,28 @@ class _SourcesPageState extends ConsumerState<SourcesPage> {
         FiraSpacing.xxl,
       ),
       children: [
+        if (coreUnavailableErr != null)
+          Card(
+            key: const Key('sources_core_unavailable_banner'),
+            margin: const EdgeInsets.only(bottom: FiraSpacing.md),
+            child: ListTile(
+              leading: Icon(Icons.error_outline_rounded, color: colors.danger),
+              title: Text(
+                isZh
+                    ? '原生媒体引擎未加载，无法添加或扫描 NAS 源'
+                    : 'Native media core unavailable — cannot add or scan NAS sources',
+                style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                  color: colors.danger,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+              subtitle: Text(
+                coreUnavailableErr,
+                maxLines: 3,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+          ),
         Wrap(
           spacing: FiraSpacing.sm,
           runSpacing: FiraSpacing.sm,
@@ -315,10 +348,25 @@ class _SourcesPageState extends ConsumerState<SourcesPage> {
                           ],
                         ],
                       ),
-                      subtitle: Text(
-                        src.addresses.join(' · '),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
+                      subtitle: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            src.addresses.join(' · '),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                          if (src.lastScanError != null &&
+                              src.lastScanError!.trim().isNotEmpty)
+                            Text(
+                              '${isZh ? '上次扫描出错' : 'Last scan error'}: ${src.lastScanError!.trim()}',
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: Theme.of(context).textTheme.bodySmall
+                                  ?.copyWith(color: colors.danger),
+                            ),
+                        ],
                       ),
                       trailing: Row(
                         mainAxisSize: MainAxisSize.min,

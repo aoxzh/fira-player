@@ -5,6 +5,7 @@
 
 import 'dart:async';
 
+import 'package:flutter/gestures.dart' show PointerDeviceKind;
 import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
@@ -31,6 +32,20 @@ import '../layout/window_size.dart';
 import '../platform/file_drop.dart';
 import '../theme/theme.dart';
 import '../widgets/fira_mascot.dart';
+
+/// 桌面端友好滚动行为：允许 Windows/macOS/Linux 鼠标左键拖拽横向滚动影院海报货架。
+class FiraDesktopScrollBehavior extends MaterialScrollBehavior {
+  const FiraDesktopScrollBehavior();
+
+  @override
+  Set<PointerDeviceKind> get dragDevices => const {
+    PointerDeviceKind.touch,
+    PointerDeviceKind.mouse,
+    PointerDeviceKind.trackpad,
+    PointerDeviceKind.stylus,
+    PointerDeviceKind.unknown,
+  };
+}
 
 class FiraAppShell extends ConsumerStatefulWidget {
   const FiraAppShell({super.key});
@@ -161,9 +176,12 @@ class _FiraAppShellState extends ConsumerState<FiraAppShell> {
         const SingleActivator(LogicalKeyboardKey.keyK, meta: true): () =>
             showCommandPalette(context, onNavigateTab: _goTo),
       },
-      child: Focus(
-        autofocus: false,
-        child: ConnectPairingHost(child: _buildShell(context)),
+      child: ScrollConfiguration(
+        behavior: const FiraDesktopScrollBehavior(),
+        child: Focus(
+          autofocus: false,
+          child: ConnectPairingHost(child: _buildShell(context)),
+        ),
       ),
     );
   }

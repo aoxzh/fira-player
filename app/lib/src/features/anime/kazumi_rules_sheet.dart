@@ -195,11 +195,17 @@ class _KazumiRulesSheetState extends ConsumerState<KazumiRulesSheet> {
                                 final items = await ref
                                     .read(kazumiEngineProvider)
                                     .search(rule, queryCtrl.text);
-                                setDialogState(() => results = items);
+                                if (ctx.mounted) {
+                                  setDialogState(() => results = items);
+                                }
                               } catch (e) {
-                                setDialogState(() => error = '$e');
+                                if (ctx.mounted) {
+                                  setDialogState(() => error = '$e');
+                                }
                               } finally {
-                                setDialogState(() => running = false);
+                                if (ctx.mounted) {
+                                  setDialogState(() => running = false);
+                                }
                               }
                             },
                       child: Text(l10n.pluginsInvokeRun),

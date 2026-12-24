@@ -8,6 +8,74 @@ import '../../l10n/generated/app_localizations.dart';
 import '../../theme/theme.dart';
 import 'remote_folder_picker.dart';
 
+/// 解析用户在「主机」与「共享 / 导出」输入框中的各种写法（Windows UNC `\\nas\Movies\Sub`、
+/// `nas\Movies`、粘贴的 `smb://nas/Movies/Sub`、`//nas/Movies`、NFS `nas:/volume1/video` 等），
+/// 归一化为 `(base: 'smb://host', share: 'Movies', extraPath: 'Sub')`，避免生成 `smb://\\nas\...` 非法地址。
+({String base, String share, String extraPath}) parseNetworkHostInput(
+  String kind,
+  String rawHost,
+  String rawShare,
+) {
+  List<String> segs(String s) => s
+      .split(RegExp(r'[\\/]'))
+      .map((e) => e.trim())
+      .where((e) => e.isNotEmpty && e != '.')
+      .toList();
+
+  var host = rawHost.trim();
+  final scheme = switch (kind) {
+    'smb' => 'smb',
+    'nfs' => 'nfs',
+    _ => kind,
+  };
+  if (kind != 'smb' && kind != 'nfs') {
+    return (base: host, share: rawShare.trim(), extraPath: '');
+  }
+
+  // 粘贴的 nfs 经典写法 `host:/export/path`
+  if (kind == 'nfs' && !host.contains('://')) {
+    final m = RegExp(r'^([^/\\:]+(?::\d+)?):(/.*)$').firstMatch(host);
+    if (m != null) {
+      final export = rawShare.trim().isNotEmpty ? rawShare.trim() : m.group(2)!;
+      return (base: 'nfs://${m.group(1)}', share: export, extraPath: '');
+    }
+  }
+
+  var hostPart = host;
+  var pathPart = <String>[];
+  final schemeIdx = host.indexOf('://');
+  if (schemeIdx >= 0) {
+    final rest = host.substring(schemeIdx + 3).replaceAll('\\', '/');
+    final slash = rest.indexOf('/');
+    hostPart = slash >= 0 ? rest.substring(0, slash) : rest;
+    pathPart = slash >= 0 ? segs(rest.substring(slash)) : <String>[];
+  } else {
+    final parts = segs(host);
+    hostPart = parts.isNotEmpty ? parts.first : '';
+    pathPart = parts.length > 1 ? parts.sublist(1) : <String>[];
+  }
+
+  if (kind == 'nfs') {
+    final shareRaw = rawShare.trim();
+    final export = shareRaw.isNotEmpty
+        ? (shareRaw.startsWith('/') ? shareRaw : '/$shareRaw')
+        : (pathPart.isEmpty ? '' : '/${pathPart.join('/')}');
+    return (base: hostPart.isEmpty ? '' : '$scheme://$hostPart', share: export, extraPath: '');
+  }
+
+  final shareSegs = segs(rawShare);
+  final all = shareSegs.isNotEmpty ? shareSegs : pathPart;
+  final share = all.isNotEmpty ? all.first : '';
+  final extra = [
+    if (shareSegs.isNotEmpty) ...shareSegs.skip(1) else ...pathPart.skip(1),
+  ].join('/');
+  return (
+    base: hostPart.isEmpty ? '' : '$scheme://$hostPart',
+    share: share,
+    extraPath: extra,
+  );
+}
+
 /// 弹窗结果：保存成功返回源 ID，取消返回 `null`。
 Future<int?> showNetworkSourceDialog(
   BuildContext context, {
@@ -144,13 +212,25 @@ class _NetworkSourceDialogState extends ConsumerState<_NetworkSourceDialog> {
     super.dispose();
   }
 
+  ({String base, String share, String extraPath}) get _parsedHost =>
+      parseNetworkHostInput(_kind, _hostCtrl.text, _shareCtrl.text);
+
+  /// 实际生效的子目录：优先用户填写的根目录，其次是 UNC / URL 中共享后面的路径。
+  String get _effectiveRootPath {
+    final typed = normalizeRemotePath(_rootPathCtrl.text);
+    if (typed.isNotEmpty) return typed;
+    return normalizeRemotePath(_parsedHost.extraPath);
+  }
+
+  String get _effectiveShare =>
+      (_kind == 'smb' || _kind == 'nfs') ? _parsedHost.share : _shareCtrl.text.trim();
+
   String _hostOnlyUrl() {
     final raw = _hostCtrl.text.trim();
     if (raw.isEmpty) return '';
+    if (_kind == 'smb' || _kind == 'nfs') return _parsedHost.base;
     if (raw.contains('://')) return raw;
     return switch (_kind) {
-      'smb' => 'smb://$raw',
-      'nfs' => 'nfs://$raw',
       'sftp' => 'sftp://$raw',
       'webdav' || 'openlist' => 'http://$raw',
       _ => raw,
@@ -161,20 +241,14 @@ class _NetworkSourceDialogState extends ConsumerState<_NetworkSourceDialog> {
     final rawHost = _hostCtrl.text.trim();
     if (rawHost.isEmpty) return '';
     if (_kind == 'smb') {
-      final share = _shareCtrl.text.trim().replaceAll(RegExp(r'^/+|/+$'), '');
-      final base = rawHost.contains('://')
-          ? rawHost.replaceAll(RegExp(r'/+$'), '')
-          : 'smb://$rawHost';
-      return share.isEmpty ? base : '$base/$share';
+      final p = _parsedHost;
+      if (p.base.isEmpty) return '';
+      return p.share.isEmpty ? p.base : '${p.base}/${p.share}';
     }
     if (_kind == 'nfs') {
-      final exportPath = _shareCtrl.text.trim();
-      final base = rawHost.contains('://')
-          ? rawHost.replaceAll(RegExp(r'/+$'), '')
-          : 'nfs://$rawHost';
-      if (exportPath.isEmpty) return base;
-      final norm = exportPath.startsWith('/') ? exportPath : '/$exportPath';
-      return '$base$norm';
+      final p = _parsedHost;
+      if (p.base.isEmpty) return '';
+      return '${p.base}${p.share}';
     }
     if (_kind == 'sftp' && !rawHost.contains('://')) {
       return 'sftp://$rawHost';
@@ -255,7 +329,7 @@ class _NetworkSourceDialogState extends ConsumerState<_NetworkSourceDialog> {
     final addr = _fullAddress();
     if (addr.isEmpty ||
         ((_kind == 'smb' || _kind == 'nfs') &&
-            _shareCtrl.text.trim().isEmpty)) {
+            _effectiveShare.isEmpty)) {
       setState(() {
         _statusOk = false;
         _statusMessage = isZh
@@ -266,7 +340,7 @@ class _NetworkSourceDialogState extends ConsumerState<_NetworkSourceDialog> {
     }
     final picked = await showRemoteFolderPicker(
       context,
-      initialPath: _rootPathCtrl.text,
+      initialPath: _effectiveRootPath,
       load: (path) => ref
           .read(firaCoreProvider)
           .browseSource(
@@ -303,7 +377,7 @@ class _NetworkSourceDialogState extends ConsumerState<_NetworkSourceDialog> {
           .testSource(
             kind: _kind,
             address: addr,
-            rootPath: normalizeRemotePath(_rootPathCtrl.text),
+            rootPath: _effectiveRootPath,
             username: _effectiveUsername,
             password: _effectivePassword,
             credentialRef: _effectiveCredRef,
@@ -334,7 +408,7 @@ class _NetworkSourceDialogState extends ConsumerState<_NetworkSourceDialog> {
       });
       return;
     }
-    if ((_kind == 'smb' || _kind == 'nfs') && _shareCtrl.text.trim().isEmpty) {
+    if ((_kind == 'smb' || _kind == 'nfs') && _effectiveShare.isEmpty) {
       setState(() {
         _statusOk = false;
         _statusMessage = isZh
@@ -347,11 +421,11 @@ class _NetworkSourceDialogState extends ConsumerState<_NetworkSourceDialog> {
     try {
       final core = ref.read(firaCoreProvider);
       final name = _nameCtrl.text.trim().isEmpty
-          ? (_shareCtrl.text.trim().isNotEmpty
-                ? '${_hostCtrl.text.trim()} / ${_shareCtrl.text.trim()}'
+          ? (_effectiveShare.isNotEmpty
+                ? '${Uri.tryParse(_hostOnlyUrl())?.host ?? _hostCtrl.text.trim()} / $_effectiveShare'
                 : addr)
           : _nameCtrl.text.trim();
-      final rootPath = normalizeRemotePath(_rootPathCtrl.text);
+      final rootPath = _effectiveRootPath;
       final backups = _backupAddrCtrl.text
           .split('\n')
           .map((e) => e.trim())

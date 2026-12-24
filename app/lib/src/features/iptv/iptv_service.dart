@@ -39,7 +39,7 @@ Future<String> defaultIptvHttpFetch(
     }
     const maxBytes = 24 * 1024 * 1024;
     final bytes = <int>[];
-    await for (final chunk in resp) {
+    await for (final chunk in resp.timeout(const Duration(seconds: 30))) {
       bytes.addAll(chunk);
       if (bytes.length > maxBytes) {
         throw const FormatException('IPTV/EPG payload exceeds 24 MiB limit.');
@@ -62,12 +62,15 @@ bool isValidIptvHttpUrl(String raw) {
       uri.host.isNotEmpty;
 }
 
-final _attrPattern = RegExp(r'([a-zA-Z0-9_-]+)\s*=\s*"([^"]*)"');
+final _attrPattern = RegExp(
+  r'''([a-zA-Z0-9_-]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"',]+))''',
+);
 
 Map<String, String> _parseAttributes(String raw) {
   final out = <String, String>{};
   for (final m in _attrPattern.allMatches(raw)) {
-    out[m.group(1)!.toLowerCase()] = m.group(2)!.trim();
+    final value = m.group(2) ?? m.group(3) ?? m.group(4) ?? '';
+    out[m.group(1)!.toLowerCase()] = value.trim();
   }
   return out;
 }
@@ -91,7 +94,11 @@ ParsedIptvM3u parseIptvM3u(
   String content, {
   String playlistId = 'default',
 }) {
-  final lines = content.replaceAll('\r\n', '\n').replaceAll('\r', '\n').split('\n');
+  final normalized = content.startsWith('\uFEFF') ? content.substring(1) : content;
+  final lines = normalized
+      .replaceAll('\r\n', '\n')
+      .replaceAll('\r', '\n')
+      .split('\n');
   String? discoveredEpgUrl;
   final channels = <IptvChannel>[];
 
@@ -447,7 +454,15 @@ class IptvController extends Notifier<IptvState> {
     bool autoFetchEpg = true,
   }) async {
     final trimmedName = name.trim().isEmpty ? 'My IPTV' : name.trim();
-    final id = 'pl_${DateTime.now().microsecondsSinceEpoch}';
+    // Re-importing / re-syncing the same source URL replaces the playlist in
+    // place (stable id keeps favorites) instead of duplicating every channel.
+    final cleanSource = sourceUrl?.trim();
+    final existingIdx = (cleanSource == null || cleanSource.isEmpty)
+        ? -1
+        : state.playlists.indexWhere((p) => p.sourceUrl == cleanSource);
+    final id = existingIdx >= 0
+        ? state.playlists[existingIdx].id
+        : 'pl_${DateTime.now().microsecondsSinceEpoch}';
     final parsed = content.length >= 4096
         ? await Isolate.run(() => parseIptvM3u(content, playlistId: id))
         : parseIptvM3u(content, playlistId: id);
@@ -463,11 +478,16 @@ class IptvController extends Notifier<IptvState> {
       id: id,
       name: trimmedName,
       channels: parsed.channels,
-      sourceUrl: sourceUrl,
+      sourceUrl: cleanSource,
       epgUrl: resolvedEpg,
       updatedAtMs: DateTime.now().millisecondsSinceEpoch,
     );
-    final updated = [...state.playlists, record];
+    final updated = existingIdx >= 0
+        ? [
+            for (var i = 0; i < state.playlists.length; i++)
+              i == existingIdx ? record : state.playlists[i],
+          ]
+        : [...state.playlists, record];
     state = state.copyWith(playlists: updated);
     await ref
         .read(iptvStoreProvider)
@@ -537,33 +557,44 @@ class IptvController extends Notifier<IptvState> {
         if (p.epgUrl != null && isValidIptvHttpUrl(p.epgUrl!)) p.epgUrl!,
     };
     if (urls.isEmpty) return 0;
-    state = state.copyWith(isRefreshingEpg: true);
+    state = state.copyWith(isRefreshingEpg: true, epgError: '');
+    final failures = <String>[];
     try {
       final fetcher = ref.read(iptvHttpFetcherProvider);
       final mergedPrograms = <String, List<IptvEpgProgram>>{};
       final mergedNames = <String, String>{};
       for (final url in urls) {
-        final xml = await fetcher(url);
-        final parsed = xml.length >= 4096
-            ? await Isolate.run(() => parseXmltvEpg(xml))
-            : parseXmltvEpg(xml);
-        parsed.programsByChannel.forEach((k, v) {
-          mergedPrograms.putIfAbsent(k, () => <IptvEpgProgram>[]).addAll(v);
-        });
-        mergedNames.addAll(parsed.displayNameToChannelId);
+        // A slow/dead EPG URL must never throw out of the page or block others.
+        try {
+          final xml = await fetcher(url).timeout(const Duration(seconds: 45));
+          final parsed = xml.length >= 4096
+              ? await Isolate.run(() => parseXmltvEpg(xml))
+              : parseXmltvEpg(xml);
+          parsed.programsByChannel.forEach((k, v) {
+            mergedPrograms.putIfAbsent(k, () => <IptvEpgProgram>[]).addAll(v);
+          });
+          mergedNames.addAll(parsed.displayNameToChannelId);
+        } catch (e) {
+          failures.add('${Uri.tryParse(url)?.host ?? url}: $e');
+        }
       }
       for (final list in mergedPrograms.values) {
         list.sort((a, b) => a.start.compareTo(b.start));
       }
-      state = state.copyWith(
-        epg: IptvEpgSchedule(
-          programsByChannel: mergedPrograms,
-          displayNameToChannelId: mergedNames,
-        ),
-      );
+      if (mergedPrograms.isNotEmpty) {
+        state = state.copyWith(
+          epg: IptvEpgSchedule(
+            programsByChannel: mergedPrograms,
+            displayNameToChannelId: mergedNames,
+          ),
+        );
+      }
       return mergedPrograms.length;
     } finally {
-      state = state.copyWith(isRefreshingEpg: false);
+      state = state.copyWith(
+        isRefreshingEpg: false,
+        epgError: failures.isEmpty ? '' : failures.join('\n'),
+      );
     }
   }
 }

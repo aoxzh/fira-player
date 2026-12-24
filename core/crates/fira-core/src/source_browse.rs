@@ -14,7 +14,7 @@ use std::collections::HashSet;
 /// 远端目录浏览支持的视频文件扩展名（小写）。
 pub const BROWSE_VIDEO_EXTENSIONS: &[&str] = &[
     "mkv", "mp4", "mov", "avi", "webm", "ts", "m2ts", "flv", "wmv", "m4v", "mpg", "mpeg", "rmvb",
-    "iso",
+    "strm", "iso",
 ];
 
 /// NAS 与操作系统保留目录（在浏览媒体文件夹时自动隐藏）。

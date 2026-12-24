@@ -251,6 +251,16 @@ class _MediaDetailPageState extends ConsumerState<MediaDetailPage> {
           builder: (_) => VideoPlayerPage(target: target, queue: queue),
         ),
       );
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              _isZh(context) ? '无法解析播放地址：$e' : 'Failed to resolve playback: $e',
+            ),
+          ),
+        );
+      }
     } finally {
       if (mounted) setState(() => _resolvingPlayback = false);
     }

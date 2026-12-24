@@ -1622,26 +1622,62 @@ class FiraLocalCommand {
       );
 }
 
+/// 原生核心不可用（`fira_bridge` 动态库缺失或 `initCore` 失败）时抛出，绝不再静默返回空结果。
+class FiraCoreUnavailableException implements Exception {
+  const FiraCoreUnavailableException(this.reason);
+  final String reason;
+
+  @override
+  String toString() => 'Fira core unavailable: $reason';
+}
+
 /// Fira 核心门面。
 class FiraCoreService {
-  bool _initialized = false;
+  FiraCoreService({this.nativeInitializer});
+
+  final Future<int> Function()? nativeInitializer;
+  Future<void>? _initFuture;
   bool _nativeAvailable = false;
+  String? _initError;
   int? _proxyPort;
 
   bool get nativeAvailable => _nativeAvailable;
+  bool get isInitialized => _initFuture != null;
+  String? get initError => _initError;
   int? get proxyPort => _proxyPort;
 
-  Future<void> ensureInitialized() async {
-    if (_initialized) return;
-    _initialized = true;
+  /// 幂等初始化：所有并发调用方共享同一个初始化 Future，
+  /// 修复启动时首页 / 片库 / 媒体源并发请求在初始化完成前拿到空列表并永久缓存的竞态；
+  /// 若首次初始化因瞬时锁文件等原因失败，清除 `_initFuture` 允许后续操作自动重试。
+  Future<void> ensureInitialized() {
+    if (_nativeAvailable) return Future<void>.value();
+    return _initFuture ??= _doInitialize();
+  }
+
+  Future<void> _doInitialize() async {
     try {
-      await RustLib.init();
-      final dir = await getApplicationSupportDirectory();
-      _proxyPort = await rust_api.initCore(dataDir: dir.path);
+      if (nativeInitializer != null) {
+        _proxyPort = await nativeInitializer!();
+      } else {
+        await RustLib.init();
+        final dir = await getApplicationSupportDirectory();
+        _proxyPort = await rust_api.initCore(dataDir: dir.path);
+      }
       _nativeAvailable = true;
+      _initError = null;
     } catch (e) {
       debugPrint('FiraCore native bridge unavailable (fallback mode): $e');
       _nativeAvailable = false;
+      _initError = '$e';
+      _initFuture = null;
+    }
+  }
+
+  /// 写操作前确保原生核心可用，否则抛出可读错误（而不是静默返回 null / 0）。
+  Future<void> _requireNative() async {
+    await ensureInitialized();
+    if (!_nativeAvailable) {
+      throw FiraCoreUnavailableException(_initError ?? 'native bridge not loaded');
     }
   }
 
@@ -1662,8 +1698,7 @@ class FiraCoreService {
     String? password,
     String? credentialRef,
   }) async {
-    await ensureInitialized();
-    if (!_nativeAvailable) return null;
+    await _requireNative();
     String? credRef = credentialRef;
     if ((credRef == null || credRef.isEmpty) &&
         password != null &&
@@ -1706,8 +1741,7 @@ class FiraCoreService {
     String? newPassword,
     bool clearPassword = false,
   }) async {
-    await ensureInitialized();
-    if (!_nativeAvailable) return;
+    await _requireNative();
     String? credRef = existingCredentialRef;
     if (clearPassword) {
       if (credRef != null && credRef.isNotEmpty) {
@@ -1913,8 +1947,7 @@ class FiraCoreService {
     int sourceId, {
     bool probeHeaders = true,
   }) async {
-    await ensureInitialized();
-    if (!_nativeAvailable) return (0, 0);
+    await _requireNative();
     final stats = await rust_api.scanSource(
       sourceId: sourceId,
       probeHeaders: probeHeaders,
@@ -2841,6 +2874,15 @@ class FiraCoreService {
 }
 
 final firaCoreProvider = Provider<FiraCoreService>((ref) => FiraCoreService());
+
+/// 原生核心初始化状态（用于在媒体源页等位置明确提示核心未加载的原因）。
+final firaCoreStatusProvider = FutureProvider<(bool available, String? error)>((
+  ref,
+) async {
+  final core = ref.read(firaCoreProvider);
+  await core.ensureInitialized();
+  return (core.nativeAvailable, core.initError);
+});
 
 /// 刷新信号：扫库、增删源或保存进度后自增触发海报墙刷新。
 final libraryRefreshTickProvider =

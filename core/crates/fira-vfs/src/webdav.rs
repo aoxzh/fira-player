@@ -40,6 +40,9 @@ const PROPFIND_BODY: &str = r#"<?xml version="1.0" encoding="utf-8"?>
 /// 单次 PROPFIND 最多接受多少个条目（防御性上限，避免被超大目录拖死）。
 const MAX_ENTRIES: usize = 200_000;
 
+/// 手动跟随 HTTP 跳转的最大次数。
+const MAX_REDIRECTS: usize = 8;
+
 /// 路径分段编码集合：`/` 分段后每段只放行 RFC 3986 unreserved 字符。
 const PATH_SEGMENT: &AsciiSet = &NON_ALPHANUMERIC
     .remove(b'-')
@@ -87,8 +90,13 @@ impl WebDavVfs {
     /// 构造是同步且不发网络请求的：能力、路径解析都在本地完成。
     pub fn new(base_url: &str, password: Option<String>) -> Result<Self> {
         let parsed = parse_base_url(base_url)?;
+        // 必须关闭 reqwest 自动跳转：它在 301/302/303 上会把 PROPFIND 改成 GET，
+        // 导致 Apache / nginx / 群晖对「目录不带结尾 `/`」的 301 跳转后拿到 HTML 而非 multistatus，
+        // 子目录全部列不出来（「加了 NAS 资源也不出现」的根因之一）。跳转由 [`Self::send`] 手动跟随并保留方法。
         let client = reqwest::Client::builder()
-            .user_agent(concat!("lekis/", env!("CARGO_PKG_VERSION")))
+            .user_agent(concat!("FiraPlayer/", env!("CARGO_PKG_VERSION")))
+            .redirect(reqwest::redirect::Policy::none())
+            .connect_timeout(std::time::Duration::from_secs(10))
             .build()
             .map_err(|e| FiraError::internal(format!("webdav: 创建 HTTP 客户端失败: {e}")))?;
         // 钥匙串里取来的密码也算"有凭据"：地址里不带 userinfo 时同样要发 Basic 认证。
@@ -115,16 +123,74 @@ impl WebDavVfs {
 
     /// 发一个请求，必要时自动补认证头；收到 `401 + Digest` 挑战时切换成 Digest 再试一次。
     ///
-    /// `build` 可能被调用两次，所以必须是 `Fn`（每次返回新的 builder）。
+    /// 手动跟随 301/302/303/307/308 跳转并**保留原始方法**（PROPFIND 不会被改成 GET）；
+    /// 跨源跳转（如 Alist 302 到网盘 CDN 直链）时不再携带认证头。
+    ///
+    /// `build` 可能被调用多次，每次传入当前要请求的 URL。
     async fn send<F>(&self, method: &str, url: &str, build: F) -> Result<Response>
     where
-        F: Fn() -> RequestBuilder,
+        F: Fn(&str) -> RequestBuilder,
     {
-        let challenge = self.digest.lock().await.clone();
-        let rb = self.apply_auth(build(), challenge.as_ref(), method, url);
+        let mut current = url.to_string();
+        for _ in 0..=MAX_REDIRECTS {
+            let resp = self.send_once(method, &current, &build).await?;
+            let status = resp.status();
+            if !matches!(status.as_u16(), 301 | 302 | 303 | 307 | 308) {
+                return Ok(resp);
+            }
+            let Some(location) = resp
+                .headers()
+                .get(reqwest::header::LOCATION)
+                .and_then(|v| v.to_str().ok())
+                .map(str::to_string)
+            else {
+                return Ok(resp);
+            };
+            let next = url::Url::parse(&current)
+                .and_then(|base| base.join(&location))
+                .map_err(|e| {
+                    FiraError::new(ErrorCode::Network, format!("webdav: 跳转地址不合法: {e}"))
+                })?;
+            tracing::debug!(target: "vfs::webdav", status = status.as_u16(), method, "跟随 WebDAV 跳转");
+            current = next.to_string();
+        }
+        Err(FiraError::new(ErrorCode::Network, "webdav: 跳转次数过多"))
+    }
+
+    /// 目标 URL 是否和源根同源（scheme + host + port），同源才发送凭据。
+    fn same_origin(&self, url: &str) -> bool {
+        match (url::Url::parse(&self.base_url), url::Url::parse(url)) {
+            (Ok(a), Ok(b)) => {
+                a.scheme() == b.scheme()
+                    && a.host_str() == b.host_str()
+                    && a.port_or_known_default() == b.port_or_known_default()
+            }
+            _ => false,
+        }
+    }
+
+    /// 发一次（不跟随跳转的）请求，处理 Basic / Digest 认证。
+    async fn send_once<F>(&self, method: &str, url: &str, build: &F) -> Result<Response>
+    where
+        F: Fn(&str) -> RequestBuilder,
+    {
+        let with_auth = self.same_origin(url);
+        let challenge = if with_auth {
+            self.digest.lock().await.clone()
+        } else {
+            None
+        };
+        let rb = if with_auth {
+            self.apply_auth(build(url), challenge.as_ref(), method, url)
+        } else {
+            build(url)
+        };
         let resp = rb.send().await.map_err(net_err)?;
 
-        if resp.status() != StatusCode::UNAUTHORIZED || !self.has_credentials || challenge.is_some()
+        if resp.status() != StatusCode::UNAUTHORIZED
+            || !with_auth
+            || !self.has_credentials
+            || challenge.is_some()
         {
             return Ok(resp);
         }
@@ -142,7 +208,7 @@ impl WebDavVfs {
             realm = %fresh.realm,
             "服务器要求 Digest 认证，重试请求"
         );
-        let rb = self.apply_auth(build(), Some(&fresh), method, url);
+        let rb = self.apply_auth(build(url), Some(&fresh), method, url);
         let resp = rb.send().await.map_err(net_err)?;
         if resp.status() != StatusCode::UNAUTHORIZED {
             *self.digest.lock().await = Some(fresh);
@@ -185,15 +251,26 @@ impl WebDavVfs {
         }
     }
 
-    /// 发一次 PROPFIND，返回解析后的条目（含自身条目，调用方自己筛）。
-    async fn propfind(&self, path: &VfsPath, depth: u8) -> Result<Vec<DavEntry>> {
-        let url = self.url_for(path);
+    /// 发一次 PROPFIND，返回解析后的条目（含自身条目，调用方自己筛）与最终响应 URL（跟随跳转后）。
+    ///
+    /// `as_collection = true` 时请求 URL 带结尾 `/`（RFC 4918 集合的规范地址），
+    /// 避免服务器先回 301 再跳转。
+    async fn propfind(
+        &self,
+        path: &VfsPath,
+        depth: u8,
+        as_collection: bool,
+    ) -> Result<(Vec<DavEntry>, String)> {
+        let mut url = self.url_for(path);
+        if as_collection && !url.ends_with('/') {
+            url.push('/');
+        }
         let method = extension_method("PROPFIND")?;
         let depth = depth.to_string();
         let resp = self
-            .send("PROPFIND", &url, || {
+            .send("PROPFIND", &url, |target| {
                 self.client
-                    .request(method.clone(), &url)
+                    .request(method.clone(), target)
                     .header("Depth", depth.clone())
                     .header("Content-Type", "application/xml; charset=utf-8")
                     .body(PROPFIND_BODY)
@@ -202,10 +279,11 @@ impl WebDavVfs {
         if !resp.status().is_success() {
             return Err(status_err(resp.status(), "PROPFIND"));
         }
+        let final_url = resp.url().to_string();
         let xml = resp.text().await.map_err(net_err)?;
         let entries = parse_propfind(&xml)?;
         self.note_mtime(&entries);
-        Ok(entries)
+        Ok((entries, final_url))
     }
 }
 
@@ -226,11 +304,13 @@ impl Vfs for WebDavVfs {
     }
 
     async fn list_dir(&self, dir: &VfsPath) -> Result<Vec<DirEntry>> {
-        let entries = self.propfind(dir, 1).await?;
+        let (entries, final_url) = self.propfind(dir, 1, true).await?;
         let mut out = Vec::with_capacity(entries.len());
         for entry in &entries {
             // Depth: 1 会把目录自己也算进来，跳过。
-            let Some(path) = href_to_path(&self.base_path, &entry.href) else {
+            let Some(path) = href_to_path(&self.base_path, &entry.href)
+                .or_else(|| href_to_child_path(&final_url, dir, &entry.href))
+            else {
                 tracing::debug!(target: "vfs::webdav", href = %entry.href, "跳过无法映射到源根的 href");
                 continue;
             };
@@ -249,7 +329,7 @@ impl Vfs for WebDavVfs {
     }
 
     async fn stat(&self, path: &VfsPath) -> Result<FileMeta> {
-        let entries = self.propfind(path, 0).await?;
+        let (entries, _) = self.propfind(path, 0, path.is_root()).await?;
         // Depth: 0 只应返回一个条目；挑第一个能对上号的。
         for entry in &entries {
             if let Some(found) = href_to_path(&self.base_path, &entry.href) {
@@ -276,9 +356,9 @@ impl Vfs for WebDavVfs {
         let method = Method::GET;
         let range_header = format!("bytes={}-{}", range.start, range.end - 1);
         let resp = self
-            .send("GET", &url, || {
+            .send("GET", &url, |target| {
                 self.client
-                    .request(method.clone(), &url)
+                    .request(method.clone(), target)
                     .header("Range", range_header.clone())
                     .header("Accept-Encoding", "identity")
             })
@@ -295,16 +375,16 @@ impl Vfs for WebDavVfs {
     }
 
     async fn write_atomic(&self, path: &VfsPath, data: Bytes) -> Result<()> {
-        let target = self.url_for(path);
+        let target_dest = self.url_for(path);
         let tmp_path = VfsPath::parse(&format!("{}.fira-tmp", path.as_str()))
             .ok_or_else(|| FiraError::invalid("webdav: 临时文件路径非法"))?;
         let tmp_url = self.url_for(&tmp_path);
 
         let put = Method::PUT;
         let resp = self
-            .send("PUT", &tmp_url, || {
+            .send("PUT", &tmp_url, |target| {
                 self.client
-                    .request(put.clone(), &tmp_url)
+                    .request(put.clone(), target)
                     .header("Content-Type", "application/octet-stream")
                     .body(data.clone())
             })
@@ -315,10 +395,10 @@ impl Vfs for WebDavVfs {
 
         let mv = extension_method("MOVE")?;
         let resp = self
-            .send("MOVE", &tmp_url, || {
+            .send("MOVE", &tmp_url, |target| {
                 self.client
-                    .request(mv.clone(), &tmp_url)
-                    .header("Destination", target.clone())
+                    .request(mv.clone(), target)
+                    .header("Destination", target_dest.clone())
                     .header("Overwrite", "T")
             })
             .await?;
@@ -328,8 +408,8 @@ impl Vfs for WebDavVfs {
         let err = status_err(resp.status(), "MOVE");
         // 尽力清理临时文件，失败也不覆盖原始错误。
         let cleanup = self
-            .send("DELETE", &tmp_url, || {
-                self.client.request(Method::DELETE, &tmp_url)
+            .send("DELETE", &tmp_url, |target| {
+                self.client.request(Method::DELETE, target)
             })
             .await;
         match cleanup {
@@ -349,8 +429,8 @@ impl Vfs for WebDavVfs {
         }
         let target = self.url_for(path);
         let resp = self
-            .send("DELETE", &target, || {
-                self.client.request(Method::DELETE, &target)
+            .send("DELETE", &target, |t| {
+                self.client.request(Method::DELETE, t)
             })
             .await?;
         if resp.status().is_success() || resp.status() == reqwest::StatusCode::NOT_FOUND {
@@ -370,7 +450,7 @@ impl Vfs for WebDavVfs {
             prefix = prefix.join(part);
             let url = self.url_for(&prefix);
             let resp = self
-                .send("MKCOL", &url, || self.client.request(mkcol.clone(), &url))
+                .send("MKCOL", &url, |t| self.client.request(mkcol.clone(), t))
                 .await?;
             let status = resp.status();
             // 201 新建；405 已存在（RFC 4918 允许两种语义，都当成功）。
@@ -668,6 +748,34 @@ fn href_to_path(base_path: &str, href: &str) -> Option<VfsPath> {
         return None;
     }
     VfsPath::parse(rest)
+}
+
+/// 当服务器把源根重定向到其他路径前缀（如 `/video` → `/webdav/video/`）或返回相对 href 时，
+/// 以本次 PROPFIND 的最终响应 URL 为基准，把 href 映射为 `dir` 下的子路径。
+fn href_to_child_path(final_url: &str, dir: &VfsPath, href: &str) -> Option<VfsPath> {
+    let mut base = url::Url::parse(final_url).ok()?;
+    if !base.path().ends_with('/') {
+        let p = format!("{}/", base.path());
+        base.set_path(&p);
+    }
+    let resolved = base.join(href.trim()).ok()?;
+    let base_dec = percent_decode_str(base.path()).decode_utf8().ok()?;
+    let href_dec = percent_decode_str(resolved.path()).decode_utf8().ok()?;
+    let base_trim = base_dec.trim_end_matches('/');
+    let href_trim = href_dec.trim_end_matches('/');
+    let rest = href_trim.strip_prefix(base_trim)?;
+    if rest.is_empty() {
+        return Some(dir.clone());
+    }
+    if !rest.starts_with('/') {
+        return None;
+    }
+    let rel = VfsPath::parse(rest)?;
+    if dir.is_root() {
+        Some(rel)
+    } else {
+        VfsPath::parse(&format!("{}/{}", dir.as_str(), rel.as_str()))
+    }
 }
 
 /// Digest 认证要用请求行里的 `uri`（path + query）。
@@ -982,6 +1090,28 @@ mod tests {
         assert!(href_to_path("/dav", "/davos/x.mp3").is_none());
         assert!(href_to_path("/dav", "/other/x.mp3").is_none());
         assert!(href_to_path("/dav", "").is_none());
+    }
+
+    #[test]
+    fn href_child_mapping_handles_redirected_prefix_and_relative_hrefs() {
+        let dir = VfsPath::parse("Movies").expect("dir");
+        // 源根 /video 被重定向到 /webdav/video/，href 使用新前缀
+        let final_url = "http://nas.example.invalid:5005/webdav/video/Movies/";
+        let child = href_to_child_path(
+            final_url,
+            &dir,
+            "/webdav/video/Movies/%E7%9B%97%E6%A2%A6%E7%A9%BA%E9%97%B4%20(2010)/",
+        )
+        .expect("child");
+        assert_eq!(child.as_str(), "Movies/盗梦空间 (2010)");
+        // 相对 href
+        let rel = href_to_child_path(final_url, &dir, "Inception.2010.MKV").expect("rel");
+        assert_eq!(rel.as_str(), "Movies/Inception.2010.MKV");
+        // 自身条目
+        let me = href_to_child_path(final_url, &dir, "/webdav/video/Movies").expect("self");
+        assert_eq!(me, dir);
+        // 不在本目录下
+        assert!(href_to_child_path(final_url, &dir, "/other/x.mkv").is_none());
     }
 
     #[test]

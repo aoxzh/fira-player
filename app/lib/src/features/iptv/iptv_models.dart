@@ -234,12 +234,16 @@ class IptvState {
     this.favoriteChannelIds = const {},
     this.epg = const IptvEpgSchedule(),
     this.isRefreshingEpg = false,
+    this.epgError = '',
   });
 
   final List<IptvPlaylistRecord> playlists;
   final Set<String> favoriteChannelIds;
   final IptvEpgSchedule epg;
   final bool isRefreshingEpg;
+
+  /// Last EPG refresh failure summary (empty when the last refresh succeeded).
+  final String epgError;
 
   List<IptvChannel> get allChannels => [
     for (final p in playlists) ...p.channels,
@@ -258,10 +262,12 @@ class IptvState {
     Set<String>? favoriteChannelIds,
     IptvEpgSchedule? epg,
     bool? isRefreshingEpg,
+    String? epgError,
   }) => IptvState(
     playlists: playlists ?? this.playlists,
     favoriteChannelIds: favoriteChannelIds ?? this.favoriteChannelIds,
     epg: epg ?? this.epg,
     isRefreshingEpg: isRefreshingEpg ?? this.isRefreshingEpg,
+    epgError: epgError ?? this.epgError,
   );
 }
