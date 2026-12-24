@@ -33,6 +33,7 @@ class WebViewSniffer(private val activity: Activity) {
     private var activeWebView: WebView? = null
     private var activeContainer: FrameLayout? = null
     private var timeoutRunnable: Runnable? = null
+    private var activeCancelCallback: (() -> Unit)? = null
 
     /** Captured stream metadata (also preserves the winning request's Referer/UA). */
     @Volatile
@@ -102,12 +103,19 @@ class WebViewSniffer(private val activity: Activity) {
       }
     } catch (_) {}
   }
+  function reportDirect(u) {
+    try {
+      if (typeof u === 'string' && u.indexOf('http') === 0 && window.FiraSnifferBridge) {
+        window.FiraSnifferBridge.onDirectM3u8Url(u, document.referrer || location.href);
+      }
+    } catch (_) {}
+  }
   function scanVideos() {
     try {
       var els = document.querySelectorAll('video, video source, source');
       for (var i = 0; i < els.length; i++) {
         var src = els[i].currentSrc || els[i].src || els[i].getAttribute('src') || '';
-        if (src) report(src);
+        if (src && src.indexOf('blob:') !== 0) report(src);
       }
     } catch (_) {}
   }
@@ -120,12 +128,49 @@ class WebViewSniffer(private val activity: Activity) {
       };
     }
   } catch (_) {}
+  // Kazumi BlobParser hook: inspect Response.prototype.text() for #EXTM3U playlists
+  // (catches obfuscated/extensionless HLS endpoints used by modern anime players).
+  try {
+    var origRespText = window.Response && window.Response.prototype.text;
+    if (origRespText) {
+      window.Response.prototype.text = function() {
+        var self = this;
+        return origRespText.call(this).then(function(text) {
+          try {
+            if (typeof text === 'string' && text.trim().indexOf('#EXTM3U') === 0 && self.url) {
+              reportDirect(self.url);
+            }
+          } catch (_) {}
+          return text;
+        });
+      };
+    }
+  } catch (_) {}
   try {
     var origOpen = XMLHttpRequest.prototype.open;
     XMLHttpRequest.prototype.open = function(method, url) {
-      try { report(String(url || '')); } catch (_) {}
+      try {
+        var targetUrl = String(url || '');
+        report(targetUrl);
+        this.addEventListener('load', function() {
+          try {
+            var content = this.responseText;
+            if (typeof content === 'string' && content.trim().indexOf('#EXTM3U') === 0) {
+              reportDirect(this.responseURL || targetUrl);
+            }
+          } catch (_) {}
+        });
+      } catch (_) {}
       return origOpen.apply(this, arguments);
     };
+  } catch (_) {}
+  try {
+    if (window.MutationObserver && document.documentElement) {
+      var obs = new MutationObserver(function() { scanVideos(); });
+      obs.observe(document.documentElement, {
+        childList: true, subtree: true, attributes: true, attributeFilter: ['src']
+      });
+    }
   } catch (_) {}
   scanVideos();
   setTimeout(scanVideos, 800);
@@ -186,12 +231,18 @@ class WebViewSniffer(private val activity: Activity) {
                 detectedReferer: String? = null,
             ) {
                 if (!completed.compareAndSet(false, true)) return
+                activeCancelCallback = null
                 if (!detectedReferer.isNullOrBlank()) {
                     lastSniffedReferer = detectedReferer
                 }
                 mainHandler.post {
-                    cancelInternal()
+                    cancelInternal(notifyPending = false)
                     onComplete(streamUrl, error)
+                }
+            }
+            activeCancelCallback = {
+                if (completed.compareAndSet(false, true)) {
+                    onComplete(null, "CANCELLED")
                 }
             }
 
@@ -235,6 +286,15 @@ class WebViewSniffer(private val activity: Activity) {
                             if (isCandidateMediaUrl(clean)) {
                                 finish(clean, null, pageReferer)
                             }
+                        }
+
+                        @JavascriptInterface
+                        fun onDirectM3u8Url(rawUrl: String?, pageReferer: String?) {
+                            val clean = rawUrl?.trim()?.replace("\\/", "/").orEmpty()
+                            if (clean.isEmpty()) return
+                            if (!clean.startsWith("http://") && !clean.startsWith("https://")) return
+                            if (adBlocker && isBlockedAdUrl(clean)) return
+                            finish(clean, null, pageReferer)
                         }
                     },
                     "FiraSnifferBridge",
@@ -307,7 +367,13 @@ class WebViewSniffer(private val activity: Activity) {
         mainHandler.post { cancelInternal() }
     }
 
-    private fun cancelInternal() {
+    private fun cancelInternal(notifyPending: Boolean = true) {
+        val pendingCancel = activeCancelCallback
+        activeCancelCallback = null
+        if (notifyPending) {
+            pendingCancel?.invoke()
+        }
+
         timeoutRunnable?.let { mainHandler.removeCallbacks(it) }
         timeoutRunnable = null
 

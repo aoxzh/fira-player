@@ -117,7 +117,7 @@ class BlurayDiscMenuData {
   }
 }
 
-/// Supported native `libmpv` `bd://` `discnav` commands.
+/// Supported native `libmpv` `bd://` / `dvd://` `discnav` commands.
 enum BlurayDiscNavCommand {
   up('up'),
   down('down'),
@@ -125,6 +125,7 @@ enum BlurayDiscNavCommand {
   right('right'),
   select('select'),
   menu('menu'),
+  popup('popup'),
   prev('prev');
 
   const BlurayDiscNavCommand(this.mpvArg);
@@ -151,7 +152,7 @@ abstract final class MpvDiscNavController {
   }
 }
 
-/// Opens the Blu-ray Disc Menu modal sheet from the video player OSD.
+/// Opens the Blu-ray / DVD Disc Menu modal sheet from the video player OSD.
 Future<void> showBlurayMenuModal(
   BuildContext context, {
   required Player player,
@@ -160,14 +161,16 @@ Future<void> showBlurayMenuModal(
   BlurayDiscMenuData? discMenu,
   ValueChanged<BlurayPlaylistItem>? onSelectPlaylist,
   ValueChanged<Duration>? onSeekChapter,
+  VoidCallback? onOpenInteractiveDiscMenu,
 }) {
-  final isNativeBd = uri.toLowerCase().startsWith('bd://');
+  final lower = uri.toLowerCase();
+  final isNativeDisc = lower.startsWith('bd://') || lower.startsWith('dvd://');
   final data =
       discMenu ??
       BlurayDiscMenuData(
         discTitle: fallbackTitle,
-        hasHdmvMenu: isNativeBd,
-        isNativeBdUri: isNativeBd,
+        hasHdmvMenu: isNativeDisc,
+        isNativeBdUri: isNativeDisc,
       );
   return showModalBottomSheet<void>(
     context: context,
@@ -189,12 +192,34 @@ Future<void> showBlurayMenuModal(
         onSeekChapter?.call(ch.start);
         Navigator.of(ctx).pop();
       },
+      onSelectAudioIndex: (idx) {
+        final realAudio = player.state.tracks.audio
+            .where((t) => t.id != 'auto' && t.id != 'no')
+            .toList(growable: false);
+        if (idx >= 0 && idx < realAudio.length) {
+          unawaited(player.setAudioTrack(realAudio[idx]));
+        }
+      },
+      onSelectSubtitleIndex: (idx) {
+        final realSubs = player.state.tracks.subtitle
+            .where((t) => t.id != 'auto' && t.id != 'no')
+            .toList(growable: false);
+        if (idx >= 0 && idx < realSubs.length) {
+          unawaited(player.setSubtitleTrack(realSubs[idx]));
+        }
+      },
       onDiscNav: (cmd) => unawaited(MpvDiscNavController.sendCommand(player, cmd)),
+      onOpenInteractiveDiscMenu: onOpenInteractiveDiscMenu == null
+          ? null
+          : () {
+              Navigator.of(ctx).pop();
+              onOpenInteractiveDiscMenu();
+            },
     ),
   );
 }
 
-/// Dual-mode Kodi-grade Blu-ray Disc Menu & Native `discnav` Remote overlay.
+/// Dual-mode Kodi-grade Blu-ray / DVD Disc Menu & Native `discnav` Remote overlay.
 class BlurayMenuOverlay extends StatefulWidget {
   const BlurayMenuOverlay({
     super.key,
@@ -206,6 +231,7 @@ class BlurayMenuOverlay extends StatefulWidget {
     this.onSelectAudioIndex,
     this.onSelectSubtitleIndex,
     this.onDiscNav,
+    this.onOpenInteractiveDiscMenu,
   });
 
   final BlurayDiscMenuData data;
@@ -216,6 +242,7 @@ class BlurayMenuOverlay extends StatefulWidget {
   final ValueChanged<int>? onSelectAudioIndex;
   final ValueChanged<int>? onSelectSubtitleIndex;
   final ValueChanged<BlurayDiscNavCommand>? onDiscNav;
+  final VoidCallback? onOpenInteractiveDiscMenu;
 
   @override
   State<BlurayMenuOverlay> createState() => _BlurayMenuOverlayState();
@@ -361,10 +388,30 @@ class _BlurayMenuOverlayState extends State<BlurayMenuOverlay> {
                       ),
                   ],
                 ),
+                if (widget.onOpenInteractiveDiscMenu != null) ...[
+                  const SizedBox(height: FiraSpacing.sm),
+                  SizedBox(
+                    width: double.infinity,
+                    child: FilledButton.tonalIcon(
+                      key: const Key('bluray_open_interactive_menu_btn'),
+                      onPressed: widget.onOpenInteractiveDiscMenu,
+                      icon: const Icon(Icons.mouse_rounded, size: 18),
+                      label: Text(
+                        zh
+                            ? '进入原盘交互式光盘菜单（鼠标点击 / 方向键导航 · Ctrl+M）'
+                            : 'Open Interactive Disc Menu (Mouse & Keyboard · Ctrl+M)',
+                      ),
+                    ),
+                  ),
+                ],
                 const SizedBox(height: FiraSpacing.md),
 
                 if (_mode == BlurayMenuMode.discNavRemote)
-                  _buildDiscNavRemote(zh, colors, textTheme)
+                  Flexible(
+                    child: SingleChildScrollView(
+                      child: _buildDiscNavRemote(zh, colors, textTheme),
+                    ),
+                  )
                 else ...[
                   // Mode A Tabs
                   SingleChildScrollView(
@@ -624,13 +671,21 @@ class _BlurayMenuOverlayState extends State<BlurayMenuOverlay> {
           ),
           const SizedBox(height: FiraSpacing.lg),
           Wrap(
-            spacing: FiraSpacing.md,
+            spacing: FiraSpacing.sm,
+            runSpacing: FiraSpacing.xs,
+            alignment: WrapAlignment.center,
             children: [
               OutlinedButton.icon(
                 key: const Key('discnav_menu'),
                 onPressed: () => _dispatchNav(BlurayDiscNavCommand.menu),
                 icon: const Icon(Icons.menu_book_rounded, size: 18),
-                label: Text(zh ? '主菜单 (Menu)' : 'Top Menu'),
+                label: Text(zh ? '主菜单 (Ctrl+M)' : 'Top Menu (Ctrl+M)'),
+              ),
+              OutlinedButton.icon(
+                key: const Key('discnav_popup'),
+                onPressed: () => _dispatchNav(BlurayDiscNavCommand.popup),
+                icon: const Icon(Icons.layers_rounded, size: 18),
+                label: Text(zh ? '弹出菜单 (Ctrl+Shift+M)' : 'Popup (Ctrl+Shift+M)'),
               ),
               OutlinedButton.icon(
                 key: const Key('discnav_prev'),

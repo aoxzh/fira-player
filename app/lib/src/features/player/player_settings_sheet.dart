@@ -1,8 +1,10 @@
 // 播放器内实时画质 / 4K HDR / 硬件解码 / 同步微调快捷抽屉。
 
 import 'dart:async';
+import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:media_kit/media_kit.dart';
@@ -110,6 +112,28 @@ class PlayerSettingsSheet extends StatelessWidget {
                   ),
               ],
             ),
+            if (!kIsWeb && Platform.isAndroid) ...[
+              const SizedBox(height: FiraSpacing.md),
+              _SectionLabel(
+                zh
+                    ? 'Android 渲染后端（重新打开视频生效）'
+                    : 'Android Video Renderer (reopen video)',
+              ),
+              Wrap(
+                spacing: FiraSpacing.xs,
+                runSpacing: FiraSpacing.xs,
+                children: [
+                  for (final renderer in FiraAndroidVideoRenderer.values)
+                    ChoiceChip(
+                      label: Text(androidRendererLabel(renderer, zh)),
+                      selected: settings.androidVideoRenderer == renderer,
+                      onSelected: (_) => onSettingsChanged(
+                        settings.copyWith(androidVideoRenderer: renderer),
+                      ),
+                    ),
+                ],
+              ),
+            ],
             const SizedBox(height: FiraSpacing.md),
 
             _SectionLabel(
@@ -125,6 +149,46 @@ class PlayerSettingsSheet extends StatelessWidget {
                     selected: settings.hdrToneMapping == tm,
                     onSelected: (_) => onSettingsChanged(
                       settings.copyWith(hdrToneMapping: tm),
+                    ),
+                  ),
+              ],
+            ),
+            const SizedBox(height: FiraSpacing.md),
+
+            _SectionLabel(
+              zh
+                  ? 'HDR→SDR 亮度预设（自然 / 明亮 / 更亮 / 原始）'
+                  : 'HDR→SDR Brightness Preset',
+            ),
+            Wrap(
+              spacing: FiraSpacing.xs,
+              runSpacing: FiraSpacing.xs,
+              children: [
+                for (final preset in FiraHdrBrightnessPreset.values)
+                  ChoiceChip(
+                    label: Text(hdrBrightnessLabel(preset, zh)),
+                    selected: settings.hdrBrightnessPreset == preset,
+                    onSelected: (_) => onSettingsChanged(
+                      settings.copyWith(hdrBrightnessPreset: preset),
+                    ),
+                  ),
+              ],
+            ),
+            const SizedBox(height: FiraSpacing.md),
+
+            _SectionLabel(
+              zh ? '音频源码直通 (Atmos / DTS:X / TrueHD)' : 'Audio Passthrough',
+            ),
+            Wrap(
+              spacing: FiraSpacing.xs,
+              runSpacing: FiraSpacing.xs,
+              children: [
+                for (final mode in FiraAudioPassthroughMode.values)
+                  ChoiceChip(
+                    label: Text(audioPassthroughLabel(mode, zh)),
+                    selected: settings.effectiveAudioPassthroughMode == mode,
+                    onSelected: (_) => onSettingsChanged(
+                      settings.copyWith(audioPassthroughMode: mode),
                     ),
                   ),
               ],
@@ -394,6 +458,15 @@ String renderProfileLabel(FiraRenderProfile profile, bool zh) => switch (profile
       FiraRenderProfile.cinema => zh ? '影院高画质' : 'Cinema HDR',
     };
 
+String androidRendererLabel(FiraAndroidVideoRenderer renderer, bool zh) =>
+    switch (renderer) {
+      FiraAndroidVideoRenderer.auto => zh ? '自动 (推荐)' : 'Auto (Recommended)',
+      FiraAndroidVideoRenderer.gpuNext => 'gpu-next (Vulkan)',
+      FiraAndroidVideoRenderer.gpu => 'gpu (OpenGL)',
+      FiraAndroidVideoRenderer.mediacodecEmbed =>
+        zh ? 'mediacodec 直出' : 'mediacodec_embed',
+    };
+
 String hdrToneMappingLabel(FiraHdrToneMapping tm, bool zh) => switch (tm) {
       FiraHdrToneMapping.bt2446a => 'BT.2446A',
       FiraHdrToneMapping.spline => 'Spline',
@@ -401,6 +474,21 @@ String hdrToneMappingLabel(FiraHdrToneMapping tm, bool zh) => switch (tm) {
       FiraHdrToneMapping.reinhard => 'Reinhard',
       FiraHdrToneMapping.mobius => 'Mobius',
       FiraHdrToneMapping.passthrough => zh ? 'HDR 直出' : 'HDR Passthrough',
+    };
+
+String hdrBrightnessLabel(FiraHdrBrightnessPreset p, bool zh) => switch (p) {
+      FiraHdrBrightnessPreset.natural => zh ? '自然' : 'Natural',
+      FiraHdrBrightnessPreset.bright => zh ? '明亮 (推荐)' : 'Bright',
+      FiraHdrBrightnessPreset.vivid => zh ? '更亮' : 'Vivid',
+      FiraHdrBrightnessPreset.raw => zh ? '原始映射' : 'Raw Clip',
+    };
+
+String audioPassthroughLabel(FiraAudioPassthroughMode m, bool zh) =>
+    switch (m) {
+      FiraAudioPassthroughMode.off => zh ? '关闭 (PCM)' : 'Off (PCM)',
+      FiraAudioPassthroughMode.all => zh ? '全部直通' : 'All Bitstream',
+      FiraAudioPassthroughMode.dolbyOnly => zh ? '仅 Dolby' : 'Dolby Only',
+      FiraAudioPassthroughMode.dtsOnly => zh ? '仅 DTS' : 'DTS Only',
     };
 
 String videoFitLabel(FiraVideoFit fit, bool zh) => switch (fit) {

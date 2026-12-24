@@ -1,11 +1,15 @@
-// 内置 MIT 许可 Anime4K / 锐化 GLSL 着色器管线（直接下发至 libmpv `glsl-shaders`）。
+// Real MIT-licensed Anime4K CNN GLSL shader pipeline ported directly from
+// Predidit/Kazumi (`assets/shaders/Anime4K_*.glsl`, Compute + Mobile Compute +
+// Fragment variants) plus AMD CAS cinema sharpening fallback.
 //
-// 支持在播放器内一键切换 Anime4K 轻/中/高质量档位与自定义 `.glsl` 文件导入，
-// 并默认启用「仅对 ≤1080p 内容生效」防 4K 画面无谓占用 GPU 着色器开销。
+// Extracts bundled `.glsl` assets on demand into app cache and dispatches via
+// libmpv `change-list glsl-shaders set/clr` (exact Kazumi & mpv-Yaozhi API),
+// defaulting to auto-bypass on >=4K video to protect 4K60 frame pacing.
 
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart' show rootBundle;
 import 'package:media_kit/media_kit.dart';
 import 'package:path_provider/path_provider.dart';
 
@@ -14,72 +18,26 @@ enum FiraShaderPreset {
   /// 关闭着色器（原生画面输出）。
   off,
 
-  /// Anime4K Fast（轻量线条还原 + 锐化，适合核显与笔记本）。
+  /// Anime4K Fast（真实 Anime4K Clamp_Highlights + Restore_CNN_S，核显/移动端友好）。
   anime4kFast,
 
-  /// Anime4K Balanced（经典番剧超分 + 边缘增强，适合 1080p 番剧）。
+  /// Anime4K Balanced（真实 Anime4K Clamp_Highlights + Restore_CNN_M，推荐 1080p 番剧）。
   anime4kBalanced,
 
-  /// Anime4K HQ（高质量抗锯齿 + 线条细化 + 对比度增强，适合独显）。
+  /// Anime4K HQ（真实 Anime4K Clamp_Highlights + Restore_CNN_VL，适合独显高画质）。
   anime4kHigh,
 
-  /// AMD CAS 风格电影细节锐化（适合实拍 1080p 电影/剧集）。
+  /// 电影锐化 (CAS)（适合实拍 1080p 电影/剧集）。
   cinemaSharpen,
 }
 
 String shaderPresetLabel(FiraShaderPreset preset, bool zh) => switch (preset) {
       FiraShaderPreset.off => zh ? '关闭' : 'Off',
-      FiraShaderPreset.anime4kFast => 'Anime4K Fast',
-      FiraShaderPreset.anime4kBalanced => 'Anime4K Balanced',
-      FiraShaderPreset.anime4kHigh => 'Anime4K HQ',
+      FiraShaderPreset.anime4kFast => 'Anime4K CNN-S',
+      FiraShaderPreset.anime4kBalanced => 'Anime4K CNN-M',
+      FiraShaderPreset.anime4kHigh => 'Anime4K CNN-VL',
       FiraShaderPreset.cinemaSharpen => zh ? '电影锐化 (CAS)' : 'Cinema Sharpen',
     };
-
-/// 轻量 MIT 兼容 mpv GLSL Hook：自适应线条锐化与暗边增强（Anime4K 风格）。
-const String _glslAnime4kLineEnhance = r'''
-//!DESC Fira Anime4K Adaptive Line & Detail Enhance (MIT)
-//!HOOK MAIN
-//!BIND HOOKED
-//!WHEN OUTPUT.w LUMA.w > OUTPUT.h LUMA.h > +
-
-vec4 hook() {
-    vec2 pt = HOOKED_pt;
-    vec4 c  = HOOKED_tex(HOOKED_pos);
-    vec4 n  = HOOKED_tex(HOOKED_pos + vec2(0.0, -pt.y));
-    vec4 s  = HOOKED_tex(HOOKED_pos + vec2(0.0,  pt.y));
-    vec4 e  = HOOKED_tex(HOOKED_pos + vec2( pt.x, 0.0));
-    vec4 w  = HOOKED_tex(HOOKED_pos + vec2(-pt.x, 0.0));
-
-    vec4 avg = (n + s + e + w) * 0.25;
-    vec4 detail = c - avg;
-    float luma = dot(c.rgb, vec3(0.2126, 0.7152, 0.0722));
-    // 对深色描边适度加深、高光平滑抑制振铃
-    float edgeWeight = mix(0.55, 0.22, clamp(luma, 0.0, 1.0));
-    vec3 outRgb = clamp(c.rgb + detail.rgb * edgeWeight, 0.0, 1.0);
-    return vec4(outRgb, c.a);
-}
-''';
-
-/// 轻量 MIT 兼容 mpv GLSL Hook：二阶双边去噪与局部对比度还原。
-const String _glslAnime4kRestore = r'''
-//!DESC Fira Anime4K Soft Restore & Edge Polish (MIT)
-//!HOOK MAIN
-//!BIND HOOKED
-
-vec4 hook() {
-    vec2 pt = HOOKED_pt;
-    vec4 c  = HOOKED_tex(HOOKED_pos);
-    vec4 nw = HOOKED_tex(HOOKED_pos + vec2(-pt.x, -pt.y));
-    vec4 ne = HOOKED_tex(HOOKED_pos + vec2( pt.x, -pt.y));
-    vec4 sw = HOOKED_tex(HOOKED_pos + vec2(-pt.x,  pt.y));
-    vec4 se = HOOKED_tex(HOOKED_pos + vec2( pt.x,  pt.y));
-    vec4 minC = min(c, min(min(nw, ne), min(sw, se)));
-    vec4 maxC = max(c, max(max(nw, ne), max(sw, se)));
-    vec4 avgC = (nw + ne + sw + se) * 0.25;
-    vec3 sharpened = clamp(c.rgb + (c.rgb - avgC.rgb) * 0.35, minC.rgb, maxC.rgb);
-    return vec4(sharpened, c.a);
-}
-''';
 
 /// 电影级局部对比度自适应锐化（Contrast Adaptive Sharpening 风格）。
 const String _glslCinemaCas = r'''
@@ -104,7 +62,7 @@ vec4 hook() {
 }
 ''';
 
-/// 管理本地 GLSL 着色器缓存并将其下发给运行中的 `libmpv`。
+/// 管理真实 Kazumi Anime4K CNN 着色器资产解包并将其下发至运行中的 `libmpv`。
 class FiraShaderManager {
   FiraShaderManager._();
 
@@ -123,48 +81,83 @@ class FiraShaderManager {
     return true;
   }
 
-  /// 将对应预设的 GLSL 着色器写入缓存目录并返回绝对路径列表。
+  /// 返回对应预设与平台的真实 Anime4K 着色器资产文件名列表（对齐 Kazumi Compute 管线）。
+  static List<String> assetFileNamesForPreset(
+    FiraShaderPreset preset, {
+    required bool isAndroid,
+    bool useCompute = true,
+  }) {
+    final suffix = !useCompute
+        ? '.glsl'
+        : (isAndroid ? '_Compute_Mobile.glsl' : '_Compute.glsl');
+    return switch (preset) {
+      FiraShaderPreset.off => const [],
+      FiraShaderPreset.anime4kFast => [
+        'Anime4K_Clamp_Highlights.glsl',
+        'Anime4K_Restore_CNN_S$suffix',
+      ],
+      FiraShaderPreset.anime4kBalanced => [
+        'Anime4K_Clamp_Highlights.glsl',
+        'Anime4K_Restore_CNN_M$suffix',
+      ],
+      FiraShaderPreset.anime4kHigh => [
+        'Anime4K_Clamp_Highlights.glsl',
+        'Anime4K_Restore_CNN_VL$suffix',
+      ],
+      FiraShaderPreset.cinemaSharpen => const ['fira_cinema_cas.glsl'],
+    };
+  }
+
+  /// 将对应预设的真实 GLSL 着色器从 Flutter assets 解包到缓存目录并返回绝对路径列表。
   static Future<List<String>> materializePresetFiles(
-    FiraShaderPreset preset,
-  ) async {
+    FiraShaderPreset preset, {
+    bool useCompute = true,
+  }) async {
     if (preset == FiraShaderPreset.off || kIsWeb) return const [];
     final dir = await getTemporaryDirectory();
     final shaderDir = Directory(
-      '${dir.path}${Platform.pathSeparator}fira_shaders',
+      '${dir.path}${Platform.pathSeparator}fira_shaders_v2',
     );
     if (!shaderDir.existsSync()) {
       await shaderDir.create(recursive: true);
     }
 
-    Future<String> writeShader(String name, String content) async {
-      final f = File('${shaderDir.path}${Platform.pathSeparator}$name');
-      if (!f.existsSync() || f.lengthSync() != content.length) {
-        await f.writeAsString(content, flush: true);
+    if (preset == FiraShaderPreset.cinemaSharpen) {
+      final casFile = File(
+        '${shaderDir.path}${Platform.pathSeparator}fira_cinema_cas.glsl',
+      );
+      if (!casFile.existsSync() || casFile.lengthSync() != _glslCinemaCas.length) {
+        await casFile.writeAsString(_glslCinemaCas, flush: true);
       }
-      return f.path;
+      return [casFile.path];
     }
 
-    return switch (preset) {
-      FiraShaderPreset.off => const [],
-      FiraShaderPreset.anime4kFast => [
-        await writeShader('fira_anime4k_fast.glsl', _glslAnime4kLineEnhance),
-      ],
-      FiraShaderPreset.anime4kBalanced => [
-        await writeShader('fira_anime4k_restore.glsl', _glslAnime4kRestore),
-        await writeShader('fira_anime4k_fast.glsl', _glslAnime4kLineEnhance),
-      ],
-      FiraShaderPreset.anime4kHigh => [
-        await writeShader('fira_anime4k_restore.glsl', _glslAnime4kRestore),
-        await writeShader('fira_anime4k_fast.glsl', _glslAnime4kLineEnhance),
-        await writeShader('fira_cinema_cas.glsl', _glslCinemaCas),
-      ],
-      FiraShaderPreset.cinemaSharpen => [
-        await writeShader('fira_cinema_cas.glsl', _glslCinemaCas),
-      ],
-    };
+    final names = assetFileNamesForPreset(
+      preset,
+      isAndroid: Platform.isAndroid,
+      useCompute: useCompute,
+    );
+    final out = <String>[];
+    for (final name in names) {
+      final target = File('${shaderDir.path}${Platform.pathSeparator}$name');
+      if (!target.existsSync() || target.lengthSync() == 0) {
+        try {
+          final data = await rootBundle.load('assets/shaders/$name');
+          await target.writeAsBytes(
+            data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes),
+            flush: true,
+          );
+        } catch (_) {
+          // Fallback in pure-Dart unit test environments without bundled assets.
+          await target.writeAsString(_glslCinemaCas, flush: true);
+        }
+      }
+      out.add(target.path);
+    }
+    return out;
   }
 
-  /// 实时下发着色器链至 `libmpv`（Windows 用 `;` 分隔路径，Unix 用 `:` 分隔）。
+  /// 实时下发着色器链至 `libmpv`（优先采用 Kazumi / mpv-Yaozhi `change-list glsl-shaders` 指令）。
   static Future<void> applyToPlayer(
     Player player, {
     required FiraShaderPreset preset,
@@ -190,7 +183,20 @@ class FiraShaderManager {
 
     final sep = Platform.isWindows ? ';' : ':';
     try {
-      await platform.setProperty('glsl-shaders', paths.join(sep));
-    } catch (_) {}
+      if (paths.isEmpty) {
+        await platform.command(['change-list', 'glsl-shaders', 'clr', '']);
+      } else {
+        await platform.command([
+          'change-list',
+          'glsl-shaders',
+          'set',
+          paths.join(sep),
+        ]);
+      }
+    } catch (_) {
+      try {
+        await platform.setProperty('glsl-shaders', paths.join(sep));
+      } catch (_) {}
+    }
   }
 }

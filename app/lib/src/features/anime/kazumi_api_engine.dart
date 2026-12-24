@@ -5,6 +5,7 @@
 import 'dart:convert';
 
 import 'kazumi_models.dart';
+import 'kazumi_ported_engine.dart';
 import 'kazumi_stream_extractor.dart';
 import 'kazumi_xpath.dart';
 
@@ -17,84 +18,12 @@ typedef KazumiApiHttpFetcher =
       String? body,
     });
 
-/// Evaluates a Kazumi JSONPath expression (`$.a.b[*]`, `$.list[0].vod_play_from`,
-/// `$.data[*]`, `$`) against a decoded JSON value.
-List<dynamic> evaluateKazumiJsonPath(dynamic root, String rawPath) {
-  final expr = rawPath.trim();
-  if (expr.isEmpty || expr == r'$') return root == null ? const [] : [root];
-  var path = expr.startsWith(r'$') ? expr.substring(1) : expr;
-  if (path.startsWith('.')) path = path.substring(1);
+/// Evaluates a Kazumi JSONPath expression via real `package:json_path` (ported from Kazumi `ApiRuleStrategy`).
+List<dynamic> evaluateKazumiJsonPath(dynamic root, String rawPath) =>
+    KazumiPortedJsonPath.read(root, rawPath);
 
-  final tokens = _tokenizeJsonPath(path);
-  var current = <dynamic>[root];
-  for (final token in tokens) {
-    final next = <dynamic>[];
-    for (final node in current) {
-      if (token == '*') {
-        if (node is List) {
-          next.addAll(node);
-        } else if (node is Map) {
-          next.addAll(node.values);
-        }
-      } else if (token.startsWith('#')) {
-        final idx = int.tryParse(token.substring(1));
-        if (idx != null && node is List && idx >= 0 && idx < node.length) {
-          next.add(node[idx]);
-        }
-      } else if (node is Map) {
-        if (node.containsKey(token) && node[token] != null) {
-          next.add(node[token]);
-        }
-      }
-    }
-    current = next;
-    if (current.isEmpty) break;
-  }
-  return current;
-}
-
-String? evaluateKazumiJsonPathFirstString(dynamic root, String rawPath) {
-  for (final item in evaluateKazumiJsonPath(root, rawPath)) {
-    if (item == null) continue;
-    final s = item.toString().trim();
-    if (s.isNotEmpty) return s;
-  }
-  return null;
-}
-
-List<String> _tokenizeJsonPath(String path) {
-  final tokens = <String>[];
-  var i = 0;
-  final len = path.length;
-  while (i < len) {
-    final ch = path[i];
-    if (ch == '.') {
-      i++;
-      continue;
-    }
-    if (ch == '[') {
-      final end = path.indexOf(']', i + 1);
-      if (end < 0) break;
-      final inside = path.substring(i + 1, end).trim();
-      if (inside == '*') {
-        tokens.add('*');
-      } else if (int.tryParse(inside) != null) {
-        tokens.add('#$inside');
-      } else {
-        tokens.add(inside.replaceAll(RegExp(r'''^['"]|['"]$'''), ''));
-      }
-      i = end + 1;
-      continue;
-    }
-    final start = i;
-    while (i < len && path[i] != '.' && path[i] != '[') {
-      i++;
-    }
-    final seg = path.substring(start, i).trim();
-    if (seg.isNotEmpty) tokens.add(seg);
-  }
-  return tokens;
-}
+String? evaluateKazumiJsonPathFirstString(dynamic root, String rawPath) =>
+    KazumiPortedJsonPath.readFirstString(root, rawPath);
 
 /// Replaces `@keyword`, `@source`, etc. recursively inside strings, maps, and lists.
 dynamic _substitutePlaceholders(
@@ -105,7 +34,13 @@ dynamic _substitutePlaceholders(
   if (input is String) {
     var out = input;
     vars.forEach((key, val) {
-      out = out.replaceAll(key, encodeForUrl ? Uri.encodeComponent(val) : val);
+      final lower = val.toLowerCase();
+      final isUrlOrPath =
+          lower.startsWith('http://') ||
+          lower.startsWith('https://') ||
+          val.startsWith('/');
+      final shouldEncode = encodeForUrl && !isUrlOrPath && out.trim() != key;
+      out = out.replaceAll(key, shouldEncode ? Uri.encodeComponent(val) : val);
     });
     return out;
   }
@@ -237,9 +172,18 @@ List<KazumiSearchItem> parseKazumiApiSearchResponse({
     final detailUrl = sourceTemplate.isNotEmpty
         ? resolveKazumiUrl(
             normalizeKazumiBaseUrl(rule.baseURL),
-            sourceTemplate.replaceAll('@source', Uri.encodeComponent(rawSource)),
+            _substitutePlaceholders(
+              sourceTemplate,
+              {'@source': rawSource},
+              encodeForUrl: true,
+            ).toString(),
           )
-        : rawSource;
+        : ((!rule.isApiChapter || rawSource.startsWith('/'))
+              ? resolveKazumiUrl(
+                  normalizeKazumiBaseUrl(rule.baseURL),
+                  rawSource,
+                )
+              : rawSource);
     if (detailUrl.isEmpty || !seen.add(detailUrl)) continue;
 
     String? coverUrl;
@@ -291,23 +235,39 @@ List<KazumiRoad> parseKazumiApiChapterResponse({
       ? (config['episodePage'] as Map).cast<String, dynamic>()
       : null;
 
+  // Ported from Kazumi ApiRuleStrategy: capture named response-level JSONPath variables.
+  final capturedVars = <String, String>{};
+  final rawVariables = config['variables'];
+  if (rawVariables is Map) {
+    for (final entry in rawVariables.entries) {
+      final val = evaluateKazumiJsonPathFirstString(
+        decoded,
+        entry.value.toString(),
+      );
+      if (val != null) {
+        capturedVars['@${entry.key}'] = val;
+      }
+    }
+  }
+
   String buildEpUrl({
     required String rawEpUrl,
     required int roadNumber1,
     required int epNumber1,
   }) {
     if (episodePage == null) {
-      return isValidKazumiHttpUrl(rawEpUrl)
-          ? rawEpUrl
-          : resolveKazumiUrl(rule.baseURL, rawEpUrl);
+      return normalizeKazumiEpisodeUrl(rule.baseURL, rawEpUrl);
     }
     final vars = <String, String>{
+      ...capturedVars,
       '@source': sourceId,
       '@episodeUrl': rawEpUrl,
-      '@episodeNumber': '$epNumber1',
+      '@roadIndex': '${roadNumber1 - 1}',
       '@roadNumber': '$roadNumber1',
+      '@episodeIndex': '${epNumber1 - 1}',
+      '@episodeNumber': '$epNumber1',
     };
-    final base = resolveKazumiUrl(
+    final base = normalizeKazumiEpisodeUrl(
       rule.baseURL,
       _substitutePlaceholders(
         episodePage['url']?.toString() ?? '',
@@ -315,7 +275,8 @@ List<KazumiRoad> parseKazumiApiChapterResponse({
         encodeForUrl: true,
       ).toString(),
     );
-    var uri = Uri.parse(base);
+    var uri = Uri.tryParse(base);
+    if (uri == null) return '';
     final qRaw = episodePage['query'];
     if (qRaw is Map && qRaw.isNotEmpty) {
       final qp = Map<String, String>.from(uri.queryParameters);

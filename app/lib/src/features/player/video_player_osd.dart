@@ -75,11 +75,12 @@ class VideoPlayerTopBar extends StatelessWidget {
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
     final zh = Localizations.localeOf(context).languageCode.startsWith('zh');
+    final compact = MediaQuery.sizeOf(context).width < 780;
     return Container(
       padding: EdgeInsets.fromLTRB(
-        FiraSpacing.lg,
+        compact ? FiraSpacing.sm : FiraSpacing.lg,
         MediaQuery.paddingOf(context).top + FiraSpacing.sm,
-        FiraSpacing.lg,
+        compact ? FiraSpacing.sm : FiraSpacing.lg,
         FiraSpacing.xl,
       ),
       decoration: BoxDecoration(
@@ -101,7 +102,7 @@ class VideoPlayerTopBar extends StatelessWidget {
             onPressed: onBack,
             icon: const Icon(Icons.arrow_back_rounded, color: Colors.white),
           ),
-          const SizedBox(width: FiraSpacing.sm),
+          const SizedBox(width: FiraSpacing.xs),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -110,9 +111,9 @@ class VideoPlayerTopBar extends StatelessWidget {
                   target.title,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
+                  style: TextStyle(
                     color: Colors.white,
-                    fontSize: 17,
+                    fontSize: compact ? 15 : 17,
                     fontWeight: FontWeight.w600,
                     letterSpacing: -0.2,
                   ),
@@ -130,137 +131,231 @@ class VideoPlayerTopBar extends StatelessWidget {
               ],
             ),
           ),
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-            decoration: BoxDecoration(
-              color: Colors.white.withValues(alpha: 0.1),
-              borderRadius: BorderRadius.circular(FiraRadius.xs),
-            ),
-            child: Text(
-              target.viaProxy
-                  ? l10n.playerProxyBadge
-                  : l10n.playerDirectBadge,
-              style: TextStyle(
-                color: Colors.white.withValues(alpha: 0.82),
-                fontSize: 10,
-                fontWeight: FontWeight.w600,
-                letterSpacing: 0.4,
+          if (!compact) ...[
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+              decoration: BoxDecoration(
+                color: Colors.white.withValues(alpha: 0.1),
+                borderRadius: BorderRadius.circular(FiraRadius.xs),
+              ),
+              child: Text(
+                target.viaProxy
+                    ? l10n.playerProxyBadge
+                    : l10n.playerDirectBadge,
+                style: TextStyle(
+                  color: Colors.white.withValues(alpha: 0.82),
+                  fontSize: 10,
+                  fontWeight: FontWeight.w600,
+                  letterSpacing: 0.4,
+                ),
               ),
             ),
-          ),
-          const SizedBox(width: FiraSpacing.xs),
-          if (hasChapters)
-            IconButton(
-              tooltip: zh ? '章节导航' : 'Chapters',
-              onPressed: onOpenChapters,
-              icon: const Icon(Icons.bookmarks_outlined, color: Colors.white),
-            ),
+            const SizedBox(width: FiraSpacing.xs),
+          ],
           if (hasBlurayMenu && onOpenBlurayMenu != null)
             IconButton(
               key: const Key('osd_bluray_menu_btn'),
-              tooltip: zh ? '蓝光菜单' : 'Disc Menu',
+              tooltip: zh ? '光盘菜单 (Ctrl+M)' : 'Disc Menu (Ctrl+M)',
               onPressed: onOpenBlurayMenu,
               icon: const Icon(
                 Icons.album_rounded,
                 color: FiraPalette.darkCinemaCyan,
               ),
             ),
-          if (onOpenSyncPlay != null)
-            IconButton(
-              key: const Key('osd_syncplay_btn'),
-              tooltip: l10n.syncPlayTitle,
-              onPressed: onOpenSyncPlay,
-              icon: Row(
+          if (!compact) ...[
+            IconButtonTheme(
+              data: const IconButtonThemeData(
+                style: ButtonStyle(visualDensity: VisualDensity.compact),
+              ),
+              child: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Icon(
-                    Icons.groups_outlined,
-                    color: syncPlayParticipants > 0
-                        ? FiraPalette.darkCinemaCyan
-                        : Colors.white,
-                  ),
-                  if (syncPlayParticipants > 0) ...[
-                    const SizedBox(width: 3),
-                    Text(
-                      '$syncPlayParticipants',
-                      style: const TextStyle(
-                        color: FiraPalette.darkCinemaCyan,
-                        fontSize: 11,
-                        fontWeight: FontWeight.w700,
+                  if (hasChapters)
+                    IconButton(
+                      tooltip: zh ? '章节导航' : 'Chapters',
+                      onPressed: onOpenChapters,
+                      icon: const Icon(Icons.bookmarks_outlined, color: Colors.white),
+                    ),
+                  if (onOpenSyncPlay != null)
+                    IconButton(
+                      key: const Key('osd_syncplay_btn'),
+                      tooltip: l10n.syncPlayTitle,
+                      onPressed: onOpenSyncPlay,
+                      icon: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            Icons.groups_outlined,
+                            color: syncPlayParticipants > 0
+                                ? FiraPalette.darkCinemaCyan
+                                : Colors.white,
+                          ),
+                          if (syncPlayParticipants > 0) ...[
+                            const SizedBox(width: 3),
+                            Text(
+                              '$syncPlayParticipants',
+                              style: const TextStyle(
+                                color: FiraPalette.darkCinemaCyan,
+                                fontSize: 11,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ],
+                        ],
                       ),
                     ),
-                  ],
+                  if (onOpenSleepTimer != null)
+                    IconButton(
+                      key: const Key('osd_sleep_timer_btn'),
+                      tooltip: l10n.playerSleepTimerTitle,
+                      onPressed: onOpenSleepTimer,
+                      icon: Icon(
+                        Icons.bedtime_outlined,
+                        color: sleepTimerLabel != null
+                            ? FiraPalette.darkFlameGold
+                            : Colors.white,
+                      ),
+                    ),
+                  IconButton(
+                    tooltip: zh ? '弹幕 (D)' : 'Danmaku (D)',
+                    onPressed: onOpenDanmaku,
+                    icon: Icon(
+                      Icons.comment_outlined,
+                      color: danmakuEnabled
+                          ? FiraPalette.darkFlameGold
+                          : Colors.white,
+                    ),
+                  ),
+                  IconButton(
+                    tooltip: zh ? '截图 (F12)' : 'Screenshot (F12)',
+                    onPressed: onCaptureScreenshot,
+                    icon: const Icon(
+                      Icons.photo_camera_outlined,
+                      color: Colors.white,
+                    ),
+                  ),
+                  if (onOpenProControls != null)
+                    IconButton(
+                      tooltip: zh
+                          ? 'A-B 复读 / 旋转 / 音频增益'
+                          : 'Pro Controls (A-B / Rotate / DRC)',
+                      onPressed: onOpenProControls,
+                      icon: Icon(
+                        Icons.auto_fix_high_rounded,
+                        color: proControlsActive
+                            ? FiraPalette.darkFlameGold
+                            : Colors.white,
+                      ),
+                    ),
+                  if (showMiniWindowToggle && onToggleMiniWindow != null)
+                    IconButton(
+                      tooltip: zh ? '置顶小窗' : 'Always-on-Top Mini Window',
+                      onPressed: onToggleMiniWindow,
+                      icon: Icon(
+                        Icons.picture_in_picture_alt_rounded,
+                        color: isMiniWindow
+                            ? FiraPalette.darkCinemaCyan
+                            : Colors.white,
+                      ),
+                    ),
+                  IconButton(
+                    tooltip: zh ? '4K HDR / Anime4K 与解码设置' : 'Video, HDR & Shaders',
+                    onPressed: onOpenEngineSettings,
+                    icon: const Icon(Icons.tune_rounded, color: Colors.white),
+                  ),
+                  IconButton(
+                    tooltip: l10n.castTitle,
+                    onPressed: onOpenCast,
+                    icon: const Icon(Icons.cast_rounded, color: Colors.white),
+                  ),
+                  IconButton(
+                    tooltip: zh ? '媒体信息 HUD (I / Tab)' : 'Media Stats HUD (I / Tab)',
+                    onPressed: onToggleStatsHud,
+                    icon: Icon(
+                      Icons.query_stats_rounded,
+                      color: showStatsHud ? FiraPalette.darkCinemaCyan : Colors.white,
+                    ),
+                  ),
+                  IconButton(
+                    tooltip: zh ? '锁定屏幕 (L)' : 'Lock Screen (L)',
+                    onPressed: onToggleLock,
+                    icon: const Icon(Icons.lock_outline_rounded, color: Colors.white),
+                  ),
                 ],
               ),
             ),
-          if (onOpenSleepTimer != null)
+          ] else ...[
             IconButton(
-              key: const Key('osd_sleep_timer_btn'),
-              tooltip: l10n.playerSleepTimerTitle,
-              onPressed: onOpenSleepTimer,
-              icon: Icon(
-                Icons.bedtime_outlined,
-                color: sleepTimerLabel != null
-                    ? FiraPalette.darkFlameGold
-                    : Colors.white,
-              ),
+              tooltip: zh ? '画质与解码' : 'Video & Decoder',
+              onPressed: onOpenEngineSettings,
+              icon: const Icon(Icons.tune_rounded, color: Colors.white),
             ),
-          IconButton(
-            tooltip: zh ? '弹幕 (D)' : 'Danmaku (D)',
-            onPressed: onOpenDanmaku,
-            icon: Icon(
-              Icons.comment_outlined,
-              color: danmakuEnabled ? FiraPalette.darkFlameGold : Colors.white,
-            ),
-          ),
-          IconButton(
-            tooltip: zh ? '截图 (F12)' : 'Screenshot (F12)',
-            onPressed: onCaptureScreenshot,
-            icon: const Icon(Icons.photo_camera_outlined, color: Colors.white),
-          ),
-          if (onOpenProControls != null)
             IconButton(
-              tooltip: zh ? 'A-B 复读 / 旋转 / 音频增益' : 'Pro Controls (A-B / Rotate / DRC)',
-              onPressed: onOpenProControls,
-              icon: Icon(
-                Icons.auto_fix_high_rounded,
-                color: proControlsActive
-                    ? FiraPalette.darkFlameGold
-                    : Colors.white,
-              ),
+              tooltip: zh ? '锁定屏幕' : 'Lock Screen',
+              onPressed: onToggleLock,
+              icon: const Icon(Icons.lock_outline_rounded, color: Colors.white),
             ),
-          if (showMiniWindowToggle && onToggleMiniWindow != null)
-            IconButton(
-              tooltip: zh ? '置顶小窗' : 'Always-on-Top Mini Window',
-              onPressed: onToggleMiniWindow,
-              icon: Icon(
-                Icons.picture_in_picture_alt_rounded,
-                color: isMiniWindow ? FiraPalette.darkCinemaCyan : Colors.white,
-              ),
+            PopupMenuButton<String>(
+              key: const Key('osd_top_more_menu_btn'),
+              tooltip: zh ? '更多功能' : 'More',
+              icon: const Icon(Icons.more_vert_rounded, color: Colors.white),
+              onSelected: (v) {
+                switch (v) {
+                  case 'chapters':
+                    onOpenChapters();
+                  case 'danmaku':
+                    onOpenDanmaku();
+                  case 'shot':
+                    onCaptureScreenshot();
+                  case 'pro':
+                    onOpenProControls?.call();
+                  case 'sleep':
+                    onOpenSleepTimer?.call();
+                  case 'sync':
+                    onOpenSyncPlay?.call();
+                  case 'cast':
+                    onOpenCast();
+                  case 'stats':
+                    onToggleStatsHud();
+                }
+              },
+              itemBuilder: (_) => [
+                if (hasChapters)
+                  PopupMenuItem(
+                    value: 'chapters',
+                    child: Text(zh ? '章节导航' : 'Chapters'),
+                  ),
+                PopupMenuItem(
+                  value: 'danmaku',
+                  child: Text(zh ? '弹幕设置' : 'Danmaku'),
+                ),
+                PopupMenuItem(
+                  value: 'shot',
+                  child: Text(zh ? '画面截图' : 'Screenshot'),
+                ),
+                if (onOpenProControls != null)
+                  PopupMenuItem(
+                    value: 'pro',
+                    child: Text(zh ? 'A-B 复读 / 旋转 / 增益' : 'Pro Controls'),
+                  ),
+                if (onOpenSleepTimer != null)
+                  PopupMenuItem(
+                    value: 'sleep',
+                    child: Text(l10n.playerSleepTimerTitle),
+                  ),
+                if (onOpenSyncPlay != null)
+                  PopupMenuItem(
+                    value: 'sync',
+                    child: Text(l10n.syncPlayTitle),
+                  ),
+                PopupMenuItem(value: 'cast', child: Text(l10n.castTitle)),
+                PopupMenuItem(
+                  value: 'stats',
+                  child: Text(zh ? '媒体信息 HUD' : 'Media Stats HUD'),
+                ),
+              ],
             ),
-          IconButton(
-            tooltip: zh ? '4K HDR / Anime4K 与解码设置' : 'Video, HDR & Shaders',
-            onPressed: onOpenEngineSettings,
-            icon: const Icon(Icons.tune_rounded, color: Colors.white),
-          ),
-          IconButton(
-            tooltip: l10n.castTitle,
-            onPressed: onOpenCast,
-            icon: const Icon(Icons.cast_rounded, color: Colors.white),
-          ),
-          IconButton(
-            tooltip: zh ? '媒体信息 HUD (I / Tab)' : 'Media Stats HUD (I / Tab)',
-            onPressed: onToggleStatsHud,
-            icon: Icon(
-              Icons.query_stats_rounded,
-              color: showStatsHud ? FiraPalette.darkCinemaCyan : Colors.white,
-            ),
-          ),
-          IconButton(
-            tooltip: zh ? '锁定屏幕 (L)' : 'Lock Screen (L)',
-            onPressed: onToggleLock,
-            icon: const Icon(Icons.lock_outline_rounded, color: Colors.white),
-          ),
+          ],
         ],
       ),
     );
@@ -290,6 +385,7 @@ class VideoPlayerBottomBar extends StatelessWidget {
     this.hasNextEpisode = false,
     this.hasRouteSwitcher = false,
     this.qualityLabel,
+    this.liveSpecStrip,
     this.onRequestTrickplayFrame,
     this.onPreviousEpisode,
     this.onNextEpisode,
@@ -326,6 +422,7 @@ class VideoPlayerBottomBar extends StatelessWidget {
   final bool hasNextEpisode;
   final bool hasRouteSwitcher;
   final String? qualityLabel;
+  final Widget? liveSpecStrip;
   final TrickplayFrameLoader? onRequestTrickplayFrame;
   final VoidCallback? onPreviousEpisode;
   final VoidCallback? onNextEpisode;
@@ -403,11 +500,13 @@ class VideoPlayerBottomBar extends StatelessWidget {
       },
     );
 
+    final compact = MediaQuery.sizeOf(context).width < 780;
+
     return Container(
       padding: EdgeInsets.fromLTRB(
-        FiraSpacing.lg,
+        compact ? FiraSpacing.sm : FiraSpacing.lg,
         FiraSpacing.xl,
-        FiraSpacing.lg,
+        compact ? FiraSpacing.sm : FiraSpacing.lg,
         MediaQuery.paddingOf(context).bottom + FiraSpacing.md,
       ),
       decoration: BoxDecoration(
@@ -423,6 +522,7 @@ class VideoPlayerBottomBar extends StatelessWidget {
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
+          ?liveSpecStrip,
           if (osdVisibleListenable != null)
             ValueListenableBuilder<bool>(
               valueListenable: osdVisibleListenable!,
@@ -434,7 +534,7 @@ class VideoPlayerBottomBar extends StatelessWidget {
             buildSeekRow(),
           Row(
             children: [
-              if (hasPreviousEpisode && onPreviousEpisode != null)
+              if (hasPreviousEpisode && onPreviousEpisode != null && !compact)
                 IconButton(
                   tooltip: 'Previous',
                   onPressed: onPreviousEpisode,
@@ -443,15 +543,19 @@ class VideoPlayerBottomBar extends StatelessWidget {
                     color: Colors.white,
                   ),
                 ),
-              IconButton(
-                onPressed: () => onSeekRelative(const Duration(seconds: -10)),
-                icon: const Icon(Icons.replay_10_rounded, color: Colors.white),
-              ),
+              if (!compact)
+                IconButton(
+                  onPressed: () => onSeekRelative(const Duration(seconds: -10)),
+                  icon: const Icon(
+                    Icons.replay_10_rounded,
+                    color: Colors.white,
+                  ),
+                ),
               if (playingListenable != null)
                 ValueListenableBuilder<bool>(
                   valueListenable: playingListenable!,
                   builder: (_, isPlaying, _) => IconButton(
-                    iconSize: 36,
+                    iconSize: compact ? 32 : 36,
                     onPressed: onPlayOrPause,
                     icon: Icon(
                       isPlaying
@@ -463,7 +567,7 @@ class VideoPlayerBottomBar extends StatelessWidget {
                 )
               else
                 IconButton(
-                  iconSize: 36,
+                  iconSize: compact ? 32 : 36,
                   onPressed: onPlayOrPause,
                   icon: Icon(
                     playing
@@ -472,20 +576,26 @@ class VideoPlayerBottomBar extends StatelessWidget {
                     color: colors.accent,
                   ),
                 ),
-              IconButton(
-                onPressed: () => onSeekRelative(const Duration(seconds: 10)),
-                icon: const Icon(Icons.forward_10_rounded, color: Colors.white),
-              ),
+              if (!compact)
+                IconButton(
+                  onPressed: () => onSeekRelative(const Duration(seconds: 10)),
+                  icon: const Icon(
+                    Icons.forward_10_rounded,
+                    color: Colors.white,
+                  ),
+                ),
               TextButton(
                 key: const Key('osd_quick_skip_op_btn'),
                 onPressed: () => onSeekRelative(const Duration(seconds: 85)),
                 style: TextButton.styleFrom(
                   foregroundColor: FiraPalette.darkFlameGold,
-                  padding: const EdgeInsets.symmetric(horizontal: FiraSpacing.sm),
+                  padding: EdgeInsets.symmetric(
+                    horizontal: compact ? FiraSpacing.xs : FiraSpacing.sm,
+                  ),
                   minimumSize: const Size(0, 34),
                 ),
                 child: Text(
-                  zh ? '+85s 跳过片头' : '+85s OP',
+                  compact ? '+85s' : (zh ? '+85s 跳过片头' : '+85s OP'),
                   style: const TextStyle(
                     fontSize: 12,
                     fontWeight: FontWeight.w700,
@@ -495,95 +605,120 @@ class VideoPlayerBottomBar extends StatelessWidget {
               if (hasNextEpisode && onNextEpisode != null)
                 IconButton(
                   tooltip: 'Next',
+                  visualDensity: compact ? VisualDensity.compact : null,
                   onPressed: onNextEpisode,
                   icon: const Icon(Icons.skip_next_rounded, color: Colors.white),
                 ),
-              if (volumeListenable != null)
-                ValueListenableBuilder<double>(
-                  valueListenable: volumeListenable!,
-                  builder: (_, vol, _) => IconButton(
+              if (!compact)
+                if (volumeListenable != null)
+                  ValueListenableBuilder<double>(
+                    valueListenable: volumeListenable!,
+                    builder: (_, vol, _) => IconButton(
+                      onPressed: onToggleMute,
+                      icon: Icon(
+                        vol <= 0
+                            ? Icons.volume_off_rounded
+                            : Icons.volume_up_rounded,
+                        color: Colors.white,
+                      ),
+                    ),
+                  )
+                else
+                  IconButton(
                     onPressed: onToggleMute,
                     icon: Icon(
-                      vol <= 0
+                      volume <= 0
                           ? Icons.volume_off_rounded
                           : Icons.volume_up_rounded,
                       color: Colors.white,
                     ),
                   ),
-                )
-              else
-                IconButton(
-                  onPressed: onToggleMute,
-                  icon: Icon(
-                    volume <= 0
-                        ? Icons.volume_off_rounded
-                        : Icons.volume_up_rounded,
-                    color: Colors.white,
-                  ),
-                ),
-              const Spacer(),
-              if (hasRouteSwitcher && onOpenRoutes != null)
-                IconButton(
-                  key: const Key('osd_routes_btn'),
-                  tooltip: l10n.playerRoutesTitle,
-                  onPressed: onOpenRoutes,
-                  icon: const Icon(
-                    Icons.playlist_play_rounded,
-                    color: Colors.white,
-                  ),
-                ),
-              if (onOpenQuality != null)
-                TextButton(
-                  key: const Key('osd_quality_btn'),
-                  onPressed: onOpenQuality,
-                  style: TextButton.styleFrom(
-                    foregroundColor: Colors.white,
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: FiraSpacing.sm,
+              Expanded(
+                child: Align(
+                  alignment: Alignment.centerRight,
+                  child: SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        if (hasRouteSwitcher && onOpenRoutes != null)
+                          IconButton(
+                            key: const Key('osd_routes_btn'),
+                            tooltip: l10n.playerRoutesTitle,
+                            visualDensity: compact ? VisualDensity.compact : null,
+                            onPressed: onOpenRoutes,
+                            icon: const Icon(
+                              Icons.playlist_play_rounded,
+                              color: Colors.white,
+                            ),
+                          ),
+                        if (onOpenQuality != null && !compact)
+                          TextButton(
+                            key: const Key('osd_quality_btn'),
+                            onPressed: onOpenQuality,
+                            style: TextButton.styleFrom(
+                              foregroundColor: Colors.white,
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: FiraSpacing.sm,
+                              ),
+                              minimumSize: const Size(0, 36),
+                            ),
+                            child: Text(
+                              qualityLabel ?? l10n.playerQualityOriginal,
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontSize: 12,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ),
+                        PopupMenuButton<double>(
+                          tooltip: l10n.playerSpeed,
+                          onSelected: onSelectSpeed,
+                          itemBuilder: (_) => speedSteps
+                              .map(
+                                (s) => PopupMenuItem<double>(
+                                  value: s,
+                                  child: Text('${s}x'),
+                                ),
+                              )
+                              .toList(),
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: FiraSpacing.sm,
+                              vertical: FiraSpacing.xs,
+                            ),
+                            child: Text(
+                              '${speed}x',
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ),
+                        ),
+                        IconButton(
+                          tooltip: l10n.playerAudio,
+                          visualDensity: compact ? VisualDensity.compact : null,
+                          onPressed: onOpenAudioTracks,
+                          icon: const Icon(
+                            Icons.audiotrack_rounded,
+                            color: Colors.white,
+                          ),
+                        ),
+                        IconButton(
+                          tooltip: l10n.playerSubtitles,
+                          visualDensity: compact ? VisualDensity.compact : null,
+                          onPressed: onOpenSubtitleTracks,
+                          icon: const Icon(
+                            Icons.subtitles_rounded,
+                            color: Colors.white,
+                          ),
+                        ),
+                      ],
                     ),
-                    minimumSize: const Size(0, 36),
-                  ),
-                  child: Text(
-                    qualityLabel ?? l10n.playerQualityOriginal,
-                    style: const TextStyle(
-                      color: Colors.white,
-                      fontSize: 12,
-                      fontWeight: FontWeight.w600,
-                    ),
                   ),
                 ),
-              PopupMenuButton<double>(
-                tooltip: l10n.playerSpeed,
-                onSelected: onSelectSpeed,
-                itemBuilder: (_) => speedSteps
-                    .map(
-                      (s) =>
-                          PopupMenuItem<double>(value: s, child: Text('${s}x')),
-                    )
-                    .toList(),
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: FiraSpacing.sm,
-                    vertical: FiraSpacing.xs,
-                  ),
-                  child: Text(
-                    '${speed}x',
-                    style: const TextStyle(
-                      color: Colors.white,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                ),
-              ),
-              IconButton(
-                tooltip: l10n.playerAudio,
-                onPressed: onOpenAudioTracks,
-                icon: const Icon(Icons.audiotrack_rounded, color: Colors.white),
-              ),
-              IconButton(
-                tooltip: l10n.playerSubtitles,
-                onPressed: onOpenSubtitleTracks,
-                icon: const Icon(Icons.subtitles_rounded, color: Colors.white),
               ),
             ],
           ),
@@ -622,7 +757,11 @@ class VideoPlayerAuxOverlays extends StatelessWidget {
     required this.autoNextSecondsLeft,
     required this.dragMode,
     required this.seekOrigin,
-    required this.scrubPreviewPos,
+    this.scrubPreviewPos,
+    this.scrubPreviewPosListenable,
+    this.volumeListenable,
+    this.brightnessListenable,
+    this.osdVisibleListenable,
     this.transientFeedback,
     this.transientFeedbackListenable,
     required this.onSkipTo,
@@ -663,6 +802,10 @@ class VideoPlayerAuxOverlays extends StatelessWidget {
   final FiraDragGestureMode dragMode;
   final Duration seekOrigin;
   final Duration? scrubPreviewPos;
+  final ValueListenable<Duration?>? scrubPreviewPosListenable;
+  final ValueListenable<double>? volumeListenable;
+  final ValueListenable<double>? brightnessListenable;
+  final ValueListenable<bool>? osdVisibleListenable;
   final FiraTransientFeedback? transientFeedback;
   final ValueListenable<FiraTransientFeedback?>? transientFeedbackListenable;
   final ValueChanged<Duration> onSkipTo;
@@ -678,18 +821,48 @@ class VideoPlayerAuxOverlays extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    Widget buildFeedback(FiraTransientFeedback? fb) {
+    Widget buildFeedback() {
       final pill = buildPlayerCenterFeedbackPill(
         dragMode: dragMode,
-        brightness: brightness,
-        volume: volume,
+        brightness: brightnessListenable?.value ?? brightness,
+        volume: volumeListenable?.value ?? volume,
         seekOrigin: seekOrigin,
-        scrubPreviewPos: scrubPreviewPos,
-        transientFeedback: fb,
+        scrubPreviewPos: scrubPreviewPosListenable?.value ?? scrubPreviewPos,
+        transientFeedback:
+            transientFeedbackListenable?.value ?? transientFeedback,
       );
       return pill != null
           ? IgnorePointer(child: Center(child: pill))
           : const SizedBox.shrink();
+    }
+
+    final feedbackListenable = Listenable.merge([
+      ?transientFeedbackListenable,
+      ?scrubPreviewPosListenable,
+      ?volumeListenable,
+      ?brightnessListenable,
+    ]);
+
+    Widget buildIntroSkip(bool osdVisible) {
+      if (locked ||
+          autoNextSecondsLeft != null ||
+          (skipSegments.isEmpty && !(osdVisible && onMarkIntroHere != null))) {
+        return const SizedBox.shrink();
+      }
+      return Positioned(
+        right: FiraSpacing.xl,
+        bottom: 112,
+        child: IntroSkipOverlay(
+          positionListenable: positionVN,
+          skipSegments: skipSegments,
+          hasNextEpisode: queue?.hasNext ?? false,
+          autoSkipEnabled: autoSkipIntro,
+          showMarkIntroAction: osdVisible,
+          onSkipTo: onSkipTo,
+          onNextEpisode: onPlayNextEpisode,
+          onMarkIntroHere: onMarkIntroHere,
+        ),
+      );
     }
 
     return Stack(
@@ -717,22 +890,13 @@ class VideoPlayerAuxOverlays extends StatelessWidget {
               onClear: onClearAbRepeat!,
             ),
           ),
-        if (!locked &&
-            (skipSegments.isNotEmpty || (showOsd && onMarkIntroHere != null)))
-          Positioned(
-            right: FiraSpacing.xl,
-            bottom: 112,
-            child: IntroSkipOverlay(
-              positionListenable: positionVN,
-              skipSegments: skipSegments,
-              hasNextEpisode: queue?.hasNext ?? false,
-              autoSkipEnabled: autoSkipIntro,
-              showMarkIntroAction: showOsd,
-              onSkipTo: onSkipTo,
-              onNextEpisode: onPlayNextEpisode,
-              onMarkIntroHere: onMarkIntroHere,
-            ),
-          ),
+        if (osdVisibleListenable != null)
+          ValueListenableBuilder<bool>(
+            valueListenable: osdVisibleListenable!,
+            builder: (_, osdVis, _) => buildIntroSkip(osdVis),
+          )
+        else
+          buildIntroSkip(showOsd),
         if (autoNextSecondsLeft != null && queue?.nextItem != null)
           Positioned(
             right: FiraSpacing.xl,
@@ -761,7 +925,7 @@ class VideoPlayerAuxOverlays extends StatelessWidget {
                   activeTrack: activeTrack,
                   telemetry: telemetry,
                   speed: speedBoostActive ? boostSpeed : speed,
-                  volume: volume,
+                  volume: volumeListenable?.value ?? volume,
                   position: positionVN.value,
                   duration: durationVN.value,
                   buffer: bufferVN.value,
@@ -795,13 +959,10 @@ class VideoPlayerAuxOverlays extends StatelessWidget {
               ),
             ),
           ),
-        if (transientFeedbackListenable != null)
-          ValueListenableBuilder<FiraTransientFeedback?>(
-            valueListenable: transientFeedbackListenable!,
-            builder: (_, fb, _) => buildFeedback(fb ?? transientFeedback),
-          )
-        else
-          buildFeedback(transientFeedback),
+        AnimatedBuilder(
+          animation: feedbackListenable,
+          builder: (_, _) => buildFeedback(),
+        ),
         if (locked && showLockHint)
           Positioned(
             left: FiraSpacing.lg,

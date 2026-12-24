@@ -1,5 +1,8 @@
 // 设置页：4K HDR / 硬件解码 / libmpv 渲染与缓存引擎调优卡片。
 
+import 'dart:io';
+
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -19,7 +22,8 @@ class PlaybackEngineSettingsCard extends ConsumerStatefulWidget {
 class _PlaybackEngineSettingsCardState
     extends ConsumerState<PlaybackEngineSettingsCard> {
   final TextEditingController _mpvConfCtrl = TextEditingController();
-  bool _syncedConf = false;
+  bool _userEditedConf = false;
+  String? _lastSyncedConf;
 
   @override
   void dispose() {
@@ -33,9 +37,9 @@ class _PlaybackEngineSettingsCardState
     final colors = context.firaColors;
     final settings = ref.watch(playerEngineSettingsProvider);
     final notifier = ref.read(playerEngineSettingsProvider.notifier);
-    if (!_syncedConf && _mpvConfCtrl.text != settings.customMpvConf) {
+    if (!_userEditedConf && _lastSyncedConf != settings.customMpvConf) {
       _mpvConfCtrl.text = settings.customMpvConf;
-      _syncedConf = true;
+      _lastSyncedConf = settings.customMpvConf;
     }
 
     return Card(
@@ -116,6 +120,33 @@ class _PlaybackEngineSettingsCardState
                   ),
               ],
             ),
+            if (!kIsWeb && Platform.isAndroid) ...[
+              const SizedBox(height: FiraSpacing.md),
+              Text(
+                isZh
+                    ? 'Android 渲染后端（骁龙旗舰推荐自动 / gpu-next）'
+                    : 'Android Video Renderer (gpu-next recommended)',
+                style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                  color: colors.onSurfaceVariant,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+              const SizedBox(height: FiraSpacing.xs),
+              Wrap(
+                spacing: FiraSpacing.xs,
+                runSpacing: FiraSpacing.xs,
+                children: [
+                  for (final renderer in FiraAndroidVideoRenderer.values)
+                    ChoiceChip(
+                      label: Text(androidRendererLabel(renderer, isZh)),
+                      selected: settings.androidVideoRenderer == renderer,
+                      onSelected: (_) => notifier.update(
+                        settings.copyWith(androidVideoRenderer: renderer),
+                      ),
+                    ),
+                ],
+              ),
+            ],
             const SizedBox(height: FiraSpacing.md),
 
             Text(
@@ -136,6 +167,32 @@ class _PlaybackEngineSettingsCardState
                     selected: settings.hdrToneMapping == tm,
                     onSelected: (_) => notifier.update(
                       settings.copyWith(hdrToneMapping: tm),
+                    ),
+                  ),
+              ],
+            ),
+            const SizedBox(height: FiraSpacing.md),
+
+            Text(
+              isZh
+                  ? 'HDR→SDR 亮度预设（改善普通显示器发灰偏暗）'
+                  : 'HDR→SDR Brightness Preset',
+              style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                color: colors.onSurfaceVariant,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+            const SizedBox(height: FiraSpacing.xs),
+            Wrap(
+              spacing: FiraSpacing.xs,
+              runSpacing: FiraSpacing.xs,
+              children: [
+                for (final preset in FiraHdrBrightnessPreset.values)
+                  ChoiceChip(
+                    label: Text(hdrBrightnessLabel(preset, isZh)),
+                    selected: settings.hdrBrightnessPreset == preset,
+                    onSelected: (_) => notifier.update(
+                      settings.copyWith(hdrBrightnessPreset: preset),
                     ),
                   ),
               ],
@@ -181,22 +238,31 @@ class _PlaybackEngineSettingsCardState
               onChanged: (v) =>
                   notifier.update(settings.copyWith(enableLibass: v)),
             ),
-            SwitchListTile(
-              contentPadding: EdgeInsets.zero,
-              title: Text(
-                isZh
-                    ? 'HDMI / SPDIF 源码音频直通 (TrueHD / DTS / AC3)'
-                    : 'HDMI / SPDIF Audio Passthrough',
+            Text(
+              isZh
+                  ? 'HDMI / SPDIF 源码音频直通（含 Atmos / DTS:X / TrueHD）'
+                  : 'HDMI / SPDIF Audio Passthrough',
+              style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                color: colors.onSurfaceVariant,
+                fontWeight: FontWeight.w600,
               ),
-              subtitle: Text(
-                isZh
-                    ? '连接功放或回音壁时透传多声道源码音轨，普通耳机/音箱保持关闭'
-                    : 'Pass AC3/EAC3/DTS/TrueHD bitstreams directly to AVR/soundbar',
-              ),
-              value: settings.audioPassthrough,
-              onChanged: (v) =>
-                  notifier.update(settings.copyWith(audioPassthrough: v)),
             ),
+            const SizedBox(height: FiraSpacing.xs),
+            Wrap(
+              spacing: FiraSpacing.xs,
+              runSpacing: FiraSpacing.xs,
+              children: [
+                for (final mode in FiraAudioPassthroughMode.values)
+                  ChoiceChip(
+                    label: Text(audioPassthroughLabel(mode, isZh)),
+                    selected: settings.effectiveAudioPassthroughMode == mode,
+                    onSelected: (_) => notifier.update(
+                      settings.copyWith(audioPassthroughMode: mode),
+                    ),
+                  ),
+              ],
+            ),
+            const SizedBox(height: FiraSpacing.xs),
             SwitchListTile(
               contentPadding: EdgeInsets.zero,
               title: Text(isZh ? '去色带滤镜 (Deband)' : 'Deband Filter'),
@@ -259,6 +325,7 @@ class _PlaybackEngineSettingsCardState
             TextField(
               key: const Key('settings_custom_mpv_conf_input'),
               controller: _mpvConfCtrl,
+              onChanged: (_) => _userEditedConf = true,
               maxLines: 4,
               minLines: 2,
               style: const TextStyle(fontFamily: 'monospace', fontSize: 12.5),
@@ -275,6 +342,8 @@ class _PlaybackEngineSettingsCardState
                 key: const Key('settings_custom_mpv_conf_save_btn'),
                 onPressed: () {
                   final parsed = parseCustomMpvConf(_mpvConfCtrl.text);
+                  _userEditedConf = false;
+                  _lastSyncedConf = _mpvConfCtrl.text;
                   notifier.update(
                     settings.copyWith(customMpvConf: _mpvConfCtrl.text),
                   );

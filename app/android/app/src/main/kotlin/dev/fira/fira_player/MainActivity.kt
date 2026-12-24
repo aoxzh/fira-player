@@ -22,6 +22,7 @@ class MainActivity : FlutterActivity() {
         private const val UPDATER_CHANNEL = "dev.fira.player/updater"
         private const val SNIFFER_CHANNEL = "dev.fira.player/sniffer"
         private const val STORAGE_CHANNEL = "dev.fira.player/storage"
+        private const val PLATFORM_CHANNEL = "dev.fira.player/platform"
         private const val MEDIA_PERMISSION_REQ_CODE = 9410
     }
 
@@ -216,6 +217,16 @@ class MainActivity : FlutterActivity() {
                     }
                 }
 
+                else -> result.notImplemented()
+            }
+        }
+
+        MethodChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
+            PLATFORM_CHANNEL,
+        ).setMethodCallHandler { call, result ->
+            when (call.method) {
+                "getAndroidSdkVersion" -> result.success(Build.VERSION.SDK_INT)
                 else -> result.notImplemented()
             }
         }

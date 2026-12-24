@@ -35,8 +35,8 @@ void main() {
         isLinux: false,
       );
 
-      // Zero-copy D3D11 hardware decode with safe fallback on Windows
-      expect(winProps['hwdec'], 'd3d11va,auto-safe');
+      // Zero-copy D3D11 hardware decode with safe fallback chain on Windows
+      expect(winProps['hwdec'], 'd3d11va,d3d11va-copy,auto-safe');
       expect(winProps['hwdec-codecs'], 'all');
 
       // Explicit A/V sync & smooth frame pacing
@@ -53,14 +53,14 @@ void main() {
       expect(winProps['demuxer-max-back-bytes'], '50MiB');
       expect(winProps['demuxer-readahead-secs'], '30');
 
-      // Fast ANGLE-friendly scaling on Windows balanced default
+      // Fast lightweight scaling on Windows balanced default
       expect(winProps['scale'], 'bilinear');
       expect(winProps['dscale'], 'bilinear');
       expect(winProps['correct-downscaling'], 'no');
 
-      // Heavy GLSL shaders and audio filters strictly OFF by default
+      // Heavy GLSL shaders strictly OFF by default; pitch-preserving scaletempo2 enabled
       expect(winProps['glsl-shaders'], '');
-      expect(winProps['af'], '');
+      expect(winProps['af'], 'scaletempo2=max-speed=8');
 
       // Hardware acceleration enabled on VideoControllerConfiguration
       final vcCfg = MpvEngineConfigurator.createVideoControllerConfiguration(defaults);

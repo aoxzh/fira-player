@@ -157,14 +157,20 @@ jobs:
           mkdir -p ../dist
           cp build/app/outputs/flutter-apk/app-release.apk "../dist/fira-player-${VERSION}-android-arm64.apk"
 
-      - name: Verify APK (libfira_bridge.so + v1/v2/v3 signing + non-debug on tags)
+      - name: Verify APK (libfira_bridge.so + Predidit libmpv + v1/v2/v3 signing + non-debug on tags)
         run: |
           set -euo pipefail
           apk="dist/fira-player-${VERSION}-android-arm64.apk"
           echo "== Verifying $apk"
           apk_files=$(unzip -Z1 "$apk")
-          grep -Fxq 'lib/arm64-v8a/libfira_bridge.so' <<<"$apk_files" \
-            || { echo "::error::$apk is missing lib/arm64-v8a/libfira_bridge.so"; exit 1; }
+          for so in \
+            'lib/arm64-v8a/libfira_bridge.so' \
+            'lib/arm64-v8a/libmpv.so' \
+            'lib/arm64-v8a/libmediakitandroidhelper.so' \
+            'lib/arm64-v8a/libmedia_kit_event_loop.so'; do
+            grep -Fxq "$so" <<<"$apk_files" \
+              || { echo "::error::$apk is missing $so"; exit 1; }
+          done
           apksigner=$(ls -d "$ANDROID_SDK_ROOT"/build-tools/*/apksigner | sort -V | tail -n1)
           certs=$("$apksigner" verify --print-certs "$apk")
           echo "$certs" | grep -E 'Signer #1 certificate (DN|SHA-256)' || echo "$certs"
@@ -278,7 +284,7 @@ jobs:
           sudo -E apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 update
           sudo -E apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 install -y --no-install-recommends \
             build-essential clang cmake ninja-build pkg-config patchelf \
-            libgtk-3-dev liblzma-dev libasound2-dev \
+            libgtk-3-dev libepoxy-dev liblzma-dev libasound2-dev \
             libx11-dev libxi-dev libayatana-appindicator3-dev \
             libglib2.0-bin libgdk-pixbuf-2.0-dev desktop-file-utils appstream \
             libmpv-dev mpv
@@ -400,7 +406,11 @@ jobs:
           )
           for so in "$stage"/lib/*.so "$stage"/lib/*.so.*; do
             [ -e "$so" ] || continue
-            [ "$(basename "$so")" = "libapp.so" ] && continue
+            base=$(basename "$so")
+            [ "$base" = "libapp.so" ] && continue
+            case "$base" in
+              libmpv.so*) continue ;;
+            esac
             ld_args+=(--library "$so")
           done
           APPIMAGE_EXTRACT_AND_RUN=1 "$linuxdeploy" "${ld_args[@]}"
@@ -468,7 +478,7 @@ jobs:
             "dist/fira-player-${VERSION}-linux-x64.AppImage"
           rm -rf "$tool" "$linuxdeploy" "$appdir" "$stage"
 
-      - name: Verify Linux AppImage (GLIBC <= 2.35 & zero GPL codec libs)
+      - name: Verify Linux AppImage (GLIBC <= 2.35, LGPL libmpv.so.2 & zero GPL codec libs)
         run: |
           set -euo pipefail
           appimage="$(realpath "dist/fira-player-${VERSION}-linux-x64.AppImage")"
@@ -479,6 +489,16 @@ jobs:
             | awk -F. '$2 > 35 { print }' || true)
           if [ -n "$bad_glibc" ]; then
             echo "::error::AppImage references GLIBC > 2.35: $bad_glibc"
+            rm -rf "$tmpdir"
+            exit 1
+          fi
+          bundled_mpv=$(find "$tmpdir/squashfs-root/usr/bin/lib" -maxdepth 1 -name 'libmpv.so*' | head -n1 || true)
+          if [ -n "$bundled_mpv" ]; then
+            echo "Bundled libmpv detected: $bundled_mpv"
+            echo "Bundled libmpv max GLIBC: $(objdump -T "$bundled_mpv" 2>/dev/null | grep -oE 'GLIBC_2\.[0-9]+' | sort -Vu | tail -n1 || echo unknown)"
+            pwsh -NoProfile -File tools/check-lgpl-mpv.ps1 -BinaryPath "$bundled_mpv"
+          else
+            echo "::error::Expected bundled LGPL libmpv.so.2 in AppImage usr/bin/lib/"
             rm -rf "$tmpdir"
             exit 1
           fi
@@ -558,6 +578,12 @@ jobs:
           echo "app binary architectures: $archs"
           test "$archs" = "arm64" || {
             echo "::error::expected an arm64-only app, got: $archs"
+            exit 1
+          }
+          mpv_fw=$(find "$APP_PATH/Contents/Frameworks" -maxdepth 3 -iname '*mpv*' | head -n1 || true)
+          echo "bundled macOS mpv framework/binary: ${mpv_fw:-NONE}"
+          test -n "$mpv_fw" || {
+            echo "::error::macOS app bundle is missing bundled Predidit/media-kit Mpv framework"
             exit 1
           }
           tar -C app/build/macos/Build/Products/Release -czf "dist/fira-player-${VERSION}-macos-arm64.tar.gz" "$(basename "$APP_PATH")"

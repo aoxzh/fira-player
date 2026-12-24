@@ -13,12 +13,14 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'kazumi_api_engine.dart';
 import 'kazumi_local_store.dart';
 import 'kazumi_models.dart';
+import 'kazumi_ported_engine.dart';
 import 'kazumi_stream_extractor.dart';
 import 'kazumi_xpath.dart';
 
 export 'kazumi_api_engine.dart';
 export 'kazumi_local_store.dart';
 export 'kazumi_models.dart';
+export 'kazumi_ported_engine.dart';
 export 'kazumi_stream_extractor.dart';
 
 /// Injectable HTTP fetcher signature for clean offline unit/widget testing.
@@ -89,84 +91,20 @@ String? resolveKazumiIndexEntryUrl(Uri baseUri, dynamic entry) {
   return null;
 }
 
-/// Default pure-Dart HTTP fetcher using `dart:io` [HttpClient]:
-/// - Follows 301/302/303/307/308 redirects safely (up to 5 hops).
-/// - Sends `usePost: true` search query params as `application/x-www-form-urlencoded`
-///   POST body to the queryless endpoint.
-/// - Decodes UTF-8 with graceful Latin-1 fallback.
+/// Default HTTP fetcher backed by ported Kazumi `Dio` + `CookieJar` client
+/// (randomized Chrome UA, Accept-Language, cookie persistence, Cloudflare
+/// `cf-mitigated` detection, and UTF-8/Latin-1 decoding).
 Future<String> defaultKazumiHttpFetch(
   String url, {
   bool usePost = false,
   Map<String, String> headers = const {},
   String? body,
-}) async {
-  var currentUri = Uri.parse(url);
-  if (currentUri.scheme != 'http' && currentUri.scheme != 'https') {
-    throw FormatException('Blocked non-HTTP(S) URL: $url');
-  }
-  var currentPost = usePost;
-  var explicitBody = body;
-  final client = HttpClient()..connectionTimeout = const Duration(seconds: 12);
-  try {
-    for (var hop = 0; hop < 6; hop++) {
-      final postBody = explicitBody ??
-          ((currentPost && currentUri.hasQuery) ? currentUri.query : null);
-      final reqUri = (explicitBody == null && postBody != null)
-          ? Uri(
-              scheme: currentUri.scheme,
-              userInfo: currentUri.userInfo,
-              host: currentUri.host,
-              port: currentUri.hasPort ? currentUri.port : null,
-              path: currentUri.path,
-            )
-          : currentUri;
-      final req = currentPost
-          ? await client.postUrl(reqUri)
-          : await client.getUrl(reqUri);
-      req.followRedirects = false;
-      headers.forEach(req.headers.set);
-      if (postBody != null) {
-        final bodyBytes = utf8.encode(postBody);
-        req.headers.contentType ??= ContentType(
-          'application',
-          'x-www-form-urlencoded',
-          charset: 'utf-8',
-        );
-        req.headers.contentLength = bodyBytes.length;
-        req.add(bodyBytes);
-      }
-      final resp = await req.close().timeout(const Duration(seconds: 15));
-      if (const {301, 302, 303, 307, 308}.contains(resp.statusCode)) {
-        final loc = resp.headers.value(HttpHeaders.locationHeader);
-        await resp.drain<void>();
-        if (loc == null || loc.trim().isEmpty) {
-          throw HttpException('Redirect without Location', uri: currentUri);
-        }
-        currentUri = currentUri.resolve(loc.trim());
-        if (currentUri.scheme != 'http' && currentUri.scheme != 'https') {
-          throw FormatException('Blocked redirect URL: $currentUri');
-        }
-        if (resp.statusCode != 307 && resp.statusCode != 308) {
-          currentPost = false;
-          explicitBody = null;
-        }
-        continue;
-      }
-      if (resp.statusCode >= 400) {
-        await resp.drain<void>();
-        throw HttpException('HTTP ${resp.statusCode}', uri: currentUri);
-      }
-      final bytes = await resp.fold<List<int>>(
-        <int>[],
-        (acc, chunk) => acc..addAll(chunk),
-      );
-      return decodeKazumiHttpBytes(bytes);
-    }
-    throw HttpException('Too many redirects', uri: currentUri);
-  } finally {
-    client.close(force: true);
-  }
-}
+}) => KazumiDioClient.instance.fetch(
+  url,
+  usePost: usePost,
+  headers: headers,
+  body: body,
+);
 
 /// Encodes a [KazumiRuleModel] into a Kazumi-compatible Base64 share string.
 String encodeKazumiRuleBase64(KazumiRuleModel rule) {
@@ -246,7 +184,11 @@ class KazumiRuleEngine {
     if (q.isEmpty) return const [];
     if (rule.isApiSearch) {
       final cfg = rule.searchApiConfig!;
-      final reqSpec = (cfg['request'] as Map).cast<String, dynamic>();
+      final rawReq = cfg['request'];
+      if (rawReq is! Map) {
+        throw FormatException('API rule "${rule.name}" missing searchApiConfig.request.');
+      }
+      final reqSpec = rawReq.cast<String, dynamic>();
       final raw = await executeKazumiApiRequest(
         rule: rule,
         requestSpec: reqSpec,
@@ -275,6 +217,15 @@ class KazumiRuleEngine {
     String html, {
     String? pageUrl,
   }) {
+    // Primary: real Kazumi XPath 1.0 parser (`package:html` + `xpath_selector_html_parser`).
+    final ported = KazumiPortedXPathParser.parseSearchResults(
+      rule,
+      html,
+      pageUrl: pageUrl,
+    );
+    if (ported.isNotEmpty) return ported;
+
+    // Fallback to legacy evaluator for synthetic edge-case expressions.
     final doc = parseKazumiHtml(html);
     final cards = evaluateKazumiXPathNodes(doc, rule.searchList);
     final out = <KazumiSearchItem>[];
@@ -286,7 +237,7 @@ class KazumiRuleEngine {
       final links = evaluateKazumiXPathLinks(card, rule.searchResult);
       if (names.isEmpty || links.isEmpty) continue;
       final title = names.first.trim();
-      final detailUrl = resolveKazumiUrl(base, links.first);
+      final detailUrl = normalizeKazumiEpisodeUrl(base, links.first);
       if (title.isEmpty ||
           !isValidKazumiHttpUrl(detailUrl) ||
           !seenUrls.add(detailUrl)) {
@@ -310,7 +261,7 @@ class KazumiRuleEngine {
           }
         }
       }
-      final cover = rawCover != null ? resolveKazumiUrl(base, rawCover) : null;
+      final cover = rawCover != null ? normalizeKazumiEpisodeUrl(base, rawCover) : null;
       out.add(
         KazumiSearchItem(
           ruleName: rule.name,
@@ -323,6 +274,78 @@ class KazumiRuleEngine {
       );
     }
     return out;
+  }
+
+  /// Streams per-rule search outcomes live the instant each plugin completes
+  /// (ported from Kazumi `PluginSearchService.queryAllSource`), cancelling all
+  /// per-rule timeout timers cleanly if the caller cancels the subscription.
+  Stream<KazumiRuleSearchGroup> searchAllEnabledStream(
+    List<KazumiRuleModel> rules,
+    String keyword, {
+    Duration perRuleTimeout = const Duration(seconds: 15),
+  }) {
+    final enabled = rules.where((r) => r.enabled).toList(growable: false);
+    final timers = <Timer>[];
+    var cancelled = false;
+    late final StreamController<KazumiRuleSearchGroup> controller;
+    controller = StreamController<KazumiRuleSearchGroup>(
+      onCancel: () {
+        cancelled = true;
+        for (final t in timers) {
+          t.cancel();
+        }
+        timers.clear();
+      },
+    );
+    if (enabled.isEmpty || keyword.trim().isEmpty) {
+      unawaited(controller.close());
+      return controller.stream;
+    }
+
+    var remaining = enabled.length;
+    void finishOne(KazumiRuleSearchGroup outcome) {
+      if (cancelled || controller.isClosed) return;
+      controller.add(outcome);
+      remaining--;
+      if (remaining <= 0 && !controller.isClosed) {
+        for (final t in timers) {
+          t.cancel();
+        }
+        timers.clear();
+        unawaited(controller.close());
+      }
+    }
+
+    for (final rule in enabled) {
+      var settled = false;
+      final timer = Timer(perRuleTimeout, () {
+        if (settled || cancelled) return;
+        settled = true;
+        finishOne(
+          KazumiRuleSearchGroup(
+            rule: rule,
+            error: 'Timeout (${perRuleTimeout.inSeconds}s)',
+          ),
+        );
+      });
+      timers.add(timer);
+
+      unawaited(() async {
+        try {
+          final items = await search(rule, keyword);
+          timer.cancel();
+          if (settled || cancelled) return;
+          settled = true;
+          finishOne(KazumiRuleSearchGroup(rule: rule, items: items));
+        } catch (e) {
+          timer.cancel();
+          if (settled || cancelled) return;
+          settled = true;
+          finishOne(KazumiRuleSearchGroup(rule: rule, error: '$e'));
+        }
+      }());
+    }
+    return controller.stream;
   }
 
   Future<List<KazumiRuleSearchGroup>> searchAllEnabled(
@@ -356,7 +379,11 @@ class KazumiRuleEngine {
   ) async {
     if (rule.isApiChapter) {
       final cfg = rule.chapterApiConfig!;
-      final reqSpec = (cfg['request'] as Map).cast<String, dynamic>();
+      final rawReq = cfg['request'];
+      if (rawReq is! Map) {
+        throw FormatException('API rule "${rule.name}" missing chapterApiConfig.request.');
+      }
+      final reqSpec = rawReq.cast<String, dynamic>();
       final raw = await executeKazumiApiRequest(
         rule: rule,
         requestSpec: reqSpec,
@@ -385,6 +412,13 @@ class KazumiRuleEngine {
     String html, {
     required String detailUrl,
   }) {
+    final ported = KazumiPortedXPathParser.parseRoads(
+      rule,
+      html,
+      detailUrl: detailUrl,
+    );
+    if (ported.isNotEmpty) return ported;
+
     final doc = parseKazumiHtml(html);
     final roadNodes = rule.chapterRoads.isNotEmpty
         ? evaluateKazumiXPathNodes(doc, rule.chapterRoads)
@@ -404,7 +438,7 @@ class KazumiRuleEngine {
             node.attr('href') ??
             evaluateKazumiXPathStrings(node, './/a/@href').firstOrNull ??
             '';
-        final url = resolveKazumiUrl(detailUrl, rawHref);
+        final url = normalizeKazumiEpisodeUrl(detailUrl, rawHref);
         if (!isValidKazumiHttpUrl(url) || !seen.add(url)) continue;
         final epName = node.textContent.replaceAll(RegExp(r'\s+'), ' ').trim();
         episodes.add(
@@ -587,15 +621,24 @@ final kazumiEngineProvider = Provider<KazumiRuleEngine>(
 );
 
 class KazumiRulesNotifier extends Notifier<List<KazumiRuleModel>> {
+  Future<void>? _hydrateFuture;
+
   @override
   List<KazumiRuleModel> build() {
-    unawaited(_hydrate());
+    _hydrateFuture = _hydrate();
     return const [];
   }
 
   Future<void> _hydrate() async {
     final loaded = await ref.read(kazumiStoreProvider).loadRules();
+    if (!ref.mounted) return;
     if (loaded.isNotEmpty && state.isEmpty) state = loaded;
+  }
+
+  Future<void> _ensureHydrated() async {
+    try {
+      await _hydrateFuture;
+    } catch (_) {}
   }
 
   Future<int> importFromJsonString(String rawJson) =>
@@ -614,6 +657,8 @@ class KazumiRulesNotifier extends Notifier<List<KazumiRuleModel>> {
       _mergeRules([KazumiRuleModel.publicDomainSample()]);
 
   Future<int> _mergeRules(List<KazumiRuleModel> incoming) async {
+    await _ensureHydrated();
+    if (!ref.mounted) return 0;
     final byName = <String, KazumiRuleModel>{for (final r in state) r.name: r};
     for (final r in incoming) {
       byName[r.name] = r;
@@ -624,6 +669,8 @@ class KazumiRulesNotifier extends Notifier<List<KazumiRuleModel>> {
   }
 
   Future<void> toggleEnabled(String name, bool enabled) async {
+    await _ensureHydrated();
+    if (!ref.mounted) return;
     state = [
       for (final r in state) r.name == name ? r.copyWith(enabled: enabled) : r,
     ];
@@ -631,6 +678,8 @@ class KazumiRulesNotifier extends Notifier<List<KazumiRuleModel>> {
   }
 
   Future<void> deleteRule(String name) async {
+    await _ensureHydrated();
+    if (!ref.mounted) return;
     state = state.where((r) => r.name != name).toList(growable: false);
     await ref.read(kazumiStoreProvider).saveRules(state);
   }
@@ -650,15 +699,24 @@ final kazumiRulesProvider =
     );
 
 class KazumiHistoryNotifier extends Notifier<List<KazumiWatchRecord>> {
+  Future<void>? _hydrateFuture;
+
   @override
   List<KazumiWatchRecord> build() {
-    unawaited(_hydrate());
+    _hydrateFuture = _hydrate();
     return const [];
   }
 
   Future<void> _hydrate() async {
     final loaded = await ref.read(kazumiStoreProvider).loadHistory();
+    if (!ref.mounted) return;
     if (loaded.isNotEmpty && state.isEmpty) state = loaded;
+  }
+
+  Future<void> _ensureHydrated() async {
+    try {
+      await _hydrateFuture;
+    } catch (_) {}
   }
 
   Future<void> upsertWatchProgress({
@@ -671,6 +729,8 @@ class KazumiHistoryNotifier extends Notifier<List<KazumiWatchRecord>> {
     required String episodeName,
     int positionMs = 0,
   }) async {
+    await _ensureHydrated();
+    if (!ref.mounted) return;
     final now = DateTime.now().millisecondsSinceEpoch;
     final key = '$ruleName::$detailUrl';
     final existing = state.where((e) => e.key == key).firstOrNull;
@@ -699,6 +759,8 @@ class KazumiHistoryNotifier extends Notifier<List<KazumiWatchRecord>> {
     required String detailUrl,
     String? coverUrl,
   }) async {
+    await _ensureHydrated();
+    if (!ref.mounted) return;
     final now = DateTime.now().millisecondsSinceEpoch;
     final key = '$ruleName::$detailUrl';
     final existing = state.where((e) => e.key == key).firstOrNull;
@@ -725,6 +787,8 @@ class KazumiHistoryNotifier extends Notifier<List<KazumiWatchRecord>> {
     required KazumiWatchStatus status,
     String? coverUrl,
   }) async {
+    await _ensureHydrated();
+    if (!ref.mounted) return;
     final now = DateTime.now().millisecondsSinceEpoch;
     final key = '$ruleName::$detailUrl';
     final existing = state.where((e) => e.key == key).firstOrNull;

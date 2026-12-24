@@ -42,6 +42,7 @@ class KazumiRuleModel {
     this.chapterMode = 'xpath',
     this.searchApiConfig,
     this.chapterApiConfig,
+    this.antiCrawlerConfig,
     this.enabled = true,
   });
 
@@ -68,6 +69,7 @@ class KazumiRuleModel {
   final String chapterMode;
   final Map<String, dynamic>? searchApiConfig;
   final Map<String, dynamic>? chapterApiConfig;
+  final Map<String, dynamic>? antiCrawlerConfig;
   final bool enabled;
 
   bool get isApiSearch => searchMode.toLowerCase() == 'api' && searchApiConfig != null;
@@ -123,7 +125,10 @@ class KazumiRuleModel {
 
     final searchApi = readMap(json['searchApiConfig']);
     final chapterApi = readMap(json['chapterApiConfig']);
+    final antiCrawler = readMap(json['antiCrawlerConfig']);
 
+    final rawSearchMode = readStr('searchMode');
+    final rawChapterMode = readStr('chapterMode');
     return KazumiRuleModel(
       api: readStr('api', '1'),
       type: readStr('type', 'anime'),
@@ -149,10 +154,15 @@ class KazumiRuleModel {
       chapterRoads: readStr('chapterRoads'),
       chapterResult: readStr('chapterResult'),
       referer: readStr('referer'),
-      searchMode: readStr('searchMode', searchApi != null ? 'api' : 'xpath'),
-      chapterMode: readStr('chapterMode', chapterApi != null ? 'api' : 'xpath'),
+      searchMode: rawSearchMode.isNotEmpty
+          ? rawSearchMode
+          : (searchApi != null ? 'api' : 'xpath'),
+      chapterMode: rawChapterMode.isNotEmpty
+          ? rawChapterMode
+          : (chapterApi != null ? 'api' : 'xpath'),
       searchApiConfig: searchApi,
       chapterApiConfig: chapterApi,
+      antiCrawlerConfig: antiCrawler,
       enabled: readBool(json['enabled'], true),
     );
   }
@@ -181,6 +191,7 @@ class KazumiRuleModel {
     if (chapterMode != 'xpath') 'chapterMode': chapterMode,
     if (searchApiConfig != null) 'searchApiConfig': searchApiConfig,
     if (chapterApiConfig != null) 'chapterApiConfig': chapterApiConfig,
+    if (antiCrawlerConfig != null) 'antiCrawlerConfig': antiCrawlerConfig,
     if (includeLocalEnabled) 'enabled': enabled,
   };
 
@@ -208,6 +219,7 @@ class KazumiRuleModel {
     chapterMode: chapterMode,
     searchApiConfig: searchApiConfig,
     chapterApiConfig: chapterApiConfig,
+    antiCrawlerConfig: antiCrawlerConfig,
     enabled: enabled ?? this.enabled,
   );
 
@@ -217,6 +229,13 @@ class KazumiRuleModel {
     if (name.isEmpty) throw const FormatException('Rule "name" is required.');
     if (!isValidKazumiHttpUrl(baseURL)) {
       throw FormatException('Rule "$name" has invalid http(s) baseURL.');
+    }
+    if (isApiChapter) {
+      final req = chapterApiConfig?['request'];
+      final reqUrl = req is Map ? req['url']?.toString().trim() ?? '' : '';
+      if (reqUrl.isEmpty) {
+        throw FormatException('API rule "$name" requires chapterApiConfig.request.url.');
+      }
     }
     if (isApiSearch) {
       final req = searchApiConfig?['request'];

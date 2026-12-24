@@ -6,11 +6,12 @@
 import 'dart:convert';
 import 'dart:io' show Platform;
 
-import 'package:flutter/foundation.dart' show immutable;
+import 'package:flutter/foundation.dart' show immutable, kIsWeb;
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'kazumi_rule_service.dart';
+import 'kazumi_windows_webview_sniffer.dart';
 
 export 'kazumi_stream_extractor.dart' show ExtractedWebStream, isDirectPlayableMediaUri;
 
@@ -109,23 +110,25 @@ class KazumiSniffResult {
 }
 
 /// Video stream sniffer for Kazumi `useWebview: true` rules:
-/// - On Android: invokes hidden offscreen `WebViewSniffer` via `MethodChannel`.
-/// - On Desktop (Windows/macOS/Linux): performs bounded multi-hop HTML/iframe/JS
-///   extraction (including `player_aaaa`, base64/percent-encoded URLs, nested
-///   player iframes) without requiring native desktop WebView toolchains.
+/// - Fast-path HTML/JS/iframe extraction resolves direct/player_aaaa pages instantaneously.
+/// - On Android: falls back to hidden offscreen `WebViewSniffer` via `MethodChannel`.
+/// - On Windows: falls back to Kazumi's ported `HeadlessWebview` (Edge WebView2) sniffer.
 class KazumiWebViewSniffer {
   KazumiWebViewSniffer({
     MethodChannel? channel,
     KazumiHttpFetcher? fetcher,
     this.isAndroidOverride,
+    this.isWindowsOverride,
   }) : _channel = channel ?? const MethodChannel(kKazumiSnifferChannelName),
        _fetcher = fetcher ?? defaultKazumiHttpFetch;
 
   final MethodChannel _channel;
   final KazumiHttpFetcher _fetcher;
   final bool? isAndroidOverride;
+  final bool? isWindowsOverride;
 
-  bool get _useAndroidNative => isAndroidOverride ?? Platform.isAndroid;
+  bool get _useAndroidNative => isAndroidOverride ?? (!kIsWeb && Platform.isAndroid);
+  bool get _useWindowsWebView => isWindowsOverride ?? (!kIsWeb && Platform.isWindows);
 
   /// Sniffs a direct playable stream URL from [pageUrl] using [rule] headers.
   Future<KazumiSniffResult> sniff({
@@ -142,18 +145,17 @@ class KazumiWebViewSniffer {
       );
     }
 
-    if (_useAndroidNative) {
-      // Fast-path: try lightweight HTML/player_aaaa/iframe extraction first
-      // (resolves 85%+ of real KazumiRules instantaneously without spinning up
-      // an Android WebView), then fall back to native offscreen WebView sniffer.
-      final fastHit = await _sniffDesktopIframeFallback(
-        rule: rule,
-        pageUrl: pageUrl,
-        headers: headers,
-        maxDepth: 2,
-      );
-      if (fastHit.isPlayable) return fastHit;
+    // Fast-path: lightweight HTML/player_aaaa/iframe extraction resolves many
+    // rules instantaneously without spinning up a WebView.
+    final fastHit = await _sniffDesktopIframeFallback(
+      rule: rule,
+      pageUrl: pageUrl,
+      headers: headers,
+      maxDepth: (_useAndroidNative || _useWindowsWebView) ? 2 : 3,
+    );
+    if (fastHit.isPlayable) return fastHit;
 
+    if (_useAndroidNative) {
       return _sniffViaAndroidMethodChannel(
         rule: rule,
         pageUrl: pageUrl,
@@ -162,19 +164,35 @@ class KazumiWebViewSniffer {
       );
     }
 
-    return _sniffDesktopIframeFallback(
-      rule: rule,
-      pageUrl: pageUrl,
-      headers: headers,
-    );
+    if (_useWindowsWebView) {
+      final winUrl = await KazumiWindowsWebViewSniffer.instance.sniff(
+        pageUrl: pageUrl,
+        userAgent: headers['User-Agent'],
+        timeout: timeout,
+        acceptCandidate: (u) => !rule.adBlocker || !isKazumiAdOrTrackerUrl(u),
+      );
+      if (winUrl != null && winUrl.isNotEmpty) {
+        return KazumiSniffResult(
+          pageUrl: pageUrl,
+          httpHeaders: headers,
+          streamUrl: winUrl,
+          usedNativeWebView: true,
+        );
+      }
+    }
+
+    return fastHit;
   }
 
-  /// Cancels any active native Android WebView sniff session.
+  /// Cancels any active native WebView sniff session (Android or Windows).
   Future<void> cancel() async {
-    if (!_useAndroidNative) return;
-    try {
-      await _channel.invokeMethod<bool>('cancelSniff');
-    } catch (_) {}
+    if (_useAndroidNative) {
+      try {
+        await _channel.invokeMethod<bool>('cancelSniff');
+      } catch (_) {}
+    } else if (_useWindowsWebView) {
+      await KazumiWindowsWebViewSniffer.instance.cancel();
+    }
   }
 
   Future<KazumiSniffResult> _sniffViaAndroidMethodChannel({
@@ -195,8 +213,11 @@ class KazumiWebViewSniffer {
         },
       );
       final rawUrl = (resp?['streamUrl'] ?? resp?['url'])?.toString().trim();
+      // Trust WebViewSniffer.kt's #EXTM3U BlobParser & MIME-verified stream URLs
+      // (which are often extensionless), enforcing only http(s) + adBlock safety.
       final valid = rawUrl != null &&
-          isKazumiCandidateMediaUrl(rawUrl, adBlocker: rule.adBlocker);
+          isValidKazumiHttpUrl(rawUrl) &&
+          !(rule.adBlocker && isKazumiAdOrTrackerUrl(rawUrl));
       final mergedHeaders = Map<String, String>.from(headers);
       final detectedRef = resp?['referer']?.toString().trim();
       final detectedUa = resp?['userAgent']?.toString().trim();
@@ -345,7 +366,10 @@ class KazumiWebViewSniffer {
     // Attempt base64 decode for common obfuscated player_aaaa payloads.
     if (RegExp(r'^[A-Za-z0-9+/=]{16,}$').hasMatch(raw)) {
       try {
-        final decoded = utf8.decode(base64Decode(raw), allowMalformed: true);
+        final decoded = utf8.decode(
+          base64Decode(base64.normalize(raw)),
+          allowMalformed: true,
+        );
         final clean = decoded.trim();
         if (clean.startsWith('http://') || clean.startsWith('https://')) {
           yield clean;

@@ -289,14 +289,20 @@ class _ChapterSeekbarTrackState extends State<ChapterSeekbarTrack> {
   final ValueNotifier<double?> _hoverFractionVN = ValueNotifier<double?>(null);
   final ValueNotifier<TrickplayPreviewFrame?> _cachedFrameVN =
       ValueNotifier<TrickplayPreviewFrame?>(null);
-  int _lastRequestedSec = -1;
-  int _requestGen = 0;
+  int _lastRequestedBucket = -1;
   DateTime _lastHoverAt = DateTime.fromMillisecondsSinceEpoch(0);
-  Timer? _debounceTimer;
+
+  @override
+  void didUpdateWidget(covariant ChapterSeekbarTrack oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.onRequestTrickplayFrame != widget.onRequestTrickplayFrame) {
+      _cachedFrameVN.value = null;
+      _lastRequestedBucket = -1;
+    }
+  }
 
   @override
   void dispose() {
-    _debounceTimer?.cancel();
     _hoverFractionVN.dispose();
     _cachedFrameVN.dispose();
     super.dispose();
@@ -314,20 +320,17 @@ class _ChapterSeekbarTrackState extends State<ChapterSeekbarTrack> {
     final loader = widget.onRequestTrickplayFrame;
     if (loader == null) return;
     final bucket = pos.inSeconds ~/ 2;
-    if (bucket == _lastRequestedSec) return;
-    _lastRequestedSec = bucket;
-    final gen = ++_requestGen;
-    _debounceTimer?.cancel();
-    _debounceTimer = Timer(const Duration(milliseconds: 90), () {
-      if (!mounted || gen != _requestGen) return;
-      unawaited(
-        loader(pos).then((frame) {
-          if (mounted && gen == _requestGen && frame != null) {
-            _cachedFrameVN.value = frame;
-          }
-        }).catchError((_) {}),
-      );
-    });
+    if (bucket == _lastRequestedBucket) return;
+    _lastRequestedBucket = bucket;
+    unawaited(
+      loader(pos).then((frame) {
+        // Always paint valid decoded preview frames while mounted & active —
+        // never drop a freshly decoded thumbnail just because the cursor moved.
+        if (mounted && frame != null && frame.hasArtwork) {
+          _cachedFrameVN.value = frame;
+        }
+      }).catchError((_) {}),
+    );
   }
 
   void _handleHover(double frac) {
@@ -371,7 +374,10 @@ class _ChapterSeekbarTrackState extends State<ChapterSeekbarTrack> {
             );
             _handleHover(frac);
           },
-          onExit: (_) => _hoverFractionVN.value = null,
+          onExit: (_) {
+            _hoverFractionVN.value = null;
+            _lastRequestedBucket = -1;
+          },
           child: Stack(
             clipBehavior: Clip.none,
             alignment: Alignment.center,
@@ -420,9 +426,18 @@ class _ChapterSeekbarTrackState extends State<ChapterSeekbarTrack> {
                   activeColor: widget.activeColor,
                   secondaryActiveColor: Colors.white38,
                   inactiveColor: Colors.white24,
-                  onChangeStart: (_) => widget.onChangeStart(),
-                  onChanged: widget.onChanged,
-                  onChangeEnd: widget.onChangeEnd,
+                  onChangeStart: (v) {
+                    widget.onChangeStart();
+                    _maybeFetchFrame(Duration(milliseconds: v.round()));
+                  },
+                  onChanged: (v) {
+                    widget.onChanged(v);
+                    _maybeFetchFrame(Duration(milliseconds: v.round()));
+                  },
+                  onChangeEnd: (v) {
+                    _lastRequestedBucket = -1;
+                    widget.onChangeEnd(v);
+                  },
                 ),
               ),
               if (widget.chapters.isNotEmpty && widget.maxMs > 0)

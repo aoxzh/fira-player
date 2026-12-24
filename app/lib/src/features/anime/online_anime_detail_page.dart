@@ -180,18 +180,6 @@ class _OnlineAnimeDetailPageState extends ConsumerState<OnlineAnimeDetailPage> {
     }
     _lastResolveDiagnostic = null;
 
-    await ref
-        .read(kazumiHistoryProvider.notifier)
-        .upsertWatchProgress(
-          ruleName: _activeRule.name,
-          title: _activeItem.title,
-          detailUrl: _activeItem.detailUrl,
-          coverUrl: coverUrl ?? _activeItem.coverUrl,
-          roadIndex: resolvedRoadIdx,
-          episodeIndex: epIndex,
-          episodeName: ep.name,
-        );
-
     final existingRec = ref
         .read(kazumiHistoryProvider)
         .where((r) => r.key == '${_activeRule.name}::${_activeItem.detailUrl}')
@@ -202,6 +190,19 @@ class _OnlineAnimeDetailPageState extends ConsumerState<OnlineAnimeDetailPage> {
             existingRec.lastPositionMs > 0)
         ? existingRec.lastPositionMs
         : 0;
+
+    await ref
+        .read(kazumiHistoryProvider.notifier)
+        .upsertWatchProgress(
+          ruleName: _activeRule.name,
+          title: _activeItem.title,
+          detailUrl: _activeItem.detailUrl,
+          coverUrl: coverUrl ?? _activeItem.coverUrl,
+          roadIndex: resolvedRoadIdx,
+          episodeIndex: epIndex,
+          episodeName: ep.name,
+          positionMs: resumeMs,
+        );
 
     final target = FiraPlaybackTarget(
       itemId: 0,

@@ -1,8 +1,7 @@
-// 在线追番主舞台（2026 极简影院风，零本地片源可用）：
-// - 首次进入（无规则且未提示过时）弹出第三方社区源免责声明与 opt-in 开关（默认关闭）
-// - 顶部多源 Kazumi 规则并发搜索栏 + 规则管理与社区源同步入口
-// - 无重边框 3 标签发现舞台：每日放送 (Airing Schedule) / 热门排行 (Trending + 标签筛选) / 我的追番 (Watchlist + 状态筛选)
-// - 搜索结果 2:3 番剧封面卡片（结合 HTML 封面 + Bangumi 评分/简介/日期富化）
+// 在线追番主舞台（直接移植 Predidit/Kazumi 流式多源检索与换源弹窗体验 + Fira 极简影院风）：
+// - 顶部干净搜索栏 + 实时流式多源结果（命中源优先置顶展示，0结果/403源统一折叠至底部抽屉）
+// - 点击每日放送 / 热门排行番剧直接弹出 Kazumi 风格流式换源抽屉（KazumiSourceSheet）
+// - 4 标签发现舞台：每日放送 / 热门排行 / 我的追番 / 观看历史
 
 import 'dart:async';
 
@@ -13,11 +12,11 @@ import '../../l10n/generated/app_localizations.dart';
 import '../../layout/window_size.dart';
 import '../../theme/theme.dart';
 import '../../widgets/fira_mascot.dart';
-import '../../widgets/tech_badge.dart';
 import 'bangumi_anime_enricher.dart';
 import 'community_sources_consent.dart';
 import 'kazumi_rule_service.dart';
 import 'kazumi_rules_sheet.dart';
+import 'kazumi_source_sheet.dart';
 import 'online_anime_cards.dart';
 import 'online_anime_detail_page.dart';
 
@@ -35,12 +34,14 @@ class OnlineAnimePage extends ConsumerStatefulWidget {
 
 class _OnlineAnimePageState extends ConsumerState<OnlineAnimePage> {
   final TextEditingController _searchCtrl = TextEditingController();
+  StreamSubscription<KazumiRuleSearchGroup>? _searchSub;
   bool _searching = false;
   bool _promptScheduled = false;
   bool _staleResyncTriggered = false;
   int _searchGeneration = 0;
+  int _totalSearchSources = 0;
   String _lastQuery = '';
-  List<KazumiRuleSearchGroup> _groups = const [];
+  final Map<String, KazumiRuleSearchGroup> _groupsByName = {};
   int _selectedWeekday = DateTime.now().weekday.clamp(1, 7);
   _AnimeDiscoveryTab _activeTab = _AnimeDiscoveryTab.schedule;
   String? _selectedTrendingTag;
@@ -49,8 +50,12 @@ class _OnlineAnimePageState extends ConsumerState<OnlineAnimePage> {
   String? _hintTitle;
   String? _hintCoverUrl;
 
+  List<KazumiRuleSearchGroup> get _groups =>
+      _groupsByName.values.toList(growable: false);
+
   @override
   void dispose() {
+    unawaited(_searchSub?.cancel());
     _searchCtrl.dispose();
     super.dispose();
   }
@@ -92,9 +97,7 @@ class _OnlineAnimePageState extends ConsumerState<OnlineAnimePage> {
     if (!community.hydrated || !community.enabled) return;
     if (ref.read(kazumiStoreProvider).memoryOnly) return;
     final hasStale = rules.any((r) => r.isStaleLegacyRule);
-    final missingV10Api =
-        rules.isNotEmpty && !rules.any((r) => r.isApiSearch || r.isApiChapter);
-    if (!hasStale && !missingV10Api) return;
+    if (!hasStale) return;
     _staleResyncTriggered = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
@@ -113,12 +116,17 @@ class _OnlineAnimePageState extends ConsumerState<OnlineAnimePage> {
     String? coverUrl,
   }) async {
     final gen = ++_searchGeneration;
+    final prevSub = _searchSub;
+    _searchSub = null;
+    if (prevSub != null) unawaited(prevSub.cancel());
+
     final q = rawQuery.trim();
     if (q.isEmpty) {
       setState(() {
         _searching = false;
         _lastQuery = '';
-        _groups = const [];
+        _totalSearchSources = 0;
+        _groupsByName.clear();
         _hintSubjectId = null;
         _hintTitle = null;
         _hintCoverUrl = null;
@@ -143,37 +151,136 @@ class _OnlineAnimePageState extends ConsumerState<OnlineAnimePage> {
     setState(() {
       _searching = true;
       _lastQuery = q;
+      _totalSearchSources = enabled.length;
+      _groupsByName.clear();
       _hintSubjectId = subjectId;
       _hintTitle = subjectId != null ? q : null;
       _hintCoverUrl = coverUrl;
     });
+
+    final engine = ref.read(kazumiEngineProvider);
+    _searchSub = engine
+        .searchAllEnabledStream(enabled, q)
+        .listen(
+          (group) {
+            if (!mounted || gen != _searchGeneration) return;
+            setState(() {
+              _groupsByName[group.rule.name] = group;
+            });
+          },
+          onDone: () {
+            if (mounted && gen == _searchGeneration) {
+              setState(() => _searching = false);
+            }
+          },
+          onError: (_) {
+            if (mounted && gen == _searchGeneration) {
+              setState(() => _searching = false);
+            }
+          },
+        );
+  }
+
+  Future<void> _retrySingleRule(
+    KazumiRuleModel rule, {
+    String? overrideKeyword,
+  }) async {
+    final kw = (overrideKeyword ?? _lastQuery).trim();
+    if (kw.isEmpty) return;
+    final gen = _searchGeneration;
     try {
-      final groups = await ref
+      final items = await ref
           .read(kazumiEngineProvider)
-          .searchAllEnabled(enabled, q);
-      if (mounted && gen == _searchGeneration) {
-        setState(() => _groups = groups);
-      }
-    } finally {
-      if (mounted && gen == _searchGeneration) {
-        setState(() => _searching = false);
-      }
+          .search(rule, kw)
+          .timeout(const Duration(seconds: 15));
+      if (!mounted || gen != _searchGeneration) return;
+      setState(() {
+        _groupsByName[rule.name] = KazumiRuleSearchGroup(
+          rule: rule,
+          items: items,
+        );
+      });
+    } catch (e) {
+      if (!mounted || gen != _searchGeneration) return;
+      setState(() {
+        _groupsByName[rule.name] = KazumiRuleSearchGroup(
+          rule: rule,
+          error: '$e',
+        );
+      });
     }
+  }
+
+  Future<void> _editRuleKeyword(KazumiRuleModel rule) async {
+    final zh = Localizations.localeOf(context).languageCode.startsWith('zh');
+    final next = await showDialog<String>(
+      context: context,
+      builder: (_) => _OnlineAnimeKeywordDialog(
+        title: zh ? '修改「${rule.name}」检索词' : 'Edit Keyword for ${rule.name}',
+        initialValue: _lastQuery,
+        cancelLabel: zh ? '取消' : 'Cancel',
+        confirmLabel: zh ? '检索' : 'Search',
+      ),
+    );
+    if (next != null && next.isNotEmpty && mounted) {
+      await _retrySingleRule(rule, overrideKeyword: next);
+    }
+  }
+
+  /// Opens Kazumi's streaming SourceSheet modal when tapping a Bangumi card.
+  Future<void> _openSourceSheetForBangumi({
+    required String title,
+    int? subjectId,
+    String? coverUrl,
+  }) async {
+    final enabled = ref
+        .read(kazumiRulesProvider)
+        .where((r) => r.enabled)
+        .toList(growable: false);
+    if (enabled.isEmpty) {
+      if (mounted) {
+        ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+          SnackBar(
+            content: Text(AppLocalizations.of(context).animeEmptyRulesTitle),
+          ),
+        );
+        unawaited(showKazumiRulesSheet(context));
+      }
+      return;
+    }
+    await showKazumiSourceSheet(
+      context,
+      keyword: title,
+      bangumiSubjectId: subjectId,
+      coverUrl: coverUrl,
+      onSelectResult: (rule, item, alts) {
+        _openDetail(
+          rule,
+          item,
+          alternativesOverride: alts,
+          bangumiSubjectId: subjectId,
+          initialCoverUrl: item.coverUrl ?? coverUrl,
+        );
+      },
+    );
   }
 
   void _openDetail(
     KazumiRuleModel rule,
     KazumiSearchItem item, {
+    List<(KazumiRuleModel, KazumiSearchItem)>? alternativesOverride,
     int initialRoad = 0,
     int? bangumiSubjectId,
     String? initialCoverUrl,
   }) {
-    final alts = <(KazumiRuleModel, KazumiSearchItem)>[
-      for (final g in _groups)
-        for (final candidate in g.items)
-          if (candidate.title.toLowerCase() == item.title.toLowerCase())
-            (g.rule, candidate),
-    ];
+    final alts =
+        alternativesOverride ??
+        <(KazumiRuleModel, KazumiSearchItem)>[
+          for (final g in _groups)
+            for (final candidate in g.items)
+              if (candidate.title.toLowerCase() == item.title.toLowerCase())
+                (g.rule, candidate),
+        ];
     final hintTitle = _hintTitle;
     final hintMatches =
         hintTitle != null &&
@@ -294,7 +401,8 @@ class _OnlineAnimePageState extends ConsumerState<OnlineAnimePage> {
                       child: TextField(
                         controller: _searchCtrl,
                         textInputAction: TextInputAction.search,
-                        onSubmitted: (q) => _runSearch(q),
+                        onChanged: (_) => setState(() {}),
+                        onSubmitted: (q) => unawaited(_runSearch(q)),
                         decoration: InputDecoration(
                           prefixIcon: const Icon(Icons.search_rounded),
                           hintText: l10n.animeSearchHint,
@@ -302,11 +410,14 @@ class _OnlineAnimePageState extends ConsumerState<OnlineAnimePage> {
                               ? IconButton(
                                   onPressed: () {
                                     _searchGeneration++;
+                                    unawaited(_searchSub?.cancel());
+                                    _searchSub = null;
                                     _searchCtrl.clear();
                                     setState(() {
                                       _searching = false;
                                       _lastQuery = '';
-                                      _groups = const [];
+                                      _totalSearchSources = 0;
+                                      _groupsByName.clear();
                                       _hintSubjectId = null;
                                       _hintTitle = null;
                                       _hintCoverUrl = null;
@@ -320,9 +431,7 @@ class _OnlineAnimePageState extends ConsumerState<OnlineAnimePage> {
                     ),
                     const SizedBox(width: FiraSpacing.sm),
                     FilledButton(
-                      onPressed: _searching
-                          ? null
-                          : () => _runSearch(_searchCtrl.text),
+                      onPressed: () => unawaited(_runSearch(_searchCtrl.text)),
                       child: Text(l10n.navSearch),
                     ),
                   ],
@@ -337,8 +446,8 @@ class _OnlineAnimePageState extends ConsumerState<OnlineAnimePage> {
           ),
         ),
 
-        // 多源搜索结果（无重边框 2:3 海报 + Bangumi 评分/简介富化卡片）
-        if (_lastQuery.isNotEmpty && !_searching)
+        // Kazumi 移植流式多源搜索结果面板（命中源优先置顶展示，0结果/403源统一折叠至底部）
+        if (_lastQuery.isNotEmpty)
           SliverToBoxAdapter(
             child: Padding(
               padding: EdgeInsets.fromLTRB(
@@ -347,7 +456,10 @@ class _OnlineAnimePageState extends ConsumerState<OnlineAnimePage> {
                 gutter,
                 FiraSpacing.lg,
               ),
-              child: _SearchGroupsSection(
+              child: KazumiLiveSearchPanel(
+                query: _lastQuery,
+                totalSources: _totalSearchSources,
+                completedSources: _groupsByName.length,
                 groups: _groups,
                 onItemTap: (rule, item, bangumi) => _openDetail(
                   rule,
@@ -355,6 +467,8 @@ class _OnlineAnimePageState extends ConsumerState<OnlineAnimePage> {
                   bangumiSubjectId: bangumi?.id,
                   initialCoverUrl: item.coverUrl ?? bangumi?.coverUrl,
                 ),
+                onRetryRule: (rule) => unawaited(_retrySingleRule(rule)),
+                onEditRuleKeyword: (rule) => unawaited(_editRuleKeyword(rule)),
               ),
             ),
           ),
@@ -395,7 +509,7 @@ class _OnlineAnimePageState extends ConsumerState<OnlineAnimePage> {
             ),
           ),
 
-        // 2026 无边界 3 标签发现栏：每日放送 / 热门排行 / 我的追番
+        // 2026 无边界 4 标签发现栏：每日放送 / 热门排行 / 我的追番 / 观看历史
         SliverToBoxAdapter(
           child: Padding(
             padding: EdgeInsets.fromLTRB(
@@ -426,8 +540,8 @@ class _OnlineAnimePageState extends ConsumerState<OnlineAnimePage> {
                 selectedWeekday: _selectedWeekday,
                 onSelectWeekday: (d) => setState(() => _selectedWeekday = d),
                 onTapAnime: (item) => unawaited(
-                  _runSearch(
-                    item.title,
+                  _openSourceSheetForBangumi(
+                    title: item.title,
                     subjectId: item.id,
                     coverUrl: item.coverUrl,
                   ),
@@ -439,8 +553,8 @@ class _OnlineAnimePageState extends ConsumerState<OnlineAnimePage> {
                 onSelectTag: (tag) =>
                     setState(() => _selectedTrendingTag = tag),
                 onTapSubject: (subject) => unawaited(
-                  _runSearch(
-                    subject.title,
+                  _openSourceSheetForBangumi(
+                    title: subject.title,
                     subjectId: subject.id,
                     coverUrl: subject.coverUrl,
                   ),
@@ -594,101 +708,53 @@ class _DiscoveryTabBar extends StatelessWidget {
   }
 }
 
-class _SearchGroupsSection extends StatelessWidget {
-  const _SearchGroupsSection({
-    required this.groups,
-    required this.onItemTap,
+class _OnlineAnimeKeywordDialog extends StatefulWidget {
+  const _OnlineAnimeKeywordDialog({
+    required this.title,
+    required this.initialValue,
+    required this.cancelLabel,
+    required this.confirmLabel,
   });
 
-  final List<KazumiRuleSearchGroup> groups;
-  final void Function(
-    KazumiRuleModel rule,
-    KazumiSearchItem item,
-    BangumiSubjectDetail? bangumi,
-  )
-  onItemTap;
+  final String title;
+  final String initialValue;
+  final String cancelLabel;
+  final String confirmLabel;
+
+  @override
+  State<_OnlineAnimeKeywordDialog> createState() =>
+      _OnlineAnimeKeywordDialogState();
+}
+
+class _OnlineAnimeKeywordDialogState extends State<_OnlineAnimeKeywordDialog> {
+  late final TextEditingController _ctrl = TextEditingController(
+    text: widget.initialValue,
+  );
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
-    final l10n = AppLocalizations.of(context);
-    final colors = context.firaColors;
-    final totalHits = groups.fold<int>(0, (acc, g) => acc + g.items.length);
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(
-          '${l10n.animeSearchResults} ($totalHits)',
-          style: Theme.of(
-            context,
-          ).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700),
+    return AlertDialog(
+      title: Text(widget.title),
+      content: TextField(
+        controller: _ctrl,
+        autofocus: true,
+        onSubmitted: (v) => Navigator.of(context).pop(v.trim()),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: Text(widget.cancelLabel),
         ),
-        const SizedBox(height: FiraSpacing.sm),
-        if (groups.isEmpty)
-          Text(
-            l10n.cmdPaletteEmpty,
-            style: Theme.of(
-              context,
-            ).textTheme.bodyMedium?.copyWith(color: colors.onSurfaceVariant),
-          )
-        else
-          for (final g in groups) ...[
-            Padding(
-              padding: const EdgeInsets.only(bottom: FiraSpacing.md),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      TechBadge(
-                        label: g.rule.name,
-                        tone: g.error == null
-                            ? TechBadgeTone.cyan
-                            : TechBadgeTone.neutral,
-                      ),
-                      const SizedBox(width: FiraSpacing.sm),
-                      if (g.error != null)
-                        Expanded(
-                          child: Text(
-                            formatKazumiFailureLabel(
-                              classifyKazumiFailure(g.error),
-                              isZh: Localizations.localeOf(
-                                context,
-                              ).languageCode.startsWith('zh'),
-                            ),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: Theme.of(context).textTheme.labelSmall
-                                ?.copyWith(color: colors.danger),
-                          ),
-                        )
-                      else
-                        Text(
-                          '${g.items.length}',
-                          style: Theme.of(context).textTheme.labelMedium
-                              ?.copyWith(color: colors.onSurfaceVariant),
-                        ),
-                    ],
-                  ),
-                  if (g.items.isNotEmpty) ...[
-                    const SizedBox(height: FiraSpacing.sm),
-                    Wrap(
-                      spacing: FiraSpacing.md,
-                      runSpacing: FiraSpacing.md,
-                      children: [
-                        for (final item in g.items)
-                          AnimeSearchPosterCard(
-                            rule: g.rule,
-                            item: item,
-                            onTap: (bgm) => onItemTap(g.rule, item, bgm),
-                          ),
-                      ],
-                    ),
-                  ],
-                ],
-              ),
-            ),
-          ],
+        FilledButton(
+          onPressed: () => Navigator.of(context).pop(_ctrl.text.trim()),
+          child: Text(widget.confirmLabel),
+        ),
       ],
     );
   }

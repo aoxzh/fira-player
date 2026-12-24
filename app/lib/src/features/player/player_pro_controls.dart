@@ -173,17 +173,35 @@ class PlayerAudioEnhanceState {
 
 /// 底层 libmpv 进阶音视频控制下发器（在纯 Dart 测试/无原生引擎环境中静默降级）。
 abstract final class MpvProControls {
+  static String composeMpvAudioFilter(
+    PlayerAudioEnhanceState state, {
+    bool includeLoudnorm = false,
+  }) {
+    final lavfiParts = <String>[
+      if (includeLoudnorm) 'loudnorm',
+      if (state.nightModeDrc) 'dynaudnorm=f=150:g=15:p=0.95',
+      if (state.voiceBoost)
+        'acompressor=threshold=-20dB:ratio=4:attack=5:release=50,equalizer=f=2500:width_type=o:width=2:g=4',
+    ];
+    if (lavfiParts.isEmpty) return 'scaletempo2=max-speed=8';
+    return 'lavfi=[${lavfiParts.join(',')}],scaletempo2=max-speed=8';
+  }
+
   static Future<void> applyAudioEnhance(
     Player player,
-    PlayerAudioEnhanceState state,
-  ) async {
+    PlayerAudioEnhanceState state, {
+    bool includeLoudnorm = false,
+  }) async {
     final platform = player.platform;
     if (platform is NativePlayer) {
       try {
         await platform.setProperty('volume-max', '200');
       } catch (_) {}
       try {
-        await platform.setProperty('af', state.buildMpvAudioFilter());
+        await platform.setProperty(
+          'af',
+          composeMpvAudioFilter(state, includeLoudnorm: includeLoudnorm),
+        );
       } catch (_) {}
     }
     try {

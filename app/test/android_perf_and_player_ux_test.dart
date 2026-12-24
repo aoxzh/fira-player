@@ -170,9 +170,9 @@ void main() {
 
       expect(props['hwdec'], 'mediacodec,mediacodec-copy,auto-safe');
       expect(props.containsKey('vo'), isFalse,
-          reason: 'vo=gpu must be managed by VideoControllerConfiguration after --wid attach');
-      expect(props['gpu-context'], 'android');
-      expect(props['opengl-es'], 'yes');
+          reason: 'vo must be managed by VideoControllerConfiguration after --wid attach');
+      expect(props.containsKey('opengl-es'), isFalse,
+          reason: 'Android 14+ gpu-next uses Vulkan/OpenGL managed by AndroidVideoController');
       expect(props['framedrop'], 'vo');
       expect(props['video-sync'], 'audio');
       expect(props['scale'], 'bilinear');
@@ -188,9 +188,11 @@ void main() {
       final vcCfg = MpvEngineConfigurator.createVideoControllerConfiguration(
         settings,
         isAndroidOverride: true,
+        androidSdkVersionOverride: 34,
       );
       expect(vcCfg.enableHardwareAcceleration, isTrue);
-      expect(vcCfg.vo, 'gpu');
+      expect(vcCfg.enableAndroidSurfaceProducer, isFalse);
+      expect(vcCfg.vo, 'gpu-next');
       expect(vcCfg.hwdec, 'mediacodec,mediacodec-copy,auto-safe');
       expect(vcCfg.androidAttachSurfaceAfterVideoParameters, isFalse);
 

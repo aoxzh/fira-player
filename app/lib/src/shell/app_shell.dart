@@ -26,6 +26,7 @@ import '../features/search/search_page.dart';
 import '../features/settings/app_update_dialog.dart';
 import '../features/settings/app_updater.dart';
 import '../features/settings/settings_page.dart';
+import '../features/sources/bluray_folder_opener.dart';
 import '../features/sources/open_url_dialog.dart';
 import '../features/sources/sources_page.dart';
 import '../l10n/generated/app_localizations.dart';
@@ -94,10 +95,15 @@ class _FiraAppShellState extends ConsumerState<FiraAppShell> {
   Future<void> _handleDroppedPayload(FiraDroppedPayload payload) async {
     if (!mounted || payload.isEmpty) return;
     if (payload.videoFiles.isNotEmpty) {
+      final firstFile = payload.videoFiles.first;
+      if (firstFile.toLowerCase().endsWith('.iso')) {
+        await openLocalOpticalDisc(context, firstFile);
+        return;
+      }
       await Navigator.of(context).push(
         MaterialPageRoute<void>(
           builder: (_) => VideoPlayerPage(
-            target: FiraPlaybackTarget.directFile(payload.videoFiles.first),
+            target: FiraPlaybackTarget.directFile(firstFile),
           ),
         ),
       );
@@ -105,6 +111,10 @@ class _FiraAppShellState extends ConsumerState<FiraAppShell> {
     }
     if (payload.directories.isNotEmpty) {
       final dirPath = payload.directories.first;
+      if (detectLocalOpticalDisc(dirPath) != null) {
+        await openLocalOpticalDisc(context, dirPath);
+        return;
+      }
       final isZh =
           Localizations.localeOf(context).languageCode.startsWith('zh');
       final folderName = dirPath
@@ -132,15 +142,16 @@ class _FiraAppShellState extends ConsumerState<FiraAppShell> {
       );
       if (confirmed != true || !mounted) return;
       final core = ref.read(firaCoreProvider);
-      final sourceId = await core.addSource(
-        kind: 'local',
-        name: folderName,
-        address: dirPath,
-      );
-      if (sourceId != null) {
-        final (added, updated) = await core.scanSource(sourceId);
-        ref.read(libraryRefreshTickProvider.notifier).bump();
-        if (mounted) {
+      try {
+        final sourceId = await core.addSource(
+          kind: 'local',
+          name: folderName,
+          address: dirPath,
+        );
+        if (sourceId != null && mounted) {
+          final (added, updated) = await core.scanSource(sourceId);
+          if (!mounted) return;
+          ref.read(libraryRefreshTickProvider.notifier).bump();
           setState(() => _index = 1);
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(
@@ -151,14 +162,24 @@ class _FiraAppShellState extends ConsumerState<FiraAppShell> {
               ),
             ),
           );
+          if (ref.read(autoEnrichAfterScanProvider)) {
+            unawaited(
+              core.enrichLibrary().then((_) {
+                if (mounted) {
+                  ref.read(libraryRefreshTickProvider.notifier).bump();
+                }
+              }),
+            );
+          }
         }
-        if (mounted && ref.read(autoEnrichAfterScanProvider)) {
-          unawaited(
-            core.enrichLibrary().then((_) {
-              if (mounted) {
-                ref.read(libraryRefreshTickProvider.notifier).bump();
-              }
-            }),
+      } catch (e) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(
+                isZh ? '导入文件夹失败：$e' : 'Failed to import folder: $e',
+              ),
+            ),
           );
         }
       }

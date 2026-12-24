@@ -13,13 +13,13 @@ import 'video_player_hud.dart';
 
 export 'subtitle_tools.dart' show FiraSubtitleStyle;
 
-void showPlayerChaptersModal(
+Future<void> showPlayerChaptersModal(
   BuildContext context, {
   required List<FiraPlayerChapter> chapters,
   required ValueChanged<Duration> onSeek,
 }) {
   final zh = Localizations.localeOf(context).languageCode.startsWith('zh');
-  showModalBottomSheet<void>(
+  return showModalBottomSheet<void>(
     context: context,
     builder: (ctx) => SafeArea(
       child: ListView(
@@ -52,14 +52,14 @@ void showPlayerChaptersModal(
   );
 }
 
-void showPlayerAudioTracksModal(
+Future<void> showPlayerAudioTracksModal(
   BuildContext context, {
   required Tracks tracks,
   required Track activeTrack,
   required ValueChanged<AudioTrack> onSelect,
 }) {
   final l10n = AppLocalizations.of(context);
-  showModalBottomSheet<void>(
+  return showModalBottomSheet<void>(
     context: context,
     builder: (ctx) => SafeArea(
       child: ListView(
@@ -90,7 +90,7 @@ void showPlayerAudioTracksModal(
   );
 }
 
-void showPlayerSubtitleTracksModal(
+Future<void> showPlayerSubtitleTracksModal(
   BuildContext context, {
   required Tracks tracks,
   required Track activeTrack,
@@ -104,7 +104,7 @@ void showPlayerSubtitleTracksModal(
   final l10n = AppLocalizations.of(context);
   final zh = Localizations.localeOf(context).languageCode.startsWith('zh');
   var style = subtitleStyle ?? const FiraSubtitleStyle();
-  showModalBottomSheet<void>(
+  return showModalBottomSheet<void>(
     context: context,
     isScrollControlled: true,
     builder: (ctx) => StatefulBuilder(

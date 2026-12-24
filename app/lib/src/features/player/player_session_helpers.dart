@@ -10,6 +10,7 @@ import '../../l10n/generated/app_localizations.dart';
 import '../../theme/theme.dart';
 import '../cast/cast_device_sheet.dart';
 import 'danmaku_engine.dart';
+import 'disc_menu_interactive_layer.dart';
 import 'player_cinema_drawers.dart';
 import 'player_danmaku_sheet.dart';
 import 'player_engine.dart';
@@ -102,7 +103,7 @@ class PlayerTeardownCoordinator {
   }
 }
 
-/// 应用 libmpv 引擎配置、打开媒体并在存在外挂字幕时自动挂载首选字幕轨。
+/// 应用 libmpv 引擎配置、配置 DVD/蓝光光盘设备（如有）、打开媒体并挂载首选外挂字幕。
 /// 全程检查 [isDisposed] / [isMounted]，若在 `await player.open()` 期间页面退出则立即静音并停播。
 Future<void> openPlayerMediaTarget({
   required Player player,
@@ -113,6 +114,7 @@ Future<void> openPlayerMediaTarget({
   bool Function()? isDisposed,
   PlayerTeardownCoordinator? teardown,
   Map<String, String>? httpHeaders,
+  OpticalDiscLaunchConfig? opticalDisc,
 }) async {
   bool aborted() => (isDisposed?.call() ?? false) || !isMounted();
   if (aborted()) return;
@@ -123,14 +125,27 @@ Future<void> openPlayerMediaTarget({
     await teardown?.abortIfDisposed();
     return;
   }
+  if (opticalDisc != null) {
+    await MpvInteractiveDiscNav.configureOpticalDiscDevice(player, opticalDisc);
+    if (aborted()) {
+      await teardown?.abortIfDisposed();
+      return;
+    }
+  }
   try {
+    final openUri =
+        (opticalDisc != null && opticalDisc.interactiveMenu)
+            ? opticalDisc.mpvUri
+            : target.uri;
     await player.open(
       Media(
-        target.uri,
+        openUri,
         httpHeaders: httpHeaders,
-        start: target.resumePositionMs > 0
-            ? Duration(milliseconds: target.resumePositionMs)
-            : null,
+        start:
+            (opticalDisc == null || !opticalDisc.interactiveMenu) &&
+                    target.resumePositionMs > 0
+                ? Duration(milliseconds: target.resumePositionMs)
+                : null,
       ),
       play: autoPlay,
     );

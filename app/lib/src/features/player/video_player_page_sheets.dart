@@ -3,15 +3,22 @@
 part of 'video_player_page.dart';
 
 extension _VideoPlayerSheets on _VideoPlayerPageState {
-  void _openAudioTracksModal() => showPlayerAudioTracksModal(
+  void _openAudioTracksModal() => _openModalWithOsdHold(showPlayerAudioTracksModal(
     context, tracks: _tracks, activeTrack: _activeTrack,
     onSelect: (t) {
-      unawaited(_player.setAudioTrack(t));
       _activeTrack = _activeTrack.copyWith(audio: t); _saveTrackPreferences();
+      unawaited(
+        _player.setAudioTrack(t).then(
+          (_) => Future<void>.delayed(
+            const Duration(milliseconds: 250),
+            _refreshStartupFormatBadges,
+          ),
+        ),
+      );
     },
-  );
+  ));
 
-  void _openSubtitleTracksModal() => showPlayerSubtitleTracksModal(
+  void _openSubtitleTracksModal() => _openModalWithOsdHold(showPlayerSubtitleTracksModal(
     context, tracks: _tracks, activeTrack: _activeTrack,
     externalSubtitles: widget.target.externalSubtitles, subtitleStyle: _subtitleStyle,
     onStyleChanged: (st) { _update(() => _subtitleStyle = st); unawaited(st.applyToPlayer(_player)); },
@@ -21,7 +28,7 @@ extension _VideoPlayerSheets on _VideoPlayerPageState {
       unawaited(_player.setSubtitleTrack(t));
       _activeTrack = _activeTrack.copyWith(subtitle: t); _saveTrackPreferences();
     },
-  );
+  ));
 
   void _openModalWithOsdHold(Future<void> modal) { _hideTimer?.cancel(); modal.whenComplete(_scheduleHideOsd); }
 
@@ -32,6 +39,11 @@ extension _VideoPlayerSheets on _VideoPlayerPageState {
         ? null
         : (pl) => unawaited(_switchBlurayPlaylist(pl)),
     onSeekChapter: (pos) => unawaited(_player.seek(pos)),
+    onOpenInteractiveDiscMenu: (widget.opticalDisc != null ||
+            widget.target.uri.toLowerCase().startsWith('bd://') ||
+            widget.target.uri.toLowerCase().startsWith('dvd://'))
+        ? () => unawaited(_openOrToggleInteractiveDiscMenu(popup: false))
+        : null,
   ));
 
   void _openRoutesSheet() => _openModalWithOsdHold(showPlayerRoutesAndEpisodesSheet(
@@ -70,10 +82,32 @@ extension _VideoPlayerSheets on _VideoPlayerPageState {
       _update(() => _subDelaySec = sec);
       unawaited(MpvEngineConfigurator.setDelays(_player, subDelaySec: sec)); _saveTrackPreferences();
     },
-    onShaderPresetChanged: (preset) { _update(() => _shaderPreset = preset); unawaited(_applyShaderPreset()); },
-    onShaderOnlySub4kChanged: (v) { _update(() => _shaderOnlySub4k = v); unawaited(_applyShaderPreset()); },
-    onImportCustomShader: (p) => unawaited(_applyShaderPreset(customPath: p)),
-    onEngineApplied: () { if (_showStatsHud) unawaited(_refreshTelemetry()); },
+    onShaderPresetChanged: (preset) {
+      _customShaderPath = null;
+      _update(() => _shaderPreset = preset);
+      unawaited(_applyShaderPreset());
+    },
+    onShaderOnlySub4kChanged: (v) {
+      _update(() => _shaderOnlySub4k = v);
+      unawaited(_applyShaderPreset(customPath: _customShaderPath));
+    },
+    onImportCustomShader: (p) {
+      _customShaderPath = p;
+      unawaited(_applyShaderPreset(customPath: p));
+    },
+    onEngineApplied: () {
+      if (_shaderPreset != FiraShaderPreset.off || (_customShaderPath?.isNotEmpty ?? false)) {
+        unawaited(_applyShaderPreset(customPath: _customShaderPath));
+      }
+      if (_audioEnhance.hasFilters || _audioEnhance.clampedGain > 100.5) {
+        unawaited(MpvProControls.applyAudioEnhance(
+          _player,
+          _audioEnhance,
+          includeLoudnorm: ref.read(playerEngineSettingsProvider).audioLoudnorm,
+        ));
+      }
+      unawaited(_refreshLiveTelemetryOnce());
+    },
     onOpenSubtitleStyle: _openSubtitleStyleSheet,
     onStepFrame: (fwd) => unawaited(MpvEngineConfigurator.stepFrame(_player, forward: fwd)),
   ));
@@ -103,13 +137,19 @@ extension _VideoPlayerSheets on _VideoPlayerPageState {
               playlists: prevMenu.playlists,
               activePlaylistId: playlist.playlistId,
             );
+      _handingOffToReplacement = true;
       _stopAndSilenceSync();
       await Navigator.of(context).pushReplacement(MaterialPageRoute<void>(
         builder: (_) => VideoPlayerPage(
           target: nextTarget,
           blurayMenu: nextMenu,
+          opticalDisc: widget.opticalDisc?.copyWith(
+            interactiveMenu: false,
+            fallbackPlayableUri: nextTarget.uri,
+          ),
           onResolveBlurayPlaylist: widget.onResolveBlurayPlaylist,
           httpHeaders: widget.httpHeaders,
+          fullscreenController: _fullscreen,
         ),
       ));
     } catch (e) {
@@ -127,6 +167,7 @@ extension _VideoPlayerSheets on _VideoPlayerPageState {
       if (_teardown.isDisposed || !mounted) return;
       final resolved = await resolver(routeIdx, epIdx);
       if (resolved == null || !mounted || _teardown.isDisposed) { _switchingEpisode = false; return; }
+      _handingOffToReplacement = true;
       _stopAndSilenceSync();
       final nextQueue = buildPlayerRouteQueue(
         episodes: widget.routes[routeIdx].episodes, baseUid: resolved.$1.itemUid, currentIndex: epIdx,
@@ -137,6 +178,10 @@ extension _VideoPlayerSheets on _VideoPlayerPageState {
           routes: widget.routes, initialRouteIndex: routeIdx,
           onResolveRouteEpisode: widget.onResolveRouteEpisode,
           onResolveQueueEpisode: (idx) => resolver(routeIdx, idx),
+          onRequestTrickplayFrame: widget.onRequestTrickplayFrame,
+          onPreviousChannel: widget.onPreviousChannel,
+          onNextChannel: widget.onNextChannel,
+          fullscreenController: _fullscreen,
         ),
       ));
     } catch (_) {
@@ -158,6 +203,165 @@ extension _VideoPlayerSheets on _VideoPlayerPageState {
         icon: Icons.high_quality_rounded, label: preset.shortLabel, accentColor: FiraPalette.darkCinemaCyan,
       ));
     }
+  }
+
+  Future<void> _fallbackFromNativeDiscMenu(String fallbackUri) async {
+    if (_teardown.isDisposed || !mounted) return;
+    _update(() => _discMenuInteractive = false);
+    _playbackErrorVN.value = null;
+    try {
+      await _player.open(
+        Media(fallbackUri, httpHeaders: widget.httpHeaders),
+        play: true,
+      );
+      if (!mounted || _teardown.isDisposed) return;
+      final zh = Localizations.localeOf(context).languageCode.startsWith('zh');
+      _showTransient(FiraTransientFeedback(
+        icon: Icons.album_rounded,
+        label: zh ? '已自动切换至蓝光正片直连播放' : 'Switched to Blu-ray Direct Title Playback',
+        subtitle: zh ? '点击右上角光盘图标可切换标题与章节' : 'Use disc icon to browse titles & chapters',
+        accentColor: FiraPalette.darkCinemaCyan,
+      ));
+    } catch (_) {}
+  }
+
+  Future<void> _openOrToggleInteractiveDiscMenu({bool popup = false}) async {
+    final disc = widget.opticalDisc;
+    final lowerUri = widget.target.uri.toLowerCase();
+    final isNativeDisc = lowerUri.startsWith('bd://') || lowerUri.startsWith('dvd://');
+    if (disc == null && !isNativeDisc) return;
+
+    if (isNativeDisc || _discMenuInteractive) {
+      if (!_discMenuInteractive && mounted) _update(() => _discMenuInteractive = true);
+      await MpvInteractiveDiscNav.sendCommand(
+        _player,
+        popup ? BlurayDiscNavCommand.popup : BlurayDiscNavCommand.menu,
+      );
+      return;
+    }
+    if (disc != null) {
+      _discFallbackAttempted = false;
+      _videoWidth = null;
+      _videoHeight = null;
+      _playbackErrorVN.value = null;
+      final menuCfg = disc.copyWith(interactiveMenu: true);
+      await MpvInteractiveDiscNav.configureOpticalDiscDevice(_player, menuCfg);
+      if (mounted) _update(() => _discMenuInteractive = true);
+      await _player.open(Media(menuCfg.mpvUri), play: true);
+    }
+  }
+
+  Future<void> _refreshLiveTelemetryOnce() async {
+    if (_teardown.isDisposed || !mounted) return;
+    final snapshot = await MpvEngineConfigurator.queryTelemetry(_player);
+    if (_teardown.isDisposed || !mounted) return;
+    _telemetryVN.value = snapshot;
+  }
+
+  /// YaoPlayer (`mpv-Yaozhi`) startup & track-switch format badge refresher.
+  Future<void> _refreshStartupFormatBadges() async {
+    if (_teardown.isDisposed || !mounted) return;
+    final snapshot = await MpvEngineConfigurator.queryTelemetry(_player);
+    if (_teardown.isDisposed || !mounted) return;
+    _telemetryVN.value = snapshot;
+    final badges = detectPlayerMediaFormatBadges(
+      telemetry: snapshot,
+      videoParams: _videoParams,
+      activeTrack: _activeTrack,
+      videoWidth: _videoWidth,
+      videoHeight: _videoHeight,
+    );
+    if (badges.isEmpty) return;
+    _startupBadgesVN.value = badges;
+    _startupBadgesVisibleVN.value = true;
+    _badgeHideTimer?.cancel();
+    _badgeHideTimer = Timer(const Duration(milliseconds: 3600), () {
+      if (mounted && !_teardown.isDisposed) {
+        _startupBadgesVisibleVN.value = false;
+      }
+    });
+  }
+
+  /// YaoPlayer shortcut (`Backspace`): reset playback speed back to 1.0x.
+  void _resetPlaybackSpeed() {
+    _update(() => _speed = 1.0);
+    unawaited(_player.setRate(1.0));
+    _showTransient(buildSpeedFeedback(1.0));
+  }
+
+  /// YaoPlayer shortcut (`Z` / `X`): fine-tune subtitle sync offset by delta seconds.
+  void _adjustSubDelayBy(double deltaSec) {
+    final next = ((_subDelaySec + deltaSec) * 100).round() / 100.0;
+    _update(() => _subDelaySec = next);
+    unawaited(MpvEngineConfigurator.setDelays(_player, subDelaySec: next));
+    _saveTrackPreferences();
+    final ms = (next * 1000).round();
+    _showTransient(FiraTransientFeedback(
+      icon: Icons.subtitles_rounded,
+      label: 'Sub ${ms >= 0 ? '+' : ''}${ms}ms',
+      accentColor: FiraPalette.darkCinemaCyan,
+    ));
+  }
+
+  /// YaoPlayer shortcut (`A`): cycle audio track cleanly & refresh format badges.
+  void _cycleAudioTrack() {
+    final list = _tracks.audio.where((t) => t.id != 'auto' && t.id != 'no').toList();
+    if (list.isEmpty) return;
+    final curIdx = list.indexWhere((t) => t.id == _activeTrack.audio.id);
+    final next = list[(curIdx + 1) % list.length];
+    _activeTrack = _activeTrack.copyWith(audio: next);
+    _saveTrackPreferences();
+    unawaited(
+      _player.setAudioTrack(next).then(
+        (_) => Future<void>.delayed(
+          const Duration(milliseconds: 250),
+          _refreshStartupFormatBadges,
+        ),
+      ),
+    );
+    _showTransient(FiraTransientFeedback(
+      icon: Icons.audiotrack_rounded,
+      label: next.title ?? next.language ?? 'Audio #${next.id}',
+      accentColor: FiraPalette.darkCinemaCyan,
+    ));
+  }
+
+  /// YaoPlayer shortcut (`J`): cycle subtitle track (including off).
+  void _cycleSubtitleTrack() {
+    final list = <SubtitleTrack>[
+      ..._tracks.subtitle.where((t) => t.id != 'auto' && t.id != 'no'),
+      SubtitleTrack.no(),
+    ];
+    if (list.isEmpty) return;
+    final curIdx = list.indexWhere((t) => t.id == _activeTrack.subtitle.id);
+    final next = list[(curIdx + 1) % list.length];
+    unawaited(_player.setSubtitleTrack(next));
+    _activeTrack = _activeTrack.copyWith(subtitle: next);
+    _saveTrackPreferences();
+    _showTransient(FiraTransientFeedback(
+      icon: Icons.subtitles_rounded,
+      label: next.id == 'no' ? 'Sub Off' : (next.title ?? next.language ?? 'Sub #${next.id}'),
+      accentColor: FiraPalette.darkFlameGold,
+    ));
+  }
+
+  /// YaoPlayer shortcut (`Ctrl+0/1/2/3`): quick GLSL shader slot switcher.
+  void _applyQuickShaderSlot(int slot) {
+    final target = switch (slot) {
+      1 => FiraShaderPreset.anime4kFast,
+      2 => FiraShaderPreset.anime4kBalanced,
+      3 => FiraShaderPreset.cinemaSharpen,
+      _ => FiraShaderPreset.off,
+    };
+    final next = (slot > 0 && _shaderPreset == target) ? FiraShaderPreset.off : target;
+    _update(() => _shaderPreset = next);
+    unawaited(_applyShaderPreset());
+    final zh = Localizations.localeOf(context).languageCode.startsWith('zh');
+    _showTransient(FiraTransientFeedback(
+      icon: Icons.auto_awesome_rounded,
+      label: shaderPresetLabel(next, zh),
+      accentColor: FiraPalette.darkFlameGold,
+    ));
   }
 }
 

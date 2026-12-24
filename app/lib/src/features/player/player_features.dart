@@ -9,6 +9,7 @@ import 'package:media_kit/media_kit.dart';
 import 'package:path_provider/path_provider.dart';
 
 import '../../bridge/fira_core_service.dart';
+import 'bluray_menu_overlay.dart';
 import 'player_engine.dart';
 
 /// 剧集/片单连播队列（支持上一集/下一集与片尾自动倒计时连播）。
@@ -304,7 +305,7 @@ FiraPlaybackTarget? resolveConnectQueueTarget(FiraLocalCommand cmd) {
   );
 }
 
-/// 统一处理桌面端键盘快捷键，返回 [KeyEventResult]。
+/// 统一处理桌面端键盘快捷键（含 DVD/蓝光交互菜单导航 `Ctrl+M` / `Ctrl+Shift+M` / 方向键），返回 [KeyEventResult]。
 KeyEventResult dispatchPlayerKeyShortcut(
   KeyEvent event, {
   required bool locked,
@@ -326,9 +327,64 @@ KeyEventResult dispatchPlayerKeyShortcut(
   VoidCallback? onPreviousChannel,
   VoidCallback? onNextChannel,
   VoidCallback? onToggleFullscreen,
+  bool discMenuInteractiveMode = false,
+  VoidCallback? onOpenDiscTopMenu,
+  VoidCallback? onOpenDiscPopupMenu,
+  ValueChanged<BlurayDiscNavCommand>? onDiscNavKey,
+  VoidCallback? onResetSpeed,
+  ValueChanged<double>? onSubDelayDelta,
+  VoidCallback? onCycleAudioTrack,
+  VoidCallback? onCycleSubtitleTrack,
+  ValueChanged<int>? onQuickShaderSlot,
 }) {
   if (event is! KeyDownEvent) return KeyEventResult.ignored;
   final key = event.logicalKey;
+  final ctrlPressed = HardwareKeyboard.instance.isControlPressed;
+  final shiftPressed = HardwareKeyboard.instance.isShiftPressed;
+  final altPressed = HardwareKeyboard.instance.isAltPressed;
+  final metaPressed = HardwareKeyboard.instance.isMetaPressed;
+
+  // Never intercept OS/window shortcuts (e.g. Alt+Tab, Alt+F4, Win/Cmd combos).
+  if (altPressed || metaPressed) return KeyEventResult.ignored;
+
+  // Handle Ctrl-modified shortcuts explicitly without falling through to bare keys.
+  if (ctrlPressed) {
+    if (locked) {
+      onRevealLockHint();
+      return KeyEventResult.handled;
+    }
+    if (key == LogicalKeyboardKey.keyM) {
+      if (shiftPressed && onOpenDiscPopupMenu != null) {
+        onOpenDiscPopupMenu();
+        return KeyEventResult.handled;
+      }
+      if (onOpenDiscTopMenu != null) {
+        onOpenDiscTopMenu();
+        return KeyEventResult.handled;
+      }
+      return KeyEventResult.ignored;
+    }
+    if (onQuickShaderSlot != null) {
+      if (key == LogicalKeyboardKey.digit0) {
+        onQuickShaderSlot(0);
+        return KeyEventResult.handled;
+      }
+      if (key == LogicalKeyboardKey.digit1) {
+        onQuickShaderSlot(1);
+        return KeyEventResult.handled;
+      }
+      if (key == LogicalKeyboardKey.digit2) {
+        onQuickShaderSlot(2);
+        return KeyEventResult.handled;
+      }
+      if (key == LogicalKeyboardKey.digit3) {
+        onQuickShaderSlot(3);
+        return KeyEventResult.handled;
+      }
+    }
+    return KeyEventResult.ignored;
+  }
+
   if (key == LogicalKeyboardKey.keyI || key == LogicalKeyboardKey.tab) {
     onToggleStatsHud();
     return KeyEventResult.handled;
@@ -344,6 +400,36 @@ KeyEventResult dispatchPlayerKeyShortcut(
   if (locked) {
     onRevealLockHint();
     return KeyEventResult.handled;
+  }
+  // HC-Player & YaoPlayer optical disc shortcut: Home (Top Menu).
+  if (key == LogicalKeyboardKey.home && onOpenDiscTopMenu != null) {
+    onOpenDiscTopMenu();
+    return KeyEventResult.handled;
+  }
+  // When interactive DVD/Blu-ray disc menu is active, route D-Pad & Enter directly to discnav.
+  if (discMenuInteractiveMode && onDiscNavKey != null) {
+    switch (key) {
+      case LogicalKeyboardKey.arrowUp:
+        onDiscNavKey(BlurayDiscNavCommand.up);
+        return KeyEventResult.handled;
+      case LogicalKeyboardKey.arrowDown:
+        onDiscNavKey(BlurayDiscNavCommand.down);
+        return KeyEventResult.handled;
+      case LogicalKeyboardKey.arrowLeft:
+        onDiscNavKey(BlurayDiscNavCommand.left);
+        return KeyEventResult.handled;
+      case LogicalKeyboardKey.arrowRight:
+        onDiscNavKey(BlurayDiscNavCommand.right);
+        return KeyEventResult.handled;
+      case LogicalKeyboardKey.enter:
+      case LogicalKeyboardKey.numpadEnter:
+      case LogicalKeyboardKey.select:
+        onDiscNavKey(BlurayDiscNavCommand.select);
+        return KeyEventResult.handled;
+      case LogicalKeyboardKey.backspace:
+        onDiscNavKey(BlurayDiscNavCommand.prev);
+        return KeyEventResult.handled;
+    }
   }
   switch (key) {
     case LogicalKeyboardKey.space:
@@ -380,6 +466,21 @@ KeyEventResult dispatchPlayerKeyShortcut(
       onStepSpeed(-1);
     case LogicalKeyboardKey.bracketRight:
       onStepSpeed(1);
+    case LogicalKeyboardKey.backspace:
+      if (onResetSpeed == null) return KeyEventResult.ignored;
+      onResetSpeed();
+    case LogicalKeyboardKey.keyZ:
+      if (onSubDelayDelta == null) return KeyEventResult.ignored;
+      onSubDelayDelta(-0.1);
+    case LogicalKeyboardKey.keyX:
+      if (onSubDelayDelta == null) return KeyEventResult.ignored;
+      onSubDelayDelta(0.1);
+    case LogicalKeyboardKey.keyA:
+      if (onCycleAudioTrack == null) return KeyEventResult.ignored;
+      onCycleAudioTrack();
+    case LogicalKeyboardKey.keyJ:
+      if (onCycleSubtitleTrack == null) return KeyEventResult.ignored;
+      onCycleSubtitleTrack();
     case LogicalKeyboardKey.period:
       onStepFrame(true);
     case LogicalKeyboardKey.comma:

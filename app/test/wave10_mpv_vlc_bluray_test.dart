@@ -98,12 +98,12 @@ video-sync=display-resample
           isLinux: false,
         );
 
-        expect(winProps['hwdec'], 'd3d11va,auto-safe');
+        expect(winProps['hwdec'], 'd3d11va,d3d11va-copy,auto-safe');
         expect(winProps['load-unsafe-playlists'], 'yes');
         expect(winProps['ytdl'], 'no');
         expect(
           winProps['demuxer-lavf-o'],
-          contains('protocol_whitelist=file,http,https,tcp,tls,crypto'),
+          contains('protocol_whitelist=[file,http,https,tcp,tls,crypto'),
         );
         expect(winProps['hls-bitrate'], 'max');
         expect(winProps['network-timeout'], '15');
@@ -111,7 +111,7 @@ video-sync=display-resample
         expect(winProps['deinterlace'], 'auto');
         expect(winProps['deband'], 'yes');
         expect(winProps['video-aspect-override'], '2.35:1');
-        expect(winProps['af'], 'lavfi=[loudnorm]');
+        expect(winProps['af'], contains('lavfi=[loudnorm]'));
         expect(winProps['sub-auto'], 'all');
         expect(winProps['audio-channels'], 'stereo');
         expect(winProps['video-sync'], 'display-resample');
@@ -369,7 +369,7 @@ video-sync=display-resample
         expect(tail, contains('Sample playback error'));
 
         final bundlePath = await AppDiagnosticLog.instance
-            .exportDiagnosticSnapshot(appVersion: '0.2.0-beta.6');
+            .exportDiagnosticSnapshot(appVersion: '0.2.1');
         expect(bundlePath, isNotNull);
         expect(File(bundlePath!).existsSync(), isTrue);
         expect(File(bundlePath).readAsStringSync(), contains('Sample playback error'));

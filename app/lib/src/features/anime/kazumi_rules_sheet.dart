@@ -36,6 +36,53 @@ class KazumiRulesSheet extends ConsumerStatefulWidget {
 
 class _KazumiRulesSheetState extends ConsumerState<KazumiRulesSheet> {
   bool _busy = false;
+  bool _showShop = false;
+  bool _loadingShop = false;
+  String? _shopError;
+  List<KazumiRuleShopEntry> _shopEntries = const [];
+  final Set<String> _installingNames = {};
+
+  Future<void> _loadRuleShop() async {
+    setState(() {
+      _loadingShop = true;
+      _shopError = null;
+    });
+    try {
+      final community = ref.read(communitySourcesProvider);
+      final repoUrl = community.customKazumiRepoUrl.trim().isNotEmpty
+          ? community.customKazumiRepoUrl.trim()
+          : kCommunityKazumiRulesIndexUrl;
+      final engine = ref.read(kazumiEngineProvider);
+      final list = await fetchKazumiRuleShopCatalog(
+        repoUrl,
+        fetcher: (u) => engine.fetcher(u),
+      );
+      if (mounted) {
+        setState(() => _shopEntries = list);
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() => _shopError = '$e');
+      }
+    } finally {
+      if (mounted) setState(() => _loadingShop = false);
+    }
+  }
+
+  Future<void> _installShopRule(KazumiRuleShopEntry entry) async {
+    final zh = Localizations.localeOf(context).languageCode.startsWith('zh');
+    setState(() => _installingNames.add(entry.name));
+    try {
+      await ref
+          .read(kazumiRulesProvider.notifier)
+          .importFromUrl(entry.ruleUrl);
+      _snack(zh ? '已安装/更新规则：${entry.name}' : 'Installed rule: ${entry.name}');
+    } catch (e) {
+      _snack('$e');
+    } finally {
+      if (mounted) setState(() => _installingNames.remove(entry.name));
+    }
+  }
 
   void _snack(String msg) {
     if (!mounted) return;
@@ -46,35 +93,18 @@ class _KazumiRulesSheetState extends ConsumerState<KazumiRulesSheet> {
 
   Future<void> _pasteJson() async {
     final l10n = AppLocalizations.of(context);
-    final controller = TextEditingController();
     final raw = await showDialog<String>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text(l10n.animeRulePasteJson),
-        content: SizedBox(
-          width: 480,
-          child: TextField(
-            controller: controller,
-            minLines: 6,
-            maxLines: 12,
-            decoration: const InputDecoration(
-              hintText: '{"api":"1","type":"anime",...} or Kazumi Base64 share string',
-            ),
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(),
-            child: Text(l10n.serverCancel),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.of(ctx).pop(controller.text.trim()),
-            child: Text(l10n.pluginsImportRule),
-          ),
-        ],
+      builder: (_) => _KazumiTextInputDialog(
+        title: l10n.animeRulePasteJson,
+        hintText: '{"api":"1","type":"anime",...} or Kazumi Base64 share string',
+        cancelLabel: l10n.serverCancel,
+        confirmLabel: l10n.pluginsImportRule,
+        width: 480,
+        minLines: 6,
+        maxLines: 12,
       ),
     );
-    controller.dispose();
     if (raw == null || raw.isEmpty || !mounted) return;
     setState(() => _busy = true);
     try {
@@ -113,33 +143,16 @@ class _KazumiRulesSheetState extends ConsumerState<KazumiRulesSheet> {
 
   Future<void> _importFromUrl() async {
     final l10n = AppLocalizations.of(context);
-    final controller = TextEditingController();
     final url = await showDialog<String>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text(l10n.animeRuleImportUrl),
-        content: SizedBox(
-          width: 440,
-          child: TextField(
-            controller: controller,
-            decoration: const InputDecoration(
-              hintText: 'https://example.invalid/rules/index.json',
-            ),
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(),
-            child: Text(l10n.serverCancel),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.of(ctx).pop(controller.text.trim()),
-            child: Text(l10n.pluginsImportRule),
-          ),
-        ],
+      builder: (_) => _KazumiTextInputDialog(
+        title: l10n.animeRuleImportUrl,
+        hintText: 'https://example.invalid/rules/index.json',
+        cancelLabel: l10n.serverCancel,
+        confirmLabel: l10n.pluginsImportRule,
+        width: 440,
       ),
     );
-    controller.dispose();
     if (url == null || url.isEmpty || !mounted) return;
     setState(() => _busy = true);
     try {
@@ -158,37 +171,27 @@ class _KazumiRulesSheetState extends ConsumerState<KazumiRulesSheet> {
     final l10n = AppLocalizations.of(context);
     final zh = Localizations.localeOf(context).languageCode.startsWith('zh');
     final current = ref.read(communitySourcesProvider).customKazumiRepoUrl;
-    final ctrl = TextEditingController(
-      text: current.isNotEmpty ? current : kCommunityKazumiRulesIndexUrl,
-    );
     final nextUrl = await showDialog<String>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text(zh ? '自定义社区规则仓库 (index.json)' : 'Custom Rule Repository'),
-        content: SizedBox(
-          width: 460,
-          child: TextField(
-            controller: ctrl,
-            decoration: const InputDecoration(
-              hintText: 'https://example.invalid/rules/index.json',
-            ),
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(),
-            child: Text(l10n.serverCancel),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.of(ctx).pop(ctrl.text.trim()),
-            child: Text(l10n.communitySourcesSyncNow),
-          ),
-        ],
+      builder: (_) => _KazumiTextInputDialog(
+        title: zh ? '自定义社区规则仓库 (index.json)' : 'Custom Rule Repository',
+        initialValue:
+            current.isNotEmpty ? current : kCommunityKazumiRulesIndexUrl,
+        hintText: 'https://example.invalid/rules/index.json',
+        cancelLabel: l10n.serverCancel,
+        confirmLabel: l10n.communitySourcesSyncNow,
+        width: 460,
       ),
     );
-    ctrl.dispose();
-    if (nextUrl == null || !isValidKazumiHttpUrl(nextUrl) || !mounted) return;
-    setState(() => _busy = true);
+    if (nextUrl == null || !mounted) return;
+    if (!isValidKazumiHttpUrl(nextUrl)) {
+      _snack(zh ? '请输入有效的 http(s) 规则仓库链接' : 'Please enter a valid http(s) URL');
+      return;
+    }
+    setState(() {
+      _busy = true;
+      _shopEntries = const [];
+    });
     try {
       final notifier = ref.read(communitySourcesProvider.notifier);
       await notifier.setCustomKazumiRepoUrl(nextUrl);
@@ -203,108 +206,14 @@ class _KazumiRulesSheetState extends ConsumerState<KazumiRulesSheet> {
     }
   }
 
-  Future<void> _testRuleSearch(KazumiRuleModel rule) async {
-    final l10n = AppLocalizations.of(context);
-    final queryCtrl = TextEditingController(text: 'anime');
-    var running = false;
-    String? error;
-    List<KazumiSearchItem> results = const [];
-
-    await showDialog<void>(
+  Future<void> _testRuleSearch(KazumiRuleModel rule) {
+    return showDialog<void>(
       context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setDialogState) => AlertDialog(
-          title: Text('${l10n.animeRuleTestSearch} · ${rule.name}'),
-          content: SizedBox(
-            width: 460,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Row(
-                  children: [
-                    Expanded(
-                      child: TextField(
-                        controller: queryCtrl,
-                        decoration: InputDecoration(
-                          isDense: true,
-                          hintText: l10n.animeSearchHint,
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: FiraSpacing.sm),
-                    FilledButton(
-                      onPressed: running
-                          ? null
-                          : () async {
-                              setDialogState(() {
-                                running = true;
-                                error = null;
-                              });
-                              try {
-                                final items = await ref
-                                    .read(kazumiEngineProvider)
-                                    .search(rule, queryCtrl.text);
-                                if (ctx.mounted) {
-                                  setDialogState(() => results = items);
-                                }
-                              } catch (e) {
-                                if (ctx.mounted) {
-                                  final zh = Localizations.localeOf(
-                                    ctx,
-                                  ).languageCode.startsWith('zh');
-                                  final reason = formatKazumiFailureLabel(
-                                    classifyKazumiFailure(e),
-                                    isZh: zh,
-                                  );
-                                  setDialogState(() => error = '$reason\n$e');
-                                }
-                              } finally {
-                                if (ctx.mounted) {
-                                  setDialogState(() => running = false);
-                                }
-                              }
-                            },
-                      child: Text(l10n.pluginsInvokeRun),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: FiraSpacing.md),
-                if (running) const LinearProgressIndicator(),
-                if (error != null)
-                  Text(
-                    error!,
-                    style: TextStyle(color: ctx.firaColors.danger, fontSize: 12),
-                  ),
-                if (results.isNotEmpty)
-                  ConstrainedBox(
-                    constraints: const BoxConstraints(maxHeight: 240),
-                    child: ListView.builder(
-                      shrinkWrap: true,
-                      itemCount: results.length,
-                      itemBuilder: (_, idx) => ListTile(
-                        dense: true,
-                        title: Text(results[idx].title),
-                        subtitle: Text(
-                          results[idx].detailUrl,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      ),
-                    ),
-                  ),
-              ],
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(ctx).pop(),
-              child: Text(l10n.connectClose),
-            ),
-          ],
-        ),
+      builder: (_) => _KazumiRuleTestDialog(
+        rule: rule,
+        engine: ref.read(kazumiEngineProvider),
       ),
     );
-    queryCtrl.dispose();
   }
 
   @override
@@ -337,6 +246,33 @@ class _KazumiRulesSheetState extends ConsumerState<KazumiRulesSheet> {
                     ),
                   ),
                 ),
+                if (!isAppStore) ...[
+                  ChoiceChip(
+                    key: const Key('kazumi_rule_shop_toggle'),
+                    avatar: Icon(
+                      _showShop
+                          ? Icons.rule_folder_rounded
+                          : Icons.storefront_rounded,
+                      size: 16,
+                    ),
+                    label: Text(
+                      Localizations.localeOf(
+                            context,
+                          ).languageCode.startsWith('zh')
+                          ? (_showShop ? '已安装' : '规则商店')
+                          : (_showShop ? 'Installed' : 'Rule Shop'),
+                    ),
+                    selected: _showShop,
+                    onSelected: (_) {
+                      final next = !_showShop;
+                      setState(() => _showShop = next);
+                      if (next && _shopEntries.isEmpty && !_loadingShop) {
+                        _loadRuleShop();
+                      }
+                    },
+                  ),
+                  const SizedBox(width: FiraSpacing.xs),
+                ],
                 IconButton(
                   onPressed: () => Navigator.of(context).pop(),
                   icon: const Icon(Icons.close_rounded),
@@ -376,21 +312,27 @@ class _KazumiRulesSheetState extends ConsumerState<KazumiRulesSheet> {
                   borderRadius: BorderRadius.circular(FiraRadius.md),
                   border: Border.all(color: colors.outline),
                 ),
-                child: Row(
+                child: Wrap(
+                  spacing: FiraSpacing.sm,
+                  runSpacing: FiraSpacing.xs,
+                  crossAxisAlignment: WrapCrossAlignment.center,
                   children: [
-                    Icon(
-                      Icons.public_rounded,
-                      size: 18,
-                      color: colors.flameGold,
-                    ),
-                    const SizedBox(width: FiraSpacing.sm),
-                    Expanded(
-                      child: Text(
-                        l10n.communitySourcesToggleLabel,
-                        style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                          fontWeight: FontWeight.w600,
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          Icons.public_rounded,
+                          size: 18,
+                          color: colors.flameGold,
                         ),
-                      ),
+                        const SizedBox(width: FiraSpacing.sm),
+                        Text(
+                          l10n.communitySourcesToggleLabel,
+                          style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ],
                     ),
                     TextButton.icon(
                       onPressed: _busy || community.syncing
@@ -481,14 +423,16 @@ class _KazumiRulesSheetState extends ConsumerState<KazumiRulesSheet> {
               ],
             ),
           ),
-          if (_busy)
+          if (_busy || _loadingShop)
             const Padding(
               padding: EdgeInsets.only(top: FiraSpacing.sm),
               child: LinearProgressIndicator(),
             ),
           const SizedBox(height: FiraSpacing.md),
           Expanded(
-            child: rules.isEmpty
+            child: _showShop
+                ? _buildRuleShopList(context, rules, colors)
+                : rules.isEmpty
                 ? Center(
                     child: Padding(
                       padding: const EdgeInsets.all(FiraSpacing.xl),
@@ -550,40 +494,74 @@ class _KazumiRulesSheetState extends ConsumerState<KazumiRulesSheet> {
                                 ),
                             ],
                           ),
-                          trailing: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              IconButton(
-                                tooltip: l10n.animeRuleTestSearch,
-                                onPressed: () => _testRuleSearch(rule),
-                                icon: const Icon(Icons.play_arrow_rounded),
-                              ),
-                              IconButton(
-                                tooltip: l10n.pluginsExportCode,
-                                onPressed: () async {
-                                  final code = ref
-                                      .read(kazumiRulesProvider.notifier)
-                                      .exportRuleBase64(rule);
-                                  await Clipboard.setData(
-                                    ClipboardData(text: code),
-                                  );
-                                  _snack(l10n.commonCopied);
-                                },
-                                icon: const Icon(Icons.copy_rounded, size: 18),
-                              ),
-                              IconButton(
-                                tooltip: l10n.pluginsUninstall,
-                                onPressed: () => ref
-                                    .read(kazumiRulesProvider.notifier)
-                                    .deleteRule(rule.name),
-                                icon: Icon(
-                                  Icons.delete_outline_rounded,
-                                  color: colors.danger,
-                                  size: 20,
+                          trailing: MediaQuery.sizeOf(context).width < 520
+                              ? PopupMenuButton<String>(
+                                  onSelected: (act) async {
+                                    if (act == 'test') {
+                                      await _testRuleSearch(rule);
+                                    } else if (act == 'copy') {
+                                      final code = ref
+                                          .read(kazumiRulesProvider.notifier)
+                                          .exportRuleBase64(rule);
+                                      await Clipboard.setData(
+                                        ClipboardData(text: code),
+                                      );
+                                      _snack(l10n.commonCopied);
+                                    } else if (act == 'delete') {
+                                      await ref
+                                          .read(kazumiRulesProvider.notifier)
+                                          .deleteRule(rule.name);
+                                    }
+                                  },
+                                  itemBuilder: (_) => [
+                                    PopupMenuItem(
+                                      value: 'test',
+                                      child: Text(l10n.animeRuleTestSearch),
+                                    ),
+                                    PopupMenuItem(
+                                      value: 'copy',
+                                      child: Text(l10n.pluginsExportCode),
+                                    ),
+                                    PopupMenuItem(
+                                      value: 'delete',
+                                      child: Text(l10n.pluginsUninstall),
+                                    ),
+                                  ],
+                                )
+                              : Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    IconButton(
+                                      tooltip: l10n.animeRuleTestSearch,
+                                      onPressed: () => _testRuleSearch(rule),
+                                      icon: const Icon(Icons.play_arrow_rounded),
+                                    ),
+                                    IconButton(
+                                      tooltip: l10n.pluginsExportCode,
+                                      onPressed: () async {
+                                        final code = ref
+                                            .read(kazumiRulesProvider.notifier)
+                                            .exportRuleBase64(rule);
+                                        await Clipboard.setData(
+                                          ClipboardData(text: code),
+                                        );
+                                        _snack(l10n.commonCopied);
+                                      },
+                                      icon: const Icon(Icons.copy_rounded, size: 18),
+                                    ),
+                                    IconButton(
+                                      tooltip: l10n.pluginsUninstall,
+                                      onPressed: () => ref
+                                          .read(kazumiRulesProvider.notifier)
+                                          .deleteRule(rule.name),
+                                      icon: Icon(
+                                        Icons.delete_outline_rounded,
+                                        color: colors.danger,
+                                        size: 20,
+                                      ),
+                                    ),
+                                  ],
                                 ),
-                              ),
-                            ],
-                          ),
                           children: [
                             Padding(
                               padding: const EdgeInsets.fromLTRB(
@@ -624,6 +602,118 @@ class _KazumiRulesSheetState extends ConsumerState<KazumiRulesSheet> {
       ),
     );
   }
+
+  Widget _buildRuleShopList(
+    BuildContext context,
+    List<KazumiRuleModel> installedRules,
+    FiraColors colors,
+  ) {
+    final zh = Localizations.localeOf(context).languageCode.startsWith('zh');
+    final installedByName = {for (final r in installedRules) r.name: r};
+
+    if (_shopError != null) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(FiraSpacing.lg),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                _shopError!,
+                textAlign: TextAlign.center,
+                style: TextStyle(color: colors.danger, fontSize: 13),
+              ),
+              const SizedBox(height: FiraSpacing.sm),
+              FilledButton.tonalIcon(
+                onPressed: _loadRuleShop,
+                icon: const Icon(Icons.refresh_rounded, size: 18),
+                label: Text(zh ? '重新加载仓库' : 'Retry'),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    if (_shopEntries.isEmpty && !_loadingShop) {
+      return Center(
+        child: FilledButton.tonalIcon(
+          onPressed: _loadRuleShop,
+          icon: const Icon(Icons.storefront_rounded, size: 18),
+          label: Text(zh ? '加载 Kazumi 规则商店' : 'Load Kazumi Rule Shop'),
+        ),
+      );
+    }
+
+    return ListView.separated(
+      padding: const EdgeInsets.fromLTRB(
+        FiraSpacing.lg,
+        0,
+        FiraSpacing.lg,
+        FiraSpacing.xl,
+      ),
+      itemCount: _shopEntries.length,
+      separatorBuilder: (_, _) => const SizedBox(height: FiraSpacing.xs),
+      itemBuilder: (_, idx) {
+        final entry = _shopEntries[idx];
+        final existing = installedByName[entry.name];
+        final hasUpdate =
+            existing != null && existing.version != entry.version;
+        final busy = _installingNames.contains(entry.name);
+        return Card(
+          margin: EdgeInsets.zero,
+          child: ListTile(
+            title: Row(
+              children: [
+                Flexible(
+                  child: Text(
+                    entry.name,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontWeight: FontWeight.w700),
+                  ),
+                ),
+                const SizedBox(width: FiraSpacing.xs),
+                TechBadge(
+                  label: 'v${entry.version}',
+                  tone: hasUpdate ? TechBadgeTone.gold : TechBadgeTone.neutral,
+                ),
+              ],
+            ),
+            subtitle: entry.author.isNotEmpty
+                ? Text(
+                    'API ${entry.api} · ${entry.author}',
+                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                      color: colors.onSurfaceVariant,
+                    ),
+                  )
+                : Text(
+                    'API ${entry.api}',
+                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                      color: colors.onSurfaceVariant,
+                    ),
+                  ),
+            trailing: FilledButton.tonal(
+              onPressed: busy ? null : () => _installShopRule(entry),
+              child: busy
+                  ? const SizedBox(
+                      width: 14,
+                      height: 14,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : Text(
+                      existing == null
+                          ? (zh ? '安装' : 'Install')
+                          : (hasUpdate
+                                ? (zh ? '更新' : 'Update')
+                                : (zh ? '重装' : 'Reinstall')),
+                    ),
+            ),
+          ),
+        );
+      },
+    );
+  }
 }
 
 class _RuleFieldRow extends StatelessWidget {
@@ -660,6 +750,181 @@ class _RuleFieldRow extends StatelessWidget {
           ),
         ],
       ),
+    );
+  }
+}
+
+class _KazumiTextInputDialog extends StatefulWidget {
+  const _KazumiTextInputDialog({
+    required this.title,
+    required this.hintText,
+    required this.cancelLabel,
+    required this.confirmLabel,
+    required this.width,
+    this.initialValue = '',
+    this.minLines = 1,
+    this.maxLines = 1,
+  });
+
+  final String title;
+  final String hintText;
+  final String cancelLabel;
+  final String confirmLabel;
+  final double width;
+  final String initialValue;
+  final int minLines;
+  final int maxLines;
+
+  @override
+  State<_KazumiTextInputDialog> createState() => _KazumiTextInputDialogState();
+}
+
+class _KazumiTextInputDialogState extends State<_KazumiTextInputDialog> {
+  late final TextEditingController _ctrl = TextEditingController(
+    text: widget.initialValue,
+  );
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: Text(widget.title),
+      content: SizedBox(
+        width: widget.width,
+        child: TextField(
+          controller: _ctrl,
+          minLines: widget.minLines,
+          maxLines: widget.maxLines,
+          decoration: InputDecoration(hintText: widget.hintText),
+          onSubmitted: widget.maxLines == 1
+              ? (v) => Navigator.of(context).pop(v.trim())
+              : null,
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: Text(widget.cancelLabel),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.of(context).pop(_ctrl.text.trim()),
+          child: Text(widget.confirmLabel),
+        ),
+      ],
+    );
+  }
+}
+
+class _KazumiRuleTestDialog extends StatefulWidget {
+  const _KazumiRuleTestDialog({required this.rule, required this.engine});
+
+  final KazumiRuleModel rule;
+  final KazumiRuleEngine engine;
+
+  @override
+  State<_KazumiRuleTestDialog> createState() => _KazumiRuleTestDialogState();
+}
+
+class _KazumiRuleTestDialogState extends State<_KazumiRuleTestDialog> {
+  final TextEditingController _queryCtrl = TextEditingController(text: 'anime');
+  bool _running = false;
+  String? _error;
+  List<KazumiSearchItem> _results = const [];
+
+  @override
+  void dispose() {
+    _queryCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _run() async {
+    setState(() {
+      _running = true;
+      _error = null;
+    });
+    try {
+      final items = await widget.engine.search(widget.rule, _queryCtrl.text);
+      if (mounted) setState(() => _results = items);
+    } catch (e) {
+      if (mounted) {
+        final zh = Localizations.localeOf(context).languageCode.startsWith('zh');
+        final reason = formatKazumiFailureLabel(
+          classifyKazumiFailure(e),
+          isZh: zh,
+        );
+        setState(() => _error = '$reason\n$e');
+      }
+    } finally {
+      if (mounted) setState(() => _running = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context);
+    return AlertDialog(
+      title: Text('${l10n.animeRuleTestSearch} · ${widget.rule.name}'),
+      content: SizedBox(
+        width: 460,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: TextField(
+                    controller: _queryCtrl,
+                    decoration: InputDecoration(
+                      isDense: true,
+                      hintText: l10n.animeSearchHint,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: FiraSpacing.sm),
+                FilledButton(
+                  onPressed: _running ? null : _run,
+                  child: Text(l10n.pluginsInvokeRun),
+                ),
+              ],
+            ),
+            const SizedBox(height: FiraSpacing.md),
+            if (_running) const LinearProgressIndicator(),
+            if (_error != null)
+              Text(
+                _error!,
+                style: TextStyle(color: context.firaColors.danger, fontSize: 12),
+              ),
+            if (_results.isNotEmpty)
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxHeight: 240),
+                child: ListView.builder(
+                  shrinkWrap: true,
+                  itemCount: _results.length,
+                  itemBuilder: (_, idx) => ListTile(
+                    dense: true,
+                    title: Text(_results[idx].title),
+                    subtitle: Text(
+                      _results[idx].detailUrl,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                ),
+              ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: Text(l10n.connectClose),
+        ),
+      ],
     );
   }
 }

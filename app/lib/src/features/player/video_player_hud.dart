@@ -604,9 +604,12 @@ Widget? buildPlayerCenterFeedbackPill({
 class VideoPlayerGestureLayer extends StatefulWidget {
   const VideoPlayerGestureLayer({
     super.key,
-    required this.locked,
+    this.locked = false,
+    this.gesturesDisabled = false,
     required this.volume,
     required this.brightness,
+    this.volumeVN,
+    this.brightnessVN,
     required this.speed,
     required this.positionVN,
     required this.durationVN,
@@ -626,8 +629,11 @@ class VideoPlayerGestureLayer extends StatefulWidget {
   });
 
   final bool locked;
+  final bool gesturesDisabled;
   final double volume;
   final double brightness;
+  final ValueNotifier<double>? volumeVN;
+  final ValueNotifier<double>? brightnessVN;
   final double speed;
   final ValueNotifier<Duration> positionVN;
   final ValueNotifier<Duration> durationVN;
@@ -660,6 +666,8 @@ class _VideoPlayerGestureLayerState extends State<VideoPlayerGestureLayer> {
   FiraDragGestureMode _dragMode = FiraDragGestureMode.none;
   Duration _seekOrigin = Duration.zero;
   Duration? _scrubPreviewPos;
+  double _dragBrightness = 1.0;
+  double _dragVolume = 100.0;
   bool _boostActive = false;
   double _speedBeforeBoost = 1.0;
 
@@ -680,6 +688,9 @@ class _VideoPlayerGestureLayerState extends State<VideoPlayerGestureLayer> {
 
   @override
   Widget build(BuildContext context) {
+    if (widget.gesturesDisabled) {
+      return widget.child;
+    }
     return Listener(
       behavior: HitTestBehavior.translucent,
       onPointerSignal: (signal) {
@@ -741,6 +752,8 @@ class _VideoPlayerGestureLayerState extends State<VideoPlayerGestureLayer> {
             widget.onRevealLockHint();
             return;
           }
+          _dragBrightness = widget.brightnessVN?.value ?? widget.brightness;
+          _dragVolume = (widget.volumeVN?.value ?? widget.volume).clamp(0.0, 100.0);
           _dragMode = d.localPosition.dx < MediaQuery.sizeOf(context).width / 2
               ? FiraDragGestureMode.brightness
               : FiraDragGestureMode.volume;
@@ -751,13 +764,11 @@ class _VideoPlayerGestureLayerState extends State<VideoPlayerGestureLayer> {
           final h = MediaQuery.sizeOf(context).height.clamp(240.0, 2000.0);
           final delta = -d.delta.dy / (h * 0.65);
           if (_dragMode == FiraDragGestureMode.brightness) {
-            widget.onBrightnessChanged(
-              (widget.brightness + delta).clamp(0.15, 1.0),
-            );
+            _dragBrightness = (_dragBrightness + delta).clamp(0.15, 1.0);
+            widget.onBrightnessChanged(_dragBrightness);
           } else if (_dragMode == FiraDragGestureMode.volume) {
-            widget.onVolumeChanged(
-              (widget.volume + delta * 100.0).clamp(0.0, 100.0),
-            );
+            _dragVolume = (_dragVolume + delta * 100.0).clamp(0.0, 100.0);
+            widget.onVolumeChanged(_dragVolume);
           }
         },
         onVerticalDragEnd: (_) => _resetDrag(),

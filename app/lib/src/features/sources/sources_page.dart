@@ -40,7 +40,9 @@ class _SourcesPageState extends ConsumerState<SourcesPage> {
     // ignore: deprecated_member_use
     final folder = await FilePicker.getDirectoryPath();
     if (folder == null || folder.trim().isEmpty) return;
-    final name = folder.split(RegExp(r'[/\\]')).where((s) => s.isNotEmpty).last;
+    final name =
+        folder.split(RegExp(r'[/\\]')).where((s) => s.isNotEmpty).lastOrNull ??
+        'Local Folder';
     try {
       final id = await ref
           .read(firaCoreProvider)
@@ -59,20 +61,66 @@ class _SourcesPageState extends ConsumerState<SourcesPage> {
   }
 
   Future<void> _openBlurayFolder() async {
-    // ignore: deprecated_member_use
-    final folder = await FilePicker.getDirectoryPath();
-    if (folder == null || folder.trim().isEmpty || !mounted) return;
-    await openLocalBlurayFolder(context, folder);
+    final isZh = Localizations.localeOf(context).languageCode.startsWith('zh');
+    final mode = await showModalBottomSheet<String>(
+      context: context,
+      builder: (ctx) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(
+              leading: const Icon(Icons.folder_special_rounded),
+              title: Text(
+                isZh ? '打开光盘文件夹（BDMV / VIDEO_TS）' : 'Open Disc Folder (BDMV / VIDEO_TS)',
+              ),
+              subtitle: Text(
+                isZh
+                    ? '支持蓝光与 DVD 交互式鼠标/键盘菜单导航'
+                    : 'Supports interactive Blu-ray & DVD mouse/keyboard menus',
+              ),
+              onTap: () => Navigator.of(ctx).pop('folder'),
+            ),
+            ListTile(
+              leading: const Icon(Icons.album_rounded),
+              title: Text(isZh ? '打开光盘镜像文件 (.iso)' : 'Open Disc Image (.iso)'),
+              subtitle: Text(
+                isZh
+                    ? '直接挂载 Blu-ray / DVD ISO 原盘菜单'
+                    : 'Launch Blu-ray / DVD ISO interactive menu directly',
+              ),
+              onTap: () => Navigator.of(ctx).pop('iso'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (mode == null || !mounted) return;
+    if (mode == 'folder') {
+      // ignore: deprecated_member_use
+      final folder = await FilePicker.getDirectoryPath();
+      if (folder == null || folder.trim().isEmpty || !mounted) return;
+      await openLocalOpticalDisc(context, folder);
+    } else if (mode == 'iso') {
+      final picked = await FilePicker.pickFiles(
+        type: FileType.custom,
+        allowedExtensions: const ['iso'],
+      );
+      final isoPath = picked.isEmpty ? null : picked.first.path;
+      if (isoPath == null || isoPath.trim().isEmpty || !mounted) return;
+      await openLocalOpticalDisc(context, isoPath);
+    }
   }
 
   Future<void> _discoverLan() async {
     setState(() => _discovering = true);
-    final found = await ref.read(firaCoreProvider).discoverLan();
-    if (!mounted) return;
-    setState(() {
-      _discovered = found;
-      _discovering = false;
-    });
+    try {
+      final found = await ref.read(firaCoreProvider).discoverLan();
+      if (!mounted) return;
+      setState(() => _discovered = found);
+    } catch (_) {
+    } finally {
+      if (mounted) setState(() => _discovering = false);
+    }
   }
 
   Future<void> _scanSource(int sourceId) async {
@@ -267,7 +315,7 @@ class _SourcesPageState extends ConsumerState<SourcesPage> {
                   onPressed: _openBlurayFolder,
                   icon: const Icon(Icons.album_outlined),
                   label: Text(
-                    isZh ? '打开蓝光原盘 (BDMV)' : 'Open Blu-ray Folder (BDMV)',
+                    isZh ? '打开光盘 (蓝光 / DVD / ISO)' : 'Open Disc (BD / DVD / ISO)',
                   ),
                 ),
                 OutlinedButton.icon(
@@ -390,56 +438,128 @@ class _SourcesPageState extends ConsumerState<SourcesPage> {
                             ),
                         ],
                       ),
-                      trailing: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          if (!isMediaServerKind(src.kind))
-                            IconButton(
-                              tooltip: isZh ? '浏览文件并直接播放' : 'Browse & Play',
-                              onPressed: () =>
-                                  showSavedSourceBrowser(context, source: src),
-                              icon: const Icon(Icons.folder_open_outlined),
-                            ),
-                          if (src.kind != 'local')
-                            IconButton(
-                              tooltip: isZh ? '编辑源配置' : 'Edit Source',
-                              onPressed: () => isMediaServerKind(src.kind)
-                                  ? _openServerDialog(existing: src)
-                                  : _openNetworkDialog(existing: src),
-                              icon: const Icon(Icons.edit_outlined),
-                            ),
-                          IconButton(
-                            tooltip: l10n.actionScan,
-                            onPressed: _scanningIds.contains(src.id)
-                                ? null
-                                : () => _scanSource(src.id),
-                            icon: _scanningIds.contains(src.id)
-                                ? const SizedBox(
-                                    width: 18,
-                                    height: 18,
-                                    child: CircularProgressIndicator(
-                                      strokeWidth: 2,
+                      trailing: MediaQuery.sizeOf(context).width < 520
+                          ? Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                IconButton(
+                                  tooltip: l10n.actionScan,
+                                  onPressed: _scanningIds.contains(src.id)
+                                      ? null
+                                      : () => _scanSource(src.id),
+                                  icon: _scanningIds.contains(src.id)
+                                      ? const SizedBox(
+                                          width: 18,
+                                          height: 18,
+                                          child: CircularProgressIndicator(
+                                            strokeWidth: 2,
+                                          ),
+                                        )
+                                      : const Icon(Icons.refresh_rounded),
+                                ),
+                                PopupMenuButton<String>(
+                                  onSelected: (act) async {
+                                    if (act == 'browse') {
+                                      unawaited(
+                                        showSavedSourceBrowser(
+                                          context,
+                                          source: src,
+                                        ),
+                                      );
+                                    } else if (act == 'edit') {
+                                      if (isMediaServerKind(src.kind)) {
+                                        unawaited(
+                                          _openServerDialog(existing: src),
+                                        );
+                                      } else {
+                                        unawaited(
+                                          _openNetworkDialog(existing: src),
+                                        );
+                                      }
+                                    } else if (act == 'delete') {
+                                      await ref
+                                          .read(firaCoreProvider)
+                                          .deleteSource(src.id);
+                                      ref
+                                          .read(libraryRefreshTickProvider.notifier)
+                                          .bump();
+                                    }
+                                  },
+                                  itemBuilder: (_) => [
+                                    if (!isMediaServerKind(src.kind))
+                                      PopupMenuItem(
+                                        value: 'browse',
+                                        child: Text(
+                                          isZh ? '浏览文件并直接播放' : 'Browse & Play',
+                                        ),
+                                      ),
+                                    if (src.kind != 'local')
+                                      PopupMenuItem(
+                                        value: 'edit',
+                                        child: Text(
+                                          isZh ? '编辑源配置' : 'Edit Source',
+                                        ),
+                                      ),
+                                    PopupMenuItem(
+                                      value: 'delete',
+                                      child: Text(
+                                        isZh ? '删除源' : 'Delete Source',
+                                      ),
                                     ),
-                                  )
-                                : const Icon(Icons.refresh_rounded),
-                          ),
-                          IconButton(
-                            tooltip: isZh ? '删除源' : 'Delete Source',
-                            onPressed: () async {
-                              await ref
-                                  .read(firaCoreProvider)
-                                  .deleteSource(src.id);
-                              ref
-                                  .read(libraryRefreshTickProvider.notifier)
-                                  .bump();
-                            },
-                            icon: Icon(
-                              Icons.delete_outline_rounded,
-                              color: colors.danger,
+                                  ],
+                                ),
+                              ],
+                            )
+                          : Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                if (!isMediaServerKind(src.kind))
+                                  IconButton(
+                                    tooltip: isZh ? '浏览文件并直接播放' : 'Browse & Play',
+                                    onPressed: () =>
+                                        showSavedSourceBrowser(context, source: src),
+                                    icon: const Icon(Icons.folder_open_outlined),
+                                  ),
+                                if (src.kind != 'local')
+                                  IconButton(
+                                    tooltip: isZh ? '编辑源配置' : 'Edit Source',
+                                    onPressed: () => isMediaServerKind(src.kind)
+                                        ? _openServerDialog(existing: src)
+                                        : _openNetworkDialog(existing: src),
+                                    icon: const Icon(Icons.edit_outlined),
+                                  ),
+                                IconButton(
+                                  tooltip: l10n.actionScan,
+                                  onPressed: _scanningIds.contains(src.id)
+                                      ? null
+                                      : () => _scanSource(src.id),
+                                  icon: _scanningIds.contains(src.id)
+                                      ? const SizedBox(
+                                          width: 18,
+                                          height: 18,
+                                          child: CircularProgressIndicator(
+                                            strokeWidth: 2,
+                                          ),
+                                        )
+                                      : const Icon(Icons.refresh_rounded),
+                                ),
+                                IconButton(
+                                  tooltip: isZh ? '删除源' : 'Delete Source',
+                                  onPressed: () async {
+                                    await ref
+                                        .read(firaCoreProvider)
+                                        .deleteSource(src.id);
+                                    ref
+                                        .read(libraryRefreshTickProvider.notifier)
+                                        .bump();
+                                  },
+                                  icon: Icon(
+                                    Icons.delete_outline_rounded,
+                                    color: colors.danger,
+                                  ),
+                                ),
+                              ],
                             ),
-                          ),
-                        ],
-                      ),
                     ),
                   ),
               ],
