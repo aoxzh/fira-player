@@ -177,7 +177,8 @@ class PlayerEngineSettings {
   }
 
   /// 解析当前平台对应的 libmpv `--hwdec` 参数值。
-  /// Windows 默认优先零拷贝 `d3d11va`（避免 `*-copy` GPU→CPU→GPU 回读引发声画不同步与掉帧）。
+  /// Windows 优先零拷贝 `d3d11va`；Android 优先零拷贝 `mediacodec` 并带 `mediacodec-copy,auto-safe`
+  /// 安全回退链（彻底告别强制 `mediacodec-copy` 的 GPU→CPU→GPU 回读掉帧）。
   String resolveHwdecValue({
     required bool isWindows,
     required bool isAndroid,
@@ -190,7 +191,7 @@ class PlayerEngineSettings {
       FiraHwdecMode.auto => isWindows
           ? 'd3d11va'
           : isAndroid
-          ? 'mediacodec-copy'
+          ? 'mediacodec,mediacodec-copy,auto-safe'
           : 'auto-safe',
       FiraHwdecMode.gpuCopy => isWindows
           ? 'd3d11va-copy'
@@ -226,29 +227,45 @@ class PlayerEngineSettings {
       isIOS: isIOS,
       isLinux: isLinux,
     );
-    final backBytesMb = (bufferSizeMb ~/ 3).clamp(32, 100);
+    // Android 移动端默认上限 64 MiB 防止高码率片源导致 OOM/频繁 GC 卡顿。
+    final effectiveBufferMb = isAndroid
+        ? bufferSizeMb.clamp(32, 64)
+        : bufferSizeMb;
+    final backBytesMb = isAndroid
+        ? (effectiveBufferMb ~/ 3).clamp(16, 24)
+        : (effectiveBufferMb ~/ 3).clamp(32, 100);
     final useFastScale =
         renderProfile == FiraRenderProfile.smooth ||
-        (isWindows && renderProfile == FiraRenderProfile.balanced);
+        ((isWindows || isAndroid) &&
+            renderProfile == FiraRenderProfile.balanced);
 
     final props = <String, String>{
       // 1. 硬件解码与声画同步管线（覆盖 4K H.264 / HEVC 10bit / AV1 / VP9）
+      // 注意：Android 不在此处直接 setProperty('vo', 'gpu')，因为 media_kit_video 需先绑定 --wid
+      // 再切换 vo=gpu（由 VideoControllerConfiguration 托管），提前写入 vo=gpu 会在部分设备 SIGSEGV。
       'hwdec': hwdec,
       'hwdec-codecs': 'all',
+      if (isAndroid) ...{
+        'gpu-context': 'android',
+        'opengl-es': 'yes',
+      },
       'vd-lavc-threads': '0',
       'vd-lavc-dr': 'yes',
-      'vd-lavc-fast': renderProfile == FiraRenderProfile.smooth ? 'yes' : 'no',
+      'vd-lavc-fast':
+          (renderProfile == FiraRenderProfile.smooth || isAndroid)
+              ? 'yes'
+              : 'no',
       'video-sync': 'audio',
       'autosync': '30',
       'initial-audio-sync': 'yes',
       'audio-buffer': '0.2',
       'framedrop': 'vo',
 
-      // 2. 高码率 4K 缓冲与精准快速 Seek（默认 ≥128 MiB 前向缓冲 + ≥32 MiB 回退缓冲）
+      // 2. 高码率 4K 缓冲与精准快速 Seek（Android 64 MiB 防 OOM，桌面端 ≥128 MiB）
       'cache': 'yes',
-      'demuxer-max-bytes': '${bufferSizeMb}MiB',
+      'demuxer-max-bytes': isAndroid ? '${effectiveBufferMb * 1024 * 1024}' : '${effectiveBufferMb}MiB',
       'demuxer-max-back-bytes': '${backBytesMb}MiB',
-      'demuxer-readahead-secs': '30',
+      'demuxer-readahead-secs': isAndroid ? '20' : '30',
       'cache-pause': 'yes',
       'cache-pause-wait': '1',
       'hr-seek': 'yes',
@@ -428,31 +445,38 @@ class MpvEngineConfigurator {
   static bool get _isLinux => !kIsWeb && Platform.isLinux;
 
   static PlayerConfiguration createPlayerConfiguration(
-    PlayerEngineSettings settings,
-  ) {
+    PlayerEngineSettings settings, {
+    bool? isAndroidOverride,
+  }) {
+    final android = isAndroidOverride ?? _isAndroid;
     // 桌面端启用原生 libass 渲染完整 ASS/SSA 特效与 MKV 内嵌字体；
-    // Android 若未提供字体资产则保持稳定渲染避免缺字报错。
-    final useLibass = settings.enableLibass && !_isAndroid;
+    // Android 若未提供字体资产则保持稳定渲染，并将内存缓冲上限锁定 64 MiB 防止 GC 卡顿。
+    final useLibass = settings.enableLibass && !android;
+    final bufMb = android ? settings.bufferSizeMb.clamp(32, 64) : settings.bufferSizeMb;
     return PlayerConfiguration(
       title: 'Fira Player',
-      bufferSize: settings.bufferSizeMb * 1024 * 1024,
+      bufferSize: bufMb * 1024 * 1024,
       libass: useLibass,
     );
   }
 
   static VideoControllerConfiguration createVideoControllerConfiguration(
-    PlayerEngineSettings settings,
-  ) {
+    PlayerEngineSettings settings, {
+    bool? isAndroidOverride,
+  }) {
+    final android = isAndroidOverride ?? _isAndroid;
     final hwdec = settings.resolveHwdecValue(
-      isWindows: _isWindows,
-      isAndroid: _isAndroid,
-      isMacOS: _isMacOS,
-      isIOS: _isIOS,
-      isLinux: _isLinux,
+      isWindows: android ? false : _isWindows,
+      isAndroid: android,
+      isMacOS: android ? false : _isMacOS,
+      isIOS: android ? false : _isIOS,
+      isLinux: android ? false : _isLinux,
     );
     return VideoControllerConfiguration(
       enableHardwareAcceleration: settings.hwdecMode != FiraHwdecMode.software,
       hwdec: hwdec,
+      vo: android ? 'gpu' : null,
+      androidAttachSurfaceAfterVideoParameters: android ? false : null,
     );
   }
 

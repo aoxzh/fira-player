@@ -258,17 +258,19 @@ class HomePage extends ConsumerWidget {
             ),
           ),
           SliverToBoxAdapter(
-            child: SizedBox(
-              height: 236,
-              child: ListView.separated(
-                padding: EdgeInsets.fromLTRB(gutter, 4, gutter, FiraSpacing.md),
-                scrollDirection: Axis.horizontal,
-                itemCount: cw.length,
-                separatorBuilder: (_, _) =>
-                    const SizedBox(width: FiraSpacing.md + 4),
-                itemBuilder: (context, idx) => ContinueWatchingCard(
-                  item: cw[idx],
-                  onTap: () => _playItem(context, ref, cw[idx]),
+            child: RepaintBoundary(
+              child: SizedBox(
+                height: 236,
+                child: ListView.separated(
+                  padding: EdgeInsets.fromLTRB(gutter, 4, gutter, FiraSpacing.md),
+                  scrollDirection: Axis.horizontal,
+                  itemCount: cw.length,
+                  separatorBuilder: (_, _) =>
+                      const SizedBox(width: FiraSpacing.md + 4),
+                  itemBuilder: (context, idx) => ContinueWatchingCard(
+                    item: cw[idx],
+                    onTap: () => _playItem(context, ref, cw[idx]),
+                  ),
                 ),
               ),
             ),
@@ -294,29 +296,31 @@ class HomePage extends ConsumerWidget {
             ),
           ),
           SliverToBoxAdapter(
-            child: SizedBox(
-              height: 252,
-              child: ListView.separated(
-                padding: EdgeInsets.fromLTRB(gutter, 4, gutter, FiraSpacing.md),
-                scrollDirection: Axis.horizontal,
-                itemCount: nextUp.length,
-                separatorBuilder: (_, _) =>
-                    const SizedBox(width: FiraSpacing.md + 4),
-                itemBuilder: (context, idx) {
-                  final item = nextUp[idx];
-                  return ContinueWatchingCard(
-                    item: item,
-                    badgeText: item.episodeNo != null
-                        ? 'S${(item.seasonNo ?? 1).toString().padLeft(2, '0')}E${item.episodeNo.toString().padLeft(2, '0')}'
-                        : (zh ? '待播剧集' : 'NEXT UP'),
-                    subtitleOverride: item.year != null
-                        ? '${item.year}${item.childCount > 0 ? ' · ${item.childCount} EP' : ''}'
-                        : null,
-                    onTap: () => item.kind == 'episode'
-                        ? _playItem(context, ref, item)
-                        : _openDetail(context, ref, item),
-                  );
-                },
+            child: RepaintBoundary(
+              child: SizedBox(
+                height: 252,
+                child: ListView.separated(
+                  padding: EdgeInsets.fromLTRB(gutter, 4, gutter, FiraSpacing.md),
+                  scrollDirection: Axis.horizontal,
+                  itemCount: nextUp.length,
+                  separatorBuilder: (_, _) =>
+                      const SizedBox(width: FiraSpacing.md + 4),
+                  itemBuilder: (context, idx) {
+                    final item = nextUp[idx];
+                    return ContinueWatchingCard(
+                      item: item,
+                      badgeText: item.episodeNo != null
+                          ? 'S${(item.seasonNo ?? 1).toString().padLeft(2, '0')}E${item.episodeNo.toString().padLeft(2, '0')}'
+                          : (zh ? '待播剧集' : 'NEXT UP'),
+                      subtitleOverride: item.year != null
+                          ? '${item.year}${item.childCount > 0 ? ' · ${item.childCount} EP' : ''}'
+                          : null,
+                      onTap: () => item.kind == 'episode'
+                          ? _playItem(context, ref, item)
+                          : _openDetail(context, ref, item),
+                    );
+                  },
+                ),
               ),
             ),
           ),

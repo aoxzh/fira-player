@@ -269,13 +269,18 @@ class _HomeHeroBannerState extends State<HomeHeroBanner> {
 
   Widget _buildBackdrop(String? artPath, String seed) {
     final trimmed = artPath?.trim() ?? '';
+    final platform = Theme.of(context).platform;
+    final isMobile =
+        platform == TargetPlatform.android || platform == TargetPlatform.iOS;
+    final cacheW = isMobile ? 800 : 1280;
+    final quality = isMobile ? FilterQuality.low : FilterQuality.medium;
     if (trimmed.startsWith('http://') || trimmed.startsWith('https://')) {
       return Image.network(
         trimmed,
         fit: BoxFit.cover,
-        cacheWidth: 1440,
+        cacheWidth: cacheW,
         gaplessPlayback: true,
-        filterQuality: FilterQuality.medium,
+        filterQuality: quality,
         errorBuilder: (_, _, _) => _HeroFallbackBg(seed: seed),
       );
     }
@@ -283,9 +288,9 @@ class _HomeHeroBannerState extends State<HomeHeroBanner> {
       return Image.file(
         File(trimmed),
         fit: BoxFit.cover,
-        cacheWidth: 1440,
+        cacheWidth: cacheW,
         gaplessPlayback: true,
-        filterQuality: FilterQuality.medium,
+        filterQuality: quality,
         errorBuilder: (_, _, _) => _HeroFallbackBg(seed: seed),
       );
     }

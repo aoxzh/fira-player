@@ -20,6 +20,8 @@ import '../player/video_player_page.dart';
 import 'bangumi_anime_enricher.dart';
 import 'kazumi_rule_service.dart';
 import 'kazumi_webview_sniffer.dart';
+import 'online_anime_cards.dart';
+import 'online_anime_detail_widgets.dart';
 
 class OnlineAnimeDetailPage extends ConsumerStatefulWidget {
   const OnlineAnimeDetailPage({
@@ -56,6 +58,7 @@ class _OnlineAnimeDetailPageState extends ConsumerState<OnlineAnimeDetailPage> {
   bool _loading = true;
   bool _resolving = false;
   bool _synopsisExpanded = false;
+  bool _reverseEpisodeOrder = false;
   String? _error;
   List<KazumiRoad> _roads = const [];
   int _selectedRoad = 0;
@@ -142,6 +145,17 @@ class _OnlineAnimeDetailPageState extends ConsumerState<OnlineAnimeDetailPage> {
           episodeName: ep.name,
         );
 
+    final existingRec = ref
+        .read(kazumiHistoryProvider)
+        .where((r) => r.key == '${_activeRule.name}::${_activeItem.detailUrl}')
+        .firstOrNull;
+    final resumeMs = (existingRec != null &&
+            existingRec.lastRoadIndex == resolvedRoadIdx &&
+            existingRec.lastEpisodeIndex == epIndex &&
+            existingRec.lastPositionMs > 0)
+        ? existingRec.lastPositionMs
+        : 0;
+
     final target = FiraPlaybackTarget(
       itemId: 0,
       itemUid: 'kazumi:${_activeRule.name}:${ep.url.hashCode}',
@@ -151,7 +165,7 @@ class _OnlineAnimeDetailPageState extends ConsumerState<OnlineAnimeDetailPage> {
       viaProxy: false,
       container: streamUrl.toLowerCase().contains('.m3u8') ? 'hls' : 'mp4',
       sizeBytes: 0,
-      resumePositionMs: 0,
+      resumePositionMs: resumeMs,
       durationMs: 0,
     );
     return (target, headers);
@@ -396,7 +410,7 @@ class _OnlineAnimeDetailPageState extends ConsumerState<OnlineAnimeDetailPage> {
                       Row(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          _DetailPosterCover(url: effectiveCover),
+                          AnimeDetailPosterCover(url: effectiveCover),
                           const SizedBox(width: FiraSpacing.lg),
                           Expanded(
                             child: Column(
@@ -528,6 +542,94 @@ class _OnlineAnimeDetailPageState extends ConsumerState<OnlineAnimeDetailPage> {
                           ],
                         ),
                       ],
+                      const SizedBox(height: FiraSpacing.md),
+                      Wrap(
+                        spacing: FiraSpacing.sm,
+                        runSpacing: FiraSpacing.xs,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: [
+                          if (activeRoad != null &&
+                              activeRoad.episodes.isNotEmpty)
+                            FilledButton.icon(
+                              key: const Key('anime_resume_play_btn'),
+                              onPressed: _resolving
+                                  ? null
+                                  : () {
+                                      final targetEp =
+                                          (record != null &&
+                                              record.lastRoadIndex ==
+                                                  _selectedRoad)
+                                          ? record.lastEpisodeIndex.clamp(
+                                              0,
+                                              activeRoad.episodes.length - 1,
+                                            )
+                                          : 0;
+                                      unawaited(
+                                        _playEpisode(
+                                          activeRoad,
+                                          targetEp,
+                                          effectiveCover,
+                                        ),
+                                      );
+                                    },
+                              icon: const Icon(
+                                Icons.play_arrow_rounded,
+                                size: 18,
+                              ),
+                              label: Text(
+                                record != null &&
+                                        record.lastEpisodeName.isNotEmpty
+                                    ? '${Localizations.localeOf(context).languageCode.startsWith('zh') ? '续播' : 'Resume'} · ${record.lastEpisodeName}'
+                                    : l10n.actionPlay,
+                              ),
+                            ),
+                          PopupMenuButton<KazumiWatchStatus>(
+                            key: const Key('anime_status_selector'),
+                            initialValue:
+                                record?.watchStatus ??
+                                KazumiWatchStatus.watching,
+                            onSelected: (st) => ref
+                                .read(kazumiHistoryProvider.notifier)
+                                .setWatchStatus(
+                                  ruleName: _activeRule.name,
+                                  title: _activeItem.title,
+                                  detailUrl: _activeItem.detailUrl,
+                                  status: st,
+                                  coverUrl: effectiveCover,
+                                ),
+                            itemBuilder: (_) {
+                              final zh = Localizations.localeOf(
+                                context,
+                              ).languageCode.startsWith('zh');
+                              return [
+                                for (final st in KazumiWatchStatus.values)
+                                  PopupMenuItem(
+                                    value: st,
+                                    child: Text(
+                                      kazumiWatchStatusLabel(st, l10n, zh),
+                                    ),
+                                  ),
+                              ];
+                            },
+                            child: Chip(
+                              avatar: const Icon(
+                                Icons.bookmark_add_outlined,
+                                size: 16,
+                              ),
+                              label: Text(
+                                kazumiWatchStatusLabel(
+                                  record?.watchStatus ??
+                                      KazumiWatchStatus.watching,
+                                  l10n,
+                                  Localizations.localeOf(
+                                    context,
+                                  ).languageCode.startsWith('zh'),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
                     ],
                   ),
                 ),
@@ -583,22 +685,49 @@ class _OnlineAnimeDetailPageState extends ConsumerState<OnlineAnimeDetailPage> {
                   gutter,
                   FiraSpacing.md,
                 ),
-                child: SingleChildScrollView(
-                  scrollDirection: Axis.horizontal,
-                  child: Row(
-                    children: [
-                      for (var i = 0; i < _roads.length; i++) ...[
-                        if (i > 0) const SizedBox(width: FiraSpacing.sm),
-                        ChoiceChip(
-                          label: Text(
-                            '${l10n.animeRouteLabel(i + 1)} (${_roads[i].episodes.length})',
-                          ),
-                          selected: _selectedRoad == i,
-                          onSelected: (_) => setState(() => _selectedRoad = i),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: SingleChildScrollView(
+                        scrollDirection: Axis.horizontal,
+                        child: Row(
+                          children: [
+                            for (var i = 0; i < _roads.length; i++) ...[
+                              if (i > 0) const SizedBox(width: FiraSpacing.sm),
+                              ChoiceChip(
+                                label: Text(
+                                  '${l10n.animeRouteLabel(i + 1)} (${_roads[i].episodes.length})',
+                                ),
+                                selected: _selectedRoad == i,
+                                onSelected: (_) =>
+                                    setState(() => _selectedRoad = i),
+                              ),
+                            ],
+                          ],
                         ),
-                      ],
-                    ],
-                  ),
+                      ),
+                    ),
+                    const SizedBox(width: FiraSpacing.sm),
+                    TextButton.icon(
+                      key: const Key('anime_ep_sort_toggle'),
+                      onPressed: () => setState(
+                        () => _reverseEpisodeOrder = !_reverseEpisodeOrder,
+                      ),
+                      icon: Icon(
+                        _reverseEpisodeOrder
+                            ? Icons.arrow_upward_rounded
+                            : Icons.arrow_downward_rounded,
+                        size: 16,
+                      ),
+                      label: Text(
+                        Localizations.localeOf(
+                              context,
+                            ).languageCode.startsWith('zh')
+                            ? (_reverseEpisodeOrder ? '倒序' : '正序')
+                            : (_reverseEpisodeOrder ? 'Newest' : 'Oldest'),
+                      ),
+                    ),
+                  ],
                 ),
               ),
             ),
@@ -614,14 +743,17 @@ class _OnlineAnimeDetailPageState extends ConsumerState<OnlineAnimeDetailPage> {
                   itemCount: activeRoad.episodes.length,
                   separatorBuilder: (_, _) =>
                       const SizedBox(height: FiraSpacing.sm),
-                  itemBuilder: (context, idx) {
+                  itemBuilder: (context, visualIdx) {
+                    final idx = _reverseEpisodeOrder
+                        ? activeRoad.episodes.length - 1 - visualIdx
+                        : visualIdx;
                     final ep = activeRoad.episodes[idx];
                     final epMeta = enrichment.matchEpisode(ep.name, idx);
                     final isLastWatched =
                         record != null &&
                         record.lastRoadIndex == _selectedRoad &&
                         record.lastEpisodeIndex == idx;
-                    return _EnrichedEpisodeTile(
+                    return AnimeEnrichedEpisodeTile(
                       episode: ep,
                       meta: epMeta,
                       isLastWatched: isLastWatched,
@@ -640,7 +772,10 @@ class _OnlineAnimeDetailPageState extends ConsumerState<OnlineAnimeDetailPage> {
                   FiraSpacing.xxxl,
                 ),
                 sliver: SliverGrid(
-                  delegate: SliverChildBuilderDelegate((context, idx) {
+                  delegate: SliverChildBuilderDelegate((context, visualIdx) {
+                    final idx = _reverseEpisodeOrder
+                        ? activeRoad.episodes.length - 1 - visualIdx
+                        : visualIdx;
                     final ep = activeRoad.episodes[idx];
                     final isLastWatched =
                         record != null &&
@@ -693,149 +828,6 @@ class _OnlineAnimeDetailPageState extends ConsumerState<OnlineAnimeDetailPage> {
               ),
           ],
         ],
-      ),
-    );
-  }
-}
-
-class _DetailPosterCover extends StatelessWidget {
-  const _DetailPosterCover({required this.url});
-
-  final String? url;
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = context.firaColors;
-    final hasUrl = url != null && url!.trim().isNotEmpty;
-    return ClipRRect(
-      borderRadius: BorderRadius.circular(FiraRadius.md),
-      child: Container(
-        width: 108,
-        height: 162,
-        color: colors.surfaceVariant,
-        child: hasUrl
-            ? Image.network(
-                url!,
-                width: 108,
-                height: 162,
-                fit: BoxFit.cover,
-                gaplessPlayback: true,
-                cacheWidth: 240,
-                errorBuilder: (_, _, _) => Center(
-                  child: Icon(
-                    Icons.auto_awesome_rounded,
-                    color: colors.onSurfaceVariant,
-                    size: 32,
-                  ),
-                ),
-              )
-            : Center(
-                child: Icon(
-                  Icons.auto_awesome_rounded,
-                  color: colors.onSurfaceVariant,
-                  size: 32,
-                ),
-              ),
-      ),
-    );
-  }
-}
-
-class _EnrichedEpisodeTile extends StatelessWidget {
-  const _EnrichedEpisodeTile({
-    required this.episode,
-    required this.meta,
-    required this.isLastWatched,
-    required this.disabled,
-    required this.onTap,
-  });
-
-  final KazumiEpisode episode;
-  final BangumiEpisodeMeta? meta;
-  final bool isLastWatched;
-  final bool disabled;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = context.firaColors;
-    final textTheme = Theme.of(context).textTheme;
-    final headline = meta != null ? meta!.formattedHeadline() : episode.name;
-    final metadataLine = [
-      if (meta?.airDate != null && meta!.airDate!.isNotEmpty) meta!.airDate!,
-      if (meta?.duration != null && meta!.duration!.isNotEmpty)
-        meta!.duration!,
-    ].join(' · ');
-
-    return Material(
-      color: isLastWatched
-          ? colors.accentSoft
-          : colors.surfaceVariant.withValues(alpha: 0.55),
-      borderRadius: BorderRadius.circular(FiraRadius.md),
-      clipBehavior: Clip.antiAlias,
-      child: InkWell(
-        onTap: disabled ? null : onTap,
-        child: Padding(
-          padding: const EdgeInsets.all(FiraSpacing.md),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                children: [
-                  TechBadge(
-                    label: episode.name,
-                    tone: isLastWatched
-                        ? TechBadgeTone.flame
-                        : TechBadgeTone.neutral,
-                  ),
-                  const SizedBox(width: FiraSpacing.sm),
-                  Expanded(
-                    child: Text(
-                      headline,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: textTheme.titleSmall?.copyWith(
-                        fontWeight: FontWeight.w700,
-                        color: isLastWatched
-                            ? colors.accent
-                            : Theme.of(context).colorScheme.onSurface,
-                      ),
-                    ),
-                  ),
-                  if (metadataLine.isNotEmpty) ...[
-                    const SizedBox(width: FiraSpacing.sm),
-                    Text(
-                      metadataLine,
-                      style: textTheme.labelSmall?.copyWith(
-                        color: colors.onSurfaceVariant,
-                      ),
-                    ),
-                  ],
-                  const SizedBox(width: FiraSpacing.xs),
-                  Icon(
-                    Icons.play_circle_outline_rounded,
-                    size: 20,
-                    color: isLastWatched
-                        ? colors.accent
-                        : colors.onSurfaceVariant,
-                  ),
-                ],
-              ),
-              if (meta?.summary != null && meta!.summary!.isNotEmpty) ...[
-                const SizedBox(height: FiraSpacing.xs),
-                Text(
-                  meta!.summary!,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: textTheme.bodySmall?.copyWith(
-                    color: colors.onSurfaceVariant,
-                    height: 1.4,
-                  ),
-                ),
-              ],
-            ],
-          ),
-        ),
       ),
     );
   }

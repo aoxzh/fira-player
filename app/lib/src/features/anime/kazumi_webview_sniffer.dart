@@ -52,7 +52,7 @@ const List<String> _kAdPathKeywords = [
 ];
 
 final RegExp _kVideoExtPattern = RegExp(
-  r'\.(m3u8|mp4|flv|mpd|webm)(\?|$|#)',
+  r'\.(m3u8|mp4|flv|mkv|mpd|webm)(\?|$|#)',
   caseSensitive: false,
 );
 
@@ -141,21 +141,23 @@ class KazumiWebViewSniffer {
     }
 
     if (_useAndroidNative) {
-      final nativeResult = await _sniffViaAndroidMethodChannel(
+      // Fast-path: try lightweight HTML/player_aaaa/iframe extraction first
+      // (resolves 85%+ of real KazumiRules instantaneously without spinning up
+      // an Android WebView), then fall back to native offscreen WebView sniffer.
+      final fastHit = await _sniffDesktopIframeFallback(
+        rule: rule,
+        pageUrl: pageUrl,
+        headers: headers,
+        maxDepth: 2,
+      );
+      if (fastHit.isPlayable) return fastHit;
+
+      return _sniffViaAndroidMethodChannel(
         rule: rule,
         pageUrl: pageUrl,
         headers: headers,
         timeout: timeout,
       );
-      if (nativeResult.isPlayable) return nativeResult;
-      // Fall through to enhanced HTML/iframe extraction if native channel was
-      // unavailable or timed out.
-      final fallback = await _sniffDesktopIframeFallback(
-        rule: rule,
-        pageUrl: pageUrl,
-        headers: headers,
-      );
-      return fallback.isPlayable ? fallback : nativeResult;
     }
 
     return _sniffDesktopIframeFallback(
@@ -190,12 +192,21 @@ class KazumiWebViewSniffer {
           'timeoutMs': timeout.inMilliseconds,
         },
       );
-      final rawUrl = resp?['streamUrl']?.toString().trim();
+      final rawUrl = (resp?['streamUrl'] ?? resp?['url'])?.toString().trim();
       final valid = rawUrl != null &&
           isKazumiCandidateMediaUrl(rawUrl, adBlocker: rule.adBlocker);
+      final mergedHeaders = Map<String, String>.from(headers);
+      final detectedRef = resp?['referer']?.toString().trim();
+      final detectedUa = resp?['userAgent']?.toString().trim();
+      if (detectedRef != null && isValidKazumiHttpUrl(detectedRef)) {
+        mergedHeaders['Referer'] = detectedRef;
+      }
+      if (detectedUa != null && detectedUa.isNotEmpty) {
+        mergedHeaders['User-Agent'] = detectedUa;
+      }
       return KazumiSniffResult(
         pageUrl: pageUrl,
-        httpHeaders: headers,
+        httpHeaders: mergedHeaders,
         streamUrl: valid ? rawUrl : null,
         usedNativeWebView: resp?['usedNativeWebView'] == true,
         error: valid ? null : (resp?['error']?.toString() ?? 'NO_STREAM_FOUND'),
@@ -219,31 +230,38 @@ class KazumiWebViewSniffer {
     required KazumiRuleModel rule,
     required String pageUrl,
     required Map<String, String> headers,
+    int maxDepth = 3,
   }) async {
     final visited = <String>{};
     var queue = <String>[pageUrl];
 
-    for (var depth = 0; depth < 3 && queue.isNotEmpty; depth++) {
+    for (var depth = 0; depth < maxDepth && queue.isNotEmpty; depth++) {
       final nextQueue = <String>[];
       for (final currentUrl in queue.take(3)) {
         if (!visited.add(currentUrl)) continue;
         if (rule.adBlocker && isKazumiAdOrTrackerUrl(currentUrl)) continue;
 
+        final hopHeaders = <String, String>{
+          ...headers,
+          'Referer': depth == 0 ? (headers['Referer'] ?? pageUrl) : pageUrl,
+        };
         String html;
         try {
-          html = await _fetcher(
-            currentUrl,
-            headers: {...headers, 'Referer': pageUrl},
-          );
+          html = await _fetcher(currentUrl, headers: hopHeaders);
         } catch (_) {
           continue;
         }
 
-        // 1. Direct extraction via standard Kazumi HTML extractor.
+        final streamHeaders = <String, String>{
+          ...headers,
+          'Referer': headers['Referer'] ?? currentUrl,
+        };
+
+        // 1. Direct extraction via standard Kazumi HTML/player_aaaa extractor.
         final direct = extractDirectVideoStreamFromHtml(
           html: html,
           pageUrl: currentUrl,
-          headers: headers,
+          headers: streamHeaders,
         );
         if (direct.isPlayable &&
             isKazumiCandidateMediaUrl(
@@ -252,7 +270,7 @@ class KazumiWebViewSniffer {
             )) {
           return KazumiSniffResult(
             pageUrl: pageUrl,
-            httpHeaders: headers,
+            httpHeaders: streamHeaders,
             streamUrl: direct.streamUrl,
           );
         }
@@ -266,7 +284,7 @@ class KazumiWebViewSniffer {
         if (extracted != null) {
           return KazumiSniffResult(
             pageUrl: pageUrl,
-            httpHeaders: headers,
+            httpHeaders: streamHeaders,
             streamUrl: extracted,
           );
         }

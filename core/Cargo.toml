@@ -14,7 +14,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.2.0-beta.4"
+version = "0.2.0-beta.5"
 edition = "2021"
 rust-version = "1.86"
 publish = false
@@ -106,8 +106,9 @@ debug = "line-tables-only"
 debug = false
 
 [profile.release]
-codegen-units = 16
-strip = "debuginfo"
+lto = "thin"
+codegen-units = 4
+strip = "symbols"
 
 [profile.dist]
 inherits = "release"

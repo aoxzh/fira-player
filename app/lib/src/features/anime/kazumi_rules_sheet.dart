@@ -58,7 +58,7 @@ class _KazumiRulesSheetState extends ConsumerState<KazumiRulesSheet> {
             minLines: 6,
             maxLines: 12,
             decoration: const InputDecoration(
-              hintText: '{"api":"1","type":"anime","name":"...","baseURL":"https://..."}',
+              hintText: '{"api":"1","type":"anime",...} or Kazumi Base64 share string',
             ),
           ),
         ),
@@ -492,11 +492,11 @@ class _KazumiRulesSheetState extends ConsumerState<KazumiRulesSheet> {
                               IconButton(
                                 tooltip: l10n.pluginsExportCode,
                                 onPressed: () async {
-                                  final json = ref
+                                  final code = ref
                                       .read(kazumiRulesProvider.notifier)
-                                      .exportRuleJson(rule);
+                                      .exportRuleBase64(rule);
                                   await Clipboard.setData(
-                                    ClipboardData(text: json),
+                                    ClipboardData(text: code),
                                   );
                                   _snack(l10n.commonCopied);
                                 },

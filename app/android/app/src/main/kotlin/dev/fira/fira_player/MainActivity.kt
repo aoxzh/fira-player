@@ -6,6 +6,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
+import android.view.Display
 import androidx.core.content.FileProvider
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
@@ -26,6 +27,36 @@ class MainActivity : FlutterActivity() {
         System.loadLibrary("fira_bridge")
         initRustAndroidContext(applicationContext)
         super.onCreate(savedInstanceState)
+        enableHighRefreshRate()
+    }
+
+    /// Selects the highest supported refresh-rate Display.Mode matching the current
+    /// physical display dimensions (90Hz / 120Hz / 144Hz) so Flutter does not stay
+    /// locked at 60Hz on high-refresh Android phones.
+    private fun enableHighRefreshRate() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return
+        try {
+            val currentDisplay: Display = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                display ?: windowManager.defaultDisplay
+            } else {
+                @Suppress("DEPRECATION")
+                windowManager.defaultDisplay
+            } ?: return
+            val activeMode = currentDisplay.mode ?: return
+            val bestMode = currentDisplay.supportedModes
+                .filter {
+                    it.physicalWidth == activeMode.physicalWidth &&
+                        it.physicalHeight == activeMode.physicalHeight
+                }
+                .maxByOrNull { it.refreshRate } ?: return
+            if (bestMode.modeId != activeMode.modeId && bestMode.refreshRate > activeMode.refreshRate) {
+                val attrs = window.attributes
+                attrs.preferredDisplayModeId = bestMode.modeId
+                window.attributes = attrs
+            }
+        } catch (_: Throwable) {
+            // Never fail Activity launch if OEM display mode API misbehaves.
+        }
     }
 
     private external fun initRustAndroidContext(context: Context)
@@ -126,6 +157,8 @@ class MainActivity : FlutterActivity() {
                             result.success(
                                 mapOf(
                                     "streamUrl" to streamUrl,
+                                    "referer" to sniffer.lastSniffedReferer,
+                                    "userAgent" to sniffer.lastSniffedUserAgent,
                                     "usedNativeWebView" to true,
                                 ),
                             )

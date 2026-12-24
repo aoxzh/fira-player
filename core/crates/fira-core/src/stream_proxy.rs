@@ -35,18 +35,29 @@ use tokio::sync::mpsc;
 
 /// 每个流令牌的有效期（12 小时）。
 const TOKEN_TTL: Duration = Duration::from_secs(12 * 3600);
-/// 每次从 VFS 拉取的分块大小（1 MiB 提升 4K 60-120Mbps 原盘在 SMB/WebDAV 下的顺序吞吐）。
+/// 每次从 VFS 拉取的分块大小（桌面 1 MiB 提升 4K 原盘吞吐；移动端 512 KiB 降低内存峰值与首帧延迟）。
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 const READ_CHUNK_SIZE: u64 = 1024 * 1024;
-/// 后台预读缓冲通道槽数（16 × 1 MiB = 16 MiB 超前缓冲，避免高码率 4K 抖动卡顿）。
+#[cfg(any(target_os = "android", target_os = "ios"))]
+const READ_CHUNK_SIZE: u64 = 512 * 1024;
+/// 后台预读缓冲通道槽数（桌面 16×1 MiB = 16 MiB；移动端 12×512 KiB = 6 MiB 兼顾 4K 100Mbps+ 与内存占用）。
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 const PREFETCH_SLOTS: usize = 16;
+#[cfg(any(target_os = "android", target_os = "ios"))]
+const PREFETCH_SLOTS: usize = 12;
 /// 上游 HTTP 流后台预读缓冲通道槽数（解耦上游网络抖动与 libmpv 解复用节奏，防止卡顿与声画不同步）。
 const HTTP_PREFETCH_SLOTS: usize = 32;
 /// 热块缓存对齐粒度（256 KiB，专为 mpv 头尾探测与 MKV Cues / MP4 moov 随机 Seek 设计）。
 const CACHE_BLOCK_SIZE: u64 = 256 * 1024;
-/// 全局热块缓存上限（64 × 256 KiB = 16 MiB 硬上限）。
+/// 全局热块缓存上限（桌面 64×256 KiB = 16 MiB；移动端 32×256 KiB = 8 MiB）。
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 const CACHE_MAX_BLOCKS: usize = 64;
+#[cfg(any(target_os = "android", target_os = "ios"))]
+const CACHE_MAX_BLOCKS: usize = 32;
 /// 仅对长度 <= 2 MiB 的小范围随机读取走热块缓存，顺序大流直通预读通道避免污染缓存。
 const CACHEABLE_RANGE_MAX_BYTES: u64 = 2 * 1024 * 1024;
+/// 远端流大小探测单次超时（2.5 秒，避免防盗链 CDN 丢弃 HEAD 时阻塞起播）。
+const UPSTREAM_PROBE_TIMEOUT: Duration = Duration::from_millis(2500);
 
 #[derive(Default)]
 struct BlockLruCache {
@@ -142,6 +153,33 @@ fn build_pooled_http_client(redirect: reqwest::redirect::Policy) -> Result<reqwe
         .map_err(|e| FiraError::internal(format!("build pooled stream proxy client: {e}")))
 }
 
+/// 为每个入站回环连接显式启用 `TCP_NODELAY`，消除 Nagle 延迟导致的 Seek / HLS / 字幕微卡顿。
+struct NoDelayTcpListener(TcpListener);
+
+impl axum::serve::Listener for NoDelayTcpListener {
+    type Io = tokio::net::TcpStream;
+    type Addr = SocketAddr;
+
+    async fn accept(&mut self) -> (Self::Io, Self::Addr) {
+        loop {
+            match self.0.accept().await {
+                Ok((stream, addr)) => {
+                    let _ = stream.set_nodelay(true);
+                    return (stream, addr);
+                }
+                Err(err) => {
+                    tracing::debug!(target: "fira_core::stream_proxy", error = %err, "loopback accept error");
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+            }
+        }
+    }
+
+    fn local_addr(&self) -> std::io::Result<Self::Addr> {
+        self.0.local_addr()
+    }
+}
+
 /// 仅监听 `127.0.0.1` 随机端口的回环 Range 代理句柄。
 #[derive(Clone)]
 pub struct LoopbackStreamProxy {
@@ -153,8 +191,8 @@ pub struct LoopbackStreamProxy {
 impl LoopbackStreamProxy {
     /// 启动回环代理服务器（绑定 `127.0.0.1:0`，不对外网暴露）。
     pub async fn start() -> Result<Self> {
-        let listener = TcpListener::bind("127.0.0.1:0").await?;
-        let addr = listener.local_addr()?;
+        let listener = NoDelayTcpListener(TcpListener::bind("127.0.0.1:0").await?);
+        let addr = listener.0.local_addr()?;
         let state = ProxyState {
             tokens: Arc::new(Mutex::new(HashMap::new())),
             block_cache: Arc::new(Mutex::new(BlockLruCache::default())),
@@ -467,20 +505,25 @@ async fn probe_upstream_size(
     for (name, value) in headers {
         head = head.header(name, value);
     }
-    if let Ok(resp) = head.timeout(Duration::from_secs(8)).send().await {
-        if resp.status().is_success() {
+    match head.timeout(UPSTREAM_PROBE_TIMEOUT).send().await {
+        Ok(resp) if resp.status().is_success() => {
             if let Some(len) = resp.content_length() {
                 if len > 0 {
                     return Some(len);
                 }
             }
         }
+        Err(err) if err.is_timeout() => {
+            // 上游 HEAD 超时时立即回退到零延迟透传，避免叠加第二次探测把起播拖慢数秒
+            return None;
+        }
+        _ => {}
     }
     let mut get = client.get(url).header(header::RANGE, "bytes=0-0");
     for (name, value) in headers {
         get = get.header(name, value);
     }
-    let resp = get.timeout(Duration::from_secs(8)).send().await.ok()?;
+    let resp = get.timeout(UPSTREAM_PROBE_TIMEOUT).send().await.ok()?;
     if let Some(raw) = resp
         .headers()
         .get(header::CONTENT_RANGE)
@@ -917,6 +960,9 @@ async fn handle_hls_sub(
     }
     if let Some(cr) = resp.headers().get(header::CONTENT_RANGE) {
         builder = builder.header(header::CONTENT_RANGE, cr);
+    }
+    if let Some(ar) = resp.headers().get(header::ACCEPT_RANGES) {
+        builder = builder.header(header::ACCEPT_RANGES, ar);
     }
     if method == Method::HEAD {
         return builder

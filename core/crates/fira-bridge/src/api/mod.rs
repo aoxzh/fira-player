@@ -541,11 +541,11 @@ pub fn init_core(data_dir: String) -> std::result::Result<u16, String> {
     let creds = Arc::new(FileCredentials::open(&dir));
     let creds_store: Arc<dyn CredentialStore> = creds.clone();
 
-    let runtime = tokio::runtime::Builder::new_multi_thread()
-        .enable_all()
-        .thread_name("fira-core")
-        .build()
-        .map_err(|e| e.to_string())?;
+    let mut rt_builder = tokio::runtime::Builder::new_multi_thread();
+    rt_builder.enable_all().thread_name("fira-core");
+    #[cfg(any(target_os = "android", target_os = "ios"))]
+    rt_builder.worker_threads(4).max_blocking_threads(16);
+    let runtime = rt_builder.build().map_err(|e| e.to_string())?;
 
     let core = runtime
         .block_on(FiraCore::open(&dir, Some(creds_store)))

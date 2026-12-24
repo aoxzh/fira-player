@@ -344,6 +344,7 @@ class VideoPlayerBottomBar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
+    final zh = Localizations.localeOf(context).languageCode.startsWith('zh');
     final colors = context.firaColors;
 
     final seekAnimation = Listenable.merge([
@@ -474,6 +475,22 @@ class VideoPlayerBottomBar extends StatelessWidget {
               IconButton(
                 onPressed: () => onSeekRelative(const Duration(seconds: 10)),
                 icon: const Icon(Icons.forward_10_rounded, color: Colors.white),
+              ),
+              TextButton(
+                key: const Key('osd_quick_skip_op_btn'),
+                onPressed: () => onSeekRelative(const Duration(seconds: 85)),
+                style: TextButton.styleFrom(
+                  foregroundColor: FiraPalette.darkFlameGold,
+                  padding: const EdgeInsets.symmetric(horizontal: FiraSpacing.sm),
+                  minimumSize: const Size(0, 34),
+                ),
+                child: Text(
+                  zh ? '+85s 跳过片头' : '+85s OP',
+                  style: const TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
               ),
               if (hasNextEpisode && onNextEpisode != null)
                 IconButton(
@@ -758,11 +775,20 @@ class VideoPlayerAuxOverlays extends StatelessWidget {
             right: 0,
             child: IgnorePointer(
               child: Center(
-                child: GestureOverlayPill(
-                  icon: Icons.bolt_rounded,
-                  label: '${boostSpeed.toStringAsFixed(1)}×',
-                  accentColor: FiraPalette.darkFlameGold,
-                  compact: true,
+                child: Builder(
+                  builder: (ctx) {
+                    final zh = Localizations.localeOf(ctx)
+                        .languageCode
+                        .startsWith('zh');
+                    return GestureOverlayPill(
+                      icon: Icons.bolt_rounded,
+                      label: zh
+                          ? '${boostSpeed.toStringAsFixed(1)}× 倍速播放中'
+                          : '${boostSpeed.toStringAsFixed(1)}× Speed',
+                      accentColor: FiraPalette.darkFlameGold,
+                      compact: true,
+                    );
+                  },
                 ),
               ),
             ),

@@ -67,7 +67,7 @@ void main() {
       isIOS: false,
       isLinux: false,
     );
-    expect(androidAuto['hwdec'], 'mediacodec-copy');
+    expect(androidAuto['hwdec'], 'mediacodec,mediacodec-copy,auto-safe');
     expect(androidAuto['scale'], 'bilinear');
     expect(androidAuto['vd-lavc-fast'], 'yes');
     expect(androidAuto['hdr-compute-peak'], 'no');

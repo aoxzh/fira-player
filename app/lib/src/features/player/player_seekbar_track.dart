@@ -213,6 +213,8 @@ class _SpriteTileCrop extends StatelessWidget {
                 maxHeight: double.infinity,
                 child: Image.network(
                   imageUrl,
+                  cacheWidth: 1280,
+                  filterQuality: FilterQuality.low,
                   gaplessPlayback: true,
                   errorBuilder: (_, _, _) =>
                       _FallbackPreviewBackdrop(colors: colors),

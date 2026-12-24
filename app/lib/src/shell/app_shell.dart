@@ -57,6 +57,7 @@ class FiraAppShell extends ConsumerStatefulWidget {
 class _FiraAppShellState extends ConsumerState<FiraAppShell> {
   int _index = 0;
   bool _compactRail = false;
+  final Set<int> _mountedTabs = <int>{0};
   StreamSubscription<FiraDroppedPayload>? _dropSub;
 
   @override
@@ -160,7 +161,10 @@ class _FiraAppShellState extends ConsumerState<FiraAppShell> {
     }
   }
 
-  void _goTo(int idx) => setState(() => _index = idx);
+  void _goTo(int idx) => setState(() {
+    _index = idx;
+    _mountedTabs.add(idx);
+  });
 
   void _openRoute(Widget page) {
     Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => page));
@@ -168,7 +172,6 @@ class _FiraAppShellState extends ConsumerState<FiraAppShell> {
 
   @override
   Widget build(BuildContext context) {
-    ref.watch(connectRuntimeProvider);
     return CallbackShortcuts(
       bindings: {
         const SingleActivator(LogicalKeyboardKey.keyK, control: true): () =>
@@ -180,7 +183,14 @@ class _FiraAppShellState extends ConsumerState<FiraAppShell> {
         behavior: const FiraDesktopScrollBehavior(),
         child: Focus(
           autofocus: false,
-          child: ConnectPairingHost(child: _buildShell(context)),
+          child: ConnectPairingHost(
+            child: Stack(
+              children: [
+                _buildShell(context),
+                const _ConnectRuntimeBootstrap(),
+              ],
+            ),
+          ),
         ),
       ),
     );
@@ -214,17 +224,33 @@ class _FiraAppShellState extends ConsumerState<FiraAppShell> {
     final body = IndexedStack(
       index: _index,
       children: [
-        HomePage(
-          onOpenSources: () => _goTo(5),
-          onOpenAnime: () => _goTo(2),
-          onOpenIptv: () => _goTo(3),
+        RepaintBoundary(
+          child: HomePage(
+            onOpenSources: () => _goTo(5),
+            onOpenAnime: () => _goTo(2),
+            onOpenIptv: () => _goTo(3),
+          ),
         ),
-        LibraryPage(onOpenSources: () => _goTo(5)),
-        const OnlineAnimePage(),
-        const IptvPage(),
-        const SearchPage(),
-        const SourcesPage(),
-        const SettingsPage(),
+        _mountedTabs.contains(1)
+            ? RepaintBoundary(
+                child: LibraryPage(onOpenSources: () => _goTo(5)),
+              )
+            : const SizedBox.shrink(),
+        _mountedTabs.contains(2)
+            ? const RepaintBoundary(child: OnlineAnimePage())
+            : const SizedBox.shrink(),
+        _mountedTabs.contains(3)
+            ? const RepaintBoundary(child: IptvPage())
+            : const SizedBox.shrink(),
+        _mountedTabs.contains(4)
+            ? const RepaintBoundary(child: SearchPage())
+            : const SizedBox.shrink(),
+        _mountedTabs.contains(5)
+            ? const RepaintBoundary(child: SourcesPage())
+            : const SizedBox.shrink(),
+        _mountedTabs.contains(6)
+            ? const RepaintBoundary(child: SettingsPage())
+            : const SizedBox.shrink(),
       ],
     );
 
@@ -490,6 +516,16 @@ class _FiraAppShellState extends ConsumerState<FiraAppShell> {
         ],
       ),
     );
+  }
+}
+
+class _ConnectRuntimeBootstrap extends ConsumerWidget {
+  const _ConnectRuntimeBootstrap();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    ref.watch(connectRuntimeProvider);
+    return const SizedBox.shrink();
   }
 }
 

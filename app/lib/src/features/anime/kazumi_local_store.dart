@@ -120,6 +120,9 @@ Future<List<BangumiAiringItem>> fetchBangumiCalendar({
                       ?.toString()
                 : null,
             score: (item['rating']?['score'] as num?)?.toDouble(),
+            episodeCount:
+                (item['eps'] as num?)?.toInt() ??
+                (item['eps_count'] as num?)?.toInt(),
             weekday: weekday.clamp(1, 7),
           ),
         );

@@ -2,7 +2,7 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-//! SQLite WAL 连接池：单写线程 + 2 只读连接（复用自 `moonmusic` 低内存调优参数）。
+//! SQLite WAL 连接池：单写线程 + 4 只读连接（针对桌面与 Android 闪存零卡顿调优）。
 
 use crate::migrations;
 use crate::normalize::norm_key;
@@ -14,7 +14,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
 
-const READER_COUNT: usize = 2;
+const READER_COUNT: usize = 4;
 type WriteJob = Box<dyn FnOnce(&mut Connection) + Send>;
 
 /// 将 `rusqlite::Error` 映射为 [`FiraError`]。
@@ -53,7 +53,7 @@ fn configure(conn: &Connection) -> Result<()> {
          PRAGMA temp_store = MEMORY;
          PRAGMA wal_autocheckpoint = 2000;
          PRAGMA journal_size_limit = 33554432;
-         PRAGMA cache_size = -4096;
+         PRAGMA cache_size = -16000;
          PRAGMA mmap_size = 16777216;",
     )
     .db()?;
@@ -96,7 +96,8 @@ impl Library {
                 conn.execute_batch(
                     "PRAGMA busy_timeout = 5000;
                      PRAGMA query_only = ON;
-                     PRAGMA cache_size = -2048;
+                     PRAGMA temp_store = MEMORY;
+                     PRAGMA cache_size = -8000;
                      PRAGMA mmap_size = 16777216;",
                 )
                 .db()?;
@@ -158,5 +159,78 @@ impl Library {
         })
         .await
         .map_err(|e| FiraError::internal(format!("db read join error: {e}")))?
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::expect_used, clippy::unwrap_used)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn sqlite_writer_and_readers_enable_wal_memory_temp_store_and_sized_cache() {
+        let db = std::env::temp_dir().join(format!(
+            "fira_db_pragmas_{}_{}.sqlite",
+            std::process::id(),
+            fira_types::now_ms()
+        ));
+        let _ = std::fs::remove_file(&db);
+        let lib = Library::open(&db).expect("open db");
+
+        let (w_mode, w_sync, w_temp, w_cache, w_busy): (String, i64, i64, i64, i64) = lib
+            .write(|conn| {
+                let mode: String = conn
+                    .query_row("PRAGMA journal_mode;", [], |r| r.get(0))
+                    .db()?;
+                let sync: i64 = conn
+                    .query_row("PRAGMA synchronous;", [], |r| r.get(0))
+                    .db()?;
+                let temp: i64 = conn
+                    .query_row("PRAGMA temp_store;", [], |r| r.get(0))
+                    .db()?;
+                let cache: i64 = conn
+                    .query_row("PRAGMA cache_size;", [], |r| r.get(0))
+                    .db()?;
+                let busy: i64 = conn
+                    .query_row("PRAGMA busy_timeout;", [], |r| r.get(0))
+                    .db()?;
+                Ok((mode, sync, temp, cache, busy))
+            })
+            .await
+            .expect("writer pragmas");
+
+        assert_eq!(w_mode.to_ascii_lowercase(), "wal");
+        assert_eq!(w_sync, 1); // NORMAL
+        assert_eq!(w_temp, 2); // MEMORY
+        assert_eq!(w_cache, -16000);
+        assert_eq!(w_busy, 5000);
+
+        let (r_temp, r_cache, r_busy, r_ro): (i64, i64, i64, i64) = lib
+            .read(|conn| {
+                let temp: i64 = conn
+                    .query_row("PRAGMA temp_store;", [], |r| r.get(0))
+                    .db()?;
+                let cache: i64 = conn
+                    .query_row("PRAGMA cache_size;", [], |r| r.get(0))
+                    .db()?;
+                let busy: i64 = conn
+                    .query_row("PRAGMA busy_timeout;", [], |r| r.get(0))
+                    .db()?;
+                let ro: i64 = conn
+                    .query_row("PRAGMA query_only;", [], |r| r.get(0))
+                    .db()?;
+                Ok((temp, cache, busy, ro))
+            })
+            .await
+            .expect("reader pragmas");
+
+        assert_eq!(r_temp, 2); // MEMORY
+        assert_eq!(r_cache, -8000);
+        assert_eq!(r_busy, 5000);
+        assert_eq!(r_ro, 1);
+
+        let _ = std::fs::remove_file(&db);
+        let _ = std::fs::remove_file(db.with_extension("sqlite-wal"));
+        let _ = std::fs::remove_file(db.with_extension("sqlite-shm"));
     }
 }

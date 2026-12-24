@@ -147,7 +147,8 @@ class AnimeSmallPosterThumb extends StatelessWidget {
                 height: height,
                 fit: BoxFit.cover,
                 gaplessPlayback: true,
-                cacheWidth: (width * 2).round(),
+                filterQuality: FilterQuality.low,
+                cacheWidth: (width * 2).round().clamp(160, 320),
                 errorBuilder: (_, _, _) => Center(
                   child: Icon(
                     Icons.movie_filter_rounded,
@@ -256,6 +257,11 @@ class BangumiScheduleSection extends StatelessWidget {
               for (final item in items)
                 _FramelessAnimePosterTile(
                   title: item.title,
+                  subtitle: (item.episodeCount != null && item.episodeCount! > 0)
+                      ? (zh
+                            ? '共 ${item.episodeCount} 话'
+                            : '${item.episodeCount} eps')
+                      : null,
                   coverUrl: item.coverUrl,
                   rating: item.score,
                   onTap: () => onTapAnime(item),
@@ -341,7 +347,19 @@ class BangumiTrendingSection extends StatelessWidget {
   }
 }
 
-/// Tab 3: Watchlist ("我的追番") with status filters (`全部 / 在看 / 想看 / 看过`).
+/// Localized label helper for all 4 Kazumi watchlist statuses.
+String kazumiWatchStatusLabel(
+  KazumiWatchStatus status,
+  AppLocalizations l10n,
+  bool isZh,
+) => switch (status) {
+  KazumiWatchStatus.watching => l10n.animeStatusWatching,
+  KazumiWatchStatus.planToWatch => l10n.animeStatusPlan,
+  KazumiWatchStatus.completed => l10n.animeStatusCompleted,
+  KazumiWatchStatus.onHold => isZh ? '搁置' : 'On Hold',
+};
+
+/// Tab 3: Watchlist ("我的追番") with status filters (`全部 / 在看 / 想看 / 看过 / 搁置`).
 class AnimeWatchlistSection extends StatelessWidget {
   const AnimeWatchlistSection({
     super.key,
@@ -365,6 +383,7 @@ class AnimeWatchlistSection extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
+    final zh = Localizations.localeOf(context).languageCode.startsWith('zh');
     final colors = context.firaColors;
     final filtered = selectedStatus == null
         ? records
@@ -372,11 +391,8 @@ class AnimeWatchlistSection extends StatelessWidget {
               .where((r) => r.watchStatus == selectedStatus)
               .toList(growable: false);
 
-    String statusLabel(KazumiWatchStatus status) => switch (status) {
-      KazumiWatchStatus.watching => l10n.animeStatusWatching,
-      KazumiWatchStatus.planToWatch => l10n.animeStatusPlan,
-      KazumiWatchStatus.completed => l10n.animeStatusCompleted,
-    };
+    String statusLabel(KazumiWatchStatus status) =>
+        kazumiWatchStatusLabel(status, l10n, zh);
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -586,6 +602,122 @@ class _FramelessAnimePosterTile extends StatelessWidget {
           ],
         ),
       ),
+    );
+  }
+}
+
+/// Tab 4: Watch History ("观看历史") sorted by most recently watched with resume info.
+class AnimeHistorySection extends StatelessWidget {
+  const AnimeHistorySection({
+    super.key,
+    required this.records,
+    required this.rules,
+    required this.onOpenRecord,
+  });
+
+  final List<KazumiWatchRecord> records;
+  final List<KazumiRuleModel> rules;
+  final void Function(KazumiRuleModel rule, KazumiWatchRecord record)
+  onOpenRecord;
+
+  static String _formatPos(int ms) {
+    if (ms <= 0) return '';
+    final totalSec = ms ~/ 1000;
+    final mins = totalSec ~/ 60;
+    final secs = totalSec % 60;
+    return '${mins.toString().padLeft(2, '0')}:${secs.toString().padLeft(2, '0')}';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final zh = Localizations.localeOf(context).languageCode.startsWith('zh');
+    final colors = context.firaColors;
+    final textTheme = Theme.of(context).textTheme;
+    final sorted = [...records]
+      ..sort((a, b) => b.updatedAtMs.compareTo(a.updatedAtMs));
+
+    if (sorted.isEmpty) {
+      return Padding(
+        padding: const EdgeInsets.symmetric(vertical: FiraSpacing.xl),
+        child: Text(
+          zh ? '暂无观看历史' : 'No watch history yet',
+          style: textTheme.bodyMedium?.copyWith(color: colors.onSurfaceVariant),
+        ),
+      );
+    }
+
+    return Wrap(
+      spacing: FiraSpacing.md,
+      runSpacing: FiraSpacing.md,
+      children: [
+        for (final rec in sorted)
+          RepaintBoundary(
+            child: SizedBox(
+              width: 288,
+              child: Material(
+                color: colors.surfaceVariant.withValues(alpha: 0.55),
+                borderRadius: BorderRadius.circular(FiraRadius.md),
+                clipBehavior: Clip.antiAlias,
+                child: InkWell(
+                  onTap: () {
+                    final rule = rules
+                        .where((r) => r.name == rec.ruleName)
+                        .firstOrNull;
+                    if (rule != null) onOpenRecord(rule, rec);
+                  },
+                  child: Padding(
+                    padding: const EdgeInsets.all(FiraSpacing.sm),
+                    child: Row(
+                      children: [
+                        AnimeSmallPosterThumb(
+                          url: rec.coverUrl,
+                          width: 56,
+                          height: 84,
+                        ),
+                        const SizedBox(width: FiraSpacing.sm),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                rec.title,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: textTheme.bodyMedium?.copyWith(
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                              const SizedBox(height: 4),
+                              Text(
+                                [
+                                  rec.ruleName,
+                                  if (rec.lastEpisodeName.isNotEmpty)
+                                    rec.lastEpisodeName,
+                                  if (_formatPos(rec.lastPositionMs).isNotEmpty)
+                                    _formatPos(rec.lastPositionMs),
+                                ].join(' · '),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: textTheme.bodySmall?.copyWith(
+                                  color: colors.onSurfaceVariant,
+                                ),
+                              ),
+                              const SizedBox(height: FiraSpacing.xs),
+                              TechBadge(
+                                label: zh ? '继续观看' : 'Resume',
+                                tone: TechBadgeTone.flame,
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+      ],
     );
   }
 }

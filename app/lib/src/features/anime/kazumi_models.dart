@@ -36,8 +36,12 @@ class KazumiRuleModel {
     required this.searchName,
     required this.searchResult,
     required this.chapterRoads,
-    required this.chapterResult,
+    this.chapterResult = '',
     this.referer = '',
+    this.searchMode = 'xpath',
+    this.chapterMode = 'xpath',
+    this.searchApiConfig,
+    this.chapterApiConfig,
     this.enabled = true,
   });
 
@@ -60,7 +64,14 @@ class KazumiRuleModel {
   final String chapterRoads;
   final String chapterResult;
   final String referer;
+  final String searchMode;
+  final String chapterMode;
+  final Map<String, dynamic>? searchApiConfig;
+  final Map<String, dynamic>? chapterApiConfig;
   final bool enabled;
+
+  bool get isApiSearch => searchMode.toLowerCase() == 'api' && searchApiConfig != null;
+  bool get isApiChapter => chapterMode.toLowerCase() == 'api' && chapterApiConfig != null;
 
   /// Compliant public-domain example rule targeting archive.org (zero pirate sources).
   factory KazumiRuleModel.publicDomainSample() => const KazumiRuleModel(
@@ -98,6 +109,12 @@ class KazumiRuleModel {
     String readStr(String key, [String fallback = '']) =>
         json[key]?.toString().trim() ?? fallback;
 
+    Map<String, dynamic>? readMap(Object? v) =>
+        v is Map ? v.cast<String, dynamic>() : null;
+
+    final searchApi = readMap(json['searchApiConfig']);
+    final chapterApi = readMap(json['chapterApiConfig']);
+
     return KazumiRuleModel(
       api: readStr('api', '1'),
       type: readStr('type', 'anime'),
@@ -123,6 +140,10 @@ class KazumiRuleModel {
       chapterRoads: readStr('chapterRoads'),
       chapterResult: readStr('chapterResult'),
       referer: readStr('referer'),
+      searchMode: readStr('searchMode', searchApi != null ? 'api' : 'xpath'),
+      chapterMode: readStr('chapterMode', chapterApi != null ? 'api' : 'xpath'),
+      searchApiConfig: searchApi,
+      chapterApiConfig: chapterApi,
       enabled: readBool(json['enabled'], true),
     );
   }
@@ -147,6 +168,10 @@ class KazumiRuleModel {
     'chapterRoads': chapterRoads,
     'chapterResult': chapterResult,
     'referer': referer,
+    if (searchMode != 'xpath') 'searchMode': searchMode,
+    if (chapterMode != 'xpath') 'chapterMode': chapterMode,
+    if (searchApiConfig != null) 'searchApiConfig': searchApiConfig,
+    if (chapterApiConfig != null) 'chapterApiConfig': chapterApiConfig,
     if (includeLocalEnabled) 'enabled': enabled,
   };
 
@@ -170,14 +195,27 @@ class KazumiRuleModel {
     chapterRoads: chapterRoads,
     chapterResult: chapterResult,
     referer: referer,
+    searchMode: searchMode,
+    chapterMode: chapterMode,
+    searchApiConfig: searchApiConfig,
+    chapterApiConfig: chapterApiConfig,
     enabled: enabled ?? this.enabled,
   );
 
-  /// Validates required fields and enforces http/https URL scheme safety.
+  /// Validates required fields and enforces http/https URL scheme safety
+  /// for both classic XPath rules and Kazumi API v9/v10 JSON rules.
   void validate() {
     if (name.isEmpty) throw const FormatException('Rule "name" is required.');
     if (!isValidKazumiHttpUrl(baseURL)) {
       throw FormatException('Rule "$name" has invalid http(s) baseURL.');
+    }
+    if (isApiSearch) {
+      final req = searchApiConfig?['request'];
+      final reqUrl = req is Map ? req['url']?.toString().trim() ?? '' : '';
+      if (reqUrl.isEmpty) {
+        throw FormatException('API rule "$name" requires searchApiConfig.request.url.');
+      }
+      return;
     }
     if (!isValidKazumiHttpUrl(searchURL.replaceAll('@keyword', 'test'))) {
       throw FormatException('Rule "$name" has invalid http(s) searchURL.');
@@ -270,15 +308,17 @@ class KazumiResolvedStream {
   bool get isPlayable => streamUrl != null && streamUrl!.isNotEmpty;
 }
 
-/// User watchlist status for an online anime entry.
+/// User watchlist status for an online anime entry (matches Kazumi's 4 statuses).
 enum KazumiWatchStatus {
   watching,
   planToWatch,
-  completed;
+  completed,
+  onHold;
 
   static KazumiWatchStatus fromString(String? raw) => switch (raw) {
     'planToWatch' => KazumiWatchStatus.planToWatch,
     'completed' => KazumiWatchStatus.completed,
+    'onHold' => KazumiWatchStatus.onHold,
     _ => KazumiWatchStatus.watching,
   };
 }
@@ -375,6 +415,7 @@ class BangumiAiringItem {
     this.originalTitle,
     this.coverUrl,
     this.score,
+    this.episodeCount,
     required this.weekday,
   });
 
@@ -383,6 +424,7 @@ class BangumiAiringItem {
   final String? originalTitle;
   final String? coverUrl;
   final double? score;
+  final int? episodeCount;
 
   /// 1 = Monday .. 7 = Sunday.
   final int weekday;

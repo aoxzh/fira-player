@@ -27,154 +27,138 @@ class _PosterCardState extends State<PosterCard> {
     final item = widget.item;
     final colors = context.firaColors;
     final textTheme = Theme.of(context).textTheme;
+    final platform = Theme.of(context).platform;
+    final isMobile =
+        platform == TargetPlatform.android || platform == TargetPlatform.iOS;
     // Keep at most ONE subtle top-right micro-tag (no badge soup!)
     final cornerBadge = item.hdrBadge ?? item.resolutionBadge;
 
-    return RepaintBoundary(
-      child: MouseRegion(
-        onEnter: (_) => setState(() => _hovered = true),
-        onExit: (_) => setState(() => _hovered = false),
-        cursor: SystemMouseCursors.click,
-        child: GestureDetector(
-          onTap: widget.onTap,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Expanded(
-                child: AnimatedScale(
-                  scale: _hovered ? 1.04 : 1.0,
-                  duration: FiraDurations.fast,
-                  curve: Curves.easeOutCubic,
-                  child: AnimatedContainer(
-                    duration: FiraDurations.fast,
-                    decoration: BoxDecoration(
-                      borderRadius: BorderRadius.circular(
-                        FiraRadius.posterGrid,
-                      ),
-                      boxShadow: _hovered
-                          ? [
-                              BoxShadow(
-                                color: FiraPalette.oledBackground.withValues(
-                                  alpha: 0.65,
-                                ),
-                                blurRadius: 24,
-                                offset: const Offset(0, 12),
-                              ),
-                            ]
-                          : [
-                              BoxShadow(
-                                color: FiraPalette.oledBackground.withValues(
-                                  alpha: 0.35,
-                                ),
-                                blurRadius: 10,
-                                offset: const Offset(0, 4),
-                              ),
-                            ],
-                    ),
-                    child: ClipRRect(
-                      borderRadius: BorderRadius.circular(
-                        FiraRadius.posterGrid,
-                      ),
-                      child: Stack(
-                        fit: StackFit.expand,
-                        children: [
-                          _PosterArtwork(item: item),
-                          if (cornerBadge != null)
-                            Positioned(
-                              top: FiraSpacing.sm,
-                              right: FiraSpacing.sm,
-                              child: TechBadge(
-                                label: cornerBadge,
-                                tone: item.hdrBadge != null
-                                    ? TechBadgeTone.gold
-                                    : TechBadgeTone.neutral,
-                              ),
-                            ),
-                          // Subtle hover play affordance
-                          AnimatedOpacity(
-                            opacity: _hovered ? 1.0 : 0.0,
-                            duration: FiraDurations.fast,
-                            child: ColoredBox(
-                              color: FiraPalette.oledBackground.withValues(
-                                alpha: 0.28,
-                              ),
-                              child: Center(
-                                child: Container(
-                                  width: 44,
-                                  height: 44,
-                                  decoration: const BoxDecoration(
-                                    color: FiraPalette.cinemaWhiteButton,
-                                    shape: BoxShape.circle,
-                                  ),
-                                  child: const Icon(
-                                    Icons.play_arrow_rounded,
-                                    color: FiraPalette.cinemaWhiteInk,
-                                    size: 26,
-                                  ),
-                                ),
-                              ),
-                            ),
-                          ),
-                          // Specular white @ 8% hairline rim
-                          IgnorePointer(
-                            child: DecoratedBox(
-                              decoration: BoxDecoration(
-                                borderRadius: BorderRadius.circular(
-                                  FiraRadius.posterGrid,
-                                ),
-                                border: Border.all(
-                                  color: Colors.white.withValues(
-                                    alpha: _hovered ? 0.22 : 0.08,
-                                  ),
-                                  width: 0.75,
-                                ),
-                              ),
-                            ),
-                          ),
-                          if (item.progressFraction > 0 && !item.isWatched)
-                            Positioned(
-                              left: 0,
-                              right: 0,
-                              bottom: 0,
-                              child: LinearProgressIndicator(
-                                value: item.progressFraction,
-                                minHeight: 3,
-                                backgroundColor: FiraPalette.oledBackground
-                                    .withValues(alpha: 0.6),
-                                valueColor: AlwaysStoppedAnimation(
-                                  colors.accent,
-                                ),
-                              ),
-                            ),
-                        ],
-                      ),
-                    ),
+    Widget posterFrame = ClipRRect(
+      borderRadius: BorderRadius.circular(FiraRadius.posterGrid),
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          _PosterArtwork(item: item),
+          if (cornerBadge != null)
+            Positioned(
+              top: FiraSpacing.sm,
+              right: FiraSpacing.sm,
+              child: TechBadge(
+                label: cornerBadge,
+                tone: item.hdrBadge != null
+                    ? TechBadgeTone.gold
+                    : TechBadgeTone.neutral,
+              ),
+            ),
+          // 仅桌面端悬停时挂载播放覆层，移动端滚动零多余透明度动画控制器分配
+          if (!isMobile && _hovered)
+            ColoredBox(
+              color: FiraPalette.oledBackground.withValues(alpha: 0.28),
+              child: Center(
+                child: Container(
+                  width: 44,
+                  height: 44,
+                  decoration: const BoxDecoration(
+                    color: FiraPalette.cinemaWhiteButton,
+                    shape: BoxShape.circle,
+                  ),
+                  child: const Icon(
+                    Icons.play_arrow_rounded,
+                    color: FiraPalette.cinemaWhiteInk,
+                    size: 26,
                   ),
                 ),
               ),
-              const SizedBox(height: FiraSpacing.sm),
-              Text(
-                item.title,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: textTheme.bodyMedium?.copyWith(
-                  fontWeight: FontWeight.w600,
+            ),
+          // Specular white @ 8% hairline rim
+          IgnorePointer(
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(FiraRadius.posterGrid),
+                border: Border.all(
+                  color: Colors.white.withValues(alpha: _hovered ? 0.22 : 0.08),
+                  width: 0.75,
                 ),
               ),
-              const SizedBox(height: 2),
-              Text(
-                _subtitleOf(item),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: textTheme.bodySmall?.copyWith(
-                  color: colors.onSurfaceVariant,
-                  fontSize: 12,
-                ),
-              ),
-            ],
+            ),
           ),
-        ),
+          if (item.progressFraction > 0 && !item.isWatched)
+            Positioned(
+              left: 0,
+              right: 0,
+              bottom: 0,
+              child: LinearProgressIndicator(
+                value: item.progressFraction,
+                minHeight: 3,
+                backgroundColor: FiraPalette.oledBackground.withValues(
+                  alpha: 0.6,
+                ),
+                valueColor: AlwaysStoppedAnimation(colors.accent),
+              ),
+            ),
+        ],
       ),
+    );
+
+    if (!isMobile) {
+      posterFrame = AnimatedScale(
+        scale: _hovered ? 1.04 : 1.0,
+        duration: FiraDurations.fast,
+        curve: Curves.easeOutCubic,
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(FiraRadius.posterGrid),
+            boxShadow: _hovered
+                ? [
+                    BoxShadow(
+                      color: FiraPalette.oledBackground.withValues(alpha: 0.65),
+                      blurRadius: 24,
+                      offset: const Offset(0, 12),
+                    ),
+                  ]
+                : null,
+          ),
+          child: posterFrame,
+        ),
+      );
+    }
+
+    final column = GestureDetector(
+      onTap: widget.onTap,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Expanded(child: posterFrame),
+          const SizedBox(height: FiraSpacing.sm),
+          Text(
+            item.title,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.w600),
+          ),
+          const SizedBox(height: 2),
+          Text(
+            _subtitleOf(item),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: textTheme.bodySmall?.copyWith(
+              color: colors.onSurfaceVariant,
+              fontSize: 12,
+            ),
+          ),
+        ],
+      ),
+    );
+
+    return RepaintBoundary(
+      child: isMobile
+          ? column
+          : MouseRegion(
+              onEnter: (_) => setState(() => _hovered = true),
+              onExit: (_) => setState(() => _hovered = false),
+              cursor: SystemMouseCursors.click,
+              child: column,
+            ),
     );
   }
 
@@ -374,13 +358,20 @@ class _PosterArtwork extends StatelessWidget {
         ? (item.backdropPath ?? item.posterPath)
         : (item.posterPath ?? item.backdropPath);
     final trimmed = path?.trim() ?? '';
+    final platform = Theme.of(context).platform;
+    final isMobile =
+        platform == TargetPlatform.android || platform == TargetPlatform.iOS;
+    final cacheW = preferBackdrop
+        ? (isMobile ? 480 : 640)
+        : (isMobile ? 320 : 400);
+    final quality = isMobile ? FilterQuality.low : FilterQuality.medium;
     if (trimmed.startsWith('http://') || trimmed.startsWith('https://')) {
       return Image.network(
         trimmed,
         fit: BoxFit.cover,
-        cacheWidth: preferBackdrop ? 640 : 400,
+        cacheWidth: cacheW,
         gaplessPlayback: true,
-        filterQuality: FilterQuality.medium,
+        filterQuality: quality,
         errorBuilder: (_, _, _) => _buildPlaceholder(),
       );
     }
@@ -388,9 +379,9 @@ class _PosterArtwork extends StatelessWidget {
       return Image.file(
         File(trimmed),
         fit: BoxFit.cover,
-        cacheWidth: preferBackdrop ? 640 : 400,
+        cacheWidth: cacheW,
         gaplessPlayback: true,
-        filterQuality: FilterQuality.medium,
+        filterQuality: quality,
         errorBuilder: (_, _, _) => _buildPlaceholder(),
       );
     }

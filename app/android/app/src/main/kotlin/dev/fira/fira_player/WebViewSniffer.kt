@@ -7,6 +7,7 @@ import android.os.Handler
 import android.os.Looper
 import android.view.View
 import android.view.ViewGroup
+import android.webkit.JavascriptInterface
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
@@ -20,15 +21,27 @@ import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Clean-room MPL-2.0 offscreen Android WebView video stream sniffer for Kazumi
- * `useWebview: true` rules. Loads an episode page in a detached 0x0 invisible
- * WebView, optionally blocks ad/tracker requests, intercepts HLS/MP4/FLV media
- * URLs, resolves once within [timeoutMs], and destroys the WebView cleanly.
+ * `useWebview: true` rules. Loads an episode page in a detached 1x1 invisible
+ * WebView with custom `User-Agent`/`Referer`, blocks ad/tracker requests when
+ * [adBlocker] is enabled, intercepts `.m3u8`/`.mp4`/`.flv`/`.mkv`/HLS requests
+ * across the main frame and ALL nested iframes, injects a lightweight JS hook
+ * observing `<video>`, `fetch`, and `XMLHttpRequest`, and cleanly destroys the
+ * WebView once a stream is found or [timeoutMs] expires.
  */
 class WebViewSniffer(private val activity: Activity) {
     private val mainHandler = Handler(Looper.getMainLooper())
     private var activeWebView: WebView? = null
     private var activeContainer: FrameLayout? = null
     private var timeoutRunnable: Runnable? = null
+
+    /** Captured stream metadata (also preserves the winning request's Referer/UA). */
+    @Volatile
+    var lastSniffedReferer: String? = null
+        private set
+
+    @Volatile
+    var lastSniffedUserAgent: String? = null
+        private set
 
     companion object {
         private val AD_HOST_KEYWORDS = listOf(
@@ -69,7 +82,7 @@ class WebViewSniffer(private val activity: Activity) {
         )
 
         private val VIDEO_EXT_REGEX = Regex(
-            pattern = """\.(m3u8|mp4|flv|mpd|webm)(\?|$|#)""",
+            pattern = """\.(m3u8|mp4|flv|mkv|mpd|webm)(\?|$|#)""",
             option = RegexOption.IGNORE_CASE,
         )
 
@@ -77,6 +90,48 @@ class WebViewSniffer(private val activity: Activity) {
             pattern = """\.(js|css|png|jpg|jpeg|gif|webp|svg|ico|woff|woff2|ttf|otf|html|htm)(\?|$|#)""",
             option = RegexOption.IGNORE_CASE,
         )
+
+        private const val JS_STREAM_HOOK = """
+(function() {
+  if (window.__firaSniffHooked) return;
+  window.__firaSniffHooked = true;
+  function report(u) {
+    try {
+      if (typeof u === 'string' && u.length > 8 && window.FiraSnifferBridge) {
+        window.FiraSnifferBridge.onCandidateUrl(u, document.referrer || location.href);
+      }
+    } catch (_) {}
+  }
+  function scanVideos() {
+    try {
+      var els = document.querySelectorAll('video, video source, source');
+      for (var i = 0; i < els.length; i++) {
+        var src = els[i].currentSrc || els[i].src || els[i].getAttribute('src') || '';
+        if (src) report(src);
+      }
+    } catch (_) {}
+  }
+  try {
+    var origFetch = window.fetch;
+    if (origFetch) {
+      window.fetch = function(input) {
+        try { report(typeof input === 'string' ? input : (input && input.url) || ''); } catch (_) {}
+        return origFetch.apply(this, arguments);
+      };
+    }
+  } catch (_) {}
+  try {
+    var origOpen = XMLHttpRequest.prototype.open;
+    XMLHttpRequest.prototype.open = function(method, url) {
+      try { report(String(url || '')); } catch (_) {}
+      return origOpen.apply(this, arguments);
+    };
+  } catch (_) {}
+  scanVideos();
+  setTimeout(scanVideos, 800);
+  setTimeout(scanVideos, 2200);
+})();
+"""
 
         fun isBlockedAdUrl(url: String): Boolean {
             val lower = url.lowercase(Locale.ROOT)
@@ -100,7 +155,8 @@ class WebViewSniffer(private val activity: Activity) {
             if (accept.contains("application/vnd.apple.mpegurl") ||
                 accept.contains("application/x-mpegurl") ||
                 accept.contains("video/mp4") ||
-                accept.contains("video/x-flv")
+                accept.contains("video/x-flv") ||
+                accept.contains("video/x-matroska")
             ) {
                 return true
             }
@@ -108,7 +164,7 @@ class WebViewSniffer(private val activity: Activity) {
         }
     }
 
-    @SuppressLint("SetJavaScriptEnabled")
+    @SuppressLint("SetJavaScriptEnabled", "AddJavascriptInterface")
     fun sniff(
         url: String,
         userAgent: String?,
@@ -120,10 +176,19 @@ class WebViewSniffer(private val activity: Activity) {
         val safeTimeout = timeoutMs.coerceIn(3_000L, 45_000L)
         mainHandler.post {
             cancelInternal()
+            lastSniffedReferer = referer?.takeIf { it.isNotBlank() } ?: url
+            lastSniffedUserAgent = userAgent?.takeIf { it.isNotBlank() }
 
             val completed = AtomicBoolean(false)
-            fun finish(streamUrl: String?, error: String?) {
+            fun finish(
+                streamUrl: String?,
+                error: String?,
+                detectedReferer: String? = null,
+            ) {
                 if (!completed.compareAndSet(false, true)) return
+                if (!detectedReferer.isNullOrBlank()) {
+                    lastSniffedReferer = detectedReferer
+                }
                 mainHandler.post {
                     cancelInternal()
                     onComplete(streamUrl, error)
@@ -137,10 +202,7 @@ class WebViewSniffer(private val activity: Activity) {
                     alpha = 0f
                     isClickable = false
                     isFocusable = false
-                    addView(
-                        webView,
-                        FrameLayout.LayoutParams(1, 1),
-                    )
+                    addView(webView, FrameLayout.LayoutParams(1, 1))
                 }
 
                 val root = activity.window?.decorView as? ViewGroup
@@ -158,8 +220,26 @@ class WebViewSniffer(private val activity: Activity) {
                     loadsImagesAutomatically = false
                     if (!userAgent.isNullOrBlank()) {
                         userAgentString = userAgent
+                    } else {
+                        lastSniffedUserAgent = userAgentString
                     }
                 }
+
+                webView.addJavascriptInterface(
+                    object {
+                        @JavascriptInterface
+                        fun onCandidateUrl(rawUrl: String?, pageReferer: String?) {
+                            val clean = rawUrl?.trim()?.replace("\\/", "/").orEmpty()
+                            if (clean.isEmpty()) return
+                            if (adBlocker && isBlockedAdUrl(clean)) return
+                            if (isCandidateMediaUrl(clean)) {
+                                finish(clean, null, pageReferer)
+                            }
+                        }
+                    },
+                    "FiraSnifferBridge",
+                )
+
                 webView.webChromeClient = WebChromeClient()
                 webView.webViewClient = object : WebViewClient() {
                     override fun shouldInterceptRequest(
@@ -174,9 +254,11 @@ class WebViewSniffer(private val activity: Activity) {
                                 ByteArrayInputStream(ByteArray(0)),
                             )
                         }
-                        val accept = request.requestHeaders?.get("Accept")
+                        val reqHeaders = request.requestHeaders
+                        val accept = reqHeaders?.get("Accept") ?: reqHeaders?.get("accept")
                         if (isCandidateMediaUrl(reqUrl, accept)) {
-                            finish(reqUrl, null)
+                            val reqRef = reqHeaders?.get("Referer") ?: reqHeaders?.get("referer")
+                            finish(reqUrl, null, reqRef)
                             return WebResourceResponse(
                                 "text/plain",
                                 "utf-8",
@@ -192,26 +274,13 @@ class WebViewSniffer(private val activity: Activity) {
                         favicon: Bitmap?,
                     ) {
                         if (pageUrl != null && isCandidateMediaUrl(pageUrl)) {
-                            finish(pageUrl, null)
+                            finish(pageUrl, null, referer)
                         }
                     }
 
                     override fun onPageFinished(view: WebView?, pageUrl: String?) {
                         if (completed.get() || view == null) return
-                        // Probe HTML5 <video> / <source> elements in case the player
-                        // populated src dynamically before firing a network fetch.
-                        view.evaluateJavascript(
-                            "(function(){var v=document.querySelector('video,video source');return v?(v.currentSrc||v.src||''):'';})();",
-                        ) { raw ->
-                            val candidate = raw
-                                ?.trim()
-                                ?.removeSurrounding("\"")
-                                ?.replace("\\/", "/")
-                                .orEmpty()
-                            if (candidate.isNotEmpty() && isCandidateMediaUrl(candidate)) {
-                                finish(candidate, null)
-                            }
-                        }
+                        view.evaluateJavascript(JS_STREAM_HOOK, null)
                     }
                 }
 
@@ -244,6 +313,7 @@ class WebViewSniffer(private val activity: Activity) {
 
         activeWebView?.let { wv ->
             try {
+                wv.removeJavascriptInterface("FiraSnifferBridge")
                 wv.stopLoading()
                 wv.webViewClient = WebViewClient()
                 wv.webChromeClient = null

@@ -10,12 +10,16 @@ import 'dart:io';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import 'kazumi_api_engine.dart';
 import 'kazumi_local_store.dart';
 import 'kazumi_models.dart';
+import 'kazumi_stream_extractor.dart';
 import 'kazumi_xpath.dart';
 
+export 'kazumi_api_engine.dart';
 export 'kazumi_local_store.dart';
 export 'kazumi_models.dart';
+export 'kazumi_stream_extractor.dart';
 
 /// Injectable HTTP fetcher signature for clean offline unit/widget testing.
 typedef KazumiHttpFetcher =
@@ -94,19 +98,20 @@ Future<String> defaultKazumiHttpFetch(
   String url, {
   bool usePost = false,
   Map<String, String> headers = const {},
+  String? body,
 }) async {
   var currentUri = Uri.parse(url);
   if (currentUri.scheme != 'http' && currentUri.scheme != 'https') {
     throw FormatException('Blocked non-HTTP(S) URL: $url');
   }
   var currentPost = usePost;
+  var explicitBody = body;
   final client = HttpClient()..connectionTimeout = const Duration(seconds: 12);
   try {
     for (var hop = 0; hop < 6; hop++) {
-      final postBody = (currentPost && currentUri.hasQuery)
-          ? currentUri.query
-          : null;
-      final reqUri = postBody != null
+      final postBody = explicitBody ??
+          ((currentPost && currentUri.hasQuery) ? currentUri.query : null);
+      final reqUri = (explicitBody == null && postBody != null)
           ? Uri(
               scheme: currentUri.scheme,
               userInfo: currentUri.userInfo,
@@ -122,7 +127,7 @@ Future<String> defaultKazumiHttpFetch(
       headers.forEach(req.headers.set);
       if (postBody != null) {
         final bodyBytes = utf8.encode(postBody);
-        req.headers.contentType = ContentType(
+        req.headers.contentType ??= ContentType(
           'application',
           'x-www-form-urlencoded',
           charset: 'utf-8',
@@ -143,6 +148,7 @@ Future<String> defaultKazumiHttpFetch(
         }
         if (resp.statusCode != 307 && resp.statusCode != 308) {
           currentPost = false;
+          explicitBody = null;
         }
         continue;
       }
@@ -162,9 +168,35 @@ Future<String> defaultKazumiHttpFetch(
   }
 }
 
-/// Parses a single Kazumi rule JSON object or an array of rule JSON objects.
-List<KazumiRuleModel> parseKazumiRulesJson(String rawJson) {
-  final decoded = jsonDecode(stripKazumiBom(rawJson));
+/// Encodes a [KazumiRuleModel] into a Kazumi-compatible Base64 share string.
+String encodeKazumiRuleBase64(KazumiRuleModel rule) {
+  final jsonStr = jsonEncode(rule.toJson(includeLocalEnabled: false));
+  return base64Encode(utf8.encode(jsonStr));
+}
+
+/// Decodes a raw JSON object/array OR a Kazumi Base64-encoded rule share string
+/// (with optional `kazumi://` or `base64:` prefix) into validated rules.
+List<KazumiRuleModel> parseKazumiRulesJson(String rawInput) {
+  var cleaned = stripKazumiBom(rawInput);
+  if (cleaned.isEmpty) {
+    throw const FormatException('Empty Kazumi rule input.');
+  }
+  if (!cleaned.startsWith('{') && !cleaned.startsWith('[')) {
+    final maybeB64 = cleaned
+        .replaceFirst(RegExp(r'^(?:kazumi://|base64:)', caseSensitive: false), '')
+        .replaceAll(RegExp(r'\s+'), '');
+    try {
+      final padded = base64.normalize(maybeB64);
+      final decodedBytes = base64Decode(padded);
+      final decodedText = stripKazumiBom(utf8.decode(decodedBytes));
+      if (decodedText.startsWith('{') || decodedText.startsWith('[')) {
+        cleaned = decodedText;
+      }
+    } catch (_) {
+      // Fall through so jsonDecode raises a clear FormatException.
+    }
+  }
+  final decoded = jsonDecode(cleaned);
   final out = <KazumiRuleModel>[];
   if (decoded is Map<String, dynamic>) {
     out.add(KazumiRuleModel.fromJson(decoded)..validate());
@@ -172,7 +204,8 @@ List<KazumiRuleModel> parseKazumiRulesJson(String rawJson) {
     for (final entry in decoded) {
       if (entry is Map<String, dynamic> &&
           entry.containsKey('baseURL') &&
-          entry.containsKey('searchURL')) {
+          (entry.containsKey('searchURL') ||
+              entry.containsKey('searchApiConfig'))) {
         out.add(KazumiRuleModel.fromJson(entry)..validate());
       }
     }
@@ -183,174 +216,27 @@ List<KazumiRuleModel> parseKazumiRulesJson(String rawJson) {
   return out;
 }
 
-/// Extracts candidate direct media URLs (`.m3u8` / `.mp4` / `<video src>`) from HTML.
-KazumiResolvedStream extractDirectVideoStreamFromHtml({
-  required String html,
-  required String pageUrl,
-  required Map<String, String> headers,
-}) {
-  final doc = parseKazumiHtml(html);
-
-  // 1) Decode common JS player config blocks (e.g. `var player_aaaa = {...}`).
-  final playerConfigUrl = _extractJsPlayerConfigUrl(html, pageUrl);
-  if (playerConfigUrl != null) {
-    return KazumiResolvedStream(
-      streamUrl: playerConfigUrl,
-      pageUrl: pageUrl,
-      httpHeaders: headers,
-    );
-  }
-
-  // 2) Standard HTML5 <video> / <source> elements.
-  for (final xpath in const [
-    '//video/@src',
-    '//video//source/@src',
-    '//source/@src',
-  ]) {
-    for (final raw in evaluateKazumiXPathStrings(doc, xpath)) {
-      final resolved = resolveKazumiUrl(pageUrl, raw);
-      if (isValidKazumiHttpUrl(resolved)) {
-        return KazumiResolvedStream(
-          streamUrl: resolved,
-          pageUrl: pageUrl,
-          httpHeaders: headers,
-        );
-      }
-    }
-  }
-
-  // 3) JSON / JS `url: "https://...m3u8"` or escaped `https:\/\/...m3u8`.
-  final normalized = html.replaceAll(r'\/', '/');
-  final jsUrlMatch = RegExp(
-    r'''["']?url["']?\s*[:=]\s*["'](https?://[^\s"'<>\\]+?(?:\.(?:m3u8|mp4|flv|webm)|/hls/|/m3u8)[^\s"'<>\\]*)["']''',
-    caseSensitive: false,
-  ).firstMatch(normalized);
-  if (jsUrlMatch != null) {
-    final raw = decodeHtmlEntities(jsUrlMatch.group(1)!);
-    if (isValidKazumiHttpUrl(raw)) {
-      return KazumiResolvedStream(
-        streamUrl: raw,
-        pageUrl: pageUrl,
-        httpHeaders: headers,
-      );
-    }
-  }
-
-  final mediaMatch = RegExp(
-    r'''https?://[^\s"'<>\\]+?\.(?:m3u8|mp4)(?:\?[^\s"'<>\\]*)?''',
-    caseSensitive: false,
-  ).firstMatch(normalized);
-  if (mediaMatch != null) {
-    final raw = decodeHtmlEntities(mediaMatch.group(0)!);
-    if (isValidKazumiHttpUrl(raw)) {
-      return KazumiResolvedStream(
-        streamUrl: raw,
-        pageUrl: pageUrl,
-        httpHeaders: headers,
-      );
-    }
-  }
-
-  final encodedMatch = RegExp(
-    r'https?%3A%2F%2F[^\s"&<>]+?\.m3u8(?:%3F[^\s"&<>]*)?',
-    caseSensitive: false,
-  ).firstMatch(normalized);
-  if (encodedMatch != null) {
-    final decoded = Uri.decodeComponent(encodedMatch.group(0)!);
-    if (isValidKazumiHttpUrl(decoded)) {
-      return KazumiResolvedStream(
-        streamUrl: decoded,
-        pageUrl: pageUrl,
-        httpHeaders: headers,
-      );
-    }
-  }
-
-  return KazumiResolvedStream(
-    pageUrl: pageUrl,
-    httpHeaders: headers,
-    needsWebviewSniff: true,
-  );
-}
-
-/// Decodes common CMS/anime JS player config blocks such as
-/// `var player_aaaa = { "url": "...", "encrypt": 0|1|2 }`.
-String? _extractJsPlayerConfigUrl(String html, String pageUrl) {
-  final blockRe = RegExp(
-    r'(?:var|let|const)?\s*player_(?:aaaa|data|config)\s*=\s*(\{[\s\S]*?\})\s*(?:;|</script>|\n)',
-    caseSensitive: false,
-  );
-  for (final match in blockRe.allMatches(html)) {
-    final rawBlock = match.group(1);
-    if (rawBlock == null || rawBlock.isEmpty) continue;
-    String? rawUrl;
-    var encrypt = 0;
-
-    try {
-      final decoded = jsonDecode(rawBlock);
-      if (decoded is Map<String, dynamic>) {
-        rawUrl = decoded['url']?.toString();
-        final encVal = decoded['encrypt'];
-        encrypt = encVal is int
-            ? encVal
-            : int.tryParse(encVal?.toString() ?? '0') ?? 0;
-      }
-    } catch (_) {
-      final urlM = RegExp(
-        r'''["']url["']\s*:\s*["']([^"']+)["']''',
-      ).firstMatch(rawBlock);
-      final encM = RegExp(
-        r'''["']encrypt["']\s*:\s*["']?(\d+)["']?''',
-      ).firstMatch(rawBlock);
-      rawUrl = urlM?.group(1);
-      encrypt = int.tryParse(encM?.group(1) ?? '0') ?? 0;
-    }
-
-    if (rawUrl == null || rawUrl.trim().isEmpty) continue;
-    final candidate = _decodePlayerConfigUrl(rawUrl.trim(), encrypt);
-    if (candidate == null) continue;
-    final resolved = resolveKazumiUrl(pageUrl, candidate);
-    if (isValidKazumiHttpUrl(resolved)) {
-      return resolved;
-    }
-  }
-  return null;
-}
-
-String? _decodePlayerConfigUrl(String rawUrl, int encrypt) {
-  String unescapeJs(String input) {
-    final uReplaced = input.replaceAllMapped(
-      RegExp(r'%u([0-9a-fA-F]{4})'),
-      (m) => String.fromCharCode(int.parse(m.group(1)!, radix: 16)),
-    );
-    try {
-      return Uri.decodeComponent(uReplaced);
-    } catch (_) {
-      return uReplaced;
-    }
-  }
-
-  var candidate = rawUrl.replaceAll(r'\/', '/');
-  if (encrypt == 1) {
-    candidate = unescapeJs(candidate);
-  } else if (encrypt == 2) {
-    try {
-      final padded = base64.normalize(candidate.replaceAll(RegExp(r'\s+'), ''));
-      final b64Decoded = utf8.decode(base64.decode(padded), allowMalformed: true);
-      candidate = unescapeJs(b64Decoded);
-    } catch (_) {
-      return null;
-    }
-  }
-  candidate = decodeHtmlEntities(candidate.trim());
-  return candidate.isEmpty ? null : candidate;
-}
-
 /// Clean-room Kazumi rule execution engine (`search`, `fetchRoads`, `resolveEpisodeStream`).
 class KazumiRuleEngine {
-  const KazumiRuleEngine({this.fetcher = defaultKazumiHttpFetch});
+  const KazumiRuleEngine({
+    this.fetcher = defaultKazumiHttpFetch,
+    this.apiFetcher,
+  });
 
   final KazumiHttpFetcher fetcher;
+  final KazumiApiHttpFetcher? apiFetcher;
+
+  KazumiApiHttpFetcher get _effectiveApiFetcher =>
+      apiFetcher ??
+      (url, {usePost = false, headers = const {}, body}) =>
+          identical(fetcher, defaultKazumiHttpFetch)
+          ? defaultKazumiHttpFetch(
+              url,
+              usePost: usePost,
+              headers: headers,
+              body: body,
+            )
+          : fetcher(url, usePost: usePost, headers: headers);
 
   Future<List<KazumiSearchItem>> search(
     KazumiRuleModel rule,
@@ -358,6 +244,17 @@ class KazumiRuleEngine {
   ) async {
     final q = keyword.trim();
     if (q.isEmpty) return const [];
+    if (rule.isApiSearch) {
+      final cfg = rule.searchApiConfig!;
+      final reqSpec = (cfg['request'] as Map).cast<String, dynamic>();
+      final raw = await executeKazumiApiRequest(
+        rule: rule,
+        requestSpec: reqSpec,
+        vars: {'@keyword': q},
+        fetcher: _effectiveApiFetcher,
+      );
+      return parseKazumiApiSearchResponse(rule: rule, config: cfg, rawJson: raw);
+    }
     final url = rule.searchURL.replaceAll(
       '@keyword',
       Uri.encodeComponent(q),
@@ -454,6 +351,22 @@ class KazumiRuleEngine {
     KazumiRuleModel rule,
     String detailUrl,
   ) async {
+    if (rule.isApiChapter) {
+      final cfg = rule.chapterApiConfig!;
+      final reqSpec = (cfg['request'] as Map).cast<String, dynamic>();
+      final raw = await executeKazumiApiRequest(
+        rule: rule,
+        requestSpec: reqSpec,
+        vars: {'@source': detailUrl},
+        fetcher: _effectiveApiFetcher,
+      );
+      return parseKazumiApiChapterResponse(
+        rule: rule,
+        config: cfg,
+        sourceId: detailUrl,
+        rawJson: raw,
+      );
+    }
     final html = await fetcher(detailUrl, headers: rule.buildRequestHeaders());
     return parseRoads(rule, html, detailUrl: detailUrl);
   }
@@ -501,6 +414,16 @@ class KazumiRuleEngine {
     String episodeUrl,
   ) async {
     final headers = rule.buildRequestHeaders();
+    // API rules (e.g. `useWebview: false` MacCMS APIs) often return direct
+    // `.m3u8` / `.mp4` stream URLs straight from `chapterApiConfig`.
+    final lowerEp = episodeUrl.toLowerCase();
+    if (RegExp(r'\.(m3u8|mp4|flv|mkv|mpd|webm)(\?|$|#)').hasMatch(lowerEp)) {
+      return KazumiResolvedStream(
+        streamUrl: episodeUrl,
+        pageUrl: episodeUrl,
+        httpHeaders: headers,
+      );
+    }
     final html = await fetcher(episodeUrl, headers: headers);
     final direct = extractDirectVideoStreamFromHtml(
       html: html,
@@ -516,7 +439,7 @@ class KazumiRuleEngine {
       currentUrl: episodeUrl,
       originUri: originUri,
       baseHeaders: headers,
-      remainingHops: 2,
+      remainingHops: 3,
       visited: visited,
     );
     return nested ?? direct;
@@ -581,7 +504,9 @@ class KazumiRuleEngine {
     final decoded = jsonDecode(raw);
     List<dynamic>? entries;
     if (decoded is Map<String, dynamic>) {
-      if (decoded.containsKey('baseURL') && decoded.containsKey('searchURL')) {
+      if (decoded.containsKey('baseURL') &&
+          (decoded.containsKey('searchURL') ||
+              decoded.containsKey('searchApiConfig'))) {
         final rules = parseKazumiRulesJson(raw);
         onProgress?.call(rules.length, rules.length);
         return rules;
@@ -596,7 +521,8 @@ class KazumiRuleEngine {
         for (final e in entries)
           if (e is Map<String, dynamic> &&
               e.containsKey('baseURL') &&
-              e.containsKey('searchURL'))
+              (e.containsKey('searchURL') ||
+                  e.containsKey('searchApiConfig')))
             KazumiRuleModel.fromJson(e)..validate(),
       ];
       if (direct.isNotEmpty) {
@@ -704,6 +630,9 @@ class KazumiRulesNotifier extends Notifier<List<KazumiRuleModel>> {
       const JsonEncoder.withIndent('  ').convert(
         rule.toJson(includeLocalEnabled: false),
       );
+
+  String exportRuleBase64(KazumiRuleModel rule) =>
+      encodeKazumiRuleBase64(rule);
 }
 
 final kazumiRulesProvider =

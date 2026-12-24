@@ -107,6 +107,41 @@ CREATE INDEX IF NOT EXISTS idx_media_genre_genre
     ON media_genre(genre_id, item_id);
 "#;
 
+const MIGRATION_0008_PERF_INDEXES: &str = r#"
+-- Fira Player（焰狮影院）热点查询与移动端低延迟复合索引（Migration 0008）
+
+CREATE INDEX IF NOT EXISTS idx_media_item_kind_updated
+    ON media_item(kind, updated_at DESC);
+
+CREATE INDEX IF NOT EXISTS idx_media_item_kind_sort
+    ON media_item(kind, sort_title ASC);
+
+CREATE INDEX IF NOT EXISTS idx_media_item_favorite
+    ON media_item(is_favorite) WHERE is_favorite = 1;
+
+CREATE INDEX IF NOT EXISTS idx_media_item_tmdb
+    ON media_item(tmdb_id) WHERE tmdb_id IS NOT NULL;
+
+CREATE INDEX IF NOT EXISTS idx_media_item_bangumi
+    ON media_item(bangumi_id) WHERE bangumi_id IS NOT NULL;
+
+CREATE INDEX IF NOT EXISTS idx_media_item_episode_parent
+    ON media_item(parent_id, season_no, episode_no) WHERE kind = 'episode';
+
+CREATE INDEX IF NOT EXISTS idx_media_item_file_file
+    ON media_item_file(file_id);
+
+CREATE INDEX IF NOT EXISTS idx_media_item_file_quality
+    ON media_item_file(item_id, quality_score DESC);
+
+CREATE INDEX IF NOT EXISTS idx_watch_progress_in_progress
+    ON watch_progress(last_played_at DESC, item_uid)
+    WHERE position_ms > 0 AND is_watched = 0;
+
+CREATE INDEX IF NOT EXISTS idx_watch_progress_watched
+    ON watch_progress(is_watched, last_played_at DESC);
+"#;
+
 const MIGRATIONS: &[(i64, &str)] = &[
     (1, include_str!("../migrations/0001_initial.sql")),
     (2, include_str!("../migrations/0002_enrich.sql")),
@@ -115,6 +150,7 @@ const MIGRATIONS: &[(i64, &str)] = &[
     (5, include_str!("../migrations/0005_offline.sql")),
     (6, MIGRATION_0006_INTRO_AND_SUBTITLE_CACHE),
     (7, MIGRATION_0007_CREDITS_AND_GENRES),
+    (8, MIGRATION_0008_PERF_INDEXES),
 ];
 
 /// 执行所有未应用的 SQL 迁移，返回是否发生了结构变更。
@@ -269,6 +305,27 @@ mod tests {
                 )
                 .expect("check table");
             assert_eq!(exists, 1, "missing table {table}");
+        }
+
+        // 验证 Migration 8 的热点复合索引已创建
+        for idx in [
+            "idx_media_item_kind_updated",
+            "idx_media_item_kind_sort",
+            "idx_media_item_favorite",
+            "idx_media_item_episode_parent",
+            "idx_media_item_file_file",
+            "idx_media_item_file_quality",
+            "idx_watch_progress_in_progress",
+            "idx_watch_progress_watched",
+        ] {
+            let exists: i64 = conn
+                .query_row(
+                    "SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND name = ?1",
+                    rusqlite::params![idx],
+                    |r| r.get(0),
+                )
+                .expect("check index");
+            assert_eq!(exists, 1, "missing index {idx}");
         }
     }
 }

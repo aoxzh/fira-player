@@ -21,7 +21,7 @@ import 'kazumi_rules_sheet.dart';
 import 'online_anime_cards.dart';
 import 'online_anime_detail_page.dart';
 
-enum _AnimeDiscoveryTab { schedule, trending, watchlist }
+enum _AnimeDiscoveryTab { schedule, trending, watchlist, history }
 
 class OnlineAnimePage extends ConsumerStatefulWidget {
   const OnlineAnimePage({super.key, this.autoPromptCommunitySources});
@@ -449,6 +449,21 @@ class _OnlineAnimePageState extends ConsumerState<OnlineAnimePage> {
                   initialCoverUrl: rec.coverUrl,
                 ),
               ),
+              _AnimeDiscoveryTab.history => AnimeHistorySection(
+                records: history,
+                rules: rules,
+                onOpenRecord: (rule, rec) => _openDetail(
+                  rule,
+                  KazumiSearchItem(
+                    ruleName: rec.ruleName,
+                    title: rec.title,
+                    detailUrl: rec.detailUrl,
+                    coverUrl: rec.coverUrl,
+                  ),
+                  initialRoad: rec.lastRoadIndex,
+                  initialCoverUrl: rec.coverUrl,
+                ),
+              ),
             },
           ),
         ),
@@ -471,6 +486,7 @@ class _DiscoveryTabBar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
+    final zh = Localizations.localeOf(context).languageCode.startsWith('zh');
     final colors = context.firaColors;
 
     final tabs = [
@@ -482,6 +498,11 @@ class _DiscoveryTabBar extends StatelessWidget {
         watchlistCount > 0
             ? '${l10n.animeTabWatchlist} ($watchlistCount)'
             : l10n.animeTabWatchlist,
+      ),
+      (
+        _AnimeDiscoveryTab.history,
+        Icons.history_rounded,
+        zh ? '观看历史' : 'History',
       ),
     ];
 
