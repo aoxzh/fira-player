@@ -72,6 +72,7 @@ class CommunitySourcesState {
     this.syncing = false,
     this.syncCompleted = 0,
     this.syncTotal = 0,
+    this.customKazumiRepoUrl = '',
   });
 
   final bool hasPrompted;
@@ -83,6 +84,7 @@ class CommunitySourcesState {
   final bool syncing;
   final int syncCompleted;
   final int syncTotal;
+  final String customKazumiRepoUrl;
 
   bool hasPromptedFor(CommunitySourceDomain domain) => switch (domain) {
     CommunitySourceDomain.anime => hasPrompted || animePrompted,
@@ -99,6 +101,7 @@ class CommunitySourcesState {
     bool? syncing,
     int? syncCompleted,
     int? syncTotal,
+    String? customKazumiRepoUrl,
   }) => CommunitySourcesState(
     hasPrompted: hasPrompted ?? this.hasPrompted,
     enabled: enabled ?? this.enabled,
@@ -109,6 +112,7 @@ class CommunitySourcesState {
     syncing: syncing ?? this.syncing,
     syncCompleted: syncCompleted ?? this.syncCompleted,
     syncTotal: syncTotal ?? this.syncTotal,
+    customKazumiRepoUrl: customKazumiRepoUrl ?? this.customKazumiRepoUrl,
   );
 
   Map<String, dynamic> toJson() => {
@@ -117,6 +121,8 @@ class CommunitySourcesState {
     'animePrompted': animePrompted,
     'iptvPrompted': iptvPrompted,
     'iptvRegion': iptvRegion.name,
+    if (customKazumiRepoUrl.isNotEmpty)
+      'customKazumiRepoUrl': customKazumiRepoUrl,
   };
 
   factory CommunitySourcesState.fromJson(Map<String, dynamic> json) =>
@@ -128,6 +134,7 @@ class CommunitySourcesState {
         iptvRegion: CommunityIptvRegion.fromString(
           json['iptvRegion']?.toString(),
         ),
+        customKazumiRepoUrl: json['customKazumiRepoUrl']?.toString().trim() ?? '',
         hydrated: true,
       );
 }
@@ -259,12 +266,23 @@ class CommunitySourcesNotifier extends Notifier<CommunitySourcesState> {
     await ref.read(communitySourcesStoreProvider).save(next);
   }
 
+  Future<void> setCustomKazumiRepoUrl(String url) async {
+    final trimmed = url.trim();
+    final next = state.copyWith(customKazumiRepoUrl: trimmed, hydrated: true);
+    state = next;
+    await ref.read(communitySourcesStoreProvider).save(next);
+  }
+
   Future<int> syncCommunityKazumiRules({
     KazumiSyncProgressCallback? onProgress,
+    String? overrideRepoUrl,
   }) async {
     state = state.copyWith(syncing: true, syncCompleted: 0, syncTotal: 0);
     try {
-      final url = ref.read(communityKazumiIndexUrlProvider);
+      final candidate = (overrideRepoUrl ?? state.customKazumiRepoUrl).trim();
+      final url = isValidKazumiHttpUrl(candidate)
+          ? candidate
+          : ref.read(communityKazumiIndexUrlProvider);
       return await ref.read(kazumiRulesProvider.notifier).importFromUrl(
         url,
         onProgress: (done, total) {

@@ -103,8 +103,16 @@ class VideoPlayerStatsHud extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final zh = Localizations.localeOf(context).languageCode.startsWith('zh');
-    final w = videoWidth ?? videoParams?.w ?? activeTrack.video.w;
-    final h = videoHeight ?? videoParams?.h ?? activeTrack.video.h;
+    final w =
+        videoWidth ??
+        videoParams?.w ??
+        telemetry?.videoWidth ??
+        activeTrack.video.w;
+    final h =
+        videoHeight ??
+        videoParams?.h ??
+        telemetry?.videoHeight ??
+        activeTrack.video.h;
     final resolution = (w != null && h != null && w > 0 && h > 0)
         ? '$w×$h'
         : '--';
@@ -151,7 +159,9 @@ class VideoPlayerStatsHud extends StatelessWidget {
     final audioTrack = activeTrack.audio;
     final audioSummary = _describeTrack(
       id: audioTrack.id,
-      codec: audioTrack.codec,
+      codec: (audioTrack.codec?.isNotEmpty ?? false)
+          ? audioTrack.codec
+          : telemetry?.audioCodec,
       language: audioTrack.language,
       title: audioTrack.title,
       extra: audioTrack.channels,

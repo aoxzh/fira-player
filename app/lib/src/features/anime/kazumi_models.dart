@@ -73,6 +73,15 @@ class KazumiRuleModel {
   bool get isApiSearch => searchMode.toLowerCase() == 'api' && searchApiConfig != null;
   bool get isApiChapter => chapterMode.toLowerCase() == 'api' && chapterApiConfig != null;
 
+  /// Detects legacy pre-v10 rules saved on disk before API-mode fields existed
+  /// (e.g., `api >= 9` with stripped `searchApiConfig`, or missing `searchURL`).
+  bool get isStaleLegacyRule {
+    final apiNum = int.tryParse(api.trim()) ?? 1;
+    if (isApiSearch || isApiChapter) return false;
+    if (searchURL.trim().isEmpty) return true;
+    return apiNum >= 9 && searchApiConfig == null && chapterApiConfig == null;
+  }
+
   /// Compliant public-domain example rule targeting archive.org (zero pirate sources).
   factory KazumiRuleModel.publicDomainSample() => const KazumiRuleModel(
     api: '1',

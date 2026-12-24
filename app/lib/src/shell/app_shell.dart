@@ -10,6 +10,7 @@ import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../bridge/app_diagnostic_log.dart';
 import '../bridge/fira_core_service.dart';
 import '../features/anime/online_anime_page.dart';
 import '../features/cast/connect_pairing_host.dart';
@@ -25,6 +26,7 @@ import '../features/search/search_page.dart';
 import '../features/settings/app_update_dialog.dart';
 import '../features/settings/app_updater.dart';
 import '../features/settings/settings_page.dart';
+import '../features/sources/open_url_dialog.dart';
 import '../features/sources/sources_page.dart';
 import '../l10n/generated/app_localizations.dart';
 import '../layout/tv_focus.dart';
@@ -63,6 +65,8 @@ class _FiraAppShellState extends ConsumerState<FiraAppShell> {
   @override
   void initState() {
     super.initState();
+    AppDiagnosticLog.instance.installErrorHooks();
+    unawaited(AppDiagnosticLog.instance.info('AppShell', 'FiraAppShell initialized'));
     _dropSub = FileDropListener.instance.listen(_handleDroppedPayload);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       unawaited(_checkStartupUpdate());
@@ -178,6 +182,10 @@ class _FiraAppShellState extends ConsumerState<FiraAppShell> {
             showCommandPalette(context, onNavigateTab: _goTo),
         const SingleActivator(LogicalKeyboardKey.keyK, meta: true): () =>
             showCommandPalette(context, onNavigateTab: _goTo),
+        const SingleActivator(LogicalKeyboardKey.keyU, control: true): () =>
+            unawaited(showOpenUrlPlaybackDialog(context)),
+        const SingleActivator(LogicalKeyboardKey.keyU, meta: true): () =>
+            unawaited(showOpenUrlPlaybackDialog(context)),
       },
       child: ScrollConfiguration(
         behavior: const FiraDesktopScrollBehavior(),
@@ -383,6 +391,11 @@ class _FiraAppShellState extends ConsumerState<FiraAppShell> {
                         ),
                         if (showCompact) ...[
                           _CinemaUtilityIcon(
+                            icon: Icons.link_rounded,
+                            tooltip: 'Open URL (Ctrl+U)',
+                            onTap: () => unawaited(showOpenUrlPlaybackDialog(context)),
+                          ),
+                          _CinemaUtilityIcon(
                             icon: Icons.download_for_offline_outlined,
                             tooltip: l10n.offlineTitle,
                             onTap: () => _openRoute(const DownloadsPage()),
@@ -416,6 +429,11 @@ class _FiraAppShellState extends ConsumerState<FiraAppShell> {
                             child: Row(
                               mainAxisAlignment: MainAxisAlignment.spaceEvenly,
                               children: [
+                                _CinemaUtilityIcon(
+                                  icon: Icons.link_rounded,
+                                  tooltip: 'Open URL (Ctrl+U)',
+                                  onTap: () => unawaited(showOpenUrlPlaybackDialog(context)),
+                                ),
                                 _CinemaUtilityIcon(
                                   icon: Icons.download_for_offline_outlined,
                                   tooltip: l10n.offlineTitle,

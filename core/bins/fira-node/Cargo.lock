@@ -959,7 +959,7 @@ checksum = "4bdf85a5bc8b49a7a104626cda0d7687a65acf630529b5486b88f92a0d1160c1"
 
 [[package]]
 name = "fira-core"
-version = "0.2.0-beta.5"
+version = "0.2.0-beta.6"
 dependencies = [
  "axum",
  "bytes",
@@ -992,7 +992,7 @@ dependencies = [
 
 [[package]]
 name = "fira-enrich"
-version = "0.2.0-beta.5"
+version = "0.2.0-beta.6"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -1013,7 +1013,7 @@ dependencies = [
 
 [[package]]
 name = "fira-library"
-version = "0.2.0-beta.5"
+version = "0.2.0-beta.6"
 dependencies = [
  "ferrous-opencc",
  "fira-scanner",
@@ -1031,7 +1031,7 @@ dependencies = [
 
 [[package]]
 name = "fira-media-probe"
-version = "0.2.0-beta.5"
+version = "0.2.0-beta.6"
 dependencies = [
  "bytes",
  "fira-types",
@@ -1044,7 +1044,7 @@ dependencies = [
 
 [[package]]
 name = "fira-node"
-version = "0.2.0-beta.5"
+version = "0.2.0-beta.6"
 dependencies = [
  "axum",
  "bytes",
@@ -1073,7 +1073,7 @@ dependencies = [
 
 [[package]]
 name = "fira-plugin-host"
-version = "0.2.0-beta.5"
+version = "0.2.0-beta.6"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -1094,7 +1094,7 @@ dependencies = [
 
 [[package]]
 name = "fira-scanner"
-version = "0.2.0-beta.5"
+version = "0.2.0-beta.6"
 dependencies = [
  "bytes",
  "ciborium",
@@ -1111,7 +1111,7 @@ dependencies = [
 
 [[package]]
 name = "fira-sync"
-version = "0.2.0-beta.5"
+version = "0.2.0-beta.6"
 dependencies = [
  "async-trait",
  "bytes",
@@ -1127,7 +1127,7 @@ dependencies = [
 
 [[package]]
 name = "fira-types"
-version = "0.2.0-beta.5"
+version = "0.2.0-beta.6"
 dependencies = [
  "serde",
  "thiserror",
@@ -1136,7 +1136,7 @@ dependencies = [
 
 [[package]]
 name = "fira-vfs"
-version = "0.2.0-beta.5"
+version = "0.2.0-beta.6"
 dependencies = [
  "async-trait",
  "bytes",

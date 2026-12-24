@@ -15,11 +15,14 @@
 use crate::FiraCore;
 use fira_scanner::bdmv::{inspect_bdmv_disc, BdmvChapter, BdmvDiscMenu, BdmvPlaylist};
 use fira_scanner::strm::parse_strm_bytes;
-use fira_types::{FiraError, Result, SourceId, SourceKind};
-use fira_vfs::{LocalVfs, VfsPath};
+use fira_types::{
+    ExternalSubtitleTarget, FiraError, MediaItemId, PlaybackTarget, Result, SourceId, SourceKind,
+};
+use fira_vfs::{LocalVfs, Vfs, VfsPath};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 /// 单个 `.strm` 文件允许读取的最大字节数（256 KiB）。
 const MAX_STRM_FILE_BYTES: u64 = 256 * 1024;
@@ -35,6 +38,13 @@ pub struct BlurayPlaybackPlan {
     pub disc_title: Option<String>,
     /// 本机原盘直连 `libmpv` / `libbluray` URI（如 `bd://0/<disc_root>`；远端 NAS 为 `None`）。
     pub native_bd_uri: Option<String>,
+    /// 无需 `libbluray` 即可在全平台 `libmpv` 直接播放的统一地址：
+    /// - 单片段本机原盘为直连 `.m2ts` 文件路径（`via_proxy = false`）；
+    /// - 多片段无缝分支（Seamless Branching）本机原盘或远端 NAS 原盘为 `127.0.0.1` 回环拼接流
+    ///   （`StreamBacking::Concat`，支持跨片段 HTTP Range 拖拽，`via_proxy = true`）。
+    pub playable_uri: String,
+    /// [`Self::playable_uri`] 是否经由本机 `127.0.0.1` 回环代理提供。
+    pub via_proxy: bool,
     /// 按播放顺序排列的 `.m2ts` 片段地址（本机为绝对路径，远端 NAS 为 `127.0.0.1` 回环代理 URL）。
     pub segment_urls: Vec<String>,
     /// 播放列表完整章节列表（毫秒级精确跳转点）。
@@ -79,13 +89,16 @@ impl FiraCore {
             ));
         }
         let vfs = self.vfs_for_source(&source.config)?;
-        let vpath = parse_rel_or_root(rel_path)?;
+        let vpath = normalize_vfs_bdmv_root(&parse_rel_or_root(rel_path)?);
         inspect_bdmv_disc(vfs.as_ref(), &vpath).await
     }
 
-    /// 为本机蓝光原盘生成播放计划（返回 `bd://` 原生 URI + 按序 `.m2ts` 绝对路径与章节表）。
+    /// 为本机蓝光原盘生成播放计划（返回通用 `playable_uri`、`bd://` 原生 URI、按序 `.m2ts` 路径与章节表）。
     ///
-    /// 当 `playlist_id` 为 `None` 时自动选择智能识别的 `main_feature`。
+    /// - 单片段 `.mpls`：`playable_uri` 直接指向该 `.m2ts` 本地路径（`via_proxy = false`）；
+    /// - 多片段无缝分支 `.mpls`：`playable_uri` 通过本机 `LoopbackStreamProxy::register_concat_video`
+    ///   拼接为单一可 Range 拖拽的 `video/mp2t` 回环流（`via_proxy = true`），无需 `libbluray`。
+    /// - 当 `playlist_id` 为 `None` 时自动选择智能识别的 `main_feature`。
     pub async fn resolve_bluray_playlist_local(
         &self,
         dir_path: &Path,
@@ -96,12 +109,48 @@ impl FiraCore {
         let selected = pick_playlist_from_menu(&menu, playlist_id)?;
         let resolved_id = selected.playlist_id.unwrap_or(0);
 
+        if selected.play_items.is_empty() {
+            return Err(FiraError::not_found(
+                "Blu-ray playlist contains no playable .m2ts stream clips",
+            ));
+        }
+
         let stream_dir = disc_root.join("BDMV").join("STREAM");
         let segment_urls: Vec<String> = selected
             .play_items
             .iter()
             .map(|item| normalize_path_for_uri(&stream_dir.join(&item.clip_file_name)))
             .collect();
+
+        let (playable_uri, via_proxy) = if selected.play_items.len() == 1 {
+            (segment_urls[0].clone(), false)
+        } else {
+            let local_vfs: Arc<dyn Vfs> = Arc::new(LocalVfs::new(&disc_root)?);
+            let mut concat_segments = Vec::with_capacity(selected.play_items.len());
+            for item in &selected.play_items {
+                let clip_vpath = VfsPath::parse(&format!("BDMV/STREAM/{}", item.clip_file_name))
+                    .ok_or_else(|| {
+                        FiraError::invalid(format!("invalid clip name: {}", item.clip_file_name))
+                    })?;
+                let size_hint = std::fs::metadata(stream_dir.join(&item.clip_file_name))
+                    .ok()
+                    .map(|m| m.len());
+                concat_segments.push((clip_vpath, size_hint));
+            }
+            let stream_name = format!(
+                "{}.m2ts",
+                selected
+                    .name
+                    .strip_suffix(".mpls")
+                    .or_else(|| selected.name.strip_suffix(".MPLS"))
+                    .unwrap_or(&selected.name)
+            );
+            let concat_url = self
+                .proxy
+                .register_concat_video(local_vfs, concat_segments, Some(stream_name))
+                .await?;
+            (concat_url, true)
+        };
 
         let native_bd_uri = Some(format_bd_uri(resolved_id, &disc_root));
 
@@ -110,6 +159,8 @@ impl FiraCore {
             playlist_name: selected.name.clone(),
             disc_title: menu.disc_title.clone(),
             native_bd_uri,
+            playable_uri,
+            via_proxy,
             segment_urls,
             chapters: selected.chapters.clone(),
             duration_ms: selected.total_duration_ms,
@@ -118,9 +169,8 @@ impl FiraCore {
 
     /// 为任意文件系统媒体源上的蓝光原盘生成播放计划。
     ///
-    /// - 本机源直接返回 `.m2ts` 本地路径与 `bd://` 原生 URI；
-    /// - SMB / WebDAV / NFS / SFTP 远端源自动将每个 `.m2ts` 片段注册到 `LoopbackStreamProxy`，
-    ///   实现无缝多片段回环代理播放。
+    /// - 本机源单片段直连 `.m2ts`，多片段经 `LoopbackStreamProxy` 无缝拼接；
+    /// - SMB / WebDAV / NFS / SFTP 远端源自动通过 `LoopbackStreamProxy` 注册单片段或多片段无缝拼接流。
     pub async fn resolve_bluray_playlist_source(
         &self,
         source_id: SourceId,
@@ -151,10 +201,16 @@ impl FiraCore {
         }
 
         let vfs = self.vfs_for_source(&source.config)?;
-        let root_vpath = parse_rel_or_root(rel_path)?;
+        let root_vpath = normalize_vfs_bdmv_root(&parse_rel_or_root(rel_path)?);
         let menu = inspect_bdmv_disc(vfs.as_ref(), &root_vpath).await?;
         let selected = pick_playlist_from_menu(&menu, playlist_id)?;
         let resolved_id = selected.playlist_id.unwrap_or(0);
+
+        if selected.play_items.is_empty() {
+            return Err(FiraError::not_found(
+                "Blu-ray playlist contains no playable .m2ts stream clips",
+            ));
+        }
 
         let bdmv_dir = if root_vpath
             .file_name()
@@ -167,23 +223,118 @@ impl FiraCore {
         let stream_dir = bdmv_dir.join("STREAM");
 
         let mut segment_urls = Vec::with_capacity(selected.play_items.len());
+        let mut concat_segments = Vec::with_capacity(selected.play_items.len());
         for item in &selected.play_items {
             let clip_vpath = stream_dir.join(&item.clip_file_name);
+            let meta = vfs.stat(&clip_vpath).await?;
             let proxied = self
                 .proxy
-                .register_video(vfs.clone(), clip_vpath, None)
+                .register_video(vfs.clone(), clip_vpath.clone(), Some(meta.size))
                 .await?;
             segment_urls.push(proxied);
+            concat_segments.push((clip_vpath, Some(meta.size)));
         }
+
+        let playable_uri = if concat_segments.len() == 1 {
+            segment_urls[0].clone()
+        } else {
+            let stream_name = format!(
+                "{}.m2ts",
+                selected
+                    .name
+                    .strip_suffix(".mpls")
+                    .or_else(|| selected.name.strip_suffix(".MPLS"))
+                    .unwrap_or(&selected.name)
+            );
+            self.proxy
+                .register_concat_video(vfs, concat_segments, Some(stream_name))
+                .await?
+        };
 
         Ok(BlurayPlaybackPlan {
             playlist_id: resolved_id,
             playlist_name: selected.name.clone(),
             disc_title: menu.disc_title.clone(),
             native_bd_uri: None,
+            playable_uri,
+            via_proxy: true,
             segment_urls,
             chapters: selected.chapters.clone(),
             duration_ms: selected.total_duration_ms,
+        })
+    }
+
+    /// 为片库中的蓝光原盘条目切换并解析指定播放列表（`playlist_id` 为空时选择主正片），
+    /// 返回可直接交给 `libmpv` 播放的 [`PlaybackTarget`]（支持跨多 `.m2ts` 片段无缝拼接）。
+    pub async fn resolve_playback_for_bluray_title(
+        &self,
+        item_id: MediaItemId,
+        playlist_id: Option<u32>,
+    ) -> Result<PlaybackTarget> {
+        let detail = self.library.get_media_detail(item_id).await?;
+        let source_id = detail
+            .source_id
+            .ok_or_else(|| FiraError::not_found("media item has no linked source file"))?;
+        let rel_path = detail
+            .file_path
+            .clone()
+            .ok_or_else(|| FiraError::not_found("media item has no file path"))?;
+        let source = self.library.get_source(source_id).await?;
+
+        let plan = self
+            .resolve_bluray_playlist_source(source_id, &rel_path, playlist_id)
+            .await?;
+
+        let mut external_subtitles = Vec::new();
+        if source.config.kind == SourceKind::Local {
+            if let Some(base) = source.config.addresses.first() {
+                for s in detail.streams.iter().filter(|s| s.is_external) {
+                    if let Some(ref sp) = s.external_path {
+                        external_subtitles.push(ExternalSubtitleTarget {
+                            title: s.title.clone().unwrap_or_else(|| sp.clone()),
+                            language: s.language.clone(),
+                            format: s.codec.clone(),
+                            uri: crate::join_local_path(base, sp),
+                        });
+                    }
+                }
+            }
+        } else if let Ok(vfs) = self.vfs_for_source(&source.config) {
+            for s in detail.streams.iter().filter(|s| s.is_external) {
+                if let Some(ref sp) = s.external_path {
+                    if let Some(sub_vpath) = VfsPath::parse(sp) {
+                        if let Ok(sub_url) =
+                            self.proxy.register_subtitle(vfs.clone(), sub_vpath).await
+                        {
+                            external_subtitles.push(ExternalSubtitleTarget {
+                                title: s.title.clone().unwrap_or_else(|| sp.clone()),
+                                language: s.language.clone(),
+                                format: s.codec.clone(),
+                                uri: sub_url,
+                            });
+                        }
+                    }
+                }
+            }
+        }
+
+        let title = plan.disc_title.clone().unwrap_or(detail.summary.title);
+        Ok(PlaybackTarget {
+            item_id: detail.summary.id,
+            item_uid: detail.summary.uid.0,
+            title,
+            subtitle: Some(plan.playlist_name),
+            uri: plan.playable_uri,
+            via_proxy: plan.via_proxy,
+            container: "m2ts".to_string(),
+            size_bytes: detail.file_size,
+            resume_position_ms: detail.summary.position_ms,
+            duration_ms: if plan.duration_ms > 0 {
+                plan.duration_ms
+            } else {
+                detail.summary.duration_ms
+            },
+            external_subtitles,
         })
     }
 
@@ -311,6 +462,45 @@ fn parse_rel_or_root(rel_path: &str) -> Result<VfsPath> {
         VfsPath::parse(trimmed)
             .ok_or_else(|| FiraError::invalid(format!("invalid VFS relative path: {rel_path}")))
     }
+}
+
+/// 若 VFS 路径指向 `BDMV` 目录或其子路径（如 `Movies/Dune/BDMV/PLAYLIST/00800.mpls`），
+/// 向上归一化为对应的光盘根目录，确保 `inspect_bdmv_disc` 能稳定找到 `BDMV/PLAYLIST`。
+pub(crate) fn normalize_vfs_bdmv_root(vpath: &VfsPath) -> VfsPath {
+    if vpath.is_root() {
+        return VfsPath::root();
+    }
+    let parts: Vec<&str> = vpath.as_str().split('/').collect();
+    if let Some(bdmv_idx) = parts.iter().position(|p| p.eq_ignore_ascii_case("BDMV")) {
+        if bdmv_idx == 0 {
+            return VfsPath::root();
+        }
+        if let Some(parent) = VfsPath::parse(&parts[..bdmv_idx].join("/")) {
+            return parent;
+        }
+    }
+    vpath.clone()
+}
+
+/// 判断路径是否为蓝光 BDMV 索引或播放列表文件（`.mpls` / `.bdmv`）。
+pub(crate) fn is_bdmv_descriptor_path(path: &str) -> bool {
+    let lower = path.trim().to_ascii_lowercase();
+    lower.ends_with(".mpls") || lower.ends_with(".bdmv")
+}
+
+/// 若路径指向 `NNNNN.mpls`，提取其中的数字播放列表编号。
+pub(crate) fn parse_mpls_playlist_id(path: &str) -> Option<u32> {
+    let normalized = path.replace('\\', "/");
+    let file_name = normalized.rsplit('/').next()?;
+    let stem = file_name
+        .strip_suffix(".mpls")
+        .or_else(|| file_name.strip_suffix(".MPLS"))?;
+    stem.parse::<u32>().ok()
+}
+
+/// 判断路径是否为光盘镜像文件（`.iso`）。
+pub(crate) fn is_disc_iso_path(path: &str) -> bool {
+    path.trim().to_ascii_lowercase().ends_with(".iso")
 }
 
 fn pick_playlist_from_menu(menu: &BdmvDiscMenu, playlist_id: Option<u32>) -> Result<&BdmvPlaylist> {
@@ -459,7 +649,7 @@ mod tests {
         assert_eq!(menu.extras.len(), 1);
         assert_eq!(menu.extras[0].playlist_id, Some(5));
 
-        // 2. 解析默认主正片播放计划
+        // 2. 解析默认主正片播放计划（2 个无缝分支片段 -> 经 127.0.0.1 Concat 代理无缝拼接）
         let plan = core
             .resolve_bluray_playlist_local(&disc_root, None)
             .await
@@ -469,6 +659,29 @@ mod tests {
         assert_eq!(plan.segment_urls.len(), 2);
         assert!(plan.segment_urls[0].ends_with("00001.m2ts"));
         assert!(plan.segment_urls[1].ends_with("00002.m2ts"));
+        assert!(plan.via_proxy);
+        assert!(plan.playable_uri.starts_with("http://127.0.0.1:"));
+        // 验证多片段无缝拼接 HTTP GET（video/mp2t）与跨边界 206 Range 拖拽
+        let client = reqwest::Client::new();
+        let full_resp = client.get(&plan.playable_uri).send().await.unwrap();
+        assert_eq!(full_resp.status(), StatusCode::OK);
+        assert_eq!(
+            full_resp
+                .headers()
+                .get(header::CONTENT_TYPE)
+                .and_then(|v| v.to_str().ok()),
+            Some("video/mp2t")
+        );
+        let full_body = full_resp.bytes().await.unwrap();
+        assert_eq!(full_body.as_ref(), b"m2ts-1m2ts-2");
+        let ranged = client
+            .get(&plan.playable_uri)
+            .header(header::RANGE, "bytes=4-8")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(ranged.status(), StatusCode::PARTIAL_CONTENT);
+        assert_eq!(ranged.bytes().await.unwrap().as_ref(), b"-1m2t");
         assert!(plan
             .native_bd_uri
             .as_deref()
@@ -477,7 +690,7 @@ mod tests {
         assert_eq!(plan.chapters.len(), 2);
         assert_eq!(plan.chapters[1].start_ms, 720_000);
 
-        // 3. 按显式 ID 选择花絮播放列表
+        // 3. 按显式 ID 选择单片段花絮播放列表 -> 直接返回本地 .m2ts（无需代理）
         let extra_plan = core
             .resolve_bluray_playlist_local(&disc_root, Some(5))
             .await
@@ -485,6 +698,8 @@ mod tests {
         assert_eq!(extra_plan.playlist_id, 5);
         assert_eq!(extra_plan.segment_urls.len(), 1);
         assert!(extra_plan.segment_urls[0].ends_with("00009.m2ts"));
+        assert!(!extra_plan.via_proxy);
+        assert_eq!(extra_plan.playable_uri, extra_plan.segment_urls[0]);
 
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -615,6 +830,80 @@ mod tests {
         );
         assert!(plan.segment_urls[0].ends_with("/BDMV/STREAM/00001.m2ts"));
         assert!(!plan.segment_urls[0].contains('\\'));
+        assert!(!plan.via_proxy);
+        assert_eq!(plan.playable_uri, plan.segment_urls[0]);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn bluray_title_switch_and_iso_guard_work() {
+        let dir = temp_bdmv_dir("title_switch");
+        let media_root = dir.join("library");
+        let disc_root = media_root.join("Alien_UHD");
+        let bdmv = disc_root.join("BDMV");
+        std::fs::create_dir_all(bdmv.join("PLAYLIST")).unwrap();
+        std::fs::create_dir_all(bdmv.join("STREAM")).unwrap();
+
+        let ten_min = 600 * 45_000u32;
+        let main_mpls =
+            build_synthetic_mpls(&[("00001", 0, ten_min), ("00002", 0, ten_min)], &[(0, 0)]);
+        std::fs::write(bdmv.join("PLAYLIST").join("00800.mpls"), main_mpls).unwrap();
+        let extra_mpls = build_synthetic_mpls(&[("00009", 0, 120 * 45_000)], &[(0, 0)]);
+        std::fs::write(bdmv.join("PLAYLIST").join("00005.mpls"), extra_mpls).unwrap();
+        std::fs::write(bdmv.join("STREAM").join("00001.m2ts"), b"AAAA").unwrap();
+        std::fs::write(bdmv.join("STREAM").join("00002.m2ts"), b"BBBB").unwrap();
+        std::fs::write(bdmv.join("STREAM").join("00009.m2ts"), b"CCCC").unwrap();
+        std::fs::write(media_root.join("Movie.iso"), b"iso-dummy").unwrap();
+
+        let core = FiraCore::open(dir.join("data"), None).await.unwrap();
+        let source_id = core
+            .add_source(fira_types::SourceConfig {
+                id: None,
+                kind: SourceKind::Local,
+                name: "BDLib".into(),
+                addresses: vec![media_root.to_string_lossy().to_string()],
+                root_path: "/".into(),
+                credential_ref: None,
+                options: BTreeMap::new(),
+                enabled: true,
+            })
+            .await
+            .unwrap();
+
+        // 1. Direct .mpls resolution via resolve_remote_file_playback -> seamless Concat URL
+        let mpls_target = core
+            .resolve_remote_file_playback(source_id, "Alien_UHD/BDMV/PLAYLIST/00800.mpls")
+            .await
+            .unwrap();
+        assert!(mpls_target.via_proxy);
+        assert!(mpls_target.uri.starts_with("http://127.0.0.1:"));
+        assert_eq!(mpls_target.container, "m2ts");
+        let body = reqwest::Client::new()
+            .get(&mpls_target.uri)
+            .send()
+            .await
+            .unwrap()
+            .bytes()
+            .await
+            .unwrap();
+        assert_eq!(body.as_ref(), b"AAAABBBB");
+
+        // 2. Switching to single-clip playlist 00005.mpls resolves directly to local .m2ts
+        let extra_target = core
+            .resolve_remote_file_playback(source_id, "Alien_UHD/BDMV/PLAYLIST/00005.mpls")
+            .await
+            .unwrap();
+        assert!(!extra_target.via_proxy);
+        assert!(extra_target.uri.ends_with("/BDMV/STREAM/00009.m2ts"));
+
+        // 3. .iso returns clear Unsupported error instead of failing in libmpv
+        let iso_err = core
+            .resolve_remote_file_playback(source_id, "Movie.iso")
+            .await
+            .unwrap_err();
+        assert_eq!(iso_err.code, fira_types::ErrorCode::Unsupported);
+        assert!(iso_err.message.contains("BDMV"));
 
         let _ = std::fs::remove_dir_all(&dir);
     }

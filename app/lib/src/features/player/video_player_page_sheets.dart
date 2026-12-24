@@ -25,6 +25,25 @@ extension _VideoPlayerSheets on _VideoPlayerPageState {
 
   void _openModalWithOsdHold(Future<void> modal) { _hideTimer?.cancel(); modal.whenComplete(_scheduleHideOsd); }
 
+  void _openBlurayMenuSheet() => _openModalWithOsdHold(showBlurayMenuModal(
+    context, player: _player, fallbackTitle: widget.target.title,
+    uri: widget.target.uri, discMenu: widget.blurayMenu,
+    onSelectPlaylist: widget.onResolveBlurayPlaylist == null
+        ? null
+        : (pl) => unawaited(_switchBlurayPlaylist(pl)),
+    onSeekChapter: (pos) => unawaited(_player.seek(pos)),
+  ));
+
+  void _openRoutesSheet() => _openModalWithOsdHold(showPlayerRoutesAndEpisodesSheet(
+    context, routes: widget.routes, activeRouteIndex: widget.initialRouteIndex,
+    activeEpisodeIndex: widget.queue?.currentIndex ?? 0,
+    onSelectEpisode: (r, e) => unawaited(_switchRouteEpisode(r, e)),
+  ));
+
+  void _openQualitySheet() => _openModalWithOsdHold(showPlayerQualitySheet(
+    context, current: _qualityPreset, onSelected: (p) => unawaited(_applyQualityPreset(p)),
+  ));
+
   void _openDanmakuSheet() => _openModalWithOsdHold(showPlayerDanmakuModal(
     context, title: widget.target.title, loadedCount: _danmakuItems.length, config: _danmakuConfig,
     onConfigChanged: (cfg) => _update(() => _danmakuConfig = cfg),
@@ -56,7 +75,48 @@ extension _VideoPlayerSheets on _VideoPlayerPageState {
     onImportCustomShader: (p) => unawaited(_applyShaderPreset(customPath: p)),
     onEngineApplied: () { if (_showStatsHud) unawaited(_refreshTelemetry()); },
     onOpenSubtitleStyle: _openSubtitleStyleSheet,
+    onStepFrame: (fwd) => unawaited(MpvEngineConfigurator.stepFrame(_player, forward: fwd)),
   ));
+
+  Future<void> _switchBlurayPlaylist(BlurayPlaylistItem playlist) async {
+    final resolver = widget.onResolveBlurayPlaylist;
+    if (resolver == null || _switchingEpisode || _teardown.isDisposed) return;
+    _switchingEpisode = true;
+    try {
+      final nextTarget = await resolver(playlist);
+      if (nextTarget == null || !mounted || _teardown.isDisposed) {
+        _switchingEpisode = false;
+        return;
+      }
+      unawaited(AppDiagnosticLog.instance.info(
+        'Player',
+        'Switching Blu-ray playlist #${playlist.playlistId} (${playlist.title})',
+      ));
+      final prevMenu = widget.blurayMenu;
+      final nextMenu = prevMenu == null
+          ? null
+          : BlurayDiscMenuData(
+              discTitle: prevMenu.discTitle,
+              hasHdmvMenu: prevMenu.hasHdmvMenu,
+              hasBdjMenu: prevMenu.hasBdjMenu,
+              isNativeBdUri: nextTarget.uri.toLowerCase().startsWith('bd://'),
+              playlists: prevMenu.playlists,
+              activePlaylistId: playlist.playlistId,
+            );
+      _stopAndSilenceSync();
+      await Navigator.of(context).pushReplacement(MaterialPageRoute<void>(
+        builder: (_) => VideoPlayerPage(
+          target: nextTarget,
+          blurayMenu: nextMenu,
+          onResolveBlurayPlaylist: widget.onResolveBlurayPlaylist,
+          httpHeaders: widget.httpHeaders,
+        ),
+      ));
+    } catch (e) {
+      unawaited(AppDiagnosticLog.instance.error('Player', 'Blu-ray title switch failed', e));
+      _switchingEpisode = false;
+    }
+  }
 
   Future<void> _switchRouteEpisode(int routeIdx, int epIdx) async {
     final resolver = widget.onResolveRouteEpisode;

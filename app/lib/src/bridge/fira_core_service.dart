@@ -2338,6 +2338,31 @@ class FiraCoreService {
     return FiraPlaybackTarget.fromDto(dto);
   }
 
+  /// 为片库内蓝光原盘条目切换指定 `.mpls` 标题并生成 `.m2ts` / 虚拟 Concat 播放目标。
+  Future<FiraPlaybackTarget?> resolvePlaybackForBlurayTitle(
+    int itemId, {
+    int? playlistId,
+  }) async {
+    await ensureInitialized();
+    if (!_nativeAvailable) return null;
+    final dto = await rust_api.resolvePlaybackForBlurayTitle(
+      itemId: itemId,
+      playlistId: playlistId,
+    );
+    return FiraPlaybackTarget.fromDto(dto);
+  }
+
+  /// 调用 Rust 核心快速探测本机标准视频文件夹（VLC 风格自动发现）。
+  Future<List<rust_api.LocalMediaFolderDto>?> discoverLocalMediaFoldersNative() async {
+    await ensureInitialized();
+    if (!_nativeAvailable) return null;
+    try {
+      return await rust_api.discoverLocalMediaFolders();
+    } catch (_) {
+      return null;
+    }
+  }
+
   Future<void> saveWatchProgress({
     required String itemUid,
     required int positionMs,

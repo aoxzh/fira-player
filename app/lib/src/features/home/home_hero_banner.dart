@@ -34,10 +34,25 @@ class HomeHeroBanner extends StatefulWidget {
 
 class _HomeHeroBannerState extends State<HomeHeroBanner> {
   int _index = 0;
+  late List<FiraMediaItem> _featured;
+
+  @override
+  void initState() {
+    super.initState();
+    _featured = _pickFeatured(widget.items);
+  }
+
+  @override
+  void didUpdateWidget(covariant HomeHeroBanner oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!identical(oldWidget.items, widget.items)) {
+      _featured = _pickFeatured(widget.items);
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
-    final featured = _pickFeatured(widget.items);
+    final featured = _featured;
     if (featured.isEmpty) return const SizedBox.shrink();
     final currentIdx = _index % featured.length;
     final item = featured[currentIdx];

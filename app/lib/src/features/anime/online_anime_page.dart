@@ -37,6 +37,7 @@ class _OnlineAnimePageState extends ConsumerState<OnlineAnimePage> {
   final TextEditingController _searchCtrl = TextEditingController();
   bool _searching = false;
   bool _promptScheduled = false;
+  bool _staleResyncTriggered = false;
   int _searchGeneration = 0;
   String _lastQuery = '';
   List<KazumiRuleSearchGroup> _groups = const [];
@@ -78,6 +79,30 @@ class _OnlineAnimePageState extends ConsumerState<OnlineAnimePage> {
           ref,
           domain: CommunitySourceDomain.anime,
         ),
+      );
+    });
+  }
+
+  void _maybeAutoRefreshStaleRules(
+    CommunitySourcesState community,
+    List<KazumiRuleModel> rules,
+    bool isAppStore,
+  ) {
+    if (_staleResyncTriggered || isAppStore || community.syncing) return;
+    if (!community.hydrated || !community.enabled) return;
+    if (ref.read(kazumiStoreProvider).memoryOnly) return;
+    final hasStale = rules.any((r) => r.isStaleLegacyRule);
+    final missingV10Api =
+        rules.isNotEmpty && !rules.any((r) => r.isApiSearch || r.isApiChapter);
+    if (!hasStale && !missingV10Api) return;
+    _staleResyncTriggered = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      unawaited(
+        ref
+            .read(communitySourcesProvider.notifier)
+            .syncCommunityKazumiRules()
+            .catchError((_) => 0),
       );
     });
   }
@@ -192,6 +217,7 @@ class _OnlineAnimePageState extends ConsumerState<OnlineAnimePage> {
     final community = ref.watch(communitySourcesProvider);
     final isAppStore = ref.watch(communityAppStoreChannelProvider);
     _maybeScheduleFirstRunConsent(community, rules, isAppStore);
+    _maybeAutoRefreshStaleRules(community, rules, isAppStore);
 
     final gutter = context.widthClass >= WindowWidthClass.expanded
         ? FiraSpacing.pageGutterDesktop
@@ -624,7 +650,12 @@ class _SearchGroupsSection extends StatelessWidget {
                       if (g.error != null)
                         Expanded(
                           child: Text(
-                            g.error!,
+                            formatKazumiFailureLabel(
+                              classifyKazumiFailure(g.error),
+                              isZh: Localizations.localeOf(
+                                context,
+                              ).languageCode.startsWith('zh'),
+                            ),
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: Theme.of(context).textTheme.labelSmall

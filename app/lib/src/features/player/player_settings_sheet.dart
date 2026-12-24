@@ -29,6 +29,7 @@ class PlayerSettingsSheet extends StatelessWidget {
     this.onShaderOnlySub4kChanged,
     this.onImportCustomShader,
     this.onOpenSubtitleStyle,
+    this.onStepFrame,
   });
 
   final PlayerEngineSettings settings;
@@ -45,6 +46,7 @@ class PlayerSettingsSheet extends StatelessWidget {
   final ValueChanged<bool>? onShaderOnlySub4kChanged;
   final ValueChanged<String>? onImportCustomShader;
   final VoidCallback? onOpenSubtitleStyle;
+  final ValueChanged<bool>? onStepFrame;
 
   @override
   Widget build(BuildContext context) {
@@ -142,6 +144,88 @@ class PlayerSettingsSheet extends StatelessWidget {
                   ),
               ],
             ),
+            const SizedBox(height: FiraSpacing.md),
+
+            _SectionLabel(zh ? '画面纵横比 (mpv aspect)' : 'Aspect Ratio'),
+            Wrap(
+              spacing: FiraSpacing.xs,
+              runSpacing: FiraSpacing.xs,
+              children: [
+                for (final ratio in FiraAspectRatioPreset.values)
+                  ChoiceChip(
+                    label: Text(aspectRatioLabel(ratio, zh)),
+                    selected: settings.aspectRatio == ratio,
+                    onSelected: (_) {
+                      onSettingsChanged(settings.copyWith(aspectRatio: ratio));
+                      if (ratio == FiraAspectRatioPreset.fill) {
+                        onVideoFitChanged(FiraVideoFit.fill);
+                      } else if (videoFit == FiraVideoFit.fill) {
+                        onVideoFitChanged(FiraVideoFit.contain);
+                      }
+                    },
+                  ),
+              ],
+            ),
+            const SizedBox(height: FiraSpacing.md),
+
+            _SectionLabel(zh ? '去隔行 (Deinterlace)' : 'Deinterlace'),
+            Wrap(
+              spacing: FiraSpacing.xs,
+              runSpacing: FiraSpacing.xs,
+              children: [
+                for (final mode in FiraDeinterlaceMode.values)
+                  ChoiceChip(
+                    label: Text(deinterlaceLabel(mode, zh)),
+                    selected: settings.deinterlaceMode == mode,
+                    onSelected: (_) => onSettingsChanged(
+                      settings.copyWith(deinterlaceMode: mode),
+                    ),
+                  ),
+              ],
+            ),
+            const SizedBox(height: FiraSpacing.xs),
+            SwitchListTile(
+              dense: true,
+              contentPadding: EdgeInsets.zero,
+              title: Text(zh ? '去色带滤镜 (Deband)' : 'Deband Filter'),
+              value: settings.deband,
+              onChanged: (v) =>
+                  onSettingsChanged(settings.copyWith(deband: v)),
+            ),
+            SwitchListTile(
+              dense: true,
+              contentPadding: EdgeInsets.zero,
+              title: Text(
+                zh ? '音频响度均衡 (Loudnorm)' : 'Audio Loudnorm (EBU R128)',
+              ),
+              value: settings.audioLoudnorm,
+              onChanged: (v) =>
+                  onSettingsChanged(settings.copyWith(audioLoudnorm: v)),
+            ),
+            if (onStepFrame != null) ...[
+              const SizedBox(height: FiraSpacing.xs),
+              Row(
+                children: [
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      key: const Key('osd_frame_step_back_btn'),
+                      onPressed: () => onStepFrame!(false),
+                      icon: const Icon(Icons.skip_previous_rounded, size: 18),
+                      label: Text(zh ? '上一帧 (,)' : 'Prev Frame (,)'),
+                    ),
+                  ),
+                  const SizedBox(width: FiraSpacing.sm),
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      key: const Key('osd_frame_step_fwd_btn'),
+                      onPressed: () => onStepFrame!(true),
+                      icon: const Icon(Icons.skip_next_rounded, size: 18),
+                      label: Text(zh ? '下一帧 (.)' : 'Next Frame (.)'),
+                    ),
+                  ),
+                ],
+              ),
+            ],
             if (onShaderPresetChanged != null) ...[
               const SizedBox(height: FiraSpacing.md),
               _SectionLabel(
@@ -325,6 +409,20 @@ String videoFitLabel(FiraVideoFit fit, bool zh) => switch (fit) {
       FiraVideoFit.fill => zh ? '拉伸全屏' : 'Stretch',
     };
 
+String deinterlaceLabel(FiraDeinterlaceMode mode, bool zh) => switch (mode) {
+      FiraDeinterlaceMode.no => zh ? '关闭' : 'Off',
+      FiraDeinterlaceMode.auto => zh ? '自动' : 'Auto',
+      FiraDeinterlaceMode.yes => zh ? '强制开启' : 'On',
+    };
+
+String aspectRatioLabel(FiraAspectRatioPreset ratio, bool zh) => switch (ratio) {
+      FiraAspectRatioPreset.auto => zh ? '默认' : 'Auto',
+      FiraAspectRatioPreset.r16x9 => '16:9',
+      FiraAspectRatioPreset.r4x3 => '4:3',
+      FiraAspectRatioPreset.r235x1 => '2.35:1',
+      FiraAspectRatioPreset.fill => zh ? '拉伸填充' : 'Fill',
+    };
+
 /// 弹出画质 / 解码 / Anime4K / 延迟微调抽屉。
 Future<void> showPlayerEngineSettingsModal(
   BuildContext context, {
@@ -342,6 +440,7 @@ Future<void> showPlayerEngineSettingsModal(
   required ValueChanged<String> onImportCustomShader,
   required VoidCallback onEngineApplied,
   VoidCallback? onOpenSubtitleStyle,
+  ValueChanged<bool>? onStepFrame,
 }) {
   return showModalBottomSheet<void>(
     context: context,
@@ -388,6 +487,7 @@ Future<void> showPlayerEngineSettingsModal(
             },
             onImportCustomShader: onImportCustomShader,
             onOpenSubtitleStyle: onOpenSubtitleStyle,
+            onStepFrame: onStepFrame,
           ),
         );
       },

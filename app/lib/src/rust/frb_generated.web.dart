@@ -358,6 +358,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<LocalCommandDto> dco_decode_list_local_command_dto(dynamic raw);
 
   @protected
+  List<LocalMediaFolderDto> dco_decode_list_local_media_folder_dto(dynamic raw);
+
+  @protected
   List<MediaItemDto> dco_decode_list_media_item_dto(dynamic raw);
 
   @protected
@@ -406,6 +409,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   LocalCommandDto dco_decode_local_command_dto(dynamic raw);
+
+  @protected
+  LocalMediaFolderDto dco_decode_local_media_folder_dto(dynamic raw);
 
   @protected
   MediaDetailDto dco_decode_media_detail_dto(dynamic raw);
@@ -1034,6 +1040,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  List<LocalMediaFolderDto> sse_decode_list_local_media_folder_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   List<MediaItemDto> sse_decode_list_media_item_dto(
     SseDeserializer deserializer,
   );
@@ -1102,6 +1113,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   LocalCommandDto sse_decode_local_command_dto(SseDeserializer deserializer);
+
+  @protected
+  LocalMediaFolderDto sse_decode_local_media_folder_dto(
+    SseDeserializer deserializer,
+  );
 
   @protected
   MediaDetailDto sse_decode_media_detail_dto(SseDeserializer deserializer);
@@ -1873,6 +1889,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_local_media_folder_dto(
+    List<LocalMediaFolderDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_media_item_dto(
     List<MediaItemDto> self,
     SseSerializer serializer,
@@ -1965,6 +1987,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_local_command_dto(
     LocalCommandDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_local_media_folder_dto(
+    LocalMediaFolderDto self,
     SseSerializer serializer,
   );
 

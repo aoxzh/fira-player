@@ -102,20 +102,17 @@ class _PosterCardState extends State<PosterCard> {
 
     if (!isMobile) {
       posterFrame = AnimatedScale(
-        scale: _hovered ? 1.04 : 1.0,
+        scale: _hovered ? 1.03 : 1.0,
         duration: FiraDurations.fast,
         curve: Curves.easeOutCubic,
         child: DecoratedBox(
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(FiraRadius.posterGrid),
-            boxShadow: _hovered
-                ? [
-                    BoxShadow(
-                      color: FiraPalette.oledBackground.withValues(alpha: 0.65),
-                      blurRadius: 24,
-                      offset: const Offset(0, 12),
-                    ),
-                  ]
+            border: _hovered
+                ? Border.all(
+                    color: colors.accent.withValues(alpha: 0.45),
+                    width: 1.0,
+                  )
                 : null,
           ),
           child: posterFrame,
@@ -203,145 +200,143 @@ class _ContinueWatchingCardState extends State<ContinueWatchingCard> {
     final item = widget.item;
     final colors = context.firaColors;
     final textTheme = Theme.of(context).textTheme;
+    final platform = Theme.of(context).platform;
+    final isMobile =
+        platform == TargetPlatform.android || platform == TargetPlatform.iOS;
     final epTag =
         widget.badgeText ??
         (item.seasonNo != null && item.episodeNo != null
             ? 'S${item.seasonNo.toString().padLeft(2, '0')}E${item.episodeNo.toString().padLeft(2, '0')}'
             : null);
 
-    return RepaintBoundary(
-      child: MouseRegion(
-        onEnter: (_) => setState(() => _hovered = true),
-        onExit: (_) => setState(() => _hovered = false),
-        cursor: SystemMouseCursors.click,
-        child: SizedBox(
-          width: FiraSizes.stillCardWidth,
-          child: GestureDetector(
-            onTap: widget.onTap,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                AspectRatio(
-                  aspectRatio: 16 / 9,
-                  child: AnimatedScale(
-                    scale: _hovered ? 1.03 : 1.0,
-                    duration: FiraDurations.fast,
-                    curve: Curves.easeOutCubic,
-                    child: ClipRRect(
-                      borderRadius: BorderRadius.circular(FiraRadius.stillCard),
-                      child: Stack(
-                        fit: StackFit.expand,
-                        children: [
-                          _PosterArtwork(item: item, preferBackdrop: true),
-                          DecoratedBox(
-                            decoration: BoxDecoration(
-                              gradient: LinearGradient(
-                                begin: Alignment.topCenter,
-                                end: Alignment.bottomCenter,
-                                colors: [
-                                  Colors.transparent,
-                                  FiraPalette.oledBackground.withValues(
-                                    alpha: 0.72,
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ),
-                          if (epTag != null)
-                            Positioned(
-                              top: FiraSpacing.sm,
-                              left: FiraSpacing.sm,
-                              child: TechBadge(label: epTag),
-                            ),
-                          Center(
-                            child: AnimatedOpacity(
-                              opacity: _hovered ? 1.0 : 0.85,
-                              duration: FiraDurations.fast,
-                              child: Container(
-                                width: 44,
-                                height: 44,
-                                decoration: BoxDecoration(
-                                  color: _hovered
-                                      ? FiraPalette.cinemaWhiteButton
-                                      : FiraPalette.oledBackground.withValues(
-                                          alpha: 0.65,
-                                        ),
-                                  shape: BoxShape.circle,
-                                  border: Border.all(
-                                    color: Colors.white.withValues(alpha: 0.25),
-                                    width: 0.75,
-                                  ),
-                                ),
-                                child: Icon(
-                                  Icons.play_arrow_rounded,
-                                  color: _hovered
-                                      ? FiraPalette.cinemaWhiteInk
-                                      : FiraPalette.cinemaWhiteButton,
-                                  size: 26,
-                                ),
-                              ),
-                            ),
-                          ),
-                          IgnorePointer(
-                            child: DecoratedBox(
-                              decoration: BoxDecoration(
-                                borderRadius: BorderRadius.circular(
-                                  FiraRadius.stillCard,
-                                ),
-                                border: Border.all(
-                                  color: Colors.white.withValues(
-                                    alpha: _hovered ? 0.22 : 0.08,
-                                  ),
-                                  width: 0.75,
-                                ),
-                              ),
-                            ),
-                          ),
-                          if (item.progressFraction > 0 && !item.isWatched)
-                            Positioned(
-                              left: 0,
-                              right: 0,
-                              bottom: 0,
-                              child: LinearProgressIndicator(
-                                value: item.progressFraction,
-                                minHeight: 3,
-                                backgroundColor: Colors.white24,
-                                valueColor: AlwaysStoppedAnimation(
-                                  colors.accent,
-                                ),
-                              ),
-                            ),
-                        ],
-                      ),
-                    ),
-                  ),
-                ),
-                const SizedBox(height: FiraSpacing.sm),
-                Text(
-                  item.title,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: textTheme.bodyMedium?.copyWith(
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-                if (widget.subtitleOverride != null) ...[
-                  const SizedBox(height: 2),
-                  Text(
-                    widget.subtitleOverride!,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: textTheme.bodySmall?.copyWith(
-                      color: colors.onSurfaceVariant,
-                      fontSize: 12,
-                    ),
-                  ),
+    Widget stillFrame = ClipRRect(
+      borderRadius: BorderRadius.circular(FiraRadius.stillCard),
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          _PosterArtwork(item: item, preferBackdrop: true),
+          DecoratedBox(
+            decoration: BoxDecoration(
+              gradient: LinearGradient(
+                begin: Alignment.topCenter,
+                end: Alignment.bottomCenter,
+                colors: [
+                  Colors.transparent,
+                  FiraPalette.oledBackground.withValues(alpha: 0.72),
                 ],
-              ],
+              ),
             ),
           ),
+          if (epTag != null)
+            Positioned(
+              top: FiraSpacing.sm,
+              left: FiraSpacing.sm,
+              child: TechBadge(label: epTag),
+            ),
+          Center(
+            child: Container(
+              width: 44,
+              height: 44,
+              decoration: BoxDecoration(
+                color: (!isMobile && _hovered)
+                    ? FiraPalette.cinemaWhiteButton
+                    : FiraPalette.oledBackground.withValues(alpha: 0.65),
+                shape: BoxShape.circle,
+                border: Border.all(
+                  color: Colors.white.withValues(alpha: 0.25),
+                  width: 0.75,
+                ),
+              ),
+              child: Icon(
+                Icons.play_arrow_rounded,
+                color: (!isMobile && _hovered)
+                    ? FiraPalette.cinemaWhiteInk
+                    : FiraPalette.cinemaWhiteButton,
+                size: 26,
+              ),
+            ),
+          ),
+          IgnorePointer(
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(FiraRadius.stillCard),
+                border: Border.all(
+                  color: Colors.white.withValues(
+                    alpha: (!isMobile && _hovered) ? 0.24 : 0.08,
+                  ),
+                  width: 0.75,
+                ),
+              ),
+            ),
+          ),
+          if (item.progressFraction > 0 && !item.isWatched)
+            Positioned(
+              left: 0,
+              right: 0,
+              bottom: 0,
+              child: LinearProgressIndicator(
+                value: item.progressFraction,
+                minHeight: 3,
+                backgroundColor: Colors.white24,
+                valueColor: AlwaysStoppedAnimation(colors.accent),
+              ),
+            ),
+        ],
+      ),
+    );
+
+    if (!isMobile) {
+      stillFrame = AnimatedScale(
+        scale: _hovered ? 1.03 : 1.0,
+        duration: FiraDurations.fast,
+        curve: Curves.easeOutCubic,
+        child: stillFrame,
+      );
+    }
+
+    final body = SizedBox(
+      width: FiraSizes.stillCardWidth,
+      child: GestureDetector(
+        onTap: widget.onTap,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            AspectRatio(aspectRatio: 16 / 9, child: stillFrame),
+            const SizedBox(height: FiraSpacing.sm),
+            Text(
+              item.title,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: textTheme.bodyMedium?.copyWith(
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+            if (widget.subtitleOverride != null) ...[
+              const SizedBox(height: 2),
+              Text(
+                widget.subtitleOverride!,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: textTheme.bodySmall?.copyWith(
+                  color: colors.onSurfaceVariant,
+                  fontSize: 12,
+                ),
+              ),
+            ],
+          ],
         ),
       ),
+    );
+
+    return RepaintBoundary(
+      child: isMobile
+          ? body
+          : MouseRegion(
+              onEnter: (_) => setState(() => _hovered = true),
+              onExit: (_) => setState(() => _hovered = false),
+              cursor: SystemMouseCursors.click,
+              child: body,
+            ),
     );
   }
 }

@@ -158,6 +158,7 @@ Future<void> showBlurayMenuModal(
   required String fallbackTitle,
   required String uri,
   BlurayDiscMenuData? discMenu,
+  ValueChanged<BlurayPlaylistItem>? onSelectPlaylist,
   ValueChanged<Duration>? onSeekChapter,
 }) {
   final isNativeBd = uri.toLowerCase().startsWith('bd://');
@@ -178,6 +179,12 @@ Future<void> showBlurayMenuModal(
               ? BlurayMenuMode.discNavRemote
               : BlurayMenuMode.interactive,
       onClose: () => Navigator.of(ctx).pop(),
+      onSelectPlaylist: onSelectPlaylist == null
+          ? null
+          : (pl) {
+              Navigator.of(ctx).pop();
+              onSelectPlaylist(pl);
+            },
       onSelectChapter: (ch) {
         onSeekChapter?.call(ch.start);
         Navigator.of(ctx).pop();

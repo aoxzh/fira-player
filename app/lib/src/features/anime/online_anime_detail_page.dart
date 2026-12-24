@@ -3,14 +3,12 @@
 
 import 'dart:async';
 
-import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../bridge/fira_core_service.dart';
 import '../../l10n/generated/app_localizations.dart';
 import '../../layout/window_size.dart';
-import '../../platform/external_url.dart';
 import '../../theme/theme.dart';
 import '../../widgets/fira_mascot.dart';
 import '../../widgets/tech_badge.dart';
@@ -60,6 +58,7 @@ class _OnlineAnimeDetailPageState extends ConsumerState<OnlineAnimeDetailPage> {
   bool _synopsisExpanded = false;
   bool _reverseEpisodeOrder = false;
   String? _error;
+  String? _lastResolveDiagnostic;
   List<KazumiRoad> _roads = const [];
   int _selectedRoad = 0;
 
@@ -89,7 +88,14 @@ class _OnlineAnimeDetailPageState extends ConsumerState<OnlineAnimeDetailPage> {
             : _selectedRoad.clamp(0, roads.length - 1);
       });
     } catch (e) {
-      if (mounted) setState(() => _error = '$e');
+      if (mounted) {
+        final zh = Localizations.localeOf(context).languageCode.startsWith('zh');
+        final label = formatKazumiFailureLabel(
+          classifyKazumiFailure(e),
+          isZh: zh,
+        );
+        setState(() => _error = '$label\n$e');
+      }
     } finally {
       if (mounted) setState(() => _loading = false);
     }
@@ -107,6 +113,7 @@ class _OnlineAnimeDetailPageState extends ConsumerState<OnlineAnimeDetailPage> {
     String? streamUrl;
     var headers = _activeRule.buildRequestHeaders();
 
+    Object? lastError;
     if (!_activeRule.useWebview) {
       try {
         final resolved = await ref
@@ -116,8 +123,8 @@ class _OnlineAnimeDetailPageState extends ConsumerState<OnlineAnimeDetailPage> {
           streamUrl = resolved.streamUrl;
           headers = resolved.httpHeaders;
         }
-      } catch (_) {
-        // HTTP 403/5xx or parse failure: fall through to WebView sniffing.
+      } catch (e) {
+        lastError = e;
       }
     }
 
@@ -128,10 +135,50 @@ class _OnlineAnimeDetailPageState extends ConsumerState<OnlineAnimeDetailPage> {
       if (sniffed.isPlayable) {
         streamUrl = sniffed.streamUrl;
         headers = sniffed.httpHeaders;
+      } else if (sniffed.error != null) {
+        lastError ??= sniffed.error;
       }
     }
 
-    if (streamUrl == null || streamUrl.isEmpty) return null;
+    if (streamUrl == null || streamUrl.isEmpty) {
+      // Auto-fallback: if the selected road failed (e.g. a broken `/share/`
+      // road while another road has direct `.m3u8` links), automatically probe
+      // matching episode index on sibling roads before giving up!
+      for (var altRoadIdx = 0; altRoadIdx < _roads.length; altRoadIdx++) {
+        if (altRoadIdx == resolvedRoadIdx) continue;
+        final altRoad = _roads[altRoadIdx];
+        if (epIndex >= altRoad.episodes.length) continue;
+        final altEp = altRoad.episodes[epIndex];
+        final altUri = Uri.tryParse(altEp.url);
+        if (altUri != null && isDirectPlayableMediaUri(altUri)) {
+          streamUrl = altEp.url;
+          headers = _activeRule.buildRequestHeaders();
+          break;
+        }
+        try {
+          final altResolved = await ref
+              .read(kazumiEngineProvider)
+              .resolveEpisodeStream(_activeRule, altEp.url);
+          if (altResolved.isPlayable) {
+            streamUrl = altResolved.streamUrl;
+            headers = altResolved.httpHeaders;
+            break;
+          }
+        } catch (_) {}
+      }
+    }
+
+    if (streamUrl == null || streamUrl.isEmpty) {
+      if (mounted) {
+        final zh = Localizations.localeOf(context).languageCode.startsWith('zh');
+        _lastResolveDiagnostic = formatKazumiFailureLabel(
+          classifyKazumiFailure(lastError, needsWebView: true),
+          isZh: zh,
+        );
+      }
+      return null;
+    }
+    _lastResolveDiagnostic = null;
 
     await ref
         .read(kazumiHistoryProvider.notifier)
@@ -178,60 +225,11 @@ class _OnlineAnimeDetailPageState extends ConsumerState<OnlineAnimeDetailPage> {
   ) async {
     final l10n = AppLocalizations.of(context);
     final ep = road.episodes[epIndex];
-    final pasteCtrl = TextEditingController();
-    final pasted = await showDialog<String?>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text(l10n.animeManualPlayTitle),
-        content: SizedBox(
-          width: 440,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                l10n.animeStreamFailed,
-                style: Theme.of(ctx).textTheme.bodySmall?.copyWith(
-                  color: context.firaColors.onSurfaceVariant,
-                ),
-              ),
-              const SizedBox(height: FiraSpacing.md),
-              OutlinedButton.icon(
-                onPressed: () async {
-                  final ok = await openExternalUrl(pageUrl);
-                  if (!ok) {
-                    await Clipboard.setData(ClipboardData(text: pageUrl));
-                  }
-                },
-                icon: const Icon(Icons.open_in_browser_rounded, size: 18),
-                label: Text(l10n.animeOpenInBrowser),
-              ),
-              const SizedBox(height: FiraSpacing.md),
-              TextField(
-                controller: pasteCtrl,
-                decoration: InputDecoration(
-                  labelText: l10n.animePasteStreamUrl,
-                  hintText: l10n.animePasteStreamHint,
-                  border: const OutlineInputBorder(),
-                ),
-              ),
-            ],
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(),
-            child: Text(l10n.serverCancel),
-          ),
-          FilledButton.icon(
-            onPressed: () => Navigator.of(ctx).pop(pasteCtrl.text.trim()),
-            icon: const Icon(Icons.play_arrow_rounded, size: 18),
-            label: Text(l10n.actionPlay),
-          ),
-        ],
-      ),
+    final pasted = await showKazumiManualStreamFallbackDialog(
+      context,
+      pageUrl: pageUrl,
+      diagnosticReason: _lastResolveDiagnostic,
     );
-    pasteCtrl.dispose();
     if (pasted == null || pasted.isEmpty || !mounted) return;
     if (!isValidKazumiHttpUrl(pasted)) {
       ScaffoldMessenger.maybeOf(

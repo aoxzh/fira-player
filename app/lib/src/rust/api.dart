@@ -8,11 +8,19 @@ import 'frb_generated.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
 // These functions are ignored because they are not marked as `pub`: `build_temp_source_config`, `cast_kind_str`, `from_cast_device_dto`, `from_library_filter_dto`, `from_media_ref_dto`, `from_online_subtitle_dto`, `parse_bilingual_mode`, `parse_cast_kind`, `parse_control`, `parse_distribution_channel`, `parse_player_state`, `parse_subtitle_format`, `player_state_str`, `to_bluray_chapter_dto`, `to_bluray_disc_menu_dto`, `to_bluray_playback_plan_dto`, `to_bluray_playlist_dto`, `to_cast_device_dto`, `to_cast_state_dto`, `to_connect_device_dto`, `to_connect_event_dto`, `to_connect_settings_dto`, `to_epg_program_dto`, `to_intro_segment_dto`, `to_iptv_channel_dto`, `to_iptv_playlist_dto`, `to_kazumi_rule_dto`, `to_local_command_dto`, `to_media_dto`, `to_media_ref_dto`, `to_media_version_dto`, `to_offline_dto`, `to_online_subtitle_dto`, `to_playback_target_dto`, `to_plugin_dto`, `to_remote_state_dto`, `to_scrobbler_config_dto`, `to_source_listing_dto`, `to_sync_config_dto`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
-/// 初始化核心（幂等）：打开 SQLite、启动本机 `127.0.0.1` 回环 Range 代理。
+/// 初始化核心（幂等）：打开 SQLite、初始化持久化轮转文件日志器、启动本机 `127.0.0.1` 回环 Range 代理。
 Future<int> initCore({required String dataDir}) =>
     RustLib.instance.api.crateApiInitCore(dataDir: dataDir);
+
+/// 返回持久化核心诊断日志目录路径（`<data_dir>/logs`，含 `fira-core.log`）。
+Future<String> getLogDir() => RustLib.instance.api.crateApiGetLogDir();
+
+/// 自动发现当前设备上的常见视频目录（`Videos` / `Movies` / `Downloads` / Android 媒体目录）
+/// 并返回有界快速统计的视频数量（深度 ≤ 2，耗时 < 200ms）。
+Future<List<LocalMediaFolderDto>> discoverLocalMediaFolders() =>
+    RustLib.instance.api.crateApiDiscoverLocalMediaFolders();
 
 /// 写入加密凭据（密码/Token 仅进系统钥匙串，永不回传 Dart）。
 Future<void> setCredential({
@@ -970,6 +978,16 @@ Future<BlurayPlaybackPlanDto> resolveBlurayPlaylistSource({
   playlistId: playlistId,
 );
 
+/// 为片库中的蓝光原盘条目切换并解析指定播放列表（支持无缝拼接多片段 `.m2ts`），
+/// 返回可直接交给播放器打开的 [`PlaybackTargetDto`]。
+Future<PlaybackTargetDto> resolvePlaybackForBlurayTitle({
+  required PlatformInt64 itemId,
+  int? playlistId,
+}) => RustLib.instance.api.crateApiResolvePlaybackForBlurayTitle(
+  itemId: itemId,
+  playlistId: playlistId,
+);
+
 /// 解析本机增强型 `.strm` 快捷方式文件（含 `#KODIPROP:`/`#EXTVLCOPT:` 与自定义头回环代理）。
 Future<ResolvedStrmPlaybackDto> resolveStrmLocal({required String filePath}) =>
     RustLib.instance.api.crateApiResolveStrmLocal(filePath: filePath);
@@ -1290,6 +1308,8 @@ class BlurayPlaybackPlanDto {
   final String playlistName;
   final String? discTitle;
   final String? nativeBdUri;
+  final String playableUri;
+  final bool viaProxy;
   final List<String> segmentUrls;
   final List<BlurayChapterDto> chapters;
   final BigInt durationMs;
@@ -1299,6 +1319,8 @@ class BlurayPlaybackPlanDto {
     required this.playlistName,
     this.discTitle,
     this.nativeBdUri,
+    required this.playableUri,
+    required this.viaProxy,
     required this.segmentUrls,
     required this.chapters,
     required this.durationMs,
@@ -1310,6 +1332,8 @@ class BlurayPlaybackPlanDto {
       playlistName.hashCode ^
       discTitle.hashCode ^
       nativeBdUri.hashCode ^
+      playableUri.hashCode ^
+      viaProxy.hashCode ^
       segmentUrls.hashCode ^
       chapters.hashCode ^
       durationMs.hashCode;
@@ -1323,6 +1347,8 @@ class BlurayPlaybackPlanDto {
           playlistName == other.playlistName &&
           discTitle == other.discTitle &&
           nativeBdUri == other.nativeBdUri &&
+          playableUri == other.playableUri &&
+          viaProxy == other.viaProxy &&
           segmentUrls == other.segmentUrls &&
           chapters == other.chapters &&
           durationMs == other.durationMs;
@@ -3175,6 +3201,31 @@ class LocalCommandDto {
           targets == other.targets &&
           start == other.start &&
           play == other.play;
+}
+
+/// 本机自动发现的常见媒体文件夹 DTO（VLC 风格零配置扫描）。
+class LocalMediaFolderDto {
+  final String path;
+  final String label;
+  final int videoCount;
+
+  const LocalMediaFolderDto({
+    required this.path,
+    required this.label,
+    required this.videoCount,
+  });
+
+  @override
+  int get hashCode => path.hashCode ^ label.hashCode ^ videoCount.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is LocalMediaFolderDto &&
+          runtimeType == other.runtimeType &&
+          path == other.path &&
+          label == other.label &&
+          videoCount == other.videoCount;
 }
 
 /// 条目详情 DTO。

@@ -10,6 +10,7 @@ pub mod api;
 pub(crate) mod credentials;
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod frb_generated;
+pub(crate) mod logger;
 
 use fira_core::FiraCore;
 use fira_types::{FiraError, Result};

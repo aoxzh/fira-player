@@ -3,6 +3,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../bridge/app_diagnostic_log.dart';
 import '../../bridge/fira_core_service.dart';
 import '../../l10n/generated/app_localizations.dart';
 import '../../layout/window_size.dart';
@@ -261,6 +262,56 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                           size: 16,
                         ),
                         label: Text(l10n.updaterCheck),
+                      ),
+                      OutlinedButton.icon(
+                        key: const Key('settings_open_logs_btn'),
+                        onPressed: () async {
+                          final ok =
+                              await AppDiagnosticLog.instance.openLogFolder();
+                          final dir =
+                              await AppDiagnosticLog.instance.getLogDir();
+                          if (!context.mounted) return;
+                          ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+                            SnackBar(
+                              content: Text(
+                                ok
+                                    ? (isZh
+                                          ? '已打开日志目录：${dir?.path ?? ""}'
+                                          : 'Opened log folder: ${dir?.path ?? ""}')
+                                    : (isZh
+                                          ? '日志目录：${dir?.path ?? "不可用"}'
+                                          : 'Log folder: ${dir?.path ?? "unavailable"}'),
+                              ),
+                            ),
+                          );
+                        },
+                        icon: const Icon(Icons.folder_open_rounded, size: 16),
+                        label: Text(isZh ? '打开日志目录' : 'Open Log Folder'),
+                      ),
+                      OutlinedButton.icon(
+                        key: const Key('settings_export_logs_btn'),
+                        onPressed: () async {
+                          final exported = await AppDiagnosticLog.instance
+                              .exportDiagnosticSnapshot(
+                                appVersion: kFiraAppVersion,
+                              );
+                          if (!context.mounted) return;
+                          ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+                            SnackBar(
+                              content: Text(
+                                exported != null
+                                    ? (isZh
+                                          ? '已导出诊断日志：$exported'
+                                          : 'Exported diagnostics: $exported')
+                                    : (isZh
+                                          ? '导出诊断日志失败'
+                                          : 'Failed to export diagnostics'),
+                              ),
+                            ),
+                          );
+                        },
+                        icon: const Icon(Icons.bug_report_outlined, size: 16),
+                        label: Text(isZh ? '导出诊断日志' : 'Export Diagnostics'),
                       ),
                     ],
                   ),

@@ -154,6 +154,55 @@ class _KazumiRulesSheetState extends ConsumerState<KazumiRulesSheet> {
     }
   }
 
+  Future<void> _configureCustomRepoUrl() async {
+    final l10n = AppLocalizations.of(context);
+    final zh = Localizations.localeOf(context).languageCode.startsWith('zh');
+    final current = ref.read(communitySourcesProvider).customKazumiRepoUrl;
+    final ctrl = TextEditingController(
+      text: current.isNotEmpty ? current : kCommunityKazumiRulesIndexUrl,
+    );
+    final nextUrl = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(zh ? '自定义社区规则仓库 (index.json)' : 'Custom Rule Repository'),
+        content: SizedBox(
+          width: 460,
+          child: TextField(
+            controller: ctrl,
+            decoration: const InputDecoration(
+              hintText: 'https://example.invalid/rules/index.json',
+            ),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: Text(l10n.serverCancel),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(ctrl.text.trim()),
+            child: Text(l10n.communitySourcesSyncNow),
+          ),
+        ],
+      ),
+    );
+    ctrl.dispose();
+    if (nextUrl == null || !isValidKazumiHttpUrl(nextUrl) || !mounted) return;
+    setState(() => _busy = true);
+    try {
+      final notifier = ref.read(communitySourcesProvider.notifier);
+      await notifier.setCustomKazumiRepoUrl(nextUrl);
+      final count = await notifier.syncCommunityKazumiRules(
+        overrideRepoUrl: nextUrl,
+      );
+      _snack(l10n.communitySourcesSyncSuccess(count));
+    } catch (e) {
+      _snack('$e');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
   Future<void> _testRuleSearch(KazumiRuleModel rule) async {
     final l10n = AppLocalizations.of(context);
     final queryCtrl = TextEditingController(text: 'anime');
@@ -200,7 +249,14 @@ class _KazumiRulesSheetState extends ConsumerState<KazumiRulesSheet> {
                                 }
                               } catch (e) {
                                 if (ctx.mounted) {
-                                  setDialogState(() => error = '$e');
+                                  final zh = Localizations.localeOf(
+                                    ctx,
+                                  ).languageCode.startsWith('zh');
+                                  final reason = formatKazumiFailureLabel(
+                                    classifyKazumiFailure(e),
+                                    isZh: zh,
+                                  );
+                                  setDialogState(() => error = '$reason\n$e');
                                 }
                               } finally {
                                 if (ctx.mounted) {
@@ -397,6 +453,19 @@ class _KazumiRulesSheetState extends ConsumerState<KazumiRulesSheet> {
                   icon: const Icon(Icons.link_rounded, size: 18),
                   label: Text(l10n.animeRuleImportUrl),
                 ),
+                if (!isAppStore)
+                  OutlinedButton.icon(
+                    key: const Key('kazumi_custom_repo_btn'),
+                    onPressed: _busy ? null : _configureCustomRepoUrl,
+                    icon: const Icon(Icons.cloud_sync_rounded, size: 18),
+                    label: Text(
+                      Localizations.localeOf(
+                            context,
+                          ).languageCode.startsWith('zh')
+                          ? '自定义规则仓库'
+                          : 'Custom Rule Repo',
+                    ),
+                  ),
                 TextButton.icon(
                   onPressed: _busy
                       ? null

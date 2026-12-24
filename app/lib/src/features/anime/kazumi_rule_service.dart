@@ -264,6 +264,9 @@ class KazumiRuleEngine {
       usePost: rule.usePost,
       headers: rule.buildRequestHeaders(),
     );
+    if (isLikelyCloudflareOrBotWall(html)) {
+      throw const HttpException('HTTP 403 Cloudflare anti-bot challenge');
+    }
     return parseSearchResults(rule, html, pageUrl: url);
   }
 
@@ -367,8 +370,14 @@ class KazumiRuleEngine {
         rawJson: raw,
       );
     }
-    final html = await fetcher(detailUrl, headers: rule.buildRequestHeaders());
-    return parseRoads(rule, html, detailUrl: detailUrl);
+    final raw = await fetcher(
+      detailUrl,
+      headers: rule.buildRequestHeaders(),
+    );
+    if (isLikelyCloudflareOrBotWall(raw)) {
+      throw const HttpException('HTTP 403 Cloudflare anti-bot challenge');
+    }
+    return parseRoads(rule, raw, detailUrl: detailUrl);
   }
 
   List<KazumiRoad> parseRoads(

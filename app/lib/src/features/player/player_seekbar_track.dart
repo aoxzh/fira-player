@@ -286,15 +286,19 @@ class ChapterSeekbarTrack extends StatefulWidget {
 }
 
 class _ChapterSeekbarTrackState extends State<ChapterSeekbarTrack> {
-  double? _hoverFraction;
-  TrickplayPreviewFrame? _cachedFrame;
+  final ValueNotifier<double?> _hoverFractionVN = ValueNotifier<double?>(null);
+  final ValueNotifier<TrickplayPreviewFrame?> _cachedFrameVN =
+      ValueNotifier<TrickplayPreviewFrame?>(null);
   int _lastRequestedSec = -1;
   int _requestGen = 0;
+  DateTime _lastHoverAt = DateTime.fromMillisecondsSinceEpoch(0);
   Timer? _debounceTimer;
 
   @override
   void dispose() {
     _debounceTimer?.cancel();
+    _hoverFractionVN.dispose();
+    _cachedFrameVN.dispose();
     super.dispose();
   }
 
@@ -319,22 +323,39 @@ class _ChapterSeekbarTrackState extends State<ChapterSeekbarTrack> {
       unawaited(
         loader(pos).then((frame) {
           if (mounted && gen == _requestGen && frame != null) {
-            setState(() => _cachedFrame = frame);
+            _cachedFrameVN.value = frame;
           }
         }).catchError((_) {}),
       );
     });
   }
 
+  void _handleHover(double frac) {
+    final now = DateTime.now();
+    final prev = _hoverFractionVN.value;
+    // Throttle 125–1000Hz Windows mouse move events: ignore tiny <0.2% jitters within 16ms.
+    if (prev != null &&
+        (frac - prev).abs() < 0.002 &&
+        now.difference(_lastHoverAt) < const Duration(milliseconds: 16)) {
+      return;
+    }
+    _lastHoverAt = now;
+    _hoverFractionVN.value = frac;
+    if (widget.maxMs > 0) {
+      _maybeFetchFrame(Duration(milliseconds: (frac * widget.maxMs).round()));
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
-    final activeFraction = widget.isScrubbing && widget.maxMs > 0
+    final scrubFraction = widget.isScrubbing && widget.maxMs > 0
         ? (widget.valueMs / widget.maxMs).clamp(0.0, 1.0)
-        : _hoverFraction;
-    final previewPos = activeFraction != null && widget.maxMs > 0
-        ? Duration(milliseconds: (activeFraction * widget.maxMs).round())
         : null;
-    if (previewPos != null) _maybeFetchFrame(previewPos);
+    if (scrubFraction != null) {
+      _maybeFetchFrame(
+        Duration(milliseconds: (scrubFraction * widget.maxMs).round()),
+      );
+    }
 
     return LayoutBuilder(
       builder: (context, constraints) {
@@ -348,28 +369,40 @@ class _ChapterSeekbarTrackState extends State<ChapterSeekbarTrack> {
               0.0,
               1.0,
             );
-            setState(() => _hoverFraction = frac);
+            _handleHover(frac);
           },
-          onExit: (_) => setState(() => _hoverFraction = null),
+          onExit: (_) => _hoverFractionVN.value = null,
           child: Stack(
             clipBehavior: Clip.none,
             alignment: Alignment.center,
             children: [
-              if (previewPos != null && activeFraction != null)
-                Positioned(
-                  bottom: 44,
-                  left: ((inset + trackW * activeFraction) - 88).clamp(
-                    0.0,
-                    (width - 176).clamp(0.0, double.infinity),
-                  ),
-                  child: IgnorePointer(
-                    child: SeekbarThumbnailBubble(
-                      position: previewPos,
-                      chapterTitle: _chapterTitleFor(previewPos),
-                      frame: _cachedFrame,
+              // Scoped preview bubble listener: hovering NEVER rebuilds Slider or CustomPaint!
+              AnimatedBuilder(
+                animation: Listenable.merge([_hoverFractionVN, _cachedFrameVN]),
+                builder: (_, _) {
+                  final activeFraction = scrubFraction ?? _hoverFractionVN.value;
+                  if (activeFraction == null || widget.maxMs <= 0) {
+                    return const SizedBox.shrink();
+                  }
+                  final previewPos = Duration(
+                    milliseconds: (activeFraction * widget.maxMs).round(),
+                  );
+                  return Positioned(
+                    bottom: 44,
+                    left: ((inset + trackW * activeFraction) - 88).clamp(
+                      0.0,
+                      (width - 176).clamp(0.0, double.infinity),
                     ),
-                  ),
-                ),
+                    child: IgnorePointer(
+                      child: SeekbarThumbnailBubble(
+                        position: previewPos,
+                        chapterTitle: _chapterTitleFor(previewPos),
+                        frame: _cachedFrameVN.value,
+                      ),
+                    ),
+                  );
+                },
+              ),
               SliderTheme(
                 data: SliderTheme.of(context).copyWith(
                   trackHeight: 3.0,

@@ -530,7 +530,7 @@ pub struct PlexResourceDto {
     pub credential_ref: String,
 }
 
-/// 初始化核心（幂等）：打开 SQLite、启动本机 `127.0.0.1` 回环 Range 代理。
+/// 初始化核心（幂等）：打开 SQLite、初始化持久化轮转文件日志器、启动本机 `127.0.0.1` 回环 Range 代理。
 #[frb]
 pub fn init_core(data_dir: String) -> std::result::Result<u16, String> {
     if let Some(existing) = STATE.get() {
@@ -538,6 +538,7 @@ pub fn init_core(data_dir: String) -> std::result::Result<u16, String> {
     }
     let dir = PathBuf::from(&data_dir);
     let _ = std::fs::create_dir_all(&dir);
+    let log_dir = crate::logger::init_file_logger(&dir);
     let creds = Arc::new(FileCredentials::open(&dir));
     let creds_store: Arc<dyn CredentialStore> = creds.clone();
 
@@ -552,12 +553,51 @@ pub fn init_core(data_dir: String) -> std::result::Result<u16, String> {
         .map_err(|e| e.to_string())?;
     let port = core.proxy().local_addr().port();
 
+    tracing::info!(
+        target: "fira_bridge",
+        port,
+        log_dir = %log_dir.display(),
+        "FiraCore initialized"
+    );
+
     let _ = STATE.set(Arc::new(AppState {
         runtime,
         core,
         credentials: creds,
     }));
     Ok(port)
+}
+
+/// 返回持久化核心诊断日志目录路径（`<data_dir>/logs`，含 `fira-core.log`）。
+#[frb]
+pub fn get_log_dir() -> std::result::Result<String, String> {
+    if let Some(dir) = crate::logger::current_log_dir() {
+        return Ok(dir.to_string_lossy().to_string());
+    }
+    Err("FiraCore is not initialized; call init_core first".to_string())
+}
+
+/// 本机自动发现的常见媒体文件夹 DTO（VLC 风格零配置扫描）。
+#[derive(Debug, Clone)]
+pub struct LocalMediaFolderDto {
+    pub path: String,
+    pub label: String,
+    pub video_count: u32,
+}
+
+/// 自动发现当前设备上的常见视频目录（`Videos` / `Movies` / `Downloads` / Android 媒体目录）
+/// 并返回有界快速统计的视频数量（深度 ≤ 2，耗时 < 200ms）。
+#[frb]
+pub fn discover_local_media_folders() -> std::result::Result<Vec<LocalMediaFolderDto>, String> {
+    let folders = fira_core::local_discovery::discover_local_media_folders();
+    Ok(folders
+        .into_iter()
+        .map(|f| LocalMediaFolderDto {
+            path: f.path,
+            label: f.label,
+            video_count: f.video_count,
+        })
+        .collect())
 }
 
 /// 写入加密凭据（密码/Token 仅进系统钥匙串，永不回传 Dart）。
@@ -3882,6 +3922,8 @@ pub struct BlurayPlaybackPlanDto {
     pub playlist_name: String,
     pub disc_title: Option<String>,
     pub native_bd_uri: Option<String>,
+    pub playable_uri: String,
+    pub via_proxy: bool,
     pub segment_urls: Vec<String>,
     pub chapters: Vec<BlurayChapterDto>,
     pub duration_ms: u64,
@@ -4068,6 +4110,24 @@ pub fn resolve_bluray_playlist_source(
         ))
         .map_err(|e| e.to_string())?;
     Ok(to_bluray_playback_plan_dto(plan))
+}
+
+/// 为片库中的蓝光原盘条目切换并解析指定播放列表（支持无缝拼接多片段 `.m2ts`），
+/// 返回可直接交给播放器打开的 [`PlaybackTargetDto`]。
+#[frb]
+pub fn resolve_playback_for_bluray_title(
+    item_id: i64,
+    playlist_id: Option<u32>,
+) -> std::result::Result<PlaybackTargetDto, String> {
+    let s = state().map_err(|e| e.to_string())?;
+    let target = s
+        .runtime
+        .block_on(
+            s.core
+                .resolve_playback_for_bluray_title(MediaItemId(item_id), playlist_id),
+        )
+        .map_err(|e| e.to_string())?;
+    Ok(to_playback_target_dto(target))
 }
 
 /// 解析本机增强型 `.strm` 快捷方式文件（含 `#KODIPROP:`/`#EXTVLCOPT:` 与自定义头回环代理）。
@@ -4493,6 +4553,8 @@ fn to_bluray_playback_plan_dto(p: fira_core::BlurayPlaybackPlan) -> BlurayPlayba
         playlist_name: p.playlist_name,
         disc_title: p.disc_title,
         native_bd_uri: p.native_bd_uri,
+        playable_uri: p.playable_uri,
+        via_proxy: p.via_proxy,
         segment_urls: p.segment_urls,
         chapters: p.chapters.into_iter().map(to_bluray_chapter_dto).collect(),
         duration_ms: p.duration_ms,
@@ -4891,6 +4953,11 @@ https://live.example.invalid/news/index.m3u8\n";
             .image_url
             .as_deref()
             .is_some_and(|u| u.starts_with("http://127.0.0.1:")));
+
+        // Wave 10: 持久化日志目录 + VLC 风格本机媒体目录自动发现
+        let log_dir = get_log_dir().expect("get_log_dir");
+        assert!(std::path::Path::new(&log_dir).is_dir());
+        let _discovered = discover_local_media_folders().expect("discover_local_media_folders");
 
         let _ = std::fs::remove_dir_all(&base);
     }

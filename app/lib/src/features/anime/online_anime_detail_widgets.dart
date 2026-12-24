@@ -1,12 +1,82 @@
 // Visual helper widgets extracted from `online_anime_detail_page.dart` to keep
 // every feature file concise (<= 850 lines) and modular.
 
+import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 import 'package:material_ui/material_ui.dart';
 
+import '../../l10n/generated/app_localizations.dart';
+import '../../platform/external_url.dart';
 import '../../theme/theme.dart';
 import '../../widgets/tech_badge.dart';
 import 'bangumi_anime_enricher.dart';
 import 'kazumi_rule_service.dart';
+
+/// Prompts the user to open the episode page in an external browser or paste
+/// a sniffed stream URL when automatic extraction fails.
+Future<String?> showKazumiManualStreamFallbackDialog(
+  BuildContext context, {
+  required String pageUrl,
+  String? diagnosticReason,
+}) async {
+  final l10n = AppLocalizations.of(context);
+  final pasteCtrl = TextEditingController();
+  final pasted = await showDialog<String?>(
+    context: context,
+    builder: (ctx) => AlertDialog(
+      title: Text(l10n.animeManualPlayTitle),
+      content: SizedBox(
+        width: 440,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              diagnosticReason != null
+                  ? '$diagnosticReason\n${l10n.animeStreamFailed}'
+                  : l10n.animeStreamFailed,
+              style: Theme.of(ctx).textTheme.bodySmall?.copyWith(
+                color: context.firaColors.onSurfaceVariant,
+              ),
+            ),
+            const SizedBox(height: FiraSpacing.md),
+            OutlinedButton.icon(
+              onPressed: () async {
+                final ok = await openExternalUrl(pageUrl);
+                if (!ok) {
+                  await Clipboard.setData(ClipboardData(text: pageUrl));
+                }
+              },
+              icon: const Icon(Icons.open_in_browser_rounded, size: 18),
+              label: Text(l10n.animeOpenInBrowser),
+            ),
+            const SizedBox(height: FiraSpacing.md),
+            TextField(
+              controller: pasteCtrl,
+              decoration: InputDecoration(
+                labelText: l10n.animePasteStreamUrl,
+                hintText: l10n.animePasteStreamHint,
+                border: const OutlineInputBorder(),
+              ),
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(ctx).pop(),
+          child: Text(l10n.serverCancel),
+        ),
+        FilledButton.icon(
+          onPressed: () => Navigator.of(ctx).pop(pasteCtrl.text.trim()),
+          icon: const Icon(Icons.play_arrow_rounded, size: 18),
+          label: Text(l10n.actionPlay),
+        ),
+      ],
+    ),
+  );
+  pasteCtrl.dispose();
+  return pasted;
+}
 
 class AnimeDetailPosterCover extends StatelessWidget {
   const AnimeDetailPosterCover({super.key, required this.url});

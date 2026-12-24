@@ -12,6 +12,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'kazumi_rule_service.dart';
 
+export 'kazumi_stream_extractor.dart' show ExtractedWebStream, isDirectPlayableMediaUri;
+
 /// MethodChannel shared with `WebViewSniffer.kt` on Android.
 const String kKazumiSnifferChannelName = 'dev.fira.player/sniffer';
 
@@ -384,3 +386,66 @@ final kazumiWebViewSnifferProvider = Provider<KazumiWebViewSniffer>(
     fetcher: ref.read(kazumiEngineProvider).fetcher,
   ),
 );
+
+/// Reusable public helper for VLC-style "Paste URL / Webpage to Play":
+/// - If [pageUrl] is already a direct playable stream (`.m3u8`/`.mp4`/`.mkv`/
+///   `.flv`/`.ts`/`rtsp://`/`rtmp://`), returns it immediately with [headers].
+/// - Otherwise runs HTML/JS/iframe stream extraction (and on Android falls back
+///   to native offscreen `WebViewSniffer`) and returns `{streamUrl, httpHeaders}`
+///   ready for `VideoPlayerPage`. Returns `null` if no stream could be extracted.
+Future<ExtractedWebStream?> extractPlayableUrlFromWebPage(
+  Uri pageUrl, {
+  Map<String, String>? headers,
+  KazumiWebViewSniffer? sniffer,
+  KazumiHttpFetcher? fetcher,
+  Duration timeout = const Duration(seconds: 15),
+}) async {
+  final baseHeaders = <String, String>{
+    'User-Agent':
+        'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
+        '(KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36',
+    if (pageUrl.scheme == 'http' || pageUrl.scheme == 'https')
+      'Referer': '${pageUrl.origin}/',
+    ...?headers,
+  };
+
+  if (isDirectPlayableMediaUri(pageUrl)) {
+    return ExtractedWebStream(
+      streamUrl: pageUrl.toString(),
+      httpHeaders: baseHeaders,
+      wasDirectUrl: true,
+    );
+  }
+
+  final scheme = pageUrl.scheme.toLowerCase();
+  if (scheme != 'http' && scheme != 'https') return null;
+
+  final syntheticRule = KazumiRuleModel(
+    name: pageUrl.host.isNotEmpty ? pageUrl.host : 'WebPage',
+    baseURL: pageUrl.origin,
+    searchURL: pageUrl.toString(),
+    searchList: '//body',
+    searchName: './/title',
+    searchResult: './/a/@href',
+    chapterRoads: '//body',
+    chapterResult: './/a/@href',
+    useWebview: true,
+    adBlocker: true,
+    userAgent: baseHeaders['User-Agent'] ?? '',
+    referer: baseHeaders['Referer'] ?? '${pageUrl.origin}/',
+  );
+
+  final activeSniffer = sniffer ?? KazumiWebViewSniffer(fetcher: fetcher);
+  final result = await activeSniffer.sniff(
+    rule: syntheticRule,
+    pageUrl: pageUrl.toString(),
+    timeout: timeout,
+  );
+  if (!result.isPlayable) return null;
+
+  return ExtractedWebStream(
+    streamUrl: result.streamUrl!,
+    httpHeaders: {...baseHeaders, ...result.httpHeaders},
+    usedNativeWebView: result.usedNativeWebView,
+  );
+}

@@ -35,8 +35,16 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
   bool _onlyFavorites = false;
   _LibrarySort _sort = _LibrarySort.recent;
   bool _enriching = false;
+  List<FiraMediaItem>? _cachedSource;
+  List<FiraMediaItem> _cachedFiltered = const [];
+  String _cachedKey = '';
 
   List<FiraMediaItem> _filterAndSort(List<FiraMediaItem> source) {
+    final key =
+        '${source.length}|$_only4k|$_onlyHdr|$_onlyUnwatched|$_onlyFavorites|${_sort.index}';
+    if (identical(_cachedSource, source) && _cachedKey == key) {
+      return _cachedFiltered;
+    }
     final filtered = source.where((item) {
       if (_only4k && item.resolutionBadge != '4K') return false;
       if (_onlyHdr && (item.hdrBadge == null || item.hdrBadge!.isEmpty)) {
@@ -57,6 +65,9 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
       case _LibrarySort.title:
         filtered.sort((a, b) => a.title.compareTo(b.title));
     }
+    _cachedSource = source;
+    _cachedKey = key;
+    _cachedFiltered = filtered;
     return filtered;
   }
 

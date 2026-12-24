@@ -11,6 +11,7 @@ pub mod discovery;
 pub mod enrich;
 pub mod iptv;
 pub mod kazumi;
+pub mod local_discovery;
 pub mod media_server;
 pub mod network;
 pub mod offline;
@@ -58,6 +59,7 @@ pub use iptv::{
     IptvPlaylistRecord, ParsedM3u, ParsedM3uChannel,
 };
 pub use kazumi::{KazumiPlaybackResolution, KazumiRuleSearchGroup, StoredKazumiRule};
+pub use local_discovery::LocalMediaFolder;
 pub use media_server::{NegotiatedPlaybackStream, StreamDeliveryMode};
 pub use network::{
     evaluate_network_away, order_addresses_for_network, NetworkEnvironment, NetworkStatus,
@@ -592,10 +594,16 @@ impl FiraCore {
         ))
     }
 
+    /// 自动发现当前设备上的常见本地视频目录（VLC 风格零配置发现）。
+    pub fn discover_local_media_folders(&self) -> Vec<LocalMediaFolder> {
+        local_discovery::discover_local_media_folders()
+    }
+
     /// 直接解析已保存媒体源内任意视频文件的播放目标（免扫库即时串流）：
     /// - 本地源直传绝对路径；
     /// - 网络源注册到 `127.0.0.1` 回环 Range 代理，返回 `item_id = MediaItemId(0)` 与
-    ///   `item_uid = "remote:<source_id>:<rel_path>"`。
+    ///   `item_uid = "remote:<source_id>:<rel_path>"`；
+    /// - `.mpls` / `.bdmv` 自动解析为无缝 `.m2ts` / `Concat` 回环流；`.iso` 返回明确提示。
     pub async fn resolve_remote_file_playback(
         &self,
         source_id: SourceId,
@@ -610,6 +618,33 @@ impl FiraCore {
         let vpath = VfsPath::parse(rel_path)
             .filter(|p| !p.is_root())
             .ok_or_else(|| FiraError::invalid("invalid remote file path"))?;
+
+        if bluray::is_disc_iso_path(vpath.as_str()) {
+            return Err(FiraError::unsupported(
+                "Blu-ray/DVD .iso disc images require mounting or extracting the BDMV folder (libbluray is not bundled in this build)",
+            ));
+        }
+        if bluray::is_bdmv_descriptor_path(vpath.as_str()) {
+            let playlist_id = bluray::parse_mpls_playlist_id(vpath.as_str());
+            let plan = self
+                .resolve_bluray_playlist_source(source_id, vpath.as_str(), playlist_id)
+                .await?;
+            return Ok(PlaybackTarget {
+                item_id: MediaItemId(0),
+                item_uid: format!("remote:{}:{}", source_id.0, vpath.as_str()),
+                title: plan
+                    .disc_title
+                    .unwrap_or_else(|| plan.playlist_name.clone()),
+                subtitle: Some(plan.playlist_name),
+                uri: plan.playable_uri,
+                via_proxy: plan.via_proxy,
+                container: "m2ts".to_string(),
+                size_bytes: 0,
+                resume_position_ms: 0,
+                duration_ms: plan.duration_ms,
+                external_subtitles: Vec::new(),
+            });
+        }
 
         let (uri, via_proxy, size_bytes) = if source.config.kind == SourceKind::Local {
             let base = source
@@ -1050,6 +1085,20 @@ impl FiraCore {
             .clone()
             .ok_or_else(|| FiraError::not_found("media item has no file path"))?;
         let source = self.library.get_source(source_id).await?;
+
+        if source.config.kind.is_filesystem() {
+            if bluray::is_disc_iso_path(&rel_path) {
+                return Err(FiraError::unsupported(
+                    "Blu-ray/DVD .iso disc images require mounting or extracting the BDMV folder (libbluray is not bundled in this build)",
+                ));
+            }
+            if bluray::is_bdmv_descriptor_path(&rel_path) {
+                let playlist_id = bluray::parse_mpls_playlist_id(&rel_path);
+                return self
+                    .resolve_playback_for_bluray_title(detail.summary.id, playlist_id)
+                    .await;
+            }
+        }
 
         let (uri, via_proxy, external_subtitles) = if is_media_server(source.config.kind) {
             let base_url = media_server::server_base_url(&source.config)?;

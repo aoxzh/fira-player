@@ -99,11 +99,24 @@ impl BlockLruCache {
 /// 文本字幕自动转码 UTF-8 允许的最大字节数（16 MiB；超过或二进制字幕如 `.sup`/`.sub`/`.idx` 原样透传）。
 const MAX_TRANSCODE_SUBTITLE_BYTES: u64 = 16 * 1024 * 1024;
 
+/// 虚拟拼接流（蓝光多片段 `.m2ts` 无缝播放）的单个片段元数据。
+#[derive(Clone)]
+struct ConcatSegment {
+    path: VfsPath,
+    offset: u64,
+    size: u64,
+}
+
 #[derive(Clone)]
 enum StreamBacking {
     Vfs {
         vfs: Arc<dyn Vfs>,
         path: VfsPath,
+    },
+    /// 按序虚拟拼接多个 VFS 文件（专为蓝光无缝分支多片段 `.m2ts` 设计，对播放器暴露为单一可 Range Seek 的 `video/mp2t` 流）。
+    Concat {
+        vfs: Arc<dyn Vfs>,
+        segments: Arc<[ConcatSegment]>,
     },
     /// 内存静态字节（用于已自动转码为 UTF-8 的非 UTF-8 外挂文本字幕）。
     Memory {
@@ -260,6 +273,57 @@ impl LoopbackStreamProxy {
                 size,
                 content_type,
                 file_name: &file_name,
+            },
+        )
+    }
+
+    /// 为多片段 VFS 视频（如蓝光无缝分支的多个 `BDMV/STREAM/XXXXX.m2ts`）签发单一无缝回环播放地址。
+    ///
+    /// 对下游 `libmpv` 表现为单一连续的 `video/mp2t` 流，完整支持跨片段边界的 RFC 9110 `HEAD` / `GET` / `Range: bytes=A-B`。
+    pub async fn register_concat_video(
+        &self,
+        vfs: Arc<dyn Vfs>,
+        segments: Vec<(VfsPath, Option<u64>)>,
+        file_name: Option<String>,
+    ) -> Result<String> {
+        if segments.is_empty() {
+            return Err(FiraError::invalid(
+                "concat stream requires at least one segment",
+            ));
+        }
+        let mut built = Vec::with_capacity(segments.len());
+        let mut offset = 0u64;
+        for (path, size_hint) in segments {
+            let size = match size_hint {
+                Some(s) if s > 0 => s,
+                _ => vfs.stat(&path).await?.size,
+            };
+            if size == 0 {
+                continue;
+            }
+            built.push(ConcatSegment { path, offset, size });
+            offset = offset.saturating_add(size);
+        }
+        if built.is_empty() || offset == 0 {
+            return Err(FiraError::not_found(
+                "concat stream segments are empty or missing",
+            ));
+        }
+        let name = file_name
+            .filter(|n| !n.trim().is_empty())
+            .unwrap_or_else(|| "bluray_title.m2ts".to_string());
+        let content_type = mime_for_filename(&name);
+        let backing = StreamBacking::Concat {
+            vfs,
+            segments: Arc::from(built),
+        };
+        self.insert_stream(
+            "stream",
+            &TokenSpec {
+                backing,
+                size: offset,
+                content_type,
+                file_name: &name,
             },
         )
     }
@@ -653,6 +717,7 @@ async fn handle_stream(
             token,
             state.block_cache.clone(),
         ),
+        StreamBacking::Concat { vfs, segments } => concat_vfs_body(vfs, segments, start, end),
         StreamBacking::Memory { bytes } => {
             let s = usize::try_from(start).unwrap_or(0).min(bytes.len());
             let e_excl = usize::try_from(end.saturating_add(1))
@@ -760,6 +825,77 @@ fn vfs_body(
                 }
                 Err(err) => {
                     tracing::debug!(target: "fira_core::stream_proxy", error = %err, "vfs chunk read failed");
+                    let _ = tx.send(Err(std::io::Error::other(err.to_string()))).await;
+                    break;
+                }
+            }
+        }
+    });
+
+    let stream = futures_util::stream::unfold(rx, |mut rx| async move {
+        rx.recv().await.map(|item| (item, rx))
+    });
+    Body::from_stream(stream)
+}
+
+fn concat_vfs_body(
+    vfs: Arc<dyn Vfs>,
+    segments: Arc<[ConcatSegment]>,
+    start: u64,
+    end: u64,
+) -> Body {
+    let (tx, rx) = mpsc::channel::<std::result::Result<Bytes, std::io::Error>>(PREFETCH_SLOTS);
+    tokio::spawn(async move {
+        let mut cursor = start;
+        let stop_exclusive = end.saturating_add(1);
+        // 二分定位包含 `start` 的首个片段
+        let mut seg_idx = segments.partition_point(|s| s.offset.saturating_add(s.size) <= cursor);
+
+        while cursor < stop_exclusive && seg_idx < segments.len() {
+            if tx.is_closed() {
+                break;
+            }
+            let seg = &segments[seg_idx];
+            let seg_end = seg.offset.saturating_add(seg.size);
+            if cursor >= seg_end {
+                seg_idx += 1;
+                continue;
+            }
+            let local_start = cursor - seg.offset;
+            let global_next_end = cursor
+                .saturating_add(READ_CHUNK_SIZE)
+                .min(seg_end)
+                .min(stop_exclusive);
+            let local_end = global_next_end - seg.offset;
+
+            let read_res = tokio::select! {
+                biased;
+                _ = tx.closed() => break,
+                res = vfs.read_range(&seg.path, local_start..local_end) => res,
+            };
+            match read_res {
+                Ok(chunk) if chunk.is_empty() => {
+                    // 片段提前 EOF，平滑切到下一片段
+                    cursor = seg_end;
+                    seg_idx += 1;
+                }
+                Ok(chunk) => {
+                    let n = chunk.len() as u64;
+                    if tx.send(Ok(chunk)).await.is_err() {
+                        break;
+                    }
+                    cursor = cursor.saturating_add(n);
+                    if cursor >= seg_end {
+                        seg_idx += 1;
+                    }
+                }
+                Err(err) => {
+                    tracing::debug!(
+                        target: "fira_core::stream_proxy",
+                        segment = %seg.path.as_str(),
+                        error = %err,
+                        "concat vfs segment read failed"
+                    );
                     let _ = tx.send(Err(std::io::Error::other(err.to_string()))).await;
                     break;
                 }
@@ -1759,6 +1895,107 @@ mod tests {
             .await
             .expect("bytes");
         assert_eq!(sup_bytes.as_ref(), raw_sup.as_slice());
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn concat_video_serves_seamless_range_requests_across_clip_boundaries() {
+        let dir = std::env::temp_dir().join(format!(
+            "fira_proxy_concat_{}_{}",
+            std::process::id(),
+            fira_types::now_ms()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("mkdir");
+
+        let clip1 = b"AAAA_CLIP_ONE_1111"; // 18 bytes
+        let clip2 = b"BBBB_CLIP_TWO_222222"; // 20 bytes
+        let clip3 = b"CCCC_CLIP_THREE"; // 15 bytes
+        let mut expected = Vec::new();
+        expected.extend_from_slice(clip1);
+        expected.extend_from_slice(clip2);
+        expected.extend_from_slice(clip3);
+        let total = expected.len();
+
+        std::fs::write(dir.join("00001.m2ts"), clip1).expect("write c1");
+        std::fs::write(dir.join("00002.m2ts"), clip2).expect("write c2");
+        std::fs::write(dir.join("00003.m2ts"), clip3).expect("write c3");
+
+        let vfs: Arc<dyn Vfs> = Arc::new(LocalVfs::new(&dir).expect("vfs"));
+        let proxy = LoopbackStreamProxy::start().await.expect("proxy");
+        let url = proxy
+            .register_concat_video(
+                vfs,
+                vec![
+                    (VfsPath::parse("00001.m2ts").expect("p1"), None),
+                    (VfsPath::parse("00002.m2ts").expect("p2"), None),
+                    (VfsPath::parse("00003.m2ts").expect("p3"), None),
+                ],
+                Some("00800.mpls.m2ts".to_string()),
+            )
+            .await
+            .expect("register concat");
+
+        let client = reqwest::Client::new();
+        // 1. HEAD returns combined length & video/mp2t & Accept-Ranges: bytes
+        let head = client.head(&url).send().await.expect("head");
+        assert_eq!(head.status(), StatusCode::OK);
+        assert_eq!(
+            head.headers()
+                .get(header::CONTENT_TYPE)
+                .and_then(|v| v.to_str().ok()),
+            Some("video/mp2t")
+        );
+        assert_eq!(
+            head.headers()
+                .get(header::CONTENT_LENGTH)
+                .and_then(|v| v.to_str().ok()),
+            Some(total.to_string().as_str())
+        );
+        assert_eq!(
+            head.headers()
+                .get(header::ACCEPT_RANGES)
+                .and_then(|v| v.to_str().ok()),
+            Some("bytes")
+        );
+
+        // 2. Full GET returns exact concatenation
+        let full = client
+            .get(&url)
+            .send()
+            .await
+            .expect("get full")
+            .bytes()
+            .await
+            .expect("bytes");
+        assert_eq!(full.as_ref(), expected.as_slice());
+
+        // 3. Cross-boundary Range spanning end of clip1 + all of clip2 + start of clip3
+        let part = client
+            .get(&url)
+            .header(header::RANGE, "bytes=14-42")
+            .send()
+            .await
+            .expect("range cross");
+        assert_eq!(part.status(), StatusCode::PARTIAL_CONTENT);
+        assert_eq!(
+            part.headers()
+                .get(header::CONTENT_RANGE)
+                .and_then(|v| v.to_str().ok()),
+            Some(format!("bytes 14-42/{total}").as_str())
+        );
+        let slice = part.bytes().await.expect("slice");
+        assert_eq!(slice.as_ref(), &expected[14..=42]);
+
+        // 4. Out-of-bounds Range returns 416
+        let oob = client
+            .get(&url)
+            .header(header::RANGE, "bytes=999-1200")
+            .send()
+            .await
+            .expect("oob");
+        assert_eq!(oob.status(), StatusCode::RANGE_NOT_SATISFIABLE);
 
         let _ = std::fs::remove_dir_all(&dir);
     }

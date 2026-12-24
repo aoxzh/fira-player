@@ -5,6 +5,7 @@
 import 'dart:convert';
 
 import 'kazumi_models.dart';
+import 'kazumi_stream_extractor.dart';
 import 'kazumi_xpath.dart';
 
 /// HTTP fetcher supporting GET/POST plus optional raw request body (JSON or form).
@@ -135,12 +136,15 @@ Future<String> executeKazumiApiRequest({
   required Map<String, String> vars,
   required KazumiApiHttpFetcher fetcher,
 }) async {
-  final rawUrl = _substitutePlaceholders(
+  final String rawUrl = _substitutePlaceholders(
     requestSpec['url']?.toString() ?? '',
     vars,
     encodeForUrl: true,
   ).toString();
-  final resolvedUrl = resolveKazumiUrl(rule.baseURL, rawUrl);
+  final resolvedUrl = resolveKazumiUrl(
+    normalizeKazumiBaseUrl(rule.baseURL),
+    rawUrl,
+  );
   var uri = Uri.parse(resolvedUrl);
 
   final queryRaw = requestSpec['query'];
@@ -215,17 +219,24 @@ List<KazumiSearchItem> parseKazumiApiSearchResponse({
   final sourceTemplate = config['sourceTemplate']?.toString().trim() ?? '';
 
   final items = evaluateKazumiJsonPath(decoded, listPath);
+  final effectiveItems = items.isNotEmpty
+      ? items
+      : (decoded is List
+            ? decoded
+            : (decoded is Map && decoded['data'] is List
+                  ? decoded['data'] as List
+                  : const <dynamic>[]));
   final out = <KazumiSearchItem>[];
   final seen = <String>{};
 
-  for (final item in items) {
+  for (final item in effectiveItems) {
     final title = evaluateKazumiJsonPathFirstString(item, namePath);
     final rawSource = evaluateKazumiJsonPathFirstString(item, sourcePath);
     if (title == null || rawSource == null) continue;
 
     final detailUrl = sourceTemplate.isNotEmpty
         ? resolveKazumiUrl(
-            rule.baseURL,
+            normalizeKazumiBaseUrl(rule.baseURL),
             sourceTemplate.replaceAll('@source', Uri.encodeComponent(rawSource)),
           )
         : rawSource;
@@ -241,7 +252,10 @@ List<KazumiSearchItem> parseKazumiApiSearchResponse({
     ]) {
       final rawCover = evaluateKazumiJsonPathFirstString(item, candidatePath);
       if (rawCover != null) {
-        final resolved = resolveKazumiUrl(rule.baseURL, rawCover);
+        final resolved = resolveKazumiUrl(
+          normalizeKazumiBaseUrl(rule.baseURL),
+          rawCover,
+        );
         if (isValidKazumiHttpUrl(resolved)) {
           coverUrl = resolved;
           break;
@@ -408,5 +422,25 @@ List<KazumiRoad> parseKazumiApiChapterResponse({
       roads.add(KazumiRoad(name: roadName, episodes: episodes));
     }
   }
+  if (roads.length > 1) {
+    // Prefer direct-stream roads (e.g. MacCMS `lzm3u8` road with direct `.m3u8`/`.mp4`
+    // URLs over web `/share/` wrapper roads that often 404 or need JS sniffing).
+    roads.sort((a, b) {
+      final aDirect = _roadDirectStreamScore(a);
+      final bDirect = _roadDirectStreamScore(b);
+      return bDirect.compareTo(aDirect);
+    });
+  }
   return roads;
+}
+
+int _roadDirectStreamScore(KazumiRoad road) {
+  if (road.episodes.isEmpty) return 0;
+  var score = 0;
+  final lowerName = road.name.toLowerCase();
+  if (lowerName.contains('m3u8') || lowerName.contains('mp4')) score += 2;
+  final firstUrl = road.episodes.first.url;
+  final uri = Uri.tryParse(firstUrl);
+  if (uri != null && isDirectPlayableMediaUri(uri)) score += 10;
+  return score;
 }

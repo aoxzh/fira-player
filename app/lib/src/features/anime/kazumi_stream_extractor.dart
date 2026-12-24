@@ -1,13 +1,125 @@
-// Clean-room MPL-2.0 direct video stream extractor for Kazumi episode HTML
-// (`var player_aaaa` with encrypt=0/1/2, `<video>/<source>`, escaped/encoded
-// `.m3u8`/`.mp4`/`.flv`/`.mkv` URLs).
+// Clean-room MPL-2.0 direct video stream extractor for Kazumi episode pages
+// AND VLC-style "Paste URL / Webpage to Play":
+// - Direct media URLs (.m3u8/.mp4/.mkv/.flv/.ts/.mpd/.webm, rtsp://, rtmp://)
+// - MacCMS `var player_aaaa` / `player_data` / `player_config` (encrypt 0/1/2 + hex)
+// - DPlayer / ArtPlayer / Aliplayer / Plyr / Clappr / JWPlayer JS configs
+// - `<video>` / `<source>` elements, escaped/percent-encoded/base64 URLs
+// - Structured error classification so UI shows exact upstream vs WebView causes.
 
 import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter/foundation.dart' show immutable;
 
 import 'kazumi_models.dart';
 import 'kazumi_xpath.dart';
 
-/// Extracts candidate direct media URLs (`.m3u8` / `.mp4` / `<video src>`) from HTML.
+/// Structured diagnostic category for Kazumi rule / stream resolution outcomes.
+enum KazumiResolveFailureKind {
+  timeout,
+  cloudflareOrBlocked,
+  needsWebViewSniff,
+  networkError,
+  parseError,
+}
+
+/// Diagnoses an error or failed resolution into an honest user-facing reason.
+KazumiResolveFailureKind classifyKazumiFailure(Object? error, {bool needsWebView = false}) {
+  if (error == null) {
+    return needsWebView
+        ? KazumiResolveFailureKind.needsWebViewSniff
+        : KazumiResolveFailureKind.parseError;
+  }
+  final msg = error.toString().toLowerCase();
+  if (msg.contains('timeout') || msg.contains('timed out')) {
+    return KazumiResolveFailureKind.timeout;
+  }
+  if (msg.contains('403') ||
+      msg.contains('429') ||
+      msg.contains('503') ||
+      msg.contains('cloudflare') ||
+      msg.contains('cf-ray') ||
+      msg.contains('captcha')) {
+    return KazumiResolveFailureKind.cloudflareOrBlocked;
+  }
+  if (msg.contains('socket') ||
+      msg.contains('handshake') ||
+      msg.contains('failed host lookup') ||
+      msg.contains('connection') ||
+      msg.contains('http 5') ||
+      msg.contains('http 404')) {
+    return KazumiResolveFailureKind.networkError;
+  }
+  if (needsWebView || msg.contains('no_stream_found')) {
+    return KazumiResolveFailureKind.needsWebViewSniff;
+  }
+  return KazumiResolveFailureKind.parseError;
+}
+
+/// Human-readable Chinese/English status tag for Kazumi rule & stream errors.
+String formatKazumiFailureLabel(
+  KazumiResolveFailureKind kind, {
+  required bool isZh,
+}) => switch (kind) {
+  KazumiResolveFailureKind.timeout =>
+    isZh ? '源站连接超时 (HTTP timeout)' : 'Source timed out (HTTP timeout)',
+  KazumiResolveFailureKind.cloudflareOrBlocked =>
+    isZh ? '源站 403 / 需 Cloudflare 反爬验证' : 'Source 403 / anti-bot challenge',
+  KazumiResolveFailureKind.needsWebViewSniff => isZh
+      ? (Platform.isAndroid
+            ? '未找到直链 (WebView 嗅探超时)'
+            : '需 Android WebView 嗅探（桌面暂不支持该 JS 加密播放器，可点击换源或浏览器打开）')
+      : (Platform.isAndroid
+            ? 'No direct stream (WebView sniff timed out)'
+            : 'Requires Android WebView sniffing (try another source or open in browser)'),
+  KazumiResolveFailureKind.networkError =>
+    isZh ? '源站无法连接或已失效' : 'Source unreachable or offline',
+  KazumiResolveFailureKind.parseError =>
+    isZh ? '规则解析失败' : 'Rule parse failed',
+};
+
+/// Returns true when [uri] points directly to a playable media stream rather
+/// than an HTML webpage (used by VLC-style "Paste URL to Play" & API rules).
+bool isDirectPlayableMediaUri(Uri uri) {
+  final scheme = uri.scheme.toLowerCase();
+  if (scheme == 'rtmp' ||
+      scheme == 'rtmps' ||
+      scheme == 'rtsp' ||
+      scheme == 'rtsps' ||
+      scheme == 'udp' ||
+      scheme == 'rtp' ||
+      scheme == 'mms' ||
+      scheme == 'file') {
+    return true;
+  }
+  if (scheme != 'http' && scheme != 'https') return false;
+  final path = uri.path.toLowerCase();
+  if (RegExp(r'\.(m3u8|mp4|mkv|flv|ts|mpd|webm|mov|avi|m4v|m2ts)$')
+      .hasMatch(path)) {
+    return true;
+  }
+  final full = uri.toString().toLowerCase();
+  return RegExp(r'\.(m3u8|mp4|mkv|flv|mpd|webm)(\?|#|$)').hasMatch(full);
+}
+
+/// Result returned by [extractPlayableUrlFromWebPage].
+@immutable
+class ExtractedWebStream {
+  const ExtractedWebStream({
+    required this.streamUrl,
+    required this.httpHeaders,
+    this.wasDirectUrl = false,
+    this.usedNativeWebView = false,
+  });
+
+  final String streamUrl;
+  final Map<String, String> httpHeaders;
+  final bool wasDirectUrl;
+  final bool usedNativeWebView;
+}
+
+/// Extracts candidate direct media URLs (`.m3u8` / `.mp4` / `.flv` / `.mkv` /
+/// `<video src>` / MacCMS `player_aaaa` / DPlayer / ArtPlayer / Aliplayer) from HTML.
 KazumiResolvedStream extractDirectVideoStreamFromHtml({
   required String html,
   required String pageUrl,
@@ -15,7 +127,7 @@ KazumiResolvedStream extractDirectVideoStreamFromHtml({
 }) {
   final doc = parseKazumiHtml(html);
 
-  // 1) Decode common JS player config blocks (e.g. `var player_aaaa = {...}`).
+  // 1) Decode MacCMS / anime JS player config blocks (`var player_aaaa = {...}`).
   final playerConfigUrl = _extractJsPlayerConfigUrl(html, pageUrl);
   if (playerConfigUrl != null) {
     return KazumiResolvedStream(
@@ -43,25 +155,30 @@ KazumiResolvedStream extractDirectVideoStreamFromHtml({
     }
   }
 
-  // 3) JSON / JS `url: "https://...m3u8"` or escaped `https:\/\/...m3u8`.
+  // 3) DPlayer / ArtPlayer / Aliplayer / Plyr / Clappr / JWPlayer JS assignments
+  //    e.g. `new Artplayer({ url: '...' })`, `video: { url: '...' }`,
+  //    `source: '...'`, `var vid = '...'`, `playUrl = '...'`, `file: '...'`.
   final normalized = html.replaceAll(r'\/', '/');
-  final jsUrlMatch = RegExp(
-    r'''["']?url["']?\s*[:=]\s*["'](https?://[^\s"'<>\\]+?(?:\.(?:m3u8|mp4|flv|mkv|webm)|/hls/|/m3u8)[^\s"'<>\\]*)["']''',
+  final playerKeyMatch = RegExp(
+    r'''(?:["']?(?:url|source|playurl|play_url|video_url|vid|file|src|m3u8)["']?\s*[:=]\s*["'])([^"'<>\s]{8,1200})["']''',
     caseSensitive: false,
-  ).firstMatch(normalized);
-  if (jsUrlMatch != null) {
-    final raw = decodeHtmlEntities(jsUrlMatch.group(1)!);
-    if (isValidKazumiHttpUrl(raw)) {
-      return KazumiResolvedStream(
-        streamUrl: raw,
-        pageUrl: pageUrl,
-        httpHeaders: headers,
-      );
+  );
+  for (final m in playerKeyMatch.allMatches(normalized)) {
+    final raw = decodeHtmlEntities(m.group(1)!.trim());
+    for (final candidate in _decodeObfuscatedCandidates(raw, pageUrl)) {
+      if (_looksLikeStreamUrl(candidate)) {
+        return KazumiResolvedStream(
+          streamUrl: candidate,
+          pageUrl: pageUrl,
+          httpHeaders: headers,
+        );
+      }
     }
   }
 
+  // 4) Raw absolute media URL anywhere in script/HTML.
   final mediaMatch = RegExp(
-    r'''https?://[^\s"'<>\\]+?\.(?:m3u8|mp4|flv|mkv)(?:\?[^\s"'<>\\]*)?''',
+    r'''https?://[^\s"'<>\\]+?\.(?:m3u8|mp4|flv|mkv|mpd)(?:\?[^\s"'<>\\]*)?''',
     caseSensitive: false,
   ).firstMatch(normalized);
   if (mediaMatch != null) {
@@ -75,19 +192,22 @@ KazumiResolvedStream extractDirectVideoStreamFromHtml({
     }
   }
 
+  // 5) Percent-encoded stream URL in query/JS parameters.
   final encodedMatch = RegExp(
-    r'https?%3A%2F%2F[^\s"&<>]+?\.m3u8(?:%3F[^\s"&<>]*)?',
+    r'https?%3A%2F%2F[^\s"&<>]+?\.(?:m3u8|mp4)(?:%3F[^\s"&<>]*)?',
     caseSensitive: false,
   ).firstMatch(normalized);
   if (encodedMatch != null) {
-    final decoded = Uri.decodeComponent(encodedMatch.group(0)!);
-    if (isValidKazumiHttpUrl(decoded)) {
-      return KazumiResolvedStream(
-        streamUrl: decoded,
-        pageUrl: pageUrl,
-        httpHeaders: headers,
-      );
-    }
+    try {
+      final decoded = Uri.decodeComponent(encodedMatch.group(0)!);
+      if (isValidKazumiHttpUrl(decoded)) {
+        return KazumiResolvedStream(
+          streamUrl: decoded,
+          pageUrl: pageUrl,
+          httpHeaders: headers,
+        );
+      }
+    } catch (_) {}
   }
 
   return KazumiResolvedStream(
@@ -95,6 +215,50 @@ KazumiResolvedStream extractDirectVideoStreamFromHtml({
     httpHeaders: headers,
     needsWebviewSniff: true,
   );
+}
+
+bool _looksLikeStreamUrl(String url) {
+  if (!isValidKazumiHttpUrl(url)) return false;
+  final lower = url.toLowerCase();
+  if (RegExp(r'\.(js|css|png|jpg|jpeg|gif|webp|svg|ico|woff2?|html?)(\?|$|#)')
+      .hasMatch(lower)) {
+    return false;
+  }
+  return RegExp(r'\.(m3u8|mp4|flv|mkv|mpd|webm)(\?|$|#)').hasMatch(lower) ||
+      lower.contains('/hls/') ||
+      lower.contains('/m3u8');
+}
+
+/// Decodes raw, percent-encoded, `\xHH` hex-escaped, or Base64-encoded URLs.
+Iterable<String> _decodeObfuscatedCandidates(String raw, String pageUrl) sync* {
+  if (raw.isEmpty) return;
+  final hexDecoded = raw.contains(r'\x')
+      ? raw.replaceAllMapped(
+          RegExp(r'\\x([0-9a-fA-F]{2})'),
+          (m) => String.fromCharCode(int.parse(m.group(1)!, radix: 16)),
+        )
+      : raw;
+  yield resolveKazumiUrl(pageUrl, hexDecoded);
+
+  if (hexDecoded.contains('%')) {
+    try {
+      yield resolveKazumiUrl(pageUrl, Uri.decodeComponent(hexDecoded));
+    } catch (_) {}
+  }
+
+  if (RegExp(r'^[A-Za-z0-9+/_=-]{16,}$').hasMatch(hexDecoded)) {
+    try {
+      final std = hexDecoded.replaceAll('-', '+').replaceAll('_', '/');
+      final decoded = utf8
+          .decode(base64Decode(base64.normalize(std)), allowMalformed: true)
+          .trim();
+      if (decoded.startsWith('http://') || decoded.startsWith('https://')) {
+        yield decoded;
+      } else if (decoded.contains('%')) {
+        yield Uri.decodeComponent(decoded);
+      }
+    } catch (_) {}
+  }
 }
 
 /// Decodes common CMS/anime JS player config blocks such as
@@ -134,7 +298,7 @@ String? _extractJsPlayerConfigUrl(String html, String pageUrl) {
     final candidate = _decodePlayerConfigUrl(rawUrl.trim(), encrypt);
     if (candidate == null) continue;
     final resolved = resolveKazumiUrl(pageUrl, candidate);
-    if (isValidKazumiHttpUrl(resolved)) {
+    if (isValidKazumiHttpUrl(resolved) && _looksLikeStreamUrl(resolved)) {
       return resolved;
     }
   }
@@ -168,4 +332,31 @@ String? _decodePlayerConfigUrl(String rawUrl, int encrypt) {
   }
   candidate = decodeHtmlEntities(candidate.trim());
   return candidate.isEmpty ? null : candidate;
+}
+
+/// Checks whether an HTML response looks like a Cloudflare / anti-bot wall.
+bool isLikelyCloudflareOrBotWall(String html) {
+  final lower = html.toLowerCase();
+  return lower.contains('cf-browser-verification') ||
+      lower.contains('just a moment...') ||
+      lower.contains('challenge-platform') ||
+      lower.contains('checking your browser before accessing');
+}
+
+/// Normalizes a [KazumiRuleModel.baseURL] safely (handles missing trailing slash).
+String normalizeKazumiBaseUrl(String baseUrl) {
+  final trimmed = baseUrl.trim();
+  if (trimmed.isEmpty) return trimmed;
+  return trimmed.endsWith('/') ? trimmed : '$trimmed/';
+}
+
+/// Extracts an HTTP status code from [HttpException] messages if present.
+int? parseHttpStatusFromError(Object error) {
+  if (error is HttpException) {
+    final m = RegExp(r'\b([45]\d{2})\b').firstMatch(error.message);
+    if (m != null) return int.tryParse(m.group(1)!);
+  }
+  final m = RegExp(r'\bHTTP\s+([45]\d{2})\b', caseSensitive: false)
+      .firstMatch(error.toString());
+  return m != null ? int.tryParse(m.group(1)!) : null;
 }

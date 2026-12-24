@@ -8,15 +8,35 @@ import '../player/player_engine.dart';
 import '../player/player_settings_sheet.dart';
 
 /// 播放引擎与画质设置卡片（持久化至 SQLite `setting` 表，实时生效）。
-class PlaybackEngineSettingsCard extends ConsumerWidget {
+class PlaybackEngineSettingsCard extends ConsumerStatefulWidget {
   const PlaybackEngineSettingsCard({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<PlaybackEngineSettingsCard> createState() =>
+      _PlaybackEngineSettingsCardState();
+}
+
+class _PlaybackEngineSettingsCardState
+    extends ConsumerState<PlaybackEngineSettingsCard> {
+  final TextEditingController _mpvConfCtrl = TextEditingController();
+  bool _syncedConf = false;
+
+  @override
+  void dispose() {
+    _mpvConfCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final isZh = Localizations.localeOf(context).languageCode.startsWith('zh');
     final colors = context.firaColors;
     final settings = ref.watch(playerEngineSettingsProvider);
     final notifier = ref.read(playerEngineSettingsProvider.notifier);
+    if (!_syncedConf && _mpvConfCtrl.text != settings.customMpvConf) {
+      _mpvConfCtrl.text = settings.customMpvConf;
+      _syncedConf = true;
+    }
 
     return Card(
       child: Padding(
@@ -176,6 +196,101 @@ class PlaybackEngineSettingsCard extends ConsumerWidget {
               value: settings.audioPassthrough,
               onChanged: (v) =>
                   notifier.update(settings.copyWith(audioPassthrough: v)),
+            ),
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: Text(isZh ? '去色带滤镜 (Deband)' : 'Deband Filter'),
+              subtitle: Text(
+                isZh
+                    ? '平滑低码率番剧暗部色阶断层（轻度增加 GPU 负载）'
+                    : 'Smooth color banding in dark scenes',
+              ),
+              value: settings.deband,
+              onChanged: (v) => notifier.update(settings.copyWith(deband: v)),
+            ),
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: Text(
+                isZh ? '音频响度均衡 (Loudnorm)' : 'Audio Loudnorm (EBU R128)',
+              ),
+              subtitle: Text(
+                isZh
+                    ? '自动平衡不同片源音量差异，防止爆炸声过响或人声过小'
+                    : 'Normalize perceived loudness across movies and episodes',
+              ),
+              value: settings.audioLoudnorm,
+              onChanged: (v) =>
+                  notifier.update(settings.copyWith(audioLoudnorm: v)),
+            ),
+            const SizedBox(height: FiraSpacing.sm),
+            Text(
+              isZh ? '去隔行扫描 (Deinterlace)' : 'Deinterlace',
+              style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                color: colors.onSurfaceVariant,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+            const SizedBox(height: FiraSpacing.xs),
+            Wrap(
+              spacing: FiraSpacing.xs,
+              runSpacing: FiraSpacing.xs,
+              children: [
+                for (final mode in FiraDeinterlaceMode.values)
+                  ChoiceChip(
+                    label: Text(deinterlaceLabel(mode, isZh)),
+                    selected: settings.deinterlaceMode == mode,
+                    onSelected: (_) => notifier.update(
+                      settings.copyWith(deinterlaceMode: mode),
+                    ),
+                  ),
+              ],
+            ),
+            const SizedBox(height: FiraSpacing.md),
+            Text(
+              isZh
+                  ? '自定义 mpv.conf 原始参数（每行一条 key=value）'
+                  : 'Custom mpv.conf overrides (one key=value per line)',
+              style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                color: colors.onSurfaceVariant,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+            const SizedBox(height: FiraSpacing.xs),
+            TextField(
+              key: const Key('settings_custom_mpv_conf_input'),
+              controller: _mpvConfCtrl,
+              maxLines: 4,
+              minLines: 2,
+              style: const TextStyle(fontFamily: 'monospace', fontSize: 12.5),
+              decoration: InputDecoration(
+                hintText: '# e.g.\nsub-auto=all\naudio-channels=stereo',
+                border: const OutlineInputBorder(),
+                isDense: true,
+              ),
+            ),
+            const SizedBox(height: FiraSpacing.xs),
+            Align(
+              alignment: Alignment.centerRight,
+              child: FilledButton.tonalIcon(
+                key: const Key('settings_custom_mpv_conf_save_btn'),
+                onPressed: () {
+                  final parsed = parseCustomMpvConf(_mpvConfCtrl.text);
+                  notifier.update(
+                    settings.copyWith(customMpvConf: _mpvConfCtrl.text),
+                  );
+                  ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+                    SnackBar(
+                      content: Text(
+                        isZh
+                            ? '已保存自定义 mpv.conf（有效项 ${parsed.length} 条）'
+                            : 'Saved custom mpv.conf (${parsed.length} valid entries)',
+                      ),
+                    ),
+                  );
+                },
+                icon: const Icon(Icons.save_outlined, size: 16),
+                label: Text(isZh ? '应用 mpv.conf' : 'Apply mpv.conf'),
+              ),
             ),
           ],
         ),

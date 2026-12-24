@@ -35,8 +35,8 @@ void main() {
         isLinux: false,
       );
 
-      // Zero-copy D3D11 hardware decode on Windows
-      expect(winProps['hwdec'], 'd3d11va');
+      // Zero-copy D3D11 hardware decode with safe fallback on Windows
+      expect(winProps['hwdec'], 'd3d11va,auto-safe');
       expect(winProps['hwdec-codecs'], 'all');
 
       // Explicit A/V sync & smooth frame pacing

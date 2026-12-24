@@ -108,6 +108,27 @@ BlurayDiscMenuData buildBlurayDiscMenuFromDto(
   );
 }
 
+/// Picks the most reliable playback URI from a [rust_api.BlurayPlaybackPlanDto].
+///
+/// Always prefers `plan.playableUri` (direct `.m2ts` or loopback `Concat` proxy
+/// URL) and `plan.segmentUrls` over `bd://` (`nativeBdUri`), because prebuilt
+/// `media_kit` `libmpv` binaries on Windows/Android typically lack `libbluray`.
+String selectBlurayPlaybackUri(
+  rust_api.BlurayPlaybackPlanDto plan,
+  String discRoot,
+) {
+  final primary = plan.playableUri.trim();
+  if (primary.isNotEmpty) return primary;
+  for (final seg in plan.segmentUrls) {
+    final clean = seg.trim();
+    if (clean.isNotEmpty) return clean;
+  }
+  if (plan.nativeBdUri != null && plan.nativeBdUri!.trim().isNotEmpty) {
+    return plan.nativeBdUri!.trim();
+  }
+  return 'bd://$discRoot';
+}
+
 /// Inspects a local Blu-ray folder and opens [VideoPlayerPage] with Disc Menu.
 Future<bool> openLocalBlurayFolder(
   BuildContext context,
@@ -141,11 +162,7 @@ Future<bool> openLocalBlurayFolder(
       dirPath: discRoot,
       playlistId: mainId,
     );
-    final uri = (plan.nativeBdUri != null && plan.nativeBdUri!.isNotEmpty)
-        ? plan.nativeBdUri!
-        : (plan.segmentUrls.isNotEmpty
-              ? plan.segmentUrls.first
-              : 'bd://$discRoot');
+    final uri = selectBlurayPlaybackUri(plan, discRoot);
     final menuData = buildBlurayDiscMenuFromDto(
       dto,
       fallbackTitle: fallbackTitle,
@@ -153,11 +170,11 @@ Future<bool> openLocalBlurayFolder(
     );
     final target = FiraPlaybackTarget(
       itemId: 0,
-      itemUid: 'bdmv:${discRoot.hashCode}',
+      itemUid: 'bdmv:${discRoot.hashCode}:$mainId',
       title: menuData.discTitle,
       subtitle: plan.playlistName,
       uri: uri,
-      viaProxy: false,
+      viaProxy: plan.viaProxy || uri.startsWith('http://127.0.0.1'),
       container: 'bdmv',
       sizeBytes: 0,
       resumePositionMs: 0,
@@ -166,7 +183,29 @@ Future<bool> openLocalBlurayFolder(
     if (!context.mounted) return false;
     await Navigator.of(context).push(
       MaterialPageRoute<void>(
-        builder: (_) => VideoPlayerPage(target: target, blurayMenu: menuData),
+        builder: (_) => VideoPlayerPage(
+          target: target,
+          blurayMenu: menuData,
+          onResolveBlurayPlaylist: (playlist) async {
+            final nextPlan = await rust_api.resolveBlurayPlaylistLocal(
+              dirPath: discRoot,
+              playlistId: playlist.playlistId,
+            );
+            final nextUri = selectBlurayPlaybackUri(nextPlan, discRoot);
+            return FiraPlaybackTarget(
+              itemId: 0,
+              itemUid: 'bdmv:${discRoot.hashCode}:${playlist.playlistId}',
+              title: menuData.discTitle,
+              subtitle: nextPlan.playlistName,
+              uri: nextUri,
+              viaProxy: nextPlan.viaProxy || nextUri.startsWith('http://127.0.0.1'),
+              container: 'bdmv',
+              sizeBytes: 0,
+              resumePositionMs: 0,
+              durationMs: nextPlan.durationMs.toInt(),
+            );
+          },
+        ),
       ),
     );
     return true;

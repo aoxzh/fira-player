@@ -1,12 +1,16 @@
 package dev.fira.fira_player
 
+import android.Manifest
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import android.view.Display
+import androidx.core.app.ActivityCompat
+import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
@@ -17,9 +21,12 @@ class MainActivity : FlutterActivity() {
     companion object {
         private const val UPDATER_CHANNEL = "dev.fira.player/updater"
         private const val SNIFFER_CHANNEL = "dev.fira.player/sniffer"
+        private const val STORAGE_CHANNEL = "dev.fira.player/storage"
+        private const val MEDIA_PERMISSION_REQ_CODE = 9410
     }
 
     private var webViewSniffer: WebViewSniffer? = null
+    private var pendingStoragePermissionResult: MethodChannel.Result? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         // Register JavaVM and applicationContext for Rust JNI (CredentialCipher & ndk-context)
@@ -182,9 +189,56 @@ class MainActivity : FlutterActivity() {
                 else -> result.notImplemented()
             }
         }
+
+        MethodChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
+            STORAGE_CHANNEL,
+        ).setMethodCallHandler { call, result ->
+            when (call.method) {
+                "requestMediaPermission" -> {
+                    val perm = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                        Manifest.permission.READ_MEDIA_VIDEO
+                    } else {
+                        Manifest.permission.READ_EXTERNAL_STORAGE
+                    }
+                    if (ContextCompat.checkSelfPermission(this, perm) ==
+                        PackageManager.PERMISSION_GRANTED
+                    ) {
+                        result.success(true)
+                    } else {
+                        pendingStoragePermissionResult?.success(false)
+                        pendingStoragePermissionResult = result
+                        ActivityCompat.requestPermissions(
+                            this,
+                            arrayOf(perm),
+                            MEDIA_PERMISSION_REQ_CODE,
+                        )
+                    }
+                }
+
+                else -> result.notImplemented()
+            }
+        }
+    }
+
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray,
+    ) {
+        if (requestCode == MEDIA_PERMISSION_REQ_CODE) {
+            val granted = grantResults.isNotEmpty() &&
+                grantResults[0] == PackageManager.PERMISSION_GRANTED
+            pendingStoragePermissionResult?.success(granted)
+            pendingStoragePermissionResult = null
+            return
+        }
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
     }
 
     override fun onDestroy() {
+        pendingStoragePermissionResult?.success(false)
+        pendingStoragePermissionResult = null
         webViewSniffer?.cancel()
         webViewSniffer = null
         super.onDestroy()

@@ -12,6 +12,8 @@ import '../../widgets/fira_mascot.dart';
 import '../library/media_detail_page.dart';
 import '../library/poster_card.dart';
 import '../player/video_player_page.dart';
+import '../sources/local_media_scanner.dart';
+import '../sources/open_url_dialog.dart';
 import 'home_hero_banner.dart';
 
 class HomePage extends ConsumerWidget {
@@ -206,6 +208,18 @@ class HomePage extends ConsumerWidget {
               icon: const Icon(Icons.video_file_outlined, size: 18),
               label: Text(l10n.actionOpenLocalFile),
             ),
+            OutlinedButton.icon(
+              key: const Key('home_open_url_btn'),
+              onPressed: () => showOpenUrlPlaybackDialog(context),
+              icon: const Icon(Icons.link_rounded, size: 18),
+              label: Text(zh ? '粘贴链接播放' : 'Open URL'),
+            ),
+            OutlinedButton.icon(
+              key: const Key('home_auto_scan_btn'),
+              onPressed: () => showAutoLocalScanDialog(context, ref),
+              icon: const Icon(Icons.radar_rounded, size: 18),
+              label: Text(zh ? '一键扫描本机视频' : 'Auto-Scan Videos'),
+            ),
           ],
         ),
       );
@@ -225,16 +239,33 @@ class HomePage extends ConsumerWidget {
             fullBleed: true,
             onPlay: (item) => _playItem(context, ref, item),
             onOpenDetail: (item) => _openDetail(context, ref, item),
-            trailingTopAction: OutlinedButton.icon(
-              style: OutlinedButton.styleFrom(
-                backgroundColor: colors.glassSurface,
-                foregroundColor: FiraPalette.cinemaWhiteButton,
-                side: BorderSide(color: colors.hairlineBorder),
-                visualDensity: VisualDensity.compact,
-              ),
-              onPressed: () => _openLocalVideo(context),
-              icon: const Icon(Icons.folder_open_rounded, size: 16),
-              label: Text(l10n.actionOpenLocalFile),
+            trailingTopAction: Wrap(
+              spacing: FiraSpacing.xs,
+              children: [
+                OutlinedButton.icon(
+                  key: const Key('home_hero_open_url_btn'),
+                  style: OutlinedButton.styleFrom(
+                    backgroundColor: colors.glassSurface,
+                    foregroundColor: FiraPalette.cinemaWhiteButton,
+                    side: BorderSide(color: colors.hairlineBorder),
+                    visualDensity: VisualDensity.compact,
+                  ),
+                  onPressed: () => showOpenUrlPlaybackDialog(context),
+                  icon: const Icon(Icons.link_rounded, size: 16),
+                  label: Text(zh ? '打开链接' : 'Open URL'),
+                ),
+                OutlinedButton.icon(
+                  style: OutlinedButton.styleFrom(
+                    backgroundColor: colors.glassSurface,
+                    foregroundColor: FiraPalette.cinemaWhiteButton,
+                    side: BorderSide(color: colors.hairlineBorder),
+                    visualDensity: VisualDensity.compact,
+                  ),
+                  onPressed: () => _openLocalVideo(context),
+                  icon: const Icon(Icons.folder_open_rounded, size: 16),
+                  label: Text(l10n.actionOpenLocalFile),
+                ),
+              ],
             ),
           ),
         ),

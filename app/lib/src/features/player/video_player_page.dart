@@ -9,6 +9,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 
+import '../../bridge/app_diagnostic_log.dart';
 import '../../bridge/fira_core_service.dart';
 import '../../l10n/generated/app_localizations.dart';
 import '../../platform/wakelock.dart';
@@ -17,6 +18,7 @@ import '../cast/connect_runtime.dart';
 import 'anime4k_shaders.dart';
 import 'bluray_menu_overlay.dart';
 import 'danmaku_engine.dart';
+import 'live_thumbnail_preview.dart';
 import 'player_engine.dart';
 import 'player_features.dart';
 import 'player_pro_controls.dart';
@@ -37,6 +39,7 @@ class VideoPlayerPage extends ConsumerStatefulWidget {
     this.queue,
     this.httpHeaders,
     this.blurayMenu,
+    this.onResolveBlurayPlaylist,
     this.onResolveQueueEpisode,
     this.routes = const [],
     this.initialRouteIndex = 0,
@@ -53,6 +56,8 @@ class VideoPlayerPage extends ConsumerStatefulWidget {
   final FiraPlaybackQueue? queue;
   final Map<String, String>? httpHeaders;
   final BlurayDiscMenuData? blurayMenu;
+  final Future<FiraPlaybackTarget?> Function(BlurayPlaylistItem playlist)?
+  onResolveBlurayPlaylist;
   final Future<(FiraPlaybackTarget, Map<String, String>?)?> Function(int nextIndex)?
   onResolveQueueEpisode;
   final List<PlayerRouteOption> routes;
@@ -80,6 +85,8 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage> {
   late final LibraryRefreshTickNotifier _refreshTickNotifier;
   late final Listenable _timelineListenable;
   late final DesktopFullscreenController _fullscreen;
+  late final LiveThumbnailPreviewController _liveThumbController;
+  late final TrickplayFrameLoader _trickplayLoader;
   final FocusNode _focusNode = FocusNode();
   final DesktopMiniWindowController _miniWindow = DesktopMiniWindowController();
 
@@ -99,6 +106,7 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage> {
   bool _locked = false, _showLockHint = false, _showStatsHud = false, _autoSkipIntro = false;
   DateTime _lastHoverReset = DateTime.fromMillisecondsSinceEpoch(0);
   DateTime _lastAbSeekAt = DateTime.fromMillisecondsSinceEpoch(0);
+  DateTime _lastPosUiAt = DateTime.fromMillisecondsSinceEpoch(0);
   Timer? _hideTimer, _lockHintTimer, _feedbackTimer, _connectTimer, _telemetryTimer, _autoNextTimer;
   double _speed = 1.0, _volume = 100.0, _preMuteVolume = 100.0, _brightness = 1.0;
   double _audioDelaySec = 0.0, _subDelaySec = 0.0;
@@ -158,6 +166,19 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage> {
     _teardown = widget.teardownCoordinator ?? PlayerTeardownCoordinator(MediaKitPlayerControl(_player));
     _controller = VideoController(_player, configuration: MpvEngineConfigurator.createVideoControllerConfiguration(engineSettings));
     _timelineListenable = Listenable.merge([_positionVN, _durationVN, _bufferVN]);
+    _liveThumbController = LiveThumbnailPreviewController(
+      uri: widget.target.uri,
+      httpHeaders: widget.httpHeaders,
+    );
+    final primaryTrickplay = widget.onRequestTrickplayFrame ??
+        (widget.target.itemId > 0
+            ? createLiveTrickplayLoader(core: _core, itemId: widget.target.itemId)
+            : null);
+    _trickplayLoader = _liveThumbController.composeWithPrimary(primaryTrickplay);
+    unawaited(AppDiagnosticLog.instance.info(
+      'Player',
+      'Open "${widget.target.title}" (${widget.target.container}, viaProxy=${widget.target.viaProxy})',
+    ));
 
     _subs.add(_player.stream.position.listen(_onPositionUpdate));
     _subs.add(_player.stream.duration.listen((v) {
@@ -169,7 +190,11 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage> {
     }));
     _subs.add(_player.stream.buffer.listen((v) { if (!_teardown.isDisposed) _bufferVN.value = v; }));
     _subs.add(_player.stream.error.listen((e) {
-      if (!_teardown.isDisposed && e.trim().isNotEmpty) _playbackErrorVN.value = e.trim();
+      if (!_teardown.isDisposed && e.trim().isNotEmpty) {
+        final msg = e.trim();
+        _playbackErrorVN.value = msg;
+        unawaited(AppDiagnosticLog.instance.error('Player', 'libmpv error: $msg'));
+      }
     }));
     _subs.add(_player.stream.buffering.listen((v) { if (!_teardown.isDisposed) _bufferingVN.value = v; }));
     _subs.add(_player.stream.completed.listen((done) {
@@ -205,7 +230,6 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage> {
 
   void _onPositionUpdate(Duration pos) {
     if (_teardown.isDisposed) return;
-    _positionVN.value = pos;
     if (_abRepeat.shouldLoop(pos)) {
       final now = DateTime.now();
       if (now.difference(_lastAbSeekAt) >= const Duration(milliseconds: 350)) {
@@ -213,6 +237,18 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage> {
         unawaited(_player.seek(_abRepeat.pointA!));
       }
     }
+    // Keep 60Hz updates when Danmaku is active; otherwise quantize to ~10Hz to eliminate
+    // unnecessary desktop OSD rebuilds during normal playback.
+    final danmakuActive = _danmakuConfig.enabled && _danmakuItems.isNotEmpty;
+    if (!danmakuActive) {
+      final now = DateTime.now();
+      if (now.difference(_lastPosUiAt) < const Duration(milliseconds: 100) &&
+          (pos - _positionVN.value).abs() < const Duration(milliseconds: 450)) {
+        return;
+      }
+      _lastPosUiAt = now;
+    }
+    _positionVN.value = pos;
   }
 
   Future<void> _openMedia(PlayerEngineSettings engineSettings) async {
@@ -605,7 +641,11 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage> {
     ),
     onSkipActiveSegment: () {
       final seg = _skipSegments.where((s) => s.contains(_positionVN.value)).firstOrNull;
-      if (seg != null) unawaited(_player.seek(seg.end));
+      if (seg != null) {
+        unawaited(_player.seek(seg.end));
+      } else {
+        unawaited(_captureScreenshot());
+      }
     },
     onNextEpisode: _zapNext,
     onPreviousEpisode: _zapPrevious,
@@ -623,6 +663,7 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage> {
   void dispose() {
     _cancelTimersAndSubs();
     unawaited(_teardown.shutdownAndDispose(safeCleanups: [
+      () => unawaited(_liveThumbController.dispose()),
       () => FiraWakelock.setKeepScreenOn(false),
       () => unawaited(_fullscreen.restoreIfNeeded()),
       () => unawaited(_miniWindow.restoreIfNeeded()),
@@ -646,10 +687,6 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage> {
     final queue = widget.queue;
     final hasPrev = widget.onPreviousChannel != null || (queue?.hasPrevious ?? false);
     final hasNext = widget.onNextChannel != null || (queue?.hasNext ?? false);
-    final trickplayLoader = widget.onRequestTrickplayFrame ??
-        (widget.target.itemId > 0
-            ? createLiveTrickplayLoader(core: ref.read(firaCoreProvider), itemId: widget.target.itemId)
-            : null);
     final proActive = _abRepeat.hasA || !_videoTransform.isIdentity ||
         _audioEnhance.hasFilters || _audioEnhance.clampedGain > 100.5;
 
@@ -704,7 +741,8 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage> {
                 ),
                 child: Column(
                   children: [
-                    ListenableBuilder(
+                    RepaintBoundary(
+                      child: ListenableBuilder(
                       listenable: Listenable.merge([_sleepTimer, _syncPlay]),
                       builder: (_, _) => VideoPlayerTopBar(
                         target: widget.target, hasChapters: _chapters.isNotEmpty,
@@ -717,11 +755,7 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage> {
                         syncPlayParticipants: _syncPlay.isConnected ? _syncPlay.participants : 0,
                         onBack: () => unawaited(_exitPlayer()),
                         onOpenChapters: () => showPlayerChaptersModal(context, chapters: _chapters, onSeek: (pos) => unawaited(_player.seek(pos))),
-                        onOpenBlurayMenu: () => _openModalWithOsdHold(showBlurayMenuModal(
-                          context, player: _player, fallbackTitle: widget.target.title,
-                          uri: widget.target.uri, discMenu: widget.blurayMenu,
-                          onSeekChapter: (pos) => unawaited(_player.seek(pos)),
-                        )),
+                        onOpenBlurayMenu: _openBlurayMenuSheet,
                         onOpenSleepTimer: () => _openModalWithOsdHold(showPlayerSleepTimerSheet(context, controller: _sleepTimer)),
                         onOpenSyncPlay: () => _openModalWithOsdHold(showSyncPlaySheet(
                           context, controller: _syncPlay, mediaId: widget.target.itemUid, title: widget.target.title,
@@ -733,8 +767,10 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage> {
                         onToggleStatsHud: () { _toggleStatsHud(); _scheduleHideOsd(); }, onToggleLock: _toggleScreenLock,
                       ),
                     ),
+                    ),
                     const Spacer(),
-                    VideoPlayerBottomBar(
+                    RepaintBoundary(
+                      child: VideoPlayerBottomBar(
                       timelineListenable: _timelineListenable, positionVN: _positionVN,
                       durationVN: _durationVN, bufferVN: _bufferVN, osdVisibleListenable: _osdVisibleVN,
                       sliderDragMsListenable: _sliderDragMsVN, scrubPreviewPosListenable: _scrubPreviewPosVN,
@@ -744,19 +780,13 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage> {
                       hasNextEpisode: hasNext,
                       hasRouteSwitcher: widget.routes.isNotEmpty && widget.onResolveRouteEpisode != null,
                       qualityLabel: _qualityPreset == PlayerQualityPreset.original ? null : _qualityPreset.shortLabel,
-                      onRequestTrickplayFrame: trickplayLoader,
+                      onRequestTrickplayFrame: _trickplayLoader,
                       onPreviousEpisode: hasPrev ? _zapPrevious : null,
                       onNextEpisode: hasNext ? _zapNext : null,
                       onOpenRoutes: widget.routes.isNotEmpty && widget.onResolveRouteEpisode != null
-                          ? () => _openModalWithOsdHold(showPlayerRoutesAndEpisodesSheet(
-                              context, routes: widget.routes, activeRouteIndex: widget.initialRouteIndex,
-                              activeEpisodeIndex: queue?.currentIndex ?? 0,
-                              onSelectEpisode: (r, e) => unawaited(_switchRouteEpisode(r, e)),
-                            ))
+                          ? _openRoutesSheet
                           : null,
-                      onOpenQuality: () => _openModalWithOsdHold(showPlayerQualitySheet(
-                        context, current: _qualityPreset, onSelected: (p) => unawaited(_applyQualityPreset(p)),
-                      )),
+                      onOpenQuality: _openQualitySheet,
                       onSliderStart: () => _hideTimer?.cancel(),
                       onSliderChange: (v) => _sliderDragMsVN.value = v,
                       onSliderEnd: (v) {
@@ -774,6 +804,7 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage> {
                       },
                       onToggleMute: _toggleMute, onSelectSpeed: (v) { setState(() => _speed = v); _player.setRate(v); },
                       onOpenAudioTracks: _openAudioTracksModal, onOpenSubtitleTracks: _openSubtitleTracksModal,
+                    ),
                     ),
                   ],
                 ),

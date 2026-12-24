@@ -1,9 +1,12 @@
 // 媒体源管理页：本地文件夹、SMB / WebDAV / NFS / SFTP 添加/编辑、局域网发现、远端浏览与扫库自动免 Key 刮削。
 
+import 'dart:async';
+
 import 'package:file_picker/file_picker.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../bridge/app_diagnostic_log.dart';
 import '../../bridge/fira_core_service.dart';
 import '../../l10n/generated/app_localizations.dart';
 import '../../layout/window_size.dart';
@@ -11,8 +14,10 @@ import '../../theme/theme.dart';
 import '../../widgets/fira_mascot.dart';
 import '../../widgets/tech_badge.dart';
 import 'bluray_folder_opener.dart';
+import 'local_media_scanner.dart';
 import 'network_failover_card.dart';
 import 'network_source_dialog.dart';
+import 'open_url_dialog.dart';
 import 'remote_folder_picker.dart';
 import 'server_source_dialog.dart';
 
@@ -77,6 +82,10 @@ class _SourcesPageState extends ConsumerState<SourcesPage> {
       final (added, updated) = await ref
           .read(firaCoreProvider)
           .scanSource(sourceId);
+      unawaited(AppDiagnosticLog.instance.info(
+        'Sources',
+        'Scanned source #$sourceId (+$added / ~$updated)',
+      ));
       ref.read(libraryRefreshTickProvider.notifier).bump();
       if (mounted) {
         final msg = (added == 0 && updated == 0)
@@ -94,6 +103,7 @@ class _SourcesPageState extends ConsumerState<SourcesPage> {
         await _runAutoEnrich();
       }
     } catch (e) {
+      unawaited(AppDiagnosticLog.instance.error('Sources', 'Scan #$sourceId failed', e));
       ref.read(libraryRefreshTickProvider.notifier).bump();
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -239,6 +249,18 @@ class _SourcesPageState extends ConsumerState<SourcesPage> {
                   onPressed: _addLocalFolder,
                   icon: const Icon(Icons.folder_open_rounded),
                   label: Text(l10n.sourcesLocalFolder),
+                ),
+                FilledButton.tonalIcon(
+                  key: const Key('sources_auto_local_scan_btn'),
+                  onPressed: () => showAutoLocalScanDialog(context, ref),
+                  icon: const Icon(Icons.video_library_outlined),
+                  label: Text(isZh ? '一键扫描本机视频' : 'Auto-Scan Local'),
+                ),
+                OutlinedButton.icon(
+                  key: const Key('sources_open_url_btn'),
+                  onPressed: () => showOpenUrlPlaybackDialog(context),
+                  icon: const Icon(Icons.link_rounded),
+                  label: Text(isZh ? '打开链接播放' : 'Open URL'),
                 ),
                 OutlinedButton.icon(
                   key: const Key('sources_open_bluray_btn'),

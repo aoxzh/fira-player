@@ -79,6 +79,57 @@ extension FiraVideoFitX on FiraVideoFit {
       };
 }
 
+/// 去隔行模式（mpv `--deinterlace`）。
+enum FiraDeinterlaceMode {
+  no,
+  auto,
+  yes,
+}
+
+/// 画面比例 / 填充预设（mpv `--video-aspect-override` + 填充模式）。
+enum FiraAspectRatioPreset {
+  auto,
+  r16x9,
+  r4x3,
+  r235x1,
+  fill,
+}
+
+extension FiraAspectRatioPresetX on FiraAspectRatioPreset {
+  String get mpvAspectOverride => switch (this) {
+        FiraAspectRatioPreset.auto => '-1',
+        FiraAspectRatioPreset.r16x9 => '16:9',
+        FiraAspectRatioPreset.r4x3 => '4:3',
+        FiraAspectRatioPreset.r235x1 => '2.35:1',
+        FiraAspectRatioPreset.fill => '-1',
+      };
+
+  BoxFit get boxFitOverride =>
+      this == FiraAspectRatioPreset.fill ? BoxFit.fill : BoxFit.contain;
+}
+
+/// 安全解析用户自定义 `mpv.conf` 原始 `key=value` 文本（跳过空行、注释 `#` 与非法键名）。
+Map<String, String> parseCustomMpvConf(String raw) {
+  if (raw.trim().isEmpty) return const {};
+  final out = <String, String>{};
+  final keyRe = RegExp(r'^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$');
+  for (final rawLine in raw.split(RegExp(r'\r?\n'))) {
+    final trimmed = rawLine.trim();
+    if (trimmed.isEmpty || trimmed.startsWith('#')) continue;
+    final eq = trimmed.indexOf('=');
+    if (eq <= 0) continue;
+    final key = trimmed.substring(0, eq).trim();
+    var value = trimmed.substring(eq + 1).trim();
+    final inlineHash = value.indexOf(' #');
+    if (inlineHash >= 0) {
+      value = value.substring(0, inlineHash).trim();
+    }
+    if (!keyRe.hasMatch(key)) continue;
+    out[key] = value;
+  }
+  return out;
+}
+
 /// 持久化播放引擎配置。
 @immutable
 class PlayerEngineSettings {
@@ -90,6 +141,11 @@ class PlayerEngineSettings {
     this.enableLibass = true,
     this.audioPassthrough = false,
     this.defaultVideoFit = FiraVideoFit.contain,
+    this.deinterlaceMode = FiraDeinterlaceMode.no,
+    this.deband = false,
+    this.aspectRatio = FiraAspectRatioPreset.auto,
+    this.audioLoudnorm = false,
+    this.customMpvConf = '',
   });
 
   final FiraHwdecMode hwdecMode;
@@ -99,6 +155,11 @@ class PlayerEngineSettings {
   final bool enableLibass;
   final bool audioPassthrough;
   final FiraVideoFit defaultVideoFit;
+  final FiraDeinterlaceMode deinterlaceMode;
+  final bool deband;
+  final FiraAspectRatioPreset aspectRatio;
+  final bool audioLoudnorm;
+  final String customMpvConf;
 
   static const List<int> bufferOptionsMb = [64, 150, 300];
 
@@ -110,6 +171,11 @@ class PlayerEngineSettings {
     bool? enableLibass,
     bool? audioPassthrough,
     FiraVideoFit? defaultVideoFit,
+    FiraDeinterlaceMode? deinterlaceMode,
+    bool? deband,
+    FiraAspectRatioPreset? aspectRatio,
+    bool? audioLoudnorm,
+    String? customMpvConf,
   }) {
     return PlayerEngineSettings(
       hwdecMode: hwdecMode ?? this.hwdecMode,
@@ -119,6 +185,11 @@ class PlayerEngineSettings {
       enableLibass: enableLibass ?? this.enableLibass,
       audioPassthrough: audioPassthrough ?? this.audioPassthrough,
       defaultVideoFit: defaultVideoFit ?? this.defaultVideoFit,
+      deinterlaceMode: deinterlaceMode ?? this.deinterlaceMode,
+      deband: deband ?? this.deband,
+      aspectRatio: aspectRatio ?? this.aspectRatio,
+      audioLoudnorm: audioLoudnorm ?? this.audioLoudnorm,
+      customMpvConf: customMpvConf ?? this.customMpvConf,
     );
   }
 
@@ -130,6 +201,11 @@ class PlayerEngineSettings {
         'enableLibass': enableLibass,
         'audioPassthrough': audioPassthrough,
         'defaultVideoFit': defaultVideoFit.name,
+        'deinterlaceMode': deinterlaceMode.name,
+        'deband': deband,
+        'aspectRatio': aspectRatio.name,
+        'audioLoudnorm': audioLoudnorm,
+        'customMpvConf': customMpvConf,
       };
 
   factory PlayerEngineSettings.fromJson(Map<String, dynamic> json) {
@@ -173,12 +249,29 @@ class PlayerEngineSettings {
         json['defaultVideoFit'],
         FiraVideoFit.contain,
       ),
+      deinterlaceMode: parseEnum(
+        FiraDeinterlaceMode.values,
+        json['deinterlaceMode'],
+        FiraDeinterlaceMode.no,
+      ),
+      deband: json['deband'] is bool ? json['deband'] as bool : false,
+      aspectRatio: parseEnum(
+        FiraAspectRatioPreset.values,
+        json['aspectRatio'],
+        FiraAspectRatioPreset.auto,
+      ),
+      audioLoudnorm: json['audioLoudnorm'] is bool
+          ? json['audioLoudnorm'] as bool
+          : false,
+      customMpvConf: json['customMpvConf'] is String
+          ? json['customMpvConf'] as String
+          : '',
     );
   }
 
   /// 解析当前平台对应的 libmpv `--hwdec` 参数值。
-  /// Windows 优先零拷贝 `d3d11va`；Android 优先零拷贝 `mediacodec` 并带 `mediacodec-copy,auto-safe`
-  /// 安全回退链（彻底告别强制 `mediacodec-copy` 的 GPU→CPU→GPU 回读掉帧）。
+  /// Windows 优先零拷贝 `d3d11va,auto-safe`；Android 优先零拷贝 `mediacodec` 并带
+  /// `mediacodec-copy,auto-safe` 安全回退链。
   String resolveHwdecValue({
     required bool isWindows,
     required bool isAndroid,
@@ -189,7 +282,7 @@ class PlayerEngineSettings {
     return switch (hwdecMode) {
       FiraHwdecMode.software => 'no',
       FiraHwdecMode.auto => isWindows
-          ? 'd3d11va'
+          ? 'd3d11va,auto-safe'
           : isAndroid
           ? 'mediacodec,mediacodec-copy,auto-safe'
           : 'auto-safe',
@@ -261,7 +354,12 @@ class PlayerEngineSettings {
       'audio-buffer': '0.2',
       'framedrop': 'vo',
 
-      // 2. 高码率 4K 缓冲与精准快速 Seek（Android 64 MiB 防 OOM，桌面端 ≥128 MiB）
+      // 2. 播放列表安全放行（修复 HLS/M3U8/蓝光报 --load-unsafe-playlists）与高码率 4K 缓冲
+      'load-unsafe-playlists': 'yes',
+      'ytdl': 'no',
+      'demuxer-lavf-o':
+          'protocol_whitelist=file,http,https,tcp,tls,crypto,data,pipe,rtmp,rtsp,udp,rtp',
+      'hls-bitrate': 'max',
       'cache': 'yes',
       'demuxer-max-bytes': isAndroid ? '${effectiveBufferMb * 1024 * 1024}' : '${effectiveBufferMb}MiB',
       'demuxer-max-back-bytes': '${backBytesMb}MiB',
@@ -290,7 +388,8 @@ class PlayerEngineSettings {
       'target-colorspace-hint':
           hdrToneMapping == FiraHdrToneMapping.passthrough ? 'yes' : 'no',
 
-      // 4. 缩放与画质滤镜档位（Windows ANGLE 默认轻量缩放，杜绝多 Pass 着色器掉帧）
+      // 4. 缩放、去隔行、去色带与画面比例（Windows ANGLE 默认轻量缩放，关闭帧插值杜绝掉帧）
+      'interpolation': 'no',
       'scale': useFastScale
           ? 'bilinear'
           : (renderProfile == FiraRenderProfile.cinema
@@ -301,11 +400,15 @@ class PlayerEngineSettings {
           ? 'spline36'
           : 'bilinear',
       'correct-downscaling': useFastScale ? 'no' : 'yes',
-      'deband': renderProfile == FiraRenderProfile.cinema ? 'yes' : 'no',
+      'deinterlace': deinterlaceMode.name,
+      'deband': (deband || renderProfile == FiraRenderProfile.cinema)
+          ? 'yes'
+          : 'no',
+      'video-aspect-override': aspectRatio.mpvAspectOverride,
 
-      // 5. 默认关闭重型 GLSL / 音频滤镜链，仅在用户主动开启时下发
+      // 5. 默认关闭重型 GLSL / 音频滤镜链，仅在用户主动开启响度均衡时下发 loudnorm
       'glsl-shaders': '',
-      'af': '',
+      'af': audioLoudnorm ? 'lavfi=[loudnorm]' : '',
 
       // 6. 字幕（内嵌字体 / ASS 特效 / 自动匹配）与音频直通
       'embeddedfonts': 'yes',
@@ -316,9 +419,17 @@ class PlayerEngineSettings {
           audioPassthrough ? 'ac3,eac3,dts,dts-hd,truehd' : '',
     };
 
-    if (renderProfile == FiraRenderProfile.cinema) {
+    if (deband || renderProfile == FiraRenderProfile.cinema) {
       props['deband-iterations'] = '2';
+    }
+    if (renderProfile == FiraRenderProfile.cinema) {
       props['sigmoid-upscaling'] = 'yes';
+    }
+
+    // 7. 用户自定义 mpv.conf 原始键值对（最后合入，允许高阶玩家精准覆盖）
+    final customProps = parseCustomMpvConf(customMpvConf);
+    if (customProps.isNotEmpty) {
+      props.addAll(customProps);
     }
 
     return props;
@@ -333,7 +444,12 @@ class PlayerEngineSettings {
       other.bufferSizeMb == bufferSizeMb &&
       other.enableLibass == enableLibass &&
       other.audioPassthrough == audioPassthrough &&
-      other.defaultVideoFit == defaultVideoFit;
+      other.defaultVideoFit == defaultVideoFit &&
+      other.deinterlaceMode == deinterlaceMode &&
+      other.deband == deband &&
+      other.aspectRatio == aspectRatio &&
+      other.audioLoudnorm == audioLoudnorm &&
+      other.customMpvConf == customMpvConf;
 
   @override
   int get hashCode => Object.hash(
@@ -344,6 +460,11 @@ class PlayerEngineSettings {
         enableLibass,
         audioPassthrough,
         defaultVideoFit,
+        deinterlaceMode,
+        deband,
+        aspectRatio,
+        audioLoudnorm,
+        customMpvConf,
       );
 }
 
@@ -394,6 +515,9 @@ class FiraLivePlaybackTelemetry {
     this.hwdecCurrent,
     this.voCurrent,
     this.videoCodec,
+    this.audioCodec,
+    this.videoWidth,
+    this.videoHeight,
     this.actualFps,
     this.droppedFrames = 0,
     this.videoBitrateBps,
@@ -406,6 +530,9 @@ class FiraLivePlaybackTelemetry {
   final String? hwdecCurrent;
   final String? voCurrent;
   final String? videoCodec;
+  final String? audioCodec;
+  final int? videoWidth;
+  final int? videoHeight;
   final double? actualFps;
   final int droppedFrames;
   final double? videoBitrateBps;
@@ -567,6 +694,9 @@ class MpvEngineConfigurator {
       prop('demuxer-cache-duration'),
       prop('video-params/colormatrix'),
       prop('video-params/sig-peak'),
+      prop('audio-codec-name'),
+      prop('video-params/w'),
+      prop('video-params/h'),
     ]);
 
     final voDrop = int.tryParse(values[4] ?? '') ?? 0;
@@ -583,6 +713,9 @@ class MpvEngineConfigurator {
       cacheDurationSec: double.tryParse(values[8] ?? ''),
       colorMatrix: values[9],
       hdrPeak: double.tryParse(values[10] ?? ''),
+      audioCodec: values[11],
+      videoWidth: int.tryParse(values[12] ?? ''),
+      videoHeight: int.tryParse(values[13] ?? ''),
     );
   }
 
