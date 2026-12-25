@@ -30,10 +30,12 @@ class NsfwOnlinePanel extends ConsumerStatefulWidget {
     super.key,
     required this.blurThumbnails,
     required this.gutter,
+    this.bottomPadding = FiraSpacing.xxl,
   });
 
   final bool blurThumbnails;
   final double gutter;
+  final double bottomPadding;
 
   @override
   ConsumerState<NsfwOnlinePanel> createState() => _NsfwOnlinePanelState();
@@ -249,7 +251,7 @@ class _NsfwOnlinePanelState extends ConsumerState<NsfwOnlinePanel> {
       key: const Key('nsfw_online_panel'),
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        // Search bar + Manage Rules CTA
+        // Search bar + Manage Rules CTA (responsive for compact <= 560dp screens)
         Padding(
           padding: EdgeInsets.fromLTRB(
             widget.gutter,
@@ -257,47 +259,73 @@ class _NsfwOnlinePanelState extends ConsumerState<NsfwOnlinePanel> {
             widget.gutter,
             FiraSpacing.sm,
           ),
-          child: Row(
-            children: [
-              Expanded(
-                child: TextField(
-                  key: const Key('nsfw_online_search_input'),
-                  controller: _searchCtrl,
-                  textInputAction: TextInputAction.search,
-                  onChanged: (_) => setState(() {}),
-                  onSubmitted: (q) => unawaited(_runSearch(q)),
-                  decoration: InputDecoration(
-                    hintText: l10n.nsfwOnlineSearchHint,
-                    prefixIcon: const Icon(Icons.search_rounded, size: 19),
-                    suffixIcon: _searchCtrl.text.isNotEmpty
-                        ? IconButton(
-                            key: const Key('nsfw_online_search_clear_btn'),
-                            tooltip: l10n.commonClear,
-                            onPressed: () {
-                              _searchCtrl.clear();
-                              unawaited(_runSearch(''));
-                            },
-                            icon: const Icon(Icons.close_rounded, size: 18),
-                          )
-                        : null,
-                    isDense: true,
-                  ),
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              final searchField = TextField(
+                key: const Key('nsfw_online_search_input'),
+                controller: _searchCtrl,
+                textInputAction: TextInputAction.search,
+                onChanged: (_) => setState(() {}),
+                onSubmitted: (q) => unawaited(_runSearch(q)),
+                decoration: InputDecoration(
+                  hintText: l10n.nsfwOnlineSearchHint,
+                  prefixIcon: const Icon(Icons.search_rounded, size: 19),
+                  suffixIcon: _searchCtrl.text.isNotEmpty
+                      ? IconButton(
+                          key: const Key('nsfw_online_search_clear_btn'),
+                          tooltip: l10n.commonClear,
+                          onPressed: () {
+                            _searchCtrl.clear();
+                            unawaited(_runSearch(''));
+                          },
+                          icon: const Icon(Icons.close_rounded, size: 18),
+                        )
+                      : null,
+                  isDense: true,
                 ),
-              ),
-              const SizedBox(width: FiraSpacing.sm),
-              FilledButton(
+              );
+              final searchBtn = FilledButton(
                 key: const Key('nsfw_online_search_btn'),
                 onPressed: () => unawaited(_runSearch(_searchCtrl.text)),
                 child: Text(l10n.onlineSubSearchBtn),
-              ),
-              const SizedBox(width: FiraSpacing.xs),
-              FilledButton.tonalIcon(
+              );
+              final manageRulesBtn = FilledButton.tonalIcon(
                 key: const Key('nsfw_online_manage_rules_btn'),
                 onPressed: () => unawaited(showNsfwRulesSheet(context)),
                 icon: const Icon(Icons.rule_folder_rounded, size: 18),
                 label: Text('${l10n.nsfwOnlineManageRules} ($enabledCount)'),
-              ),
-            ],
+              );
+
+              if (constraints.maxWidth < 560) {
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Row(
+                      children: [
+                        Expanded(child: searchField),
+                        const SizedBox(width: FiraSpacing.sm),
+                        searchBtn,
+                      ],
+                    ),
+                    const SizedBox(height: FiraSpacing.xs),
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: manageRulesBtn,
+                    ),
+                  ],
+                );
+              }
+
+              return Row(
+                children: [
+                  Expanded(child: searchField),
+                  const SizedBox(width: FiraSpacing.sm),
+                  searchBtn,
+                  const SizedBox(width: FiraSpacing.xs),
+                  manageRulesBtn,
+                ],
+              );
+            },
           ),
         ),
 
@@ -335,7 +363,7 @@ class _NsfwOnlinePanelState extends ConsumerState<NsfwOnlinePanel> {
         widget.gutter,
         FiraSpacing.xs,
         widget.gutter,
-        FiraSpacing.xxl,
+        widget.bottomPadding,
       ),
       children: [
         Wrap(
@@ -566,7 +594,12 @@ class _NsfwOnlinePanelState extends ConsumerState<NsfwOnlinePanel> {
     if (rules.isEmpty && history.isEmpty) {
       return Center(
         child: SingleChildScrollView(
-          padding: EdgeInsets.all(widget.gutter),
+          padding: EdgeInsets.fromLTRB(
+            widget.gutter,
+            widget.gutter,
+            widget.gutter,
+            widget.bottomPadding,
+          ),
           child: FiraEmptyState(
             key: const Key('nsfw_online_empty_rules_view'),
             pose: FiraMascotPose.thinking,
@@ -597,26 +630,36 @@ class _NsfwOnlinePanelState extends ConsumerState<NsfwOnlinePanel> {
             widget.gutter,
             FiraSpacing.sm,
           ),
-          child: Row(
+          child: Wrap(
+            spacing: FiraSpacing.xs,
+            runSpacing: FiraSpacing.xs,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            alignment: WrapAlignment.spaceBetween,
             children: [
-              ChoiceChip(
-                key: const Key('nsfw_online_subtab_favorites'),
-                label: Text(
-                  '${l10n.nsfwOnlineTabFavorites} (${favorites.length})',
-                ),
-                selected: _subTab == _NsfwOnlineSubTab.favorites,
-                onSelected: (_) =>
-                    setState(() => _subTab = _NsfwOnlineSubTab.favorites),
+              Wrap(
+                spacing: FiraSpacing.xs,
+                runSpacing: FiraSpacing.xs,
+                children: [
+                  ChoiceChip(
+                    key: const Key('nsfw_online_subtab_favorites'),
+                    label: Text(
+                      '${l10n.nsfwOnlineTabFavorites} (${favorites.length})',
+                    ),
+                    selected: _subTab == _NsfwOnlineSubTab.favorites,
+                    onSelected: (_) =>
+                        setState(() => _subTab = _NsfwOnlineSubTab.favorites),
+                  ),
+                  ChoiceChip(
+                    key: const Key('nsfw_online_subtab_history'),
+                    label: Text(
+                      '${l10n.nsfwOnlineTabHistory} (${watched.length})',
+                    ),
+                    selected: _subTab == _NsfwOnlineSubTab.history,
+                    onSelected: (_) =>
+                        setState(() => _subTab = _NsfwOnlineSubTab.history),
+                  ),
+                ],
               ),
-              const SizedBox(width: FiraSpacing.xs),
-              ChoiceChip(
-                key: const Key('nsfw_online_subtab_history'),
-                label: Text('${l10n.nsfwOnlineTabHistory} (${watched.length})'),
-                selected: _subTab == _NsfwOnlineSubTab.history,
-                onSelected: (_) =>
-                    setState(() => _subTab = _NsfwOnlineSubTab.history),
-              ),
-              const Spacer(),
               if (_subTab == _NsfwOnlineSubTab.history && watched.isNotEmpty)
                 TextButton.icon(
                   key: const Key('nsfw_online_clear_history_btn'),
@@ -639,7 +682,12 @@ class _NsfwOnlinePanelState extends ConsumerState<NsfwOnlinePanel> {
           child: activeList.isEmpty
               ? Center(
                   child: SingleChildScrollView(
-                    padding: EdgeInsets.all(widget.gutter),
+                    padding: EdgeInsets.fromLTRB(
+                      widget.gutter,
+                      widget.gutter,
+                      widget.gutter,
+                      widget.bottomPadding,
+                    ),
                     child: FiraEmptyState(
                       pose: FiraMascotPose.sleeping,
                       title: _subTab == _NsfwOnlineSubTab.favorites
@@ -661,7 +709,7 @@ class _NsfwOnlinePanelState extends ConsumerState<NsfwOnlinePanel> {
                     widget.gutter,
                     FiraSpacing.xs,
                     widget.gutter,
-                    FiraSpacing.xxl,
+                    widget.bottomPadding,
                   ),
                   itemCount: activeList.length,
                   separatorBuilder: (_, _) =>

@@ -635,5 +635,124 @@ void main() {
         expect(fakeCore.listNsfwMediaCalls, 1);
       },
     );
+
+    testWidgets(
+      'compact mobile 360x780 unlocked NsfwOnlinePanel renders search bar, wrapped sub-tabs + Clear History, and floating-nav bottom clearance with zero overflow',
+      (tester) async {
+        tester.view.physicalSize = const Size(360, 780);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        final fakeCore = _NsfwFeatureFakeCore()
+          ..nsfwConfig = const FiraNsfwPluginConfig(
+            enabled: true,
+            hasVaultPin: false,
+            blurThumbnails: true,
+          );
+        final fakeEngine = KazumiRuleEngine(
+          fetcher: (url, {usePost = false, headers = const {}}) async {
+            if (url.contains('alpha.example.invalid/search')) {
+              return '''
+                <div class="card">
+                  <a class="title" href="/video/compact-1">COMPACT-001 Mobile Result</a>
+                </div>
+              ''';
+            }
+            return '<html></html>';
+          },
+        );
+
+        final container = ProviderContainer(
+          overrides: [
+            firaCoreProvider.overrideWithValue(fakeCore),
+            nsfwOnlineStoreProvider.overrideWithValue(
+              const NsfwOnlineLocalStore(memoryOnly: true),
+            ),
+            nsfwOnlineEngineProvider.overrideWithValue(fakeEngine),
+          ],
+        );
+        addTearDown(container.dispose);
+
+        await container
+            .read(nsfwOnlineRulesProvider.notifier)
+            .importFromJsonString(jsonEncode(_sampleNsfwRuleA.toJson()));
+        await container
+            .read(nsfwOnlineHistoryProvider.notifier)
+            .upsertWatchProgress(
+              ruleName: _sampleNsfwRuleA.name,
+              title: 'Watched Mobile Entry',
+              detailUrl: 'https://alpha.example.invalid/v/99',
+              roadIndex: 0,
+              episodeIndex: 0,
+              episodeName: 'EP 1',
+            );
+
+        await tester.pumpWidget(
+          _wrapApp(
+            const NsfwVaultPage(embeddedInShell: true),
+            container: container,
+            platform: TargetPlatform.android,
+            uiProfile: UiProfile.mobile,
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // Unlock into Online NSFW on 360x780 compact viewport
+        await tester.tap(find.byKey(const Key('nsfw_vault_unlock_btn')));
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+
+        // Search field keeps ample usable width (not squeezed by Manage Rules button)
+        final searchFieldRect = tester.getRect(
+          find.byKey(const Key('nsfw_online_search_input')),
+        );
+        expect(searchFieldRect.width, greaterThanOrEqualTo(180));
+        expect(
+          find.byKey(const Key('nsfw_online_manage_rules_btn')),
+          findsOneWidget,
+        );
+
+        // Switch to History sub-tab where Favorites + History + Clear History all appear
+        await tester.tap(find.byKey(const Key('nsfw_online_subtab_history')));
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(const Key('nsfw_online_clear_history_btn')),
+          findsOneWidget,
+        );
+        expect(tester.takeException(), isNull);
+
+        // Verify floating-nav bottom clearance padding on embedded compact ListView
+        final historyList = tester.widget<ListView>(
+          find.byKey(const Key('nsfw_online_history_list')),
+        );
+        final historyPadding = historyList.padding as EdgeInsets;
+        expect(
+          historyPadding.bottom,
+          greaterThanOrEqualTo(FiraSizes.floatingNavHeight + FiraSpacing.xl),
+        );
+
+        // Run search on 360x780 -> zero overflow + proper bottom clearance
+        await tester.enterText(
+          find.byKey(const Key('nsfw_online_search_input')),
+          'COMPACT',
+        );
+        await tester.tap(find.byKey(const Key('nsfw_online_search_btn')));
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(const Key('nsfw_online_result_AlphaSource_0')),
+          findsOneWidget,
+        );
+        final resultsList = tester.widget<ListView>(
+          find.byKey(const Key('nsfw_online_search_results')),
+        );
+        final resultsPadding = resultsList.padding as EdgeInsets;
+        expect(
+          resultsPadding.bottom,
+          greaterThanOrEqualTo(FiraSizes.floatingNavHeight + FiraSpacing.xl),
+        );
+        expect(tester.takeException(), isNull);
+      },
+    );
   });
 }

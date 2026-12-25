@@ -495,6 +495,10 @@ class _NsfwVaultPageState extends ConsumerState<NsfwVaultPage>
       ('rating_desc', l10n.nsfwVaultSortRating),
     ];
 
+    final listBottomPadding = (widget.embeddedInShell && adaptive.isCompact)
+        ? FiraSizes.floatingNavHeight + FiraSpacing.xl + FiraSpacing.md
+        : FiraSpacing.xxl;
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -584,6 +588,7 @@ class _NsfwVaultPageState extends ConsumerState<NsfwVaultPage>
             child: NsfwOnlinePanel(
               blurThumbnails: _blurThumbnails,
               gutter: gutter,
+              bottomPadding: listBottomPadding,
             ),
           )
         else ...[
@@ -657,7 +662,9 @@ class _NsfwVaultPageState extends ConsumerState<NsfwVaultPage>
           ),
           _buildFilterBar(gutter, l10n),
           _buildFacetRows(gutter, l10n),
-          Expanded(child: _buildGridArea(gutter, columns, l10n)),
+          Expanded(
+            child: _buildGridArea(gutter, columns, l10n, listBottomPadding),
+          ),
         ],
       ],
     );
@@ -772,7 +779,12 @@ class _NsfwVaultPageState extends ConsumerState<NsfwVaultPage>
     );
   }
 
-  Widget _buildGridArea(double gutter, int columns, AppLocalizations l10n) {
+  Widget _buildGridArea(
+    double gutter,
+    int columns,
+    AppLocalizations l10n,
+    double bottomPadding,
+  ) {
     if (_loadingData && _items.isEmpty) {
       return const Center(child: CircularProgressIndicator());
     }
@@ -815,7 +827,7 @@ class _NsfwVaultPageState extends ConsumerState<NsfwVaultPage>
         gutter,
         FiraSpacing.sm,
         gutter,
-        FiraSpacing.xxl,
+        bottomPadding,
       ),
       gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
         crossAxisCount: columns,
