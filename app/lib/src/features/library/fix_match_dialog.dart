@@ -496,7 +496,6 @@ class _FixMatchDialogState extends ConsumerState<FixMatchDialog> {
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
-    final isZh = Localizations.localeOf(context).languageCode.startsWith('zh');
     final colors = context.firaColors;
     final textTheme = Theme.of(context).textTheme;
     final size = MediaQuery.sizeOf(context);
@@ -599,8 +598,8 @@ class _FixMatchDialogState extends ConsumerState<FixMatchDialog> {
                 child: AnimatedSwitcher(
                   duration: FiraMotion.resolveDuration(context, FiraDurations.fast),
                   child: _mode == _FixMatchMode.search
-                      ? _buildSearchBody(context, l10n, isZh, compact)
-                      : _buildDirectIdBody(context, l10n, isZh),
+                      ? _buildSearchBody(context, l10n, compact)
+                      : _buildDirectIdBody(context, l10n),
                 ),
               ),
             ],
@@ -643,7 +642,7 @@ class _FixMatchDialogState extends ConsumerState<FixMatchDialog> {
     ),
   );
 
-  Widget _buildTargetKindAndOptions(BuildContext context, AppLocalizations l10n, bool isZh, {required bool includeProviderFilter}) => Column(
+  Widget _buildTargetKindAndOptions(BuildContext context, AppLocalizations l10n, {required bool includeProviderFilter}) => Column(
     crossAxisAlignment: CrossAxisAlignment.start,
     mainAxisSize: MainAxisSize.min,
     children: [
@@ -704,13 +703,13 @@ class _FixMatchDialogState extends ConsumerState<FixMatchDialog> {
             _buildOptionCheckbox(
               key: const Key('fix_match_apply_series_toggle'),
               value: _applyToSeries,
-              label: isZh ? '应用到整部剧集' : 'Apply to whole series',
+              label: l10n.fixMatchApplyToSeries,
               onChanged: (v) => setState(() => _applyToSeries = v),
             ),
           _buildOptionCheckbox(
             key: const Key('fix_match_write_nfo_toggle'),
             value: _writeNfo,
-            label: isZh ? '同时写入 Kodi/TMM .nfo 与海报' : 'Write Kodi/TMM .nfo + artwork',
+            label: l10n.fixMatchWriteNfoArtwork,
             onChanged: (v) => setState(() => _writeNfo = v),
           ),
         ],
@@ -718,7 +717,7 @@ class _FixMatchDialogState extends ConsumerState<FixMatchDialog> {
     ],
   );
 
-  Widget _buildSearchBody(BuildContext context, AppLocalizations l10n, bool isZh, bool compact) {
+  Widget _buildSearchBody(BuildContext context, AppLocalizations l10n, bool compact) {
     final colors = context.firaColors;
     final titleField = TextField(
       key: const Key('fix_match_title_field'),
@@ -762,7 +761,7 @@ class _FixMatchDialogState extends ConsumerState<FixMatchDialog> {
             searchBtn,
           ]),
         const SizedBox(height: FiraSpacing.sm),
-        _buildTargetKindAndOptions(context, l10n, isZh, includeProviderFilter: true),
+        _buildTargetKindAndOptions(context, l10n, includeProviderFilter: true),
         const SizedBox(height: FiraSpacing.sm),
         Flexible(
           child: _loading && resultCount == 0
@@ -895,7 +894,7 @@ class _FixMatchDialogState extends ConsumerState<FixMatchDialog> {
     );
   }
 
-  Widget _buildDirectIdBody(BuildContext context, AppLocalizations l10n, bool isZh) {
+  Widget _buildDirectIdBody(BuildContext context, AppLocalizations l10n) {
     final colors = context.firaColors;
     final textTheme = Theme.of(context).textTheme;
     final parsed = parseDirectMatchId(_idCtrl.text, preferredProvider: _idProvider);
@@ -966,7 +965,7 @@ class _FixMatchDialogState extends ConsumerState<FixMatchDialog> {
                 else
                   Text(l10n.fixMatchIdHelperText, style: textTheme.bodySmall?.copyWith(color: colors.onSurfaceVariant)),
                 const SizedBox(height: FiraSpacing.md),
-                _buildTargetKindAndOptions(context, l10n, isZh, includeProviderFilter: false),
+                _buildTargetKindAndOptions(context, l10n, includeProviderFilter: false),
               ],
             ),
           ),

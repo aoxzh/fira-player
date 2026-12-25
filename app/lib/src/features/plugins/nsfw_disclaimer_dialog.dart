@@ -4,6 +4,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../bridge/fira_official_plugins_provider.dart';
+import '../../l10n/generated/app_localizations.dart';
 import '../../theme/theme.dart';
 import '../../widgets/fira_adaptive_sheet.dart';
 
@@ -46,82 +47,39 @@ class _NsfwDisclaimerDialogState extends State<NsfwDisclaimerDialog> {
     super.dispose();
   }
 
-  List<_DisclaimerClause> _clauses(bool zh) {
-    if (zh) {
-      return const [
-        _DisclaimerClause(
-          title: '1. 年龄要求（18+ / 法定成年）',
-          body:
-              '您确认自己已年满 18 周岁，并已达到您所在国家、地区或司法管辖区规定的法定成年年龄，依法有权查阅成人向媒体元数据及管理个人私有影音文件。本插件严禁未成年人启用；若当前设备由家庭成员或他人共用，请务必配置私密库 PIN 锁并谨慎启用。',
-        ),
-        _DisclaimerClause(
-          title: '2. 纯净本地与个人片库工具（零内置内容）',
-          body:
-              'Fira Player 是一款纯粹的本地与 NAS 影音播放器。本应用及本官方插件均不内置、不托管、不分发、也不索引任何成人音视频媒体、在线播放地址、磁力/种子搜索站或预置第三方成人刮削站点。即使不启用任何在线元数据查询，您本地或 NAS 目录中自备的 .nfo 文件与封面图片仍可完全离线读取与展示。',
-        ),
-        _DisclaimerClause(
-          title: '3. 用户自身法律与合规责任',
-          body:
-              '您对个人本地硬盘、NAS 或私有服务器中存储的所有媒体文件的合法来源、持有权限与使用行为承担全部法律及监管合规责任。对于您自行填写的 TMDB API 密钥或自定义 MetaTube / MHTI 兼容后端服务，您亦须自行确保其符合当地法律法规及目标服务的条款要求。',
-        ),
-        _DisclaimerClause(
-          title: '4. 第三方元数据服务与零遥测隐私保护',
-          body:
-              '仅当您明确开启 TMDB R18（include_adult=true）或配置自定义 MetaTube / MHTI 兼容元数据接口时，Fira Player 才会将从本地文件名解析出的发行番号或标题直接发送至您指定的服务器。Fira Player 不运行任何中心中转服务器，不收集、不上传也不记录您的片库目录、观影日志或个人身份遥测数据。',
-        ),
-        _DisclaimerClause(
-          title: '5. 本地隐私隔离与私密库安全边界',
-          body:
-              '标记为 NSFW 的影片及私密媒体源将与常规首页、片库、全局搜索、继续观看、智能合集及观影统计严格隔离。私密库每次启动默认处于锁定状态，并在应用切入后台或隐藏时自动重新上锁，同时支持可选加盐 SHA-256 PIN 密码锁与缩略图隐私模糊模式。但设备的物理安全、系统截屏权限、屏幕共享与系统级备份仍由您自行负责保护。',
-        ),
-        _DisclaimerClause(
-          title: '6. 可随时撤销的自愿启用与商店合规声明',
-          body:
-              '本官方插件默认严格关闭，且在 App Store 等应用商店分发渠道中永久隐藏。您随时可以在“插件与规则”页面关闭本插件：关闭后将立即停用在线 NSFW 元数据查询与番号/里番解析规则，并立即锁定且隐藏私密库 UI 入口，而不会删除您本地或 NAS 中的任何原始视频文件。',
-        ),
-      ];
-    }
-
-    return const [
-      _DisclaimerClause(
-        title: '1. Age Requirement (18+ / Legal Majority)',
-        body:
-            'You confirm that you are at least 18 years old and have reached the age of legal majority in your country, state, or jurisdiction, and that you are legally permitted to access adult-oriented media metadata and manage your own personal media files. This plugin is strictly not intended for minors. On shared or family devices, you should configure a Vault PIN lock before enabling.',
-      ),
-      _DisclaimerClause(
-        title: '2. Pure Local & Personal Library Tool (Zero Bundled Content)',
-        body:
-            'Fira Player is a pure local and NAS cinema media player. Neither Fira Player nor this official plugin bundles, hosts, streams, or indexes any adult media files, streaming URLs, torrent or magnet indexers, or pre-configured third-party adult scraping websites. Your own local or NAS .nfo sidecar files and local cover artwork continue to work cleanly offline without any online scraping.',
-      ),
-      _DisclaimerClause(
-        title: '3. User Legal & Regulatory Responsibility',
-        body:
-            'You bear sole legal and regulatory responsibility for the legality, ownership, storage, and use of all media files stored on your local drives, NAS, or personal servers. You are likewise solely responsible for any TMDB API keys or external self-hosted or third-party MetaTube/MHTI-compatible metadata endpoints you choose to configure, and for complying with all applicable laws and third-party terms.',
-      ),
-      _DisclaimerClause(
-        title: '4. Third-Party Metadata Services & Zero-Telemetry Privacy',
-        body:
-            'Only when you explicitly enable TMDB R18 (include_adult=true) or configure a custom MetaTube/MHTI-compatible metadata backend URL will Fira Player transmit parsed release codes or titles directly from your device to the server you selected. Fira Player operates no central proxy for metadata queries and collects zero telemetry, viewing history, library inventories, or usage logs.',
-      ),
-      _DisclaimerClause(
-        title: '5. Local Privacy & Discreet Vault Isolation',
-        body:
-            'Items marked NSFW and sources flagged as private are strictly isolated from standard Home, Library, Search, Continue Watching, Smart Collections, and Viewing Stats views. The Private Vault starts locked on every app launch, automatically re-locks whenever the app is paused or hidden in the background, and supports an optional salted SHA-256 Vault PIN and Discreet Thumbnail Blur. Physical device security, OS-level backups, screenshots, and screen sharing remain your responsibility.',
-      ),
-      _DisclaimerClause(
-        title: '6. Reversible Opt-In & Store Distribution Compliance',
-        body:
-            'This official plugin is strictly disabled by default and permanently hidden in App Store distribution builds. Your opt-in is fully reversible at any time from the Plugins Hub: disabling it immediately deactivates online NSFW lookups and filename parsing, locks the session, and hides all Private Vault UI entry points without deleting any of your local or NAS files.',
-      ),
-    ];
-  }
+  List<_DisclaimerClause> _clauses(AppLocalizations l10n) => [
+    _DisclaimerClause(
+      title: l10n.nsfwDisclaimerClause1Title,
+      body: l10n.nsfwDisclaimerClause1Body,
+    ),
+    _DisclaimerClause(
+      title: l10n.nsfwDisclaimerClause2Title,
+      body: l10n.nsfwDisclaimerClause2Body,
+    ),
+    _DisclaimerClause(
+      title: l10n.nsfwDisclaimerClause3Title,
+      body: l10n.nsfwDisclaimerClause3Body,
+    ),
+    _DisclaimerClause(
+      title: l10n.nsfwDisclaimerClause4Title,
+      body: l10n.nsfwDisclaimerClause4Body,
+    ),
+    _DisclaimerClause(
+      title: l10n.nsfwDisclaimerClause5Title,
+      body: l10n.nsfwDisclaimerClause5Body,
+    ),
+    _DisclaimerClause(
+      title: l10n.nsfwDisclaimerClause6Title,
+      body: l10n.nsfwDisclaimerClause6Body,
+    ),
+  ];
 
   @override
   Widget build(BuildContext context) {
-    final zh = Localizations.localeOf(context).languageCode.startsWith('zh');
+    final l10n = AppLocalizations.of(context);
     final colors = context.firaColors;
     final textTheme = Theme.of(context).textTheme;
-    final clauses = _clauses(zh);
+    final clauses = _clauses(l10n);
 
     return FiraAdaptiveDialog(
       key: const Key('nsfw_disclaimer_dialog'),
@@ -138,9 +96,7 @@ class _NsfwDisclaimerDialogState extends State<NsfwDisclaimerDialog> {
           const SizedBox(width: FiraSpacing.sm),
           Expanded(
             child: Text(
-              zh
-                  ? '18+ 成人内容与合规免责声明'
-                  : '18+ Adult Metadata & Compliance Disclaimer',
+              l10n.nsfwDisclaimerTitle,
               style: textTheme.titleLarge?.copyWith(
                 fontWeight: FontWeight.w700,
               ),
@@ -155,9 +111,7 @@ class _NsfwDisclaimerDialogState extends State<NsfwDisclaimerDialog> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Text(
-            zh
-                ? '启用官方 NSFW 元数据与私密库插件（Peach-Mitao + MHTI）前，请完整阅读以下 6 项条款并勾选确认。'
-                : 'Please read all 6 terms below carefully before opting into the Official NSFW Metadata & Private Vault plugin (Peach-Mitao + MHTI).',
+            l10n.nsfwDisclaimerIntro,
             style: textTheme.bodySmall?.copyWith(
               color: colors.onSurfaceVariant,
               height: 1.45,
@@ -226,9 +180,7 @@ class _NsfwDisclaimerDialogState extends State<NsfwDisclaimerDialog> {
                 const SizedBox(width: FiraSpacing.xs),
                 Expanded(
                   child: Text(
-                    zh
-                        ? '我确认本人已年满 18 周岁，并已完整阅读、理解并同意上述全部条款'
-                        : 'I confirm I am 18+ and have read, understood, and agree to all terms above',
+                    l10n.nsfwDisclaimerAcceptCheckbox,
                     style: textTheme.bodySmall?.copyWith(
                       color: colors.onSurface,
                       fontWeight: FontWeight.w500,
@@ -245,12 +197,12 @@ class _NsfwDisclaimerDialogState extends State<NsfwDisclaimerDialog> {
         TextButton(
           key: const Key('nsfw_disclaimer_cancel_btn'),
           onPressed: () => Navigator.of(context).pop(false),
-          child: Text(zh ? '取消' : 'Cancel'),
+          child: Text(l10n.connectCancel),
         ),
         FilledButton(
           key: const Key('nsfw_disclaimer_confirm_btn'),
           onPressed: _accepted ? () => Navigator.of(context).pop(true) : null,
-          child: Text(zh ? '启用官方插件' : 'Enable Official Plugin'),
+          child: Text(l10n.nsfwDisclaimerEnableBtn),
         ),
       ],
     );

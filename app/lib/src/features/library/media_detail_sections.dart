@@ -793,7 +793,7 @@ class _MediaDetailNsfwMetadataSectionState
 
   Future<void> _cropCover() async {
     if (_cropping || widget.itemId <= 0) return;
-    final zh = Localizations.localeOf(context).languageCode.startsWith('zh');
+    final l10n = AppLocalizations.of(context);
     setState(() => _cropping = true);
     try {
       await ref
@@ -806,22 +806,14 @@ class _MediaDetailNsfwMetadataSectionState
       final messenger = ScaffoldMessenger.maybeOf(context);
       messenger?.hideCurrentSnackBar();
       messenger?.showSnackBar(
-        SnackBar(
-          content: Text(
-            zh ? '封面已裁剪为 2:3 竖版海报。' : 'Cover cropped to 2:3 portrait.',
-          ),
-        ),
+        SnackBar(content: Text(l10n.nsfwVaultCoverCroppedSnack)),
       );
     } catch (e) {
       if (!mounted) return;
       final messenger = ScaffoldMessenger.maybeOf(context);
       messenger?.hideCurrentSnackBar();
       messenger?.showSnackBar(
-        SnackBar(
-          content: Text(
-            zh ? '裁剪封面失败：$e' : 'Failed to crop cover: $e',
-          ),
-        ),
+        SnackBar(content: Text(l10n.nsfwVaultCropFailedSnack('$e'))),
       );
     } finally {
       if (mounted) setState(() => _cropping = false);
@@ -837,7 +829,7 @@ class _MediaDetailNsfwMetadataSectionState
       return const SizedBox.shrink();
     }
     final data = meta!;
-    final zh = Localizations.localeOf(context).languageCode.startsWith('zh');
+    final l10n = AppLocalizations.of(context);
     final colors = context.firaColors;
     final textTheme = Theme.of(context).textTheme;
 
@@ -851,25 +843,25 @@ class _MediaDetailNsfwMetadataSectionState
       if (releaseCode != null && releaseCode.isNotEmpty)
         FiraMetaTag(label: releaseCode, icon: Icons.tag_rounded),
       if (data.subtitledC)
-        FiraMetaTag(label: zh ? '-C 中字' : '-C Subtitled'),
+        FiraMetaTag(label: l10n.nsfwDetailTagSubtitled),
       if (data.uncensoredU)
-        FiraMetaTag(label: zh ? '-U 无码' : '-U Uncensored'),
+        FiraMetaTag(label: l10n.nsfwDetailTagUncensored),
       if (data.subkind.toLowerCase() == 'ova') const FiraMetaTag(label: 'OVA'),
       if (data.vr) const FiraMetaTag(label: 'VR'),
       if (data.fourK) const FiraMetaTag(label: '4K'),
       if (studio != null && studio.isNotEmpty)
         FiraMetaTag(
-          label: zh ? '片商 · $studio' : 'Studio · $studio',
+          label: l10n.nsfwDetailTagStudio(studio),
           icon: Icons.business_outlined,
         ),
       if (maker != null && maker.isNotEmpty && maker != studio)
         FiraMetaTag(
-          label: zh ? '厂牌 · $maker' : 'Maker · $maker',
+          label: l10n.nsfwDetailTagMaker(maker),
           icon: Icons.factory_outlined,
         ),
       if (series != null && series.isNotEmpty)
         FiraMetaTag(
-          label: zh ? '系列 · $series' : 'Series · $series',
+          label: l10n.nsfwDetailTagSeries(series),
           icon: Icons.collections_bookmark_outlined,
         ),
       if (label != null && label.isNotEmpty)
@@ -899,7 +891,7 @@ class _MediaDetailNsfwMetadataSectionState
                     ),
                     const SizedBox(width: FiraSpacing.xs + 2),
                     Text(
-                      zh ? '发行与封面信息' : 'Catalog & Cover',
+                      l10n.nsfwDetailSectionTitle,
                       style: textTheme.labelLarge?.copyWith(
                         fontWeight: FontWeight.w600,
                       ),
@@ -915,9 +907,7 @@ class _MediaDetailNsfwMetadataSectionState
                           child: CircularProgressIndicator(strokeWidth: 2),
                         )
                       : const Icon(Icons.crop_portrait_rounded, size: 16),
-                  label: Text(
-                    zh ? '裁剪封面 (2:3)' : 'Crop Landscape Cover (2:3)',
-                  ),
+                  label: Text(l10n.nsfwDetailCropLandscapeBtn),
                 ),
               ],
             ),
@@ -932,7 +922,7 @@ class _MediaDetailNsfwMetadataSectionState
             if (data.actors.isNotEmpty) ...[
               const SizedBox(height: FiraSpacing.sm),
               Text(
-                '${zh ? '演员' : 'Performers'}: ${data.actors.join(' · ')}',
+                '${l10n.nsfwVaultFacetPerformers}: ${data.actors.join(' · ')}',
                 style: textTheme.bodySmall?.copyWith(
                   color: colors.onSurfaceVariant,
                 ),

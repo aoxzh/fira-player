@@ -75,18 +75,14 @@ class _PluginsPageState extends ConsumerState<PluginsPage> {
 
   Future<void> _installPublicDomainExample() async {
     if (_busy) return;
-    final zh = Localizations.localeOf(context).languageCode.startsWith('zh');
+    final l10n = AppLocalizations.of(context);
     setState(() => _busy = true);
     try {
       final core = ref.read(firaCoreProvider);
       final json = await core.builtinPublicDomainRuleJson();
       final imported = await core.pluginImportRule(json);
       _refresh();
-      _snack(
-        zh
-            ? '已安装 Internet Archive 公版电影示例规则（${imported.length} 条）'
-            : 'Installed Internet Archive Public Domain example (${imported.length})',
-      );
+      _snack(l10n.pluginsInstalledPdExampleSnack(imported.length));
     } catch (e) {
       _snack('$e');
     } finally {
@@ -118,7 +114,6 @@ class _PluginsPageState extends ConsumerState<PluginsPage> {
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
-    final zh = Localizations.localeOf(context).languageCode.startsWith('zh');
     final colors = context.firaColors;
     final pluginsAsync = ref.watch(channelPluginsProvider(_channel));
 
@@ -201,7 +196,7 @@ class _PluginsPageState extends ConsumerState<PluginsPage> {
           OfficialPluginsHubCard(channel: _channel, busy: _busy),
           const SizedBox(height: FiraSpacing.lg),
           FiraSectionHeader(
-            title: zh ? '社区规则与第三方插件' : 'Community Rules & Extensions',
+            title: l10n.pluginsCommunityHeader,
           ),
           const SizedBox(height: FiraSpacing.sm),
           SettingsCardSurface(
@@ -227,11 +222,11 @@ class _PluginsPageState extends ConsumerState<PluginsPage> {
                       segments: [
                         ButtonSegment(
                           value: 'open_source',
-                          label: Text(zh ? '开源渠道' : 'Open Source'),
+                          label: Text(l10n.pluginsChannelOpenSource),
                         ),
                         ButtonSegment(
                           value: 'app_store',
-                          label: Text(zh ? '商店渠道' : 'App Store'),
+                          label: Text(l10n.pluginsChannelAppStore),
                         ),
                       ],
                       selected: {_channel},
@@ -243,11 +238,7 @@ class _PluginsPageState extends ConsumerState<PluginsPage> {
                         key: const Key('plugins_install_pd_example_btn'),
                         onPressed: _busy ? null : _installPublicDomainExample,
                         icon: const Icon(Icons.public_rounded, size: 18),
-                        label: Text(
-                          zh
-                              ? '一键安装 Internet Archive 公版电影示例'
-                              : 'Install Internet Archive Public Domain Example',
-                        ),
+                        label: Text(l10n.pluginsInstallPdExampleBtn),
                       ),
                   ],
                 ),
@@ -258,9 +249,7 @@ class _PluginsPageState extends ConsumerState<PluginsPage> {
                       ? Padding(
                           padding: const EdgeInsets.only(top: FiraSpacing.sm),
                           child: Text(
-                            zh
-                                ? '商店渠道策略：按 PRD 4.8 仅展示合规内置扩展，自动隐藏第三方解析源与 18+ 插件。'
-                                : 'App Store channel policy (PRD 4.8): third-party scraping and 18+ plugins are hidden.',
+                            l10n.pluginsAppStorePolicyNote,
                             style: Theme.of(context).textTheme.bodySmall
                                 ?.copyWith(color: colors.onSurfaceVariant),
                           ),

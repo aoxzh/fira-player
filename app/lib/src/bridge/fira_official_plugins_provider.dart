@@ -211,6 +211,7 @@ class OfficialNsfwPluginConfigNotifier extends Notifier<FiraNsfwPluginConfig> {
     final hasPin = await ref.read(firaCoreProvider).setNsfwVaultPin(pin);
     if (!_disposed) {
       state = state.copyWith(hasVaultPin: hasPin);
+      ref.read(libraryRefreshTickProvider.notifier).bump();
     }
     return hasPin;
   }

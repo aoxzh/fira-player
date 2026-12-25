@@ -2,6 +2,7 @@ import 'package:fira_player/src/app.dart';
 import 'package:fira_player/src/bridge/fira_core_service.dart';
 import 'package:fira_player/src/bridge/fira_nsfw_bridge_ext.dart';
 import 'package:fira_player/src/bridge/fira_official_plugins_provider.dart';
+import 'package:fira_player/src/features/library/nsfw_vault_page.dart';
 import 'package:fira_player/src/features/plugins/nsfw_disclaimer_dialog.dart';
 import 'package:fira_player/src/features/plugins/plugins_page.dart';
 import 'package:fira_player/src/l10n/generated/app_localizations.dart';
@@ -543,10 +544,21 @@ void main() {
           'https://metatube.lan.local',
         );
 
-        // Close sheet and disable NSFW plugin -> also auto-locks vault session
+        // Close sheet, verify Open Vault navigates to NsfwVaultPage, then disable -> auto-locks vault
         Navigator.of(
           tester.element(find.byKey(const Key('nsfw_config_save_btn'))),
         ).pop();
+        await tester.pumpAndSettle();
+
+        final openVaultBtn = find.byKey(
+          const Key('official_plugin_nsfw_open_vault_btn'),
+        );
+        expect(openVaultBtn, findsOneWidget);
+        await tester.tap(openVaultBtn);
+        await tester.pumpAndSettle();
+        expect(find.byType(NsfwVaultPage), findsOneWidget);
+        expect(find.byKey(const Key('nsfw_vault_locked_view')), findsOneWidget);
+        await tester.tap(find.byKey(const Key('nsfw_vault_back_btn')));
         await tester.pumpAndSettle();
 
         container.read(nsfwVaultUnlockedProvider.notifier).unlock();
@@ -556,6 +568,29 @@ void main() {
         await tester.pumpAndSettle();
         expect(container.read(officialNsfwPluginConfigProvider).enabled, isFalse);
         expect(container.read(nsfwVaultUnlockedProvider), isFalse);
+      },
+    );
+
+    testWidgets(
+      '6-clause 18+ disclaimer localizes cleanly in Japanese and Traditional Chinese',
+      (tester) async {
+        for (final entry in const [
+          (Locale('ja'), '18+ 成人向けメタデータおよび法令遵守免責事項', '6. いつでも撤回可能なオプトインとストア配布基準'),
+          (Locale('zh', 'TW'), '18+ 成人內容與合規免責聲明', '6. 可隨時撤銷的自願啟用與商店合規聲明'),
+        ]) {
+          final container = ProviderContainer();
+          addTearDown(container.dispose);
+          await tester.pumpWidget(
+            _wrapApp(
+              const Scaffold(body: NsfwDisclaimerDialog()),
+              container: container,
+              locale: entry.$1,
+            ),
+          );
+          await tester.pumpAndSettle();
+          expect(find.text(entry.$2), findsOneWidget);
+          expect(find.text(entry.$3), findsOneWidget);
+        }
       },
     );
   });

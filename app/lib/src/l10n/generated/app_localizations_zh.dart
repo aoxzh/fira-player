@@ -3609,6 +3609,648 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get navToolsTooltip => '工具';
+
+  @override
+  String get workbenchTitle => '影片识别工作台';
+
+  @override
+  String get workbenchSubtitle => '智能解析 NAS / 网盘命名、精准匹配元数据并导出 Kodi/TMM .nfo';
+
+  @override
+  String get workbenchSourceLabel => '媒体源';
+
+  @override
+  String get workbenchAllSources => '全部媒体源';
+
+  @override
+  String get workbenchFilterUnmatched => '未识别';
+
+  @override
+  String get workbenchFilterPendingReview => '待确认';
+
+  @override
+  String get workbenchFilterMissingPoster => '缺失海报';
+
+  @override
+  String get workbenchFilterAll => '全部';
+
+  @override
+  String get workbenchStatusMatched => '已匹配';
+
+  @override
+  String get workbenchSmartAutoScrape => '一键智能刮削';
+
+  @override
+  String get workbenchBatchExportNfo => '批量导出 .nfo';
+
+  @override
+  String get workbenchWriteNfoToggle => '同时写入 .nfo';
+
+  @override
+  String get workbenchExportNfo => '导出 .nfo';
+
+  @override
+  String get workbenchAccept => '采纳';
+
+  @override
+  String get workbenchDismiss => '忽略候选';
+
+  @override
+  String get workbenchPickMatch => '手动识别';
+
+  @override
+  String get workbenchOpenButton => '打开识别工作台';
+
+  @override
+  String get workbenchEmpty => '当前筛选下没有需要修正识别的影片';
+
+  @override
+  String workbenchSmartScrapeSummary(
+    int processed,
+    int autoApplied,
+    int pendingReview,
+    int noMatch,
+  ) {
+    return '智能刮削完成：已处理 $processed，自动匹配 $autoApplied，待确认 $pendingReview，未命中 $noMatch';
+  }
+
+  @override
+  String workbenchSmartScrapeNfoSuffix(int count) {
+    return '，写入 $count 份 .nfo';
+  }
+
+  @override
+  String workbenchBatchNfoSummary(
+    int written,
+    int skipped,
+    int episodesWritten,
+    int artworkWritten,
+  ) {
+    return '批量导出 .nfo 完成：写入 $written，跳过 $skipped，分集 $episodesWritten，海报/背景 $artworkWritten';
+  }
+
+  @override
+  String workbenchMatchApplied(String title) {
+    return '已应用匹配：$title';
+  }
+
+  @override
+  String workbenchMatchUpdated(String title) {
+    return '已更新匹配：$title';
+  }
+
+  @override
+  String workbenchExportedNfo(String path) {
+    return '已导出 .nfo：$path';
+  }
+
+  @override
+  String get fixMatchApplyToSeries => '应用到整部剧集';
+
+  @override
+  String get fixMatchWriteNfoArtwork => '同时写入 Kodi/TMM .nfo 与海报';
+
+  @override
+  String get healthBatchScrapeAll => '一键批量刮削';
+
+  @override
+  String healthBatchScrapeDone(
+    int autoApplied,
+    int pendingReview,
+    int noMatch,
+  ) {
+    return '批量刮削完成：自动匹配 $autoApplied，待确认 $pendingReview，未命中 $noMatch';
+  }
+
+  @override
+  String healthReviewQueueCount(int count) {
+    return '待确认队列 ($count)';
+  }
+
+  @override
+  String get officialPluginsHeaderTitle => '官方模块化插件';
+
+  @override
+  String get officialPluginsHeaderSubtitle => '默认全部关闭 · 保持纯净本地与 NAS 影院核心';
+
+  @override
+  String get officialPluginTagOfficial => '官方';
+
+  @override
+  String get officialPluginStatusOn => '已启用';
+
+  @override
+  String get officialPluginStatusOff => '默认关闭';
+
+  @override
+  String get officialPluginOnlineAnimeTitle => '在线番剧（Kazumi 规则）';
+
+  @override
+  String get officialPluginOnlineAnimeDesc =>
+      '解锁在线番剧标签页与用户自备 Kazumi JSON 规则引擎（零内置片源）。';
+
+  @override
+  String get officialPluginIptvTitle => 'IPTV 直播电视';
+
+  @override
+  String get officialPluginIptvDesc =>
+      '解锁直播标签页，支持用户自备 M3U/M3U8 列表与 XMLTV 节目单（零内置频道）。';
+
+  @override
+  String get officialPluginNsfwTitle => 'NSFW 在线元数据与私密库（Peach + MHTI）';
+
+  @override
+  String get officialPluginNsfwDesc =>
+      '解锁番号/里番元数据、可选 TMDB R18 / 自定义后端、封面裁剪与私密库隔离（零内置内容）。';
+
+  @override
+  String get officialPluginConfigure => '配置';
+
+  @override
+  String get officialPluginOpenVault => '打开隐私片库';
+
+  @override
+  String get officialPluginTagBlur => '缩略图模糊';
+
+  @override
+  String get officialPluginTagPin => 'PIN 锁';
+
+  @override
+  String get officialPluginNsfwEnabledSnack => '已启用官方 NSFW 元数据与私密库插件';
+
+  @override
+  String get officialPluginNsfwDisabledSnack => '已停用官方 NSFW 插件并锁定私密库';
+
+  @override
+  String get pluginsCommunityHeader => '社区规则与第三方插件';
+
+  @override
+  String get pluginsChannelOpenSource => '开源渠道';
+
+  @override
+  String get pluginsChannelAppStore => '商店渠道';
+
+  @override
+  String get pluginsInstallPdExampleBtn => '一键安装 Internet Archive 公版电影示例';
+
+  @override
+  String pluginsInstalledPdExampleSnack(int count) {
+    return '已安装 Internet Archive 公版电影示例规则（$count 条）';
+  }
+
+  @override
+  String get pluginsAppStorePolicyNote =>
+      '商店渠道策略：按 PRD 4.8 仅展示合规内置扩展，自动隐藏第三方解析源与 18+ 插件。';
+
+  @override
+  String get nsfwConfigSheetTitle => 'NSFW 元数据与私密库配置';
+
+  @override
+  String get nsfwConfigLocalFirstNote =>
+      '本地优先：即使不启用 TMDB R18 或自定义在线后端，您本地与 NAS 目录中自备的 .nfo 侧车文件与本地封面图片仍可完整离线识别。';
+
+  @override
+  String get nsfwConfigOnlineSourcesHeader => '在线元数据来源（可选）';
+
+  @override
+  String get nsfwConfigTmdbR18Title => 'TMDB R18 查询（include_adult=true）';
+
+  @override
+  String get nsfwConfigTmdbR18Subtitle => '允许在刮削里番/成人向条目时向 TMDB 请求 R18 结果。';
+
+  @override
+  String get nsfwConfigTestR18Btn => '测试 R18 可见性';
+
+  @override
+  String get nsfwConfigTesting => '检测中…';
+
+  @override
+  String nsfwConfigR18VisibleCount(int count) {
+    return 'R18 可用 ($count)';
+  }
+
+  @override
+  String get nsfwConfigR18NotVisible => 'R18 不可见';
+
+  @override
+  String get nsfwConfigCustomBackendTitle => '自定义 MetaTube / MHTI 兼容后端';
+
+  @override
+  String get nsfwConfigTokenSavedTag => '已存令牌';
+
+  @override
+  String get nsfwConfigBackendUrlLabel => '后端基础地址（URL）';
+
+  @override
+  String get nsfwConfigTokenLabel => 'Bearer 令牌（存入系统钥匙串，可选）';
+
+  @override
+  String get nsfwConfigTokenHintReplace => '输入新令牌以覆盖';
+
+  @override
+  String get nsfwConfigTokenHintOptional => '留空表示无鉴权';
+
+  @override
+  String get nsfwConfigClearTokenBtn => '清除已存令牌';
+
+  @override
+  String get nsfwConfigTokenClearedMsg => '已清除后端 Keychain 令牌';
+
+  @override
+  String get nsfwConfigArtworkPrivacyHeader => '海报裁剪与隐私保护';
+
+  @override
+  String get nsfwConfigAutoCropTitle => '自动右半封面裁剪（47.2%）';
+
+  @override
+  String get nsfwConfigAutoCropSubtitle => '自动从横版封面右侧 47.2% 裁剪 2:3 竖版海报。';
+
+  @override
+  String get nsfwConfigBlurTitle => '隐私模糊模式';
+
+  @override
+  String get nsfwConfigBlurSubtitle => '进入私密库时默认对海报与背景缩略图应用高斯模糊。';
+
+  @override
+  String get nsfwConfigPinLockHeader => '私密库 PIN 锁';
+
+  @override
+  String get nsfwConfigPinActiveTag => '已设置';
+
+  @override
+  String get nsfwConfigPinNoneTag => '未设置';
+
+  @override
+  String get nsfwConfigNewPinLabel => '新 PIN（至少 4 位）';
+
+  @override
+  String get nsfwConfigSetPinLabel => '设置 PIN（至少 4 位）';
+
+  @override
+  String get nsfwConfigChangePinBtn => '修改 PIN';
+
+  @override
+  String get nsfwConfigSetPinBtn => '设置 PIN';
+
+  @override
+  String get nsfwConfigClearPinBtn => '清除 PIN';
+
+  @override
+  String get nsfwConfigPinMinCharsError => 'PIN 至少需要 4 位字符或数字';
+
+  @override
+  String get nsfwConfigPinUpdatedMsg => '私密库 PIN 已更新';
+
+  @override
+  String get nsfwConfigPinClearedMsg => '私密库 PIN 已清除';
+
+  @override
+  String get nsfwConfigSavedMsg => '配置已保存';
+
+  @override
+  String get nsfwConfigSaveSettingsBtn => '保存配置';
+
+  @override
+  String get nsfwConfigSaving => '保存中…';
+
+  @override
+  String get nsfwDisclaimerTitle => '18+ 成人内容与合规免责声明';
+
+  @override
+  String get nsfwDisclaimerIntro =>
+      '启用官方 NSFW 元数据与私密库插件（Peach-Mitao + MHTI）前，请完整阅读以下 6 项条款并勾选确认。';
+
+  @override
+  String get nsfwDisclaimerClause1Title => '1. 年龄要求（18+ / 法定成年）';
+
+  @override
+  String get nsfwDisclaimerClause1Body =>
+      '您确认自己已年满 18 周岁，并已达到您所在国家、地区或司法管辖区规定的法定成年年龄，依法有权查阅成人向媒体元数据及管理个人私有影音文件。本插件严禁未成年人启用；若当前设备由家庭成员或他人共用，请务必配置私密库 PIN 锁并谨慎启用。';
+
+  @override
+  String get nsfwDisclaimerClause2Title => '2. 纯净本地与个人片库工具（零内置内容）';
+
+  @override
+  String get nsfwDisclaimerClause2Body =>
+      'Fira Player 是一款纯粹的本地与 NAS 影音播放器。本应用及本官方插件均不内置、不托管、不分发、也不索引任何成人音视频媒体、在线播放地址、磁力/种子搜索站或预置第三方成人刮削站点。即使不启用任何在线元数据查询，您本地或 NAS 目录中自备的 .nfo 文件与封面图片仍可完全离线读取与展示。';
+
+  @override
+  String get nsfwDisclaimerClause3Title => '3. 用户自身法律与合规责任';
+
+  @override
+  String get nsfwDisclaimerClause3Body =>
+      '您对个人本地硬盘、NAS 或私有服务器中存储的所有媒体文件的合法来源、持有权限与使用行为承担全部法律及监管合规责任。对于您自行填写的 TMDB API 密钥或自定义 MetaTube / MHTI 兼容后端服务，您亦须自行确保其符合当地法律法规及目标服务的条款要求。';
+
+  @override
+  String get nsfwDisclaimerClause4Title => '4. 第三方元数据服务与零遥测隐私保护';
+
+  @override
+  String get nsfwDisclaimerClause4Body =>
+      '仅当您明确开启 TMDB R18（include_adult=true）或配置自定义 MetaTube / MHTI 兼容元数据接口时，Fira Player 才会将从本地文件名解析出的发行番号或标题直接发送至您指定的服务器。Fira Player 不运行任何中心中转服务器，不收集、不上传也不记录您的片库目录、观影日志或个人身份遥测数据。';
+
+  @override
+  String get nsfwDisclaimerClause5Title => '5. 本地隐私隔离与私密库安全边界';
+
+  @override
+  String get nsfwDisclaimerClause5Body =>
+      '标记为 NSFW 的影片及私密媒体源将与常规首页、片库、全局搜索、继续观看、智能合集及观影统计严格隔离。私密库每次启动默认处于锁定状态，并在应用切入后台或隐藏时自动重新上锁，同时支持可选加盐 SHA-256 PIN 密码锁与缩略图隐私模糊模式。但设备的物理安全、系统截屏权限、屏幕共享与系统级备份仍由您自行负责保护。';
+
+  @override
+  String get nsfwDisclaimerClause6Title => '6. 可随时撤销的自愿启用与商店合规声明';
+
+  @override
+  String get nsfwDisclaimerClause6Body =>
+      '本官方插件默认严格关闭，且在 App Store 等应用商店分发渠道中永久隐藏。您随时可以在“插件与规则”页面关闭本插件：关闭后将立即停用在线 NSFW 元数据查询与番号/里番解析规则，并立即锁定且隐藏私密库 UI 入口，而不会删除您本地或 NAS 中的任何原始视频文件。';
+
+  @override
+  String get nsfwDisclaimerAcceptCheckbox =>
+      '我确认本人已年满 18 周岁，并已完整阅读、理解并同意上述全部条款';
+
+  @override
+  String get nsfwDisclaimerEnableBtn => '启用官方插件';
+
+  @override
+  String get nsfwPinUnlockTitle => '解锁隐私片库';
+
+  @override
+  String get nsfwPinSetTitle => '设置隐私库 PIN 码';
+
+  @override
+  String get nsfwPinChangeTitle => '修改隐私库 PIN 码';
+
+  @override
+  String get nsfwPinUnlockSubtitle => '请输入隐私库 PIN 码以在当前会话中查看内容。';
+
+  @override
+  String get nsfwPinSetSubtitle => '设置 4–12 位数字 PIN 码。应用进入后台时隐私片库将自动锁定。';
+
+  @override
+  String get nsfwPinFieldLabel => 'PIN 码';
+
+  @override
+  String get nsfwPinNewFieldLabel => '新 PIN 码';
+
+  @override
+  String get nsfwPinConfirmFieldLabel => '确认 PIN 码';
+
+  @override
+  String get nsfwPinErrorEmpty => '请输入 PIN 码。';
+
+  @override
+  String get nsfwPinErrorTooShort => 'PIN 码至少需要 4 位数字。';
+
+  @override
+  String get nsfwPinErrorMismatch => '两次输入的 PIN 码不一致。';
+
+  @override
+  String get nsfwPinErrorIncorrect => 'PIN 码错误，请重试。';
+
+  @override
+  String get nsfwPinRemoveBtn => '移除 PIN';
+
+  @override
+  String get nsfwPinUnlockBtn => '解锁';
+
+  @override
+  String get nsfwPinSaveBtn => '保存 PIN 码';
+
+  @override
+  String get nsfwVaultTitle => '隐私片库';
+
+  @override
+  String get nsfwVaultBackTooltip => '返回';
+
+  @override
+  String get nsfwVaultDisabledTitle => '隐私片库未启用';
+
+  @override
+  String get nsfwVaultDisabledBody =>
+      '请先在插件中心启用「官方 NSFW 元数据插件」以访问隔离的本地隐私片库。未启用时不会加载或显示任何隐私数据。';
+
+  @override
+  String get nsfwVaultBackToLibrary => '返回片库';
+
+  @override
+  String get nsfwVaultLockedTitle => '隐私片库已锁定';
+
+  @override
+  String get nsfwVaultLockedPinBody => '输入隐私库 PIN 码以解锁当前会话。应用退到后台时会自动重新锁定。';
+
+  @override
+  String get nsfwVaultLockedNoPinBody => '解锁当前会话以浏览隔离的本地隐私片库。应用退到后台时会自动重新锁定。';
+
+  @override
+  String get nsfwVaultUnlockBtn => '解锁隐私片库';
+
+  @override
+  String get nsfwVaultUnlockedSession => '当前会话已解锁';
+
+  @override
+  String nsfwVaultItemCount(int count) {
+    return '共 $count 项隔离内容';
+  }
+
+  @override
+  String get nsfwVaultBlurTooltipOn => '关闭封面模糊';
+
+  @override
+  String get nsfwVaultBlurTooltipOff => '开启封面模糊';
+
+  @override
+  String get nsfwVaultBlurShort => '模糊';
+
+  @override
+  String get nsfwVaultBlurredLabel => '已模糊';
+
+  @override
+  String get nsfwVaultClearLabel => '清晰';
+
+  @override
+  String get nsfwVaultLockBtn => '锁定';
+
+  @override
+  String get nsfwVaultPinUpdatedSnack => '隐私库 PIN 码设置已更新。';
+
+  @override
+  String get nsfwVaultSearchHint => '搜索番号 (如 ABC-123) 或标题';
+
+  @override
+  String get nsfwVaultSortTooltip => '排序';
+
+  @override
+  String get nsfwVaultSortRecentlyAdded => '最近添加';
+
+  @override
+  String get nsfwVaultSortReleaseCode => '番号 A–Z';
+
+  @override
+  String get nsfwVaultSortTitle => '标题 A–Z';
+
+  @override
+  String get nsfwVaultSortYear => '年份倒序';
+
+  @override
+  String get nsfwVaultSortRating => '评分最高';
+
+  @override
+  String get nsfwVaultFilterSubtitled => '中字 (-C)';
+
+  @override
+  String get nsfwVaultFilterUncensored => '无码 (-U)';
+
+  @override
+  String get nsfwVaultFilterClear => '清除筛选';
+
+  @override
+  String get nsfwVaultClearFilters => '清除筛选';
+
+  @override
+  String get nsfwVaultFacetPerformers => '演员';
+
+  @override
+  String get nsfwVaultFacetStudios => '片商 / 厂牌';
+
+  @override
+  String get nsfwVaultFacetSeries => '系列';
+
+  @override
+  String get nsfwVaultLoadFailed => '加载失败';
+
+  @override
+  String get nsfwVaultRetry => '重试';
+
+  @override
+  String get nsfwVaultEmptyFilteredTitle => '没有匹配的隐私项目';
+
+  @override
+  String get nsfwVaultEmptyFilteredBody => '尝试调整番号搜索词或清除筛选条件。';
+
+  @override
+  String get nsfwVaultEmptyTitle => '隐私片库为空';
+
+  @override
+  String get nsfwVaultEmptyBody => '将本地目录或单个影片标记为隐私项目后，它们将仅显示于此隔离视图。';
+
+  @override
+  String get nsfwVaultCropCoverTitle => '裁剪封面 (2:3)';
+
+  @override
+  String get nsfwVaultCropCoverSubtitle => '从本地横版封面右侧自动裁剪 2:3 海报';
+
+  @override
+  String get nsfwVaultMoveOutTitle => '移出隐私片库';
+
+  @override
+  String get nsfwVaultMoveOutSubtitle => '恢复显示在常规片库中';
+
+  @override
+  String get nsfwVaultMovedOutSnack => '已移出隐私片库。';
+
+  @override
+  String get nsfwVaultCoverCroppedSnack => '封面已裁剪为 2:3 竖版海报。';
+
+  @override
+  String nsfwVaultCropFailedSnack(String error) {
+    return '裁剪封面失败：$error';
+  }
+
+  @override
+  String nsfwVaultActionFailedSnack(String error) {
+    return '操作失败：$error';
+  }
+
+  @override
+  String get nsfwDetailSectionTitle => '发行与封面信息';
+
+  @override
+  String get nsfwDetailCropLandscapeBtn => '裁剪封面 (2:3)';
+
+  @override
+  String get nsfwDetailTagSubtitled => '-C 中字';
+
+  @override
+  String get nsfwDetailTagUncensored => '-U 无码';
+
+  @override
+  String nsfwDetailTagStudio(String name) {
+    return '片商 · $name';
+  }
+
+  @override
+  String nsfwDetailTagMaker(String name) {
+    return '厂牌 · $name';
+  }
+
+  @override
+  String nsfwDetailTagSeries(String name) {
+    return '系列 · $name';
+  }
+
+  @override
+  String get onlineSubTitle => '在线字幕检索';
+
+  @override
+  String get onlineSubProvidersSubtitle =>
+      'SubtitleCat · 迅雷 · 射手 · OpenSubtitles';
+
+  @override
+  String get onlineSubHashMatchChip => '支持文件哈希匹配';
+
+  @override
+  String get onlineSubQueryHint => '输入影片标题搜索字幕…';
+
+  @override
+  String get onlineSubSearchBtn => '搜索';
+
+  @override
+  String get onlineSubEnterTitleError => '请输入片名关键词进行检索';
+
+  @override
+  String get onlineSubCoreUnavailable => '原生核心未加载，暂无法联网检索字幕';
+
+  @override
+  String get onlineSubNoMatches => '未找到匹配字幕，请尝试精简片名或使用英文原名搜索';
+
+  @override
+  String onlineSubAllProvidersFailed(String error) {
+    return '所有字幕源均检索失败，请检查网络连接后重试（$error）';
+  }
+
+  @override
+  String get onlineSubDownloading => '正在下载并挂载字幕…';
+
+  @override
+  String get onlineSubDownloadCoreUnavailable => '下载失败：核心服务未就绪';
+
+  @override
+  String get onlineSubBadgeHashMatch => '哈希精确匹配';
+
+  @override
+  String get onlineSubBadgeTrusted => '可信来源';
+
+  @override
+  String get onlineSubDownloadTooltip => '下载并挂载';
+
+  @override
+  String get onlineSubProviderThunder => '迅雷';
+
+  @override
+  String get onlineSubProviderShooter => '射手';
+
+  @override
+  String get onlineSubProviderZimuku => '字幕库';
+
+  @override
+  String get onlineSubLangZhCn => '简体中文';
+
+  @override
+  String get onlineSubLangZhTw => '繁体中文';
+
+  @override
+  String get onlineSubLangEn => '英文';
+
+  @override
+  String get onlineSubLangJa => '日文';
 }
 
 /// The translations for Chinese, using the Han script (`zh_Hant`).
@@ -7218,6 +7860,649 @@ class AppLocalizationsZhHant extends AppLocalizationsZh {
 
   @override
   String get navToolsTooltip => '工具';
+
+  @override
+  String get workbenchTitle => '影片識別工作台';
+
+  @override
+  String get workbenchSubtitle => '智慧解析 NAS / 雲端硬碟命名、精準配對中繼資料並匯出 Kodi/TMM .nfo';
+
+  @override
+  String get workbenchSourceLabel => '媒體源';
+
+  @override
+  String get workbenchAllSources => '全部媒體源';
+
+  @override
+  String get workbenchFilterUnmatched => '未識別';
+
+  @override
+  String get workbenchFilterPendingReview => '待確認';
+
+  @override
+  String get workbenchFilterMissingPoster => '缺失海報';
+
+  @override
+  String get workbenchFilterAll => '全部';
+
+  @override
+  String get workbenchStatusMatched => '已配對';
+
+  @override
+  String get workbenchSmartAutoScrape => '一鍵智慧刮削';
+
+  @override
+  String get workbenchBatchExportNfo => '批次匯出 .nfo';
+
+  @override
+  String get workbenchWriteNfoToggle => '同時寫入 .nfo';
+
+  @override
+  String get workbenchExportNfo => '匯出 .nfo';
+
+  @override
+  String get workbenchAccept => '採納';
+
+  @override
+  String get workbenchDismiss => '忽略候選';
+
+  @override
+  String get workbenchPickMatch => '手動識別';
+
+  @override
+  String get workbenchOpenButton => '開啟識別工作台';
+
+  @override
+  String get workbenchEmpty => '目前篩選下沒有需要修正識別的影片';
+
+  @override
+  String workbenchSmartScrapeSummary(
+    int processed,
+    int autoApplied,
+    int pendingReview,
+    int noMatch,
+  ) {
+    return '智慧刮削完成：已處理 $processed，自動配對 $autoApplied，待確認 $pendingReview，未命中 $noMatch';
+  }
+
+  @override
+  String workbenchSmartScrapeNfoSuffix(int count) {
+    return '，寫入 $count 份 .nfo';
+  }
+
+  @override
+  String workbenchBatchNfoSummary(
+    int written,
+    int skipped,
+    int episodesWritten,
+    int artworkWritten,
+  ) {
+    return '批次匯出 .nfo 完成：寫入 $written，略過 $skipped，分集 $episodesWritten，海報/背景 $artworkWritten';
+  }
+
+  @override
+  String workbenchMatchApplied(String title) {
+    return '已套用配對：$title';
+  }
+
+  @override
+  String workbenchMatchUpdated(String title) {
+    return '已更新配對：$title';
+  }
+
+  @override
+  String workbenchExportedNfo(String path) {
+    return '已匯出 .nfo：$path';
+  }
+
+  @override
+  String get fixMatchApplyToSeries => '套用到整部劇集';
+
+  @override
+  String get fixMatchWriteNfoArtwork => '同時寫入 Kodi/TMM .nfo 與海報';
+
+  @override
+  String get healthBatchScrapeAll => '一鍵批次刮削';
+
+  @override
+  String healthBatchScrapeDone(
+    int autoApplied,
+    int pendingReview,
+    int noMatch,
+  ) {
+    return '批次刮削完成：自動配對 $autoApplied，待確認 $pendingReview，未命中 $noMatch';
+  }
+
+  @override
+  String healthReviewQueueCount(int count) {
+    return '待確認佇列 ($count)';
+  }
+
+  @override
+  String get officialPluginsHeaderTitle => '官方模組化外掛';
+
+  @override
+  String get officialPluginsHeaderSubtitle => '預設全部關閉 · 維持純淨本地與 NAS 影院核心';
+
+  @override
+  String get officialPluginTagOfficial => '官方';
+
+  @override
+  String get officialPluginStatusOn => '已啟用';
+
+  @override
+  String get officialPluginStatusOff => '預設關閉';
+
+  @override
+  String get officialPluginOnlineAnimeTitle => '線上番劇（Kazumi 規則）';
+
+  @override
+  String get officialPluginOnlineAnimeDesc =>
+      '解鎖線上番劇分頁與使用者自備 Kazumi JSON 規則引擎（零內建片源）。';
+
+  @override
+  String get officialPluginIptvTitle => 'IPTV 直播電視';
+
+  @override
+  String get officialPluginIptvDesc =>
+      '解鎖直播分頁，支援使用者自備 M3U/M3U8 清單與 XMLTV 節目表（零內建頻道）。';
+
+  @override
+  String get officialPluginNsfwTitle => 'NSFW 線上中繼資料與私密庫（Peach + MHTI）';
+
+  @override
+  String get officialPluginNsfwDesc =>
+      '解鎖番號／成人動畫中繼資料、可選 TMDB R18／自訂後端、封面裁切與私密庫隔離（零內建內容）。';
+
+  @override
+  String get officialPluginConfigure => '設定';
+
+  @override
+  String get officialPluginOpenVault => '開啟隱私片庫';
+
+  @override
+  String get officialPluginTagBlur => '縮圖模糊';
+
+  @override
+  String get officialPluginTagPin => 'PIN 鎖';
+
+  @override
+  String get officialPluginNsfwEnabledSnack => '已啟用官方 NSFW 中繼資料與私密庫外掛';
+
+  @override
+  String get officialPluginNsfwDisabledSnack => '已停用官方 NSFW 外掛並鎖定私密庫';
+
+  @override
+  String get pluginsCommunityHeader => '社群規則與第三方外掛';
+
+  @override
+  String get pluginsChannelOpenSource => '開源渠道';
+
+  @override
+  String get pluginsChannelAppStore => '商店渠道';
+
+  @override
+  String get pluginsInstallPdExampleBtn => '一鍵安裝 Internet Archive 公版電影範例';
+
+  @override
+  String pluginsInstalledPdExampleSnack(int count) {
+    return '已安裝 Internet Archive 公版電影範例規則（$count 筆）';
+  }
+
+  @override
+  String get pluginsAppStorePolicyNote =>
+      '商店渠道策略：依 PRD 4.8 僅顯示合規內建擴充，自動隱藏第三方解析源與 18+ 外掛。';
+
+  @override
+  String get nsfwConfigSheetTitle => 'NSFW 中繼資料與私密庫設定';
+
+  @override
+  String get nsfwConfigLocalFirstNote =>
+      '本地優先：即使不啟用 TMDB R18 或自訂線上後端，您本地與 NAS 目錄中自備的 .nfo 側車檔案與本地封面圖片仍可完整離線識別。';
+
+  @override
+  String get nsfwConfigOnlineSourcesHeader => '線上中繼資料來源（可選）';
+
+  @override
+  String get nsfwConfigTmdbR18Title => 'TMDB R18 查詢（include_adult=true）';
+
+  @override
+  String get nsfwConfigTmdbR18Subtitle => '允許在刮削成人動畫／成人向項目時向 TMDB 請求 R18 結果。';
+
+  @override
+  String get nsfwConfigTestR18Btn => '測試 R18 可見性';
+
+  @override
+  String get nsfwConfigTesting => '檢測中…';
+
+  @override
+  String nsfwConfigR18VisibleCount(int count) {
+    return 'R18 可用 ($count)';
+  }
+
+  @override
+  String get nsfwConfigR18NotVisible => 'R18 不可見';
+
+  @override
+  String get nsfwConfigCustomBackendTitle => '自訂 MetaTube / MHTI 相容後端';
+
+  @override
+  String get nsfwConfigTokenSavedTag => '已存權杖';
+
+  @override
+  String get nsfwConfigBackendUrlLabel => '後端基礎位址（URL）';
+
+  @override
+  String get nsfwConfigTokenLabel => 'Bearer 權杖（存入系統鑰匙圈，可選）';
+
+  @override
+  String get nsfwConfigTokenHintReplace => '輸入新權杖以覆蓋';
+
+  @override
+  String get nsfwConfigTokenHintOptional => '留空表示無驗證';
+
+  @override
+  String get nsfwConfigClearTokenBtn => '清除已存權杖';
+
+  @override
+  String get nsfwConfigTokenClearedMsg => '已清除後端 Keychain 權杖';
+
+  @override
+  String get nsfwConfigArtworkPrivacyHeader => '海報裁切與隱私保護';
+
+  @override
+  String get nsfwConfigAutoCropTitle => '自動右半封面裁切（47.2%）';
+
+  @override
+  String get nsfwConfigAutoCropSubtitle => '自動從橫版封面右側 47.2% 裁切 2:3 豎版海報。';
+
+  @override
+  String get nsfwConfigBlurTitle => '隱私模糊模式';
+
+  @override
+  String get nsfwConfigBlurSubtitle => '進入私密庫時預設對海報與背景縮圖套用高斯模糊。';
+
+  @override
+  String get nsfwConfigPinLockHeader => '私密庫 PIN 鎖';
+
+  @override
+  String get nsfwConfigPinActiveTag => '已設定';
+
+  @override
+  String get nsfwConfigPinNoneTag => '未設定';
+
+  @override
+  String get nsfwConfigNewPinLabel => '新 PIN（至少 4 位）';
+
+  @override
+  String get nsfwConfigSetPinLabel => '設定 PIN（至少 4 位）';
+
+  @override
+  String get nsfwConfigChangePinBtn => '修改 PIN';
+
+  @override
+  String get nsfwConfigSetPinBtn => '設定 PIN';
+
+  @override
+  String get nsfwConfigClearPinBtn => '清除 PIN';
+
+  @override
+  String get nsfwConfigPinMinCharsError => 'PIN 至少需要 4 位字元或數字';
+
+  @override
+  String get nsfwConfigPinUpdatedMsg => '私密庫 PIN 已更新';
+
+  @override
+  String get nsfwConfigPinClearedMsg => '私密庫 PIN 已清除';
+
+  @override
+  String get nsfwConfigSavedMsg => '設定已儲存';
+
+  @override
+  String get nsfwConfigSaveSettingsBtn => '儲存設定';
+
+  @override
+  String get nsfwConfigSaving => '儲存中…';
+
+  @override
+  String get nsfwDisclaimerTitle => '18+ 成人內容與合規免責聲明';
+
+  @override
+  String get nsfwDisclaimerIntro =>
+      '啟用官方 NSFW 中繼資料與私密庫外掛（Peach-Mitao + MHTI）前，請完整閱讀以下 6 項條款並勾選確認。';
+
+  @override
+  String get nsfwDisclaimerClause1Title => '1. 年齡要求（18+ / 法定成年）';
+
+  @override
+  String get nsfwDisclaimerClause1Body =>
+      '您確認自己已年滿 18 週歲，並已達到您所在國家、地區或司法管轄區規定的法定成年年齡，依法有權查閱成人向媒體中繼資料及管理個人私有影音檔案。本外掛嚴禁未成年人啟用；若目前裝置由家庭成員或他人共用，請務必設定私密庫 PIN 鎖並謹慎啟用。';
+
+  @override
+  String get nsfwDisclaimerClause2Title => '2. 純淨本地與個人片庫工具（零內建內容）';
+
+  @override
+  String get nsfwDisclaimerClause2Body =>
+      'Fira Player 是一款純粹的本地與 NAS 影音播放器。本應用程式及本官方外掛均不內建、不託管、不散佈、也不索引任何成人影音媒體、線上播放網址、磁力／種子搜尋站或預置第三方成人刮削網站。即使不啟用任何線上中繼資料查詢，您本地或 NAS 目錄中自備的 .nfo 檔案與封面圖片仍可完全離線讀取與展示。';
+
+  @override
+  String get nsfwDisclaimerClause3Title => '3. 使用者自身法律與合規責任';
+
+  @override
+  String get nsfwDisclaimerClause3Body =>
+      '您對個人本地硬碟、NAS 或私有伺服器中儲存的所有媒體檔案的合法來源、持有權限與使用行為承擔全部法律及監管合規責任。對於您自行填寫的 TMDB API 金鑰或自訂 MetaTube / MHTI 相容後端服務，您亦須自行確保其符合當地法律法規及目標服務的條款要求。';
+
+  @override
+  String get nsfwDisclaimerClause4Title => '4. 第三方中繼資料服務與零遙測隱私保護';
+
+  @override
+  String get nsfwDisclaimerClause4Body =>
+      '僅當您明確開啟 TMDB R18（include_adult=true）或設定自訂 MetaTube / MHTI 相容中繼資料介面時，Fira Player 才會將從本地檔名解析出的發行番號或標題直接傳送至您指定的伺服器。Fira Player 不運行任何中心中轉伺服器，不收集、不上傳也不記錄您的片庫目錄、觀影日誌或個人身份遙測資料。';
+
+  @override
+  String get nsfwDisclaimerClause5Title => '5. 本地隱私隔離與私密庫安全邊界';
+
+  @override
+  String get nsfwDisclaimerClause5Body =>
+      '標記為 NSFW 的影片及私密媒體源將與一般首頁、片庫、全域搜尋、繼續觀看、智慧合集及觀影統計嚴格隔離。私密庫每次啟動預設處於鎖定狀態，並在應用程式切入背景或隱藏時自動重新上鎖，同時支援可選加鹽 SHA-256 PIN 密碼鎖與縮圖隱私模糊模式。但裝置的實體安全、系統截圖權限、螢幕分享與系統級備份仍由您自行負責保護。';
+
+  @override
+  String get nsfwDisclaimerClause6Title => '6. 可隨時撤銷的自願啟用與商店合規聲明';
+
+  @override
+  String get nsfwDisclaimerClause6Body =>
+      '本官方外掛預設嚴格關閉，且在 App Store 等應用程式商店分發渠道中永久隱藏。您隨時可以在「外掛與規則」頁面關閉本外掛：關閉後將立即停用線上 NSFW 中繼資料查詢與番號／成人動畫解析規則，並立即鎖定且隱藏私密庫 UI 入口，而不會刪除您本地或 NAS 中的任何原始影片檔案。';
+
+  @override
+  String get nsfwDisclaimerAcceptCheckbox =>
+      '我確認本人已年滿 18 週歲，並已完整閱讀、理解並同意上述全部條款';
+
+  @override
+  String get nsfwDisclaimerEnableBtn => '啟用官方外掛';
+
+  @override
+  String get nsfwPinUnlockTitle => '解鎖隱私片庫';
+
+  @override
+  String get nsfwPinSetTitle => '設定隱私庫 PIN 碼';
+
+  @override
+  String get nsfwPinChangeTitle => '修改隱私庫 PIN 碼';
+
+  @override
+  String get nsfwPinUnlockSubtitle => '請輸入隱私庫 PIN 碼以於目前工作階段檢視內容。';
+
+  @override
+  String get nsfwPinSetSubtitle => '設定 4–12 位數字 PIN 碼。應用程式進入背景時隱私片庫將自動鎖定。';
+
+  @override
+  String get nsfwPinFieldLabel => 'PIN 碼';
+
+  @override
+  String get nsfwPinNewFieldLabel => '新 PIN 碼';
+
+  @override
+  String get nsfwPinConfirmFieldLabel => '確認 PIN 碼';
+
+  @override
+  String get nsfwPinErrorEmpty => '請輸入 PIN 碼。';
+
+  @override
+  String get nsfwPinErrorTooShort => 'PIN 碼至少需要 4 位數字。';
+
+  @override
+  String get nsfwPinErrorMismatch => '兩次輸入的 PIN 碼不一致。';
+
+  @override
+  String get nsfwPinErrorIncorrect => 'PIN 碼錯誤，請重試。';
+
+  @override
+  String get nsfwPinRemoveBtn => '移除 PIN';
+
+  @override
+  String get nsfwPinUnlockBtn => '解鎖';
+
+  @override
+  String get nsfwPinSaveBtn => '儲存 PIN 碼';
+
+  @override
+  String get nsfwVaultTitle => '隱私片庫';
+
+  @override
+  String get nsfwVaultBackTooltip => '返回';
+
+  @override
+  String get nsfwVaultDisabledTitle => '隱私片庫未啟用';
+
+  @override
+  String get nsfwVaultDisabledBody =>
+      '請先在外掛中心啟用「官方 NSFW 中繼資料外掛」以存取隔離的本地隱私片庫。未啟用時不會載入或顯示任何隱私資料。';
+
+  @override
+  String get nsfwVaultBackToLibrary => '返回片庫';
+
+  @override
+  String get nsfwVaultLockedTitle => '隱私片庫已鎖定';
+
+  @override
+  String get nsfwVaultLockedPinBody => '輸入隱私庫 PIN 碼以解鎖目前工作階段。應用程式退至背景時會自動重新鎖定。';
+
+  @override
+  String get nsfwVaultLockedNoPinBody =>
+      '解鎖目前工作階段以瀏覽隔離的本地隱私片庫。應用程式退至背景時會自動重新鎖定。';
+
+  @override
+  String get nsfwVaultUnlockBtn => '解鎖隱私片庫';
+
+  @override
+  String get nsfwVaultUnlockedSession => '目前工作階段已解鎖';
+
+  @override
+  String nsfwVaultItemCount(int count) {
+    return '共 $count 項隔離內容';
+  }
+
+  @override
+  String get nsfwVaultBlurTooltipOn => '關閉封面模糊';
+
+  @override
+  String get nsfwVaultBlurTooltipOff => '開啟封面模糊';
+
+  @override
+  String get nsfwVaultBlurShort => '模糊';
+
+  @override
+  String get nsfwVaultBlurredLabel => '已模糊';
+
+  @override
+  String get nsfwVaultClearLabel => '清晰';
+
+  @override
+  String get nsfwVaultLockBtn => '鎖定';
+
+  @override
+  String get nsfwVaultPinUpdatedSnack => '隱私庫 PIN 碼設定已更新。';
+
+  @override
+  String get nsfwVaultSearchHint => '搜尋番號（如 ABC-123）或標題';
+
+  @override
+  String get nsfwVaultSortTooltip => '排序';
+
+  @override
+  String get nsfwVaultSortRecentlyAdded => '最近新增';
+
+  @override
+  String get nsfwVaultSortReleaseCode => '番號 A–Z';
+
+  @override
+  String get nsfwVaultSortTitle => '標題 A–Z';
+
+  @override
+  String get nsfwVaultSortYear => '年份倒序';
+
+  @override
+  String get nsfwVaultSortRating => '評分最高';
+
+  @override
+  String get nsfwVaultFilterSubtitled => '中字 (-C)';
+
+  @override
+  String get nsfwVaultFilterUncensored => '無碼 (-U)';
+
+  @override
+  String get nsfwVaultFilterClear => '清除篩選';
+
+  @override
+  String get nsfwVaultClearFilters => '清除篩選';
+
+  @override
+  String get nsfwVaultFacetPerformers => '演員';
+
+  @override
+  String get nsfwVaultFacetStudios => '片商 / 廠牌';
+
+  @override
+  String get nsfwVaultFacetSeries => '系列';
+
+  @override
+  String get nsfwVaultLoadFailed => '載入失敗';
+
+  @override
+  String get nsfwVaultRetry => '重試';
+
+  @override
+  String get nsfwVaultEmptyFilteredTitle => '沒有相符的隱私項目';
+
+  @override
+  String get nsfwVaultEmptyFilteredBody => '嘗試調整番號搜尋詞或清除篩選條件。';
+
+  @override
+  String get nsfwVaultEmptyTitle => '隱私片庫為空';
+
+  @override
+  String get nsfwVaultEmptyBody => '將本地目錄或單一影片標記為隱私項目後，它們將僅顯示於此隔離檢視。';
+
+  @override
+  String get nsfwVaultCropCoverTitle => '裁切封面 (2:3)';
+
+  @override
+  String get nsfwVaultCropCoverSubtitle => '從本地橫版封面右側自動裁切 2:3 海報';
+
+  @override
+  String get nsfwVaultMoveOutTitle => '移出隱私片庫';
+
+  @override
+  String get nsfwVaultMoveOutSubtitle => '恢復顯示於一般片庫中';
+
+  @override
+  String get nsfwVaultMovedOutSnack => '已移出隱私片庫。';
+
+  @override
+  String get nsfwVaultCoverCroppedSnack => '封面已裁切為 2:3 豎版海報。';
+
+  @override
+  String nsfwVaultCropFailedSnack(String error) {
+    return '裁切封面失敗：$error';
+  }
+
+  @override
+  String nsfwVaultActionFailedSnack(String error) {
+    return '操作失敗：$error';
+  }
+
+  @override
+  String get nsfwDetailSectionTitle => '發行與封面資訊';
+
+  @override
+  String get nsfwDetailCropLandscapeBtn => '裁切封面 (2:3)';
+
+  @override
+  String get nsfwDetailTagSubtitled => '-C 中字';
+
+  @override
+  String get nsfwDetailTagUncensored => '-U 無碼';
+
+  @override
+  String nsfwDetailTagStudio(String name) {
+    return '片商 · $name';
+  }
+
+  @override
+  String nsfwDetailTagMaker(String name) {
+    return '廠牌 · $name';
+  }
+
+  @override
+  String nsfwDetailTagSeries(String name) {
+    return '系列 · $name';
+  }
+
+  @override
+  String get onlineSubTitle => '線上字幕檢索';
+
+  @override
+  String get onlineSubProvidersSubtitle =>
+      'SubtitleCat · 迅雷 · 射手 · OpenSubtitles';
+
+  @override
+  String get onlineSubHashMatchChip => '支援檔案雜湊配對';
+
+  @override
+  String get onlineSubQueryHint => '輸入影片標題搜尋字幕…';
+
+  @override
+  String get onlineSubSearchBtn => '搜尋';
+
+  @override
+  String get onlineSubEnterTitleError => '請輸入片名關鍵字進行檢索';
+
+  @override
+  String get onlineSubCoreUnavailable => '原生核心未載入，暫無法連線檢索字幕';
+
+  @override
+  String get onlineSubNoMatches => '未找到相符字幕，請嘗試精簡片名或使用英文原名搜尋';
+
+  @override
+  String onlineSubAllProvidersFailed(String error) {
+    return '所有字幕源均檢索失敗，請檢查網路連線後重試（$error）';
+  }
+
+  @override
+  String get onlineSubDownloading => '正在下載並掛載字幕…';
+
+  @override
+  String get onlineSubDownloadCoreUnavailable => '下載失敗：核心服務未就緒';
+
+  @override
+  String get onlineSubBadgeHashMatch => '雜湊精確配對';
+
+  @override
+  String get onlineSubBadgeTrusted => '可信來源';
+
+  @override
+  String get onlineSubDownloadTooltip => '下載並掛載';
+
+  @override
+  String get onlineSubProviderThunder => '迅雷';
+
+  @override
+  String get onlineSubProviderShooter => '射手';
+
+  @override
+  String get onlineSubProviderZimuku => '字幕庫';
+
+  @override
+  String get onlineSubLangZhCn => '簡體中文';
+
+  @override
+  String get onlineSubLangZhTw => '繁體中文';
+
+  @override
+  String get onlineSubLangEn => '英文';
+
+  @override
+  String get onlineSubLangJa => '日文';
 }
 
 /// The translations for Chinese, as used in Taiwan (`zh_TW`).
@@ -10826,4 +12111,647 @@ class AppLocalizationsZhTw extends AppLocalizationsZh {
 
   @override
   String get navToolsTooltip => '工具';
+
+  @override
+  String get workbenchTitle => '影片識別工作台';
+
+  @override
+  String get workbenchSubtitle => '智慧解析 NAS / 雲端硬碟命名、精準配對中繼資料並匯出 Kodi/TMM .nfo';
+
+  @override
+  String get workbenchSourceLabel => '媒體來源';
+
+  @override
+  String get workbenchAllSources => '所有媒體來源';
+
+  @override
+  String get workbenchFilterUnmatched => '未識別';
+
+  @override
+  String get workbenchFilterPendingReview => '待確認';
+
+  @override
+  String get workbenchFilterMissingPoster => '缺少海報';
+
+  @override
+  String get workbenchFilterAll => '全部';
+
+  @override
+  String get workbenchStatusMatched => '已配對';
+
+  @override
+  String get workbenchSmartAutoScrape => '一鍵智慧刮削';
+
+  @override
+  String get workbenchBatchExportNfo => '批次匯出 .nfo';
+
+  @override
+  String get workbenchWriteNfoToggle => '同時寫入 .nfo';
+
+  @override
+  String get workbenchExportNfo => '匯出 .nfo';
+
+  @override
+  String get workbenchAccept => '套用';
+
+  @override
+  String get workbenchDismiss => '忽略候選';
+
+  @override
+  String get workbenchPickMatch => '手動識別';
+
+  @override
+  String get workbenchOpenButton => '開啟識別工作台';
+
+  @override
+  String get workbenchEmpty => '目前篩選條件下沒有需要修正識別的影片';
+
+  @override
+  String workbenchSmartScrapeSummary(
+    int processed,
+    int autoApplied,
+    int pendingReview,
+    int noMatch,
+  ) {
+    return '智慧刮削完成：已處理 $processed，自動配對 $autoApplied，待確認 $pendingReview，未命中 $noMatch';
+  }
+
+  @override
+  String workbenchSmartScrapeNfoSuffix(int count) {
+    return '，已寫入 $count 份 .nfo';
+  }
+
+  @override
+  String workbenchBatchNfoSummary(
+    int written,
+    int skipped,
+    int episodesWritten,
+    int artworkWritten,
+  ) {
+    return '批次匯出 .nfo 完成：寫入 $written，略過 $skipped，分集 $episodesWritten，海報/背景 $artworkWritten';
+  }
+
+  @override
+  String workbenchMatchApplied(String title) {
+    return '已套用配對：$title';
+  }
+
+  @override
+  String workbenchMatchUpdated(String title) {
+    return '已更新配對：$title';
+  }
+
+  @override
+  String workbenchExportedNfo(String path) {
+    return '已匯出 .nfo：$path';
+  }
+
+  @override
+  String get fixMatchApplyToSeries => '套用到整部影集';
+
+  @override
+  String get fixMatchWriteNfoArtwork => '同時寫入 Kodi/TMM .nfo 與海報';
+
+  @override
+  String get healthBatchScrapeAll => '一鍵批次刮削';
+
+  @override
+  String healthBatchScrapeDone(
+    int autoApplied,
+    int pendingReview,
+    int noMatch,
+  ) {
+    return '批次刮削完成：自動配對 $autoApplied，待確認 $pendingReview，未命中 $noMatch';
+  }
+
+  @override
+  String healthReviewQueueCount(int count) {
+    return '待確認佇列 ($count)';
+  }
+
+  @override
+  String get officialPluginsHeaderTitle => '官方模組化外掛';
+
+  @override
+  String get officialPluginsHeaderSubtitle => '預設全部關閉 · 維持純淨本機與 NAS 劇院核心';
+
+  @override
+  String get officialPluginTagOfficial => '官方';
+
+  @override
+  String get officialPluginStatusOn => '已啟用';
+
+  @override
+  String get officialPluginStatusOff => '預設關閉';
+
+  @override
+  String get officialPluginOnlineAnimeTitle => '線上動畫（Kazumi 規則）';
+
+  @override
+  String get officialPluginOnlineAnimeDesc =>
+      '解鎖線上動畫分頁與使用者自備 Kazumi JSON 規則引擎（零內建片源）。';
+
+  @override
+  String get officialPluginIptvTitle => 'IPTV 直播電視';
+
+  @override
+  String get officialPluginIptvDesc =>
+      '解鎖直播分頁，支援使用者自備 M3U/M3U8 播放清單與 XMLTV 節目表（零內建頻道）。';
+
+  @override
+  String get officialPluginNsfwTitle => 'NSFW 線上中繼資料與隱私片庫（Peach + MHTI）';
+
+  @override
+  String get officialPluginNsfwDesc =>
+      '解鎖番號／成人動畫中繼資料、可選 TMDB R18／自訂後端、封面裁切與隱私片庫隔離（零內建內容）。';
+
+  @override
+  String get officialPluginConfigure => '設定';
+
+  @override
+  String get officialPluginOpenVault => '開啟隱私片庫';
+
+  @override
+  String get officialPluginTagBlur => '縮圖模糊';
+
+  @override
+  String get officialPluginTagPin => 'PIN 鎖';
+
+  @override
+  String get officialPluginNsfwEnabledSnack => '已啟用官方 NSFW 中繼資料與隱私片庫外掛';
+
+  @override
+  String get officialPluginNsfwDisabledSnack => '已停用官方 NSFW 外掛並鎖定隱私片庫';
+
+  @override
+  String get pluginsCommunityHeader => '社群規則與第三方外掛';
+
+  @override
+  String get pluginsChannelOpenSource => '開源通道';
+
+  @override
+  String get pluginsChannelAppStore => '商店通道';
+
+  @override
+  String get pluginsInstallPdExampleBtn => '一鍵安裝 Internet Archive 公版電影範例';
+
+  @override
+  String pluginsInstalledPdExampleSnack(int count) {
+    return '已安裝 Internet Archive 公版電影範例規則（$count 筆）';
+  }
+
+  @override
+  String get pluginsAppStorePolicyNote =>
+      '商店通道原則：依 PRD 4.8 僅顯示合規內建擴充功能，自動隱藏第三方解析來源與 18+ 外掛。';
+
+  @override
+  String get nsfwConfigSheetTitle => 'NSFW 中繼資料與隱私片庫設定';
+
+  @override
+  String get nsfwConfigLocalFirstNote =>
+      '本機優先：即使不啟用 TMDB R18 或自訂線上後端，您本機與 NAS 目錄中自備的 .nfo 側車檔案與本機封面圖片仍可完整離線識別。';
+
+  @override
+  String get nsfwConfigOnlineSourcesHeader => '線上中繼資料來源（選填）';
+
+  @override
+  String get nsfwConfigTmdbR18Title => 'TMDB R18 查詢（include_adult=true）';
+
+  @override
+  String get nsfwConfigTmdbR18Subtitle => '允許在刮削成人動畫／成人向項目時向 TMDB 要求 R18 結果。';
+
+  @override
+  String get nsfwConfigTestR18Btn => '測試 R18 可見性';
+
+  @override
+  String get nsfwConfigTesting => '測試中…';
+
+  @override
+  String nsfwConfigR18VisibleCount(int count) {
+    return 'R18 可用 ($count)';
+  }
+
+  @override
+  String get nsfwConfigR18NotVisible => 'R18 不可見';
+
+  @override
+  String get nsfwConfigCustomBackendTitle => '自訂 MetaTube / MHTI 相容後端';
+
+  @override
+  String get nsfwConfigTokenSavedTag => '已儲存權杖';
+
+  @override
+  String get nsfwConfigBackendUrlLabel => '後端基礎網址（URL）';
+
+  @override
+  String get nsfwConfigTokenLabel => 'Bearer 權杖（存於系統鑰匙圈，選填）';
+
+  @override
+  String get nsfwConfigTokenHintReplace => '輸入新權杖以取代';
+
+  @override
+  String get nsfwConfigTokenHintOptional => '留空表示無需驗證';
+
+  @override
+  String get nsfwConfigClearTokenBtn => '清除已儲存權杖';
+
+  @override
+  String get nsfwConfigTokenClearedMsg => '已清除後端鑰匙圈權杖';
+
+  @override
+  String get nsfwConfigArtworkPrivacyHeader => '海報裁切與隱私保護';
+
+  @override
+  String get nsfwConfigAutoCropTitle => '自動右半封面裁切（47.2%）';
+
+  @override
+  String get nsfwConfigAutoCropSubtitle => '自動從橫式封面右側 47.2% 裁切 2:3 直式海報。';
+
+  @override
+  String get nsfwConfigBlurTitle => '隱私模糊模式';
+
+  @override
+  String get nsfwConfigBlurSubtitle => '進入隱私片庫時預設對海報與背景縮圖套用高斯模糊。';
+
+  @override
+  String get nsfwConfigPinLockHeader => '隱私片庫 PIN 鎖';
+
+  @override
+  String get nsfwConfigPinActiveTag => '已設定';
+
+  @override
+  String get nsfwConfigPinNoneTag => '未設定';
+
+  @override
+  String get nsfwConfigNewPinLabel => '新 PIN 碼（至少 4 位）';
+
+  @override
+  String get nsfwConfigSetPinLabel => '設定 PIN 碼（至少 4 位）';
+
+  @override
+  String get nsfwConfigChangePinBtn => '變更 PIN';
+
+  @override
+  String get nsfwConfigSetPinBtn => '設定 PIN';
+
+  @override
+  String get nsfwConfigClearPinBtn => '清除 PIN';
+
+  @override
+  String get nsfwConfigPinMinCharsError => 'PIN 碼至少需要 4 位字元或數字';
+
+  @override
+  String get nsfwConfigPinUpdatedMsg => '隱私片庫 PIN 碼已更新';
+
+  @override
+  String get nsfwConfigPinClearedMsg => '隱私片庫 PIN 碼已清除';
+
+  @override
+  String get nsfwConfigSavedMsg => '設定已儲存';
+
+  @override
+  String get nsfwConfigSaveSettingsBtn => '儲存設定';
+
+  @override
+  String get nsfwConfigSaving => '儲存中…';
+
+  @override
+  String get nsfwDisclaimerTitle => '18+ 成人內容與合規免責聲明';
+
+  @override
+  String get nsfwDisclaimerIntro =>
+      '啟用官方 NSFW 中繼資料與隱私片庫外掛（Peach-Mitao + MHTI）前，請完整閱讀以下 6 項條款並勾選確認。';
+
+  @override
+  String get nsfwDisclaimerClause1Title => '1. 年齡限制（18+ / 法定成年）';
+
+  @override
+  String get nsfwDisclaimerClause1Body =>
+      '您確認自己已年滿 18 歲，並達到您所在國家、地區或司法管轄區規定的法定成年年齡，依法有權檢視成人向媒體中繼資料並管理個人私有影音檔案。本外掛嚴禁未成年人啟用；若目前裝置與家人或他人共用，請務必設定隱私片庫 PIN 鎖並謹慎使用。';
+
+  @override
+  String get nsfwDisclaimerClause2Title => '2. 純淨本機與個人片庫工具（零內建內容）';
+
+  @override
+  String get nsfwDisclaimerClause2Body =>
+      'Fira Player 是一款純粹的本機與 NAS 影音播放器。本應用程式與本官方外掛皆不內建、不託管、不散佈、也不索引任何成人影音檔案、串流網址、磁力／種子搜尋站或預設第三方成人刮削網站。即使不啟用任何線上中繼資料查詢，您本機或 NAS 目錄中自備的 .nfo 檔案與封面圖片仍可完整離線讀取與顯示。';
+
+  @override
+  String get nsfwDisclaimerClause3Title => '3. 使用者自身法律與合規責任';
+
+  @override
+  String get nsfwDisclaimerClause3Body =>
+      '您對個人本機硬碟、NAS 或私有伺服器中儲存之所有媒體檔案的合法來源、持有權限與使用行為承擔全部法律與法規遵循責任。對於您自行填寫的 TMDB API 金鑰或自訂 MetaTube / MHTI 相容後端服務，您亦須自行確保其符合當地法令與目標服務之使用條款。';
+
+  @override
+  String get nsfwDisclaimerClause4Title => '4. 第三方中繼資料服務與零遙測隱私保護';
+
+  @override
+  String get nsfwDisclaimerClause4Body =>
+      '僅當您明確開啟 TMDB R18（include_adult=true）或設定自訂 MetaTube / MHTI 相容中繼資料介面時，Fira Player 才會將由本機檔名解析出的番號或標題直接傳送至您指定的伺服器。Fira Player 不營運任何中央中繼伺服器，且不蒐集、不上傳、也不記錄您的片庫清單、觀看紀錄或任何遙測資料。';
+
+  @override
+  String get nsfwDisclaimerClause5Title => '5. 本機隱私隔離與隱私片庫安全邊界';
+
+  @override
+  String get nsfwDisclaimerClause5Body =>
+      '標記為 NSFW 的影片及隱私媒體來源將與一般首頁、片庫、全域搜尋、繼續觀看、智慧合集與觀看統計嚴格隔離。隱私片庫每次啟動預設皆為鎖定狀態，且於應用程式退至背景或隱藏時自動重新上鎖，並支援選用加鹽 SHA-256 PIN 碼鎖與縮圖模糊模式。惟裝置實體安全、系統截圖、螢幕分享與系統層級備份仍由您自行負責。';
+
+  @override
+  String get nsfwDisclaimerClause6Title => '6. 可隨時撤銷的自願啟用與商店合規聲明';
+
+  @override
+  String get nsfwDisclaimerClause6Body =>
+      '本官方外掛預設嚴格關閉，且在 App Store 等商店通道版本中永久隱藏。您隨時可在「外掛與規則」頁面停用本外掛：停用後會立即停止線上 NSFW 中繼資料查詢與番號／成人動畫解析規則、立即鎖定工作階段並隱藏所有隱私片庫入口，且不會刪除您本機或 NAS 中的任何原始影片檔案。';
+
+  @override
+  String get nsfwDisclaimerAcceptCheckbox => '我確認本人已年滿 18 歲，並已完整閱讀、理解且同意上述全部條款';
+
+  @override
+  String get nsfwDisclaimerEnableBtn => '啟用官方外掛';
+
+  @override
+  String get nsfwPinUnlockTitle => '解鎖隱私片庫';
+
+  @override
+  String get nsfwPinSetTitle => '設定隱私片庫 PIN 碼';
+
+  @override
+  String get nsfwPinChangeTitle => '變更隱私片庫 PIN 碼';
+
+  @override
+  String get nsfwPinUnlockSubtitle => '請輸入隱私片庫 PIN 碼以在本次工作階段檢視內容。';
+
+  @override
+  String get nsfwPinSetSubtitle => '請設定 4–12 位數字 PIN 碼。應用程式退至背景時隱私片庫將自動鎖定。';
+
+  @override
+  String get nsfwPinFieldLabel => 'PIN 碼';
+
+  @override
+  String get nsfwPinNewFieldLabel => '新 PIN 碼';
+
+  @override
+  String get nsfwPinConfirmFieldLabel => '確認 PIN 碼';
+
+  @override
+  String get nsfwPinErrorEmpty => '請輸入 PIN 碼。';
+
+  @override
+  String get nsfwPinErrorTooShort => 'PIN 碼至少需要 4 位數字。';
+
+  @override
+  String get nsfwPinErrorMismatch => '兩次輸入的 PIN 碼不相符。';
+
+  @override
+  String get nsfwPinErrorIncorrect => 'PIN 碼錯誤，請再試一次。';
+
+  @override
+  String get nsfwPinRemoveBtn => '移除 PIN';
+
+  @override
+  String get nsfwPinUnlockBtn => '解鎖';
+
+  @override
+  String get nsfwPinSaveBtn => '儲存 PIN 碼';
+
+  @override
+  String get nsfwVaultTitle => '隱私片庫';
+
+  @override
+  String get nsfwVaultBackTooltip => '返回';
+
+  @override
+  String get nsfwVaultDisabledTitle => '隱私片庫未啟用';
+
+  @override
+  String get nsfwVaultDisabledBody =>
+      '請先在外掛中心啟用「官方 NSFW 中繼資料外掛」以存取隔離的本機隱私片庫。未啟用時不會查詢或顯示任何隱私資料。';
+
+  @override
+  String get nsfwVaultBackToLibrary => '返回片庫';
+
+  @override
+  String get nsfwVaultLockedTitle => '隱私片庫已鎖定';
+
+  @override
+  String get nsfwVaultLockedPinBody =>
+      '請輸入隱私片庫 PIN 碼以解鎖本次工作階段。應用程式退至背景時會自動重新鎖定。';
+
+  @override
+  String get nsfwVaultLockedNoPinBody =>
+      '解鎖本次工作階段以瀏覽隔離的本機隱私片庫。應用程式退至背景時會自動重新鎖定。';
+
+  @override
+  String get nsfwVaultUnlockBtn => '解鎖隱私片庫';
+
+  @override
+  String get nsfwVaultUnlockedSession => '本次工作階段已解鎖';
+
+  @override
+  String nsfwVaultItemCount(int count) {
+    return '共 $count 個隔離項目';
+  }
+
+  @override
+  String get nsfwVaultBlurTooltipOn => '關閉封面模糊';
+
+  @override
+  String get nsfwVaultBlurTooltipOff => '開啟封面模糊';
+
+  @override
+  String get nsfwVaultBlurShort => '模糊';
+
+  @override
+  String get nsfwVaultBlurredLabel => '已模糊';
+
+  @override
+  String get nsfwVaultClearLabel => '清晰';
+
+  @override
+  String get nsfwVaultLockBtn => '鎖定';
+
+  @override
+  String get nsfwVaultPinUpdatedSnack => '隱私片庫 PIN 碼設定已更新。';
+
+  @override
+  String get nsfwVaultSearchHint => '搜尋番號（如 ABC-123）或標題';
+
+  @override
+  String get nsfwVaultSortTooltip => '排序';
+
+  @override
+  String get nsfwVaultSortRecentlyAdded => '最近新增';
+
+  @override
+  String get nsfwVaultSortReleaseCode => '番號 A–Z';
+
+  @override
+  String get nsfwVaultSortTitle => '標題 A–Z';
+
+  @override
+  String get nsfwVaultSortYear => '最新年份';
+
+  @override
+  String get nsfwVaultSortRating => '評分最高';
+
+  @override
+  String get nsfwVaultFilterSubtitled => '中字 (-C)';
+
+  @override
+  String get nsfwVaultFilterUncensored => '無碼 (-U)';
+
+  @override
+  String get nsfwVaultFilterClear => '清除篩選';
+
+  @override
+  String get nsfwVaultClearFilters => '清除篩選';
+
+  @override
+  String get nsfwVaultFacetPerformers => '演員';
+
+  @override
+  String get nsfwVaultFacetStudios => '片商 / 廠牌';
+
+  @override
+  String get nsfwVaultFacetSeries => '系列';
+
+  @override
+  String get nsfwVaultLoadFailed => '載入失敗';
+
+  @override
+  String get nsfwVaultRetry => '重試';
+
+  @override
+  String get nsfwVaultEmptyFilteredTitle => '找不到相符的隱私項目';
+
+  @override
+  String get nsfwVaultEmptyFilteredBody => '請嘗試調整番號搜尋關鍵字或清除篩選條件。';
+
+  @override
+  String get nsfwVaultEmptyTitle => '隱私片庫目前為空';
+
+  @override
+  String get nsfwVaultEmptyBody => '將本機目錄或單一影片標記為隱私項目後，它們將僅顯示於此隔離檢視中。';
+
+  @override
+  String get nsfwVaultCropCoverTitle => '裁切封面 (2:3)';
+
+  @override
+  String get nsfwVaultCropCoverSubtitle => '從本機橫式封面右側自動裁切 2:3 直式海報';
+
+  @override
+  String get nsfwVaultMoveOutTitle => '移出隱私片庫';
+
+  @override
+  String get nsfwVaultMoveOutSubtitle => '恢復顯示於一般片庫中';
+
+  @override
+  String get nsfwVaultMovedOutSnack => '已移出隱私片庫。';
+
+  @override
+  String get nsfwVaultCoverCroppedSnack => '封面已裁切為 2:3 直式海報。';
+
+  @override
+  String nsfwVaultCropFailedSnack(String error) {
+    return '裁切封面失敗：$error';
+  }
+
+  @override
+  String nsfwVaultActionFailedSnack(String error) {
+    return '操作失敗：$error';
+  }
+
+  @override
+  String get nsfwDetailSectionTitle => '發行與封面資訊';
+
+  @override
+  String get nsfwDetailCropLandscapeBtn => '裁切封面 (2:3)';
+
+  @override
+  String get nsfwDetailTagSubtitled => '-C 中字';
+
+  @override
+  String get nsfwDetailTagUncensored => '-U 無碼';
+
+  @override
+  String nsfwDetailTagStudio(String name) {
+    return '片商 · $name';
+  }
+
+  @override
+  String nsfwDetailTagMaker(String name) {
+    return '廠牌 · $name';
+  }
+
+  @override
+  String nsfwDetailTagSeries(String name) {
+    return '系列 · $name';
+  }
+
+  @override
+  String get onlineSubTitle => '線上字幕搜尋';
+
+  @override
+  String get onlineSubProvidersSubtitle =>
+      'SubtitleCat · 迅雷 · 射手 · OpenSubtitles';
+
+  @override
+  String get onlineSubHashMatchChip => '支援檔案雜湊配對';
+
+  @override
+  String get onlineSubQueryHint => '輸入影片標題搜尋字幕…';
+
+  @override
+  String get onlineSubSearchBtn => '搜尋';
+
+  @override
+  String get onlineSubEnterTitleError => '請輸入片名關鍵字進行搜尋';
+
+  @override
+  String get onlineSubCoreUnavailable => '原生核心未載入，暫時無法線上搜尋字幕';
+
+  @override
+  String get onlineSubNoMatches => '找不到相符的字幕，請嘗試精簡片名或使用英文原名搜尋';
+
+  @override
+  String onlineSubAllProvidersFailed(String error) {
+    return '所有字幕來源皆搜尋失敗，請檢查網路連線後重試（$error）';
+  }
+
+  @override
+  String get onlineSubDownloading => '正在下載並掛載字幕…';
+
+  @override
+  String get onlineSubDownloadCoreUnavailable => '下載失敗：核心服務尚未就緒';
+
+  @override
+  String get onlineSubBadgeHashMatch => '雜湊精準配對';
+
+  @override
+  String get onlineSubBadgeTrusted => '可信來源';
+
+  @override
+  String get onlineSubDownloadTooltip => '下載並掛載';
+
+  @override
+  String get onlineSubProviderThunder => '迅雷';
+
+  @override
+  String get onlineSubProviderShooter => '射手';
+
+  @override
+  String get onlineSubProviderZimuku => '字幕庫';
+
+  @override
+  String get onlineSubLangZhCn => '簡體中文';
+
+  @override
+  String get onlineSubLangZhTw => '繁體中文';
+
+  @override
+  String get onlineSubLangEn => '英文';
+
+  @override
+  String get onlineSubLangJa => '日文';
 }

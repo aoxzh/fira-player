@@ -3645,4 +3645,658 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get navToolsTooltip => 'ツール';
+
+  @override
+  String get workbenchTitle => 'マッチワークベンチ';
+
+  @override
+  String get workbenchSubtitle =>
+      'NAS・クラウドの複雑なファイル名を自動解析し、正確にマッチングして Kodi/TMM .nfo を書き出します';
+
+  @override
+  String get workbenchSourceLabel => 'ソース';
+
+  @override
+  String get workbenchAllSources => 'すべてのソース';
+
+  @override
+  String get workbenchFilterUnmatched => '未識別';
+
+  @override
+  String get workbenchFilterPendingReview => '確認待ち';
+
+  @override
+  String get workbenchFilterMissingPoster => 'ポスターなし';
+
+  @override
+  String get workbenchFilterAll => 'すべて';
+
+  @override
+  String get workbenchStatusMatched => '一致済み';
+
+  @override
+  String get workbenchSmartAutoScrape => 'スマート自動取得';
+
+  @override
+  String get workbenchBatchExportNfo => '.nfo 一括書き出し';
+
+  @override
+  String get workbenchWriteNfoToggle => '.nfo を同時に書き出す';
+
+  @override
+  String get workbenchExportNfo => '.nfo を書き出し';
+
+  @override
+  String get workbenchAccept => '承認';
+
+  @override
+  String get workbenchDismiss => '候補を却下';
+
+  @override
+  String get workbenchPickMatch => '手動マッチ';
+
+  @override
+  String get workbenchOpenButton => 'マッチワークベンチを開く';
+
+  @override
+  String get workbenchEmpty => 'この表示で識別確認が必要なアイテムはありません';
+
+  @override
+  String workbenchSmartScrapeSummary(
+    int processed,
+    int autoApplied,
+    int pendingReview,
+    int noMatch,
+  ) {
+    return 'スマート取得完了：処理 $processed 件、自動一致 $autoApplied 件、確認待ち $pendingReview 件、未一致 $noMatch 件';
+  }
+
+  @override
+  String workbenchSmartScrapeNfoSuffix(int count) {
+    return '、.nfo $count 件を書き出し';
+  }
+
+  @override
+  String workbenchBatchNfoSummary(
+    int written,
+    int skipped,
+    int episodesWritten,
+    int artworkWritten,
+  ) {
+    return '.nfo 一括書き出し完了：書き出し $written、スキップ $skipped、エピソード $episodesWritten、アートワーク $artworkWritten';
+  }
+
+  @override
+  String workbenchMatchApplied(String title) {
+    return 'マッチを適用しました：$title';
+  }
+
+  @override
+  String workbenchMatchUpdated(String title) {
+    return 'マッチを更新しました：$title';
+  }
+
+  @override
+  String workbenchExportedNfo(String path) {
+    return '.nfo を書き出しました：$path';
+  }
+
+  @override
+  String get fixMatchApplyToSeries => 'シリーズ全体に適用';
+
+  @override
+  String get fixMatchWriteNfoArtwork => 'Kodi/TMM .nfo とアートワークを同時書き出し';
+
+  @override
+  String get healthBatchScrapeAll => 'すべて一括取得';
+
+  @override
+  String healthBatchScrapeDone(
+    int autoApplied,
+    int pendingReview,
+    int noMatch,
+  ) {
+    return '一括取得完了：自動適用 $autoApplied 件、確認待ち $pendingReview 件、未一致 $noMatch 件';
+  }
+
+  @override
+  String healthReviewQueueCount(int count) {
+    return '確認待ちキュー ($count)';
+  }
+
+  @override
+  String get officialPluginsHeaderTitle => '公式モジュラープラグイン';
+
+  @override
+  String get officialPluginsHeaderSubtitle => '初期状態はすべてオフ · 純粋なローカル＆NAS シネマコア';
+
+  @override
+  String get officialPluginTagOfficial => '公式';
+
+  @override
+  String get officialPluginStatusOn => 'オン';
+
+  @override
+  String get officialPluginStatusOff => 'オフ';
+
+  @override
+  String get officialPluginOnlineAnimeTitle => 'オンラインアニメ（Kazumi ルール）';
+
+  @override
+  String get officialPluginOnlineAnimeDesc =>
+      'オンラインアニメタブとユーザー提供の Kazumi JSON ルールエンジンを有効化します（内蔵ソースなし）。';
+
+  @override
+  String get officialPluginIptvTitle => 'IPTV ライブ TV';
+
+  @override
+  String get officialPluginIptvDesc =>
+      'ユーザー提供の M3U/M3U8 プレイリストと XMLTV 番組表に対応するライブ TV タブを有効化します（内蔵チャンネルなし）。';
+
+  @override
+  String get officialPluginNsfwTitle =>
+      'NSFW オンラインメタデータ＆プライベート保管庫（Peach-Mitao + MHTI）';
+
+  @override
+  String get officialPluginNsfwDesc =>
+      '品番・成人向け解析、任意設定の TMDB R18／カスタムバックエンド、カバー自動切り抜き、隔離保管庫を有効化します（内蔵コンテンツなし）。';
+
+  @override
+  String get officialPluginConfigure => '設定';
+
+  @override
+  String get officialPluginOpenVault => '保管庫を開く';
+
+  @override
+  String get officialPluginTagBlur => 'ぼかし';
+
+  @override
+  String get officialPluginTagPin => 'PIN ロック';
+
+  @override
+  String get officialPluginNsfwEnabledSnack =>
+      '公式 NSFW メタデータ＆プライベート保管庫プラグインを有効にしました';
+
+  @override
+  String get officialPluginNsfwDisabledSnack =>
+      '公式 NSFW プラグインを無効にし、プライベート保管庫をロックしました';
+
+  @override
+  String get pluginsCommunityHeader => 'コミュニティルール＆拡張機能';
+
+  @override
+  String get pluginsChannelOpenSource => 'オープンソース';
+
+  @override
+  String get pluginsChannelAppStore => 'App Store';
+
+  @override
+  String get pluginsInstallPdExampleBtn =>
+      'Internet Archive パブリックドメイン映画サンプルを導入';
+
+  @override
+  String pluginsInstalledPdExampleSnack(int count) {
+    return 'Internet Archive パブリックドメインサンプルを導入しました（$count 件）';
+  }
+
+  @override
+  String get pluginsAppStorePolicyNote =>
+      'App Store 配布ポリシー（PRD 4.8）：サードパーティスクレイピングおよび 18+ プラグインは自動的に非表示になります。';
+
+  @override
+  String get nsfwConfigSheetTitle => 'NSFW メタデータ＆プライベート保管庫設定';
+
+  @override
+  String get nsfwConfigLocalFirstNote =>
+      'ローカル優先：TMDB R18 やカスタムオンラインバックエンドを有効にしなくても、ローカル／NAS 内の .nfo ファイルとカバー画像は完全にオフラインで読み込めます。';
+
+  @override
+  String get nsfwConfigOnlineSourcesHeader => 'オンラインメタデータ取得元（任意）';
+
+  @override
+  String get nsfwConfigTmdbR18Title => 'TMDB R18 検索（include_adult=true）';
+
+  @override
+  String get nsfwConfigTmdbR18Subtitle =>
+      'OVA や成人向けタイトルの検索時に TMDB の成人向け結果取得を許可します。';
+
+  @override
+  String get nsfwConfigTestR18Btn => 'R18 応答をテスト';
+
+  @override
+  String get nsfwConfigTesting => 'テスト中…';
+
+  @override
+  String nsfwConfigR18VisibleCount(int count) {
+    return 'R18 取得可能 ($count)';
+  }
+
+  @override
+  String get nsfwConfigR18NotVisible => 'R18 取得不可';
+
+  @override
+  String get nsfwConfigCustomBackendTitle => 'カスタム MetaTube / MHTI 互換バックエンド';
+
+  @override
+  String get nsfwConfigTokenSavedTag => 'トークン保存済み';
+
+  @override
+  String get nsfwConfigBackendUrlLabel => 'バックエンドベース URL';
+
+  @override
+  String get nsfwConfigTokenLabel => 'Bearer トークン（OS キーチェーン保存・任意）';
+
+  @override
+  String get nsfwConfigTokenHintReplace => '新しいトークンを入力して上書き';
+
+  @override
+  String get nsfwConfigTokenHintOptional => '不要な場合は空欄のまま';
+
+  @override
+  String get nsfwConfigClearTokenBtn => '保存済みトークンを削除';
+
+  @override
+  String get nsfwConfigTokenClearedMsg => 'カスタムエンドポイントのトークンを削除しました';
+
+  @override
+  String get nsfwConfigArtworkPrivacyHeader => 'アートワーク＆プライバシー保護';
+
+  @override
+  String get nsfwConfigAutoCropTitle => '右半分カバー自動トリミング（47.2%）';
+
+  @override
+  String get nsfwConfigAutoCropSubtitle =>
+      '横長カバーの右側 47.2% から 2:3 縦長ポスターを自動切り抜きします。';
+
+  @override
+  String get nsfwConfigBlurTitle => 'サムネイルぼかしモード';
+
+  @override
+  String get nsfwConfigBlurSubtitle =>
+      'プライベート保管庫内では、初期状態でポスターとサムネイルにぼかしを適用します。';
+
+  @override
+  String get nsfwConfigPinLockHeader => 'プライベート保管庫 PIN ロック';
+
+  @override
+  String get nsfwConfigPinActiveTag => 'PIN 有効';
+
+  @override
+  String get nsfwConfigPinNoneTag => 'PIN なし';
+
+  @override
+  String get nsfwConfigNewPinLabel => '新しい保管庫 PIN（4 文字以上）';
+
+  @override
+  String get nsfwConfigSetPinLabel => '保管庫 PIN を設定（4 文字以上）';
+
+  @override
+  String get nsfwConfigChangePinBtn => 'PIN を変更';
+
+  @override
+  String get nsfwConfigSetPinBtn => 'PIN を設定';
+
+  @override
+  String get nsfwConfigClearPinBtn => 'PIN を解除';
+
+  @override
+  String get nsfwConfigPinMinCharsError => '保管庫 PIN は 4 文字以上で入力してください';
+
+  @override
+  String get nsfwConfigPinUpdatedMsg => '保管庫 PIN を更新しました';
+
+  @override
+  String get nsfwConfigPinClearedMsg => '保管庫 PIN を解除しました';
+
+  @override
+  String get nsfwConfigSavedMsg => '設定を保存しました';
+
+  @override
+  String get nsfwConfigSaveSettingsBtn => '設定を保存';
+
+  @override
+  String get nsfwConfigSaving => '保存中…';
+
+  @override
+  String get nsfwDisclaimerTitle => '18+ 成人向けメタデータおよび法令遵守免責事項';
+
+  @override
+  String get nsfwDisclaimerIntro =>
+      '公式 NSFW メタデータ＆プライベート保管庫プラグイン（Peach-Mitao + MHTI）を有効にする前に、以下の 6 条項をすべてお読みのうえ同意してください。';
+
+  @override
+  String get nsfwDisclaimerClause1Title => '1. 年齢要件（18 歳以上・法定成人）';
+
+  @override
+  String get nsfwDisclaimerClause1Body =>
+      '利用者は 18 歳以上であり、居住する国・地域・法域における法定成人年齢に達しており、成人向けメディアのメタデータ閲覧および個人所有ファイルの管理が法的に許可されていることを確認します。未成年者による本プラグインの利用は厳禁です。家族や他者と共有する端末では、必ず事前に保管庫 PIN ロックを設定してください。';
+
+  @override
+  String get nsfwDisclaimerClause2Title => '2. 純粋なローカル・個人ライブラリツール（コンテンツ非内蔵）';
+
+  @override
+  String get nsfwDisclaimerClause2Body =>
+      'Fira Player は純粋なローカルおよび NAS 向けメディアプレーヤーです。本アプリおよび本公式プラグインは、成人向け動画・音声ファイル、配信 URL、トレント／マグネット検索サイト、または事前設定された第三者成人向けスクレイピングサイトを一切内蔵・ホスト・配信・索引しません。オンライン検索を有効にしなくても、ローカル／NAS 内の .nfo ファイルやカバー画像は完全にオフラインで機能します。';
+
+  @override
+  String get nsfwDisclaimerClause3Title => '3. 利用者自身の法令・規制遵守責任';
+
+  @override
+  String get nsfwDisclaimerClause3Body =>
+      '利用者は、ローカルドライブ・NAS・個人サーバーに保存されたすべてのメディアファイルの適法性、所有権、保管および利用について単独で法的・規制的責任を負います。また、利用者が自ら設定する TMDB API キーや自前・第三者の MetaTube/MHTI 互換メタデータエンドポイントについても、適用法令および各サービスの利用規約を遵守する責任を負います。';
+
+  @override
+  String get nsfwDisclaimerClause4Title => '4. 第三者メタデータサービスとゼロテレメトリ保護';
+
+  @override
+  String get nsfwDisclaimerClause4Body =>
+      '利用者が明示的に TMDB R18（include_adult=true）を有効化、またはカスタム MetaTube/MHTI 互換バックエンド URL を設定した場合にのみ、Fira Player はローカルファイル名から解析した品番やタイトルを端末から指定サーバーへ直接送信します。Fira Player は中央中継サーバーを一切運用せず、視聴履歴・ライブラリ一覧・個人識別テレメトリを一切収集しません。';
+
+  @override
+  String get nsfwDisclaimerClause5Title => '5. ローカルプライバシーと保管庫の隔離境界';
+
+  @override
+  String get nsfwDisclaimerClause5Body =>
+      'NSFW としてマークされた作品およびプライベート設定のソースは、通常のホーム・ライブラリ・検索・視聴中・スマートコレクション・視聴統計から厳格に隔離されます。プライベート保管庫はアプリ起動時に常にロック状態で開始し、バックグラウンド移行または非表示時に自動で再ロックされ、任意のソルト付き SHA-256 PIN ロックおよびサムネイルぼかし機能を備えます。端末の物理的保護、OS バックアップ、スクリーンショット、画面共有の管理は利用者自身の責任となります。';
+
+  @override
+  String get nsfwDisclaimerClause6Title => '6. いつでも撤回可能なオプトインとストア配布基準';
+
+  @override
+  String get nsfwDisclaimerClause6Body =>
+      '本公式プラグインは初期状態で完全に無効であり、App Store 向け配布ビルドでは恒久的に非表示です。プラグインハブからいつでもオプトインを撤回でき、無効化するとオンライン NSFW 検索と品番解析は直ちに停止され、セッションがロックされて保管庫 UI の入口も非表示になりますが、ローカルや NAS 上の動画ファイルが削除されることはありません。';
+
+  @override
+  String get nsfwDisclaimerAcceptCheckbox =>
+      '私は 18 歳以上であり、上記のすべての条項を読み理解したうえで同意します';
+
+  @override
+  String get nsfwDisclaimerEnableBtn => '公式プラグインを有効化';
+
+  @override
+  String get nsfwPinUnlockTitle => 'プライベート保管庫をロック解除';
+
+  @override
+  String get nsfwPinSetTitle => '保管庫 PIN を設定';
+
+  @override
+  String get nsfwPinChangeTitle => '保管庫 PIN を変更';
+
+  @override
+  String get nsfwPinUnlockSubtitle =>
+      '現在のセッションでプライベート項目を表示するには保管庫 PIN を入力してください。';
+
+  @override
+  String get nsfwPinSetSubtitle =>
+      '4〜12 桁の数字 PIN を設定してください。アプリがバックグラウンドに移行すると保管庫は自動でロックされます。';
+
+  @override
+  String get nsfwPinFieldLabel => '保管庫 PIN';
+
+  @override
+  String get nsfwPinNewFieldLabel => '新しい PIN';
+
+  @override
+  String get nsfwPinConfirmFieldLabel => 'PIN を確認';
+
+  @override
+  String get nsfwPinErrorEmpty => 'PIN を入力してください。';
+
+  @override
+  String get nsfwPinErrorTooShort => 'PIN は 4 桁以上の数字で入力してください。';
+
+  @override
+  String get nsfwPinErrorMismatch => '入力された PIN が一致しません。';
+
+  @override
+  String get nsfwPinErrorIncorrect => 'PIN が正しくありません。もう一度お試しください。';
+
+  @override
+  String get nsfwPinRemoveBtn => 'PIN を削除';
+
+  @override
+  String get nsfwPinUnlockBtn => 'ロック解除';
+
+  @override
+  String get nsfwPinSaveBtn => 'PIN を保存';
+
+  @override
+  String get nsfwVaultTitle => 'プライベート保管庫';
+
+  @override
+  String get nsfwVaultBackTooltip => '戻る';
+
+  @override
+  String get nsfwVaultDisabledTitle => 'プライベート保管庫は無効です';
+
+  @override
+  String get nsfwVaultDisabledBody =>
+      '隔離されたローカル保管庫にアクセスするには、プラグインハブで「公式 NSFW メタデータプラグイン」を有効にしてください。無効時は一切のプライベートデータを照会しません。';
+
+  @override
+  String get nsfwVaultBackToLibrary => 'ライブラリに戻る';
+
+  @override
+  String get nsfwVaultLockedTitle => 'プライベート保管庫はロックされています';
+
+  @override
+  String get nsfwVaultLockedPinBody =>
+      'このセッションを解除するには保管庫 PIN を入力してください。アプリがバックグラウンドに移行すると自動で再ロックされます。';
+
+  @override
+  String get nsfwVaultLockedNoPinBody =>
+      'このセッションをロック解除して、隔離されたローカル保管庫を閲覧します。アプリがバックグラウンドに移行すると自動で再ロックされます。';
+
+  @override
+  String get nsfwVaultUnlockBtn => '保管庫をロック解除';
+
+  @override
+  String get nsfwVaultUnlockedSession => '現在のセッションは解除済み';
+
+  @override
+  String nsfwVaultItemCount(int count) {
+    return '隔離アイテム $count 件';
+  }
+
+  @override
+  String get nsfwVaultBlurTooltipOn => 'サムネイルぼかしをオフ';
+
+  @override
+  String get nsfwVaultBlurTooltipOff => 'サムネイルをぼかす';
+
+  @override
+  String get nsfwVaultBlurShort => 'ぼかし';
+
+  @override
+  String get nsfwVaultBlurredLabel => 'ぼかし中';
+
+  @override
+  String get nsfwVaultClearLabel => '鮮明';
+
+  @override
+  String get nsfwVaultLockBtn => 'ロック';
+
+  @override
+  String get nsfwVaultPinUpdatedSnack => '保管庫 PIN の設定を更新しました。';
+
+  @override
+  String get nsfwVaultSearchHint => '品番（例：ABC-123）またはタイトルで検索';
+
+  @override
+  String get nsfwVaultSortTooltip => '並び替え';
+
+  @override
+  String get nsfwVaultSortRecentlyAdded => '追加日時が新しい順';
+
+  @override
+  String get nsfwVaultSortReleaseCode => '品番 A–Z';
+
+  @override
+  String get nsfwVaultSortTitle => 'タイトル A–Z';
+
+  @override
+  String get nsfwVaultSortYear => '年が新しい順';
+
+  @override
+  String get nsfwVaultSortRating => '評価が高い順';
+
+  @override
+  String get nsfwVaultFilterSubtitled => '字幕付き (-C)';
+
+  @override
+  String get nsfwVaultFilterUncensored => '無修正 (-U)';
+
+  @override
+  String get nsfwVaultFilterClear => 'クリア';
+
+  @override
+  String get nsfwVaultClearFilters => 'フィルターをクリア';
+
+  @override
+  String get nsfwVaultFacetPerformers => '出演者';
+
+  @override
+  String get nsfwVaultFacetStudios => 'メーカー・レーベル';
+
+  @override
+  String get nsfwVaultFacetSeries => 'シリーズ';
+
+  @override
+  String get nsfwVaultLoadFailed => '保管庫の読み込みに失敗しました';
+
+  @override
+  String get nsfwVaultRetry => '再試行';
+
+  @override
+  String get nsfwVaultEmptyFilteredTitle => '条件に一致する項目がありません';
+
+  @override
+  String get nsfwVaultEmptyFilteredBody => '別の品番で検索するか、フィルターをクリアしてみてください。';
+
+  @override
+  String get nsfwVaultEmptyTitle => 'プライベート保管庫は空です';
+
+  @override
+  String get nsfwVaultEmptyBody => 'ローカルソースや個別の作品をプライベートに設定すると、ここに隔離表示されます。';
+
+  @override
+  String get nsfwVaultCropCoverTitle => 'カバーを切り抜き (2:3)';
+
+  @override
+  String get nsfwVaultCropCoverSubtitle => '横長ファンアートの右半分から 2:3 縦長ポスターを作成';
+
+  @override
+  String get nsfwVaultMoveOutTitle => 'プライベート保管庫から移動';
+
+  @override
+  String get nsfwVaultMoveOutSubtitle => 'この作品を通常のライブラリに戻します';
+
+  @override
+  String get nsfwVaultMovedOutSnack => 'プライベート保管庫から移動しました。';
+
+  @override
+  String get nsfwVaultCoverCroppedSnack => 'カバーを 2:3 縦長ポスターに切り抜きました。';
+
+  @override
+  String nsfwVaultCropFailedSnack(String error) {
+    return 'カバーの切り抜きに失敗しました：$error';
+  }
+
+  @override
+  String nsfwVaultActionFailedSnack(String error) {
+    return '操作に失敗しました：$error';
+  }
+
+  @override
+  String get nsfwDetailSectionTitle => 'カタログ＆カバー情報';
+
+  @override
+  String get nsfwDetailCropLandscapeBtn => '横長カバーを切り抜き (2:3)';
+
+  @override
+  String get nsfwDetailTagSubtitled => '-C 字幕付き';
+
+  @override
+  String get nsfwDetailTagUncensored => '-U 無修正';
+
+  @override
+  String nsfwDetailTagStudio(String name) {
+    return 'メーカー · $name';
+  }
+
+  @override
+  String nsfwDetailTagMaker(String name) {
+    return 'レーベル · $name';
+  }
+
+  @override
+  String nsfwDetailTagSeries(String name) {
+    return 'シリーズ · $name';
+  }
+
+  @override
+  String get onlineSubTitle => 'オンライン字幕検索';
+
+  @override
+  String get onlineSubProvidersSubtitle =>
+      'SubtitleCat · Thunder · Shooter · OpenSubtitles';
+
+  @override
+  String get onlineSubHashMatchChip => 'ハッシュ一致対応';
+
+  @override
+  String get onlineSubQueryHint => '作品タイトルで字幕を検索…';
+
+  @override
+  String get onlineSubSearchBtn => '検索';
+
+  @override
+  String get onlineSubEnterTitleError => '検索する作品タイトルを入力してください';
+
+  @override
+  String get onlineSubCoreUnavailable => 'ネイティブコアが利用できないためオンライン字幕検索を行えません';
+
+  @override
+  String get onlineSubNoMatches => '一致する字幕が見つかりませんでした。タイトルを短くするか原題で検索してみてください。';
+
+  @override
+  String onlineSubAllProvidersFailed(String error) {
+    return 'すべての字幕プロバイダーで検索に失敗しました。ネットワークを確認して再試行してください（$error）';
+  }
+
+  @override
+  String get onlineSubDownloading => '字幕をダウンロードして適用中…';
+
+  @override
+  String get onlineSubDownloadCoreUnavailable => 'ダウンロード失敗：コアサービスが利用できません';
+
+  @override
+  String get onlineSubBadgeHashMatch => 'ハッシュ完全一致';
+
+  @override
+  String get onlineSubBadgeTrusted => '信頼済み';
+
+  @override
+  String get onlineSubDownloadTooltip => 'ダウンロードして適用';
+
+  @override
+  String get onlineSubProviderThunder => 'Thunder';
+
+  @override
+  String get onlineSubProviderShooter => 'Shooter';
+
+  @override
+  String get onlineSubProviderZimuku => 'Zimuku';
+
+  @override
+  String get onlineSubLangZhCn => '簡体字';
+
+  @override
+  String get onlineSubLangZhTw => '繁体字';
+
+  @override
+  String get onlineSubLangEn => '英語';
+
+  @override
+  String get onlineSubLangJa => '日本語';
 }

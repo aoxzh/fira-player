@@ -318,9 +318,8 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
     required bool compactLabel,
     required bool showNsfwVault,
   }) {
-    final zh = Localizations.localeOf(context).languageCode.startsWith('zh');
-    final workbenchLabel = zh ? '影片识别工作台' : 'Match Workbench';
-    final vaultLabel = zh ? '隐私片库' : 'Private Vault';
+    final workbenchLabel = l10n.workbenchTitle;
+    final vaultLabel = l10n.nsfwVaultTitle;
     final specs = <(String, IconData, String, bool)>[
       ('collections', Icons.video_collection_outlined, l10n.collectionsTitle, true),
       ('downloads', Icons.download_for_offline_outlined, l10n.offlineTitle, true),
@@ -503,9 +502,8 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
                 );
               }
 
-              final zh = Localizations.localeOf(context).languageCode.startsWith('zh');
-              final workbenchLabel = zh ? '影片识别工作台' : 'Match Workbench';
-              final vaultLabel = zh ? '隐私片库' : 'Private Vault';
+              final workbenchLabel = l10n.workbenchTitle;
+              final vaultLabel = l10n.nsfwVaultTitle;
               final wideTools = <(String, IconData, String)>[
                 ('collections', Icons.video_collection_outlined, l10n.collectionsTitle),
                 ('downloads', Icons.download_for_offline_outlined, l10n.offlineTitle),

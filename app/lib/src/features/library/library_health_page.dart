@@ -155,7 +155,7 @@ class _LibraryHealthPageState extends ConsumerState<LibraryHealthPage> {
 
   Future<void> _enrichAllPending() async {
     if (_busy) return;
-    final isZh = Localizations.localeOf(context).languageCode.startsWith('zh');
+    final l10n = AppLocalizations.of(context);
     setState(() => _busy = true);
     try {
       final stats = await ref.read(firaCoreProvider).enrichLibrary();
@@ -164,9 +164,11 @@ class _LibraryHealthPageState extends ConsumerState<LibraryHealthPage> {
         ScaffoldMessenger.maybeOf(context)?.showSnackBar(
           SnackBar(
             content: Text(
-              isZh
-                  ? '批量刮削完成：自动匹配 ${stats.autoApplied}，待确认 ${stats.pendingReview}，未命中 ${stats.noMatch}'
-                  : 'Batch scrape done: ${stats.autoApplied} applied, ${stats.pendingReview} pending, ${stats.noMatch} unmatched',
+              l10n.healthBatchScrapeDone(
+                stats.autoApplied,
+                stats.pendingReview,
+                stats.noMatch,
+              ),
             ),
           ),
         );
@@ -266,7 +268,7 @@ class _LibraryHealthPageState extends ConsumerState<LibraryHealthPage> {
               child: TabBarView(
                 children: [
                   _buildDuplicatesTab(l10n, colors),
-                  _buildMetadataTab(l10n, colors, isZh),
+                  _buildMetadataTab(l10n, colors),
                   _buildMissingFilesTab(l10n, colors),
                   _buildOpticalDiscTab(colors, isZh, opticalItems),
                 ],
@@ -389,7 +391,7 @@ class _LibraryHealthPageState extends ConsumerState<LibraryHealthPage> {
     );
   }
 
-  Widget _buildMetadataTab(AppLocalizations l10n, FiraColors colors, bool isZh) {
+  Widget _buildMetadataTab(AppLocalizations l10n, FiraColors colors) {
     final posters =
         ref.watch(healthIssuesProvider('missing_poster')).asData?.value ??
         const <FiraHealthIssueItem>[];
@@ -419,9 +421,7 @@ class _LibraryHealthPageState extends ConsumerState<LibraryHealthPage> {
               key: const Key('health_open_match_workbench_btn'),
               onPressed: _busy ? null : _openMatchWorkbench,
               icon: const Icon(Icons.auto_fix_high_outlined, size: 18),
-              label: Text(
-                isZh ? '打开识别工作台' : 'Open Match Workbench',
-              ),
+              label: Text(l10n.workbenchOpenButton),
             ),
           ],
         ),
@@ -445,15 +445,13 @@ class _LibraryHealthPageState extends ConsumerState<LibraryHealthPage> {
                 key: const Key('health_batch_enrich_btn'),
                 onPressed: _busy ? null : _enrichAllPending,
                 icon: const Icon(Icons.auto_awesome_rounded, size: 18),
-                label: Text(isZh ? '一键批量刮削' : 'Batch Scrape All'),
+                label: Text(l10n.healthBatchScrapeAll),
               ),
               OutlinedButton.icon(
                 key: const Key('health_open_match_workbench_btn'),
                 onPressed: _busy ? null : _openMatchWorkbench,
                 icon: const Icon(Icons.auto_fix_high_outlined, size: 18),
-                label: Text(
-                  isZh ? '打开识别工作台' : 'Open Match Workbench',
-                ),
+                label: Text(l10n.workbenchOpenButton),
               ),
               if (pendingCount > 0)
                 OutlinedButton.icon(
@@ -462,11 +460,7 @@ class _LibraryHealthPageState extends ConsumerState<LibraryHealthPage> {
                       ? null
                       : () => showEnrichReviewSheet(context),
                   icon: const Icon(Icons.fact_check_outlined, size: 18),
-                  label: Text(
-                    isZh
-                        ? '待确认队列 ($pendingCount)'
-                        : 'Review Queue ($pendingCount)',
-                  ),
+                  label: Text(l10n.healthReviewQueueCount(pendingCount)),
                 ),
             ],
           ),
@@ -499,7 +493,7 @@ class _LibraryHealthPageState extends ConsumerState<LibraryHealthPage> {
                     OutlinedButton(
                       key: Key('health_pick_match_${item.itemId}'),
                       onPressed: _busy ? null : () => _pickMatchForIssue(item),
-                      child: Text(isZh ? '手动识别' : 'Pick Match'),
+                      child: Text(l10n.workbenchPickMatch),
                     ),
                     FilledButton.tonal(
                       onPressed: _busy ? null : () => _enrichItem(item.itemId),

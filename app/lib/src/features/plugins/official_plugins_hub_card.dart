@@ -11,8 +11,10 @@ import 'package:material_ui/material_ui.dart';
 import '../../bridge/fira_core_service.dart';
 import '../../bridge/fira_nsfw_bridge_ext.dart';
 import '../../bridge/fira_official_plugins_provider.dart';
+import '../../l10n/generated/app_localizations.dart';
 import '../../theme/theme.dart';
 import '../../widgets/fira_adaptive_sheet.dart';
+import '../library/nsfw_vault_page.dart';
 import 'nsfw_disclaimer_dialog.dart';
 
 /// Top section of `PluginsPage` listing the 3 Official Modular Plugins.
@@ -45,7 +47,7 @@ class _OfficialPluginsHubCardState
 
   Future<void> _toggleNsfw(bool nextEnabled) async {
     if (_nsfwBusy || widget.busy) return;
-    final zh = Localizations.localeOf(context).languageCode.startsWith('zh');
+    final l10n = AppLocalizations.of(context);
 
     if (nextEnabled) {
       final accepted = await showNsfwDisclaimerDialog(context);
@@ -64,12 +66,8 @@ class _OfficialPluginsHubCardState
           );
       _snack(
         nextEnabled
-            ? (zh
-                ? '已启用官方 NSFW 元数据与私密库插件'
-                : 'Official NSFW Metadata & Private Vault enabled')
-            : (zh
-                ? '已停用官方 NSFW 插件并锁定私密库'
-                : 'Official NSFW plugin disabled and Private Vault locked'),
+            ? l10n.officialPluginNsfwEnabledSnack
+            : l10n.officialPluginNsfwDisabledSnack,
       );
     } catch (e) {
       _snack('$e');
@@ -79,20 +77,24 @@ class _OfficialPluginsHubCardState
   }
 
   Future<void> _openNsfwConfigSheet() async {
-    final zh = Localizations.localeOf(context).languageCode.startsWith('zh');
+    final l10n = AppLocalizations.of(context);
     await showFiraAdaptiveSheet<void>(
       context: context,
-      title: zh
-          ? 'NSFW 元数据与私密库配置'
-          : 'NSFW Metadata & Private Vault Settings',
+      title: l10n.nsfwConfigSheetTitle,
       maxDialogWidth: 560,
       builder: (_) => const _NsfwPluginConfigSheetBody(),
     );
   }
 
+  Future<void> _openPrivateVault() async {
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(builder: (_) => const NsfwVaultPage()),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
-    final zh = Localizations.localeOf(context).languageCode.startsWith('zh');
+    final l10n = AppLocalizations.of(context);
     final onlineAnimeEnabled = ref.watch(officialOnlineAnimePluginProvider);
     final iptvEnabled = ref.watch(officialIptvPluginProvider);
     final nsfwConfig = ref.watch(officialNsfwPluginConfigProvider);
@@ -103,26 +105,22 @@ class _OfficialPluginsHubCardState
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         FiraSectionHeader(
-          title: zh ? '官方模块化插件' : 'Official Modular Plugins',
-          subtitle: zh
-              ? '默认全部关闭 · 保持纯净本地与 NAS 影院核心'
-              : 'All OFF by default · Pure Local & NAS Cinema Core',
+          title: l10n.officialPluginsHeaderTitle,
+          subtitle: l10n.officialPluginsHeaderSubtitle,
         ),
         const SizedBox(height: FiraSpacing.sm),
         FiraGroupedList(
           children: [
             _OfficialPluginRow(
               icon: Icons.live_tv_outlined,
-              title: zh ? '在线番剧（Kazumi 规则）' : 'Online Anime (Kazumi Rules)',
-              subtitle: zh
-                  ? '解锁在线番剧标签页与用户自备 Kazumi JSON 规则引擎（零内置片源）。'
-                  : 'Unlocks Online Anime tab & user-supplied Kazumi JSON rule engine (zero bundled streaming sources).',
+              title: l10n.officialPluginOnlineAnimeTitle,
+              subtitle: l10n.officialPluginOnlineAnimeDesc,
               tags: [
-                FiraMetaTag(label: zh ? '官方' : 'OFFICIAL'),
+                FiraMetaTag(label: l10n.officialPluginTagOfficial),
                 FiraMetaTag(
                   label: onlineAnimeEnabled
-                      ? (zh ? '已启用' : 'ON')
-                      : (zh ? '默认关闭' : 'OFF'),
+                      ? l10n.officialPluginStatusOn
+                      : l10n.officialPluginStatusOff,
                   tone: onlineAnimeEnabled
                       ? FiraMetaTagTone.success
                       : FiraMetaTagTone.neutral,
@@ -140,16 +138,14 @@ class _OfficialPluginsHubCardState
             ),
             _OfficialPluginRow(
               icon: Icons.tv_outlined,
-              title: zh ? 'IPTV 直播电视' : 'IPTV Live TV',
-              subtitle: zh
-                  ? '解锁直播标签页，支持用户自备 M3U/M3U8 列表与 XMLTV 节目单（零内置频道）。'
-                  : 'Unlocks Live TV tab for user-supplied M3U/M3U8 playlists & XMLTV EPG (zero bundled channels).',
+              title: l10n.officialPluginIptvTitle,
+              subtitle: l10n.officialPluginIptvDesc,
               tags: [
-                FiraMetaTag(label: zh ? '官方' : 'OFFICIAL'),
+                FiraMetaTag(label: l10n.officialPluginTagOfficial),
                 FiraMetaTag(
                   label: iptvEnabled
-                      ? (zh ? '已启用' : 'ON')
-                      : (zh ? '默认关闭' : 'OFF'),
+                      ? l10n.officialPluginStatusOn
+                      : l10n.officialPluginStatusOff,
                   tone: iptvEnabled
                       ? FiraMetaTagTone.success
                       : FiraMetaTagTone.neutral,
@@ -169,19 +165,15 @@ class _OfficialPluginsHubCardState
               _OfficialPluginRow(
                 key: const Key('official_plugin_nsfw_row'),
                 icon: Icons.lock_outline_rounded,
-                title: zh
-                    ? 'NSFW 在线元数据与私密库（Peach + MHTI）'
-                    : 'NSFW Online Metadata & Private Vault (Peach-Mitao + MHTI)',
-                subtitle: zh
-                    ? '解锁番号/里番元数据、可选 TMDB R18 / 自定义后端、封面裁剪与私密库隔离（零内置内容）。'
-                    : 'Unlocks Peach/MHTI parsing, opt-in TMDB R18 or custom backend, cover crop & Private Vault (zero bundled content).',
+                title: l10n.officialPluginNsfwTitle,
+                subtitle: l10n.officialPluginNsfwDesc,
                 tags: [
                   const FiraMetaTag(label: '18+'),
-                  FiraMetaTag(label: zh ? '官方' : 'OFFICIAL'),
+                  FiraMetaTag(label: l10n.officialPluginTagOfficial),
                   FiraMetaTag(
                     label: nsfwConfig.enabled
-                        ? (zh ? '已启用' : 'ON')
-                        : (zh ? '默认关闭' : 'OFF'),
+                        ? l10n.officialPluginStatusOn
+                        : l10n.officialPluginStatusOff,
                     tone: nsfwConfig.enabled
                         ? FiraMetaTagTone.success
                         : FiraMetaTagTone.neutral,
@@ -202,14 +194,20 @@ class _OfficialPluginsHubCardState
                             key: const Key('official_plugin_nsfw_config_btn'),
                             onPressed: _openNsfwConfigSheet,
                             icon: const Icon(Icons.tune_rounded, size: 16),
-                            label: Text(zh ? '配置' : 'Configure'),
+                            label: Text(l10n.officialPluginConfigure),
+                          ),
+                          OutlinedButton.icon(
+                            key: const Key('official_plugin_nsfw_open_vault_btn'),
+                            onPressed: _openPrivateVault,
+                            icon: const Icon(Icons.lock_open_rounded, size: 16),
+                            label: Text(l10n.officialPluginOpenVault),
                           ),
                           if (nsfwConfig.tmdbR18Enabled)
                             const FiraMetaTag(label: 'TMDB R18'),
                           if (nsfwConfig.blurThumbnails)
-                            FiraMetaTag(label: zh ? '缩略图模糊' : 'BLUR'),
+                            FiraMetaTag(label: l10n.officialPluginTagBlur),
                           if (nsfwConfig.hasVaultPin)
-                            FiraMetaTag(label: zh ? 'PIN 锁' : 'PIN'),
+                            FiraMetaTag(label: l10n.officialPluginTagPin),
                         ],
                       )
                     : null,
@@ -346,7 +344,7 @@ class _NsfwPluginConfigSheetBodyState
   }
 
   Future<void> _saveSettings() async {
-    final zh = Localizations.localeOf(context).languageCode.startsWith('zh');
+    final l10n = AppLocalizations.of(context);
     setState(() {
       _saving = true;
       _statusMessage = null;
@@ -366,9 +364,7 @@ class _NsfwPluginConfigSheetBodyState
         _tokenCtrl.clear();
       }
       if (mounted) {
-        setState(
-          () => _statusMessage = zh ? '配置已保存' : 'Configuration saved',
-        );
+        setState(() => _statusMessage = l10n.nsfwConfigSavedMsg);
       }
     } catch (e) {
       if (mounted) setState(() => _statusMessage = '$e');
@@ -378,17 +374,14 @@ class _NsfwPluginConfigSheetBodyState
   }
 
   Future<void> _clearEndpointToken() async {
-    final zh = Localizations.localeOf(context).languageCode.startsWith('zh');
+    final l10n = AppLocalizations.of(context);
     setState(() => _saving = true);
     try {
       await ref
           .read(officialNsfwPluginConfigProvider.notifier)
           .setCustomEndpointToken(null);
       if (mounted) {
-        setState(
-          () => _statusMessage =
-              zh ? '已清除后端 Keychain 令牌' : 'Custom endpoint token cleared',
-        );
+        setState(() => _statusMessage = l10n.nsfwConfigTokenClearedMsg);
       }
     } catch (e) {
       if (mounted) setState(() => _statusMessage = '$e');
@@ -414,14 +407,10 @@ class _NsfwPluginConfigSheetBodyState
   }
 
   Future<void> _setPin(String? pin) async {
-    final zh = Localizations.localeOf(context).languageCode.startsWith('zh');
+    final l10n = AppLocalizations.of(context);
     final cleaned = pin?.trim();
     if (cleaned != null && cleaned.isNotEmpty && cleaned.length < 4) {
-      setState(
-        () => _statusMessage = zh
-            ? 'PIN 至少需要 4 位字符或数字'
-            : 'Vault PIN must be at least 4 characters',
-      );
+      setState(() => _statusMessage = l10n.nsfwConfigPinMinCharsError);
       return;
     }
     setState(() {
@@ -436,8 +425,8 @@ class _NsfwPluginConfigSheetBodyState
       if (mounted) {
         setState(
           () => _statusMessage = hasPin
-              ? (zh ? '私密库 PIN 已更新' : 'Vault PIN updated')
-              : (zh ? '私密库 PIN 已清除' : 'Vault PIN cleared'),
+              ? l10n.nsfwConfigPinUpdatedMsg
+              : l10n.nsfwConfigPinClearedMsg,
         );
       }
     } catch (e) {
@@ -449,7 +438,7 @@ class _NsfwPluginConfigSheetBodyState
 
   @override
   Widget build(BuildContext context) {
-    final zh = Localizations.localeOf(context).languageCode.startsWith('zh');
+    final l10n = AppLocalizations.of(context);
     final colors = context.firaColors;
     final textTheme = Theme.of(context).textTheme;
     final cfg = ref.watch(officialNsfwPluginConfigProvider);
@@ -472,9 +461,7 @@ class _NsfwPluginConfigSheetBodyState
                 const SizedBox(width: FiraSpacing.sm),
                 Expanded(
                   child: Text(
-                    zh
-                        ? '本地优先：即使不启用 TMDB R18 或自定义在线后端，您本地与 NAS 目录中自备的 .nfo 侧车文件与本地封面图片仍可完整离线识别。'
-                        : 'Local-first: Your own local and NAS .nfo sidecar files and local covers work cleanly offline even without enabling TMDB R18 or any custom online scraper.',
+                    l10n.nsfwConfigLocalFirstNote,
                     style: textTheme.bodySmall?.copyWith(
                       color: colors.onSurfaceVariant,
                       height: 1.45,
@@ -485,9 +472,7 @@ class _NsfwPluginConfigSheetBodyState
             ),
           ),
           const SizedBox(height: FiraSpacing.md),
-          FiraSectionHeader(
-            title: zh ? '在线元数据来源（可选）' : 'Online Metadata Sources (Optional)',
-          ),
+          FiraSectionHeader(title: l10n.nsfwConfigOnlineSourcesHeader),
           const SizedBox(height: FiraSpacing.xs),
           FiraGroupedList(
             children: [
@@ -506,18 +491,14 @@ class _NsfwPluginConfigSheetBodyState
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
                               Text(
-                                zh
-                                    ? 'TMDB R18 查询（include_adult=true）'
-                                    : 'TMDB R18 Lookup (include_adult=true)',
+                                l10n.nsfwConfigTmdbR18Title,
                                 style: textTheme.bodyMedium?.copyWith(
                                   fontWeight: FontWeight.w500,
                                 ),
                               ),
                               const SizedBox(height: 2),
                               Text(
-                                zh
-                                    ? '允许在刮削里番/成人向条目时向 TMDB 请求 R18 结果。'
-                                    : 'Opt in to TMDB adult results when matching OVA or adult titles.',
+                                l10n.nsfwConfigTmdbR18Subtitle,
                                 style: textTheme.bodySmall?.copyWith(
                                   color: colors.onSurfaceVariant,
                                 ),
@@ -546,19 +527,17 @@ class _NsfwPluginConfigSheetBodyState
                           icon: const Icon(Icons.radar_rounded, size: 16),
                           label: Text(
                             _testingR18
-                                ? (zh ? '检测中…' : 'Testing…')
-                                : (zh
-                                    ? '测试 R18 可见性'
-                                    : 'Test R18 Visibility'),
+                                ? l10n.nsfwConfigTesting
+                                : l10n.nsfwConfigTestR18Btn,
                           ),
                         ),
                         if (_probeResult != null)
                           FiraMetaTag(
                             label: _probeResult!.adultResultsVisible
-                                ? (zh
-                                    ? 'R18 可用 (${_probeResult!.resultCount})'
-                                    : 'R18 VISIBLE (${_probeResult!.resultCount})')
-                                : (zh ? 'R18 不可见' : 'NOT VISIBLE'),
+                                ? l10n.nsfwConfigR18VisibleCount(
+                                    _probeResult!.resultCount,
+                                  )
+                                : l10n.nsfwConfigR18NotVisible,
                             tone: _probeResult!.adultResultsVisible
                                 ? FiraMetaTagTone.success
                                 : FiraMetaTagTone.danger,
@@ -587,9 +566,7 @@ class _NsfwPluginConfigSheetBodyState
                       children: [
                         Expanded(
                           child: Text(
-                            zh
-                                ? '自定义 MetaTube / MHTI 兼容后端'
-                                : 'Custom MetaTube / MHTI Backend',
+                            l10n.nsfwConfigCustomBackendTitle,
                             style: textTheme.bodyMedium?.copyWith(
                               fontWeight: FontWeight.w500,
                             ),
@@ -597,7 +574,7 @@ class _NsfwPluginConfigSheetBodyState
                         ),
                         if (cfg.hasCustomEndpointToken)
                           FiraMetaTag(
-                            label: zh ? '已存令牌' : 'TOKEN SAVED',
+                            label: l10n.nsfwConfigTokenSavedTag,
                             tone: FiraMetaTagTone.success,
                           ),
                       ],
@@ -607,7 +584,7 @@ class _NsfwPluginConfigSheetBodyState
                       key: const Key('nsfw_config_endpoint_url_field'),
                       controller: _endpointUrlCtrl,
                       decoration: InputDecoration(
-                        labelText: zh ? '后端基础地址（URL）' : 'Backend Base URL',
+                        labelText: l10n.nsfwConfigBackendUrlLabel,
                         hintText: 'https://metatube.example.internal',
                       ),
                     ),
@@ -617,12 +594,10 @@ class _NsfwPluginConfigSheetBodyState
                       controller: _tokenCtrl,
                       obscureText: true,
                       decoration: InputDecoration(
-                        labelText: zh
-                            ? 'Bearer 令牌（存入系统钥匙串，可选）'
-                            : 'Bearer Token (Keychain, Optional)',
+                        labelText: l10n.nsfwConfigTokenLabel,
                         hintText: cfg.hasCustomEndpointToken
-                            ? (zh ? '输入新令牌以覆盖' : 'Enter new token to replace')
-                            : (zh ? '留空表示无鉴权' : 'Leave empty if not required'),
+                            ? l10n.nsfwConfigTokenHintReplace
+                            : l10n.nsfwConfigTokenHintOptional,
                       ),
                     ),
                     if (cfg.hasCustomEndpointToken) ...[
@@ -633,7 +608,7 @@ class _NsfwPluginConfigSheetBodyState
                           key: const Key('nsfw_config_clear_token_btn'),
                           onPressed: _saving ? null : _clearEndpointToken,
                           child: Text(
-                            zh ? '清除已存令牌' : 'Clear Saved Token',
+                            l10n.nsfwConfigClearTokenBtn,
                             style: TextStyle(color: colors.danger),
                           ),
                         ),
@@ -645,20 +620,14 @@ class _NsfwPluginConfigSheetBodyState
             ],
           ),
           const SizedBox(height: FiraSpacing.md),
-          FiraSectionHeader(
-            title: zh ? '海报裁剪与隐私保护' : 'Artwork & Discreet Privacy',
-          ),
+          FiraSectionHeader(title: l10n.nsfwConfigArtworkPrivacyHeader),
           const SizedBox(height: FiraSpacing.xs),
           FiraGroupedList(
             children: [
               FiraListRow(
                 icon: Icons.crop_portrait_rounded,
-                title: zh
-                    ? '自动右半封面裁剪（47.2%）'
-                    : 'Auto Right-Half Poster Crop (47.2%)',
-                subtitle: zh
-                    ? '自动从横版封面右侧 47.2% 裁剪 2:3 竖版海报。'
-                    : 'Crop 2:3 portrait posters from the right 47.2% of landscape covers.',
+                title: l10n.nsfwConfigAutoCropTitle,
+                subtitle: l10n.nsfwConfigAutoCropSubtitle,
                 trailing: Switch(
                   key: const Key('nsfw_config_auto_crop_switch'),
                   value: _autoCropPoster,
@@ -669,10 +638,8 @@ class _NsfwPluginConfigSheetBodyState
               ),
               FiraListRow(
                 icon: Icons.blur_on_rounded,
-                title: zh ? '隐私模糊模式' : 'Discreet Blur Mode',
-                subtitle: zh
-                    ? '进入私密库时默认对海报与背景缩略图应用高斯模糊。'
-                    : 'Blur posters and fanart thumbnails by default inside Private Vault.',
+                title: l10n.nsfwConfigBlurTitle,
+                subtitle: l10n.nsfwConfigBlurSubtitle,
                 trailing: Switch(
                   key: const Key('nsfw_config_blur_switch'),
                   value: _blurThumbnails,
@@ -685,11 +652,11 @@ class _NsfwPluginConfigSheetBodyState
           ),
           const SizedBox(height: FiraSpacing.md),
           FiraSectionHeader(
-            title: zh ? '私密库 PIN 锁' : 'Private Vault PIN Lock',
+            title: l10n.nsfwConfigPinLockHeader,
             trailing: FiraMetaTag(
               label: cfg.hasVaultPin
-                  ? (zh ? '已设置' : 'PIN ACTIVE')
-                  : (zh ? '未设置' : 'NO PIN'),
+                  ? l10n.nsfwConfigPinActiveTag
+                  : l10n.nsfwConfigPinNoneTag,
               tone: cfg.hasVaultPin
                   ? FiraMetaTagTone.success
                   : FiraMetaTagTone.neutral,
@@ -707,8 +674,8 @@ class _NsfwPluginConfigSheetBodyState
                   obscureText: true,
                   decoration: InputDecoration(
                     labelText: cfg.hasVaultPin
-                        ? (zh ? '新 PIN（至少 4 位）' : 'New Vault PIN (4+ chars)')
-                        : (zh ? '设置 PIN（至少 4 位）' : 'Set Vault PIN (4+ chars)'),
+                        ? l10n.nsfwConfigNewPinLabel
+                        : l10n.nsfwConfigSetPinLabel,
                   ),
                 ),
                 const SizedBox(height: FiraSpacing.sm),
@@ -723,8 +690,8 @@ class _NsfwPluginConfigSheetBodyState
                           : () => _setPin(_pinCtrl.text),
                       child: Text(
                         cfg.hasVaultPin
-                            ? (zh ? '修改 PIN' : 'Change PIN')
-                            : (zh ? '设置 PIN' : 'Set PIN'),
+                            ? l10n.nsfwConfigChangePinBtn
+                            : l10n.nsfwConfigSetPinBtn,
                       ),
                     ),
                     if (cfg.hasVaultPin)
@@ -732,7 +699,7 @@ class _NsfwPluginConfigSheetBodyState
                         key: const Key('nsfw_config_clear_pin_btn'),
                         onPressed: _pinBusy ? null : () => _setPin(null),
                         child: Text(
-                          zh ? '清除 PIN' : 'Clear PIN',
+                          l10n.nsfwConfigClearPinBtn,
                           style: TextStyle(color: colors.danger),
                         ),
                       ),
@@ -756,9 +723,7 @@ class _NsfwPluginConfigSheetBodyState
             key: const Key('nsfw_config_save_btn'),
             onPressed: _saving ? null : _saveSettings,
             child: Text(
-              _saving
-                  ? (zh ? '保存中…' : 'Saving…')
-                  : (zh ? '保存配置' : 'Save Settings'),
+              _saving ? l10n.nsfwConfigSaving : l10n.nsfwConfigSaveSettingsBtn,
             ),
           ),
         ],

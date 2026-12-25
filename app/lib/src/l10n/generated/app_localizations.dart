@@ -6803,6 +6803,1174 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Tools'**
   String get navToolsTooltip;
+
+  /// No description provided for @workbenchTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Match Workbench'**
+  String get workbenchTitle;
+
+  /// No description provided for @workbenchSubtitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Smart-parse messy NAS paths, pick exact matches, and export Kodi/TMM .nfo'**
+  String get workbenchSubtitle;
+
+  /// No description provided for @workbenchSourceLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'Source'**
+  String get workbenchSourceLabel;
+
+  /// No description provided for @workbenchAllSources.
+  ///
+  /// In en, this message translates to:
+  /// **'All Sources'**
+  String get workbenchAllSources;
+
+  /// No description provided for @workbenchFilterUnmatched.
+  ///
+  /// In en, this message translates to:
+  /// **'Unmatched'**
+  String get workbenchFilterUnmatched;
+
+  /// No description provided for @workbenchFilterPendingReview.
+  ///
+  /// In en, this message translates to:
+  /// **'Pending Review'**
+  String get workbenchFilterPendingReview;
+
+  /// No description provided for @workbenchFilterMissingPoster.
+  ///
+  /// In en, this message translates to:
+  /// **'Missing Poster'**
+  String get workbenchFilterMissingPoster;
+
+  /// No description provided for @workbenchFilterAll.
+  ///
+  /// In en, this message translates to:
+  /// **'All'**
+  String get workbenchFilterAll;
+
+  /// No description provided for @workbenchStatusMatched.
+  ///
+  /// In en, this message translates to:
+  /// **'Matched'**
+  String get workbenchStatusMatched;
+
+  /// No description provided for @workbenchSmartAutoScrape.
+  ///
+  /// In en, this message translates to:
+  /// **'Smart Auto-Scrape'**
+  String get workbenchSmartAutoScrape;
+
+  /// No description provided for @workbenchBatchExportNfo.
+  ///
+  /// In en, this message translates to:
+  /// **'Batch Export .nfo'**
+  String get workbenchBatchExportNfo;
+
+  /// No description provided for @workbenchWriteNfoToggle.
+  ///
+  /// In en, this message translates to:
+  /// **'Write .nfo'**
+  String get workbenchWriteNfoToggle;
+
+  /// No description provided for @workbenchExportNfo.
+  ///
+  /// In en, this message translates to:
+  /// **'Export .nfo'**
+  String get workbenchExportNfo;
+
+  /// No description provided for @workbenchAccept.
+  ///
+  /// In en, this message translates to:
+  /// **'Accept'**
+  String get workbenchAccept;
+
+  /// No description provided for @workbenchDismiss.
+  ///
+  /// In en, this message translates to:
+  /// **'Dismiss'**
+  String get workbenchDismiss;
+
+  /// No description provided for @workbenchPickMatch.
+  ///
+  /// In en, this message translates to:
+  /// **'Pick Match'**
+  String get workbenchPickMatch;
+
+  /// No description provided for @workbenchOpenButton.
+  ///
+  /// In en, this message translates to:
+  /// **'Open Match Workbench'**
+  String get workbenchOpenButton;
+
+  /// No description provided for @workbenchEmpty.
+  ///
+  /// In en, this message translates to:
+  /// **'No items need match review in this view'**
+  String get workbenchEmpty;
+
+  /// No description provided for @workbenchSmartScrapeSummary.
+  ///
+  /// In en, this message translates to:
+  /// **'Smart scrape complete: {processed} processed, {autoApplied} matched, {pendingReview} pending, {noMatch} unmatched'**
+  String workbenchSmartScrapeSummary(
+    int processed,
+    int autoApplied,
+    int pendingReview,
+    int noMatch,
+  );
+
+  /// No description provided for @workbenchSmartScrapeNfoSuffix.
+  ///
+  /// In en, this message translates to:
+  /// **', {count} .nfo written'**
+  String workbenchSmartScrapeNfoSuffix(int count);
+
+  /// No description provided for @workbenchBatchNfoSummary.
+  ///
+  /// In en, this message translates to:
+  /// **'Batch .nfo export complete: {written} written, {skipped} skipped, {episodesWritten} episodes, {artworkWritten} artwork'**
+  String workbenchBatchNfoSummary(
+    int written,
+    int skipped,
+    int episodesWritten,
+    int artworkWritten,
+  );
+
+  /// No description provided for @workbenchMatchApplied.
+  ///
+  /// In en, this message translates to:
+  /// **'Match applied: {title}'**
+  String workbenchMatchApplied(String title);
+
+  /// No description provided for @workbenchMatchUpdated.
+  ///
+  /// In en, this message translates to:
+  /// **'Updated match: {title}'**
+  String workbenchMatchUpdated(String title);
+
+  /// No description provided for @workbenchExportedNfo.
+  ///
+  /// In en, this message translates to:
+  /// **'Exported .nfo: {path}'**
+  String workbenchExportedNfo(String path);
+
+  /// No description provided for @fixMatchApplyToSeries.
+  ///
+  /// In en, this message translates to:
+  /// **'Apply to whole series'**
+  String get fixMatchApplyToSeries;
+
+  /// No description provided for @fixMatchWriteNfoArtwork.
+  ///
+  /// In en, this message translates to:
+  /// **'Write Kodi/TMM .nfo + artwork'**
+  String get fixMatchWriteNfoArtwork;
+
+  /// No description provided for @healthBatchScrapeAll.
+  ///
+  /// In en, this message translates to:
+  /// **'Batch Scrape All'**
+  String get healthBatchScrapeAll;
+
+  /// No description provided for @healthBatchScrapeDone.
+  ///
+  /// In en, this message translates to:
+  /// **'Batch scrape done: {autoApplied} applied, {pendingReview} pending, {noMatch} unmatched'**
+  String healthBatchScrapeDone(int autoApplied, int pendingReview, int noMatch);
+
+  /// No description provided for @healthReviewQueueCount.
+  ///
+  /// In en, this message translates to:
+  /// **'Review Queue ({count})'**
+  String healthReviewQueueCount(int count);
+
+  /// No description provided for @officialPluginsHeaderTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Official Modular Plugins'**
+  String get officialPluginsHeaderTitle;
+
+  /// No description provided for @officialPluginsHeaderSubtitle.
+  ///
+  /// In en, this message translates to:
+  /// **'All OFF by default · Pure Local & NAS Cinema Core'**
+  String get officialPluginsHeaderSubtitle;
+
+  /// No description provided for @officialPluginTagOfficial.
+  ///
+  /// In en, this message translates to:
+  /// **'OFFICIAL'**
+  String get officialPluginTagOfficial;
+
+  /// No description provided for @officialPluginStatusOn.
+  ///
+  /// In en, this message translates to:
+  /// **'ON'**
+  String get officialPluginStatusOn;
+
+  /// No description provided for @officialPluginStatusOff.
+  ///
+  /// In en, this message translates to:
+  /// **'OFF'**
+  String get officialPluginStatusOff;
+
+  /// No description provided for @officialPluginOnlineAnimeTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Online Anime (Kazumi Rules)'**
+  String get officialPluginOnlineAnimeTitle;
+
+  /// No description provided for @officialPluginOnlineAnimeDesc.
+  ///
+  /// In en, this message translates to:
+  /// **'Unlocks Online Anime tab & user-supplied Kazumi JSON rule engine (zero bundled streaming sources).'**
+  String get officialPluginOnlineAnimeDesc;
+
+  /// No description provided for @officialPluginIptvTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'IPTV Live TV'**
+  String get officialPluginIptvTitle;
+
+  /// No description provided for @officialPluginIptvDesc.
+  ///
+  /// In en, this message translates to:
+  /// **'Unlocks Live TV tab for user-supplied M3U/M3U8 playlists & XMLTV EPG (zero bundled channels).'**
+  String get officialPluginIptvDesc;
+
+  /// No description provided for @officialPluginNsfwTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'NSFW Online Metadata & Private Vault (Peach-Mitao + MHTI)'**
+  String get officialPluginNsfwTitle;
+
+  /// No description provided for @officialPluginNsfwDesc.
+  ///
+  /// In en, this message translates to:
+  /// **'Unlocks Peach/MHTI parsing, opt-in TMDB R18 or custom backend, cover crop & Private Vault (zero bundled content).'**
+  String get officialPluginNsfwDesc;
+
+  /// No description provided for @officialPluginConfigure.
+  ///
+  /// In en, this message translates to:
+  /// **'Configure'**
+  String get officialPluginConfigure;
+
+  /// No description provided for @officialPluginOpenVault.
+  ///
+  /// In en, this message translates to:
+  /// **'Open Vault'**
+  String get officialPluginOpenVault;
+
+  /// No description provided for @officialPluginTagBlur.
+  ///
+  /// In en, this message translates to:
+  /// **'BLUR'**
+  String get officialPluginTagBlur;
+
+  /// No description provided for @officialPluginTagPin.
+  ///
+  /// In en, this message translates to:
+  /// **'PIN'**
+  String get officialPluginTagPin;
+
+  /// No description provided for @officialPluginNsfwEnabledSnack.
+  ///
+  /// In en, this message translates to:
+  /// **'Official NSFW Metadata & Private Vault enabled'**
+  String get officialPluginNsfwEnabledSnack;
+
+  /// No description provided for @officialPluginNsfwDisabledSnack.
+  ///
+  /// In en, this message translates to:
+  /// **'Official NSFW plugin disabled and Private Vault locked'**
+  String get officialPluginNsfwDisabledSnack;
+
+  /// No description provided for @pluginsCommunityHeader.
+  ///
+  /// In en, this message translates to:
+  /// **'Community Rules & Extensions'**
+  String get pluginsCommunityHeader;
+
+  /// No description provided for @pluginsChannelOpenSource.
+  ///
+  /// In en, this message translates to:
+  /// **'Open Source'**
+  String get pluginsChannelOpenSource;
+
+  /// No description provided for @pluginsChannelAppStore.
+  ///
+  /// In en, this message translates to:
+  /// **'App Store'**
+  String get pluginsChannelAppStore;
+
+  /// No description provided for @pluginsInstallPdExampleBtn.
+  ///
+  /// In en, this message translates to:
+  /// **'Install Internet Archive Public Domain Example'**
+  String get pluginsInstallPdExampleBtn;
+
+  /// No description provided for @pluginsInstalledPdExampleSnack.
+  ///
+  /// In en, this message translates to:
+  /// **'Installed Internet Archive Public Domain example ({count})'**
+  String pluginsInstalledPdExampleSnack(int count);
+
+  /// No description provided for @pluginsAppStorePolicyNote.
+  ///
+  /// In en, this message translates to:
+  /// **'App Store channel policy (PRD 4.8): third-party scraping and 18+ plugins are hidden.'**
+  String get pluginsAppStorePolicyNote;
+
+  /// No description provided for @nsfwConfigSheetTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'NSFW Metadata & Private Vault Settings'**
+  String get nsfwConfigSheetTitle;
+
+  /// No description provided for @nsfwConfigLocalFirstNote.
+  ///
+  /// In en, this message translates to:
+  /// **'Local-first: Your own local and NAS .nfo sidecar files and local covers work cleanly offline even without enabling TMDB R18 or any custom online scraper.'**
+  String get nsfwConfigLocalFirstNote;
+
+  /// No description provided for @nsfwConfigOnlineSourcesHeader.
+  ///
+  /// In en, this message translates to:
+  /// **'Online Metadata Sources (Optional)'**
+  String get nsfwConfigOnlineSourcesHeader;
+
+  /// No description provided for @nsfwConfigTmdbR18Title.
+  ///
+  /// In en, this message translates to:
+  /// **'TMDB R18 Lookup (include_adult=true)'**
+  String get nsfwConfigTmdbR18Title;
+
+  /// No description provided for @nsfwConfigTmdbR18Subtitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Opt in to TMDB adult results when matching OVA or adult titles.'**
+  String get nsfwConfigTmdbR18Subtitle;
+
+  /// No description provided for @nsfwConfigTestR18Btn.
+  ///
+  /// In en, this message translates to:
+  /// **'Test R18 Visibility'**
+  String get nsfwConfigTestR18Btn;
+
+  /// No description provided for @nsfwConfigTesting.
+  ///
+  /// In en, this message translates to:
+  /// **'Testing…'**
+  String get nsfwConfigTesting;
+
+  /// No description provided for @nsfwConfigR18VisibleCount.
+  ///
+  /// In en, this message translates to:
+  /// **'R18 VISIBLE ({count})'**
+  String nsfwConfigR18VisibleCount(int count);
+
+  /// No description provided for @nsfwConfigR18NotVisible.
+  ///
+  /// In en, this message translates to:
+  /// **'NOT VISIBLE'**
+  String get nsfwConfigR18NotVisible;
+
+  /// No description provided for @nsfwConfigCustomBackendTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Custom MetaTube / MHTI Backend'**
+  String get nsfwConfigCustomBackendTitle;
+
+  /// No description provided for @nsfwConfigTokenSavedTag.
+  ///
+  /// In en, this message translates to:
+  /// **'TOKEN SAVED'**
+  String get nsfwConfigTokenSavedTag;
+
+  /// No description provided for @nsfwConfigBackendUrlLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'Backend Base URL'**
+  String get nsfwConfigBackendUrlLabel;
+
+  /// No description provided for @nsfwConfigTokenLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'Bearer Token (Keychain, Optional)'**
+  String get nsfwConfigTokenLabel;
+
+  /// No description provided for @nsfwConfigTokenHintReplace.
+  ///
+  /// In en, this message translates to:
+  /// **'Enter new token to replace'**
+  String get nsfwConfigTokenHintReplace;
+
+  /// No description provided for @nsfwConfigTokenHintOptional.
+  ///
+  /// In en, this message translates to:
+  /// **'Leave empty if not required'**
+  String get nsfwConfigTokenHintOptional;
+
+  /// No description provided for @nsfwConfigClearTokenBtn.
+  ///
+  /// In en, this message translates to:
+  /// **'Clear Saved Token'**
+  String get nsfwConfigClearTokenBtn;
+
+  /// No description provided for @nsfwConfigTokenClearedMsg.
+  ///
+  /// In en, this message translates to:
+  /// **'Custom endpoint token cleared'**
+  String get nsfwConfigTokenClearedMsg;
+
+  /// No description provided for @nsfwConfigArtworkPrivacyHeader.
+  ///
+  /// In en, this message translates to:
+  /// **'Artwork & Discreet Privacy'**
+  String get nsfwConfigArtworkPrivacyHeader;
+
+  /// No description provided for @nsfwConfigAutoCropTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Auto Right-Half Poster Crop (47.2%)'**
+  String get nsfwConfigAutoCropTitle;
+
+  /// No description provided for @nsfwConfigAutoCropSubtitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Crop 2:3 portrait posters from the right 47.2% of landscape covers.'**
+  String get nsfwConfigAutoCropSubtitle;
+
+  /// No description provided for @nsfwConfigBlurTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Discreet Blur Mode'**
+  String get nsfwConfigBlurTitle;
+
+  /// No description provided for @nsfwConfigBlurSubtitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Blur posters and fanart thumbnails by default inside Private Vault.'**
+  String get nsfwConfigBlurSubtitle;
+
+  /// No description provided for @nsfwConfigPinLockHeader.
+  ///
+  /// In en, this message translates to:
+  /// **'Private Vault PIN Lock'**
+  String get nsfwConfigPinLockHeader;
+
+  /// No description provided for @nsfwConfigPinActiveTag.
+  ///
+  /// In en, this message translates to:
+  /// **'PIN ACTIVE'**
+  String get nsfwConfigPinActiveTag;
+
+  /// No description provided for @nsfwConfigPinNoneTag.
+  ///
+  /// In en, this message translates to:
+  /// **'NO PIN'**
+  String get nsfwConfigPinNoneTag;
+
+  /// No description provided for @nsfwConfigNewPinLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'New Vault PIN (4+ chars)'**
+  String get nsfwConfigNewPinLabel;
+
+  /// No description provided for @nsfwConfigSetPinLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'Set Vault PIN (4+ chars)'**
+  String get nsfwConfigSetPinLabel;
+
+  /// No description provided for @nsfwConfigChangePinBtn.
+  ///
+  /// In en, this message translates to:
+  /// **'Change PIN'**
+  String get nsfwConfigChangePinBtn;
+
+  /// No description provided for @nsfwConfigSetPinBtn.
+  ///
+  /// In en, this message translates to:
+  /// **'Set PIN'**
+  String get nsfwConfigSetPinBtn;
+
+  /// No description provided for @nsfwConfigClearPinBtn.
+  ///
+  /// In en, this message translates to:
+  /// **'Clear PIN'**
+  String get nsfwConfigClearPinBtn;
+
+  /// No description provided for @nsfwConfigPinMinCharsError.
+  ///
+  /// In en, this message translates to:
+  /// **'Vault PIN must be at least 4 characters'**
+  String get nsfwConfigPinMinCharsError;
+
+  /// No description provided for @nsfwConfigPinUpdatedMsg.
+  ///
+  /// In en, this message translates to:
+  /// **'Vault PIN updated'**
+  String get nsfwConfigPinUpdatedMsg;
+
+  /// No description provided for @nsfwConfigPinClearedMsg.
+  ///
+  /// In en, this message translates to:
+  /// **'Vault PIN cleared'**
+  String get nsfwConfigPinClearedMsg;
+
+  /// No description provided for @nsfwConfigSavedMsg.
+  ///
+  /// In en, this message translates to:
+  /// **'Configuration saved'**
+  String get nsfwConfigSavedMsg;
+
+  /// No description provided for @nsfwConfigSaveSettingsBtn.
+  ///
+  /// In en, this message translates to:
+  /// **'Save Settings'**
+  String get nsfwConfigSaveSettingsBtn;
+
+  /// No description provided for @nsfwConfigSaving.
+  ///
+  /// In en, this message translates to:
+  /// **'Saving…'**
+  String get nsfwConfigSaving;
+
+  /// No description provided for @nsfwDisclaimerTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'18+ Adult Metadata & Compliance Disclaimer'**
+  String get nsfwDisclaimerTitle;
+
+  /// No description provided for @nsfwDisclaimerIntro.
+  ///
+  /// In en, this message translates to:
+  /// **'Please read all 6 terms below carefully before opting into the Official NSFW Metadata & Private Vault plugin (Peach-Mitao + MHTI).'**
+  String get nsfwDisclaimerIntro;
+
+  /// No description provided for @nsfwDisclaimerClause1Title.
+  ///
+  /// In en, this message translates to:
+  /// **'1. Age Requirement (18+ / Legal Majority)'**
+  String get nsfwDisclaimerClause1Title;
+
+  /// No description provided for @nsfwDisclaimerClause1Body.
+  ///
+  /// In en, this message translates to:
+  /// **'You confirm that you are at least 18 years old and have reached the age of legal majority in your country, state, or jurisdiction, and that you are legally permitted to access adult-oriented media metadata and manage your own personal media files. This plugin is strictly not intended for minors. On shared or family devices, you should configure a Vault PIN lock before enabling.'**
+  String get nsfwDisclaimerClause1Body;
+
+  /// No description provided for @nsfwDisclaimerClause2Title.
+  ///
+  /// In en, this message translates to:
+  /// **'2. Pure Local & Personal Library Tool (Zero Bundled Content)'**
+  String get nsfwDisclaimerClause2Title;
+
+  /// No description provided for @nsfwDisclaimerClause2Body.
+  ///
+  /// In en, this message translates to:
+  /// **'Fira Player is a pure local and NAS cinema media player. Neither Fira Player nor this official plugin bundles, hosts, streams, or indexes any adult media files, streaming URLs, torrent or magnet indexers, or pre-configured third-party adult scraping websites. Your own local or NAS .nfo sidecar files and local cover artwork continue to work cleanly offline without any online scraping.'**
+  String get nsfwDisclaimerClause2Body;
+
+  /// No description provided for @nsfwDisclaimerClause3Title.
+  ///
+  /// In en, this message translates to:
+  /// **'3. User Legal & Regulatory Responsibility'**
+  String get nsfwDisclaimerClause3Title;
+
+  /// No description provided for @nsfwDisclaimerClause3Body.
+  ///
+  /// In en, this message translates to:
+  /// **'You bear sole legal and regulatory responsibility for the legality, ownership, storage, and use of all media files stored on your local drives, NAS, or personal servers. You are likewise solely responsible for any TMDB API keys or external self-hosted or third-party MetaTube/MHTI-compatible metadata endpoints you choose to configure, and for complying with all applicable laws and third-party terms.'**
+  String get nsfwDisclaimerClause3Body;
+
+  /// No description provided for @nsfwDisclaimerClause4Title.
+  ///
+  /// In en, this message translates to:
+  /// **'4. Third-Party Metadata Services & Zero-Telemetry Privacy'**
+  String get nsfwDisclaimerClause4Title;
+
+  /// No description provided for @nsfwDisclaimerClause4Body.
+  ///
+  /// In en, this message translates to:
+  /// **'Only when you explicitly enable TMDB R18 (include_adult=true) or configure a custom MetaTube/MHTI-compatible metadata backend URL will Fira Player transmit parsed release codes or titles directly from your device to the server you selected. Fira Player operates no central proxy for metadata queries and collects zero telemetry, viewing history, library inventories, or usage logs.'**
+  String get nsfwDisclaimerClause4Body;
+
+  /// No description provided for @nsfwDisclaimerClause5Title.
+  ///
+  /// In en, this message translates to:
+  /// **'5. Local Privacy & Discreet Vault Isolation'**
+  String get nsfwDisclaimerClause5Title;
+
+  /// No description provided for @nsfwDisclaimerClause5Body.
+  ///
+  /// In en, this message translates to:
+  /// **'Items marked NSFW and sources flagged as private are strictly isolated from standard Home, Library, Search, Continue Watching, Smart Collections, and Viewing Stats views. The Private Vault starts locked on every app launch, automatically re-locks whenever the app is paused or hidden in the background, and supports an optional salted SHA-256 Vault PIN and Discreet Thumbnail Blur. Physical device security, OS-level backups, screenshots, and screen sharing remain your responsibility.'**
+  String get nsfwDisclaimerClause5Body;
+
+  /// No description provided for @nsfwDisclaimerClause6Title.
+  ///
+  /// In en, this message translates to:
+  /// **'6. Reversible Opt-In & Store Distribution Compliance'**
+  String get nsfwDisclaimerClause6Title;
+
+  /// No description provided for @nsfwDisclaimerClause6Body.
+  ///
+  /// In en, this message translates to:
+  /// **'This official plugin is strictly disabled by default and permanently hidden in App Store distribution builds. Your opt-in is fully reversible at any time from the Plugins Hub: disabling it immediately deactivates online NSFW lookups and filename parsing, locks the session, and hides all Private Vault UI entry points without deleting any of your local or NAS files.'**
+  String get nsfwDisclaimerClause6Body;
+
+  /// No description provided for @nsfwDisclaimerAcceptCheckbox.
+  ///
+  /// In en, this message translates to:
+  /// **'I confirm I am 18+ and have read, understood, and agree to all terms above'**
+  String get nsfwDisclaimerAcceptCheckbox;
+
+  /// No description provided for @nsfwDisclaimerEnableBtn.
+  ///
+  /// In en, this message translates to:
+  /// **'Enable Official Plugin'**
+  String get nsfwDisclaimerEnableBtn;
+
+  /// No description provided for @nsfwPinUnlockTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Unlock Private Vault'**
+  String get nsfwPinUnlockTitle;
+
+  /// No description provided for @nsfwPinSetTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Set Vault PIN'**
+  String get nsfwPinSetTitle;
+
+  /// No description provided for @nsfwPinChangeTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Change Vault PIN'**
+  String get nsfwPinChangeTitle;
+
+  /// No description provided for @nsfwPinUnlockSubtitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Enter your Vault PIN to view private items for this session.'**
+  String get nsfwPinUnlockSubtitle;
+
+  /// No description provided for @nsfwPinSetSubtitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Choose a 4–12 digit PIN. The Private Vault locks automatically when the app moves to the background.'**
+  String get nsfwPinSetSubtitle;
+
+  /// No description provided for @nsfwPinFieldLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'Vault PIN'**
+  String get nsfwPinFieldLabel;
+
+  /// No description provided for @nsfwPinNewFieldLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'New PIN'**
+  String get nsfwPinNewFieldLabel;
+
+  /// No description provided for @nsfwPinConfirmFieldLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'Confirm PIN'**
+  String get nsfwPinConfirmFieldLabel;
+
+  /// No description provided for @nsfwPinErrorEmpty.
+  ///
+  /// In en, this message translates to:
+  /// **'Please enter a PIN.'**
+  String get nsfwPinErrorEmpty;
+
+  /// No description provided for @nsfwPinErrorTooShort.
+  ///
+  /// In en, this message translates to:
+  /// **'PIN must be at least 4 digits.'**
+  String get nsfwPinErrorTooShort;
+
+  /// No description provided for @nsfwPinErrorMismatch.
+  ///
+  /// In en, this message translates to:
+  /// **'PIN entries do not match.'**
+  String get nsfwPinErrorMismatch;
+
+  /// No description provided for @nsfwPinErrorIncorrect.
+  ///
+  /// In en, this message translates to:
+  /// **'Incorrect PIN. Please try again.'**
+  String get nsfwPinErrorIncorrect;
+
+  /// No description provided for @nsfwPinRemoveBtn.
+  ///
+  /// In en, this message translates to:
+  /// **'Remove PIN'**
+  String get nsfwPinRemoveBtn;
+
+  /// No description provided for @nsfwPinUnlockBtn.
+  ///
+  /// In en, this message translates to:
+  /// **'Unlock'**
+  String get nsfwPinUnlockBtn;
+
+  /// No description provided for @nsfwPinSaveBtn.
+  ///
+  /// In en, this message translates to:
+  /// **'Save PIN'**
+  String get nsfwPinSaveBtn;
+
+  /// No description provided for @nsfwVaultTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Private Vault'**
+  String get nsfwVaultTitle;
+
+  /// No description provided for @nsfwVaultBackTooltip.
+  ///
+  /// In en, this message translates to:
+  /// **'Back'**
+  String get nsfwVaultBackTooltip;
+
+  /// No description provided for @nsfwVaultDisabledTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Private Vault Disabled'**
+  String get nsfwVaultDisabledTitle;
+
+  /// No description provided for @nsfwVaultDisabledBody.
+  ///
+  /// In en, this message translates to:
+  /// **'Enable the Official NSFW Metadata Plugin in Plugins Hub to access your isolated local Private Vault. No private data is queried while disabled.'**
+  String get nsfwVaultDisabledBody;
+
+  /// No description provided for @nsfwVaultBackToLibrary.
+  ///
+  /// In en, this message translates to:
+  /// **'Back to Library'**
+  String get nsfwVaultBackToLibrary;
+
+  /// No description provided for @nsfwVaultLockedTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Private Vault Locked'**
+  String get nsfwVaultLockedTitle;
+
+  /// No description provided for @nsfwVaultLockedPinBody.
+  ///
+  /// In en, this message translates to:
+  /// **'Enter your Vault PIN to unlock this session. The vault auto-locks when the app moves to the background.'**
+  String get nsfwVaultLockedPinBody;
+
+  /// No description provided for @nsfwVaultLockedNoPinBody.
+  ///
+  /// In en, this message translates to:
+  /// **'Unlock this session to browse your isolated local Private Vault. The vault auto-locks when the app moves to the background.'**
+  String get nsfwVaultLockedNoPinBody;
+
+  /// No description provided for @nsfwVaultUnlockBtn.
+  ///
+  /// In en, this message translates to:
+  /// **'Unlock Vault'**
+  String get nsfwVaultUnlockBtn;
+
+  /// No description provided for @nsfwVaultUnlockedSession.
+  ///
+  /// In en, this message translates to:
+  /// **'Unlocked for this session'**
+  String get nsfwVaultUnlockedSession;
+
+  /// No description provided for @nsfwVaultItemCount.
+  ///
+  /// In en, this message translates to:
+  /// **'{count} private items'**
+  String nsfwVaultItemCount(int count);
+
+  /// No description provided for @nsfwVaultBlurTooltipOn.
+  ///
+  /// In en, this message translates to:
+  /// **'Disable Thumbnail Blur'**
+  String get nsfwVaultBlurTooltipOn;
+
+  /// No description provided for @nsfwVaultBlurTooltipOff.
+  ///
+  /// In en, this message translates to:
+  /// **'Blur Thumbnails'**
+  String get nsfwVaultBlurTooltipOff;
+
+  /// No description provided for @nsfwVaultBlurShort.
+  ///
+  /// In en, this message translates to:
+  /// **'Blur'**
+  String get nsfwVaultBlurShort;
+
+  /// No description provided for @nsfwVaultBlurredLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'Blurred'**
+  String get nsfwVaultBlurredLabel;
+
+  /// No description provided for @nsfwVaultClearLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'Clear'**
+  String get nsfwVaultClearLabel;
+
+  /// No description provided for @nsfwVaultLockBtn.
+  ///
+  /// In en, this message translates to:
+  /// **'Lock'**
+  String get nsfwVaultLockBtn;
+
+  /// No description provided for @nsfwVaultPinUpdatedSnack.
+  ///
+  /// In en, this message translates to:
+  /// **'Vault PIN settings updated.'**
+  String get nsfwVaultPinUpdatedSnack;
+
+  /// No description provided for @nsfwVaultSearchHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Search release code (ABC-123) or title'**
+  String get nsfwVaultSearchHint;
+
+  /// No description provided for @nsfwVaultSortTooltip.
+  ///
+  /// In en, this message translates to:
+  /// **'Sort'**
+  String get nsfwVaultSortTooltip;
+
+  /// No description provided for @nsfwVaultSortRecentlyAdded.
+  ///
+  /// In en, this message translates to:
+  /// **'Recently Added'**
+  String get nsfwVaultSortRecentlyAdded;
+
+  /// No description provided for @nsfwVaultSortReleaseCode.
+  ///
+  /// In en, this message translates to:
+  /// **'Release Code A–Z'**
+  String get nsfwVaultSortReleaseCode;
+
+  /// No description provided for @nsfwVaultSortTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Title A–Z'**
+  String get nsfwVaultSortTitle;
+
+  /// No description provided for @nsfwVaultSortYear.
+  ///
+  /// In en, this message translates to:
+  /// **'Newest Year'**
+  String get nsfwVaultSortYear;
+
+  /// No description provided for @nsfwVaultSortRating.
+  ///
+  /// In en, this message translates to:
+  /// **'Highest Rated'**
+  String get nsfwVaultSortRating;
+
+  /// No description provided for @nsfwVaultFilterSubtitled.
+  ///
+  /// In en, this message translates to:
+  /// **'Subtitled (-C)'**
+  String get nsfwVaultFilterSubtitled;
+
+  /// No description provided for @nsfwVaultFilterUncensored.
+  ///
+  /// In en, this message translates to:
+  /// **'Uncensored (-U)'**
+  String get nsfwVaultFilterUncensored;
+
+  /// No description provided for @nsfwVaultFilterClear.
+  ///
+  /// In en, this message translates to:
+  /// **'Clear'**
+  String get nsfwVaultFilterClear;
+
+  /// No description provided for @nsfwVaultClearFilters.
+  ///
+  /// In en, this message translates to:
+  /// **'Clear Filters'**
+  String get nsfwVaultClearFilters;
+
+  /// No description provided for @nsfwVaultFacetPerformers.
+  ///
+  /// In en, this message translates to:
+  /// **'Performers'**
+  String get nsfwVaultFacetPerformers;
+
+  /// No description provided for @nsfwVaultFacetStudios.
+  ///
+  /// In en, this message translates to:
+  /// **'Studios / Makers'**
+  String get nsfwVaultFacetStudios;
+
+  /// No description provided for @nsfwVaultFacetSeries.
+  ///
+  /// In en, this message translates to:
+  /// **'Series'**
+  String get nsfwVaultFacetSeries;
+
+  /// No description provided for @nsfwVaultLoadFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Failed to Load Vault'**
+  String get nsfwVaultLoadFailed;
+
+  /// No description provided for @nsfwVaultRetry.
+  ///
+  /// In en, this message translates to:
+  /// **'Retry'**
+  String get nsfwVaultRetry;
+
+  /// No description provided for @nsfwVaultEmptyFilteredTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'No Matching Vault Items'**
+  String get nsfwVaultEmptyFilteredTitle;
+
+  /// No description provided for @nsfwVaultEmptyFilteredBody.
+  ///
+  /// In en, this message translates to:
+  /// **'Try a different release code or clear active filters.'**
+  String get nsfwVaultEmptyFilteredBody;
+
+  /// No description provided for @nsfwVaultEmptyTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Private Vault is Empty'**
+  String get nsfwVaultEmptyTitle;
+
+  /// No description provided for @nsfwVaultEmptyBody.
+  ///
+  /// In en, this message translates to:
+  /// **'Mark a local source or individual item as private to keep it isolated here.'**
+  String get nsfwVaultEmptyBody;
+
+  /// No description provided for @nsfwVaultCropCoverTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Crop Cover (2:3)'**
+  String get nsfwVaultCropCoverTitle;
+
+  /// No description provided for @nsfwVaultCropCoverSubtitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Crop right half of landscape fanart to 2:3 portrait'**
+  String get nsfwVaultCropCoverSubtitle;
+
+  /// No description provided for @nsfwVaultMoveOutTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Move out of Private Vault'**
+  String get nsfwVaultMoveOutTitle;
+
+  /// No description provided for @nsfwVaultMoveOutSubtitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Return this item to the standard library'**
+  String get nsfwVaultMoveOutSubtitle;
+
+  /// No description provided for @nsfwVaultMovedOutSnack.
+  ///
+  /// In en, this message translates to:
+  /// **'Moved out of Private Vault.'**
+  String get nsfwVaultMovedOutSnack;
+
+  /// No description provided for @nsfwVaultCoverCroppedSnack.
+  ///
+  /// In en, this message translates to:
+  /// **'Cover cropped to 2:3 portrait.'**
+  String get nsfwVaultCoverCroppedSnack;
+
+  /// No description provided for @nsfwVaultCropFailedSnack.
+  ///
+  /// In en, this message translates to:
+  /// **'Failed to crop cover: {error}'**
+  String nsfwVaultCropFailedSnack(String error);
+
+  /// No description provided for @nsfwVaultActionFailedSnack.
+  ///
+  /// In en, this message translates to:
+  /// **'Action failed: {error}'**
+  String nsfwVaultActionFailedSnack(String error);
+
+  /// No description provided for @nsfwDetailSectionTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Catalog & Cover'**
+  String get nsfwDetailSectionTitle;
+
+  /// No description provided for @nsfwDetailCropLandscapeBtn.
+  ///
+  /// In en, this message translates to:
+  /// **'Crop Landscape Cover (2:3)'**
+  String get nsfwDetailCropLandscapeBtn;
+
+  /// No description provided for @nsfwDetailTagSubtitled.
+  ///
+  /// In en, this message translates to:
+  /// **'-C Subtitled'**
+  String get nsfwDetailTagSubtitled;
+
+  /// No description provided for @nsfwDetailTagUncensored.
+  ///
+  /// In en, this message translates to:
+  /// **'-U Uncensored'**
+  String get nsfwDetailTagUncensored;
+
+  /// No description provided for @nsfwDetailTagStudio.
+  ///
+  /// In en, this message translates to:
+  /// **'Studio · {name}'**
+  String nsfwDetailTagStudio(String name);
+
+  /// No description provided for @nsfwDetailTagMaker.
+  ///
+  /// In en, this message translates to:
+  /// **'Maker · {name}'**
+  String nsfwDetailTagMaker(String name);
+
+  /// No description provided for @nsfwDetailTagSeries.
+  ///
+  /// In en, this message translates to:
+  /// **'Series · {name}'**
+  String nsfwDetailTagSeries(String name);
+
+  /// No description provided for @onlineSubTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Online Subtitles'**
+  String get onlineSubTitle;
+
+  /// No description provided for @onlineSubProvidersSubtitle.
+  ///
+  /// In en, this message translates to:
+  /// **'SubtitleCat · Thunder · Shooter · OpenSubtitles'**
+  String get onlineSubProvidersSubtitle;
+
+  /// No description provided for @onlineSubHashMatchChip.
+  ///
+  /// In en, this message translates to:
+  /// **'Hash Match'**
+  String get onlineSubHashMatchChip;
+
+  /// No description provided for @onlineSubQueryHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Search subtitles by title…'**
+  String get onlineSubQueryHint;
+
+  /// No description provided for @onlineSubSearchBtn.
+  ///
+  /// In en, this message translates to:
+  /// **'Search'**
+  String get onlineSubSearchBtn;
+
+  /// No description provided for @onlineSubEnterTitleError.
+  ///
+  /// In en, this message translates to:
+  /// **'Enter a title to search'**
+  String get onlineSubEnterTitleError;
+
+  /// No description provided for @onlineSubCoreUnavailable.
+  ///
+  /// In en, this message translates to:
+  /// **'Native core unavailable for online subtitle search'**
+  String get onlineSubCoreUnavailable;
+
+  /// No description provided for @onlineSubNoMatches.
+  ///
+  /// In en, this message translates to:
+  /// **'No matching subtitles found. Try simplifying the title or using the original title.'**
+  String get onlineSubNoMatches;
+
+  /// No description provided for @onlineSubAllProvidersFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'All subtitle providers failed. Check your network and retry ({error})'**
+  String onlineSubAllProvidersFailed(String error);
+
+  /// No description provided for @onlineSubDownloading.
+  ///
+  /// In en, this message translates to:
+  /// **'Downloading & mounting subtitle…'**
+  String get onlineSubDownloading;
+
+  /// No description provided for @onlineSubDownloadCoreUnavailable.
+  ///
+  /// In en, this message translates to:
+  /// **'Download failed: core unavailable'**
+  String get onlineSubDownloadCoreUnavailable;
+
+  /// No description provided for @onlineSubBadgeHashMatch.
+  ///
+  /// In en, this message translates to:
+  /// **'HASH MATCH'**
+  String get onlineSubBadgeHashMatch;
+
+  /// No description provided for @onlineSubBadgeTrusted.
+  ///
+  /// In en, this message translates to:
+  /// **'TRUSTED'**
+  String get onlineSubBadgeTrusted;
+
+  /// No description provided for @onlineSubDownloadTooltip.
+  ///
+  /// In en, this message translates to:
+  /// **'Download & Mount'**
+  String get onlineSubDownloadTooltip;
+
+  /// No description provided for @onlineSubProviderThunder.
+  ///
+  /// In en, this message translates to:
+  /// **'Thunder'**
+  String get onlineSubProviderThunder;
+
+  /// No description provided for @onlineSubProviderShooter.
+  ///
+  /// In en, this message translates to:
+  /// **'Shooter'**
+  String get onlineSubProviderShooter;
+
+  /// No description provided for @onlineSubProviderZimuku.
+  ///
+  /// In en, this message translates to:
+  /// **'Zimuku'**
+  String get onlineSubProviderZimuku;
+
+  /// No description provided for @onlineSubLangZhCn.
+  ///
+  /// In en, this message translates to:
+  /// **'ZH-CN'**
+  String get onlineSubLangZhCn;
+
+  /// No description provided for @onlineSubLangZhTw.
+  ///
+  /// In en, this message translates to:
+  /// **'ZH-TW'**
+  String get onlineSubLangZhTw;
+
+  /// No description provided for @onlineSubLangEn.
+  ///
+  /// In en, this message translates to:
+  /// **'EN'**
+  String get onlineSubLangEn;
+
+  /// No description provided for @onlineSubLangJa.
+  ///
+  /// In en, this message translates to:
+  /// **'JA'**
+  String get onlineSubLangJa;
 }
 
 class _AppLocalizationsDelegate

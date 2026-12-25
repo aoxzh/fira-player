@@ -3704,4 +3704,675 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get navToolsTooltip => 'Tools';
+
+  @override
+  String get workbenchTitle => 'Match Workbench';
+
+  @override
+  String get workbenchSubtitle =>
+      'Smart-parse messy NAS paths, pick exact matches, and export Kodi/TMM .nfo';
+
+  @override
+  String get workbenchSourceLabel => 'Source';
+
+  @override
+  String get workbenchAllSources => 'All Sources';
+
+  @override
+  String get workbenchFilterUnmatched => 'Unmatched';
+
+  @override
+  String get workbenchFilterPendingReview => 'Pending Review';
+
+  @override
+  String get workbenchFilterMissingPoster => 'Missing Poster';
+
+  @override
+  String get workbenchFilterAll => 'All';
+
+  @override
+  String get workbenchStatusMatched => 'Matched';
+
+  @override
+  String get workbenchSmartAutoScrape => 'Smart Auto-Scrape';
+
+  @override
+  String get workbenchBatchExportNfo => 'Batch Export .nfo';
+
+  @override
+  String get workbenchWriteNfoToggle => 'Write .nfo';
+
+  @override
+  String get workbenchExportNfo => 'Export .nfo';
+
+  @override
+  String get workbenchAccept => 'Accept';
+
+  @override
+  String get workbenchDismiss => 'Dismiss';
+
+  @override
+  String get workbenchPickMatch => 'Pick Match';
+
+  @override
+  String get workbenchOpenButton => 'Open Match Workbench';
+
+  @override
+  String get workbenchEmpty => 'No items need match review in this view';
+
+  @override
+  String workbenchSmartScrapeSummary(
+    int processed,
+    int autoApplied,
+    int pendingReview,
+    int noMatch,
+  ) {
+    return 'Smart scrape complete: $processed processed, $autoApplied matched, $pendingReview pending, $noMatch unmatched';
+  }
+
+  @override
+  String workbenchSmartScrapeNfoSuffix(int count) {
+    return ', $count .nfo written';
+  }
+
+  @override
+  String workbenchBatchNfoSummary(
+    int written,
+    int skipped,
+    int episodesWritten,
+    int artworkWritten,
+  ) {
+    return 'Batch .nfo export complete: $written written, $skipped skipped, $episodesWritten episodes, $artworkWritten artwork';
+  }
+
+  @override
+  String workbenchMatchApplied(String title) {
+    return 'Match applied: $title';
+  }
+
+  @override
+  String workbenchMatchUpdated(String title) {
+    return 'Updated match: $title';
+  }
+
+  @override
+  String workbenchExportedNfo(String path) {
+    return 'Exported .nfo: $path';
+  }
+
+  @override
+  String get fixMatchApplyToSeries => 'Apply to whole series';
+
+  @override
+  String get fixMatchWriteNfoArtwork => 'Write Kodi/TMM .nfo + artwork';
+
+  @override
+  String get healthBatchScrapeAll => 'Batch Scrape All';
+
+  @override
+  String healthBatchScrapeDone(
+    int autoApplied,
+    int pendingReview,
+    int noMatch,
+  ) {
+    return 'Batch scrape done: $autoApplied applied, $pendingReview pending, $noMatch unmatched';
+  }
+
+  @override
+  String healthReviewQueueCount(int count) {
+    return 'Review Queue ($count)';
+  }
+
+  @override
+  String get officialPluginsHeaderTitle => 'Official Modular Plugins';
+
+  @override
+  String get officialPluginsHeaderSubtitle =>
+      'All OFF by default · Pure Local & NAS Cinema Core';
+
+  @override
+  String get officialPluginTagOfficial => 'OFFICIAL';
+
+  @override
+  String get officialPluginStatusOn => 'ON';
+
+  @override
+  String get officialPluginStatusOff => 'OFF';
+
+  @override
+  String get officialPluginOnlineAnimeTitle => 'Online Anime (Kazumi Rules)';
+
+  @override
+  String get officialPluginOnlineAnimeDesc =>
+      'Unlocks Online Anime tab & user-supplied Kazumi JSON rule engine (zero bundled streaming sources).';
+
+  @override
+  String get officialPluginIptvTitle => 'IPTV Live TV';
+
+  @override
+  String get officialPluginIptvDesc =>
+      'Unlocks Live TV tab for user-supplied M3U/M3U8 playlists & XMLTV EPG (zero bundled channels).';
+
+  @override
+  String get officialPluginNsfwTitle =>
+      'NSFW Online Metadata & Private Vault (Peach-Mitao + MHTI)';
+
+  @override
+  String get officialPluginNsfwDesc =>
+      'Unlocks Peach/MHTI parsing, opt-in TMDB R18 or custom backend, cover crop & Private Vault (zero bundled content).';
+
+  @override
+  String get officialPluginConfigure => 'Configure';
+
+  @override
+  String get officialPluginOpenVault => 'Open Vault';
+
+  @override
+  String get officialPluginTagBlur => 'BLUR';
+
+  @override
+  String get officialPluginTagPin => 'PIN';
+
+  @override
+  String get officialPluginNsfwEnabledSnack =>
+      'Official NSFW Metadata & Private Vault enabled';
+
+  @override
+  String get officialPluginNsfwDisabledSnack =>
+      'Official NSFW plugin disabled and Private Vault locked';
+
+  @override
+  String get pluginsCommunityHeader => 'Community Rules & Extensions';
+
+  @override
+  String get pluginsChannelOpenSource => 'Open Source';
+
+  @override
+  String get pluginsChannelAppStore => 'App Store';
+
+  @override
+  String get pluginsInstallPdExampleBtn =>
+      'Install Internet Archive Public Domain Example';
+
+  @override
+  String pluginsInstalledPdExampleSnack(int count) {
+    return 'Installed Internet Archive Public Domain example ($count)';
+  }
+
+  @override
+  String get pluginsAppStorePolicyNote =>
+      'App Store channel policy (PRD 4.8): third-party scraping and 18+ plugins are hidden.';
+
+  @override
+  String get nsfwConfigSheetTitle => 'NSFW Metadata & Private Vault Settings';
+
+  @override
+  String get nsfwConfigLocalFirstNote =>
+      'Local-first: Your own local and NAS .nfo sidecar files and local covers work cleanly offline even without enabling TMDB R18 or any custom online scraper.';
+
+  @override
+  String get nsfwConfigOnlineSourcesHeader =>
+      'Online Metadata Sources (Optional)';
+
+  @override
+  String get nsfwConfigTmdbR18Title => 'TMDB R18 Lookup (include_adult=true)';
+
+  @override
+  String get nsfwConfigTmdbR18Subtitle =>
+      'Opt in to TMDB adult results when matching OVA or adult titles.';
+
+  @override
+  String get nsfwConfigTestR18Btn => 'Test R18 Visibility';
+
+  @override
+  String get nsfwConfigTesting => 'Testing…';
+
+  @override
+  String nsfwConfigR18VisibleCount(int count) {
+    return 'R18 VISIBLE ($count)';
+  }
+
+  @override
+  String get nsfwConfigR18NotVisible => 'NOT VISIBLE';
+
+  @override
+  String get nsfwConfigCustomBackendTitle => 'Custom MetaTube / MHTI Backend';
+
+  @override
+  String get nsfwConfigTokenSavedTag => 'TOKEN SAVED';
+
+  @override
+  String get nsfwConfigBackendUrlLabel => 'Backend Base URL';
+
+  @override
+  String get nsfwConfigTokenLabel => 'Bearer Token (Keychain, Optional)';
+
+  @override
+  String get nsfwConfigTokenHintReplace => 'Enter new token to replace';
+
+  @override
+  String get nsfwConfigTokenHintOptional => 'Leave empty if not required';
+
+  @override
+  String get nsfwConfigClearTokenBtn => 'Clear Saved Token';
+
+  @override
+  String get nsfwConfigTokenClearedMsg => 'Custom endpoint token cleared';
+
+  @override
+  String get nsfwConfigArtworkPrivacyHeader => 'Artwork & Discreet Privacy';
+
+  @override
+  String get nsfwConfigAutoCropTitle => 'Auto Right-Half Poster Crop (47.2%)';
+
+  @override
+  String get nsfwConfigAutoCropSubtitle =>
+      'Crop 2:3 portrait posters from the right 47.2% of landscape covers.';
+
+  @override
+  String get nsfwConfigBlurTitle => 'Discreet Blur Mode';
+
+  @override
+  String get nsfwConfigBlurSubtitle =>
+      'Blur posters and fanart thumbnails by default inside Private Vault.';
+
+  @override
+  String get nsfwConfigPinLockHeader => 'Private Vault PIN Lock';
+
+  @override
+  String get nsfwConfigPinActiveTag => 'PIN ACTIVE';
+
+  @override
+  String get nsfwConfigPinNoneTag => 'NO PIN';
+
+  @override
+  String get nsfwConfigNewPinLabel => 'New Vault PIN (4+ chars)';
+
+  @override
+  String get nsfwConfigSetPinLabel => 'Set Vault PIN (4+ chars)';
+
+  @override
+  String get nsfwConfigChangePinBtn => 'Change PIN';
+
+  @override
+  String get nsfwConfigSetPinBtn => 'Set PIN';
+
+  @override
+  String get nsfwConfigClearPinBtn => 'Clear PIN';
+
+  @override
+  String get nsfwConfigPinMinCharsError =>
+      'Vault PIN must be at least 4 characters';
+
+  @override
+  String get nsfwConfigPinUpdatedMsg => 'Vault PIN updated';
+
+  @override
+  String get nsfwConfigPinClearedMsg => 'Vault PIN cleared';
+
+  @override
+  String get nsfwConfigSavedMsg => 'Configuration saved';
+
+  @override
+  String get nsfwConfigSaveSettingsBtn => 'Save Settings';
+
+  @override
+  String get nsfwConfigSaving => 'Saving…';
+
+  @override
+  String get nsfwDisclaimerTitle =>
+      '18+ Adult Metadata & Compliance Disclaimer';
+
+  @override
+  String get nsfwDisclaimerIntro =>
+      'Please read all 6 terms below carefully before opting into the Official NSFW Metadata & Private Vault plugin (Peach-Mitao + MHTI).';
+
+  @override
+  String get nsfwDisclaimerClause1Title =>
+      '1. Age Requirement (18+ / Legal Majority)';
+
+  @override
+  String get nsfwDisclaimerClause1Body =>
+      'You confirm that you are at least 18 years old and have reached the age of legal majority in your country, state, or jurisdiction, and that you are legally permitted to access adult-oriented media metadata and manage your own personal media files. This plugin is strictly not intended for minors. On shared or family devices, you should configure a Vault PIN lock before enabling.';
+
+  @override
+  String get nsfwDisclaimerClause2Title =>
+      '2. Pure Local & Personal Library Tool (Zero Bundled Content)';
+
+  @override
+  String get nsfwDisclaimerClause2Body =>
+      'Fira Player is a pure local and NAS cinema media player. Neither Fira Player nor this official plugin bundles, hosts, streams, or indexes any adult media files, streaming URLs, torrent or magnet indexers, or pre-configured third-party adult scraping websites. Your own local or NAS .nfo sidecar files and local cover artwork continue to work cleanly offline without any online scraping.';
+
+  @override
+  String get nsfwDisclaimerClause3Title =>
+      '3. User Legal & Regulatory Responsibility';
+
+  @override
+  String get nsfwDisclaimerClause3Body =>
+      'You bear sole legal and regulatory responsibility for the legality, ownership, storage, and use of all media files stored on your local drives, NAS, or personal servers. You are likewise solely responsible for any TMDB API keys or external self-hosted or third-party MetaTube/MHTI-compatible metadata endpoints you choose to configure, and for complying with all applicable laws and third-party terms.';
+
+  @override
+  String get nsfwDisclaimerClause4Title =>
+      '4. Third-Party Metadata Services & Zero-Telemetry Privacy';
+
+  @override
+  String get nsfwDisclaimerClause4Body =>
+      'Only when you explicitly enable TMDB R18 (include_adult=true) or configure a custom MetaTube/MHTI-compatible metadata backend URL will Fira Player transmit parsed release codes or titles directly from your device to the server you selected. Fira Player operates no central proxy for metadata queries and collects zero telemetry, viewing history, library inventories, or usage logs.';
+
+  @override
+  String get nsfwDisclaimerClause5Title =>
+      '5. Local Privacy & Discreet Vault Isolation';
+
+  @override
+  String get nsfwDisclaimerClause5Body =>
+      'Items marked NSFW and sources flagged as private are strictly isolated from standard Home, Library, Search, Continue Watching, Smart Collections, and Viewing Stats views. The Private Vault starts locked on every app launch, automatically re-locks whenever the app is paused or hidden in the background, and supports an optional salted SHA-256 Vault PIN and Discreet Thumbnail Blur. Physical device security, OS-level backups, screenshots, and screen sharing remain your responsibility.';
+
+  @override
+  String get nsfwDisclaimerClause6Title =>
+      '6. Reversible Opt-In & Store Distribution Compliance';
+
+  @override
+  String get nsfwDisclaimerClause6Body =>
+      'This official plugin is strictly disabled by default and permanently hidden in App Store distribution builds. Your opt-in is fully reversible at any time from the Plugins Hub: disabling it immediately deactivates online NSFW lookups and filename parsing, locks the session, and hides all Private Vault UI entry points without deleting any of your local or NAS files.';
+
+  @override
+  String get nsfwDisclaimerAcceptCheckbox =>
+      'I confirm I am 18+ and have read, understood, and agree to all terms above';
+
+  @override
+  String get nsfwDisclaimerEnableBtn => 'Enable Official Plugin';
+
+  @override
+  String get nsfwPinUnlockTitle => 'Unlock Private Vault';
+
+  @override
+  String get nsfwPinSetTitle => 'Set Vault PIN';
+
+  @override
+  String get nsfwPinChangeTitle => 'Change Vault PIN';
+
+  @override
+  String get nsfwPinUnlockSubtitle =>
+      'Enter your Vault PIN to view private items for this session.';
+
+  @override
+  String get nsfwPinSetSubtitle =>
+      'Choose a 4–12 digit PIN. The Private Vault locks automatically when the app moves to the background.';
+
+  @override
+  String get nsfwPinFieldLabel => 'Vault PIN';
+
+  @override
+  String get nsfwPinNewFieldLabel => 'New PIN';
+
+  @override
+  String get nsfwPinConfirmFieldLabel => 'Confirm PIN';
+
+  @override
+  String get nsfwPinErrorEmpty => 'Please enter a PIN.';
+
+  @override
+  String get nsfwPinErrorTooShort => 'PIN must be at least 4 digits.';
+
+  @override
+  String get nsfwPinErrorMismatch => 'PIN entries do not match.';
+
+  @override
+  String get nsfwPinErrorIncorrect => 'Incorrect PIN. Please try again.';
+
+  @override
+  String get nsfwPinRemoveBtn => 'Remove PIN';
+
+  @override
+  String get nsfwPinUnlockBtn => 'Unlock';
+
+  @override
+  String get nsfwPinSaveBtn => 'Save PIN';
+
+  @override
+  String get nsfwVaultTitle => 'Private Vault';
+
+  @override
+  String get nsfwVaultBackTooltip => 'Back';
+
+  @override
+  String get nsfwVaultDisabledTitle => 'Private Vault Disabled';
+
+  @override
+  String get nsfwVaultDisabledBody =>
+      'Enable the Official NSFW Metadata Plugin in Plugins Hub to access your isolated local Private Vault. No private data is queried while disabled.';
+
+  @override
+  String get nsfwVaultBackToLibrary => 'Back to Library';
+
+  @override
+  String get nsfwVaultLockedTitle => 'Private Vault Locked';
+
+  @override
+  String get nsfwVaultLockedPinBody =>
+      'Enter your Vault PIN to unlock this session. The vault auto-locks when the app moves to the background.';
+
+  @override
+  String get nsfwVaultLockedNoPinBody =>
+      'Unlock this session to browse your isolated local Private Vault. The vault auto-locks when the app moves to the background.';
+
+  @override
+  String get nsfwVaultUnlockBtn => 'Unlock Vault';
+
+  @override
+  String get nsfwVaultUnlockedSession => 'Unlocked for this session';
+
+  @override
+  String nsfwVaultItemCount(int count) {
+    return '$count private items';
+  }
+
+  @override
+  String get nsfwVaultBlurTooltipOn => 'Disable Thumbnail Blur';
+
+  @override
+  String get nsfwVaultBlurTooltipOff => 'Blur Thumbnails';
+
+  @override
+  String get nsfwVaultBlurShort => 'Blur';
+
+  @override
+  String get nsfwVaultBlurredLabel => 'Blurred';
+
+  @override
+  String get nsfwVaultClearLabel => 'Clear';
+
+  @override
+  String get nsfwVaultLockBtn => 'Lock';
+
+  @override
+  String get nsfwVaultPinUpdatedSnack => 'Vault PIN settings updated.';
+
+  @override
+  String get nsfwVaultSearchHint => 'Search release code (ABC-123) or title';
+
+  @override
+  String get nsfwVaultSortTooltip => 'Sort';
+
+  @override
+  String get nsfwVaultSortRecentlyAdded => 'Recently Added';
+
+  @override
+  String get nsfwVaultSortReleaseCode => 'Release Code A–Z';
+
+  @override
+  String get nsfwVaultSortTitle => 'Title A–Z';
+
+  @override
+  String get nsfwVaultSortYear => 'Newest Year';
+
+  @override
+  String get nsfwVaultSortRating => 'Highest Rated';
+
+  @override
+  String get nsfwVaultFilterSubtitled => 'Subtitled (-C)';
+
+  @override
+  String get nsfwVaultFilterUncensored => 'Uncensored (-U)';
+
+  @override
+  String get nsfwVaultFilterClear => 'Clear';
+
+  @override
+  String get nsfwVaultClearFilters => 'Clear Filters';
+
+  @override
+  String get nsfwVaultFacetPerformers => 'Performers';
+
+  @override
+  String get nsfwVaultFacetStudios => 'Studios / Makers';
+
+  @override
+  String get nsfwVaultFacetSeries => 'Series';
+
+  @override
+  String get nsfwVaultLoadFailed => 'Failed to Load Vault';
+
+  @override
+  String get nsfwVaultRetry => 'Retry';
+
+  @override
+  String get nsfwVaultEmptyFilteredTitle => 'No Matching Vault Items';
+
+  @override
+  String get nsfwVaultEmptyFilteredBody =>
+      'Try a different release code or clear active filters.';
+
+  @override
+  String get nsfwVaultEmptyTitle => 'Private Vault is Empty';
+
+  @override
+  String get nsfwVaultEmptyBody =>
+      'Mark a local source or individual item as private to keep it isolated here.';
+
+  @override
+  String get nsfwVaultCropCoverTitle => 'Crop Cover (2:3)';
+
+  @override
+  String get nsfwVaultCropCoverSubtitle =>
+      'Crop right half of landscape fanart to 2:3 portrait';
+
+  @override
+  String get nsfwVaultMoveOutTitle => 'Move out of Private Vault';
+
+  @override
+  String get nsfwVaultMoveOutSubtitle =>
+      'Return this item to the standard library';
+
+  @override
+  String get nsfwVaultMovedOutSnack => 'Moved out of Private Vault.';
+
+  @override
+  String get nsfwVaultCoverCroppedSnack => 'Cover cropped to 2:3 portrait.';
+
+  @override
+  String nsfwVaultCropFailedSnack(String error) {
+    return 'Failed to crop cover: $error';
+  }
+
+  @override
+  String nsfwVaultActionFailedSnack(String error) {
+    return 'Action failed: $error';
+  }
+
+  @override
+  String get nsfwDetailSectionTitle => 'Catalog & Cover';
+
+  @override
+  String get nsfwDetailCropLandscapeBtn => 'Crop Landscape Cover (2:3)';
+
+  @override
+  String get nsfwDetailTagSubtitled => '-C Subtitled';
+
+  @override
+  String get nsfwDetailTagUncensored => '-U Uncensored';
+
+  @override
+  String nsfwDetailTagStudio(String name) {
+    return 'Studio · $name';
+  }
+
+  @override
+  String nsfwDetailTagMaker(String name) {
+    return 'Maker · $name';
+  }
+
+  @override
+  String nsfwDetailTagSeries(String name) {
+    return 'Series · $name';
+  }
+
+  @override
+  String get onlineSubTitle => 'Online Subtitles';
+
+  @override
+  String get onlineSubProvidersSubtitle =>
+      'SubtitleCat · Thunder · Shooter · OpenSubtitles';
+
+  @override
+  String get onlineSubHashMatchChip => 'Hash Match';
+
+  @override
+  String get onlineSubQueryHint => 'Search subtitles by title…';
+
+  @override
+  String get onlineSubSearchBtn => 'Search';
+
+  @override
+  String get onlineSubEnterTitleError => 'Enter a title to search';
+
+  @override
+  String get onlineSubCoreUnavailable =>
+      'Native core unavailable for online subtitle search';
+
+  @override
+  String get onlineSubNoMatches =>
+      'No matching subtitles found. Try simplifying the title or using the original title.';
+
+  @override
+  String onlineSubAllProvidersFailed(String error) {
+    return 'All subtitle providers failed. Check your network and retry ($error)';
+  }
+
+  @override
+  String get onlineSubDownloading => 'Downloading & mounting subtitle…';
+
+  @override
+  String get onlineSubDownloadCoreUnavailable =>
+      'Download failed: core unavailable';
+
+  @override
+  String get onlineSubBadgeHashMatch => 'HASH MATCH';
+
+  @override
+  String get onlineSubBadgeTrusted => 'TRUSTED';
+
+  @override
+  String get onlineSubDownloadTooltip => 'Download & Mount';
+
+  @override
+  String get onlineSubProviderThunder => 'Thunder';
+
+  @override
+  String get onlineSubProviderShooter => 'Shooter';
+
+  @override
+  String get onlineSubProviderZimuku => 'Zimuku';
+
+  @override
+  String get onlineSubLangZhCn => 'ZH-CN';
+
+  @override
+  String get onlineSubLangZhTw => 'ZH-TW';
+
+  @override
+  String get onlineSubLangEn => 'EN';
+
+  @override
+  String get onlineSubLangJa => 'JA';
 }

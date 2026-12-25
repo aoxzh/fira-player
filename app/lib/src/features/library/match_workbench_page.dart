@@ -94,7 +94,7 @@ class _MatchWorkbenchPageState extends ConsumerState<MatchWorkbenchPage> {
       ..showSnackBar(SnackBar(content: Text(text)));
   }
 
-  Future<void> _runBatchAutoScrape(bool isZh) async {
+  Future<void> _runBatchAutoScrape(AppLocalizations l10n) async {
     if (_scraping || _exportingBatchNfo) return;
     setState(() => _scraping = true);
     try {
@@ -107,14 +107,10 @@ class _MatchWorkbenchPageState extends ConsumerState<MatchWorkbenchPage> {
           );
       _refresh();
       final nfoPart = report.nfoWritten > 0
-          ? (isZh
-                ? '，写入 ${report.nfoWritten} 份 .nfo'
-                : ', ${report.nfoWritten} .nfo written')
+          ? l10n.workbenchSmartScrapeNfoSuffix(report.nfoWritten)
           : '';
       _showMessage(
-        isZh
-            ? '智能刮削完成：已处理 ${report.processed}，自动匹配 ${report.autoApplied}，待确认 ${report.pendingReview}，未命中 ${report.noMatch}$nfoPart'
-            : 'Smart scrape complete: ${report.processed} processed, ${report.autoApplied} matched, ${report.pendingReview} pending, ${report.noMatch} unmatched$nfoPart',
+        '${l10n.workbenchSmartScrapeSummary(report.processed, report.autoApplied, report.pendingReview, report.noMatch)}$nfoPart',
       );
     } catch (e) {
       _showMessage('$e');
@@ -123,7 +119,7 @@ class _MatchWorkbenchPageState extends ConsumerState<MatchWorkbenchPage> {
     }
   }
 
-  Future<void> _runBatchWriteNfo(bool isZh) async {
+  Future<void> _runBatchWriteNfo(AppLocalizations l10n) async {
     if (_scraping || _exportingBatchNfo) return;
     setState(() => _exportingBatchNfo = true);
     try {
@@ -136,9 +132,12 @@ class _MatchWorkbenchPageState extends ConsumerState<MatchWorkbenchPage> {
             includeArtwork: true,
           );
       _showMessage(
-        isZh
-            ? '批量导出 .nfo 完成：写入 ${report.written}，跳过 ${report.skipped}，分集 ${report.episodesWritten}，海报/背景 ${report.artworkWritten}'
-            : 'Batch .nfo export complete: ${report.written} written, ${report.skipped} skipped, ${report.episodesWritten} episodes, ${report.artworkWritten} artwork',
+        l10n.workbenchBatchNfoSummary(
+          report.written,
+          report.skipped,
+          report.episodesWritten,
+          report.artworkWritten,
+        ),
       );
     } catch (e) {
       _showMessage('$e');
@@ -149,7 +148,7 @@ class _MatchWorkbenchPageState extends ConsumerState<MatchWorkbenchPage> {
 
   Future<void> _acceptTopCandidate(
     FiraMatchWorkbenchItem item,
-    bool isZh,
+    AppLocalizations l10n,
   ) async {
     final top = item.topCandidate;
     if (top == null || _busyItemId != null) return;
@@ -183,11 +182,7 @@ class _MatchWorkbenchPageState extends ConsumerState<MatchWorkbenchPage> {
         await core.resolveEnrichCandidate(top.id, accept: true);
       }
       _refresh();
-      _showMessage(
-        isZh
-            ? '已应用匹配：${applied?.title ?? top.title}'
-            : 'Match applied: ${applied?.title ?? top.title}',
-      );
+      _showMessage(l10n.workbenchMatchApplied(applied?.title ?? top.title));
     } catch (e) {
       _showMessage('$e');
     } finally {
@@ -211,7 +206,10 @@ class _MatchWorkbenchPageState extends ConsumerState<MatchWorkbenchPage> {
     }
   }
 
-  Future<void> _openPickMatch(FiraMatchWorkbenchItem item, bool isZh) async {
+  Future<void> _openPickMatch(
+    FiraMatchWorkbenchItem item,
+    AppLocalizations l10n,
+  ) async {
     final syntheticItem = FiraMediaItem(
       id: item.itemId,
       uid: 'workbench-${item.itemId}',
@@ -241,13 +239,14 @@ class _MatchWorkbenchPageState extends ConsumerState<MatchWorkbenchPage> {
     );
     if (result != null && mounted) {
       _refresh();
-      _showMessage(
-        isZh ? '已更新匹配：${result.title}' : 'Updated match: ${result.title}',
-      );
+      _showMessage(l10n.workbenchMatchUpdated(result.title));
     }
   }
 
-  Future<void> _exportItemNfo(FiraMatchWorkbenchItem item, bool isZh) async {
+  Future<void> _exportItemNfo(
+    FiraMatchWorkbenchItem item,
+    AppLocalizations l10n,
+  ) async {
     if (_busyItemId != null) return;
     setState(() => _busyItemId = item.itemId);
     try {
@@ -259,11 +258,7 @@ class _MatchWorkbenchPageState extends ConsumerState<MatchWorkbenchPage> {
             includeEpisodes: true,
             includeArtwork: true,
           );
-      _showMessage(
-        isZh
-            ? '已导出 .nfo：${report.mainNfoPath}'
-            : 'Exported .nfo: ${report.mainNfoPath}',
-      );
+      _showMessage(l10n.workbenchExportedNfo(report.mainNfoPath));
     } catch (e) {
       _showMessage('$e');
     } finally {
@@ -289,28 +284,27 @@ class _MatchWorkbenchPageState extends ConsumerState<MatchWorkbenchPage> {
     return buf.toString();
   }
 
-  (String, FiraMetaTagTone) _statusBadge(String status, bool isZh) =>
-      switch (status) {
-        'unmatched' => (
-          isZh ? '未识别' : 'Unmatched',
-          FiraMetaTagTone.danger,
-        ),
-        'pending_review' => (
-          isZh ? '待确认' : 'Pending Review',
-          FiraMetaTagTone.accent,
-        ),
-        'missing_poster' => (
-          isZh ? '缺失海报' : 'Missing Poster',
-          FiraMetaTagTone.neutral,
-        ),
-        _ => (isZh ? '已匹配' : 'Matched', FiraMetaTagTone.success),
-      };
+  (String, FiraMetaTagTone) _statusBadge(
+    String status,
+    AppLocalizations l10n,
+  ) => switch (status) {
+    'unmatched' => (l10n.workbenchFilterUnmatched, FiraMetaTagTone.danger),
+    'pending_review' => (
+      l10n.workbenchFilterPendingReview,
+      FiraMetaTagTone.accent,
+    ),
+    'missing_poster' => (
+      l10n.workbenchFilterMissingPoster,
+      FiraMetaTagTone.neutral,
+    ),
+    _ => (l10n.workbenchStatusMatched, FiraMetaTagTone.success),
+  };
 
-  String _filterLabel(String filter, bool isZh) => switch (filter) {
-    'unmatched' => isZh ? '未识别' : 'Unmatched',
-    'pending_review' => isZh ? '待确认' : 'Pending Review',
-    'missing_poster' => isZh ? '缺失海报' : 'Missing Poster',
-    _ => isZh ? '全部' : 'All',
+  String _filterLabel(String filter, AppLocalizations l10n) => switch (filter) {
+    'unmatched' => l10n.workbenchFilterUnmatched,
+    'pending_review' => l10n.workbenchFilterPendingReview,
+    'missing_poster' => l10n.workbenchFilterMissingPoster,
+    _ => l10n.workbenchFilterAll,
   };
 
   String _kindLabel(String kind, AppLocalizations l10n) => switch (kind) {
@@ -322,7 +316,6 @@ class _MatchWorkbenchPageState extends ConsumerState<MatchWorkbenchPage> {
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
-    final isZh = Localizations.localeOf(context).languageCode.startsWith('zh');
     final colors = context.firaColors;
     final adaptive = FiraAdaptiveInfo.of(context);
     final gutter = adaptive.horizontalGutter;
@@ -355,10 +348,8 @@ class _MatchWorkbenchPageState extends ConsumerState<MatchWorkbenchPage> {
                       icon: const Icon(Icons.arrow_back_rounded),
                     )
                   : null,
-              title: isZh ? '影片识别工作台' : 'Match Workbench',
-              subtitle: isZh
-                  ? '智能解析 NAS / 网盘命名、精准匹配元数据并导出 Kodi/TMM .nfo'
-                  : 'Smart-parse messy NAS paths, pick exact matches, and export Kodi/TMM .nfo',
+              title: l10n.workbenchTitle,
+              subtitle: l10n.workbenchSubtitle,
               actions: [
                 IconButton(
                   key: const Key('workbench_refresh_btn'),
@@ -392,7 +383,7 @@ class _MatchWorkbenchPageState extends ConsumerState<MatchWorkbenchPage> {
                             initialValue: dropdownValue,
                             isDense: true,
                             decoration: InputDecoration(
-                              labelText: isZh ? '媒体源' : 'Source',
+                              labelText: l10n.workbenchSourceLabel,
                               contentPadding: const EdgeInsets.symmetric(
                                 horizontal: FiraSpacing.md,
                                 vertical: FiraSpacing.sm,
@@ -402,7 +393,7 @@ class _MatchWorkbenchPageState extends ConsumerState<MatchWorkbenchPage> {
                               DropdownMenuItem<int?>(
                                 value: null,
                                 child: Text(
-                                  isZh ? '全部媒体源' : 'All Sources',
+                                  l10n.workbenchAllSources,
                                   overflow: TextOverflow.ellipsis,
                                 ),
                               ),
@@ -427,7 +418,7 @@ class _MatchWorkbenchPageState extends ConsumerState<MatchWorkbenchPage> {
                         ])
                           ChoiceChip(
                             key: Key('workbench_filter_$f'),
-                            label: Text(_filterLabel(f, isZh)),
+                            label: Text(_filterLabel(f, l10n)),
                             selected: _selectedFilter == f,
                             onSelected: (_) =>
                                 setState(() => _selectedFilter = f),
@@ -444,7 +435,7 @@ class _MatchWorkbenchPageState extends ConsumerState<MatchWorkbenchPage> {
                           key: const Key('workbench_auto_scrape_btn'),
                           onPressed: (_scraping || _exportingBatchNfo)
                               ? null
-                              : () => _runBatchAutoScrape(isZh),
+                              : () => _runBatchAutoScrape(l10n),
                           icon: _scraping
                               ? const SizedBox.square(
                                   dimension: 15,
@@ -453,15 +444,13 @@ class _MatchWorkbenchPageState extends ConsumerState<MatchWorkbenchPage> {
                                   ),
                                 )
                               : const Icon(Icons.auto_awesome_rounded, size: 18),
-                          label: Text(
-                            isZh ? '一键智能刮削' : 'Smart Auto-Scrape',
-                          ),
+                          label: Text(l10n.workbenchSmartAutoScrape),
                         ),
                         OutlinedButton.icon(
                           key: const Key('workbench_batch_nfo_btn'),
                           onPressed: (_scraping || _exportingBatchNfo)
                               ? null
-                              : () => _runBatchWriteNfo(isZh),
+                              : () => _runBatchWriteNfo(l10n),
                           icon: _exportingBatchNfo
                               ? const SizedBox.square(
                                   dimension: 15,
@@ -473,9 +462,7 @@ class _MatchWorkbenchPageState extends ConsumerState<MatchWorkbenchPage> {
                                   Icons.description_outlined,
                                   size: 18,
                                 ),
-                          label: Text(
-                            isZh ? '批量导出 .nfo' : 'Batch Export .nfo',
-                          ),
+                          label: Text(l10n.workbenchBatchExportNfo),
                         ),
                         Row(
                           mainAxisSize: MainAxisSize.min,
@@ -486,7 +473,7 @@ class _MatchWorkbenchPageState extends ConsumerState<MatchWorkbenchPage> {
                               onChanged: (v) => setState(() => _writeNfo = v),
                             ),
                             Text(
-                              isZh ? '同时写入 .nfo' : 'Write .nfo',
+                              l10n.workbenchWriteNfoToggle,
                               style: Theme.of(context).textTheme.bodySmall
                                   ?.copyWith(color: colors.onSurfaceVariant),
                             ),
@@ -506,7 +493,7 @@ class _MatchWorkbenchPageState extends ConsumerState<MatchWorkbenchPage> {
                 FiraSpacing.sm,
               ),
               child: FiraSectionHeader(
-                title: _filterLabel(_selectedFilter, isZh),
+                title: _filterLabel(_selectedFilter, l10n),
                 count: items.length,
               ),
             ),
@@ -541,9 +528,7 @@ class _MatchWorkbenchPageState extends ConsumerState<MatchWorkbenchPage> {
                             ),
                             const SizedBox(height: FiraSpacing.sm),
                             Text(
-                              isZh
-                                  ? '当前筛选下没有需要修正识别的影片'
-                                  : 'No items need match review in this view',
+                              l10n.workbenchEmpty,
                               textAlign: TextAlign.center,
                               style: Theme.of(context).textTheme.bodyMedium
                                   ?.copyWith(color: colors.onSurfaceVariant),
@@ -567,7 +552,6 @@ class _MatchWorkbenchPageState extends ConsumerState<MatchWorkbenchPage> {
                       context,
                       rows[index],
                       l10n,
-                      isZh,
                     ),
                   );
                 },
@@ -583,11 +567,10 @@ class _MatchWorkbenchPageState extends ConsumerState<MatchWorkbenchPage> {
     BuildContext context,
     FiraMatchWorkbenchItem item,
     AppLocalizations l10n,
-    bool isZh,
   ) {
     final colors = context.firaColors;
     final textTheme = Theme.of(context).textTheme;
-    final (statusLabel, statusTone) = _statusBadge(item.status, isZh);
+    final (statusLabel, statusTone) = _statusBadge(item.status, l10n);
     final parsePct = (item.parseConfidence * 100).round().clamp(0, 100);
     final itemBusy = _busyItemId == item.itemId;
     final top = item.topCandidate;
@@ -755,7 +738,7 @@ class _MatchWorkbenchPageState extends ConsumerState<MatchWorkbenchPage> {
                         ),
                         onPressed: itemBusy
                             ? null
-                            : () => _acceptTopCandidate(item, isZh),
+                            : () => _acceptTopCandidate(item, l10n),
                         icon: itemBusy
                             ? const SizedBox.square(
                                 dimension: 14,
@@ -764,12 +747,12 @@ class _MatchWorkbenchPageState extends ConsumerState<MatchWorkbenchPage> {
                                 ),
                               )
                             : const Icon(Icons.check_rounded, size: 16),
-                        label: Text(isZh ? '采纳' : 'Accept'),
+                        label: Text(l10n.workbenchAccept),
                       ),
                       IconButton(
                         key: Key('workbench_dismiss_${item.itemId}'),
                         visualDensity: VisualDensity.compact,
-                        tooltip: isZh ? '忽略候选' : 'Dismiss',
+                        tooltip: l10n.workbenchDismiss,
                         onPressed: itemBusy
                             ? null
                             : () => _dismissTopCandidate(item),
@@ -789,15 +772,15 @@ class _MatchWorkbenchPageState extends ConsumerState<MatchWorkbenchPage> {
             children: [
               TextButton.icon(
                 key: Key('workbench_export_nfo_${item.itemId}'),
-                onPressed: itemBusy ? null : () => _exportItemNfo(item, isZh),
+                onPressed: itemBusy ? null : () => _exportItemNfo(item, l10n),
                 icon: const Icon(Icons.description_outlined, size: 16),
-                label: Text(isZh ? '导出 .nfo' : 'Export .nfo'),
+                label: Text(l10n.workbenchExportNfo),
               ),
               OutlinedButton.icon(
                 key: Key('workbench_pick_match_${item.itemId}'),
-                onPressed: itemBusy ? null : () => _openPickMatch(item, isZh),
+                onPressed: itemBusy ? null : () => _openPickMatch(item, l10n),
                 icon: const Icon(Icons.search_rounded, size: 16),
-                label: Text(isZh ? '手动识别' : 'Pick Match'),
+                label: Text(l10n.workbenchPickMatch),
               ),
             ],
           ),

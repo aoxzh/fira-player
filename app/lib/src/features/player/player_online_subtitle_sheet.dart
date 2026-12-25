@@ -10,6 +10,7 @@ import 'package:path_provider/path_provider.dart';
 
 import '../../bridge/fira_core_service.dart';
 import '../../bridge/fira_player_bridge_ext.dart';
+import '../../l10n/generated/app_localizations.dart';
 import '../../theme/theme.dart';
 import '../../widgets/fira_adaptive_sheet.dart';
 
@@ -124,13 +125,15 @@ class PlayerOnlineSubtitleSheet extends StatefulWidget {
 }
 
 class _PlayerOnlineSubtitleSheetState extends State<PlayerOnlineSubtitleSheet> {
-  static const List<(String code, String labelZh, String labelEn)>
-  _languageOptions = [
-    ('zh-cn', '简体中文', 'ZH-CN'),
-    ('zh-tw', '繁体中文', 'ZH-TW'),
-    ('en', '英文', 'EN'),
-    ('ja', '日文', 'JA'),
-  ];
+  static const List<String> _languageCodes = ['zh-cn', 'zh-tw', 'en', 'ja'];
+
+  String _langLabel(String code, AppLocalizations l10n) => switch (code) {
+    'zh-cn' => l10n.onlineSubLangZhCn,
+    'zh-tw' => l10n.onlineSubLangZhTw,
+    'en' => l10n.onlineSubLangEn,
+    'ja' => l10n.onlineSubLangJa,
+    _ => code.toUpperCase(),
+  };
 
   late final TextEditingController _queryCtrl;
   final Set<String> _selectedLangs = {'zh-cn', 'zh-tw', 'en'};
@@ -160,12 +163,12 @@ class _PlayerOnlineSubtitleSheetState extends State<PlayerOnlineSubtitleSheet> {
 
   Future<void> _runSearch() async {
     if (_searching) return;
-    final zh = Localizations.localeOf(context).languageCode.startsWith('zh');
+    final l10n = AppLocalizations.of(context);
     final query = _queryCtrl.text.trim();
     if (widget.itemId <= 0 && query.isEmpty) {
       setState(() {
         _isError = true;
-        _statusMessage = zh ? '请输入片名关键词进行检索' : 'Enter a title to search';
+        _statusMessage = l10n.onlineSubEnterTitleError;
       });
       return;
     }
@@ -191,12 +194,8 @@ class _PlayerOnlineSubtitleSheetState extends State<PlayerOnlineSubtitleSheet> {
         _isError = false;
         if (list.isEmpty) {
           _statusMessage = !widget.core.hasPlayerBridgeSupport
-              ? (zh
-                    ? '原生核心未加载，暂无法联网检索字幕'
-                    : 'Native core unavailable for online subtitle search')
-              : (zh
-                    ? '未找到匹配字幕，请尝试精简片名或使用英文原名搜索'
-                    : 'No matching subtitles found. Try simplifying the title or using the original title.');
+              ? l10n.onlineSubCoreUnavailable
+              : l10n.onlineSubNoMatches;
         }
       });
     } catch (e) {
@@ -205,20 +204,18 @@ class _PlayerOnlineSubtitleSheetState extends State<PlayerOnlineSubtitleSheet> {
       setState(() {
         _searching = false;
         _isError = true;
-        _statusMessage = zh
-            ? '所有字幕源均检索失败，请检查网络连接后重试（$raw）'
-            : 'All subtitle providers failed. Check your network and retry ($raw)';
+        _statusMessage = l10n.onlineSubAllProvidersFailed(raw);
       });
     }
   }
 
   Future<void> _downloadAndMount(FiraOnlineSubtitleResult item) async {
     if (_downloadingFileId != null) return;
-    final zh = Localizations.localeOf(context).languageCode.startsWith('zh');
+    final l10n = AppLocalizations.of(context);
     setState(() {
       _downloadingFileId = item.fileId;
       _isError = false;
-      _statusMessage = zh ? '正在下载并挂载字幕…' : 'Downloading & mounting subtitle…';
+      _statusMessage = l10n.onlineSubDownloading;
     });
 
     try {
@@ -231,7 +228,7 @@ class _PlayerOnlineSubtitleSheetState extends State<PlayerOnlineSubtitleSheet> {
         setState(() {
           _downloadingFileId = null;
           _isError = true;
-          _statusMessage = zh ? '下载失败：核心服务未就绪' : 'Download failed: core unavailable';
+          _statusMessage = l10n.onlineSubDownloadCoreUnavailable;
         });
         return;
       }
@@ -254,7 +251,7 @@ class _PlayerOnlineSubtitleSheetState extends State<PlayerOnlineSubtitleSheet> {
 
   @override
   Widget build(BuildContext context) {
-    final zh = Localizations.localeOf(context).languageCode.startsWith('zh');
+    final l10n = AppLocalizations.of(context);
     final colors = context.firaColors;
     final bottomInset = MediaQuery.viewInsetsOf(context).bottom;
     final disableAnimations = MediaQuery.disableAnimationsOf(context);
@@ -304,14 +301,12 @@ class _PlayerOnlineSubtitleSheetState extends State<PlayerOnlineSubtitleSheet> {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          zh ? '在线字幕检索' : 'Online Subtitles',
+                          l10n.onlineSubTitle,
                           style: Theme.of(context).textTheme.titleMedium
                               ?.copyWith(fontWeight: FontWeight.w700),
                         ),
                         Text(
-                          zh
-                              ? 'SubtitleCat · 迅雷 · 射手 · OpenSubtitles'
-                              : 'SubtitleCat · Thunder · Shooter · OpenSubtitles',
+                          l10n.onlineSubProvidersSubtitle,
                           style: Theme.of(context).textTheme.bodySmall
                               ?.copyWith(
                                 color: colors.onSurfaceVariant,
@@ -327,7 +322,7 @@ class _PlayerOnlineSubtitleSheetState extends State<PlayerOnlineSubtitleSheet> {
                     Chip(
                       visualDensity: VisualDensity.compact,
                       label: Text(
-                        zh ? '支持文件哈希匹配' : 'Hash Match',
+                        l10n.onlineSubHashMatchChip,
                         style: const TextStyle(fontSize: 11),
                       ),
                     ),
@@ -342,9 +337,7 @@ class _PlayerOnlineSubtitleSheetState extends State<PlayerOnlineSubtitleSheet> {
                       controller: _queryCtrl,
                       decoration: InputDecoration(
                         isDense: true,
-                        hintText: zh
-                            ? '输入影片标题搜索字幕…'
-                            : 'Search subtitles by title…',
+                        hintText: l10n.onlineSubQueryHint,
                         border: const OutlineInputBorder(),
                       ),
                       onSubmitted: (_) => unawaited(_runSearch()),
@@ -361,7 +354,7 @@ class _PlayerOnlineSubtitleSheetState extends State<PlayerOnlineSubtitleSheet> {
                             child: CircularProgressIndicator(strokeWidth: 2),
                           )
                         : const Icon(Icons.search_rounded, size: 18),
-                    label: Text(zh ? '搜索' : 'Search'),
+                    label: Text(l10n.onlineSubSearchBtn),
                   ),
                 ],
               ),
@@ -371,16 +364,16 @@ class _PlayerOnlineSubtitleSheetState extends State<PlayerOnlineSubtitleSheet> {
                 spacing: FiraSpacing.xs,
                 runSpacing: FiraSpacing.xs,
                 children: [
-                  for (final opt in _languageOptions)
+                  for (final code in _languageCodes)
                     FilterChip(
-                      label: Text(zh ? opt.$2 : opt.$3),
-                      selected: _selectedLangs.contains(opt.$1),
+                      label: Text(_langLabel(code, l10n)),
+                      selected: _selectedLangs.contains(code),
                       onSelected: (selected) {
                         setState(() {
                           if (selected) {
-                            _selectedLangs.add(opt.$1);
+                            _selectedLangs.add(code);
                           } else if (_selectedLangs.length > 1) {
-                            _selectedLangs.remove(opt.$1);
+                            _selectedLangs.remove(code);
                           }
                         });
                       },
@@ -417,7 +410,7 @@ class _PlayerOnlineSubtitleSheetState extends State<PlayerOnlineSubtitleSheet> {
                       final busy = _downloadingFileId == item.fileId;
                       final providerLabel = _providerDisplayLabel(
                         item.provider,
-                        zh: zh,
+                        l10n,
                       );
                       final providerColor = _providerBadgeColor(
                         item.provider,
@@ -472,12 +465,12 @@ class _PlayerOnlineSubtitleSheetState extends State<PlayerOnlineSubtitleSheet> {
                                 ),
                                 if (item.moviehashMatch)
                                   _SubtitleTagBadge(
-                                    label: zh ? '哈希精确匹配' : 'HASH MATCH',
+                                    label: l10n.onlineSubBadgeHashMatch,
                                     color: colors.cinemaCyan,
                                   ),
                                 if (item.fromTrusted)
                                   _SubtitleTagBadge(
-                                    label: zh ? '可信来源' : 'TRUSTED',
+                                    label: l10n.onlineSubBadgeTrusted,
                                     color: colors.flameGold,
                                   ),
                               ],
@@ -485,7 +478,7 @@ class _PlayerOnlineSubtitleSheetState extends State<PlayerOnlineSubtitleSheet> {
                           ),
                           trailing: IconButton(
                             key: Key('online_subtitle_dl_${item.fileId}'),
-                            tooltip: zh ? '下载并挂载' : 'Download & Mount',
+                            tooltip: l10n.onlineSubDownloadTooltip,
                             onPressed: _downloadingFileId != null
                                 ? null
                                 : () => unawaited(_downloadAndMount(item)),
@@ -542,20 +535,20 @@ class _SubtitleTagBadge extends StatelessWidget {
   }
 }
 
-String _providerDisplayLabel(String provider, {required bool zh}) {
+String _providerDisplayLabel(String provider, AppLocalizations l10n) {
   switch (provider.trim().toLowerCase()) {
     case 'subtitlecat':
       return 'SubtitleCat';
     case 'thunder':
-      return zh ? '迅雷' : 'Thunder';
+      return l10n.onlineSubProviderThunder;
     case 'shooter':
-      return zh ? '射手' : 'Shooter';
+      return l10n.onlineSubProviderShooter;
     case 'opensubtitles':
       return 'OpenSubtitles';
     case 'assrt':
       return 'Assrt';
     case 'zimuku':
-      return zh ? '字幕库' : 'Zimuku';
+      return l10n.onlineSubProviderZimuku;
     default:
       final cleaned = provider.trim();
       return cleaned.isEmpty ? 'Online' : cleaned;

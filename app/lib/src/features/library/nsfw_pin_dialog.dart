@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../bridge/fira_core_service.dart';
 import '../../bridge/fira_nsfw_bridge_ext.dart';
+import '../../l10n/generated/app_localizations.dart';
 import '../../theme/theme.dart';
 import '../../widgets/fira_adaptive_sheet.dart';
 
@@ -70,32 +71,22 @@ class _NsfwPinDialogState extends ConsumerState<NsfwPinDialog> {
 
   Future<void> _submit() async {
     if (_submitting) return;
-    final zh = Localizations.localeOf(context).languageCode.startsWith('zh');
+    final l10n = AppLocalizations.of(context);
     final pin = _pinController.text.trim();
 
     if (pin.isEmpty) {
-      setState(() {
-        _errorMessage = zh ? '请输入 PIN 码。' : 'Please enter a PIN.';
-      });
+      setState(() => _errorMessage = l10n.nsfwPinErrorEmpty);
       return;
     }
 
     if (_isSetMode) {
       if (pin.length < 4) {
-        setState(() {
-          _errorMessage = zh
-              ? 'PIN 码至少需要 4 位数字。'
-              : 'PIN must be at least 4 digits.';
-        });
+        setState(() => _errorMessage = l10n.nsfwPinErrorTooShort);
         return;
       }
       final confirm = _confirmController.text.trim();
       if (confirm != pin) {
-        setState(() {
-          _errorMessage = zh
-              ? '两次输入的 PIN 码不一致。'
-              : 'PIN entries do not match.';
-        });
+        setState(() => _errorMessage = l10n.nsfwPinErrorMismatch);
         return;
       }
     }
@@ -119,9 +110,7 @@ class _NsfwPinDialogState extends ConsumerState<NsfwPinDialog> {
         } else {
           setState(() {
             _submitting = false;
-            _errorMessage = zh
-                ? 'PIN 码错误，请重试。'
-                : 'Incorrect PIN. Please try again.';
+            _errorMessage = l10n.nsfwPinErrorIncorrect;
           });
           _pinController.clear();
         }
@@ -156,27 +145,23 @@ class _NsfwPinDialogState extends ConsumerState<NsfwPinDialog> {
 
   @override
   Widget build(BuildContext context) {
-    final zh = Localizations.localeOf(context).languageCode.startsWith('zh');
+    final l10n = AppLocalizations.of(context);
     final colors = context.firaColors;
     final textTheme = Theme.of(context).textTheme;
 
     final titleText = _isSetMode
         ? (widget.hasExistingPin
-              ? (zh ? '修改隐私库 PIN 码' : 'Change Vault PIN')
-              : (zh ? '设置隐私库 PIN 码' : 'Set Vault PIN'))
-        : (zh ? '解锁隐私片库' : 'Unlock Private Vault');
+              ? l10n.nsfwPinChangeTitle
+              : l10n.nsfwPinSetTitle)
+        : l10n.nsfwPinUnlockTitle;
 
     final subtitleText = _isSetMode
-        ? (zh
-              ? '设置 4–12 位数字 PIN 码。应用进入后台时隐私片库将自动锁定。'
-              : 'Choose a 4–12 digit PIN. The Private Vault locks automatically when the app moves to the background.')
-        : (zh
-              ? '请输入隐私库 PIN 码以在当前会话中查看内容。'
-              : 'Enter your Vault PIN to view private items for this session.');
+        ? l10n.nsfwPinSetSubtitle
+        : l10n.nsfwPinUnlockSubtitle;
 
     final submitLabel = _isSetMode
-        ? (zh ? '保存 PIN 码' : 'Save PIN')
-        : (zh ? '解锁' : 'Unlock');
+        ? l10n.nsfwPinSaveBtn
+        : l10n.nsfwPinUnlockBtn;
 
     final digitFormatters = <TextInputFormatter>[
       FilteringTextInputFormatter.digitsOnly,
@@ -235,8 +220,8 @@ class _NsfwPinDialogState extends ConsumerState<NsfwPinDialog> {
               },
               decoration: InputDecoration(
                 labelText: _isSetMode
-                    ? (zh ? '新 PIN 码' : 'New PIN')
-                    : (zh ? 'PIN 码' : 'Vault PIN'),
+                    ? l10n.nsfwPinNewFieldLabel
+                    : l10n.nsfwPinFieldLabel,
                 hintText: '••••',
                 prefixIcon: const Icon(Icons.password_rounded, size: 18),
               ),
@@ -260,7 +245,7 @@ class _NsfwPinDialogState extends ConsumerState<NsfwPinDialog> {
                 },
                 onSubmitted: (_) => _submit(),
                 decoration: InputDecoration(
-                  labelText: zh ? '确认 PIN 码' : 'Confirm PIN',
+                  labelText: l10n.nsfwPinConfirmFieldLabel,
                   hintText: '••••',
                   prefixIcon: const Icon(Icons.verified_user_outlined, size: 18),
                 ),
@@ -305,12 +290,12 @@ class _NsfwPinDialogState extends ConsumerState<NsfwPinDialog> {
             key: const Key('nsfw_pin_clear_btn'),
             onPressed: _submitting ? null : _clearPin,
             style: TextButton.styleFrom(foregroundColor: colors.danger),
-            child: Text(zh ? '移除 PIN' : 'Remove PIN'),
+            child: Text(l10n.nsfwPinRemoveBtn),
           ),
         TextButton(
           key: const Key('nsfw_pin_cancel_btn'),
           onPressed: _submitting ? null : () => Navigator.of(context).pop(false),
-          child: Text(zh ? '取消' : 'Cancel'),
+          child: Text(l10n.connectCancel),
         ),
         FilledButton(
           key: const Key('nsfw_pin_submit_btn'),

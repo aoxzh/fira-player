@@ -12,6 +12,8 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../bridge/fira_core_service.dart';
 import '../../bridge/fira_nsfw_bridge_ext.dart';
+import '../../bridge/fira_official_plugins_provider.dart';
+import '../../l10n/generated/app_localizations.dart';
 import '../../layout/adaptive_layout.dart';
 import '../../theme/theme.dart';
 import '../../widgets/fira_adaptive_sheet.dart';
@@ -113,6 +115,9 @@ class _NsfwVaultPageState extends ConsumerState<NsfwVaultPage>
   );
 
   void _lockVault() {
+    if (mounted && ref.read(nsfwVaultUnlockedProvider)) {
+      ref.read(nsfwVaultUnlockedProvider.notifier).lock();
+    }
     if (!_unlocked && _items.isEmpty) return;
     _loadGeneration++;
     if (!mounted) {
@@ -140,6 +145,7 @@ class _NsfwVaultPageState extends ConsumerState<NsfwVaultPage>
       );
       if (verified != true || !mounted) return;
     }
+    ref.read(nsfwVaultUnlockedProvider.notifier).unlock();
     setState(() {
       _unlocked = true;
       if (!_blurInitialized) {
@@ -200,7 +206,7 @@ class _NsfwVaultPageState extends ConsumerState<NsfwVaultPage>
   }
 
   Future<void> _openPinSettings(FiraNsfwPluginConfig config) async {
-    final zh = Localizations.localeOf(context).languageCode.startsWith('zh');
+    final l10n = AppLocalizations.of(context);
     final updated = await showNsfwPinDialog(
       context,
       mode: NsfwPinDialogMode.setPin,
@@ -208,38 +214,39 @@ class _NsfwVaultPageState extends ConsumerState<NsfwVaultPage>
     );
     if (updated == true && mounted) {
       ref.invalidate(nsfwPluginConfigProvider);
-      _showSnack(zh ? '隐私库 PIN 码设置已更新。' : 'Vault PIN settings updated.');
+      unawaited(ref.read(officialNsfwPluginConfigProvider.notifier).refresh());
+      _showSnack(l10n.nsfwVaultPinUpdatedSnack);
     }
   }
 
   Future<void> _cropCover(FiraNsfwMediaItem entry) async {
-    final zh = Localizations.localeOf(context).languageCode.startsWith('zh');
+    final l10n = AppLocalizations.of(context);
     try {
       await ref.read(firaCoreProvider).cropNsfwPosterFromFanart(entry.item.id);
       ref.read(libraryRefreshTickProvider.notifier).bump();
       if (!mounted) return;
-      _showSnack(zh ? '封面已裁剪为 2:3 竖版海报。' : 'Cover cropped to 2:3 portrait.');
+      _showSnack(l10n.nsfwVaultCoverCroppedSnack);
       await _loadVaultData();
     } catch (e) {
-      _showSnack(zh ? '裁剪封面失败：$e' : 'Failed to crop cover: $e');
+      _showSnack(l10n.nsfwVaultCropFailedSnack('$e'));
     }
   }
 
   Future<void> _moveOutOfVault(FiraNsfwMediaItem entry) async {
-    final zh = Localizations.localeOf(context).languageCode.startsWith('zh');
+    final l10n = AppLocalizations.of(context);
     try {
       await ref.read(firaCoreProvider).setItemNsfw(entry.item.id, false);
       ref.read(libraryRefreshTickProvider.notifier).bump();
       if (!mounted) return;
-      _showSnack(zh ? '已移出隐私片库。' : 'Moved out of Private Vault.');
+      _showSnack(l10n.nsfwVaultMovedOutSnack);
       await _loadVaultData(includeFacets: true);
     } catch (e) {
-      _showSnack(zh ? '操作失败：$e' : 'Action failed: $e');
+      _showSnack(l10n.nsfwVaultActionFailedSnack('$e'));
     }
   }
 
   Future<void> _openItemActions(FiraNsfwMediaItem entry) async {
-    final zh = Localizations.localeOf(context).languageCode.startsWith('zh');
+    final l10n = AppLocalizations.of(context);
     final colors = context.firaColors;
     final action = await showFiraAdaptiveSheet<String>(
       context: context,
@@ -253,17 +260,15 @@ class _NsfwVaultPageState extends ConsumerState<NsfwVaultPage>
             FiraListRow(
               key: Key('nsfw_action_crop_cover_${entry.item.id}'),
               icon: Icons.crop_portrait_rounded,
-              title: zh ? '裁剪封面 (2:3)' : 'Crop Cover (2:3)',
-              subtitle: zh
-                  ? '从本地横版封面右侧自动裁剪 2:3 海报'
-                  : 'Crop right half of landscape fanart to 2:3 portrait',
+              title: l10n.nsfwVaultCropCoverTitle,
+              subtitle: l10n.nsfwVaultCropCoverSubtitle,
               onTap: () => Navigator.of(ctx).pop('crop'),
             ),
             FiraListRow(
               key: Key('nsfw_action_remove_vault_${entry.item.id}'),
               icon: Icons.drive_file_move_outlined,
-              title: zh ? '移出隐私片库' : 'Move out of Private Vault',
-              subtitle: zh ? '恢复显示在常规片库中' : 'Return this item to the standard library',
+              title: l10n.nsfwVaultMoveOutTitle,
+              subtitle: l10n.nsfwVaultMoveOutSubtitle,
               onTap: () => Navigator.of(ctx).pop('remove'),
             ),
           ],
@@ -273,7 +278,7 @@ class _NsfwVaultPageState extends ConsumerState<NsfwVaultPage>
         TextButton(
           onPressed: () => Navigator.of(context).pop(),
           style: TextButton.styleFrom(foregroundColor: colors.onSurfaceVariant),
-          child: Text(zh ? '关闭' : 'Close'),
+          child: Text(l10n.connectClose),
         ),
       ],
     );
@@ -299,53 +304,56 @@ class _NsfwVaultPageState extends ConsumerState<NsfwVaultPage>
 
   @override
   Widget build(BuildContext context) {
-    final zh = Localizations.localeOf(context).languageCode.startsWith('zh');
+    ref.listen<bool>(nsfwVaultUnlockedProvider, (prev, next) {
+      if (!next && _unlocked) {
+        _lockVault();
+      }
+    });
+    final l10n = AppLocalizations.of(context);
     final adaptive = FiraAdaptiveInfo.of(context);
     final gutter = adaptive.horizontalGutter;
     final configAsync = ref.watch(nsfwPluginConfigProvider);
-    final vaultTitle = zh ? '隐私片库' : 'Private Vault';
+    final vaultTitle = l10n.nsfwVaultTitle;
 
     return Scaffold(
       body: SafeArea(
         child: configAsync.when(
           loading: () => const Center(child: CircularProgressIndicator()),
-          error: (_, _) => _buildDisabledBody(context, gutter, vaultTitle, zh),
+          error: (_, _) => _buildDisabledBody(context, gutter, vaultTitle, l10n),
           data: (config) {
-            if (!config.enabled) return _buildDisabledBody(context, gutter, vaultTitle, zh);
-            if (!_unlocked) return _buildLockedBody(context, gutter, vaultTitle, config, zh);
-            return _buildUnlockedBody(context, adaptive, gutter, vaultTitle, config, zh);
+            if (!config.enabled) return _buildDisabledBody(context, gutter, vaultTitle, l10n);
+            if (!_unlocked) return _buildLockedBody(context, gutter, vaultTitle, config, l10n);
+            return _buildUnlockedBody(context, adaptive, gutter, vaultTitle, config, l10n);
           },
         ),
       ),
     );
   }
 
-  Widget _buildBackButton(BuildContext context, bool zh) => IconButton(
+  Widget _buildBackButton(BuildContext context, AppLocalizations l10n) => IconButton(
     key: const Key('nsfw_vault_back_btn'),
-    tooltip: zh ? '返回' : 'Back',
+    tooltip: l10n.nsfwVaultBackTooltip,
     onPressed: () => Navigator.of(context).maybePop(),
     icon: const Icon(Icons.arrow_back_rounded),
   );
 
-  Widget _buildDisabledBody(BuildContext context, double gutter, String vaultTitle, bool zh) => Column(
+  Widget _buildDisabledBody(BuildContext context, double gutter, String vaultTitle, AppLocalizations l10n) => Column(
     crossAxisAlignment: CrossAxisAlignment.stretch,
     children: [
       FiraPageHeader(
         title: vaultTitle,
-        leading: _buildBackButton(context, zh),
+        leading: _buildBackButton(context, l10n),
         padding: EdgeInsets.fromLTRB(gutter, FiraSpacing.lg, gutter, FiraSpacing.sm),
       ),
       Expanded(
         child: FiraEmptyState(
           key: const Key('nsfw_vault_disabled_view'),
           pose: FiraMascotPose.sleeping,
-          title: zh ? '隐私片库未启用' : 'Private Vault Disabled',
-          body: zh
-              ? '请先在插件中心启用「官方 NSFW 元数据插件」以访问隔离的本地隐私片库。未启用时不会加载或显示任何隐私数据。'
-              : 'Enable the Official NSFW Metadata Plugin in Plugins Hub to access your isolated local Private Vault. No private data is queried while disabled.',
+          title: l10n.nsfwVaultDisabledTitle,
+          body: l10n.nsfwVaultDisabledBody,
           primaryAction: OutlinedButton(
             onPressed: () => Navigator.of(context).maybePop(),
-            child: Text(zh ? '返回片库' : 'Back to Library'),
+            child: Text(l10n.nsfwVaultBackToLibrary),
           ),
         ),
       ),
@@ -357,7 +365,7 @@ class _NsfwVaultPageState extends ConsumerState<NsfwVaultPage>
     double gutter,
     String vaultTitle,
     FiraNsfwPluginConfig config,
-    bool zh,
+    AppLocalizations l10n,
   ) {
     final colors = context.firaColors;
     final textTheme = Theme.of(context).textTheme;
@@ -366,7 +374,7 @@ class _NsfwVaultPageState extends ConsumerState<NsfwVaultPage>
       children: [
         FiraPageHeader(
           title: vaultTitle,
-          leading: _buildBackButton(context, zh),
+          leading: _buildBackButton(context, l10n),
           padding: EdgeInsets.fromLTRB(gutter, FiraSpacing.lg, gutter, FiraSpacing.sm),
         ),
         Expanded(
@@ -384,15 +392,15 @@ class _NsfwVaultPageState extends ConsumerState<NsfwVaultPage>
                       Icon(Icons.lock_outline_rounded, size: 36, color: colors.onSurfaceVariant),
                       const SizedBox(height: FiraSpacing.md),
                       Text(
-                        zh ? '隐私片库已锁定' : 'Private Vault Locked',
+                        l10n.nsfwVaultLockedTitle,
                         textAlign: TextAlign.center,
                         style: textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w700),
                       ),
                       const SizedBox(height: FiraSpacing.sm),
                       Text(
                         config.hasVaultPin
-                            ? (zh ? '输入隐私库 PIN 码以解锁当前会话。应用退到后台时会自动重新锁定。' : 'Enter your Vault PIN to unlock this session. The vault auto-locks when the app moves to the background.')
-                            : (zh ? '解锁当前会话以浏览隔离的本地隐私片库。应用退到后台时会自动重新锁定。' : 'Unlock this session to browse your isolated local Private Vault. The vault auto-locks when the app moves to the background.'),
+                            ? l10n.nsfwVaultLockedPinBody
+                            : l10n.nsfwVaultLockedNoPinBody,
                         textAlign: TextAlign.center,
                         style: textTheme.bodyMedium?.copyWith(color: colors.onSurfaceVariant, height: 1.5),
                       ),
@@ -401,7 +409,7 @@ class _NsfwVaultPageState extends ConsumerState<NsfwVaultPage>
                         key: const Key('nsfw_vault_unlock_btn'),
                         onPressed: () => unawaited(_unlockVault(config)),
                         icon: Icon(config.hasVaultPin ? Icons.pin_outlined : Icons.lock_open_rounded, size: 18),
-                        label: Text(zh ? '解锁隐私片库' : 'Unlock Vault'),
+                        label: Text(l10n.nsfwVaultUnlockBtn),
                       ),
                     ],
                   ),
@@ -420,19 +428,19 @@ class _NsfwVaultPageState extends ConsumerState<NsfwVaultPage>
     double gutter,
     String vaultTitle,
     FiraNsfwPluginConfig config,
-    bool zh,
+    AppLocalizations l10n,
   ) {
     final colors = context.firaColors;
     final columns = _resolveColumns(adaptive);
     final subtitle = _facets.totalItems > 0
-        ? (zh ? '共 ${_facets.totalItems} 项隔离内容' : '${_facets.totalItems} private items')
-        : (zh ? '当前会话已解锁' : 'Unlocked for this session');
+        ? l10n.nsfwVaultItemCount(_facets.totalItems)
+        : l10n.nsfwVaultUnlockedSession;
     final sortOptions = <(String, String)>[
-      ('added_desc', zh ? '最近添加' : 'Recently Added'),
-      ('release_code_asc', zh ? '番号 A–Z' : 'Release Code A–Z'),
-      ('title_asc', zh ? '标题 A–Z' : 'Title A–Z'),
-      ('year_desc', zh ? '年份倒序' : 'Newest Year'),
-      ('rating_desc', zh ? '评分最高' : 'Highest Rated'),
+      ('added_desc', l10n.nsfwVaultSortRecentlyAdded),
+      ('release_code_asc', l10n.nsfwVaultSortReleaseCode),
+      ('title_asc', l10n.nsfwVaultSortTitle),
+      ('year_desc', l10n.nsfwVaultSortYear),
+      ('rating_desc', l10n.nsfwVaultSortRating),
     ];
 
     return Column(
@@ -441,25 +449,25 @@ class _NsfwVaultPageState extends ConsumerState<NsfwVaultPage>
         FiraPageHeader(
           title: vaultTitle,
           subtitle: subtitle,
-          leading: _buildBackButton(context, zh),
+          leading: _buildBackButton(context, l10n),
           padding: EdgeInsets.fromLTRB(gutter, FiraSpacing.lg, gutter, FiraSpacing.md),
           actions: [
             Tooltip(
-              message: _blurThumbnails ? (zh ? '关闭封面模糊' : 'Disable Thumbnail Blur') : (zh ? '开启封面模糊' : 'Blur Thumbnails'),
+              message: _blurThumbnails ? l10n.nsfwVaultBlurTooltipOn : l10n.nsfwVaultBlurTooltipOff,
               child: OutlinedButton.icon(
                 key: const Key('nsfw_vault_blur_btn'),
                 onPressed: () => setState(() => _blurThumbnails = !_blurThumbnails),
                 icon: Icon(_blurThumbnails ? Icons.blur_on_rounded : Icons.blur_off_rounded, size: 17),
                 label: Text(
                   adaptive.isCompact
-                      ? (zh ? '模糊' : 'Blur')
-                      : (_blurThumbnails ? (zh ? '已模糊' : 'Blurred') : (zh ? '清晰' : 'Clear')),
+                      ? l10n.nsfwVaultBlurShort
+                      : (_blurThumbnails ? l10n.nsfwVaultBlurredLabel : l10n.nsfwVaultClearLabel),
                 ),
               ),
             ),
             IconButton(
               key: const Key('nsfw_vault_pin_btn'),
-              tooltip: config.hasVaultPin ? (zh ? '修改 PIN 码' : 'Change Vault PIN') : (zh ? '设置 PIN 码' : 'Set Vault PIN'),
+              tooltip: config.hasVaultPin ? l10n.nsfwPinChangeTitle : l10n.nsfwPinSetTitle,
               onPressed: () => unawaited(_openPinSettings(config)),
               icon: Icon(config.hasVaultPin ? Icons.verified_user_outlined : Icons.pin_outlined, size: 20),
             ),
@@ -467,7 +475,7 @@ class _NsfwVaultPageState extends ConsumerState<NsfwVaultPage>
               key: const Key('nsfw_vault_lock_btn'),
               onPressed: _lockVault,
               icon: const Icon(Icons.lock_outline_rounded, size: 17),
-              label: Text(zh ? '锁定' : 'Lock'),
+              label: Text(l10n.nsfwVaultLockBtn),
             ),
           ],
         ),
@@ -489,12 +497,12 @@ class _NsfwVaultPageState extends ConsumerState<NsfwVaultPage>
                     unawaited(_loadVaultData());
                   },
                   decoration: InputDecoration(
-                    hintText: zh ? '搜索番号 (如 ABC-123) 或标题' : 'Search release code (ABC-123) or title',
+                    hintText: l10n.nsfwVaultSearchHint,
                     prefixIcon: const Icon(Icons.search_rounded, size: 19),
                     suffixIcon: _query.isNotEmpty
                         ? IconButton(
                             key: const Key('nsfw_vault_search_clear_btn'),
-                            tooltip: zh ? '清除' : 'Clear',
+                            tooltip: l10n.commonClear,
                             onPressed: () {
                               _searchController.clear();
                               setState(() => _query = '');
@@ -510,7 +518,7 @@ class _NsfwVaultPageState extends ConsumerState<NsfwVaultPage>
               const SizedBox(width: FiraSpacing.sm),
               PopupMenuButton<String>(
                 key: const Key('nsfw_vault_sort_btn'),
-                tooltip: zh ? '排序' : 'Sort',
+                tooltip: l10n.nsfwVaultSortTooltip,
                 onSelected: (next) {
                   setState(() => _sortBy = next);
                   unawaited(_loadVaultData());
@@ -531,14 +539,14 @@ class _NsfwVaultPageState extends ConsumerState<NsfwVaultPage>
             ],
           ),
         ),
-        _buildFilterBar(gutter, zh),
-        _buildFacetRows(gutter, zh),
-        Expanded(child: _buildGridArea(gutter, columns, zh)),
+        _buildFilterBar(gutter, l10n),
+        _buildFacetRows(gutter, l10n),
+        Expanded(child: _buildGridArea(gutter, columns, l10n)),
       ],
     );
   }
 
-  Widget _buildFilterBar(double gutter, bool zh) {
+  Widget _buildFilterBar(double gutter, AppLocalizations l10n) {
     final allSelected =
         !_subtitledOnly &&
         !_uncensoredOnly &&
@@ -558,14 +566,14 @@ class _NsfwVaultPageState extends ConsumerState<NsfwVaultPage>
           children: [
             ChoiceChip(
               key: const Key('nsfw_filter_all'),
-              label: Text(withCount(zh ? '全部' : 'All', _facets.totalItems)),
+              label: Text(withCount(l10n.workbenchFilterAll, _facets.totalItems)),
               selected: allSelected,
               onSelected: (_) => _clearAllFilters(),
             ),
             const SizedBox(width: FiraSpacing.xs),
             FilterChip(
               key: const Key('nsfw_filter_subtitled'),
-              label: Text(withCount(zh ? '中字 (-C)' : 'Subtitled (-C)', _facets.subtitledCount)),
+              label: Text(withCount(l10n.nsfwVaultFilterSubtitled, _facets.subtitledCount)),
               selected: _subtitledOnly,
               onSelected: (v) {
                 setState(() => _subtitledOnly = v);
@@ -575,7 +583,7 @@ class _NsfwVaultPageState extends ConsumerState<NsfwVaultPage>
             const SizedBox(width: FiraSpacing.xs),
             FilterChip(
               key: const Key('nsfw_filter_uncensored'),
-              label: Text(withCount(zh ? '无码 (-U)' : 'Uncensored (-U)', _facets.uncensoredCount)),
+              label: Text(withCount(l10n.nsfwVaultFilterUncensored, _facets.uncensoredCount)),
               selected: _uncensoredOnly,
               onSelected: (v) {
                 setState(() => _uncensoredOnly = v);
@@ -597,7 +605,7 @@ class _NsfwVaultPageState extends ConsumerState<NsfwVaultPage>
               ActionChip(
                 key: const Key('nsfw_filter_clear'),
                 avatar: const Icon(Icons.close_rounded, size: 15),
-                label: Text(zh ? '清除筛选' : 'Clear'),
+                label: Text(l10n.nsfwVaultFilterClear),
                 onPressed: _clearAllFilters,
               ),
             ],
@@ -607,20 +615,20 @@ class _NsfwVaultPageState extends ConsumerState<NsfwVaultPage>
     );
   }
 
-  Widget _buildFacetRows(double gutter, bool zh) {
+  Widget _buildFacetRows(double gutter, AppLocalizations l10n) {
     final rows = <(String, String, List<FiraNsfwFacetCount>, String?, String, ValueChanged<String>)>[
       if (_facets.actors.isNotEmpty)
-        ('nsfw_facets_actors', zh ? '演员' : 'Performers', _facets.actors, _selectedActor, 'nsfw_actor_pill_', (name) {
+        ('nsfw_facets_actors', l10n.nsfwVaultFacetPerformers, _facets.actors, _selectedActor, 'nsfw_actor_pill_', (name) {
           setState(() => _selectedActor = _selectedActor == name ? null : name);
           unawaited(_loadVaultData());
         }),
       if (_facets.studios.isNotEmpty)
-        ('nsfw_facets_studios', zh ? '片商 / 厂牌' : 'Studios / Makers', _facets.studios, _selectedStudio, 'nsfw_studio_pill_', (name) {
+        ('nsfw_facets_studios', l10n.nsfwVaultFacetStudios, _facets.studios, _selectedStudio, 'nsfw_studio_pill_', (name) {
           setState(() => _selectedStudio = _selectedStudio == name ? null : name);
           unawaited(_loadVaultData());
         }),
       if (_facets.series.isNotEmpty)
-        ('nsfw_facets_series', zh ? '系列' : 'Series', _facets.series, _selectedSeries, 'nsfw_series_pill_', (name) {
+        ('nsfw_facets_series', l10n.nsfwVaultFacetSeries, _facets.series, _selectedSeries, 'nsfw_series_pill_', (name) {
           setState(() => _selectedSeries = _selectedSeries == name ? null : name);
           unawaited(_loadVaultData());
         }),
@@ -647,18 +655,18 @@ class _NsfwVaultPageState extends ConsumerState<NsfwVaultPage>
     );
   }
 
-  Widget _buildGridArea(double gutter, int columns, bool zh) {
+  Widget _buildGridArea(double gutter, int columns, AppLocalizations l10n) {
     if (_loadingData && _items.isEmpty) {
       return const Center(child: CircularProgressIndicator());
     }
     if (_loadError != null && _items.isEmpty) {
       return FiraEmptyState(
         pose: FiraMascotPose.shocked,
-        title: zh ? '加载失败' : 'Failed to Load Vault',
+        title: l10n.nsfwVaultLoadFailed,
         body: _loadError,
         primaryAction: OutlinedButton(
           onPressed: () => unawaited(_loadVaultData(includeFacets: true)),
-          child: Text(zh ? '重试' : 'Retry'),
+          child: Text(l10n.nsfwVaultRetry),
         ),
       );
     }
@@ -669,20 +677,16 @@ class _NsfwVaultPageState extends ConsumerState<NsfwVaultPage>
             ? FiraMascotPose.thinking
             : FiraMascotPose.sleeping,
         title: _hasActiveFilters
-            ? (zh ? '没有匹配的隐私项目' : 'No Matching Vault Items')
-            : (zh ? '隐私片库为空' : 'Private Vault is Empty'),
+            ? l10n.nsfwVaultEmptyFilteredTitle
+            : l10n.nsfwVaultEmptyTitle,
         body: _hasActiveFilters
-            ? (zh
-                  ? '尝试调整番号搜索词或清除筛选条件。'
-                  : 'Try a different release code or clear active filters.')
-            : (zh
-                  ? '将本地目录或单个影片标记为隐私项目后，它们将仅显示于此隔离视图。'
-                  : 'Mark a local source or individual item as private to keep it isolated here.'),
+            ? l10n.nsfwVaultEmptyFilteredBody
+            : l10n.nsfwVaultEmptyBody,
         primaryAction: _hasActiveFilters
             ? FilledButton.icon(
                 onPressed: _clearAllFilters,
                 icon: const Icon(Icons.filter_alt_off_rounded, size: 17),
-                label: Text(zh ? '清除筛选' : 'Clear Filters'),
+                label: Text(l10n.nsfwVaultClearFilters),
               )
             : null,
       );
