@@ -1,7 +1,7 @@
 [package]
 name = "fira-node"
 description = "Fira Player 可选轻量无头节点：远程同步中枢、7×24 后台扫库与外网硬件转码 HLS。"
-version = "0.3.0"
+version = "0.3.1"
 edition = "2021"
 rust-version = "1.86"
 license = "MPL-2.0"
