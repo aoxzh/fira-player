@@ -2,9 +2,11 @@
 
 import 'dart:io';
 
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../bridge/fira_core_service.dart';
+import '../../bridge/fira_nsfw_bridge_ext.dart';
 import '../../l10n/generated/app_localizations.dart';
 import '../../theme/theme.dart';
 import 'media_detail_hero.dart';
@@ -503,6 +505,11 @@ class MediaDetailStreamsSection extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
+        if (detail.summary.id > 0)
+          MediaDetailNsfwMetadataSection(
+            itemId: detail.summary.id,
+            bottomSpacing: FiraSpacing.lg,
+          ),
         FiraSectionHeader(title: l10n.mediaDetailStreamsHeading),
         const SizedBox(height: FiraSpacing.md),
         FiraSurfaceCard(
@@ -724,4 +731,216 @@ FiraMediaItem resolvePrimaryPlayItem(
     if (!ep.isWatched) return ep;
   }
   return ordered.first;
+}
+
+/// Reads per-item local NFO / NSFW metadata (returns `null` when plugin is OFF
+/// or the item has no extended release metadata).
+final nsfwItemMetadataProvider =
+    FutureProvider.family<FiraNsfwItemMetadata?, int>((ref, itemId) async {
+      if (itemId <= 0) return null;
+      ref.watch(libraryRefreshTickProvider);
+      final core = ref.watch(firaCoreProvider);
+      try {
+        return await core.getNsfwItemMetadata(itemId);
+      } catch (_) {
+        return null;
+      }
+    });
+
+/// Returns `true` when [meta] carries any release/catalog metadata worth
+/// displaying in [MediaDetailNsfwMetadataSection].
+bool hasNsfwMetadataStripContent(FiraNsfwItemMetadata? meta) {
+  if (meta == null) return false;
+  return meta.isNsfw ||
+      (meta.releaseCode?.trim().isNotEmpty ?? false) ||
+      (meta.studioName?.trim().isNotEmpty ?? false) ||
+      (meta.maker?.trim().isNotEmpty ?? false) ||
+      (meta.seriesName?.trim().isNotEmpty ?? false) ||
+      (meta.label?.trim().isNotEmpty ?? false) ||
+      meta.subtitledC ||
+      meta.uncensoredU ||
+      meta.vr ||
+      meta.fourK ||
+      meta.leak ||
+      meta.subkind.toLowerCase() == 'ova';
+}
+
+/// Calm Obsidian Cinema metadata strip for local NFO / NSFW catalog attributes
+/// (`releaseCode`, `-C`, `-U`, Studio, Maker, Series) plus a one-click 2:3
+/// landscape cover cropper calling `cropNsfwPosterFromFanart`.
+class MediaDetailNsfwMetadataSection extends ConsumerStatefulWidget {
+  const MediaDetailNsfwMetadataSection({
+    super.key,
+    required this.itemId,
+    this.initialMetadata,
+    this.bottomSpacing = 0,
+    this.onCoverCropped,
+  });
+
+  final int itemId;
+  final FiraNsfwItemMetadata? initialMetadata;
+  final double bottomSpacing;
+  final VoidCallback? onCoverCropped;
+
+  @override
+  ConsumerState<MediaDetailNsfwMetadataSection> createState() =>
+      _MediaDetailNsfwMetadataSectionState();
+}
+
+class _MediaDetailNsfwMetadataSectionState
+    extends ConsumerState<MediaDetailNsfwMetadataSection> {
+  bool _cropping = false;
+
+  Future<void> _cropCover() async {
+    if (_cropping || widget.itemId <= 0) return;
+    final zh = Localizations.localeOf(context).languageCode.startsWith('zh');
+    setState(() => _cropping = true);
+    try {
+      await ref
+          .read(firaCoreProvider)
+          .cropNsfwPosterFromFanart(widget.itemId);
+      ref.read(libraryRefreshTickProvider.notifier).bump();
+      ref.invalidate(mediaDetailProvider(widget.itemId));
+      widget.onCoverCropped?.call();
+      if (!mounted) return;
+      final messenger = ScaffoldMessenger.maybeOf(context);
+      messenger?.hideCurrentSnackBar();
+      messenger?.showSnackBar(
+        SnackBar(
+          content: Text(
+            zh ? '封面已裁剪为 2:3 竖版海报。' : 'Cover cropped to 2:3 portrait.',
+          ),
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      final messenger = ScaffoldMessenger.maybeOf(context);
+      messenger?.hideCurrentSnackBar();
+      messenger?.showSnackBar(
+        SnackBar(
+          content: Text(
+            zh ? '裁剪封面失败：$e' : 'Failed to crop cover: $e',
+          ),
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => _cropping = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final meta =
+        widget.initialMetadata ??
+        ref.watch(nsfwItemMetadataProvider(widget.itemId)).asData?.value;
+    if (!hasNsfwMetadataStripContent(meta)) {
+      return const SizedBox.shrink();
+    }
+    final data = meta!;
+    final zh = Localizations.localeOf(context).languageCode.startsWith('zh');
+    final colors = context.firaColors;
+    final textTheme = Theme.of(context).textTheme;
+
+    final releaseCode = data.releaseCode?.trim();
+    final studio = data.studioName?.trim();
+    final maker = data.maker?.trim();
+    final series = data.seriesName?.trim();
+    final label = data.label?.trim();
+
+    final tags = <Widget>[
+      if (releaseCode != null && releaseCode.isNotEmpty)
+        FiraMetaTag(label: releaseCode, icon: Icons.tag_rounded),
+      if (data.subtitledC)
+        FiraMetaTag(label: zh ? '-C 中字' : '-C Subtitled'),
+      if (data.uncensoredU)
+        FiraMetaTag(label: zh ? '-U 无码' : '-U Uncensored'),
+      if (data.subkind.toLowerCase() == 'ova') const FiraMetaTag(label: 'OVA'),
+      if (data.vr) const FiraMetaTag(label: 'VR'),
+      if (data.fourK) const FiraMetaTag(label: '4K'),
+      if (studio != null && studio.isNotEmpty)
+        FiraMetaTag(
+          label: zh ? '片商 · $studio' : 'Studio · $studio',
+          icon: Icons.business_outlined,
+        ),
+      if (maker != null && maker.isNotEmpty && maker != studio)
+        FiraMetaTag(
+          label: zh ? '厂牌 · $maker' : 'Maker · $maker',
+          icon: Icons.factory_outlined,
+        ),
+      if (series != null && series.isNotEmpty)
+        FiraMetaTag(
+          label: zh ? '系列 · $series' : 'Series · $series',
+          icon: Icons.collections_bookmark_outlined,
+        ),
+      if (label != null && label.isNotEmpty)
+        FiraMetaTag(label: label),
+    ];
+
+    return Padding(
+      padding: EdgeInsets.only(bottom: widget.bottomSpacing),
+      child: FiraSurfaceCard(
+        key: const Key('detail_nsfw_metadata_card'),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Wrap(
+              spacing: FiraSpacing.sm,
+              runSpacing: FiraSpacing.xs,
+              alignment: WrapAlignment.spaceBetween,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      Icons.local_offer_outlined,
+                      size: 16,
+                      color: colors.onSurfaceVariant,
+                    ),
+                    const SizedBox(width: FiraSpacing.xs + 2),
+                    Text(
+                      zh ? '发行与封面信息' : 'Catalog & Cover',
+                      style: textTheme.labelLarge?.copyWith(
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ],
+                ),
+                OutlinedButton.icon(
+                  key: const Key('detail_crop_cover_btn'),
+                  onPressed: _cropping ? null : _cropCover,
+                  icon: _cropping
+                      ? const SizedBox.square(
+                          dimension: 14,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Icon(Icons.crop_portrait_rounded, size: 16),
+                  label: Text(
+                    zh ? '裁剪封面 (2:3)' : 'Crop Landscape Cover (2:3)',
+                  ),
+                ),
+              ],
+            ),
+            if (tags.isNotEmpty) ...[
+              const SizedBox(height: FiraSpacing.md),
+              Wrap(
+                spacing: FiraSpacing.xs + 2,
+                runSpacing: FiraSpacing.xs + 2,
+                children: tags,
+              ),
+            ],
+            if (data.actors.isNotEmpty) ...[
+              const SizedBox(height: FiraSpacing.sm),
+              Text(
+                '${zh ? '演员' : 'Performers'}: ${data.actors.join(' · ')}',
+                style: textTheme.bodySmall?.copyWith(
+                  color: colors.onSurfaceVariant,
+                ),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
 }
