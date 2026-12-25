@@ -600,7 +600,7 @@ void main() {
         await tester.pumpAndSettle();
         expect(find.byKey(const Key('library_tool_nsfw_vault')), findsNothing);
 
-        // 3. Enabled on wide desktop -> visible & opens NsfwVaultPage
+        // 3. Enabled on wide desktop -> inside unified Tools overflow menu & opens NsfwVaultPage
         final enabledCore = _FakeNsfwCoreService(
           config: const FiraNsfwPluginConfig(enabled: true),
         );
@@ -610,6 +610,8 @@ void main() {
             core: enabledCore,
           ),
         );
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('library_tools_overflow_btn')));
         await tester.pumpAndSettle();
         expect(find.byKey(const Key('library_tool_nsfw_vault')), findsOneWidget);
 

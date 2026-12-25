@@ -16,7 +16,9 @@ import 'package:material_ui/material_ui.dart';
 import 'package:path_provider/path_provider.dart';
 
 import '../../bridge/fira_core_service.dart';
+import '../../bridge/fira_official_plugins_provider.dart';
 import '../../theme/theme.dart';
+import '../../theme/theme_settings.dart';
 import '../../widgets/fira_adaptive_sheet.dart';
 import '../library/library_state.dart';
 import 'settings_card_primitives.dart';
@@ -104,6 +106,40 @@ Future<int> defaultClearFiraCache() async {
   return before.totalBytes;
 }
 
+/// Local Dart-side plugin/source data entries wiped during Clear All App Data.
+const List<String> kLocalAppDataEntries = <String>[
+  'fira_kazumi',
+  'fira_nsfw_online',
+  'fira_iptv',
+  'iptv',
+  'fira_community_sources.json',
+];
+
+/// Deletes isolated Dart-side local data directories/files inside [supportDir]
+/// (defaults to `getApplicationSupportDirectory()`).
+Future<void> clearLocalDartAppData({Directory? supportDir}) async {
+  try {
+    final base = supportDir ?? await getApplicationSupportDirectory();
+    if (!base.existsSync()) return;
+    for (final name in kLocalAppDataEntries) {
+      final path = '${base.path}${Platform.pathSeparator}$name';
+      final dir = Directory(path);
+      if (dir.existsSync()) {
+        try {
+          dir.deleteSync(recursive: true);
+        } catch (_) {}
+        continue;
+      }
+      final file = File(path);
+      if (file.existsSync()) {
+        try {
+          file.deleteSync();
+        } catch (_) {}
+      }
+    }
+  } catch (_) {}
+}
+
 /// Settings card for Storage, Cache & App Data Management (`GAP-06` + #60).
 class StorageCacheSettingsCard extends ConsumerStatefulWidget {
   const StorageCacheSettingsCard({
@@ -112,6 +148,7 @@ class StorageCacheSettingsCard extends ConsumerStatefulWidget {
     this.clearCache,
     this.onPurgeOrphans,
     this.onResetAllAppData,
+    this.appSupportDirOverride,
   });
 
   /// Optional test hook for deterministic cache size inspection.
@@ -125,6 +162,9 @@ class StorageCacheSettingsCard extends ConsumerStatefulWidget {
 
   /// Optional callback for wiping all app data & resetting library/settings.
   final Future<void> Function()? onResetAllAppData;
+
+  /// Optional override for `getApplicationSupportDirectory()` in tests.
+  final Directory? appSupportDirOverride;
 
   @override
   ConsumerState<StorageCacheSettingsCard> createState() =>
@@ -428,8 +468,15 @@ class _StorageCacheSettingsCardState
       } else {
         await (widget.clearCache ?? defaultClearFiraCache)();
         await ref.read(firaCoreProvider).setSetting(kResetAllDataCmdKey, '1');
+        await clearLocalDartAppData(supportDir: widget.appSupportDirOverride);
       }
       if (!mounted) return;
+      ref.read(nsfwVaultUnlockedProvider.notifier).lock();
+      ref.read(themeModeProvider.notifier).set(ThemeMode.dark);
+      ref.read(oledBlackProvider.notifier).set(false);
+      ref.invalidate(officialOnlineAnimePluginProvider);
+      ref.invalidate(officialIptvPluginProvider);
+      ref.invalidate(officialNsfwPluginConfigProvider);
       setState(() => _stats = const FiraCacheStats());
       invalidateAllLibraryProviders(ref);
       _snack(

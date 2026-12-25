@@ -200,7 +200,15 @@ void main() {
       );
       await tester.pumpAndSettle();
 
+      // Open in External Player lives cleanly inside MediaDetailActionBar ••• overflow menu
+      await tester.tap(find.byKey(const Key('detail_more_actions_btn')));
+      await tester.pumpAndSettle();
       expect(find.text('Open in External Player'), findsOneWidget);
+      Navigator.of(
+        tester.element(find.text('Open in External Player')),
+      ).pop();
+      await tester.pumpAndSettle();
+
       expect(find.text('Denis Villeneuve'), findsOneWidget);
       expect(find.text('Timothee Chalamet'), findsOneWidget);
 

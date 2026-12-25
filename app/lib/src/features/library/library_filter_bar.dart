@@ -439,16 +439,11 @@ class LibraryFilterBar extends StatelessWidget {
             children: [
               filterStrip,
               const SizedBox(height: FiraSpacing.xs + 2),
-              SingleChildScrollView(
-                scrollDirection: Axis.horizontal,
-                child: Row(
-                  children: [
-                    for (var i = 0; i < viewControls.length; i++) ...[
-                      if (i > 0) const SizedBox(width: FiraSpacing.xs),
-                      viewControls[i],
-                    ],
-                  ],
-                ),
+              Wrap(
+                spacing: FiraSpacing.xs,
+                runSpacing: FiraSpacing.xs,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: viewControls,
               ),
             ],
           );

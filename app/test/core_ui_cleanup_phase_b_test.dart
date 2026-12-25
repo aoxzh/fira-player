@@ -5,6 +5,7 @@ import 'dart:ui' as ui;
 import 'package:fira_player/src/bridge/fira_core_service.dart';
 import 'package:fira_player/src/bridge/fira_library_bridge_ext.dart';
 import 'package:fira_player/src/bridge/fira_nsfw_bridge_ext.dart';
+import 'package:fira_player/src/bridge/fira_official_plugins_provider.dart';
 import 'package:fira_player/src/features/library/library_folder_view.dart';
 import 'package:fira_player/src/features/library/library_page.dart';
 import 'package:fira_player/src/features/library/media_detail_hero.dart';
@@ -17,6 +18,7 @@ import 'package:fira_player/src/features/settings/storage_cache_card.dart';
 import 'package:fira_player/src/features/sources/sources_page.dart';
 import 'package:fira_player/src/l10n/generated/app_localizations.dart';
 import 'package:fira_player/src/theme/theme.dart';
+import 'package:fira_player/src/theme/theme_settings.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -814,6 +816,83 @@ void main() {
       await tester.pumpAndSettle();
       expect(dataReset, isTrue);
       expect(find.textContaining('All app data cleared'), findsOneWidget);
+    });
+
+    testWidgets('default Clear All App Data wipes local Dart data dirs and resets theme/vault/plugin providers', (
+      tester,
+    ) async {
+      final tmp = Directory.systemTemp.createTempSync('fira_reset_data_');
+      addTearDown(() {
+        if (tmp.existsSync()) tmp.deleteSync(recursive: true);
+      });
+      for (final dirName in const ['fira_kazumi', 'fira_nsfw_online', 'fira_iptv', 'iptv']) {
+        final d = Directory('${tmp.path}${Platform.pathSeparator}$dirName')
+          ..createSync(recursive: true);
+        File('${d.path}${Platform.pathSeparator}data.json').writeAsStringSync('{}');
+      }
+      final commFile = File('${tmp.path}${Platform.pathSeparator}fira_community_sources.json')
+        ..writeAsStringSync('[]');
+
+      final core = _PhaseBFakeCore();
+      final container = ProviderContainer(
+        overrides: [firaCoreProvider.overrideWithValue(core)],
+      );
+      addTearDown(container.dispose);
+
+      // Mutate state before reset
+      container.read(themeModeProvider.notifier).set(ThemeMode.light);
+      container.read(oledBlackProvider.notifier).set(true);
+      container.read(nsfwVaultUnlockedProvider.notifier).unlock();
+      await container.read(officialOnlineAnimePluginProvider.notifier).setEnabled(true);
+      await container.read(officialIptvPluginProvider.notifier).setEnabled(true);
+      core.settings.clear();
+
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: MaterialApp(
+            locale: const Locale('en'),
+            supportedLocales: AppLocalizations.supportedLocales,
+            localizationsDelegates: const [
+              AppLocalizations.delegate,
+              ...GlobalMaterialLocalizations.delegates,
+            ],
+            theme: firaDarkTheme(),
+            home: Scaffold(
+              body: SingleChildScrollView(
+                child: StorageCacheSettingsCard(
+                  loadCacheStats: () async => const FiraCacheStats(),
+                  clearCache: () async => 0,
+                  appSupportDirOverride: tmp,
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const Key('settings_reset_all_data_btn')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('settings_reset_data_step1_continue_btn')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('settings_reset_data_confirm_checkbox')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('settings_reset_data_confirm_btn')));
+      await tester.pump();
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
+      await tester.pumpAndSettle();
+
+      expect(core.settings[kResetAllDataCmdKey], '1');
+      for (final dirName in const ['fira_kazumi', 'fira_nsfw_online', 'fira_iptv', 'iptv']) {
+        expect(Directory('${tmp.path}${Platform.pathSeparator}$dirName').existsSync(), isFalse);
+      }
+      expect(commFile.existsSync(), isFalse);
+      expect(container.read(nsfwVaultUnlockedProvider), isFalse);
+      expect(container.read(themeModeProvider), ThemeMode.dark);
+      expect(container.read(oledBlackProvider), isFalse);
+      expect(container.read(officialOnlineAnimePluginProvider), isFalse);
+      expect(container.read(officialIptvPluginProvider), isFalse);
     });
   });
 }
