@@ -106,7 +106,10 @@ impl DlnaBrowserClient {
         let resp = self.client.get(description_url).send().await.map_err(|e| {
             FiraError::new(
                 ErrorCode::Network,
-                format!("dlna: fetch description failed: {e}"),
+                format!(
+                    "dlna: fetch description failed: {}",
+                    crate::redact_url_credentials(&e.to_string())
+                ),
             )
         })?;
         if !resp.status().is_success() {
@@ -150,7 +153,10 @@ impl DlnaBrowserClient {
             .map_err(|e| {
                 FiraError::new(
                     ErrorCode::Network,
-                    format!("dlna: browse SOAP request failed: {e}"),
+                    format!(
+                        "dlna: browse SOAP request failed: {}",
+                        crate::redact_url_credentials(&e.to_string())
+                    ),
                 )
             })?;
 

@@ -93,7 +93,9 @@ void main() {
 
       expect(
         compact.shellBottomClearance,
-        FiraSizes.floatingNavHeight + FiraSpacing.xl + FiraSpacing.md,
+        FiraSizes.floatingNavHeight +
+            FiraSizes.floatingNavMargin * 2 +
+            FiraSpacing.lg,
       );
       expect(medium.shellBottomClearance, FiraSpacing.xxl);
       expect(desktop.shellBottomClearance, FiraSpacing.xxl);
@@ -121,7 +123,10 @@ void main() {
       );
       expect(
         measured,
-        FiraSizes.floatingNavHeight + FiraSpacing.xl + FiraSpacing.md + 34,
+        FiraSizes.floatingNavHeight +
+            FiraSizes.floatingNavMargin * 2 +
+            FiraSpacing.lg +
+            34,
       );
     });
   });

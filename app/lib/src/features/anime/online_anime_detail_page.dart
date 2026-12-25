@@ -8,7 +8,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../bridge/fira_core_service.dart';
 import '../../l10n/generated/app_localizations.dart';
-import '../../layout/window_size.dart';
+import '../../layout/adaptive_layout.dart';
 import '../../theme/theme.dart';
 import '../../widgets/fira_mascot.dart';
 import '../player/player_cinema_drawers.dart';
@@ -350,47 +350,66 @@ class _OnlineAnimeDetailPageState extends ConsumerState<OnlineAnimeDetailPage> {
     final hasEpisodePlots =
         enrichment != null && enrichment.episodesByNumber.isNotEmpty;
 
-    final gutter = context.widthClass >= WindowWidthClass.expanded
-        ? FiraSpacing.pageGutterDesktop
-        : FiraSpacing.pageGutter;
+    final adaptive = FiraAdaptiveInfo.of(context);
+    final gutter = adaptive.horizontalGutter;
+    final canPop = Navigator.of(context).canPop();
     final activeRoad = _roads.isNotEmpty
         ? _roads[_selectedRoad.clamp(0, _roads.length - 1)]
         : null;
 
     return Scaffold(
-      appBar: AppBar(
-        title: Text(
-          _activeItem.title,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-        ),
-        actions: [
-          IconButton(
-            tooltip: l10n.animeTrackFavorite,
-            onPressed: () => ref
-                .read(kazumiHistoryProvider.notifier)
-                .toggleFavorite(
-                  ruleName: _activeRule.name,
-                  title: _activeItem.title,
-                  detailUrl: _activeItem.detailUrl,
-                  coverUrl: effectiveCover,
+      body: SafeArea(
+        bottom: false,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            FiraPageHeader(
+              leading: canPop
+                  ? IconButton(
+                      key: const Key('online_anime_detail_back_btn'),
+                      tooltip: l10n.playerBack,
+                      onPressed: () => Navigator.of(context).maybePop(),
+                      icon: const Icon(Icons.arrow_back_rounded),
+                    )
+                  : null,
+              title: _activeItem.title,
+              subtitle: _activeRule.name,
+              padding: EdgeInsets.fromLTRB(
+                gutter,
+                FiraSpacing.lg,
+                gutter,
+                FiraSpacing.sm,
+              ),
+              actions: [
+                IconButton(
+                  key: const Key('online_anime_detail_favorite_btn'),
+                  tooltip: l10n.animeTrackFavorite,
+                  onPressed: () => ref
+                      .read(kazumiHistoryProvider.notifier)
+                      .toggleFavorite(
+                        ruleName: _activeRule.name,
+                        title: _activeItem.title,
+                        detailUrl: _activeItem.detailUrl,
+                        coverUrl: effectiveCover,
+                      ),
+                  icon: Icon(
+                    isFavorite
+                        ? Icons.bookmark_rounded
+                        : Icons.bookmark_border_rounded,
+                    color: isFavorite ? colors.accent : null,
+                  ),
                 ),
-            icon: Icon(
-              isFavorite
-                  ? Icons.bookmark_rounded
-                  : Icons.bookmark_border_rounded,
-              color: isFavorite ? colors.accent : null,
+                IconButton(
+                  key: const Key('online_anime_detail_refresh_btn'),
+                  tooltip: l10n.castRefresh,
+                  onPressed: _loading ? null : _loadRoads,
+                  icon: const Icon(Icons.refresh_rounded),
+                ),
+              ],
             ),
-          ),
-          IconButton(
-            tooltip: l10n.castRefresh,
-            onPressed: _loading ? null : _loadRoads,
-            icon: const Icon(Icons.refresh_rounded),
-          ),
-        ],
-      ),
-      body: CustomScrollView(
-        slivers: [
+            Expanded(
+              child: CustomScrollView(
+                slivers: [
           SliverToBoxAdapter(
             child: Padding(
               padding: EdgeInsets.fromLTRB(
@@ -822,6 +841,10 @@ class _OnlineAnimeDetailPageState extends ConsumerState<OnlineAnimeDetailPage> {
               ),
           ],
         ],
+      ),
+            ),
+          ],
+        ),
       ),
     );
   }

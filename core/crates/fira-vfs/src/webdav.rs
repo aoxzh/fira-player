@@ -311,7 +311,11 @@ impl Vfs for WebDavVfs {
             let Some(path) = href_to_path(&self.base_path, &entry.href)
                 .or_else(|| href_to_child_path(&final_url, dir, &entry.href))
             else {
-                tracing::debug!(target: "vfs::webdav", href = %entry.href, "跳过无法映射到源根的 href");
+                tracing::debug!(
+                    target: "vfs::webdav",
+                    href = %crate::redact_url_credentials(&entry.href),
+                    "跳过无法映射到源根的 href"
+                );
                 continue;
             };
             if &path == dir {
@@ -1006,7 +1010,8 @@ fn net_err(err: reqwest::Error) -> FiraError {
     } else {
         ErrorCode::Io
     };
-    FiraError::new(code, format!("webdav: {err}"))
+    let sanitized = crate::redact_url_credentials(&err.to_string());
+    FiraError::new(code, format!("webdav: {sanitized}"))
 }
 
 /// 边收边裁：跳过前 `skip` 字节，最多收 `want` 字节。

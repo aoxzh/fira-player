@@ -8,6 +8,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../bridge/fira_core_service.dart';
 import '../../l10n/generated/app_localizations.dart';
+import '../../layout/adaptive_layout.dart';
 import '../../theme/theme.dart';
 import 'connect_device_badge.dart';
 import 'connect_remote_pad_widgets.dart';
@@ -197,139 +198,139 @@ class _ConnectRemotePageState extends ConsumerState<ConnectRemotePage> {
     final volume = (_volumeValue ?? remote?.volume ?? 1.0).clamp(0.0, 1.0);
     final isPlaying = remote?.isPlaying ?? false;
     final role = inferConnectDeviceRole(liveDevice);
+    final adaptive = FiraAdaptiveInfo.of(context);
+    final gutter = adaptive.horizontalGutter;
+    final canPop = Navigator.of(context).canPop();
+    final statusSubtitle = remote != null
+        ? _stateLabel(l10n, remote.state)
+        : (liveDevice.connected ? l10n.connectConnected : l10n.connectPaired);
 
     return Scaffold(
       key: const Key('connect_remote_page'),
       backgroundColor: Theme.of(context).scaffoldBackgroundColor,
-      appBar: AppBar(
-        backgroundColor: Colors.transparent,
-        elevation: 0,
-        titleSpacing: 0,
-        title: Row(
+      body: SafeArea(
+        bottom: false,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Icon(
-              connectDeviceRoleIcon(role, platform: liveDevice.platform),
-              size: 20,
-              color: colors.onSurfaceVariant,
-            ),
-            const SizedBox(width: FiraSpacing.sm),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Row(
-                    children: [
-                      Flexible(
-                        child: Text(
-                          liveDevice.name,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: Theme.of(context).textTheme.titleMedium
-                              ?.copyWith(fontWeight: FontWeight.w700),
-                        ),
-                      ),
-                      const SizedBox(width: 6),
-                      ConnectDeviceRoleBadge(device: liveDevice),
-                    ],
-                  ),
-                  const SizedBox(height: 2),
-                  Row(
-                    children: [
-                      Container(
-                        width: 7,
-                        height: 7,
-                        decoration: BoxDecoration(
-                          shape: BoxShape.circle,
-                          color: liveDevice.connected
-                              ? colors.success
-                              : colors.onSurfaceVariant,
-                        ),
-                      ),
-                      const SizedBox(width: 5),
-                      Text(
-                        remote != null
-                            ? _stateLabel(l10n, remote.state)
-                            : (liveDevice.connected
-                                  ? l10n.connectConnected
-                                  : l10n.connectPaired),
-                        style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                          color: colors.onSurfaceVariant,
-                        ),
-                      ),
-                    ],
-                  ),
-                ],
+            FiraPageHeader(
+              leading: canPop
+                  ? IconButton(
+                      key: const Key('connect_remote_back_btn'),
+                      tooltip: l10n.playerBack,
+                      onPressed: () => Navigator.of(context).maybePop(),
+                      icon: const Icon(Icons.arrow_back_rounded),
+                    )
+                  : null,
+              title: liveDevice.name,
+              subtitle: statusSubtitle,
+              padding: EdgeInsets.fromLTRB(
+                gutter,
+                FiraSpacing.lg,
+                gutter,
+                FiraSpacing.sm,
               ),
-            ),
-          ],
-        ),
-        actions: [
-          if (switchableDevices.length > 1)
-            PopupMenuButton<FiraConnectDevice>(
-              key: const Key('remote_device_switcher_btn'),
-              tooltip: l10n.connectRemoteSwitchDevice,
-              icon: const Icon(Icons.devices_rounded),
-              onSelected: (next) {
-                setState(() {
-                  _activeDevice = next;
-                  _error = null;
-                  _seekValue = null;
-                  _volumeValue = null;
-                });
-                unawaited(_ping());
-              },
-              itemBuilder: (_) => [
-                for (final d in switchableDevices)
-                  PopupMenuItem<FiraConnectDevice>(
-                    value: d,
-                    child: Row(
-                      children: [
-                        Icon(
-                          connectDeviceRoleIcon(
-                            inferConnectDeviceRole(d),
-                            platform: d.platform,
+              actions: [
+                if (switchableDevices.length > 1)
+                  PopupMenuButton<FiraConnectDevice>(
+                    key: const Key('remote_device_switcher_btn'),
+                    tooltip: l10n.connectRemoteSwitchDevice,
+                    icon: const Icon(Icons.devices_rounded),
+                    onSelected: (next) {
+                      setState(() {
+                        _activeDevice = next;
+                        _error = null;
+                        _seekValue = null;
+                        _volumeValue = null;
+                      });
+                      unawaited(_ping());
+                    },
+                    itemBuilder: (_) => [
+                      for (final d in switchableDevices)
+                        PopupMenuItem<FiraConnectDevice>(
+                          value: d,
+                          child: Row(
+                            children: [
+                              Icon(
+                                connectDeviceRoleIcon(
+                                  inferConnectDeviceRole(d),
+                                  platform: d.platform,
+                                ),
+                                size: 18,
+                              ),
+                              const SizedBox(width: 8),
+                              Expanded(child: Text(d.name)),
+                              if (d.deviceId == liveDevice.deviceId)
+                                Icon(
+                                  Icons.check_rounded,
+                                  size: 16,
+                                  color: colors.accent,
+                                ),
+                            ],
                           ),
-                          size: 18,
                         ),
-                        const SizedBox(width: 8),
-                        Expanded(child: Text(d.name)),
-                        if (d.deviceId == liveDevice.deviceId)
-                          Icon(
-                            Icons.check_rounded,
-                            size: 16,
-                            color: colors.accent,
-                          ),
-                      ],
-                    ),
+                    ],
                   ),
+                IconButton(
+                  key: const Key('remote_refresh_btn'),
+                  tooltip: l10n.connectRefresh,
+                  onPressed: _pinging ? null : () => unawaited(_ping()),
+                  icon: const Icon(Icons.refresh_rounded),
+                ),
               ],
             ),
-          IconButton(
-            key: const Key('remote_refresh_btn'),
-            tooltip: l10n.connectRefresh,
-            onPressed: _pinging ? null : () => unawaited(_ping()),
-            icon: const Icon(Icons.refresh_rounded),
-          ),
-        ],
-      ),
-      body: SafeArea(
-        top: false,
-        child: Center(
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 460),
-            child: SingleChildScrollView(
-              padding: const EdgeInsets.fromLTRB(
-                FiraSpacing.lg,
-                FiraSpacing.xs,
-                FiraSpacing.lg,
-                FiraSpacing.xl,
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  // 1. 正在播放信息条 + 实时进度拖动条
-                  _buildNowPlayingCard(
+            Expanded(
+              child: Center(
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 460),
+                  child: SingleChildScrollView(
+                    padding: EdgeInsets.fromLTRB(
+                      FiraSpacing.lg,
+                      FiraSpacing.xs,
+                      FiraSpacing.lg,
+                      FiraSpacing.xl + MediaQuery.paddingOf(context).bottom,
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Row(
+                          children: [
+                            Icon(
+                              connectDeviceRoleIcon(
+                                role,
+                                platform: liveDevice.platform,
+                              ),
+                              size: 16,
+                              color: colors.onSurfaceVariant,
+                            ),
+                            const SizedBox(width: FiraSpacing.xs),
+                            ConnectDeviceRoleBadge(device: liveDevice),
+                            const SizedBox(width: FiraSpacing.sm),
+                            Container(
+                              width: 7,
+                              height: 7,
+                              decoration: BoxDecoration(
+                                shape: BoxShape.circle,
+                                color: liveDevice.connected
+                                    ? colors.success
+                                    : colors.onSurfaceVariant,
+                              ),
+                            ),
+                            const SizedBox(width: 5),
+                            Expanded(
+                              child: Text(
+                                statusSubtitle,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: Theme.of(context).textTheme.labelSmall
+                                    ?.copyWith(color: colors.onSurfaceVariant),
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: FiraSpacing.sm),
+                        // 1. 正在播放信息条 + 实时进度拖动条
+                        _buildNowPlayingCard(
                     context,
                     l10n: l10n,
                     remote: remote,
@@ -433,6 +434,9 @@ class _ConnectRemotePageState extends ConsumerState<ConnectRemotePage> {
               ),
             ),
           ),
+        ),
+            ),
+          ],
         ),
       ),
     );

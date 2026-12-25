@@ -5,7 +5,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../bridge/fira_core_service.dart';
 import '../../l10n/generated/app_localizations.dart';
-import '../../layout/window_size.dart';
+import '../../layout/adaptive_layout.dart';
 import '../../theme/theme.dart';
 import '../../widgets/fira_mascot.dart';
 import '../../widgets/fira_motion.dart';
@@ -38,20 +38,51 @@ class ViewingStatsPage extends ConsumerWidget {
     final l10n = AppLocalizations.of(context);
     final zh = Localizations.localeOf(context).languageCode.startsWith('zh');
     final colors = context.firaColors;
-    final wide = context.widthClass >= WindowWidthClass.expanded;
-    final gutter = wide
-        ? FiraSpacing.pageGutterDesktop
-        : FiraSpacing.pageGutter;
+    final adaptive = FiraAdaptiveInfo.of(context);
+    final gutter = adaptive.horizontalGutter;
+    final canPop = Navigator.of(context).canPop();
+    final bottomPad = MediaQuery.paddingOf(context).bottom + FiraSpacing.xxxl;
 
     final statsAsync = initialStats != null
         ? AsyncValue.data(initialStats!)
         : ref.watch(viewingStatsProvider);
 
     return Scaffold(
-      appBar: AppBar(title: Text(l10n.statsTitle)),
-      body: FiraAnimatedSwitch(
-        alignment: Alignment.topCenter,
-        child: statsAsync.when(
+      body: SafeArea(
+        bottom: false,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            FiraPageHeader(
+              leading: canPop
+                  ? IconButton(
+                      key: const Key('viewing_stats_back_btn'),
+                      tooltip: l10n.playerBack,
+                      onPressed: () => Navigator.of(context).maybePop(),
+                      icon: const Icon(Icons.arrow_back_rounded),
+                    )
+                  : null,
+              title: l10n.statsTitle,
+              padding: EdgeInsets.fromLTRB(
+                gutter,
+                FiraSpacing.lg,
+                gutter,
+                FiraSpacing.sm,
+              ),
+              actions: [
+                if (initialStats == null)
+                  IconButton(
+                    key: const Key('viewing_stats_refresh_btn'),
+                    tooltip: l10n.connectRefresh,
+                    onPressed: () => ref.invalidate(viewingStatsProvider),
+                    icon: const Icon(Icons.refresh_rounded),
+                  ),
+              ],
+            ),
+            Expanded(
+              child: FiraAnimatedSwitch(
+                alignment: Alignment.topCenter,
+                child: statsAsync.when(
           loading: () => const Center(
             key: ValueKey('stats_loading'),
             child: FiraMascot(pose: FiraMascotPose.flying, size: 108),
@@ -125,9 +156,9 @@ class ViewingStatsPage extends ConsumerWidget {
               key: const ValueKey('stats_loaded'),
               padding: EdgeInsets.fromLTRB(
                 gutter,
-                FiraSpacing.md,
+                FiraSpacing.sm,
                 gutter,
-                FiraSpacing.xxxl,
+                bottomPad,
               ),
               children: [
                 // Animated library progress breakdown card
@@ -232,6 +263,10 @@ class ViewingStatsPage extends ConsumerWidget {
               ],
             );
           },
+        ),
+              ),
+            ),
+          ],
         ),
       ),
     );

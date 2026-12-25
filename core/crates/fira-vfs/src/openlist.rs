@@ -258,12 +258,24 @@ impl OpenListVfs {
             .send()
             .await
             .map_err(|e| {
-                FiraError::new(ErrorCode::Network, format!("openlist login failed: {e}"))
+                FiraError::new(
+                    ErrorCode::Network,
+                    format!(
+                        "openlist login failed: {}",
+                        crate::redact_url_credentials(&e.to_string())
+                    ),
+                )
             })?;
 
         let status = resp.status();
         let body: Value = resp.json().await.map_err(|e| {
-            FiraError::new(ErrorCode::Decode, format!("openlist login decode: {e}"))
+            FiraError::new(
+                ErrorCode::Decode,
+                format!(
+                    "openlist login decode: {}",
+                    crate::redact_url_credentials(&e.to_string())
+                ),
+            )
         })?;
 
         let data = unwrap_api_envelope(status, &body)?;
@@ -493,15 +505,25 @@ impl OpenListVfs {
         if let Some(tok) = token {
             req = req.header(AUTHORIZATION, tok);
         }
-        let resp = req
-            .send()
-            .await
-            .map_err(|e| FiraError::new(ErrorCode::Network, format!("openlist {endpoint}: {e}")))?;
+        let resp = req.send().await.map_err(|e| {
+            FiraError::new(
+                ErrorCode::Network,
+                format!(
+                    "openlist {endpoint}: {}",
+                    crate::redact_url_credentials(&e.to_string())
+                ),
+            )
+        })?;
         let status = resp.status();
-        let body: Value = resp
-            .json()
-            .await
-            .map_err(|e| FiraError::new(ErrorCode::Decode, format!("openlist {endpoint}: {e}")))?;
+        let body: Value = resp.json().await.map_err(|e| {
+            FiraError::new(
+                ErrorCode::Decode,
+                format!(
+                    "openlist {endpoint}: {}",
+                    crate::redact_url_credentials(&e.to_string())
+                ),
+            )
+        })?;
         unwrap_api_envelope(status, &body)
     }
 
@@ -525,7 +547,10 @@ impl OpenListVfs {
                 StatusCode::BAD_GATEWAY,
                 FiraError::new(
                     ErrorCode::Network,
-                    format!("openlist range GET failed: {e}"),
+                    format!(
+                        "openlist range GET failed: {}",
+                        crate::redact_url_credentials(&e.to_string())
+                    ),
                 ),
             )
         })?;
@@ -554,7 +579,10 @@ impl OpenListVfs {
                 status,
                 FiraError::new(
                     ErrorCode::Network,
-                    format!("openlist read body failed: {e}"),
+                    format!(
+                        "openlist read body failed: {}",
+                        crate::redact_url_credentials(&e.to_string())
+                    ),
                 ),
             )
         })?;

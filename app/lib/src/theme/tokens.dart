@@ -255,6 +255,7 @@ abstract final class FiraPalette {
   static const Color lightAccentSoft = Color(0xFFFFEFE5);
   static const Color lightFlameGold = Color(0xFFA36200);
   static const Color lightCinemaCyan = Color(0xFF0E7490);
+  static const Color lightJellyfinAccent = Color(0xFF6B3FD6);
   static const Color lightSuccess = Color(0xFF1B8A3E);
   static const Color lightWarning = Color(0xFFB4690E);
   static const Color lightDanger = Color(0xFFC41E3A);
@@ -277,6 +278,7 @@ abstract final class FiraPalette {
   static const Color darkAccentSoft = Color(0x26FF6B1A);
   static const Color darkFlameGold = Color(0xFFFFC14D);
   static const Color darkCinemaCyan = Color(0xFF6CE3FF);
+  static const Color darkJellyfinAccent = Color(0xFFAA7BFF);
   static const Color darkSuccess = Color(0xFF34C759);
   static const Color darkWarning = Color(0xFFE5A93C);
   static const Color darkDanger = Color(0xFFFF4D6D);
@@ -317,6 +319,7 @@ class FiraColors extends ThemeExtension<FiraColors> {
     required this.cinemaCyan,
     required this.danger,
     required this.scrim,
+    this.jellyfinAccent = FiraPalette.darkJellyfinAccent,
     this.success = FiraPalette.darkSuccess,
     this.warning = FiraPalette.darkWarning,
     this.cinemaWhiteButton = FiraPalette.cinemaWhiteButton,
@@ -339,6 +342,7 @@ class FiraColors extends ThemeExtension<FiraColors> {
   final Color accentSoft;
   final Color flameGold;
   final Color cinemaCyan;
+  final Color jellyfinAccent;
   final Color success;
   final Color warning;
   final Color danger;
@@ -363,6 +367,7 @@ class FiraColors extends ThemeExtension<FiraColors> {
     accentSoft: FiraPalette.lightAccentSoft,
     flameGold: FiraPalette.lightFlameGold,
     cinemaCyan: FiraPalette.lightCinemaCyan,
+    jellyfinAccent: FiraPalette.lightJellyfinAccent,
     success: FiraPalette.lightSuccess,
     warning: FiraPalette.lightWarning,
     danger: FiraPalette.lightDanger,
@@ -388,6 +393,7 @@ class FiraColors extends ThemeExtension<FiraColors> {
     accentSoft: FiraPalette.darkAccentSoft,
     flameGold: FiraPalette.darkFlameGold,
     cinemaCyan: FiraPalette.darkCinemaCyan,
+    jellyfinAccent: FiraPalette.darkJellyfinAccent,
     success: FiraPalette.darkSuccess,
     warning: FiraPalette.darkWarning,
     danger: FiraPalette.darkDanger,
@@ -414,6 +420,7 @@ class FiraColors extends ThemeExtension<FiraColors> {
     Color? accentSoft,
     Color? flameGold,
     Color? cinemaCyan,
+    Color? jellyfinAccent,
     Color? success,
     Color? warning,
     Color? danger,
@@ -437,6 +444,7 @@ class FiraColors extends ThemeExtension<FiraColors> {
     accentSoft: accentSoft ?? this.accentSoft,
     flameGold: flameGold ?? this.flameGold,
     cinemaCyan: cinemaCyan ?? this.cinemaCyan,
+    jellyfinAccent: jellyfinAccent ?? this.jellyfinAccent,
     success: success ?? this.success,
     warning: warning ?? this.warning,
     danger: danger ?? this.danger,
@@ -465,6 +473,7 @@ class FiraColors extends ThemeExtension<FiraColors> {
       accentSoft: Color.lerp(accentSoft, other.accentSoft, t)!,
       flameGold: Color.lerp(flameGold, other.flameGold, t)!,
       cinemaCyan: Color.lerp(cinemaCyan, other.cinemaCyan, t)!,
+      jellyfinAccent: Color.lerp(jellyfinAccent, other.jellyfinAccent, t)!,
       success: Color.lerp(success, other.success, t)!,
       warning: Color.lerp(warning, other.warning, t)!,
       danger: Color.lerp(danger, other.danger, t)!,

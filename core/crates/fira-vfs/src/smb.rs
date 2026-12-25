@@ -75,8 +75,8 @@ impl SmbVfs {
             addr = %target.addr,
             share = %target.share,
             root = %target.root,
-            user = %target.user,
-            "SMB 源已配置（密码不记录）"
+            has_user = !target.user.is_empty(),
+            "SMB 源已配置（凭据不记录）"
         );
         Ok(Self {
             target,

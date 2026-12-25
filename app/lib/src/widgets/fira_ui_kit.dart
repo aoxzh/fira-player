@@ -287,7 +287,7 @@ class FiraSurfaceCard extends StatelessWidget {
   'jellyfin' => (
     'Jellyfin',
     Icons.video_library_rounded,
-    isDark ? const Color(0xFFAA7BFF) : const Color(0xFF6B3FD6),
+    colors.jellyfinAccent,
   ),
   'emby' => ('Emby', Icons.video_library_rounded, colors.success),
   'plex' => ('Plex', Icons.video_library_rounded, colors.flameGold),

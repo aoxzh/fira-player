@@ -688,10 +688,7 @@ class _SourcesPageState extends ConsumerState<SourcesPage> {
     final coreStatus = ref.watch(firaCoreStatusProvider).asData?.value;
     final coreUnavailableErr = (coreStatus != null && !coreStatus.$1) ? (coreStatus.$2 ?? 'Native bridge unavailable') : null;
     final showNsfwToggle = ref.watch(officialNsfwPluginConfigProvider).enabled;
-    final bottomClearance = (adaptive.isCompact
-            ? FiraSizes.floatingNavHeight + FiraSizes.floatingNavMargin * 2 + FiraSpacing.lg
-            : FiraSpacing.xxl) +
-        MediaQuery.paddingOf(context).bottom;
+    final bottomClearance = adaptive.shellBottomClearanceFor(context);
     final rightContent = _buildSavedSourcesContent(context, l10n, sourcesAsync, showNsfwToggle);
 
     return Column(

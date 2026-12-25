@@ -280,7 +280,7 @@ fn with_username(address: &str, username: Option<&str>) -> String {
 
 #[cfg(test)]
 mod address_secret_tests {
-    use super::address_has_secret;
+    use super::{address_has_secret, redact_url_credentials};
 
     #[test]
     fn secrets_in_addresses_are_detected() {
@@ -295,6 +295,60 @@ mod address_secret_tests {
         assert!(!address_has_secret("smb://nas/music"));
         assert!(!address_has_secret("C:\\Music"));
         assert!(!address_has_secret("/storage/emulated/0/Music"));
+    }
+
+    #[test]
+    fn redact_url_credentials_masks_userinfo_and_sensitive_query_params() {
+        assert_eq!(
+            redact_url_credentials("smb://alice:hunter2@nas.local:445/movies"),
+            "smb://[REDACTED]@nas.local:445/movies"
+        );
+        assert_eq!(
+            redact_url_credentials(
+                "sftp://bob@192.168.1.10:22/media?key=/id_ed25519&key_passphrase=topsecret"
+            ),
+            "sftp://[REDACTED]@192.168.1.10:22/media?key=[REDACTED]&key_passphrase=[REDACTED]"
+        );
+        assert_eq!(
+            redact_url_credentials(
+                "https://cdn.example.com/video.mkv?page=2&token=eyJhbGci&sign=deadbeef&limit=50"
+            ),
+            "https://cdn.example.com/video.mkv?page=2&token=[REDACTED]&sign=[REDACTED]&limit=50"
+        );
+        assert_eq!(
+            redact_url_credentials(
+                "https://s3.example.com/file.mp4?X-Amz-Signature=abc123&X-Amz-Credential=akid&Expires=9999"
+            ),
+            "https://s3.example.com/file.mp4?X-Amz-Signature=[REDACTED]&X-Amz-Credential=[REDACTED]&Expires=9999"
+        );
+        assert_eq!(
+            redact_url_credentials(
+                "https://dav.example.com/path#access_token=secret_frag&view=grid"
+            ),
+            "https://dav.example.com/path#access_token=[REDACTED]&view=grid"
+        );
+    }
+
+    #[test]
+    fn redact_url_credentials_handles_embedded_urls_and_preserves_safe_inputs() {
+        let msg = "error sending request for url (https://alice:s3cr3t@dav.example.com/dav/movie.mkv?api_key=k999&sort=asc): connection reset";
+        let redacted = redact_url_credentials(msg);
+        assert!(!redacted.contains("alice"));
+        assert!(!redacted.contains("s3cr3t"));
+        assert!(!redacted.contains("k999"));
+        assert!(redacted.contains(
+            "https://[REDACTED]@dav.example.com/dav/movie.mkv?api_key=[REDACTED]&sort=asc"
+        ));
+        assert!(redacted.ends_with("): connection reset"));
+
+        assert_eq!(
+            redact_url_credentials("https://nas.local:5006/movies?sort=asc&page=1"),
+            "https://nas.local:5006/movies?sort=asc&page=1"
+        );
+        assert_eq!(
+            redact_url_credentials("Movies/Sci-Fi/Dune (2021).mkv"),
+            "Movies/Sci-Fi/Dune (2021).mkv"
+        );
     }
 }
 
@@ -331,6 +385,163 @@ pub const AUDIO_EXTENSIONS: &[&str] = &[
     "mp3", "m4a", "m4b", "aac", "alac", "flac", "wav", "aif", "aiff", "ogg", "oga", "opus", "ape",
     "wv", "tta", "dsf", "dff", "mka", "cue",
 ];
+
+/// 脱敏单个 URL 或错误/日志字符串中嵌入的所有 URL 凭据（`user:pass@host`、敏感查询参数与敏感片段参数）。
+///
+/// 用于所有 `tracing::*!` 日志与网络错误消息，避免用户名、密码、JWT、CDN 签名（`sign`/`token`/
+/// `X-Amz-Signature`/`api_key`/`key_passphrase` 等）泄露到诊断日志中（Nova 6.6.16 log-privacy parity）。
+pub fn redact_url_credentials(input: &str) -> String {
+    if !input.contains("://") {
+        return input.to_string();
+    }
+    let bytes = input.as_bytes();
+    let mut out = String::with_capacity(input.len());
+    let mut cursor = 0usize;
+
+    while let Some(rel_sep) = input[cursor..].find("://") {
+        let sep_idx = cursor + rel_sep;
+        // 向前回溯合法 URI scheme 字符（RFC 3986: ALPHA *( ALPHA / DIGIT / "+" / "-" / "." )）
+        let mut scheme_start = sep_idx;
+        while scheme_start > cursor {
+            let b = bytes[scheme_start - 1];
+            if b.is_ascii_alphanumeric() || matches!(b, b'+' | b'-' | b'.') {
+                scheme_start -= 1;
+            } else {
+                break;
+            }
+        }
+        let valid_scheme = scheme_start < sep_idx && bytes[scheme_start].is_ascii_alphabetic();
+        if !valid_scheme {
+            out.push_str(&input[cursor..sep_idx + 3]);
+            cursor = sep_idx + 3;
+            continue;
+        }
+
+        // 向后扫描直到空白或常见包裹分隔符
+        let mut url_end = sep_idx + 3;
+        while url_end < input.len() {
+            let b = bytes[url_end];
+            if b.is_ascii_whitespace()
+                || matches!(b, b')' | b']' | b'}' | b'"' | b'\'' | b'>' | b',' | b';')
+            {
+                break;
+            }
+            url_end += 1;
+        }
+
+        out.push_str(&input[cursor..scheme_start]);
+        let candidate = &input[scheme_start..url_end];
+        out.push_str(&redact_single_url(candidate));
+        cursor = url_end;
+    }
+
+    out.push_str(&input[cursor..]);
+    out
+}
+
+fn is_sensitive_param_key(key: &str) -> bool {
+    const EXACT_KEYS: &[&str] = &[
+        "key",
+        "pwd",
+        "sig",
+        "sign",
+        "jwt",
+        "auth",
+        "pass",
+        "cookie",
+        "session",
+        "session_id",
+        "api_key",
+        "apikey",
+        "passwd",
+        "password",
+        "passphrase",
+        "key_passphrase",
+        "token",
+        "access_token",
+        "refresh_token",
+        "authorization",
+        "secret",
+        "signature",
+        "credential",
+        "credentials",
+        "x-amz-signature",
+        "x-amz-credential",
+        "x-amz-security-token",
+    ];
+    let lower = key.trim().to_ascii_lowercase();
+    if EXACT_KEYS.contains(&lower.as_str()) {
+        return true;
+    }
+    lower.contains("token")
+        || lower.contains("secret")
+        || lower.contains("pass")
+        || lower.contains("signature")
+        || lower.contains("apikey")
+        || lower.contains("api_key")
+        || lower.contains("credential")
+}
+
+fn redact_kv_segment(segment: &str) -> String {
+    let mut changed = false;
+    let mut parts = Vec::new();
+    for pair in segment.split('&') {
+        if let Some((k, _v)) = pair.split_once('=') {
+            if is_sensitive_param_key(k) {
+                changed = true;
+                parts.push(format!("{k}=[REDACTED]"));
+                continue;
+            }
+        }
+        parts.push(pair.to_string());
+    }
+    if changed {
+        parts.join("&")
+    } else {
+        segment.to_string()
+    }
+}
+
+fn redact_single_url(raw: &str) -> String {
+    let Some((scheme, rest)) = raw.split_once("://") else {
+        return raw.to_string();
+    };
+    // 先拆分 fragment（#...）
+    let (before_frag, frag_opt) = match rest.split_once('#') {
+        Some((head, frag)) => (head, Some(frag)),
+        None => (rest, None),
+    };
+    // 再拆分 query（?...）
+    let (before_query, query_opt) = match before_frag.split_once('?') {
+        Some((head, query)) => (head, Some(query)),
+        None => (before_frag, None),
+    };
+    // authority 在第一个 '/' 之前
+    let (authority, path) = match before_query.find('/') {
+        Some(idx) => (&before_query[..idx], &before_query[idx..]),
+        None => (before_query, ""),
+    };
+    // 如果 authority 中存在 `@`，按 RFC 3986 最后一个 `@` 之前全是 userinfo
+    let redacted_authority = match authority.rfind('@') {
+        Some(at_idx) => format!("[REDACTED]{}", &authority[at_idx..]),
+        None => authority.to_string(),
+    };
+
+    let mut out = String::with_capacity(raw.len());
+    out.push_str(scheme);
+    out.push_str("://");
+    out.push_str(&redacted_authority);
+    out.push_str(path);
+    if let Some(query) = query_opt {
+        out.push('?');
+        out.push_str(&redact_kv_segment(query));
+    }
+    if let Some(frag) = frag_opt {
+        out.push('#');
+        out.push_str(&redact_kv_segment(frag));
+    }
+    out
+}
 
 /// 地址里带不带密码一类的秘密（`user:pass@`、`?key_passphrase=`、`?password=`……）。
 ///

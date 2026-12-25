@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../bridge/fira_core_service.dart';
 import '../../l10n/generated/app_localizations.dart';
+import '../../layout/adaptive_layout.dart';
 import '../../theme/theme.dart';
 import '../player/bluray_runtime.dart';
 import '../sources/bluray_folder_opener.dart';
@@ -189,6 +190,9 @@ class _LibraryHealthPageState extends ConsumerState<LibraryHealthPage> {
     final l10n = AppLocalizations.of(context);
     final isZh = Localizations.localeOf(context).languageCode.startsWith('zh');
     final colors = context.firaColors;
+    final adaptive = FiraAdaptiveInfo.of(context);
+    final gutter = adaptive.horizontalGutter;
+    final canPop = Navigator.of(context).canPop();
     final summary =
         ref.watch(healthSummaryProvider).asData?.value ??
         const FiraHealthSummary();
@@ -199,82 +203,115 @@ class _LibraryHealthPageState extends ConsumerState<LibraryHealthPage> {
     return DefaultTabController(
       length: 4,
       child: Scaffold(
-        appBar: AppBar(
-          title: Text(l10n.healthTitle),
-          actions: [
-            IconButton(
-              tooltip: l10n.connectRefresh,
-              onPressed: _busy ? null : _refreshAll,
-              icon: const Icon(Icons.refresh_rounded),
-            ),
-          ],
-          bottom: TabBar(
-            isScrollable: true,
-            tabAlignment: TabAlignment.start,
-            tabs: [
-              Tab(text: '${l10n.healthDuplicates} (${summary.duplicateGroupCount})'),
-              Tab(
-                text:
-                    '${l10n.healthMissingPosters} (${summary.missingPosterCount + summary.unmatchedMetadataCount})',
+        body: SafeArea(
+          bottom: false,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              FiraPageHeader(
+                leading: canPop
+                    ? IconButton(
+                        key: const Key('library_health_back_btn'),
+                        tooltip: l10n.playerBack,
+                        onPressed: () => Navigator.of(context).maybePop(),
+                        icon: const Icon(Icons.arrow_back_rounded),
+                      )
+                    : null,
+                title: l10n.healthTitle,
+                padding: EdgeInsets.fromLTRB(
+                  gutter,
+                  FiraSpacing.lg,
+                  gutter,
+                  FiraSpacing.sm,
+                ),
+                actions: [
+                  IconButton(
+                    key: const Key('library_health_refresh_btn'),
+                    tooltip: l10n.connectRefresh,
+                    onPressed: _busy ? null : _refreshAll,
+                    icon: const Icon(Icons.refresh_rounded),
+                  ),
+                ],
               ),
-              Tab(text: '${l10n.healthMissingFiles} (${summary.missingFileCount})'),
-              Tab(
-                key: const Key('health_tab_optical_disc'),
-                text: isZh
-                    ? '光盘 / BDMV (${opticalItems.length})'
-                    : 'Optical / BDMV (${opticalItems.length})',
+              Padding(
+                padding: EdgeInsets.symmetric(horizontal: gutter),
+                child: TabBar(
+                  isScrollable: true,
+                  tabAlignment: TabAlignment.start,
+                  dividerColor: colors.hairlineBorder,
+                  tabs: [
+                    Tab(
+                      text:
+                          '${l10n.healthDuplicates} (${summary.duplicateGroupCount})',
+                    ),
+                    Tab(
+                      text:
+                          '${l10n.healthMissingPosters} (${summary.missingPosterCount + summary.unmatchedMetadataCount})',
+                    ),
+                    Tab(
+                      text:
+                          '${l10n.healthMissingFiles} (${summary.missingFileCount})',
+                    ),
+                    Tab(
+                      key: const Key('health_tab_optical_disc'),
+                      text: isZh
+                          ? '光盘 / BDMV (${opticalItems.length})'
+                          : 'Optical / BDMV (${opticalItems.length})',
+                    ),
+                  ],
+                ),
+              ),
+              Padding(
+                padding: EdgeInsets.fromLTRB(
+                  gutter,
+                  FiraSpacing.md,
+                  gutter,
+                  FiraSpacing.sm,
+                ),
+                child: Wrap(
+                  spacing: FiraSpacing.sm,
+                  runSpacing: FiraSpacing.sm,
+                  children: [
+                    FiraMetaTag(
+                      label:
+                          '${l10n.healthDuplicates}: ${summary.duplicateGroupCount}',
+                    ),
+                    FiraMetaTag(
+                      label:
+                          '${l10n.healthMissingPosters}: ${summary.missingPosterCount}',
+                    ),
+                    FiraMetaTag(
+                      label:
+                          '${l10n.healthUnmatched}: ${summary.unmatchedMetadataCount}',
+                    ),
+                    FiraMetaTag(
+                      label:
+                          '${l10n.healthMissingFiles}: ${summary.missingFileCount}',
+                      tone: summary.missingFileCount > 0
+                          ? FiraMetaTagTone.danger
+                          : FiraMetaTagTone.neutral,
+                    ),
+                    FiraMetaTag(
+                      label: isZh
+                          ? '蓝光 / 光盘: ${opticalItems.length}'
+                          : 'Optical / BDMV: ${opticalItems.length}',
+                    ),
+                  ],
+                ),
+              ),
+              Divider(height: 1, color: colors.hairlineBorder),
+              Expanded(
+                child: TabBarView(
+                  children: [
+                    _buildDuplicatesTab(l10n, colors),
+                    _buildMetadataTab(l10n, colors),
+                    _buildMissingFilesTab(l10n, colors),
+                    _buildOpticalDiscTab(colors, isZh, opticalItems),
+                  ],
+                ),
               ),
             ],
           ),
-        ),
-        body: Column(
-          children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(
-                FiraSpacing.lg,
-                FiraSpacing.md,
-                FiraSpacing.lg,
-                FiraSpacing.sm,
-              ),
-              child: Wrap(
-                spacing: FiraSpacing.sm,
-                runSpacing: FiraSpacing.sm,
-                children: [
-                  FiraMetaTag(
-                    label: '${l10n.healthDuplicates}: ${summary.duplicateGroupCount}',
-                  ),
-                  FiraMetaTag(
-                    label: '${l10n.healthMissingPosters}: ${summary.missingPosterCount}',
-                  ),
-                  FiraMetaTag(
-                    label: '${l10n.healthUnmatched}: ${summary.unmatchedMetadataCount}',
-                  ),
-                  FiraMetaTag(
-                    label: '${l10n.healthMissingFiles}: ${summary.missingFileCount}',
-                    tone: summary.missingFileCount > 0
-                        ? FiraMetaTagTone.danger
-                        : FiraMetaTagTone.neutral,
-                  ),
-                  FiraMetaTag(
-                    label: isZh
-                        ? '蓝光 / 光盘: ${opticalItems.length}'
-                        : 'Optical / BDMV: ${opticalItems.length}',
-                  ),
-                ],
-              ),
-            ),
-            Divider(height: 1, color: colors.hairlineBorder),
-            Expanded(
-              child: TabBarView(
-                children: [
-                  _buildDuplicatesTab(l10n, colors),
-                  _buildMetadataTab(l10n, colors),
-                  _buildMissingFilesTab(l10n, colors),
-                  _buildOpticalDiscTab(colors, isZh, opticalItems),
-                ],
-              ),
-            ),
-          ],
         ),
       ),
     );

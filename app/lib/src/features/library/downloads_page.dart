@@ -8,6 +8,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../bridge/fira_core_service.dart';
 import '../../bridge/fira_library_bridge_ext.dart';
 import '../../l10n/generated/app_localizations.dart';
+import '../../layout/adaptive_layout.dart';
 import '../../theme/theme.dart';
 import '../../widgets/fira_mascot.dart';
 import '../player/video_player_page.dart';
@@ -212,6 +213,10 @@ class _DownloadsPageState extends ConsumerState<DownloadsPage> {
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
     final colors = context.firaColors;
+    final adaptive = FiraAdaptiveInfo.of(context);
+    final gutter = adaptive.horizontalGutter;
+    final canPop = Navigator.of(context).canPop();
+    final bottomPad = MediaQuery.paddingOf(context).bottom + FiraSpacing.lg;
     final listAsync = ref.watch(offlineDownloadsProvider);
     final storage =
         ref.watch(offlineStorageProvider).asData?.value ??
@@ -233,21 +238,44 @@ class _DownloadsPageState extends ConsumerState<DownloadsPage> {
         : 0.0;
 
     return Scaffold(
-      appBar: AppBar(
-        title: Text(l10n.offlineTitle),
-        actions: [
-          IconButton(
-            tooltip: l10n.connectRefresh,
-            onPressed: _refresh,
-            icon: const Icon(Icons.refresh_rounded),
-          ),
-        ],
-      ),
-      body: Column(
-        children: [
-          Padding(
-            padding: const EdgeInsets.all(FiraSpacing.lg),
-            child: FiraSurfaceCard(
+      body: SafeArea(
+        bottom: false,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            FiraPageHeader(
+              leading: canPop
+                  ? IconButton(
+                      key: const Key('downloads_back_btn'),
+                      tooltip: l10n.playerBack,
+                      onPressed: () => Navigator.of(context).maybePop(),
+                      icon: const Icon(Icons.arrow_back_rounded),
+                    )
+                  : null,
+              title: l10n.offlineTitle,
+              padding: EdgeInsets.fromLTRB(
+                gutter,
+                FiraSpacing.lg,
+                gutter,
+                FiraSpacing.sm,
+              ),
+              actions: [
+                IconButton(
+                  key: const Key('downloads_refresh_btn'),
+                  tooltip: l10n.connectRefresh,
+                  onPressed: _refresh,
+                  icon: const Icon(Icons.refresh_rounded),
+                ),
+              ],
+            ),
+            Padding(
+              padding: EdgeInsets.fromLTRB(
+                gutter,
+                FiraSpacing.sm,
+                gutter,
+                FiraSpacing.md,
+              ),
+              child: FiraSurfaceCard(
               padding: const EdgeInsets.all(FiraSpacing.md),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -524,10 +552,10 @@ class _DownloadsPageState extends ConsumerState<DownloadsPage> {
             ),
           ),
           Padding(
-            padding: const EdgeInsets.fromLTRB(
-              FiraSpacing.lg,
+            padding: EdgeInsets.fromLTRB(
+              gutter,
               0,
-              FiraSpacing.lg,
+              gutter,
               FiraSpacing.sm,
             ),
             child: Align(
@@ -581,11 +609,11 @@ class _DownloadsPageState extends ConsumerState<DownloadsPage> {
                         key: ValueKey(
                           'dl_list_${_filter.name}_${items.length}',
                         ),
-                        padding: const EdgeInsets.fromLTRB(
-                          FiraSpacing.lg,
+                        padding: EdgeInsets.fromLTRB(
+                          gutter,
                           0,
-                          FiraSpacing.lg,
-                          FiraSpacing.lg,
+                          gutter,
+                          bottomPad,
                         ),
                         itemCount: items.length,
                         separatorBuilder: (_, _) =>
@@ -803,6 +831,7 @@ class _DownloadsPageState extends ConsumerState<DownloadsPage> {
             ),
           ),
         ],
+      ),
       ),
     );
   }

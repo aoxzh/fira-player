@@ -15,6 +15,7 @@ import '../../l10n/generated/app_localizations.dart';
 import '../../layout/adaptive_layout.dart';
 import '../../theme/theme.dart';
 import '../player/video_player_page.dart';
+import 'direct_item_detail_widgets.dart';
 
 class DirectItemDetailPage extends ConsumerStatefulWidget {
   const DirectItemDetailPage({
@@ -415,28 +416,38 @@ class _DirectItemDetailPageState extends ConsumerState<DirectItemDetailPage> {
             icon: const Icon(Icons.replay_rounded, size: 18),
             label: Text(_l10n.mediaActionStartOver),
           ),
-        FiraGlassSurface(
-          tier: FiraGlassTier.pill,
-          child: IconButton(
-            key: const Key('direct_detail_watched_btn'),
-            tooltip: _isWatched ? _l10n.mediaActionMarkUnwatched : _l10n.mediaActionMarkWatched,
-            onPressed: _togglingWatched ? null : _toggleWatched,
-            icon: Icon(
-              _isWatched ? Icons.check_circle_rounded : Icons.check_circle_outline_rounded,
-              color: _isWatched ? colors.success : colors.onSurface,
+        IconButton.outlined(
+          key: const Key('direct_detail_watched_btn'),
+          style: IconButton.styleFrom(
+            backgroundColor: colors.surfaceVariant,
+            side: BorderSide(color: colors.hairlineBorder),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(FiraRadius.control),
             ),
+            fixedSize: const Size(FiraSizes.buttonHeight, FiraSizes.buttonHeight),
+          ),
+          tooltip: _isWatched ? _l10n.mediaActionMarkUnwatched : _l10n.mediaActionMarkWatched,
+          onPressed: _togglingWatched ? null : _toggleWatched,
+          icon: Icon(
+            _isWatched ? Icons.check_circle_rounded : Icons.check_circle_outline_rounded,
+            color: _isWatched ? colors.success : colors.onSurface,
           ),
         ),
-        FiraGlassSurface(
-          tier: FiraGlassTier.pill,
-          child: IconButton(
-            key: const Key('direct_detail_favorite_btn'),
-            tooltip: _isFavorite ? _l10n.directRemoveFavorite : _l10n.mediaActionAddToFavorites,
-            onPressed: _togglingFavorite ? null : _toggleFavorite,
-            icon: Icon(
-              _isFavorite ? Icons.favorite_rounded : Icons.favorite_border_rounded,
-              color: _isFavorite ? colors.accent : colors.onSurface,
+        IconButton.outlined(
+          key: const Key('direct_detail_favorite_btn'),
+          style: IconButton.styleFrom(
+            backgroundColor: colors.surfaceVariant,
+            side: BorderSide(color: colors.hairlineBorder),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(FiraRadius.control),
             ),
+            fixedSize: const Size(FiraSizes.buttonHeight, FiraSizes.buttonHeight),
+          ),
+          tooltip: _isFavorite ? _l10n.directRemoveFavorite : _l10n.mediaActionAddToFavorites,
+          onPressed: _togglingFavorite ? null : _toggleFavorite,
+          icon: Icon(
+            _isFavorite ? Icons.favorite_rounded : Icons.favorite_border_rounded,
+            color: _isFavorite ? colors.accent : colors.onSurface,
           ),
         ),
       ],
@@ -465,7 +476,7 @@ class _DirectItemDetailPageState extends ConsumerState<DirectItemDetailPage> {
                     colors: [colors.surfaceVariant, colors.surfaceElevated],
                   ),
                 ),
-                child: _detailNetImg(_posterUrl, placeholder),
+                child: directDetailNetImg(_posterUrl, placeholder),
               ),
               if (_positionMs > 0 && _runtimeMs > 0 && !_isWatched)
                 Positioned(
@@ -583,7 +594,7 @@ class _DirectItemDetailPageState extends ConsumerState<DirectItemDetailPage> {
           const SizedBox(height: FiraSpacing.sm),
           if (activeSeason != null)
             for (final ep in activeSeason.episodes)
-              _DirectEpisodeCard(
+              DirectEpisodeCard(
                 episode: ep,
                 episodeCode: _episodeCode(ep),
                 runtimeLabel: _formatRuntime(ep.runtimeMs),
@@ -602,7 +613,7 @@ class _DirectItemDetailPageState extends ConsumerState<DirectItemDetailPage> {
               scrollDirection: Axis.horizontal,
               itemCount: detail.castAndCrew.length,
               separatorBuilder: (_, _) => const SizedBox(width: FiraSpacing.md),
-              itemBuilder: (_, idx) => _DirectPersonTile(person: detail.castAndCrew[idx]),
+              itemBuilder: (_, idx) => DirectPersonTile(person: detail.castAndCrew[idx]),
             ),
           ),
           const SizedBox(height: FiraSpacing.lg),
@@ -654,7 +665,7 @@ class _DirectItemDetailPageState extends ConsumerState<DirectItemDetailPage> {
         fit: StackFit.expand,
         children: [
           if (_backdropUrl?.isNotEmpty ?? false)
-            Opacity(opacity: 0.28, child: _detailNetImg(_backdropUrl, const SizedBox.shrink())),
+            Opacity(opacity: 0.28, child: directDetailNetImg(_backdropUrl, const SizedBox.shrink())),
           DecoratedBox(
             decoration: BoxDecoration(
               gradient: LinearGradient(
@@ -711,7 +722,7 @@ class _DirectItemDetailPageState extends ConsumerState<DirectItemDetailPage> {
         children: [
           Stack(
             children: [
-              SizedBox(height: 240, width: double.infinity, child: _detailNetImg(_backdropUrl, heroFallback)),
+              SizedBox(height: 240, width: double.infinity, child: directDetailNetImg(_backdropUrl, heroFallback)),
               Positioned.fill(
                 child: DecoratedBox(
                   decoration: BoxDecoration(
@@ -767,207 +778,69 @@ class _DirectItemDetailPageState extends ConsumerState<DirectItemDetailPage> {
   Widget build(BuildContext context) {
     final adaptive = FiraAdaptiveInfo.of(context);
     final gutter = adaptive.horizontalGutter;
+    final canPop = Navigator.of(context).canPop();
 
     return Scaffold(
-      appBar: AppBar(
-        title: Text(widget.source.name, maxLines: 1, overflow: TextOverflow.ellipsis),
-        actions: [
-          IconButton(
-            tooltip: _l10n.castRefresh,
-            onPressed: () => unawaited(_loadDetail()),
-            icon: const Icon(Icons.refresh_rounded),
-          ),
-        ],
-      ),
-      body: FiraTwoPane(
-        key: const Key('direct_detail_two_pane'),
-        proportion: 0.40,
-        minTwoPaneWidth: 840.0,
-        paneGap: FiraSpacing.lg,
-        padding: adaptive.shouldUseTwoPane
-            ? EdgeInsets.fromLTRB(gutter, FiraSpacing.md, gutter, FiraSpacing.lg)
-            : EdgeInsets.zero,
-        startPane: _buildLeftStickyPane(context),
-        endPane: RefreshIndicator(
-          onRefresh: () => _loadDetail(silent: true),
-          child: SingleChildScrollView(
-            key: const Key('direct_detail_right_pane'),
-            physics: const AlwaysScrollableScrollPhysics(),
-            padding: const EdgeInsets.only(bottom: FiraSpacing.xxl),
-            child: _buildRightContent(context),
-          ),
-        ),
-        compactBuilder: (context, _, _) => _buildCompactHero(context),
-      ),
-    );
-  }
-}
-
-Widget _detailNetImg(String? url, Widget fallback) =>
-    url != null && url.isNotEmpty
-    ? Image.network(url, fit: BoxFit.cover, errorBuilder: (_, _, _) => fallback)
-    : fallback;
-
-class _DirectEpisodeCard extends StatelessWidget {
-  const _DirectEpisodeCard({
-    required this.episode,
-    required this.episodeCode,
-    required this.runtimeLabel,
-    required this.onTap,
-    required this.onPlay,
-  });
-  final FiraDirectMediaItem episode;
-  final String episodeCode;
-  final String runtimeLabel;
-  final VoidCallback onTap;
-  final VoidCallback onPlay;
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = context.firaColors;
-    final tt = Theme.of(context).textTheme;
-    final progress = episode.progressFraction;
-    return FiraSurfaceCard(
-      key: Key('direct_episode_card_${episode.remoteId}'),
-      margin: const EdgeInsets.only(bottom: FiraSpacing.sm),
-      padding: const EdgeInsets.all(FiraSpacing.sm),
-      child: Material(
-        type: MaterialType.transparency,
-        child: InkWell(
-          borderRadius: BorderRadius.circular(FiraRadius.control),
-          onTap: onTap,
-          child: Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
+      body: SafeArea(
+        bottom: false,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            ClipRRect(
-              borderRadius: BorderRadius.circular(FiraRadius.sm),
-              child: SizedBox(
-                width: 136,
-                child: AspectRatio(
-                  aspectRatio: 16 / 9,
-                  child: Stack(
-                    fit: StackFit.expand,
-                    children: [
-                      DecoratedBox(
-                        decoration: BoxDecoration(color: colors.surfaceVariant),
-                        child: _detailNetImg(
-                          episode.backdropUrl ?? episode.posterUrl,
-                          Center(child: Icon(Icons.tv_rounded, color: colors.onSurfaceVariant)),
-                        ),
-                      ),
-                      if (episode.isWatched)
-                        Positioned(
-                          top: 4,
-                          right: 4,
-                          child: Container(
-                            padding: const EdgeInsets.all(2),
-                            decoration: BoxDecoration(
-                              color: FiraPalette.oledBackground.withValues(alpha: 0.78),
-                              shape: BoxShape.circle,
-                            ),
-                            child: Icon(Icons.check_rounded, size: 12, color: colors.onSurface),
-                          ),
-                        ),
-                      if (progress > 0.02 && !episode.isWatched)
-                        Positioned(
-                          left: 0,
-                          right: 0,
-                          bottom: 0,
-                          child: LinearProgressIndicator(
-                            value: progress,
-                            minHeight: 3,
-                            backgroundColor: colors.scrim,
-                            valueColor: AlwaysStoppedAnimation<Color>(colors.accent),
-                          ),
-                        ),
-                    ],
+            FiraPageHeader(
+              leading: canPop
+                  ? IconButton(
+                      key: const Key('direct_detail_back_btn'),
+                      tooltip: _l10n.playerBack,
+                      onPressed: () => Navigator.of(context).maybePop(),
+                      icon: const Icon(Icons.arrow_back_rounded),
+                    )
+                  : null,
+              title: widget.source.name,
+              subtitle: _l10n.sourcesScanModeDirect,
+              padding: EdgeInsets.fromLTRB(
+                gutter,
+                FiraSpacing.lg,
+                gutter,
+                FiraSpacing.sm,
+              ),
+              actions: [
+                IconButton(
+                  key: const Key('direct_detail_refresh_btn'),
+                  tooltip: _l10n.castRefresh,
+                  onPressed: () => unawaited(_loadDetail()),
+                  icon: const Icon(Icons.refresh_rounded),
+                ),
+              ],
+            ),
+            Expanded(
+              child: FiraTwoPane(
+                key: const Key('direct_detail_two_pane'),
+                proportion: 0.40,
+                minTwoPaneWidth: 840.0,
+                paneGap: FiraSpacing.lg,
+                padding: adaptive.shouldUseTwoPane
+                    ? EdgeInsets.fromLTRB(
+                        gutter,
+                        FiraSpacing.md,
+                        gutter,
+                        FiraSpacing.lg,
+                      )
+                    : EdgeInsets.zero,
+                startPane: _buildLeftStickyPane(context),
+                endPane: RefreshIndicator(
+                  onRefresh: () => _loadDetail(silent: true),
+                  child: SingleChildScrollView(
+                    key: const Key('direct_detail_right_pane'),
+                    physics: const AlwaysScrollableScrollPhysics(),
+                    padding: const EdgeInsets.only(bottom: FiraSpacing.xxl),
+                    child: _buildRightContent(context),
                   ),
                 ),
+                compactBuilder: (context, _, _) => _buildCompactHero(context),
               ),
-            ),
-            const SizedBox(width: FiraSpacing.md),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      if (episodeCode.isNotEmpty) ...[
-                        FiraMetaTag(label: episodeCode),
-                        const SizedBox(width: FiraSpacing.xs + 2),
-                      ],
-                      if (runtimeLabel.isNotEmpty)
-                        Text(runtimeLabel, style: tt.labelSmall?.copyWith(color: colors.onSurfaceVariant)),
-                    ],
-                  ),
-                  const SizedBox(height: 4),
-                  Text(episode.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: tt.titleSmall?.copyWith(fontWeight: FontWeight.w600)),
-                  if (episode.overview?.trim().isNotEmpty ?? false)
-                    Padding(
-                      padding: const EdgeInsets.only(top: 2),
-                      child: Text(
-                        episode.overview!.trim(),
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: tt.bodySmall?.copyWith(color: colors.onSurfaceVariant),
-                      ),
-                    ),
-                ],
-              ),
-            ),
-            IconButton(
-              key: Key('direct_episode_play_${episode.remoteId}'),
-              tooltip: AppLocalizations.of(context).directPlayEpisodeTooltip,
-              onPressed: onPlay,
-              icon: const Icon(Icons.play_circle_filled_rounded, size: 30),
             ),
           ],
         ),
-        ),
-      ),
-    );
-  }
-}
-
-class _DirectPersonTile extends StatelessWidget {
-  const _DirectPersonTile({required this.person});
-  final FiraDirectPerson person;
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = context.firaColors;
-    final tt = Theme.of(context).textTheme;
-    final initials = person.name.trim().isNotEmpty ? person.name.trim().substring(0, 1).toUpperCase() : '?';
-    return SizedBox(
-      width: 78,
-      child: Column(
-        children: [
-          ClipOval(
-            child: SizedBox(
-              width: 58,
-              height: 58,
-              child: _detailNetImg(
-                person.imageUrl,
-                DecoratedBox(
-                  decoration: BoxDecoration(color: colors.surfaceVariant),
-                  child: Center(
-                    child: Text(initials, style: TextStyle(fontWeight: FontWeight.w700, color: colors.onSurfaceVariant)),
-                  ),
-                ),
-              ),
-            ),
-          ),
-          const SizedBox(height: 6),
-          Text(person.name, maxLines: 1, overflow: TextOverflow.ellipsis, textAlign: TextAlign.center, style: tt.labelSmall?.copyWith(fontWeight: FontWeight.w700)),
-          if (person.role?.trim().isNotEmpty ?? false)
-            Text(
-              person.role!,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              textAlign: TextAlign.center,
-              style: tt.labelSmall?.copyWith(fontSize: 10, color: colors.onSurfaceVariant),
-            ),
-        ],
       ),
     );
   }

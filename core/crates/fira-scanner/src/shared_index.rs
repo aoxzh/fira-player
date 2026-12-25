@@ -123,7 +123,7 @@ pub fn decode_shard(compressed: &[u8]) -> Result<Option<(ShardHeader, Vec<ShardE
                     target: "fira_scanner::shared_index",
                     dir = %header.dir,
                     parsed = entries.len(),
-                    error = %err,
+                    error = %fira_vfs::redact_url_credentials(&err.to_string()),
                     "truncated or corrupt shard tail; keeping decoded entries"
                 );
                 break;
@@ -183,7 +183,7 @@ pub async fn read_shard(
             tracing::debug!(
                 target: "fira_scanner::shared_index",
                 path = %path.as_str(),
-                error = %err,
+                error = %fira_vfs::redact_url_credentials(&err.to_string()),
                 "failed to read shared index shard"
             );
             return Ok(None);
@@ -196,7 +196,7 @@ pub async fn read_shard(
             tracing::warn!(
                 target: "fira_scanner::shared_index",
                 path = %path.as_str(),
-                error = %err,
+                error = %fira_vfs::redact_url_credentials(&err.to_string()),
                 "ignoring corrupt shared index shard"
             );
             Ok(None)

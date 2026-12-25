@@ -341,7 +341,12 @@ where
                     return Err(err);
                 }
                 had_dir_errors = true;
-                tracing::warn!(target: "fira_scanner", dir = %dir.as_str(), error = %err, "list_dir failed");
+                tracing::warn!(
+                    target: "fira_scanner",
+                    dir = %dir.as_str(),
+                    error = %fira_vfs::redact_url_credentials(&err.to_string()),
+                    "list_dir failed"
+                );
                 continue;
             }
         };
@@ -881,7 +886,7 @@ where
                                         tracing::debug!(
                                             target: "fira_scanner",
                                             path = %video.path.as_str(),
-                                            error = %err,
+                                            error = %fira_vfs::redact_url_credentials(&err.to_string()),
                                             "media probe failed, continuing with filename metadata"
                                         );
                                         None
@@ -964,7 +969,7 @@ where
                 tracing::warn!(
                     target: "fira_scanner::shared_index",
                     dir = %dir.as_str(),
-                    error = %err,
+                    error = %fira_vfs::redact_url_credentials(&err.to_string()),
                     "failed to write shared index shard; continuing scan"
                 );
             }
@@ -2015,5 +2020,15 @@ mod tests {
             && e.parsed.season == Some(1)));
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn scanner_log_redaction_strips_credentials_and_tokens() {
+        let raw_err = "webdav: error sending request for url (https://admin:hunter2@nas.local/movies?token=jwt_secret&page=1): timed out";
+        let sanitized = fira_vfs::redact_url_credentials(raw_err);
+        assert!(!sanitized.contains("admin"));
+        assert!(!sanitized.contains("hunter2"));
+        assert!(!sanitized.contains("jwt_secret"));
+        assert!(sanitized.contains("https://[REDACTED]@nas.local/movies?token=[REDACTED]&page=1"));
     }
 }

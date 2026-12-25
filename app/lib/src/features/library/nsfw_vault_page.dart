@@ -523,13 +523,9 @@ class _NsfwVaultPageState extends ConsumerState<NsfwVaultPage>
     ];
 
     final nl = NsfwL10n.of(context);
-    final listBottomPadding =
-        ((widget.embeddedInShell && adaptive.isCompact)
-            ? FiraSizes.floatingNavHeight +
-                FiraSizes.floatingNavMargin * 2 +
-                FiraSpacing.lg
-            : FiraSpacing.xxxl) +
-        MediaQuery.paddingOf(context).bottom;
+    final listBottomPadding = widget.embeddedInShell
+        ? adaptive.shellBottomClearanceFor(context)
+        : FiraSpacing.xxxl + MediaQuery.paddingOf(context).bottom;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,

@@ -16,6 +16,7 @@ import '../../l10n/generated/app_localizations.dart';
 import '../../layout/adaptive_layout.dart';
 import '../../theme/theme.dart';
 import 'direct_item_detail_page.dart';
+import 'direct_server_browser_widgets.dart';
 
 /// Computes responsive poster grid column count from [FiraAdaptiveInfo].
 int directBrowseColumnCount(FiraAdaptiveInfo adaptive, double availableWidth) {
@@ -321,7 +322,7 @@ class _DirectServerBrowserPageState
         scrollDirection: Axis.horizontal,
         padding: EdgeInsets.symmetric(horizontal: gutter),
         children: [
-          _DirectTabPill(
+          DirectTabPill(
             key: const Key('direct_tab_home'),
             label: _l10n.navHome,
             icon: Icons.home_rounded,
@@ -340,7 +341,7 @@ class _DirectServerBrowserPageState
             for (final lib in _libraries)
               Padding(
                 padding: const EdgeInsets.only(right: FiraSpacing.sm),
-                child: _DirectTabPill(
+                child: DirectTabPill(
                   key: Key('direct_tab_lib_${lib.libraryId}'),
                   label: lib.name,
                   icon: _libraryIcon(lib.collectionType),
@@ -397,7 +398,7 @@ class _DirectServerBrowserPageState
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        _DirectShelfHeader(key: headerKey, title: title, icon: icon, gutter: gutter),
+        DirectShelfHeader(key: headerKey, title: title, icon: icon, gutter: gutter),
         SizedBox(
           height: 214,
           child: ListView.separated(
@@ -405,7 +406,7 @@ class _DirectServerBrowserPageState
             padding: EdgeInsets.symmetric(horizontal: gutter),
             itemCount: items.length,
             separatorBuilder: (_, _) => const SizedBox(width: FiraSpacing.md),
-            itemBuilder: (_, idx) => _DirectWideCard(
+            itemBuilder: (_, idx) => DirectWideCard(
               item: items[idx],
               width: adaptive.isCompact ? 256 : 292,
               onTap: () => _openItemDetail(items[idx]),
@@ -420,7 +421,7 @@ class _DirectServerBrowserPageState
   Widget _buildHomeView(BuildContext context, FiraAdaptiveInfo adaptive) {
     final gutter = adaptive.horizontalGutter;
     final sections = _homeSections;
-    if (_loadingHome && sections == null) return _DirectHomeSkeleton(gutter: gutter);
+    if (_loadingHome && sections == null) return DirectHomeSkeleton(gutter: gutter);
 
     final hasAny =
         sections != null &&
@@ -477,7 +478,7 @@ class _DirectServerBrowserPageState
                 adaptive: adaptive,
               ),
             if (sections.recentlyAdded.isNotEmpty) ...[
-              _DirectShelfHeader(
+              DirectShelfHeader(
                 key: const Key('direct_shelf_recently_added'),
                 title: _l10n.homeRecentlyAdded,
                 icon: Icons.auto_awesome_rounded,
@@ -492,7 +493,7 @@ class _DirectServerBrowserPageState
                   separatorBuilder: (_, _) => const SizedBox(width: FiraSpacing.md),
                   itemBuilder: (_, idx) => SizedBox(
                     width: adaptive.isCompact ? 132 : 148,
-                    child: _DirectPosterCard(
+                    child: DirectPosterCard(
                       item: sections.recentlyAdded[idx],
                       onTap: () => _openItemDetail(sections.recentlyAdded[idx]),
                     ),
@@ -597,7 +598,7 @@ class _DirectServerBrowserPageState
                   padding: EdgeInsets.fromLTRB(gutter, FiraSpacing.xs, gutter, FiraSpacing.xxl),
                   gridDelegate: gridDelegate,
                   itemCount: cols * 2,
-                  itemBuilder: (_, _) => const _DirectPosterSkeleton(),
+                  itemBuilder: (_, _) => const DirectPosterSkeleton(),
                 );
               }
               if (_items.isEmpty) {
@@ -632,7 +633,7 @@ class _DirectServerBrowserPageState
                       padding: EdgeInsets.fromLTRB(gutter, FiraSpacing.xs, gutter, FiraSpacing.lg),
                       sliver: SliverGrid(
                         delegate: SliverChildBuilderDelegate(
-                          (_, idx) => _DirectPosterCard(item: _items[idx], onTap: () => _openItemDetail(_items[idx])),
+                          (_, idx) => DirectPosterCard(item: _items[idx], onTap: () => _openItemDetail(_items[idx])),
                           childCount: _items.length,
                         ),
                         gridDelegate: gridDelegate,
@@ -668,330 +669,50 @@ class _DirectServerBrowserPageState
   Widget build(BuildContext context) {
     final adaptive = FiraAdaptiveInfo.of(context);
     final gutter = adaptive.horizontalGutter;
+    final canPop = Navigator.of(context).canPop();
     return Scaffold(
-      appBar: AppBar(
-        title: Row(
+      body: SafeArea(
+        bottom: false,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Flexible(child: Text(widget.source.name, maxLines: 1, overflow: TextOverflow.ellipsis)),
-            const SizedBox(width: FiraSpacing.sm),
-            FiraMetaTag(label: _l10n.sourcesScanModeDirect),
-          ],
-        ),
-        actions: [
-          IconButton(
-            key: const Key('direct_browser_refresh_btn'),
-            tooltip: _l10n.castRefresh,
-            onPressed: () => unawaited(_refreshCurrent()),
-            icon: const Icon(Icons.refresh_rounded),
-          ),
-        ],
-      ),
-      body: Column(
-        children: [
-          _buildSearchBar(context, gutter),
-          _buildLibraryTabs(context, gutter),
-          if (_error != null) _buildErrorBanner(context, gutter),
-          Expanded(
-            child: (_isSearching || _selectedLibraryId != null)
-                ? _buildBrowseGridView(context, adaptive)
-                : _buildHomeView(context, adaptive),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-Widget _directNetImg(String? url, Widget fallback) =>
-    url != null && url.isNotEmpty
-    ? Image.network(url, fit: BoxFit.cover, errorBuilder: (_, _, _) => fallback)
-    : fallback;
-
-Widget _directProgressBar(FiraColors colors, double value, double height) =>
-    Positioned(
-      left: 0,
-      right: 0,
-      bottom: 0,
-      child: LinearProgressIndicator(
-        value: value,
-        minHeight: height,
-        backgroundColor: colors.scrim,
-        valueColor: AlwaysStoppedAnimation<Color>(colors.accent),
-      ),
-    );
-
-class _DirectTabPill extends StatelessWidget {
-  const _DirectTabPill({
-    super.key,
-    required this.label,
-    required this.icon,
-    required this.selected,
-    required this.onTap,
-    this.count,
-  });
-
-  final String label;
-  final IconData icon;
-  final bool selected;
-  final VoidCallback onTap;
-  final int? count;
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = context.firaColors;
-    final tt = Theme.of(context).textTheme;
-    return Material(
-      type: MaterialType.transparency,
-      child: InkWell(
-        borderRadius: BorderRadius.circular(FiraRadius.control),
-        onTap: onTap,
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: FiraSpacing.md, vertical: FiraSpacing.xs + 2),
-          decoration: BoxDecoration(
-            color: selected ? colors.accentSoft : colors.surfaceElevated,
-            borderRadius: BorderRadius.circular(FiraRadius.control),
-            border: Border.all(
-              color: selected ? colors.accent.withValues(alpha: 0.45) : colors.hairlineBorder,
-              width: 1,
-            ),
-          ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(icon, size: 16, color: selected ? colors.accent : colors.onSurfaceVariant),
-              const SizedBox(width: 6),
-              Text(
-                label,
-                style: tt.labelLarge?.copyWith(
-                  fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
-                  color: selected ? colors.onSurface : colors.onSurfaceVariant,
-                ),
+            FiraPageHeader(
+              leading: canPop
+                  ? IconButton(
+                      key: const Key('direct_browser_back_btn'),
+                      tooltip: _l10n.playerBack,
+                      onPressed: () => Navigator.of(context).maybePop(),
+                      icon: const Icon(Icons.arrow_back_rounded),
+                    )
+                  : null,
+              title: widget.source.name,
+              subtitle: _l10n.sourcesScanModeDirect,
+              padding: EdgeInsets.fromLTRB(
+                gutter,
+                FiraSpacing.lg,
+                gutter,
+                FiraSpacing.xs,
               ),
-              if (count != null && count! > 0) ...[
-                const SizedBox(width: 6),
-                Text(
-                  '$count',
-                  style: tt.labelSmall?.copyWith(
-                    color: selected ? colors.accent : colors.onSurfaceVariant,
-                    fontWeight: FontWeight.w600,
-                    fontFeatures: const [FontFeature.tabularFigures()],
-                  ),
+              actions: [
+                IconButton(
+                  key: const Key('direct_browser_refresh_btn'),
+                  tooltip: _l10n.castRefresh,
+                  onPressed: () => unawaited(_refreshCurrent()),
+                  icon: const Icon(Icons.refresh_rounded),
                 ),
               ],
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _DirectShelfHeader extends StatelessWidget {
-  const _DirectShelfHeader({super.key, required this.title, required this.icon, required this.gutter});
-  final String title;
-  final IconData icon;
-  final double gutter;
-
-  @override
-  Widget build(BuildContext context) => Padding(
-    padding: EdgeInsets.fromLTRB(gutter, 0, gutter, FiraSpacing.sm),
-    child: FiraSectionHeader(title: title),
-  );
-}
-
-class _DirectWideCard extends StatelessWidget {
-  const _DirectWideCard({required this.item, required this.width, required this.onTap});
-  final FiraDirectMediaItem item;
-  final double width;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = context.firaColors;
-    final tt = Theme.of(context).textTheme;
-    final progress = item.progressFraction;
-    final sub = item.seriesName?.isNotEmpty ?? false
-        ? [
-            item.seriesName!,
-            if (item.seasonNo != null && item.episodeNo != null)
-              'S${item.seasonNo!.toString().padLeft(2, '0')}E${item.episodeNo!.toString().padLeft(2, '0')}',
-          ].join(' · ')
-        : (item.subtitle ?? (item.year != null ? '${item.year}' : ''));
-
-    return SizedBox(
-      width: width,
-      child: InkWell(
-        key: Key('direct_item_${item.remoteId}'),
-        borderRadius: BorderRadius.circular(FiraRadius.stillCard),
-        onTap: onTap,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            ClipRRect(
-              borderRadius: BorderRadius.circular(FiraRadius.stillCard),
-              child: AspectRatio(
-                aspectRatio: 16 / 9,
-                child: Stack(
-                  fit: StackFit.expand,
-                  children: [
-                    DecoratedBox(
-                      decoration: BoxDecoration(color: colors.surfaceVariant),
-                      child: _directNetImg(
-                        item.backdropUrl ?? item.posterUrl,
-                        Center(child: Icon(Icons.movie_outlined, color: colors.onSurfaceVariant)),
-                      ),
-                    ),
-                    if (item.hdrBadge != null || item.resolutionBadge != null)
-                      Positioned(
-                        top: 6,
-                        right: 6,
-                        child: FiraMetaTag(
-                          label: item.hdrBadge ?? item.resolutionBadge!,
-                        ),
-                      ),
-                    if (progress > 0.01) _directProgressBar(colors, progress, 4),
-                  ],
-                ),
-              ),
             ),
-            const SizedBox(height: 6),
-            Text(item.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: tt.bodyMedium?.copyWith(fontWeight: FontWeight.w700)),
-            if (sub.isNotEmpty)
-              Text(sub, maxLines: 1, overflow: TextOverflow.ellipsis, style: tt.labelSmall?.copyWith(color: colors.onSurfaceVariant)),
+            _buildSearchBar(context, gutter),
+            _buildLibraryTabs(context, gutter),
+            if (_error != null) _buildErrorBanner(context, gutter),
+            Expanded(
+              child: (_isSearching || _selectedLibraryId != null)
+                  ? _buildBrowseGridView(context, adaptive)
+                  : _buildHomeView(context, adaptive),
+            ),
           ],
         ),
       ),
-    );
-  }
-}
-
-class _DirectPosterCard extends StatelessWidget {
-  const _DirectPosterCard({required this.item, required this.onTap});
-  final FiraDirectMediaItem item;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = context.firaColors;
-    final tt = Theme.of(context).textTheme;
-    final badge = item.hdrBadge ?? item.resolutionBadge;
-
-    return InkWell(
-      key: Key('direct_item_${item.remoteId}'),
-      borderRadius: BorderRadius.circular(FiraRadius.posterGrid),
-      onTap: onTap,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Expanded(
-            child: ClipRRect(
-              borderRadius: BorderRadius.circular(FiraRadius.posterGrid),
-              child: Stack(
-                fit: StackFit.expand,
-                children: [
-                  DecoratedBox(
-                    decoration: BoxDecoration(
-                      gradient: LinearGradient(
-                        begin: Alignment.topLeft,
-                        end: Alignment.bottomRight,
-                        colors: [colors.surfaceVariant, colors.surfaceElevated],
-                      ),
-                    ),
-                    child: _directNetImg(
-                      item.posterUrl,
-                      Center(child: Icon(Icons.movie_creation_outlined, color: colors.onSurfaceVariant)),
-                    ),
-                  ),
-                  if (item.isWatched)
-                    Positioned(
-                      top: 6,
-                      left: 6,
-                      child: Container(
-                        padding: const EdgeInsets.all(3),
-                        decoration: BoxDecoration(
-                          color: FiraPalette.oledBackground.withValues(alpha: 0.78),
-                          shape: BoxShape.circle,
-                        ),
-                        child: Icon(Icons.check_rounded, size: 12, color: colors.onSurface),
-                      ),
-                    ),
-                  if (badge != null)
-                    Positioned(
-                      top: 6,
-                      right: 6,
-                      child: FiraMetaTag(label: badge),
-                    ),
-                  if (item.progressFraction > 0.02 && !item.isWatched)
-                    _directProgressBar(colors, item.progressFraction, 3),
-                ],
-              ),
-            ),
-          ),
-          const SizedBox(height: 6),
-          Text(item.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: tt.bodySmall?.copyWith(fontWeight: FontWeight.w700)),
-          Text(
-            [if (item.year != null) '${item.year}', if ((item.rating ?? 0) > 0) '★ ${item.rating!.toStringAsFixed(1)}'].join(' · '),
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: tt.labelSmall?.copyWith(color: colors.onSurfaceVariant),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _DirectHomeSkeleton extends StatelessWidget {
-  const _DirectHomeSkeleton({required this.gutter});
-  final double gutter;
-
-  @override
-  Widget build(BuildContext context) {
-    final c = context.firaColors.surfaceVariant.withValues(alpha: 0.7);
-    Widget box(double w, double h, double r) =>
-        Container(width: w, height: h, decoration: BoxDecoration(color: c, borderRadius: BorderRadius.circular(r)));
-    Widget row(int n, double w, double h, double r) => SizedBox(
-      height: h,
-      child: ListView.separated(
-        scrollDirection: Axis.horizontal,
-        itemCount: n,
-        separatorBuilder: (_, _) => const SizedBox(width: FiraSpacing.md),
-        itemBuilder: (_, _) => box(w, h, r),
-      ),
-    );
-    return ListView(
-      padding: EdgeInsets.all(gutter),
-      children: [
-        Align(alignment: Alignment.centerLeft, child: box(160, 18, FiraRadius.xs)),
-        const SizedBox(height: FiraSpacing.sm),
-        row(3, 248, 150, FiraRadius.stillCard),
-        const SizedBox(height: FiraSpacing.xl),
-        Align(alignment: Alignment.centerLeft, child: box(140, 18, FiraRadius.xs)),
-        const SizedBox(height: FiraSpacing.sm),
-        row(5, 132, 200, FiraRadius.posterGrid),
-      ],
-    );
-  }
-}
-
-class _DirectPosterSkeleton extends StatelessWidget {
-  const _DirectPosterSkeleton();
-
-  @override
-  Widget build(BuildContext context) {
-    final c = context.firaColors.surfaceVariant;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Expanded(
-          child: DecoratedBox(
-            decoration: BoxDecoration(color: c.withValues(alpha: 0.7), borderRadius: BorderRadius.circular(FiraRadius.posterGrid)),
-            child: const SizedBox.expand(),
-          ),
-        ),
-        const SizedBox(height: 6),
-        Container(height: 12, width: 96, decoration: BoxDecoration(color: c.withValues(alpha: 0.6), borderRadius: BorderRadius.circular(FiraRadius.xs))),
-      ],
     );
   }
 }

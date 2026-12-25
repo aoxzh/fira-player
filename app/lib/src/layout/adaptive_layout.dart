@@ -174,10 +174,12 @@ class FiraAdaptiveInfo {
   };
 
   /// 顶层 Shell 页面底部统一留白（不含系统底部安全区）：
-  /// - Compact 手机模式预留悬浮底栏高度 + 呼吸留白；
+  /// - Compact 手机模式预留悬浮底栏高度 + 双倍外边距 + 呼吸留白；
   /// - Medium / Desktop 模式使用标准 `FiraSpacing.xxl`。
   double get shellBottomClearance => isCompact
-      ? FiraSizes.floatingNavHeight + FiraSpacing.xl + FiraSpacing.md
+      ? FiraSizes.floatingNavHeight +
+            FiraSizes.floatingNavMargin * 2 +
+            FiraSpacing.lg
       : FiraSpacing.xxl;
 
   /// 顶层 Shell 页面底部统一清障距离（含 `MediaQuery.paddingOf(context).bottom`）。
