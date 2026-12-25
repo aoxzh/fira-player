@@ -121,6 +121,21 @@ pub struct IngestStats {
     pub removed: u64,
 }
 
+/// 删除媒体源后的级联清理报告（供核心层同步释放缓存、离线任务与孤立凭据）。
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct DeletedSourceReport {
+    /// 是否实际删除了源记录。
+    pub source_deleted: bool,
+    /// 本次被清理的媒体文件数量。
+    pub removed_files: u64,
+    /// 本次因无剩余关联文件而被彻底移除的影视条目 ID（含电影、单集、剧集与其他）。
+    pub removed_item_ids: Vec<MediaItemId>,
+    /// 本次移除的离线缓存本地文件路径列表（用于清理磁盘残留 `.part` / 视频文件）。
+    pub removed_offline_paths: Vec<(MediaItemId, String)>,
+    /// 若该源持有独立凭据且无其他剩余媒体源引用，则返回待清理的凭据引用键。
+    pub orphan_credential_ref: Option<String>,
+}
+
 impl Library {
     /// 新增媒体源并返回自增 [`SourceId`]。
     pub async fn add_source(&self, mut config: SourceConfig) -> Result<SourceId> {
@@ -401,12 +416,252 @@ impl Library {
         .await
     }
 
-    /// 删除媒体源（级联删除其关联文件）。
+    /// 删除媒体源并原子事务级联清理其独占的影视条目、父剧集、FTS5 索引、进度、跳过区间、片单关联、演职员/类型与离线任务。
+    ///
+    /// 若某部影片或剧集同时存在来自其他媒体源的文件版本（多版本聚合），则仅解绑已删源的文件并保留条目及其元数据和观影进度。
     pub async fn delete_source(&self, id: SourceId) -> Result<()> {
+        self.delete_source_and_report(id).await.map(|_| ())
+    }
+
+    /// 删除媒体源并返回详细的级联清理报告（供 `FiraCore` 同步释放缓存、取消离线任务与清理孤立凭据）。
+    pub async fn delete_source_and_report(&self, id: SourceId) -> Result<DeletedSourceReport> {
         self.write(move |conn| {
-            conn.execute("DELETE FROM source WHERE id = ?1", params![id.0])
+            let tx = conn.transaction().db()?;
+            let mut report = DeletedSourceReport::default();
+
+            let credential_ref: Option<String> = tx
+                .query_row(
+                    "SELECT credential_ref FROM source WHERE id = ?1",
+                    params![id.0],
+                    |r| r.get(0),
+                )
+                .optional()
+                .db()?
+                .flatten();
+
+            let source_exists: bool = tx
+                .query_row(
+                    "SELECT 1 FROM source WHERE id = ?1",
+                    params![id.0],
+                    |_| Ok(()),
+                )
+                .optional()
+                .db()?
+                .is_some();
+
+            if !source_exists {
+                tx.commit().db()?;
+                return Ok(report);
+            }
+
+            // 1. 收集该源所有关联文件与受影响的影视条目（以及它们的父剧集 ID）。
+            let mut affected_items: HashSet<i64> = HashSet::new();
+            let mut affected_parents: HashSet<i64> = HashSet::new();
+            {
+                let mut stmt = tx
+                    .prepare(
+                        "SELECT DISTINCT mif.item_id, mi.parent_id
+                         FROM media_item_file mif
+                         INNER JOIN media_file mf ON mf.id = mif.file_id
+                         LEFT JOIN media_item mi ON mi.id = mif.item_id
+                         WHERE mf.source_id = ?1",
+                    )
+                    .db()?;
+                let rows = stmt
+                    .query_map(params![id.0], |r| {
+                        Ok((r.get::<_, i64>(0)?, r.get::<_, Option<i64>>(1)?))
+                    })
+                    .db()?;
+                for row in rows {
+                    let (item_id, parent_id) = row.db()?;
+                    affected_items.insert(item_id);
+                    if let Some(pid) = parent_id {
+                        affected_parents.insert(pid);
+                    }
+                }
+            }
+
+            // 2. 显式清理该源的关联映射、音视频流、文件与源记录（即使未启用 FK 也能保证彻底清理）。
+            tx.execute(
+                "DELETE FROM media_item_file
+                 WHERE file_id IN (SELECT id FROM media_file WHERE source_id = ?1)",
+                params![id.0],
+            )
+            .db()?;
+            tx.execute(
+                "DELETE FROM media_stream
+                 WHERE file_id IN (SELECT id FROM media_file WHERE source_id = ?1)",
+                params![id.0],
+            )
+            .db()?;
+            let removed_files = tx
+                .execute("DELETE FROM media_file WHERE source_id = ?1", params![id.0])
                 .db()?;
-            Ok(())
+            let deleted_sources = tx
+                .execute("DELETE FROM source WHERE id = ?1", params![id.0])
+                .db()?;
+            report.source_deleted = deleted_sources > 0;
+            report.removed_files = removed_files as u64;
+
+            if let Some(cred_ref) = credential_ref
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+            {
+                let still_used: i64 = tx
+                    .query_row(
+                        "SELECT COUNT(*) FROM source WHERE credential_ref = ?1",
+                        params![cred_ref],
+                        |r| r.get(0),
+                    )
+                    .db()?;
+                if still_used == 0 {
+                    report.orphan_credential_ref = Some(cred_ref);
+                }
+            }
+
+            // 3. 清理已无任何剩余文件与子项的受影响影视条目；对跨源多版本保留条目刷新画质徽章。
+            let mut deleted_item_ids: HashSet<i64> = HashSet::new();
+            let mut deleted_uids: HashSet<String> = HashSet::new();
+            let mut affected_person_ids: HashSet<i64> = HashSet::new();
+            let mut affected_genre_ids: HashSet<i64> = HashSet::new();
+
+            for item_id in affected_items {
+                let remaining_files: i64 = tx
+                    .query_row(
+                        "SELECT COUNT(*) FROM media_item_file WHERE item_id = ?1",
+                        params![item_id],
+                        |r| r.get(0),
+                    )
+                    .db()?;
+                let remaining_children: i64 = tx
+                    .query_row(
+                        "SELECT COUNT(*) FROM media_item WHERE parent_id = ?1",
+                        params![item_id],
+                        |r| r.get(0),
+                    )
+                    .db()?;
+
+                if remaining_files == 0 && remaining_children == 0 {
+                    purge_media_item_tx(
+                        &tx,
+                        item_id,
+                        &mut deleted_item_ids,
+                        &mut deleted_uids,
+                        &mut affected_parents,
+                        &mut affected_person_ids,
+                        &mut affected_genre_ids,
+                        &mut report.removed_offline_paths,
+                    )?;
+                } else if remaining_files > 0 {
+                    refresh_surviving_item_badges_tx(&tx, item_id)?;
+                }
+            }
+
+            // 4. 自底向上清理已无任何子集与直接文件的孤立父剧集/季条目。
+            let mut pending_parents: Vec<i64> = affected_parents.into_iter().collect();
+            let mut checked_parents: HashSet<i64> = HashSet::new();
+            while let Some(parent_id) = pending_parents.pop() {
+                if deleted_item_ids.contains(&parent_id) || !checked_parents.insert(parent_id) {
+                    continue;
+                }
+                let remaining_children: i64 = tx
+                    .query_row(
+                        "SELECT COUNT(*) FROM media_item WHERE parent_id = ?1",
+                        params![parent_id],
+                        |r| r.get(0),
+                    )
+                    .db()?;
+                let remaining_files: i64 = tx
+                    .query_row(
+                        "SELECT COUNT(*) FROM media_item_file WHERE item_id = ?1",
+                        params![parent_id],
+                        |r| r.get(0),
+                    )
+                    .db()?;
+                if remaining_children == 0 && remaining_files == 0 {
+                    let mut next_parents = HashSet::new();
+                    purge_media_item_tx(
+                        &tx,
+                        parent_id,
+                        &mut deleted_item_ids,
+                        &mut deleted_uids,
+                        &mut next_parents,
+                        &mut affected_person_ids,
+                        &mut affected_genre_ids,
+                        &mut report.removed_offline_paths,
+                    )?;
+                    for gp in next_parents {
+                        if !deleted_item_ids.contains(&gp) {
+                            checked_parents.remove(&gp);
+                            pending_parents.push(gp);
+                        }
+                    }
+                }
+            }
+
+            // 5. 清理所有被移除条目对应的按 UID 关联的非外键表（观影进度、分档案进度、片头片尾跳过区间）。
+            for uid in &deleted_uids {
+                let still_exists: i64 = tx
+                    .query_row(
+                        "SELECT COUNT(*) FROM media_item WHERE uid = ?1",
+                        params![uid],
+                        |r| r.get(0),
+                    )
+                    .db()?;
+                if still_exists == 0 {
+                    tx.execute(
+                        "DELETE FROM watch_progress WHERE item_uid = ?1",
+                        params![uid],
+                    )
+                    .db()?;
+                    tx.execute(
+                        "DELETE FROM profile_watch_progress WHERE media_uid = ?1",
+                        params![uid],
+                    )
+                    .db()?;
+                    tx.execute(
+                        "DELETE FROM intro_segment WHERE item_stable_id = ?1",
+                        params![uid],
+                    )
+                    .db()?;
+                }
+            }
+
+            // 6. 清理已无任何作品引用的孤立演职员与类型标签行。
+            for person_id in affected_person_ids {
+                let refs: i64 = tx
+                    .query_row(
+                        "SELECT COUNT(*) FROM media_credit WHERE person_id = ?1",
+                        params![person_id],
+                        |r| r.get(0),
+                    )
+                    .db()?;
+                if refs == 0 {
+                    tx.execute("DELETE FROM person WHERE id = ?1", params![person_id])
+                        .db()?;
+                }
+            }
+            for genre_id in affected_genre_ids {
+                let refs: i64 = tx
+                    .query_row(
+                        "SELECT COUNT(*) FROM media_genre WHERE genre_id = ?1",
+                        params![genre_id],
+                        |r| r.get(0),
+                    )
+                    .db()?;
+                if refs == 0 {
+                    tx.execute("DELETE FROM genre WHERE id = ?1", params![genre_id])
+                        .db()?;
+                }
+            }
+
+            let mut sorted_ids: Vec<MediaItemId> =
+                deleted_item_ids.into_iter().map(MediaItemId).collect();
+            sorted_ids.sort_by_key(|m| m.0);
+            report.removed_item_ids = sorted_ids;
+
+            tx.commit().db()?;
+            Ok(report)
         })
         .await
     }
@@ -445,15 +700,20 @@ impl Library {
             let tx = conn.transaction().db()?;
             let now = now_ms();
             let mut stats = IngestStats::default();
-            let source_is_nsfw: bool = tx
+            let source_row: Option<i32> = tx
                 .query_row(
                     "SELECT COALESCE(is_nsfw, 0) FROM source WHERE id = ?1",
                     params![source_id.0],
-                    |r| r.get::<_, i32>(0),
+                    |r| r.get(0),
                 )
                 .optional()
-                .db()?
-                .is_some_and(|v| v != 0);
+                .db()?;
+            let Some(source_nsfw_flag) = source_row else {
+                return Err(FiraError::not_found(format!(
+                    "source {source_id} not found"
+                )));
+            };
+            let source_is_nsfw = source_nsfw_flag != 0;
 
             for video in videos {
                 let container = video
@@ -866,6 +1126,20 @@ impl Library {
     ) -> Result<u64> {
         self.write(move |conn| {
             let tx = conn.transaction().db()?;
+            let source_exists: bool = tx
+                .query_row(
+                    "SELECT 1 FROM source WHERE id = ?1",
+                    params![source_id.0],
+                    |_| Ok(()),
+                )
+                .optional()
+                .db()?
+                .is_some();
+            if !source_exists {
+                return Err(FiraError::not_found(format!(
+                    "source {source_id} not found"
+                )));
+            }
             let existing_files: Vec<(i64, String)> = {
                 let mut stmt = tx
                     .prepare("SELECT id, path FROM media_file WHERE source_id = ?1")
@@ -943,7 +1217,7 @@ impl Library {
                     )
                     .db()?;
                     tx.execute(
-                        "DELETE FROM media_item WHERE id = ?1 AND kind IN ('movie', 'episode')",
+                        "DELETE FROM media_item WHERE id = ?1 AND kind IN ('movie', 'episode', 'other')",
                         params![item_id],
                     )
                     .db()?;
@@ -2132,6 +2406,194 @@ fn apply_ingested_nsfw_fields(
     Ok(())
 }
 
+#[allow(clippy::too_many_arguments)]
+fn purge_media_item_tx(
+    tx: &rusqlite::Transaction<'_>,
+    item_id: i64,
+    deleted_item_ids: &mut HashSet<i64>,
+    deleted_uids: &mut HashSet<String>,
+    affected_parents: &mut HashSet<i64>,
+    affected_person_ids: &mut HashSet<i64>,
+    affected_genre_ids: &mut HashSet<i64>,
+    removed_offline_paths: &mut Vec<(MediaItemId, String)>,
+) -> Result<()> {
+    let row: Option<(String, Option<i64>)> = tx
+        .query_row(
+            "SELECT uid, parent_id FROM media_item WHERE id = ?1",
+            params![item_id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()
+        .db()?;
+    let Some((uid, parent_id)) = row else {
+        return Ok(());
+    };
+
+    if let Some(pid) = parent_id {
+        affected_parents.insert(pid);
+    }
+
+    {
+        let mut stmt = tx
+            .prepare("SELECT person_id FROM media_credit WHERE item_id = ?1")
+            .db()?;
+        let rows = stmt.query_map(params![item_id], |r| r.get::<_, i64>(0)).db()?;
+        for r in rows {
+            affected_person_ids.insert(r.db()?);
+        }
+    }
+    {
+        let mut stmt = tx
+            .prepare("SELECT genre_id FROM media_genre WHERE item_id = ?1")
+            .db()?;
+        let rows = stmt.query_map(params![item_id], |r| r.get::<_, i64>(0)).db()?;
+        for r in rows {
+            affected_genre_ids.insert(r.db()?);
+        }
+    }
+    if let Some(local_path) = tx
+        .query_row(
+            "SELECT local_path FROM offline_download WHERE item_id = ?1",
+            params![item_id],
+            |r| r.get::<_, String>(0),
+        )
+        .optional()
+        .db()?
+    {
+        if !local_path.trim().is_empty() {
+            removed_offline_paths.push((MediaItemId(item_id), local_path));
+        }
+    }
+
+    tx.execute(
+        "DELETE FROM search_index WHERE item_id = ?1",
+        params![item_id],
+    )
+    .db()?;
+    tx.execute(
+        "DELETE FROM collection_item WHERE item_id = ?1",
+        params![item_id],
+    )
+    .db()?;
+    tx.execute(
+        "DELETE FROM enrich_candidate WHERE media_item_id = ?1",
+        params![item_id],
+    )
+    .db()?;
+    tx.execute(
+        "DELETE FROM media_credit WHERE item_id = ?1",
+        params![item_id],
+    )
+    .db()?;
+    tx.execute(
+        "DELETE FROM media_genre WHERE item_id = ?1",
+        params![item_id],
+    )
+    .db()?;
+    tx.execute(
+        "DELETE FROM offline_download WHERE item_id = ?1",
+        params![item_id],
+    )
+    .db()?;
+    tx.execute("DELETE FROM media_item WHERE id = ?1", params![item_id])
+        .db()?;
+
+    deleted_item_ids.insert(item_id);
+    deleted_uids.insert(uid);
+    Ok(())
+}
+
+struct SurvivingFileBadgeRow {
+    version_label: String,
+    width: Option<i64>,
+    height: Option<i64>,
+    hdr_type: String,
+    video_codec: Option<String>,
+    duration_ms: i64,
+}
+
+fn refresh_surviving_item_badges_tx(tx: &rusqlite::Transaction<'_>, item_id: i64) -> Result<()> {
+    let best: Option<SurvivingFileBadgeRow> = tx
+        .query_row(
+            "SELECT mif.version_label, mf.width, mf.height, mf.hdr_type, mf.video_codec, mf.duration_ms
+             FROM media_item_file mif
+             INNER JOIN media_file mf ON mf.id = mif.file_id
+             WHERE mif.item_id = ?1
+             ORDER BY mif.quality_score DESC, mf.size DESC, mf.id ASC
+             LIMIT 1",
+            params![item_id],
+            |r| {
+                Ok(SurvivingFileBadgeRow {
+                    version_label: r.get(0)?,
+                    width: r.get(1)?,
+                    height: r.get(2)?,
+                    hdr_type: r.get(3)?,
+                    video_codec: r.get(4)?,
+                    duration_ms: r.get(5)?,
+                })
+            },
+        )
+        .optional()
+        .db()?;
+
+    let Some(SurvivingFileBadgeRow {
+        version_label,
+        width,
+        height,
+        hdr_type,
+        video_codec,
+        duration_ms,
+    }) = best
+    else {
+        return Ok(());
+    };
+
+    let res_badge = height
+        .or_else(|| width.map(|w| w * 9 / 16))
+        .and_then(|h| {
+            if h >= 4000 {
+                Some("8K".to_string())
+            } else if h >= 2000 {
+                Some("4K".to_string())
+            } else if h >= 1350 {
+                Some("2K".to_string())
+            } else if h >= 1000 {
+                Some("1080p".to_string())
+            } else if h >= 680 {
+                Some("720p".to_string())
+            } else if h > 0 {
+                Some(format!("{h}p"))
+            } else {
+                None
+            }
+        })
+        .or_else(|| {
+            let trimmed = version_label.trim();
+            (!trimmed.is_empty()).then(|| trimmed.to_string())
+        });
+    let hdr_badge = HdrFormat::parse(&hdr_type).badge().map(str::to_string);
+
+    tx.execute(
+        "UPDATE media_item
+         SET resolution_badge = COALESCE(?1, resolution_badge),
+             hdr_badge = ?2,
+             video_codec = COALESCE(?3, video_codec),
+             duration_ms = CASE WHEN ?4 > 0 THEN ?4 ELSE duration_ms END,
+             updated_at = ?5
+         WHERE id = ?6",
+        params![
+            res_badge,
+            hdr_badge,
+            video_codec,
+            duration_ms,
+            now_ms(),
+            item_id,
+        ],
+    )
+    .db()?;
+    Ok(())
+}
+
 pub(crate) fn link_item_file(
     tx: &rusqlite::Transaction<'_>,
     item_id: i64,
@@ -2541,6 +3003,700 @@ mod tests {
             .episodes
             .iter()
             .all(|e| !e.is_watched && e.position_ms == 0));
+
+        let _ = std::fs::remove_file(&db_path);
+    }
+
+    #[tokio::test]
+    async fn delete_source_purges_all_exclusive_media_and_preserves_other_sources() {
+        let db_path = std::env::temp_dir().join(format!(
+            "fira_delete_source_full_{}_{}.sqlite",
+            std::process::id(),
+            now_ms()
+        ));
+        let _ = std::fs::remove_file(&db_path);
+        let lib = Library::open(&db_path).expect("open db");
+
+        // Source A: SMB NAS (to be deleted)
+        let src_a = lib
+            .add_source(SourceConfig {
+                id: None,
+                kind: SourceKind::Smb,
+                name: "NAS A".into(),
+                addresses: vec!["smb://nas-a/media".into()],
+                root_path: String::new(),
+                credential_ref: Some("cred-nas-a".into()),
+                options: BTreeMap::new(),
+                enabled: true,
+            })
+            .await
+            .expect("add src_a");
+
+        // Source B: Local (must remain untouched)
+        let src_b = lib
+            .add_source(SourceConfig {
+                id: None,
+                kind: SourceKind::Local,
+                name: "Local B".into(),
+                addresses: vec!["/mnt/local-b".into()],
+                root_path: String::new(),
+                credential_ref: None,
+                options: BTreeMap::new(),
+                enabled: true,
+            })
+            .await
+            .expect("add src_b");
+
+        // Source C: NSFW Vault source
+        let mut nsfw_opts = BTreeMap::new();
+        nsfw_opts.insert(IS_NSFW_OPTION_KEY.to_string(), "true".to_string());
+        let src_c = lib
+            .add_source(SourceConfig {
+                id: None,
+                kind: SourceKind::Local,
+                name: "Private Vault".into(),
+                addresses: vec!["/mnt/vault".into()],
+                root_path: String::new(),
+                credential_ref: None,
+                options: nsfw_opts,
+                enabled: true,
+            })
+            .await
+            .expect("add src_c");
+
+        let make_video =
+            |rel: &str, parent: Option<&str>, height: Option<u32>, hdr: HdrFormat, codec: &str| {
+                ScannedVideo {
+                    path: VfsPath::parse(rel).expect("path"),
+                    size: 4_000_000_000,
+                    mtime_ms: 1000,
+                    parsed: parse_video_filename(rel.rsplit('/').next().unwrap_or(rel), parent),
+                    nfo: None,
+                    series_nfo: None,
+                    probe: Some(VideoProbeInfo {
+                        container: "mkv".into(),
+                        duration_ms: 7_200_000,
+                        width: height.map(|h| h * 16 / 9),
+                        height,
+                        hdr,
+                        video_codec: Some(codec.into()),
+                        ..Default::default()
+                    }),
+                    external_subtitles: vec![],
+                    sidecar_poster: None,
+                    sidecar_backdrop: None,
+                    sidecar_episode_thumb: None,
+                }
+            };
+
+        // Ingest Source A:
+        // - Exclusive movie: Blade Runner 2049
+        // - Exclusive TV series: Severance (S01E01, S01E02)
+        // - Multi-version movie (shared with B): Dune 4K HDR10
+        // - Multi-source series (shared with B): Andor S01E01
+        lib.ingest_scanned_videos(
+            src_a,
+            vec![
+                make_video(
+                    "Movies/Blade.Runner.2049.2017.2160p.mkv",
+                    Some("Movies"),
+                    Some(2160),
+                    HdrFormat::Hdr10,
+                    "hevc",
+                ),
+                make_video(
+                    "TV/Severance/Severance.S01E01.mkv",
+                    Some("Severance"),
+                    Some(1080),
+                    HdrFormat::Sdr,
+                    "h264",
+                ),
+                make_video(
+                    "TV/Severance/Severance.S01E02.mkv",
+                    Some("Severance"),
+                    Some(1080),
+                    HdrFormat::Sdr,
+                    "h264",
+                ),
+                make_video(
+                    "Movies/Dune.2021.2160p.HDR10.mkv",
+                    Some("Movies"),
+                    Some(2160),
+                    HdrFormat::Hdr10,
+                    "hevc",
+                ),
+                make_video(
+                    "TV/Andor/Andor.S01E01.mkv",
+                    Some("Andor"),
+                    Some(1080),
+                    HdrFormat::Sdr,
+                    "h264",
+                ),
+            ],
+        )
+        .await
+        .expect("ingest src_a");
+
+        // Ingest Source B:
+        // - Exclusive movie: Arrival
+        // - Shared multi-version movie: Dune 1080p SDR
+        // - Shared series episode: Andor S01E02
+        lib.ingest_scanned_videos(
+            src_b,
+            vec![
+                make_video(
+                    "Arrival.2016.1080p.mkv",
+                    None,
+                    Some(1080),
+                    HdrFormat::Sdr,
+                    "h264",
+                ),
+                make_video(
+                    "Dune.2021.1080p.mkv",
+                    None,
+                    Some(1080),
+                    HdrFormat::Sdr,
+                    "h264",
+                ),
+                make_video(
+                    "Andor/Andor.S01E02.mkv",
+                    Some("Andor"),
+                    Some(1080),
+                    HdrFormat::Sdr,
+                    "h264",
+                ),
+            ],
+        )
+        .await
+        .expect("ingest src_b");
+
+        // Ingest Source C (NSFW)
+        let mut nsfw_video = make_video(
+            "SSIS-123-C.mkv",
+            None,
+            Some(1080),
+            HdrFormat::Sdr,
+            "h264",
+        );
+        nsfw_video.nfo = Some(fira_scanner::ParsedNfo {
+            title: Some("Vault Title SSIS-123".into()),
+            num: Some("SSIS-123".into()),
+            studios: vec!["S1".into()],
+            series: Some("Vault Series".into()),
+            actors: vec!["Vault Actress".into()],
+            ..Default::default()
+        });
+        lib.ingest_scanned_videos(src_c, vec![nsfw_video])
+            .await
+            .expect("ingest src_c");
+
+        let all_before = lib.list_media(None, 50, 0).await.expect("list before");
+        let blade = all_before
+            .iter()
+            .find(|m| m.title.contains("Blade Runner"))
+            .expect("blade runner")
+            .clone();
+        let severance = all_before
+            .iter()
+            .find(|m| m.title.contains("Severance"))
+            .expect("severance")
+            .clone();
+        let dune = all_before
+            .iter()
+            .find(|m| m.title.contains("Dune"))
+            .expect("dune")
+            .clone();
+        let arrival = all_before
+            .iter()
+            .find(|m| m.title.contains("Arrival"))
+            .expect("arrival")
+            .clone();
+        let andor = all_before
+            .iter()
+            .find(|m| m.title.contains("Andor"))
+            .expect("andor")
+            .clone();
+
+        let sev_detail = lib.get_media_detail(severance.id).await.expect("sev detail");
+        assert_eq!(sev_detail.episodes.len(), 2);
+        let sev_ep1 = sev_detail.episodes[0].clone();
+
+        // Attach credits, genres, collection membership, watch progress, profile progress, intro segment, offline download, enrich candidate
+        lib.upsert_item_credits(
+            blade.id,
+            vec![CreditInput {
+                name: "Ryan Gosling".into(),
+                original_name: None,
+                tmdb_id: None,
+                biography: None,
+                profile_image_path: None,
+                role: CreditRole::Actor,
+                character_name: Some("K".into()),
+                position: 0,
+            }],
+        )
+        .await
+        .expect("blade credits");
+        lib.upsert_item_credits(
+            dune.id,
+            vec![CreditInput {
+                name: "Denis Villeneuve".into(),
+                original_name: None,
+                tmdb_id: None,
+                biography: None,
+                profile_image_path: None,
+                role: CreditRole::Director,
+                character_name: None,
+                position: 0,
+            }],
+        )
+        .await
+        .expect("dune credits");
+        lib.upsert_item_genres(blade.id, vec!["Cyberpunk".into(), "Sci-Fi".into()])
+            .await
+            .expect("blade genres");
+        lib.upsert_item_genres(dune.id, vec!["Sci-Fi".into()])
+            .await
+            .expect("dune genres");
+
+        let col_id = lib
+            .create_collection("Favorites Mix".into(), "Test".into(), false, None)
+            .await
+            .expect("create collection");
+        lib.add_to_collection(col_id, blade.id)
+            .await
+            .expect("add blade to col");
+        lib.add_to_collection(col_id, severance.id)
+            .await
+            .expect("add severance to col");
+        lib.add_to_collection(col_id, dune.id)
+            .await
+            .expect("add dune to col");
+
+        // Watch progress & profile watch progress
+        lib.save_watch_progress(WatchProgress {
+            item_uid: blade.uid.0.clone(),
+            position_ms: 1_800_000,
+            duration_ms: 7_200_000,
+            is_watched: false,
+            play_count: 1,
+            last_played_at: now_ms(),
+            selected_audio_lang: None,
+            selected_sub_lang: None,
+            sub_offset_ms: 0,
+            audio_offset_ms: 0,
+        })
+        .await
+        .expect("blade wp");
+        lib.set_item_watched(sev_ep1.id, true)
+            .await
+            .expect("sev ep1 watched");
+        lib.save_watch_progress(WatchProgress {
+            item_uid: dune.uid.0.clone(),
+            position_ms: 900_000,
+            duration_ms: 7_200_000,
+            is_watched: false,
+            play_count: 1,
+            last_played_at: now_ms(),
+            selected_audio_lang: None,
+            selected_sub_lang: None,
+            sub_offset_ms: 0,
+            audio_offset_ms: 0,
+        })
+        .await
+        .expect("dune wp");
+        lib.set_item_watched(arrival.id, true)
+            .await
+            .expect("arrival watched");
+
+        let owner_profile = lib
+            .resolve_profile(DEFAULT_OWNER_PROFILE_UID)
+            .await
+            .expect("owner profile");
+        lib.save_profile_progress(
+            owner_profile.id,
+            SaveProfileProgressInput {
+                media_uid: blade.uid.0.clone(),
+                position_ms: 1_800_000,
+                duration_ms: 7_200_000,
+                is_watched: Some(false),
+                last_played_at: Some(now_ms()),
+            },
+        )
+        .await
+        .expect("profile wp blade");
+        lib.save_profile_progress(
+            owner_profile.id,
+            SaveProfileProgressInput {
+                media_uid: dune.uid.0.clone(),
+                position_ms: 900_000,
+                duration_ms: 7_200_000,
+                is_watched: Some(false),
+                last_played_at: Some(now_ms()),
+            },
+        )
+        .await
+        .expect("profile wp dune");
+
+        // Intro segments
+        lib.upsert_intro_segment(IntroSegmentInput {
+            item_stable_id: sev_ep1.uid.0.clone(),
+            kind: IntroSegmentKind::Intro,
+            start_ms: 5_000,
+            end_ms: 90_000,
+            source: SOURCE_MANUAL.into(),
+            confidence: 1.0,
+        })
+        .await
+        .expect("sev intro");
+
+        // Offline download & enrich candidate on blade
+        lib.upsert_offline_download(OfflineDownloadRecord {
+            item_id: blade.id,
+            item_uid: blade.uid.0.clone(),
+            title: blade.title.clone(),
+            subtitle: None,
+            container: "mkv".into(),
+            poster_path: None,
+            local_path: "/tmp/blade.mkv".into(),
+            status: OfflineStatus::Completed,
+            bytes_done: 100,
+            bytes_total: 100,
+            error: None,
+            updated_at: now_ms(),
+        })
+        .await
+        .expect("offline blade");
+        lib.save_enrich_candidates(
+            blade.id,
+            vec![EnrichCandidateInput {
+                provider: "tmdb".into(),
+                provider_id: "335984".into(),
+                title: "Blade Runner 2049".into(),
+                original_title: None,
+                year: Some(2017),
+                overview: None,
+                rating: Some(8.0),
+                poster_url: None,
+                backdrop_url: None,
+                confidence: 0.9,
+            }],
+        )
+        .await
+        .expect("enrich candidate");
+
+        // Sanity checks before deleting Source A
+        assert_eq!(lib.search_media("Blade", 10).await.unwrap().len(), 1);
+        assert!(!lib.search_media("Severance", 10).await.unwrap().is_empty());
+        assert_eq!(lib.list_item_versions(dune.id).await.unwrap().len(), 2);
+        assert_eq!(lib.list_next_up_episodes(10).await.unwrap().len(), 1);
+
+        // DELETE Source A!
+        let report = lib.delete_source_and_report(src_a).await.expect("delete src_a");
+        assert!(report.source_deleted);
+        assert_eq!(report.removed_files, 5);
+        assert_eq!(report.orphan_credential_ref.as_deref(), Some("cred-nas-a"));
+        assert!(report.removed_item_ids.contains(&blade.id));
+        assert!(report.removed_item_ids.contains(&severance.id));
+        assert!(report.removed_item_ids.contains(&sev_ep1.id));
+        assert!(!report.removed_item_ids.contains(&dune.id));
+        assert!(!report.removed_item_ids.contains(&andor.id));
+        assert!(!report.removed_item_ids.contains(&arrival.id));
+        assert_eq!(report.removed_offline_paths.len(), 1);
+        assert_eq!(report.removed_offline_paths[0].0, blade.id);
+
+        // 1. Source A exclusive items are COMPLETELY GONE from library, search, continue watching, next up, collections, stats, offline, enrich, credits, genres, progress, intros
+        let remaining_media = lib.list_media(None, 50, 0).await.unwrap();
+        let remaining_titles: Vec<&str> = remaining_media.iter().map(|m| m.title.as_str()).collect();
+        assert!(!remaining_titles.iter().any(|t| t.contains("Blade")));
+        assert!(!remaining_titles.iter().any(|t| t.contains("Severance")));
+        assert!(remaining_titles.iter().any(|t| t.contains("Arrival")));
+        assert!(remaining_titles.iter().any(|t| t.contains("Dune")));
+        assert!(remaining_titles.iter().any(|t| t.contains("Andor")));
+        assert_eq!(remaining_media.len(), 3);
+
+        assert!(lib.search_media("Blade", 10).await.unwrap().is_empty());
+        assert!(lib.search_media("Severance", 10).await.unwrap().is_empty());
+        assert_eq!(lib.search_media("Arrival", 10).await.unwrap().len(), 1);
+        assert_eq!(lib.search_media("Dune", 10).await.unwrap().len(), 1);
+
+        assert!(lib.watch_progress(blade.uid.0.clone()).await.unwrap().is_none());
+        assert!(lib.watch_progress(sev_ep1.uid.0.clone()).await.unwrap().is_none());
+        assert!(lib.watch_progress(dune.uid.0.clone()).await.unwrap().is_some());
+        assert!(lib.watch_progress(arrival.uid.0.clone()).await.unwrap().is_some());
+
+        assert!(lib
+            .get_profile_progress(owner_profile.id, blade.uid.0.clone())
+            .await
+            .unwrap()
+            .is_none());
+        assert!(lib
+            .get_profile_progress(owner_profile.id, dune.uid.0.clone())
+            .await
+            .unwrap()
+            .is_some());
+
+        assert!(lib.get_intro_segments(&sev_ep1.uid.0).await.unwrap().is_empty());
+        assert!(lib.list_next_up_episodes(10).await.unwrap().is_empty());
+        assert!(lib.list_offline_downloads().await.unwrap().is_empty());
+        assert!(lib
+            .list_enrich_candidates(Some("pending"), 50)
+            .await
+            .unwrap()
+            .is_empty());
+
+        let cw = lib.list_continue_watching(10).await.unwrap();
+        assert_eq!(cw.len(), 1);
+        assert_eq!(cw[0].id, dune.id);
+
+        let col_items = lib.list_collection_items(col_id).await.unwrap();
+        assert_eq!(col_items.len(), 1);
+        assert_eq!(col_items[0].id, dune.id);
+
+        // Orphaned person & genre cleaned up, shared ones preserved
+        assert!(lib.find_person_by_name("Ryan Gosling").await.unwrap().is_none());
+        assert!(lib.find_person_by_name("Denis Villeneuve").await.unwrap().is_some());
+        let genres = lib.list_genres().await.unwrap();
+        assert!(!genres.iter().any(|g| g.name == "Cyberpunk"));
+        assert!(genres.iter().any(|g| g.name == "Sci-Fi"));
+
+        // 2. Multi-version Dune survives with Source B's 1080p SDR file and refreshed badges
+        let dune_versions = lib.list_item_versions(dune.id).await.unwrap();
+        assert_eq!(dune_versions.len(), 1);
+        assert_eq!(dune_versions[0].source_id, src_b);
+        let dune_detail = lib.get_media_detail(dune.id).await.unwrap();
+        assert_eq!(dune_detail.summary.resolution_badge.as_deref(), Some("1080p"));
+        assert_eq!(dune_detail.summary.hdr_badge, None);
+
+        // 3. Multi-source Andor survives with only Source B's S01E02
+        let andor_detail = lib.get_media_detail(andor.id).await.unwrap();
+        assert_eq!(andor_detail.episodes.len(), 1);
+        assert_eq!(andor_detail.episodes[0].episode_no, Some(2));
+
+        // 4. Viewing stats reflect ONLY Source B
+        let stats = lib.viewing_stats(10).await.unwrap();
+        assert_eq!(stats.total_movies, 2); // Arrival + Dune
+        assert_eq!(stats.total_series, 1); // Andor
+        assert_eq!(stats.total_episodes, 1); // Andor S01E02
+        assert_eq!(stats.watched_count, 1); // Arrival only (sev_ep1 was deleted!)
+
+        // 5. Source C (NSFW) is still completely intact before deleting it
+        assert_eq!(
+            lib.list_nsfw_media(NsfwLibraryFilter::default())
+                .await
+                .unwrap()
+                .len(),
+            1
+        );
+        assert_eq!(lib.list_nsfw_facets().await.unwrap().total_items, 1);
+
+        // DELETE Source C (NSFW)!
+        lib.delete_source(src_c).await.expect("delete src_c");
+        assert!(lib
+            .list_nsfw_media(NsfwLibraryFilter::default())
+            .await
+            .unwrap()
+            .is_empty());
+        let facets_after = lib.list_nsfw_facets().await.unwrap();
+        assert_eq!(facets_after.total_items, 0);
+        assert!(facets_after.actors.is_empty());
+        assert!(facets_after.studios.is_empty());
+        assert!(facets_after.series.is_empty());
+        assert!(lib.find_person_by_name("Vault Actress").await.unwrap().is_none());
+
+        // 6. Post-delete ingest guard: late scan batches for deleted source MUST fail with NotFound and insert nothing
+        let late_ingest = lib
+            .ingest_scanned_videos(
+                src_a,
+                vec![make_video("Ghost.2026.mkv", None, Some(1080), HdrFormat::Sdr, "h264")],
+            )
+            .await;
+        assert!(matches!(
+            late_ingest,
+            Err(ref e) if e.code == ErrorCode::NotFound
+        ));
+        assert!(lib.search_media("Ghost", 10).await.unwrap().is_empty());
+        assert_eq!(lib.list_media(None, 50, 0).await.unwrap().len(), 3);
+
+        let _ = std::fs::remove_file(&db_path);
+    }
+
+    #[tokio::test]
+    async fn delete_source_purges_media_server_ingested_entries_and_blocks_late_ingest() {
+        let db_path = std::env::temp_dir().join(format!(
+            "fira_delete_server_source_{}_{}.sqlite",
+            std::process::id(),
+            now_ms()
+        ));
+        let _ = std::fs::remove_file(&db_path);
+        let lib = Library::open(&db_path).expect("open db");
+
+        let jf_source = lib
+            .add_source(SourceConfig {
+                id: None,
+                kind: SourceKind::Jellyfin,
+                name: "Home Jellyfin".into(),
+                addresses: vec!["http://192.168.1.10:8096".into()],
+                root_path: String::new(),
+                credential_ref: Some("cred-jf".into()),
+                options: BTreeMap::new(),
+                enabled: true,
+            })
+            .await
+            .expect("add jellyfin");
+
+        lib.ingest_server_entries(
+            jf_source,
+            vec![
+                ServerMediaEntry {
+                    uid: "tmdb:movie:603".into(),
+                    kind: MediaKind::Movie,
+                    parent_uid: None,
+                    parent_title: None,
+                    parent_year: None,
+                    season_no: None,
+                    episode_no: None,
+                    title: "The Matrix".into(),
+                    original_title: None,
+                    year: Some(1999),
+                    overview: Some("Red pill".into()),
+                    rating: Some(8.7),
+                    duration_ms: 8_160_000,
+                    poster_path: None,
+                    backdrop_path: None,
+                    resolution_badge: Some("4K".into()),
+                    hdr_badge: Some("DV".into()),
+                    video_codec: Some("hevc".into()),
+                    external_id: "jf-item-matrix".into(),
+                    container: "mkv".into(),
+                    size_bytes: 20_000_000_000,
+                    streams: vec![],
+                    played: Some(true),
+                    playback_position_ms: Some(8_160_000),
+                    last_played_at_ms: Some(now_ms()),
+                    is_favorite: Some(true),
+                },
+                ServerMediaEntry {
+                    uid: "tmdb:tv:1399".into(),
+                    kind: MediaKind::Series,
+                    parent_uid: None,
+                    parent_title: None,
+                    parent_year: None,
+                    season_no: None,
+                    episode_no: None,
+                    title: "Game of Thrones".into(),
+                    original_title: None,
+                    year: Some(2011),
+                    overview: None,
+                    rating: Some(8.4),
+                    duration_ms: 0,
+                    poster_path: None,
+                    backdrop_path: None,
+                    resolution_badge: None,
+                    hdr_badge: None,
+                    video_codec: None,
+                    external_id: String::new(),
+                    container: String::new(),
+                    size_bytes: 0,
+                    streams: vec![],
+                    played: None,
+                    playback_position_ms: None,
+                    last_played_at_ms: None,
+                    is_favorite: None,
+                },
+                ServerMediaEntry {
+                    uid: "tmdb:episode:1399:1:1".into(),
+                    kind: MediaKind::Episode,
+                    parent_uid: Some("tmdb:tv:1399".into()),
+                    parent_title: Some("Game of Thrones".into()),
+                    parent_year: Some(2011),
+                    season_no: Some(1),
+                    episode_no: Some(1),
+                    title: "Winter Is Coming".into(),
+                    original_title: None,
+                    year: Some(2011),
+                    overview: None,
+                    rating: None,
+                    duration_ms: 3_700_000,
+                    poster_path: None,
+                    backdrop_path: None,
+                    resolution_badge: Some("1080p".into()),
+                    hdr_badge: None,
+                    video_codec: Some("h264".into()),
+                    external_id: "jf-item-got-s1e1".into(),
+                    container: "mkv".into(),
+                    size_bytes: 3_000_000_000,
+                    streams: vec![],
+                    played: Some(false),
+                    playback_position_ms: Some(600_000),
+                    last_played_at_ms: Some(now_ms()),
+                    is_favorite: None,
+                },
+            ],
+        )
+        .await
+        .expect("ingest server entries");
+
+        assert_eq!(lib.list_media(None, 20, 0).await.unwrap().len(), 2);
+        assert_eq!(lib.search_media("Matrix", 10).await.unwrap().len(), 1);
+        assert_eq!(lib.search_media("Thrones", 10).await.unwrap().len(), 1);
+        assert_eq!(lib.list_continue_watching(10).await.unwrap().len(), 1);
+
+        lib.delete_source(jf_source)
+            .await
+            .expect("delete jellyfin source");
+
+        assert!(lib.list_media(None, 20, 0).await.unwrap().is_empty());
+        assert!(lib.search_media("Matrix", 10).await.unwrap().is_empty());
+        assert!(lib.search_media("Thrones", 10).await.unwrap().is_empty());
+        assert!(lib.list_continue_watching(10).await.unwrap().is_empty());
+        assert!(lib
+            .watch_progress("tmdb:movie:603".into())
+            .await
+            .unwrap()
+            .is_none());
+        let stats = lib.viewing_stats(10).await.unwrap();
+        assert_eq!(stats.total_movies, 0);
+        assert_eq!(stats.total_series, 0);
+        assert_eq!(stats.total_episodes, 0);
+        assert_eq!(stats.watched_count, 0);
+
+        // Late server ingest after delete must be rejected cleanly with zero rows inserted
+        let late = lib
+            .ingest_server_entries(
+                jf_source,
+                vec![ServerMediaEntry {
+                    uid: "tmdb:tv:99999".into(),
+                    kind: MediaKind::Series,
+                    parent_uid: None,
+                    parent_title: None,
+                    parent_year: None,
+                    season_no: None,
+                    episode_no: None,
+                    title: "Ghost Show".into(),
+                    original_title: None,
+                    year: Some(2025),
+                    overview: None,
+                    rating: None,
+                    duration_ms: 0,
+                    poster_path: None,
+                    backdrop_path: None,
+                    resolution_badge: None,
+                    hdr_badge: None,
+                    video_codec: None,
+                    external_id: String::new(),
+                    container: String::new(),
+                    size_bytes: 0,
+                    streams: vec![],
+                    played: None,
+                    playback_position_ms: None,
+                    last_played_at_ms: None,
+                    is_favorite: None,
+                }],
+            )
+            .await;
+        assert!(matches!(late, Err(ref e) if e.code == ErrorCode::NotFound));
+        assert!(lib.list_media(None, 20, 0).await.unwrap().is_empty());
 
         let _ = std::fs::remove_file(&db_path);
     }

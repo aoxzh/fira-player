@@ -45,15 +45,15 @@ pub use fira_enrich::{
 };
 pub use fira_library::{
     pick_best_version_for_network, CachedSubtitleTranslation, CollectionSummary, CreditInput,
-    CreditRole, DuplicateVideoEntry, DuplicateVideoGroup, EnrichApplyPayload, EnrichCandidateInput,
-    EnrichCandidateRecord, GenreCount, HealthIssueItem, HealthIssueKind, HealthSummary,
-    IngestStats, IntroSegmentInput, IntroSegmentKind, IntroSegmentRecord, ItemCredit, Library,
-    LibraryFilter, LibraryHealthReport, LibraryKindFilter, LibrarySortBy, ManualMetadataOverride,
-    MediaItemDetail, MediaVersionEntry, NsfwFacetCount, NsfwFacets, NsfwItemMetadata,
-    NsfwLibraryFilter, NsfwMediaItem, NsfwMetadataUpdate, NsfwSortBy, OfflineDownloadRecord,
-    OfflineStatus, PersonCreditItem, PersonDetail, ProfileWatchProgress, SaveProfileProgressInput,
-    SmartCollectionRules, SourceRecord, UpdateProfileInput, UserProfile, ViewingStats,
-    WatchedStateFilter,
+    CreditRole, DeletedSourceReport, DuplicateVideoEntry, DuplicateVideoGroup, EnrichApplyPayload,
+    EnrichCandidateInput, EnrichCandidateRecord, GenreCount, HealthIssueItem, HealthIssueKind,
+    HealthSummary, IngestStats, IntroSegmentInput, IntroSegmentKind, IntroSegmentRecord,
+    ItemCredit, Library, LibraryFilter, LibraryHealthReport, LibraryKindFilter, LibrarySortBy,
+    ManualMetadataOverride, MediaItemDetail, MediaVersionEntry, NsfwFacetCount, NsfwFacets,
+    NsfwItemMetadata, NsfwLibraryFilter, NsfwMediaItem, NsfwMetadataUpdate, NsfwSortBy,
+    OfflineDownloadRecord, OfflineStatus, PersonCreditItem, PersonDetail, ProfileWatchProgress,
+    SaveProfileProgressInput, SmartCollectionRules, SourceRecord, UpdateProfileInput, UserProfile,
+    ViewingStats, WatchedStateFilter,
 };
 pub use fira_media_probe::trickplay::{
     encode_bif, encode_bif_from_frames, BifFrameEntry, BifHeader, BifIndex, TrickplaySheet,
@@ -175,6 +175,53 @@ pub struct FiraCore {
     pub(crate) trickplay_sprite_urls: Arc<RwLock<HashMap<(MediaItemId, String), String>>>,
     pub(crate) search_candidate_cache:
         Arc<RwLock<HashMap<(String, String), fira_enrich::EnrichMatch>>>,
+    active_scans: Arc<RwLock<HashMap<SourceId, Arc<AtomicBool>>>>,
+}
+
+/// 扫描取消令牌 RAII 守卫：确保扫描正常结束、失败或中途被删除取消时自动从 `active_scans` 摘除。
+struct ActiveScanGuard {
+    source_id: SourceId,
+    cancelled: Arc<AtomicBool>,
+    registry: Arc<RwLock<HashMap<SourceId, Arc<AtomicBool>>>>,
+}
+
+impl ActiveScanGuard {
+    fn register(
+        registry: Arc<RwLock<HashMap<SourceId, Arc<AtomicBool>>>>,
+        source_id: SourceId,
+    ) -> Self {
+        let cancelled = Arc::new(AtomicBool::new(false));
+        if let Ok(mut map) = registry.write() {
+            if let Some(prev) = map.insert(source_id, cancelled.clone()) {
+                prev.store(true, Ordering::Release);
+            }
+        }
+        Self {
+            source_id,
+            cancelled,
+            registry,
+        }
+    }
+
+    fn is_cancelled(&self) -> bool {
+        self.cancelled.load(Ordering::Acquire)
+    }
+
+    fn token(&self) -> Arc<AtomicBool> {
+        self.cancelled.clone()
+    }
+}
+
+impl Drop for ActiveScanGuard {
+    fn drop(&mut self) {
+        if let Ok(mut map) = self.registry.write() {
+            if let Some(current) = map.get(&self.source_id) {
+                if Arc::ptr_eq(current, &self.cancelled) {
+                    map.remove(&self.source_id);
+                }
+            }
+        }
+    }
 }
 
 impl FiraCore {
@@ -230,6 +277,7 @@ impl FiraCore {
             trickplay_cache: Arc::new(RwLock::new(HashMap::new())),
             trickplay_sprite_urls: Arc::new(RwLock::new(HashMap::new())),
             search_candidate_cache: Arc::new(RwLock::new(HashMap::new())),
+            active_scans: Arc::new(RwLock::new(HashMap::new())),
         })
     }
 
@@ -1036,13 +1084,50 @@ impl FiraCore {
         Ok(removed)
     }
 
-    /// 删除媒体源并释放其 VFS 与 Direct Mode 缓存。
+    /// 删除媒体源并原子级联清理其影视库条目、取消进行中的扫描/离线下载并释放 VFS、Direct Mode 与缩略图缓存。
     pub async fn delete_source(&self, id: SourceId) -> Result<()> {
+        // 1. 立即通知该源任何进行中的扫描任务取消，防止后台扫库竞态回写已删源条目。
+        if let Ok(mut scans) = self.active_scans.write() {
+            if let Some(flag) = scans.remove(&id) {
+                flag.store(true, Ordering::Release);
+            }
+        }
+        // 2. 释放 VFS 与 Direct Mode 缓存。
         if let Ok(mut cache) = self.vfs_cache.write() {
             cache.remove(&id);
         }
         self.direct_cache.clear_source(id);
-        self.library.delete_source(id).await?;
+
+        // 3. 在单事务中彻底清理源、文件、独占影视条目、父剧集、FTS5 索引、观影进度、跳过区间与片单/演职员/类型关联。
+        let report = self.library.delete_source_and_report(id).await?;
+
+        // 4. 取消被移除条目关联的离线下载任务并清理磁盘缓存与缩略图缓存。
+        if !report.removed_item_ids.is_empty() {
+            let removed_set: std::collections::HashSet<MediaItemId> =
+                report.removed_item_ids.iter().copied().collect();
+            if let Ok(mut tc) = self.trickplay_cache.write() {
+                tc.retain(|k, _| !removed_set.contains(k));
+            }
+            if let Ok(mut ts) = self.trickplay_sprite_urls.write() {
+                ts.retain(|(k, _), _| !removed_set.contains(k));
+            }
+            for item_id in &report.removed_item_ids {
+                let _ = self.offline_remove(*item_id).await;
+            }
+        }
+        for (_, local_path) in &report.removed_offline_paths {
+            let p = PathBuf::from(local_path);
+            let _ = std::fs::remove_file(&p);
+            let mut part = p.as_os_str().to_os_string();
+            part.push(".part");
+            let _ = std::fs::remove_file(PathBuf::from(part));
+        }
+
+        // 5. 若该源关联的钥匙串凭据不再被其他媒体源引用，一并安全清除。
+        if let (Some(cred_ref), Some(store)) = (&report.orphan_credential_ref, &self.credentials) {
+            let _ = store.delete(cred_ref);
+        }
+
         let _ = self.events.send(CoreEvent::LibraryChanged {
             scope: LibraryScope::Sources,
         });
@@ -1096,8 +1181,12 @@ impl FiraCore {
         probe_headers: bool,
     ) -> Result<IngestStats> {
         let record = self.library.get_source(source_id).await?;
+        let scan_guard = ActiveScanGuard::register(self.active_scans.clone(), source_id);
+        let cancel_token = scan_guard.token();
         if is_media_server(record.config.kind) {
-            return self.scan_media_server(source_id, &record.config).await;
+            return self
+                .scan_media_server(source_id, &record.config, &scan_guard)
+                .await;
         }
         let vfs = self.vfs_for_source(&record.config)?;
         let root = if record.config.root_path.trim().is_empty() {
@@ -1175,6 +1264,9 @@ impl FiraCore {
             let resolved_artwork = self
                 .prepare_sidecar_artwork(&record.config, vfs.as_ref(), &mut videos)
                 .await;
+            if scan_guard.is_cancelled() {
+                return Ok(IngestStats::default());
+            }
             let total = videos.len() as u64;
             let _ = self.events.send(CoreEvent::ScanProgress {
                 source_id,
@@ -1182,10 +1274,19 @@ impl FiraCore {
                 done: total,
                 total: Some(total),
             });
-            stats = self
+            stats = match self
                 .library
                 .ingest_scanned_videos_with_artwork(source_id, videos, resolved_artwork)
-                .await?;
+                .await
+            {
+                Ok(s) => s,
+                Err(err)
+                    if err.code == ErrorCode::NotFound || scan_guard.is_cancelled() =>
+                {
+                    return Ok(IngestStats::default());
+                }
+                Err(err) => return Err(err),
+            };
             flushed_batches = 1;
             false
         } else {
@@ -1196,13 +1297,21 @@ impl FiraCore {
 
             let scan_fut = async {
                 let tx_batch = tx;
+                let cancel_walk = cancel_token.clone();
                 fira_scanner::scan_directory_streaming(
                     vfs.as_ref(),
                     &root,
                     &options,
                     move |batch| {
                         let tx_batch = tx_batch.clone();
+                        let cancel_walk = cancel_walk.clone();
                         async move {
+                            if cancel_walk.load(Ordering::Acquire) {
+                                return Err(FiraError::new(
+                                    ErrorCode::NotFound,
+                                    "source scan cancelled",
+                                ));
+                            }
                             tx_batch.send(batch).await.map_err(|_| {
                                 FiraError::internal("incremental scan ingest channel closed")
                             })
@@ -1216,6 +1325,12 @@ impl FiraCore {
                 let mut pending = Vec::new();
                 let mut total_seen = 0u64;
                 while let Some(dir_batch) = rx.recv().await {
+                    if cancel_token.load(Ordering::Acquire) {
+                        return Err(FiraError::new(
+                            ErrorCode::NotFound,
+                            "source scan cancelled",
+                        ));
+                    }
                     for v in &dir_batch {
                         seen_paths.insert(v.path.as_str().to_string());
                     }
@@ -1226,6 +1341,12 @@ impl FiraCore {
                         let resolved_artwork = self
                             .prepare_sidecar_artwork(&record.config, vfs.as_ref(), &mut to_ingest)
                             .await;
+                        if cancel_token.load(Ordering::Acquire) {
+                            return Err(FiraError::new(
+                                ErrorCode::NotFound,
+                                "source scan cancelled",
+                            ));
+                        }
                         let batch_stats = self
                             .library
                             .ingest_scanned_videos_with_artwork(
@@ -1249,9 +1370,21 @@ impl FiraCore {
                     }
                 }
                 if !pending.is_empty() {
+                    if cancel_token.load(Ordering::Acquire) {
+                        return Err(FiraError::new(
+                            ErrorCode::NotFound,
+                            "source scan cancelled",
+                        ));
+                    }
                     let resolved_artwork = self
                         .prepare_sidecar_artwork(&record.config, vfs.as_ref(), &mut pending)
                         .await;
+                    if cancel_token.load(Ordering::Acquire) {
+                        return Err(FiraError::new(
+                            ErrorCode::NotFound,
+                            "source scan cancelled",
+                        ));
+                    }
                     let batch_stats = self
                         .library
                         .ingest_scanned_videos_with_artwork(source_id, pending, resolved_artwork)
@@ -1271,6 +1404,14 @@ impl FiraCore {
 
             match tokio::try_join!(scan_fut, ingest_fut) {
                 Ok((report, ())) => report.had_dir_errors,
+                Err(err) if scan_guard.is_cancelled() || err.code == ErrorCode::NotFound => {
+                    tracing::info!(
+                        target: "fira_core::scanner",
+                        source_id = source_id.0,
+                        "source scan aborted because source was deleted"
+                    );
+                    return Ok(IngestStats::default());
+                }
                 Err(err) => {
                     tracing::warn!(
                         target: "fira_core::scanner",
@@ -1293,18 +1434,36 @@ impl FiraCore {
             }
         };
 
+        if scan_guard.is_cancelled() {
+            return Ok(IngestStats::default());
+        }
+
         // BUG-NAS-3: 仅在干净的全量扫描（scan_mode == All 且无任何子目录列目录错误）后清理已删除/重命名的文件。
         // 内部额外带有空目录护栏：若原有库非空但本次扫描返回 0 文件，绝不清空库。
         let removed = if scan_mode == SourceScanMode::All && !had_dir_errors {
-            self.library
+            match self
+                .library
                 .prune_missing_source_paths(source_id, seen_paths)
-                .await?
+                .await
+            {
+                Ok(n) => n,
+                Err(err) if err.code == ErrorCode::NotFound || scan_guard.is_cancelled() => {
+                    return Ok(IngestStats::default());
+                }
+                Err(err) => return Err(err),
+            }
         } else {
             0
         };
+        if scan_guard.is_cancelled() {
+            return Ok(IngestStats::default());
+        }
         stats.removed = removed;
         // 仅当官方 NSFW 插件已显式启用且该源为私有 NSFW 源时，执行 Peach/MHTI 文件名解析补全。
         self.apply_nsfw_filename_parsing_for_source(source_id).await;
+        if scan_guard.is_cancelled() {
+            return Ok(IngestStats::default());
+        }
         self.library.mark_source_scanned(source_id, None).await?;
 
         tracing::info!(
@@ -1336,6 +1495,7 @@ impl FiraCore {
         &self,
         source_id: SourceId,
         config: &SourceConfig,
+        scan_guard: &ActiveScanGuard,
     ) -> Result<IngestStats> {
         // 零索引直连模式不将服务端全量片库导入本地 SQLite
         if config.scan_mode().is_direct() {
@@ -1427,16 +1587,29 @@ impl FiraCore {
             }
         };
         let total = entries.len() as u64;
+        if scan_guard.is_cancelled() {
+            return Ok(IngestStats::default());
+        }
         let _ = self.events.send(CoreEvent::ScanProgress {
             source_id,
             phase: ScanPhase::Probing,
             done: total,
             total: Some(total),
         });
-        let stats = self
+        let stats = match self
             .library
             .ingest_server_entries(source_id, entries)
-            .await?;
+            .await
+        {
+            Ok(s) => s,
+            Err(err) if err.code == ErrorCode::NotFound || scan_guard.is_cancelled() => {
+                return Ok(IngestStats::default());
+            }
+            Err(err) => return Err(err),
+        };
+        if scan_guard.is_cancelled() {
+            return Ok(IngestStats::default());
+        }
         self.library.mark_source_scanned(source_id, None).await?;
         let _ = self.events.send(CoreEvent::ScanFinished {
             source_id,
@@ -3720,5 +3893,155 @@ mod tests {
 
         let _ = std::fs::remove_dir_all(&data_dir);
         let _ = std::fs::remove_dir_all(&media_dir);
+    }
+
+    #[tokio::test]
+    async fn delete_source_end_to_end_cleans_library_caches_credentials_and_preserves_disk_files() {
+        struct MemCreds(std::sync::Mutex<HashMap<String, String>>);
+        impl CredentialStore for MemCreds {
+            fn get(&self, key: &str) -> Option<String> {
+                self.0.lock().ok()?.get(key).cloned()
+            }
+            fn set(&self, key: &str, secret: &str) -> Result<()> {
+                self.0
+                    .lock()
+                    .map_err(|_| FiraError::internal("poisoned"))?
+                    .insert(key.to_string(), secret.to_string());
+                Ok(())
+            }
+            fn delete(&self, key: &str) -> Result<()> {
+                self.0
+                    .lock()
+                    .map_err(|_| FiraError::internal("poisoned"))?
+                    .remove(key);
+                Ok(())
+            }
+        }
+
+        let data_dir = std::env::temp_dir().join(format!(
+            "fira_core_delete_src_data_{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        let dir_a = std::env::temp_dir().join(format!(
+            "fira_core_delete_src_a_{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        let dir_b = std::env::temp_dir().join(format!(
+            "fira_core_delete_src_b_{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        std::fs::create_dir_all(&data_dir).unwrap();
+        std::fs::create_dir_all(dir_a.join("Severance")).unwrap();
+        std::fs::create_dir_all(&dir_b).unwrap();
+
+        let disk_movie_a = dir_a.join("Interstellar (2014).mkv");
+        let disk_ep_a = dir_a.join("Severance").join("Severance.S01E01.mkv");
+        let disk_movie_b = dir_b.join("Arrival (2016).mkv");
+        std::fs::write(&disk_movie_a, b"fake-video-a").unwrap();
+        std::fs::write(&disk_ep_a, b"fake-ep-a").unwrap();
+        std::fs::write(&disk_movie_b, b"fake-video-b").unwrap();
+
+        let creds = Arc::new(MemCreds(std::sync::Mutex::new(HashMap::new())));
+        creds.set("cred_src_a", "secret_token").unwrap();
+
+        let core = FiraCore::open(&data_dir, Some(creds.clone())).await.unwrap();
+        let src_a = core
+            .add_source(SourceConfig {
+                id: None,
+                kind: SourceKind::Local,
+                name: "Source A".into(),
+                addresses: vec![dir_a.to_string_lossy().to_string()],
+                root_path: String::new(),
+                credential_ref: Some("cred_src_a".into()),
+                options: std::collections::BTreeMap::new(),
+                enabled: true,
+            })
+            .await
+            .unwrap();
+        let src_b = core
+            .add_source(SourceConfig {
+                id: None,
+                kind: SourceKind::Local,
+                name: "Source B".into(),
+                addresses: vec![dir_b.to_string_lossy().to_string()],
+                root_path: String::new(),
+                credential_ref: None,
+                options: std::collections::BTreeMap::new(),
+                enabled: true,
+            })
+            .await
+            .unwrap();
+
+        core.scan_source(src_a, false).await.unwrap();
+        core.scan_source(src_b, false).await.unwrap();
+
+        assert_eq!(core.library().list_media(None, 20, 0).await.unwrap().len(), 3);
+        assert_eq!(
+            core.library().search_media("Interstellar", 10).await.unwrap().len(),
+            1
+        );
+        assert_eq!(
+            core.library().search_media("Severance", 10).await.unwrap().len(),
+            2 // series + episode
+        );
+
+        let mut rx = core.subscribe();
+        // Register a simulated in-flight scan flag for src_a to prove delete_source signals cancellation
+        let in_flight_flag = Arc::new(AtomicBool::new(false));
+        core.active_scans
+            .write()
+            .unwrap()
+            .insert(src_a, in_flight_flag.clone());
+
+        core.delete_source(src_a).await.unwrap();
+
+        // Active scan was signalled to cancel
+        assert!(in_flight_flag.load(Ordering::Acquire));
+
+        // Events emitted for both Sources and Catalog
+        let mut saw_sources = false;
+        let mut saw_catalog = false;
+        while let Ok(ev) = rx.try_recv() {
+            match ev {
+                CoreEvent::LibraryChanged {
+                    scope: LibraryScope::Sources,
+                } => saw_sources = true,
+                CoreEvent::LibraryChanged {
+                    scope: LibraryScope::Catalog,
+                } => saw_catalog = true,
+                _ => {}
+            }
+        }
+        assert!(saw_sources && saw_catalog);
+
+        // Source A's videos are completely gone, Source B's Arrival remains
+        let remaining = core.library().list_media(None, 20, 0).await.unwrap();
+        assert_eq!(remaining.len(), 1);
+        assert_eq!(remaining[0].title, "Arrival");
+        assert!(core
+            .library()
+            .search_media("Interstellar", 10)
+            .await
+            .unwrap()
+            .is_empty());
+        assert!(core
+            .library()
+            .search_media("Severance", 10)
+            .await
+            .unwrap()
+            .is_empty());
+        assert_eq!(core.library().list_sources().await.unwrap().len(), 1);
+
+        // Orphan credential was cleaned up
+        assert!(creds.get("cred_src_a").is_none());
+
+        // Original files on disk are NEVER deleted
+        assert!(disk_movie_a.exists());
+        assert!(disk_ep_a.exists());
+        assert!(disk_movie_b.exists());
+
+        let _ = std::fs::remove_dir_all(&data_dir);
+        let _ = std::fs::remove_dir_all(&dir_a);
+        let _ = std::fs::remove_dir_all(&dir_b);
     }
 }

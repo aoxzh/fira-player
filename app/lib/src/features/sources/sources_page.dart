@@ -14,6 +14,7 @@ import '../../l10n/generated/app_localizations.dart';
 import '../../layout/adaptive_layout.dart';
 import '../../theme/theme.dart';
 import '../../widgets/fira_mascot.dart';
+import '../library/library_state.dart';
 import 'bluray_folder_opener.dart';
 import 'direct_server_browser_page.dart';
 import 'dlna_browser_dialog.dart';
@@ -38,6 +39,8 @@ class _SourcesPageState extends ConsumerState<SourcesPage> {
   bool _scanningAll = false;
   List<FiraDiscoveredService> _discovered = const [];
   final Set<int> _scanningIds = {};
+  final Set<int> _deletingIds = {};
+  final Set<int> _deletedIds = {};
 
   Future<void> _addLocalFolder() async {
     final l10n = AppLocalizations.of(context);
@@ -78,10 +81,14 @@ class _SourcesPageState extends ConsumerState<SourcesPage> {
   }
 
   Future<void> _scanSource(int sourceId) async {
+    if (_deletingIds.contains(sourceId) || _deletedIds.contains(sourceId)) {
+      return;
+    }
     final l10n = AppLocalizations.of(context);
     setState(() => _scanningIds.add(sourceId));
     try {
       final (added, updated) = await ref.read(firaCoreProvider).scanSource(sourceId);
+      if (_deletedIds.contains(sourceId)) return;
       unawaited(
         AppDiagnosticLog.instance.info(
           'Sources',
@@ -95,10 +102,14 @@ class _SourcesPageState extends ConsumerState<SourcesPage> {
             : l10n.sourcesScanSummary(added, updated);
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
       }
-      if (mounted && (added > 0 || updated > 0) && ref.read(autoEnrichAfterScanProvider)) {
+      if (mounted &&
+          !_deletedIds.contains(sourceId) &&
+          (added > 0 || updated > 0) &&
+          ref.read(autoEnrichAfterScanProvider)) {
         await _runAutoEnrich();
       }
     } catch (e) {
+      if (_deletedIds.contains(sourceId)) return;
       unawaited(AppDiagnosticLog.instance.error('Sources', 'Scan #$sourceId failed', e));
       ref.read(libraryRefreshTickProvider.notifier).bump();
       if (mounted) {
@@ -155,12 +166,17 @@ class _SourcesPageState extends ConsumerState<SourcesPage> {
       final core = ref.read(firaCoreProvider);
       for (final src in sources.where((s) => s.enabled && s.scanMode != 'direct')) {
         if (!mounted) break;
+        if (_deletingIds.contains(src.id) || _deletedIds.contains(src.id)) {
+          continue;
+        }
         setState(() => _scanningIds.add(src.id));
         try {
           final (added, updated) = await core.scanSource(src.id);
+          if (_deletedIds.contains(src.id)) continue;
           totalAdded += added;
           totalUpdated += updated;
         } catch (e) {
+          if (_deletedIds.contains(src.id)) continue;
           failed++;
           unawaited(AppDiagnosticLog.instance.error('Sources', 'Batch scan #${src.id} failed', e));
         } finally {
@@ -183,6 +199,7 @@ class _SourcesPageState extends ConsumerState<SourcesPage> {
   }
 
   Future<void> _confirmAndDeleteSource(FiraSource src) async {
+    if (_deletingIds.contains(src.id)) return;
     final colors = context.firaColors;
     final confirmed = await showDialog<bool>(
       context: context,
@@ -208,8 +225,37 @@ class _SourcesPageState extends ConsumerState<SourcesPage> {
       },
     );
     if (confirmed != true || !mounted) return;
-    await ref.read(firaCoreProvider).deleteSource(src.id);
-    ref.read(libraryRefreshTickProvider.notifier).bump();
+    setState(() {
+      _deletingIds.add(src.id);
+      _deletedIds.add(src.id);
+      _scanningIds.remove(src.id);
+    });
+    try {
+      await ref.read(firaCoreProvider).deleteSource(src.id);
+      unawaited(
+        AppDiagnosticLog.instance.info(
+          'Sources',
+          'Deleted source #${src.id} (${src.name})',
+        ),
+      );
+      if (mounted) {
+        invalidateAllLibraryProviders(ref);
+      }
+    } catch (e) {
+      _deletedIds.remove(src.id);
+      unawaited(
+        AppDiagnosticLog.instance.error('Sources', 'Delete #${src.id} failed', e),
+      );
+      if (mounted) {
+        ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+          SnackBar(content: Text('$e')),
+        );
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _deletingIds.remove(src.id));
+      }
+    }
   }
 
   Future<void> _openServerDialog({FiraSource? existing}) async {
@@ -517,6 +563,7 @@ class _SourcesPageState extends ConsumerState<SourcesPage> {
       src: src,
       l10n: l10n,
       scanning: _scanningIds.contains(src.id),
+      deleting: _deletingIds.contains(src.id),
       onBrowseDirect: isMediaServerKind(src.kind) ? () => _openDirectBrowser(src) : null,
       onBrowse: () => showSavedSourceBrowser(context, source: src),
       onSpeedTest: () => showSourceSpeedTestDialog(context, source: src),
@@ -681,6 +728,7 @@ class _SourceItemCard extends StatelessWidget {
     required this.src,
     required this.l10n,
     required this.scanning,
+    this.deleting = false,
     required this.onBrowseDirect,
     required this.onBrowse,
     required this.onSpeedTest,
@@ -693,6 +741,7 @@ class _SourceItemCard extends StatelessWidget {
   final FiraSource src;
   final AppLocalizations l10n;
   final bool scanning;
+  final bool deleting;
   final VoidCallback? onBrowseDirect;
   final VoidCallback onBrowse;
   final VoidCallback onSpeedTest;
@@ -852,7 +901,7 @@ class _SourceItemCard extends StatelessWidget {
                       tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
                     ),
-                    onPressed: onBrowseDirect,
+                    onPressed: deleting ? null : onBrowseDirect,
                     icon: const Icon(Icons.bolt_rounded, size: 16),
                     label: Text(l10n.sourcesBrowseDirectBtn),
                   )
@@ -863,7 +912,7 @@ class _SourceItemCard extends StatelessWidget {
                       tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
                     ),
-                    onPressed: onBrowse,
+                    onPressed: deleting ? null : onBrowse,
                     icon: const Icon(Icons.folder_open_outlined, size: 16),
                     label: Text(l10n.sourcesActionBrowsePlay),
                   ),
@@ -876,7 +925,7 @@ class _SourceItemCard extends StatelessWidget {
                         tooltip: l10n.sourcesSpeedTest,
                         padding: const EdgeInsets.all(6),
                         constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
-                        onPressed: onSpeedTest,
+                        onPressed: deleting ? null : onSpeedTest,
                         icon: const Icon(Icons.speed_rounded, size: 19),
                       ),
                     if (src.kind != 'local')
@@ -884,24 +933,35 @@ class _SourceItemCard extends StatelessWidget {
                         tooltip: l10n.sourcesActionEdit,
                         padding: const EdgeInsets.all(6),
                         constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
-                        onPressed: onEdit,
+                        onPressed: deleting ? null : onEdit,
                         icon: const Icon(Icons.edit_outlined, size: 19),
                       ),
                     IconButton(
                       tooltip: l10n.actionScan,
                       padding: const EdgeInsets.all(6),
                       constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
-                      onPressed: scanning ? null : onScan,
+                      onPressed: (scanning || deleting) ? null : onScan,
                       icon: scanning
                           ? const SizedBox(width: 15, height: 15, child: CircularProgressIndicator(strokeWidth: 2))
                           : const Icon(Icons.refresh_rounded, size: 19),
                     ),
                     IconButton(
+                      key: Key('source_delete_${src.id}'),
                       tooltip: l10n.sourcesActionDelete,
                       padding: const EdgeInsets.all(6),
                       constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
-                      onPressed: () => unawaited(onDelete()),
-                      icon: Icon(Icons.delete_outline_rounded, size: 19, color: colors.danger),
+                      onPressed: deleting ? null : () => unawaited(onDelete()),
+                      icon: deleting
+                          ? SizedBox(
+                              key: Key('source_deleting_indicator_${src.id}'),
+                              width: 15,
+                              height: 15,
+                              child: CircularProgressIndicator(
+                                strokeWidth: 2,
+                                color: colors.danger,
+                              ),
+                            )
+                          : Icon(Icons.delete_outline_rounded, size: 19, color: colors.danger),
                     ),
                   ],
                 ),

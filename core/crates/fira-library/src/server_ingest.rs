@@ -8,7 +8,7 @@
 use crate::db::DbResultExt;
 use crate::{insert_stream, link_item_file, upsert_media_item, IngestStats, Library};
 use fira_sync::{EntityKind, Hlc};
-use fira_types::{now_ms, MediaKind, MediaStreamInfo, Result, SourceId};
+use fira_types::{now_ms, FiraError, MediaKind, MediaStreamInfo, Result, SourceId};
 use rusqlite::{params, Connection, OptionalExtension};
 
 /// 媒体服务器扫描出的一条影视条目。
@@ -77,6 +77,20 @@ impl Library {
     ) -> Result<IngestStats> {
         self.write(move |conn| {
             let tx = conn.transaction().db()?;
+            let source_row: Option<i32> = tx
+                .query_row(
+                    "SELECT COALESCE(is_nsfw, 0) FROM source WHERE id = ?1",
+                    params![source_id.0],
+                    |r| r.get(0),
+                )
+                .optional()
+                .db()?;
+            let Some(source_nsfw_flag) = source_row else {
+                return Err(FiraError::not_found(format!(
+                    "source {source_id} not found"
+                )));
+            };
+            let source_is_nsfw = source_nsfw_flag != 0;
             let now = now_ms();
             let mut stats = IngestStats::default();
 
@@ -113,6 +127,13 @@ impl Library {
                         entry.video_codec.as_deref(),
                         now,
                     )?;
+                    if source_is_nsfw {
+                        tx.execute(
+                            "UPDATE media_item SET is_nsfw = 1, updated_at = ?1 WHERE id = ?2",
+                            params![now, item_id],
+                        )
+                        .db()?;
+                    }
                     reconcile_server_favorite(&tx, item_id, &entry, now)?;
                     continue;
                 }
@@ -245,6 +266,20 @@ impl Library {
                     file_id,
                     entry.resolution_badge.as_deref().unwrap_or(""),
                 )?;
+                if source_is_nsfw {
+                    tx.execute(
+                        "UPDATE media_item SET is_nsfw = 1, updated_at = ?1 WHERE id = ?2",
+                        params![now, item_id],
+                    )
+                    .db()?;
+                    if let Some(pid) = parent_id {
+                        tx.execute(
+                            "UPDATE media_item SET is_nsfw = 1, updated_at = ?1 WHERE id = ?2",
+                            params![now, pid],
+                        )
+                        .db()?;
+                    }
+                }
                 reconcile_server_favorite(&tx, item_id, &entry, now)?;
                 reconcile_server_watch_progress(&tx, &entry, now)?;
             }

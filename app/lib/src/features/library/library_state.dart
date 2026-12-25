@@ -421,3 +421,31 @@ class LibraryPreferencesNotifier extends Notifier<LibraryPreferencesState> {
     } catch (_) {}
   }
 }
+
+/// Invalidates all Riverpod providers backed by the Rust media library & source
+/// catalog (used after destructive mutations such as deleting a media source so
+/// Home, Library, Search, Collections, Stats, Health, Offline, and Sources
+/// views reflect the updated SQLite state immediately).
+void invalidateAllLibraryProviders(WidgetRef ref) {
+  ref.read(libraryRefreshTickProvider.notifier).bump();
+  ref.invalidate(sourcesProvider);
+  ref.invalidate(continueWatchingProvider);
+  ref.invalidate(nextUpEpisodesProvider);
+  ref.invalidate(libraryMediaProvider);
+  ref.invalidate(filteredLibraryMediaProvider);
+  ref.invalidate(libraryGenresProvider);
+  ref.invalidate(collectionsProvider);
+  ref.invalidate(collectionItemsProvider);
+  ref.invalidate(itemCollectionIdsProvider);
+  ref.invalidate(viewingStatsProvider);
+  ref.invalidate(offlineDownloadsProvider);
+  ref.invalidate(offlineStorageProvider);
+  ref.invalidate(healthSummaryProvider);
+  ref.invalidate(healthDuplicatesProvider);
+  ref.invalidate(healthIssuesProvider);
+  ref.invalidate(enrichCandidatesProvider);
+  ref.invalidate(mediaDetailProvider);
+  ref.invalidate(similarItemsProvider);
+  ref.invalidate(itemVersionsProvider);
+  ref.invalidate(itemCreditsProvider);
+}

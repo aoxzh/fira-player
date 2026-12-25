@@ -785,6 +785,7 @@ impl Library {
                 .execute("DELETE FROM media_file WHERE id = ?1", params![file_id])
                 .db()?;
 
+            let mut affected_parents = std::collections::HashSet::new();
             for item_id in affected_items {
                 let remaining: i64 = tx
                     .query_row(
@@ -794,14 +795,53 @@ impl Library {
                     )
                     .db()?;
                 if remaining == 0 {
+                    let parent_id: Option<i64> = tx
+                        .query_row(
+                            "SELECT parent_id FROM media_item WHERE id = ?1",
+                            params![item_id],
+                            |r| r.get(0),
+                        )
+                        .ok()
+                        .flatten();
+                    if let Some(pid) = parent_id {
+                        affected_parents.insert(pid);
+                    }
                     tx.execute(
                         "DELETE FROM search_index WHERE item_id = ?1",
                         params![item_id],
                     )
                     .db()?;
                     tx.execute(
-                        "DELETE FROM media_item WHERE id = ?1 AND kind IN ('movie', 'episode')",
+                        "DELETE FROM media_item WHERE id = ?1 AND kind IN ('movie', 'episode', 'other')",
                         params![item_id],
+                    )
+                    .db()?;
+                }
+            }
+            for parent_id in affected_parents {
+                let remaining_children: i64 = tx
+                    .query_row(
+                        "SELECT COUNT(*) FROM media_item WHERE parent_id = ?1",
+                        params![parent_id],
+                        |r| r.get(0),
+                    )
+                    .db()?;
+                let remaining_files: i64 = tx
+                    .query_row(
+                        "SELECT COUNT(*) FROM media_item_file WHERE item_id = ?1",
+                        params![parent_id],
+                        |r| r.get(0),
+                    )
+                    .db()?;
+                if remaining_children == 0 && remaining_files == 0 {
+                    tx.execute(
+                        "DELETE FROM search_index WHERE item_id = ?1",
+                        params![parent_id],
+                    )
+                    .db()?;
+                    tx.execute(
+                        "DELETE FROM media_item WHERE id = ?1 AND kind = 'series'",
+                        params![parent_id],
                     )
                     .db()?;
                 }
