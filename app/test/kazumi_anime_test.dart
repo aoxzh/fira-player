@@ -327,7 +327,8 @@ void main() {
       await tester.pumpAndSettle();
 
       await tester.enterText(find.byType(TextField), 'Starlight');
-      await tester.tap(find.text('Search'));
+      await tester.pump();
+      await tester.tap(find.byKey(const Key('anime_search_submit_btn')));
       await tester.pumpAndSettle();
 
       expect(find.text('Starlight Odyssey'), findsOneWidget);

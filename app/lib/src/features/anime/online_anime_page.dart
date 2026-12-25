@@ -759,46 +759,84 @@ class _DiscoveryTabBar extends StatelessWidget {
       ja: '履歴',
     );
 
-    return SingleChildScrollView(
-      scrollDirection: Axis.horizontal,
-      child: SegmentedButton<_AnimeDiscoveryTab>(
-        key: const Key('anime_discovery_segmented'),
-        showSelectedIcon: false,
-        style: SegmentedButton.styleFrom(
-          visualDensity: VisualDensity.compact,
-          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-        ),
-        segments: [
-          ButtonSegment<_AnimeDiscoveryTab>(
-            value: _AnimeDiscoveryTab.schedule,
-            icon: const Icon(Icons.calendar_month_rounded, size: 17),
-            label: Text(l10n.animeTabSchedule),
-          ),
-          ButtonSegment<_AnimeDiscoveryTab>(
-            value: _AnimeDiscoveryTab.trending,
-            icon: const Icon(Icons.local_fire_department_rounded, size: 17),
-            label: Text(l10n.animeTabTrending),
-          ),
-          ButtonSegment<_AnimeDiscoveryTab>(
-            value: _AnimeDiscoveryTab.watchlist,
-            icon: const Icon(Icons.bookmark_border_rounded, size: 17),
-            label: Text(
-              watchlistCount > 0
-                  ? '${l10n.animeTabWatchlist} ($watchlistCount)'
-                  : l10n.animeTabWatchlist,
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final compactIcons = constraints.maxWidth < 860;
+        final segmented = SegmentedButton<_AnimeDiscoveryTab>(
+          key: const Key('anime_discovery_segmented'),
+          showSelectedIcon: false,
+          style: SegmentedButton.styleFrom(
+            visualDensity: VisualDensity.compact,
+            padding: EdgeInsets.symmetric(
+              horizontal: compactIcons ? 8 : 14,
+              vertical: 8,
             ),
+            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
           ),
-          ButtonSegment<_AnimeDiscoveryTab>(
-            value: _AnimeDiscoveryTab.history,
-            icon: const Icon(Icons.history_rounded, size: 17),
-            label: Text(historyLabel),
-          ),
-        ],
-        selected: {active},
-        onSelectionChanged: (sel) {
-          if (sel.isNotEmpty) onSelect(sel.first);
-        },
-      ),
+          segments: [
+            ButtonSegment<_AnimeDiscoveryTab>(
+              value: _AnimeDiscoveryTab.schedule,
+              icon: compactIcons
+                  ? null
+                  : const Icon(Icons.calendar_month_rounded, size: 17),
+              label: Text(
+                l10n.animeTabSchedule,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+            ButtonSegment<_AnimeDiscoveryTab>(
+              value: _AnimeDiscoveryTab.trending,
+              icon: compactIcons
+                  ? null
+                  : const Icon(Icons.local_fire_department_rounded, size: 17),
+              label: Text(
+                l10n.animeTabTrending,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+            ButtonSegment<_AnimeDiscoveryTab>(
+              value: _AnimeDiscoveryTab.watchlist,
+              icon: compactIcons
+                  ? null
+                  : const Icon(Icons.bookmark_border_rounded, size: 17),
+              label: Text(
+                watchlistCount > 0
+                    ? '${l10n.animeTabWatchlist} ($watchlistCount)'
+                    : l10n.animeTabWatchlist,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+            ButtonSegment<_AnimeDiscoveryTab>(
+              value: _AnimeDiscoveryTab.history,
+              icon: compactIcons
+                  ? null
+                  : const Icon(Icons.history_rounded, size: 17),
+              label: Text(
+                historyLabel,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+          ],
+          selected: {active},
+          onSelectionChanged: (sel) {
+            if (sel.isNotEmpty) onSelect(sel.first);
+          },
+        );
+        if (constraints.maxWidth < 520) {
+          return SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: segmented,
+          );
+        }
+        return ConstrainedBox(
+          constraints: BoxConstraints(maxWidth: constraints.maxWidth),
+          child: segmented,
+        );
+      },
     );
   }
 }

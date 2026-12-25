@@ -192,7 +192,13 @@ class _HomeHeroBannerState extends State<HomeHeroBanner> {
 
     final isResuming = item.positionMs > 0 && !item.isWatched;
     final caption = isResuming
-        ? l10n.homeContinueWatching
+        ? _heroL10n(
+            locale,
+            en: 'Continue watching',
+            zhHans: '继续观看',
+            zhHant: '繼續觀看',
+            ja: '視聴を再開',
+          )
         : _heroL10n(
             locale,
             en: 'Featured',
