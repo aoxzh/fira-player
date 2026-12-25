@@ -117,7 +117,7 @@ class BlurayDiscMenuData {
   }
 }
 
-/// Supported native `libmpv` `bd://` / `dvd://` `discnav` commands.
+/// Supported native `libmpv` `bd://` / `dvd://` `discnav` commands (mpv 0.42+ parity).
 enum BlurayDiscNavCommand {
   up('up'),
   down('down'),
@@ -125,8 +125,17 @@ enum BlurayDiscNavCommand {
   right('right'),
   select('select'),
   menu('menu'),
+  titleMenu('title-menu'),
   popup('popup'),
-  prev('prev');
+  audioMenu('audio-menu'),
+  subMenu('sub-menu'),
+  angleMenu('angle-menu'),
+  upMenu('up-menu'),
+  prev('prev'),
+  red('red'),
+  green('green'),
+  yellow('yellow'),
+  blue('blue');
 
   const BlurayDiscNavCommand(this.mpvArg);
   final String mpvArg;
@@ -693,6 +702,52 @@ class _BlurayMenuOverlayState extends State<BlurayMenuOverlay> {
                 icon: const Icon(Icons.undo_rounded, size: 18),
                 label: Text(zh ? '返回上级 (Prev)' : 'Previous'),
               ),
+              OutlinedButton.icon(
+                key: const Key('discnav_title_menu'),
+                onPressed: () => _dispatchNav(BlurayDiscNavCommand.titleMenu),
+                icon: const Icon(Icons.title_rounded, size: 18),
+                label: Text(zh ? '标题菜单' : 'Title Menu'),
+              ),
+            ],
+          ),
+          const SizedBox(height: FiraSpacing.md),
+          Wrap(
+            spacing: FiraSpacing.sm,
+            runSpacing: FiraSpacing.xs,
+            alignment: WrapAlignment.center,
+            children: [
+              for (final entry in [
+                (
+                  const Key('discnav_color_red'),
+                  BlurayDiscNavCommand.red,
+                  zh ? '红键 (F1)' : 'Red (F1)',
+                  colors.danger,
+                ),
+                (
+                  const Key('discnav_color_green'),
+                  BlurayDiscNavCommand.green,
+                  zh ? '绿键 (F2)' : 'Green (F2)',
+                  Colors.green,
+                ),
+                (
+                  const Key('discnav_color_yellow'),
+                  BlurayDiscNavCommand.yellow,
+                  zh ? '黄键 (F3)' : 'Yellow (F3)',
+                  colors.flameGold,
+                ),
+                (
+                  const Key('discnav_color_blue'),
+                  BlurayDiscNavCommand.blue,
+                  zh ? '蓝键 (F4)' : 'Blue (F4)',
+                  colors.cinemaCyan,
+                ),
+              ])
+                ActionChip(
+                  key: entry.$1,
+                  avatar: Icon(Icons.circle, size: 12, color: entry.$4),
+                  label: Text(entry.$3),
+                  onPressed: () => _dispatchNav(entry.$2),
+                ),
             ],
           ),
         ],

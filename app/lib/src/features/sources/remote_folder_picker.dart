@@ -8,6 +8,7 @@ import '../../theme/theme.dart';
 import '../../widgets/fira_mascot.dart';
 import '../../widgets/tech_badge.dart';
 import '../player/video_player_page.dart';
+import 'bluray_folder_opener.dart';
 
 typedef RemoteFolderLoader = Future<FiraSourceListing> Function(String path);
 
@@ -330,6 +331,14 @@ class _SavedSourceBrowserBodyState
           .read(firaCoreProvider)
           .resolveRemoteFilePlayback(widget.source.id, file.path);
       if (target == null || !mounted) return;
+      if (await tryOpenLocalOpticalDiscForTarget(
+        context,
+        target: target,
+        ref: ref,
+      )) {
+        return;
+      }
+      if (!mounted) return;
       await Navigator.of(context).push(
         MaterialPageRoute<void>(
           builder: (_) => VideoPlayerPage(target: target),

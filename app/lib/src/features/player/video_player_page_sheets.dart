@@ -205,6 +205,61 @@ extension _VideoPlayerSheets on _VideoPlayerPageState {
     }
   }
 
+  Future<void> _attachDiscMenuActiveObserver() async {
+    final prev = _unobserveDiscMenuActive;
+    if (prev != null) await prev();
+    if (_teardown.isDisposed || !mounted) return;
+    _unobserveDiscMenuActive = await MpvInteractiveDiscNav.observeDiscMenuActive(
+      _player,
+      _onDiscMenuActiveChanged,
+    );
+  }
+
+  void _onDiscMenuActiveChanged(bool active) {
+    if (_teardown.isDisposed || !mounted) return;
+    final wasInteractive = _discMenuInteractive;
+    if (active) {
+      // Entering Top Menu or Popup Menu: hide standard playback seekbar OSD so
+      // the native HDMV/BD-J animated menu renders completely unobstructed.
+      _osdVisibleVN.value = false;
+      if (!wasInteractive) _update(() => _discMenuInteractive = true);
+    } else if (wasInteractive) {
+      // Leaving the disc menu (e.g. user clicked "Play Movie"): restore normal
+      // player controls, refresh native Blu-ray chapters & HDR/Atmos format badges.
+      _update(() => _discMenuInteractive = false);
+      unawaited(_loadChaptersDelayed());
+      unawaited(
+        Future<void>.delayed(
+          const Duration(milliseconds: 500),
+          _refreshStartupFormatBadges,
+        ),
+      );
+    }
+  }
+
+  void _handlePlayerLogForBluray(PlayerLog log) {
+    if (_teardown.isDisposed || !mounted) return;
+    final alert = classifyMpvBlurayLog(log.prefix, log.text);
+    if (alert == null) return;
+    if (_lastBlurayAlert?.kind == alert.kind) return;
+    _lastBlurayAlert = alert;
+    unawaited(
+      AppDiagnosticLog.instance.warn(
+        'BlurayMenu',
+        '${alert.kind.name}: ${alert.rawMessage}',
+      ),
+    );
+    final zh = Localizations.localeOf(context).languageCode.startsWith('zh');
+    _showTransient(
+      FiraTransientFeedback(
+        icon: Icons.album_rounded,
+        label: alert.title(zh),
+        subtitle: alert.detail(zh),
+        accentColor: FiraPalette.darkFlameGold,
+      ),
+    );
+  }
+
   Future<void> _fallbackFromNativeDiscMenu(String fallbackUri) async {
     if (_teardown.isDisposed || !mounted) return;
     _update(() => _discMenuInteractive = false);
@@ -216,11 +271,16 @@ extension _VideoPlayerSheets on _VideoPlayerPageState {
       );
       if (!mounted || _teardown.isDisposed) return;
       final zh = Localizations.localeOf(context).languageCode.startsWith('zh');
+      final reason = _lastBlurayAlert?.title(zh);
       _showTransient(FiraTransientFeedback(
         icon: Icons.album_rounded,
-        label: zh ? '已自动切换至蓝光正片直连播放' : 'Switched to Blu-ray Direct Title Playback',
-        subtitle: zh ? '点击右上角光盘图标可切换标题与章节' : 'Use disc icon to browse titles & chapters',
-        accentColor: FiraPalette.darkCinemaCyan,
+        label: reason ??
+            (zh ? '原盘交互菜单启动失败，已回退正片播放' : 'Disc menu unavailable — playing main title'),
+        subtitle: _lastBlurayAlert?.detail(zh) ??
+            (zh
+                ? '可在设置检查蓝光菜单环境，或点右上角光盘图标切换标题与章节'
+                : 'Check Blu-ray runtime in Settings or use disc icon for titles & chapters'),
+        accentColor: FiraPalette.darkFlameGold,
       ));
     } catch (_) {}
   }
@@ -232,7 +292,10 @@ extension _VideoPlayerSheets on _VideoPlayerPageState {
     if (disc == null && !isNativeDisc) return;
 
     if (isNativeDisc || _discMenuInteractive) {
-      if (!_discMenuInteractive && mounted) _update(() => _discMenuInteractive = true);
+      if (!_discMenuInteractive && mounted) {
+        _osdVisibleVN.value = false;
+        _update(() => _discMenuInteractive = true);
+      }
       await MpvInteractiveDiscNav.sendCommand(
         _player,
         popup ? BlurayDiscNavCommand.popup : BlurayDiscNavCommand.menu,
@@ -241,12 +304,24 @@ extension _VideoPlayerSheets on _VideoPlayerPageState {
     }
     if (disc != null) {
       _discFallbackAttempted = false;
+      _lastBlurayAlert = null;
       _videoWidth = null;
       _videoHeight = null;
       _playbackErrorVN.value = null;
-      final menuCfg = disc.copyWith(interactiveMenu: true);
+      final bdSettings = ref.read(blurayMenuSettingsProvider);
+      await BlurayRuntimeManager.instance.syncWithSettings(bdSettings);
+      final menuCfg = disc.copyWith(
+        interactiveMenu: true,
+        regionCode: bdSettings.regionCode,
+        bypassUoRestrictions: bdSettings.bypassUoRestrictions,
+        keyFilePath: bdSettings.keyFilePath,
+      );
       await MpvInteractiveDiscNav.configureOpticalDiscDevice(_player, menuCfg);
-      if (mounted) _update(() => _discMenuInteractive = true);
+      if (mounted) {
+        _osdVisibleVN.value = false;
+        _update(() => _discMenuInteractive = true);
+      }
+      await _attachDiscMenuActiveObserver();
       await _player.open(Media(menuCfg.mpvUri), play: true);
     }
   }

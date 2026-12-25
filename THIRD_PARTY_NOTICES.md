@@ -22,7 +22,8 @@ All Rust workspace and `fira-node` dependencies are audited via `core/deny.toml`
 
 ## Dynamic LGPL Libraries & External Tools (Video Playback & Transcoding)
 
-- **libmpv** — LGPLv2.1+ (built with `-Dgpl=false`, dynamically linked in client bundles; verified by `tools/check-lgpl-mpv.ps1`)
+- **libmpv** — LGPLv2.1+ (built with `-Dgpl=false -Dlibbluray=enabled`, dynamically linked in client bundles; verified by `tools/check-lgpl-mpv.ps1`)
+- **libbluray / libudfread / libbluray-j2se** — LGPLv2.1+ (VideoLAN; native HDMV & BD-J full Blu-ray disc menu navigation and UDF ISO reading)
 - **FFmpeg** — LGPLv2.1+ (built with `--disable-gpl`, dynamically linked in client playback; invoked strictly as an external host subprocess by optional `fira-node` HLS transcoding)
 - **libplacebo** — LGPLv2.1+
 - **libass** — ISC

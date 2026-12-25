@@ -17,6 +17,7 @@ import '../library/enrich_review_sheet.dart';
 import '../plugins/plugins_page.dart';
 import 'app_update_dialog.dart';
 import 'app_updater.dart';
+import 'bluray_menu_settings_card.dart';
 import 'desktop_tray_card.dart';
 import 'playback_engine_card.dart';
 import 'scrobbler_settings_card.dart';
@@ -532,6 +533,8 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   const PlaybackEngineSettingsCard(),
+                  const SizedBox(height: FiraSpacing.md),
+                  const BlurayMenuSettingsCard(),
                   const SizedBox(height: FiraSpacing.md),
                   const DesktopProductivityCard(),
                   const SizedBox(height: FiraSpacing.md),

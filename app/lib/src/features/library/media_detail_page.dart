@@ -13,6 +13,7 @@ import '../cast/cast_device_sheet.dart';
 import '../player/player_features.dart';
 import '../player/video_player_page.dart';
 import '../settings/tv_external_player_card.dart';
+import '../sources/bluray_folder_opener.dart';
 import 'collection_picker_sheet.dart';
 import 'media_detail_hero.dart';
 import 'media_detail_sections.dart';
@@ -239,6 +240,15 @@ class _MediaDetailPageState extends ConsumerState<MediaDetailPage> {
         );
         return;
       }
+      if (await tryOpenLocalOpticalDiscForTarget(
+        context,
+        target: target,
+        ref: ref,
+        mediaItemId: item.id,
+      )) {
+        return;
+      }
+      if (!mounted) return;
       FiraPlaybackQueue? queue;
       if (orderedEpisodes.length > 1) {
         final idx = orderedEpisodes.indexWhere((e) => e.id == item.id);

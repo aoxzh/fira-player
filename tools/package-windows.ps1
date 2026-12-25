@@ -26,7 +26,8 @@ param(
     [string]$OutDir = '',
     [switch]$SkipZip,
     [switch]$NoVCRuntime,
-    [switch]$SkipLgplCheck
+    [switch]$SkipLgplCheck,
+    [switch]$SkipBlurayRuntime
 )
 
 $ErrorActionPreference = 'Stop'
@@ -63,6 +64,14 @@ foreach ($f in 'fira_player.exe', 'fira_bridge.dll', 'flutter_windows.dll', 'dat
     if (-not (Test-Path (Join-Path $InDir $f))) { throw "release 目录不完整，缺少 $f：$InDir" }
 }
 
+if (-not $SkipBlurayRuntime) {
+    $fetchBluray = Join-Path $PSScriptRoot 'fetch-bluray-runtime.ps1'
+    if (Test-Path $fetchBluray) {
+        & $fetchBluray -TargetDir $InDir
+        if ($LASTEXITCODE -ne 0) { throw "Failed to install LGPL Blu-ray libmpv runtime into $InDir" }
+    }
+}
+
 if (-not $SkipLgplCheck) {
     $mpv = @(Get-ChildItem -Path $InDir -Filter 'libmpv*.dll' -ErrorAction SilentlyContinue)
     if ($mpv.Count -eq 0) {
@@ -70,7 +79,11 @@ if (-not $SkipLgplCheck) {
     }
     $lgplScript = Join-Path $PSScriptRoot 'check-lgpl-mpv.ps1'
     foreach ($dll in $mpv) {
-        & $lgplScript -BinaryPath $dll.FullName
+        if ($SkipBlurayRuntime) {
+            & $lgplScript -BinaryPath $dll.FullName
+        } else {
+            & $lgplScript -BinaryPath $dll.FullName -RequireBluray
+        }
         if ($LASTEXITCODE -ne 0) { throw "LGPL compliance check failed for $($dll.FullName) (exit code $LASTEXITCODE)" }
     }
 }

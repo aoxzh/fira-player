@@ -1,43 +1,68 @@
 // Local Optical Disc (Blu-ray `BDMV`, DVD-Video `VIDEO_TS`, and `.iso` image)
-// detector & interactive menu player launcher (HC-Player / mpv 0.42+ parity).
+// detector & Full Blu-ray Disc Menu (HDMV & BD-J) launcher (mpv 0.42+ parity).
 //
-// - Detects `BDMV` folders, `VIDEO_TS` DVD folders, and `.iso` disc images.
-// - Launches DVD & Blu-ray interactive disc menus (`dvd://menu`, `bd://menu`)
-//   via libmpv `dvd-device` / `bluray-device` with mouse & keyboard navigation.
-// - Also inspects Blu-ray `BDMV` via Rust `inspectBlurayLocal` so the player
-//   always has Title/Chapter/Extras/Audio/PGS metadata AND an instant automatic
-//   `.m2ts`/Concat fallback if a build lacks `libbluray`.
+// - Detects `BDMV` folders (disc root, `BDMV/`, or any descriptor/clip inside `BDMV/`),
+//   `VIDEO_TS` DVD folders, and `.iso` disc images.
+// - Synchronizes `BlurayRuntimeManager` (`JAVA_HOME`, `LIBBLURAY_CP`, BD-J cache/persist)
+//   and offers 1-click Temurin JRE 21 + `libbluray-j2se` setup when opening BD-J discs.
+// - Boots straight into native Full Blu-ray Disc Menus (`bd://menu`, `disc-menu=yes`,
+//   `bluray-region`, `bluray-uo-restriction`) with full mouse/keyboard/color-key support.
+// - Also inspects `BDMV` via Rust `inspectBlurayLocal` so the player always has
+//   Title/Chapter/Extras/Audio/PGS metadata and an explicit fallback when needed.
 
 import 'dart:io';
 
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../bridge/fira_core_service.dart';
 import '../../rust/api.dart' as rust_api;
 import '../player/bluray_menu_overlay.dart';
+import '../player/bluray_runtime.dart';
 import '../player/disc_menu_interactive_layer.dart';
 import '../player/video_player_page.dart';
+import '../settings/bluray_menu_settings_card.dart';
 
-/// Resolves the canonical Blu-ray disc root directory containing `BDMV/index.bdmv`,
-/// accepting either the disc root or the `BDMV` subdirectory itself.
-/// Returns `null` when [dirPath] is not a valid local Blu-ray BDMV folder.
-String? detectLocalBlurayRoot(String dirPath) {
-  final clean = dirPath.trim();
+/// Resolves the canonical Blu-ray disc root directory containing `BDMV/index.bdmv`
+/// (or `BDMV/MovieObject.bdmv`), accepting the disc root, `BDMV/` itself, or a
+/// file inside `BDMV/` (e.g. `BDMV/index.bdmv`, `BDMV/PLAYLIST/00800.mpls`).
+String? detectLocalBlurayRoot(String path) {
+  final clean = path.trim();
   if (clean.isEmpty) return null;
-  final dir = Directory(clean);
-  if (!dir.existsSync()) return null;
+
+  Directory? dir;
+  if (Directory(clean).existsSync()) {
+    dir = Directory(clean);
+  } else if (File(clean).existsSync()) {
+    dir = File(clean).parent;
+  } else {
+    return null;
+  }
 
   final sep = Platform.pathSeparator;
-  final directIndex = File('$clean${sep}BDMV${sep}index.bdmv');
-  if (directIndex.existsSync()) return clean;
+  bool hasBdmvMarker(String rootPath) =>
+      File('$rootPath${sep}BDMV${sep}index.bdmv').existsSync() ||
+      File('$rootPath${sep}BDMV${sep}MovieObject.bdmv').existsSync();
 
-  final baseName = clean
-      .split(RegExp(r'[/\\]'))
-      .where((s) => s.isNotEmpty)
-      .lastOrNull
-      ?.toUpperCase();
-  if (baseName == 'BDMV' && File('$clean${sep}index.bdmv').existsSync()) {
-    return dir.parent.path;
+  if (hasBdmvMarker(dir.path)) return dir.path;
+
+  // Walk upward up to 3 levels in case `path` points to `BDMV/`, `BDMV/index.bdmv`,
+  // `BDMV/PLAYLIST/00800.mpls`, or `BDMV/STREAM/00001.m2ts`.
+  var cur = dir;
+  for (var depth = 0; depth < 3; depth++) {
+    final baseName = cur.path
+        .split(RegExp(r'[/\\]'))
+        .where((s) => s.isNotEmpty)
+        .lastOrNull
+        ?.toUpperCase();
+    if (baseName == 'BDMV') {
+      final parent = cur.parent;
+      if (hasBdmvMarker(parent.path)) return parent.path;
+      break;
+    }
+    final next = cur.parent;
+    if (next.path == cur.path) break;
+    cur = next;
   }
   return null;
 }
@@ -87,7 +112,6 @@ OpticalDiscKind _sniffIsoDiscKind(File isoFile) {
   try {
     final raf = isoFile.openSync(mode: FileMode.read);
     try {
-      // Inspect the first 2 MiB of UDF/ISO9660 descriptors for BDMV vs VIDEO_TS.
       final len = isoFile.lengthSync().clamp(0, 2 * 1024 * 1024);
       final bytes = raf.readSync(len);
       final ascii = String.fromCharCodes(bytes);
@@ -100,6 +124,25 @@ OpticalDiscKind _sniffIsoDiscKind(File isoFile) {
     }
   } catch (_) {}
   return OpticalDiscKind.bluray;
+}
+
+bool _sniffIsoHasBdjMarkers(File isoFile) {
+  try {
+    final raf = isoFile.openSync(mode: FileMode.read);
+    try {
+      final len = isoFile.lengthSync().clamp(0, 4 * 1024 * 1024);
+      final bytes = raf.readSync(len);
+      final ascii = String.fromCharCodes(bytes);
+      return ascii.contains('BDJO') ||
+          ascii.contains('B\x00D\x00J\x00O') ||
+          ascii.contains('.bdjo') ||
+          ascii.contains('.BDJO');
+    } finally {
+      raf.closeSync();
+    }
+  } catch (_) {
+    return false;
+  }
 }
 
 /// Converts a Rust [rust_api.BlurayDiscMenuDto] into UI [BlurayDiscMenuData].
@@ -173,11 +216,7 @@ BlurayDiscMenuData buildBlurayDiscMenuFromDto(
   );
 }
 
-/// Picks the most reliable playback URI from a [rust_api.BlurayPlaybackPlanDto].
-///
-/// Always prefers `plan.playableUri` (direct `.m2ts` or loopback `Concat` proxy
-/// URL) and `plan.segmentUrls` over `bd://` (`nativeBdUri`) for reliable
-/// direct-title fallback.
+/// Picks the most reliable direct-title fallback URI from a [rust_api.BlurayPlaybackPlanDto].
 String selectBlurayPlaybackUri(
   rust_api.BlurayPlaybackPlanDto plan,
   String discRoot,
@@ -194,12 +233,27 @@ String selectBlurayPlaybackUri(
   return 'bd://$discRoot';
 }
 
+BlurayMenuSettings _readBluraySettingsOrDefault(
+  BuildContext context,
+  BlurayMenuSettings? override,
+) {
+  if (override != null) return override;
+  try {
+    return ProviderScope.containerOf(context, listen: false)
+        .read(blurayMenuSettingsProvider);
+  } catch (_) {
+    return const BlurayMenuSettings();
+  }
+}
+
 /// Inspects a local Blu-ray folder (`BDMV`), DVD folder (`VIDEO_TS`), or `.iso`
-/// image and launches [VideoPlayerPage] with interactive disc menu support.
+/// image and launches [VideoPlayerPage] directly into the Full Interactive Disc
+/// Menu (`bd://menu` / `dvd://menu`) like a hardware Blu-ray player.
 Future<bool> openLocalOpticalDisc(
   BuildContext context,
   String selectedPath, {
-  bool preferInteractiveMenu = true,
+  bool? preferInteractiveMenu,
+  BlurayMenuSettings? bluraySettings,
 }) async {
   final isZh = Localizations.localeOf(context).languageCode.startsWith('zh');
   final detected = detectLocalOpticalDisc(selectedPath);
@@ -218,28 +272,72 @@ Future<bool> openLocalOpticalDisc(
     return false;
   }
 
+  final bdSettings = _readBluraySettingsOrDefault(context, bluraySettings);
+  final wantMenu = preferInteractiveMenu ?? bdSettings.enableFullDiscMenu;
   final (discPath, kind) = detected;
   final fallbackTitle =
       discPath.split(RegExp(r'[/\\]')).where((s) => s.isNotEmpty).lastOrNull ??
       (kind == OpticalDiscKind.dvd ? 'DVD-Video' : 'Blu-ray Disc');
 
+  // Synchronize JAVA_HOME, LIBBLURAY_CP, cache & persistent dirs BEFORE player start.
+  var runtimeStatus = await BlurayRuntimeManager.instance.syncWithSettings(
+    bdSettings,
+  );
+  if (!context.mounted) return false;
+
   // DVD folder / DVD ISO / Blu-ray ISO: launch straight into native interactive menu.
   final isFolderBdmv =
       kind == OpticalDiscKind.bluray && detectLocalBlurayRoot(discPath) != null;
   if (!isFolderBdmv) {
+    final isIso = discPath.toLowerCase().endsWith('.iso');
+    final isoHasBdj =
+        kind == OpticalDiscKind.bluray && isIso && _sniffIsoHasBdjMarkers(File(discPath));
+    var interactive = wantMenu;
+
+    if (kind == OpticalDiscKind.bluray &&
+        interactive &&
+        isoHasBdj &&
+        runtimeStatus.hasLibbluray &&
+        !runtimeStatus.canPlayBdjMenu &&
+        runtimeStatus.supportsDesktopBdjInstall) {
+      final outcome = await showBlurayBdjSetupPrompt(
+        context,
+        status: runtimeStatus,
+        settings: bdSettings,
+        hasDirectFallback: false,
+      );
+      if (!context.mounted || outcome == BlurayBdjPromptOutcome.cancelled) {
+        return false;
+      }
+      if (outcome == BlurayBdjPromptOutcome.readyForMenu) {
+        runtimeStatus = await BlurayRuntimeManager.instance.syncWithSettings(
+          bdSettings,
+        );
+      }
+    }
+
     final launchCfg = OpticalDiscLaunchConfig(
       discPath: discPath,
       kind: kind,
-      interactiveMenu: true,
+      interactiveMenu: interactive,
+      regionCode: bdSettings.regionCode,
+      bypassUoRestrictions: bdSettings.bypassUoRestrictions,
+      keyFilePath: bdSettings.keyFilePath,
+      hasHdmvMenu: true,
+      hasBdjMenu: isoHasBdj,
     );
     final target = FiraPlaybackTarget(
       itemId: 0,
       itemUid: 'disc:${kind.name}:${discPath.hashCode}',
       title: fallbackTitle,
-      subtitle: kind == OpticalDiscKind.dvd ? 'DVD-Video Interactive Menu' : 'Blu-ray ISO Menu',
+      subtitle: kind == OpticalDiscKind.dvd
+          ? (isZh ? 'DVD 原盘交互式菜单' : 'DVD-Video Interactive Menu')
+          : (interactive
+                ? (isZh ? '蓝光 ISO 完整导航菜单' : 'Blu-ray ISO Full Disc Menu')
+                : (isZh ? '蓝光 ISO 正片播放' : 'Blu-ray ISO Main Title')),
       uri: launchCfg.mpvUri,
       viaProxy: false,
-      container: kind == OpticalDiscKind.dvd ? 'dvd' : 'bdmv',
+      container: kind == OpticalDiscKind.dvd ? 'dvd' : 'iso',
       sizeBytes: 0,
       resumePositionMs: 0,
       durationMs: 0,
@@ -247,6 +345,7 @@ Future<bool> openLocalOpticalDisc(
     final menuData = BlurayDiscMenuData(
       discTitle: fallbackTitle,
       hasHdmvMenu: true,
+      hasBdjMenu: isoHasBdj,
       isNativeBdUri: true,
     );
     if (!context.mounted) return false;
@@ -262,8 +361,8 @@ Future<bool> openLocalOpticalDisc(
     return true;
   }
 
-  // Local Blu-ray BDMV folder: parse titles/chapters/extras via Rust AND try
-  // interactive `bd://menu` with automatic seamless fallback to `.m2ts`/Concat!
+  // Local Blu-ray BDMV folder: inspect metadata via Rust AND boot straight into
+  // native Full Blu-ray Disc Menu (`bd://menu`) with HDMV & BD-J support.
   try {
     final dto = await rust_api.inspectBlurayLocal(dirPath: discPath);
     final mainId = dto.mainFeature?.playlistId ?? 0;
@@ -272,29 +371,69 @@ Future<bool> openLocalOpticalDisc(
       playlistId: mainId,
     );
     final fallbackUri = selectBlurayPlaybackUri(plan, discPath);
-    final hasNativeMenus = dto.hasHdmvMenu || dto.hasBdjMenu;
-    final launchInteractive = preferInteractiveMenu && hasNativeMenus;
+    var launchInteractive = wantMenu;
+
+    // If this BDMV uses BD-J menus and Java 8-21 / libbluray-j2se isn't ready yet,
+    // prompt the user with 1-click setup instead of silently skipping the menu!
+    if (launchInteractive &&
+        dto.hasBdjMenu &&
+        runtimeStatus.hasLibbluray &&
+        !runtimeStatus.canPlayBdjMenu &&
+        runtimeStatus.supportsDesktopBdjInstall &&
+        context.mounted) {
+      final outcome = await showBlurayBdjSetupPrompt(
+        context,
+        status: runtimeStatus,
+        settings: bdSettings,
+        hasDirectFallback: fallbackUri.isNotEmpty,
+      );
+      if (!context.mounted || outcome == BlurayBdjPromptOutcome.cancelled) {
+        return false;
+      }
+      if (outcome == BlurayBdjPromptOutcome.fallbackDirectPlay) {
+        launchInteractive = false;
+      } else if (outcome == BlurayBdjPromptOutcome.readyForMenu) {
+        runtimeStatus = await BlurayRuntimeManager.instance.syncWithSettings(
+          bdSettings,
+        );
+      }
+    }
+
     final launchCfg = OpticalDiscLaunchConfig(
       discPath: discPath,
       kind: OpticalDiscKind.bluray,
       interactiveMenu: launchInteractive,
       fallbackPlayableUri: fallbackUri,
-      fallbackViaProxy: plan.viaProxy || fallbackUri.startsWith('http://127.0.0.1'),
+      fallbackViaProxy:
+          plan.viaProxy || fallbackUri.startsWith('http://127.0.0.1'),
+      regionCode: bdSettings.regionCode,
+      bypassUoRestrictions: bdSettings.bypassUoRestrictions,
+      keyFilePath: bdSettings.keyFilePath,
+      hasHdmvMenu: dto.hasHdmvMenu || !dto.hasBdjMenu,
+      hasBdjMenu: dto.hasBdjMenu,
     );
     final menuData = buildBlurayDiscMenuFromDto(
       dto,
       fallbackTitle: fallbackTitle,
-      isNativeBdUri: launchInteractive || fallbackUri.toLowerCase().startsWith('bd://'),
+      isNativeBdUri:
+          launchInteractive || fallbackUri.toLowerCase().startsWith('bd://'),
     );
     final target = FiraPlaybackTarget(
       itemId: 0,
       itemUid: 'bdmv:${discPath.hashCode}:$mainId',
       title: menuData.discTitle,
       subtitle: launchInteractive
-          ? (isZh ? '蓝光交互式菜单 (bd://menu)' : 'Blu-ray Interactive Menu')
+          ? (isZh
+                ? (dto.hasBdjMenu
+                      ? '蓝光完整导航菜单 (BD-J / HDMV)'
+                      : '蓝光完整导航菜单 (HDMV)')
+                : (dto.hasBdjMenu
+                      ? 'Blu-ray Full Menu (BD-J / HDMV)'
+                      : 'Blu-ray Full Menu (HDMV)'))
           : plan.playlistName,
       uri: launchInteractive ? launchCfg.mpvUri : fallbackUri,
-      viaProxy: !launchInteractive &&
+      viaProxy:
+          !launchInteractive &&
           (plan.viaProxy || fallbackUri.startsWith('http://127.0.0.1')),
       container: 'bdmv',
       sizeBytes: 0,
@@ -342,6 +481,63 @@ Future<bool> openLocalOpticalDisc(
     }
     return false;
   }
+}
+
+/// Checks whether a library media item or resolved playback target corresponds
+/// to a local Blu-ray BDMV folder or `.iso` image, and if so opens it through
+/// [openLocalOpticalDisc] so Full Disc Menu launches instead of skipping to `.m2ts`.
+///
+/// Returns `true` if handled as a local optical disc, `false` to continue normal playback.
+Future<bool> tryOpenLocalOpticalDiscForTarget(
+  BuildContext context, {
+  required FiraPlaybackTarget target,
+  WidgetRef? ref,
+  int? mediaItemId,
+}) async {
+  final bdSettings = _readBluraySettingsOrDefault(context, null);
+  if (!bdSettings.enableFullDiscMenu) return false;
+
+  // 1. Direct local .iso or BDMV path already in target.uri
+  if (!target.viaProxy) {
+    final directHit = detectLocalOpticalDisc(target.uri);
+    if (directHit != null) {
+      return openLocalOpticalDisc(
+        context,
+        directHit.$1,
+        bluraySettings: bdSettings,
+      );
+    }
+  }
+
+  // 2. Multi-segment BDMV library item (whose fallback URI is a 127.0.0.1 Concat proxy):
+  // resolve the local disc path from the item's local media version.
+  final id = mediaItemId ?? target.itemId;
+  if (id > 0 && ref != null) {
+    try {
+      final core = ref.read(firaCoreProvider);
+      final versions = await core.listItemVersions(id);
+      for (final v in versions) {
+        if (!v.isLocal || v.path.isEmpty) continue;
+        final lower = v.path.toLowerCase();
+        if (lower.endsWith('.iso') ||
+            lower.endsWith('.bdmv') ||
+            lower.endsWith('.mpls') ||
+            lower.contains('/bdmv/') ||
+            lower.contains(r'\bdmv\')) {
+          final hit = detectLocalOpticalDisc(v.path);
+          if (hit != null && context.mounted) {
+            return await openLocalOpticalDisc(
+              context,
+              hit.$1,
+              bluraySettings: bdSettings,
+            );
+          }
+        }
+      }
+    } catch (_) {}
+  }
+
+  return false;
 }
 
 /// Backward-compatible alias for opening a local Blu-ray/DVD folder.

@@ -96,7 +96,7 @@ class _FiraAppShellState extends ConsumerState<FiraAppShell> {
     if (!mounted || payload.isEmpty) return;
     if (payload.videoFiles.isNotEmpty) {
       final firstFile = payload.videoFiles.first;
-      if (firstFile.toLowerCase().endsWith('.iso')) {
+      if (detectLocalOpticalDisc(firstFile) != null) {
         await openLocalOpticalDisc(context, firstFile);
         return;
       }

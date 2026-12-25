@@ -17,6 +17,7 @@ import '../../theme/theme.dart';
 import '../cast/connect_runtime.dart';
 import 'anime4k_shaders.dart';
 import 'bluray_menu_overlay.dart';
+import 'bluray_runtime.dart';
 import 'danmaku_engine.dart';
 import 'disc_menu_interactive_layer.dart';
 import 'live_thumbnail_preview.dart';
@@ -112,6 +113,8 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage> {
   bool _locked = false, _showLockHint = false, _showStatsHud = false, _autoSkipIntro = false;
   bool _discMenuInteractive = false, _discFallbackAttempted = false, _startupBadgeShown = false;
   bool _handingOffToReplacement = false;
+  Future<void> Function()? _unobserveDiscMenuActive;
+  BlurayDiagnosticAlert? _lastBlurayAlert;
   String? _customShaderPath;
   DateTime _lastHoverReset = DateTime.fromMillisecondsSinceEpoch(0);
   DateTime _lastAbSeekAt = DateTime.fromMillisecondsSinceEpoch(0);
@@ -178,6 +181,10 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage> {
         (widget.opticalDisc?.interactiveMenu ?? false) ||
         lowerInitUri.startsWith('bd://') ||
         lowerInitUri.startsWith('dvd://');
+    if (_discMenuInteractive) {
+      // Do not obscure the opening Blu-ray/DVD menu with the normal seekbar OSD.
+      _osdVisibleVN.value = false;
+    }
     _player = Player(configuration: MpvEngineConfigurator.createPlayerConfiguration(engineSettings));
     _teardown = widget.teardownCoordinator ?? PlayerTeardownCoordinator(MediaKitPlayerControl(_player));
     _controller = VideoController(_player, configuration: MpvEngineConfigurator.createVideoControllerConfiguration(engineSettings));
@@ -207,6 +214,7 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage> {
       }
     }));
     _subs.add(_player.stream.buffer.listen((v) { if (!_teardown.isDisposed) _bufferVN.value = v; }));
+    _subs.add(_player.stream.log.listen(_handlePlayerLogForBluray));
     _subs.add(_player.stream.error.listen((e) {
       if (!_teardown.isDisposed && e.trim().isNotEmpty) {
         final msg = e.trim();
@@ -302,13 +310,18 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage> {
   }
 
   Future<void> _openMedia(PlayerEngineSettings engineSettings) async {
+    final isOptical = widget.opticalDisc != null ||
+        widget.target.uri.toLowerCase().startsWith('bd://') ||
+        widget.target.uri.toLowerCase().startsWith('dvd://');
     await openPlayerMediaTarget(
       player: _player, target: widget.target, engineSettings: engineSettings,
       autoPlay: widget.autoPlay, isMounted: () => mounted,
       isDisposed: () => _teardown.isDisposed, teardown: _teardown,
       httpHeaders: widget.httpHeaders, opticalDisc: widget.opticalDisc,
+      bluraySettings: ref.read(blurayMenuSettingsProvider),
     );
     if (mounted && !_teardown.isDisposed) {
+      if (isOptical) unawaited(_attachDiscMenuActiveObserver());
       unawaited(_loadPersistedIntros());
       unawaited(_loadChaptersDelayed());
     }
@@ -591,6 +604,9 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage> {
   }
 
   void _cancelTimersAndSubs() {
+    final unobserve = _unobserveDiscMenuActive;
+    _unobserveDiscMenuActive = null;
+    if (unobserve != null) unawaited(unobserve());
     for (final t in [_hideTimer, _lockHintTimer, _feedbackTimer, _connectTimer, _telemetryTimer, _autoNextTimer, _badgeHideTimer]) {
       try { t?.cancel(); } catch (_) {}
     }
@@ -816,6 +832,8 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage> {
                     (widget.target.uri.toLowerCase().startsWith('dvd://')
                         ? OpticalDiscKind.dvd
                         : OpticalDiscKind.bluray),
+                isBdj: (widget.opticalDisc?.hasBdjMenu ?? false) ||
+                    (widget.blurayMenu?.hasBdjMenu ?? false),
                 videoFit: _videoFit.boxFit,
                 videoWidth: _videoWidth,
                 videoHeight: _videoHeight,

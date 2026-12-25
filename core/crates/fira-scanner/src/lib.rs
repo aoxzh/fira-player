@@ -38,14 +38,14 @@ pub use strm::{parse_strm, parse_strm_bytes, ParsedStrm};
 
 use crate::filename::{parse_video_filename, ParsedFilename};
 use crate::shared_index::ShardEntry;
-use fira_types::{MediaStreamInfo, Result, StreamKind, VideoProbeInfo};
+use fira_types::{HdrFormat, MediaStreamInfo, Result, StreamKind, VideoProbeInfo};
 use fira_vfs::{EntryKind, Vfs, VfsPath};
 use std::collections::{HashMap, VecDeque};
 
-/// 支持的视频文件扩展名（小写）。
+/// 支持的视频与光盘镜像文件扩展名（小写）。
 pub const VIDEO_EXTENSIONS: &[&str] = &[
     "mkv", "mp4", "m4v", "mov", "webm", "avi", "ts", "m2ts", "flv", "wmv", "rmvb", "mpg", "mpeg",
-    "strm",
+    "strm", "iso",
 ];
 
 /// 支持的外挂字幕文件扩展名（小写）。
@@ -198,15 +198,20 @@ pub async fn scan_directory(
         let mut subtitles = Vec::new();
         let mut nfo_files = Vec::new();
         let mut image_files = Vec::new();
+        let mut sub_dirs = Vec::new();
         let mut poster: Option<VfsPath> = None;
         let mut backdrop: Option<VfsPath> = None;
+        let mut has_bdmv_subdir = false;
 
         for entry in entries {
             let name = entry.path.file_name().unwrap_or_default().to_string();
             match entry.meta.kind {
                 EntryKind::Dir => {
+                    if name.eq_ignore_ascii_case("BDMV") {
+                        has_bdmv_subdir = true;
+                    }
                     if !is_ignored_dir(&name) {
-                        queue.push_back(entry.path);
+                        sub_dirs.push(entry.path);
                     }
                 }
                 EntryKind::File => {
@@ -244,6 +249,75 @@ pub async fn scan_directory(
                 }
                 EntryKind::Other => {}
             }
+        }
+
+        // 若当前目录为蓝光原盘根目录（存在 `BDMV/index.bdmv` 或 `BDMV/MovieObject.bdmv`），
+        // 将整个 BDMV 目录折叠为单条蓝光原盘条目，不再递归扫描 `BDMV/STREAM/*.m2ts` 碎片。
+        if has_bdmv_subdir {
+            let bdmv_index = dir.join("BDMV").join("index.bdmv");
+            let bdmv_mobj = dir.join("BDMV").join("MovieObject.bdmv");
+            let index_meta = match vfs.stat(&bdmv_index).await {
+                Ok(m) => Some((bdmv_index, m)),
+                Err(_) => vfs.stat(&bdmv_mobj).await.ok().map(|m| (bdmv_mobj, m)),
+            };
+            if let Some((descriptor_path, descriptor_meta)) = index_meta {
+                let disc_menu = bdmv::inspect_bdmv_disc(vfs, &dir).await.ok();
+                let folder_title = dir
+                    .file_name()
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or("Blu-ray Disc");
+                let display_title = disc_menu
+                    .as_ref()
+                    .and_then(|m| m.disc_title.as_deref())
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or(folder_title);
+                let parsed = parse_video_filename(&format!("{display_title}.bdmv"), None);
+                let mut item_nfo = None;
+                if options.read_nfo {
+                    for nfo_path in &nfo_files {
+                        let lower = nfo_path
+                            .file_name()
+                            .unwrap_or_default()
+                            .to_ascii_lowercase();
+                        if lower == "movie.nfo" || item_nfo.is_none() {
+                            item_nfo = read_nfo_file(vfs, nfo_path).await;
+                            if lower == "movie.nfo" {
+                                break;
+                            }
+                        }
+                    }
+                }
+                let probe = build_bdmv_probe_info(disc_menu.as_ref());
+                results.push(ScannedVideo {
+                    path: descriptor_path,
+                    size: descriptor_meta.size,
+                    mtime_ms: descriptor_meta.mtime_ms,
+                    parsed,
+                    nfo: item_nfo,
+                    series_nfo: None,
+                    probe: Some(probe),
+                    external_subtitles: Vec::new(),
+                    sidecar_poster: poster.clone(),
+                    sidecar_backdrop: backdrop.clone(),
+                    sidecar_episode_thumb: None,
+                });
+                // 仅跳过 BDMV 内部光盘结构目录，同级其他目录（如有）仍正常继续遍历
+                for sd in sub_dirs {
+                    let sname = sd.file_name().unwrap_or_default();
+                    if !matches!(
+                        sname.to_ascii_uppercase().as_str(),
+                        "BDMV" | "CERTIFICATE" | "AACS" | "MAKEMKV" | "ANY!" | "BDSVM" | "SLY!"
+                    ) {
+                        queue.push_back(sd);
+                    }
+                }
+                continue;
+            }
+        }
+
+        for sd in sub_dirs {
+            queue.push_back(sd);
         }
 
         // 即使当前目录不含直属视频（典型结构：`Show/tvshow.nfo` + `Show/poster.jpg` + `Show/Season 01/ep.mkv`），
@@ -396,17 +470,34 @@ pub async fn scan_directory(
                 }
 
                 let probe = if options.probe_headers {
-                    match fira_media_probe::probe_vfs(vfs, &video.path, Some(video.meta.size)).await
-                    {
-                        Ok(p) => Some(p),
-                        Err(err) => {
-                            tracing::debug!(
-                                target: "fira_scanner",
-                                path = %video.path.as_str(),
-                                error = %err,
-                                "media probe failed, continuing with filename metadata"
-                            );
-                            None
+                    if ext_lower(&file_name).as_deref() == Some("iso") {
+                        let mut info = VideoProbeInfo {
+                            container: "iso".to_string(),
+                            ..Default::default()
+                        };
+                        if let Ok(head) = vfs
+                            .read_range(&video.path, 0..video.meta.size.min(64 * 1024))
+                            .await
+                        {
+                            if bdmv::detect_bluray_iso_signature(&head) {
+                                info.container = "bdmv_iso".to_string();
+                            }
+                        }
+                        Some(info)
+                    } else {
+                        match fira_media_probe::probe_vfs(vfs, &video.path, Some(video.meta.size))
+                            .await
+                        {
+                            Ok(p) => Some(p),
+                            Err(err) => {
+                                tracing::debug!(
+                                    target: "fira_scanner",
+                                    path = %video.path.as_str(),
+                                    error = %err,
+                                    "media probe failed, continuing with filename metadata"
+                                );
+                                None
+                            }
                         }
                     }
                 } else {
@@ -470,6 +561,101 @@ pub async fn scan_directory(
     }
 
     Ok(results)
+}
+
+fn build_bdmv_probe_info(menu: Option<&BdmvDiscMenu>) -> VideoProbeInfo {
+    let mut info = VideoProbeInfo {
+        container: "bdmv".to_string(),
+        ..Default::default()
+    };
+    let Some(menu) = menu else {
+        return info;
+    };
+    let Some(primary) = menu
+        .main_feature
+        .as_ref()
+        .or_else(|| menu.alternate_editions.first())
+        .or_else(|| menu.extras.first())
+    else {
+        return info;
+    };
+
+    info.duration_ms = primary.total_duration_ms;
+    info.chapters = primary.to_chapter_marks();
+    let (videos, audios, subs) = primary.primary_streams();
+    let mut idx = 0i32;
+
+    if let Some(v) = videos.first() {
+        info.video_codec = Some(v.codec.clone());
+        let (w, h) = match v.resolution.as_deref() {
+            Some("2160p") => (Some(3840), Some(2160)),
+            Some("1080p") | Some("1080i") => (Some(1920), Some(1080)),
+            Some("720p") => (Some(1280), Some(720)),
+            Some("576p") | Some("576i") => (Some(720), Some(576)),
+            Some("480p") | Some("480i") => (Some(720), Some(480)),
+            _ => (None, None),
+        };
+        info.width = w;
+        info.height = h;
+        info.hdr = match v.dynamic_range.as_deref() {
+            Some("dolby_vision") => HdrFormat::DolbyVision,
+            Some("hdr10") => HdrFormat::Hdr10,
+            _ => HdrFormat::Sdr,
+        };
+        info.streams.push(MediaStreamInfo {
+            index: idx,
+            kind: StreamKind::Video,
+            codec: v.codec.clone(),
+            language: None,
+            title: v.resolution.clone(),
+            width: w,
+            height: h,
+            channels: None,
+            is_default: true,
+            is_forced: false,
+            is_external: false,
+            external_path: None,
+        });
+        idx += 1;
+    }
+
+    for (ai, a) in audios.iter().enumerate() {
+        info.streams.push(MediaStreamInfo {
+            index: idx,
+            kind: StreamKind::Audio,
+            codec: a.codec.clone(),
+            language: a.language.clone(),
+            title: a.channels.clone(),
+            width: None,
+            height: None,
+            channels: None,
+            is_default: ai == 0,
+            is_forced: false,
+            is_external: false,
+            external_path: None,
+        });
+        idx += 1;
+    }
+
+    for s in subs {
+        info.streams.push(MediaStreamInfo {
+            index: idx,
+            kind: StreamKind::Subtitle,
+            codec: s.codec.clone(),
+            language: s.language.clone(),
+            title: None,
+            width: None,
+            height: None,
+            channels: None,
+            is_default: false,
+            is_forced: false,
+            is_external: false,
+            external_path: None,
+        });
+        idx += 1;
+    }
+
+    info
 }
 
 fn is_image_file(lower_name: &str) -> bool {
@@ -806,6 +992,62 @@ mod tests {
         assert_eq!(
             ep.sidecar_poster.as_ref().map(|p| p.as_str()),
             Some("TV/Frieren/poster.jpg")
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn collapses_bdmv_disc_folder_and_detects_iso_images() {
+        let dir = std::env::temp_dir().join(format!(
+            "fira_bdmv_iso_scan_test_{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+
+        // 1. Blu-ray BDMV folder with multiple .m2ts clips inside STREAM/
+        let disc_dir = dir.join("Dune_2021_4K_UHD");
+        let bdmv = disc_dir.join("BDMV");
+        std::fs::create_dir_all(bdmv.join("STREAM")).expect("mkdir stream");
+        std::fs::create_dir_all(bdmv.join("PLAYLIST")).expect("mkdir playlist");
+        std::fs::write(bdmv.join("index.bdmv"), b"INDX0200").expect("write index");
+        std::fs::write(bdmv.join("STREAM").join("00001.m2ts"), b"clip1").expect("write m2ts 1");
+        std::fs::write(bdmv.join("STREAM").join("00002.m2ts"), b"clip2").expect("write m2ts 2");
+        std::fs::write(disc_dir.join("poster.jpg"), b"poster").expect("write poster");
+
+        // 2. Standalone Blu-ray UDF ISO image
+        let mut iso = vec![0u8; 40_960];
+        iso[32_768 + 1..32_768 + 6].copy_from_slice(b"BEA01");
+        iso[34_816 + 1..34_816 + 6].copy_from_slice(b"NSR03");
+        std::fs::write(dir.join("Interstellar.2014.UHD.iso"), &iso).expect("write iso");
+
+        let vfs = LocalVfs::new(&dir).expect("vfs");
+        let scanned = scan_directory(&vfs, &VfsPath::root(), &ScanOptions::default())
+            .await
+            .expect("scan");
+
+        // Must produce exactly 2 items (1 collapsed BDMV disc + 1 ISO), NOT raw .m2ts clips!
+        assert_eq!(scanned.len(), 2);
+        let bdmv_item = scanned
+            .iter()
+            .find(|v| v.path.as_str().ends_with("BDMV/index.bdmv"))
+            .expect("collapsed BDMV entry");
+        assert_eq!(
+            bdmv_item.probe.as_ref().map(|p| p.container.as_str()),
+            Some("bdmv")
+        );
+        assert_eq!(
+            bdmv_item.sidecar_poster.as_ref().map(|p| p.as_str()),
+            Some("Dune_2021_4K_UHD/poster.jpg")
+        );
+
+        let iso_item = scanned
+            .iter()
+            .find(|v| v.path.as_str().ends_with(".iso"))
+            .expect("ISO entry");
+        assert_eq!(
+            iso_item.probe.as_ref().map(|p| p.container.as_str()),
+            Some("bdmv_iso")
         );
 
         let _ = std::fs::remove_dir_all(&dir);

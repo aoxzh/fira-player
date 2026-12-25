@@ -3,7 +3,8 @@
 
 param(
     [Parameter(Mandatory = $true)]
-    [string]$BinaryPath
+    [string]$BinaryPath,
+    [switch]$RequireBluray
 )
 
 if (-not (Test-Path $BinaryPath)) {
@@ -28,5 +29,12 @@ if ($hits.Count -gt 0) {
     exit 2
 }
 
-Write-Host "PASS: No GPL build markers detected in $BinaryPath."
+if ($RequireBluray) {
+    if (-not $ascii.Contains('libbluray') -or -not $ascii.Contains('LIBBLURAY_CP')) {
+        Write-Error "BLU-RAY MENU CHECK FAILURE in $BinaryPath! Binary was built without libbluray support."
+        exit 3
+    }
+}
+
+Write-Host "PASS: No GPL build markers detected in $BinaryPath$(if ($RequireBluray) { ' (libbluray HDMV/BD-J verified)' } else { '' })."
 exit 0

@@ -429,6 +429,18 @@ KeyEventResult dispatchPlayerKeyShortcut(
       case LogicalKeyboardKey.backspace:
         onDiscNavKey(BlurayDiscNavCommand.prev);
         return KeyEventResult.handled;
+      case LogicalKeyboardKey.f1:
+        onDiscNavKey(BlurayDiscNavCommand.red);
+        return KeyEventResult.handled;
+      case LogicalKeyboardKey.f2:
+        onDiscNavKey(BlurayDiscNavCommand.green);
+        return KeyEventResult.handled;
+      case LogicalKeyboardKey.f3:
+        onDiscNavKey(BlurayDiscNavCommand.yellow);
+        return KeyEventResult.handled;
+      case LogicalKeyboardKey.f4:
+        onDiscNavKey(BlurayDiscNavCommand.blue);
+        return KeyEventResult.handled;
     }
   }
   switch (key) {

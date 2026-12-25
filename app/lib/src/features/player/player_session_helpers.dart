@@ -9,6 +9,7 @@ import '../../bridge/fira_core_service.dart';
 import '../../l10n/generated/app_localizations.dart';
 import '../../theme/theme.dart';
 import '../cast/cast_device_sheet.dart';
+import 'bluray_runtime.dart';
 import 'danmaku_engine.dart';
 import 'disc_menu_interactive_layer.dart';
 import 'player_cinema_drawers.dart';
@@ -115,6 +116,7 @@ Future<void> openPlayerMediaTarget({
   PlayerTeardownCoordinator? teardown,
   Map<String, String>? httpHeaders,
   OpticalDiscLaunchConfig? opticalDisc,
+  BlurayMenuSettings? bluraySettings,
 }) async {
   bool aborted() => (isDisposed?.call() ?? false) || !isMounted();
   if (aborted()) return;
@@ -126,7 +128,15 @@ Future<void> openPlayerMediaTarget({
     return;
   }
   if (opticalDisc != null) {
+    // Ensure JAVA_HOME, LIBBLURAY_CP, cache & persistent dirs are active in-process
+    // right before libmpv initializes libbluray / BD-J.
+    try {
+      await BlurayRuntimeManager.instance.syncWithSettings(
+        bluraySettings ?? const BlurayMenuSettings(),
+      );
+    } catch (_) {}
     await MpvInteractiveDiscNav.configureOpticalDiscDevice(player, opticalDisc);
+    unawaited(MpvInteractiveDiscNav.probeLibbluraySupport(player));
     if (aborted()) {
       await teardown?.abortIfDisposed();
       return;

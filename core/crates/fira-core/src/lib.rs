@@ -620,8 +620,37 @@ impl FiraCore {
             .ok_or_else(|| FiraError::invalid("invalid remote file path"))?;
 
         if bluray::is_disc_iso_path(vpath.as_str()) {
+            if source.config.kind == SourceKind::Local {
+                let base = source
+                    .config
+                    .addresses
+                    .first()
+                    .ok_or_else(|| FiraError::invalid("local source missing root folder"))?;
+                let local_path = join_local_path(base, vpath.as_str());
+                let size_bytes = std::fs::metadata(&local_path).map(|m| m.len()).unwrap_or(0);
+                let title = vpath
+                    .file_name()
+                    .unwrap_or("Blu-ray ISO")
+                    .rsplit_once('.')
+                    .map(|(stem, _)| stem)
+                    .unwrap_or("Blu-ray ISO")
+                    .to_string();
+                return Ok(PlaybackTarget {
+                    item_id: MediaItemId(0),
+                    item_uid: format!("remote:{}:{}", source_id.0, vpath.as_str()),
+                    title,
+                    subtitle: Some("Blu-ray / DVD ISO Disc Menu".to_string()),
+                    uri: local_path,
+                    via_proxy: false,
+                    container: "iso".to_string(),
+                    size_bytes,
+                    resume_position_ms: 0,
+                    duration_ms: 0,
+                    external_subtitles: Vec::new(),
+                });
+            }
             return Err(FiraError::unsupported(
-                "Blu-ray/DVD .iso disc images require mounting or extracting the BDMV folder (libbluray is not bundled in this build)",
+                "Remote NAS .iso disc images require mounting the network share (e.g. SMB/NFS mapped drive) or using an extracted BDMV folder for interactive menus",
             ));
         }
         if bluray::is_bdmv_descriptor_path(vpath.as_str()) {
@@ -1088,8 +1117,32 @@ impl FiraCore {
 
         if source.config.kind.is_filesystem() {
             if bluray::is_disc_iso_path(&rel_path) {
+                if source.config.kind == SourceKind::Local {
+                    let base = source
+                        .config
+                        .addresses
+                        .first()
+                        .ok_or_else(|| FiraError::invalid("local source missing root folder"))?;
+                    let local_path = join_local_path(base, &rel_path);
+                    let size_bytes = std::fs::metadata(&local_path)
+                        .map(|m| m.len())
+                        .unwrap_or(detail.file_size);
+                    return Ok(PlaybackTarget {
+                        item_id: detail.summary.id,
+                        item_uid: detail.summary.uid.0,
+                        title: detail.summary.title,
+                        subtitle: detail.summary.original_title,
+                        uri: local_path,
+                        via_proxy: false,
+                        container: "iso".to_string(),
+                        size_bytes,
+                        resume_position_ms: detail.summary.position_ms,
+                        duration_ms: detail.summary.duration_ms,
+                        external_subtitles: Vec::new(),
+                    });
+                }
                 return Err(FiraError::unsupported(
-                    "Blu-ray/DVD .iso disc images require mounting or extracting the BDMV folder (libbluray is not bundled in this build)",
+                    "Remote NAS .iso disc images require mounting the network share (e.g. SMB/NFS mapped drive) or using an extracted BDMV folder for interactive menus",
                 ));
             }
             if bluray::is_bdmv_descriptor_path(&rel_path) {

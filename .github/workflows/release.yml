@@ -236,6 +236,10 @@ jobs:
           flutter pub get
           flutter build windows --release
 
+      - name: Install LGPL Blu-ray libmpv + BD-J JARs (HDMV & BD-J Full Disc Menu)
+        shell: pwsh
+        run: ./tools/fetch-bluray-runtime.ps1 -TargetDir 'app\build\windows\x64\runner\Release'
+
       - name: Package Windows portable zip (VC++ runtime & LGPL libmpv check)
         shell: pwsh
         run: ./tools/package-windows.ps1 -SkipBuild -Version "$env:VERSION"

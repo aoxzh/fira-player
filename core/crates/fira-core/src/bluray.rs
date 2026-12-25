@@ -897,13 +897,14 @@ mod tests {
         assert!(!extra_target.via_proxy);
         assert!(extra_target.uri.ends_with("/BDMV/STREAM/00009.m2ts"));
 
-        // 3. .iso returns clear Unsupported error instead of failing in libmpv
-        let iso_err = core
+        // 3. Local .iso resolves directly to local path (container = "iso") for native libmpv bd://menu
+        let iso_target = core
             .resolve_remote_file_playback(source_id, "Movie.iso")
             .await
-            .unwrap_err();
-        assert_eq!(iso_err.code, fira_types::ErrorCode::Unsupported);
-        assert!(iso_err.message.contains("BDMV"));
+            .unwrap();
+        assert!(!iso_target.via_proxy);
+        assert_eq!(iso_target.container, "iso");
+        assert!(iso_target.uri.ends_with("Movie.iso"));
 
         let _ = std::fs::remove_dir_all(&dir);
     }

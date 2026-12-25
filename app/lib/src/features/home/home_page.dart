@@ -12,6 +12,7 @@ import '../../widgets/fira_mascot.dart';
 import '../library/media_detail_page.dart';
 import '../library/poster_card.dart';
 import '../player/video_player_page.dart';
+import '../sources/bluray_folder_opener.dart';
 import '../sources/local_media_scanner.dart';
 import '../sources/open_url_dialog.dart';
 import 'home_hero_banner.dart';
@@ -40,6 +41,10 @@ class HomePage extends ConsumerWidget {
     final picked = await FilePicker.pickFiles(type: FileType.video);
     final path = picked.isEmpty ? null : picked.first.path;
     if (path == null || !context.mounted) return;
+    if (detectLocalOpticalDisc(path) != null) {
+      await openLocalOpticalDisc(context, path);
+      return;
+    }
     await Navigator.of(context).push(
       MaterialPageRoute<void>(
         builder: (_) =>
@@ -106,6 +111,15 @@ class HomePage extends ConsumerWidget {
         );
         return;
       }
+      if (await tryOpenLocalOpticalDiscForTarget(
+        context,
+        target: target,
+        ref: ref,
+        mediaItemId: item.id,
+      )) {
+        return;
+      }
+      if (!context.mounted) return;
       await Navigator.of(context).push(
         MaterialPageRoute<void>(builder: (_) => VideoPlayerPage(target: target)),
       );
