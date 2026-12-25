@@ -13,7 +13,30 @@ import '../../l10n/generated/app_localizations.dart';
 import '../../theme/theme.dart';
 import '../../widgets/fira_adaptive_sheet.dart';
 import 'anime4k_shaders.dart';
+import 'player_cinema_drawers.dart';
 import 'player_engine.dart';
+
+/// 判断当前引擎配置是否处于最高硬件画质预设（HW Auto + Cinema + HDR BT.2446a + Bright + >=256MiB + Deband + AFR）。
+bool isMaxQualityEnginePreset(PlayerEngineSettings s) =>
+    s.hwdecMode == FiraHwdecMode.auto &&
+    s.renderProfile == FiraRenderProfile.cinema &&
+    s.hdrToneMapping == FiraHdrToneMapping.bt2446a &&
+    s.hdrBrightnessPreset == FiraHdrBrightnessPreset.bright &&
+    s.bufferSizeMb >= 256 &&
+    s.deband &&
+    s.autoFrameRateMatching;
+
+/// 一键恢复最高硬件画质预设（保留用户语言、音频直通与自定义 mpv.conf 等个性化配置）。
+PlayerEngineSettings buildMaxQualityEnginePreset(PlayerEngineSettings base) =>
+    base.copyWith(
+      hwdecMode: FiraHwdecMode.auto,
+      renderProfile: FiraRenderProfile.cinema,
+      hdrToneMapping: FiraHdrToneMapping.bt2446a,
+      hdrBrightnessPreset: FiraHdrBrightnessPreset.bright,
+      bufferSizeMb: base.bufferSizeMb < 256 ? 256 : base.bufferSizeMb,
+      deband: true,
+      autoFrameRateMatching: true,
+    );
 
 /// 播放器内实时画质与解码设置面板（无需退出播放即可切换 HDR 映射、硬解、Anime4K 与渲染档位）。
 class PlayerSettingsSheet extends StatelessWidget {
@@ -66,11 +89,13 @@ class PlayerSettingsSheet extends StatelessWidget {
     final zh = Localizations.localeOf(context).languageCode.startsWith('zh');
     final colors = context.firaColors;
 
-    return SafeArea(
-      child: SingleChildScrollView(
+    return Material(
+      type: MaterialType.transparency,
+      child: SafeArea(
+        child: SingleChildScrollView(
         padding: const EdgeInsets.fromLTRB(
           FiraSpacing.lg,
-          FiraSpacing.md,
+          FiraSpacing.sm,
           FiraSpacing.lg,
           FiraSpacing.xl,
         ),
@@ -80,15 +105,53 @@ class PlayerSettingsSheet extends StatelessWidget {
           children: [
             Row(
               children: [
-                Icon(Icons.tune_rounded, color: colors.cinemaCyan, size: 20),
-                const SizedBox(width: FiraSpacing.sm),
-                Text(
-                  l10n.playerSettingsTitle,
-                  style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                    fontWeight: FontWeight.w700,
+                Container(
+                  width: 32,
+                  height: 32,
+                  decoration: BoxDecoration(
+                    color: colors.cinemaCyan.withValues(alpha: 0.14),
+                    borderRadius: BorderRadius.circular(FiraRadius.control),
+                    border: Border.all(
+                      color: colors.cinemaCyan.withValues(alpha: 0.28),
+                      width: 0.75,
+                    ),
+                  ),
+                  child: Icon(
+                    Icons.tune_rounded,
+                    color: colors.cinemaCyan,
+                    size: 18,
                   ),
                 ),
+                const SizedBox(width: FiraSpacing.sm + 2),
+                Expanded(
+                  child: Text(
+                    l10n.playerSettingsTitle,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+                if (Navigator.of(context).canPop())
+                  IconButton(
+                    visualDensity: VisualDensity.compact,
+                    onPressed: () => Navigator.of(context).pop(),
+                    icon: Icon(
+                      Icons.close_rounded,
+                      size: 20,
+                      color: colors.onSurfaceVariant,
+                    ),
+                  ),
               ],
+            ),
+            const SizedBox(height: FiraSpacing.md),
+
+            _EngineActiveStatusStrip(
+              settings: settings,
+              zh: zh,
+              onRestoreMaxQuality: () =>
+                  onSettingsChanged(buildMaxQualityEnginePreset(settings)),
             ),
             const SizedBox(height: FiraSpacing.md),
 
@@ -418,6 +481,158 @@ class PlayerSettingsSheet extends StatelessWidget {
             ],
           ],
         ),
+      ),
+      ),
+    );
+  }
+}
+
+class _EngineActiveStatusStrip extends StatelessWidget {
+  const _EngineActiveStatusStrip({
+    required this.settings,
+    required this.zh,
+    required this.onRestoreMaxQuality,
+  });
+
+  final PlayerEngineSettings settings;
+  final bool zh;
+  final VoidCallback onRestoreMaxQuality;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.firaColors;
+    final isMax = isMaxQualityEnginePreset(settings);
+    final hwPill = switch (settings.hwdecMode) {
+      FiraHwdecMode.auto => 'HW Auto',
+      FiraHwdecMode.gpuCopy => 'HW Copy',
+      FiraHwdecMode.gpuDirect => 'HW Direct',
+      FiraHwdecMode.software => 'SW CPU',
+    };
+    final profilePill = switch (settings.renderProfile) {
+      FiraRenderProfile.cinema => 'Cinema',
+      FiraRenderProfile.balanced => 'Balanced',
+      FiraRenderProfile.smooth => 'Smooth',
+    };
+    final hdrPill = switch (settings.hdrToneMapping) {
+      FiraHdrToneMapping.bt2446a => 'HDR BT.2446a',
+      FiraHdrToneMapping.spline => 'HDR Spline',
+      FiraHdrToneMapping.hable => 'HDR Hable',
+      FiraHdrToneMapping.reinhard => 'HDR Reinhard',
+      FiraHdrToneMapping.mobius => 'HDR Mobius',
+      FiraHdrToneMapping.passthrough => 'HDR Direct',
+    };
+    final bufferPill = '${settings.bufferSizeMb} MiB';
+    final afrPill = settings.autoFrameRateMatching ? 'AFR' : 'AFR Off';
+
+    return FiraGlassSurface(
+      key: const Key('settings_engine_status_strip'),
+      tier: FiraGlassTier.bar,
+      enableDesktopBlur: false,
+      showSpecularRim: true,
+      tintColor: colors.surfaceVariant,
+      opacity: 0.72,
+      borderRadius: BorderRadius.circular(FiraRadius.card),
+      padding: const EdgeInsets.all(FiraSpacing.md),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(
+                isMax ? Icons.verified_rounded : Icons.memory_rounded,
+                size: 15,
+                color: isMax ? colors.cinemaCyan : colors.flameGold,
+              ),
+              const SizedBox(width: FiraSpacing.xs + 2),
+              Expanded(
+                child: Text(
+                  zh ? '当前引擎画质状态' : 'Active Engine Status',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: Theme.of(context).colorScheme.onSurface,
+                    fontSize: 12,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+              if (isMax)
+                PlayerTrackBadgePill(
+                  key: const Key('settings_max_quality_active_badge'),
+                  label: zh ? '最高画质' : 'Max Quality',
+                  tone: PlayerTrackBadgeTone.cyan,
+                ),
+            ],
+          ),
+          const SizedBox(height: FiraSpacing.sm),
+          Wrap(
+            spacing: 6,
+            runSpacing: 6,
+            children: [
+              PlayerTrackBadgePill(
+                label: hwPill,
+                tone: settings.hwdecMode == FiraHwdecMode.software
+                    ? PlayerTrackBadgeTone.neutral
+                    : PlayerTrackBadgeTone.cyan,
+              ),
+              PlayerTrackBadgePill(
+                label: profilePill,
+                tone: settings.renderProfile == FiraRenderProfile.cinema
+                    ? PlayerTrackBadgeTone.gold
+                    : PlayerTrackBadgeTone.neutral,
+              ),
+              PlayerTrackBadgePill(
+                label: hdrPill,
+                tone: settings.hdrToneMapping == FiraHdrToneMapping.bt2446a
+                    ? PlayerTrackBadgeTone.gold
+                    : PlayerTrackBadgeTone.neutral,
+              ),
+              PlayerTrackBadgePill(
+                label: bufferPill,
+                tone: settings.bufferSizeMb >= 256
+                    ? PlayerTrackBadgeTone.accent
+                    : PlayerTrackBadgeTone.neutral,
+              ),
+              PlayerTrackBadgePill(
+                label: afrPill,
+                tone: settings.autoFrameRateMatching
+                    ? PlayerTrackBadgeTone.cyan
+                    : PlayerTrackBadgeTone.neutral,
+              ),
+              if (settings.deband)
+                const PlayerTrackBadgePill(
+                  label: 'Deband',
+                  tone: PlayerTrackBadgeTone.neutral,
+                ),
+            ],
+          ),
+          if (!isMax) ...[
+            const SizedBox(height: FiraSpacing.sm + 2),
+            SizedBox(
+              width: double.infinity,
+              child: FilledButton.tonalIcon(
+                key: const Key('settings_max_quality_restore_btn'),
+                onPressed: onRestoreMaxQuality,
+                style: FilledButton.styleFrom(
+                  minimumSize: const Size(0, 36),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: FiraSpacing.md,
+                    vertical: FiraSpacing.xs + 2,
+                  ),
+                ),
+                icon: const Icon(Icons.auto_awesome_rounded, size: 16),
+                label: Text(
+                  zh ? '一键恢复最高画质预设' : 'Max Quality Preset',
+                  style: const TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ],
       ),
     );
   }

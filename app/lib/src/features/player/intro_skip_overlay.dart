@@ -67,43 +67,68 @@ class SkipSegmentCapsule extends StatelessWidget {
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        FilledButton.icon(
-          style: FilledButton.styleFrom(
-            backgroundColor: FiraPalette.darkSurfaceElevated.withValues(
-              alpha: 0.92,
+        FiraGlassSurface(
+          tier: FiraGlassTier.pill,
+          enableDesktopBlur: true,
+          showSpecularRim: true,
+          showShadow: true,
+          tintColor: FiraPalette.darkSurfaceElevated,
+          opacity: 0.84,
+          child: Material(
+            type: MaterialType.transparency,
+            child: InkWell(
+              borderRadius: BorderRadius.circular(FiraRadius.pill),
+              onTap: isOutroNext ? onNextEpisode : onSkip,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: FiraSpacing.md + 2,
+                  vertical: FiraSpacing.sm + 1,
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      isOutroNext
+                          ? Icons.skip_next_rounded
+                          : Icons.fast_forward_rounded,
+                      color: FiraPalette.darkAccent,
+                      size: 19,
+                    ),
+                    const SizedBox(width: FiraSpacing.xs + 2),
+                    Text(
+                      label,
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 13,
+                        fontWeight: FontWeight.w700,
+                        fontFeatures: [FontFeature.tabularFigures()],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
             ),
-            foregroundColor: Colors.white,
-            side: BorderSide(
-              color: FiraPalette.darkAccent.withValues(alpha: 0.85),
-            ),
-            padding: const EdgeInsets.symmetric(
-              horizontal: FiraSpacing.lg,
-              vertical: FiraSpacing.sm + 2,
-            ),
-          ),
-          onPressed: isOutroNext ? onNextEpisode : onSkip,
-          icon: Icon(
-            isOutroNext
-                ? Icons.skip_next_rounded
-                : Icons.fast_forward_rounded,
-            color: FiraPalette.darkAccent,
-            size: 20,
-          ),
-          label: Text(
-            label,
-            style: const TextStyle(fontWeight: FontWeight.w700),
           ),
         ),
         if (autoSkipSecondsLeft != null && onCancelAutoSkip != null) ...[
           const SizedBox(width: FiraSpacing.xs),
-          IconButton.filled(
-            tooltip: l10n.serverCancel,
-            style: IconButton.styleFrom(
-              backgroundColor: FiraPalette.darkSurface.withValues(alpha: 0.88),
-              foregroundColor: Colors.white70,
+          FiraGlassSurface(
+            tier: FiraGlassTier.pill,
+            enableDesktopBlur: true,
+            showSpecularRim: true,
+            showShadow: true,
+            tintColor: FiraPalette.darkSurfaceElevated,
+            opacity: 0.82,
+            child: IconButton(
+              tooltip: l10n.serverCancel,
+              visualDensity: VisualDensity.compact,
+              onPressed: onCancelAutoSkip,
+              icon: const Icon(
+                Icons.close_rounded,
+                size: 18,
+                color: Colors.white70,
+              ),
             ),
-            onPressed: onCancelAutoSkip,
-            icon: const Icon(Icons.close_rounded, size: 18),
           ),
         ],
       ],
@@ -245,27 +270,44 @@ class _IntroSkipOverlayState extends State<IntroSkipOverlay> {
           );
         }
         if (widget.showMarkIntroAction && widget.onMarkIntroHere != null) {
-          return OutlinedButton.icon(
-            style: OutlinedButton.styleFrom(
-              backgroundColor: FiraPalette.darkSurface.withValues(alpha: 0.78),
-              foregroundColor: Colors.white70,
-              side: BorderSide(
-                color: FiraPalette.darkFlameGold.withValues(alpha: 0.45),
+          return FiraGlassSurface(
+            tier: FiraGlassTier.pill,
+            enableDesktopBlur: true,
+            showSpecularRim: true,
+            showShadow: true,
+            tintColor: FiraPalette.darkSurfaceElevated,
+            opacity: 0.78,
+            child: Material(
+              type: MaterialType.transparency,
+              child: InkWell(
+                borderRadius: BorderRadius.circular(FiraRadius.pill),
+                onTap: widget.onMarkIntroHere,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: FiraSpacing.md,
+                    vertical: FiraSpacing.xs + 3,
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Icon(
+                        Icons.flag_outlined,
+                        size: 15,
+                        color: FiraPalette.darkFlameGold,
+                      ),
+                      const SizedBox(width: FiraSpacing.xs + 2),
+                      Text(
+                        l10n.skipIntroMarkCurrent,
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
               ),
-              padding: const EdgeInsets.symmetric(
-                horizontal: FiraSpacing.md,
-                vertical: FiraSpacing.xs + 2,
-              ),
-            ),
-            onPressed: widget.onMarkIntroHere,
-            icon: const Icon(
-              Icons.flag_outlined,
-              size: 16,
-              color: FiraPalette.darkFlameGold,
-            ),
-            label: Text(
-              l10n.skipIntroMarkCurrent,
-              style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
             ),
           );
         }
@@ -293,24 +335,16 @@ class NextEpisodeCountdownCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final zh = Localizations.localeOf(context).languageCode.startsWith('zh');
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        color: FiraPalette.darkSurface.withValues(alpha: 0.92),
-        borderRadius: BorderRadius.circular(FiraRadius.lg),
-        border: Border.all(
-          color: FiraPalette.darkAccent.withValues(alpha: 0.7),
-        ),
-        boxShadow: [
-          BoxShadow(
-            color: FiraPalette.oledBackground.withValues(alpha: 0.6),
-            blurRadius: 18,
-            offset: const Offset(0, 8),
-          ),
-        ],
-      ),
-      child: Padding(
-        padding: const EdgeInsets.all(FiraSpacing.md),
-        child: Column(
+    return FiraGlassSurface(
+      tier: FiraGlassTier.panel,
+      enableDesktopBlur: true,
+      showSpecularRim: true,
+      showShadow: true,
+      tintColor: FiraPalette.darkSurfaceElevated,
+      opacity: 0.84,
+      borderRadius: BorderRadius.circular(FiraRadius.lg),
+      padding: const EdgeInsets.all(FiraSpacing.md),
+      child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -363,7 +397,6 @@ class NextEpisodeCountdownCard extends StatelessWidget {
             ),
           ],
         ),
-      ),
     );
   }
 }

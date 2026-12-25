@@ -8,6 +8,7 @@ import '../../bridge/fira_core_service.dart';
 import '../../l10n/generated/app_localizations.dart';
 import '../../theme/theme.dart';
 import '../../widgets/fira_adaptive_sheet.dart';
+import 'player_cinema_drawers.dart';
 import 'player_engine.dart';
 import 'player_track_selection.dart';
 import 'subtitle_style_sheet.dart';
@@ -28,55 +29,79 @@ Future<void> showPlayerChaptersModal(
     builder: (ctx) => Material(
       type: MaterialType.transparency,
       child: SafeArea(
-        child: ListView(
-          shrinkWrap: true,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
           children: [
-            ListTile(
-              title: Text(
-                zh ? '章节导航 (${chapters.length})' : 'Chapters (${chapters.length})',
-              style: const TextStyle(fontWeight: FontWeight.w700),
+            PlayerDrawerHeader(
+              icon: Icons.bookmarks_outlined,
+              title: zh ? '章节导航' : 'Chapters',
+              accentColor: colors.cinemaCyan,
+              badgeLabel: '${chapters.length}',
+              onClose: () => Navigator.of(ctx).pop(),
             ),
-          ),
-          for (int i = 0; i < chapters.length; i++)
-            Builder(
-              builder: (_) {
-                final ch = chapters[i];
-                final isActive = i == activeIndex;
-                return ListTile(
-                  key: Key(isActive ? 'chapter_tile_active_$i' : 'chapter_tile_$i'),
-                  selected: isActive,
-                  selectedTileColor: colors.cinemaCyan.withValues(alpha: 0.14),
-                  leading: Icon(
-                    isActive
-                        ? Icons.play_arrow_rounded
-                        : Icons.bookmark_rounded,
-                    size: 18,
-                    color: isActive ? colors.cinemaCyan : null,
-                  ),
-                  title: Text(
-                    ch.title,
-                    style: isActive
-                        ? TextStyle(
-                            fontWeight: FontWeight.w700,
-                            color: colors.cinemaCyan,
-                          )
-                        : null,
-                  ),
-                  trailing: Text(
-                    formatPlayerDuration(ch.start),
-                    style: TextStyle(
-                      fontFeatures: const [FontFeature.tabularFigures()],
-                      fontWeight: isActive ? FontWeight.w700 : null,
-                      color: isActive ? colors.cinemaCyan : null,
+            const Divider(height: 1),
+            Flexible(
+              child: ListView(
+                shrinkWrap: true,
+                padding: const EdgeInsets.symmetric(
+                  horizontal: FiraSpacing.sm,
+                  vertical: FiraSpacing.xs,
+                ),
+                children: [
+                  for (int i = 0; i < chapters.length; i++)
+                    Builder(
+                      builder: (_) {
+                        final ch = chapters[i];
+                        final isActive = i == activeIndex;
+                        return ListTile(
+                          key: Key(
+                            isActive
+                                ? 'chapter_tile_active_$i'
+                                : 'chapter_tile_$i',
+                          ),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(
+                              FiraRadius.control,
+                            ),
+                          ),
+                          selected: isActive,
+                          selectedTileColor: colors.cinemaCyan.withValues(
+                            alpha: 0.14,
+                          ),
+                          leading: Icon(
+                            isActive
+                                ? Icons.play_arrow_rounded
+                                : Icons.bookmark_rounded,
+                            size: 18,
+                            color: isActive ? colors.cinemaCyan : null,
+                          ),
+                          title: Text(
+                            ch.title,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: isActive
+                                ? TextStyle(
+                                    fontWeight: FontWeight.w700,
+                                    color: colors.cinemaCyan,
+                                  )
+                                : null,
+                          ),
+                          trailing: PlayerTrackBadgePill(
+                            label: formatPlayerDuration(ch.start),
+                            tone: isActive
+                                ? PlayerTrackBadgeTone.cyan
+                                : PlayerTrackBadgeTone.neutral,
+                          ),
+                          onTap: () {
+                            onSeek(ch.start);
+                            Navigator.of(ctx).pop();
+                          },
+                        );
+                      },
                     ),
-                  ),
-                    onTap: () {
-                      onSeek(ch.start);
-                      Navigator.of(ctx).pop();
-                    },
-                  );
-                },
+                ],
               ),
+            ),
           ],
         ),
       ),
@@ -91,43 +116,92 @@ Future<void> showPlayerAudioTracksModal(
   required ValueChanged<AudioTrack> onSelect,
 }) {
   final l10n = AppLocalizations.of(context);
+  final colors = context.firaColors;
+  final selectable = tracks.audio
+      .where((t) => t.id != 'auto' && t.id != 'no')
+      .toList();
   return showFiraAdaptiveSheet<void>(
     context: context,
     preferSideSheetOnWide: true,
     builder: (ctx) => Material(
       type: MaterialType.transparency,
       child: SafeArea(
-        child: ListView(
-          shrinkWrap: true,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
           children: [
-            ListTile(
-              title: Text(
-                l10n.playerAudio,
-              style: const TextStyle(fontWeight: FontWeight.w700),
+            PlayerDrawerHeader(
+              icon: Icons.audiotrack_rounded,
+              title: l10n.playerAudio,
+              accentColor: colors.cinemaCyan,
+              badgeLabel: selectable.isNotEmpty ? '${selectable.length}' : null,
+              onClose: () => Navigator.of(ctx).pop(),
             ),
-          ),
-          for (final t in tracks.audio)
-            if (t.id != 'auto' && t.id != 'no')
-              Builder(
-                builder: (_) {
-                  final info = describeAudioTrackForPicker(t, l10n: l10n);
-                  return ListTile(
-                    title: Text(info.title),
-                    subtitle: info.tags.isNotEmpty
-                        ? Text(info.tags.join(' · '))
-                        : null,
-                    trailing: activeTrack.audio.id == t.id
-                        ? const Icon(Icons.check_rounded)
-                        : null,
-                    onTap: () {
-                      onSelect(t);
-                      Navigator.of(ctx).pop();
-                    },
-                  );
-                },
+            const Divider(height: 1),
+            Flexible(
+              child: ListView(
+                shrinkWrap: true,
+                padding: const EdgeInsets.symmetric(
+                  horizontal: FiraSpacing.sm,
+                  vertical: FiraSpacing.xs,
+                ),
+                children: [
+                  for (final t in selectable)
+                    Builder(
+                      builder: (_) {
+                        final info = describeAudioTrackForPicker(t, l10n: l10n);
+                        final isSelected = activeTrack.audio.id == t.id;
+                        return ListTile(
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(
+                              FiraRadius.control,
+                            ),
+                          ),
+                          selected: isSelected,
+                          selectedTileColor: colors.accent.withValues(
+                            alpha: 0.12,
+                          ),
+                          title: Text(
+                            info.title,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontWeight: isSelected
+                                  ? FontWeight.w700
+                                  : FontWeight.w500,
+                            ),
+                          ),
+                          subtitle: info.tags.isNotEmpty
+                              ? Padding(
+                                  padding: const EdgeInsets.only(top: 5),
+                                  child: Wrap(
+                                    spacing: 5,
+                                    runSpacing: 4,
+                                    children: [
+                                      for (final tag in info.tags)
+                                        PlayerTrackBadgePill(
+                                          label: tag,
+                                          tone: PlayerTrackBadgePill
+                                              .inferToneForTag(tag),
+                                        ),
+                                    ],
+                                  ),
+                                )
+                              : null,
+                          trailing: isSelected
+                              ? Icon(Icons.check_rounded, color: colors.accent)
+                              : null,
+                          onTap: () {
+                            onSelect(t);
+                            Navigator.of(ctx).pop();
+                          },
+                        );
+                      },
+                    ),
+                ],
               ),
-        ],
-      ),
+            ),
+          ],
+        ),
       ),
     ),
   );
@@ -149,6 +223,11 @@ Future<void> showPlayerSubtitleTracksModal(
 }) {
   final l10n = AppLocalizations.of(context);
   final zh = Localizations.localeOf(context).languageCode.startsWith('zh');
+  final colors = context.firaColors;
+  final selectableSubs = tracks.subtitle
+      .where((t) => t.id != 'auto' && t.id != 'no')
+      .toList();
+  final totalSubsCount = selectableSubs.length + externalSubtitles.length;
   var style = subtitleStyle ?? const SubtitleStyleConfig();
   var activeSecondaryId = secondarySubId;
   return showFiraAdaptiveSheet<void>(
@@ -158,72 +237,87 @@ Future<void> showPlayerSubtitleTracksModal(
     builder: (ctx) => Material(
       type: MaterialType.transparency,
       child: StatefulBuilder(
-      builder: (ctx, setModalState) => SafeArea(
-        child: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              ListTile(
-                title: Text(
-                  l10n.playerSubtitles,
-                  style: const TextStyle(fontWeight: FontWeight.w700),
+        builder: (ctx, setModalState) => SafeArea(
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                PlayerDrawerHeader(
+                  icon: Icons.subtitles_rounded,
+                  title: l10n.playerSubtitles,
+                  accentColor: colors.cinemaCyan,
+                  badgeLabel: totalSubsCount > 0 ? '$totalSubsCount' : null,
+                  onClose: () => Navigator.of(ctx).pop(),
                 ),
-                trailing: Wrap(
-                  spacing: FiraSpacing.xs,
-                  children: [
-                    TextButton.icon(
-                      onPressed: () async {
-                        final picked = await FilePicker.pickFiles(
-                          type: FileType.custom,
-                          allowedExtensions: const [
-                            'ass', 'ssa', 'srt', 'vtt', 'sup',
-                          ],
-                        );
-                        final path = picked.isEmpty ? null : picked.first.path;
-                        if (path != null) {
-                          onSelect(
-                            SubtitleTrack.uri(
-                              path,
-                              title: path.split(RegExp(r'[/\\]')).last,
-                            ),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(
+                    FiraSpacing.lg,
+                    0,
+                    FiraSpacing.lg,
+                    FiraSpacing.sm,
+                  ),
+                  child: Wrap(
+                    spacing: FiraSpacing.xs + 2,
+                    runSpacing: FiraSpacing.xs + 2,
+                    children: [
+                      OutlinedButton.icon(
+                        onPressed: () async {
+                          final picked = await FilePicker.pickFiles(
+                            type: FileType.custom,
+                            allowedExtensions: const [
+                              'ass', 'ssa', 'srt', 'vtt', 'sup',
+                            ],
                           );
-                          if (ctx.mounted) Navigator.of(ctx).pop();
-                        }
-                      },
-                      icon: const Icon(Icons.folder_open_rounded, size: 16),
-                      label: Text(zh ? '加载外挂' : 'Load File'),
-                    ),
-                    if (onSearchOnlineSubtitles != null)
-                      OutlinedButton.icon(
-                        key: const Key('subtitle_online_search_btn'),
-                        onPressed: () {
-                          Navigator.of(ctx).pop();
-                          onSearchOnlineSubtitles();
+                          final path =
+                              picked.isEmpty ? null : picked.first.path;
+                          if (path != null) {
+                            onSelect(
+                              SubtitleTrack.uri(
+                                path,
+                                title: path.split(RegExp(r'[/\\]')).last,
+                              ),
+                            );
+                            if (ctx.mounted) Navigator.of(ctx).pop();
+                          }
                         },
-                        icon: const Icon(Icons.cloud_download_outlined, size: 16),
-                        label: Text(zh ? '在线字幕' : 'Online'),
+                        icon: const Icon(Icons.folder_open_rounded, size: 15),
+                        label: Text(zh ? '加载外挂' : 'Load File'),
                       ),
-                    if (onOpenSubtitleStyleSheet != null)
-                      OutlinedButton.icon(
-                        onPressed: () {
-                          Navigator.of(ctx).pop();
-                          onOpenSubtitleStyleSheet();
-                        },
-                        icon: const Icon(Icons.text_fields_rounded, size: 16),
-                        label: Text(l10n.subtitleStyleTitle),
-                      ),
-                    if (onAiTranslateBilingual != null)
-                      FilledButton.tonalIcon(
-                        onPressed: () {
-                          Navigator.of(ctx).pop();
-                          onAiTranslateBilingual();
-                        },
-                        icon: const Icon(Icons.translate_rounded, size: 16),
-                        label: Text(l10n.aiSubtitleTitle),
-                      ),
-                  ],
+                      if (onSearchOnlineSubtitles != null)
+                        OutlinedButton.icon(
+                          key: const Key('subtitle_online_search_btn'),
+                          onPressed: () {
+                            Navigator.of(ctx).pop();
+                            onSearchOnlineSubtitles();
+                          },
+                          icon: const Icon(
+                            Icons.cloud_download_outlined,
+                            size: 15,
+                          ),
+                          label: Text(zh ? '在线字幕' : 'Online'),
+                        ),
+                      if (onOpenSubtitleStyleSheet != null)
+                        OutlinedButton.icon(
+                          onPressed: () {
+                            Navigator.of(ctx).pop();
+                            onOpenSubtitleStyleSheet();
+                          },
+                          icon: const Icon(Icons.text_fields_rounded, size: 15),
+                          label: Text(l10n.subtitleStyleTitle),
+                        ),
+                      if (onAiTranslateBilingual != null)
+                        FilledButton.tonalIcon(
+                          onPressed: () {
+                            Navigator.of(ctx).pop();
+                            onAiTranslateBilingual();
+                          },
+                          icon: const Icon(Icons.translate_rounded, size: 15),
+                          label: Text(l10n.aiSubtitleTitle),
+                        ),
+                    ],
+                  ),
                 ),
-              ),
               if (onStyleChanged != null)
                 Padding(
                   padding: const EdgeInsets.symmetric(
@@ -271,86 +365,171 @@ Future<void> showPlayerSubtitleTracksModal(
                   ),
                 ),
               const Divider(height: 1),
-              ListTile(
-                title: Text(l10n.playerNoSubtitles),
-                trailing: activeTrack.subtitle.id == 'no'
-                    ? const Icon(Icons.check_rounded)
-                    : null,
-                onTap: () {
-                  onSelect(SubtitleTrack.no());
-                  Navigator.of(ctx).pop();
-                },
-              ),
-              for (final ext in externalSubtitles)
-                ListTile(
-                  leading: const Icon(Icons.description_outlined),
-                  title: Text(ext.title),
-                  subtitle: Text(
-                    [
-                      ext.format.toUpperCase(),
-                      if (ext.language != null && ext.language!.isNotEmpty)
-                        ext.language!.toUpperCase(),
-                      if (isForcedTrackHint(ext.title)) zh ? '强制' : 'Forced',
-                      if (isSdhTrackHint(ext.title)) 'SDH',
-                    ].join(' · '),
-                  ),
-                  onTap: () {
-                    onSelect(
-                      SubtitleTrack.uri(
-                        ext.uri,
-                        title: ext.title,
-                        language: ext.language,
-                      ),
-                    );
-                    Navigator.of(ctx).pop();
-                  },
+              Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: FiraSpacing.sm,
+                  vertical: FiraSpacing.xs,
                 ),
-              for (final t in tracks.subtitle)
-                if (t.id != 'auto' && t.id != 'no')
-                  Builder(
-                    builder: (_) {
-                      final info = describeSubtitleTrackForPicker(
-                        t,
-                        l10n: l10n,
-                      );
-                      return ListTile(
-                        title: Text(info.title),
-                        subtitle: info.tags.isNotEmpty
-                            ? Text(info.tags.join(' · '))
-                            : null,
-                        trailing: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            if (onSecondarySubChanged != null &&
-                                activeTrack.subtitle.id != t.id)
-                              TextButton(
-                                onPressed: () {
-                                  final isSec = activeSecondaryId == t.id;
-                                  activeSecondaryId = isSec ? null : t.id;
-                                  setModalState(() {});
-                                  onSecondarySubChanged(activeSecondaryId);
-                                },
-                                child: Text(
-                                  activeSecondaryId == t.id
-                                      ? (zh ? '副字幕✓' : '2nd ✓')
-                                      : (zh ? '设为副字幕' : 'Set 2nd'),
-                                ),
-                              ),
-                            if (activeTrack.subtitle.id == t.id)
-                              const Icon(Icons.check_rounded),
-                          ],
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    ListTile(
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(FiraRadius.control),
+                      ),
+                      selected: activeTrack.subtitle.id == 'no',
+                      selectedTileColor: colors.accent.withValues(alpha: 0.12),
+                      title: Text(
+                        l10n.playerNoSubtitles,
+                        style: TextStyle(
+                          fontWeight: activeTrack.subtitle.id == 'no'
+                              ? FontWeight.w700
+                              : FontWeight.w500,
                         ),
-                        onTap: () {
-                          onSelect(t);
-                          Navigator.of(ctx).pop();
+                      ),
+                      trailing: activeTrack.subtitle.id == 'no'
+                          ? Icon(Icons.check_rounded, color: colors.accent)
+                          : null,
+                      onTap: () {
+                        onSelect(SubtitleTrack.no());
+                        Navigator.of(ctx).pop();
+                      },
+                    ),
+                    for (final ext in externalSubtitles)
+                      Builder(
+                        builder: (_) {
+                          final extTags = <String>[
+                            ext.format.toUpperCase(),
+                            if (ext.language != null &&
+                                ext.language!.isNotEmpty)
+                              ext.language!.toUpperCase(),
+                            if (isForcedTrackHint(ext.title))
+                              zh ? '强制' : 'Forced',
+                            if (isSdhTrackHint(ext.title)) 'SDH',
+                          ];
+                          return ListTile(
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(
+                                FiraRadius.control,
+                              ),
+                            ),
+                            leading: const Icon(Icons.description_outlined),
+                            title: Text(
+                              ext.title,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                            subtitle: Padding(
+                              padding: const EdgeInsets.only(top: 5),
+                              child: Wrap(
+                                spacing: 5,
+                                runSpacing: 4,
+                                children: [
+                                  for (final tag in extTags)
+                                    PlayerTrackBadgePill(
+                                      label: tag,
+                                      tone: PlayerTrackBadgePill
+                                          .inferToneForTag(tag),
+                                    ),
+                                ],
+                              ),
+                            ),
+                            onTap: () {
+                              onSelect(
+                                SubtitleTrack.uri(
+                                  ext.uri,
+                                  title: ext.title,
+                                  language: ext.language,
+                                ),
+                              );
+                              Navigator.of(ctx).pop();
+                            },
+                          );
                         },
-                      );
-                    },
-                  ),
-            ],
+                      ),
+                    for (final t in selectableSubs)
+                      Builder(
+                        builder: (_) {
+                          final info = describeSubtitleTrackForPicker(
+                            t,
+                            l10n: l10n,
+                          );
+                          final isSelected = activeTrack.subtitle.id == t.id;
+                          return ListTile(
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(
+                                FiraRadius.control,
+                              ),
+                            ),
+                            selected: isSelected,
+                            selectedTileColor: colors.accent.withValues(
+                              alpha: 0.12,
+                            ),
+                            title: Text(
+                              info.title,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontWeight: isSelected
+                                    ? FontWeight.w700
+                                    : FontWeight.w500,
+                              ),
+                            ),
+                            subtitle: info.tags.isNotEmpty
+                                ? Padding(
+                                    padding: const EdgeInsets.only(top: 5),
+                                    child: Wrap(
+                                      spacing: 5,
+                                      runSpacing: 4,
+                                      children: [
+                                        for (final tag in info.tags)
+                                          PlayerTrackBadgePill(
+                                            label: tag,
+                                            tone: PlayerTrackBadgePill
+                                                .inferToneForTag(tag),
+                                          ),
+                                      ],
+                                    ),
+                                  )
+                                : null,
+                            trailing: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                if (onSecondarySubChanged != null && !isSelected)
+                                  TextButton(
+                                    onPressed: () {
+                                      final isSec = activeSecondaryId == t.id;
+                                      activeSecondaryId = isSec ? null : t.id;
+                                      setModalState(() {});
+                                      onSecondarySubChanged(activeSecondaryId);
+                                    },
+                                    child: Text(
+                                      activeSecondaryId == t.id
+                                          ? (zh ? '副字幕✓' : '2nd ✓')
+                                          : (zh ? '设为副字幕' : 'Set 2nd'),
+                                    ),
+                                  ),
+                                if (isSelected)
+                                  Icon(
+                                    Icons.check_rounded,
+                                    color: colors.accent,
+                                  ),
+                              ],
+                            ),
+                            onTap: () {
+                              onSelect(t);
+                              Navigator.of(ctx).pop();
+                            },
+                          );
+                        },
+                      ),
+                  ],
+                ),
+              ),
+              ],
+            ),
           ),
         ),
-      ),
       ),
     ),
   );

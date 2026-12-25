@@ -170,6 +170,187 @@ class PlayerSleepTimerController extends ChangeNotifier {
   }
 }
 
+/// 统一影院抽屉顶栏（图标徽章 + 标题 + 可选计数/状态标签 + 关闭按钮），适配紧凑与桌面侧栏宽度。
+class PlayerDrawerHeader extends StatelessWidget {
+  const PlayerDrawerHeader({
+    super.key,
+    required this.icon,
+    required this.title,
+    this.accentColor,
+    this.badgeLabel,
+    this.onClose,
+  });
+
+  final IconData icon;
+  final String title;
+  final Color? accentColor;
+  final String? badgeLabel;
+  final VoidCallback? onClose;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.firaColors;
+    final tint = accentColor ?? colors.accent;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(
+        FiraSpacing.lg,
+        FiraSpacing.md,
+        FiraSpacing.sm,
+        FiraSpacing.sm,
+      ),
+      child: Row(
+        children: [
+          Container(
+            width: 32,
+            height: 32,
+            decoration: BoxDecoration(
+              color: tint.withValues(alpha: 0.14),
+              borderRadius: BorderRadius.circular(FiraRadius.control),
+              border: Border.all(
+                color: tint.withValues(alpha: 0.28),
+                width: 0.75,
+              ),
+            ),
+            child: Icon(icon, size: 17, color: tint),
+          ),
+          const SizedBox(width: FiraSpacing.sm + 2),
+          Expanded(
+            child: Row(
+              children: [
+                Flexible(
+                  child: Text(
+                    title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+                if (badgeLabel != null && badgeLabel!.isNotEmpty) ...[
+                  const SizedBox(width: FiraSpacing.xs + 2),
+                  PlayerTrackBadgePill(
+                    label: badgeLabel!,
+                    tone: PlayerTrackBadgeTone.accent,
+                  ),
+                ],
+              ],
+            ),
+          ),
+          if (onClose != null)
+            IconButton(
+              visualDensity: VisualDensity.compact,
+              onPressed: onClose,
+              icon: Icon(
+                Icons.close_rounded,
+                size: 20,
+                color: colors.onSurfaceVariant,
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+/// 音轨/字幕/引擎状态徽标语义色调。
+enum PlayerTrackBadgeTone { neutral, accent, cyan, gold }
+
+/// 紧凑统一的轨道与引擎状态徽标（语言、编解码器、Dolby Atmos、HDR、Default、SDH 等）。
+class PlayerTrackBadgePill extends StatelessWidget {
+  const PlayerTrackBadgePill({
+    super.key,
+    required this.label,
+    this.tone = PlayerTrackBadgeTone.neutral,
+    this.icon,
+  });
+
+  final String label;
+  final PlayerTrackBadgeTone tone;
+  final IconData? icon;
+
+  /// 根据轨道标签文本自动推断高亮语义（Atmos/HDR/Default/Forced/Codec）。
+  static PlayerTrackBadgeTone inferToneForTag(String tag) {
+    final lower = tag.trim().toLowerCase();
+    if (lower.contains('atmos') ||
+        lower.contains('dts:x') ||
+        lower.contains('hdr') ||
+        lower.contains('dolby vision') ||
+        lower.contains('forced') ||
+        lower.contains('强制')) {
+      return PlayerTrackBadgeTone.gold;
+    }
+    if (lower.contains('truehd') ||
+        lower.contains('dts-hd') ||
+        lower.contains('flac') ||
+        lower.contains('sdh') ||
+        lower == 'ass' ||
+        lower == 'pgs') {
+      return PlayerTrackBadgeTone.cyan;
+    }
+    if (lower == 'default' || lower == '默认') {
+      return PlayerTrackBadgeTone.accent;
+    }
+    return PlayerTrackBadgeTone.neutral;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.firaColors;
+    final onSurface = Theme.of(context).colorScheme.onSurface;
+    final (Color fg, Color bg, Color border) = switch (tone) {
+      PlayerTrackBadgeTone.accent => (
+        colors.accent,
+        colors.accent.withValues(alpha: 0.14),
+        colors.accent.withValues(alpha: 0.34),
+      ),
+      PlayerTrackBadgeTone.cyan => (
+        colors.cinemaCyan,
+        colors.cinemaCyan.withValues(alpha: 0.14),
+        colors.cinemaCyan.withValues(alpha: 0.34),
+      ),
+      PlayerTrackBadgeTone.gold => (
+        colors.flameGold,
+        colors.flameGold.withValues(alpha: 0.15),
+        colors.flameGold.withValues(alpha: 0.36),
+      ),
+      PlayerTrackBadgeTone.neutral => (
+        onSurface.withValues(alpha: 0.84),
+        colors.surfaceVariant.withValues(alpha: 0.85),
+        colors.hairlineBorder,
+      ),
+    };
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2.5),
+      decoration: BoxDecoration(
+        color: bg,
+        borderRadius: BorderRadius.circular(FiraRadius.tag),
+        border: Border.all(color: border, width: 0.7),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (icon != null) ...[
+            Icon(icon, size: 11, color: fg),
+            const SizedBox(width: 3),
+          ],
+          Text(
+            label,
+            style: TextStyle(
+              color: fg,
+              fontSize: 10.5,
+              fontWeight: FontWeight.w700,
+              letterSpacing: 0.2,
+              fontFeatures: const [FontFeature.tabularFigures()],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 /// Fullscreen in-player Kazumi Route ("线路 1 / 线路 2") & Episode switcher sheet.
 Future<void> showPlayerRoutesAndEpisodesSheet(
   BuildContext context, {
@@ -238,33 +419,29 @@ class _PlayerRoutesSheetBodyState extends State<_PlayerRoutesSheetBody> {
     return SafeArea(
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxHeight: 520),
-        child: Padding(
-          padding: const EdgeInsets.all(FiraSpacing.lg),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                children: [
-                  Icon(Icons.alt_route_rounded, color: colors.accent),
-                  const SizedBox(width: FiraSpacing.sm),
-                  Expanded(
-                    child: Text(
-                      l10n.playerRoutesTitle,
-                      style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                  ),
-                  IconButton(
-                    onPressed: () => Navigator.of(context).pop(),
-                    icon: const Icon(Icons.close_rounded),
-                  ),
-                ],
-              ),
-              if (widget.routes.length > 1) ...[
-                const SizedBox(height: FiraSpacing.sm),
-                SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            PlayerDrawerHeader(
+              icon: Icons.alt_route_rounded,
+              title: l10n.playerRoutesTitle,
+              accentColor: colors.accent,
+              badgeLabel: activeRoute != null
+                  ? '${activeRoute.episodes.length}'
+                  : null,
+              onClose: () => Navigator.of(context).pop(),
+            ),
+            const Divider(height: 1),
+            if (widget.routes.length > 1)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(
+                  FiraSpacing.lg,
+                  FiraSpacing.sm,
+                  FiraSpacing.lg,
+                  0,
+                ),
+                child: SingleChildScrollView(
                   scrollDirection: Axis.horizontal,
                   child: Row(
                     children: [
@@ -279,30 +456,29 @@ class _PlayerRoutesSheetBodyState extends State<_PlayerRoutesSheetBody> {
                     ],
                   ),
                 ),
-              ],
-              const SizedBox(height: FiraSpacing.md),
-              if (activeRoute != null)
-                Flexible(
-                  child: SingleChildScrollView(
-                    child: Wrap(
-                      spacing: FiraSpacing.sm,
-                      runSpacing: FiraSpacing.sm,
-                      children: [
-                        for (var i = 0; i < activeRoute.episodes.length; i++)
-                          _EpisodeRouteChip(
-                            label: activeRoute.episodes[i].name,
-                            selected:
-                                _selectedRoute == widget.activeRouteIndex &&
-                                i == widget.activeEpisodeIndex,
-                            onTap: () =>
-                                widget.onSelectEpisode(_selectedRoute, i),
-                          ),
-                      ],
-                    ),
+              ),
+            if (activeRoute != null)
+              Flexible(
+                child: SingleChildScrollView(
+                  padding: const EdgeInsets.all(FiraSpacing.lg),
+                  child: Wrap(
+                    spacing: FiraSpacing.sm,
+                    runSpacing: FiraSpacing.sm,
+                    children: [
+                      for (var i = 0; i < activeRoute.episodes.length; i++)
+                        _EpisodeRouteChip(
+                          label: activeRoute.episodes[i].name,
+                          selected:
+                              _selectedRoute == widget.activeRouteIndex &&
+                              i == widget.activeEpisodeIndex,
+                          onTap: () =>
+                              widget.onSelectEpisode(_selectedRoute, i),
+                        ),
+                    ],
                   ),
                 ),
-            ],
-          ),
+              ),
+          ],
         ),
       ),
     );
@@ -368,24 +544,50 @@ Future<void> showPlayerQualitySheet(
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              ListTile(
-                leading: Icon(Icons.high_quality_rounded, color: colors.accent),
-                title: Text(
-                  l10n.playerQualityTitle,
-                  style: const TextStyle(fontWeight: FontWeight.w700),
+              PlayerDrawerHeader(
+                icon: Icons.high_quality_rounded,
+                title: l10n.playerQualityTitle,
+                accentColor: colors.cinemaCyan,
+                badgeLabel: current.shortLabel,
+                onClose: () => Navigator.of(ctx).pop(),
+              ),
+              const Divider(height: 1),
+              Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: FiraSpacing.sm,
+                  vertical: FiraSpacing.xs,
+                ),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    for (final preset in PlayerQualityPreset.values)
+                      ListTile(
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(
+                            FiraRadius.control,
+                          ),
+                        ),
+                        selected: preset == current,
+                        selectedTileColor: colors.accent.withValues(alpha: 0.12),
+                        title: Text(
+                          preset.localizedLabel(l10n),
+                          style: TextStyle(
+                            fontWeight: preset == current
+                                ? FontWeight.w700
+                                : FontWeight.w500,
+                          ),
+                        ),
+                        trailing: preset == current
+                            ? Icon(Icons.check_rounded, color: colors.accent)
+                            : null,
+                        onTap: () {
+                          Navigator.of(ctx).pop();
+                          onSelected(preset);
+                        },
+                      ),
+                  ],
                 ),
               ),
-              for (final preset in PlayerQualityPreset.values)
-                ListTile(
-                  title: Text(preset.localizedLabel(l10n)),
-                  trailing: preset == current
-                      ? Icon(Icons.check_rounded, color: colors.accent)
-                      : null,
-                  onTap: () {
-                    Navigator.of(ctx).pop();
-                    onSelected(preset);
-                  },
-                ),
             ],
           ),
         ),
@@ -409,41 +611,65 @@ Future<void> showPlayerSleepTimerSheet(
         type: MaterialType.transparency,
         child: SafeArea(
           child: ListenableBuilder(
-          listenable: controller,
-          builder: (_, _) => Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              ListTile(
-                leading: Icon(Icons.bedtime_outlined, color: colors.flameGold),
-                title: Text(
-                  l10n.playerSleepTimerTitle,
-                  style: const TextStyle(fontWeight: FontWeight.w700),
-                ),
-                trailing: controller.isActive
-                    ? Text(
-                        controller.formattedRemaining,
-                        style: TextStyle(
-                          color: colors.flameGold,
-                          fontWeight: FontWeight.w700,
-                        ),
-                      )
-                    : null,
-              ),
-              for (final preset in PlayerSleepTimerPreset.values)
-                ListTile(
-                  title: Text(preset.localizedLabel(l10n)),
-                  trailing: controller.preset == preset
-                      ? Icon(Icons.check_rounded, color: colors.accent)
+            listenable: controller,
+            builder: (_, _) => Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                PlayerDrawerHeader(
+                  icon: Icons.bedtime_outlined,
+                  title: l10n.playerSleepTimerTitle,
+                  accentColor: colors.flameGold,
+                  badgeLabel: controller.isActive
+                      ? controller.formattedRemaining
                       : null,
-                  onTap: () {
-                    controller.setPreset(preset);
-                    Navigator.of(ctx).pop();
-                  },
+                  onClose: () => Navigator.of(ctx).pop(),
                 ),
-            ],
+                const Divider(height: 1),
+                Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: FiraSpacing.sm,
+                    vertical: FiraSpacing.xs,
+                  ),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      for (final preset in PlayerSleepTimerPreset.values)
+                        ListTile(
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(
+                              FiraRadius.control,
+                            ),
+                          ),
+                          selected: controller.preset == preset,
+                          selectedTileColor: colors.flameGold.withValues(
+                            alpha: 0.12,
+                          ),
+                          title: Text(
+                            preset.localizedLabel(l10n),
+                            style: TextStyle(
+                              fontWeight: controller.preset == preset
+                                  ? FontWeight.w700
+                                  : FontWeight.w500,
+                            ),
+                          ),
+                          trailing: controller.preset == preset
+                              ? Icon(
+                                  Icons.check_rounded,
+                                  color: colors.flameGold,
+                                )
+                              : null,
+                          onTap: () {
+                            controller.setPreset(preset);
+                            Navigator.of(ctx).pop();
+                          },
+                        ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
           ),
         ),
-      ),
       );
     },
   );

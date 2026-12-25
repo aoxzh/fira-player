@@ -141,7 +141,7 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage> {
   final _startupBadgesVisibleVN = ValueNotifier<bool>(false);
   bool _locked = false, _showLockHint = false, _showStatsHud = false, _autoSkipIntro = false;
   bool _discMenuInteractive = false, _discFallbackAttempted = false, _startupBadgeShown = false;
-  bool _handingOffToReplacement = false;
+  bool _handingOffToReplacement = false, _shortcutsDialogOpen = false;
   Future<void> Function()? _unobserveDiscMenuActive;
   BlurayDiagnosticAlert? _lastBlurayAlert;
   String? _customShaderPath;
@@ -655,6 +655,8 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage> {
       onCycleAudioTrack: _cycleAudioTrack,
       onCycleSubtitleTrack: _cycleSubtitleTrack,
       onQuickShaderSlot: _applyQuickShaderSlot,
+      onOpenShortcuts: _openShortcutsSheet,
+      onOpenChapters: _chapters.isNotEmpty ? _openChaptersSheet : null,
     );
   }
 
@@ -793,16 +795,10 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage> {
                             canToggleTabletop: adaptive.isTabletop || adaptive.hasHorizontalHinge,
                             isTabletopMode: isTabletopActive,
                             onToggleTabletop: _toggleTabletopMode,
+                            onOpenShortcuts: _openShortcutsSheet,
                             onOpenQuickTracks: _openSubtitleTracksModal,
                             onBack: () => unawaited(_exitPlayer()),
-                            onOpenChapters: () => _openModalWithOsdHold(
-                              showPlayerChaptersModal(
-                                context,
-                                chapters: _chapters,
-                                currentPosition: _positionVN.value,
-                                onSeek: (pos) => unawaited(_player.seek(pos)),
-                              ),
-                            ),
+                            onOpenChapters: _openChaptersSheet,
                             onOpenBlurayMenu: _openBlurayMenuSheet,
                             onOpenSleepTimer: () => _openModalWithOsdHold(showPlayerSleepTimerSheet(context, controller: _sleepTimer)),
                             onOpenSyncPlay: () => _openModalWithOsdHold(showSyncPlaySheet(
@@ -844,6 +840,7 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage> {
                           onPreviousEpisode: hasPrev ? _zapPrevious : null, onNextEpisode: hasNext ? _zapNext : null,
                           onOpenRoutes: widget.routes.isNotEmpty && widget.onResolveRouteEpisode != null ? _openRoutesSheet : null,
                           onOpenQuality: _openQualitySheet,
+                          onOpenChapters: _chapters.isNotEmpty ? _openChaptersSheet : null,
                           onVolumeChanged: _setVolumeLevel,
                           onToggleFitCrop: _toggleFitCrop,
                           onToggleFullscreen: () => unawaited(_toggleFullscreen()),

@@ -12,6 +12,7 @@ import 'player_engine.dart';
 import 'player_features.dart';
 import 'player_platform_session.dart';
 import 'player_pro_controls.dart';
+import 'player_track_selection.dart';
 import 'up_next_overlay.dart';
 import 'video_player_hud.dart';
 
@@ -147,6 +148,21 @@ class OsdAnimatedGestureHud extends StatelessWidget {
       child: child ?? const SizedBox.shrink(key: ValueKey('hud_empty')),
     );
   }
+}
+
+/// 计算片头跳过 / Up Next 浮层距底部的安全留白高度，确保永不遮挡底部悬浮控制胶囊或进度条缩略图气泡。
+double computeOverlayBottomClearance({
+  required bool osdVisible,
+  required bool compact,
+  double bottomSafePadding = 0.0,
+  bool isScrubbing = false,
+}) {
+  if (!osdVisible) {
+    return bottomSafePadding + (compact ? 24.0 : 32.0);
+  }
+  final baseCapsuleHeight = compact ? 156.0 : 172.0;
+  final scrubExtra = isScrubbing ? 28.0 : 0.0;
+  return bottomSafePadding + baseCapsuleHeight + scrubExtra;
 }
 
 /// 播放器叠加层集合（缓冲、OP/ED 跳过、A-B 徽标、连播倒计时、Stats HUD、倍速/手势/锁屏提示）。
@@ -325,6 +341,30 @@ class VideoPlayerAuxOverlays extends StatelessWidget {
       );
     }
 
+    final compact = MediaQuery.sizeOf(context).width < 780;
+    final bottomPad = MediaQuery.paddingOf(context).bottom;
+    final disableAnimations = MediaQuery.disableAnimationsOf(context);
+    final overlayRight = compact ? FiraSpacing.md : FiraSpacing.xl;
+
+    Widget buildClearedOverlay({required bool osdVisible, required Widget child}) {
+      final isScrubbing =
+          dragMode == FiraDragGestureMode.seek ||
+          (scrubPreviewPosListenable?.value ?? scrubPreviewPos) != null;
+      final targetBottom = computeOverlayBottomClearance(
+        osdVisible: osdVisible && !locked,
+        compact: compact,
+        bottomSafePadding: bottomPad,
+        isScrubbing: isScrubbing,
+      );
+      return AnimatedPositioned(
+        duration: disableAnimations ? Duration.zero : FiraDurations.normal,
+        curve: FiraSprings.fastSpatialCurve,
+        right: overlayRight,
+        bottom: targetBottom,
+        child: child,
+      );
+    }
+
     return Stack(
       fit: StackFit.expand,
       children: [
@@ -350,38 +390,65 @@ class VideoPlayerAuxOverlays extends StatelessWidget {
               onClear: onClearAbRepeat!,
             ),
           ),
-        Positioned(
-          right: FiraSpacing.xl,
-          bottom: 112,
-          child: osdVisibleListenable != null
-              ? ValueListenableBuilder<bool>(
-                  valueListenable: osdVisibleListenable!,
-                  builder: (_, osdVis, _) => buildIntroSkip(osdVis),
-                )
-              : buildIntroSkip(showOsd),
-        ),
-        if (queue?.nextItem != null)
-          Positioned(
-            right: FiraSpacing.xl,
-            bottom: 112,
-            child: UpNextOverlay(
-              positionListenable: positionVN,
-              durationListenable: durationVN,
-              playingListenable: playingListenable,
-              playing: playing,
-              nextItem: queue!.nextItem,
-              skipSegments: skipSegments,
-              chapters: chapters,
-              externalSecondsLeft: autoNextSecondsLeft,
-              dismissed: autoNextDismissed,
-              isInPipMode: isInPipMode,
-              isInPipModeListenable: isInPipModeListenable,
-              isDiscMenuActive: isDiscMenuActive,
-              isLocked: locked,
-              onPlayNow: onPlayNextEpisode ?? () {},
-              onDismiss: onCancelAutoNext,
+        if (osdVisibleListenable != null)
+          ValueListenableBuilder<bool>(
+            valueListenable: osdVisibleListenable!,
+            builder: (_, osdVis, _) => buildClearedOverlay(
+              osdVisible: osdVis,
+              child: buildIntroSkip(osdVis),
             ),
+          )
+        else
+          buildClearedOverlay(
+            osdVisible: showOsd,
+            child: buildIntroSkip(showOsd),
           ),
+        if (queue?.nextItem != null)
+          if (osdVisibleListenable != null)
+            ValueListenableBuilder<bool>(
+              valueListenable: osdVisibleListenable!,
+              builder: (_, osdVis, _) => buildClearedOverlay(
+                osdVisible: osdVis,
+                child: UpNextOverlay(
+                  positionListenable: positionVN,
+                  durationListenable: durationVN,
+                  playingListenable: playingListenable,
+                  playing: playing,
+                  nextItem: queue!.nextItem,
+                  skipSegments: skipSegments,
+                  chapters: chapters,
+                  externalSecondsLeft: autoNextSecondsLeft,
+                  dismissed: autoNextDismissed,
+                  isInPipMode: isInPipMode,
+                  isInPipModeListenable: isInPipModeListenable,
+                  isDiscMenuActive: isDiscMenuActive,
+                  isLocked: locked,
+                  onPlayNow: onPlayNextEpisode ?? () {},
+                  onDismiss: onCancelAutoNext,
+                ),
+              ),
+            )
+          else
+            buildClearedOverlay(
+              osdVisible: showOsd,
+              child: UpNextOverlay(
+                positionListenable: positionVN,
+                durationListenable: durationVN,
+                playingListenable: playingListenable,
+                playing: playing,
+                nextItem: queue!.nextItem,
+                skipSegments: skipSegments,
+                chapters: chapters,
+                externalSecondsLeft: autoNextSecondsLeft,
+                dismissed: autoNextDismissed,
+                isInPipMode: isInPipMode,
+                isInPipModeListenable: isInPipModeListenable,
+                isDiscMenuActive: isDiscMenuActive,
+                isLocked: locked,
+                onPlayNow: onPlayNextEpisode ?? () {},
+                onDismiss: onCancelAutoNext,
+              ),
+            ),
         if (showStatsHud)
           Positioned(
             top: topPad + 68,
@@ -603,6 +670,237 @@ class OsdActiveSessionStatusPill extends StatelessWidget {
             ),
         ],
       ),
+    );
+  }
+}
+
+/// 进度条右侧总时长 / 剩余时间点击切换标签（Infuse / IINA 经典交互）。
+class OsdDurationToggleLabel extends StatefulWidget {
+  const OsdDurationToggleLabel({
+    super.key,
+    required this.position,
+    required this.duration,
+  });
+
+  final Duration position;
+  final Duration duration;
+
+  @override
+  State<OsdDurationToggleLabel> createState() => _OsdDurationToggleLabelState();
+}
+
+class _OsdDurationToggleLabelState extends State<OsdDurationToggleLabel> {
+  bool _showRemaining = false;
+
+  void _toggle() => setState(() => _showRemaining = !_showRemaining);
+
+  @override
+  Widget build(BuildContext context) {
+    final zh = Localizations.localeOf(context).languageCode.startsWith('zh');
+    final text = _showRemaining
+        ? formatPlayerRemainingDuration(widget.position, widget.duration)
+        : formatPlayerDuration(widget.duration);
+    final tip = _showRemaining
+        ? (zh ? '点击切换为总时长' : 'Tap to show total duration')
+        : (zh ? '点击切换为剩余时间' : 'Tap to show remaining time');
+
+    return Tooltip(
+      message: tip,
+      child: MouseRegion(
+        cursor: SystemMouseCursors.click,
+        child: GestureDetector(
+          key: const Key('osd_duration_toggle_btn'),
+          behavior: HitTestBehavior.opaque,
+          onTap: _toggle,
+          child: AnimatedContainer(
+            duration: MediaQuery.disableAnimationsOf(context)
+                ? Duration.zero
+                : FiraDurations.micro,
+            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+            decoration: BoxDecoration(
+              color: _showRemaining
+                  ? Colors.white.withValues(alpha: 0.12)
+                  : Colors.transparent,
+              borderRadius: BorderRadius.circular(FiraRadius.tag),
+            ),
+            child: Text(
+              text,
+              style: TextStyle(
+                color: _showRemaining ? Colors.white : Colors.white70,
+                fontSize: 12,
+                fontWeight: _showRemaining ? FontWeight.w600 : FontWeight.w500,
+                fontFeatures: const [FontFeature.tabularFigures()],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// 进度条上方当前章节微胶囊（点击直达章节导航抽屉）。
+class OsdActiveChapterPill extends StatelessWidget {
+  const OsdActiveChapterPill({
+    super.key,
+    required this.title,
+    this.chapterNumber,
+    this.totalChapters,
+    this.onTap,
+  });
+
+  final String title;
+  final int? chapterNumber;
+  final int? totalChapters;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final zh = Localizations.localeOf(context).languageCode.startsWith('zh');
+    final label = (chapterNumber != null && totalChapters != null)
+        ? '$chapterNumber/$totalChapters · $title'
+        : title;
+    final pill = Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2.5),
+      decoration: BoxDecoration(
+        color: FiraPalette.oledBackground.withValues(alpha: 0.64),
+        borderRadius: BorderRadius.circular(FiraRadius.pill),
+        border: Border.all(
+          color: Colors.white.withValues(alpha: 0.18),
+          width: 0.75,
+        ),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const Icon(
+            Icons.bookmarks_outlined,
+            size: 11.5,
+            color: FiraPalette.darkCinemaCyan,
+          ),
+          const SizedBox(width: 4),
+          Flexible(
+            child: Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                color: Colors.white.withValues(alpha: 0.92),
+                fontSize: 10.5,
+                fontWeight: FontWeight.w600,
+                letterSpacing: 0.15,
+              ),
+            ),
+          ),
+          if (onTap != null) ...[
+            const SizedBox(width: 2),
+            Icon(
+              Icons.chevron_right_rounded,
+              size: 13,
+              color: Colors.white.withValues(alpha: 0.68),
+            ),
+          ],
+        ],
+      ),
+    );
+
+    if (onTap == null) {
+      return KeyedSubtree(
+        key: const Key('osd_active_chapter_pill'),
+        child: pill,
+      );
+    }
+    return Tooltip(
+      message: zh ? '打开章节导航 (C)' : 'Open Chapters (C)',
+      child: MouseRegion(
+        cursor: SystemMouseCursors.click,
+        child: GestureDetector(
+          key: const Key('osd_active_chapter_pill'),
+          behavior: HitTestBehavior.opaque,
+          onTap: onTap,
+          child: pill,
+        ),
+      ),
+    );
+  }
+}
+
+/// 底部控制栏进度条上方的实时规格条 + 当前章节微胶囊组合行。
+class OsdBottomMetaRow extends StatelessWidget {
+  const OsdBottomMetaRow({
+    super.key,
+    required this.seekAnimation,
+    required this.positionVN,
+    this.sliderDragMsListenable,
+    this.scrubPreviewPosListenable,
+    this.sliderDragMs,
+    this.scrubPreviewPos,
+    required this.chapters,
+    this.liveSpecStrip,
+    this.onOpenChapters,
+  });
+
+  final Listenable seekAnimation;
+  final ValueNotifier<Duration> positionVN;
+  final ValueListenable<double?>? sliderDragMsListenable;
+  final ValueListenable<Duration?>? scrubPreviewPosListenable;
+  final double? sliderDragMs;
+  final Duration? scrubPreviewPos;
+  final List<FiraPlayerChapter> chapters;
+  final Widget? liveSpecStrip;
+  final VoidCallback? onOpenChapters;
+
+  @override
+  Widget build(BuildContext context) {
+    if (liveSpecStrip == null && chapters.isEmpty) {
+      return const SizedBox.shrink();
+    }
+    if (chapters.isEmpty) return liveSpecStrip!;
+    return AnimatedBuilder(
+      animation: seekAnimation,
+      builder: (_, _) {
+        final activeScrub =
+            scrubPreviewPosListenable?.value ?? scrubPreviewPos;
+        final activeDrag = sliderDragMsListenable?.value ?? sliderDragMs;
+        final livePos = activeScrub ??
+            (activeDrag != null
+                ? Duration(milliseconds: activeDrag.round())
+                : positionVN.value);
+        final chIdx = resolveActiveChapterIndex(chapters, livePos);
+        final ch = chIdx >= 0 ? chapters[chIdx] : chapters.first;
+        final chNum = chIdx >= 0 ? chIdx + 1 : 1;
+        final chapterPill = OsdActiveChapterPill(
+          title: ch.title,
+          chapterNumber: chNum,
+          totalChapters: chapters.length,
+          onTap: onOpenChapters,
+        );
+        if (liveSpecStrip == null) {
+          return Align(
+            alignment: Alignment.centerLeft,
+            child: Padding(
+              padding: const EdgeInsets.only(bottom: FiraSpacing.xxs),
+              child: chapterPill,
+            ),
+          );
+        }
+        return Padding(
+          padding: const EdgeInsets.only(bottom: FiraSpacing.xxs),
+          child: Row(
+            children: [
+              Flexible(flex: 3, child: liveSpecStrip!),
+              const SizedBox(width: FiraSpacing.xs + 2),
+              Flexible(
+                flex: 2,
+                child: Align(
+                  alignment: Alignment.centerRight,
+                  child: chapterPill,
+                ),
+              ),
+            ],
+          ),
+        );
+      },
     );
   }
 }

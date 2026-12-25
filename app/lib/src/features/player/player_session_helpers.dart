@@ -478,12 +478,18 @@ Future<FiraTransientFeedback?> capturePlayerScreenshotFeedback({
     );
     if (bytes == null || bytes.isEmpty) return null;
     final saved = await savePlayerScreenshotBytes(bytes, title: title);
+    final fileName = saved?.split(RegExp(r'[/\\]')).last;
     return FiraTransientFeedback(
-      icon: Icons.photo_camera_rounded,
+      icon: saved != null
+          ? Icons.photo_camera_rounded
+          : Icons.error_outline_rounded,
       label: saved != null
           ? (zh ? '截图已保存' : 'Screenshot Saved')
           : (zh ? '截图失败' : 'Screenshot Failed'),
-      accentColor: FiraPalette.darkCinemaCyan,
+      subtitle: saved != null ? (fileName ?? 'PNG') : null,
+      accentColor: saved != null
+          ? FiraPalette.darkCinemaCyan
+          : FiraPalette.darkAccent,
     );
   } catch (_) {
     return null;

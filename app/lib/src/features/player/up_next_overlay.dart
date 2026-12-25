@@ -10,7 +10,6 @@
 
 import 'dart:async';
 import 'dart:io';
-import 'dart:ui' show ImageFilter;
 
 import 'package:flutter/foundation.dart' show ValueListenable, kIsWeb;
 import 'package:material_ui/material_ui.dart';
@@ -390,7 +389,10 @@ class _UpNextOverlayState extends State<UpNextOverlay> {
     final disableAnimations = MediaQuery.disableAnimationsOf(context);
     final colors = context.firaColors;
     final viewportWidth = MediaQuery.sizeOf(context).width;
-    final cardWidth = viewportWidth < 460 ? 296.0 : 344.0;
+    final horizontalReserve = viewportWidth < 780
+        ? FiraSpacing.md * 2
+        : FiraSpacing.xl * 2;
+    final cardWidth = (viewportWidth - horizontalReserve).clamp(248.0, 344.0);
 
     final displaySeconds = _timerSecondsLeft ?? trigger.countdownSeconds;
     final displayProgress = _timerSecondsLeft != null && _timerInitialSeconds > 0
@@ -407,28 +409,16 @@ class _UpNextOverlayState extends State<UpNextOverlay> {
     final card = SizedBox(
       key: const Key('up_next_overlay'),
       width: cardWidth,
-      child: ClipRRect(
-        borderRadius: BorderRadius.circular(FiraRadius.lg),
-        child: BackdropFilter(
-          filter: ImageFilter.blur(sigmaX: 18, sigmaY: 18),
-          child: DecoratedBox(
-            decoration: BoxDecoration(
-              color: FiraPalette.darkSurface.withValues(alpha: 0.86),
-              borderRadius: BorderRadius.circular(FiraRadius.lg),
-              border: Border.all(
-                color: FiraPalette.hairlineBorder.withValues(alpha: 0.16),
-              ),
-              boxShadow: [
-                BoxShadow(
-                  color: FiraPalette.oledBackground.withValues(alpha: 0.68),
-                  blurRadius: 24,
-                  offset: const Offset(0, 10),
-                ),
-              ],
-            ),
-            child: Padding(
-              padding: const EdgeInsets.all(FiraSpacing.md),
-              child: Column(
+      child: FiraGlassSurface(
+        tier: FiraGlassTier.panel,
+        enableDesktopBlur: true,
+        showSpecularRim: true,
+        showShadow: true,
+        tintColor: FiraPalette.darkSurfaceElevated,
+        opacity: 0.84,
+        borderRadius: BorderRadius.circular(FiraRadius.xl - 4),
+        padding: const EdgeInsets.all(FiraSpacing.md),
+        child: Column(
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
@@ -551,10 +541,7 @@ class _UpNextOverlayState extends State<UpNextOverlay> {
                 ],
               ),
             ),
-          ),
-        ),
-      ),
-    );
+          );
 
     if (disableAnimations) return card;
     return TweenAnimationBuilder<double>(

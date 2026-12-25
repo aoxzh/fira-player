@@ -494,6 +494,19 @@ extension _VideoPlayerSheets on _VideoPlayerPageState {
 
   void _openModalWithOsdHold(Future<void> modal) { _hideTimer?.cancel(); modal.whenComplete(_scheduleHideOsd); }
 
+  void _openChaptersSheet() => _openModalWithOsdHold(showPlayerChaptersModal(
+    context, chapters: _chapters, currentPosition: _positionVN.value,
+    onSeek: (pos) => unawaited(_player.seek(pos)),
+  ));
+
+  void _openShortcutsSheet() {
+    if (_shortcutsDialogOpen || !mounted) return;
+    _shortcutsDialogOpen = true;
+    _openModalWithOsdHold(showPlayerShortcutsDialog(context).whenComplete(() {
+      _shortcutsDialogOpen = false;
+    }));
+  }
+
   void _openBlurayMenuSheet() => _openModalWithOsdHold(showBlurayMenuModal(
     context, player: _player, fallbackTitle: widget.target.title,
     uri: widget.target.uri, discMenu: widget.blurayMenu,

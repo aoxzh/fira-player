@@ -26,6 +26,12 @@ String formatSignedDuration(Duration delta) {
   return '$sign${formatPlayerDuration(delta.abs())}';
 }
 
+/// 格式化播放器剩余时间（如 `-48:15` / `-1:02:10`，Infuse/IINA 风格）。
+String formatPlayerRemainingDuration(Duration position, Duration duration) {
+  final remaining = duration > position ? duration - position : Duration.zero;
+  return '-${formatPlayerDuration(remaining)}';
+}
+
 /// 格式化媒体文件大小。
 String formatPlayerBytes(int bytes) {
   if (bytes >= 1024 * 1024 * 1024) {
@@ -405,78 +411,118 @@ class GestureOverlayPill extends StatelessWidget {
   Widget build(BuildContext context) {
     final accent = accentColor ?? FiraPalette.cinemaWhiteButton;
     final hasProgress = progress != null;
+    final disableAnimations = MediaQuery.disableAnimationsOf(context);
+    final radius = BorderRadius.circular(
+      hasProgress ? FiraRadius.lg : FiraRadius.pill,
+    );
 
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        color: FiraPalette.darkSurfaceElevated.withValues(alpha: 0.88),
-        borderRadius: BorderRadius.circular(
-          hasProgress ? FiraRadius.card : FiraRadius.pill,
-        ),
-        border: Border.all(
-          color: Colors.white.withValues(alpha: 0.16),
-          width: 0.85,
-        ),
-        boxShadow: [
-          BoxShadow(
-            color: FiraPalette.oledBackground.withValues(alpha: 0.48),
-            blurRadius: 14,
-            offset: const Offset(0, 6),
-          ),
-        ],
+    return FiraGlassSurface(
+      tier: hasProgress ? FiraGlassTier.bar : FiraGlassTier.pill,
+      enableDesktopBlur: true,
+      showSpecularRim: true,
+      showShadow: true,
+      tintColor: FiraPalette.darkSurfaceElevated,
+      opacity: 0.84,
+      borderRadius: radius,
+      padding: EdgeInsets.symmetric(
+        horizontal: compact ? FiraSpacing.md : FiraSpacing.lg,
+        vertical: compact ? FiraSpacing.xs + 3 : FiraSpacing.md - 1,
       ),
-      child: Padding(
-        padding: EdgeInsets.symmetric(
-          horizontal: compact ? FiraSpacing.md : FiraSpacing.lg,
-          vertical: compact ? FiraSpacing.xs + 3 : FiraSpacing.md,
-        ),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(icon, size: compact ? 16 : 19, color: accent),
-                const SizedBox(width: FiraSpacing.sm),
-                Text(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                width: compact ? 22 : 28,
+                height: compact ? 22 : 28,
+                decoration: BoxDecoration(
+                  color: accent.withValues(alpha: 0.16),
+                  shape: BoxShape.circle,
+                ),
+                child: Icon(icon, size: compact ? 14 : 17, color: accent),
+              ),
+              const SizedBox(width: FiraSpacing.sm),
+              Flexible(
+                child: Text(
                   label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
                   style: TextStyle(
                     color: Colors.white,
                     fontSize: compact ? 13 : 15,
-                    fontWeight: FontWeight.w600,
+                    fontWeight: FontWeight.w700,
+                    letterSpacing: -0.1,
                     fontFeatures: const [FontFeature.tabularFigures()],
                   ),
                 ),
-                if (subtitle != null && subtitle!.isNotEmpty) ...[
-                  const SizedBox(width: FiraSpacing.sm),
-                  Text(
+              ),
+              if (subtitle != null && subtitle!.isNotEmpty) ...[
+                const SizedBox(width: FiraSpacing.sm),
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 7,
+                    vertical: 2,
+                  ),
+                  decoration: BoxDecoration(
+                    color: accent.withValues(alpha: 0.16),
+                    borderRadius: BorderRadius.circular(FiraRadius.pill),
+                    border: Border.all(
+                      color: accent.withValues(alpha: 0.32),
+                      width: 0.65,
+                    ),
+                  ),
+                  child: Text(
                     subtitle!,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
                     style: TextStyle(
                       color: accent,
-                      fontSize: compact ? 12 : 13.5,
-                      fontWeight: FontWeight.w600,
+                      fontSize: compact ? 11.5 : 12.5,
+                      fontWeight: FontWeight.w700,
                       fontFeatures: const [FontFeature.tabularFigures()],
                     ),
                   ),
-                ],
+                ),
               ],
-            ),
-            if (hasProgress) ...[
-              const SizedBox(height: FiraSpacing.sm),
-              SizedBox(
-                width: 152,
-                child: ClipRRect(
-                  borderRadius: BorderRadius.circular(FiraRadius.pill),
-                  child: LinearProgressIndicator(
-                    value: progress!.clamp(0.0, 1.0),
-                    minHeight: 4.5,
-                    backgroundColor: Colors.white24,
-                    valueColor: AlwaysStoppedAnimation(accent),
+            ],
+          ),
+          if (hasProgress) ...[
+            const SizedBox(height: FiraSpacing.sm + 1),
+            SizedBox(
+              width: compact ? 132 : 164,
+              height: 5.5,
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(FiraRadius.pill),
+                child: ColoredBox(
+                  color: Colors.white.withValues(alpha: 0.18),
+                  child: Align(
+                    alignment: Alignment.centerLeft,
+                    child: AnimatedFractionallySizedBox(
+                      duration: disableAnimations
+                          ? Duration.zero
+                          : FiraDurations.micro,
+                      curve: FiraCurves.standard,
+                      widthFactor: progress!.clamp(0.0, 1.0),
+                      child: DecoratedBox(
+                        decoration: BoxDecoration(
+                          borderRadius: BorderRadius.circular(FiraRadius.pill),
+                          gradient: LinearGradient(
+                            colors: [
+                              accent.withValues(alpha: 0.85),
+                              accent,
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
                   ),
                 ),
               ),
-            ],
+            ),
           ],
-        ),
+        ],
       ),
     );
   }
@@ -574,21 +620,33 @@ Widget? buildPlayerCenterFeedbackPill({
     );
   }
   if (dragMode == FiraDragGestureMode.brightness) {
+    final icon = brightness < 0.35
+        ? Icons.brightness_low_rounded
+        : (brightness < 0.72
+            ? Icons.brightness_medium_rounded
+            : Icons.wb_sunny_rounded);
     return GestureOverlayPill(
       key: const ValueKey('gesture_hud_brightness'),
-      icon: Icons.wb_sunny_rounded,
+      icon: icon,
       label: '${(brightness * 100).round()}%',
       progress: brightness,
-      accentColor: FiraPalette.cinemaWhiteButton,
+      accentColor: FiraPalette.darkFlameGold,
     );
   }
   if (dragMode == FiraDragGestureMode.volume) {
+    final icon = volume <= 0
+        ? Icons.volume_off_rounded
+        : (volume < 50
+            ? Icons.volume_down_rounded
+            : Icons.volume_up_rounded);
     return GestureOverlayPill(
       key: const ValueKey('gesture_hud_volume'),
-      icon: volume <= 0 ? Icons.volume_off_rounded : Icons.volume_up_rounded,
+      icon: icon,
       label: '${volume.round()}%',
-      progress: volume / 100.0,
-      accentColor: FiraPalette.cinemaWhiteButton,
+      progress: (volume / 100.0).clamp(0.0, 1.0),
+      accentColor: volume <= 0
+          ? FiraPalette.darkOnSurfaceVariant
+          : FiraPalette.darkCinemaCyan,
     );
   }
   if (dragMode == FiraDragGestureMode.seek && scrubPreviewPos != null) {

@@ -15,6 +15,7 @@ import 'video_player_osd_controls.dart';
 export 'intro_skip_overlay.dart';
 export 'player_cinema_drawers.dart';
 export 'player_seek_preview.dart';
+export 'player_shortcuts_sheet.dart';
 export 'player_track_modals.dart';
 export 'up_next_overlay.dart';
 export 'video_player_osd_controls.dart';
@@ -49,6 +50,7 @@ class VideoPlayerTopBar extends StatelessWidget {
     this.onOpenSyncPlay,
     this.onOpenQuickTracks,
     this.onToggleTabletop,
+    this.onOpenShortcuts,
     required this.onOpenEngineSettings,
     required this.onOpenCast,
     required this.onToggleStatsHud,
@@ -82,6 +84,7 @@ class VideoPlayerTopBar extends StatelessWidget {
   final VoidCallback? onOpenSyncPlay;
   final VoidCallback? onOpenQuickTracks;
   final VoidCallback? onToggleTabletop;
+  final VoidCallback? onOpenShortcuts;
   final VoidCallback onOpenEngineSettings;
   final VoidCallback onOpenCast;
   final VoidCallback onToggleStatsHud;
@@ -330,6 +333,8 @@ class VideoPlayerTopBar extends StatelessWidget {
                           onOpenCast();
                         case 'stats':
                           onToggleStatsHud();
+                        case 'shortcuts':
+                          onOpenShortcuts?.call();
                         case 'tabletop':
                           onToggleTabletop?.call();
                       }
@@ -413,6 +418,24 @@ class VideoPlayerTopBar extends StatelessWidget {
                           active: showStatsHud,
                         ),
                       ),
+                      if (onOpenShortcuts != null)
+                        PopupMenuItem(
+                          key: const Key('osd_more_shortcuts_item'),
+                          value: 'shortcuts',
+                          child: Builder(
+                            builder: (ctx) {
+                              final zh = Localizations.localeOf(ctx)
+                                  .languageCode
+                                  .startsWith('zh');
+                              return OsdOverflowMenuItem(
+                                icon: Icons.keyboard_rounded,
+                                label: zh
+                                    ? '快捷键一览 (?)'
+                                    : 'Keyboard Shortcuts (?)',
+                              );
+                            },
+                          ),
+                        ),
                       if (canToggleTabletop && onToggleTabletop != null)
                         PopupMenuItem(
                           value: 'tabletop',
@@ -469,6 +492,7 @@ class VideoPlayerBottomBar extends StatelessWidget {
     this.onNextEpisode,
     this.onOpenRoutes,
     this.onOpenQuality,
+    this.onOpenChapters,
     this.onVolumeChanged,
     this.onToggleFitCrop,
     this.onToggleFullscreen,
@@ -513,6 +537,7 @@ class VideoPlayerBottomBar extends StatelessWidget {
   final VoidCallback? onNextEpisode;
   final VoidCallback? onOpenRoutes;
   final VoidCallback? onOpenQuality;
+  final VoidCallback? onOpenChapters;
   final ValueChanged<double>? onVolumeChanged;
   final VoidCallback? onToggleFitCrop;
   final VoidCallback? onToggleFullscreen;
@@ -568,19 +593,17 @@ class VideoPlayerBottomBar extends StatelessWidget {
                 chapters: chapters,
                 activeColor: colors.accent,
                 isScrubbing: activeDrag != null || activeScrub != null,
+                previewGap:
+                    (liveSpecStrip != null || chapters.isNotEmpty) ? 44.0 : 16.0,
                 onRequestTrickplayFrame: onRequestTrickplayFrame,
                 onChangeStart: onSliderStart,
                 onChanged: onSliderChange,
                 onChangeEnd: onSliderEnd,
               ),
             ),
-            Text(
-              formatPlayerDuration(dur),
-              style: const TextStyle(
-                color: Colors.white70,
-                fontSize: 12,
-                fontFeatures: [FontFeature.tabularFigures()],
-              ),
+            OsdDurationToggleLabel(
+              position: livePos,
+              duration: dur,
             ),
           ],
         );
@@ -649,7 +672,18 @@ class VideoPlayerBottomBar extends StatelessWidget {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-          ?liveSpecStrip,
+          if (liveSpecStrip != null || chapters.isNotEmpty)
+            OsdBottomMetaRow(
+              seekAnimation: seekAnimation,
+              positionVN: positionVN,
+              sliderDragMsListenable: sliderDragMsListenable,
+              scrubPreviewPosListenable: scrubPreviewPosListenable,
+              sliderDragMs: sliderDragMs,
+              scrubPreviewPos: scrubPreviewPos,
+              chapters: chapters,
+              liveSpecStrip: liveSpecStrip,
+              onOpenChapters: onOpenChapters,
+            ),
           if (osdVisibleListenable != null)
             ValueListenableBuilder<bool>(
               valueListenable: osdVisibleListenable!,

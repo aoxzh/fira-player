@@ -336,6 +336,8 @@ KeyEventResult dispatchPlayerKeyShortcut(
   VoidCallback? onCycleAudioTrack,
   VoidCallback? onCycleSubtitleTrack,
   ValueChanged<int>? onQuickShaderSlot,
+  VoidCallback? onOpenShortcuts,
+  VoidCallback? onOpenChapters,
   bool osdVisible = false,
   bool hasOsdButtonFocus = false,
   VoidCallback? onShowOsd,
@@ -449,6 +451,16 @@ KeyEventResult dispatchPlayerKeyShortcut(
         return KeyEventResult.handled;
     }
   }
+  // Keyboard Shortcuts Cheat Sheet (`?` or `F1`, after disc menu color buttons).
+  final isQuestionShortcut =
+      key == LogicalKeyboardKey.question ||
+      (key == LogicalKeyboardKey.slash && shiftPressed) ||
+      event.character == '?';
+  if ((isQuestionShortcut || key == LogicalKeyboardKey.f1) &&
+      onOpenShortcuts != null) {
+    onOpenShortcuts();
+    return KeyEventResult.handled;
+  }
   // Hardware / OS media keys (work regardless of OSD focus state)
   switch (key) {
     case LogicalKeyboardKey.mediaPlayPause:
@@ -558,6 +570,9 @@ KeyEventResult dispatchPlayerKeyShortcut(
     case LogicalKeyboardKey.keyJ:
       if (onCycleSubtitleTrack == null) return KeyEventResult.ignored;
       onCycleSubtitleTrack();
+    case LogicalKeyboardKey.keyC:
+      if (onOpenChapters == null) return KeyEventResult.ignored;
+      onOpenChapters();
     case LogicalKeyboardKey.period:
       onStepFrame(true);
     case LogicalKeyboardKey.comma:

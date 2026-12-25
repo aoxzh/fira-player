@@ -154,7 +154,9 @@ void main() {
     await tester.pump();
     expect(current.hdrToneMapping, FiraHdrToneMapping.spline);
 
-    await tester.tap(find.text('Fill Crop'));
+    final fillCrop = find.text('Fill Crop');
+    await tester.ensureVisible(fillCrop);
+    await tester.tap(fillCrop);
     await tester.pump();
     expect(fit, FiraVideoFit.cover);
 

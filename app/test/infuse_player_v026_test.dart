@@ -576,8 +576,10 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      expect(find.byKey(const Key('settings_reset_zoom_chip')), findsOneWidget);
-      await tester.tap(find.byKey(const Key('settings_reset_zoom_chip')));
+      final resetZoom = find.byKey(const Key('settings_reset_zoom_chip'));
+      expect(resetZoom, findsOneWidget);
+      await tester.ensureVisible(resetZoom);
+      await tester.tap(resetZoom);
       await tester.pump();
       expect(zoomReset, isTrue);
 
