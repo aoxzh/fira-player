@@ -93,7 +93,8 @@ class _AboutSectionCardState extends ConsumerState<AboutSectionCard> {
     }
   }
 
-  Future<void> _handleOpenLogFolder(bool isZh) async {
+  Future<void> _handleOpenLogFolder() async {
+    final l10n = AppLocalizations.of(context);
     final ok = await AppDiagnosticLog.instance.openLogFolder();
     final dir = await AppDiagnosticLog.instance.getLogDir();
     if (!mounted) return;
@@ -101,18 +102,15 @@ class _AboutSectionCardState extends ConsumerState<AboutSectionCard> {
       SnackBar(
         content: Text(
           ok
-              ? (isZh
-                    ? '已打开日志目录：${dir?.path ?? ""}'
-                    : 'Opened log folder: ${dir?.path ?? ""}')
-              : (isZh
-                    ? '日志目录：${dir?.path ?? "不可用"}'
-                    : 'Log folder: ${dir?.path ?? "unavailable"}'),
+              ? l10n.aboutOpenedLogFolder(dir?.path ?? '')
+              : l10n.aboutLogFolderPath(dir?.path ?? l10n.aboutUnavailable),
         ),
       ),
     );
   }
 
-  Future<void> _handleExportLogs(bool isZh) async {
+  Future<void> _handleExportLogs() async {
+    final l10n = AppLocalizations.of(context);
     final exported = await AppDiagnosticLog.instance.exportDiagnosticSnapshot(
       appVersion: kFiraAppVersion,
     );
@@ -121,10 +119,8 @@ class _AboutSectionCardState extends ConsumerState<AboutSectionCard> {
       SnackBar(
         content: Text(
           exported != null
-              ? (isZh
-                    ? '已导出诊断日志：$exported'
-                    : 'Exported diagnostics: $exported')
-              : (isZh ? '导出诊断日志失败' : 'Failed to export diagnostics'),
+              ? l10n.aboutExportedDiagnostics(exported)
+              : l10n.aboutExportDiagnosticsFailed,
         ),
       ),
     );
@@ -138,7 +134,6 @@ class _AboutSectionCardState extends ConsumerState<AboutSectionCard> {
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
-    final isZh = Localizations.localeOf(context).languageCode.startsWith('zh');
     final colors = context.firaColors;
     final textTheme = Theme.of(context).textTheme;
     final core = ref.watch(firaCoreProvider);
@@ -152,9 +147,7 @@ class _AboutSectionCardState extends ConsumerState<AboutSectionCard> {
         children: [
           // 1. Cinema Brand Hero Banner
           _AboutBrandHero(
-            title: isZh
-                ? 'Fira Player · ${l10n.appTitle}'
-                : '${l10n.appTitle} · 焰狮影院',
+            title: l10n.aboutBrandTitle,
             tagline: l10n.appSubtitle,
           ),
 
@@ -169,7 +162,7 @@ class _AboutSectionCardState extends ConsumerState<AboutSectionCard> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 // 2. Software Updates
-                SettingsSubLabel(isZh ? '软件更新' : 'SOFTWARE UPDATES'),
+                SettingsSubLabel(l10n.aboutSectionSoftwareUpdates),
                 SettingsGroupContainer(
                   children: [
                     SettingsInteractiveRow(
@@ -177,12 +170,12 @@ class _AboutSectionCardState extends ConsumerState<AboutSectionCard> {
                       icon: Icons.system_update_alt_rounded,
                       tint: colors.flameGold,
                       title: l10n.updaterCheck,
-                      subtitle: _updateSubtitle(l10n, isZh),
+                      subtitle: _updateSubtitle(l10n),
                       badge: AnimatedSwitcher(
                         duration: disableAnim
                             ? Duration.zero
                             : FiraDurations.fast,
-                        child: _buildUpdateStatusPill(isZh),
+                        child: _buildUpdateStatusPill(l10n),
                       ),
                       trailing: _checkingUpdate
                           ? const SizedBox(
@@ -202,21 +195,17 @@ class _AboutSectionCardState extends ConsumerState<AboutSectionCard> {
                 const SizedBox(height: FiraSpacing.lg),
 
                 // 3. Diagnostics & Logs
-                SettingsSubLabel(isZh ? '诊断与日志' : 'DIAGNOSTICS & LOGS'),
+                SettingsSubLabel(l10n.aboutSectionDiagnostics),
                 SettingsGroupContainer(
                   children: [
                     SettingsInteractiveRow(
                       key: const Key('about_view_logs_row'),
                       icon: Icons.terminal_rounded,
                       tint: colors.cinemaCyan,
-                      title: isZh ? '查看运行诊断日志' : 'View Diagnostic Logs',
+                      title: l10n.aboutViewLogsTitle,
                       subtitle: core.proxyPort != null
-                          ? (isZh
-                                ? '预览最近运行日志 · 本地代理 127.0.0.1:${core.proxyPort}'
-                                : 'Inspect recent runtime logs · Proxy 127.0.0.1:${core.proxyPort}')
-                          : (isZh
-                                ? '预览最近 fira-app.log 与 fira-core.log 运行摘要'
-                                : 'Inspect recent fira-app.log and fira-core.log output'),
+                          ? l10n.aboutViewLogsSubtitleProxy(core.proxyPort!)
+                          : l10n.aboutViewLogsSubtitleDefault,
                       badge: core.proxyPort != null
                           ? TechBadge(
                               label: 'PROXY :${core.proxyPort}',
@@ -225,7 +214,6 @@ class _AboutSectionCardState extends ConsumerState<AboutSectionCard> {
                           : null,
                       onTap: () => showAboutDiagnosticsModal(
                         context,
-                        isZh: isZh,
                         proxyPort: core.proxyPort,
                       ),
                     ),
@@ -233,42 +221,34 @@ class _AboutSectionCardState extends ConsumerState<AboutSectionCard> {
                       key: const Key('settings_open_logs_btn'),
                       icon: Icons.folder_open_rounded,
                       tint: colors.cinemaCyan,
-                      title: isZh ? '打开日志目录' : 'Open Log Folder',
-                      subtitle: isZh
-                          ? '在系统文件管理器中定位本机日志文件夹'
-                          : 'Reveal local log directory in file manager',
-                      onTap: () => _handleOpenLogFolder(isZh),
+                      title: l10n.aboutOpenLogsTitle,
+                      subtitle: l10n.aboutOpenLogsSubtitle,
+                      onTap: _handleOpenLogFolder,
                     ),
                     SettingsInteractiveRow(
                       key: const Key('settings_export_logs_btn'),
                       icon: Icons.bug_report_outlined,
                       tint: colors.accent,
-                      title: isZh ? '导出诊断日志' : 'Export Diagnostics',
-                      subtitle: isZh
-                          ? '打包系统信息与最近日志快照用于问题反馈'
-                          : 'Bundle environment info and recent logs for troubleshooting',
-                      onTap: () => _handleExportLogs(isZh),
+                      title: l10n.aboutExportLogsTitle,
+                      subtitle: l10n.aboutExportLogsSubtitle,
+                      onTap: _handleExportLogs,
                     ),
                   ],
                 ),
                 const SizedBox(height: FiraSpacing.lg),
 
                 // 4. Brand Showcase & Legal
-                SettingsSubLabel(isZh ? '品牌与开源许可' : 'BRAND & LEGAL'),
+                SettingsSubLabel(l10n.aboutSectionBrandLegal),
                 SettingsGroupContainer(
                   children: [
                     SettingsInteractiveRow(
                       key: const Key('about_brand_gallery_toggle'),
                       icon: Icons.auto_awesome_rounded,
                       tint: colors.accent,
-                      title: isZh
-                          ? '品牌图标与烈焰小狮画廊'
-                          : 'Brand Icons & Mascot Gallery',
-                      subtitle: isZh
-                          ? '浏览 3 款应用徽标与 8 态烈焰小狮情绪插画（PRD 4.5.2）'
-                          : 'Preview 3 app icon styles & 8 Flame Lion mascot moods',
+                      title: l10n.aboutBrandGalleryTitle,
+                      subtitle: l10n.aboutBrandGallerySubtitle,
                       badge: TechBadge(
-                        label: isZh ? '3 图标 · 8 态' : '3 ICONS · 8 POSES',
+                        label: l10n.aboutBrandGalleryBadge,
                         tone: TechBadgeTone.flame,
                       ),
                       trailing: AnimatedRotation(
@@ -295,7 +275,6 @@ class _AboutSectionCardState extends ConsumerState<AboutSectionCard> {
                       alignment: Alignment.topCenter,
                       child: _galleryExpanded
                           ? AboutBrandGalleryDrawer(
-                              isZh: isZh,
                               selectedIconIndex: _selectedIconIndex,
                               selectedPose: _selectedPose,
                               onSelectIcon: (idx) =>
@@ -309,20 +288,16 @@ class _AboutSectionCardState extends ConsumerState<AboutSectionCard> {
                       key: const Key('about_licenses_row'),
                       icon: Icons.balance_rounded,
                       tint: colors.flameGold,
-                      title: isZh
-                          ? '开源许可与第三方声明'
-                          : 'Open Source & Third-Party Licenses',
-                      subtitle: isZh
-                          ? 'MPL-2.0 · LGPLv2.1+ libmpv · 独立 BD-J OpenJDK 21 LTS'
-                          : 'MPL-2.0 · LGPLv2.1+ libmpv · Isolated BD-J OpenJDK 21 LTS',
-                      onTap: () => showAboutLicensesModal(context, isZh: isZh),
+                      title: l10n.aboutLicensesTitle,
+                      subtitle: l10n.aboutLicensesSubtitle,
+                      onTap: () => showAboutLicensesModal(context),
                     ),
                   ],
                 ),
                 const SizedBox(height: FiraSpacing.lg),
 
                 // 5. Project Links
-                SettingsSubLabel(isZh ? '项目链接' : 'PROJECT LINKS'),
+                SettingsSubLabel(l10n.aboutSectionProjectLinks),
                 Wrap(
                   key: const Key('about_links_row'),
                   spacing: FiraSpacing.sm,
@@ -330,17 +305,17 @@ class _AboutSectionCardState extends ConsumerState<AboutSectionCard> {
                   children: [
                     _AboutLinkChip(
                       icon: Icons.code_rounded,
-                      label: isZh ? 'GitHub 仓库' : 'GitHub Repo',
+                      label: l10n.aboutLinkGithubRepo,
                       onTap: () => _openLink(_kFiraRepoUrl),
                     ),
                     _AboutLinkChip(
                       icon: Icons.new_releases_outlined,
-                      label: isZh ? '版本发布日志' : 'Release Notes',
+                      label: l10n.aboutLinkReleaseNotes,
                       onTap: () => _openLink(kFiraReleasesPageUrl),
                     ),
                     _AboutLinkChip(
                       icon: Icons.feedback_outlined,
-                      label: isZh ? '问题反馈 (Issues)' : 'Report Issue',
+                      label: l10n.aboutLinkReportIssue,
                       onTap: () => _openLink(_kFiraIssuesUrl),
                     ),
                   ],
@@ -351,9 +326,7 @@ class _AboutSectionCardState extends ConsumerState<AboutSectionCard> {
                 Divider(height: 1, color: colors.hairlineBorder),
                 const SizedBox(height: FiraSpacing.md),
                 Text(
-                  isZh
-                      ? 'Fira Player v$kFiraAppVersion · MPL-2.0 开源许可 · Flutter + Rust + LGPL libmpv 驱动'
-                      : 'Fira Player v$kFiraAppVersion · Licensed under MPL-2.0 · Powered by Flutter, Rust & LGPL libmpv',
+                  l10n.aboutFooterCaption(kFiraAppVersion),
                   style: textTheme.bodySmall?.copyWith(
                     color: colors.onSurfaceVariant,
                     height: 1.4,
@@ -367,7 +340,7 @@ class _AboutSectionCardState extends ConsumerState<AboutSectionCard> {
     );
   }
 
-  String _updateSubtitle(AppLocalizations l10n, bool isZh) {
+  String _updateSubtitle(AppLocalizations l10n) {
     if (_checkingUpdate) return l10n.updaterChecking;
     return switch (_updateResult) {
       AppUpdateUpToDate(:final currentVersion) =>
@@ -375,25 +348,22 @@ class _AboutSectionCardState extends ConsumerState<AboutSectionCard> {
       AppUpdateAvailable(:final info) =>
         '${l10n.updaterAvailable}: v${info.version}',
       AppUpdateError(:final message) => message,
-      null =>
-        isZh
-            ? '当前版本 v$kFiraAppVersion · 检查 GitHub Releases 新版本'
-            : 'Installed v$kFiraAppVersion · Check GitHub Releases',
+      null => l10n.aboutUpdateInstalledHint(kFiraAppVersion),
     };
   }
 
-  Widget _buildUpdateStatusPill(bool isZh) {
+  Widget _buildUpdateStatusPill(AppLocalizations l10n) {
     if (_checkingUpdate) {
       return TechBadge(
         key: const ValueKey('status_checking'),
-        label: isZh ? '检查中' : 'CHECKING',
+        label: l10n.aboutUpdatePillChecking,
         tone: TechBadgeTone.cyan,
       );
     }
     return switch (_updateResult) {
       AppUpdateUpToDate() => TechBadge(
         key: const ValueKey('status_uptodate'),
-        label: isZh ? '已是最新' : 'UP TO DATE',
+        label: l10n.aboutUpdatePillUpToDate,
         tone: TechBadgeTone.cyan,
       ),
       AppUpdateAvailable(:final info) => TechBadge(
@@ -403,7 +373,7 @@ class _AboutSectionCardState extends ConsumerState<AboutSectionCard> {
       ),
       AppUpdateError() => TechBadge(
         key: const ValueKey('status_error'),
-        label: isZh ? '重试' : 'RETRY',
+        label: l10n.aboutUpdatePillRetry,
         tone: TechBadgeTone.gold,
       ),
       null => const TechBadge(

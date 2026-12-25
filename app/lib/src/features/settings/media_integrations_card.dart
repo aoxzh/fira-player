@@ -12,6 +12,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../bridge/fira_core_service.dart';
 import '../../bridge/fira_library_bridge_ext.dart';
+import '../../l10n/generated/app_localizations.dart';
 import '../../theme/theme.dart';
 import '../../widgets/tech_badge.dart';
 import 'settings_card_primitives.dart';
@@ -134,14 +135,13 @@ class MediaIntegrationsCard extends ConsumerWidget {
     required bool hasExisting,
     required Future<void> Function(String? secret) onSave,
   }) async {
-    final zh = Localizations.localeOf(context).languageCode.startsWith('zh');
+    final l10n = AppLocalizations.of(context);
     final result = await showDialog<String?>(
       context: context,
       builder: (_) => _SingleSecretDialog(
         title: title,
         hint: hint,
         hasExisting: hasExisting,
-        zh: zh,
       ),
     );
     if (result == null || !context.mounted) return;
@@ -153,8 +153,8 @@ class MediaIntegrationsCard extends ConsumerWidget {
         SnackBar(
           content: Text(
             result.isEmpty
-                ? (zh ? '已清除凭据' : 'Credential cleared')
-                : (zh ? '已安全保存到系统钥匙串' : 'Saved securely to keychain'),
+                ? l10n.integrationsCredentialCleared
+                : l10n.integrationsSavedToKeychain,
           ),
         ),
       );
@@ -169,12 +169,11 @@ class MediaIntegrationsCard extends ConsumerWidget {
     required bool hasExisting,
     required Future<void> Function(String? appId, String? appSecret) onSave,
   }) async {
-    final zh = Localizations.localeOf(context).languageCode.startsWith('zh');
+    final l10n = AppLocalizations.of(context);
     final result = await showDialog<(String, String)?>(
       context: context,
       builder: (_) => _DandanplayCredentialsDialog(
         hasExisting: hasExisting,
-        zh: zh,
       ),
     );
     if (result == null || !context.mounted) return;
@@ -183,11 +182,7 @@ class MediaIntegrationsCard extends ConsumerWidget {
     if (!clear && (result.$1.isEmpty || result.$2.isEmpty)) {
       messenger?.showSnackBar(
         SnackBar(
-          content: Text(
-            zh
-                ? '请同时填写 App ID 和 App Secret'
-                : 'Both App ID and App Secret are required',
-          ),
+          content: Text(l10n.integrationsDandanplayBothRequired),
         ),
       );
       return;
@@ -199,8 +194,8 @@ class MediaIntegrationsCard extends ConsumerWidget {
         SnackBar(
           content: Text(
             clear
-                ? (zh ? '已清除弹弹Play凭据' : 'DanDanPlay credentials cleared')
-                : (zh ? '已安全保存到系统钥匙串' : 'Saved securely to keychain'),
+                ? l10n.integrationsDandanplayCleared
+                : l10n.integrationsSavedToKeychain,
           ),
         ),
       );
@@ -212,7 +207,7 @@ class MediaIntegrationsCard extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final zh = Localizations.localeOf(context).languageCode.startsWith('zh');
+    final l10n = AppLocalizations.of(context);
     final colors = context.firaColors;
     final status = ref.watch(mediaIntegrationsProvider);
     final notifier = ref.read(mediaIntegrationsProvider.notifier);
@@ -225,12 +220,8 @@ class MediaIntegrationsCard extends ConsumerWidget {
           SettingsCardHeader(
             icon: Icons.subtitles_outlined,
             tint: colors.cinemaCyan,
-            title: zh
-                ? '字幕、弹幕与 AI 翻译钥匙串凭据'
-                : 'Subtitles, Danmaku & AI Translator Keys',
-            subtitle: zh
-                ? '按需配置 OpenSubtitles、弹弹Play 与 AI 双语字幕翻译密钥，均存入系统加密钥匙串。'
-                : 'Optional OS-keychain credentials for OpenSubtitles search, DanDanPlay hash matching, and AI bilingual subtitle translation.',
+            title: l10n.integrationsCardTitle,
+            subtitle: l10n.integrationsCardSubtitle,
           ),
           const SizedBox(height: FiraSpacing.md),
           SettingsGroupContainer(
@@ -240,12 +231,10 @@ class MediaIntegrationsCard extends ConsumerWidget {
                 icon: Icons.closed_caption_outlined,
                 tint: colors.accent,
                 title: 'OpenSubtitles API Key',
-                subtitle: zh
-                    ? '在线匹配下载多语言外挂字幕（ENR-05）'
-                    : 'Online 64-bit hash & title subtitle search (ENR-05)',
+                subtitle: l10n.integrationsOpensubtitlesSubtitle,
                 badge: status.hasOpensubtitlesKey
                     ? TechBadge(
-                        label: zh ? '已配置' : 'CONFIGURED',
+                        label: l10n.scrobblerConfiguredBadge,
                         tone: TechBadgeTone.gold,
                       )
                     : null,
@@ -258,20 +247,18 @@ class MediaIntegrationsCard extends ConsumerWidget {
                     hasExisting: status.hasOpensubtitlesKey,
                     onSave: notifier.setOpensubtitlesApiKey,
                   ),
-                  child: Text(zh ? '配置' : 'Configure'),
+                  child: Text(l10n.integrationsConfigureBtn),
                 ),
               ),
               SettingsInteractiveRow(
                 key: const Key('settings_dandanplay_tile'),
                 icon: Icons.chat_bubble_outline_rounded,
                 tint: colors.flameGold,
-                title: zh ? '弹弹Play (DanDanPlay)' : 'DanDanPlay Credentials',
-                subtitle: zh
-                    ? '视频哈希自动匹配番剧弹幕（ENR-07）'
-                    : 'Hash-based danmaku auto-matching (ENR-07)',
+                title: l10n.integrationsDandanplayTitle,
+                subtitle: l10n.integrationsDandanplaySubtitle,
                 badge: status.hasDandanplayCredentials
                     ? TechBadge(
-                        label: zh ? '已配置' : 'CONFIGURED',
+                        label: l10n.scrobblerConfiguredBadge,
                         tone: TechBadgeTone.gold,
                       )
                     : null,
@@ -285,20 +272,18 @@ class MediaIntegrationsCard extends ConsumerWidget {
                       appSecret: secret,
                     ),
                   ),
-                  child: Text(zh ? '配置' : 'Configure'),
+                  child: Text(l10n.integrationsConfigureBtn),
                 ),
               ),
               SettingsInteractiveRow(
                 key: const Key('settings_ai_translator_tile'),
                 icon: Icons.translate_rounded,
                 tint: colors.cinemaCyan,
-                title: zh ? 'AI 双语字幕翻译密钥' : 'AI Translator API Key',
-                subtitle: zh
-                    ? '支持 ASS/SRT/VTT 远端与本地双语字幕实时缓存翻译（ENR-06）'
-                    : 'Bilingual ASS/SRT/VTT translation with SQLite cache (ENR-06)',
+                title: l10n.integrationsAiTranslatorTitle,
+                subtitle: l10n.integrationsAiTranslatorSubtitle,
                 badge: status.hasAiTranslatorKey
                     ? TechBadge(
-                        label: zh ? '已配置' : 'CONFIGURED',
+                        label: l10n.scrobblerConfiguredBadge,
                         tone: TechBadgeTone.gold,
                       )
                     : null,
@@ -306,12 +291,12 @@ class MediaIntegrationsCard extends ConsumerWidget {
                   key: const Key('settings_ai_translator_btn'),
                   onPressed: () => _showSingleSecretDialog(
                     context,
-                    title: zh ? 'AI 双语字幕翻译 API Key' : 'AI Translator API Key',
+                    title: l10n.integrationsAiTranslatorDialogTitle,
                     hint: 'OpenAI-compatible / DeepL / Gemini API Key',
                     hasExisting: status.hasAiTranslatorKey,
                     onSave: notifier.setAiTranslatorApiKey,
                   ),
-                  child: Text(zh ? '配置' : 'Configure'),
+                  child: Text(l10n.integrationsConfigureBtn),
                 ),
               ),
             ],
@@ -327,13 +312,11 @@ class _SingleSecretDialog extends StatefulWidget {
     required this.title,
     required this.hint,
     required this.hasExisting,
-    required this.zh,
   });
 
   final String title;
   final String hint;
   final bool hasExisting;
-  final bool zh;
 
   @override
   State<_SingleSecretDialog> createState() => _SingleSecretDialogState();
@@ -350,7 +333,7 @@ class _SingleSecretDialogState extends State<_SingleSecretDialog> {
 
   @override
   Widget build(BuildContext context) {
-    final zh = widget.zh;
+    final l10n = AppLocalizations.of(context);
     return AlertDialog(
       title: Text(widget.title),
       content: Column(
@@ -358,9 +341,7 @@ class _SingleSecretDialogState extends State<_SingleSecretDialog> {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(
-            zh
-                ? '密钥仅加密写入本机系统钥匙串，永不明文落盘。'
-                : 'Stored encrypted in the OS keychain and never persisted in plaintext.',
+            l10n.integrationsKeychainNote,
             style: Theme.of(context).textTheme.bodySmall,
           ),
           const SizedBox(height: FiraSpacing.md),
@@ -380,16 +361,16 @@ class _SingleSecretDialogState extends State<_SingleSecretDialog> {
           TextButton(
             key: const Key('integration_secret_clear_btn'),
             onPressed: () => Navigator.of(context).pop(''),
-            child: Text(zh ? '清除' : 'Clear'),
+            child: Text(l10n.commonClear),
           ),
         TextButton(
           onPressed: () => Navigator.of(context).pop(),
-          child: Text(zh ? '取消' : 'Cancel'),
+          child: Text(l10n.serverCancel),
         ),
         FilledButton(
           key: const Key('integration_secret_save_btn'),
           onPressed: () => Navigator.of(context).pop(_ctrl.text.trim()),
-          child: Text(zh ? '保存' : 'Save'),
+          child: Text(l10n.commonSave),
         ),
       ],
     );
@@ -399,11 +380,9 @@ class _SingleSecretDialogState extends State<_SingleSecretDialog> {
 class _DandanplayCredentialsDialog extends StatefulWidget {
   const _DandanplayCredentialsDialog({
     required this.hasExisting,
-    required this.zh,
   });
 
   final bool hasExisting;
-  final bool zh;
 
   @override
   State<_DandanplayCredentialsDialog> createState() =>
@@ -423,22 +402,18 @@ class _DandanplayCredentialsDialogState
     super.dispose();
   }
 
-  void _submit() {
+  void _submit(AppLocalizations l10n) {
     final id = _appIdCtrl.text.trim();
     final secret = _appSecretCtrl.text.trim();
     if (id.isEmpty != secret.isEmpty) {
       setState(() {
-        _validationError = widget.zh
-            ? '请同时填写 App ID 和 App Secret，或全部留空后清除。'
-            : 'Please provide both App ID and App Secret, or use Clear to remove.';
+        _validationError = l10n.integrationsDandanplayPartialError;
       });
       return;
     }
     if (id.isEmpty && secret.isEmpty) {
       setState(() {
-        _validationError = widget.zh
-            ? '请输入 App ID 和 App Secret。'
-            : 'Enter both App ID and App Secret.';
+        _validationError = l10n.integrationsDandanplayEmptyError;
       });
       return;
     }
@@ -447,18 +422,16 @@ class _DandanplayCredentialsDialogState
 
   @override
   Widget build(BuildContext context) {
-    final zh = widget.zh;
+    final l10n = AppLocalizations.of(context);
     final colors = context.firaColors;
     return AlertDialog(
-      title: Text(zh ? '弹弹Play (DanDanPlay) 凭据' : 'DanDanPlay Credentials'),
+      title: Text(l10n.integrationsDandanplayDialogTitle),
       content: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(
-            zh
-                ? '用于基于视频哈希自动精准匹配弹幕（凭据仅写入系统钥匙串）。'
-                : 'Enables hash-based danmaku auto-matching (stored in OS keychain).',
+            l10n.integrationsDandanplayDialogNote,
             style: Theme.of(context).textTheme.bodySmall,
           ),
           const SizedBox(height: FiraSpacing.md),
@@ -509,16 +482,16 @@ class _DandanplayCredentialsDialogState
           TextButton(
             key: const Key('dandanplay_clear_btn'),
             onPressed: () => Navigator.of(context).pop(('', '')),
-            child: Text(zh ? '清除' : 'Clear'),
+            child: Text(l10n.commonClear),
           ),
         TextButton(
           onPressed: () => Navigator.of(context).pop(),
-          child: Text(zh ? '取消' : 'Cancel'),
+          child: Text(l10n.serverCancel),
         ),
         FilledButton(
           key: const Key('dandanplay_save_btn'),
-          onPressed: _submit,
-          child: Text(zh ? '保存' : 'Save'),
+          onPressed: () => _submit(l10n),
+          child: Text(l10n.commonSave),
         ),
       ],
     );

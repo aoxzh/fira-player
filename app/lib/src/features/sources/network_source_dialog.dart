@@ -320,12 +320,12 @@ class _NetworkSourceDialogState extends ConsumerState<_NetworkSourceDialog> {
   }
 
   Future<void> _fetchShares() async {
-    final isZh = Localizations.localeOf(context).languageCode.startsWith('zh');
+    final l10n = AppLocalizations.of(context);
     final hostUrl = _hostOnlyUrl();
     if (hostUrl.isEmpty) {
       setState(() {
         _statusOk = false;
-        _statusMessage = isZh ? '请先填写服务器主机或 IP' : 'Enter server host / IP first';
+        _statusMessage = l10n.networkHostRequired;
       });
       return;
     }
@@ -349,10 +349,8 @@ class _NetworkSourceDialogState extends ConsumerState<_NetworkSourceDialog> {
         _listingShares = false;
         _statusOk = shares.isNotEmpty;
         _statusMessage = shares.isEmpty
-            ? (isZh ? '未找到可用共享，请检查账号权限或手动输入' : 'No shares returned')
-            : (isZh
-                  ? '已找到 ${shares.length} 个共享，点击下方名称即可选中'
-                  : 'Found ${shares.length} share(s) — tap one below');
+            ? l10n.networkNoSharesReturned
+            : l10n.networkSharesFound(shares.length);
       });
     } catch (e) {
       if (!mounted) return;
@@ -365,16 +363,14 @@ class _NetworkSourceDialogState extends ConsumerState<_NetworkSourceDialog> {
   }
 
   Future<void> _browseRemoteFolder() async {
-    final isZh = Localizations.localeOf(context).languageCode.startsWith('zh');
+    final l10n = AppLocalizations.of(context);
     final addr = _fullAddress();
     if (addr.isEmpty ||
         ((_kind == 'smb' || _kind == 'nfs') &&
             _effectiveShare.isEmpty)) {
       setState(() {
         _statusOk = false;
-        _statusMessage = isZh
-            ? '请先选择或填写共享名称后再浏览子文件夹'
-            : 'Pick or enter a share name before browsing folders';
+        _statusMessage = l10n.networkShareRequiredBeforeBrowse;
       });
       return;
     }
@@ -398,12 +394,12 @@ class _NetworkSourceDialogState extends ConsumerState<_NetworkSourceDialog> {
   }
 
   Future<void> _testConnection() async {
-    final isZh = Localizations.localeOf(context).languageCode.startsWith('zh');
+    final l10n = AppLocalizations.of(context);
     final addr = _fullAddress();
     if (addr.isEmpty) {
       setState(() {
         _statusOk = false;
-        _statusMessage = isZh ? '请先填写地址' : 'Address is required';
+        _statusMessage = l10n.networkAddressRequired;
       });
       return;
     }
@@ -426,7 +422,7 @@ class _NetworkSourceDialogState extends ConsumerState<_NetworkSourceDialog> {
       setState(() {
         _testing = false;
         _statusOk = true;
-        _statusMessage = isZh ? '连接成功！可以直接保存并扫描' : 'Connection successful!';
+        _statusMessage = l10n.networkTestSuccess;
       });
     } catch (e) {
       if (!mounted) return;
@@ -439,21 +435,19 @@ class _NetworkSourceDialogState extends ConsumerState<_NetworkSourceDialog> {
   }
 
   Future<void> _save() async {
-    final isZh = Localizations.localeOf(context).languageCode.startsWith('zh');
+    final l10n = AppLocalizations.of(context);
     final addr = _fullAddress();
     if (addr.isEmpty) {
       setState(() {
         _statusOk = false;
-        _statusMessage = isZh ? '请填写服务器地址' : 'Server address is required';
+        _statusMessage = l10n.networkServerAddressRequired;
       });
       return;
     }
     if ((_kind == 'smb' || _kind == 'nfs') && _effectiveShare.isEmpty) {
       setState(() {
         _statusOk = false;
-        _statusMessage = isZh
-            ? '请先点击「获取共享列表」点选或填写共享名'
-            : 'Please pick or enter a share / export name';
+        _statusMessage = l10n.networkShareRequiredBeforeSave;
       });
       return;
     }
@@ -515,7 +509,6 @@ class _NetworkSourceDialogState extends ConsumerState<_NetworkSourceDialog> {
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
-    final isZh = Localizations.localeOf(context).languageCode.startsWith('zh');
     final colors = context.firaColors;
     final busy = _saving || _testing || _listingShares || _discoveringLan;
 
@@ -524,9 +517,7 @@ class _NetworkSourceDialogState extends ConsumerState<_NetworkSourceDialog> {
 
     return AlertDialog(
       title: Text(
-        _isEdit
-            ? (isZh ? '编辑媒体源' : 'Edit Source')
-            : (isZh ? '添加网络媒体源' : 'Add Network Source'),
+        _isEdit ? l10n.networkDialogEditTitle : l10n.networkDialogAddTitle,
       ),
       content: SizedBox(
         width: dialogWidth,
@@ -620,7 +611,7 @@ class _NetworkSourceDialogState extends ConsumerState<_NetworkSourceDialog> {
                 DropdownButtonFormField<String>(
                   initialValue: _kind,
                   decoration: InputDecoration(
-                    labelText: isZh ? '协议类型' : 'Protocol',
+                    labelText: l10n.networkProtocolLabel,
                   ),
                   items: const [
                     DropdownMenuItem(value: 'smb', child: Text('SMB 2 / 3 (NAS)')),
@@ -655,10 +646,10 @@ class _NetworkSourceDialogState extends ConsumerState<_NetworkSourceDialog> {
                 enabled: !busy,
                 decoration: InputDecoration(
                   labelText: _kind == 'smb' || _kind == 'nfs'
-                      ? (isZh ? '服务器 IP 或主机名' : 'Server Host / IP')
-                      : (isZh ? '服务器地址 URL' : 'Server URL'),
+                      ? l10n.networkServerHostLabel
+                      : l10n.networkServerUrlLabel,
                   hintText: switch (_kind) {
-                    'smb' => '192.168.1.10 或 nas.local',
+                    'smb' => l10n.networkSmbHostHint,
                     'openlist' => 'https://alist.example.invalid:5244',
                     'nfs' => '192.168.1.10',
                     'sftp' => 'sftp://192.168.1.10:22/media',
@@ -672,7 +663,7 @@ class _NetworkSourceDialogState extends ConsumerState<_NetworkSourceDialog> {
               if (_kind == 'smb')
                 SwitchListTile(
                   contentPadding: EdgeInsets.zero,
-                  title: Text(isZh ? '访客匿名访问' : 'Guest access'),
+                  title: Text(l10n.networkGuestAccess),
                   value: _guest,
                   onChanged: busy
                       ? null
@@ -686,7 +677,7 @@ class _NetworkSourceDialogState extends ConsumerState<_NetworkSourceDialog> {
                   controller: _userCtrl,
                   enabled: !busy,
                   decoration: InputDecoration(
-                    labelText: isZh ? '用户名（可选）' : 'Username (optional)',
+                    labelText: l10n.networkUsernameOptional,
                   ),
                 ),
                 const SizedBox(height: FiraSpacing.sm),
@@ -695,14 +686,14 @@ class _NetworkSourceDialogState extends ConsumerState<_NetworkSourceDialog> {
                     contentPadding: EdgeInsets.zero,
                     leading: Icon(Icons.lock_outline_rounded, color: colors.accent),
                     title: Text(
-                      isZh ? '密码已加密保存在系统钥匙串' : 'Password saved in OS keychain',
+                      l10n.networkPasswordSavedInKeychain,
                       style: Theme.of(context).textTheme.bodySmall,
                     ),
                     trailing: TextButton(
                       onPressed: busy
                           ? null
                           : () => setState(() => _replacePassword = true),
-                      child: Text(isZh ? '修改密码' : 'Replace'),
+                      child: Text(l10n.networkReplacePasswordBtn),
                     ),
                   )
                 else
@@ -712,14 +703,10 @@ class _NetworkSourceDialogState extends ConsumerState<_NetworkSourceDialog> {
                     obscureText: true,
                     decoration: InputDecoration(
                       labelText: _hasSavedCred
-                          ? (isZh ? '新密码 / Token' : 'New Password / Token')
+                          ? l10n.networkNewPasswordLabel
                           : _kind == 'openlist'
-                          ? (isZh
-                                ? '密码或 API Token（写入系统钥匙串）'
-                                : 'Password or API Token (OS Keychain)')
-                          : (isZh
-                                ? '密码（写入系统钥匙串）'
-                                : 'Password (OS Keychain)'),
+                          ? l10n.networkOpenlistPasswordLabel
+                          : l10n.networkPasswordKeychainLabel,
                     ),
                   ),
                 const SizedBox(height: FiraSpacing.md),
@@ -736,8 +723,8 @@ class _NetworkSourceDialogState extends ConsumerState<_NetworkSourceDialog> {
                         enabled: !busy,
                         decoration: InputDecoration(
                           labelText: _kind == 'smb'
-                              ? (isZh ? '共享文件夹名' : 'SMB Share Name')
-                              : (isZh ? 'NFS 导出路径' : 'NFS Export Path'),
+                              ? l10n.networkSmbShareLabel
+                              : l10n.networkNfsExportLabel,
                           hintText: _kind == 'smb' ? 'media / video' : '/volume1/video',
                         ),
                       ),
@@ -754,8 +741,8 @@ class _NetworkSourceDialogState extends ConsumerState<_NetworkSourceDialog> {
                           : const Icon(Icons.manage_search_rounded, size: 18),
                       label: Text(
                         _kind == 'smb'
-                            ? (isZh ? '获取共享' : 'Shares')
-                            : (isZh ? '获取导出' : 'Exports'),
+                            ? l10n.networkFetchSharesBtn
+                            : l10n.networkFetchExportsBtn,
                       ),
                     ),
                   ],
@@ -796,9 +783,7 @@ class _NetworkSourceDialogState extends ConsumerState<_NetworkSourceDialog> {
                         controller: _rootPathCtrl,
                         enabled: !busy,
                         decoration: InputDecoration(
-                          labelText: isZh
-                              ? '子目录路径（留空为根目录）'
-                              : 'Subfolder (optional)',
+                          labelText: l10n.networkSubfolderLabel,
                           hintText: 'Movies/4K',
                         ),
                       ),
@@ -807,7 +792,7 @@ class _NetworkSourceDialogState extends ConsumerState<_NetworkSourceDialog> {
                     OutlinedButton.icon(
                       onPressed: busy ? null : _browseRemoteFolder,
                       icon: const Icon(Icons.folder_open_rounded, size: 18),
-                      label: Text(isZh ? '浏览文件夹' : 'Browse'),
+                      label: Text(l10n.networkBrowseFoldersBtn),
                     ),
                   ],
                 ),
@@ -818,7 +803,7 @@ class _NetworkSourceDialogState extends ConsumerState<_NetworkSourceDialog> {
                 controller: _nameCtrl,
                 enabled: !busy,
                 decoration: InputDecoration(
-                  labelText: isZh ? '显示名称（可选）' : 'Display Name (optional)',
+                  labelText: l10n.networkDisplayNameLabel,
                 ),
               ),
               const SizedBox(height: FiraSpacing.sm),
@@ -828,16 +813,8 @@ class _NetworkSourceDialogState extends ConsumerState<_NetworkSourceDialog> {
                 contentPadding: EdgeInsets.zero,
                 dense: true,
                 controlAffinity: ListTileControlAffinity.leading,
-                title: Text(
-                  isZh
-                      ? '保存后立即扫描入库'
-                      : 'Scan library immediately after saving',
-                ),
-                subtitle: Text(
-                  isZh
-                      ? '取消勾选可仅保存源（按需浏览，适合超大网盘 / NAS 共享）'
-                      : 'Uncheck to save for on-demand browsing without an immediate full scan',
-                ),
+                title: Text(l10n.networkScanNowTitle),
+                subtitle: Text(l10n.networkScanNowSubtitle),
                 value: _scanImmediately,
                 onChanged: busy
                     ? null
@@ -847,7 +824,7 @@ class _NetworkSourceDialogState extends ConsumerState<_NetworkSourceDialog> {
               ExpansionTile(
                 tilePadding: EdgeInsets.zero,
                 title: Text(
-                  isZh ? '高级：备用/外网故障转移地址' : 'Advanced: Backup / Failover URLs',
+                  l10n.networkBackupUrlsTitle,
                   style: Theme.of(context).textTheme.bodyMedium,
                 ),
                 children: [
@@ -857,9 +834,7 @@ class _NetworkSourceDialogState extends ConsumerState<_NetworkSourceDialog> {
                     minLines: 2,
                     maxLines: 3,
                     decoration: InputDecoration(
-                      hintText: isZh
-                          ? '每行一个备用地址（如 Tailscale IP 或公网 WebDAV）'
-                          : 'One backup address per line (e.g. Tailscale / WAN URL)',
+                      hintText: l10n.networkBackupUrlsHint,
                     ),
                   ),
                 ],
@@ -881,7 +856,7 @@ class _NetworkSourceDialogState extends ConsumerState<_NetworkSourceDialog> {
       actions: [
         TextButton(
           onPressed: busy ? null : () => Navigator.of(context).pop(),
-          child: Text(isZh ? '取消' : 'Cancel'),
+          child: Text(l10n.serverCancel),
         ),
         if (_kind != 'local')
           OutlinedButton.icon(
@@ -893,18 +868,18 @@ class _NetworkSourceDialogState extends ConsumerState<_NetworkSourceDialog> {
                     child: CircularProgressIndicator(strokeWidth: 2),
                   )
                 : const Icon(Icons.wifi_tethering_rounded, size: 18),
-            label: Text(isZh ? '测试连接' : 'Test'),
+            label: Text(l10n.networkTestBtn),
           ),
         FilledButton(
           onPressed: busy ? null : _save,
           child: Text(
             _isEdit
                 ? (_scanImmediately
-                      ? (isZh ? '保存并扫描' : 'Save & Scan')
-                      : (isZh ? '仅保存修改' : 'Save Only'))
+                      ? l10n.networkSaveAndScanBtn
+                      : l10n.networkSaveOnlyEditBtn)
                 : (_scanImmediately
-                      ? (isZh ? '添加并扫描' : 'Add & Scan')
-                      : (isZh ? '仅保存源' : 'Save Only')),
+                      ? l10n.networkAddAndScanBtn
+                      : l10n.networkSaveOnlyAddBtn),
           ),
         ),
       ],

@@ -9,6 +9,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../l10n/generated/app_localizations.dart';
 import '../../theme/theme.dart';
 import '../../widgets/tech_badge.dart';
 import '../player/bluray_runtime.dart';
@@ -71,18 +72,19 @@ class _BlurayBdjSetupDialogState extends State<_BlurayBdjSetupDialog> {
     _status = widget.initialStatus;
   }
 
-  Future<void> _installNow(bool isZh) async {
+  Future<void> _installNow(AppLocalizations l10n) async {
     if (_installing) return;
+    final zhHint = Localizations.localeOf(context).languageCode.startsWith('zh');
     setState(() {
       _installing = true;
       _progress = 0.02;
-      _stageText = isZh ? '正在准备安装 BD-J 环境…' : 'Preparing BD-J runtime setup…';
+      _stageText = l10n.blurayBdjPrepSetup;
       _errorText = null;
     });
     try {
       final updated = await BlurayRuntimeManager.instance.installBdjRuntime(
         settings: widget.settings,
-        isZh: isZh,
+        isZh: zhHint,
         onProgress: (p, label) {
           if (!mounted) return;
           setState(() {
@@ -110,7 +112,7 @@ class _BlurayBdjSetupDialogState extends State<_BlurayBdjSetupDialog> {
 
   @override
   Widget build(BuildContext context) {
-    final isZh = Localizations.localeOf(context).languageCode.startsWith('zh');
+    final l10n = AppLocalizations.of(context);
     final colors = context.firaColors;
     final javaTooNew =
         _status.javaReadiness == BlurayJavaReadiness.incompatibleTooNew;
@@ -123,9 +125,7 @@ class _BlurayBdjSetupDialogState extends State<_BlurayBdjSetupDialog> {
           Icon(Icons.album_rounded, color: colors.cinemaCyan),
           const SizedBox(width: FiraSpacing.sm),
           Expanded(
-            child: Text(
-              isZh ? '启用蓝光 BD-J 完整导航菜单' : 'Enable Full BD-J Blu-ray Menu',
-            ),
+            child: Text(l10n.blurayBdjDialogTitle),
           ),
         ],
       ),
@@ -137,16 +137,12 @@ class _BlurayBdjSetupDialogState extends State<_BlurayBdjSetupDialog> {
           children: [
             Text(
               javaTooNew
-                  ? (isZh
-                        ? '当前光盘使用 Java BD-J 交互菜单。检测到本机 Java $incompatibleVer，但 Java 24+ 移除了 SecurityManager (JEP 486) 导致 libbluray 无法加载 BD-J。'
-                        : 'This disc uses Java BD-J menus. Java $incompatibleVer was found, but Java 24+ removed SecurityManager (JEP 486) which libbluray requires.')
-                  : (isZh
-                        ? '当前光盘使用 Java BD-J 交互菜单（含动态背景、选单、章节与花絮）。一键配置官方 Eclipse Temurin JRE 21 LTS 与 LGPL libbluray-j2se 后即可完整进入原盘菜单。'
-                        : 'This disc uses Java BD-J interactive menus. Install the official Eclipse Temurin JRE 21 LTS + LGPL libbluray-j2se runtime in one click to boot the full disc menu.'),
+                  ? l10n.blurayBdjJavaTooNewBody(incompatibleVer)
+                  : l10n.blurayBdjSetupBody,
               style: Theme.of(context).textTheme.bodyMedium,
             ),
             const SizedBox(height: FiraSpacing.md),
-            _RuntimeStatusChipsRow(status: _status, isZh: isZh),
+            _RuntimeStatusChipsRow(status: _status),
             if (_installing) ...[
               const SizedBox(height: FiraSpacing.md),
               LinearProgressIndicator(value: _progress.clamp(0.0, 1.0)),
@@ -178,7 +174,7 @@ class _BlurayBdjSetupDialogState extends State<_BlurayBdjSetupDialog> {
               ? null
               : () =>
                     Navigator.of(context).pop(BlurayBdjPromptOutcome.cancelled),
-          child: Text(isZh ? '取消' : 'Cancel'),
+          child: Text(l10n.serverCancel),
         ),
         if (widget.hasDirectFallback)
           TextButton(
@@ -188,7 +184,7 @@ class _BlurayBdjSetupDialogState extends State<_BlurayBdjSetupDialog> {
                 : () => Navigator.of(
                     context,
                   ).pop(BlurayBdjPromptOutcome.fallbackDirectPlay),
-            child: Text(isZh ? '跳过菜单直接播正片' : 'Skip Menu (Play Feature)'),
+            child: Text(l10n.blurayBdjSkipMenu),
           ),
         OutlinedButton(
           key: const Key('bluray_bdj_prompt_try_anyway_btn'),
@@ -197,16 +193,14 @@ class _BlurayBdjSetupDialogState extends State<_BlurayBdjSetupDialog> {
               : () => Navigator.of(
                   context,
                 ).pop(BlurayBdjPromptOutcome.continueAnyway),
-          child: Text(isZh ? '仍尝试打开菜单' : 'Try Menu Anyway'),
+          child: Text(l10n.blurayBdjTryAnyway),
         ),
         if (_status.supportsDesktopBdjInstall)
           FilledButton.icon(
             key: const Key('bluray_bdj_prompt_install_btn'),
-            onPressed: _installing ? null : () => unawaited(_installNow(isZh)),
+            onPressed: _installing ? null : () => unawaited(_installNow(l10n)),
             icon: const Icon(Icons.download_rounded, size: 18),
-            label: Text(
-              isZh ? '一键安装 BD-J 环境' : '1-Click Install BD-J Runtime',
-            ),
+            label: Text(l10n.blurayBdjInstallBtn),
           ),
       ],
     );
@@ -268,19 +262,20 @@ class _BlurayMenuSettingsCardState
     }
   }
 
-  Future<void> _runInstaller(bool isZh) async {
+  Future<void> _runInstaller(AppLocalizations l10n) async {
     if (_installing) return;
+    final zhHint = Localizations.localeOf(context).languageCode.startsWith('zh');
     setState(() {
       _installing = true;
       _installProgress = 0.02;
-      _installStage = isZh ? '正在准备安装…' : 'Preparing…';
+      _installStage = l10n.blurayPrepInstall;
       _installError = null;
     });
     try {
       final settings = ref.read(blurayMenuSettingsProvider);
       final st = await BlurayRuntimeManager.instance.installBdjRuntime(
         settings: settings,
-        isZh: isZh,
+        isZh: zhHint,
         onProgress: (p, stage) {
           if (!mounted) return;
           setState(() {
@@ -345,7 +340,7 @@ class _BlurayMenuSettingsCardState
 
   @override
   Widget build(BuildContext context) {
-    final isZh = Localizations.localeOf(context).languageCode.startsWith('zh');
+    final l10n = AppLocalizations.of(context);
     final colors = context.firaColors;
     final settings = ref.watch(blurayMenuSettingsProvider);
     final notifier = ref.read(blurayMenuSettingsProvider.notifier);
@@ -359,15 +354,11 @@ class _BlurayMenuSettingsCardState
           SettingsCardHeader(
             icon: Icons.album_rounded,
             tint: colors.cinemaCyan,
-            title: isZh
-                ? '蓝光原盘完整导航菜单 · HDMV & BD-J'
-                : 'Full Blu-ray Disc Menu · HDMV & BD-J',
-            subtitle: isZh
-                ? '加载 BDMV 文件夹或 .iso 镜像时像实体蓝光机一样优先进入原盘开场交互界面（动态背景、正片播放、章节、音轨字幕与花絮），全程 LGPL 合规。'
-                : 'Boot straight into the native Blu-ray disc menu (HDMV & BD-J animated backgrounds, chapters, audio/subtitles, extras) for BDMV folders and .iso images.',
+            title: l10n.blurayCardTitle,
+            subtitle: l10n.blurayCardSubtitle,
             trailing: IconButton(
               key: const Key('settings_bluray_refresh_btn'),
-              tooltip: isZh ? '重新检测运行环境' : 'Re-check Runtime',
+              tooltip: l10n.blurayRecheckTooltip,
               onPressed: _probing ? null : () => unawaited(_refreshStatus()),
               icon: _probing
                   ? const SizedBox(
@@ -381,14 +372,12 @@ class _BlurayMenuSettingsCardState
           const SizedBox(height: FiraSpacing.md),
 
             if (status != null) ...[
-              _RuntimeStatusChipsRow(status: status, isZh: isZh),
+              _RuntimeStatusChipsRow(status: status),
               if (status.isAndroid && status.canPlayBdjMenu) ...[
                 const SizedBox(height: FiraSpacing.xs),
                 Text(
                   key: const Key('settings_bluray_android_ready_notice'),
-                  isZh
-                      ? 'Android 蓝光完整导航菜单 (HDMV & BD-J) 已就绪：已检测到 Android ARM64 JRE 与 libbluray-j2se。'
-                      : 'Android Full Blu-ray Menu (HDMV & BD-J) ready: Android ARM64 JRE and libbluray-j2se detected.',
+                  l10n.blurayAndroidReadyNotice,
                   style: Theme.of(
                     context,
                   ).textTheme.bodySmall?.copyWith(color: colors.cinemaCyan),
@@ -397,9 +386,7 @@ class _BlurayMenuSettingsCardState
                 const SizedBox(height: FiraSpacing.xs),
                 Text(
                   key: const Key('settings_bluray_android_pending_notice'),
-                  isZh
-                      ? 'Android BD-J 运行时待安装：尚未检测到 Android ARM64 JRE (libjvm.so) 或含 libbluray 的 libmpv.so。可在下方指定本地 Android JRE / BD-J JAR 目录；未配置前打开原盘将自动使用原生 BDMV 标题 / 章节 / 花絮菜单播放。'
-                      : 'Android BD-J runtime pending: Android ARM64 JRE (libjvm.so) or libbluray-enabled libmpv.so not detected yet. Point to a local Android JRE / BD-J JAR directory below, or play with Fira\'s native BDMV Title, Chapter & Extras menu.',
+                  l10n.blurayAndroidPendingNotice,
                   style: Theme.of(
                     context,
                   ).textTheme.bodySmall?.copyWith(color: colors.onSurfaceVariant),
@@ -409,9 +396,9 @@ class _BlurayMenuSettingsCardState
                   BlurayJavaReadiness.incompatibleTooNew) ...[
                 const SizedBox(height: FiraSpacing.xs),
                 Text(
-                  isZh
-                      ? '检测到 Java ${status.incompatibleJava?.versionString ?? "24+"}（JEP 486 移除 SecurityManager，不兼容 BD-J）。请点击下方一键安装官方 Temurin JRE 21 LTS。'
-                      : 'Java ${status.incompatibleJava?.versionString ?? "24+"} detected (incompatible with BD-J due to JEP 486). Click below to install Temurin JRE 21 LTS.',
+                  l10n.blurayJavaTooNewWarning(
+                    status.incompatibleJava?.versionString ?? '24+',
+                  ),
                   style: Theme.of(
                     context,
                   ).textTheme.bodySmall?.copyWith(color: colors.flameGold),
@@ -421,7 +408,7 @@ class _BlurayMenuSettingsCardState
                 const SizedBox(height: FiraSpacing.xs),
                 Text(
                   key: const Key('settings_bluray_java_source_line'),
-                  '${_javaSourcePrefix(status.activeJava!, isZh)} · ${status.activeJava!.versionString ?? "Java ${status.activeJava!.majorVersion ?? ""}"} · ${status.activeJava!.javaHome}',
+                  '${_javaSourcePrefix(status.activeJava!, l10n)} · ${status.activeJava!.versionString ?? "Java ${status.activeJava!.majorVersion ?? ""}"} · ${status.activeJava!.javaHome}',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: Theme.of(context).textTheme.bodySmall?.copyWith(
@@ -437,16 +424,8 @@ class _BlurayMenuSettingsCardState
             SwitchListTile(
               key: const Key('settings_bluray_enable_menu_switch'),
               contentPadding: EdgeInsets.zero,
-              title: Text(
-                isZh
-                    ? '优先进入原盘完整交互菜单（不跳过菜单）'
-                    : 'Always Boot into Full Interactive Disc Menu',
-              ),
-              subtitle: Text(
-                isZh
-                    ? '关闭时将跳过光盘菜单并直接播放最长主正片'
-                    : 'When off, skips menus and directly plays the main feature',
-              ),
+              title: Text(l10n.blurayAlwaysBootMenuTitle),
+              subtitle: Text(l10n.blurayAlwaysBootMenuSubtitle),
               value: settings.enableFullDiscMenu,
               onChanged: (v) =>
                   notifier.update(settings.copyWith(enableFullDiscMenu: v)),
@@ -455,16 +434,8 @@ class _BlurayMenuSettingsCardState
             SwitchListTile(
               key: const Key('settings_bluray_uo_bypass_switch'),
               contentPadding: EdgeInsets.zero,
-              title: Text(
-                isZh
-                    ? '解除光盘禁止操作限制（UO Bypass）'
-                    : 'Bypass Disc User-Operation Restrictions',
-              ),
-              subtitle: Text(
-                isZh
-                    ? '允许随时跳过片头版权警告并自由呼出 Top / Popup 菜单'
-                    : 'Allows skipping studio warnings and opening Top/Popup menus freely',
-              ),
+              title: Text(l10n.blurayBypassUoTitle),
+              subtitle: Text(l10n.blurayBypassUoSubtitle),
               value: settings.bypassUoRestrictions,
               onChanged: (v) =>
                   notifier.update(settings.copyWith(bypassUoRestrictions: v)),
@@ -472,7 +443,7 @@ class _BlurayMenuSettingsCardState
 
             const SizedBox(height: FiraSpacing.xs),
             Text(
-              isZh ? '蓝光区码（Region Code）' : 'Blu-ray Region Code',
+              l10n.blurayRegionCodeLabel,
               style: Theme.of(context).textTheme.labelMedium?.copyWith(
                 color: colors.onSurfaceVariant,
                 fontWeight: FontWeight.w600,
@@ -486,7 +457,7 @@ class _BlurayMenuSettingsCardState
                 for (final r in BlurayRegionCode.values)
                   ChoiceChip(
                     key: Key('settings_bluray_region_${r.mpvValue}'),
-                    label: Text(r.label(isZh)),
+                    label: Text(_regionLabel(r, l10n)),
                     selected: settings.regionCode == r,
                     onSelected: (_) =>
                         notifier.update(settings.copyWith(regionCode: r)),
@@ -528,7 +499,7 @@ class _BlurayMenuSettingsCardState
                     key: const Key('settings_bluray_install_bdj_btn'),
                     onPressed: _installing
                         ? null
-                        : () => unawaited(_runInstaller(isZh)),
+                        : () => unawaited(_runInstaller(l10n)),
                     icon: Icon(
                       (status?.canPlayBdjMenu ?? false)
                           ? Icons.verified_outlined
@@ -537,10 +508,8 @@ class _BlurayMenuSettingsCardState
                     ),
                     label: Text(
                       (status?.canPlayBdjMenu ?? false)
-                          ? (isZh ? '重新校验 BD-J 运行环境' : 'Verify BD-J Runtime')
-                          : (isZh
-                                ? '一键安装 BD-J 环境 (JRE 21 + JAR)'
-                                : '1-Click Install BD-J (JRE 21 + JAR)'),
+                          ? l10n.blurayVerifyRuntimeBtn
+                          : l10n.blurayInstallRuntimeBtn,
                     ),
                   ),
                 OutlinedButton.icon(
@@ -549,8 +518,8 @@ class _BlurayMenuSettingsCardState
                   icon: const Icon(Icons.coffee_rounded, size: 16),
                   label: Text(
                     settings.customJavaHome.isEmpty
-                        ? (isZh ? '指定本地 JRE 8–21 目录' : 'Custom JRE 8–21 Path')
-                        : (isZh ? '已指定 JRE 目录' : 'Custom JRE Set'),
+                        ? l10n.blurayPickJavaEmpty
+                        : l10n.blurayPickJavaSet,
                   ),
                 ),
                 OutlinedButton.icon(
@@ -559,8 +528,8 @@ class _BlurayMenuSettingsCardState
                   icon: const Icon(Icons.archive_outlined, size: 16),
                   label: Text(
                     settings.customLibblurayJar.isEmpty
-                        ? (isZh ? '指定 libbluray-j2se.jar' : 'Custom BD-J JAR')
-                        : (isZh ? '已指定 BD-J JAR' : 'Custom JAR Set'),
+                        ? l10n.blurayPickJarEmpty
+                        : l10n.blurayPickJarSet,
                   ),
                 ),
                 OutlinedButton.icon(
@@ -569,8 +538,8 @@ class _BlurayMenuSettingsCardState
                   icon: const Icon(Icons.key_outlined, size: 16),
                   label: Text(
                     settings.keyFilePath.isEmpty
-                        ? (isZh ? '配置 AACS KEYDB.cfg（可选）' : 'AACS KEYDB.cfg (Optional)')
-                        : (isZh ? '已配置 KEYDB.cfg' : 'KEYDB.cfg Set'),
+                        ? l10n.blurayPickKeydbEmpty
+                        : l10n.blurayPickKeydbSet,
                   ),
                 ),
               ],
@@ -581,48 +550,51 @@ class _BlurayMenuSettingsCardState
   }
 }
 
-String _javaSourcePrefix(JavaRuntimeCandidate java, bool isZh) {
+String _regionLabel(BlurayRegionCode region, AppLocalizations l10n) =>
+    switch (region) {
+      BlurayRegionCode.regionA => l10n.blurayRegionA,
+      BlurayRegionCode.regionB => l10n.blurayRegionB,
+      BlurayRegionCode.regionC => l10n.blurayRegionC,
+      BlurayRegionCode.auto => l10n.blurayRegionAuto,
+    };
+
+String _javaSourcePrefix(JavaRuntimeCandidate java, AppLocalizations l10n) {
   final major = java.majorVersion ?? 21;
   return switch (java.javaSource) {
-    BlurayJavaSource.bundled =>
-      isZh ? '内置极简 JRE $major (免配置)' : 'Built-in JRE $major',
-    BlurayJavaSource.downloaded =>
-      isZh ? '已下载 JRE $major' : 'Downloaded JRE $major',
-    BlurayJavaSource.custom =>
-      isZh ? '自定义 JRE $major' : 'Custom JRE $major',
-    BlurayJavaSource.system =>
-      isZh ? '系统 JRE $major' : 'System JRE $major',
+    BlurayJavaSource.bundled => l10n.blurayJavaBundled(major),
+    BlurayJavaSource.downloaded => l10n.blurayJavaDownloaded(major),
+    BlurayJavaSource.custom => l10n.blurayJavaCustom(major),
+    BlurayJavaSource.system => l10n.blurayJavaSystem(major),
   };
 }
 
 class _RuntimeStatusChipsRow extends StatelessWidget {
-  const _RuntimeStatusChipsRow({required this.status, required this.isZh});
+  const _RuntimeStatusChipsRow({required this.status});
 
   final BlurayRuntimeStatus status;
-  final bool isZh;
 
   @override
   Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context);
     final activeJava = status.activeJava;
     final javaLabel = switch (status.javaReadiness) {
       BlurayJavaReadiness.ready when activeJava != null =>
-        _javaSourcePrefix(activeJava, isZh),
+        _javaSourcePrefix(activeJava, l10n),
       BlurayJavaReadiness.ready => 'JRE OK',
       BlurayJavaReadiness.incompatibleTooNew =>
-        isZh
-            ? 'Java ${status.incompatibleJava?.majorVersion ?? "24+"} 不兼容 BD-J'
-            : 'Java ${status.incompatibleJava?.majorVersion ?? "24+"} Incompatible',
+        l10n.blurayJavaIncompatibleBadge(
+          '${status.incompatibleJava?.majorVersion ?? "24+"}',
+        ),
       BlurayJavaReadiness.missing =>
         status.isAndroid
-            ? (isZh ? 'Android ARM64 JRE 待安装' : 'Android ARM64 JRE Pending')
-            : (isZh ? '未安装 JRE 8–21' : 'No JRE 8–21'),
-      BlurayJavaReadiness.unsupportedOs =>
-        isZh ? '当前平台不支持 BD-J' : 'BD-J Unsupported',
+            ? l10n.blurayJavaAndroidPendingBadge
+            : l10n.blurayJavaMissingBadge,
+      BlurayJavaReadiness.unsupportedOs => l10n.blurayJavaUnsupportedBadge,
     };
 
     final jarLabel = status.hasBdjJars
-        ? '${status.bdjJars!.isBundled ? (isZh ? "内置 BD-J JAR " : "Built-in BD-J JAR ") : "BD-J JAR "}${status.bdjJars!.version ?? "OK"}${status.bdjJars!.hasAwtJar ? " + AWT" : ""}'
-        : (isZh ? '缺少 libbluray-j2se.jar' : 'Missing BD-J JAR');
+        ? '${status.bdjJars!.isBundled ? l10n.blurayJarBuiltInPrefix : "BD-J JAR "}${status.bdjJars!.version ?? "OK"}${status.bdjJars!.hasAwtJar ? " + AWT" : ""}'
+        : l10n.blurayJarMissingBadge;
 
     return Wrap(
       spacing: FiraSpacing.xs,
@@ -630,12 +602,10 @@ class _RuntimeStatusChipsRow extends StatelessWidget {
       children: [
         TechBadge(
           label: status.hasLibbluray
-              ? (isZh ? 'libbluray HDMV / ISO 就绪' : 'libbluray HDMV/ISO Ready')
+              ? l10n.blurayLibblurayReadyBadge
               : (status.isAndroid
-                    ? (isZh
-                          ? '原生 BDMV 菜单回退 (待接入 Android libbluray)'
-                          : 'Native BDMV Fallback (Android libbluray pending)')
-                    : (isZh ? 'libmpv 未含 libbluray' : 'libmpv lacks libbluray')),
+                    ? l10n.blurayAndroidFallbackBadge
+                    : l10n.blurayLibmpvNoLibblurayBadge),
           tone: status.hasLibbluray ? TechBadgeTone.cyan : TechBadgeTone.flame,
         ),
         TechBadge(

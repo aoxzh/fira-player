@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../bridge/fira_core_service.dart';
 import '../../bridge/fira_library_bridge_ext.dart';
+import '../../l10n/generated/app_localizations.dart';
 import '../../theme/theme.dart';
 import '../../widgets/tech_badge.dart';
 import '../player/video_player_page.dart';
@@ -61,16 +62,12 @@ class _DlnaBrowserDialogState extends ConsumerState<DlnaBrowserDialog> {
     super.dispose();
   }
 
-  bool get _isZh =>
-      Localizations.localeOf(context).languageCode.startsWith('zh');
-
   Future<void> _inspectAndLoadRoot() async {
+    final l10n = AppLocalizations.of(context);
     final url = _urlCtrl.text.trim();
     if (url.isEmpty) {
       setState(() {
-        _error = _isZh
-            ? '请输入 DLNA 设备描述 XML 地址（如 http://192.168.1.2:8200/rootDesc.xml）'
-            : 'Enter a DLNA device description XML URL (e.g. http://192.168.1.2:8200/rootDesc.xml)';
+        _error = l10n.dlnaUrlRequiredError;
       });
       return;
     }
@@ -200,7 +197,7 @@ class _DlnaBrowserDialogState extends ConsumerState<DlnaBrowserDialog> {
 
   @override
   Widget build(BuildContext context) {
-    final zh = _isZh;
+    final l10n = AppLocalizations.of(context);
     final colors = context.firaColors;
     final textTheme = Theme.of(context).textTheme;
     final items = _page?.items ?? const <FiraDlnaBrowseItem>[];
@@ -221,7 +218,7 @@ class _DlnaBrowserDialogState extends ConsumerState<DlnaBrowserDialog> {
           const SizedBox(width: FiraSpacing.sm),
           Expanded(
             child: Text(
-              zh ? '浏览 DLNA / UPnP 媒体服务器' : 'Browse DLNA / UPnP Media Server',
+              l10n.dlnaDialogTitle,
               maxLines: 2,
               overflow: TextOverflow.ellipsis,
             ),
@@ -242,9 +239,7 @@ class _DlnaBrowserDialogState extends ConsumerState<DlnaBrowserDialog> {
                     key: const Key('dlna_description_url_field'),
                     controller: _urlCtrl,
                     decoration: InputDecoration(
-                      labelText: zh
-                          ? '设备描述 XML 地址'
-                          : 'Device Description XML URL',
+                      labelText: l10n.dlnaUrlFieldLabel,
                       hintText: 'http://192.168.1.2:8200/rootDesc.xml',
                       isDense: true,
                       border: const OutlineInputBorder(),
@@ -256,7 +251,7 @@ class _DlnaBrowserDialogState extends ConsumerState<DlnaBrowserDialog> {
                     key: const Key('dlna_inspect_btn'),
                     onPressed: _loading ? null : _inspectAndLoadRoot,
                     icon: const Icon(Icons.search_rounded, size: 18),
-                    label: Text(zh ? '连接浏览' : 'Inspect'),
+                    label: Text(l10n.dlnaInspectBtn),
                   ),
                 ],
               )
@@ -268,9 +263,7 @@ class _DlnaBrowserDialogState extends ConsumerState<DlnaBrowserDialog> {
                       key: const Key('dlna_description_url_field'),
                       controller: _urlCtrl,
                       decoration: InputDecoration(
-                        labelText: zh
-                            ? '设备描述 XML 地址'
-                            : 'Device Description XML URL',
+                        labelText: l10n.dlnaUrlFieldLabel,
                         hintText: 'http://192.168.1.2:8200/rootDesc.xml',
                         isDense: true,
                         border: const OutlineInputBorder(),
@@ -283,7 +276,7 @@ class _DlnaBrowserDialogState extends ConsumerState<DlnaBrowserDialog> {
                     key: const Key('dlna_inspect_btn'),
                     onPressed: _loading ? null : _inspectAndLoadRoot,
                     icon: const Icon(Icons.search_rounded, size: 18),
-                    label: Text(zh ? '连接浏览' : 'Inspect'),
+                    label: Text(l10n.dlnaInspectBtn),
                   ),
                 ],
               ),
@@ -327,7 +320,7 @@ class _DlnaBrowserDialogState extends ConsumerState<DlnaBrowserDialog> {
                     if (_stack.length > 1)
                       IconButton(
                         key: const Key('dlna_nav_up_btn'),
-                        tooltip: zh ? '返回上级目录' : 'Up one level',
+                        tooltip: l10n.dlnaUpLevelTooltip,
                         onPressed: _loading ? null : _navigateUp,
                         icon: const Icon(Icons.arrow_upward_rounded, size: 18),
                       ),
@@ -375,9 +368,7 @@ class _DlnaBrowserDialogState extends ConsumerState<DlnaBrowserDialog> {
                   : _server == null
                   ? Center(
                       child: Text(
-                        zh
-                            ? '输入局域网 DLNA / UPnP MediaServer 描述地址后即可浏览并直接串流播放。'
-                            : 'Enter a LAN DLNA / UPnP MediaServer description URL to inspect and stream media.',
+                        l10n.dlnaEmptyPrompt,
                         textAlign: TextAlign.center,
                         style: textTheme.bodyMedium?.copyWith(
                           color: colors.onSurfaceVariant,
@@ -387,7 +378,7 @@ class _DlnaBrowserDialogState extends ConsumerState<DlnaBrowserDialog> {
                   : items.isEmpty
                   ? Center(
                       child: Text(
-                        zh ? '当前目录为空' : 'This folder is empty',
+                        l10n.dlnaFolderEmpty,
                         style: textTheme.bodyMedium?.copyWith(
                           color: colors.onSurfaceVariant,
                         ),
@@ -401,9 +392,7 @@ class _DlnaBrowserDialogState extends ConsumerState<DlnaBrowserDialog> {
                         final entry = items[index];
                         final meta = [
                           if (entry.isContainer && entry.childCount != null)
-                            zh
-                                ? '${entry.childCount} 项'
-                                : '${entry.childCount} items',
+                            l10n.dlnaItemCount(entry.childCount!),
                           if (entry.width != null && entry.height != null)
                             '${entry.width}×${entry.height}',
                           if (_fmtSize(entry.sizeBytes).isNotEmpty)
@@ -457,7 +446,7 @@ class _DlnaBrowserDialogState extends ConsumerState<DlnaBrowserDialog> {
       actions: [
         TextButton(
           onPressed: () => Navigator.of(context).pop(),
-          child: Text(zh ? '关闭' : 'Close'),
+          child: Text(l10n.connectClose),
         ),
       ],
     );

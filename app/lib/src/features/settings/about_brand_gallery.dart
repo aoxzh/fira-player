@@ -9,6 +9,7 @@ import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 import 'package:material_ui/material_ui.dart';
 
 import '../../bridge/app_diagnostic_log.dart';
+import '../../l10n/generated/app_localizations.dart';
 import '../../theme/theme.dart';
 import '../../widgets/fira_mascot.dart';
 import '../../widgets/tech_badge.dart';
@@ -18,7 +19,6 @@ import 'settings_card_primitives.dart';
 /// Opens the structured Runtime Diagnostics preview modal.
 Future<void> showAboutDiagnosticsModal(
   BuildContext context, {
-  required bool isZh,
   required int? proxyPort,
 }) async {
   final tail = await AppDiagnosticLog.instance.readCombinedTail(
@@ -30,13 +30,10 @@ Future<void> showAboutDiagnosticsModal(
   await showDialog<void>(
     context: context,
     builder: (ctx) {
+      final l10n = AppLocalizations.of(ctx);
       final colors = ctx.firaColors;
       final textTheme = Theme.of(ctx).textTheme;
-      final contentText = tail.isEmpty
-          ? (isZh
-                ? '暂无运行时诊断日志记录（当前运行环境干净）。'
-                : 'No diagnostic log entries recorded yet.')
-          : tail;
+      final contentText = tail.isEmpty ? l10n.aboutDiagnosticsEmpty : tail;
       return AlertDialog(
         key: const Key('about_diagnostics_dialog'),
         title: Row(
@@ -49,7 +46,7 @@ Future<void> showAboutDiagnosticsModal(
             ),
             const SizedBox(width: FiraSpacing.sm),
             Expanded(
-              child: Text(isZh ? '运行诊断信息' : 'Runtime Diagnostics'),
+              child: Text(l10n.aboutDiagnosticsTitle),
             ),
           ],
         ),
@@ -118,17 +115,17 @@ Future<void> showAboutDiagnosticsModal(
               if (ctx.mounted) {
                 ScaffoldMessenger.maybeOf(ctx)?.showSnackBar(
                   SnackBar(
-                    content: Text(isZh ? '已复制诊断内容' : 'Diagnostics copied'),
+                    content: Text(l10n.aboutDiagnosticsCopied),
                   ),
                 );
               }
             },
             icon: const Icon(Icons.copy_rounded, size: 16),
-            label: Text(isZh ? '复制' : 'Copy'),
+            label: Text(l10n.commonCopy),
           ),
           FilledButton(
             onPressed: () => Navigator.of(ctx).pop(),
-            child: Text(isZh ? '关闭' : 'Close'),
+            child: Text(l10n.connectClose),
           ),
         ],
       );
@@ -137,55 +134,43 @@ Future<void> showAboutDiagnosticsModal(
 }
 
 /// Opens the structured Open Source & Third-Party Licenses modal.
-Future<void> showAboutLicensesModal(
-  BuildContext context, {
-  required bool isZh,
-}) async {
+Future<void> showAboutLicensesModal(BuildContext context) async {
   await showDialog<void>(
     context: context,
     builder: (ctx) {
+      final l10n = AppLocalizations.of(ctx);
       final colors = ctx.firaColors;
       final textTheme = Theme.of(ctx).textTheme;
       final entries = [
         (
-          'Fira Player (焰狮影院)',
+          l10n.aboutBrandTitle,
           'MPL-2.0',
           TechBadgeTone.flame,
-          isZh
-              ? '应用主程序、UI、片库与 Rust 核心模块（core/crates）。'
-              : 'Application shell, UI, media library, and Rust core crates.',
+          l10n.aboutLicenseFiraDesc,
         ),
         (
           'libmpv · FFmpeg · libplacebo · libbluray',
           'LGPLv2.1+',
           TechBadgeTone.cyan,
-          isZh
-              ? '采用 -Dgpl=false / --disable-gpl 动态链接构建；完整支持 4K HDR、硬解与蓝光原盘 HDMV / BD-J 菜单。'
-              : 'Dynamically linked LGPL builds (-Dgpl=false / --disable-gpl) powering 4K HDR, HW decode, and Blu-ray HDMV/BD-J menus.',
+          l10n.aboutLicenseMpvDesc,
         ),
         (
           'libass',
           'ISC',
           TechBadgeTone.neutral,
-          isZh
-              ? '高精度 ASS / SSA 特效字幕与内嵌字体原生渲染引擎。'
-              : 'Native ASS/SSA styled subtitle and embedded font renderer.',
+          l10n.aboutLicenseLibassDesc,
         ),
         (
           'OpenJDK 21 LTS (Isolated BD-J JRE)',
           'GPLv2+CE',
           TechBadgeTone.gold,
-          isZh
-              ? '独立存放于 bdj/jre/ 目录的最小化 jlink 运行时（附原始 legal/ 声明），仅在开启 BD-J 蓝光交互菜单时由 LGPL libbluray 动态加载。'
-              : 'Minimal jlink JRE isolated inside bdj/jre/ with unmodified legal/ notices, dynamically loaded only by LGPL libbluray for BD-J menus.',
+          l10n.aboutLicenseOpenJdkDesc,
         ),
         (
           'Flutter · Riverpod · media_kit · Anime4K · Rust Crates',
           'MIT / BSD / Apache-2.0',
           TechBadgeTone.neutral,
-          isZh
-              ? '全部依赖均通过 cargo-deny 许可白名单审计（axum、tokio、rusqlite、rquickjs、wasmi、Anime4K GLSL 着色器等）。'
-              : 'Permissive dependencies audited via cargo-deny (axum, tokio, rusqlite, rquickjs, wasmi, Anime4K GLSL shaders).',
+          l10n.aboutLicenseDepsDesc,
         ),
       ];
 
@@ -201,9 +186,7 @@ Future<void> showAboutLicensesModal(
             ),
             const SizedBox(width: FiraSpacing.sm),
             Expanded(
-              child: Text(
-                isZh ? '开源许可与第三方声明' : 'Open Source & Third-Party Licenses',
-              ),
+              child: Text(l10n.aboutLicensesTitle),
             ),
           ],
         ),
@@ -215,9 +198,7 @@ Future<void> showAboutLicensesModal(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  isZh
-                      ? 'Fira Player 严格遵守开源许可协议边界，客户端零 GPL 静态链接依赖。'
-                      : 'Fira Player maintains strict open-source license boundaries with zero GPL static dependencies.',
+                  l10n.aboutLicensesIntro,
                   style: textTheme.bodySmall?.copyWith(
                     color: colors.onSurfaceVariant,
                     height: 1.45,
@@ -279,7 +260,7 @@ Future<void> showAboutLicensesModal(
               Navigator.of(ctx).pop();
               showLicensePage(
                 context: context,
-                applicationName: 'Fira Player · 焰狮影院',
+                applicationName: l10n.aboutBrandTitle,
                 applicationVersion: 'v$kFiraAppVersion',
                 applicationIcon: const Padding(
                   padding: EdgeInsets.all(FiraSpacing.sm),
@@ -287,11 +268,11 @@ Future<void> showAboutLicensesModal(
                 ),
               );
             },
-            child: Text(isZh ? '完整组件许可列表' : 'Full Package Licenses'),
+            child: Text(l10n.aboutLicensesFullPackages),
           ),
           FilledButton(
             onPressed: () => Navigator.of(ctx).pop(),
-            child: Text(isZh ? '关闭' : 'Close'),
+            child: Text(l10n.connectClose),
           ),
         ],
       );
@@ -303,104 +284,85 @@ Future<void> showAboutLicensesModal(
 class AboutBrandGalleryDrawer extends StatelessWidget {
   const AboutBrandGalleryDrawer({
     super.key,
-    required this.isZh,
     required this.selectedIconIndex,
     required this.selectedPose,
     required this.onSelectIcon,
     required this.onSelectPose,
   });
 
-  final bool isZh;
   final int selectedIconIndex;
   final FiraMascotPose selectedPose;
   final ValueChanged<int> onSelectIcon;
   final ValueChanged<FiraMascotPose> onSelectPose;
 
-  static const _brandIcons = [
+  static List<(String asset, String name, String desc)> _brandIcons(
+    AppLocalizations l10n,
+  ) => [
     (
       'assets/brand/mark.png',
-      '经典焰狮',
-      'Classic Flame',
-      '主品牌标志：深邃影院黑曜石背景中的金色火焰雄狮。',
-      'Primary mark: flaming lion emblem in Obsidian cinema contrast.',
+      l10n.aboutIconClassicName,
+      l10n.aboutIconClassicDesc,
     ),
     (
       'assets/brand/alt_ready_to_play.webp',
-      '蓄势开映',
-      'Ready to Play',
-      '备选徽标：影院开场瞬间，象征即点即播的丝滑体验。',
-      'Alternate icon: poised for instant cinema playback.',
+      l10n.aboutIconReadyName,
+      l10n.aboutIconReadyDesc,
     ),
     (
       'assets/brand/alt_headphones.webp',
-      '声临其境',
-      'Cinema Audio',
-      '备选徽标：致敬无损源码直通与杜比全景声沉浸听感。',
-      'Alternate icon: celebrating lossless passthrough & spatial audio.',
+      l10n.aboutIconAudioName,
+      l10n.aboutIconAudioDesc,
     ),
   ];
 
-  static (String zh, String en, String noteZh, String noteEn) _poseMeta(
+  static (String name, String note) _poseMeta(
     FiraMascotPose pose,
+    AppLocalizations l10n,
   ) => switch (pose) {
     FiraMascotPose.happy => (
-      '开心起舞',
-      'Happy',
-      '欢迎光临与添加新片源时的欢快引导。',
-      'Warm welcome & adding your first media source.',
+      l10n.aboutMascotHappyName,
+      l10n.aboutMascotHappyNote,
     ),
     FiraMascotPose.roaring => (
-      '烈焰咆哮',
-      'Roaring',
-      '开启 4K HDR 硬解与高光时刻的满燃状态。',
-      '4K HDR hardware acceleration & peak cinema hype.',
+      l10n.aboutMascotRoaringName,
+      l10n.aboutMascotRoaringNote,
     ),
     FiraMascotPose.flying => (
-      '展翅飞翔',
-      'Flying',
-      '扫描片库、免 Key 自动刮削与缓冲加载中。',
-      'Scanning folders, scraping artwork & loading streams.',
+      l10n.aboutMascotFlyingName,
+      l10n.aboutMascotFlyingNote,
     ),
     FiraMascotPose.thinking => (
-      '托腮思考',
-      'Thinking',
-      '搜索无结果或待确认刮削队列时的贴心提示。',
-      'Empty search results & metadata review guidance.',
+      l10n.aboutMascotThinkingName,
+      l10n.aboutMascotThinkingNote,
     ),
     FiraMascotPose.sleeping => (
-      '蜷缩打盹',
-      'Sleeping',
-      '睡眠定时与观影历史空闲时的静谧陪伴。',
-      'Sleep timer & quiet idle library states.',
+      l10n.aboutMascotSleepingName,
+      l10n.aboutMascotSleepingNote,
     ),
     FiraMascotPose.shocked => (
-      '惊讶警觉',
-      'Shocked',
-      '网络中断、文件失联或鉴权异常时的即时提醒。',
-      'Network interruption or playback error alert.',
+      l10n.aboutMascotShockedName,
+      l10n.aboutMascotShockedNote,
     ),
     FiraMascotPose.cheering => (
-      '星星眼欢呼',
-      'Cheering',
-      '扫库完成、收藏影片与解锁观影里程碑。',
-      'Scan complete, favorites & viewing milestones.',
+      l10n.aboutMascotCheeringName,
+      l10n.aboutMascotCheeringNote,
     ),
     FiraMascotPose.sad => (
-      '失落叹气',
-      'Sad',
-      '空片库或离线媒体不可达时的温柔提示。',
-      'Empty library or unreachable offline file.',
+      l10n.aboutMascotSadName,
+      l10n.aboutMascotSadNote,
     ),
   };
 
   @override
   Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context);
     final colors = context.firaColors;
     final textTheme = Theme.of(context).textTheme;
     final disableAnim = MediaQuery.disableAnimationsOf(context);
     final duration = disableAnim ? Duration.zero : FiraDurations.fast;
-    final selectedIcon = _brandIcons[selectedIconIndex.clamp(0, 2)];
-    final poseInfo = _poseMeta(selectedPose);
+    final icons = _brandIcons(l10n);
+    final selectedIcon = icons[selectedIconIndex.clamp(0, 2)];
+    final poseInfo = _poseMeta(selectedPose, l10n);
 
     return Container(
       key: const Key('about_brand_gallery_content'),
@@ -417,7 +379,7 @@ class AboutBrandGalleryDrawer extends StatelessWidget {
           Divider(height: 1, color: colors.hairlineBorder),
           const SizedBox(height: FiraSpacing.md),
           Text(
-            isZh ? '应用徽标系列 (3 款)' : 'App Icon Editions (3)',
+            l10n.aboutBrandIconsTitle,
             style: textTheme.labelMedium?.copyWith(
               color: colors.onSurfaceVariant,
               fontWeight: FontWeight.w700,
@@ -428,7 +390,7 @@ class AboutBrandGalleryDrawer extends StatelessWidget {
             spacing: FiraSpacing.sm,
             runSpacing: FiraSpacing.sm,
             children: [
-              for (var i = 0; i < _brandIcons.length; i++)
+              for (var i = 0; i < icons.length; i++)
                 _GalleryTile(
                   selected: i == selectedIconIndex,
                   duration: duration,
@@ -439,7 +401,7 @@ class AboutBrandGalleryDrawer extends StatelessWidget {
                       ClipRRect(
                         borderRadius: BorderRadius.circular(FiraRadius.sm),
                         child: Image.asset(
-                          _brandIcons[i].$1,
+                          icons[i].$1,
                           width: 48,
                           height: 48,
                           fit: BoxFit.cover,
@@ -453,7 +415,7 @@ class AboutBrandGalleryDrawer extends StatelessWidget {
                       ),
                       const SizedBox(height: FiraSpacing.xs + 2),
                       Text(
-                        isZh ? _brandIcons[i].$2 : _brandIcons[i].$3,
+                        icons[i].$2,
                         style: textTheme.labelSmall?.copyWith(
                           fontWeight: FontWeight.w600,
                         ),
@@ -465,14 +427,14 @@ class AboutBrandGalleryDrawer extends StatelessWidget {
           ),
           const SizedBox(height: FiraSpacing.xs + 2),
           Text(
-            isZh ? selectedIcon.$4 : selectedIcon.$5,
+            selectedIcon.$3,
             style: textTheme.bodySmall?.copyWith(
               color: colors.onSurfaceVariant,
             ),
           ),
           const SizedBox(height: FiraSpacing.md),
           Text(
-            isZh ? '8 态烈焰小狮情绪插画' : '8-Pose Flame Lion Mascot',
+            l10n.aboutMascotGalleryTitle,
             style: textTheme.labelMedium?.copyWith(
               color: colors.onSurfaceVariant,
               fontWeight: FontWeight.w700,
@@ -496,7 +458,7 @@ class AboutBrandGalleryDrawer extends StatelessWidget {
                         FiraMascot(pose: pose, size: 46),
                         const SizedBox(height: FiraSpacing.xs),
                         Text(
-                          isZh ? _poseMeta(pose).$1 : _poseMeta(pose).$2,
+                          _poseMeta(pose, l10n).$1,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           textAlign: TextAlign.center,
@@ -533,7 +495,7 @@ class AboutBrandGalleryDrawer extends StatelessWidget {
                 const SizedBox(width: FiraSpacing.sm),
                 Expanded(
                   child: Text(
-                    '${isZh ? poseInfo.$1 : poseInfo.$2} · ${isZh ? poseInfo.$3 : poseInfo.$4}',
+                    '${poseInfo.$1} · ${poseInfo.$2}',
                     style: textTheme.bodySmall?.copyWith(
                       color: colors.onSurface,
                       height: 1.35,

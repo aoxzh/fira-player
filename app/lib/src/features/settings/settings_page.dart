@@ -59,49 +59,50 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     required bool hasExisting,
     required Future<void> Function(String? secret) onSave,
   }) async {
-    final isZh = Localizations.localeOf(context).languageCode.startsWith('zh');
+    final l10n = AppLocalizations.of(context);
     final controller = TextEditingController();
     final result = await showDialog<String?>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text(title),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              isZh
-                  ? '凭据仅加密写入本机系统钥匙串，永不回传前端或明文落盘。'
-                  : 'Stored encrypted in the OS keychain and never echoed back.',
-              style: Theme.of(ctx).textTheme.bodySmall,
-            ),
-            const SizedBox(height: FiraSpacing.md),
-            TextField(
-              controller: controller,
-              obscureText: true,
-              decoration: InputDecoration(
-                hintText: hint,
-                border: const OutlineInputBorder(),
+      builder: (ctx) {
+        final dialogL10n = AppLocalizations.of(ctx);
+        return AlertDialog(
+          title: Text(title),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                dialogL10n.settingsSecretKeychainNote,
+                style: Theme.of(ctx).textTheme.bodySmall,
               ),
+              const SizedBox(height: FiraSpacing.md),
+              TextField(
+                controller: controller,
+                obscureText: true,
+                decoration: InputDecoration(
+                  hintText: hint,
+                  border: const OutlineInputBorder(),
+                ),
+              ),
+            ],
+          ),
+          actions: [
+            if (hasExisting)
+              TextButton(
+                onPressed: () => Navigator.of(ctx).pop(''),
+                child: Text(dialogL10n.commonClear),
+              ),
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(),
+              child: Text(dialogL10n.serverCancel),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.of(ctx).pop(controller.text.trim()),
+              child: Text(dialogL10n.commonSave),
             ),
           ],
-        ),
-        actions: [
-          if (hasExisting)
-            TextButton(
-              onPressed: () => Navigator.of(ctx).pop(''),
-              child: Text(isZh ? '清除' : 'Clear'),
-            ),
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(),
-            child: Text(isZh ? '取消' : 'Cancel'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.of(ctx).pop(controller.text.trim()),
-            child: Text(isZh ? '保存' : 'Save'),
-          ),
-        ],
-      ),
+        );
+      },
     );
     controller.dispose();
     if (result == null) return;
@@ -112,8 +113,8 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
         SnackBar(
           content: Text(
             result.isEmpty
-                ? (isZh ? '已清除凭据' : 'Credential cleared')
-                : (isZh ? '已安全保存到系统钥匙串' : 'Saved securely to keychain'),
+                ? l10n.integrationsCredentialCleared
+                : l10n.integrationsSavedToKeychain,
           ),
         ),
       );
@@ -123,7 +124,6 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
-    final isZh = Localizations.localeOf(context).languageCode.startsWith('zh');
     final colors = context.firaColors;
     final themeMode = ref.watch(themeModeProvider);
     final oled = ref.watch(oledBlackProvider);
@@ -145,27 +145,27 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
       (
         _SettingsCategory.appearance,
         Icons.palette_outlined,
-        isZh ? '外观与 TV 模式' : 'Appearance & TV',
+        l10n.settingsCatAppearance,
       ),
       (
         _SettingsCategory.library,
         Icons.video_library_outlined,
-        isZh ? '片库与刮削源' : 'Library & Sources',
+        l10n.settingsCatLibrary,
       ),
       (
         _SettingsCategory.sync,
         Icons.sync_rounded,
-        isZh ? '同步与观影记录' : 'Sync & Scrobbler',
+        l10n.settingsCatSync,
       ),
       (
         _SettingsCategory.playback,
         Icons.play_circle_outline_rounded,
-        isZh ? '播放与解码引擎' : 'Playback & Engine',
+        l10n.settingsCatPlayback,
       ),
       (
         _SettingsCategory.about,
         Icons.info_outline_rounded,
-        isZh ? '更新与关于' : 'Updates & About',
+        l10n.settingsCatAbout,
       ),
     ];
 
@@ -278,16 +278,14 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
             // 2. Library & Sources (Metadata, Plugins, Integrations)
             _SettingsSectionBlock(
               key: _sectionKeys[_SettingsCategory.library],
-              title: isZh ? '元数据刮削（免 Key 开箱可用）' : 'Metadata & Scraping (Zero-Key)',
+              title: l10n.settingsMetadataTitle,
               icon: Icons.auto_fix_high_rounded,
               tint: colors.cinemaCyan,
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    isZh
-                        ? '无需 API Key 即可开箱自动刮削：本地 NFO 优先，串联 Apple iTunes、TVMaze、Bangumi、AniList 与 IMDb；填写个人 TMDB Key 可进一步增强。'
-                        : 'Works out of the box with zero API keys via Apple iTunes, TVMaze, Bangumi, AniList & IMDb. Optional TMDB key adds richer artwork.',
+                    l10n.settingsMetadataDesc,
                     style: Theme.of(context).textTheme.bodySmall?.copyWith(
                       color: colors.onSurfaceVariant,
                       height: 1.45,
@@ -296,20 +294,14 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                   const SizedBox(height: FiraSpacing.sm),
                   SwitchListTile(
                     contentPadding: EdgeInsets.zero,
-                    title: Text(
-                      isZh ? '扫库后自动免 Key 联网刮削' : 'Auto-scrape metadata after scan',
-                    ),
+                    title: Text(l10n.settingsAutoEnrichToggle),
                     value: autoEnrich,
                     onChanged: (v) =>
                         ref.read(autoEnrichAfterScanProvider.notifier).set(v),
                   ),
                   SwitchListTile(
                     contentPadding: EdgeInsets.zero,
-                    title: Text(
-                      isZh
-                          ? 'NAS 共享扫描索引（.fira/index）'
-                          : 'NAS shared scan index (.fira/index)',
-                    ),
+                    title: Text(l10n.settingsSharedScanIndexToggle),
                     value: ref.watch(sharedScanIndexProvider),
                     onChanged: (v) =>
                         ref.read(sharedScanIndexProvider.notifier).set(v),
@@ -322,9 +314,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                       OutlinedButton.icon(
                         onPressed: () => _promptSecretDialog(
                           context,
-                          title: isZh
-                              ? '配置 TMDB Key（可选增强）'
-                              : 'TMDB Key (Optional Boost)',
+                          title: l10n.settingsTmdbDialogTitle,
                           hint: 'v3 API Key / v4 Bearer Token',
                           hasExisting: enrichStatus.hasTmdbKey,
                           onSave: (s) => core.setTmdbApiKey(s),
@@ -337,16 +327,14 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                         ),
                         label: Text(
                           enrichStatus.hasTmdbKey
-                              ? (isZh ? 'TMDB 已配置' : 'TMDB Configured')
-                              : (isZh ? 'TMDB Key（可选）' : 'TMDB Key'),
+                              ? l10n.settingsTmdbConfigured
+                              : l10n.settingsTmdbKeyBtn,
                         ),
                       ),
                       OutlinedButton.icon(
                         onPressed: () => _promptSecretDialog(
                           context,
-                          title: isZh
-                              ? '配置 Bangumi Token（可选）'
-                              : 'Bangumi Token (Optional)',
+                          title: l10n.settingsBangumiDialogTitle,
                           hint: 'Access Token',
                           hasExisting: enrichStatus.hasBangumiToken,
                           onSave: (s) => core.setBangumiToken(s),
@@ -354,18 +342,14 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                         icon: const Icon(Icons.vpn_key_outlined, size: 17),
                         label: Text(
                           enrichStatus.hasBangumiToken
-                              ? (isZh ? 'Bangumi 已配置' : 'Bangumi Configured')
-                              : (isZh ? 'Bangumi Token' : 'Bangumi Token'),
+                              ? l10n.settingsBangumiConfigured
+                              : l10n.settingsBangumiTokenBtn,
                         ),
                       ),
                       FilledButton.tonalIcon(
                         onPressed: () => showEnrichReviewSheet(context),
                         icon: const Icon(Icons.fact_check_outlined, size: 17),
-                        label: Text(
-                          isZh
-                              ? '待确认队列 ($pendingCount)'
-                              : 'Review Queue ($pendingCount)',
-                        ),
+                        label: Text(l10n.settingsReviewQueueBtn(pendingCount)),
                       ),
                     ],
                   ),
@@ -377,9 +361,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                         icon: Icons.health_and_safety_outlined,
                         tint: colors.cinemaCyan,
                         title: l10n.healthTitle,
-                        subtitle: isZh
-                            ? '检查重复版本、缺失海报、未匹配元数据、失效文件与蓝光原盘 BDMV 索引'
-                            : 'Inspect duplicate versions, missing posters, unmatched items, dead files & BDMV discs',
+                        subtitle: l10n.settingsLibraryHealthSubtitle,
                         onTap: () => Navigator.of(context).push(
                           MaterialPageRoute<void>(
                             builder: (_) => const LibraryHealthPage(),
@@ -487,7 +469,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                   Padding(
                     padding: const EdgeInsets.only(bottom: FiraSpacing.sm + 2),
                     child: Text(
-                      isZh ? '关于与更新' : 'About & Updates',
+                      l10n.settingsAboutSectionHeading,
                       style: Theme.of(context).textTheme.titleMedium?.copyWith(
                         fontWeight: FontWeight.w700,
                       ),

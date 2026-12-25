@@ -11,6 +11,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../bridge/app_diagnostic_log.dart';
 import '../../bridge/fira_core_service.dart';
+import '../../l10n/generated/app_localizations.dart';
 import '../../theme/theme.dart';
 import '../anime/kazumi_webview_sniffer.dart';
 import '../player/video_player_page.dart';
@@ -243,7 +244,7 @@ class _OpenUrlPlaybackDialogState extends State<_OpenUrlPlaybackDialog> {
 
   @override
   Widget build(BuildContext context) {
-    final zh = Localizations.localeOf(context).languageCode.startsWith('zh');
+    final l10n = AppLocalizations.of(context);
     final colors = context.firaColors;
 
     return AlertDialog(
@@ -253,7 +254,7 @@ class _OpenUrlPlaybackDialogState extends State<_OpenUrlPlaybackDialog> {
           Icon(Icons.link_rounded, color: colors.cinemaCyan),
           const SizedBox(width: FiraSpacing.sm),
           Expanded(
-            child: Text(zh ? '打开链接 / 粘贴播放' : 'Open URL / Paste to Play'),
+            child: Text(l10n.openUrlDialogTitle),
           ),
         ],
       ),
@@ -264,9 +265,7 @@ class _OpenUrlPlaybackDialogState extends State<_OpenUrlPlaybackDialog> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(
-              zh
-                  ? '支持直链（MP4 / MKV / M3U8 / RTSP / RTMP）或视频网页链接（自动提取播放地址）。'
-                  : 'Paste any direct stream URL (MP4 / MKV / M3U8 / RTSP / RTMP) or video webpage URL for automatic stream extraction.',
+              l10n.openUrlDialogDesc,
               style: Theme.of(context).textTheme.bodySmall?.copyWith(
                 color: colors.onSurfaceVariant,
               ),
@@ -279,12 +278,12 @@ class _OpenUrlPlaybackDialogState extends State<_OpenUrlPlaybackDialog> {
               enabled: !_resolving,
               onSubmitted: (_) => unawaited(_submit()),
               decoration: InputDecoration(
-                labelText: zh ? '媒体或网页 URL' : 'Media or Webpage URL',
+                labelText: l10n.openUrlFieldLabel,
                 hintText: 'https://example.com/video.m3u8',
                 border: const OutlineInputBorder(),
                 suffixIcon: IconButton(
                   key: const Key('open_url_paste_btn'),
-                  tooltip: zh ? '粘贴剪贴板' : 'Paste',
+                  tooltip: l10n.openUrlPasteTooltip,
                   onPressed: _resolving ? null : _pasteClipboard,
                   icon: const Icon(Icons.content_paste_rounded, size: 18),
                 ),
@@ -299,11 +298,7 @@ class _OpenUrlPlaybackDialogState extends State<_OpenUrlPlaybackDialog> {
                     : Icons.expand_more_rounded,
                 size: 18,
               ),
-              label: Text(
-                zh
-                    ? '自定义 HTTP 请求头（Referer / User-Agent，可选）'
-                    : 'Optional HTTP Headers (Referer / User-Agent)',
-              ),
+              label: Text(l10n.openUrlHeadersToggle),
             ),
             if (_showHeaders) ...[
               const SizedBox(height: FiraSpacing.xs),
@@ -345,7 +340,7 @@ class _OpenUrlPlaybackDialogState extends State<_OpenUrlPlaybackDialog> {
       actions: [
         TextButton(
           onPressed: _resolving ? null : () => Navigator.of(context).pop(),
-          child: Text(zh ? '取消' : 'Cancel'),
+          child: Text(l10n.serverCancel),
         ),
         FilledButton.icon(
           key: const Key('open_url_play_btn'),
@@ -358,9 +353,7 @@ class _OpenUrlPlaybackDialogState extends State<_OpenUrlPlaybackDialog> {
                 )
               : const Icon(Icons.play_arrow_rounded, size: 18),
           label: Text(
-            _resolving
-                ? (zh ? '解析中…' : 'Resolving…')
-                : (zh ? '立即播放' : 'Play Now'),
+            _resolving ? l10n.openUrlResolving : l10n.openUrlPlayNow,
           ),
         ),
       ],

@@ -2711,6 +2711,1848 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Release Page'**
   String get updaterViewReleasePage;
+
+  /// No description provided for @commonSave.
+  ///
+  /// In en, this message translates to:
+  /// **'Save'**
+  String get commonSave;
+
+  /// No description provided for @commonClear.
+  ///
+  /// In en, this message translates to:
+  /// **'Clear'**
+  String get commonClear;
+
+  /// No description provided for @commonCopy.
+  ///
+  /// In en, this message translates to:
+  /// **'Copy'**
+  String get commonCopy;
+
+  /// No description provided for @syncOpenWebDashboard.
+  ///
+  /// In en, this message translates to:
+  /// **'Open fira-node Web Dashboard'**
+  String get syncOpenWebDashboard;
+
+  /// No description provided for @syncOpenWebDashboardFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not open browser. Dashboard URL copied: {url}'**
+  String syncOpenWebDashboardFailed(String url);
+
+  /// No description provided for @aboutDiagnosticsEmpty.
+  ///
+  /// In en, this message translates to:
+  /// **'No diagnostic log entries recorded yet.'**
+  String get aboutDiagnosticsEmpty;
+
+  /// No description provided for @aboutDiagnosticsTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Runtime Diagnostics'**
+  String get aboutDiagnosticsTitle;
+
+  /// No description provided for @aboutDiagnosticsCopied.
+  ///
+  /// In en, this message translates to:
+  /// **'Diagnostics copied'**
+  String get aboutDiagnosticsCopied;
+
+  /// No description provided for @aboutLicenseFiraDesc.
+  ///
+  /// In en, this message translates to:
+  /// **'Application shell, UI, media library, and Rust core crates.'**
+  String get aboutLicenseFiraDesc;
+
+  /// No description provided for @aboutLicenseMpvDesc.
+  ///
+  /// In en, this message translates to:
+  /// **'Dynamically linked LGPL builds (-Dgpl=false / --disable-gpl) powering 4K HDR, HW decode, and Blu-ray HDMV/BD-J menus.'**
+  String get aboutLicenseMpvDesc;
+
+  /// No description provided for @aboutLicenseLibassDesc.
+  ///
+  /// In en, this message translates to:
+  /// **'Native ASS/SSA styled subtitle and embedded font renderer.'**
+  String get aboutLicenseLibassDesc;
+
+  /// No description provided for @aboutLicenseOpenJdkDesc.
+  ///
+  /// In en, this message translates to:
+  /// **'Minimal jlink JRE isolated inside bdj/jre/ with unmodified legal/ notices, dynamically loaded only by LGPL libbluray for BD-J menus.'**
+  String get aboutLicenseOpenJdkDesc;
+
+  /// No description provided for @aboutLicenseDepsDesc.
+  ///
+  /// In en, this message translates to:
+  /// **'Permissive dependencies audited via cargo-deny (axum, tokio, rusqlite, rquickjs, wasmi, Anime4K GLSL shaders).'**
+  String get aboutLicenseDepsDesc;
+
+  /// No description provided for @aboutLicensesTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Open Source & Third-Party Licenses'**
+  String get aboutLicensesTitle;
+
+  /// No description provided for @aboutLicensesIntro.
+  ///
+  /// In en, this message translates to:
+  /// **'Fira Player maintains strict open-source license boundaries with zero GPL static dependencies.'**
+  String get aboutLicensesIntro;
+
+  /// No description provided for @aboutLicensesFullPackages.
+  ///
+  /// In en, this message translates to:
+  /// **'Full Package Licenses'**
+  String get aboutLicensesFullPackages;
+
+  /// No description provided for @aboutBrandIconsTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'App Icon Editions (3)'**
+  String get aboutBrandIconsTitle;
+
+  /// No description provided for @aboutIconClassicName.
+  ///
+  /// In en, this message translates to:
+  /// **'Classic Flame'**
+  String get aboutIconClassicName;
+
+  /// No description provided for @aboutIconClassicDesc.
+  ///
+  /// In en, this message translates to:
+  /// **'Primary mark: flaming lion emblem in Obsidian cinema contrast.'**
+  String get aboutIconClassicDesc;
+
+  /// No description provided for @aboutIconReadyName.
+  ///
+  /// In en, this message translates to:
+  /// **'Ready to Play'**
+  String get aboutIconReadyName;
+
+  /// No description provided for @aboutIconReadyDesc.
+  ///
+  /// In en, this message translates to:
+  /// **'Alternate icon: poised for instant cinema playback.'**
+  String get aboutIconReadyDesc;
+
+  /// No description provided for @aboutIconAudioName.
+  ///
+  /// In en, this message translates to:
+  /// **'Cinema Audio'**
+  String get aboutIconAudioName;
+
+  /// No description provided for @aboutIconAudioDesc.
+  ///
+  /// In en, this message translates to:
+  /// **'Alternate icon: celebrating lossless passthrough & spatial audio.'**
+  String get aboutIconAudioDesc;
+
+  /// No description provided for @aboutMascotGalleryTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'8-Pose Flame Lion Mascot'**
+  String get aboutMascotGalleryTitle;
+
+  /// No description provided for @aboutMascotHappyName.
+  ///
+  /// In en, this message translates to:
+  /// **'Happy'**
+  String get aboutMascotHappyName;
+
+  /// No description provided for @aboutMascotHappyNote.
+  ///
+  /// In en, this message translates to:
+  /// **'Warm welcome & adding your first media source.'**
+  String get aboutMascotHappyNote;
+
+  /// No description provided for @aboutMascotRoaringName.
+  ///
+  /// In en, this message translates to:
+  /// **'Roaring'**
+  String get aboutMascotRoaringName;
+
+  /// No description provided for @aboutMascotRoaringNote.
+  ///
+  /// In en, this message translates to:
+  /// **'4K HDR hardware acceleration & peak cinema hype.'**
+  String get aboutMascotRoaringNote;
+
+  /// No description provided for @aboutMascotFlyingName.
+  ///
+  /// In en, this message translates to:
+  /// **'Flying'**
+  String get aboutMascotFlyingName;
+
+  /// No description provided for @aboutMascotFlyingNote.
+  ///
+  /// In en, this message translates to:
+  /// **'Scanning folders, scraping artwork & loading streams.'**
+  String get aboutMascotFlyingNote;
+
+  /// No description provided for @aboutMascotThinkingName.
+  ///
+  /// In en, this message translates to:
+  /// **'Thinking'**
+  String get aboutMascotThinkingName;
+
+  /// No description provided for @aboutMascotThinkingNote.
+  ///
+  /// In en, this message translates to:
+  /// **'Empty search results & metadata review guidance.'**
+  String get aboutMascotThinkingNote;
+
+  /// No description provided for @aboutMascotSleepingName.
+  ///
+  /// In en, this message translates to:
+  /// **'Sleeping'**
+  String get aboutMascotSleepingName;
+
+  /// No description provided for @aboutMascotSleepingNote.
+  ///
+  /// In en, this message translates to:
+  /// **'Sleep timer & quiet idle library states.'**
+  String get aboutMascotSleepingNote;
+
+  /// No description provided for @aboutMascotShockedName.
+  ///
+  /// In en, this message translates to:
+  /// **'Shocked'**
+  String get aboutMascotShockedName;
+
+  /// No description provided for @aboutMascotShockedNote.
+  ///
+  /// In en, this message translates to:
+  /// **'Network interruption or playback error alert.'**
+  String get aboutMascotShockedNote;
+
+  /// No description provided for @aboutMascotCheeringName.
+  ///
+  /// In en, this message translates to:
+  /// **'Cheering'**
+  String get aboutMascotCheeringName;
+
+  /// No description provided for @aboutMascotCheeringNote.
+  ///
+  /// In en, this message translates to:
+  /// **'Scan complete, favorites & viewing milestones.'**
+  String get aboutMascotCheeringNote;
+
+  /// No description provided for @aboutMascotSadName.
+  ///
+  /// In en, this message translates to:
+  /// **'Sad'**
+  String get aboutMascotSadName;
+
+  /// No description provided for @aboutMascotSadNote.
+  ///
+  /// In en, this message translates to:
+  /// **'Empty library or unreachable offline file.'**
+  String get aboutMascotSadNote;
+
+  /// No description provided for @aboutBrandTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Fira Player · 焰狮影院'**
+  String get aboutBrandTitle;
+
+  /// No description provided for @aboutOpenedLogFolder.
+  ///
+  /// In en, this message translates to:
+  /// **'Opened log folder: {path}'**
+  String aboutOpenedLogFolder(String path);
+
+  /// No description provided for @aboutLogFolderPath.
+  ///
+  /// In en, this message translates to:
+  /// **'Log folder: {path}'**
+  String aboutLogFolderPath(String path);
+
+  /// No description provided for @aboutUnavailable.
+  ///
+  /// In en, this message translates to:
+  /// **'unavailable'**
+  String get aboutUnavailable;
+
+  /// No description provided for @aboutExportedDiagnostics.
+  ///
+  /// In en, this message translates to:
+  /// **'Exported diagnostics: {path}'**
+  String aboutExportedDiagnostics(String path);
+
+  /// No description provided for @aboutExportDiagnosticsFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Failed to export diagnostics'**
+  String get aboutExportDiagnosticsFailed;
+
+  /// No description provided for @aboutSectionSoftwareUpdates.
+  ///
+  /// In en, this message translates to:
+  /// **'SOFTWARE UPDATES'**
+  String get aboutSectionSoftwareUpdates;
+
+  /// No description provided for @aboutSectionDiagnostics.
+  ///
+  /// In en, this message translates to:
+  /// **'DIAGNOSTICS & LOGS'**
+  String get aboutSectionDiagnostics;
+
+  /// No description provided for @aboutViewLogsTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'View Diagnostic Logs'**
+  String get aboutViewLogsTitle;
+
+  /// No description provided for @aboutViewLogsSubtitleProxy.
+  ///
+  /// In en, this message translates to:
+  /// **'Inspect recent runtime logs · Proxy 127.0.0.1:{port}'**
+  String aboutViewLogsSubtitleProxy(int port);
+
+  /// No description provided for @aboutViewLogsSubtitleDefault.
+  ///
+  /// In en, this message translates to:
+  /// **'Inspect recent fira-app.log and fira-core.log output'**
+  String get aboutViewLogsSubtitleDefault;
+
+  /// No description provided for @aboutOpenLogsTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Open Log Folder'**
+  String get aboutOpenLogsTitle;
+
+  /// No description provided for @aboutOpenLogsSubtitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Reveal local log directory in file manager'**
+  String get aboutOpenLogsSubtitle;
+
+  /// No description provided for @aboutExportLogsTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Export Diagnostics'**
+  String get aboutExportLogsTitle;
+
+  /// No description provided for @aboutExportLogsSubtitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Bundle environment info and recent logs for troubleshooting'**
+  String get aboutExportLogsSubtitle;
+
+  /// No description provided for @aboutSectionBrandLegal.
+  ///
+  /// In en, this message translates to:
+  /// **'BRAND & LEGAL'**
+  String get aboutSectionBrandLegal;
+
+  /// No description provided for @aboutBrandGalleryTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Brand Icons & Mascot Gallery'**
+  String get aboutBrandGalleryTitle;
+
+  /// No description provided for @aboutBrandGallerySubtitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Preview 3 app icon styles & 8 Flame Lion mascot moods'**
+  String get aboutBrandGallerySubtitle;
+
+  /// No description provided for @aboutBrandGalleryBadge.
+  ///
+  /// In en, this message translates to:
+  /// **'3 ICONS · 8 POSES'**
+  String get aboutBrandGalleryBadge;
+
+  /// No description provided for @aboutLicensesSubtitle.
+  ///
+  /// In en, this message translates to:
+  /// **'MPL-2.0 · LGPLv2.1+ libmpv · Isolated BD-J OpenJDK 21 LTS'**
+  String get aboutLicensesSubtitle;
+
+  /// No description provided for @aboutSectionProjectLinks.
+  ///
+  /// In en, this message translates to:
+  /// **'PROJECT LINKS'**
+  String get aboutSectionProjectLinks;
+
+  /// No description provided for @aboutLinkGithubRepo.
+  ///
+  /// In en, this message translates to:
+  /// **'GitHub Repo'**
+  String get aboutLinkGithubRepo;
+
+  /// No description provided for @aboutLinkReleaseNotes.
+  ///
+  /// In en, this message translates to:
+  /// **'Release Notes'**
+  String get aboutLinkReleaseNotes;
+
+  /// No description provided for @aboutLinkReportIssue.
+  ///
+  /// In en, this message translates to:
+  /// **'Report Issue'**
+  String get aboutLinkReportIssue;
+
+  /// No description provided for @aboutFooterCaption.
+  ///
+  /// In en, this message translates to:
+  /// **'Fira Player v{version} · Licensed under MPL-2.0 · Powered by Flutter, Rust & LGPL libmpv'**
+  String aboutFooterCaption(String version);
+
+  /// No description provided for @aboutUpdateInstalledHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Installed v{version} · Check GitHub Releases'**
+  String aboutUpdateInstalledHint(String version);
+
+  /// No description provided for @aboutUpdatePillChecking.
+  ///
+  /// In en, this message translates to:
+  /// **'CHECKING'**
+  String get aboutUpdatePillChecking;
+
+  /// No description provided for @aboutUpdatePillUpToDate.
+  ///
+  /// In en, this message translates to:
+  /// **'UP TO DATE'**
+  String get aboutUpdatePillUpToDate;
+
+  /// No description provided for @aboutUpdatePillRetry.
+  ///
+  /// In en, this message translates to:
+  /// **'RETRY'**
+  String get aboutUpdatePillRetry;
+
+  /// No description provided for @blurayBdjPrepSetup.
+  ///
+  /// In en, this message translates to:
+  /// **'Preparing BD-J runtime setup…'**
+  String get blurayBdjPrepSetup;
+
+  /// No description provided for @blurayBdjDialogTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Enable Full BD-J Blu-ray Menu'**
+  String get blurayBdjDialogTitle;
+
+  /// No description provided for @blurayBdjJavaTooNewBody.
+  ///
+  /// In en, this message translates to:
+  /// **'This disc uses Java BD-J menus. Java {version} was found, but Java 24+ removed SecurityManager (JEP 486) which libbluray requires.'**
+  String blurayBdjJavaTooNewBody(String version);
+
+  /// No description provided for @blurayBdjSetupBody.
+  ///
+  /// In en, this message translates to:
+  /// **'This disc uses Java BD-J interactive menus. Install the official Eclipse Temurin JRE 21 LTS + LGPL libbluray-j2se runtime in one click to boot the full disc menu.'**
+  String get blurayBdjSetupBody;
+
+  /// No description provided for @blurayBdjSkipMenu.
+  ///
+  /// In en, this message translates to:
+  /// **'Skip Menu (Play Feature)'**
+  String get blurayBdjSkipMenu;
+
+  /// No description provided for @blurayBdjTryAnyway.
+  ///
+  /// In en, this message translates to:
+  /// **'Try Menu Anyway'**
+  String get blurayBdjTryAnyway;
+
+  /// No description provided for @blurayBdjInstallBtn.
+  ///
+  /// In en, this message translates to:
+  /// **'1-Click Install BD-J Runtime'**
+  String get blurayBdjInstallBtn;
+
+  /// No description provided for @blurayPrepInstall.
+  ///
+  /// In en, this message translates to:
+  /// **'Preparing…'**
+  String get blurayPrepInstall;
+
+  /// No description provided for @blurayCardTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Full Blu-ray Disc Menu · HDMV & BD-J'**
+  String get blurayCardTitle;
+
+  /// No description provided for @blurayCardSubtitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Boot straight into the native Blu-ray disc menu (HDMV & BD-J animated backgrounds, chapters, audio/subtitles, extras) for BDMV folders and .iso images.'**
+  String get blurayCardSubtitle;
+
+  /// No description provided for @blurayRecheckTooltip.
+  ///
+  /// In en, this message translates to:
+  /// **'Re-check Runtime'**
+  String get blurayRecheckTooltip;
+
+  /// No description provided for @blurayAndroidReadyNotice.
+  ///
+  /// In en, this message translates to:
+  /// **'Android Full Blu-ray Menu (HDMV & BD-J) ready: Android ARM64 JRE and libbluray-j2se detected.'**
+  String get blurayAndroidReadyNotice;
+
+  /// No description provided for @blurayAndroidPendingNotice.
+  ///
+  /// In en, this message translates to:
+  /// **'Android BD-J runtime pending: Android ARM64 JRE (libjvm.so) or libbluray-enabled libmpv.so not detected yet. Point to a local Android JRE / BD-J JAR directory below, or play with Fira\'s native BDMV Title, Chapter & Extras menu.'**
+  String get blurayAndroidPendingNotice;
+
+  /// No description provided for @blurayJavaTooNewWarning.
+  ///
+  /// In en, this message translates to:
+  /// **'Java {version} detected (incompatible with BD-J due to JEP 486). Click below to install Temurin JRE 21 LTS.'**
+  String blurayJavaTooNewWarning(String version);
+
+  /// No description provided for @blurayAlwaysBootMenuTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Always Boot into Full Interactive Disc Menu'**
+  String get blurayAlwaysBootMenuTitle;
+
+  /// No description provided for @blurayAlwaysBootMenuSubtitle.
+  ///
+  /// In en, this message translates to:
+  /// **'When off, skips menus and directly plays the main feature'**
+  String get blurayAlwaysBootMenuSubtitle;
+
+  /// No description provided for @blurayBypassUoTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Bypass Disc User-Operation Restrictions'**
+  String get blurayBypassUoTitle;
+
+  /// No description provided for @blurayBypassUoSubtitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Allows skipping studio warnings and opening Top/Popup menus freely'**
+  String get blurayBypassUoSubtitle;
+
+  /// No description provided for @blurayRegionCodeLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'Blu-ray Region Code'**
+  String get blurayRegionCodeLabel;
+
+  /// No description provided for @blurayRegionA.
+  ///
+  /// In en, this message translates to:
+  /// **'Region A'**
+  String get blurayRegionA;
+
+  /// No description provided for @blurayRegionB.
+  ///
+  /// In en, this message translates to:
+  /// **'Region B'**
+  String get blurayRegionB;
+
+  /// No description provided for @blurayRegionC.
+  ///
+  /// In en, this message translates to:
+  /// **'Region C'**
+  String get blurayRegionC;
+
+  /// No description provided for @blurayRegionAuto.
+  ///
+  /// In en, this message translates to:
+  /// **'Auto'**
+  String get blurayRegionAuto;
+
+  /// No description provided for @blurayVerifyRuntimeBtn.
+  ///
+  /// In en, this message translates to:
+  /// **'Verify BD-J Runtime'**
+  String get blurayVerifyRuntimeBtn;
+
+  /// No description provided for @blurayInstallRuntimeBtn.
+  ///
+  /// In en, this message translates to:
+  /// **'1-Click Install BD-J (JRE 21 + JAR)'**
+  String get blurayInstallRuntimeBtn;
+
+  /// No description provided for @blurayPickJavaEmpty.
+  ///
+  /// In en, this message translates to:
+  /// **'Custom JRE 8–21 Path'**
+  String get blurayPickJavaEmpty;
+
+  /// No description provided for @blurayPickJavaSet.
+  ///
+  /// In en, this message translates to:
+  /// **'Custom JRE Set'**
+  String get blurayPickJavaSet;
+
+  /// No description provided for @blurayPickJarEmpty.
+  ///
+  /// In en, this message translates to:
+  /// **'Custom BD-J JAR'**
+  String get blurayPickJarEmpty;
+
+  /// No description provided for @blurayPickJarSet.
+  ///
+  /// In en, this message translates to:
+  /// **'Custom JAR Set'**
+  String get blurayPickJarSet;
+
+  /// No description provided for @blurayPickKeydbEmpty.
+  ///
+  /// In en, this message translates to:
+  /// **'AACS KEYDB.cfg (Optional)'**
+  String get blurayPickKeydbEmpty;
+
+  /// No description provided for @blurayPickKeydbSet.
+  ///
+  /// In en, this message translates to:
+  /// **'KEYDB.cfg Set'**
+  String get blurayPickKeydbSet;
+
+  /// No description provided for @blurayJavaBundled.
+  ///
+  /// In en, this message translates to:
+  /// **'Built-in JRE {major}'**
+  String blurayJavaBundled(int major);
+
+  /// No description provided for @blurayJavaDownloaded.
+  ///
+  /// In en, this message translates to:
+  /// **'Downloaded JRE {major}'**
+  String blurayJavaDownloaded(int major);
+
+  /// No description provided for @blurayJavaCustom.
+  ///
+  /// In en, this message translates to:
+  /// **'Custom JRE {major}'**
+  String blurayJavaCustom(int major);
+
+  /// No description provided for @blurayJavaSystem.
+  ///
+  /// In en, this message translates to:
+  /// **'System JRE {major}'**
+  String blurayJavaSystem(int major);
+
+  /// No description provided for @blurayJavaIncompatibleBadge.
+  ///
+  /// In en, this message translates to:
+  /// **'Java {version} Incompatible'**
+  String blurayJavaIncompatibleBadge(String version);
+
+  /// No description provided for @blurayJavaAndroidPendingBadge.
+  ///
+  /// In en, this message translates to:
+  /// **'Android ARM64 JRE Pending'**
+  String get blurayJavaAndroidPendingBadge;
+
+  /// No description provided for @blurayJavaMissingBadge.
+  ///
+  /// In en, this message translates to:
+  /// **'No JRE 8–21'**
+  String get blurayJavaMissingBadge;
+
+  /// No description provided for @blurayJavaUnsupportedBadge.
+  ///
+  /// In en, this message translates to:
+  /// **'BD-J Unsupported'**
+  String get blurayJavaUnsupportedBadge;
+
+  /// No description provided for @blurayJarBuiltInPrefix.
+  ///
+  /// In en, this message translates to:
+  /// **'Built-in BD-J JAR '**
+  String get blurayJarBuiltInPrefix;
+
+  /// No description provided for @blurayJarMissingBadge.
+  ///
+  /// In en, this message translates to:
+  /// **'Missing BD-J JAR'**
+  String get blurayJarMissingBadge;
+
+  /// No description provided for @blurayLibblurayReadyBadge.
+  ///
+  /// In en, this message translates to:
+  /// **'libbluray HDMV/ISO Ready'**
+  String get blurayLibblurayReadyBadge;
+
+  /// No description provided for @blurayAndroidFallbackBadge.
+  ///
+  /// In en, this message translates to:
+  /// **'Native BDMV Fallback (Android libbluray pending)'**
+  String get blurayAndroidFallbackBadge;
+
+  /// No description provided for @blurayLibmpvNoLibblurayBadge.
+  ///
+  /// In en, this message translates to:
+  /// **'libmpv lacks libbluray'**
+  String get blurayLibmpvNoLibblurayBadge;
+
+  /// No description provided for @integrationsCredentialCleared.
+  ///
+  /// In en, this message translates to:
+  /// **'Credential cleared'**
+  String get integrationsCredentialCleared;
+
+  /// No description provided for @integrationsSavedToKeychain.
+  ///
+  /// In en, this message translates to:
+  /// **'Saved securely to keychain'**
+  String get integrationsSavedToKeychain;
+
+  /// No description provided for @integrationsDandanplayBothRequired.
+  ///
+  /// In en, this message translates to:
+  /// **'Both App ID and App Secret are required'**
+  String get integrationsDandanplayBothRequired;
+
+  /// No description provided for @integrationsDandanplayCleared.
+  ///
+  /// In en, this message translates to:
+  /// **'DanDanPlay credentials cleared'**
+  String get integrationsDandanplayCleared;
+
+  /// No description provided for @integrationsCardTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Subtitles, Danmaku & AI Translator Keys'**
+  String get integrationsCardTitle;
+
+  /// No description provided for @integrationsCardSubtitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Optional OS-keychain credentials for OpenSubtitles search, DanDanPlay hash matching, and AI bilingual subtitle translation.'**
+  String get integrationsCardSubtitle;
+
+  /// No description provided for @integrationsOpensubtitlesSubtitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Online 64-bit hash & title subtitle search (ENR-05)'**
+  String get integrationsOpensubtitlesSubtitle;
+
+  /// No description provided for @integrationsConfigureBtn.
+  ///
+  /// In en, this message translates to:
+  /// **'Configure'**
+  String get integrationsConfigureBtn;
+
+  /// No description provided for @integrationsDandanplayTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'DanDanPlay Credentials'**
+  String get integrationsDandanplayTitle;
+
+  /// No description provided for @integrationsDandanplaySubtitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Hash-based danmaku auto-matching (ENR-07)'**
+  String get integrationsDandanplaySubtitle;
+
+  /// No description provided for @integrationsAiTranslatorTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'AI Translator API Key'**
+  String get integrationsAiTranslatorTitle;
+
+  /// No description provided for @integrationsAiTranslatorDialogTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'AI Translator API Key'**
+  String get integrationsAiTranslatorDialogTitle;
+
+  /// No description provided for @integrationsAiTranslatorSubtitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Bilingual ASS/SRT/VTT translation with SQLite cache (ENR-06)'**
+  String get integrationsAiTranslatorSubtitle;
+
+  /// No description provided for @integrationsKeychainNote.
+  ///
+  /// In en, this message translates to:
+  /// **'Stored encrypted in the OS keychain and never persisted in plaintext.'**
+  String get integrationsKeychainNote;
+
+  /// No description provided for @integrationsDandanplayPartialError.
+  ///
+  /// In en, this message translates to:
+  /// **'Please provide both App ID and App Secret, or use Clear to remove.'**
+  String get integrationsDandanplayPartialError;
+
+  /// No description provided for @integrationsDandanplayEmptyError.
+  ///
+  /// In en, this message translates to:
+  /// **'Enter both App ID and App Secret.'**
+  String get integrationsDandanplayEmptyError;
+
+  /// No description provided for @integrationsDandanplayDialogTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'DanDanPlay Credentials'**
+  String get integrationsDandanplayDialogTitle;
+
+  /// No description provided for @integrationsDandanplayDialogNote.
+  ///
+  /// In en, this message translates to:
+  /// **'Enables hash-based danmaku auto-matching (stored in OS keychain).'**
+  String get integrationsDandanplayDialogNote;
+
+  /// No description provided for @engineCardTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Video Engine · 4K HDR & Hardware Decode'**
+  String get engineCardTitle;
+
+  /// No description provided for @engineCardSubtitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Powered by open-source libmpv + FFmpeg + libplacebo + libass for 4K 10-bit HEVC/AV1 HW decode, HDR10/HLG/Dolby Vision tone mapping, and native ASS subtitles.'**
+  String get engineCardSubtitle;
+
+  /// No description provided for @engineHwdecLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'Hardware Decoding'**
+  String get engineHwdecLabel;
+
+  /// No description provided for @engineHwdecAuto.
+  ///
+  /// In en, this message translates to:
+  /// **'Auto HW (Safe)'**
+  String get engineHwdecAuto;
+
+  /// No description provided for @engineHwdecGpuCopy.
+  ///
+  /// In en, this message translates to:
+  /// **'GPU Copy'**
+  String get engineHwdecGpuCopy;
+
+  /// No description provided for @engineHwdecGpuDirect.
+  ///
+  /// In en, this message translates to:
+  /// **'GPU Direct'**
+  String get engineHwdecGpuDirect;
+
+  /// No description provided for @engineHwdecSoftware.
+  ///
+  /// In en, this message translates to:
+  /// **'Software (CPU)'**
+  String get engineHwdecSoftware;
+
+  /// No description provided for @engineRenderProfileLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'Smoothness & Render Profile'**
+  String get engineRenderProfileLabel;
+
+  /// No description provided for @engineRenderSmooth.
+  ///
+  /// In en, this message translates to:
+  /// **'Smooth (4K60)'**
+  String get engineRenderSmooth;
+
+  /// No description provided for @engineRenderBalanced.
+  ///
+  /// In en, this message translates to:
+  /// **'Balanced'**
+  String get engineRenderBalanced;
+
+  /// No description provided for @engineRenderCinema.
+  ///
+  /// In en, this message translates to:
+  /// **'Cinema HDR'**
+  String get engineRenderCinema;
+
+  /// No description provided for @engineAndroidRendererLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'Android Video Renderer (gpu-next recommended)'**
+  String get engineAndroidRendererLabel;
+
+  /// No description provided for @engineAndroidRendererAuto.
+  ///
+  /// In en, this message translates to:
+  /// **'Auto (Recommended)'**
+  String get engineAndroidRendererAuto;
+
+  /// No description provided for @engineAndroidRendererMediacodec.
+  ///
+  /// In en, this message translates to:
+  /// **'mediacodec_embed'**
+  String get engineAndroidRendererMediacodec;
+
+  /// No description provided for @engineHdrToneMappingLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'HDR Tone Mapping'**
+  String get engineHdrToneMappingLabel;
+
+  /// No description provided for @engineHdrPassthrough.
+  ///
+  /// In en, this message translates to:
+  /// **'HDR Passthrough'**
+  String get engineHdrPassthrough;
+
+  /// No description provided for @engineHdrBrightnessLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'HDR→SDR Brightness Preset'**
+  String get engineHdrBrightnessLabel;
+
+  /// No description provided for @engineHdrBrightNatural.
+  ///
+  /// In en, this message translates to:
+  /// **'Natural'**
+  String get engineHdrBrightNatural;
+
+  /// No description provided for @engineHdrBrightBright.
+  ///
+  /// In en, this message translates to:
+  /// **'Bright'**
+  String get engineHdrBrightBright;
+
+  /// No description provided for @engineHdrBrightVivid.
+  ///
+  /// In en, this message translates to:
+  /// **'Vivid'**
+  String get engineHdrBrightVivid;
+
+  /// No description provided for @engineHdrBrightRaw.
+  ///
+  /// In en, this message translates to:
+  /// **'Raw Clip'**
+  String get engineHdrBrightRaw;
+
+  /// No description provided for @engineDemuxerCacheLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'Demuxer Cache Size'**
+  String get engineDemuxerCacheLabel;
+
+  /// No description provided for @engineLibassTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Native libass ASS/SSA & embedded fonts'**
+  String get engineLibassTitle;
+
+  /// No description provided for @engineLibassSubtitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Render complex ASS/SSA animations and embedded MKV fonts natively via libass'**
+  String get engineLibassSubtitle;
+
+  /// No description provided for @enginePassthroughLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'HDMI / SPDIF Audio Passthrough'**
+  String get enginePassthroughLabel;
+
+  /// No description provided for @enginePassthroughOff.
+  ///
+  /// In en, this message translates to:
+  /// **'Off (PCM)'**
+  String get enginePassthroughOff;
+
+  /// No description provided for @enginePassthroughAll.
+  ///
+  /// In en, this message translates to:
+  /// **'All Bitstream'**
+  String get enginePassthroughAll;
+
+  /// No description provided for @enginePassthroughDolby.
+  ///
+  /// In en, this message translates to:
+  /// **'Dolby Only'**
+  String get enginePassthroughDolby;
+
+  /// No description provided for @enginePassthroughDts.
+  ///
+  /// In en, this message translates to:
+  /// **'DTS Only'**
+  String get enginePassthroughDts;
+
+  /// No description provided for @engineDebandTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Deband Filter'**
+  String get engineDebandTitle;
+
+  /// No description provided for @engineDebandSubtitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Smooth color banding in dark scenes'**
+  String get engineDebandSubtitle;
+
+  /// No description provided for @engineLoudnormTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Audio Loudnorm (EBU R128)'**
+  String get engineLoudnormTitle;
+
+  /// No description provided for @engineLoudnormSubtitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Normalize perceived loudness across movies and episodes'**
+  String get engineLoudnormSubtitle;
+
+  /// No description provided for @engineDeinterlaceLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'Deinterlace'**
+  String get engineDeinterlaceLabel;
+
+  /// No description provided for @engineDeinterlaceOff.
+  ///
+  /// In en, this message translates to:
+  /// **'Off'**
+  String get engineDeinterlaceOff;
+
+  /// No description provided for @engineDeinterlaceAuto.
+  ///
+  /// In en, this message translates to:
+  /// **'Auto'**
+  String get engineDeinterlaceAuto;
+
+  /// No description provided for @engineDeinterlaceOn.
+  ///
+  /// In en, this message translates to:
+  /// **'On'**
+  String get engineDeinterlaceOn;
+
+  /// No description provided for @engineCustomMpvLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'Custom mpv.conf overrides (one key=value per line)'**
+  String get engineCustomMpvLabel;
+
+  /// No description provided for @engineCustomMpvSaved.
+  ///
+  /// In en, this message translates to:
+  /// **'Saved custom mpv.conf ({count} valid entries)'**
+  String engineCustomMpvSaved(int count);
+
+  /// No description provided for @engineCustomMpvApplyBtn.
+  ///
+  /// In en, this message translates to:
+  /// **'Apply mpv.conf'**
+  String get engineCustomMpvApplyBtn;
+
+  /// No description provided for @scrobblerTraktDeviceHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Open the verification URL, enter the code above, then tap Verify.'**
+  String get scrobblerTraktDeviceHint;
+
+  /// No description provided for @scrobblerTraktAuthSuccessDetail.
+  ///
+  /// In en, this message translates to:
+  /// **'Trakt authorized and token stored securely in keychain.'**
+  String get scrobblerTraktAuthSuccessDetail;
+
+  /// No description provided for @scrobblerTraktAuthSuccessSnack.
+  ///
+  /// In en, this message translates to:
+  /// **'Trakt authorized'**
+  String get scrobblerTraktAuthSuccessSnack;
+
+  /// No description provided for @scrobblerTraktAuthFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Authorization {status}. Please request a new code.'**
+  String scrobblerTraktAuthFailed(String status);
+
+  /// No description provided for @scrobblerTraktAuthWaiting.
+  ///
+  /// In en, this message translates to:
+  /// **'Waiting for approval ({status}). Tap Verify once approved.'**
+  String scrobblerTraktAuthWaiting(String status);
+
+  /// No description provided for @scrobblerOauthLinkedBadge.
+  ///
+  /// In en, this message translates to:
+  /// **'OAUTH LINKED'**
+  String get scrobblerOauthLinkedBadge;
+
+  /// No description provided for @scrobblerCopyDeviceCodeTooltip.
+  ///
+  /// In en, this message translates to:
+  /// **'Copy code'**
+  String get scrobblerCopyDeviceCodeTooltip;
+
+  /// No description provided for @scrobblerVerifyAuthBtn.
+  ///
+  /// In en, this message translates to:
+  /// **'Verify Authorization'**
+  String get scrobblerVerifyAuthBtn;
+
+  /// No description provided for @scrobblerClearSimklBtn.
+  ///
+  /// In en, this message translates to:
+  /// **'Clear Simkl'**
+  String get scrobblerClearSimklBtn;
+
+  /// No description provided for @scrobblerTraktDeviceAuthBtn.
+  ///
+  /// In en, this message translates to:
+  /// **'Trakt Device Code Auth'**
+  String get scrobblerTraktDeviceAuthBtn;
+
+  /// No description provided for @settingsSecretKeychainNote.
+  ///
+  /// In en, this message translates to:
+  /// **'Stored encrypted in the OS keychain and never echoed back.'**
+  String get settingsSecretKeychainNote;
+
+  /// No description provided for @settingsCatAppearance.
+  ///
+  /// In en, this message translates to:
+  /// **'Appearance & TV'**
+  String get settingsCatAppearance;
+
+  /// No description provided for @settingsCatLibrary.
+  ///
+  /// In en, this message translates to:
+  /// **'Library & Sources'**
+  String get settingsCatLibrary;
+
+  /// No description provided for @settingsCatSync.
+  ///
+  /// In en, this message translates to:
+  /// **'Sync & Scrobbler'**
+  String get settingsCatSync;
+
+  /// No description provided for @settingsCatPlayback.
+  ///
+  /// In en, this message translates to:
+  /// **'Playback & Engine'**
+  String get settingsCatPlayback;
+
+  /// No description provided for @settingsCatAbout.
+  ///
+  /// In en, this message translates to:
+  /// **'Updates & About'**
+  String get settingsCatAbout;
+
+  /// No description provided for @settingsMetadataTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Metadata & Scraping (Zero-Key)'**
+  String get settingsMetadataTitle;
+
+  /// No description provided for @settingsMetadataDesc.
+  ///
+  /// In en, this message translates to:
+  /// **'Works out of the box with zero API keys via Apple iTunes, TVMaze, Bangumi, AniList & IMDb. Optional TMDB key adds richer artwork.'**
+  String get settingsMetadataDesc;
+
+  /// No description provided for @settingsAutoEnrichToggle.
+  ///
+  /// In en, this message translates to:
+  /// **'Auto-scrape metadata after scan'**
+  String get settingsAutoEnrichToggle;
+
+  /// No description provided for @settingsSharedScanIndexToggle.
+  ///
+  /// In en, this message translates to:
+  /// **'NAS shared scan index (.fira/index)'**
+  String get settingsSharedScanIndexToggle;
+
+  /// No description provided for @settingsTmdbDialogTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'TMDB Key (Optional Boost)'**
+  String get settingsTmdbDialogTitle;
+
+  /// No description provided for @settingsTmdbConfigured.
+  ///
+  /// In en, this message translates to:
+  /// **'TMDB Configured'**
+  String get settingsTmdbConfigured;
+
+  /// No description provided for @settingsTmdbKeyBtn.
+  ///
+  /// In en, this message translates to:
+  /// **'TMDB Key'**
+  String get settingsTmdbKeyBtn;
+
+  /// No description provided for @settingsBangumiDialogTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Bangumi Token (Optional)'**
+  String get settingsBangumiDialogTitle;
+
+  /// No description provided for @settingsBangumiConfigured.
+  ///
+  /// In en, this message translates to:
+  /// **'Bangumi Configured'**
+  String get settingsBangumiConfigured;
+
+  /// No description provided for @settingsBangumiTokenBtn.
+  ///
+  /// In en, this message translates to:
+  /// **'Bangumi Token'**
+  String get settingsBangumiTokenBtn;
+
+  /// No description provided for @settingsReviewQueueBtn.
+  ///
+  /// In en, this message translates to:
+  /// **'Review Queue ({count})'**
+  String settingsReviewQueueBtn(int count);
+
+  /// No description provided for @settingsLibraryHealthSubtitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Inspect duplicate versions, missing posters, unmatched items, dead files & BDMV discs'**
+  String get settingsLibraryHealthSubtitle;
+
+  /// No description provided for @settingsAboutSectionHeading.
+  ///
+  /// In en, this message translates to:
+  /// **'About & Updates'**
+  String get settingsAboutSectionHeading;
+
+  /// No description provided for @discInvalidPathError.
+  ///
+  /// In en, this message translates to:
+  /// **'Selected path is not a valid Blu-ray (BDMV), DVD (VIDEO_TS), or .iso disc'**
+  String get discInvalidPathError;
+
+  /// No description provided for @discSubtitleDvdMenu.
+  ///
+  /// In en, this message translates to:
+  /// **'DVD-Video Interactive Menu'**
+  String get discSubtitleDvdMenu;
+
+  /// No description provided for @discSubtitleBlurayIsoMenu.
+  ///
+  /// In en, this message translates to:
+  /// **'Blu-ray ISO Full Disc Menu'**
+  String get discSubtitleBlurayIsoMenu;
+
+  /// No description provided for @discSubtitleBlurayIsoMain.
+  ///
+  /// In en, this message translates to:
+  /// **'Blu-ray ISO Main Title'**
+  String get discSubtitleBlurayIsoMain;
+
+  /// No description provided for @discSubtitleBlurayBdjMenu.
+  ///
+  /// In en, this message translates to:
+  /// **'Blu-ray Full Menu (BD-J / HDMV)'**
+  String get discSubtitleBlurayBdjMenu;
+
+  /// No description provided for @discSubtitleBlurayHdmvMenu.
+  ///
+  /// In en, this message translates to:
+  /// **'Blu-ray Full Menu (HDMV)'**
+  String get discSubtitleBlurayHdmvMenu;
+
+  /// No description provided for @discBlurayOpenFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Blu-ray open failed: {error}'**
+  String discBlurayOpenFailed(String error);
+
+  /// No description provided for @discPickerFolderTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Open Disc Folder (BDMV / VIDEO_TS)'**
+  String get discPickerFolderTitle;
+
+  /// No description provided for @discPickerFolderSubtitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Supports interactive Blu-ray HDMV/BD-J & DVD menus'**
+  String get discPickerFolderSubtitle;
+
+  /// No description provided for @discPickerIsoTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Open Disc Image (.iso)'**
+  String get discPickerIsoTitle;
+
+  /// No description provided for @discPickerIsoSubtitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Launch Blu-ray / DVD ISO interactive menu directly'**
+  String get discPickerIsoSubtitle;
+
+  /// No description provided for @dlnaUrlRequiredError.
+  ///
+  /// In en, this message translates to:
+  /// **'Enter a DLNA device description XML URL (e.g. http://192.168.1.2:8200/rootDesc.xml)'**
+  String get dlnaUrlRequiredError;
+
+  /// No description provided for @dlnaDialogTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Browse DLNA / UPnP Media Server'**
+  String get dlnaDialogTitle;
+
+  /// No description provided for @dlnaUrlFieldLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'Device Description XML URL'**
+  String get dlnaUrlFieldLabel;
+
+  /// No description provided for @dlnaInspectBtn.
+  ///
+  /// In en, this message translates to:
+  /// **'Inspect'**
+  String get dlnaInspectBtn;
+
+  /// No description provided for @dlnaUpLevelTooltip.
+  ///
+  /// In en, this message translates to:
+  /// **'Up one level'**
+  String get dlnaUpLevelTooltip;
+
+  /// No description provided for @dlnaEmptyPrompt.
+  ///
+  /// In en, this message translates to:
+  /// **'Enter a LAN DLNA / UPnP MediaServer description URL to inspect and stream media.'**
+  String get dlnaEmptyPrompt;
+
+  /// No description provided for @dlnaFolderEmpty.
+  ///
+  /// In en, this message translates to:
+  /// **'This folder is empty'**
+  String get dlnaFolderEmpty;
+
+  /// No description provided for @dlnaItemCount.
+  ///
+  /// In en, this message translates to:
+  /// **'{count} items'**
+  String dlnaItemCount(int count);
+
+  /// No description provided for @localScanNoFoldersFound.
+  ///
+  /// In en, this message translates to:
+  /// **'No standard local video folders found'**
+  String get localScanNoFoldersFound;
+
+  /// No description provided for @localScanDoneSummary.
+  ///
+  /// In en, this message translates to:
+  /// **'Local scan done: {folders} folder(s), +{added} / ~{updated}'**
+  String localScanDoneSummary(int folders, int added, int updated);
+
+  /// No description provided for @localScanDialogTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Auto-Scan Local Videos'**
+  String get localScanDialogTitle;
+
+  /// No description provided for @localScanFolderVideoCount.
+  ///
+  /// In en, this message translates to:
+  /// **'{label} ({count} videos)'**
+  String localScanFolderVideoCount(String label, int count);
+
+  /// No description provided for @localScanAlreadyAdded.
+  ///
+  /// In en, this message translates to:
+  /// **'Already added · {path}'**
+  String localScanAlreadyAdded(String path);
+
+  /// No description provided for @localScanAddAndScanBtn.
+  ///
+  /// In en, this message translates to:
+  /// **'Add & Scan ({count})'**
+  String localScanAddAndScanBtn(int count);
+
+  /// No description provided for @openUrlDialogTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Open URL / Paste to Play'**
+  String get openUrlDialogTitle;
+
+  /// No description provided for @openUrlDialogDesc.
+  ///
+  /// In en, this message translates to:
+  /// **'Paste any direct stream URL (MP4 / MKV / M3U8 / RTSP / RTMP) or video webpage URL for automatic stream extraction.'**
+  String get openUrlDialogDesc;
+
+  /// No description provided for @openUrlFieldLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'Media or Webpage URL'**
+  String get openUrlFieldLabel;
+
+  /// No description provided for @openUrlPasteTooltip.
+  ///
+  /// In en, this message translates to:
+  /// **'Paste'**
+  String get openUrlPasteTooltip;
+
+  /// No description provided for @openUrlHeadersToggle.
+  ///
+  /// In en, this message translates to:
+  /// **'Optional HTTP Headers (Referer / User-Agent)'**
+  String get openUrlHeadersToggle;
+
+  /// No description provided for @openUrlResolving.
+  ///
+  /// In en, this message translates to:
+  /// **'Resolving…'**
+  String get openUrlResolving;
+
+  /// No description provided for @openUrlPlayNow.
+  ///
+  /// In en, this message translates to:
+  /// **'Play Now'**
+  String get openUrlPlayNow;
+
+  /// No description provided for @networkHostRequired.
+  ///
+  /// In en, this message translates to:
+  /// **'Enter server host / IP first'**
+  String get networkHostRequired;
+
+  /// No description provided for @networkNoSharesReturned.
+  ///
+  /// In en, this message translates to:
+  /// **'No shares returned'**
+  String get networkNoSharesReturned;
+
+  /// No description provided for @networkSharesFound.
+  ///
+  /// In en, this message translates to:
+  /// **'Found {count} share(s) — tap one below'**
+  String networkSharesFound(int count);
+
+  /// No description provided for @networkShareRequiredBeforeBrowse.
+  ///
+  /// In en, this message translates to:
+  /// **'Pick or enter a share name before browsing folders'**
+  String get networkShareRequiredBeforeBrowse;
+
+  /// No description provided for @networkAddressRequired.
+  ///
+  /// In en, this message translates to:
+  /// **'Address is required'**
+  String get networkAddressRequired;
+
+  /// No description provided for @networkTestSuccess.
+  ///
+  /// In en, this message translates to:
+  /// **'Connection successful!'**
+  String get networkTestSuccess;
+
+  /// No description provided for @networkServerAddressRequired.
+  ///
+  /// In en, this message translates to:
+  /// **'Server address is required'**
+  String get networkServerAddressRequired;
+
+  /// No description provided for @networkShareRequiredBeforeSave.
+  ///
+  /// In en, this message translates to:
+  /// **'Please pick or enter a share / export name'**
+  String get networkShareRequiredBeforeSave;
+
+  /// No description provided for @networkDialogEditTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Edit Source'**
+  String get networkDialogEditTitle;
+
+  /// No description provided for @networkDialogAddTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Add Network Source'**
+  String get networkDialogAddTitle;
+
+  /// No description provided for @networkProtocolLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'Protocol'**
+  String get networkProtocolLabel;
+
+  /// No description provided for @networkServerHostLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'Server Host / IP'**
+  String get networkServerHostLabel;
+
+  /// No description provided for @networkServerUrlLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'Server URL'**
+  String get networkServerUrlLabel;
+
+  /// No description provided for @networkSmbHostHint.
+  ///
+  /// In en, this message translates to:
+  /// **'192.168.1.10 or nas.local'**
+  String get networkSmbHostHint;
+
+  /// No description provided for @networkGuestAccess.
+  ///
+  /// In en, this message translates to:
+  /// **'Guest access'**
+  String get networkGuestAccess;
+
+  /// No description provided for @networkUsernameOptional.
+  ///
+  /// In en, this message translates to:
+  /// **'Username (optional)'**
+  String get networkUsernameOptional;
+
+  /// No description provided for @networkPasswordSavedInKeychain.
+  ///
+  /// In en, this message translates to:
+  /// **'Password saved in OS keychain'**
+  String get networkPasswordSavedInKeychain;
+
+  /// No description provided for @networkReplacePasswordBtn.
+  ///
+  /// In en, this message translates to:
+  /// **'Replace'**
+  String get networkReplacePasswordBtn;
+
+  /// No description provided for @networkNewPasswordLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'New Password / Token'**
+  String get networkNewPasswordLabel;
+
+  /// No description provided for @networkOpenlistPasswordLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'Password or API Token (OS Keychain)'**
+  String get networkOpenlistPasswordLabel;
+
+  /// No description provided for @networkPasswordKeychainLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'Password (OS Keychain)'**
+  String get networkPasswordKeychainLabel;
+
+  /// No description provided for @networkSmbShareLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'SMB Share Name'**
+  String get networkSmbShareLabel;
+
+  /// No description provided for @networkNfsExportLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'NFS Export Path'**
+  String get networkNfsExportLabel;
+
+  /// No description provided for @networkFetchSharesBtn.
+  ///
+  /// In en, this message translates to:
+  /// **'Shares'**
+  String get networkFetchSharesBtn;
+
+  /// No description provided for @networkFetchExportsBtn.
+  ///
+  /// In en, this message translates to:
+  /// **'Exports'**
+  String get networkFetchExportsBtn;
+
+  /// No description provided for @networkSubfolderLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'Subfolder (optional)'**
+  String get networkSubfolderLabel;
+
+  /// No description provided for @networkBrowseFoldersBtn.
+  ///
+  /// In en, this message translates to:
+  /// **'Browse'**
+  String get networkBrowseFoldersBtn;
+
+  /// No description provided for @networkDisplayNameLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'Display Name (optional)'**
+  String get networkDisplayNameLabel;
+
+  /// No description provided for @networkScanNowTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Scan library immediately after saving'**
+  String get networkScanNowTitle;
+
+  /// No description provided for @networkScanNowSubtitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Uncheck to save for on-demand browsing without an immediate full scan'**
+  String get networkScanNowSubtitle;
+
+  /// No description provided for @networkBackupUrlsTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Advanced: Backup / Failover URLs'**
+  String get networkBackupUrlsTitle;
+
+  /// No description provided for @networkBackupUrlsHint.
+  ///
+  /// In en, this message translates to:
+  /// **'One backup address per line (e.g. Tailscale / WAN URL)'**
+  String get networkBackupUrlsHint;
+
+  /// No description provided for @networkTestBtn.
+  ///
+  /// In en, this message translates to:
+  /// **'Test'**
+  String get networkTestBtn;
+
+  /// No description provided for @networkSaveAndScanBtn.
+  ///
+  /// In en, this message translates to:
+  /// **'Save & Scan'**
+  String get networkSaveAndScanBtn;
+
+  /// No description provided for @networkSaveOnlyEditBtn.
+  ///
+  /// In en, this message translates to:
+  /// **'Save Only'**
+  String get networkSaveOnlyEditBtn;
+
+  /// No description provided for @networkAddAndScanBtn.
+  ///
+  /// In en, this message translates to:
+  /// **'Add & Scan'**
+  String get networkAddAndScanBtn;
+
+  /// No description provided for @networkSaveOnlyAddBtn.
+  ///
+  /// In en, this message translates to:
+  /// **'Save Only'**
+  String get networkSaveOnlyAddBtn;
+
+  /// No description provided for @remotePickerTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Choose Remote Folder'**
+  String get remotePickerTitle;
+
+  /// No description provided for @remotePickerUpTooltip.
+  ///
+  /// In en, this message translates to:
+  /// **'Up'**
+  String get remotePickerUpTooltip;
+
+  /// No description provided for @remotePickerListFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Failed to list folder'**
+  String get remotePickerListFailed;
+
+  /// No description provided for @remotePickerNoSubfolders.
+  ///
+  /// In en, this message translates to:
+  /// **'No subfolders in this directory'**
+  String get remotePickerNoSubfolders;
+
+  /// No description provided for @remotePickerVideoFilesCount.
+  ///
+  /// In en, this message translates to:
+  /// **'{count} video file(s) directly in this folder'**
+  String remotePickerVideoFilesCount(int count);
+
+  /// No description provided for @remotePickerRootLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'/'**
+  String get remotePickerRootLabel;
+
+  /// No description provided for @remotePickerUseFolderBtn.
+  ///
+  /// In en, this message translates to:
+  /// **'Use This Folder ({path})'**
+  String remotePickerUseFolderBtn(String path);
+
+  /// No description provided for @remoteBrowserUpTooltip.
+  ///
+  /// In en, this message translates to:
+  /// **'Up'**
+  String get remoteBrowserUpTooltip;
+
+  /// No description provided for @remoteBrowserCannotBrowse.
+  ///
+  /// In en, this message translates to:
+  /// **'Cannot browse directory'**
+  String get remoteBrowserCannotBrowse;
+
+  /// No description provided for @remoteBrowserEmptyTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Empty folder'**
+  String get remoteBrowserEmptyTitle;
+
+  /// No description provided for @remoteBrowserEmptyBody.
+  ///
+  /// In en, this message translates to:
+  /// **'No folders or video files found here.'**
+  String get remoteBrowserEmptyBody;
+
+  /// No description provided for @remoteBrowserInLibBadge.
+  ///
+  /// In en, this message translates to:
+  /// **'IN LIB'**
+  String get remoteBrowserInLibBadge;
+
+  /// No description provided for @sourcesAddFolderFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Failed to add folder: {error}'**
+  String sourcesAddFolderFailed(String error);
+
+  /// No description provided for @sourcesScanNoNewVideos.
+  ///
+  /// In en, this message translates to:
+  /// **'Scan complete: 0 new videos found (check share, subfolder, or permissions)'**
+  String get sourcesScanNoNewVideos;
+
+  /// No description provided for @sourcesScanSummary.
+  ///
+  /// In en, this message translates to:
+  /// **'Scan complete: +{added} / ~{updated}'**
+  String sourcesScanSummary(int added, int updated);
+
+  /// No description provided for @sourcesScanFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Scan failed: {error}'**
+  String sourcesScanFailed(String error);
+
+  /// No description provided for @sourcesAutoEnrichSummary.
+  ///
+  /// In en, this message translates to:
+  /// **'Auto-enriched: {matched} matched, {pending} pending'**
+  String sourcesAutoEnrichSummary(int matched, int pending);
+
+  /// No description provided for @sourcesScanAllWithErrors.
+  ///
+  /// In en, this message translates to:
+  /// **'Scan all finished: +{added} / ~{updated} ({failed} failed)'**
+  String sourcesScanAllWithErrors(int added, int updated, int failed);
+
+  /// No description provided for @sourcesScanAllSummary.
+  ///
+  /// In en, this message translates to:
+  /// **'Scan all finished: +{added} / ~{updated}'**
+  String sourcesScanAllSummary(int added, int updated);
+
+  /// No description provided for @sourcesDeleteDialogTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Delete Media Source?'**
+  String get sourcesDeleteDialogTitle;
+
+  /// No description provided for @sourcesDeleteDialogBody.
+  ///
+  /// In en, this message translates to:
+  /// **'Remove \"{name}\"? This source and its indexed library entries will be removed (original files on disk/NAS are never deleted).'**
+  String sourcesDeleteDialogBody(String name);
+
+  /// No description provided for @sourcesDeleteConfirmBtn.
+  ///
+  /// In en, this message translates to:
+  /// **'Delete'**
+  String get sourcesDeleteConfirmBtn;
+
+  /// No description provided for @sourcesCoreUnavailableTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Native media core unavailable — cannot add or scan NAS sources'**
+  String get sourcesCoreUnavailableTitle;
+
+  /// No description provided for @sourcesAutoEnrichingLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'Auto-enriching artwork…'**
+  String get sourcesAutoEnrichingLabel;
+
+  /// No description provided for @sourcesAutoScanLocalBtn.
+  ///
+  /// In en, this message translates to:
+  /// **'Auto-Scan Local'**
+  String get sourcesAutoScanLocalBtn;
+
+  /// No description provided for @sourcesOpenUrlBtn.
+  ///
+  /// In en, this message translates to:
+  /// **'Open URL'**
+  String get sourcesOpenUrlBtn;
+
+  /// No description provided for @sourcesOpenDiscBtn.
+  ///
+  /// In en, this message translates to:
+  /// **'Open Disc (BD / DVD / ISO)'**
+  String get sourcesOpenDiscBtn;
+
+  /// No description provided for @sourcesBrowseDlnaBtn.
+  ///
+  /// In en, this message translates to:
+  /// **'Browse DLNA'**
+  String get sourcesBrowseDlnaBtn;
+
+  /// No description provided for @sourcesScanAllBtn.
+  ///
+  /// In en, this message translates to:
+  /// **'Scan All Sources'**
+  String get sourcesScanAllBtn;
+
+  /// No description provided for @sourcesDiscoveredLanTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Discovered LAN Services'**
+  String get sourcesDiscoveredLanTitle;
+
+  /// No description provided for @sourcesNeverScanned.
+  ///
+  /// In en, this message translates to:
+  /// **'Never scanned'**
+  String get sourcesNeverScanned;
+
+  /// No description provided for @sourcesLastScanned.
+  ///
+  /// In en, this message translates to:
+  /// **'Last scanned {timestamp}'**
+  String sourcesLastScanned(String timestamp);
+
+  /// No description provided for @sourcesScanningBadge.
+  ///
+  /// In en, this message translates to:
+  /// **'SCANNING'**
+  String get sourcesScanningBadge;
+
+  /// No description provided for @sourcesLastScanError.
+  ///
+  /// In en, this message translates to:
+  /// **'Last scan error: {error}'**
+  String sourcesLastScanError(String error);
+
+  /// No description provided for @sourcesActionBrowsePlay.
+  ///
+  /// In en, this message translates to:
+  /// **'Browse & Play'**
+  String get sourcesActionBrowsePlay;
+
+  /// No description provided for @sourcesActionEdit.
+  ///
+  /// In en, this message translates to:
+  /// **'Edit Source'**
+  String get sourcesActionEdit;
+
+  /// No description provided for @sourcesActionDelete.
+  ///
+  /// In en, this message translates to:
+  /// **'Delete Source'**
+  String get sourcesActionDelete;
+
+  /// No description provided for @localScanPermissionRequired.
+  ///
+  /// In en, this message translates to:
+  /// **'Storage video permission is required to auto-scan local folders'**
+  String get localScanPermissionRequired;
 }
 
 class _AppLocalizationsDelegate

@@ -1371,4 +1371,1061 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get updaterViewReleasePage => 'Release Page';
+
+  @override
+  String get commonSave => 'Save';
+
+  @override
+  String get commonClear => 'Clear';
+
+  @override
+  String get commonCopy => 'Copy';
+
+  @override
+  String get syncOpenWebDashboard => 'Open fira-node Web Dashboard';
+
+  @override
+  String syncOpenWebDashboardFailed(String url) {
+    return 'Could not open browser. Dashboard URL copied: $url';
+  }
+
+  @override
+  String get aboutDiagnosticsEmpty => 'No diagnostic log entries recorded yet.';
+
+  @override
+  String get aboutDiagnosticsTitle => 'Runtime Diagnostics';
+
+  @override
+  String get aboutDiagnosticsCopied => 'Diagnostics copied';
+
+  @override
+  String get aboutLicenseFiraDesc =>
+      'Application shell, UI, media library, and Rust core crates.';
+
+  @override
+  String get aboutLicenseMpvDesc =>
+      'Dynamically linked LGPL builds (-Dgpl=false / --disable-gpl) powering 4K HDR, HW decode, and Blu-ray HDMV/BD-J menus.';
+
+  @override
+  String get aboutLicenseLibassDesc =>
+      'Native ASS/SSA styled subtitle and embedded font renderer.';
+
+  @override
+  String get aboutLicenseOpenJdkDesc =>
+      'Minimal jlink JRE isolated inside bdj/jre/ with unmodified legal/ notices, dynamically loaded only by LGPL libbluray for BD-J menus.';
+
+  @override
+  String get aboutLicenseDepsDesc =>
+      'Permissive dependencies audited via cargo-deny (axum, tokio, rusqlite, rquickjs, wasmi, Anime4K GLSL shaders).';
+
+  @override
+  String get aboutLicensesTitle => 'Open Source & Third-Party Licenses';
+
+  @override
+  String get aboutLicensesIntro =>
+      'Fira Player maintains strict open-source license boundaries with zero GPL static dependencies.';
+
+  @override
+  String get aboutLicensesFullPackages => 'Full Package Licenses';
+
+  @override
+  String get aboutBrandIconsTitle => 'App Icon Editions (3)';
+
+  @override
+  String get aboutIconClassicName => 'Classic Flame';
+
+  @override
+  String get aboutIconClassicDesc =>
+      'Primary mark: flaming lion emblem in Obsidian cinema contrast.';
+
+  @override
+  String get aboutIconReadyName => 'Ready to Play';
+
+  @override
+  String get aboutIconReadyDesc =>
+      'Alternate icon: poised for instant cinema playback.';
+
+  @override
+  String get aboutIconAudioName => 'Cinema Audio';
+
+  @override
+  String get aboutIconAudioDesc =>
+      'Alternate icon: celebrating lossless passthrough & spatial audio.';
+
+  @override
+  String get aboutMascotGalleryTitle => '8-Pose Flame Lion Mascot';
+
+  @override
+  String get aboutMascotHappyName => 'Happy';
+
+  @override
+  String get aboutMascotHappyNote =>
+      'Warm welcome & adding your first media source.';
+
+  @override
+  String get aboutMascotRoaringName => 'Roaring';
+
+  @override
+  String get aboutMascotRoaringNote =>
+      '4K HDR hardware acceleration & peak cinema hype.';
+
+  @override
+  String get aboutMascotFlyingName => 'Flying';
+
+  @override
+  String get aboutMascotFlyingNote =>
+      'Scanning folders, scraping artwork & loading streams.';
+
+  @override
+  String get aboutMascotThinkingName => 'Thinking';
+
+  @override
+  String get aboutMascotThinkingNote =>
+      'Empty search results & metadata review guidance.';
+
+  @override
+  String get aboutMascotSleepingName => 'Sleeping';
+
+  @override
+  String get aboutMascotSleepingNote =>
+      'Sleep timer & quiet idle library states.';
+
+  @override
+  String get aboutMascotShockedName => 'Shocked';
+
+  @override
+  String get aboutMascotShockedNote =>
+      'Network interruption or playback error alert.';
+
+  @override
+  String get aboutMascotCheeringName => 'Cheering';
+
+  @override
+  String get aboutMascotCheeringNote =>
+      'Scan complete, favorites & viewing milestones.';
+
+  @override
+  String get aboutMascotSadName => 'Sad';
+
+  @override
+  String get aboutMascotSadNote => 'Empty library or unreachable offline file.';
+
+  @override
+  String get aboutBrandTitle => 'Fira Player · 焰狮影院';
+
+  @override
+  String aboutOpenedLogFolder(String path) {
+    return 'Opened log folder: $path';
+  }
+
+  @override
+  String aboutLogFolderPath(String path) {
+    return 'Log folder: $path';
+  }
+
+  @override
+  String get aboutUnavailable => 'unavailable';
+
+  @override
+  String aboutExportedDiagnostics(String path) {
+    return 'Exported diagnostics: $path';
+  }
+
+  @override
+  String get aboutExportDiagnosticsFailed => 'Failed to export diagnostics';
+
+  @override
+  String get aboutSectionSoftwareUpdates => 'SOFTWARE UPDATES';
+
+  @override
+  String get aboutSectionDiagnostics => 'DIAGNOSTICS & LOGS';
+
+  @override
+  String get aboutViewLogsTitle => 'View Diagnostic Logs';
+
+  @override
+  String aboutViewLogsSubtitleProxy(int port) {
+    return 'Inspect recent runtime logs · Proxy 127.0.0.1:$port';
+  }
+
+  @override
+  String get aboutViewLogsSubtitleDefault =>
+      'Inspect recent fira-app.log and fira-core.log output';
+
+  @override
+  String get aboutOpenLogsTitle => 'Open Log Folder';
+
+  @override
+  String get aboutOpenLogsSubtitle =>
+      'Reveal local log directory in file manager';
+
+  @override
+  String get aboutExportLogsTitle => 'Export Diagnostics';
+
+  @override
+  String get aboutExportLogsSubtitle =>
+      'Bundle environment info and recent logs for troubleshooting';
+
+  @override
+  String get aboutSectionBrandLegal => 'BRAND & LEGAL';
+
+  @override
+  String get aboutBrandGalleryTitle => 'Brand Icons & Mascot Gallery';
+
+  @override
+  String get aboutBrandGallerySubtitle =>
+      'Preview 3 app icon styles & 8 Flame Lion mascot moods';
+
+  @override
+  String get aboutBrandGalleryBadge => '3 ICONS · 8 POSES';
+
+  @override
+  String get aboutLicensesSubtitle =>
+      'MPL-2.0 · LGPLv2.1+ libmpv · Isolated BD-J OpenJDK 21 LTS';
+
+  @override
+  String get aboutSectionProjectLinks => 'PROJECT LINKS';
+
+  @override
+  String get aboutLinkGithubRepo => 'GitHub Repo';
+
+  @override
+  String get aboutLinkReleaseNotes => 'Release Notes';
+
+  @override
+  String get aboutLinkReportIssue => 'Report Issue';
+
+  @override
+  String aboutFooterCaption(String version) {
+    return 'Fira Player v$version · Licensed under MPL-2.0 · Powered by Flutter, Rust & LGPL libmpv';
+  }
+
+  @override
+  String aboutUpdateInstalledHint(String version) {
+    return 'Installed v$version · Check GitHub Releases';
+  }
+
+  @override
+  String get aboutUpdatePillChecking => 'CHECKING';
+
+  @override
+  String get aboutUpdatePillUpToDate => 'UP TO DATE';
+
+  @override
+  String get aboutUpdatePillRetry => 'RETRY';
+
+  @override
+  String get blurayBdjPrepSetup => 'Preparing BD-J runtime setup…';
+
+  @override
+  String get blurayBdjDialogTitle => 'Enable Full BD-J Blu-ray Menu';
+
+  @override
+  String blurayBdjJavaTooNewBody(String version) {
+    return 'This disc uses Java BD-J menus. Java $version was found, but Java 24+ removed SecurityManager (JEP 486) which libbluray requires.';
+  }
+
+  @override
+  String get blurayBdjSetupBody =>
+      'This disc uses Java BD-J interactive menus. Install the official Eclipse Temurin JRE 21 LTS + LGPL libbluray-j2se runtime in one click to boot the full disc menu.';
+
+  @override
+  String get blurayBdjSkipMenu => 'Skip Menu (Play Feature)';
+
+  @override
+  String get blurayBdjTryAnyway => 'Try Menu Anyway';
+
+  @override
+  String get blurayBdjInstallBtn => '1-Click Install BD-J Runtime';
+
+  @override
+  String get blurayPrepInstall => 'Preparing…';
+
+  @override
+  String get blurayCardTitle => 'Full Blu-ray Disc Menu · HDMV & BD-J';
+
+  @override
+  String get blurayCardSubtitle =>
+      'Boot straight into the native Blu-ray disc menu (HDMV & BD-J animated backgrounds, chapters, audio/subtitles, extras) for BDMV folders and .iso images.';
+
+  @override
+  String get blurayRecheckTooltip => 'Re-check Runtime';
+
+  @override
+  String get blurayAndroidReadyNotice =>
+      'Android Full Blu-ray Menu (HDMV & BD-J) ready: Android ARM64 JRE and libbluray-j2se detected.';
+
+  @override
+  String get blurayAndroidPendingNotice =>
+      'Android BD-J runtime pending: Android ARM64 JRE (libjvm.so) or libbluray-enabled libmpv.so not detected yet. Point to a local Android JRE / BD-J JAR directory below, or play with Fira\'s native BDMV Title, Chapter & Extras menu.';
+
+  @override
+  String blurayJavaTooNewWarning(String version) {
+    return 'Java $version detected (incompatible with BD-J due to JEP 486). Click below to install Temurin JRE 21 LTS.';
+  }
+
+  @override
+  String get blurayAlwaysBootMenuTitle =>
+      'Always Boot into Full Interactive Disc Menu';
+
+  @override
+  String get blurayAlwaysBootMenuSubtitle =>
+      'When off, skips menus and directly plays the main feature';
+
+  @override
+  String get blurayBypassUoTitle => 'Bypass Disc User-Operation Restrictions';
+
+  @override
+  String get blurayBypassUoSubtitle =>
+      'Allows skipping studio warnings and opening Top/Popup menus freely';
+
+  @override
+  String get blurayRegionCodeLabel => 'Blu-ray Region Code';
+
+  @override
+  String get blurayRegionA => 'Region A';
+
+  @override
+  String get blurayRegionB => 'Region B';
+
+  @override
+  String get blurayRegionC => 'Region C';
+
+  @override
+  String get blurayRegionAuto => 'Auto';
+
+  @override
+  String get blurayVerifyRuntimeBtn => 'Verify BD-J Runtime';
+
+  @override
+  String get blurayInstallRuntimeBtn => '1-Click Install BD-J (JRE 21 + JAR)';
+
+  @override
+  String get blurayPickJavaEmpty => 'Custom JRE 8–21 Path';
+
+  @override
+  String get blurayPickJavaSet => 'Custom JRE Set';
+
+  @override
+  String get blurayPickJarEmpty => 'Custom BD-J JAR';
+
+  @override
+  String get blurayPickJarSet => 'Custom JAR Set';
+
+  @override
+  String get blurayPickKeydbEmpty => 'AACS KEYDB.cfg (Optional)';
+
+  @override
+  String get blurayPickKeydbSet => 'KEYDB.cfg Set';
+
+  @override
+  String blurayJavaBundled(int major) {
+    return 'Built-in JRE $major';
+  }
+
+  @override
+  String blurayJavaDownloaded(int major) {
+    return 'Downloaded JRE $major';
+  }
+
+  @override
+  String blurayJavaCustom(int major) {
+    return 'Custom JRE $major';
+  }
+
+  @override
+  String blurayJavaSystem(int major) {
+    return 'System JRE $major';
+  }
+
+  @override
+  String blurayJavaIncompatibleBadge(String version) {
+    return 'Java $version Incompatible';
+  }
+
+  @override
+  String get blurayJavaAndroidPendingBadge => 'Android ARM64 JRE Pending';
+
+  @override
+  String get blurayJavaMissingBadge => 'No JRE 8–21';
+
+  @override
+  String get blurayJavaUnsupportedBadge => 'BD-J Unsupported';
+
+  @override
+  String get blurayJarBuiltInPrefix => 'Built-in BD-J JAR ';
+
+  @override
+  String get blurayJarMissingBadge => 'Missing BD-J JAR';
+
+  @override
+  String get blurayLibblurayReadyBadge => 'libbluray HDMV/ISO Ready';
+
+  @override
+  String get blurayAndroidFallbackBadge =>
+      'Native BDMV Fallback (Android libbluray pending)';
+
+  @override
+  String get blurayLibmpvNoLibblurayBadge => 'libmpv lacks libbluray';
+
+  @override
+  String get integrationsCredentialCleared => 'Credential cleared';
+
+  @override
+  String get integrationsSavedToKeychain => 'Saved securely to keychain';
+
+  @override
+  String get integrationsDandanplayBothRequired =>
+      'Both App ID and App Secret are required';
+
+  @override
+  String get integrationsDandanplayCleared => 'DanDanPlay credentials cleared';
+
+  @override
+  String get integrationsCardTitle => 'Subtitles, Danmaku & AI Translator Keys';
+
+  @override
+  String get integrationsCardSubtitle =>
+      'Optional OS-keychain credentials for OpenSubtitles search, DanDanPlay hash matching, and AI bilingual subtitle translation.';
+
+  @override
+  String get integrationsOpensubtitlesSubtitle =>
+      'Online 64-bit hash & title subtitle search (ENR-05)';
+
+  @override
+  String get integrationsConfigureBtn => 'Configure';
+
+  @override
+  String get integrationsDandanplayTitle => 'DanDanPlay Credentials';
+
+  @override
+  String get integrationsDandanplaySubtitle =>
+      'Hash-based danmaku auto-matching (ENR-07)';
+
+  @override
+  String get integrationsAiTranslatorTitle => 'AI Translator API Key';
+
+  @override
+  String get integrationsAiTranslatorDialogTitle => 'AI Translator API Key';
+
+  @override
+  String get integrationsAiTranslatorSubtitle =>
+      'Bilingual ASS/SRT/VTT translation with SQLite cache (ENR-06)';
+
+  @override
+  String get integrationsKeychainNote =>
+      'Stored encrypted in the OS keychain and never persisted in plaintext.';
+
+  @override
+  String get integrationsDandanplayPartialError =>
+      'Please provide both App ID and App Secret, or use Clear to remove.';
+
+  @override
+  String get integrationsDandanplayEmptyError =>
+      'Enter both App ID and App Secret.';
+
+  @override
+  String get integrationsDandanplayDialogTitle => 'DanDanPlay Credentials';
+
+  @override
+  String get integrationsDandanplayDialogNote =>
+      'Enables hash-based danmaku auto-matching (stored in OS keychain).';
+
+  @override
+  String get engineCardTitle => 'Video Engine · 4K HDR & Hardware Decode';
+
+  @override
+  String get engineCardSubtitle =>
+      'Powered by open-source libmpv + FFmpeg + libplacebo + libass for 4K 10-bit HEVC/AV1 HW decode, HDR10/HLG/Dolby Vision tone mapping, and native ASS subtitles.';
+
+  @override
+  String get engineHwdecLabel => 'Hardware Decoding';
+
+  @override
+  String get engineHwdecAuto => 'Auto HW (Safe)';
+
+  @override
+  String get engineHwdecGpuCopy => 'GPU Copy';
+
+  @override
+  String get engineHwdecGpuDirect => 'GPU Direct';
+
+  @override
+  String get engineHwdecSoftware => 'Software (CPU)';
+
+  @override
+  String get engineRenderProfileLabel => 'Smoothness & Render Profile';
+
+  @override
+  String get engineRenderSmooth => 'Smooth (4K60)';
+
+  @override
+  String get engineRenderBalanced => 'Balanced';
+
+  @override
+  String get engineRenderCinema => 'Cinema HDR';
+
+  @override
+  String get engineAndroidRendererLabel =>
+      'Android Video Renderer (gpu-next recommended)';
+
+  @override
+  String get engineAndroidRendererAuto => 'Auto (Recommended)';
+
+  @override
+  String get engineAndroidRendererMediacodec => 'mediacodec_embed';
+
+  @override
+  String get engineHdrToneMappingLabel => 'HDR Tone Mapping';
+
+  @override
+  String get engineHdrPassthrough => 'HDR Passthrough';
+
+  @override
+  String get engineHdrBrightnessLabel => 'HDR→SDR Brightness Preset';
+
+  @override
+  String get engineHdrBrightNatural => 'Natural';
+
+  @override
+  String get engineHdrBrightBright => 'Bright';
+
+  @override
+  String get engineHdrBrightVivid => 'Vivid';
+
+  @override
+  String get engineHdrBrightRaw => 'Raw Clip';
+
+  @override
+  String get engineDemuxerCacheLabel => 'Demuxer Cache Size';
+
+  @override
+  String get engineLibassTitle => 'Native libass ASS/SSA & embedded fonts';
+
+  @override
+  String get engineLibassSubtitle =>
+      'Render complex ASS/SSA animations and embedded MKV fonts natively via libass';
+
+  @override
+  String get enginePassthroughLabel => 'HDMI / SPDIF Audio Passthrough';
+
+  @override
+  String get enginePassthroughOff => 'Off (PCM)';
+
+  @override
+  String get enginePassthroughAll => 'All Bitstream';
+
+  @override
+  String get enginePassthroughDolby => 'Dolby Only';
+
+  @override
+  String get enginePassthroughDts => 'DTS Only';
+
+  @override
+  String get engineDebandTitle => 'Deband Filter';
+
+  @override
+  String get engineDebandSubtitle => 'Smooth color banding in dark scenes';
+
+  @override
+  String get engineLoudnormTitle => 'Audio Loudnorm (EBU R128)';
+
+  @override
+  String get engineLoudnormSubtitle =>
+      'Normalize perceived loudness across movies and episodes';
+
+  @override
+  String get engineDeinterlaceLabel => 'Deinterlace';
+
+  @override
+  String get engineDeinterlaceOff => 'Off';
+
+  @override
+  String get engineDeinterlaceAuto => 'Auto';
+
+  @override
+  String get engineDeinterlaceOn => 'On';
+
+  @override
+  String get engineCustomMpvLabel =>
+      'Custom mpv.conf overrides (one key=value per line)';
+
+  @override
+  String engineCustomMpvSaved(int count) {
+    return 'Saved custom mpv.conf ($count valid entries)';
+  }
+
+  @override
+  String get engineCustomMpvApplyBtn => 'Apply mpv.conf';
+
+  @override
+  String get scrobblerTraktDeviceHint =>
+      'Open the verification URL, enter the code above, then tap Verify.';
+
+  @override
+  String get scrobblerTraktAuthSuccessDetail =>
+      'Trakt authorized and token stored securely in keychain.';
+
+  @override
+  String get scrobblerTraktAuthSuccessSnack => 'Trakt authorized';
+
+  @override
+  String scrobblerTraktAuthFailed(String status) {
+    return 'Authorization $status. Please request a new code.';
+  }
+
+  @override
+  String scrobblerTraktAuthWaiting(String status) {
+    return 'Waiting for approval ($status). Tap Verify once approved.';
+  }
+
+  @override
+  String get scrobblerOauthLinkedBadge => 'OAUTH LINKED';
+
+  @override
+  String get scrobblerCopyDeviceCodeTooltip => 'Copy code';
+
+  @override
+  String get scrobblerVerifyAuthBtn => 'Verify Authorization';
+
+  @override
+  String get scrobblerClearSimklBtn => 'Clear Simkl';
+
+  @override
+  String get scrobblerTraktDeviceAuthBtn => 'Trakt Device Code Auth';
+
+  @override
+  String get settingsSecretKeychainNote =>
+      'Stored encrypted in the OS keychain and never echoed back.';
+
+  @override
+  String get settingsCatAppearance => 'Appearance & TV';
+
+  @override
+  String get settingsCatLibrary => 'Library & Sources';
+
+  @override
+  String get settingsCatSync => 'Sync & Scrobbler';
+
+  @override
+  String get settingsCatPlayback => 'Playback & Engine';
+
+  @override
+  String get settingsCatAbout => 'Updates & About';
+
+  @override
+  String get settingsMetadataTitle => 'Metadata & Scraping (Zero-Key)';
+
+  @override
+  String get settingsMetadataDesc =>
+      'Works out of the box with zero API keys via Apple iTunes, TVMaze, Bangumi, AniList & IMDb. Optional TMDB key adds richer artwork.';
+
+  @override
+  String get settingsAutoEnrichToggle => 'Auto-scrape metadata after scan';
+
+  @override
+  String get settingsSharedScanIndexToggle =>
+      'NAS shared scan index (.fira/index)';
+
+  @override
+  String get settingsTmdbDialogTitle => 'TMDB Key (Optional Boost)';
+
+  @override
+  String get settingsTmdbConfigured => 'TMDB Configured';
+
+  @override
+  String get settingsTmdbKeyBtn => 'TMDB Key';
+
+  @override
+  String get settingsBangumiDialogTitle => 'Bangumi Token (Optional)';
+
+  @override
+  String get settingsBangumiConfigured => 'Bangumi Configured';
+
+  @override
+  String get settingsBangumiTokenBtn => 'Bangumi Token';
+
+  @override
+  String settingsReviewQueueBtn(int count) {
+    return 'Review Queue ($count)';
+  }
+
+  @override
+  String get settingsLibraryHealthSubtitle =>
+      'Inspect duplicate versions, missing posters, unmatched items, dead files & BDMV discs';
+
+  @override
+  String get settingsAboutSectionHeading => 'About & Updates';
+
+  @override
+  String get discInvalidPathError =>
+      'Selected path is not a valid Blu-ray (BDMV), DVD (VIDEO_TS), or .iso disc';
+
+  @override
+  String get discSubtitleDvdMenu => 'DVD-Video Interactive Menu';
+
+  @override
+  String get discSubtitleBlurayIsoMenu => 'Blu-ray ISO Full Disc Menu';
+
+  @override
+  String get discSubtitleBlurayIsoMain => 'Blu-ray ISO Main Title';
+
+  @override
+  String get discSubtitleBlurayBdjMenu => 'Blu-ray Full Menu (BD-J / HDMV)';
+
+  @override
+  String get discSubtitleBlurayHdmvMenu => 'Blu-ray Full Menu (HDMV)';
+
+  @override
+  String discBlurayOpenFailed(String error) {
+    return 'Blu-ray open failed: $error';
+  }
+
+  @override
+  String get discPickerFolderTitle => 'Open Disc Folder (BDMV / VIDEO_TS)';
+
+  @override
+  String get discPickerFolderSubtitle =>
+      'Supports interactive Blu-ray HDMV/BD-J & DVD menus';
+
+  @override
+  String get discPickerIsoTitle => 'Open Disc Image (.iso)';
+
+  @override
+  String get discPickerIsoSubtitle =>
+      'Launch Blu-ray / DVD ISO interactive menu directly';
+
+  @override
+  String get dlnaUrlRequiredError =>
+      'Enter a DLNA device description XML URL (e.g. http://192.168.1.2:8200/rootDesc.xml)';
+
+  @override
+  String get dlnaDialogTitle => 'Browse DLNA / UPnP Media Server';
+
+  @override
+  String get dlnaUrlFieldLabel => 'Device Description XML URL';
+
+  @override
+  String get dlnaInspectBtn => 'Inspect';
+
+  @override
+  String get dlnaUpLevelTooltip => 'Up one level';
+
+  @override
+  String get dlnaEmptyPrompt =>
+      'Enter a LAN DLNA / UPnP MediaServer description URL to inspect and stream media.';
+
+  @override
+  String get dlnaFolderEmpty => 'This folder is empty';
+
+  @override
+  String dlnaItemCount(int count) {
+    return '$count items';
+  }
+
+  @override
+  String get localScanNoFoldersFound => 'No standard local video folders found';
+
+  @override
+  String localScanDoneSummary(int folders, int added, int updated) {
+    return 'Local scan done: $folders folder(s), +$added / ~$updated';
+  }
+
+  @override
+  String get localScanDialogTitle => 'Auto-Scan Local Videos';
+
+  @override
+  String localScanFolderVideoCount(String label, int count) {
+    return '$label ($count videos)';
+  }
+
+  @override
+  String localScanAlreadyAdded(String path) {
+    return 'Already added · $path';
+  }
+
+  @override
+  String localScanAddAndScanBtn(int count) {
+    return 'Add & Scan ($count)';
+  }
+
+  @override
+  String get openUrlDialogTitle => 'Open URL / Paste to Play';
+
+  @override
+  String get openUrlDialogDesc =>
+      'Paste any direct stream URL (MP4 / MKV / M3U8 / RTSP / RTMP) or video webpage URL for automatic stream extraction.';
+
+  @override
+  String get openUrlFieldLabel => 'Media or Webpage URL';
+
+  @override
+  String get openUrlPasteTooltip => 'Paste';
+
+  @override
+  String get openUrlHeadersToggle =>
+      'Optional HTTP Headers (Referer / User-Agent)';
+
+  @override
+  String get openUrlResolving => 'Resolving…';
+
+  @override
+  String get openUrlPlayNow => 'Play Now';
+
+  @override
+  String get networkHostRequired => 'Enter server host / IP first';
+
+  @override
+  String get networkNoSharesReturned => 'No shares returned';
+
+  @override
+  String networkSharesFound(int count) {
+    return 'Found $count share(s) — tap one below';
+  }
+
+  @override
+  String get networkShareRequiredBeforeBrowse =>
+      'Pick or enter a share name before browsing folders';
+
+  @override
+  String get networkAddressRequired => 'Address is required';
+
+  @override
+  String get networkTestSuccess => 'Connection successful!';
+
+  @override
+  String get networkServerAddressRequired => 'Server address is required';
+
+  @override
+  String get networkShareRequiredBeforeSave =>
+      'Please pick or enter a share / export name';
+
+  @override
+  String get networkDialogEditTitle => 'Edit Source';
+
+  @override
+  String get networkDialogAddTitle => 'Add Network Source';
+
+  @override
+  String get networkProtocolLabel => 'Protocol';
+
+  @override
+  String get networkServerHostLabel => 'Server Host / IP';
+
+  @override
+  String get networkServerUrlLabel => 'Server URL';
+
+  @override
+  String get networkSmbHostHint => '192.168.1.10 or nas.local';
+
+  @override
+  String get networkGuestAccess => 'Guest access';
+
+  @override
+  String get networkUsernameOptional => 'Username (optional)';
+
+  @override
+  String get networkPasswordSavedInKeychain => 'Password saved in OS keychain';
+
+  @override
+  String get networkReplacePasswordBtn => 'Replace';
+
+  @override
+  String get networkNewPasswordLabel => 'New Password / Token';
+
+  @override
+  String get networkOpenlistPasswordLabel =>
+      'Password or API Token (OS Keychain)';
+
+  @override
+  String get networkPasswordKeychainLabel => 'Password (OS Keychain)';
+
+  @override
+  String get networkSmbShareLabel => 'SMB Share Name';
+
+  @override
+  String get networkNfsExportLabel => 'NFS Export Path';
+
+  @override
+  String get networkFetchSharesBtn => 'Shares';
+
+  @override
+  String get networkFetchExportsBtn => 'Exports';
+
+  @override
+  String get networkSubfolderLabel => 'Subfolder (optional)';
+
+  @override
+  String get networkBrowseFoldersBtn => 'Browse';
+
+  @override
+  String get networkDisplayNameLabel => 'Display Name (optional)';
+
+  @override
+  String get networkScanNowTitle => 'Scan library immediately after saving';
+
+  @override
+  String get networkScanNowSubtitle =>
+      'Uncheck to save for on-demand browsing without an immediate full scan';
+
+  @override
+  String get networkBackupUrlsTitle => 'Advanced: Backup / Failover URLs';
+
+  @override
+  String get networkBackupUrlsHint =>
+      'One backup address per line (e.g. Tailscale / WAN URL)';
+
+  @override
+  String get networkTestBtn => 'Test';
+
+  @override
+  String get networkSaveAndScanBtn => 'Save & Scan';
+
+  @override
+  String get networkSaveOnlyEditBtn => 'Save Only';
+
+  @override
+  String get networkAddAndScanBtn => 'Add & Scan';
+
+  @override
+  String get networkSaveOnlyAddBtn => 'Save Only';
+
+  @override
+  String get remotePickerTitle => 'Choose Remote Folder';
+
+  @override
+  String get remotePickerUpTooltip => 'Up';
+
+  @override
+  String get remotePickerListFailed => 'Failed to list folder';
+
+  @override
+  String get remotePickerNoSubfolders => 'No subfolders in this directory';
+
+  @override
+  String remotePickerVideoFilesCount(int count) {
+    return '$count video file(s) directly in this folder';
+  }
+
+  @override
+  String get remotePickerRootLabel => '/';
+
+  @override
+  String remotePickerUseFolderBtn(String path) {
+    return 'Use This Folder ($path)';
+  }
+
+  @override
+  String get remoteBrowserUpTooltip => 'Up';
+
+  @override
+  String get remoteBrowserCannotBrowse => 'Cannot browse directory';
+
+  @override
+  String get remoteBrowserEmptyTitle => 'Empty folder';
+
+  @override
+  String get remoteBrowserEmptyBody => 'No folders or video files found here.';
+
+  @override
+  String get remoteBrowserInLibBadge => 'IN LIB';
+
+  @override
+  String sourcesAddFolderFailed(String error) {
+    return 'Failed to add folder: $error';
+  }
+
+  @override
+  String get sourcesScanNoNewVideos =>
+      'Scan complete: 0 new videos found (check share, subfolder, or permissions)';
+
+  @override
+  String sourcesScanSummary(int added, int updated) {
+    return 'Scan complete: +$added / ~$updated';
+  }
+
+  @override
+  String sourcesScanFailed(String error) {
+    return 'Scan failed: $error';
+  }
+
+  @override
+  String sourcesAutoEnrichSummary(int matched, int pending) {
+    return 'Auto-enriched: $matched matched, $pending pending';
+  }
+
+  @override
+  String sourcesScanAllWithErrors(int added, int updated, int failed) {
+    return 'Scan all finished: +$added / ~$updated ($failed failed)';
+  }
+
+  @override
+  String sourcesScanAllSummary(int added, int updated) {
+    return 'Scan all finished: +$added / ~$updated';
+  }
+
+  @override
+  String get sourcesDeleteDialogTitle => 'Delete Media Source?';
+
+  @override
+  String sourcesDeleteDialogBody(String name) {
+    return 'Remove \"$name\"? This source and its indexed library entries will be removed (original files on disk/NAS are never deleted).';
+  }
+
+  @override
+  String get sourcesDeleteConfirmBtn => 'Delete';
+
+  @override
+  String get sourcesCoreUnavailableTitle =>
+      'Native media core unavailable — cannot add or scan NAS sources';
+
+  @override
+  String get sourcesAutoEnrichingLabel => 'Auto-enriching artwork…';
+
+  @override
+  String get sourcesAutoScanLocalBtn => 'Auto-Scan Local';
+
+  @override
+  String get sourcesOpenUrlBtn => 'Open URL';
+
+  @override
+  String get sourcesOpenDiscBtn => 'Open Disc (BD / DVD / ISO)';
+
+  @override
+  String get sourcesBrowseDlnaBtn => 'Browse DLNA';
+
+  @override
+  String get sourcesScanAllBtn => 'Scan All Sources';
+
+  @override
+  String get sourcesDiscoveredLanTitle => 'Discovered LAN Services';
+
+  @override
+  String get sourcesNeverScanned => 'Never scanned';
+
+  @override
+  String sourcesLastScanned(String timestamp) {
+    return 'Last scanned $timestamp';
+  }
+
+  @override
+  String get sourcesScanningBadge => 'SCANNING';
+
+  @override
+  String sourcesLastScanError(String error) {
+    return 'Last scan error: $error';
+  }
+
+  @override
+  String get sourcesActionBrowsePlay => 'Browse & Play';
+
+  @override
+  String get sourcesActionEdit => 'Edit Source';
+
+  @override
+  String get sourcesActionDelete => 'Delete Source';
+
+  @override
+  String get localScanPermissionRequired =>
+      'Storage video permission is required to auto-scan local folders';
 }

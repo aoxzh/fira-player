@@ -17,6 +17,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../bridge/fira_core_service.dart';
+import '../../l10n/generated/app_localizations.dart';
 import '../../rust/api.dart' as rust_api;
 import '../player/bluray_menu_overlay.dart';
 import '../player/bluray_runtime.dart';
@@ -256,17 +257,13 @@ Future<bool> openLocalOpticalDisc(
   bool? preferInteractiveMenu,
   BlurayMenuSettings? bluraySettings,
 }) async {
-  final isZh = Localizations.localeOf(context).languageCode.startsWith('zh');
+  final l10n = AppLocalizations.of(context);
   final detected = detectLocalOpticalDisc(selectedPath);
   if (detected == null) {
     if (context.mounted) {
       ScaffoldMessenger.maybeOf(context)?.showSnackBar(
         SnackBar(
-          content: Text(
-            isZh
-                ? '所选路径不是有效的蓝光原盘 (BDMV)、DVD (VIDEO_TS) 或 .iso 镜像'
-                : 'Selected path is not a valid Blu-ray (BDMV), DVD (VIDEO_TS), or .iso disc',
-          ),
+          content: Text(l10n.discInvalidPathError),
         ),
       );
     }
@@ -332,10 +329,10 @@ Future<bool> openLocalOpticalDisc(
       itemUid: 'disc:${kind.name}:${discPath.hashCode}',
       title: fallbackTitle,
       subtitle: kind == OpticalDiscKind.dvd
-          ? (isZh ? 'DVD 原盘交互式菜单' : 'DVD-Video Interactive Menu')
+          ? l10n.discSubtitleDvdMenu
           : (interactive
-                ? (isZh ? '蓝光 ISO 完整导航菜单' : 'Blu-ray ISO Full Disc Menu')
-                : (isZh ? '蓝光 ISO 正片播放' : 'Blu-ray ISO Main Title')),
+                ? l10n.discSubtitleBlurayIsoMenu
+                : l10n.discSubtitleBlurayIsoMain),
       uri: launchCfg.mpvUri,
       viaProxy: false,
       container: kind == OpticalDiscKind.dvd ? 'dvd' : 'iso',
@@ -434,13 +431,9 @@ Future<bool> openLocalOpticalDisc(
       itemUid: 'bdmv:${discPath.hashCode}:$mainId',
       title: menuData.discTitle,
       subtitle: launchInteractive
-          ? (isZh
-                ? (dto.hasBdjMenu
-                      ? '蓝光完整导航菜单 (BD-J / HDMV)'
-                      : '蓝光完整导航菜单 (HDMV)')
-                : (dto.hasBdjMenu
-                      ? 'Blu-ray Full Menu (BD-J / HDMV)'
-                      : 'Blu-ray Full Menu (HDMV)'))
+          ? (dto.hasBdjMenu
+                ? l10n.discSubtitleBlurayBdjMenu
+                : l10n.discSubtitleBlurayHdmvMenu)
           : plan.playlistName,
       uri: launchInteractive ? launchCfg.mpvUri : fallbackUri,
       viaProxy:
@@ -486,7 +479,7 @@ Future<bool> openLocalOpticalDisc(
     if (context.mounted) {
       ScaffoldMessenger.maybeOf(context)?.showSnackBar(
         SnackBar(
-          content: Text(isZh ? '蓝光原盘解析失败：$e' : 'Blu-ray open failed: $e'),
+          content: Text(l10n.discBlurayOpenFailed('$e')),
         ),
       );
     }
@@ -560,42 +553,32 @@ Future<bool> openLocalBlurayFolder(
 /// Shared picker sheet for launching a local Blu-ray (`BDMV`), DVD (`VIDEO_TS`),
 /// or `.iso` optical disc image from Home, Library, or Sources.
 Future<bool> showOpticalDiscPickerAndOpen(BuildContext context) async {
-  final isZh = Localizations.localeOf(context).languageCode.startsWith('zh');
   final mode = await showModalBottomSheet<String>(
     context: context,
-    builder: (ctx) => SafeArea(
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          ListTile(
-            key: const Key('optical_disc_picker_folder'),
-            leading: const Icon(Icons.folder_special_rounded),
-            title: Text(
-              isZh
-                  ? '打开光盘文件夹（BDMV / VIDEO_TS）'
-                  : 'Open Disc Folder (BDMV / VIDEO_TS)',
+    builder: (ctx) {
+      final l10n = AppLocalizations.of(ctx);
+      return SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(
+              key: const Key('optical_disc_picker_folder'),
+              leading: const Icon(Icons.folder_special_rounded),
+              title: Text(l10n.discPickerFolderTitle),
+              subtitle: Text(l10n.discPickerFolderSubtitle),
+              onTap: () => Navigator.of(ctx).pop('folder'),
             ),
-            subtitle: Text(
-              isZh
-                  ? '支持蓝光 HDMV / BD-J 与 DVD 交互式鼠标/键盘菜单导航'
-                  : 'Supports interactive Blu-ray HDMV/BD-J & DVD menus',
+            ListTile(
+              key: const Key('optical_disc_picker_iso'),
+              leading: const Icon(Icons.album_rounded),
+              title: Text(l10n.discPickerIsoTitle),
+              subtitle: Text(l10n.discPickerIsoSubtitle),
+              onTap: () => Navigator.of(ctx).pop('iso'),
             ),
-            onTap: () => Navigator.of(ctx).pop('folder'),
-          ),
-          ListTile(
-            key: const Key('optical_disc_picker_iso'),
-            leading: const Icon(Icons.album_rounded),
-            title: Text(isZh ? '打开光盘镜像文件 (.iso)' : 'Open Disc Image (.iso)'),
-            subtitle: Text(
-              isZh
-                  ? '直接挂载 Blu-ray / DVD ISO 原盘菜单'
-                  : 'Launch Blu-ray / DVD ISO interactive menu directly',
-            ),
-            onTap: () => Navigator.of(ctx).pop('iso'),
-          ),
-        ],
-      ),
-    ),
+          ],
+        ),
+      );
+    },
   );
   if (mode == null || !context.mounted) return false;
   if (mode == 'folder') {

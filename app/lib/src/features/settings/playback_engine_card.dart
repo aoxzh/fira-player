@@ -6,9 +6,9 @@ import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../l10n/generated/app_localizations.dart';
 import '../../theme/theme.dart';
 import '../player/player_engine.dart';
-import '../player/player_settings_sheet.dart';
 import 'settings_card_primitives.dart';
 
 /// 播放引擎与画质设置卡片（持久化至 SQLite `setting` 表，实时生效）。
@@ -34,7 +34,7 @@ class _PlaybackEngineSettingsCardState
 
   @override
   Widget build(BuildContext context) {
-    final isZh = Localizations.localeOf(context).languageCode.startsWith('zh');
+    final l10n = AppLocalizations.of(context);
     final colors = context.firaColors;
     final settings = ref.watch(playerEngineSettingsProvider);
     final notifier = ref.read(playerEngineSettingsProvider.notifier);
@@ -50,17 +50,13 @@ class _PlaybackEngineSettingsCardState
           SettingsCardHeader(
             icon: Icons.high_quality_rounded,
             tint: colors.cinemaCyan,
-            title: isZh
-                ? '视频引擎 · 4K HDR 与硬解调优'
-                : 'Video Engine · 4K HDR & Hardware Decode',
-            subtitle: isZh
-                ? '基于开源 libmpv + FFmpeg + libplacebo + libass，支持 4K 10bit HEVC/AV1 硬解、HDR10/HLG/杜比视界色域映射、16 MiB 代理预读与完整 ASS 特效字幕。'
-                : 'Powered by open-source libmpv + FFmpeg + libplacebo + libass for 4K 10-bit HEVC/AV1 HW decode, HDR10/HLG/Dolby Vision tone mapping, and native ASS subtitles.',
+            title: l10n.engineCardTitle,
+            subtitle: l10n.engineCardSubtitle,
           ),
           const SizedBox(height: FiraSpacing.md),
 
             Text(
-              isZh ? '硬件解码模式' : 'Hardware Decoding',
+              l10n.engineHwdecLabel,
               style: Theme.of(context).textTheme.labelMedium?.copyWith(
                 color: colors.onSurfaceVariant,
                 fontWeight: FontWeight.w600,
@@ -73,7 +69,7 @@ class _PlaybackEngineSettingsCardState
               children: [
                 for (final mode in FiraHwdecMode.values)
                   ChoiceChip(
-                    label: Text(hwdecLabel(mode, isZh)),
+                    label: Text(_hwdecLabel(mode, l10n)),
                     selected: settings.hwdecMode == mode,
                     onSelected: (_) =>
                         notifier.update(settings.copyWith(hwdecMode: mode)),
@@ -83,7 +79,7 @@ class _PlaybackEngineSettingsCardState
             const SizedBox(height: FiraSpacing.md),
 
             Text(
-              isZh ? '流畅度与渲染档位' : 'Smoothness & Render Profile',
+              l10n.engineRenderProfileLabel,
               style: Theme.of(context).textTheme.labelMedium?.copyWith(
                 color: colors.onSurfaceVariant,
                 fontWeight: FontWeight.w600,
@@ -96,7 +92,7 @@ class _PlaybackEngineSettingsCardState
               children: [
                 for (final profile in FiraRenderProfile.values)
                   ChoiceChip(
-                    label: Text(renderProfileLabel(profile, isZh)),
+                    label: Text(_renderProfileLabel(profile, l10n)),
                     selected: settings.renderProfile == profile,
                     onSelected: (_) => notifier.update(
                       settings.copyWith(renderProfile: profile),
@@ -107,9 +103,7 @@ class _PlaybackEngineSettingsCardState
             if (!kIsWeb && Platform.isAndroid) ...[
               const SizedBox(height: FiraSpacing.md),
               Text(
-                isZh
-                    ? 'Android 渲染后端（骁龙旗舰推荐自动 / gpu-next）'
-                    : 'Android Video Renderer (gpu-next recommended)',
+                l10n.engineAndroidRendererLabel,
                 style: Theme.of(context).textTheme.labelMedium?.copyWith(
                   color: colors.onSurfaceVariant,
                   fontWeight: FontWeight.w600,
@@ -122,7 +116,7 @@ class _PlaybackEngineSettingsCardState
                 children: [
                   for (final renderer in FiraAndroidVideoRenderer.values)
                     ChoiceChip(
-                      label: Text(androidRendererLabel(renderer, isZh)),
+                      label: Text(_androidRendererLabel(renderer, l10n)),
                       selected: settings.androidVideoRenderer == renderer,
                       onSelected: (_) => notifier.update(
                         settings.copyWith(androidVideoRenderer: renderer),
@@ -134,7 +128,7 @@ class _PlaybackEngineSettingsCardState
             const SizedBox(height: FiraSpacing.md),
 
             Text(
-              isZh ? 'HDR / 杜比视界 色调映射' : 'HDR Tone Mapping',
+              l10n.engineHdrToneMappingLabel,
               style: Theme.of(context).textTheme.labelMedium?.copyWith(
                 color: colors.onSurfaceVariant,
                 fontWeight: FontWeight.w600,
@@ -147,7 +141,7 @@ class _PlaybackEngineSettingsCardState
               children: [
                 for (final tm in FiraHdrToneMapping.values)
                   ChoiceChip(
-                    label: Text(hdrToneMappingLabel(tm, isZh)),
+                    label: Text(_hdrToneMappingLabel(tm, l10n)),
                     selected: settings.hdrToneMapping == tm,
                     onSelected: (_) => notifier.update(
                       settings.copyWith(hdrToneMapping: tm),
@@ -158,9 +152,7 @@ class _PlaybackEngineSettingsCardState
             const SizedBox(height: FiraSpacing.md),
 
             Text(
-              isZh
-                  ? 'HDR→SDR 亮度预设（改善普通显示器发灰偏暗）'
-                  : 'HDR→SDR Brightness Preset',
+              l10n.engineHdrBrightnessLabel,
               style: Theme.of(context).textTheme.labelMedium?.copyWith(
                 color: colors.onSurfaceVariant,
                 fontWeight: FontWeight.w600,
@@ -173,7 +165,7 @@ class _PlaybackEngineSettingsCardState
               children: [
                 for (final preset in FiraHdrBrightnessPreset.values)
                   ChoiceChip(
-                    label: Text(hdrBrightnessLabel(preset, isZh)),
+                    label: Text(_hdrBrightnessLabel(preset, l10n)),
                     selected: settings.hdrBrightnessPreset == preset,
                     onSelected: (_) => notifier.update(
                       settings.copyWith(hdrBrightnessPreset: preset),
@@ -184,7 +176,7 @@ class _PlaybackEngineSettingsCardState
             const SizedBox(height: FiraSpacing.md),
 
             Text(
-              isZh ? '解封装缓冲上限（推荐 4K 设为 150 MB）' : 'Demuxer Cache Size',
+              l10n.engineDemuxerCacheLabel,
               style: Theme.of(context).textTheme.labelMedium?.copyWith(
                 color: colors.onSurfaceVariant,
                 fontWeight: FontWeight.w600,
@@ -208,24 +200,14 @@ class _PlaybackEngineSettingsCardState
 
             SwitchListTile(
               contentPadding: EdgeInsets.zero,
-              title: Text(
-                isZh
-                    ? '原生 libass 特效字幕与内嵌字体渲染'
-                    : 'Native libass ASS/SSA & embedded fonts',
-              ),
-              subtitle: Text(
-                isZh
-                    ? '桌面端 GPU 原生渲染复杂番剧 ASS 屏幕字、卡拉 OK 特效与 MKV 内嵌字体'
-                    : 'Render complex ASS/SSA animations and embedded MKV fonts natively via libass',
-              ),
+              title: Text(l10n.engineLibassTitle),
+              subtitle: Text(l10n.engineLibassSubtitle),
               value: settings.enableLibass,
               onChanged: (v) =>
                   notifier.update(settings.copyWith(enableLibass: v)),
             ),
             Text(
-              isZh
-                  ? 'HDMI / SPDIF 源码音频直通（含 Atmos / DTS:X / TrueHD）'
-                  : 'HDMI / SPDIF Audio Passthrough',
+              l10n.enginePassthroughLabel,
               style: Theme.of(context).textTheme.labelMedium?.copyWith(
                 color: colors.onSurfaceVariant,
                 fontWeight: FontWeight.w600,
@@ -238,7 +220,7 @@ class _PlaybackEngineSettingsCardState
               children: [
                 for (final mode in FiraAudioPassthroughMode.values)
                   ChoiceChip(
-                    label: Text(audioPassthroughLabel(mode, isZh)),
+                    label: Text(_audioPassthroughLabel(mode, l10n)),
                     selected: settings.effectiveAudioPassthroughMode == mode,
                     onSelected: (_) => notifier.update(
                       settings.copyWith(audioPassthroughMode: mode),
@@ -249,32 +231,22 @@ class _PlaybackEngineSettingsCardState
             const SizedBox(height: FiraSpacing.xs),
             SwitchListTile(
               contentPadding: EdgeInsets.zero,
-              title: Text(isZh ? '去色带滤镜 (Deband)' : 'Deband Filter'),
-              subtitle: Text(
-                isZh
-                    ? '平滑低码率番剧暗部色阶断层（轻度增加 GPU 负载）'
-                    : 'Smooth color banding in dark scenes',
-              ),
+              title: Text(l10n.engineDebandTitle),
+              subtitle: Text(l10n.engineDebandSubtitle),
               value: settings.deband,
               onChanged: (v) => notifier.update(settings.copyWith(deband: v)),
             ),
             SwitchListTile(
               contentPadding: EdgeInsets.zero,
-              title: Text(
-                isZh ? '音频响度均衡 (Loudnorm)' : 'Audio Loudnorm (EBU R128)',
-              ),
-              subtitle: Text(
-                isZh
-                    ? '自动平衡不同片源音量差异，防止爆炸声过响或人声过小'
-                    : 'Normalize perceived loudness across movies and episodes',
-              ),
+              title: Text(l10n.engineLoudnormTitle),
+              subtitle: Text(l10n.engineLoudnormSubtitle),
               value: settings.audioLoudnorm,
               onChanged: (v) =>
                   notifier.update(settings.copyWith(audioLoudnorm: v)),
             ),
             const SizedBox(height: FiraSpacing.sm),
             Text(
-              isZh ? '去隔行扫描 (Deinterlace)' : 'Deinterlace',
+              l10n.engineDeinterlaceLabel,
               style: Theme.of(context).textTheme.labelMedium?.copyWith(
                 color: colors.onSurfaceVariant,
                 fontWeight: FontWeight.w600,
@@ -287,7 +259,7 @@ class _PlaybackEngineSettingsCardState
               children: [
                 for (final mode in FiraDeinterlaceMode.values)
                   ChoiceChip(
-                    label: Text(deinterlaceLabel(mode, isZh)),
+                    label: Text(_deinterlaceLabel(mode, l10n)),
                     selected: settings.deinterlaceMode == mode,
                     onSelected: (_) => notifier.update(
                       settings.copyWith(deinterlaceMode: mode),
@@ -297,9 +269,7 @@ class _PlaybackEngineSettingsCardState
             ),
             const SizedBox(height: FiraSpacing.md),
             Text(
-              isZh
-                  ? '自定义 mpv.conf 原始参数（每行一条 key=value）'
-                  : 'Custom mpv.conf overrides (one key=value per line)',
+              l10n.engineCustomMpvLabel,
               style: Theme.of(context).textTheme.labelMedium?.copyWith(
                 color: colors.onSurfaceVariant,
                 fontWeight: FontWeight.w600,
@@ -313,9 +283,9 @@ class _PlaybackEngineSettingsCardState
               maxLines: 4,
               minLines: 2,
               style: const TextStyle(fontFamily: 'monospace', fontSize: 12.5),
-              decoration: InputDecoration(
+              decoration: const InputDecoration(
                 hintText: '# e.g.\nsub-auto=all\naudio-channels=stereo',
-                border: const OutlineInputBorder(),
+                border: OutlineInputBorder(),
                 isDense: true,
               ),
             ),
@@ -333,20 +303,85 @@ class _PlaybackEngineSettingsCardState
                   );
                   ScaffoldMessenger.maybeOf(context)?.showSnackBar(
                     SnackBar(
-                      content: Text(
-                        isZh
-                            ? '已保存自定义 mpv.conf（有效项 ${parsed.length} 条）'
-                            : 'Saved custom mpv.conf (${parsed.length} valid entries)',
-                      ),
+                      content: Text(l10n.engineCustomMpvSaved(parsed.length)),
                     ),
                   );
                 },
                 icon: const Icon(Icons.save_outlined, size: 16),
-                label: Text(isZh ? '应用 mpv.conf' : 'Apply mpv.conf'),
+                label: Text(l10n.engineCustomMpvApplyBtn),
               ),
             ),
           ],
         ),
       );
   }
+
+  static String _hwdecLabel(FiraHwdecMode mode, AppLocalizations l10n) =>
+      switch (mode) {
+        FiraHwdecMode.auto => l10n.engineHwdecAuto,
+        FiraHwdecMode.gpuCopy => l10n.engineHwdecGpuCopy,
+        FiraHwdecMode.gpuDirect => l10n.engineHwdecGpuDirect,
+        FiraHwdecMode.software => l10n.engineHwdecSoftware,
+      };
+
+  static String _renderProfileLabel(
+    FiraRenderProfile profile,
+    AppLocalizations l10n,
+  ) => switch (profile) {
+    FiraRenderProfile.smooth => l10n.engineRenderSmooth,
+    FiraRenderProfile.balanced => l10n.engineRenderBalanced,
+    FiraRenderProfile.cinema => l10n.engineRenderCinema,
+  };
+
+  static String _androidRendererLabel(
+    FiraAndroidVideoRenderer renderer,
+    AppLocalizations l10n,
+  ) => switch (renderer) {
+    FiraAndroidVideoRenderer.auto => l10n.engineAndroidRendererAuto,
+    FiraAndroidVideoRenderer.gpuNext => 'gpu-next (Vulkan)',
+    FiraAndroidVideoRenderer.gpu => 'gpu (OpenGL)',
+    FiraAndroidVideoRenderer.mediacodecEmbed =>
+      l10n.engineAndroidRendererMediacodec,
+  };
+
+  static String _hdrToneMappingLabel(
+    FiraHdrToneMapping tm,
+    AppLocalizations l10n,
+  ) => switch (tm) {
+    FiraHdrToneMapping.bt2446a => 'BT.2446A',
+    FiraHdrToneMapping.spline => 'Spline',
+    FiraHdrToneMapping.hable => 'Hable',
+    FiraHdrToneMapping.reinhard => 'Reinhard',
+    FiraHdrToneMapping.mobius => 'Mobius',
+    FiraHdrToneMapping.passthrough => l10n.engineHdrPassthrough,
+  };
+
+  static String _hdrBrightnessLabel(
+    FiraHdrBrightnessPreset p,
+    AppLocalizations l10n,
+  ) => switch (p) {
+    FiraHdrBrightnessPreset.natural => l10n.engineHdrBrightNatural,
+    FiraHdrBrightnessPreset.bright => l10n.engineHdrBrightBright,
+    FiraHdrBrightnessPreset.vivid => l10n.engineHdrBrightVivid,
+    FiraHdrBrightnessPreset.raw => l10n.engineHdrBrightRaw,
+  };
+
+  static String _audioPassthroughLabel(
+    FiraAudioPassthroughMode m,
+    AppLocalizations l10n,
+  ) => switch (m) {
+    FiraAudioPassthroughMode.off => l10n.enginePassthroughOff,
+    FiraAudioPassthroughMode.all => l10n.enginePassthroughAll,
+    FiraAudioPassthroughMode.dolbyOnly => l10n.enginePassthroughDolby,
+    FiraAudioPassthroughMode.dtsOnly => l10n.enginePassthroughDts,
+  };
+
+  static String _deinterlaceLabel(
+    FiraDeinterlaceMode mode,
+    AppLocalizations l10n,
+  ) => switch (mode) {
+    FiraDeinterlaceMode.no => l10n.engineDeinterlaceOff,
+    FiraDeinterlaceMode.auto => l10n.engineDeinterlaceAuto,
+    FiraDeinterlaceMode.yes => l10n.engineDeinterlaceOn,
+  };
 }

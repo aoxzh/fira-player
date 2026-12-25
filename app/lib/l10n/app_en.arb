@@ -106,8 +106,7 @@
   "syncStatsPulled": "Pulled",
   "syncStatsApplied": "Applied",
   "syncLastError": "Last error",
-  "syncReportDone": "Sync complete"
-,
+  "syncReportDone": "Sync complete",
   "castTitle": "Cast to device",
   "castSearching": "Searching for Chromecast & DLNA devices…",
   "castNoDevices": "No Chromecast or DLNA devices found",
@@ -163,8 +162,7 @@
   "connectVolume": "Volume",
   "connectSeekLabel": "Seek",
   "connectOpenRemote": "Remote",
-  "connectDevicesChanged": "Device list updated"
-,
+  "connectDevicesChanged": "Device list updated",
   "castFiraDevices": "Fira devices (Play on another screen)",
   "castPlayingOnFira": "Sent to",
   "castActionLabel": "Cast",
@@ -175,8 +173,7 @@
   "networkHomeSsids": "Home Wi-Fi SSIDs",
   "networkHomeSsidsHint": "Comma-separated (e.g. Home5G, Home2.4G)",
   "networkScanLan": "Scan LAN NAS",
-  "networkScanNone": "No LAN NAS found yet"
-,
+  "networkScanNone": "No LAN NAS found yet",
   "healthTitle": "Library Health",
   "healthDuplicates": "Duplicates",
   "healthMissingPosters": "Missing posters",
@@ -189,8 +186,7 @@
   "healthDeleteConfirmBody": "This permanently deletes the file from your disk or NAS share.",
   "healthPruneMissing": "Clean up missing",
   "healthAllGood": "Everything looks clean!",
-  "healthEnrichItem": "Enrich"
-,
+  "healthEnrichItem": "Enrich",
   "collectionsTitle": "Lists & Collections",
   "collectionsNewManual": "New list",
   "collectionsNewSmart": "New smart list",
@@ -208,15 +204,13 @@
   "collectionsRuleRecentDays": "Added in last 7 days",
   "collectionsPreset4kUnwatched": "Unwatched 4K HDR",
   "collectionsPresetTopRated": "Top Rated 8.0+",
-  "collectionsPresetRecent": "Recently Added"
-,
+  "collectionsPresetRecent": "Recently Added",
   "dlnaReceiverTitle": "Local DLNA Receiver",
   "dlnaReceiverNote": "Advertise this device as a UPnP / DLNA MediaRenderer so phones and third-party apps can cast videos directly to Fira Player.",
   "dlnaReceiverEnable": "Enable DLNA MediaRenderer",
   "dlnaReceiverNameLabel": "Broadcast device name",
   "dlnaReceiverRunningOn": "Listening on port",
-  "dlnaReceiverStopped": "Stopped"
-,
+  "dlnaReceiverStopped": "Stopped",
   "offlineTitle": "Offline Downloads",
   "offlineEmpty": "No offline downloads yet",
   "offlineDownload": "Download",
@@ -228,8 +222,7 @@
   "offlineQuota": "Storage quota",
   "offlineUnlimited": "Unlimited",
   "offlineUsed": "Offline cache used",
-  "offlineRemove": "Delete cache"
-,
+  "offlineRemove": "Delete cache",
   "statsTitle": "Viewing Stats",
   "statsWatchTime": "Watch time",
   "statsMovies": "Movies",
@@ -256,8 +249,7 @@
   "trayEnable": "Show system tray icon",
   "trayCloseToTray": "Minimize to tray on window close",
   "trayShowWindow": "Show Fira Player",
-  "trayQuit": "Quit Fira Player"
-,
+  "trayQuit": "Quit Fira Player",
   "pluginsTitle": "Plugins & Rules",
   "pluginsNote": "Sandboxed declarative JSON rules (API 1.3), QuickJS, and wasmi WASM plugins with domain allowlists and Ed25519 signature verification. Zero copyrighted third-party rules are bundled.",
   "pluginsEmpty": "No plugins or rules installed yet",
@@ -498,5 +490,588 @@
   "updaterReadOnlyFallbackHint": "Install folder is read-only — please download and install manually from GitHub.",
   "updaterMacOsVolumeFallbackHint": "Running from a read-only disk image — move Fira Player to Applications to enable in-app updates.",
   "updaterAssetMissingFallbackHint": "No direct self-update package for this platform in this release — open GitHub Releases to download.",
-  "updaterViewReleasePage": "Release Page"
+  "updaterViewReleasePage": "Release Page",
+  "commonSave": "Save",
+  "commonClear": "Clear",
+  "commonCopy": "Copy",
+  "syncOpenWebDashboard": "Open fira-node Web Dashboard",
+  "syncOpenWebDashboardFailed": "Could not open browser. Dashboard URL copied: {url}",
+  "@syncOpenWebDashboardFailed": {
+    "placeholders": {
+      "url": {
+        "type": "String"
+      }
+    }
+  },
+  "aboutDiagnosticsEmpty": "No diagnostic log entries recorded yet.",
+  "aboutDiagnosticsTitle": "Runtime Diagnostics",
+  "aboutDiagnosticsCopied": "Diagnostics copied",
+  "aboutLicenseFiraDesc": "Application shell, UI, media library, and Rust core crates.",
+  "aboutLicenseMpvDesc": "Dynamically linked LGPL builds (-Dgpl=false / --disable-gpl) powering 4K HDR, HW decode, and Blu-ray HDMV/BD-J menus.",
+  "aboutLicenseLibassDesc": "Native ASS/SSA styled subtitle and embedded font renderer.",
+  "aboutLicenseOpenJdkDesc": "Minimal jlink JRE isolated inside bdj/jre/ with unmodified legal/ notices, dynamically loaded only by LGPL libbluray for BD-J menus.",
+  "aboutLicenseDepsDesc": "Permissive dependencies audited via cargo-deny (axum, tokio, rusqlite, rquickjs, wasmi, Anime4K GLSL shaders).",
+  "aboutLicensesTitle": "Open Source & Third-Party Licenses",
+  "aboutLicensesIntro": "Fira Player maintains strict open-source license boundaries with zero GPL static dependencies.",
+  "aboutLicensesFullPackages": "Full Package Licenses",
+  "aboutBrandIconsTitle": "App Icon Editions (3)",
+  "aboutIconClassicName": "Classic Flame",
+  "aboutIconClassicDesc": "Primary mark: flaming lion emblem in Obsidian cinema contrast.",
+  "aboutIconReadyName": "Ready to Play",
+  "aboutIconReadyDesc": "Alternate icon: poised for instant cinema playback.",
+  "aboutIconAudioName": "Cinema Audio",
+  "aboutIconAudioDesc": "Alternate icon: celebrating lossless passthrough & spatial audio.",
+  "aboutMascotGalleryTitle": "8-Pose Flame Lion Mascot",
+  "aboutMascotHappyName": "Happy",
+  "aboutMascotHappyNote": "Warm welcome & adding your first media source.",
+  "aboutMascotRoaringName": "Roaring",
+  "aboutMascotRoaringNote": "4K HDR hardware acceleration & peak cinema hype.",
+  "aboutMascotFlyingName": "Flying",
+  "aboutMascotFlyingNote": "Scanning folders, scraping artwork & loading streams.",
+  "aboutMascotThinkingName": "Thinking",
+  "aboutMascotThinkingNote": "Empty search results & metadata review guidance.",
+  "aboutMascotSleepingName": "Sleeping",
+  "aboutMascotSleepingNote": "Sleep timer & quiet idle library states.",
+  "aboutMascotShockedName": "Shocked",
+  "aboutMascotShockedNote": "Network interruption or playback error alert.",
+  "aboutMascotCheeringName": "Cheering",
+  "aboutMascotCheeringNote": "Scan complete, favorites & viewing milestones.",
+  "aboutMascotSadName": "Sad",
+  "aboutMascotSadNote": "Empty library or unreachable offline file.",
+  "aboutBrandTitle": "Fira Player · 焰狮影院",
+  "aboutOpenedLogFolder": "Opened log folder: {path}",
+  "@aboutOpenedLogFolder": {
+    "placeholders": {
+      "path": {
+        "type": "String"
+      }
+    }
+  },
+  "aboutLogFolderPath": "Log folder: {path}",
+  "@aboutLogFolderPath": {
+    "placeholders": {
+      "path": {
+        "type": "String"
+      }
+    }
+  },
+  "aboutUnavailable": "unavailable",
+  "aboutExportedDiagnostics": "Exported diagnostics: {path}",
+  "@aboutExportedDiagnostics": {
+    "placeholders": {
+      "path": {
+        "type": "String"
+      }
+    }
+  },
+  "aboutExportDiagnosticsFailed": "Failed to export diagnostics",
+  "aboutSectionSoftwareUpdates": "SOFTWARE UPDATES",
+  "aboutSectionDiagnostics": "DIAGNOSTICS & LOGS",
+  "aboutViewLogsTitle": "View Diagnostic Logs",
+  "aboutViewLogsSubtitleProxy": "Inspect recent runtime logs · Proxy 127.0.0.1:{port}",
+  "@aboutViewLogsSubtitleProxy": {
+    "placeholders": {
+      "port": {
+        "type": "int"
+      }
+    }
+  },
+  "aboutViewLogsSubtitleDefault": "Inspect recent fira-app.log and fira-core.log output",
+  "aboutOpenLogsTitle": "Open Log Folder",
+  "aboutOpenLogsSubtitle": "Reveal local log directory in file manager",
+  "aboutExportLogsTitle": "Export Diagnostics",
+  "aboutExportLogsSubtitle": "Bundle environment info and recent logs for troubleshooting",
+  "aboutSectionBrandLegal": "BRAND & LEGAL",
+  "aboutBrandGalleryTitle": "Brand Icons & Mascot Gallery",
+  "aboutBrandGallerySubtitle": "Preview 3 app icon styles & 8 Flame Lion mascot moods",
+  "aboutBrandGalleryBadge": "3 ICONS · 8 POSES",
+  "aboutLicensesSubtitle": "MPL-2.0 · LGPLv2.1+ libmpv · Isolated BD-J OpenJDK 21 LTS",
+  "aboutSectionProjectLinks": "PROJECT LINKS",
+  "aboutLinkGithubRepo": "GitHub Repo",
+  "aboutLinkReleaseNotes": "Release Notes",
+  "aboutLinkReportIssue": "Report Issue",
+  "aboutFooterCaption": "Fira Player v{version} · Licensed under MPL-2.0 · Powered by Flutter, Rust & LGPL libmpv",
+  "@aboutFooterCaption": {
+    "placeholders": {
+      "version": {
+        "type": "String"
+      }
+    }
+  },
+  "aboutUpdateInstalledHint": "Installed v{version} · Check GitHub Releases",
+  "@aboutUpdateInstalledHint": {
+    "placeholders": {
+      "version": {
+        "type": "String"
+      }
+    }
+  },
+  "aboutUpdatePillChecking": "CHECKING",
+  "aboutUpdatePillUpToDate": "UP TO DATE",
+  "aboutUpdatePillRetry": "RETRY",
+  "blurayBdjPrepSetup": "Preparing BD-J runtime setup…",
+  "blurayBdjDialogTitle": "Enable Full BD-J Blu-ray Menu",
+  "blurayBdjJavaTooNewBody": "This disc uses Java BD-J menus. Java {version} was found, but Java 24+ removed SecurityManager (JEP 486) which libbluray requires.",
+  "@blurayBdjJavaTooNewBody": {
+    "placeholders": {
+      "version": {
+        "type": "String"
+      }
+    }
+  },
+  "blurayBdjSetupBody": "This disc uses Java BD-J interactive menus. Install the official Eclipse Temurin JRE 21 LTS + LGPL libbluray-j2se runtime in one click to boot the full disc menu.",
+  "blurayBdjSkipMenu": "Skip Menu (Play Feature)",
+  "blurayBdjTryAnyway": "Try Menu Anyway",
+  "blurayBdjInstallBtn": "1-Click Install BD-J Runtime",
+  "blurayPrepInstall": "Preparing…",
+  "blurayCardTitle": "Full Blu-ray Disc Menu · HDMV & BD-J",
+  "blurayCardSubtitle": "Boot straight into the native Blu-ray disc menu (HDMV & BD-J animated backgrounds, chapters, audio/subtitles, extras) for BDMV folders and .iso images.",
+  "blurayRecheckTooltip": "Re-check Runtime",
+  "blurayAndroidReadyNotice": "Android Full Blu-ray Menu (HDMV & BD-J) ready: Android ARM64 JRE and libbluray-j2se detected.",
+  "blurayAndroidPendingNotice": "Android BD-J runtime pending: Android ARM64 JRE (libjvm.so) or libbluray-enabled libmpv.so not detected yet. Point to a local Android JRE / BD-J JAR directory below, or play with Fira's native BDMV Title, Chapter & Extras menu.",
+  "blurayJavaTooNewWarning": "Java {version} detected (incompatible with BD-J due to JEP 486). Click below to install Temurin JRE 21 LTS.",
+  "@blurayJavaTooNewWarning": {
+    "placeholders": {
+      "version": {
+        "type": "String"
+      }
+    }
+  },
+  "blurayAlwaysBootMenuTitle": "Always Boot into Full Interactive Disc Menu",
+  "blurayAlwaysBootMenuSubtitle": "When off, skips menus and directly plays the main feature",
+  "blurayBypassUoTitle": "Bypass Disc User-Operation Restrictions",
+  "blurayBypassUoSubtitle": "Allows skipping studio warnings and opening Top/Popup menus freely",
+  "blurayRegionCodeLabel": "Blu-ray Region Code",
+  "blurayRegionA": "Region A",
+  "blurayRegionB": "Region B",
+  "blurayRegionC": "Region C",
+  "blurayRegionAuto": "Auto",
+  "blurayVerifyRuntimeBtn": "Verify BD-J Runtime",
+  "blurayInstallRuntimeBtn": "1-Click Install BD-J (JRE 21 + JAR)",
+  "blurayPickJavaEmpty": "Custom JRE 8–21 Path",
+  "blurayPickJavaSet": "Custom JRE Set",
+  "blurayPickJarEmpty": "Custom BD-J JAR",
+  "blurayPickJarSet": "Custom JAR Set",
+  "blurayPickKeydbEmpty": "AACS KEYDB.cfg (Optional)",
+  "blurayPickKeydbSet": "KEYDB.cfg Set",
+  "blurayJavaBundled": "Built-in JRE {major}",
+  "@blurayJavaBundled": {
+    "placeholders": {
+      "major": {
+        "type": "int"
+      }
+    }
+  },
+  "blurayJavaDownloaded": "Downloaded JRE {major}",
+  "@blurayJavaDownloaded": {
+    "placeholders": {
+      "major": {
+        "type": "int"
+      }
+    }
+  },
+  "blurayJavaCustom": "Custom JRE {major}",
+  "@blurayJavaCustom": {
+    "placeholders": {
+      "major": {
+        "type": "int"
+      }
+    }
+  },
+  "blurayJavaSystem": "System JRE {major}",
+  "@blurayJavaSystem": {
+    "placeholders": {
+      "major": {
+        "type": "int"
+      }
+    }
+  },
+  "blurayJavaIncompatibleBadge": "Java {version} Incompatible",
+  "@blurayJavaIncompatibleBadge": {
+    "placeholders": {
+      "version": {
+        "type": "String"
+      }
+    }
+  },
+  "blurayJavaAndroidPendingBadge": "Android ARM64 JRE Pending",
+  "blurayJavaMissingBadge": "No JRE 8–21",
+  "blurayJavaUnsupportedBadge": "BD-J Unsupported",
+  "blurayJarBuiltInPrefix": "Built-in BD-J JAR ",
+  "blurayJarMissingBadge": "Missing BD-J JAR",
+  "blurayLibblurayReadyBadge": "libbluray HDMV/ISO Ready",
+  "blurayAndroidFallbackBadge": "Native BDMV Fallback (Android libbluray pending)",
+  "blurayLibmpvNoLibblurayBadge": "libmpv lacks libbluray",
+  "integrationsCredentialCleared": "Credential cleared",
+  "integrationsSavedToKeychain": "Saved securely to keychain",
+  "integrationsDandanplayBothRequired": "Both App ID and App Secret are required",
+  "integrationsDandanplayCleared": "DanDanPlay credentials cleared",
+  "integrationsCardTitle": "Subtitles, Danmaku & AI Translator Keys",
+  "integrationsCardSubtitle": "Optional OS-keychain credentials for OpenSubtitles search, DanDanPlay hash matching, and AI bilingual subtitle translation.",
+  "integrationsOpensubtitlesSubtitle": "Online 64-bit hash & title subtitle search (ENR-05)",
+  "integrationsConfigureBtn": "Configure",
+  "integrationsDandanplayTitle": "DanDanPlay Credentials",
+  "integrationsDandanplaySubtitle": "Hash-based danmaku auto-matching (ENR-07)",
+  "integrationsAiTranslatorTitle": "AI Translator API Key",
+  "integrationsAiTranslatorDialogTitle": "AI Translator API Key",
+  "integrationsAiTranslatorSubtitle": "Bilingual ASS/SRT/VTT translation with SQLite cache (ENR-06)",
+  "integrationsKeychainNote": "Stored encrypted in the OS keychain and never persisted in plaintext.",
+  "integrationsDandanplayPartialError": "Please provide both App ID and App Secret, or use Clear to remove.",
+  "integrationsDandanplayEmptyError": "Enter both App ID and App Secret.",
+  "integrationsDandanplayDialogTitle": "DanDanPlay Credentials",
+  "integrationsDandanplayDialogNote": "Enables hash-based danmaku auto-matching (stored in OS keychain).",
+  "engineCardTitle": "Video Engine · 4K HDR & Hardware Decode",
+  "engineCardSubtitle": "Powered by open-source libmpv + FFmpeg + libplacebo + libass for 4K 10-bit HEVC/AV1 HW decode, HDR10/HLG/Dolby Vision tone mapping, and native ASS subtitles.",
+  "engineHwdecLabel": "Hardware Decoding",
+  "engineHwdecAuto": "Auto HW (Safe)",
+  "engineHwdecGpuCopy": "GPU Copy",
+  "engineHwdecGpuDirect": "GPU Direct",
+  "engineHwdecSoftware": "Software (CPU)",
+  "engineRenderProfileLabel": "Smoothness & Render Profile",
+  "engineRenderSmooth": "Smooth (4K60)",
+  "engineRenderBalanced": "Balanced",
+  "engineRenderCinema": "Cinema HDR",
+  "engineAndroidRendererLabel": "Android Video Renderer (gpu-next recommended)",
+  "engineAndroidRendererAuto": "Auto (Recommended)",
+  "engineAndroidRendererMediacodec": "mediacodec_embed",
+  "engineHdrToneMappingLabel": "HDR Tone Mapping",
+  "engineHdrPassthrough": "HDR Passthrough",
+  "engineHdrBrightnessLabel": "HDR→SDR Brightness Preset",
+  "engineHdrBrightNatural": "Natural",
+  "engineHdrBrightBright": "Bright",
+  "engineHdrBrightVivid": "Vivid",
+  "engineHdrBrightRaw": "Raw Clip",
+  "engineDemuxerCacheLabel": "Demuxer Cache Size",
+  "engineLibassTitle": "Native libass ASS/SSA & embedded fonts",
+  "engineLibassSubtitle": "Render complex ASS/SSA animations and embedded MKV fonts natively via libass",
+  "enginePassthroughLabel": "HDMI / SPDIF Audio Passthrough",
+  "enginePassthroughOff": "Off (PCM)",
+  "enginePassthroughAll": "All Bitstream",
+  "enginePassthroughDolby": "Dolby Only",
+  "enginePassthroughDts": "DTS Only",
+  "engineDebandTitle": "Deband Filter",
+  "engineDebandSubtitle": "Smooth color banding in dark scenes",
+  "engineLoudnormTitle": "Audio Loudnorm (EBU R128)",
+  "engineLoudnormSubtitle": "Normalize perceived loudness across movies and episodes",
+  "engineDeinterlaceLabel": "Deinterlace",
+  "engineDeinterlaceOff": "Off",
+  "engineDeinterlaceAuto": "Auto",
+  "engineDeinterlaceOn": "On",
+  "engineCustomMpvLabel": "Custom mpv.conf overrides (one key=value per line)",
+  "engineCustomMpvSaved": "Saved custom mpv.conf ({count} valid entries)",
+  "@engineCustomMpvSaved": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "engineCustomMpvApplyBtn": "Apply mpv.conf",
+  "scrobblerTraktDeviceHint": "Open the verification URL, enter the code above, then tap Verify.",
+  "scrobblerTraktAuthSuccessDetail": "Trakt authorized and token stored securely in keychain.",
+  "scrobblerTraktAuthSuccessSnack": "Trakt authorized",
+  "scrobblerTraktAuthFailed": "Authorization {status}. Please request a new code.",
+  "@scrobblerTraktAuthFailed": {
+    "placeholders": {
+      "status": {
+        "type": "String"
+      }
+    }
+  },
+  "scrobblerTraktAuthWaiting": "Waiting for approval ({status}). Tap Verify once approved.",
+  "@scrobblerTraktAuthWaiting": {
+    "placeholders": {
+      "status": {
+        "type": "String"
+      }
+    }
+  },
+  "scrobblerOauthLinkedBadge": "OAUTH LINKED",
+  "scrobblerCopyDeviceCodeTooltip": "Copy code",
+  "scrobblerVerifyAuthBtn": "Verify Authorization",
+  "scrobblerClearSimklBtn": "Clear Simkl",
+  "scrobblerTraktDeviceAuthBtn": "Trakt Device Code Auth",
+  "settingsSecretKeychainNote": "Stored encrypted in the OS keychain and never echoed back.",
+  "settingsCatAppearance": "Appearance & TV",
+  "settingsCatLibrary": "Library & Sources",
+  "settingsCatSync": "Sync & Scrobbler",
+  "settingsCatPlayback": "Playback & Engine",
+  "settingsCatAbout": "Updates & About",
+  "settingsMetadataTitle": "Metadata & Scraping (Zero-Key)",
+  "settingsMetadataDesc": "Works out of the box with zero API keys via Apple iTunes, TVMaze, Bangumi, AniList & IMDb. Optional TMDB key adds richer artwork.",
+  "settingsAutoEnrichToggle": "Auto-scrape metadata after scan",
+  "settingsSharedScanIndexToggle": "NAS shared scan index (.fira/index)",
+  "settingsTmdbDialogTitle": "TMDB Key (Optional Boost)",
+  "settingsTmdbConfigured": "TMDB Configured",
+  "settingsTmdbKeyBtn": "TMDB Key",
+  "settingsBangumiDialogTitle": "Bangumi Token (Optional)",
+  "settingsBangumiConfigured": "Bangumi Configured",
+  "settingsBangumiTokenBtn": "Bangumi Token",
+  "settingsReviewQueueBtn": "Review Queue ({count})",
+  "@settingsReviewQueueBtn": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "settingsLibraryHealthSubtitle": "Inspect duplicate versions, missing posters, unmatched items, dead files & BDMV discs",
+  "settingsAboutSectionHeading": "About & Updates",
+  "discInvalidPathError": "Selected path is not a valid Blu-ray (BDMV), DVD (VIDEO_TS), or .iso disc",
+  "discSubtitleDvdMenu": "DVD-Video Interactive Menu",
+  "discSubtitleBlurayIsoMenu": "Blu-ray ISO Full Disc Menu",
+  "discSubtitleBlurayIsoMain": "Blu-ray ISO Main Title",
+  "discSubtitleBlurayBdjMenu": "Blu-ray Full Menu (BD-J / HDMV)",
+  "discSubtitleBlurayHdmvMenu": "Blu-ray Full Menu (HDMV)",
+  "discBlurayOpenFailed": "Blu-ray open failed: {error}",
+  "@discBlurayOpenFailed": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "discPickerFolderTitle": "Open Disc Folder (BDMV / VIDEO_TS)",
+  "discPickerFolderSubtitle": "Supports interactive Blu-ray HDMV/BD-J & DVD menus",
+  "discPickerIsoTitle": "Open Disc Image (.iso)",
+  "discPickerIsoSubtitle": "Launch Blu-ray / DVD ISO interactive menu directly",
+  "dlnaUrlRequiredError": "Enter a DLNA device description XML URL (e.g. http://192.168.1.2:8200/rootDesc.xml)",
+  "dlnaDialogTitle": "Browse DLNA / UPnP Media Server",
+  "dlnaUrlFieldLabel": "Device Description XML URL",
+  "dlnaInspectBtn": "Inspect",
+  "dlnaUpLevelTooltip": "Up one level",
+  "dlnaEmptyPrompt": "Enter a LAN DLNA / UPnP MediaServer description URL to inspect and stream media.",
+  "dlnaFolderEmpty": "This folder is empty",
+  "dlnaItemCount": "{count} items",
+  "@dlnaItemCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "localScanNoFoldersFound": "No standard local video folders found",
+  "localScanDoneSummary": "Local scan done: {folders} folder(s), +{added} / ~{updated}",
+  "@localScanDoneSummary": {
+    "placeholders": {
+      "folders": {
+        "type": "int"
+      },
+      "added": {
+        "type": "int"
+      },
+      "updated": {
+        "type": "int"
+      }
+    }
+  },
+  "localScanDialogTitle": "Auto-Scan Local Videos",
+  "localScanFolderVideoCount": "{label} ({count} videos)",
+  "@localScanFolderVideoCount": {
+    "placeholders": {
+      "label": {
+        "type": "String"
+      },
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "localScanAlreadyAdded": "Already added · {path}",
+  "@localScanAlreadyAdded": {
+    "placeholders": {
+      "path": {
+        "type": "String"
+      }
+    }
+  },
+  "localScanAddAndScanBtn": "Add & Scan ({count})",
+  "@localScanAddAndScanBtn": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "openUrlDialogTitle": "Open URL / Paste to Play",
+  "openUrlDialogDesc": "Paste any direct stream URL (MP4 / MKV / M3U8 / RTSP / RTMP) or video webpage URL for automatic stream extraction.",
+  "openUrlFieldLabel": "Media or Webpage URL",
+  "openUrlPasteTooltip": "Paste",
+  "openUrlHeadersToggle": "Optional HTTP Headers (Referer / User-Agent)",
+  "openUrlResolving": "Resolving…",
+  "openUrlPlayNow": "Play Now",
+  "networkHostRequired": "Enter server host / IP first",
+  "networkNoSharesReturned": "No shares returned",
+  "networkSharesFound": "Found {count} share(s) — tap one below",
+  "@networkSharesFound": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "networkShareRequiredBeforeBrowse": "Pick or enter a share name before browsing folders",
+  "networkAddressRequired": "Address is required",
+  "networkTestSuccess": "Connection successful!",
+  "networkServerAddressRequired": "Server address is required",
+  "networkShareRequiredBeforeSave": "Please pick or enter a share / export name",
+  "networkDialogEditTitle": "Edit Source",
+  "networkDialogAddTitle": "Add Network Source",
+  "networkProtocolLabel": "Protocol",
+  "networkServerHostLabel": "Server Host / IP",
+  "networkServerUrlLabel": "Server URL",
+  "networkSmbHostHint": "192.168.1.10 or nas.local",
+  "networkGuestAccess": "Guest access",
+  "networkUsernameOptional": "Username (optional)",
+  "networkPasswordSavedInKeychain": "Password saved in OS keychain",
+  "networkReplacePasswordBtn": "Replace",
+  "networkNewPasswordLabel": "New Password / Token",
+  "networkOpenlistPasswordLabel": "Password or API Token (OS Keychain)",
+  "networkPasswordKeychainLabel": "Password (OS Keychain)",
+  "networkSmbShareLabel": "SMB Share Name",
+  "networkNfsExportLabel": "NFS Export Path",
+  "networkFetchSharesBtn": "Shares",
+  "networkFetchExportsBtn": "Exports",
+  "networkSubfolderLabel": "Subfolder (optional)",
+  "networkBrowseFoldersBtn": "Browse",
+  "networkDisplayNameLabel": "Display Name (optional)",
+  "networkScanNowTitle": "Scan library immediately after saving",
+  "networkScanNowSubtitle": "Uncheck to save for on-demand browsing without an immediate full scan",
+  "networkBackupUrlsTitle": "Advanced: Backup / Failover URLs",
+  "networkBackupUrlsHint": "One backup address per line (e.g. Tailscale / WAN URL)",
+  "networkTestBtn": "Test",
+  "networkSaveAndScanBtn": "Save & Scan",
+  "networkSaveOnlyEditBtn": "Save Only",
+  "networkAddAndScanBtn": "Add & Scan",
+  "networkSaveOnlyAddBtn": "Save Only",
+  "remotePickerTitle": "Choose Remote Folder",
+  "remotePickerUpTooltip": "Up",
+  "remotePickerListFailed": "Failed to list folder",
+  "remotePickerNoSubfolders": "No subfolders in this directory",
+  "remotePickerVideoFilesCount": "{count} video file(s) directly in this folder",
+  "@remotePickerVideoFilesCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "remotePickerRootLabel": "/",
+  "remotePickerUseFolderBtn": "Use This Folder ({path})",
+  "@remotePickerUseFolderBtn": {
+    "placeholders": {
+      "path": {
+        "type": "String"
+      }
+    }
+  },
+  "remoteBrowserUpTooltip": "Up",
+  "remoteBrowserCannotBrowse": "Cannot browse directory",
+  "remoteBrowserEmptyTitle": "Empty folder",
+  "remoteBrowserEmptyBody": "No folders or video files found here.",
+  "remoteBrowserInLibBadge": "IN LIB",
+  "sourcesAddFolderFailed": "Failed to add folder: {error}",
+  "@sourcesAddFolderFailed": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "sourcesScanNoNewVideos": "Scan complete: 0 new videos found (check share, subfolder, or permissions)",
+  "sourcesScanSummary": "Scan complete: +{added} / ~{updated}",
+  "@sourcesScanSummary": {
+    "placeholders": {
+      "added": {
+        "type": "int"
+      },
+      "updated": {
+        "type": "int"
+      }
+    }
+  },
+  "sourcesScanFailed": "Scan failed: {error}",
+  "@sourcesScanFailed": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "sourcesAutoEnrichSummary": "Auto-enriched: {matched} matched, {pending} pending",
+  "@sourcesAutoEnrichSummary": {
+    "placeholders": {
+      "matched": {
+        "type": "int"
+      },
+      "pending": {
+        "type": "int"
+      }
+    }
+  },
+  "sourcesScanAllWithErrors": "Scan all finished: +{added} / ~{updated} ({failed} failed)",
+  "@sourcesScanAllWithErrors": {
+    "placeholders": {
+      "added": {
+        "type": "int"
+      },
+      "updated": {
+        "type": "int"
+      },
+      "failed": {
+        "type": "int"
+      }
+    }
+  },
+  "sourcesScanAllSummary": "Scan all finished: +{added} / ~{updated}",
+  "@sourcesScanAllSummary": {
+    "placeholders": {
+      "added": {
+        "type": "int"
+      },
+      "updated": {
+        "type": "int"
+      }
+    }
+  },
+  "sourcesDeleteDialogTitle": "Delete Media Source?",
+  "sourcesDeleteDialogBody": "Remove \"{name}\"? This source and its indexed library entries will be removed (original files on disk/NAS are never deleted).",
+  "@sourcesDeleteDialogBody": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "sourcesDeleteConfirmBtn": "Delete",
+  "sourcesCoreUnavailableTitle": "Native media core unavailable — cannot add or scan NAS sources",
+  "sourcesAutoEnrichingLabel": "Auto-enriching artwork…",
+  "sourcesAutoScanLocalBtn": "Auto-Scan Local",
+  "sourcesOpenUrlBtn": "Open URL",
+  "sourcesOpenDiscBtn": "Open Disc (BD / DVD / ISO)",
+  "sourcesBrowseDlnaBtn": "Browse DLNA",
+  "sourcesScanAllBtn": "Scan All Sources",
+  "sourcesDiscoveredLanTitle": "Discovered LAN Services",
+  "sourcesNeverScanned": "Never scanned",
+  "sourcesLastScanned": "Last scanned {timestamp}",
+  "@sourcesLastScanned": {
+    "placeholders": {
+      "timestamp": {
+        "type": "String"
+      }
+    }
+  },
+  "sourcesScanningBadge": "SCANNING",
+  "sourcesLastScanError": "Last scan error: {error}",
+  "@sourcesLastScanError": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "sourcesActionBrowsePlay": "Browse & Play",
+  "sourcesActionEdit": "Edit Source",
+  "sourcesActionDelete": "Delete Source",
+  "localScanPermissionRequired": "Storage video permission is required to auto-scan local folders"
 }

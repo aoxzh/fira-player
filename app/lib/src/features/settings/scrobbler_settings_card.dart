@@ -462,7 +462,7 @@ class _ScrobblerSettingsCardState extends ConsumerState<ScrobblerSettingsCard> {
 
   Future<void> _startTraktDeviceAuth() async {
     if (_requestingDeviceCode) return;
-    final zh = Localizations.localeOf(context).languageCode.startsWith('zh');
+    final l10n = AppLocalizations.of(context);
     setState(() {
       _requestingDeviceCode = true;
       _deviceAuthStatus = null;
@@ -472,9 +472,7 @@ class _ScrobblerSettingsCardState extends ConsumerState<ScrobblerSettingsCard> {
       if (!mounted) return;
       setState(() {
         _activeDeviceCode = code;
-        _deviceAuthStatus = zh
-            ? '请在浏览器打开链接并输入上方设备码，然后点击「验证授权」。'
-            : 'Open the verification URL, enter the code above, then tap Verify.';
+        _deviceAuthStatus = l10n.scrobblerTraktDeviceHint;
       });
     } catch (e) {
       if (!mounted) return;
@@ -487,7 +485,7 @@ class _ScrobblerSettingsCardState extends ConsumerState<ScrobblerSettingsCard> {
   Future<void> _pollTraktDeviceToken() async {
     final code = _activeDeviceCode;
     if (code == null || _pollingDeviceToken) return;
-    final zh = Localizations.localeOf(context).languageCode.startsWith('zh');
+    final l10n = AppLocalizations.of(context);
     setState(() => _pollingDeviceToken = true);
     try {
       final poll = await ref
@@ -501,27 +499,21 @@ class _ScrobblerSettingsCardState extends ConsumerState<ScrobblerSettingsCard> {
         if (!mounted) return;
         setState(() {
           _activeDeviceCode = null;
-          _deviceAuthStatus = zh
-              ? 'Trakt 设备码授权成功，访问令牌已加密存入系统钥匙串。'
-              : 'Trakt authorized and token stored securely in keychain.';
+          _deviceAuthStatus = l10n.scrobblerTraktAuthSuccessDetail;
         });
         ScaffoldMessenger.maybeOf(context)?.showSnackBar(
           SnackBar(
-            content: Text(zh ? 'Trakt 授权成功' : 'Trakt authorized'),
+            content: Text(l10n.scrobblerTraktAuthSuccessSnack),
           ),
         );
       } else if (poll.status == 'expired' || poll.status == 'denied') {
         setState(() {
           _activeDeviceCode = null;
-          _deviceAuthStatus = zh
-              ? '授权已失效或被拒绝（${poll.status}），请重新发起。'
-              : 'Authorization ${poll.status}. Please request a new code.';
+          _deviceAuthStatus = l10n.scrobblerTraktAuthFailed(poll.status);
         });
       } else {
         setState(() {
-          _deviceAuthStatus = zh
-              ? '等待确认中（状态：${poll.status}），请完成网页授权后再次点击验证。'
-              : 'Waiting for approval (${poll.status}). Tap Verify once approved.';
+          _deviceAuthStatus = l10n.scrobblerTraktAuthWaiting(poll.status);
         });
       }
     } catch (e) {
@@ -535,7 +527,6 @@ class _ScrobblerSettingsCardState extends ConsumerState<ScrobblerSettingsCard> {
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
-    final zh = Localizations.localeOf(context).languageCode.startsWith('zh');
     final colors = context.firaColors;
     final textTheme = Theme.of(context).textTheme;
     final settings = ref.watch(scrobblerSettingsProvider);
@@ -559,7 +550,7 @@ class _ScrobblerSettingsCardState extends ConsumerState<ScrobblerSettingsCard> {
               children: [
                 if (settings.hasTraktAccessToken)
                   TechBadge(
-                    label: zh ? 'OAUTH 已授权' : 'OAUTH LINKED',
+                    label: l10n.scrobblerOauthLinkedBadge,
                     tone: TechBadgeTone.gold,
                   ),
                 if (settings.isAnyConfigured)
@@ -720,7 +711,7 @@ class _ScrobblerSettingsCardState extends ConsumerState<ScrobblerSettingsCard> {
                         ),
                         const SizedBox(width: FiraSpacing.sm),
                         IconButton(
-                          tooltip: zh ? '复制设备码' : 'Copy code',
+                          tooltip: l10n.scrobblerCopyDeviceCodeTooltip,
                           onPressed: () {
                             Clipboard.setData(
                               ClipboardData(text: _activeDeviceCode!.userCode),
@@ -753,7 +744,7 @@ class _ScrobblerSettingsCardState extends ConsumerState<ScrobblerSettingsCard> {
                                   ),
                                 )
                               : const Icon(Icons.verified_rounded, size: 17),
-                          label: Text(zh ? '验证授权状态' : 'Verify Authorization'),
+                          label: Text(l10n.scrobblerVerifyAuthBtn),
                         ),
                         TextButton(
                           key: const Key('scrobbler_trakt_cancel_auth_btn'),
@@ -761,7 +752,7 @@ class _ScrobblerSettingsCardState extends ConsumerState<ScrobblerSettingsCard> {
                             _activeDeviceCode = null;
                             _deviceAuthStatus = null;
                           }),
-                          child: Text(zh ? '取消' : 'Cancel'),
+                          child: Text(l10n.serverCancel),
                         ),
                       ],
                     ),
@@ -797,7 +788,7 @@ class _ScrobblerSettingsCardState extends ConsumerState<ScrobblerSettingsCard> {
                     onPressed: () => ref
                         .read(scrobblerSettingsProvider.notifier)
                         .clearSimklCredentials(),
-                    child: Text(zh ? '清除 Simkl' : 'Clear Simkl'),
+                    child: Text(l10n.scrobblerClearSimklBtn),
                   ),
               ],
             ),
@@ -872,9 +863,7 @@ class _ScrobblerSettingsCardState extends ConsumerState<ScrobblerSettingsCard> {
                           child: CircularProgressIndicator(strokeWidth: 2),
                         )
                       : const Icon(Icons.phonelink_lock_rounded, size: 17),
-                  label: Text(
-                    zh ? 'Trakt 设备码授权' : 'Trakt Device Code Auth',
-                  ),
+                  label: Text(l10n.scrobblerTraktDeviceAuthBtn),
                 ),
                 FilledButton.icon(
                   key: const Key('scrobbler_save_btn'),

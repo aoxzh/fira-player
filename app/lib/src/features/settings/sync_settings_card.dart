@@ -1,16 +1,21 @@
 // 设置页 · 跨设备同步卡片（.fira/sync NAS 共享目录或 HTTP 节点通道）。
 
+import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../bridge/fira_core_service.dart';
 import '../../l10n/generated/app_localizations.dart';
+import '../../platform/external_url.dart';
 import '../../theme/theme.dart';
 import '../../widgets/tech_badge.dart';
 import 'settings_card_primitives.dart';
 
 class SyncSettingsCard extends ConsumerStatefulWidget {
-  const SyncSettingsCard({super.key});
+  const SyncSettingsCard({super.key, this.openUrl});
+
+  /// Optional test hook overriding [openExternalUrl].
+  final Future<bool> Function(String url)? openUrl;
 
   @override
   ConsumerState<SyncSettingsCard> createState() => _SyncSettingsCardState();
@@ -141,14 +146,58 @@ class _SyncSettingsCardState extends ConsumerState<SyncSettingsCard> {
     return '${dt.year}-${two(dt.month)}-${two(dt.day)} ${two(dt.hour)}:${two(dt.minute)}';
   }
 
+  /// Resolves the fira-node Web Dashboard base URL from the configured HTTP sync URL.
+  String? _dashboardBaseUrl(FiraSyncConfig cfg) {
+    final raw = _httpUrl.text.trim().isNotEmpty
+        ? _httpUrl.text.trim()
+        : cfg.httpUrl.trim();
+    if (raw.isEmpty) return null;
+    final uri = Uri.tryParse(raw);
+    if (uri == null ||
+        !(uri.scheme == 'http' || uri.scheme == 'https') ||
+        uri.host.isEmpty) {
+      return null;
+    }
+    var path = uri.path;
+    for (final suffix in const ['/api/v1/sync', '/v1/sync', '/api/sync', '/sync']) {
+      if (path.endsWith(suffix)) {
+        path = path.substring(0, path.length - suffix.length);
+        break;
+      }
+    }
+    final cleanUri = Uri(
+      scheme: uri.scheme,
+      userInfo: uri.userInfo,
+      host: uri.host,
+      port: uri.hasPort ? uri.port : null,
+      path: path.isEmpty ? '/' : path,
+    );
+    return cleanUri.toString();
+  }
+
+  Future<void> _openWebDashboard(String url, AppLocalizations l10n) async {
+    final launcher = widget.openUrl ?? openExternalUrl;
+    final opened = await launcher(url);
+    if (!opened && mounted) {
+      await Clipboard.setData(ClipboardData(text: url));
+      if (!mounted) return;
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+        SnackBar(content: Text(l10n.syncOpenWebDashboardFailed(url))),
+      );
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
     final colors = context.firaColors;
     final configAsync = ref.watch(syncConfigProvider);
     final sourcesAsync = ref.watch(sourcesProvider);
-    final cfg = configAsync.value ?? const FiraSyncConfig();
-    _hydrate(cfg);
+    final loadedCfg = configAsync.value;
+    final cfg = loadedCfg ?? const FiraSyncConfig();
+    if (loadedCfg != null) {
+      _hydrate(loadedCfg);
+    }
     final fsSources = (sourcesAsync.value ?? const <FiraSource>[])
         .where((s) => _filesystemKinds.contains(s.kind))
         .toList();
@@ -161,6 +210,7 @@ class _SyncSettingsCardState extends ConsumerState<SyncSettingsCard> {
     final pulled = report?.pulled ?? cfg.lastPulled;
     final applied = report?.applied ?? cfg.lastApplied;
     final lastError = _error ?? cfg.lastError;
+    final dashboardUrl = _channel == 'http' ? _dashboardBaseUrl(cfg) : null;
 
     return SettingsCardSurface(
       child: Column(
@@ -237,6 +287,7 @@ class _SyncSettingsCardState extends ConsumerState<SyncSettingsCard> {
               TextField(
                 controller: _httpUrl,
                 enabled: !_saving,
+                onChanged: (_) => setState(() {}),
                 decoration: InputDecoration(
                   labelText: l10n.syncHttpUrl,
                   hintText: l10n.syncHttpUrlHint,
@@ -317,6 +368,15 @@ class _SyncSettingsCardState extends ConsumerState<SyncSettingsCard> {
                       : const Icon(Icons.sync_rounded, size: 18),
                   label: Text(_syncing ? l10n.syncRunning : l10n.syncNow),
                 ),
+                if (dashboardUrl != null)
+                  OutlinedButton.icon(
+                    key: const Key('sync_open_dashboard_btn'),
+                    onPressed: _saving
+                        ? null
+                        : () => _openWebDashboard(dashboardUrl, l10n),
+                    icon: const Icon(Icons.open_in_new_rounded, size: 18),
+                    label: Text(l10n.syncOpenWebDashboard),
+                  ),
               ],
             ),
             if (lastError != null && lastError.trim().isNotEmpty) ...[

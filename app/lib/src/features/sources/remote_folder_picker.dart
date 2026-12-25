@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../bridge/fira_core_service.dart';
+import '../../l10n/generated/app_localizations.dart';
 import '../../theme/theme.dart';
 import '../../widgets/fira_mascot.dart';
 import '../../widgets/tech_badge.dart';
@@ -131,7 +132,7 @@ class _RemoteFolderPickerBodyState extends State<_RemoteFolderPickerBody> {
 
   @override
   Widget build(BuildContext context) {
-    final isZh = Localizations.localeOf(context).languageCode.startsWith('zh');
+    final l10n = AppLocalizations.of(context);
     final colors = context.firaColors;
     final listing = _listing;
 
@@ -157,8 +158,7 @@ class _RemoteFolderPickerBodyState extends State<_RemoteFolderPickerBody> {
                   const SizedBox(width: FiraSpacing.sm),
                   Expanded(
                     child: Text(
-                      widget.title ??
-                          (isZh ? '浏览并选择远端目录' : 'Choose Remote Folder'),
+                      widget.title ?? l10n.remotePickerTitle,
                       style: Theme.of(context).textTheme.titleLarge?.copyWith(
                         fontWeight: FontWeight.w700,
                       ),
@@ -174,7 +174,7 @@ class _RemoteFolderPickerBodyState extends State<_RemoteFolderPickerBody> {
               Row(
                 children: [
                   IconButton(
-                    tooltip: isZh ? '返回上一级' : 'Up',
+                    tooltip: l10n.remotePickerUpTooltip,
                     onPressed: _path.isEmpty ? null : () => _open(_parent),
                     icon: const Icon(Icons.arrow_upward_rounded),
                   ),
@@ -193,7 +193,7 @@ class _RemoteFolderPickerBodyState extends State<_RemoteFolderPickerBody> {
                     ),
                   ),
                   IconButton(
-                    tooltip: isZh ? '刷新' : 'Refresh',
+                    tooltip: l10n.connectRefresh,
                     onPressed: _loading ? null : () => _open(_path),
                     icon: const Icon(Icons.refresh_rounded),
                   ),
@@ -211,20 +211,18 @@ class _RemoteFolderPickerBodyState extends State<_RemoteFolderPickerBody> {
                     : _error != null
                     ? FiraEmptyState(
                         pose: FiraMascotPose.shocked,
-                        title: isZh ? '读取目录失败' : 'Failed to list folder',
+                        title: l10n.remotePickerListFailed,
                         body: _error.toString(),
                         primaryAction: FilledButton.tonalIcon(
                           onPressed: () => _open(_path),
                           icon: const Icon(Icons.refresh_rounded),
-                          label: Text(isZh ? '重试' : 'Retry'),
+                          label: Text(l10n.updaterRetry),
                         ),
                       )
                     : (listing == null || listing.folders.isEmpty)
                     ? Center(
                         child: Text(
-                          isZh
-                              ? '此目录没有更多子文件夹'
-                              : 'No subfolders in this directory',
+                          l10n.remotePickerNoSubfolders,
                           style: Theme.of(context).textTheme.bodyMedium
                               ?.copyWith(color: colors.onSurfaceVariant),
                         ),
@@ -251,9 +249,7 @@ class _RemoteFolderPickerBodyState extends State<_RemoteFolderPickerBody> {
                 Padding(
                   padding: const EdgeInsets.only(bottom: FiraSpacing.sm),
                   child: Text(
-                    isZh
-                        ? '当前目录直属视频文件：${listing.videoFiles} 个'
-                        : '${listing.videoFiles} video file(s) directly in this folder',
+                    l10n.remotePickerVideoFilesCount(listing.videoFiles),
                     style: Theme.of(context).textTheme.bodySmall?.copyWith(
                       color: colors.onSurfaceVariant,
                     ),
@@ -265,9 +261,9 @@ class _RemoteFolderPickerBodyState extends State<_RemoteFolderPickerBody> {
                     : () => Navigator.of(context).pop(_path),
                 icon: const Icon(Icons.check_rounded),
                 label: Text(
-                  isZh
-                      ? '使用当前目录（${_path.isEmpty ? "根目录" : "/$_path"}）'
-                      : 'Use This Folder (${_path.isEmpty ? "/" : "/$_path"})',
+                  l10n.remotePickerUseFolderBtn(
+                    _path.isEmpty ? l10n.remotePickerRootLabel : '/$_path',
+                  ),
                 ),
               ),
             ],
@@ -363,7 +359,7 @@ class _SavedSourceBrowserBodyState
 
   @override
   Widget build(BuildContext context) {
-    final isZh = Localizations.localeOf(context).languageCode.startsWith('zh');
+    final l10n = AppLocalizations.of(context);
     final colors = context.firaColors;
     final listing = _listing;
     final importedFolderSet = (listing?.importedFolders ?? const <String>[])
@@ -415,12 +411,12 @@ class _SavedSourceBrowserBodyState
                     ),
                   ),
                   IconButton(
-                    tooltip: isZh ? '上一级' : 'Up',
+                    tooltip: l10n.remoteBrowserUpTooltip,
                     onPressed: _path.isEmpty ? null : () => _open(_parent),
                     icon: const Icon(Icons.arrow_upward_rounded),
                   ),
                   IconButton(
-                    tooltip: isZh ? '刷新' : 'Refresh',
+                    tooltip: l10n.connectRefresh,
                     onPressed: _loading ? null : () => _open(_path),
                     icon: const Icon(Icons.refresh_rounded),
                   ),
@@ -442,21 +438,19 @@ class _SavedSourceBrowserBodyState
                     : _error != null
                     ? FiraEmptyState(
                         pose: FiraMascotPose.shocked,
-                        title: isZh ? '无法浏览目录' : 'Cannot browse directory',
+                        title: l10n.remoteBrowserCannotBrowse,
                         body: _error.toString(),
                         primaryAction: FilledButton.tonalIcon(
                           onPressed: () => _open(_path),
                           icon: const Icon(Icons.refresh_rounded),
-                          label: Text(isZh ? '重试' : 'Retry'),
+                          label: Text(l10n.updaterRetry),
                         ),
                       )
                     : total == 0
                     ? FiraEmptyState(
                         pose: FiraMascotPose.thinking,
-                        title: isZh ? '目录为空' : 'Empty folder',
-                        body: isZh
-                            ? '没有找到子文件夹或视频文件。'
-                            : 'No folders or video files found here.',
+                        title: l10n.remoteBrowserEmptyTitle,
+                        body: l10n.remoteBrowserEmptyBody,
                       )
                     : ListView.builder(
                         controller: scrollController,
@@ -478,7 +472,7 @@ class _SavedSourceBrowserBodyState
                                 children: [
                                   if (hasImported)
                                     TechBadge(
-                                      label: isZh ? '已入库' : 'IN LIB',
+                                      label: l10n.remoteBrowserInLibBadge,
                                       tone: TechBadgeTone.cyan,
                                     ),
                                   const SizedBox(width: FiraSpacing.xs),
@@ -503,7 +497,7 @@ class _SavedSourceBrowserBodyState
                             subtitle: sizeText.isEmpty ? null : Text(sizeText),
                             trailing: file.imported
                                 ? TechBadge(
-                                    label: isZh ? '已入库' : 'IN LIB',
+                                    label: l10n.remoteBrowserInLibBadge,
                                     tone: TechBadgeTone.gold,
                                   )
                                 : Icon(

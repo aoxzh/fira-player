@@ -16,6 +16,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../bridge/app_diagnostic_log.dart';
 import '../../bridge/fira_core_service.dart';
+import '../../l10n/generated/app_localizations.dart';
 import '../../theme/theme.dart';
 
 /// Discovered local media folder with quick top-level video count.
@@ -179,17 +180,13 @@ Future<int> showAutoLocalScanDialog(
   WidgetRef ref, {
   Future<List<DiscoveredLocalMediaFolder>> Function()? discoverOverride,
 }) async {
-  final zh = Localizations.localeOf(context).languageCode.startsWith('zh');
+  final l10n = AppLocalizations.of(context);
   final granted = await ensureLocalMediaStoragePermission();
   if (!context.mounted) return 0;
   if (!granted) {
     ScaffoldMessenger.maybeOf(context)?.showSnackBar(
       SnackBar(
-        content: Text(
-          zh
-              ? '需要本机视频读取权限才能自动发现文件夹'
-              : 'Storage video permission is required to auto-scan local folders',
-        ),
+        content: Text(l10n.localScanPermissionRequired),
       ),
     );
     return 0;
@@ -219,9 +216,7 @@ Future<int> showAutoLocalScanDialog(
   if (folders.isEmpty) {
     ScaffoldMessenger.maybeOf(context)?.showSnackBar(
       SnackBar(
-        content: Text(
-          zh ? '未检测到标准本机视频目录，请手动添加文件夹' : 'No standard local video folders found',
-        ),
+        content: Text(l10n.localScanNoFoldersFound),
       ),
     );
     return 0;
@@ -278,9 +273,7 @@ Future<int> showAutoLocalScanDialog(
     ScaffoldMessenger.maybeOf(context)?.showSnackBar(
       SnackBar(
         content: Text(
-          zh
-              ? '本机视频扫描完成：导入 $sourcesAdded 个目录，新增 $addedTotal，更新 $updatedTotal'
-              : 'Local scan done: $sourcesAdded folder(s), +$addedTotal / ~$updatedTotal',
+          l10n.localScanDoneSummary(sourcesAdded, addedTotal, updatedTotal),
         ),
       ),
     );
@@ -324,7 +317,7 @@ class _AutoLocalScanDialogState extends State<_AutoLocalScanDialog> {
 
   @override
   Widget build(BuildContext context) {
-    final zh = Localizations.localeOf(context).languageCode.startsWith('zh');
+    final l10n = AppLocalizations.of(context);
     final colors = context.firaColors;
     return AlertDialog(
       key: const Key('auto_local_scan_dialog'),
@@ -333,7 +326,7 @@ class _AutoLocalScanDialogState extends State<_AutoLocalScanDialog> {
           Icon(Icons.video_library_rounded, color: colors.flameGold),
           const SizedBox(width: FiraSpacing.sm),
           Expanded(
-            child: Text(zh ? '一键扫描本机视频' : 'Auto-Scan Local Videos'),
+            child: Text(l10n.localScanDialogTitle),
           ),
         ],
       ),
@@ -356,11 +349,11 @@ class _AutoLocalScanDialogState extends State<_AutoLocalScanDialog> {
                           }
                         }),
                   title: Text(
-                    '${f.label} (${f.videoCount} ${zh ? '个视频' : 'videos'})',
+                    l10n.localScanFolderVideoCount(f.label, f.videoCount),
                   ),
                   subtitle: Text(
                     widget.existingPaths.contains(f.path.toLowerCase())
-                        ? (zh ? '已添加 · ${f.path}' : 'Already added · ${f.path}')
+                        ? l10n.localScanAlreadyAdded(f.path)
                         : f.path,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
@@ -373,7 +366,7 @@ class _AutoLocalScanDialogState extends State<_AutoLocalScanDialog> {
       actions: [
         TextButton(
           onPressed: () => Navigator.of(context).pop(),
-          child: Text(zh ? '取消' : 'Cancel'),
+          child: Text(l10n.serverCancel),
         ),
         FilledButton.icon(
           key: const Key('auto_local_scan_confirm_btn'),
@@ -385,11 +378,7 @@ class _AutoLocalScanDialogState extends State<_AutoLocalScanDialog> {
                       .toList(),
                 ),
           icon: const Icon(Icons.radar_rounded, size: 18),
-          label: Text(
-            zh
-                ? '添加并扫描 (${_selected.length})'
-                : 'Add & Scan (${_selected.length})',
-          ),
+          label: Text(l10n.localScanAddAndScanBtn(_selected.length)),
         ),
       ],
     );

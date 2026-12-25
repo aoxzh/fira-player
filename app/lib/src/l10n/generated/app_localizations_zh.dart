@@ -1345,6 +1345,1022 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get updaterViewReleasePage => '打开发布页';
+
+  @override
+  String get commonSave => '保存';
+
+  @override
+  String get commonClear => '清除';
+
+  @override
+  String get commonCopy => '复制';
+
+  @override
+  String get syncOpenWebDashboard => '打开 fira-node Web 控制台';
+
+  @override
+  String syncOpenWebDashboardFailed(String url) {
+    return '无法直接打开浏览器，已复制控制台地址：$url';
+  }
+
+  @override
+  String get aboutDiagnosticsEmpty => '暂无运行时诊断日志记录（当前运行环境干净）。';
+
+  @override
+  String get aboutDiagnosticsTitle => '运行诊断信息';
+
+  @override
+  String get aboutDiagnosticsCopied => '已复制诊断内容';
+
+  @override
+  String get aboutLicenseFiraDesc => '应用主程序、UI、片库与 Rust 核心模块（core/crates）。';
+
+  @override
+  String get aboutLicenseMpvDesc =>
+      '采用 -Dgpl=false / --disable-gpl 动态链接构建；完整支持 4K HDR、硬解与蓝光原盘 HDMV / BD-J 菜单。';
+
+  @override
+  String get aboutLicenseLibassDesc => '高精度 ASS / SSA 特效字幕与内嵌字体原生渲染引擎。';
+
+  @override
+  String get aboutLicenseOpenJdkDesc =>
+      '独立存放于 bdj/jre/ 目录的最小化 jlink 运行时（附原始 legal/ 声明），仅在开启 BD-J 蓝光交互菜单时由 LGPL libbluray 动态加载。';
+
+  @override
+  String get aboutLicenseDepsDesc =>
+      '全部依赖均通过 cargo-deny 许可白名单审计（axum、tokio、rusqlite、rquickjs、wasmi、Anime4K GLSL 着色器等）。';
+
+  @override
+  String get aboutLicensesTitle => '开源许可与第三方声明';
+
+  @override
+  String get aboutLicensesIntro => 'Fira Player 严格遵守开源许可协议边界，客户端零 GPL 静态链接依赖。';
+
+  @override
+  String get aboutLicensesFullPackages => '完整组件许可列表';
+
+  @override
+  String get aboutBrandIconsTitle => '应用徽标系列 (3 款)';
+
+  @override
+  String get aboutIconClassicName => '经典焰狮';
+
+  @override
+  String get aboutIconClassicDesc => '主品牌标志：深邃影院黑曜石背景中的金色火焰雄狮。';
+
+  @override
+  String get aboutIconReadyName => '蓄势开映';
+
+  @override
+  String get aboutIconReadyDesc => '备选徽标：影院开场瞬间，象征即点即播的丝滑体验。';
+
+  @override
+  String get aboutIconAudioName => '声临其境';
+
+  @override
+  String get aboutIconAudioDesc => '备选徽标：致敬无损源码直通与杜比全景声沉浸听感。';
+
+  @override
+  String get aboutMascotGalleryTitle => '8 态烈焰小狮情绪插画';
+
+  @override
+  String get aboutMascotHappyName => '开心起舞';
+
+  @override
+  String get aboutMascotHappyNote => '欢迎光临与添加新片源时的欢快引导。';
+
+  @override
+  String get aboutMascotRoaringName => '烈焰咆哮';
+
+  @override
+  String get aboutMascotRoaringNote => '开启 4K HDR 硬解与高光时刻的满燃状态。';
+
+  @override
+  String get aboutMascotFlyingName => '展翅飞翔';
+
+  @override
+  String get aboutMascotFlyingNote => '扫描片库、免 Key 自动刮削与缓冲加载中。';
+
+  @override
+  String get aboutMascotThinkingName => '托腮思考';
+
+  @override
+  String get aboutMascotThinkingNote => '搜索无结果或待确认刮削队列时的贴心提示。';
+
+  @override
+  String get aboutMascotSleepingName => '蜷缩打盹';
+
+  @override
+  String get aboutMascotSleepingNote => '睡眠定时与观影历史空闲时的静谧陪伴。';
+
+  @override
+  String get aboutMascotShockedName => '惊讶警觉';
+
+  @override
+  String get aboutMascotShockedNote => '网络中断、文件失联或鉴权异常时的即时提醒。';
+
+  @override
+  String get aboutMascotCheeringName => '星星眼欢呼';
+
+  @override
+  String get aboutMascotCheeringNote => '扫库完成、收藏影片与解锁观影里程碑。';
+
+  @override
+  String get aboutMascotSadName => '失落叹气';
+
+  @override
+  String get aboutMascotSadNote => '空片库或离线媒体不可达时的温柔提示。';
+
+  @override
+  String get aboutBrandTitle => 'Fira Player · 焰狮影院';
+
+  @override
+  String aboutOpenedLogFolder(String path) {
+    return '已打开日志目录：$path';
+  }
+
+  @override
+  String aboutLogFolderPath(String path) {
+    return '日志目录：$path';
+  }
+
+  @override
+  String get aboutUnavailable => '不可用';
+
+  @override
+  String aboutExportedDiagnostics(String path) {
+    return '已导出诊断日志：$path';
+  }
+
+  @override
+  String get aboutExportDiagnosticsFailed => '导出诊断日志失败';
+
+  @override
+  String get aboutSectionSoftwareUpdates => '软件更新';
+
+  @override
+  String get aboutSectionDiagnostics => '诊断与日志';
+
+  @override
+  String get aboutViewLogsTitle => '查看运行诊断日志';
+
+  @override
+  String aboutViewLogsSubtitleProxy(int port) {
+    return '预览最近运行日志 · 本地代理 127.0.0.1:$port';
+  }
+
+  @override
+  String get aboutViewLogsSubtitleDefault =>
+      '预览最近 fira-app.log 与 fira-core.log 运行摘要';
+
+  @override
+  String get aboutOpenLogsTitle => '打开日志目录';
+
+  @override
+  String get aboutOpenLogsSubtitle => '在系统文件管理器中定位本机日志文件夹';
+
+  @override
+  String get aboutExportLogsTitle => '导出诊断日志';
+
+  @override
+  String get aboutExportLogsSubtitle => '打包系统信息与最近日志快照用于问题反馈';
+
+  @override
+  String get aboutSectionBrandLegal => '品牌与开源许可';
+
+  @override
+  String get aboutBrandGalleryTitle => '品牌图标与烈焰小狮画廊';
+
+  @override
+  String get aboutBrandGallerySubtitle => '浏览 3 款应用徽标与 8 态烈焰小狮情绪插画（PRD 4.5.2）';
+
+  @override
+  String get aboutBrandGalleryBadge => '3 图标 · 8 态';
+
+  @override
+  String get aboutLicensesSubtitle =>
+      'MPL-2.0 · LGPLv2.1+ libmpv · 独立 BD-J OpenJDK 21 LTS';
+
+  @override
+  String get aboutSectionProjectLinks => '项目链接';
+
+  @override
+  String get aboutLinkGithubRepo => 'GitHub 仓库';
+
+  @override
+  String get aboutLinkReleaseNotes => '版本发布日志';
+
+  @override
+  String get aboutLinkReportIssue => '问题反馈 (Issues)';
+
+  @override
+  String aboutFooterCaption(String version) {
+    return 'Fira Player v$version · MPL-2.0 开源许可 · Flutter + Rust + LGPL libmpv 驱动';
+  }
+
+  @override
+  String aboutUpdateInstalledHint(String version) {
+    return '当前版本 v$version · 检查 GitHub Releases 新版本';
+  }
+
+  @override
+  String get aboutUpdatePillChecking => '检查中';
+
+  @override
+  String get aboutUpdatePillUpToDate => '已是最新';
+
+  @override
+  String get aboutUpdatePillRetry => '重试';
+
+  @override
+  String get blurayBdjPrepSetup => '正在准备安装 BD-J 环境…';
+
+  @override
+  String get blurayBdjDialogTitle => '启用蓝光 BD-J 完整导航菜单';
+
+  @override
+  String blurayBdjJavaTooNewBody(String version) {
+    return '当前光盘使用 Java BD-J 交互菜单。检测到本机 Java $version，但 Java 24+ 移除了 SecurityManager (JEP 486) 导致 libbluray 无法加载 BD-J。';
+  }
+
+  @override
+  String get blurayBdjSetupBody =>
+      '当前光盘使用 Java BD-J 交互菜单（含动态背景、选单、章节与花絮）。一键配置官方 Eclipse Temurin JRE 21 LTS 与 LGPL libbluray-j2se 后即可完整进入原盘菜单。';
+
+  @override
+  String get blurayBdjSkipMenu => '跳过菜单直接播正片';
+
+  @override
+  String get blurayBdjTryAnyway => '仍尝试打开菜单';
+
+  @override
+  String get blurayBdjInstallBtn => '一键安装 BD-J 环境';
+
+  @override
+  String get blurayPrepInstall => '正在准备安装…';
+
+  @override
+  String get blurayCardTitle => '蓝光原盘完整导航菜单 · HDMV & BD-J';
+
+  @override
+  String get blurayCardSubtitle =>
+      '加载 BDMV 文件夹或 .iso 镜像时像实体蓝光机一样优先进入原盘开场交互界面（动态背景、正片播放、章节、音轨字幕与花絮），全程 LGPL 合规。';
+
+  @override
+  String get blurayRecheckTooltip => '重新检测运行环境';
+
+  @override
+  String get blurayAndroidReadyNotice =>
+      'Android 蓝光完整导航菜单 (HDMV & BD-J) 已就绪：已检测到 Android ARM64 JRE 与 libbluray-j2se。';
+
+  @override
+  String get blurayAndroidPendingNotice =>
+      'Android BD-J 运行时待安装：尚未检测到 Android ARM64 JRE (libjvm.so) 或含 libbluray 的 libmpv.so。可在下方指定本地 Android JRE / BD-J JAR 目录；未配置前打开原盘将自动使用原生 BDMV 标题 / 章节 / 花絮菜单播放。';
+
+  @override
+  String blurayJavaTooNewWarning(String version) {
+    return '检测到 Java $version（JEP 486 移除 SecurityManager，不兼容 BD-J）。请点击下方一键安装官方 Temurin JRE 21 LTS。';
+  }
+
+  @override
+  String get blurayAlwaysBootMenuTitle => '优先进入原盘完整交互菜单（不跳过菜单）';
+
+  @override
+  String get blurayAlwaysBootMenuSubtitle => '关闭时将跳过光盘菜单并直接播放最长主正片';
+
+  @override
+  String get blurayBypassUoTitle => '解除光盘禁止操作限制（UO Bypass）';
+
+  @override
+  String get blurayBypassUoSubtitle => '允许随时跳过片头版权警告并自由呼出 Top / Popup 菜单';
+
+  @override
+  String get blurayRegionCodeLabel => '蓝光区码（Region Code）';
+
+  @override
+  String get blurayRegionA => 'A 区（美洲 / 日 / 港 / 台 / 韩）';
+
+  @override
+  String get blurayRegionB => 'B 区（欧洲 / 非洲 / 澳洲）';
+
+  @override
+  String get blurayRegionC => 'C 区（中国大陆 / 俄 / 印）';
+
+  @override
+  String get blurayRegionAuto => '自动';
+
+  @override
+  String get blurayVerifyRuntimeBtn => '重新校验 BD-J 运行环境';
+
+  @override
+  String get blurayInstallRuntimeBtn => '一键安装 BD-J 环境 (JRE 21 + JAR)';
+
+  @override
+  String get blurayPickJavaEmpty => '指定本地 JRE 8–21 目录';
+
+  @override
+  String get blurayPickJavaSet => '已指定 JRE 目录';
+
+  @override
+  String get blurayPickJarEmpty => '指定 libbluray-j2se.jar';
+
+  @override
+  String get blurayPickJarSet => '已指定 BD-J JAR';
+
+  @override
+  String get blurayPickKeydbEmpty => '配置 AACS KEYDB.cfg（可选）';
+
+  @override
+  String get blurayPickKeydbSet => '已配置 KEYDB.cfg';
+
+  @override
+  String blurayJavaBundled(int major) {
+    return '内置极简 JRE $major (免配置)';
+  }
+
+  @override
+  String blurayJavaDownloaded(int major) {
+    return '已下载 JRE $major';
+  }
+
+  @override
+  String blurayJavaCustom(int major) {
+    return '自定义 JRE $major';
+  }
+
+  @override
+  String blurayJavaSystem(int major) {
+    return '系统 JRE $major';
+  }
+
+  @override
+  String blurayJavaIncompatibleBadge(String version) {
+    return 'Java $version 不兼容 BD-J';
+  }
+
+  @override
+  String get blurayJavaAndroidPendingBadge => 'Android ARM64 JRE 待安装';
+
+  @override
+  String get blurayJavaMissingBadge => '未安装 JRE 8–21';
+
+  @override
+  String get blurayJavaUnsupportedBadge => '当前平台不支持 BD-J';
+
+  @override
+  String get blurayJarBuiltInPrefix => '内置 BD-J JAR ';
+
+  @override
+  String get blurayJarMissingBadge => '缺少 libbluray-j2se.jar';
+
+  @override
+  String get blurayLibblurayReadyBadge => 'libbluray HDMV / ISO 就绪';
+
+  @override
+  String get blurayAndroidFallbackBadge =>
+      '原生 BDMV 菜单回退 (待接入 Android libbluray)';
+
+  @override
+  String get blurayLibmpvNoLibblurayBadge => 'libmpv 未含 libbluray';
+
+  @override
+  String get integrationsCredentialCleared => '已清除凭据';
+
+  @override
+  String get integrationsSavedToKeychain => '已安全保存到系统钥匙串';
+
+  @override
+  String get integrationsDandanplayBothRequired => '请同时填写 App ID 和 App Secret';
+
+  @override
+  String get integrationsDandanplayCleared => '已清除弹弹Play凭据';
+
+  @override
+  String get integrationsCardTitle => '字幕、弹幕与 AI 翻译钥匙串凭据';
+
+  @override
+  String get integrationsCardSubtitle =>
+      '按需配置 OpenSubtitles、弹弹Play 与 AI 双语字幕翻译密钥，均存入系统加密钥匙串。';
+
+  @override
+  String get integrationsOpensubtitlesSubtitle => '在线匹配下载多语言外挂字幕（ENR-05）';
+
+  @override
+  String get integrationsConfigureBtn => '配置';
+
+  @override
+  String get integrationsDandanplayTitle => '弹弹Play (DanDanPlay)';
+
+  @override
+  String get integrationsDandanplaySubtitle => '视频哈希自动匹配番剧弹幕（ENR-07）';
+
+  @override
+  String get integrationsAiTranslatorTitle => 'AI 双语字幕翻译密钥';
+
+  @override
+  String get integrationsAiTranslatorDialogTitle => 'AI 双语字幕翻译 API Key';
+
+  @override
+  String get integrationsAiTranslatorSubtitle =>
+      '支持 ASS/SRT/VTT 远端与本地双语字幕实时缓存翻译（ENR-06）';
+
+  @override
+  String get integrationsKeychainNote => '密钥仅加密写入本机系统钥匙串，永不明文落盘。';
+
+  @override
+  String get integrationsDandanplayPartialError =>
+      '请同时填写 App ID 和 App Secret，或全部留空后清除。';
+
+  @override
+  String get integrationsDandanplayEmptyError => '请输入 App ID 和 App Secret。';
+
+  @override
+  String get integrationsDandanplayDialogTitle => '弹弹Play (DanDanPlay) 凭据';
+
+  @override
+  String get integrationsDandanplayDialogNote =>
+      '用于基于视频哈希自动精准匹配弹幕（凭据仅写入系统钥匙串）。';
+
+  @override
+  String get engineCardTitle => '视频引擎 · 4K HDR 与硬解调优';
+
+  @override
+  String get engineCardSubtitle =>
+      '基于开源 libmpv + FFmpeg + libplacebo + libass，支持 4K 10bit HEVC/AV1 硬解、HDR10/HLG/杜比视界色域映射、16 MiB 代理预读与完整 ASS 特效字幕。';
+
+  @override
+  String get engineHwdecLabel => '硬件解码模式';
+
+  @override
+  String get engineHwdecAuto => '自动硬解 (推荐)';
+
+  @override
+  String get engineHwdecGpuCopy => 'GPU 拷贝硬解';
+
+  @override
+  String get engineHwdecGpuDirect => 'GPU 直通硬解';
+
+  @override
+  String get engineHwdecSoftware => '纯软解 (CPU)';
+
+  @override
+  String get engineRenderProfileLabel => '流畅度与渲染档位';
+
+  @override
+  String get engineRenderSmooth => '极致流畅 (4K60)';
+
+  @override
+  String get engineRenderBalanced => '均衡画质 (推荐)';
+
+  @override
+  String get engineRenderCinema => '影院高画质';
+
+  @override
+  String get engineAndroidRendererLabel => 'Android 渲染后端（骁龙旗舰推荐自动 / gpu-next）';
+
+  @override
+  String get engineAndroidRendererAuto => '自动 (推荐)';
+
+  @override
+  String get engineAndroidRendererMediacodec => 'mediacodec 直出';
+
+  @override
+  String get engineHdrToneMappingLabel => 'HDR / 杜比视界 色调映射';
+
+  @override
+  String get engineHdrPassthrough => 'HDR 直出';
+
+  @override
+  String get engineHdrBrightnessLabel => 'HDR→SDR 亮度预设（改善普通显示器发灰偏暗）';
+
+  @override
+  String get engineHdrBrightNatural => '自然';
+
+  @override
+  String get engineHdrBrightBright => '明亮 (推荐)';
+
+  @override
+  String get engineHdrBrightVivid => '更亮';
+
+  @override
+  String get engineHdrBrightRaw => '原始映射';
+
+  @override
+  String get engineDemuxerCacheLabel => '解封装缓冲上限（推荐 4K 设为 150 MB）';
+
+  @override
+  String get engineLibassTitle => '原生 libass 特效字幕与内嵌字体渲染';
+
+  @override
+  String get engineLibassSubtitle =>
+      '桌面端 GPU 原生渲染复杂番剧 ASS 屏幕字、卡拉 OK 特效与 MKV 内嵌字体';
+
+  @override
+  String get enginePassthroughLabel =>
+      'HDMI / SPDIF 源码音频直通（含 Atmos / DTS:X / TrueHD）';
+
+  @override
+  String get enginePassthroughOff => '关闭 (PCM)';
+
+  @override
+  String get enginePassthroughAll => '全部直通';
+
+  @override
+  String get enginePassthroughDolby => '仅 Dolby';
+
+  @override
+  String get enginePassthroughDts => '仅 DTS';
+
+  @override
+  String get engineDebandTitle => '去色带滤镜 (Deband)';
+
+  @override
+  String get engineDebandSubtitle => '平滑低码率番剧暗部色阶断层（轻度增加 GPU 负载）';
+
+  @override
+  String get engineLoudnormTitle => '音频响度均衡 (Loudnorm)';
+
+  @override
+  String get engineLoudnormSubtitle => '自动平衡不同片源音量差异，防止爆炸声过响或人声过小';
+
+  @override
+  String get engineDeinterlaceLabel => '去隔行扫描 (Deinterlace)';
+
+  @override
+  String get engineDeinterlaceOff => '关闭';
+
+  @override
+  String get engineDeinterlaceAuto => '自动';
+
+  @override
+  String get engineDeinterlaceOn => '强制开启';
+
+  @override
+  String get engineCustomMpvLabel => '自定义 mpv.conf 原始参数（每行一条 key=value）';
+
+  @override
+  String engineCustomMpvSaved(int count) {
+    return '已保存自定义 mpv.conf（有效项 $count 条）';
+  }
+
+  @override
+  String get engineCustomMpvApplyBtn => '应用 mpv.conf';
+
+  @override
+  String get scrobblerTraktDeviceHint => '请在浏览器打开链接并输入上方设备码，然后点击「验证授权」。';
+
+  @override
+  String get scrobblerTraktAuthSuccessDetail => 'Trakt 设备码授权成功，访问令牌已加密存入系统钥匙串。';
+
+  @override
+  String get scrobblerTraktAuthSuccessSnack => 'Trakt 授权成功';
+
+  @override
+  String scrobblerTraktAuthFailed(String status) {
+    return '授权已失效或被拒绝（$status），请重新发起。';
+  }
+
+  @override
+  String scrobblerTraktAuthWaiting(String status) {
+    return '等待确认中（状态：$status），请完成网页授权后再次点击验证。';
+  }
+
+  @override
+  String get scrobblerOauthLinkedBadge => 'OAUTH 已授权';
+
+  @override
+  String get scrobblerCopyDeviceCodeTooltip => '复制设备码';
+
+  @override
+  String get scrobblerVerifyAuthBtn => '验证授权状态';
+
+  @override
+  String get scrobblerClearSimklBtn => '清除 Simkl';
+
+  @override
+  String get scrobblerTraktDeviceAuthBtn => 'Trakt 设备码授权';
+
+  @override
+  String get settingsSecretKeychainNote => '凭据仅加密写入本机系统钥匙串，永不回传前端或明文落盘。';
+
+  @override
+  String get settingsCatAppearance => '外观与 TV 模式';
+
+  @override
+  String get settingsCatLibrary => '片库与刮削源';
+
+  @override
+  String get settingsCatSync => '同步与观影记录';
+
+  @override
+  String get settingsCatPlayback => '播放与解码引擎';
+
+  @override
+  String get settingsCatAbout => '更新与关于';
+
+  @override
+  String get settingsMetadataTitle => '元数据刮削（免 Key 开箱可用）';
+
+  @override
+  String get settingsMetadataDesc =>
+      '无需 API Key 即可开箱自动刮削：本地 NFO 优先，串联 Apple iTunes、TVMaze、Bangumi、AniList 与 IMDb；填写个人 TMDB Key 可进一步增强。';
+
+  @override
+  String get settingsAutoEnrichToggle => '扫库后自动免 Key 联网刮削';
+
+  @override
+  String get settingsSharedScanIndexToggle => 'NAS 共享扫描索引（.fira/index）';
+
+  @override
+  String get settingsTmdbDialogTitle => '配置 TMDB Key（可选增强）';
+
+  @override
+  String get settingsTmdbConfigured => 'TMDB 已配置';
+
+  @override
+  String get settingsTmdbKeyBtn => 'TMDB Key（可选）';
+
+  @override
+  String get settingsBangumiDialogTitle => '配置 Bangumi Token（可选）';
+
+  @override
+  String get settingsBangumiConfigured => 'Bangumi 已配置';
+
+  @override
+  String get settingsBangumiTokenBtn => 'Bangumi Token';
+
+  @override
+  String settingsReviewQueueBtn(int count) {
+    return '待确认队列 ($count)';
+  }
+
+  @override
+  String get settingsLibraryHealthSubtitle =>
+      '检查重复版本、缺失海报、未匹配元数据、失效文件与蓝光原盘 BDMV 索引';
+
+  @override
+  String get settingsAboutSectionHeading => '关于与更新';
+
+  @override
+  String get discInvalidPathError =>
+      '所选路径不是有效的蓝光原盘 (BDMV)、DVD (VIDEO_TS) 或 .iso 镜像';
+
+  @override
+  String get discSubtitleDvdMenu => 'DVD 原盘交互式菜单';
+
+  @override
+  String get discSubtitleBlurayIsoMenu => '蓝光 ISO 完整导航菜单';
+
+  @override
+  String get discSubtitleBlurayIsoMain => '蓝光 ISO 正片播放';
+
+  @override
+  String get discSubtitleBlurayBdjMenu => '蓝光完整导航菜单 (BD-J / HDMV)';
+
+  @override
+  String get discSubtitleBlurayHdmvMenu => '蓝光完整导航菜单 (HDMV)';
+
+  @override
+  String discBlurayOpenFailed(String error) {
+    return '蓝光原盘解析失败：$error';
+  }
+
+  @override
+  String get discPickerFolderTitle => '打开光盘文件夹（BDMV / VIDEO_TS）';
+
+  @override
+  String get discPickerFolderSubtitle => '支持蓝光 HDMV / BD-J 与 DVD 交互式鼠标/键盘菜单导航';
+
+  @override
+  String get discPickerIsoTitle => '打开光盘镜像文件 (.iso)';
+
+  @override
+  String get discPickerIsoSubtitle => '直接挂载 Blu-ray / DVD ISO 原盘菜单';
+
+  @override
+  String get dlnaUrlRequiredError =>
+      '请输入 DLNA 设备描述 XML 地址（如 http://192.168.1.2:8200/rootDesc.xml）';
+
+  @override
+  String get dlnaDialogTitle => '浏览 DLNA / UPnP 媒体服务器';
+
+  @override
+  String get dlnaUrlFieldLabel => '设备描述 XML 地址';
+
+  @override
+  String get dlnaInspectBtn => '连接浏览';
+
+  @override
+  String get dlnaUpLevelTooltip => '返回上级目录';
+
+  @override
+  String get dlnaEmptyPrompt =>
+      '输入局域网 DLNA / UPnP MediaServer 描述地址后即可浏览并直接串流播放。';
+
+  @override
+  String get dlnaFolderEmpty => '当前目录为空';
+
+  @override
+  String dlnaItemCount(int count) {
+    return '$count 项';
+  }
+
+  @override
+  String get localScanNoFoldersFound => '未检测到标准本机视频目录，请手动添加文件夹';
+
+  @override
+  String localScanDoneSummary(int folders, int added, int updated) {
+    return '本机视频扫描完成：导入 $folders 个目录，新增 $added，更新 $updated';
+  }
+
+  @override
+  String get localScanDialogTitle => '一键扫描本机视频';
+
+  @override
+  String localScanFolderVideoCount(String label, int count) {
+    return '$label ($count 个视频)';
+  }
+
+  @override
+  String localScanAlreadyAdded(String path) {
+    return '已添加 · $path';
+  }
+
+  @override
+  String localScanAddAndScanBtn(int count) {
+    return '添加并扫描 ($count)';
+  }
+
+  @override
+  String get openUrlDialogTitle => '打开链接 / 粘贴播放';
+
+  @override
+  String get openUrlDialogDesc =>
+      '支持直链（MP4 / MKV / M3U8 / RTSP / RTMP）或视频网页链接（自动提取播放地址）。';
+
+  @override
+  String get openUrlFieldLabel => '媒体或网页 URL';
+
+  @override
+  String get openUrlPasteTooltip => '粘贴剪贴板';
+
+  @override
+  String get openUrlHeadersToggle => '自定义 HTTP 请求头（Referer / User-Agent，可选）';
+
+  @override
+  String get openUrlResolving => '解析中…';
+
+  @override
+  String get openUrlPlayNow => '立即播放';
+
+  @override
+  String get networkHostRequired => '请先填写服务器主机或 IP';
+
+  @override
+  String get networkNoSharesReturned => '未找到可用共享，请检查账号权限或手动输入';
+
+  @override
+  String networkSharesFound(int count) {
+    return '已找到 $count 个共享，点击下方名称即可选中';
+  }
+
+  @override
+  String get networkShareRequiredBeforeBrowse => '请先选择或填写共享名称后再浏览子文件夹';
+
+  @override
+  String get networkAddressRequired => '请先填写地址';
+
+  @override
+  String get networkTestSuccess => '连接成功！可以直接保存并扫描';
+
+  @override
+  String get networkServerAddressRequired => '请填写服务器地址';
+
+  @override
+  String get networkShareRequiredBeforeSave => '请先点击「获取共享列表」点选或填写共享名';
+
+  @override
+  String get networkDialogEditTitle => '编辑媒体源';
+
+  @override
+  String get networkDialogAddTitle => '添加网络媒体源';
+
+  @override
+  String get networkProtocolLabel => '协议类型';
+
+  @override
+  String get networkServerHostLabel => '服务器 IP 或主机名';
+
+  @override
+  String get networkServerUrlLabel => '服务器地址 URL';
+
+  @override
+  String get networkSmbHostHint => '192.168.1.10 或 nas.local';
+
+  @override
+  String get networkGuestAccess => '访客匿名访问';
+
+  @override
+  String get networkUsernameOptional => '用户名（可选）';
+
+  @override
+  String get networkPasswordSavedInKeychain => '密码已加密保存在系统钥匙串';
+
+  @override
+  String get networkReplacePasswordBtn => '修改密码';
+
+  @override
+  String get networkNewPasswordLabel => '新密码 / Token';
+
+  @override
+  String get networkOpenlistPasswordLabel => '密码或 API Token（写入系统钥匙串）';
+
+  @override
+  String get networkPasswordKeychainLabel => '密码（写入系统钥匙串）';
+
+  @override
+  String get networkSmbShareLabel => '共享文件夹名';
+
+  @override
+  String get networkNfsExportLabel => 'NFS 导出路径';
+
+  @override
+  String get networkFetchSharesBtn => '获取共享';
+
+  @override
+  String get networkFetchExportsBtn => '获取导出';
+
+  @override
+  String get networkSubfolderLabel => '子目录路径（留空为根目录）';
+
+  @override
+  String get networkBrowseFoldersBtn => '浏览文件夹';
+
+  @override
+  String get networkDisplayNameLabel => '显示名称（可选）';
+
+  @override
+  String get networkScanNowTitle => '保存后立即扫描入库';
+
+  @override
+  String get networkScanNowSubtitle => '取消勾选可仅保存源（按需浏览，适合超大网盘 / NAS 共享）';
+
+  @override
+  String get networkBackupUrlsTitle => '高级：备用/外网故障转移地址';
+
+  @override
+  String get networkBackupUrlsHint => '每行一个备用地址（如 Tailscale IP 或公网 WebDAV）';
+
+  @override
+  String get networkTestBtn => '测试连接';
+
+  @override
+  String get networkSaveAndScanBtn => '保存并扫描';
+
+  @override
+  String get networkSaveOnlyEditBtn => '仅保存修改';
+
+  @override
+  String get networkAddAndScanBtn => '添加并扫描';
+
+  @override
+  String get networkSaveOnlyAddBtn => '仅保存源';
+
+  @override
+  String get remotePickerTitle => '浏览并选择远端目录';
+
+  @override
+  String get remotePickerUpTooltip => '返回上一级';
+
+  @override
+  String get remotePickerListFailed => '读取目录失败';
+
+  @override
+  String get remotePickerNoSubfolders => '此目录没有更多子文件夹';
+
+  @override
+  String remotePickerVideoFilesCount(int count) {
+    return '当前目录直属视频文件：$count 个';
+  }
+
+  @override
+  String get remotePickerRootLabel => '根目录';
+
+  @override
+  String remotePickerUseFolderBtn(String path) {
+    return '使用当前目录（$path）';
+  }
+
+  @override
+  String get remoteBrowserUpTooltip => '上一级';
+
+  @override
+  String get remoteBrowserCannotBrowse => '无法浏览目录';
+
+  @override
+  String get remoteBrowserEmptyTitle => '目录为空';
+
+  @override
+  String get remoteBrowserEmptyBody => '没有找到子文件夹或视频文件。';
+
+  @override
+  String get remoteBrowserInLibBadge => '已入库';
+
+  @override
+  String sourcesAddFolderFailed(String error) {
+    return '添加目录失败：$error';
+  }
+
+  @override
+  String get sourcesScanNoNewVideos => '扫描完成：未发现新视频（请检查共享名、子目录或权限）';
+
+  @override
+  String sourcesScanSummary(int added, int updated) {
+    return '扫描完成：新增 $added，更新 $updated';
+  }
+
+  @override
+  String sourcesScanFailed(String error) {
+    return '扫描失败：$error';
+  }
+
+  @override
+  String sourcesAutoEnrichSummary(int matched, int pending) {
+    return '免 Key 自动刮削完成：匹配 $matched，待确认 $pending';
+  }
+
+  @override
+  String sourcesScanAllWithErrors(int added, int updated, int failed) {
+    return '全部扫库完成：新增 $added，更新 $updated（$failed 个源出错）';
+  }
+
+  @override
+  String sourcesScanAllSummary(int added, int updated) {
+    return '全部扫库完成：新增 $added，更新 $updated';
+  }
+
+  @override
+  String get sourcesDeleteDialogTitle => '删除媒体源？';
+
+  @override
+  String sourcesDeleteDialogBody(String name) {
+    return '确定移除「$name」吗？该媒体源及其已索引的片库条目将被移除（不会删除 NAS 或本地原始文件）。';
+  }
+
+  @override
+  String get sourcesDeleteConfirmBtn => '删除源';
+
+  @override
+  String get sourcesCoreUnavailableTitle => '原生媒体引擎未加载，无法添加或扫描 NAS 源';
+
+  @override
+  String get sourcesAutoEnrichingLabel => '正在免 Key 自动刮削海报…';
+
+  @override
+  String get sourcesAutoScanLocalBtn => '一键扫描本机视频';
+
+  @override
+  String get sourcesOpenUrlBtn => '打开链接播放';
+
+  @override
+  String get sourcesOpenDiscBtn => '打开光盘 (蓝光 / DVD / ISO)';
+
+  @override
+  String get sourcesBrowseDlnaBtn => '浏览 DLNA';
+
+  @override
+  String get sourcesScanAllBtn => '全部扫库';
+
+  @override
+  String get sourcesDiscoveredLanTitle => '局域网发现的服务';
+
+  @override
+  String get sourcesNeverScanned => '尚未扫描';
+
+  @override
+  String sourcesLastScanned(String timestamp) {
+    return '上次扫描 $timestamp';
+  }
+
+  @override
+  String get sourcesScanningBadge => '扫描中';
+
+  @override
+  String sourcesLastScanError(String error) {
+    return '上次扫描出错: $error';
+  }
+
+  @override
+  String get sourcesActionBrowsePlay => '浏览文件并直接播放';
+
+  @override
+  String get sourcesActionEdit => '编辑源配置';
+
+  @override
+  String get sourcesActionDelete => '删除源';
+
+  @override
+  String get localScanPermissionRequired => '需要本机视频读取权限才能自动发现文件夹';
 }
 
 /// The translations for Chinese, using the Han script (`zh_Hant`).
@@ -2688,6 +3704,1023 @@ class AppLocalizationsZhHant extends AppLocalizationsZh {
 
   @override
   String get updaterViewReleasePage => '開啟發佈頁';
+
+  @override
+  String get commonSave => '儲存';
+
+  @override
+  String get commonClear => '清除';
+
+  @override
+  String get commonCopy => '複製';
+
+  @override
+  String get syncOpenWebDashboard => '開啟 fira-node Web 控制台';
+
+  @override
+  String syncOpenWebDashboardFailed(String url) {
+    return '無法直接開啟瀏覽器，已複製控制台網址：$url';
+  }
+
+  @override
+  String get aboutDiagnosticsEmpty => '尚無執行期診斷日誌紀錄（目前執行環境乾淨）。';
+
+  @override
+  String get aboutDiagnosticsTitle => '執行診斷資訊';
+
+  @override
+  String get aboutDiagnosticsCopied => '已複製診斷內容';
+
+  @override
+  String get aboutLicenseFiraDesc => '應用程式主程式、UI、媒體庫與 Rust 核心模組（core/crates）。';
+
+  @override
+  String get aboutLicenseMpvDesc =>
+      '採用 -Dgpl=false / --disable-gpl 動態連結建置；完整支援 4K HDR、硬體解碼與藍光原盤 HDMV / BD-J 選單。';
+
+  @override
+  String get aboutLicenseLibassDesc => '高精度 ASS / SSA 特效字幕與內嵌字型原生算繪引擎。';
+
+  @override
+  String get aboutLicenseOpenJdkDesc =>
+      '獨立存放於 bdj/jre/ 資料夾的精簡 jlink 執行環境（附原始 legal/ 聲明），僅於開啟 BD-J 藍光互動選單時由 LGPL libbluray 動態載入。';
+
+  @override
+  String get aboutLicenseDepsDesc =>
+      '所有相依套件皆通過 cargo-deny 授權白名單稽核（axum、tokio、rusqlite、rquickjs、wasmi、Anime4K GLSL 著色器等）。';
+
+  @override
+  String get aboutLicensesTitle => '開源授權與第三方聲明';
+
+  @override
+  String get aboutLicensesIntro => 'Fira Player 嚴格遵守開源授權邊界，用戶端零 GPL 靜態連結相依。';
+
+  @override
+  String get aboutLicensesFullPackages => '完整套件授權清單';
+
+  @override
+  String get aboutBrandIconsTitle => '應用程式圖示系列（3 款）';
+
+  @override
+  String get aboutIconClassicName => '經典焰獅';
+
+  @override
+  String get aboutIconClassicDesc => '主品牌標誌：深邃影院黑曜石背景中的金色火焰雄獅。';
+
+  @override
+  String get aboutIconReadyName => '蓄勢開映';
+
+  @override
+  String get aboutIconReadyDesc => '備選圖示：影院開場瞬間，象徵即點即播的流暢體驗。';
+
+  @override
+  String get aboutIconAudioName => '聲歷其境';
+
+  @override
+  String get aboutIconAudioDesc => '備選圖示：致敬無損原始碼直通與杜比全景聲沉浸聽感。';
+
+  @override
+  String get aboutMascotGalleryTitle => '8 態烈焰小獅情緒插畫';
+
+  @override
+  String get aboutMascotHappyName => '開心起舞';
+
+  @override
+  String get aboutMascotHappyNote => '歡迎光臨與新增片源時的歡快引導。';
+
+  @override
+  String get aboutMascotRoaringName => '烈焰咆哮';
+
+  @override
+  String get aboutMascotRoaringNote => '開啟 4K HDR 硬體解碼與高光時刻的滿燃狀態。';
+
+  @override
+  String get aboutMascotFlyingName => '展翅飛翔';
+
+  @override
+  String get aboutMascotFlyingNote => '掃描媒體庫、免 Key 自動刮削與緩衝載入中。';
+
+  @override
+  String get aboutMascotThinkingName => '托腮思考';
+
+  @override
+  String get aboutMascotThinkingNote => '搜尋無結果或待確認刮削佇列時的貼心提示。';
+
+  @override
+  String get aboutMascotSleepingName => '蜷縮打盹';
+
+  @override
+  String get aboutMascotSleepingNote => '睡眠定時與觀影紀錄空閒時的靜謐陪伴。';
+
+  @override
+  String get aboutMascotShockedName => '驚訝警覺';
+
+  @override
+  String get aboutMascotShockedNote => '網路中斷、檔案失聯或驗證異常時的即時提醒。';
+
+  @override
+  String get aboutMascotCheeringName => '星星眼歡呼';
+
+  @override
+  String get aboutMascotCheeringNote => '掃描完成、收藏影片與解鎖觀影里程碑。';
+
+  @override
+  String get aboutMascotSadName => '失落嘆氣';
+
+  @override
+  String get aboutMascotSadNote => '空媒體庫或離線媒體無法存取時的溫柔提示。';
+
+  @override
+  String get aboutBrandTitle => 'Fira Player · 焰獅影院';
+
+  @override
+  String aboutOpenedLogFolder(String path) {
+    return '已開啟日誌資料夾：$path';
+  }
+
+  @override
+  String aboutLogFolderPath(String path) {
+    return '日誌資料夾：$path';
+  }
+
+  @override
+  String get aboutUnavailable => '無法使用';
+
+  @override
+  String aboutExportedDiagnostics(String path) {
+    return '已匯出診斷日誌：$path';
+  }
+
+  @override
+  String get aboutExportDiagnosticsFailed => '匯出診斷日誌失敗';
+
+  @override
+  String get aboutSectionSoftwareUpdates => '軟體更新';
+
+  @override
+  String get aboutSectionDiagnostics => '診斷與日誌';
+
+  @override
+  String get aboutViewLogsTitle => '檢視執行診斷日誌';
+
+  @override
+  String aboutViewLogsSubtitleProxy(int port) {
+    return '預覽最近執行日誌 · 本機代理 127.0.0.1:$port';
+  }
+
+  @override
+  String get aboutViewLogsSubtitleDefault =>
+      '預覽最近 fira-app.log 與 fira-core.log 執行摘要';
+
+  @override
+  String get aboutOpenLogsTitle => '開啟日誌資料夾';
+
+  @override
+  String get aboutOpenLogsSubtitle => '在系統檔案管理員中定位本機日誌資料夾';
+
+  @override
+  String get aboutExportLogsTitle => '匯出診斷日誌';
+
+  @override
+  String get aboutExportLogsSubtitle => '打包系統資訊與最近日誌快照供問題回報使用';
+
+  @override
+  String get aboutSectionBrandLegal => '品牌與開源授權';
+
+  @override
+  String get aboutBrandGalleryTitle => '品牌圖示與烈焰小獅畫廊';
+
+  @override
+  String get aboutBrandGallerySubtitle =>
+      '瀏覽 3 款應用程式圖示與 8 態烈焰小獅情緒插畫（PRD 4.5.2）';
+
+  @override
+  String get aboutBrandGalleryBadge => '3 圖示 · 8 態';
+
+  @override
+  String get aboutLicensesSubtitle =>
+      'MPL-2.0 · LGPLv2.1+ libmpv · 獨立 BD-J OpenJDK 21 LTS';
+
+  @override
+  String get aboutSectionProjectLinks => '專案連結';
+
+  @override
+  String get aboutLinkGithubRepo => 'GitHub 倉庫';
+
+  @override
+  String get aboutLinkReleaseNotes => '版本發佈紀錄';
+
+  @override
+  String get aboutLinkReportIssue => '問題回報 (Issues)';
+
+  @override
+  String aboutFooterCaption(String version) {
+    return 'Fira Player v$version · MPL-2.0 開源授權 · Flutter + Rust + LGPL libmpv 驅動';
+  }
+
+  @override
+  String aboutUpdateInstalledHint(String version) {
+    return '目前版本 v$version · 檢查 GitHub Releases 新版本';
+  }
+
+  @override
+  String get aboutUpdatePillChecking => '檢查中';
+
+  @override
+  String get aboutUpdatePillUpToDate => '已是最新';
+
+  @override
+  String get aboutUpdatePillRetry => '重試';
+
+  @override
+  String get blurayBdjPrepSetup => '正在準備安裝 BD-J 執行環境…';
+
+  @override
+  String get blurayBdjDialogTitle => '啟用藍光 BD-J 完整導覽選單';
+
+  @override
+  String blurayBdjJavaTooNewBody(String version) {
+    return '目前光碟使用 Java BD-J 互動選單。偵測到本機 Java $version，但 Java 24+ 已移除 SecurityManager (JEP 486)，導致 libbluray 無法載入 BD-J。';
+  }
+
+  @override
+  String get blurayBdjSetupBody =>
+      '目前光碟使用 Java BD-J 互動選單（含動態背景、選單、章節與花絮）。一鍵設定官方 Eclipse Temurin JRE 21 LTS 與 LGPL libbluray-j2se 後即可完整進入原盤選單。';
+
+  @override
+  String get blurayBdjSkipMenu => '略過選單直接播放正片';
+
+  @override
+  String get blurayBdjTryAnyway => '仍嘗試開啟選單';
+
+  @override
+  String get blurayBdjInstallBtn => '一鍵安裝 BD-J 環境';
+
+  @override
+  String get blurayPrepInstall => '正在準備安裝…';
+
+  @override
+  String get blurayCardTitle => '藍光原盤完整導覽選單 · HDMV & BD-J';
+
+  @override
+  String get blurayCardSubtitle =>
+      '載入 BDMV 資料夾或 .iso 映像檔時如實體藍光機般優先進入原盤開場互動介面（動態背景、正片播放、章節、音軌字幕與花絮），全程 LGPL 合規。';
+
+  @override
+  String get blurayRecheckTooltip => '重新偵測執行環境';
+
+  @override
+  String get blurayAndroidReadyNotice =>
+      'Android 藍光完整導覽選單 (HDMV & BD-J) 已就緒：已偵測到 Android ARM64 JRE 與 libbluray-j2se。';
+
+  @override
+  String get blurayAndroidPendingNotice =>
+      'Android BD-J 執行環境待安裝：尚未偵測到 Android ARM64 JRE (libjvm.so) 或含 libbluray 的 libmpv.so。可在下方指定本機 Android JRE / BD-J JAR 資料夾；未設定前開啟原盤將自動使用原生 BDMV 標題 / 章節 / 花絮選單播放。';
+
+  @override
+  String blurayJavaTooNewWarning(String version) {
+    return '偵測到 Java $version（JEP 486 移除 SecurityManager，不相容 BD-J）。請點擊下方一鍵安裝官方 Temurin JRE 21 LTS。';
+  }
+
+  @override
+  String get blurayAlwaysBootMenuTitle => '優先進入原盤完整互動選單（不略過選單）';
+
+  @override
+  String get blurayAlwaysBootMenuSubtitle => '關閉時將略過光碟選單並直接播放最長主正片';
+
+  @override
+  String get blurayBypassUoTitle => '解除光碟禁止操作限制（UO Bypass）';
+
+  @override
+  String get blurayBypassUoSubtitle => '允許隨時略過片頭版權警告並自由呼出 Top / Popup 選單';
+
+  @override
+  String get blurayRegionCodeLabel => '藍光區碼（Region Code）';
+
+  @override
+  String get blurayRegionA => 'A 區（美洲 / 日 / 港 / 台 / 韓）';
+
+  @override
+  String get blurayRegionB => 'B 區（歐洲 / 非洲 / 澳洲）';
+
+  @override
+  String get blurayRegionC => 'C 區（中國大陸 / 俄 / 印）';
+
+  @override
+  String get blurayRegionAuto => '自動';
+
+  @override
+  String get blurayVerifyRuntimeBtn => '重新驗證 BD-J 執行環境';
+
+  @override
+  String get blurayInstallRuntimeBtn => '一鍵安裝 BD-J 環境 (JRE 21 + JAR)';
+
+  @override
+  String get blurayPickJavaEmpty => '指定本機 JRE 8–21 資料夾';
+
+  @override
+  String get blurayPickJavaSet => '已指定 JRE 資料夾';
+
+  @override
+  String get blurayPickJarEmpty => '指定 libbluray-j2se.jar';
+
+  @override
+  String get blurayPickJarSet => '已指定 BD-J JAR';
+
+  @override
+  String get blurayPickKeydbEmpty => '設定 AACS KEYDB.cfg（選填）';
+
+  @override
+  String get blurayPickKeydbSet => '已設定 KEYDB.cfg';
+
+  @override
+  String blurayJavaBundled(int major) {
+    return '內建精簡 JRE $major（免設定）';
+  }
+
+  @override
+  String blurayJavaDownloaded(int major) {
+    return '已下載 JRE $major';
+  }
+
+  @override
+  String blurayJavaCustom(int major) {
+    return '自訂 JRE $major';
+  }
+
+  @override
+  String blurayJavaSystem(int major) {
+    return '系統 JRE $major';
+  }
+
+  @override
+  String blurayJavaIncompatibleBadge(String version) {
+    return 'Java $version 不相容 BD-J';
+  }
+
+  @override
+  String get blurayJavaAndroidPendingBadge => 'Android ARM64 JRE 待安裝';
+
+  @override
+  String get blurayJavaMissingBadge => '未安裝 JRE 8–21';
+
+  @override
+  String get blurayJavaUnsupportedBadge => '目前平台不支援 BD-J';
+
+  @override
+  String get blurayJarBuiltInPrefix => '內建 BD-J JAR ';
+
+  @override
+  String get blurayJarMissingBadge => '缺少 libbluray-j2se.jar';
+
+  @override
+  String get blurayLibblurayReadyBadge => 'libbluray HDMV / ISO 就緒';
+
+  @override
+  String get blurayAndroidFallbackBadge =>
+      '原生 BDMV 選單回退（待接入 Android libbluray）';
+
+  @override
+  String get blurayLibmpvNoLibblurayBadge => 'libmpv 未含 libbluray';
+
+  @override
+  String get integrationsCredentialCleared => '已清除憑證';
+
+  @override
+  String get integrationsSavedToKeychain => '已安全儲存至系統鑰匙圈';
+
+  @override
+  String get integrationsDandanplayBothRequired => '請同時填寫 App ID 與 App Secret';
+
+  @override
+  String get integrationsDandanplayCleared => '已清除彈彈Play憑證';
+
+  @override
+  String get integrationsCardTitle => '字幕、彈幕與 AI 翻譯鑰匙圈憑證';
+
+  @override
+  String get integrationsCardSubtitle =>
+      '依需求設定 OpenSubtitles、彈彈Play 與 AI 雙語字幕翻譯金鑰，皆安全存入系統加密鑰匙圈。';
+
+  @override
+  String get integrationsOpensubtitlesSubtitle => '線上比對下載多語言外掛字幕（ENR-05）';
+
+  @override
+  String get integrationsConfigureBtn => '設定';
+
+  @override
+  String get integrationsDandanplayTitle => '彈彈Play (DanDanPlay)';
+
+  @override
+  String get integrationsDandanplaySubtitle => '影片雜湊自動比對番劇彈幕（ENR-07）';
+
+  @override
+  String get integrationsAiTranslatorTitle => 'AI 雙語字幕翻譯金鑰';
+
+  @override
+  String get integrationsAiTranslatorDialogTitle => 'AI 雙語字幕翻譯 API Key';
+
+  @override
+  String get integrationsAiTranslatorSubtitle =>
+      '支援 ASS/SRT/VTT 遠端與本機雙語字幕即時快取翻譯（ENR-06）';
+
+  @override
+  String get integrationsKeychainNote => '金鑰僅加密寫入本機系統鑰匙圈，絕不以明文寫入磁碟。';
+
+  @override
+  String get integrationsDandanplayPartialError =>
+      '請同時填寫 App ID 與 App Secret，或點選清除來移除。';
+
+  @override
+  String get integrationsDandanplayEmptyError => '請輸入 App ID 與 App Secret。';
+
+  @override
+  String get integrationsDandanplayDialogTitle => '彈彈Play (DanDanPlay) 憑證';
+
+  @override
+  String get integrationsDandanplayDialogNote =>
+      '用於依據影片雜湊自動精準比對彈幕（憑證僅寫入系統鑰匙圈）。';
+
+  @override
+  String get engineCardTitle => '視訊引擎 · 4K HDR 與硬體解碼調校';
+
+  @override
+  String get engineCardSubtitle =>
+      '基於開源 libmpv + FFmpeg + libplacebo + libass，支援 4K 10bit HEVC/AV1 硬體解碼、HDR10/HLG/杜比視界色域映射、16 MiB 代理預讀與完整 ASS 特效字幕。';
+
+  @override
+  String get engineHwdecLabel => '硬體解碼模式';
+
+  @override
+  String get engineHwdecAuto => '自動硬解（推薦）';
+
+  @override
+  String get engineHwdecGpuCopy => 'GPU 複製硬解';
+
+  @override
+  String get engineHwdecGpuDirect => 'GPU 直通硬解';
+
+  @override
+  String get engineHwdecSoftware => '純軟解 (CPU)';
+
+  @override
+  String get engineRenderProfileLabel => '流暢度與算繪檔位';
+
+  @override
+  String get engineRenderSmooth => '極致流暢 (4K60)';
+
+  @override
+  String get engineRenderBalanced => '均衡畫質（推薦）';
+
+  @override
+  String get engineRenderCinema => '影院高畫質';
+
+  @override
+  String get engineAndroidRendererLabel => 'Android 算繪後端（旗艦機推薦自動 / gpu-next）';
+
+  @override
+  String get engineAndroidRendererAuto => '自動（推薦）';
+
+  @override
+  String get engineAndroidRendererMediacodec => 'mediacodec 直出';
+
+  @override
+  String get engineHdrToneMappingLabel => 'HDR / 杜比視界 色調映射';
+
+  @override
+  String get engineHdrPassthrough => 'HDR 直出';
+
+  @override
+  String get engineHdrBrightnessLabel => 'HDR→SDR 亮度預設（改善一般螢幕偏暗泛灰）';
+
+  @override
+  String get engineHdrBrightNatural => '自然';
+
+  @override
+  String get engineHdrBrightBright => '明亮（推薦）';
+
+  @override
+  String get engineHdrBrightVivid => '更亮';
+
+  @override
+  String get engineHdrBrightRaw => '原始映射';
+
+  @override
+  String get engineDemuxerCacheLabel => '解封裝緩衝上限（4K 建議設為 150 MB）';
+
+  @override
+  String get engineLibassTitle => '原生 libass 特效字幕與內嵌字型算繪';
+
+  @override
+  String get engineLibassSubtitle =>
+      '桌面端 GPU 原生算繪複雜番劇 ASS 螢幕字、卡拉 OK 特效與 MKV 內嵌字型';
+
+  @override
+  String get enginePassthroughLabel =>
+      'HDMI / SPDIF 原始碼音訊直通（含 Atmos / DTS:X / TrueHD）';
+
+  @override
+  String get enginePassthroughOff => '關閉 (PCM)';
+
+  @override
+  String get enginePassthroughAll => '全部直通';
+
+  @override
+  String get enginePassthroughDolby => '僅 Dolby';
+
+  @override
+  String get enginePassthroughDts => '僅 DTS';
+
+  @override
+  String get engineDebandTitle => '去色帶濾鏡 (Deband)';
+
+  @override
+  String get engineDebandSubtitle => '平滑低位元率番劇暗部色階斷層（略增 GPU 負載）';
+
+  @override
+  String get engineLoudnormTitle => '音訊響度均衡 (Loudnorm)';
+
+  @override
+  String get engineLoudnormSubtitle => '自動平衡不同片源音量差異，避免爆炸聲過響或人聲過小';
+
+  @override
+  String get engineDeinterlaceLabel => '去交錯掃描 (Deinterlace)';
+
+  @override
+  String get engineDeinterlaceOff => '關閉';
+
+  @override
+  String get engineDeinterlaceAuto => '自動';
+
+  @override
+  String get engineDeinterlaceOn => '強制開啟';
+
+  @override
+  String get engineCustomMpvLabel => '自訂 mpv.conf 原始參數（每行一筆 key=value）';
+
+  @override
+  String engineCustomMpvSaved(int count) {
+    return '已儲存自訂 mpv.conf（有效項目 $count 筆）';
+  }
+
+  @override
+  String get engineCustomMpvApplyBtn => '套用 mpv.conf';
+
+  @override
+  String get scrobblerTraktDeviceHint => '請在瀏覽器開啟連結並輸入上方裝置碼，接著點選「驗證授權」。';
+
+  @override
+  String get scrobblerTraktAuthSuccessDetail => 'Trakt 裝置碼授權成功，存取權杖已加密存入系統鑰匙圈。';
+
+  @override
+  String get scrobblerTraktAuthSuccessSnack => 'Trakt 授權成功';
+
+  @override
+  String scrobblerTraktAuthFailed(String status) {
+    return '授權已失效或遭拒絕（$status），請重新發起。';
+  }
+
+  @override
+  String scrobblerTraktAuthWaiting(String status) {
+    return '等待確認中（狀態：$status），請完成網頁授權後再次點選驗證。';
+  }
+
+  @override
+  String get scrobblerOauthLinkedBadge => 'OAUTH 已授權';
+
+  @override
+  String get scrobblerCopyDeviceCodeTooltip => '複製裝置碼';
+
+  @override
+  String get scrobblerVerifyAuthBtn => '驗證授權狀態';
+
+  @override
+  String get scrobblerClearSimklBtn => '清除 Simkl';
+
+  @override
+  String get scrobblerTraktDeviceAuthBtn => 'Trakt 裝置碼授權';
+
+  @override
+  String get settingsSecretKeychainNote => '憑證僅加密寫入本機系統鑰匙圈，絕不回傳前端或明文寫入磁碟。';
+
+  @override
+  String get settingsCatAppearance => '外觀與 TV 模式';
+
+  @override
+  String get settingsCatLibrary => '媒體庫與刮削來源';
+
+  @override
+  String get settingsCatSync => '同步與觀影紀錄';
+
+  @override
+  String get settingsCatPlayback => '播放與解碼引擎';
+
+  @override
+  String get settingsCatAbout => '更新與關於';
+
+  @override
+  String get settingsMetadataTitle => '中繼資料刮削（免 Key 開箱可用）';
+
+  @override
+  String get settingsMetadataDesc =>
+      '無需 API Key 即可開箱自動刮削：本機 NFO 優先，串聯 Apple iTunes、TVMaze、Bangumi、AniList 與 IMDb；填寫個人 TMDB Key 可進一步增強。';
+
+  @override
+  String get settingsAutoEnrichToggle => '掃描後自動免 Key 連網刮削';
+
+  @override
+  String get settingsSharedScanIndexToggle => 'NAS 共享掃描索引（.fira/index）';
+
+  @override
+  String get settingsTmdbDialogTitle => '設定 TMDB Key（選填增強）';
+
+  @override
+  String get settingsTmdbConfigured => 'TMDB 已設定';
+
+  @override
+  String get settingsTmdbKeyBtn => 'TMDB Key（選填）';
+
+  @override
+  String get settingsBangumiDialogTitle => '設定 Bangumi Token（選填）';
+
+  @override
+  String get settingsBangumiConfigured => 'Bangumi 已設定';
+
+  @override
+  String get settingsBangumiTokenBtn => 'Bangumi Token';
+
+  @override
+  String settingsReviewQueueBtn(int count) {
+    return '待確認佇列 ($count)';
+  }
+
+  @override
+  String get settingsLibraryHealthSubtitle =>
+      '檢查重複版本、缺少海報、未比對中繼資料、失效檔案與藍光原盤 BDMV 索引';
+
+  @override
+  String get settingsAboutSectionHeading => '關於與更新';
+
+  @override
+  String get discInvalidPathError =>
+      '所選路徑不是有效的藍光原盤 (BDMV)、DVD (VIDEO_TS) 或 .iso 映像檔';
+
+  @override
+  String get discSubtitleDvdMenu => 'DVD 原盤互動式選單';
+
+  @override
+  String get discSubtitleBlurayIsoMenu => '藍光 ISO 完整導覽選單';
+
+  @override
+  String get discSubtitleBlurayIsoMain => '藍光 ISO 正片播放';
+
+  @override
+  String get discSubtitleBlurayBdjMenu => '藍光完整導覽選單 (BD-J / HDMV)';
+
+  @override
+  String get discSubtitleBlurayHdmvMenu => '藍光完整導覽選單 (HDMV)';
+
+  @override
+  String discBlurayOpenFailed(String error) {
+    return '藍光原盤解析失敗：$error';
+  }
+
+  @override
+  String get discPickerFolderTitle => '開啟光碟資料夾（BDMV / VIDEO_TS）';
+
+  @override
+  String get discPickerFolderSubtitle => '支援藍光 HDMV / BD-J 與 DVD 互動式滑鼠／鍵盤選單導覽';
+
+  @override
+  String get discPickerIsoTitle => '開啟光碟映像檔 (.iso)';
+
+  @override
+  String get discPickerIsoSubtitle => '直接掛載 Blu-ray / DVD ISO 原盤選單';
+
+  @override
+  String get dlnaUrlRequiredError =>
+      '請輸入 DLNA 裝置描述 XML 網址（如 http://192.168.1.2:8200/rootDesc.xml）';
+
+  @override
+  String get dlnaDialogTitle => '瀏覽 DLNA / UPnP 媒體伺服器';
+
+  @override
+  String get dlnaUrlFieldLabel => '裝置描述 XML 網址';
+
+  @override
+  String get dlnaInspectBtn => '連線瀏覽';
+
+  @override
+  String get dlnaUpLevelTooltip => '返回上層資料夾';
+
+  @override
+  String get dlnaEmptyPrompt =>
+      '輸入區域網路 DLNA / UPnP MediaServer 描述網址即可瀏覽並直接串流播放。';
+
+  @override
+  String get dlnaFolderEmpty => '目前資料夾為空';
+
+  @override
+  String dlnaItemCount(int count) {
+    return '$count 個項目';
+  }
+
+  @override
+  String get localScanNoFoldersFound => '未偵測到標準本機影片資料夾，請手動新增資料夾';
+
+  @override
+  String localScanDoneSummary(int folders, int added, int updated) {
+    return '本機影片掃描完成：匯入 $folders 個資料夾，新增 $added，更新 $updated';
+  }
+
+  @override
+  String get localScanDialogTitle => '一鍵掃描本機影片';
+
+  @override
+  String localScanFolderVideoCount(String label, int count) {
+    return '$label（$count 部影片）';
+  }
+
+  @override
+  String localScanAlreadyAdded(String path) {
+    return '已新增 · $path';
+  }
+
+  @override
+  String localScanAddAndScanBtn(int count) {
+    return '新增並掃描 ($count)';
+  }
+
+  @override
+  String get openUrlDialogTitle => '開啟連結 / 貼上播放';
+
+  @override
+  String get openUrlDialogDesc =>
+      '支援直連串流（MP4 / MKV / M3U8 / RTSP / RTMP）或影片網頁連結（自動擷取播放網址）。';
+
+  @override
+  String get openUrlFieldLabel => '媒體或網頁 URL';
+
+  @override
+  String get openUrlPasteTooltip => '貼上剪貼簿';
+
+  @override
+  String get openUrlHeadersToggle => '自訂 HTTP 請求標頭（Referer / User-Agent，選填）';
+
+  @override
+  String get openUrlResolving => '解析中…';
+
+  @override
+  String get openUrlPlayNow => '立即播放';
+
+  @override
+  String get networkHostRequired => '請先填寫伺服器主機或 IP';
+
+  @override
+  String get networkNoSharesReturned => '找不到可用共享，請檢查帳號權限或手動輸入';
+
+  @override
+  String networkSharesFound(int count) {
+    return '已找到 $count 個共享，點擊下方名稱即可選取';
+  }
+
+  @override
+  String get networkShareRequiredBeforeBrowse => '請先選擇或填寫共享名稱後再瀏覽子資料夾';
+
+  @override
+  String get networkAddressRequired => '請先填寫位址';
+
+  @override
+  String get networkTestSuccess => '連線成功！可直接儲存並掃描';
+
+  @override
+  String get networkServerAddressRequired => '請填寫伺服器位址';
+
+  @override
+  String get networkShareRequiredBeforeSave => '請先點選「取得共享」或手動填寫共享名稱';
+
+  @override
+  String get networkDialogEditTitle => '編輯媒體來源';
+
+  @override
+  String get networkDialogAddTitle => '新增網路媒體來源';
+
+  @override
+  String get networkProtocolLabel => '通訊協定類型';
+
+  @override
+  String get networkServerHostLabel => '伺服器 IP 或主機名稱';
+
+  @override
+  String get networkServerUrlLabel => '伺服器網址 URL';
+
+  @override
+  String get networkSmbHostHint => '192.168.1.10 或 nas.local';
+
+  @override
+  String get networkGuestAccess => '訪客匿名存取';
+
+  @override
+  String get networkUsernameOptional => '使用者名稱（選填）';
+
+  @override
+  String get networkPasswordSavedInKeychain => '密碼已加密儲存於系統鑰匙圈';
+
+  @override
+  String get networkReplacePasswordBtn => '變更密碼';
+
+  @override
+  String get networkNewPasswordLabel => '新密碼 / Token';
+
+  @override
+  String get networkOpenlistPasswordLabel => '密碼或 API Token（寫入系統鑰匙圈）';
+
+  @override
+  String get networkPasswordKeychainLabel => '密碼（寫入系統鑰匙圈）';
+
+  @override
+  String get networkSmbShareLabel => '共享資料夾名稱';
+
+  @override
+  String get networkNfsExportLabel => 'NFS 匯出路徑';
+
+  @override
+  String get networkFetchSharesBtn => '取得共享';
+
+  @override
+  String get networkFetchExportsBtn => '取得匯出';
+
+  @override
+  String get networkSubfolderLabel => '子資料夾路徑（留空為根目錄）';
+
+  @override
+  String get networkBrowseFoldersBtn => '瀏覽資料夾';
+
+  @override
+  String get networkDisplayNameLabel => '顯示名稱（選填）';
+
+  @override
+  String get networkScanNowTitle => '儲存後立即掃描入庫';
+
+  @override
+  String get networkScanNowSubtitle => '取消勾選可僅儲存來源（依需求瀏覽，適合大型雲端硬碟 / NAS 共享）';
+
+  @override
+  String get networkBackupUrlsTitle => '進階：備用／外網故障轉移網址';
+
+  @override
+  String get networkBackupUrlsHint => '每行一個備用位址（如 Tailscale IP 或公網 WebDAV）';
+
+  @override
+  String get networkTestBtn => '測試連線';
+
+  @override
+  String get networkSaveAndScanBtn => '儲存並掃描';
+
+  @override
+  String get networkSaveOnlyEditBtn => '僅儲存變更';
+
+  @override
+  String get networkAddAndScanBtn => '新增並掃描';
+
+  @override
+  String get networkSaveOnlyAddBtn => '僅儲存來源';
+
+  @override
+  String get remotePickerTitle => '瀏覽並選擇遠端資料夾';
+
+  @override
+  String get remotePickerUpTooltip => '返回上一層';
+
+  @override
+  String get remotePickerListFailed => '讀取資料夾失敗';
+
+  @override
+  String get remotePickerNoSubfolders => '此資料夾沒有更多子資料夾';
+
+  @override
+  String remotePickerVideoFilesCount(int count) {
+    return '目前資料夾直屬影片檔案：$count 個';
+  }
+
+  @override
+  String get remotePickerRootLabel => '根目錄';
+
+  @override
+  String remotePickerUseFolderBtn(String path) {
+    return '使用目前資料夾（$path）';
+  }
+
+  @override
+  String get remoteBrowserUpTooltip => '上一層';
+
+  @override
+  String get remoteBrowserCannotBrowse => '無法瀏覽資料夾';
+
+  @override
+  String get remoteBrowserEmptyTitle => '資料夾為空';
+
+  @override
+  String get remoteBrowserEmptyBody => '找不到子資料夾或影片檔案。';
+
+  @override
+  String get remoteBrowserInLibBadge => '已入庫';
+
+  @override
+  String sourcesAddFolderFailed(String error) {
+    return '新增資料夾失敗：$error';
+  }
+
+  @override
+  String get sourcesScanNoNewVideos => '掃描完成：未發現新影片（請檢查共享名稱、子資料夾或權限）';
+
+  @override
+  String sourcesScanSummary(int added, int updated) {
+    return '掃描完成：新增 $added，更新 $updated';
+  }
+
+  @override
+  String sourcesScanFailed(String error) {
+    return '掃描失敗：$error';
+  }
+
+  @override
+  String sourcesAutoEnrichSummary(int matched, int pending) {
+    return '免 Key 自動刮削完成：比對 $matched，待確認 $pending';
+  }
+
+  @override
+  String sourcesScanAllWithErrors(int added, int updated, int failed) {
+    return '全部掃描完成：新增 $added，更新 $updated（$failed 個來源發生錯誤）';
+  }
+
+  @override
+  String sourcesScanAllSummary(int added, int updated) {
+    return '全部掃描完成：新增 $added，更新 $updated';
+  }
+
+  @override
+  String get sourcesDeleteDialogTitle => '刪除媒體來源？';
+
+  @override
+  String sourcesDeleteDialogBody(String name) {
+    return '確定要移除「$name」嗎？此媒體來源與其已索引的媒體庫項目將會移除（絕不會刪除 NAS 或本機原始檔案）。';
+  }
+
+  @override
+  String get sourcesDeleteConfirmBtn => '刪除來源';
+
+  @override
+  String get sourcesCoreUnavailableTitle => '原生媒體核心未載入，無法新增或掃描 NAS 來源';
+
+  @override
+  String get sourcesAutoEnrichingLabel => '正在免 Key 自動刮削海報…';
+
+  @override
+  String get sourcesAutoScanLocalBtn => '一鍵掃描本機影片';
+
+  @override
+  String get sourcesOpenUrlBtn => '開啟連結播放';
+
+  @override
+  String get sourcesOpenDiscBtn => '開啟光碟（藍光 / DVD / ISO）';
+
+  @override
+  String get sourcesBrowseDlnaBtn => '瀏覽 DLNA';
+
+  @override
+  String get sourcesScanAllBtn => '全部掃描';
+
+  @override
+  String get sourcesDiscoveredLanTitle => '區域網路探索到的服務';
+
+  @override
+  String get sourcesNeverScanned => '尚未掃描';
+
+  @override
+  String sourcesLastScanned(String timestamp) {
+    return '上次掃描 $timestamp';
+  }
+
+  @override
+  String get sourcesScanningBadge => '掃描中';
+
+  @override
+  String sourcesLastScanError(String error) {
+    return '上次掃描錯誤：$error';
+  }
+
+  @override
+  String get sourcesActionBrowsePlay => '瀏覽檔案並直接播放';
+
+  @override
+  String get sourcesActionEdit => '編輯來源設定';
+
+  @override
+  String get sourcesActionDelete => '刪除來源';
+
+  @override
+  String get localScanPermissionRequired => '需要本機影片讀取權限才能自動探索資料夾';
 }
 
 /// The translations for Chinese, as used in Taiwan (`zh_TW`).
@@ -4031,4 +6064,1021 @@ class AppLocalizationsZhTw extends AppLocalizationsZh {
 
   @override
   String get updaterViewReleasePage => '開啟發佈頁';
+
+  @override
+  String get commonSave => '儲存';
+
+  @override
+  String get commonClear => '清除';
+
+  @override
+  String get commonCopy => '複製';
+
+  @override
+  String get syncOpenWebDashboard => '開啟 fira-node Web 控制台';
+
+  @override
+  String syncOpenWebDashboardFailed(String url) {
+    return '無法直接開啟瀏覽器，已複製控制台網址：$url';
+  }
+
+  @override
+  String get aboutDiagnosticsEmpty => '尚無執行期診斷日誌紀錄（目前執行環境乾淨）。';
+
+  @override
+  String get aboutDiagnosticsTitle => '執行診斷資訊';
+
+  @override
+  String get aboutDiagnosticsCopied => '已複製診斷內容';
+
+  @override
+  String get aboutLicenseFiraDesc => '應用程式主程式、UI、媒體庫與 Rust 核心模組（core/crates）。';
+
+  @override
+  String get aboutLicenseMpvDesc =>
+      '採用 -Dgpl=false / --disable-gpl 動態連結建置；完整支援 4K HDR、硬體解碼與藍光原盤 HDMV / BD-J 選單。';
+
+  @override
+  String get aboutLicenseLibassDesc => '高精度 ASS / SSA 特效字幕與內嵌字型原生算繪引擎。';
+
+  @override
+  String get aboutLicenseOpenJdkDesc =>
+      '獨立存放於 bdj/jre/ 資料夾的精簡 jlink 執行環境（附原始 legal/ 聲明），僅於開啟 BD-J 藍光互動選單時由 LGPL libbluray 動態載入。';
+
+  @override
+  String get aboutLicenseDepsDesc =>
+      '所有相依套件皆通過 cargo-deny 授權白名單稽核（axum、tokio、rusqlite、rquickjs、wasmi、Anime4K GLSL 著色器等）。';
+
+  @override
+  String get aboutLicensesTitle => '開源授權與第三方聲明';
+
+  @override
+  String get aboutLicensesIntro => 'Fira Player 嚴格遵守開源授權邊界，用戶端零 GPL 靜態連結相依。';
+
+  @override
+  String get aboutLicensesFullPackages => '完整套件授權清單';
+
+  @override
+  String get aboutBrandIconsTitle => '應用程式圖示系列（3 款）';
+
+  @override
+  String get aboutIconClassicName => '經典焰獅';
+
+  @override
+  String get aboutIconClassicDesc => '主品牌標誌：深邃影院黑曜石背景中的金色火焰雄獅。';
+
+  @override
+  String get aboutIconReadyName => '蓄勢開映';
+
+  @override
+  String get aboutIconReadyDesc => '備選圖示：影院開場瞬間，象徵即點即播的流暢體驗。';
+
+  @override
+  String get aboutIconAudioName => '聲歷其境';
+
+  @override
+  String get aboutIconAudioDesc => '備選圖示：致敬無損原始碼直通與杜比全景聲沉浸聽感。';
+
+  @override
+  String get aboutMascotGalleryTitle => '8 態烈焰小獅情緒插畫';
+
+  @override
+  String get aboutMascotHappyName => '開心起舞';
+
+  @override
+  String get aboutMascotHappyNote => '歡迎光臨與新增片源時的歡快引導。';
+
+  @override
+  String get aboutMascotRoaringName => '烈焰咆哮';
+
+  @override
+  String get aboutMascotRoaringNote => '開啟 4K HDR 硬體解碼與高光時刻的滿燃狀態。';
+
+  @override
+  String get aboutMascotFlyingName => '展翅飛翔';
+
+  @override
+  String get aboutMascotFlyingNote => '掃描媒體庫、免 Key 自動刮削與緩衝載入中。';
+
+  @override
+  String get aboutMascotThinkingName => '托腮思考';
+
+  @override
+  String get aboutMascotThinkingNote => '搜尋無結果或待確認刮削佇列時的貼心提示。';
+
+  @override
+  String get aboutMascotSleepingName => '蜷縮打盹';
+
+  @override
+  String get aboutMascotSleepingNote => '睡眠定時與觀影紀錄空閒時的靜謐陪伴。';
+
+  @override
+  String get aboutMascotShockedName => '驚訝警覺';
+
+  @override
+  String get aboutMascotShockedNote => '網路中斷、檔案失聯或驗證異常時的即時提醒。';
+
+  @override
+  String get aboutMascotCheeringName => '星星眼歡呼';
+
+  @override
+  String get aboutMascotCheeringNote => '掃描完成、收藏影片與解鎖觀影里程碑。';
+
+  @override
+  String get aboutMascotSadName => '失落嘆氣';
+
+  @override
+  String get aboutMascotSadNote => '空媒體庫或離線媒體無法存取時的溫柔提示。';
+
+  @override
+  String get aboutBrandTitle => 'Fira Player · 焰獅影院';
+
+  @override
+  String aboutOpenedLogFolder(String path) {
+    return '已開啟日誌資料夾：$path';
+  }
+
+  @override
+  String aboutLogFolderPath(String path) {
+    return '日誌資料夾：$path';
+  }
+
+  @override
+  String get aboutUnavailable => '無法使用';
+
+  @override
+  String aboutExportedDiagnostics(String path) {
+    return '已匯出診斷日誌：$path';
+  }
+
+  @override
+  String get aboutExportDiagnosticsFailed => '匯出診斷日誌失敗';
+
+  @override
+  String get aboutSectionSoftwareUpdates => '軟體更新';
+
+  @override
+  String get aboutSectionDiagnostics => '診斷與日誌';
+
+  @override
+  String get aboutViewLogsTitle => '檢視執行診斷日誌';
+
+  @override
+  String aboutViewLogsSubtitleProxy(int port) {
+    return '預覽最近執行日誌 · 本機代理 127.0.0.1:$port';
+  }
+
+  @override
+  String get aboutViewLogsSubtitleDefault =>
+      '預覽最近 fira-app.log 與 fira-core.log 執行摘要';
+
+  @override
+  String get aboutOpenLogsTitle => '開啟日誌資料夾';
+
+  @override
+  String get aboutOpenLogsSubtitle => '在系統檔案管理員中定位本機日誌資料夾';
+
+  @override
+  String get aboutExportLogsTitle => '匯出診斷日誌';
+
+  @override
+  String get aboutExportLogsSubtitle => '打包系統資訊與最近日誌快照供問題回報使用';
+
+  @override
+  String get aboutSectionBrandLegal => '品牌與開源授權';
+
+  @override
+  String get aboutBrandGalleryTitle => '品牌圖示與烈焰小獅畫廊';
+
+  @override
+  String get aboutBrandGallerySubtitle =>
+      '瀏覽 3 款應用程式圖示與 8 態烈焰小獅情緒插畫（PRD 4.5.2）';
+
+  @override
+  String get aboutBrandGalleryBadge => '3 圖示 · 8 態';
+
+  @override
+  String get aboutLicensesSubtitle =>
+      'MPL-2.0 · LGPLv2.1+ libmpv · 獨立 BD-J OpenJDK 21 LTS';
+
+  @override
+  String get aboutSectionProjectLinks => '專案連結';
+
+  @override
+  String get aboutLinkGithubRepo => 'GitHub 倉庫';
+
+  @override
+  String get aboutLinkReleaseNotes => '版本發佈紀錄';
+
+  @override
+  String get aboutLinkReportIssue => '問題回報 (Issues)';
+
+  @override
+  String aboutFooterCaption(String version) {
+    return 'Fira Player v$version · MPL-2.0 開源授權 · Flutter + Rust + LGPL libmpv 驅動';
+  }
+
+  @override
+  String aboutUpdateInstalledHint(String version) {
+    return '目前版本 v$version · 檢查 GitHub Releases 新版本';
+  }
+
+  @override
+  String get aboutUpdatePillChecking => '檢查中';
+
+  @override
+  String get aboutUpdatePillUpToDate => '已是最新';
+
+  @override
+  String get aboutUpdatePillRetry => '重試';
+
+  @override
+  String get blurayBdjPrepSetup => '正在準備安裝 BD-J 執行環境…';
+
+  @override
+  String get blurayBdjDialogTitle => '啟用藍光 BD-J 完整導覽選單';
+
+  @override
+  String blurayBdjJavaTooNewBody(String version) {
+    return '目前光碟使用 Java BD-J 互動選單。偵測到本機 Java $version，但 Java 24+ 已移除 SecurityManager (JEP 486)，導致 libbluray 無法載入 BD-J。';
+  }
+
+  @override
+  String get blurayBdjSetupBody =>
+      '目前光碟使用 Java BD-J 互動選單（含動態背景、選單、章節與花絮）。一鍵設定官方 Eclipse Temurin JRE 21 LTS 與 LGPL libbluray-j2se 後即可完整進入原盤選單。';
+
+  @override
+  String get blurayBdjSkipMenu => '略過選單直接播放正片';
+
+  @override
+  String get blurayBdjTryAnyway => '仍嘗試開啟選單';
+
+  @override
+  String get blurayBdjInstallBtn => '一鍵安裝 BD-J 環境';
+
+  @override
+  String get blurayPrepInstall => '正在準備安裝…';
+
+  @override
+  String get blurayCardTitle => '藍光原盤完整導覽選單 · HDMV & BD-J';
+
+  @override
+  String get blurayCardSubtitle =>
+      '載入 BDMV 資料夾或 .iso 映像檔時如實體藍光機般優先進入原盤開場互動介面（動態背景、正片播放、章節、音軌字幕與花絮），全程 LGPL 合規。';
+
+  @override
+  String get blurayRecheckTooltip => '重新偵測執行環境';
+
+  @override
+  String get blurayAndroidReadyNotice =>
+      'Android 藍光完整導覽選單 (HDMV & BD-J) 已就緒：已偵測到 Android ARM64 JRE 與 libbluray-j2se。';
+
+  @override
+  String get blurayAndroidPendingNotice =>
+      'Android BD-J 執行環境待安裝：尚未偵測到 Android ARM64 JRE (libjvm.so) 或含 libbluray 的 libmpv.so。可在下方指定本機 Android JRE / BD-J JAR 資料夾；未設定前開啟原盤將自動使用原生 BDMV 標題 / 章節 / 花絮選單播放。';
+
+  @override
+  String blurayJavaTooNewWarning(String version) {
+    return '偵測到 Java $version（JEP 486 移除 SecurityManager，不相容 BD-J）。請點擊下方一鍵安裝官方 Temurin JRE 21 LTS。';
+  }
+
+  @override
+  String get blurayAlwaysBootMenuTitle => '優先進入原盤完整互動選單（不略過選單）';
+
+  @override
+  String get blurayAlwaysBootMenuSubtitle => '關閉時將略過光碟選單並直接播放最長主正片';
+
+  @override
+  String get blurayBypassUoTitle => '解除光碟禁止操作限制（UO Bypass）';
+
+  @override
+  String get blurayBypassUoSubtitle => '允許隨時略過片頭版權警告並自由呼出 Top / Popup 選單';
+
+  @override
+  String get blurayRegionCodeLabel => '藍光區碼（Region Code）';
+
+  @override
+  String get blurayRegionA => 'A 區（美洲 / 日 / 港 / 台 / 韓）';
+
+  @override
+  String get blurayRegionB => 'B 區（歐洲 / 非洲 / 澳洲）';
+
+  @override
+  String get blurayRegionC => 'C 區（中國大陸 / 俄 / 印）';
+
+  @override
+  String get blurayRegionAuto => '自動';
+
+  @override
+  String get blurayVerifyRuntimeBtn => '重新驗證 BD-J 執行環境';
+
+  @override
+  String get blurayInstallRuntimeBtn => '一鍵安裝 BD-J 環境 (JRE 21 + JAR)';
+
+  @override
+  String get blurayPickJavaEmpty => '指定本機 JRE 8–21 資料夾';
+
+  @override
+  String get blurayPickJavaSet => '已指定 JRE 資料夾';
+
+  @override
+  String get blurayPickJarEmpty => '指定 libbluray-j2se.jar';
+
+  @override
+  String get blurayPickJarSet => '已指定 BD-J JAR';
+
+  @override
+  String get blurayPickKeydbEmpty => '設定 AACS KEYDB.cfg（選填）';
+
+  @override
+  String get blurayPickKeydbSet => '已設定 KEYDB.cfg';
+
+  @override
+  String blurayJavaBundled(int major) {
+    return '內建精簡 JRE $major（免設定）';
+  }
+
+  @override
+  String blurayJavaDownloaded(int major) {
+    return '已下載 JRE $major';
+  }
+
+  @override
+  String blurayJavaCustom(int major) {
+    return '自訂 JRE $major';
+  }
+
+  @override
+  String blurayJavaSystem(int major) {
+    return '系統 JRE $major';
+  }
+
+  @override
+  String blurayJavaIncompatibleBadge(String version) {
+    return 'Java $version 不相容 BD-J';
+  }
+
+  @override
+  String get blurayJavaAndroidPendingBadge => 'Android ARM64 JRE 待安裝';
+
+  @override
+  String get blurayJavaMissingBadge => '未安裝 JRE 8–21';
+
+  @override
+  String get blurayJavaUnsupportedBadge => '目前平台不支援 BD-J';
+
+  @override
+  String get blurayJarBuiltInPrefix => '內建 BD-J JAR ';
+
+  @override
+  String get blurayJarMissingBadge => '缺少 libbluray-j2se.jar';
+
+  @override
+  String get blurayLibblurayReadyBadge => 'libbluray HDMV / ISO 就緒';
+
+  @override
+  String get blurayAndroidFallbackBadge =>
+      '原生 BDMV 選單回退（待接入 Android libbluray）';
+
+  @override
+  String get blurayLibmpvNoLibblurayBadge => 'libmpv 未含 libbluray';
+
+  @override
+  String get integrationsCredentialCleared => '已清除憑證';
+
+  @override
+  String get integrationsSavedToKeychain => '已安全儲存至系統鑰匙圈';
+
+  @override
+  String get integrationsDandanplayBothRequired => '請同時填寫 App ID 與 App Secret';
+
+  @override
+  String get integrationsDandanplayCleared => '已清除彈彈Play憑證';
+
+  @override
+  String get integrationsCardTitle => '字幕、彈幕與 AI 翻譯鑰匙圈憑證';
+
+  @override
+  String get integrationsCardSubtitle =>
+      '依需求設定 OpenSubtitles、彈彈Play 與 AI 雙語字幕翻譯金鑰，皆安全存入系統加密鑰匙圈。';
+
+  @override
+  String get integrationsOpensubtitlesSubtitle => '線上比對下載多語言外掛字幕（ENR-05）';
+
+  @override
+  String get integrationsConfigureBtn => '設定';
+
+  @override
+  String get integrationsDandanplayTitle => '彈彈Play (DanDanPlay)';
+
+  @override
+  String get integrationsDandanplaySubtitle => '影片雜湊自動比對番劇彈幕（ENR-07）';
+
+  @override
+  String get integrationsAiTranslatorTitle => 'AI 雙語字幕翻譯金鑰';
+
+  @override
+  String get integrationsAiTranslatorDialogTitle => 'AI 雙語字幕翻譯 API Key';
+
+  @override
+  String get integrationsAiTranslatorSubtitle =>
+      '支援 ASS/SRT/VTT 遠端與本機雙語字幕即時快取翻譯（ENR-06）';
+
+  @override
+  String get integrationsKeychainNote => '金鑰僅加密寫入本機系統鑰匙圈，絕不以明文寫入磁碟。';
+
+  @override
+  String get integrationsDandanplayPartialError =>
+      '請同時填寫 App ID 與 App Secret，或點選清除來移除。';
+
+  @override
+  String get integrationsDandanplayEmptyError => '請輸入 App ID 與 App Secret。';
+
+  @override
+  String get integrationsDandanplayDialogTitle => '彈彈Play (DanDanPlay) 憑證';
+
+  @override
+  String get integrationsDandanplayDialogNote =>
+      '用於依據影片雜湊自動精準比對彈幕（憑證僅寫入系統鑰匙圈）。';
+
+  @override
+  String get engineCardTitle => '視訊引擎 · 4K HDR 與硬體解碼調校';
+
+  @override
+  String get engineCardSubtitle =>
+      '基於開源 libmpv + FFmpeg + libplacebo + libass，支援 4K 10bit HEVC/AV1 硬體解碼、HDR10/HLG/杜比視界色域映射、16 MiB 代理預讀與完整 ASS 特效字幕。';
+
+  @override
+  String get engineHwdecLabel => '硬體解碼模式';
+
+  @override
+  String get engineHwdecAuto => '自動硬解（推薦）';
+
+  @override
+  String get engineHwdecGpuCopy => 'GPU 複製硬解';
+
+  @override
+  String get engineHwdecGpuDirect => 'GPU 直通硬解';
+
+  @override
+  String get engineHwdecSoftware => '純軟解 (CPU)';
+
+  @override
+  String get engineRenderProfileLabel => '流暢度與算繪檔位';
+
+  @override
+  String get engineRenderSmooth => '極致流暢 (4K60)';
+
+  @override
+  String get engineRenderBalanced => '均衡畫質（推薦）';
+
+  @override
+  String get engineRenderCinema => '影院高畫質';
+
+  @override
+  String get engineAndroidRendererLabel => 'Android 算繪後端（旗艦機推薦自動 / gpu-next）';
+
+  @override
+  String get engineAndroidRendererAuto => '自動（推薦）';
+
+  @override
+  String get engineAndroidRendererMediacodec => 'mediacodec 直出';
+
+  @override
+  String get engineHdrToneMappingLabel => 'HDR / 杜比視界 色調映射';
+
+  @override
+  String get engineHdrPassthrough => 'HDR 直出';
+
+  @override
+  String get engineHdrBrightnessLabel => 'HDR→SDR 亮度預設（改善一般螢幕偏暗泛灰）';
+
+  @override
+  String get engineHdrBrightNatural => '自然';
+
+  @override
+  String get engineHdrBrightBright => '明亮（推薦）';
+
+  @override
+  String get engineHdrBrightVivid => '更亮';
+
+  @override
+  String get engineHdrBrightRaw => '原始映射';
+
+  @override
+  String get engineDemuxerCacheLabel => '解封裝緩衝上限（4K 建議設為 150 MB）';
+
+  @override
+  String get engineLibassTitle => '原生 libass 特效字幕與內嵌字型算繪';
+
+  @override
+  String get engineLibassSubtitle =>
+      '桌面端 GPU 原生算繪複雜番劇 ASS 螢幕字、卡拉 OK 特效與 MKV 內嵌字型';
+
+  @override
+  String get enginePassthroughLabel =>
+      'HDMI / SPDIF 原始碼音訊直通（含 Atmos / DTS:X / TrueHD）';
+
+  @override
+  String get enginePassthroughOff => '關閉 (PCM)';
+
+  @override
+  String get enginePassthroughAll => '全部直通';
+
+  @override
+  String get enginePassthroughDolby => '僅 Dolby';
+
+  @override
+  String get enginePassthroughDts => '僅 DTS';
+
+  @override
+  String get engineDebandTitle => '去色帶濾鏡 (Deband)';
+
+  @override
+  String get engineDebandSubtitle => '平滑低位元率番劇暗部色階斷層（略增 GPU 負載）';
+
+  @override
+  String get engineLoudnormTitle => '音訊響度均衡 (Loudnorm)';
+
+  @override
+  String get engineLoudnormSubtitle => '自動平衡不同片源音量差異，避免爆炸聲過響或人聲過小';
+
+  @override
+  String get engineDeinterlaceLabel => '去交錯掃描 (Deinterlace)';
+
+  @override
+  String get engineDeinterlaceOff => '關閉';
+
+  @override
+  String get engineDeinterlaceAuto => '自動';
+
+  @override
+  String get engineDeinterlaceOn => '強制開啟';
+
+  @override
+  String get engineCustomMpvLabel => '自訂 mpv.conf 原始參數（每行一筆 key=value）';
+
+  @override
+  String engineCustomMpvSaved(int count) {
+    return '已儲存自訂 mpv.conf（有效項目 $count 筆）';
+  }
+
+  @override
+  String get engineCustomMpvApplyBtn => '套用 mpv.conf';
+
+  @override
+  String get scrobblerTraktDeviceHint => '請在瀏覽器開啟連結並輸入上方裝置碼，接著點選「驗證授權」。';
+
+  @override
+  String get scrobblerTraktAuthSuccessDetail => 'Trakt 裝置碼授權成功，存取權杖已加密存入系統鑰匙圈。';
+
+  @override
+  String get scrobblerTraktAuthSuccessSnack => 'Trakt 授權成功';
+
+  @override
+  String scrobblerTraktAuthFailed(String status) {
+    return '授權已失效或遭拒絕（$status），請重新發起。';
+  }
+
+  @override
+  String scrobblerTraktAuthWaiting(String status) {
+    return '等待確認中（狀態：$status），請完成網頁授權後再次點選驗證。';
+  }
+
+  @override
+  String get scrobblerOauthLinkedBadge => 'OAUTH 已授權';
+
+  @override
+  String get scrobblerCopyDeviceCodeTooltip => '複製裝置碼';
+
+  @override
+  String get scrobblerVerifyAuthBtn => '驗證授權狀態';
+
+  @override
+  String get scrobblerClearSimklBtn => '清除 Simkl';
+
+  @override
+  String get scrobblerTraktDeviceAuthBtn => 'Trakt 裝置碼授權';
+
+  @override
+  String get settingsSecretKeychainNote => '憑證僅加密寫入本機系統鑰匙圈，絕不回傳前端或明文寫入磁碟。';
+
+  @override
+  String get settingsCatAppearance => '外觀與 TV 模式';
+
+  @override
+  String get settingsCatLibrary => '媒體庫與刮削來源';
+
+  @override
+  String get settingsCatSync => '同步與觀影紀錄';
+
+  @override
+  String get settingsCatPlayback => '播放與解碼引擎';
+
+  @override
+  String get settingsCatAbout => '更新與關於';
+
+  @override
+  String get settingsMetadataTitle => '中繼資料刮削（免 Key 開箱可用）';
+
+  @override
+  String get settingsMetadataDesc =>
+      '無需 API Key 即可開箱自動刮削：本機 NFO 優先，串聯 Apple iTunes、TVMaze、Bangumi、AniList 與 IMDb；填寫個人 TMDB Key 可進一步增強。';
+
+  @override
+  String get settingsAutoEnrichToggle => '掃描後自動免 Key 連網刮削';
+
+  @override
+  String get settingsSharedScanIndexToggle => 'NAS 共享掃描索引（.fira/index）';
+
+  @override
+  String get settingsTmdbDialogTitle => '設定 TMDB Key（選填增強）';
+
+  @override
+  String get settingsTmdbConfigured => 'TMDB 已設定';
+
+  @override
+  String get settingsTmdbKeyBtn => 'TMDB Key（選填）';
+
+  @override
+  String get settingsBangumiDialogTitle => '設定 Bangumi Token（選填）';
+
+  @override
+  String get settingsBangumiConfigured => 'Bangumi 已設定';
+
+  @override
+  String get settingsBangumiTokenBtn => 'Bangumi Token';
+
+  @override
+  String settingsReviewQueueBtn(int count) {
+    return '待確認佇列 ($count)';
+  }
+
+  @override
+  String get settingsLibraryHealthSubtitle =>
+      '檢查重複版本、缺少海報、未比對中繼資料、失效檔案與藍光原盤 BDMV 索引';
+
+  @override
+  String get settingsAboutSectionHeading => '關於與更新';
+
+  @override
+  String get discInvalidPathError =>
+      '所選路徑不是有效的藍光原盤 (BDMV)、DVD (VIDEO_TS) 或 .iso 映像檔';
+
+  @override
+  String get discSubtitleDvdMenu => 'DVD 原盤互動式選單';
+
+  @override
+  String get discSubtitleBlurayIsoMenu => '藍光 ISO 完整導覽選單';
+
+  @override
+  String get discSubtitleBlurayIsoMain => '藍光 ISO 正片播放';
+
+  @override
+  String get discSubtitleBlurayBdjMenu => '藍光完整導覽選單 (BD-J / HDMV)';
+
+  @override
+  String get discSubtitleBlurayHdmvMenu => '藍光完整導覽選單 (HDMV)';
+
+  @override
+  String discBlurayOpenFailed(String error) {
+    return '藍光原盤解析失敗：$error';
+  }
+
+  @override
+  String get discPickerFolderTitle => '開啟光碟資料夾（BDMV / VIDEO_TS）';
+
+  @override
+  String get discPickerFolderSubtitle => '支援藍光 HDMV / BD-J 與 DVD 互動式滑鼠／鍵盤選單導覽';
+
+  @override
+  String get discPickerIsoTitle => '開啟光碟映像檔 (.iso)';
+
+  @override
+  String get discPickerIsoSubtitle => '直接掛載 Blu-ray / DVD ISO 原盤選單';
+
+  @override
+  String get dlnaUrlRequiredError =>
+      '請輸入 DLNA 裝置描述 XML 網址（如 http://192.168.1.2:8200/rootDesc.xml）';
+
+  @override
+  String get dlnaDialogTitle => '瀏覽 DLNA / UPnP 媒體伺服器';
+
+  @override
+  String get dlnaUrlFieldLabel => '裝置描述 XML 網址';
+
+  @override
+  String get dlnaInspectBtn => '連線瀏覽';
+
+  @override
+  String get dlnaUpLevelTooltip => '返回上層資料夾';
+
+  @override
+  String get dlnaEmptyPrompt =>
+      '輸入區域網路 DLNA / UPnP MediaServer 描述網址即可瀏覽並直接串流播放。';
+
+  @override
+  String get dlnaFolderEmpty => '目前資料夾為空';
+
+  @override
+  String dlnaItemCount(int count) {
+    return '$count 個項目';
+  }
+
+  @override
+  String get localScanNoFoldersFound => '未偵測到標準本機影片資料夾，請手動新增資料夾';
+
+  @override
+  String localScanDoneSummary(int folders, int added, int updated) {
+    return '本機影片掃描完成：匯入 $folders 個資料夾，新增 $added，更新 $updated';
+  }
+
+  @override
+  String get localScanDialogTitle => '一鍵掃描本機影片';
+
+  @override
+  String localScanFolderVideoCount(String label, int count) {
+    return '$label（$count 部影片）';
+  }
+
+  @override
+  String localScanAlreadyAdded(String path) {
+    return '已新增 · $path';
+  }
+
+  @override
+  String localScanAddAndScanBtn(int count) {
+    return '新增並掃描 ($count)';
+  }
+
+  @override
+  String get openUrlDialogTitle => '開啟連結 / 貼上播放';
+
+  @override
+  String get openUrlDialogDesc =>
+      '支援直連串流（MP4 / MKV / M3U8 / RTSP / RTMP）或影片網頁連結（自動擷取播放網址）。';
+
+  @override
+  String get openUrlFieldLabel => '媒體或網頁 URL';
+
+  @override
+  String get openUrlPasteTooltip => '貼上剪貼簿';
+
+  @override
+  String get openUrlHeadersToggle => '自訂 HTTP 請求標頭（Referer / User-Agent，選填）';
+
+  @override
+  String get openUrlResolving => '解析中…';
+
+  @override
+  String get openUrlPlayNow => '立即播放';
+
+  @override
+  String get networkHostRequired => '請先填寫伺服器主機或 IP';
+
+  @override
+  String get networkNoSharesReturned => '找不到可用共享，請檢查帳號權限或手動輸入';
+
+  @override
+  String networkSharesFound(int count) {
+    return '已找到 $count 個共享，點擊下方名稱即可選取';
+  }
+
+  @override
+  String get networkShareRequiredBeforeBrowse => '請先選擇或填寫共享名稱後再瀏覽子資料夾';
+
+  @override
+  String get networkAddressRequired => '請先填寫位址';
+
+  @override
+  String get networkTestSuccess => '連線成功！可直接儲存並掃描';
+
+  @override
+  String get networkServerAddressRequired => '請填寫伺服器位址';
+
+  @override
+  String get networkShareRequiredBeforeSave => '請先點選「取得共享」或手動填寫共享名稱';
+
+  @override
+  String get networkDialogEditTitle => '編輯媒體來源';
+
+  @override
+  String get networkDialogAddTitle => '新增網路媒體來源';
+
+  @override
+  String get networkProtocolLabel => '通訊協定類型';
+
+  @override
+  String get networkServerHostLabel => '伺服器 IP 或主機名稱';
+
+  @override
+  String get networkServerUrlLabel => '伺服器網址 URL';
+
+  @override
+  String get networkSmbHostHint => '192.168.1.10 或 nas.local';
+
+  @override
+  String get networkGuestAccess => '訪客匿名存取';
+
+  @override
+  String get networkUsernameOptional => '使用者名稱（選填）';
+
+  @override
+  String get networkPasswordSavedInKeychain => '密碼已加密儲存於系統鑰匙圈';
+
+  @override
+  String get networkReplacePasswordBtn => '變更密碼';
+
+  @override
+  String get networkNewPasswordLabel => '新密碼 / Token';
+
+  @override
+  String get networkOpenlistPasswordLabel => '密碼或 API Token（寫入系統鑰匙圈）';
+
+  @override
+  String get networkPasswordKeychainLabel => '密碼（寫入系統鑰匙圈）';
+
+  @override
+  String get networkSmbShareLabel => '共享資料夾名稱';
+
+  @override
+  String get networkNfsExportLabel => 'NFS 匯出路徑';
+
+  @override
+  String get networkFetchSharesBtn => '取得共享';
+
+  @override
+  String get networkFetchExportsBtn => '取得匯出';
+
+  @override
+  String get networkSubfolderLabel => '子資料夾路徑（留空為根目錄）';
+
+  @override
+  String get networkBrowseFoldersBtn => '瀏覽資料夾';
+
+  @override
+  String get networkDisplayNameLabel => '顯示名稱（選填）';
+
+  @override
+  String get networkScanNowTitle => '儲存後立即掃描入庫';
+
+  @override
+  String get networkScanNowSubtitle => '取消勾選可僅儲存來源（依需求瀏覽，適合大型雲端硬碟 / NAS 共享）';
+
+  @override
+  String get networkBackupUrlsTitle => '進階：備用／外網故障轉移網址';
+
+  @override
+  String get networkBackupUrlsHint => '每行一個備用位址（如 Tailscale IP 或公網 WebDAV）';
+
+  @override
+  String get networkTestBtn => '測試連線';
+
+  @override
+  String get networkSaveAndScanBtn => '儲存並掃描';
+
+  @override
+  String get networkSaveOnlyEditBtn => '僅儲存變更';
+
+  @override
+  String get networkAddAndScanBtn => '新增並掃描';
+
+  @override
+  String get networkSaveOnlyAddBtn => '僅儲存來源';
+
+  @override
+  String get remotePickerTitle => '瀏覽並選擇遠端資料夾';
+
+  @override
+  String get remotePickerUpTooltip => '返回上一層';
+
+  @override
+  String get remotePickerListFailed => '讀取資料夾失敗';
+
+  @override
+  String get remotePickerNoSubfolders => '此資料夾沒有更多子資料夾';
+
+  @override
+  String remotePickerVideoFilesCount(int count) {
+    return '目前資料夾直屬影片檔案：$count 個';
+  }
+
+  @override
+  String get remotePickerRootLabel => '根目錄';
+
+  @override
+  String remotePickerUseFolderBtn(String path) {
+    return '使用目前資料夾（$path）';
+  }
+
+  @override
+  String get remoteBrowserUpTooltip => '上一層';
+
+  @override
+  String get remoteBrowserCannotBrowse => '無法瀏覽資料夾';
+
+  @override
+  String get remoteBrowserEmptyTitle => '資料夾為空';
+
+  @override
+  String get remoteBrowserEmptyBody => '找不到子資料夾或影片檔案。';
+
+  @override
+  String get remoteBrowserInLibBadge => '已入庫';
+
+  @override
+  String sourcesAddFolderFailed(String error) {
+    return '新增資料夾失敗：$error';
+  }
+
+  @override
+  String get sourcesScanNoNewVideos => '掃描完成：未發現新影片（請檢查共享名稱、子資料夾或權限）';
+
+  @override
+  String sourcesScanSummary(int added, int updated) {
+    return '掃描完成：新增 $added，更新 $updated';
+  }
+
+  @override
+  String sourcesScanFailed(String error) {
+    return '掃描失敗：$error';
+  }
+
+  @override
+  String sourcesAutoEnrichSummary(int matched, int pending) {
+    return '免 Key 自動刮削完成：比對 $matched，待確認 $pending';
+  }
+
+  @override
+  String sourcesScanAllWithErrors(int added, int updated, int failed) {
+    return '全部掃描完成：新增 $added，更新 $updated（$failed 個來源發生錯誤）';
+  }
+
+  @override
+  String sourcesScanAllSummary(int added, int updated) {
+    return '全部掃描完成：新增 $added，更新 $updated';
+  }
+
+  @override
+  String get sourcesDeleteDialogTitle => '刪除媒體來源？';
+
+  @override
+  String sourcesDeleteDialogBody(String name) {
+    return '確定要移除「$name」嗎？此媒體來源與其已索引的媒體庫項目將會移除（絕不會刪除 NAS 或本機原始檔案）。';
+  }
+
+  @override
+  String get sourcesDeleteConfirmBtn => '刪除來源';
+
+  @override
+  String get sourcesCoreUnavailableTitle => '原生媒體核心未載入，無法新增或掃描 NAS 來源';
+
+  @override
+  String get sourcesAutoEnrichingLabel => '正在免 Key 自動刮削海報…';
+
+  @override
+  String get sourcesAutoScanLocalBtn => '一鍵掃描本機影片';
+
+  @override
+  String get sourcesOpenUrlBtn => '開啟連結播放';
+
+  @override
+  String get sourcesOpenDiscBtn => '開啟光碟（藍光 / DVD / ISO）';
+
+  @override
+  String get sourcesBrowseDlnaBtn => '瀏覽 DLNA';
+
+  @override
+  String get sourcesScanAllBtn => '全部掃描';
+
+  @override
+  String get sourcesDiscoveredLanTitle => '區域網路探索到的服務';
+
+  @override
+  String get sourcesNeverScanned => '尚未掃描';
+
+  @override
+  String sourcesLastScanned(String timestamp) {
+    return '上次掃描 $timestamp';
+  }
+
+  @override
+  String get sourcesScanningBadge => '掃描中';
+
+  @override
+  String sourcesLastScanError(String error) {
+    return '上次掃描錯誤：$error';
+  }
+
+  @override
+  String get sourcesActionBrowsePlay => '瀏覽檔案並直接播放';
+
+  @override
+  String get sourcesActionEdit => '編輯來源設定';
+
+  @override
+  String get sourcesActionDelete => '刪除來源';
+
+  @override
+  String get localScanPermissionRequired => '需要本機影片讀取權限才能自動探索資料夾';
 }
