@@ -16,8 +16,10 @@ import '../player/video_player_page.dart';
 import '../settings/tv_external_player_card.dart';
 import '../sources/bluray_folder_opener.dart';
 import 'collection_picker_sheet.dart';
+import 'fix_match_dialog.dart';
 import 'media_detail_hero.dart';
 import 'media_detail_sections.dart';
+import 'media_info_sheet.dart';
 import 'person_detail_page.dart';
 
 class MediaDetailPage extends ConsumerStatefulWidget {
@@ -603,6 +605,24 @@ class _MediaDetailPageState extends ConsumerState<MediaDetailPage> {
     }
   }
 
+  Future<void> _openFixMatch(FiraMediaItem summary) async {
+    final zh = _isZh(context);
+    final result = await showFixMatchDialog(context, item: summary);
+    if (result == null || !mounted) return;
+    ref.read(libraryRefreshTickProvider.notifier).bump();
+    ref.invalidate(mediaDetailProvider(widget.initialItem.id));
+    ref.invalidate(enrichCandidatesProvider);
+    ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+      SnackBar(
+        content: Text(
+          zh
+              ? '已绑定匹配：${result.title} (${result.provider.toUpperCase()} ${result.providerId})'
+              : 'Matched: ${result.title} (${result.provider.toUpperCase()} ${result.providerId})',
+        ),
+      ),
+    );
+  }
+
   List<FiraMediaItem> _resolveSimilarItems(FiraMediaItem summary) {
     if (widget.initialSimilarItems != null) return widget.initialSimilarItems!;
     final live =
@@ -748,6 +768,14 @@ class _MediaDetailPageState extends ConsumerState<MediaDetailPage> {
                 }
               },
               onEnrichTap: widget.onEnrichTap,
+              onFixMatch: () => _openFixMatch(summary),
+              onShowMediaInfo: () => showMediaInfoSheet(
+                context,
+                detail: detail,
+                primaryPlayItem: primaryPlayItem,
+                versions: versions,
+                selectedVersionIndex: _selectedVersionIndex,
+              ),
               onWriteNfo: () => _writeNfo(summary),
               writingNfo: _writingNfo,
               selectedAudioIndex: _selectedAudioIndex,

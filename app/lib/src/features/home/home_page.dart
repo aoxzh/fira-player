@@ -17,6 +17,7 @@ import '../sources/bluray_folder_opener.dart';
 import '../sources/local_media_scanner.dart';
 import '../sources/open_url_dialog.dart';
 import 'home_hero_banner.dart';
+import 'home_quickstart_hero.dart';
 
 class HomePage extends ConsumerWidget {
   const HomePage({
@@ -161,7 +162,6 @@ class HomePage extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final l10n = AppLocalizations.of(context);
     final zh = Localizations.localeOf(context).languageCode.startsWith('zh');
-    final colors = context.firaColors;
     final wide = context.widthClass >= WindowWidthClass.expanded;
     final gutter = wide
         ? FiraSpacing.pageGutterDesktop
@@ -190,61 +190,14 @@ class HomePage extends ConsumerWidget {
     }
 
     if (cw.isEmpty && recent.isEmpty && nextUp.isEmpty) {
-      return FiraEmptyState(
-        pose: FiraMascotPose.happy,
-        title: l10n.homeEmptyTitle,
-        body: l10n.homeEmptyBody,
-        primaryAction: FilledButton.icon(
-          style: FilledButton.styleFrom(
-            backgroundColor: colors.cinemaWhiteButton,
-            foregroundColor: colors.cinemaWhiteInk,
-          ),
-          onPressed: onOpenSources,
-          icon: const Icon(Icons.add_to_drive_rounded),
-          label: Text(l10n.actionAddSource),
-        ),
-        secondaryAction: Wrap(
-          spacing: FiraSpacing.sm,
-          runSpacing: FiraSpacing.sm,
-          alignment: WrapAlignment.center,
-          children: [
-            if (onOpenAnime != null)
-              OutlinedButton.icon(
-                onPressed: onOpenAnime,
-                icon: const Icon(Icons.live_tv_rounded, size: 18),
-                label: Text(l10n.animeHubTitle),
-              ),
-            if (onOpenIptv != null)
-              OutlinedButton.icon(
-                onPressed: onOpenIptv,
-                icon: const Icon(Icons.tv_rounded, size: 18),
-                label: Text(l10n.iptvTitle),
-              ),
-            OutlinedButton.icon(
-              onPressed: () => _openLocalVideo(context),
-              icon: const Icon(Icons.video_file_outlined, size: 18),
-              label: Text(l10n.actionOpenLocalFile),
-            ),
-            OutlinedButton.icon(
-              key: const Key('home_open_disc_btn'),
-              onPressed: () => showOpticalDiscPickerAndOpen(context),
-              icon: const Icon(Icons.album_outlined, size: 18),
-              label: Text(zh ? '打开光盘 (蓝光 / ISO)' : 'Open Disc (BD / ISO)'),
-            ),
-            OutlinedButton.icon(
-              key: const Key('home_open_url_btn'),
-              onPressed: () => showOpenUrlPlaybackDialog(context),
-              icon: const Icon(Icons.link_rounded, size: 18),
-              label: Text(zh ? '粘贴链接播放' : 'Open URL'),
-            ),
-            OutlinedButton.icon(
-              key: const Key('home_auto_scan_btn'),
-              onPressed: () => showAutoLocalScanDialog(context, ref),
-              icon: const Icon(Icons.radar_rounded, size: 18),
-              label: Text(zh ? '一键扫描本机视频' : 'Auto-Scan Videos'),
-            ),
-          ],
-        ),
+      return HomeQuickStartHero(
+        onOpenSources: onOpenSources,
+        onAutoScanLocal: () => showAutoLocalScanDialog(context, ref),
+        onOpenLocalVideo: () => _openLocalVideo(context),
+        onOpenDisc: () => showOpticalDiscPickerAndOpen(context),
+        onOpenUrl: () => showOpenUrlPlaybackDialog(context),
+        onOpenAnime: onOpenAnime,
+        onOpenIptv: onOpenIptv,
       );
     }
 

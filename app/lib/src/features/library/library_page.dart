@@ -1,5 +1,7 @@
 // 片库海报墙（全部 / 电影 / 剧集与番剧）。
 
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -16,6 +18,101 @@ import '../stats/viewing_stats_page.dart';
 import 'library_health_page.dart';
 import 'media_detail_page.dart';
 import 'poster_card.dart';
+
+/// Infuse-style poster wall density presets.
+enum LibraryGridDensity {
+  compact(
+    settingValue: 'compact',
+    maxCrossAxisExtent: 144,
+    childAspectRatio: 0.57,
+    mainAxisSpacing: FiraSpacing.md,
+    crossAxisSpacing: FiraSpacing.sm + 2,
+  ),
+  standard(
+    settingValue: 'standard',
+    maxCrossAxisExtent: 196,
+    childAspectRatio: 0.58,
+    mainAxisSpacing: FiraSpacing.lg,
+    crossAxisSpacing: FiraSpacing.md,
+  ),
+  large(
+    settingValue: 'large',
+    maxCrossAxisExtent: 256,
+    childAspectRatio: 0.59,
+    mainAxisSpacing: FiraSpacing.xl,
+    crossAxisSpacing: FiraSpacing.lg,
+  );
+
+  const LibraryGridDensity({
+    required this.settingValue,
+    required this.maxCrossAxisExtent,
+    required this.childAspectRatio,
+    required this.mainAxisSpacing,
+    required this.crossAxisSpacing,
+  });
+
+  final String settingValue;
+  final double maxCrossAxisExtent;
+  final double childAspectRatio;
+  final double mainAxisSpacing;
+  final double crossAxisSpacing;
+
+  String label(bool isZh) => switch (this) {
+    LibraryGridDensity.compact => isZh ? '紧凑' : 'Compact',
+    LibraryGridDensity.standard => isZh ? '标准' : 'Standard',
+    LibraryGridDensity.large => isZh ? '大图' : 'Large',
+  };
+
+  IconData get icon => switch (this) {
+    LibraryGridDensity.compact => Icons.apps_rounded,
+    LibraryGridDensity.standard => Icons.grid_view_rounded,
+    LibraryGridDensity.large => Icons.view_agenda_outlined,
+  };
+
+  static LibraryGridDensity fromSetting(String? raw) => switch (raw?.trim()) {
+    'compact' => LibraryGridDensity.compact,
+    'large' => LibraryGridDensity.large,
+    _ => LibraryGridDensity.standard,
+  };
+}
+
+/// Persists poster wall density via `library.grid_density` with clean in-memory fallback.
+final libraryGridDensityProvider =
+    NotifierProvider<LibraryGridDensityNotifier, LibraryGridDensity>(
+      LibraryGridDensityNotifier.new,
+    );
+
+class LibraryGridDensityNotifier extends Notifier<LibraryGridDensity> {
+  static const String settingKey = 'library.grid_density';
+  bool _hydrated = false;
+
+  @override
+  LibraryGridDensity build() {
+    if (!_hydrated) {
+      _hydrated = true;
+      unawaited(_hydrate());
+    }
+    return LibraryGridDensity.standard;
+  }
+
+  Future<void> _hydrate() async {
+    try {
+      final saved = await ref.read(firaCoreProvider).getSetting(settingKey);
+      if (saved != null && saved.trim().isNotEmpty) {
+        state = LibraryGridDensity.fromSetting(saved);
+      }
+    } catch (_) {}
+  }
+
+  Future<void> set(LibraryGridDensity density) async {
+    state = density;
+    try {
+      await ref
+          .read(firaCoreProvider)
+          .setSetting(settingKey, density.settingValue);
+    } catch (_) {}
+  }
+}
 
 class LibraryPage extends ConsumerStatefulWidget {
   const LibraryPage({super.key, required this.onOpenSources});
@@ -186,12 +283,14 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
     final isZh = Localizations.localeOf(context).languageCode.startsWith('zh');
     final colors = context.firaColors;
     final disableAnimations = MediaQuery.disableAnimationsOf(context);
+    final density = ref.watch(libraryGridDensityProvider);
     final filterTransitionKey = ValueKey(
       '${_selectedKind ?? 'all'}_${_selectedGenre ?? ''}_${_yearRange.name}_$_only4k'
       '_$_onlyHdr'
       '_$_onlyUnwatched'
       '_$_onlyFavorites'
-      '_${_sort.name}',
+      '_${_sort.name}'
+      '_${density.settingValue}',
     );
 
     return Column(
@@ -347,122 +446,162 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
         ),
         Padding(
           padding: EdgeInsets.fromLTRB(gutter, 0, gutter, FiraSpacing.sm),
-          child: Wrap(
-            spacing: FiraSpacing.xs,
-            runSpacing: FiraSpacing.xs,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            children: [
-              FilterChip(
-                label: const Text('4K UHD'),
-                selected: _only4k,
-                onSelected: (v) => setState(() => _only4k = v),
-              ),
-              FilterChip(
-                label: const Text('HDR / DV'),
-                selected: _onlyHdr,
-                onSelected: (v) => setState(() => _onlyHdr = v),
-              ),
-              FilterChip(
-                label: Text(isZh ? '未观看' : 'Unwatched'),
-                selected: _onlyUnwatched,
-                onSelected: (v) => setState(() => _onlyUnwatched = v),
-              ),
-              FilterChip(
-                label: Text(isZh ? '仅收藏' : 'Favorites'),
-                selected: _onlyFavorites,
-                onSelected: (v) => setState(() => _onlyFavorites = v),
-              ),
-              PopupMenuButton<String>(
-                key: const Key('library_genre_filter_btn'),
-                onSelected: (v) => setState(
-                  () => _selectedGenre = v.isEmpty ? null : v,
-                ),
-                itemBuilder: (_) => [
-                  PopupMenuItem<String>(
-                    value: '',
-                    child: Text(isZh ? '全部类型' : 'All Genres'),
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              final compactBar = constraints.maxWidth < 600;
+              final chipDensity = compactBar
+                  ? VisualDensity.compact
+                  : VisualDensity.standard;
+              final tapTarget = compactBar
+                  ? MaterialTapTargetSize.shrinkWrap
+                  : null;
+              return Wrap(
+                spacing: FiraSpacing.xs,
+                runSpacing: FiraSpacing.xs,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  FilterChip(
+                    visualDensity: chipDensity,
+                    materialTapTargetSize: tapTarget,
+                    label: const Text('4K UHD'),
+                    selected: _only4k,
+                    onSelected: (v) => setState(() => _only4k = v),
                   ),
-                  for (final g in genres)
-                    PopupMenuItem<String>(
-                      value: g.name,
-                      child: Text('${g.name} (${g.itemCount})'),
+                  FilterChip(
+                    visualDensity: chipDensity,
+                    materialTapTargetSize: tapTarget,
+                    label: const Text('HDR / DV'),
+                    selected: _onlyHdr,
+                    onSelected: (v) => setState(() => _onlyHdr = v),
+                  ),
+                  FilterChip(
+                    key: const Key('library_hide_watched_chip'),
+                    visualDensity: chipDensity,
+                    materialTapTargetSize: tapTarget,
+                    avatar: Icon(
+                      _onlyUnwatched
+                          ? Icons.visibility_off_rounded
+                          : Icons.visibility_off_outlined,
+                      size: 16,
                     ),
-                ],
-                child: Chip(
-                  avatar: Icon(
-                    Icons.category_outlined,
-                    size: 16,
-                    color: _selectedGenre != null ? colors.accent : null,
+                    label: Text(isZh ? '隐藏已看' : 'Hide Watched'),
+                    selected: _onlyUnwatched,
+                    onSelected: (v) => setState(() => _onlyUnwatched = v),
                   ),
-                  label: Text(
-                    _selectedGenre ?? (isZh ? '类型' : 'Genre'),
+                  FilterChip(
+                    visualDensity: chipDensity,
+                    materialTapTargetSize: tapTarget,
+                    label: Text(isZh ? '仅收藏' : 'Favorites'),
+                    selected: _onlyFavorites,
+                    onSelected: (v) => setState(() => _onlyFavorites = v),
                   ),
-                ),
-              ),
-              PopupMenuButton<_LibraryYearRange>(
-                key: const Key('library_year_filter_btn'),
-                onSelected: (v) => setState(() => _yearRange = v),
-                itemBuilder: (_) => [
-                  for (final preset in _LibraryYearRange.values)
-                    PopupMenuItem<_LibraryYearRange>(
-                      value: preset,
-                      child: Text(preset.label(isZh)),
+                  PopupMenuButton<String>(
+                    key: const Key('library_genre_filter_btn'),
+                    onSelected: (v) => setState(
+                      () => _selectedGenre = v.isEmpty ? null : v,
                     ),
+                    itemBuilder: (_) => [
+                      PopupMenuItem<String>(
+                        value: '',
+                        child: Text(isZh ? '全部类型' : 'All Genres'),
+                      ),
+                      for (final g in genres)
+                        PopupMenuItem<String>(
+                          value: g.name,
+                          child: Text('${g.name} (${g.itemCount})'),
+                        ),
+                    ],
+                    child: Chip(
+                      visualDensity: chipDensity,
+                      materialTapTargetSize: tapTarget,
+                      avatar: Icon(
+                        Icons.category_outlined,
+                        size: 16,
+                        color: _selectedGenre != null ? colors.accent : null,
+                      ),
+                      label: Text(
+                        _selectedGenre ?? (isZh ? '类型' : 'Genre'),
+                      ),
+                    ),
+                  ),
+                  PopupMenuButton<_LibraryYearRange>(
+                    key: const Key('library_year_filter_btn'),
+                    onSelected: (v) => setState(() => _yearRange = v),
+                    itemBuilder: (_) => [
+                      for (final preset in _LibraryYearRange.values)
+                        PopupMenuItem<_LibraryYearRange>(
+                          value: preset,
+                          child: Text(preset.label(isZh)),
+                        ),
+                    ],
+                    child: Chip(
+                      visualDensity: chipDensity,
+                      materialTapTargetSize: tapTarget,
+                      avatar: Icon(
+                        Icons.calendar_today_outlined,
+                        size: 15,
+                        color: _yearRange != _LibraryYearRange.all
+                            ? colors.accent
+                            : null,
+                      ),
+                      label: Text(
+                        _yearRange == _LibraryYearRange.all
+                            ? (isZh ? '年份' : 'Year')
+                            : _yearRange.label(isZh),
+                      ),
+                    ),
+                  ),
+                  if (_hasActiveFilters)
+                    ActionChip(
+                      key: const Key('library_inline_clear_filters_chip'),
+                      visualDensity: chipDensity,
+                      materialTapTargetSize: tapTarget,
+                      avatar: const Icon(Icons.close_rounded, size: 15),
+                      label: Text(isZh ? '清除筛选' : 'Clear'),
+                      onPressed: _clearFilters,
+                    ),
+                  PopupMenuButton<_LibrarySort>(
+                    onSelected: (s) => setState(() => _sort = s),
+                    itemBuilder: (_) => [
+                      PopupMenuItem(
+                        value: _LibrarySort.recent,
+                        child: Text(isZh ? '按最近添加' : 'Recently Added'),
+                      ),
+                      PopupMenuItem(
+                        value: _LibrarySort.rating,
+                        child: Text(isZh ? '按评分最高' : 'Highest Rated'),
+                      ),
+                      PopupMenuItem(
+                        value: _LibrarySort.year,
+                        child: Text(isZh ? '按年份最新' : 'Newest Year'),
+                      ),
+                      PopupMenuItem(
+                        value: _LibrarySort.title,
+                        child: Text(isZh ? '按标题排序' : 'Title A-Z'),
+                      ),
+                    ],
+                    child: Chip(
+                      visualDensity: chipDensity,
+                      materialTapTargetSize: tapTarget,
+                      avatar: const Icon(Icons.sort_rounded, size: 16),
+                      label: Text(switch (_sort) {
+                        _LibrarySort.recent => isZh ? '最近添加' : 'Recent',
+                        _LibrarySort.rating => isZh ? '评分' : 'Rating',
+                        _LibrarySort.year => isZh ? '年份' : 'Year',
+                        _LibrarySort.title => isZh ? '标题' : 'Title',
+                      }),
+                    ),
+                  ),
+                  _DensitySwitcher(
+                    density: density,
+                    compact: compactBar,
+                    isZh: isZh,
+                    onChanged: (next) =>
+                        ref.read(libraryGridDensityProvider.notifier).set(next),
+                  ),
                 ],
-                child: Chip(
-                  avatar: Icon(
-                    Icons.calendar_today_outlined,
-                    size: 15,
-                    color: _yearRange != _LibraryYearRange.all
-                        ? colors.accent
-                        : null,
-                  ),
-                  label: Text(
-                    _yearRange == _LibraryYearRange.all
-                        ? (isZh ? '年份' : 'Year')
-                        : _yearRange.label(isZh),
-                  ),
-                ),
-              ),
-              if (_hasActiveFilters)
-                ActionChip(
-                  key: const Key('library_inline_clear_filters_chip'),
-                  avatar: const Icon(Icons.close_rounded, size: 15),
-                  label: Text(isZh ? '清除筛选' : 'Clear'),
-                  onPressed: _clearFilters,
-                ),
-              const SizedBox(width: FiraSpacing.sm),
-              PopupMenuButton<_LibrarySort>(
-                onSelected: (s) => setState(() => _sort = s),
-                itemBuilder: (_) => [
-                  PopupMenuItem(
-                    value: _LibrarySort.recent,
-                    child: Text(isZh ? '按最近添加' : 'Recently Added'),
-                  ),
-                  PopupMenuItem(
-                    value: _LibrarySort.rating,
-                    child: Text(isZh ? '按评分最高' : 'Highest Rated'),
-                  ),
-                  PopupMenuItem(
-                    value: _LibrarySort.year,
-                    child: Text(isZh ? '按年份最新' : 'Newest Year'),
-                  ),
-                  PopupMenuItem(
-                    value: _LibrarySort.title,
-                    child: Text(isZh ? '按标题排序' : 'Title A-Z'),
-                  ),
-                ],
-                child: Chip(
-                  avatar: const Icon(Icons.sort_rounded, size: 16),
-                  label: Text(switch (_sort) {
-                    _LibrarySort.recent => isZh ? '最近添加' : 'Recent',
-                    _LibrarySort.rating => isZh ? '评分' : 'Rating',
-                    _LibrarySort.year => isZh ? '年份' : 'Year',
-                    _LibrarySort.title => isZh ? '标题' : 'Title',
-                  }),
-                ),
-              ),
-            ],
+              );
+            },
           ),
         ),
         Expanded(
@@ -517,11 +656,11 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
                     gutter,
                     FiraSpacing.xxl,
                   ),
-                  gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
-                    maxCrossAxisExtent: 196,
-                    childAspectRatio: 0.58,
-                    mainAxisSpacing: FiraSpacing.lg,
-                    crossAxisSpacing: FiraSpacing.md,
+                  gridDelegate: SliverGridDelegateWithMaxCrossAxisExtent(
+                    maxCrossAxisExtent: density.maxCrossAxisExtent,
+                    childAspectRatio: density.childAspectRatio,
+                    mainAxisSpacing: density.mainAxisSpacing,
+                    crossAxisSpacing: density.crossAxisSpacing,
                   ),
                   itemCount: items.length,
                   itemBuilder: (context, idx) => PosterCard(
@@ -546,6 +685,89 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
           ),
         ),
       ],
+    );
+  }
+}
+
+class _DensitySwitcher extends StatelessWidget {
+  const _DensitySwitcher({
+    required this.density,
+    required this.compact,
+    required this.isZh,
+    required this.onChanged,
+  });
+
+  final LibraryGridDensity density;
+  final bool compact;
+  final bool isZh;
+  final ValueChanged<LibraryGridDensity> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.firaColors;
+    final textTheme = Theme.of(context).textTheme;
+    return DecoratedBox(
+      key: const Key('library_density_switcher'),
+      decoration: BoxDecoration(
+        color: colors.surfaceVariant,
+        borderRadius: BorderRadius.circular(FiraRadius.pill),
+        border: Border.all(color: colors.outline),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.all(FiraSpacing.xxs),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            for (final preset in LibraryGridDensity.values)
+              Tooltip(
+                message: preset.label(isZh),
+                child: Material(
+                  color: preset == density
+                      ? colors.accentSoft
+                      : Colors.transparent,
+                  borderRadius: BorderRadius.circular(FiraRadius.pill),
+                  child: InkWell(
+                    key: Key('library_density_${preset.settingValue}'),
+                    borderRadius: BorderRadius.circular(FiraRadius.pill),
+                    onTap: () => onChanged(preset),
+                    child: Padding(
+                      padding: EdgeInsets.symmetric(
+                        horizontal: compact ? FiraSpacing.sm : FiraSpacing.sm + 2,
+                        vertical: FiraSpacing.xs + 1,
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            preset.icon,
+                            size: 15,
+                            color: preset == density
+                                ? colors.accent
+                                : colors.onSurfaceVariant,
+                          ),
+                          if (!compact) ...[
+                            const SizedBox(width: FiraSpacing.xs),
+                            Text(
+                              preset.label(isZh),
+                              style: textTheme.labelSmall?.copyWith(
+                                fontWeight: preset == density
+                                    ? FontWeight.w700
+                                    : FontWeight.w500,
+                                color: preset == density
+                                    ? colors.accent
+                                    : colors.onSurfaceVariant,
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+          ],
+        ),
+      ),
     );
   }
 }
