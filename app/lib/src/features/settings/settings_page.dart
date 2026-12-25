@@ -190,12 +190,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               if (!twoPane) ...[
-                Text(
-                  l10n.settingsTitle,
-                  style: Theme.of(context).textTheme.headlineMedium?.copyWith(
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
+                FiraPageHeader(title: l10n.settingsTitle),
                 const SizedBox(height: FiraSpacing.md),
                 SingleChildScrollView(
                   scrollDirection: Axis.horizontal,
@@ -221,7 +216,6 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                 key: _sectionKeys[_SettingsCategory.appearance],
                 title: l10n.settingsAppearance,
                 icon: Icons.palette_outlined,
-                tint: colors.accent,
                 highlighted:
                     twoPane &&
                     _selectedCategory == _SettingsCategory.appearance,
@@ -291,7 +285,6 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
               key: _sectionKeys[_SettingsCategory.library],
               title: l10n.settingsMetadataTitle,
               icon: Icons.auto_fix_high_rounded,
-              tint: colors.cinemaCyan,
               highlighted:
                   twoPane && _selectedCategory == _SettingsCategory.library,
               child: Column(
@@ -372,7 +365,6 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                       SettingsInteractiveRow(
                         key: const Key('settings_library_health_tile'),
                         icon: Icons.health_and_safety_outlined,
-                        tint: colors.cinemaCyan,
                         title: l10n.healthTitle,
                         subtitle: l10n.settingsLibraryHealthSubtitle,
                         onTap: () => Navigator.of(context).push(
@@ -383,7 +375,6 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                       ),
                       SettingsInteractiveRow(
                         icon: Icons.extension_rounded,
-                        tint: colors.flameGold,
                         title: l10n.pluginsTitle,
                         subtitle: l10n.pluginsNote,
                         onTap: () => Navigator.of(context).push(
@@ -676,14 +667,12 @@ class _SettingsSectionBlock extends StatelessWidget {
     required this.title,
     required this.child,
     this.icon,
-    this.tint,
     this.highlighted = false,
   });
 
   final String title;
   final Widget child;
   final IconData? icon;
-  final Color? tint;
   final bool highlighted;
 
   @override
@@ -692,31 +681,27 @@ class _SettingsSectionBlock extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Padding(
-          padding: const EdgeInsets.only(bottom: FiraSpacing.sm + 2),
-          child: Row(
-            children: [
-              if (icon != null) ...[
-                SettingsIconBadge(
-                  icon: icon!,
-                  tint: tint ?? colors.accent,
-                  size: 28,
-                  iconSize: 15,
-                ),
-                const SizedBox(width: FiraSpacing.sm),
-              ],
-              Expanded(
-                child: Text(
-                  title,
-                  style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                    fontWeight: FontWeight.w700,
-                    color: highlighted ? colors.onSurface : null,
+            Padding(
+              padding: const EdgeInsets.only(bottom: FiraSpacing.sm + 2),
+              child: Row(
+                children: [
+                  if (icon != null) ...[
+                    Icon(icon!, size: 18, color: colors.onSurfaceVariant),
+                    const SizedBox(width: FiraSpacing.sm),
+                  ],
+                  Expanded(
+                    child: Text(
+                      title,
+                      style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                        fontWeight: FontWeight.w600,
+                        letterSpacing: -0.15,
+                        color: highlighted ? colors.onSurface : null,
+                      ),
+                    ),
                   ),
-                ),
+                ],
               ),
-            ],
-          ),
-        ),
+            ),
         SettingsCardSurface(child: child),
       ],
     );

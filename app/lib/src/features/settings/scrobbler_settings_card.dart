@@ -20,7 +20,6 @@ import '../../l10n/generated/app_localizations.dart';
 import '../../rust/api.dart' as rust_api;
 import '../../rust/frb_generated.dart';
 import '../../theme/theme.dart';
-import '../../widgets/tech_badge.dart';
 import 'settings_card_primitives.dart';
 
 /// Masks sensitive tokens for safe UI rendering (never reveals full secret).
@@ -654,7 +653,6 @@ class _ScrobblerSettingsCardState extends ConsumerState<ScrobblerSettingsCard> {
         children: [
           SettingsCardHeader(
             icon: Icons.sync_alt_rounded,
-            tint: colors.flameGold,
             title: l10n.scrobblerTitle,
             subtitle: l10n.scrobblerSubtitle,
             trailing: Wrap(
@@ -662,15 +660,9 @@ class _ScrobblerSettingsCardState extends ConsumerState<ScrobblerSettingsCard> {
               runSpacing: FiraSpacing.xs,
               children: [
                 if (settings.hasTraktAccessToken)
-                  TechBadge(
-                    label: l10n.scrobblerOauthLinkedBadge,
-                    tone: TechBadgeTone.gold,
-                  ),
+                  FiraMetaTag(label: l10n.scrobblerOauthLinkedBadge),
                 if (settings.isAnyConfigured)
-                  TechBadge(
-                    label: l10n.scrobblerConfiguredBadge,
-                    tone: TechBadgeTone.gold,
-                  ),
+                  FiraMetaTag(label: l10n.scrobblerConfiguredBadge),
               ],
             ),
           ),
@@ -688,14 +680,7 @@ class _ScrobblerSettingsCardState extends ConsumerState<ScrobblerSettingsCard> {
             ),
             const Divider(height: FiraSpacing.sm),
 
-            Text(
-              l10n.scrobblerBangumiSection,
-              style: textTheme.labelLarge?.copyWith(
-                fontWeight: FontWeight.w700,
-                color: colors.accent,
-              ),
-            ),
-            const SizedBox(height: FiraSpacing.xs),
+            SettingsSubLabel(l10n.scrobblerBangumiSection),
             _responsivePair(
               TextField(
                 key: const Key('scrobbler_bgm_username'),
@@ -746,14 +731,7 @@ class _ScrobblerSettingsCardState extends ConsumerState<ScrobblerSettingsCard> {
             ),
             const SizedBox(height: FiraSpacing.sm),
 
-            Text(
-              l10n.scrobblerTraktSection,
-              style: textTheme.labelLarge?.copyWith(
-                fontWeight: FontWeight.w700,
-                color: colors.cinemaCyan,
-              ),
-            ),
-            const SizedBox(height: FiraSpacing.xs),
+            SettingsSubLabel(l10n.scrobblerTraktSection),
             _responsivePair(
               TextField(
                 key: const Key('scrobbler_trakt_client_id'),
@@ -814,7 +792,7 @@ class _ScrobblerSettingsCardState extends ConsumerState<ScrobblerSettingsCard> {
                 padding: const EdgeInsets.all(FiraSpacing.md),
                 decoration: BoxDecoration(
                   color: colors.surfaceVariant,
-                  borderRadius: BorderRadius.circular(FiraRadius.md),
+                  borderRadius: BorderRadius.circular(FiraRadius.control),
                   border: Border.all(color: colors.hairlineBorder),
                 ),
                 child: Column(
@@ -826,9 +804,9 @@ class _ScrobblerSettingsCardState extends ConsumerState<ScrobblerSettingsCard> {
                           _activeDeviceCode!.userCode,
                           key: const Key('scrobbler_trakt_user_code'),
                           style: textTheme.headlineSmall?.copyWith(
-                            fontWeight: FontWeight.w800,
+                            fontWeight: FontWeight.w700,
                             letterSpacing: 2,
-                            color: colors.cinemaCyan,
+                            color: colors.onSurface,
                           ),
                         ),
                         const SizedBox(width: FiraSpacing.sm),
@@ -896,13 +874,7 @@ class _ScrobblerSettingsCardState extends ConsumerState<ScrobblerSettingsCard> {
 
             Row(
               children: [
-                Text(
-                  'Simkl',
-                  style: textTheme.labelLarge?.copyWith(
-                    fontWeight: FontWeight.w700,
-                    color: colors.flameGold,
-                  ),
-                ),
+                const SettingsSubLabel('Simkl'),
                 const Spacer(),
                 if (settings.hasSimkl)
                   TextButton(

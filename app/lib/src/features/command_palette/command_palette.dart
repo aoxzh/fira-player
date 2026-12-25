@@ -284,6 +284,10 @@ class _CommandPaletteDialogState extends ConsumerState<CommandPaletteDialog> {
 
     return Dialog(
       insetPadding: const EdgeInsets.symmetric(horizontal: 24, vertical: 48),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(FiraRadius.card),
+        side: BorderSide(color: colors.hairlineBorder, width: 1),
+      ),
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 560, maxHeight: 520),
         child: Padding(
@@ -401,7 +405,9 @@ class _CommandPaletteDialogState extends ConsumerState<CommandPaletteDialog> {
                                       selected: activeIndex == entryIdx,
                                       leading: Icon(
                                         action.icon,
-                                        color: colors.cinemaCyan,
+                                        color: activeIndex == entryIdx
+                                            ? colors.accent
+                                            : colors.onSurfaceVariant,
                                       ),
                                       title: Text(action.label),
                                       onTap: action.onRun,
@@ -456,12 +462,12 @@ class _PaletteRowShell extends StatelessWidget {
         child: Material(
           color: selected ? colors.accentSoft : Colors.transparent,
           shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(FiraRadius.sm),
+            borderRadius: BorderRadius.circular(FiraRadius.control),
             side: BorderSide(
               color: selected
                   ? colors.accent.withValues(alpha: 0.55)
                   : Colors.transparent,
-              width: 0.9,
+              width: 1,
             ),
           ),
           clipBehavior: Clip.antiAlias,
@@ -488,7 +494,7 @@ class _PalettePosterThumb extends StatelessWidget {
           item.kind == 'series' || item.kind == 'anime'
               ? Icons.tv_rounded
               : Icons.movie_rounded,
-          color: colors.flameGold,
+          color: colors.onSurfaceVariant,
           size: 18,
         ),
       ),

@@ -15,7 +15,6 @@ import '../../bridge/fira_library_bridge_ext.dart';
 import '../../l10n/generated/app_localizations.dart';
 import '../../layout/adaptive_layout.dart';
 import '../../theme/theme.dart';
-import '../../widgets/tech_badge.dart';
 import 'direct_item_detail_page.dart';
 
 /// Computes responsive poster grid column count from [FiraAdaptiveInfo].
@@ -275,7 +274,7 @@ class _DirectServerBrowserPageState
             padding: const EdgeInsets.symmetric(horizontal: FiraSpacing.md, vertical: 2),
             child: Row(
               children: [
-                Icon(Icons.search_rounded, color: colors.cinemaCyan, size: 20),
+                Icon(Icons.search_rounded, color: colors.onSurfaceVariant, size: 20),
                 const SizedBox(width: FiraSpacing.sm),
                 Expanded(
                   child: TextField(
@@ -359,11 +358,9 @@ class _DirectServerBrowserPageState
     final danger = context.firaColors.danger;
     return Padding(
       padding: EdgeInsets.fromLTRB(gutter, FiraSpacing.sm, gutter, 0),
-      child: FiraGlassSurface(
+      child: FiraSurfaceCard(
         key: const Key('direct_browser_error_banner'),
-        tier: FiraGlassTier.panel,
-        borderRadius: BorderRadius.circular(FiraRadius.md),
-        tintColor: danger.withValues(alpha: 0.12),
+        isError: true,
         padding: const EdgeInsets.all(FiraSpacing.md),
         child: Row(
           children: [
@@ -444,7 +441,7 @@ class _DirectServerBrowserPageState
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    Icon(Icons.bolt_rounded, size: 44, color: context.firaColors.cinemaCyan),
+                    Icon(Icons.bolt_rounded, size: 40, color: context.firaColors.onSurfaceVariant),
                     const SizedBox(height: FiraSpacing.sm),
                     Text(
                       _l10n.directConnectedTitle,
@@ -556,9 +553,13 @@ class _DirectServerBrowserPageState
                   PopupMenuItem(value: 'year_desc', child: Text(_l10n.librarySortYearMenu)),
                   PopupMenuItem(value: 'rating_desc', child: Text(_l10n.librarySortRating)),
                 ],
-                child: FiraGlassSurface(
-                  tier: FiraGlassTier.pill,
+                child: Container(
                   padding: const EdgeInsets.symmetric(horizontal: FiraSpacing.md, vertical: FiraSpacing.xs + 2),
+                  decoration: BoxDecoration(
+                    color: colors.surfaceVariant,
+                    borderRadius: BorderRadius.circular(FiraRadius.control),
+                    border: Border.all(color: colors.hairlineBorder, width: 1),
+                  ),
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
@@ -673,7 +674,7 @@ class _DirectServerBrowserPageState
           children: [
             Flexible(child: Text(widget.source.name, maxLines: 1, overflow: TextOverflow.ellipsis)),
             const SizedBox(width: FiraSpacing.sm),
-            TechBadge(label: _l10n.sourcesScanModeDirect, tone: TechBadgeTone.cyan, icon: Icons.bolt_rounded),
+            FiraMetaTag(label: _l10n.sourcesScanModeDirect),
           ],
         ),
         actions: [
@@ -742,21 +743,27 @@ class _DirectTabPill extends StatelessWidget {
     return Material(
       type: MaterialType.transparency,
       child: InkWell(
-        borderRadius: BorderRadius.circular(FiraRadius.pill),
+        borderRadius: BorderRadius.circular(FiraRadius.control),
         onTap: onTap,
-        child: FiraGlassSurface(
-          tier: FiraGlassTier.pill,
-          tintColor: selected ? colors.cinemaCyan.withValues(alpha: 0.20) : null,
+        child: Container(
           padding: const EdgeInsets.symmetric(horizontal: FiraSpacing.md, vertical: FiraSpacing.xs + 2),
+          decoration: BoxDecoration(
+            color: selected ? colors.accentSoft : colors.surfaceElevated,
+            borderRadius: BorderRadius.circular(FiraRadius.control),
+            border: Border.all(
+              color: selected ? colors.accent.withValues(alpha: 0.45) : colors.hairlineBorder,
+              width: 1,
+            ),
+          ),
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Icon(icon, size: 16, color: selected ? colors.cinemaCyan : colors.onSurfaceVariant),
+              Icon(icon, size: 16, color: selected ? colors.accent : colors.onSurfaceVariant),
               const SizedBox(width: 6),
               Text(
                 label,
                 style: tt.labelLarge?.copyWith(
-                  fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                  fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
                   color: selected ? colors.onSurface : colors.onSurfaceVariant,
                 ),
               ),
@@ -765,8 +772,9 @@ class _DirectTabPill extends StatelessWidget {
                 Text(
                   '$count',
                   style: tt.labelSmall?.copyWith(
-                    color: selected ? colors.cinemaCyan : colors.onSurfaceVariant,
-                    fontWeight: FontWeight.w700,
+                    color: selected ? colors.accent : colors.onSurfaceVariant,
+                    fontWeight: FontWeight.w600,
+                    fontFeatures: const [FontFeature.tabularFigures()],
                   ),
                 ),
               ],
@@ -787,13 +795,7 @@ class _DirectShelfHeader extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Padding(
     padding: EdgeInsets.fromLTRB(gutter, 0, gutter, FiraSpacing.sm),
-    child: Row(
-      children: [
-        Icon(icon, size: 18, color: context.firaColors.cinemaCyan),
-        const SizedBox(width: FiraSpacing.xs + 2),
-        Text(title, style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700)),
-      ],
-    ),
+    child: FiraSectionHeader(title: title),
   );
 }
 
@@ -843,9 +845,8 @@ class _DirectWideCard extends StatelessWidget {
                       Positioned(
                         top: 6,
                         right: 6,
-                        child: TechBadge(
+                        child: FiraMetaTag(
                           label: item.hdrBadge ?? item.resolutionBadge!,
-                          tone: item.hdrBadge != null ? TechBadgeTone.gold : TechBadgeTone.cyan,
                         ),
                       ),
                     if (progress > 0.01) _directProgressBar(colors, progress, 4),
@@ -911,14 +912,14 @@ class _DirectPosterCard extends StatelessWidget {
                           color: FiraPalette.oledBackground.withValues(alpha: 0.78),
                           shape: BoxShape.circle,
                         ),
-                        child: Icon(Icons.check_rounded, size: 12, color: colors.flameGold),
+                        child: Icon(Icons.check_rounded, size: 12, color: colors.onSurface),
                       ),
                     ),
                   if (badge != null)
                     Positioned(
                       top: 6,
                       right: 6,
-                      child: TechBadge(label: badge, tone: item.hdrBadge != null ? TechBadgeTone.gold : TechBadgeTone.cyan),
+                      child: FiraMetaTag(label: badge),
                     ),
                   if (item.progressFraction > 0.02 && !item.isWatched)
                     _directProgressBar(colors, item.progressFraction, 3),

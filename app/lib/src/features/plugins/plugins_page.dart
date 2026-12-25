@@ -10,7 +10,6 @@ import '../../bridge/fira_library_bridge_ext.dart';
 import '../../l10n/generated/app_localizations.dart';
 import '../../theme/theme.dart';
 import '../../widgets/fira_mascot.dart';
-import '../../widgets/tech_badge.dart';
 import '../anime/kazumi_rules_sheet.dart';
 import '../settings/settings_card_primitives.dart';
 
@@ -258,7 +257,7 @@ class _PluginsPageState extends ConsumerState<PluginsPage> {
                                   ? '商店渠道策略：按 PRD 4.8 仅展示合规内置扩展，自动隐藏第三方解析源插件。'
                                   : 'App Store channel policy (PRD 4.8): third-party scraping plugins are hidden.',
                               style: Theme.of(context).textTheme.bodySmall
-                                  ?.copyWith(color: colors.flameGold),
+                                  ?.copyWith(color: colors.onSurfaceVariant),
                             ),
                           )
                         : const SizedBox.shrink(),
@@ -340,7 +339,7 @@ class _PluginsPageState extends ConsumerState<PluginsPage> {
   }
 }
 
-class _PluginItemCard extends StatefulWidget {
+class _PluginItemCard extends StatelessWidget {
   const _PluginItemCard({
     required this.plugin,
     required this.l10n,
@@ -360,109 +359,74 @@ class _PluginItemCard extends StatefulWidget {
   final VoidCallback onUninstall;
 
   @override
-  State<_PluginItemCard> createState() => _PluginItemCardState();
-}
-
-class _PluginItemCardState extends State<_PluginItemCard> {
-  bool _hovered = false;
-
-  @override
   Widget build(BuildContext context) {
-    final p = widget.plugin;
-    final l10n = widget.l10n;
+    final p = plugin;
     final colors = context.firaColors;
-    final disableAnim = MediaQuery.disableAnimationsOf(context);
     final hasError = p.loadError != null && p.loadError!.isNotEmpty;
-    final runtimeTint = switch (p.runtime) {
-      'rule' => colors.cinemaCyan,
-      'wasm' => colors.flameGold,
-      _ => colors.accent,
-    };
     final runtimeIcon = switch (p.runtime) {
       'rule' => Icons.data_object_rounded,
       'wasm' => Icons.memory_rounded,
       _ => Icons.extension_rounded,
     };
 
-    return MouseRegion(
-      onEnter: (_) => setState(() => _hovered = true),
-      onExit: (_) => setState(() => _hovered = false),
-      child: AnimatedContainer(
-        duration: disableAnim ? Duration.zero : FiraDurations.fast,
-        curve: Curves.easeOutCubic,
-        decoration: BoxDecoration(
-          color: colors.surfaceElevated,
-          borderRadius: BorderRadius.circular(FiraRadius.lg),
-          border: Border.all(
-            color: hasError
-                ? colors.danger.withValues(alpha: 0.45)
-                : _hovered
-                ? colors.accent.withValues(alpha: 0.35)
-                : colors.hairlineBorder,
-            width: _hovered ? 1.0 : 0.75,
-          ),
-        ),
-        padding: const EdgeInsets.all(FiraSpacing.md),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.center,
-              children: [
-                SettingsIconBadge(
-                  icon: runtimeIcon,
-                  tint: p.enabled ? runtimeTint : colors.onSurfaceVariant,
-                  size: 38,
-                  iconSize: 19,
-                ),
-                const SizedBox(width: FiraSpacing.md),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Wrap(
-                        spacing: FiraSpacing.xs + 2,
-                        runSpacing: FiraSpacing.xs,
-                        crossAxisAlignment: WrapCrossAlignment.center,
-                        children: [
-                          Text(
-                            '${p.name} v${p.version}',
-                            style: Theme.of(context).textTheme.titleMedium
-                                ?.copyWith(fontWeight: FontWeight.w700),
-                          ),
-                          TechBadge(
-                            label: p.runtime.toUpperCase(),
-                            tone: TechBadgeTone.cyan,
-                          ),
-                          if (p.verified)
-                            TechBadge(
-                              label: l10n.pluginsVerified,
-                              tone: TechBadgeTone.gold,
-                            ),
-                        ],
-                      ),
-                      const SizedBox(height: 2),
-                      Text(
-                        [
-                          p.id,
-                          if (p.author.isNotEmpty) p.author,
-                          if (p.domains.isNotEmpty) p.domains.join(', '),
-                        ].join(' · '),
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                          color: colors.onSurfaceVariant,
+    return FiraSurfaceCard(
+      padding: const EdgeInsets.all(FiraSpacing.md),
+      isError: hasError,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.center,
+            children: [
+              Icon(
+                runtimeIcon,
+                size: 20,
+                color: p.enabled
+                    ? colors.onSurfaceVariant
+                    : colors.onSurfaceVariant.withValues(alpha: 0.45),
+              ),
+              const SizedBox(width: FiraSpacing.md),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Wrap(
+                      spacing: FiraSpacing.xs + 2,
+                      runSpacing: FiraSpacing.xs,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        Text(
+                          '${p.name} v${p.version}',
+                          style: Theme.of(context).textTheme.titleMedium
+                              ?.copyWith(fontWeight: FontWeight.w600),
                         ),
+                        FiraMetaTag(label: p.runtime.toUpperCase()),
+                        if (p.verified)
+                          FiraMetaTag(label: l10n.pluginsVerified),
+                      ],
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      [
+                        p.id,
+                        if (p.author.isNotEmpty) p.author,
+                        if (p.domains.isNotEmpty) p.domains.join(', '),
+                      ].join(' · '),
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                        color: colors.onSurfaceVariant,
                       ),
-                    ],
-                  ),
+                    ),
+                  ],
                 ),
-                Switch(
-                  value: p.enabled,
-                  onChanged: widget.busy ? null : widget.onToggle,
-                ),
-              ],
-            ),
+              ),
+              Switch(
+                value: p.enabled,
+                onChanged: busy ? null : onToggle,
+              ),
+            ],
+          ),
             if (hasError) ...[
               const SizedBox(height: FiraSpacing.sm),
               Container(
@@ -494,18 +458,18 @@ class _PluginItemCardState extends State<_PluginItemCard> {
               children: [
                 if (p.enabled && p.capabilities.isNotEmpty)
                   TextButton.icon(
-                    onPressed: widget.onTest,
+                    onPressed: onTest,
                     icon: const Icon(Icons.play_arrow_rounded, size: 16),
                     label: Text(l10n.pluginsTestCall),
                   ),
                 if (p.runtime == 'rule')
                   TextButton.icon(
-                    onPressed: widget.onExport,
+                    onPressed: onExport,
                     icon: const Icon(Icons.share_rounded, size: 16),
                     label: Text(l10n.pluginsExportCode),
                   ),
                 TextButton(
-                  onPressed: widget.busy ? null : widget.onUninstall,
+                  onPressed: busy ? null : onUninstall,
                   child: Text(
                     l10n.pluginsUninstall,
                     style: TextStyle(color: colors.danger),
@@ -515,8 +479,7 @@ class _PluginItemCardState extends State<_PluginItemCard> {
             ),
           ],
         ),
-      ),
-    );
+      );
   }
 }
 

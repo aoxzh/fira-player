@@ -190,13 +190,15 @@ class VideoPlayerTopBar extends StatelessWidget {
                       OsdTopPillBadge(
                         key: const Key('osd_top_afr_badge'),
                         label: afrBadgeLabel!,
-                        color: FiraPalette.darkCinemaCyan,
+                        color: Colors.white.withValues(alpha: 0.90),
+                        subtle: true,
                       ),
                     if (hdrBadgeLabel != null && !compact)
                       OsdTopPillBadge(
                         key: const Key('osd_top_hdr_badge'),
                         label: hdrBadgeLabel!,
-                        color: FiraPalette.darkFlameGold,
+                        color: Colors.white.withValues(alpha: 0.90),
+                        subtle: true,
                       ),
                     if (!compact && afrBadgeLabel == null)
                       OsdTopPillBadge(
@@ -252,7 +254,7 @@ class VideoPlayerTopBar extends StatelessWidget {
                       onPressed: onOpenBlurayMenu,
                       icon: const Icon(
                         Icons.album_rounded,
-                        color: FiraPalette.darkCinemaCyan,
+                        color: Colors.white,
                         size: 20,
                       ),
                     ),
@@ -304,7 +306,7 @@ class VideoPlayerTopBar extends StatelessWidget {
                     icon: Icon(
                       Icons.more_horiz_rounded,
                       color: hasAnyActiveOverflowFeature
-                          ? FiraPalette.darkFlameGold
+                          ? FiraPalette.darkAccent
                           : Colors.white,
                       size: 21,
                     ),
@@ -694,7 +696,7 @@ class VideoPlayerBottomBar extends StatelessWidget {
                     key: const Key('osd_quick_skip_op_btn'),
                     onPressed: () => onSeekRelative(const Duration(seconds: 85)),
                     style: TextButton.styleFrom(
-                      foregroundColor: FiraPalette.darkFlameGold,
+                      foregroundColor: Colors.white,
                       padding: EdgeInsets.symmetric(
                         horizontal: compact ? FiraSpacing.xs : FiraSpacing.sm,
                       ),
@@ -749,7 +751,7 @@ class VideoPlayerBottomBar extends StatelessWidget {
                                 value: vol.clamp(0.0, 100.0),
                                 min: 0,
                                 max: 100,
-                                activeColor: colors.cinemaCyan,
+                                activeColor: Colors.white,
                                 inactiveColor: Colors.white24,
                                 onChanged: onVolumeChanged,
                               ),
@@ -789,7 +791,7 @@ class VideoPlayerBottomBar extends StatelessWidget {
                               value: volume.clamp(0.0, 100.0),
                               min: 0,
                               max: 100,
-                              activeColor: colors.cinemaCyan,
+                              activeColor: Colors.white,
                               inactiveColor: Colors.white24,
                               onChanged: onVolumeChanged,
                             ),
@@ -893,7 +895,7 @@ class VideoPlayerBottomBar extends StatelessWidget {
                                   ? Icons.fit_screen_rounded
                                   : Icons.crop_free_rounded,
                               color: videoFit == FiraVideoFit.cover
-                                  ? FiraPalette.darkCinemaCyan
+                                  ? FiraPalette.darkAccent
                                   : Colors.white,
                             ),
                           ),

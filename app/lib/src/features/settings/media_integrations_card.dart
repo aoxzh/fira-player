@@ -14,7 +14,6 @@ import '../../bridge/fira_core_service.dart';
 import '../../bridge/fira_library_bridge_ext.dart';
 import '../../l10n/generated/app_localizations.dart';
 import '../../theme/theme.dart';
-import '../../widgets/tech_badge.dart';
 import 'settings_card_primitives.dart';
 
 /// Non-sensitive boolean presence state for media integration keychain secrets.
@@ -208,7 +207,6 @@ class MediaIntegrationsCard extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final l10n = AppLocalizations.of(context);
-    final colors = context.firaColors;
     final status = ref.watch(mediaIntegrationsProvider);
     final notifier = ref.read(mediaIntegrationsProvider.notifier);
 
@@ -219,7 +217,6 @@ class MediaIntegrationsCard extends ConsumerWidget {
         children: [
           SettingsCardHeader(
             icon: Icons.subtitles_outlined,
-            tint: colors.cinemaCyan,
             title: l10n.integrationsCardTitle,
             subtitle: l10n.integrationsCardSubtitle,
           ),
@@ -229,14 +226,10 @@ class MediaIntegrationsCard extends ConsumerWidget {
               SettingsInteractiveRow(
                 key: const Key('settings_opensubtitles_tile'),
                 icon: Icons.closed_caption_outlined,
-                tint: colors.accent,
                 title: 'OpenSubtitles API Key',
                 subtitle: l10n.integrationsOpensubtitlesSubtitle,
                 badge: status.hasOpensubtitlesKey
-                    ? TechBadge(
-                        label: l10n.scrobblerConfiguredBadge,
-                        tone: TechBadgeTone.gold,
-                      )
+                    ? FiraMetaTag(label: l10n.scrobblerConfiguredBadge)
                     : null,
                 trailing: OutlinedButton(
                   key: const Key('settings_opensubtitles_btn'),
@@ -253,14 +246,10 @@ class MediaIntegrationsCard extends ConsumerWidget {
               SettingsInteractiveRow(
                 key: const Key('settings_dandanplay_tile'),
                 icon: Icons.chat_bubble_outline_rounded,
-                tint: colors.flameGold,
                 title: l10n.integrationsDandanplayTitle,
                 subtitle: l10n.integrationsDandanplaySubtitle,
                 badge: status.hasDandanplayCredentials
-                    ? TechBadge(
-                        label: l10n.scrobblerConfiguredBadge,
-                        tone: TechBadgeTone.gold,
-                      )
+                    ? FiraMetaTag(label: l10n.scrobblerConfiguredBadge)
                     : null,
                 trailing: OutlinedButton(
                   key: const Key('settings_dandanplay_btn'),
@@ -278,14 +267,10 @@ class MediaIntegrationsCard extends ConsumerWidget {
               SettingsInteractiveRow(
                 key: const Key('settings_ai_translator_tile'),
                 icon: Icons.translate_rounded,
-                tint: colors.cinemaCyan,
                 title: l10n.integrationsAiTranslatorTitle,
                 subtitle: l10n.integrationsAiTranslatorSubtitle,
                 badge: status.hasAiTranslatorKey
-                    ? TechBadge(
-                        label: l10n.scrobblerConfiguredBadge,
-                        tone: TechBadgeTone.gold,
-                      )
+                    ? FiraMetaTag(label: l10n.scrobblerConfiguredBadge)
                     : null,
                 trailing: OutlinedButton(
                   key: const Key('settings_ai_translator_btn'),

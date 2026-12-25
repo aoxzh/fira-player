@@ -203,30 +203,19 @@ class _RemoteTouchpadSurfaceState extends State<RemoteTouchpadSurface> {
         height: 216,
         width: double.infinity,
         decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(FiraRadius.panel),
-          gradient: RadialGradient(
-            center: const Alignment(0, -0.15),
-            radius: 1.05,
-            colors: [
-              _pressing
-                  ? colors.accent.withValues(alpha: 0.16)
-                  : colors.cinemaCyan.withValues(alpha: 0.08),
-              surfaceBase,
-            ],
-          ),
+          color: _pressing
+              ? Color.alphaBlend(
+                  colors.accent.withValues(alpha: 0.08),
+                  surfaceBase,
+                )
+              : surfaceBase,
+          borderRadius: BorderRadius.circular(FiraRadius.card),
           border: Border.all(
             color: _pressing
                 ? colors.accent.withValues(alpha: 0.55)
                 : colors.hairlineBorder,
-            width: _pressing ? 1.4 : 1.0,
+            width: _pressing ? 1.2 : 1.0,
           ),
-          boxShadow: [
-            BoxShadow(
-              color: Colors.black.withValues(alpha: isDark ? 0.38 : 0.10),
-              blurRadius: 20,
-              offset: const Offset(0, 8),
-            ),
-          ],
         ),
         child: Stack(
           children: [
@@ -731,25 +720,25 @@ class _RemoteQuickActionTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = context.firaColors;
-    final tint = highlight ? colors.accent : colors.cinemaCyan;
+    final tint = highlight ? colors.accent : colors.onSurfaceVariant;
     return Material(
       color: highlight
-          ? colors.accent.withValues(alpha: 0.16)
+          ? colors.accentSoft
           : colors.surfaceElevated,
-      borderRadius: BorderRadius.circular(FiraRadius.md),
+      borderRadius: BorderRadius.circular(FiraRadius.control),
       child: InkWell(
-        borderRadius: BorderRadius.circular(FiraRadius.md),
+        borderRadius: BorderRadius.circular(FiraRadius.control),
         onTap: enabled ? onTap : null,
         child: Container(
           width: 96,
           padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
           decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(FiraRadius.md),
+            borderRadius: BorderRadius.circular(FiraRadius.control),
             border: Border.all(
               color: highlight
-                  ? colors.accent.withValues(alpha: 0.55)
+                  ? colors.accent.withValues(alpha: 0.50)
                   : colors.hairlineBorder,
-              width: 0.9,
+              width: 1,
             ),
           ),
           child: Column(

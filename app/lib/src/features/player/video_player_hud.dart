@@ -5,7 +5,6 @@ import 'package:material_ui/material_ui.dart';
 import 'package:media_kit/media_kit.dart';
 
 import '../../theme/theme.dart';
-import '../../widgets/tech_badge.dart';
 import 'player_engine.dart';
 import 'player_platform_session.dart';
 
@@ -193,14 +192,14 @@ class VideoPlayerStatsHud extends StatelessWidget {
       constraints: const BoxConstraints(maxWidth: 344),
       child: DecoratedBox(
         decoration: BoxDecoration(
-          color: FiraPalette.darkSurfaceElevated.withValues(alpha: 0.9),
-          borderRadius: BorderRadius.circular(FiraRadius.md),
-          border: Border.all(color: Colors.white.withValues(alpha: 0.16)),
+          color: FiraPalette.darkSurfaceElevated.withValues(alpha: 0.90),
+          borderRadius: BorderRadius.circular(FiraRadius.card),
+          border: Border.all(color: Colors.white.withValues(alpha: 0.14)),
           boxShadow: [
             BoxShadow(
-              color: FiraPalette.oledBackground.withValues(alpha: 0.55),
-              blurRadius: 16,
-              offset: const Offset(0, 8),
+              color: FiraPalette.oledBackground.withValues(alpha: 0.50),
+              blurRadius: 14,
+              offset: const Offset(0, 6),
             ),
           ],
         ),
@@ -215,7 +214,7 @@ class VideoPlayerStatsHud extends StatelessWidget {
                   const Icon(
                     Icons.query_stats_rounded,
                     size: 16,
-                    color: FiraPalette.darkCinemaCyan,
+                    color: Colors.white70,
                   ),
                   const SizedBox(width: FiraSpacing.xs + 2),
                   Expanded(
@@ -224,8 +223,8 @@ class VideoPlayerStatsHud extends StatelessWidget {
                       style: const TextStyle(
                         color: Colors.white,
                         fontSize: 12.5,
-                        fontWeight: FontWeight.w700,
-                        letterSpacing: 0.3,
+                        fontWeight: FontWeight.w600,
+                        letterSpacing: 0.2,
                       ),
                     ),
                   ),
@@ -249,34 +248,21 @@ class VideoPlayerStatsHud extends StatelessWidget {
                 spacing: FiraSpacing.xs + 2,
                 runSpacing: FiraSpacing.xs,
                 children: [
-                  TechBadge(
+                  FiraMetaTag(
                     label: viaProxy ? '127.0.0.1 Range Proxy' : 'Local Direct',
-                    tone: viaProxy ? TechBadgeTone.cyan : TechBadgeTone.gold,
                   ),
                   if (telemetry != null)
-                    TechBadge(
+                    FiraMetaTag(
                       label: telemetry!.isHardwareDecoding
                           ? 'HW ${telemetry!.hwdecCurrent!.toUpperCase()}'
                           : 'SW DECODE',
-                      tone: telemetry!.isHardwareDecoding
-                          ? TechBadgeTone.cyan
-                          : TechBadgeTone.flame,
                     ),
                   if (container.trim().isNotEmpty)
-                    TechBadge(
-                      label: container.trim().toUpperCase(),
-                      tone: TechBadgeTone.neutral,
-                    ),
+                    FiraMetaTag(label: container.trim().toUpperCase()),
                   if (fileSizeBytes > 0)
-                    TechBadge(
-                      label: formatPlayerBytes(fileSizeBytes),
-                      tone: TechBadgeTone.neutral,
-                    ),
+                    FiraMetaTag(label: formatPlayerBytes(fileSizeBytes)),
                   if (afrStatus?.badgeLabel != null)
-                    TechBadge(
-                      label: afrStatus!.badgeLabel!,
-                      tone: TechBadgeTone.cyan,
-                    ),
+                    FiraMetaTag(label: afrStatus!.badgeLabel!),
                 ],
               ),
               const SizedBox(height: FiraSpacing.sm),
@@ -417,25 +403,24 @@ class GestureOverlayPill extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final accent = accentColor ?? FiraPalette.darkAccent;
+    final accent = accentColor ?? FiraPalette.cinemaWhiteButton;
     final hasProgress = progress != null;
 
     return DecoratedBox(
       decoration: BoxDecoration(
-        color: FiraPalette.darkSurfaceElevated.withValues(alpha: 0.90),
+        color: FiraPalette.darkSurfaceElevated.withValues(alpha: 0.88),
         borderRadius: BorderRadius.circular(
-          hasProgress ? FiraRadius.lg : FiraRadius.pill,
+          hasProgress ? FiraRadius.card : FiraRadius.pill,
         ),
-        border: Border.all(color: accent.withValues(alpha: 0.50), width: 1),
+        border: Border.all(
+          color: Colors.white.withValues(alpha: 0.16),
+          width: 0.85,
+        ),
         boxShadow: [
           BoxShadow(
-            color: FiraPalette.oledBackground.withValues(alpha: 0.56),
-            blurRadius: 18,
-            offset: const Offset(0, 8),
-          ),
-          BoxShadow(
-            color: accent.withValues(alpha: 0.14),
-            blurRadius: 12,
+            color: FiraPalette.oledBackground.withValues(alpha: 0.48),
+            blurRadius: 14,
+            offset: const Offset(0, 6),
           ),
         ],
       ),
@@ -450,21 +435,14 @@ class GestureOverlayPill extends StatelessWidget {
             Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                Container(
-                  padding: EdgeInsets.all(compact ? 4 : 5),
-                  decoration: BoxDecoration(
-                    color: accent.withValues(alpha: 0.18),
-                    shape: BoxShape.circle,
-                  ),
-                  child: Icon(icon, size: compact ? 15 : 18, color: accent),
-                ),
+                Icon(icon, size: compact ? 16 : 19, color: accent),
                 const SizedBox(width: FiraSpacing.sm),
                 Text(
                   label,
                   style: TextStyle(
                     color: Colors.white,
                     fontSize: compact ? 13 : 15,
-                    fontWeight: FontWeight.w700,
+                    fontWeight: FontWeight.w600,
                     fontFeatures: const [FontFeature.tabularFigures()],
                   ),
                 ),
@@ -475,7 +453,7 @@ class GestureOverlayPill extends StatelessWidget {
                     style: TextStyle(
                       color: accent,
                       fontSize: compact ? 12 : 13.5,
-                      fontWeight: FontWeight.w700,
+                      fontWeight: FontWeight.w600,
                       fontFeatures: const [FontFeature.tabularFigures()],
                     ),
                   ),
@@ -520,7 +498,7 @@ class ScreenUnlockPill extends StatelessWidget {
       color: FiraPalette.darkSurface.withValues(alpha: 0.87),
       shape: StadiumBorder(
         side: BorderSide(
-          color: FiraPalette.darkFlameGold.withValues(alpha: 0.65),
+          color: Colors.white.withValues(alpha: 0.22),
         ),
       ),
       clipBehavior: Clip.antiAlias,
@@ -537,7 +515,7 @@ class ScreenUnlockPill extends StatelessWidget {
               const Icon(
                 Icons.lock_open_rounded,
                 size: 18,
-                color: FiraPalette.darkFlameGold,
+                color: Colors.white,
               ),
               const SizedBox(width: FiraSpacing.xs + 2),
               Text(
@@ -592,7 +570,7 @@ Widget? buildPlayerCenterFeedbackPill({
       icon: Icons.pinch_rounded,
       label: '${(zoomScale * 100).round()}%',
       progress: ((zoomScale - 0.5) / 2.5).clamp(0.0, 1.0),
-      accentColor: FiraPalette.darkCinemaCyan,
+      accentColor: FiraPalette.cinemaWhiteButton,
     );
   }
   if (dragMode == FiraDragGestureMode.brightness) {
@@ -601,7 +579,7 @@ Widget? buildPlayerCenterFeedbackPill({
       icon: Icons.wb_sunny_rounded,
       label: '${(brightness * 100).round()}%',
       progress: brightness,
-      accentColor: FiraPalette.darkFlameGold,
+      accentColor: FiraPalette.cinemaWhiteButton,
     );
   }
   if (dragMode == FiraDragGestureMode.volume) {
@@ -610,7 +588,7 @@ Widget? buildPlayerCenterFeedbackPill({
       icon: volume <= 0 ? Icons.volume_off_rounded : Icons.volume_up_rounded,
       label: '${volume.round()}%',
       progress: volume / 100.0,
-      accentColor: FiraPalette.darkCinemaCyan,
+      accentColor: FiraPalette.cinemaWhiteButton,
     );
   }
   if (dragMode == FiraDragGestureMode.seek && scrubPreviewPos != null) {

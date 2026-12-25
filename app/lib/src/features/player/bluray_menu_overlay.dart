@@ -12,7 +12,6 @@ import 'package:media_kit/media_kit.dart';
 
 import '../../theme/theme.dart';
 import '../../widgets/fira_adaptive_sheet.dart';
-import '../../widgets/tech_badge.dart';
 import 'video_player_hud.dart';
 
 /// Audio stream metadata parsed from a Blu-ray `STN_table`.
@@ -334,7 +333,7 @@ class _BlurayMenuOverlayState extends State<BlurayMenuOverlay> {
                 // Header: Disc Title + Badges + Mode Switcher
                 Row(
                   children: [
-                    Icon(Icons.album_rounded, color: colors.cinemaCyan, size: 22),
+                    Icon(Icons.album_rounded, color: colors.onSurfaceVariant, size: 22),
                     const SizedBox(width: FiraSpacing.sm),
                     Expanded(
                       child: Column(
@@ -345,7 +344,7 @@ class _BlurayMenuOverlayState extends State<BlurayMenuOverlay> {
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: textTheme.titleMedium?.copyWith(
-                              fontWeight: FontWeight.w800,
+                              fontWeight: FontWeight.w700,
                             ),
                           ),
                           const SizedBox(height: FiraSpacing.xxs),
@@ -353,25 +352,13 @@ class _BlurayMenuOverlayState extends State<BlurayMenuOverlay> {
                             spacing: FiraSpacing.xs,
                             runSpacing: FiraSpacing.xxs,
                             children: [
-                              const TechBadge(
-                                label: 'BLU-RAY',
-                                tone: TechBadgeTone.cyan,
-                              ),
+                              const FiraMetaTag(label: 'BLU-RAY'),
                               if (widget.data.hasHdmvMenu)
-                                const TechBadge(
-                                  label: 'HDMV',
-                                  tone: TechBadgeTone.gold,
-                                ),
+                                const FiraMetaTag(label: 'HDMV'),
                               if (widget.data.hasBdjMenu)
-                                const TechBadge(
-                                  label: 'BD-J',
-                                  tone: TechBadgeTone.flame,
-                                ),
+                                const FiraMetaTag(label: 'BD-J'),
                               if (widget.data.isNativeBdUri)
-                                const TechBadge(
-                                  label: 'BD:// DISCNAV',
-                                  tone: TechBadgeTone.flame,
-                                ),
+                                const FiraMetaTag(label: 'BD:// DISCNAV'),
                             ],
                           ),
                         ],
@@ -512,7 +499,7 @@ class _BlurayMenuOverlayState extends State<BlurayMenuOverlay> {
             final ch = chapters[i];
             return ListTile(
               dense: true,
-              leading: Icon(Icons.bookmark_rounded, color: colors.flameGold, size: 18),
+              leading: Icon(Icons.bookmark_rounded, color: colors.onSurfaceVariant, size: 18),
               title: Text(ch.title),
               trailing: Text(
                 formatPlayerDuration(ch.start),
@@ -563,7 +550,7 @@ class _BlurayMenuOverlayState extends State<BlurayMenuOverlay> {
                   dense: true,
                   leading: const Icon(Icons.closed_caption_rounded, size: 18),
                   title: Text('${subs[i].codec} · ${subs[i].language.toUpperCase()}'),
-                  trailing: _selectedSubIdx == i ? Icon(Icons.check_rounded, color: colors.cinemaCyan) : null,
+                  trailing: _selectedSubIdx == i ? Icon(Icons.check_rounded, color: colors.accent) : null,
                   onTap: () { setState(() => _selectedSubIdx = i); widget.onSelectSubtitleIndex?.call(i); },
                 ),
             ],
@@ -574,20 +561,23 @@ class _BlurayMenuOverlayState extends State<BlurayMenuOverlay> {
 
   Widget _playlistTile(BlurayPlaylistItem item, bool zh, FiraColors colors) {
     final idStr = item.playlistId.toString().padLeft(5, '0');
-    return Card(
-      margin: EdgeInsets.zero,
-      child: ListTile(
-        leading: Icon(
-          item.isMainFeature ? Icons.play_circle_filled_rounded : Icons.playlist_play_rounded,
-          color: item.isMainFeature ? colors.accent : colors.cinemaCyan,
+    return FiraSurfaceCard(
+      padding: EdgeInsets.zero,
+      child: Material(
+        type: MaterialType.transparency,
+        child: ListTile(
+          leading: Icon(
+            item.isMainFeature ? Icons.play_circle_filled_rounded : Icons.playlist_play_rounded,
+            color: item.isMainFeature ? colors.accent : colors.onSurfaceVariant,
+          ),
+          title: Text(item.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w600)),
+          subtitle: Text(
+            '$idStr.mpls · ${formatPlayerDuration(item.duration)}${item.videoSpec.isNotEmpty ? ' · ${item.videoSpec}' : ''}',
+            maxLines: 1, overflow: TextOverflow.ellipsis,
+          ),
+          trailing: item.isMainFeature ? FiraMetaTag(label: zh ? '主正片' : 'MAIN') : null,
+          onTap: () => widget.onSelectPlaylist?.call(item),
         ),
-        title: Text(item.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w700)),
-        subtitle: Text(
-          '$idStr.mpls · ${formatPlayerDuration(item.duration)}${item.videoSpec.isNotEmpty ? ' · ${item.videoSpec}' : ''}',
-          maxLines: 1, overflow: TextOverflow.ellipsis,
-        ),
-        trailing: item.isMainFeature ? TechBadge(label: zh ? '主正片' : 'MAIN', tone: TechBadgeTone.flame) : null,
-        onTap: () => widget.onSelectPlaylist?.call(item),
       ),
     );
   }
@@ -732,7 +722,7 @@ class _BlurayMenuOverlayState extends State<BlurayMenuOverlay> {
                   const Key('discnav_color_green'),
                   BlurayDiscNavCommand.green,
                   zh ? '绿键 (F2)' : 'Green (F2)',
-                  Colors.green,
+                  colors.success,
                 ),
                 (
                   const Key('discnav_color_yellow'),

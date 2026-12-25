@@ -373,39 +373,33 @@ class _CinemaFormatPill extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final Color accent = switch (badge.tone) {
-      FiraFormatBadgeTone.dolbyVision => FiraPalette.darkFlameGold,
-      FiraFormatBadgeTone.hdr => FiraPalette.darkAccent,
-      FiraFormatBadgeTone.audioImmersive => FiraPalette.darkCinemaCyan,
-      FiraFormatBadgeTone.hwDecode => FiraPalette.darkCinemaCyan,
-      FiraFormatBadgeTone.neutral => Colors.white.withValues(alpha: 0.84),
-    };
+    final fg = Colors.white.withValues(alpha: compact ? 0.90 : 0.94);
     return Container(
       padding: EdgeInsets.symmetric(
         horizontal: compact ? 7 : 10,
         vertical: compact ? 2 : 4,
       ),
       decoration: BoxDecoration(
-        color: FiraPalette.oledBackground.withValues(alpha: compact ? 0.62 : 0.82),
-        borderRadius: BorderRadius.circular(FiraRadius.xs),
+        color: FiraPalette.oledBackground.withValues(alpha: compact ? 0.68 : 0.80),
+        borderRadius: BorderRadius.circular(FiraRadius.tag),
         border: Border.all(
-          color: accent.withValues(alpha: compact ? 0.35 : 0.6),
-          width: 0.9,
+          color: Colors.white.withValues(alpha: compact ? 0.16 : 0.22),
+          width: 0.75,
         ),
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
           if (!compact && badge.icon != null) ...[
-            Icon(badge.icon, size: 13, color: accent),
+            Icon(badge.icon, size: 13, color: fg),
             const SizedBox(width: 4),
           ],
           Text(
             badge.label,
             style: TextStyle(
-              color: accent,
+              color: fg,
               fontSize: compact ? 10.5 : 11.5,
-              fontWeight: FontWeight.w700,
+              fontWeight: FontWeight.w600,
               letterSpacing: 0.3,
               fontFeatures: const [FontFeature.tabularFigures()],
             ),

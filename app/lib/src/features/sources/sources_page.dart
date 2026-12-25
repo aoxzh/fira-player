@@ -14,8 +14,6 @@ import '../../l10n/generated/app_localizations.dart';
 import '../../layout/adaptive_layout.dart';
 import '../../theme/theme.dart';
 import '../../widgets/fira_mascot.dart';
-import '../../widgets/tech_badge.dart';
-import '../settings/settings_card_primitives.dart';
 import 'bluray_folder_opener.dart';
 import 'direct_server_browser_page.dart';
 import 'dlna_browser_dialog.dart';
@@ -251,24 +249,24 @@ class _SourcesPageState extends ConsumerState<SourcesPage> {
 
   Widget _buildHeader(BuildContext context, AppLocalizations l10n) {
     final colors = context.firaColors;
-    return Wrap(
-      spacing: FiraSpacing.sm,
-      runSpacing: FiraSpacing.xs,
-      crossAxisAlignment: WrapCrossAlignment.center,
-      children: [
-        Text(
-          l10n.sourcesTitle,
-          style: Theme.of(context).textTheme.headlineMedium?.copyWith(fontWeight: FontWeight.w700),
-        ),
+    return FiraPageHeader(
+      title: l10n.sourcesTitle,
+      actions: [
         if (_autoEnriching)
           Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)),
+              const SizedBox(
+                width: 14,
+                height: 14,
+                child: CircularProgressIndicator(strokeWidth: 2),
+              ),
               const SizedBox(width: FiraSpacing.xs),
               Text(
                 l10n.sourcesAutoEnrichingLabel,
-                style: Theme.of(context).textTheme.bodySmall?.copyWith(color: colors.flameGold),
+                style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                  color: colors.onSurfaceVariant,
+                ),
               ),
             ],
           ),
@@ -278,15 +276,15 @@ class _SourcesPageState extends ConsumerState<SourcesPage> {
 
   Widget _buildCoreUnavailableBanner(BuildContext context, AppLocalizations l10n, String err) {
     final colors = context.firaColors;
-    return SettingsCardSurface(
+    return FiraSurfaceCard(
       key: const Key('sources_core_unavailable_banner'),
       margin: const EdgeInsets.only(bottom: FiraSpacing.md),
-      borderColor: colors.danger.withValues(alpha: 0.45),
+      isError: true,
       padding: const EdgeInsets.all(FiraSpacing.md),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          SettingsIconBadge(icon: Icons.error_outline_rounded, tint: colors.danger, size: 34, iconSize: 18),
+          Icon(Icons.error_outline_rounded, color: colors.danger, size: 20),
           const SizedBox(width: FiraSpacing.md),
           Expanded(
             child: Column(
@@ -296,7 +294,7 @@ class _SourcesPageState extends ConsumerState<SourcesPage> {
                   l10n.sourcesCoreUnavailableTitle,
                   style: Theme.of(context).textTheme.titleSmall?.copyWith(
                     color: colors.danger,
-                    fontWeight: FontWeight.w700,
+                    fontWeight: FontWeight.w600,
                   ),
                 ),
                 const SizedBox(height: 2),
@@ -319,29 +317,33 @@ class _SourcesPageState extends ConsumerState<SourcesPage> {
     final compactBtn = ButtonStyle(
       visualDensity: VisualDensity.compact,
       tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-      padding: const WidgetStatePropertyAll(EdgeInsets.symmetric(horizontal: 10, vertical: 6)),
+      padding: const WidgetStatePropertyAll(EdgeInsets.symmetric(horizontal: 12, vertical: 8)),
     );
-    return FiraGlassSurface(
+    final quietBtn = TextButton.styleFrom(
+      visualDensity: VisualDensity.compact,
+      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+      foregroundColor: colors.onSurfaceVariant,
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+    );
+    return FiraSurfaceCard(
       key: const Key('sources_add_panel'),
-      tier: FiraGlassTier.panel,
-      borderRadius: BorderRadius.circular(FiraRadius.lg),
-      padding: const EdgeInsets.all(FiraSpacing.sm + 2),
+      padding: const EdgeInsets.all(FiraSpacing.md),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
             children: [
-              SettingsIconBadge(icon: Icons.add_circle_outline_rounded, tint: colors.accent, size: 28, iconSize: 15),
-              const SizedBox(width: FiraSpacing.sm),
               Expanded(
                 child: Text(
                   l10n.actionAddSource,
-                  style: Theme.of(context).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w700),
+                  style: Theme.of(context).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w600),
                 ),
               ),
               PopupMenuButton<String>(
                 key: const Key('sources_add_menu_btn'),
                 tooltip: l10n.actionAddSource,
+                padding: EdgeInsets.zero,
+                icon: Icon(Icons.more_horiz_rounded, size: 18, color: colors.onSurfaceVariant),
                 onSelected: (choice) {
                   switch (choice) {
                     case 'server':
@@ -366,18 +368,13 @@ class _SourcesPageState extends ConsumerState<SourcesPage> {
                   PopupMenuItem(value: 'bluray', child: Text(l10n.sourcesOpenDiscBtn)),
                   PopupMenuItem(value: 'dlna', child: Text(l10n.sourcesBrowseDlnaBtn)),
                 ],
-                child: TechBadge(
-                  label: l10n.sourcesQuickMenuBadge,
-                  tone: TechBadgeTone.cyan,
-                  icon: Icons.expand_more_rounded,
-                ),
               ),
             ],
           ),
           const SizedBox(height: FiraSpacing.sm),
           Wrap(
-            spacing: FiraSpacing.xs + 2,
-            runSpacing: FiraSpacing.xs + 2,
+            spacing: FiraSpacing.sm,
+            runSpacing: FiraSpacing.sm,
             children: [
               FilledButton.icon(
                 key: const Key('sources_add_server_btn'),
@@ -386,19 +383,19 @@ class _SourcesPageState extends ConsumerState<SourcesPage> {
                 icon: const Icon(Icons.video_library_outlined, size: 16),
                 label: Text(l10n.sourcesMediaServer),
               ),
-              FilledButton.tonalIcon(
+              OutlinedButton.icon(
                 style: compactBtn,
                 onPressed: () => _openNetworkDialog(),
                 icon: const Icon(Icons.dns_outlined, size: 16),
                 label: Text(l10n.sourcesNetworkShare),
               ),
-              FilledButton.tonalIcon(
+              OutlinedButton.icon(
                 style: compactBtn,
                 onPressed: _addLocalFolder,
                 icon: const Icon(Icons.folder_open_rounded, size: 16),
                 label: Text(l10n.sourcesLocalFolder),
               ),
-              FilledButton.tonalIcon(
+              OutlinedButton.icon(
                 key: const Key('sources_auto_local_scan_btn'),
                 style: compactBtn,
                 onPressed: () => showAutoLocalScanDialog(context, ref),
@@ -409,42 +406,42 @@ class _SourcesPageState extends ConsumerState<SourcesPage> {
           ),
           const SizedBox(height: FiraSpacing.sm),
           Divider(height: 1, color: colors.hairlineBorder),
-          const SizedBox(height: FiraSpacing.sm),
+          const SizedBox(height: FiraSpacing.xs + 2),
           Wrap(
-            spacing: FiraSpacing.xs + 2,
-            runSpacing: FiraSpacing.xs + 2,
+            spacing: FiraSpacing.xs,
+            runSpacing: FiraSpacing.xs,
             children: [
-              OutlinedButton.icon(
+              TextButton.icon(
                 key: const Key('sources_open_url_btn'),
-                style: compactBtn,
+                style: quietBtn,
                 onPressed: () => showOpenUrlPlaybackDialog(context),
                 icon: const Icon(Icons.link_rounded, size: 15),
                 label: Text(l10n.sourcesOpenUrlBtn),
               ),
-              OutlinedButton.icon(
+              TextButton.icon(
                 key: const Key('sources_open_bluray_btn'),
-                style: compactBtn,
+                style: quietBtn,
                 onPressed: _openBlurayFolder,
                 icon: const Icon(Icons.album_outlined, size: 15),
                 label: Text(l10n.sourcesOpenDiscBtn),
               ),
-              OutlinedButton.icon(
+              TextButton.icon(
                 key: const Key('sources_dlna_browse_btn'),
-                style: compactBtn,
+                style: quietBtn,
                 onPressed: () => showDlnaBrowserDialog(context),
                 icon: const Icon(Icons.connected_tv_rounded, size: 15),
                 label: Text(l10n.sourcesBrowseDlnaBtn),
               ),
-              OutlinedButton.icon(
-                style: compactBtn,
+              TextButton.icon(
+                style: quietBtn,
                 onPressed: _discovering ? null : _discoverLan,
                 icon: const Icon(Icons.radar_rounded, size: 15),
                 label: Text(l10n.actionDiscoverLan),
               ),
               if (sources.isNotEmpty)
-                FilledButton.tonalIcon(
+                TextButton.icon(
                   key: const Key('sources_scan_all_btn'),
-                  style: compactBtn,
+                  style: quietBtn,
                   onPressed: _scanningAll ? null : () => _scanAllSources(sources),
                   icon: _scanningAll
                       ? const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2))
@@ -469,18 +466,14 @@ class _SourcesPageState extends ConsumerState<SourcesPage> {
     if (_discovered.isEmpty) return const SizedBox.shrink();
     return Padding(
       padding: const EdgeInsets.only(top: FiraSpacing.lg),
-      child: FiraGlassSurface(
-        tier: FiraGlassTier.panel,
-        borderRadius: BorderRadius.circular(FiraRadius.lg),
+      child: FiraSurfaceCard(
         padding: const EdgeInsets.all(FiraSpacing.md),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            SettingsCardHeader(
-              icon: Icons.radar_rounded,
-              tint: colors.accent,
+            FiraSectionHeader(
               title: l10n.sourcesDiscoveredLanTitle,
-              trailing: TechBadge(label: '${_discovered.length}', tone: TechBadgeTone.flame),
+              count: _discovered.length,
             ),
             const SizedBox(height: FiraSpacing.sm),
             for (var i = 0; i < _discovered.length; i++) ...[
@@ -489,7 +482,7 @@ class _SourcesPageState extends ConsumerState<SourcesPage> {
                 type: MaterialType.transparency,
                 child: ListTile(
                   contentPadding: EdgeInsets.zero,
-                  leading: SettingsIconBadge(icon: Icons.storage_rounded, tint: colors.accent, size: 34, iconSize: 17),
+                  leading: Icon(Icons.storage_rounded, size: 20, color: colors.onSurfaceVariant),
                   title: Text(_discovered[i].name, maxLines: 1, overflow: TextOverflow.ellipsis),
                   subtitle: Text(
                     '${_discovered[i].kind.toUpperCase()} · ${_discovered[i].host}:${_discovered[i].port}',
@@ -651,15 +644,9 @@ class _SourcesPageState extends ConsumerState<SourcesPage> {
           children: [
             Padding(
               padding: const EdgeInsets.only(bottom: FiraSpacing.md),
-              child: Row(
-                children: [
-                  Text(
-                    l10n.sourcesSavedSourcesHeading,
-                    style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700),
-                  ),
-                  const SizedBox(width: FiraSpacing.sm),
-                  TechBadge(label: '${sourcesList.length}', tone: TechBadgeTone.cyan),
-                ],
+              child: FiraSectionHeader(
+                title: l10n.sourcesSavedSourcesHeading,
+                count: sourcesList.length,
               ),
             ),
             rightContent,
@@ -689,7 +676,7 @@ String sourceScanModeLabel(String mode, [AppLocalizations? l10n]) =>
 /// Whether a source kind supports built-in network throughput speed testing.
 bool supportsSourceSpeedTest(String kind) => kind != 'local';
 
-class _SourceItemCard extends StatefulWidget {
+class _SourceItemCard extends StatelessWidget {
   const _SourceItemCard({
     required this.src,
     required this.l10n,
@@ -714,13 +701,6 @@ class _SourceItemCard extends StatefulWidget {
   final VoidCallback onScan;
   final Future<void> Function() onDelete;
 
-  @override
-  State<_SourceItemCard> createState() => _SourceItemCardState();
-}
-
-class _SourceItemCardState extends State<_SourceItemCard> {
-  bool _hovered = false;
-
   static String _formatLastScanned(int? rawTs, AppLocalizations l10n) {
     if (rawTs == null || rawTs <= 0) return l10n.sourcesNeverScanned;
     final ms = rawTs < 100000000000 ? rawTs * 1000 : rawTs;
@@ -734,8 +714,6 @@ class _SourceItemCardState extends State<_SourceItemCard> {
   @override
   Widget build(BuildContext context) {
     final colors = context.firaColors;
-    final src = widget.src;
-    final l10n = widget.l10n;
     final isServer = isMediaServerKind(src.kind);
     final isDirect = src.scanMode == 'direct';
     final hasError = src.lastScanError != null && src.lastScanError!.trim().isNotEmpty;
@@ -747,233 +725,190 @@ class _SourceItemCardState extends State<_SourceItemCard> {
         : isServer
         ? Icons.video_library_rounded
         : Icons.cloud_queue_rounded;
-    final tint = hasError
-        ? colors.danger
-        : src.kind == 'local'
-        ? colors.flameGold
-        : colors.cinemaCyan;
+    final iconColor = hasError ? colors.danger : colors.onSurfaceVariant;
     final scanModes = isServer
         ? const ['direct', 'all', 'selected', 'on_demand']
         : const ['all', 'selected', 'on_demand'];
 
-    return Padding(
-      padding: const EdgeInsets.only(bottom: FiraSpacing.md),
-      child: MouseRegion(
-        onEnter: (_) => setState(() => _hovered = true),
-        onExit: (_) => setState(() => _hovered = false),
-        child: FiraGlassSurface(
-          tier: FiraGlassTier.panel,
-          borderRadius: BorderRadius.circular(FiraRadius.lg),
-          tintColor: hasError
-              ? colors.danger.withValues(alpha: 0.08)
-              : isDirect
-              ? colors.cinemaCyan.withValues(alpha: 0.07)
-              : (_hovered ? colors.accent.withValues(alpha: 0.05) : null),
-          padding: const EdgeInsets.all(FiraSpacing.md),
-          child: Column(
+    return FiraSurfaceCard(
+      margin: const EdgeInsets.only(bottom: FiraSpacing.md),
+      padding: const EdgeInsets.all(FiraSpacing.md),
+      isError: hasError,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  SettingsIconBadge(icon: iconData, tint: tint, size: 40, iconSize: 20),
-                  const SizedBox(width: FiraSpacing.md),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Wrap(
-                          spacing: FiraSpacing.xs + 2,
-                          runSpacing: FiraSpacing.xs,
-                          crossAxisAlignment: WrapCrossAlignment.center,
-                          children: [
-                            Text(
-                              src.name,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: Theme.of(context).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w700),
-                            ),
-                            TechBadge(label: src.kind.toUpperCase(), tone: TechBadgeTone.cyan),
-                            PopupMenuButton<String>(
-                              key: Key('source_scan_mode_${src.id}'),
-                              tooltip: l10n.sourcesChangeScanModeTooltip,
-                              onSelected: widget.onChangeScanMode,
-                              itemBuilder: (_) => [
-                                for (final mode in scanModes)
-                                  PopupMenuItem<String>(
-                                    value: mode,
-                                    child: Row(
-                                      mainAxisSize: MainAxisSize.min,
-                                      children: [
-                                        Icon(
-                                          src.scanMode == mode
-                                              ? Icons.radio_button_checked_rounded
-                                              : Icons.radio_button_off_rounded,
-                                          size: 16,
-                                          color: mode == 'direct' ? colors.cinemaCyan : null,
-                                        ),
-                                        const SizedBox(width: 8),
-                                        Text(sourceScanModeLabel(mode, l10n)),
-                                      ],
-                                    ),
-                                  ),
-                              ],
-                              child: isDirect
-                                  ? Container(
-                                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                                      decoration: BoxDecoration(
-                                        color: colors.cinemaCyan.withValues(alpha: 0.16),
-                                        borderRadius: BorderRadius.circular(FiraRadius.xs),
-                                        border: Border.all(
-                                          color: colors.cinemaCyan.withValues(alpha: 0.42),
-                                          width: 0.85,
-                                        ),
-                                      ),
-                                      child: Row(
-                                        mainAxisSize: MainAxisSize.min,
-                                        children: [
-                                          Icon(Icons.bolt_rounded, size: 12, color: colors.cinemaCyan),
-                                          const SizedBox(width: 3),
-                                          Text(
-                                            sourceScanModeLabel(src.scanMode, l10n),
-                                            style: TextStyle(
-                                              fontSize: 10.5,
-                                              height: 1.15,
-                                              fontWeight: FontWeight.w700,
-                                              letterSpacing: 0.4,
-                                              color: colors.cinemaCyan,
-                                            ),
-                                          ),
-                                        ],
-                                      ),
-                                    )
-                                  : TechBadge(
-                                      label: sourceScanModeLabel(src.scanMode, l10n),
-                                      tone: src.scanMode == 'on_demand'
-                                          ? TechBadgeTone.neutral
-                                          : src.scanMode == 'selected'
-                                          ? TechBadgeTone.gold
-                                          : TechBadgeTone.cyan,
-                                    ),
-                            ),
-                            if (src.rootPath.isNotEmpty)
-                              TechBadge(label: rootDisplay, tone: TechBadgeTone.gold),
-                            if (widget.scanning)
-                              TechBadge(label: l10n.sourcesScanningBadge, tone: TechBadgeTone.flame),
-                          ],
-                        ),
-                        const SizedBox(height: 4),
-                        Text(
-                          src.addresses.join(' · '),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: Theme.of(context).textTheme.bodySmall?.copyWith(color: colors.onSurfaceVariant),
-                        ),
-                        const SizedBox(height: 2),
-                        Text(
-                          isDirect
-                              ? l10n.sourcesDirectModeHint
-                              : _formatLastScanned(src.lastScannedAt, l10n),
-                          key: Key('source_last_scanned_${src.id}'),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: Theme.of(context).textTheme.labelSmall?.copyWith(color: colors.onSurfaceVariant),
-                        ),
-                        if (hasError)
-                          Padding(
-                            padding: const EdgeInsets.only(top: 4),
-                            child: Text(
-                              l10n.sourcesLastScanError(src.lastScanError!.trim()),
-                              maxLines: 2,
-                              overflow: TextOverflow.ellipsis,
-                              style: Theme.of(context).textTheme.bodySmall?.copyWith(color: colors.danger),
-                            ),
-                          ),
-                      ],
-                    ),
-                  ),
-                ],
+              Padding(
+                padding: const EdgeInsets.only(top: 2),
+                child: Icon(iconData, size: 22, color: iconColor),
               ),
-              const SizedBox(height: FiraSpacing.sm),
-              Divider(height: 1, color: colors.hairlineBorder),
-              const SizedBox(height: FiraSpacing.xs + 2),
-              SizedBox(
-                width: double.infinity,
-                child: Wrap(
-                  spacing: FiraSpacing.xs,
-                  runSpacing: FiraSpacing.xs,
-                  alignment: WrapAlignment.spaceBetween,
-                  crossAxisAlignment: WrapCrossAlignment.center,
+              const SizedBox(width: FiraSpacing.md),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    if (widget.onBrowseDirect != null)
-                      FilledButton.tonalIcon(
-                        key: Key('source_browse_direct_${src.id}'),
-                        style: FilledButton.styleFrom(
-                          backgroundColor: colors.cinemaCyan.withValues(alpha: 0.16),
-                          foregroundColor: colors.cinemaCyan,
-                          visualDensity: VisualDensity.compact,
-                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                        ),
-                        onPressed: widget.onBrowseDirect,
-                        icon: const Icon(Icons.bolt_rounded, size: 16),
-                        label: Text(l10n.sourcesBrowseDirectBtn),
-                      )
-                    else
-                      TextButton.icon(
-                        style: TextButton.styleFrom(
-                          visualDensity: VisualDensity.compact,
-                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-                        ),
-                        onPressed: widget.onBrowse,
-                        icon: const Icon(Icons.folder_open_outlined, size: 16),
-                        label: Text(l10n.sourcesActionBrowsePlay),
-                      ),
-                    Row(
-                      mainAxisSize: MainAxisSize.min,
+                    Wrap(
+                      spacing: FiraSpacing.xs + 2,
+                      runSpacing: FiraSpacing.xs,
+                      crossAxisAlignment: WrapCrossAlignment.center,
                       children: [
-                        if (supportsSourceSpeedTest(src.kind))
-                          IconButton(
-                            key: Key('source_speed_test_${src.id}'),
-                            tooltip: l10n.sourcesSpeedTest,
-                            padding: const EdgeInsets.all(6),
-                            constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
-                            onPressed: widget.onSpeedTest,
-                            icon: const Icon(Icons.speed_rounded, size: 19),
-                          ),
-                        if (src.kind != 'local')
-                          IconButton(
-                            tooltip: l10n.sourcesActionEdit,
-                            padding: const EdgeInsets.all(6),
-                            constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
-                            onPressed: widget.onEdit,
-                            icon: const Icon(Icons.edit_outlined, size: 19),
-                          ),
-                        IconButton(
-                          tooltip: l10n.actionScan,
-                          padding: const EdgeInsets.all(6),
-                          constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
-                          onPressed: widget.scanning ? null : widget.onScan,
-                          icon: widget.scanning
-                              ? const SizedBox(width: 15, height: 15, child: CircularProgressIndicator(strokeWidth: 2))
-                              : const Icon(Icons.refresh_rounded, size: 19),
+                        Text(
+                          src.name,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: Theme.of(context).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w600),
                         ),
-                        IconButton(
-                          tooltip: l10n.sourcesActionDelete,
-                          padding: const EdgeInsets.all(6),
-                          constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
-                          onPressed: () => unawaited(widget.onDelete()),
-                          icon: Icon(Icons.delete_outline_rounded, size: 19, color: colors.danger),
+                        FiraMetaTag(label: src.kind.toUpperCase()),
+                        PopupMenuButton<String>(
+                          key: Key('source_scan_mode_${src.id}'),
+                          tooltip: l10n.sourcesChangeScanModeTooltip,
+                          onSelected: onChangeScanMode,
+                          itemBuilder: (_) => [
+                            for (final mode in scanModes)
+                              PopupMenuItem<String>(
+                                value: mode,
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Icon(
+                                      src.scanMode == mode
+                                          ? Icons.radio_button_checked_rounded
+                                          : Icons.radio_button_off_rounded,
+                                      size: 16,
+                                      color: src.scanMode == mode
+                                          ? colors.accent
+                                          : colors.onSurfaceVariant,
+                                    ),
+                                    const SizedBox(width: 8),
+                                    Text(sourceScanModeLabel(mode, l10n)),
+                                  ],
+                                ),
+                              ),
+                          ],
+                          child: FiraMetaTag(
+                            label: sourceScanModeLabel(src.scanMode, l10n),
+                            icon: isDirect ? Icons.bolt_rounded : null,
+                          ),
                         ),
+                        if (src.rootPath.isNotEmpty)
+                          FiraMetaTag(label: rootDisplay),
+                        if (scanning)
+                          FiraMetaTag(
+                            label: l10n.sourcesScanningBadge,
+                            tone: FiraMetaTagTone.accent,
+                          ),
                       ],
                     ),
+                    const SizedBox(height: 4),
+                    Text(
+                      src.addresses.join(' · '),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: Theme.of(context).textTheme.bodySmall?.copyWith(color: colors.onSurfaceVariant),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      isDirect
+                          ? l10n.sourcesDirectModeHint
+                          : _formatLastScanned(src.lastScannedAt, l10n),
+                      key: Key('source_last_scanned_${src.id}'),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: Theme.of(context).textTheme.labelSmall?.copyWith(color: colors.onSurfaceVariant),
+                    ),
+                    if (hasError)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 4),
+                        child: Text(
+                          l10n.sourcesLastScanError(src.lastScanError!.trim()),
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: Theme.of(context).textTheme.bodySmall?.copyWith(color: colors.danger),
+                        ),
+                      ),
                   ],
                 ),
               ),
             ],
           ),
-        ),
+          const SizedBox(height: FiraSpacing.sm),
+          Divider(height: 1, color: colors.hairlineBorder),
+          const SizedBox(height: FiraSpacing.xs + 2),
+          SizedBox(
+            width: double.infinity,
+            child: Wrap(
+              spacing: FiraSpacing.xs,
+              runSpacing: FiraSpacing.xs,
+              alignment: WrapAlignment.spaceBetween,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                if (onBrowseDirect != null)
+                  FilledButton.tonalIcon(
+                    key: Key('source_browse_direct_${src.id}'),
+                    style: FilledButton.styleFrom(
+                      visualDensity: VisualDensity.compact,
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                    ),
+                    onPressed: onBrowseDirect,
+                    icon: const Icon(Icons.bolt_rounded, size: 16),
+                    label: Text(l10n.sourcesBrowseDirectBtn),
+                  )
+                else
+                  TextButton.icon(
+                    style: TextButton.styleFrom(
+                      visualDensity: VisualDensity.compact,
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                    ),
+                    onPressed: onBrowse,
+                    icon: const Icon(Icons.folder_open_outlined, size: 16),
+                    label: Text(l10n.sourcesActionBrowsePlay),
+                  ),
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (supportsSourceSpeedTest(src.kind))
+                      IconButton(
+                        key: Key('source_speed_test_${src.id}'),
+                        tooltip: l10n.sourcesSpeedTest,
+                        padding: const EdgeInsets.all(6),
+                        constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
+                        onPressed: onSpeedTest,
+                        icon: const Icon(Icons.speed_rounded, size: 19),
+                      ),
+                    if (src.kind != 'local')
+                      IconButton(
+                        tooltip: l10n.sourcesActionEdit,
+                        padding: const EdgeInsets.all(6),
+                        constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
+                        onPressed: onEdit,
+                        icon: const Icon(Icons.edit_outlined, size: 19),
+                      ),
+                    IconButton(
+                      tooltip: l10n.actionScan,
+                      padding: const EdgeInsets.all(6),
+                      constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
+                      onPressed: scanning ? null : onScan,
+                      icon: scanning
+                          ? const SizedBox(width: 15, height: 15, child: CircularProgressIndicator(strokeWidth: 2))
+                          : const Icon(Icons.refresh_rounded, size: 19),
+                    ),
+                    IconButton(
+                      tooltip: l10n.sourcesActionDelete,
+                      padding: const EdgeInsets.all(6),
+                      constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
+                      onPressed: () => unawaited(onDelete()),
+                      icon: Icon(Icons.delete_outline_rounded, size: 19, color: colors.danger),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ],
       ),
     );
   }

@@ -11,7 +11,6 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../l10n/generated/app_localizations.dart';
 import '../../theme/theme.dart';
-import '../../widgets/tech_badge.dart';
 import '../player/bluray_runtime.dart';
 import 'settings_card_primitives.dart';
 
@@ -122,7 +121,7 @@ class _BlurayBdjSetupDialogState extends State<_BlurayBdjSetupDialog> {
       key: const Key('bluray_bdj_setup_dialog'),
       title: Row(
         children: [
-          Icon(Icons.album_rounded, color: colors.cinemaCyan),
+          Icon(Icons.album_rounded, color: colors.onSurfaceVariant),
           const SizedBox(width: FiraSpacing.sm),
           Expanded(
             child: Text(l10n.blurayBdjDialogTitle),
@@ -353,7 +352,6 @@ class _BlurayMenuSettingsCardState
         children: [
           SettingsCardHeader(
             icon: Icons.album_rounded,
-            tint: colors.cinemaCyan,
             title: l10n.blurayCardTitle,
             subtitle: l10n.blurayCardSubtitle,
             trailing: IconButton(
@@ -380,7 +378,7 @@ class _BlurayMenuSettingsCardState
                   l10n.blurayAndroidReadyNotice,
                   style: Theme.of(
                     context,
-                  ).textTheme.bodySmall?.copyWith(color: colors.cinemaCyan),
+                  ).textTheme.bodySmall?.copyWith(color: colors.success),
                 ),
               ] else if (status.isAndroid && !status.canPlayBdjMenu) ...[
                 const SizedBox(height: FiraSpacing.xs),
@@ -401,7 +399,7 @@ class _BlurayMenuSettingsCardState
                   ),
                   style: Theme.of(
                     context,
-                  ).textTheme.bodySmall?.copyWith(color: colors.flameGold),
+                  ).textTheme.bodySmall?.copyWith(color: colors.warning),
                 ),
               ],
               if (status.activeJava != null) ...[
@@ -412,9 +410,7 @@ class _BlurayMenuSettingsCardState
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                    color: status.hasBundledJre
-                        ? colors.cinemaCyan
-                        : colors.onSurfaceVariant,
+                    color: colors.onSurfaceVariant,
                   ),
                 ),
               ],
@@ -580,7 +576,7 @@ class _RuntimeStatusChipsRow extends StatelessWidget {
     final javaLabel = switch (status.javaReadiness) {
       BlurayJavaReadiness.ready when activeJava != null =>
         _javaSourcePrefix(activeJava, l10n),
-      BlurayJavaReadiness.ready => 'JRE OK',
+      BlurayJavaReadiness.ready => 'JRE',
       BlurayJavaReadiness.incompatibleTooNew =>
         l10n.blurayJavaIncompatibleBadge(
           '${status.incompatibleJava?.majorVersion ?? "24+"}',
@@ -593,30 +589,29 @@ class _RuntimeStatusChipsRow extends StatelessWidget {
     };
 
     final jarLabel = status.hasBdjJars
-        ? '${status.bdjJars!.isBundled ? l10n.blurayJarBuiltInPrefix : "BD-J JAR "}${status.bdjJars!.version ?? "OK"}${status.bdjJars!.hasAwtJar ? " + AWT" : ""}'
+        ? '${status.bdjJars!.isBundled ? l10n.blurayJarBuiltInPrefix : "BD-J JAR "}${status.bdjJars!.version ?? "Ready"}${status.bdjJars!.hasAwtJar ? " + AWT" : ""}'
         : l10n.blurayJarMissingBadge;
 
     return Wrap(
       spacing: FiraSpacing.xs,
       runSpacing: FiraSpacing.xs,
       children: [
-        TechBadge(
+        FiraMetaTag(
           label: status.hasLibbluray
               ? l10n.blurayLibblurayReadyBadge
               : (status.isAndroid
                     ? l10n.blurayAndroidFallbackBadge
                     : l10n.blurayLibmpvNoLibblurayBadge),
-          tone: status.hasLibbluray ? TechBadgeTone.cyan : TechBadgeTone.flame,
+          tone: status.hasLibbluray
+              ? FiraMetaTagTone.neutral
+              : FiraMetaTagTone.danger,
         ),
-        TechBadge(
-          label: jarLabel,
-          tone: status.hasBdjJars ? TechBadgeTone.cyan : TechBadgeTone.gold,
-        ),
-        TechBadge(
+        FiraMetaTag(label: jarLabel),
+        FiraMetaTag(
           label: javaLabel,
-          tone: status.javaReadiness == BlurayJavaReadiness.ready
-              ? TechBadgeTone.cyan
-              : TechBadgeTone.gold,
+          tone: status.javaReadiness == BlurayJavaReadiness.incompatibleTooNew
+              ? FiraMetaTagTone.danger
+              : FiraMetaTagTone.neutral,
         ),
       ],
     );

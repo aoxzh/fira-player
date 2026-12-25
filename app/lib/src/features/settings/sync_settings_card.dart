@@ -8,7 +8,6 @@ import '../../bridge/fira_core_service.dart';
 import '../../l10n/generated/app_localizations.dart';
 import '../../platform/external_url.dart';
 import '../../theme/theme.dart';
-import '../../widgets/tech_badge.dart';
 import 'auto_sync_controller.dart';
 import 'settings_card_primitives.dart';
 
@@ -220,13 +219,11 @@ class _SyncSettingsCardState extends ConsumerState<SyncSettingsCard> {
         children: [
           SettingsCardHeader(
             icon: Icons.sync_rounded,
-            tint: colors.cinemaCyan,
             title: l10n.syncSectionTitle,
             subtitle: l10n.syncSectionNote,
-            trailing: TechBadge(
-              label: _enabled ? _channel.toUpperCase() : 'OFF',
-              tone: _enabled ? TechBadgeTone.cyan : TechBadgeTone.neutral,
-            ),
+            trailing: _enabled
+                ? FiraMetaTag(label: _channel.toUpperCase())
+                : null,
           ),
           const SizedBox(height: FiraSpacing.sm),
             SwitchListTile(
@@ -329,7 +326,7 @@ class _SyncSettingsCardState extends ConsumerState<SyncSettingsCard> {
                     Icon(
                       Icons.verified_user_rounded,
                       size: 16,
-                      color: colors.cinemaCyan,
+                      color: colors.success,
                     ),
                     const SizedBox(width: 4),
                     Expanded(
@@ -450,7 +447,7 @@ class _SyncSettingsCardState extends ConsumerState<SyncSettingsCard> {
                 style: Theme.of(context).textTheme.bodySmall?.copyWith(
                   color: autoSync.lastError != null
                       ? colors.danger
-                      : colors.cinemaCyan,
+                      : colors.onSurfaceVariant,
                 ),
               ),
             ],
