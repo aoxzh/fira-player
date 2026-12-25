@@ -23,6 +23,8 @@ class PlayerSettingsSheet extends StatelessWidget {
     required this.subDelaySec,
     this.shaderPreset = FiraShaderPreset.off,
     this.shaderOnlySub4k = true,
+    this.videoEq = const FiraVideoEqState(),
+    this.videoZoom = 1.0,
     required this.onSettingsChanged,
     required this.onVideoFitChanged,
     required this.onAudioDelayChanged,
@@ -30,6 +32,8 @@ class PlayerSettingsSheet extends StatelessWidget {
     this.onShaderPresetChanged,
     this.onShaderOnlySub4kChanged,
     this.onImportCustomShader,
+    this.onVideoEqChanged,
+    this.onResetZoom,
     this.onOpenSubtitleStyle,
     this.onStepFrame,
   });
@@ -40,6 +44,8 @@ class PlayerSettingsSheet extends StatelessWidget {
   final double subDelaySec;
   final FiraShaderPreset shaderPreset;
   final bool shaderOnlySub4k;
+  final FiraVideoEqState videoEq;
+  final double videoZoom;
   final ValueChanged<PlayerEngineSettings> onSettingsChanged;
   final ValueChanged<FiraVideoFit> onVideoFitChanged;
   final ValueChanged<double> onAudioDelayChanged;
@@ -47,6 +53,8 @@ class PlayerSettingsSheet extends StatelessWidget {
   final ValueChanged<FiraShaderPreset>? onShaderPresetChanged;
   final ValueChanged<bool>? onShaderOnlySub4kChanged;
   final ValueChanged<String>? onImportCustomShader;
+  final ValueChanged<FiraVideoEqState>? onVideoEqChanged;
+  final VoidCallback? onResetZoom;
   final VoidCallback? onOpenSubtitleStyle;
   final ValueChanged<bool>? onStepFrame;
 
@@ -206,6 +214,17 @@ class PlayerSettingsSheet extends StatelessWidget {
                     selected: videoFit == fit,
                     onSelected: (_) => onVideoFitChanged(fit),
                   ),
+                if ((videoZoom - 1.0).abs() > 0.02 && onResetZoom != null)
+                  ActionChip(
+                    key: const Key('settings_reset_zoom_chip'),
+                    avatar: const Icon(Icons.zoom_out_map_rounded, size: 16),
+                    label: Text(
+                      zh
+                          ? '重置缩放 (${(videoZoom * 100).round()}%)'
+                          : 'Reset Zoom (${(videoZoom * 100).round()}%)',
+                    ),
+                    onPressed: onResetZoom,
+                  ),
               ],
             ),
             const SizedBox(height: FiraSpacing.md),
@@ -333,6 +352,60 @@ class PlayerSettingsSheet extends StatelessWidget {
                   onChanged: onShaderOnlySub4kChanged,
                 ),
             ],
+            if (onVideoEqChanged != null) ...[
+              const SizedBox(height: FiraSpacing.md),
+              Row(
+                children: [
+                  Expanded(
+                    child: _SectionLabel(
+                      zh ? '画面色彩均衡器 (Picture EQ)' : 'Video Picture EQ',
+                    ),
+                  ),
+                  if (!videoEq.isDefault)
+                    TextButton.icon(
+                      key: const Key('video_eq_reset_btn'),
+                      onPressed: () =>
+                          onVideoEqChanged!(const FiraVideoEqState()),
+                      icon: const Icon(Icons.restart_alt_rounded, size: 16),
+                      label: Text(zh ? '重置' : 'Reset'),
+                    ),
+                ],
+              ),
+              _VideoEqSliderRow(
+                sliderKey: const Key('video_eq_brightness_slider'),
+                label: zh ? '亮度' : 'Brightness',
+                value: videoEq.brightness,
+                onChanged: (v) =>
+                    onVideoEqChanged!(videoEq.copyWith(brightness: v)),
+              ),
+              _VideoEqSliderRow(
+                sliderKey: const Key('video_eq_contrast_slider'),
+                label: zh ? '对比度' : 'Contrast',
+                value: videoEq.contrast,
+                onChanged: (v) =>
+                    onVideoEqChanged!(videoEq.copyWith(contrast: v)),
+              ),
+              _VideoEqSliderRow(
+                sliderKey: const Key('video_eq_saturation_slider'),
+                label: zh ? '饱和度' : 'Saturation',
+                value: videoEq.saturation,
+                onChanged: (v) =>
+                    onVideoEqChanged!(videoEq.copyWith(saturation: v)),
+              ),
+              _VideoEqSliderRow(
+                sliderKey: const Key('video_eq_gamma_slider'),
+                label: zh ? '伽马' : 'Gamma',
+                value: videoEq.gamma,
+                onChanged: (v) =>
+                    onVideoEqChanged!(videoEq.copyWith(gamma: v)),
+              ),
+              _VideoEqSliderRow(
+                sliderKey: const Key('video_eq_hue_slider'),
+                label: zh ? '色调' : 'Hue',
+                value: videoEq.hue,
+                onChanged: (v) => onVideoEqChanged!(videoEq.copyWith(hue: v)),
+              ),
+            ],
             const SizedBox(height: FiraSpacing.md),
 
             _DelayRow(
@@ -386,6 +459,54 @@ class _SectionLabel extends StatelessWidget {
           fontWeight: FontWeight.w600,
         ),
       ),
+    );
+  }
+}
+
+class _VideoEqSliderRow extends StatelessWidget {
+  const _VideoEqSliderRow({
+    required this.sliderKey,
+    required this.label,
+    required this.value,
+    required this.onChanged,
+  });
+
+  final Key sliderKey;
+  final String label;
+  final int value;
+  final ValueChanged<int> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final text = value > 0 ? '+$value' : '$value';
+    return Row(
+      children: [
+        SizedBox(
+          width: 84,
+          child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis),
+        ),
+        Expanded(
+          child: Slider(
+            key: sliderKey,
+            value: value.toDouble().clamp(-100.0, 100.0),
+            min: -100,
+            max: 100,
+            divisions: 40,
+            onChanged: (v) => onChanged(v.round()),
+          ),
+        ),
+        SizedBox(
+          width: 40,
+          child: Text(
+            text,
+            textAlign: TextAlign.end,
+            style: const TextStyle(
+              fontWeight: FontWeight.w600,
+              fontFeatures: [FontFeature.tabularFigures()],
+            ),
+          ),
+        ),
+      ],
     );
   }
 }
@@ -520,12 +641,16 @@ Future<void> showPlayerEngineSettingsModal(
   required double Function() getSubDelaySec,
   required FiraShaderPreset Function() getShaderPreset,
   required bool Function() getShaderOnlySub4k,
+  FiraVideoEqState Function()? getVideoEq,
+  double Function()? getVideoZoom,
   required ValueChanged<FiraVideoFit> onVideoFitChanged,
   required ValueChanged<double> onAudioDelayChanged,
   required ValueChanged<double> onSubDelayChanged,
   required ValueChanged<FiraShaderPreset> onShaderPresetChanged,
   required ValueChanged<bool> onShaderOnlySub4kChanged,
   required ValueChanged<String> onImportCustomShader,
+  ValueChanged<FiraVideoEqState>? onVideoEqChanged,
+  VoidCallback? onResetZoom,
   required VoidCallback onEngineApplied,
   VoidCallback? onOpenSubtitleStyle,
   ValueChanged<bool>? onStepFrame,
@@ -544,6 +669,8 @@ Future<void> showPlayerEngineSettingsModal(
             subDelaySec: getSubDelaySec(),
             shaderPreset: getShaderPreset(),
             shaderOnlySub4k: getShaderOnlySub4k(),
+            videoEq: getVideoEq?.call() ?? const FiraVideoEqState(),
+            videoZoom: getVideoZoom?.call() ?? 1.0,
             onSettingsChanged: (next) {
               unawaited(
                 sheetRef
@@ -574,6 +701,18 @@ Future<void> showPlayerEngineSettingsModal(
               setSheetState(() {});
             },
             onImportCustomShader: onImportCustomShader,
+            onVideoEqChanged: onVideoEqChanged == null
+                ? null
+                : (eq) {
+                    onVideoEqChanged(eq);
+                    setSheetState(() {});
+                  },
+            onResetZoom: onResetZoom == null
+                ? null
+                : () {
+                    onResetZoom();
+                    setSheetState(() {});
+                  },
             onOpenSubtitleStyle: onOpenSubtitleStyle,
             onStepFrame: onStepFrame,
           ),

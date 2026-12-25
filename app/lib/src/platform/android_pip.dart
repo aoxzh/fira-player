@@ -18,6 +18,7 @@ class AndroidPipController {
   AndroidPipController({
     MethodChannel? channel,
     this.isAndroidOverride,
+    this.onPipAction,
   }) : _channel = channel ?? defaultChannel;
 
   static const String channelName = 'dev.fira.player/platform';
@@ -25,12 +26,14 @@ class AndroidPipController {
 
   final MethodChannel _channel;
   final bool? isAndroidOverride;
+  ValueChanged<String>? onPipAction;
   final ValueNotifier<bool> isInPipMode = ValueNotifier<bool>(false);
 
   bool _supported = false;
   bool _attached = false;
   bool _disposed = false;
   bool? _lastAutoPipEnabled;
+  bool? _lastPlaying;
   int? _lastAspectW;
   int? _lastAspectH;
 
@@ -70,11 +73,18 @@ class AndroidPipController {
     }
   }
 
-  /// Explicitly enters Android Picture-in-Picture with optional video aspect ratio.
-  Future<bool> enterPip({int? aspectWidth, int? aspectHeight}) async {
+  /// Explicitly enters Android Picture-in-Picture with optional video aspect ratio & playing state.
+  Future<bool> enterPip({
+    int? aspectWidth,
+    int? aspectHeight,
+    bool? playing,
+  }) async {
     if (_disposed || !isAndroid) return false;
     try {
-      final args = _buildAspectArgs(aspectWidth, aspectHeight);
+      final args = <String, Object>{
+        ..._buildAspectArgs(aspectWidth, aspectHeight),
+        'playing': ?playing,
+      };
       final ok = await _channel.invokeMethod<bool>(
         'enterPip',
         args.isEmpty ? null : args,
@@ -95,22 +105,26 @@ class AndroidPipController {
     required bool enabled,
     int? aspectWidth,
     int? aspectHeight,
+    bool? playing,
   }) async {
     if (_disposed || !isAndroid) return false;
     final cleanW = (aspectWidth != null && aspectWidth > 0) ? aspectWidth : null;
     final cleanH = (aspectHeight != null && aspectHeight > 0) ? aspectHeight : null;
     if (_lastAutoPipEnabled == enabled &&
+        _lastPlaying == playing &&
         _lastAspectW == cleanW &&
         _lastAspectH == cleanH) {
       return true;
     }
     _lastAutoPipEnabled = enabled;
+    _lastPlaying = playing;
     _lastAspectW = cleanW;
     _lastAspectH = cleanH;
     try {
       final args = <String, Object>{
         'enabled': enabled,
         ..._buildAspectArgs(cleanW, cleanH),
+        'playing': ?playing,
       };
       final ok = await _channel.invokeMethod<bool>('setAutoPipEnabled', args);
       return ok == true;
@@ -118,6 +132,34 @@ class AndroidPipController {
       return false;
     } on PlatformException {
       return false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Updates the Play/Pause RemoteAction button icon while in PiP mode.
+  Future<bool> updatePlaybackState({
+    required bool playing,
+    int? aspectWidth,
+    int? aspectHeight,
+  }) async {
+    if (_disposed || !isAndroid) return false;
+    if (_lastPlaying == playing &&
+        (aspectWidth == null || _lastAspectW == aspectWidth) &&
+        (aspectHeight == null || _lastAspectH == aspectHeight)) {
+      return true;
+    }
+    _lastPlaying = playing;
+    try {
+      final args = <String, Object>{
+        'playing': playing,
+        ..._buildAspectArgs(aspectWidth, aspectHeight),
+      };
+      final ok = await _channel.invokeMethod<bool>(
+        'updatePipPlaybackState',
+        args,
+      );
+      return ok == true;
     } catch (_) {
       return false;
     }
@@ -136,6 +178,11 @@ class AndroidPipController {
       final active = call.arguments == true;
       if (isInPipMode.value != active) {
         isInPipMode.value = active;
+      }
+    } else if (call.method == 'onPipAction') {
+      final action = call.arguments?.toString();
+      if (action != null && action.isNotEmpty) {
+        onPipAction?.call(action);
       }
     }
     return null;

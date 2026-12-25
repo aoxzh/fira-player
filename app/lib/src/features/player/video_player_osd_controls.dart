@@ -31,17 +31,20 @@ class OsdAnimatedChrome extends StatelessWidget {
   Widget build(BuildContext context) {
     final disableAnimations = MediaQuery.disableAnimationsOf(context);
     final duration = disableAnimations ? Duration.zero : FiraDurations.normal;
-    return IgnorePointer(
-      ignoring: !visible,
-      child: AnimatedSlide(
-        offset: visible ? Offset.zero : hiddenOffset,
-        duration: duration,
-        curve: Curves.easeOutCubic,
-        child: AnimatedOpacity(
-          opacity: visible ? 1.0 : 0.0,
-          duration: disableAnimations ? Duration.zero : FiraDurations.fast,
+    return ExcludeFocus(
+      excluding: !visible,
+      child: IgnorePointer(
+        ignoring: !visible,
+        child: AnimatedSlide(
+          offset: visible ? Offset.zero : hiddenOffset,
+          duration: duration,
           curve: Curves.easeOutCubic,
-          child: child,
+          child: AnimatedOpacity(
+            opacity: visible ? 1.0 : 0.0,
+            duration: disableAnimations ? Duration.zero : FiraDurations.fast,
+            curve: Curves.easeOutCubic,
+            child: child,
+          ),
         ),
       ),
     );
@@ -175,6 +178,7 @@ class VideoPlayerAuxOverlays extends StatelessWidget {
     this.scrubPreviewPosListenable,
     this.volumeListenable,
     this.brightnessListenable,
+    this.zoomScale = 1.0,
     this.osdVisibleListenable,
     this.transientFeedback,
     this.transientFeedbackListenable,
@@ -226,6 +230,7 @@ class VideoPlayerAuxOverlays extends StatelessWidget {
   final ValueListenable<Duration?>? scrubPreviewPosListenable;
   final ValueListenable<double>? volumeListenable;
   final ValueListenable<double>? brightnessListenable;
+  final double zoomScale;
   final ValueListenable<bool>? osdVisibleListenable;
   final FiraTransientFeedback? transientFeedback;
   final ValueListenable<FiraTransientFeedback?>? transientFeedbackListenable;
@@ -256,6 +261,7 @@ class VideoPlayerAuxOverlays extends StatelessWidget {
         volume: volumeListenable?.value ?? volume,
         seekOrigin: seekOrigin,
         scrubPreviewPos: scrubPreviewPosListenable?.value ?? scrubPreviewPos,
+        zoomScale: zoomScale,
         transientFeedback:
             transientFeedbackListenable?.value ?? transientFeedback,
       );

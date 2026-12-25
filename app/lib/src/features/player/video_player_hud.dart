@@ -544,7 +544,7 @@ class ScreenUnlockPill extends StatelessWidget {
 }
 
 /// 播放器触摸拖拽手势类型。
-enum FiraDragGestureMode { none, brightness, volume, seek }
+enum FiraDragGestureMode { none, brightness, volume, seek, zoom }
 
 /// 播放器中央短时反馈提示数据。
 class FiraTransientFeedback {
@@ -570,8 +570,18 @@ Widget? buildPlayerCenterFeedbackPill({
   required double volume,
   required Duration seekOrigin,
   Duration? scrubPreviewPos,
+  double zoomScale = 1.0,
   FiraTransientFeedback? transientFeedback,
 }) {
+  if (dragMode == FiraDragGestureMode.zoom) {
+    return GestureOverlayPill(
+      key: const ValueKey('gesture_hud_zoom'),
+      icon: Icons.pinch_rounded,
+      label: '${(zoomScale * 100).round()}%',
+      progress: ((zoomScale - 0.5) / 2.5).clamp(0.0, 1.0),
+      accentColor: FiraPalette.darkCinemaCyan,
+    );
+  }
   if (dragMode == FiraDragGestureMode.brightness) {
     return GestureOverlayPill(
       key: const ValueKey('gesture_hud_brightness'),
@@ -626,6 +636,7 @@ class VideoPlayerGestureLayer extends StatefulWidget {
     this.volumeVN,
     this.brightnessVN,
     required this.speed,
+    this.zoomScale = 1.0,
     required this.positionVN,
     required this.durationVN,
     required this.onHover,
@@ -636,6 +647,8 @@ class VideoPlayerGestureLayer extends StatefulWidget {
     required this.onDoubleTapPlayPause,
     this.onMouseWheelVolumeDelta,
     this.onDoubleClickToggleFullscreen,
+    this.onZoomChanged,
+    this.onZoomEnd,
     required this.onBrightnessChanged,
     required this.onVolumeChanged,
     required this.onDragStateChanged,
@@ -650,6 +663,7 @@ class VideoPlayerGestureLayer extends StatefulWidget {
   final ValueNotifier<double>? volumeVN;
   final ValueNotifier<double>? brightnessVN;
   final double speed;
+  final double zoomScale;
   final ValueNotifier<Duration> positionVN;
   final ValueNotifier<Duration> durationVN;
   final VoidCallback onHover;
@@ -660,6 +674,8 @@ class VideoPlayerGestureLayer extends StatefulWidget {
   final VoidCallback onDoubleTapPlayPause;
   final ValueChanged<double>? onMouseWheelVolumeDelta;
   final VoidCallback? onDoubleClickToggleFullscreen;
+  final ValueChanged<double>? onZoomChanged;
+  final ValueChanged<double>? onZoomEnd;
   final ValueChanged<double> onBrightnessChanged;
   final ValueChanged<double> onVolumeChanged;
   final void Function(
@@ -679,10 +695,13 @@ class _VideoPlayerGestureLayerState extends State<VideoPlayerGestureLayer> {
   Offset? _lastTapDownPos;
   PointerDeviceKind? _lastTapKind;
   FiraDragGestureMode _dragMode = FiraDragGestureMode.none;
+  Offset _scaleStartFocal = Offset.zero;
   Duration _seekOrigin = Duration.zero;
   Duration? _scrubPreviewPos;
   double _dragBrightness = 1.0;
   double _dragVolume = 100.0;
+  double _pinchStartZoom = 1.0;
+  double _currentZoom = 1.0;
   bool _boostActive = false;
   double _speedBeforeBoost = 1.0;
 
@@ -762,64 +781,90 @@ class _VideoPlayerGestureLayerState extends State<VideoPlayerGestureLayer> {
         },
         onLongPressEnd: (_) => _endSpeedBoost(),
         onLongPressCancel: _endSpeedBoost,
-        onVerticalDragStart: (d) {
+        onScaleStart: (d) {
           if (widget.locked) {
             widget.onRevealLockHint();
             return;
           }
+          _scaleStartFocal = d.localFocalPoint;
           _dragBrightness = widget.brightnessVN?.value ?? widget.brightness;
-          _dragVolume = (widget.volumeVN?.value ?? widget.volume).clamp(0.0, 100.0);
-          _dragMode = d.localPosition.dx < MediaQuery.sizeOf(context).width / 2
-              ? FiraDragGestureMode.brightness
-              : FiraDragGestureMode.volume;
-          widget.onDragStateChanged(_dragMode, _seekOrigin, _scrubPreviewPos);
+          _dragVolume =
+              (widget.volumeVN?.value ?? widget.volume).clamp(0.0, 100.0);
+          _pinchStartZoom = widget.zoomScale;
+          _currentZoom = widget.zoomScale;
+          if (d.pointerCount >= 2 && widget.onZoomChanged != null) {
+            _dragMode = FiraDragGestureMode.zoom;
+            _scrubPreviewPos = null;
+            widget.onDragStateChanged(_dragMode, _seekOrigin, null);
+          } else {
+            _dragMode = FiraDragGestureMode.none;
+          }
         },
-        onVerticalDragUpdate: (d) {
+        onScaleUpdate: (d) {
           if (widget.locked) return;
-          final h = MediaQuery.sizeOf(context).height.clamp(240.0, 2000.0);
-          final delta = -d.delta.dy / (h * 0.65);
+          if (d.pointerCount >= 2 && widget.onZoomChanged != null) {
+            if (_dragMode != FiraDragGestureMode.zoom) {
+              _dragMode = FiraDragGestureMode.zoom;
+              _scrubPreviewPos = null;
+              _pinchStartZoom = widget.zoomScale;
+            }
+            _currentZoom = (_pinchStartZoom * d.scale).clamp(0.5, 3.0);
+            widget.onZoomChanged!(_currentZoom);
+            widget.onDragStateChanged(_dragMode, _seekOrigin, null);
+            return;
+          }
+          if (_dragMode == FiraDragGestureMode.zoom) return;
+
+          if (_dragMode == FiraDragGestureMode.none) {
+            final total = d.localFocalPoint - _scaleStartFocal;
+            if (total.distance < 3.0) return;
+            if (total.dx.abs() > total.dy.abs()) {
+              _dragMode = FiraDragGestureMode.seek;
+              _seekOrigin = widget.positionVN.value;
+              _scrubPreviewPos = _seekOrigin;
+            } else {
+              _dragMode =
+                  _scaleStartFocal.dx < MediaQuery.sizeOf(context).width / 2
+                      ? FiraDragGestureMode.brightness
+                      : FiraDragGestureMode.volume;
+            }
+            widget.onDragStateChanged(_dragMode, _seekOrigin, _scrubPreviewPos);
+          }
+
+          final delta = d.focalPointDelta;
           if (_dragMode == FiraDragGestureMode.brightness) {
-            _dragBrightness = (_dragBrightness + delta).clamp(0.15, 1.0);
+            final h = MediaQuery.sizeOf(context).height.clamp(240.0, 2000.0);
+            final step = -delta.dy / (h * 0.65);
+            _dragBrightness = (_dragBrightness + step).clamp(0.05, 1.0);
             widget.onBrightnessChanged(_dragBrightness);
           } else if (_dragMode == FiraDragGestureMode.volume) {
-            _dragVolume = (_dragVolume + delta * 100.0).clamp(0.0, 100.0);
+            final h = MediaQuery.sizeOf(context).height.clamp(240.0, 2000.0);
+            final step = -delta.dy / (h * 0.65);
+            _dragVolume = (_dragVolume + step * 100.0).clamp(0.0, 100.0);
             widget.onVolumeChanged(_dragVolume);
+          } else if (_dragMode == FiraDragGestureMode.seek) {
+            final w = MediaQuery.sizeOf(context).width.clamp(300.0, 2000.0);
+            final deltaMs = (delta.dx / w * 120000).round();
+            final dur = widget.durationVN.value;
+            final maxPos = dur > Duration.zero ? dur : const Duration(hours: 24);
+            final raw =
+                (_scrubPreviewPos ?? _seekOrigin) +
+                Duration(milliseconds: deltaMs);
+            _scrubPreviewPos = raw.isNegative
+                ? Duration.zero
+                : (raw > maxPos ? maxPos : raw);
+            widget.onDragStateChanged(_dragMode, _seekOrigin, _scrubPreviewPos);
           }
         },
-        onVerticalDragEnd: (_) => _resetDrag(),
-        onVerticalDragCancel: _resetDrag,
-        onHorizontalDragStart: (_) {
-          if (widget.locked) {
-            widget.onRevealLockHint();
-            return;
-          }
-          _dragMode = FiraDragGestureMode.seek;
-          _seekOrigin = widget.positionVN.value;
-          _scrubPreviewPos = _seekOrigin;
-          widget.onDragStateChanged(_dragMode, _seekOrigin, _scrubPreviewPos);
-        },
-        onHorizontalDragUpdate: (d) {
-          if (widget.locked || _dragMode != FiraDragGestureMode.seek) return;
-          final w = MediaQuery.sizeOf(context).width.clamp(300.0, 2000.0);
-          final deltaMs = (d.delta.dx / w * 120000).round();
-          final dur = widget.durationVN.value;
-          final maxPos = dur > Duration.zero ? dur : const Duration(hours: 24);
-          final raw =
-              (_scrubPreviewPos ?? _seekOrigin) +
-              Duration(milliseconds: deltaMs);
-          _scrubPreviewPos = raw.isNegative
-              ? Duration.zero
-              : (raw > maxPos ? maxPos : raw);
-          widget.onDragStateChanged(_dragMode, _seekOrigin, _scrubPreviewPos);
-        },
-        onHorizontalDragEnd: (_) {
+        onScaleEnd: (_) {
           if (_dragMode == FiraDragGestureMode.seek &&
               _scrubPreviewPos != null) {
             widget.onSeekCommit(_scrubPreviewPos!);
+          } else if (_dragMode == FiraDragGestureMode.zoom) {
+            widget.onZoomEnd?.call(_currentZoom);
           }
           _resetDrag();
         },
-        onHorizontalDragCancel: _resetDrag,
         child: widget.child,
       ),
       ),

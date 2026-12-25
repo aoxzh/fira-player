@@ -2,17 +2,23 @@ package dev.fira.fira_player
 
 import android.Manifest
 import android.annotation.TargetApi
+import android.app.PendingIntent
 import android.app.PictureInPictureParams
+import android.app.RemoteAction
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.content.res.Configuration
+import android.graphics.drawable.Icon
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import android.util.Rational
 import android.view.Display
+import android.view.WindowManager
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
@@ -37,14 +43,24 @@ class MainActivity : FlutterActivity() {
         private const val MAX_PIP_ASPECT_RATIO = 2.389
         private const val DEFAULT_PIP_ASPECT_WIDTH = 16
         private const val DEFAULT_PIP_ASPECT_HEIGHT = 9
+        private const val ACTION_PIP_CONTROL = "dev.fira.player.action.PIP_CONTROL"
+        private const val EXTRA_PIP_CONTROL_TYPE = "control_type"
+        private const val PIP_CONTROL_REWIND = "rewind"
+        private const val PIP_CONTROL_PLAY_PAUSE = "play_pause"
+        private const val PIP_CONTROL_FORWARD = "forward"
+        private const val PIP_REQ_REWIND = 1001
+        private const val PIP_REQ_PLAY_PAUSE = 1002
+        private const val PIP_REQ_FORWARD = 1003
     }
 
     private var webViewSniffer: WebViewSniffer? = null
     private var pendingStoragePermissionResult: MethodChannel.Result? = null
     private var platformChannel: MethodChannel? = null
     private var autoPipEnabled: Boolean = false
+    private var pipIsPlaying: Boolean = true
     private var pipAspectWidth: Int = DEFAULT_PIP_ASPECT_WIDTH
     private var pipAspectHeight: Int = DEFAULT_PIP_ASPECT_HEIGHT
+    private var pipControlReceiver: BroadcastReceiver? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         // Register JavaVM and applicationContext for Rust JNI (CredentialCipher & ndk-context)
@@ -293,6 +309,8 @@ class MainActivity : FlutterActivity() {
                 "enterPip" -> {
                     val aspectWidth = call.argument<Number>("aspectWidth")?.toInt()
                     val aspectHeight = call.argument<Number>("aspectHeight")?.toInt()
+                    val playing = call.argument<Boolean>("playing")
+                    if (playing != null) pipIsPlaying = playing
                     result.success(enterPipInternal(aspectWidth, aspectHeight))
                 }
 
@@ -300,18 +318,200 @@ class MainActivity : FlutterActivity() {
                     val enabled = call.argument<Boolean>("enabled") ?: false
                     val aspectWidth = call.argument<Number>("aspectWidth")?.toInt()
                     val aspectHeight = call.argument<Number>("aspectHeight")?.toInt()
+                    val playing = call.argument<Boolean>("playing")
+                    if (playing != null) pipIsPlaying = playing
                     result.success(setAutoPipEnabledInternal(enabled, aspectWidth, aspectHeight))
+                }
+
+                "updatePipPlaybackState" -> {
+                    val playing = call.argument<Boolean>("playing") ?: true
+                    val aspectWidth = call.argument<Number>("aspectWidth")?.toInt()
+                    val aspectHeight = call.argument<Number>("aspectHeight")?.toInt()
+                    pipIsPlaying = playing
+                    updatePipAspect(aspectWidth, aspectHeight)
+                    result.success(refreshPipParamsInternal())
+                }
+
+                "getScreenBrightness" -> {
+                    result.success(getScreenBrightnessInternal())
+                }
+
+                "setScreenBrightness" -> {
+                    val value = call.argument<Number>("brightness")?.toFloat()
+                    result.success(setScreenBrightnessInternal(value))
+                }
+
+                "resetScreenBrightness" -> {
+                    result.success(setScreenBrightnessInternal(null))
                 }
 
                 else -> result.notImplemented()
             }
         }
+        registerPipControlReceiver()
     }
 
     override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
+        unregisterPipControlReceiver()
         platformChannel?.setMethodCallHandler(null)
         platformChannel = null
         super.cleanUpFlutterEngine(flutterEngine)
+    }
+
+    private fun getScreenBrightnessInternal(): Double {
+        return try {
+            val current = window.attributes.screenBrightness
+            if (current >= 0f) {
+                current.toDouble().coerceIn(0.01, 1.0)
+            } else {
+                val sys = Settings.System.getInt(
+                    contentResolver,
+                    Settings.System.SCREEN_BRIGHTNESS,
+                    128,
+                )
+                (sys.toDouble() / 255.0).coerceIn(0.05, 1.0)
+            }
+        } catch (_: Throwable) {
+            0.5
+        }
+    }
+
+    private fun setScreenBrightnessInternal(value: Float?): Boolean {
+        return try {
+            runOnUiThread {
+                try {
+                    val attrs = window.attributes
+                    attrs.screenBrightness = if (value == null || value < 0f) {
+                        WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
+                    } else {
+                        value.coerceIn(0.01f, 1.0f)
+                    }
+                    window.attributes = attrs
+                } catch (_: Throwable) {
+                    // Ignore OEM window attribute quirks.
+                }
+            }
+            true
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    private fun registerPipControlReceiver() {
+        if (pipControlReceiver != null || !isPipSupported()) return
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context?, intent: Intent?) {
+                if (intent?.action != ACTION_PIP_CONTROL) return
+                val controlType = intent.getStringExtra(EXTRA_PIP_CONTROL_TYPE) ?: return
+                notifyPipAction(controlType)
+            }
+        }
+        try {
+            ContextCompat.registerReceiver(
+                this,
+                receiver,
+                IntentFilter(ACTION_PIP_CONTROL),
+                ContextCompat.RECEIVER_NOT_EXPORTED,
+            )
+            pipControlReceiver = receiver
+        } catch (_: Throwable) {
+            // Never crash on OEM broadcast registration quirks.
+        }
+    }
+
+    private fun unregisterPipControlReceiver() {
+        val receiver = pipControlReceiver ?: return
+        pipControlReceiver = null
+        try {
+            unregisterReceiver(receiver)
+        } catch (_: Throwable) {
+            // Receiver may already be unregistered.
+        }
+    }
+
+    private fun notifyPipAction(controlType: String) {
+        val channel = platformChannel ?: return
+        try {
+            runOnUiThread {
+                try {
+                    if (platformChannel === channel) {
+                        channel.invokeMethod("onPipAction", controlType)
+                    }
+                } catch (_: Throwable) {}
+            }
+        } catch (_: Throwable) {}
+    }
+
+    @TargetApi(Build.VERSION_CODES.O)
+    private fun buildPipRemoteAction(
+        iconResId: Int,
+        title: String,
+        controlType: String,
+        requestCode: Int,
+    ): RemoteAction {
+        val intent = Intent(ACTION_PIP_CONTROL)
+            .setPackage(packageName)
+            .putExtra(EXTRA_PIP_CONTROL_TYPE, controlType)
+        val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        } else {
+            PendingIntent.FLAG_UPDATE_CURRENT
+        }
+        val pending = PendingIntent.getBroadcast(this, requestCode, intent, flags)
+        return RemoteAction(
+            Icon.createWithResource(this, iconResId),
+            title,
+            title,
+            pending,
+        )
+    }
+
+    @TargetApi(Build.VERSION_CODES.O)
+    private fun buildPipActions(isPlaying: Boolean): List<RemoteAction> {
+        return listOf(
+            buildPipRemoteAction(
+                iconResId = android.R.drawable.ic_media_rew,
+                title = "Rewind 10s",
+                controlType = PIP_CONTROL_REWIND,
+                requestCode = PIP_REQ_REWIND,
+            ),
+            buildPipRemoteAction(
+                iconResId = if (isPlaying) {
+                    android.R.drawable.ic_media_pause
+                } else {
+                    android.R.drawable.ic_media_play
+                },
+                title = if (isPlaying) "Pause" else "Play",
+                controlType = PIP_CONTROL_PLAY_PAUSE,
+                requestCode = PIP_REQ_PLAY_PAUSE,
+            ),
+            buildPipRemoteAction(
+                iconResId = android.R.drawable.ic_media_ff,
+                title = "Forward 10s",
+                controlType = PIP_CONTROL_FORWARD,
+                requestCode = PIP_REQ_FORWARD,
+            ),
+        )
+    }
+
+    private fun refreshPipParamsInternal(): Boolean {
+        if (!isPipSupported()) return false
+        return try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val params = buildPipParams(
+                    pipAspectWidth,
+                    pipAspectHeight,
+                    autoPipEnabled,
+                    pipIsPlaying,
+                )
+                setPictureInPictureParams(params)
+                true
+            } else {
+                false
+            }
+        } catch (_: Throwable) {
+            false
+        }
     }
 
     private fun isPipSupported(): Boolean {
@@ -347,9 +547,11 @@ class MainActivity : FlutterActivity() {
         width: Int,
         height: Int,
         autoEnter: Boolean,
+        isPlaying: Boolean = pipIsPlaying,
     ): PictureInPictureParams {
         val builder = PictureInPictureParams.Builder()
             .setAspectRatio(clampedPipAspectRatio(width, height))
+            .setActions(buildPipActions(isPlaying))
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             builder.setAutoEnterEnabled(autoEnter)
             builder.setSeamlessResizeEnabled(true)
@@ -359,10 +561,11 @@ class MainActivity : FlutterActivity() {
 
     private fun enterPipInternal(aspectWidth: Int?, aspectHeight: Int?): Boolean {
         if (!isPipSupported()) return false
+        registerPipControlReceiver()
         updatePipAspect(aspectWidth, aspectHeight)
         return try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                val params = buildPipParams(pipAspectWidth, pipAspectHeight, autoPipEnabled)
+                val params = buildPipParams(pipAspectWidth, pipAspectHeight, autoPipEnabled, pipIsPlaying)
                 enterPictureInPictureMode(params)
             } else {
                 false
@@ -385,7 +588,7 @@ class MainActivity : FlutterActivity() {
         updatePipAspect(aspectWidth, aspectHeight)
         return try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                val params = buildPipParams(pipAspectWidth, pipAspectHeight, autoPipEnabled)
+                val params = buildPipParams(pipAspectWidth, pipAspectHeight, autoPipEnabled, pipIsPlaying)
                 setPictureInPictureParams(params)
             }
             true
@@ -449,6 +652,7 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun onDestroy() {
+        unregisterPipControlReceiver()
         pendingStoragePermissionResult?.success(false)
         pendingStoragePermissionResult = null
         platformChannel?.setMethodCallHandler(null)

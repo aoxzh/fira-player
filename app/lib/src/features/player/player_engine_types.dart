@@ -1,6 +1,9 @@
 // Core enum & configuration type definitions for Fira Player's libmpv engine.
 
+import 'package:flutter/foundation.dart' show immutable, kIsWeb, visibleForTesting;
 import 'package:flutter/painting.dart' show BoxFit;
+import 'package:flutter/services.dart' show MethodChannel;
+import 'dart:io' show Platform;
 
 /// Android 视频渲染后端选择（参考 Kazumi / mpv-android 4K 调优最佳实践）。
 enum FiraAndroidVideoRenderer {
@@ -109,4 +112,312 @@ extension FiraAspectRatioPresetX on FiraAspectRatioPreset {
 
   BoxFit get boxFitOverride =>
       this == FiraAspectRatioPreset.fill ? BoxFit.fill : BoxFit.contain;
+}
+
+/// Preferred audio language rule for automatic track selection.
+enum FiraAudioLanguagePref {
+  auto,
+  original,
+  zh,
+  zhHant,
+  en,
+  ja,
+  ko,
+  fr,
+  de,
+  es,
+}
+
+extension FiraAudioLanguagePrefX on FiraAudioLanguagePref {
+  String label(bool zhUi) => switch (this) {
+    FiraAudioLanguagePref.auto => zhUi ? '自动（跟随应用）' : 'Auto (App Locale)',
+    FiraAudioLanguagePref.original => zhUi ? '原声默认' : 'Original',
+    FiraAudioLanguagePref.zh => '简体中文',
+    FiraAudioLanguagePref.zhHant => '繁體中文',
+    FiraAudioLanguagePref.en => 'English',
+    FiraAudioLanguagePref.ja => '日本語',
+    FiraAudioLanguagePref.ko => '한국어',
+    FiraAudioLanguagePref.fr => 'Français',
+    FiraAudioLanguagePref.de => 'Deutsch',
+    FiraAudioLanguagePref.es => 'Español',
+  };
+
+  /// Resolves libmpv `--alang` comma-separated preference list.
+  /// Empty string tells mpv to keep the container's default/original audio stream.
+  String resolveMpvAlang({String? appLocale}) {
+    if (this == FiraAudioLanguagePref.original) return '';
+    if (this == FiraAudioLanguagePref.auto) {
+      final l = (appLocale ?? '').trim().toLowerCase().replaceAll('_', '-');
+      if (l.isEmpty) return 'chi,zh,zh-CN,zh-Hans,chs,sc,jpn,ja,eng,en';
+      if (l.contains('hant') || l.endsWith('-tw') || l.endsWith('-hk')) {
+        return 'zh-TW,zh-HK,zh-Hant,cht,tc,chi,zh,jpn,ja,eng,en';
+      }
+      if (l.startsWith('zh')) return 'chi,zh,zh-CN,zh-Hans,chs,sc,jpn,ja,eng,en';
+      if (l.startsWith('ja')) return 'jpn,ja,eng,en,chi,zh';
+      if (l.startsWith('ko')) return 'kor,ko,eng,en,jpn,ja';
+      if (l.startsWith('fr')) return 'fra,fre,fr,eng,en';
+      if (l.startsWith('de')) return 'deu,ger,de,eng,en';
+      if (l.startsWith('es')) return 'spa,es,eng,en';
+      return 'eng,en,jpn,ja,chi,zh';
+    }
+    return switch (this) {
+      FiraAudioLanguagePref.zh => 'chi,zh,zh-CN,zh-Hans,chs,sc,zho',
+      FiraAudioLanguagePref.zhHant => 'zh-TW,zh-HK,zh-Hant,cht,tc,chi,zh',
+      FiraAudioLanguagePref.en => 'eng,en',
+      FiraAudioLanguagePref.ja => 'jpn,ja',
+      FiraAudioLanguagePref.ko => 'kor,ko',
+      FiraAudioLanguagePref.fr => 'fra,fre,fr',
+      FiraAudioLanguagePref.de => 'deu,ger,de',
+      FiraAudioLanguagePref.es => 'spa,es',
+      FiraAudioLanguagePref.auto || FiraAudioLanguagePref.original => '',
+    };
+  }
+}
+
+/// Preferred subtitle language rule for automatic track selection.
+enum FiraSubtitleLanguagePref {
+  auto,
+  off,
+  zh,
+  zhHant,
+  en,
+  ja,
+  ko,
+  fr,
+  de,
+  es,
+}
+
+extension FiraSubtitleLanguagePrefX on FiraSubtitleLanguagePref {
+  String label(bool zhUi) => switch (this) {
+    FiraSubtitleLanguagePref.auto => zhUi ? '自动（跟随应用）' : 'Auto (App Locale)',
+    FiraSubtitleLanguagePref.off => zhUi ? '默认关闭' : 'Off',
+    FiraSubtitleLanguagePref.zh => '简体中文',
+    FiraSubtitleLanguagePref.zhHant => '繁體中文',
+    FiraSubtitleLanguagePref.en => 'English',
+    FiraSubtitleLanguagePref.ja => '日本語',
+    FiraSubtitleLanguagePref.ko => '한국어',
+    FiraSubtitleLanguagePref.fr => 'Français',
+    FiraSubtitleLanguagePref.de => 'Deutsch',
+    FiraSubtitleLanguagePref.es => 'Español',
+  };
+
+  /// Resolves libmpv `--slang` comma-separated preference list.
+  String resolveMpvSlang({String? appLocale}) {
+    if (this == FiraSubtitleLanguagePref.off) return '';
+    if (this == FiraSubtitleLanguagePref.auto) {
+      final l = (appLocale ?? '').trim().toLowerCase().replaceAll('_', '-');
+      if (l.isEmpty) return 'chi,zh,zh-CN,zh-Hans,chs,sc,eng,en';
+      if (l.contains('hant') || l.endsWith('-tw') || l.endsWith('-hk')) {
+        return 'zh-TW,zh-HK,zh-Hant,cht,tc,chi,zh,eng,en';
+      }
+      if (l.startsWith('zh')) return 'chi,zh,zh-CN,zh-Hans,chs,sc,eng,en';
+      if (l.startsWith('ja')) return 'jpn,ja,eng,en';
+      if (l.startsWith('ko')) return 'kor,ko,eng,en';
+      if (l.startsWith('fr')) return 'fra,fre,fr,eng,en';
+      if (l.startsWith('de')) return 'deu,ger,de,eng,en';
+      if (l.startsWith('es')) return 'spa,es,eng,en';
+      return 'eng,en,chi,zh';
+    }
+    return switch (this) {
+      FiraSubtitleLanguagePref.zh => 'chi,zh,zh-CN,zh-Hans,chs,sc,zho',
+      FiraSubtitleLanguagePref.zhHant => 'zh-TW,zh-HK,zh-Hant,cht,tc,chi,zh',
+      FiraSubtitleLanguagePref.en => 'eng,en',
+      FiraSubtitleLanguagePref.ja => 'jpn,ja',
+      FiraSubtitleLanguagePref.ko => 'kor,ko',
+      FiraSubtitleLanguagePref.fr => 'fra,fre,fr',
+      FiraSubtitleLanguagePref.de => 'deu,ger,de',
+      FiraSubtitleLanguagePref.es => 'spa,es',
+      FiraSubtitleLanguagePref.auto || FiraSubtitleLanguagePref.off => '',
+    };
+  }
+}
+
+/// Real-time libmpv video picture equalizer state (`-100` to `+100`).
+@immutable
+class FiraVideoEqState {
+  const FiraVideoEqState({
+    this.brightness = 0,
+    this.contrast = 0,
+    this.saturation = 0,
+    this.gamma = 0,
+    this.hue = 0,
+  });
+
+  final int brightness;
+  final int contrast;
+  final int saturation;
+  final int gamma;
+  final int hue;
+
+  bool get isDefault =>
+      brightness == 0 &&
+      contrast == 0 &&
+      saturation == 0 &&
+      gamma == 0 &&
+      hue == 0;
+
+  FiraVideoEqState copyWith({
+    int? brightness,
+    int? contrast,
+    int? saturation,
+    int? gamma,
+    int? hue,
+  }) => FiraVideoEqState(
+    brightness: (brightness ?? this.brightness).clamp(-100, 100),
+    contrast: (contrast ?? this.contrast).clamp(-100, 100),
+    saturation: (saturation ?? this.saturation).clamp(-100, 100),
+    gamma: (gamma ?? this.gamma).clamp(-100, 100),
+    hue: (hue ?? this.hue).clamp(-100, 100),
+  );
+
+  Map<String, String> toMpvProperties() => {
+    'brightness': brightness.clamp(-100, 100).toString(),
+    'contrast': contrast.clamp(-100, 100).toString(),
+    'saturation': saturation.clamp(-100, 100).toString(),
+    'gamma': gamma.clamp(-100, 100).toString(),
+    'hue': hue.clamp(-100, 100).toString(),
+  };
+
+  Map<String, dynamic> toJson() => {
+    'brightness': brightness,
+    'contrast': contrast,
+    'saturation': saturation,
+    'gamma': gamma,
+    'hue': hue,
+  };
+
+  factory FiraVideoEqState.fromJson(Map<String, dynamic> json) =>
+      FiraVideoEqState(
+        brightness: ((json['brightness'] as num?)?.round() ?? 0).clamp(-100, 100),
+        contrast: ((json['contrast'] as num?)?.round() ?? 0).clamp(-100, 100),
+        saturation: ((json['saturation'] as num?)?.round() ?? 0).clamp(-100, 100),
+        gamma: ((json['gamma'] as num?)?.round() ?? 0).clamp(-100, 100),
+        hue: ((json['hue'] as num?)?.round() ?? 0).clamp(-100, 100),
+      );
+
+  @override
+  bool operator ==(Object other) =>
+      other is FiraVideoEqState &&
+      other.brightness == brightness &&
+      other.contrast == contrast &&
+      other.saturation == saturation &&
+      other.gamma == gamma &&
+      other.hue == hue;
+
+  @override
+  int get hashCode =>
+      Object.hash(brightness, contrast, saturation, gamma, hue);
+}
+
+/// 轻量级平台环境探测（缓存 Android SDK 版本以同步选择 `gpu-next` vs `gpu` 渲染后端）。
+class FiraPlatformEnv {
+  const FiraPlatformEnv._();
+
+  static const MethodChannel _channel = MethodChannel('dev.fira.player/platform');
+  static int _androidSdkVersion = 34;
+  static bool _initialized = false;
+
+  /// Android API Level（初始化前默认 34，初始化后返回真实 `Build.VERSION.SDK_INT`）。
+  static int get androidSdkVersion => _androidSdkVersion;
+
+  static Future<void> init() async {
+    if (_initialized || kIsWeb || !Platform.isAndroid) return;
+    _initialized = true;
+    try {
+      final sdk = await _channel.invokeMethod<int>('getAndroidSdkVersion');
+      if (sdk != null && sdk > 0) {
+        _androidSdkVersion = sdk;
+      }
+    } catch (_) {}
+  }
+
+  /// 测试辅助：覆盖 Android SDK 版本缓存。
+  @visibleForTesting
+  static void setAndroidSdkVersionForTest(int sdk) {
+    _androidSdkVersion = sdk;
+  }
+}
+
+/// 安全解析用户自定义 `mpv.conf` 原始 `key=value` 文本（跳过空行、注释 `#` 与非法键名）。
+Map<String, String> parseCustomMpvConf(String raw) {
+  if (raw.trim().isEmpty) return const {};
+  final out = <String, String>{};
+  final keyRe = RegExp(r'^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$');
+  for (final rawLine in raw.split(RegExp(r'\r?\n'))) {
+    final trimmed = rawLine.trim();
+    if (trimmed.isEmpty || trimmed.startsWith('#')) continue;
+    final eq = trimmed.indexOf('=');
+    if (eq <= 0) continue;
+    final key = trimmed.substring(0, eq).trim();
+    var value = trimmed.substring(eq + 1).trim();
+    final inlineHash = value.indexOf(' #');
+    if (inlineHash >= 0) {
+      value = value.substring(0, inlineHash).trim();
+    }
+    if (!keyRe.hasMatch(key)) continue;
+    out[key] = value;
+  }
+  return out;
+}
+
+/// 实时 libmpv 解码与性能遥测快照（支撑 Stats HUD、起播格式标签与底栏实时规格条）。
+@immutable
+class FiraLivePlaybackTelemetry {
+  const FiraLivePlaybackTelemetry({
+    this.hwdecCurrent,
+    this.voCurrent,
+    this.videoCodec,
+    this.audioCodec,
+    this.audioCodecDesc,
+    this.audioChannels,
+    this.videoWidth,
+    this.videoHeight,
+    this.actualFps,
+    this.droppedFrames = 0,
+    this.videoBitrateBps,
+    this.cacheSpeedBps,
+    this.cacheDurationSec,
+    this.colorMatrix,
+    this.videoPrimaries,
+    this.videoGamma,
+    this.hdrPeak,
+  });
+
+  final String? hwdecCurrent;
+  final String? voCurrent;
+  final String? videoCodec;
+  final String? audioCodec;
+  final String? audioCodecDesc;
+  final int? audioChannels;
+  final int? videoWidth;
+  final int? videoHeight;
+  final double? actualFps;
+  final int droppedFrames;
+  final double? videoBitrateBps;
+  final double? cacheSpeedBps;
+  final double? cacheDurationSec;
+  final String? colorMatrix;
+  final String? videoPrimaries;
+  final String? videoGamma;
+  final double? hdrPeak;
+
+  bool get isHardwareDecoding =>
+      hwdecCurrent != null &&
+      hwdecCurrent!.isNotEmpty &&
+      hwdecCurrent != 'no';
+}
+
+/// 媒体内封章节条目（由 libmpv `chapter-list` 解析）。
+@immutable
+class FiraPlayerChapter {
+  const FiraPlayerChapter({
+    required this.index,
+    required this.title,
+    required this.start,
+  });
+
+  final int index;
+  final String title;
+  final Duration start;
 }

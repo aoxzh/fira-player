@@ -16,6 +16,7 @@ import '../../platform/android_pip.dart';
 import '../../platform/wakelock.dart';
 import '../../theme/theme.dart';
 import '../cast/connect_runtime.dart';
+import 'android_brightness.dart';
 import 'anime4k_shaders.dart';
 import 'bluray_menu_overlay.dart';
 import 'bluray_runtime.dart';
@@ -29,6 +30,7 @@ import 'player_online_subtitle_sheet.dart';
 import 'player_pro_controls.dart';
 import 'player_session_helpers.dart';
 import 'player_settings_sheet.dart';
+import 'player_track_selection.dart';
 import 'subtitle_style_sheet.dart';
 import 'syncplay_sheet.dart';
 import 'video_player_hud.dart';
@@ -41,6 +43,9 @@ class VideoPlayerPage extends ConsumerStatefulWidget {
     super.key,
     required this.target,
     this.autoPlay = true,
+    this.initialAudioIndex,
+    this.initialSubtitleIndex,
+    this.startFromBeginning = false,
     this.queue,
     this.httpHeaders,
     this.blurayMenu,
@@ -60,6 +65,9 @@ class VideoPlayerPage extends ConsumerStatefulWidget {
 
   final FiraPlaybackTarget target;
   final bool autoPlay;
+  final int? initialAudioIndex;
+  final int? initialSubtitleIndex;
+  final bool startFromBeginning;
   final FiraPlaybackQueue? queue;
   final Map<String, String>? httpHeaders;
   final BlurayDiscMenuData? blurayMenu;
@@ -99,8 +107,10 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage> {
   final FocusNode _focusNode = FocusNode();
   final DesktopMiniWindowController _miniWindow = DesktopMiniWindowController();
   late final AndroidPipController _androidPip;
+  late final AndroidScreenBrightnessController _androidBrightness;
   final PlayerScrobbleSessionGuard _scrobbleGuard = PlayerScrobbleSessionGuard();
   bool _androidPipSupported = false;
+  bool _usesNativeBrightness = false;
 
   final _positionVN = ValueNotifier<Duration>(Duration.zero);
   final _durationVN = ValueNotifier<Duration>(Duration.zero);
@@ -128,11 +138,12 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage> {
   DateTime _lastPosUiAt = DateTime.fromMillisecondsSinceEpoch(0);
   Timer? _hideTimer, _lockHintTimer, _feedbackTimer, _connectTimer, _telemetryTimer, _autoNextTimer, _badgeHideTimer;
   double _speed = 1.0, _volume = 100.0, _preMuteVolume = 100.0, _brightness = 1.0;
-  double _audioDelaySec = 0.0, _subDelaySec = 0.0;
+  double _audioDelaySec = 0.0, _subDelaySec = 0.0, _videoZoom = 1.0;
   FiraVideoFit _videoFit = FiraVideoFit.contain;
   FiraShaderPreset _shaderPreset = FiraShaderPreset.off;
   bool _shaderOnlySub4k = true;
-  FiraSubtitleStyle _subtitleStyle = const FiraSubtitleStyle();
+  String? _secondarySubId;
+  FiraVideoEqState _videoEq = const FiraVideoEqState();
   PlayerAbRepeatState _abRepeat = const PlayerAbRepeatState();
   PlayerVideoTransform _videoTransform = const PlayerVideoTransform();
   PlayerAudioEnhanceState _audioEnhance = const PlayerAudioEnhanceState();
@@ -163,7 +174,9 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage> {
     _refreshTickNotifier = ref.read(libraryRefreshTickProvider.notifier);
     _fullscreen = widget.fullscreenController ?? DesktopFullscreenController();
     _androidPip = widget.androidPipController ?? AndroidPipController();
+    _androidBrightness = AndroidScreenBrightnessController();
     _initAndroidPip();
+    _initAndroidBrightness();
     _sleepTimer = PlayerSleepTimerController(
       onTriggerPause: () {
         if (_teardown.isDisposed) return;
@@ -182,9 +195,7 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage> {
       onRemoteSeek: (pos) { if (!_teardown.isDisposed) unawaited(_player.seek(pos)); },
     );
     final engineSettings = ref.read(playerEngineSettingsProvider);
-    _videoFit = engineSettings.aspectRatio == FiraAspectRatioPreset.fill
-        ? FiraVideoFit.fill
-        : engineSettings.defaultVideoFit;
+    _hydrateLocalPrefsFromEngine(engineSettings);
     final lowerInitUri = widget.target.uri.toLowerCase();
     _discMenuInteractive =
         (widget.opticalDisc?.interactiveMenu ?? false) ||
@@ -262,11 +273,18 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage> {
       if (_teardown.isDisposed) return;
       _playing = v; _playingVN.value = v; FiraWakelock.setKeepScreenOn(v);
       _syncAndroidAutoPip();
+      if (_androidPip.isInPipMode.value) {
+        unawaited(_androidPip.updatePlaybackState(
+          playing: v, aspectWidth: _videoWidth, aspectHeight: _videoHeight,
+        ));
+      }
     }));
     onUi(_player.stream.tracks, (v) {
       _tracks = v;
-      if (!_trackPrefApplied && (v.audio.length > 2 || v.subtitle.length > 2)) {
-        _trackPrefApplied = true; unawaited(_restoreTrackPreferences(v));
+      if (!_trackPrefApplied &&
+          (v.video.isNotEmpty || v.audio.isNotEmpty || v.subtitle.isNotEmpty)) {
+        _trackPrefApplied = true;
+        unawaited(_restoreTrackPreferences(v));
       }
     });
     onUi(_player.stream.track, (v) => _activeTrack = v);
@@ -324,18 +342,45 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage> {
     _maybeTriggerScrobble(pos);
   }
 
-  Future<void> _openMedia(PlayerEngineSettings engineSettings) async {
+  Future<void> _openMedia(PlayerEngineSettings initialSettings) async {
+    final engineSettings =
+        await ref.read(playerEngineSettingsProvider.notifier).ensureLoaded();
+    if (mounted && !_teardown.isDisposed && engineSettings != initialSettings) {
+      setState(() => _hydrateLocalPrefsFromEngine(engineSettings));
+    }
+    final subtitleStyle =
+        await ref.read(subtitleStyleConfigProvider.notifier).ensureLoaded();
+    final appLocale = mounted
+        ? Localizations.maybeLocaleOf(context)?.toLanguageTag()
+        : null;
     final isOptical = widget.opticalDisc != null ||
         widget.target.uri.toLowerCase().startsWith('bd://') ||
         widget.target.uri.toLowerCase().startsWith('dvd://');
     await openPlayerMediaTarget(
-      player: _player, target: widget.target, engineSettings: engineSettings,
-      autoPlay: widget.autoPlay, isMounted: () => mounted,
-      isDisposed: () => _teardown.isDisposed, teardown: _teardown,
-      httpHeaders: widget.httpHeaders, opticalDisc: widget.opticalDisc,
+      player: _player,
+      target: widget.target,
+      engineSettings: engineSettings,
+      autoPlay: widget.autoPlay,
+      isMounted: () => mounted,
+      isDisposed: () => _teardown.isDisposed,
+      teardown: _teardown,
+      httpHeaders: widget.httpHeaders,
+      opticalDisc: widget.opticalDisc,
       bluraySettings: ref.read(blurayMenuSettingsProvider),
+      subtitleStyle: subtitleStyle,
+      startFromBeginning: widget.startFromBeginning,
+      appLocale: appLocale,
     );
     if (mounted && !_teardown.isDisposed) {
+      if ((_speed - 1.0).abs() > 0.01) unawaited(_player.setRate(_speed));
+      if (_shaderPreset != FiraShaderPreset.off) unawaited(_applyShaderPreset());
+      if (_audioEnhance.hasFilters || _audioEnhance.clampedGain > 100.5) {
+        unawaited(MpvProControls.applyAudioEnhance(
+          _player,
+          _audioEnhance,
+          includeLoudnorm: engineSettings.audioLoudnorm,
+        ));
+      }
       if (isOptical) unawaited(_attachDiscMenuActiveObserver());
       unawaited(_loadPersistedIntros());
       unawaited(_loadChaptersDelayed());
@@ -358,9 +403,18 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage> {
 
   Future<void> _restoreTrackPreferences(Tracks tracks) async {
     if (_teardown.isDisposed) return;
+    final appLocale = mounted
+        ? Localizations.maybeLocaleOf(context)?.toLanguageTag()
+        : null;
     final delays = await restorePlayerTrackPref(
-      core: _core, player: _player,
-      itemUid: widget.target.itemUid, tracks: tracks,
+      core: _core,
+      player: _player,
+      itemUid: widget.target.itemUid,
+      tracks: tracks,
+      initialAudioIndex: widget.initialAudioIndex,
+      initialSubtitleIndex: widget.initialSubtitleIndex,
+      engineSettings: ref.read(playerEngineSettingsProvider),
+      appLocale: appLocale,
     );
     if (delays != null && mounted && !_teardown.isDisposed && (delays.$1 != 0 || delays.$2 != 0)) {
       setState(() { _audioDelaySec = delays.$1; _subDelaySec = delays.$2; });
@@ -413,142 +467,6 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage> {
   void _cancelAutoNext() {
     _autoNextTimer?.cancel(); _autoNextTimer = null;
     setState(() { _autoNextSecondsLeft = null; _autoNextDismissed = true; });
-  }
-
-  Future<void> _playQueuedEpisode(int nextIndex) async {
-    final queue = widget.queue;
-    if (queue == null || _switchingEpisode || _teardown.isDisposed || nextIndex < 0 || nextIndex >= queue.items.length) return;
-    _switchingEpisode = true; _autoNextTimer?.cancel();
-    try {
-      await _persistProgress();
-      if (_teardown.isDisposed || !mounted) return;
-      FiraPlaybackTarget? target;
-      Map<String, String>? nextHeaders = widget.httpHeaders;
-      if (widget.onResolveQueueEpisode != null) {
-        final resolved = await widget.onResolveQueueEpisode!(nextIndex);
-        target = resolved?.$1; nextHeaders = resolved?.$2;
-      } else {
-        target = await _core.resolvePlayback(queue.items[nextIndex].id);
-      }
-      if (target == null || !mounted || _teardown.isDisposed) { _switchingEpisode = false; return; }
-      _handingOffToReplacement = true;
-      _stopAndSilenceSync();
-      await Navigator.of(context).pushReplacement(MaterialPageRoute<void>(
-        builder: (_) => VideoPlayerPage(
-          target: target!, queue: queue.withIndex(nextIndex), httpHeaders: nextHeaders,
-          routes: widget.routes, initialRouteIndex: widget.initialRouteIndex,
-          onResolveRouteEpisode: widget.onResolveRouteEpisode,
-          onResolveQueueEpisode: widget.onResolveQueueEpisode,
-          onRequestTrickplayFrame: widget.onRequestTrickplayFrame,
-          onPreviousChannel: widget.onPreviousChannel, onNextChannel: widget.onNextChannel,
-          fullscreenController: _fullscreen, androidPipController: _androidPip,
-        ),
-      ));
-    } catch (_) {
-      _switchingEpisode = false;
-    }
-  }
-
-  Future<void> _captureScreenshot() async {
-    final zh = Localizations.localeOf(context).languageCode.startsWith('zh');
-    final feedback = await capturePlayerScreenshotFeedback(
-      player: _player, title: widget.target.title, zh: zh,
-    );
-    if (feedback != null && mounted) _showTransient(feedback);
-  }
-
-  void _markCurrentAsIntro() {
-    final seg = createManualIntroSegment(_positionVN.value, _durationVN.value);
-    setState(() {
-      _skipSegments = [..._skipSegments.where((s) => s.kind != FiraSkipSegmentKind.intro), seg];
-    });
-    if (widget.target.itemId > 0) {
-      unawaited(persistManualIntroSegment(
-        core: ref.read(firaCoreProvider), itemId: widget.target.itemId, segment: seg,
-      ));
-    }
-    _showTransient(FiraTransientFeedback(
-      icon: Icons.flag_rounded, label: AppLocalizations.of(context).skipIntroButton,
-      subtitle: '${formatPlayerDuration(seg.start)}–${formatPlayerDuration(seg.end)}',
-      accentColor: FiraPalette.darkFlameGold,
-    ));
-  }
-
-  Future<void> _toggleMiniWindow() async {
-    await _miniWindow.toggleMiniMode();
-    if (mounted) setState(() {});
-  }
-
-  void _openProControlsSheet() => _openModalWithOsdHold(showPlayerProControlsModal(
-    context,
-    getAbRepeat: () => _abRepeat, getVideoTransform: () => _videoTransform,
-    getAudioEnhance: () => _audioEnhance, getIsMiniWindow: () => _miniWindow.isMiniMode,
-    canMiniWindow: _miniWindow.isSupported, getAutoSkipIntro: () => _autoSkipIntro,
-    onAutoSkipIntroChanged: (v) => setState(() => _autoSkipIntro = v),
-    onSetPointA: () => setState(() => _abRepeat = _abRepeat.setA(_positionVN.value)),
-    onSetPointB: () => setState(() => _abRepeat = _abRepeat.setB(_positionVN.value)),
-    onClearAb: () => setState(() => _abRepeat = _abRepeat.clear()),
-    onTransformChanged: (next) => setState(() => _videoTransform = next),
-    onAudioEnhanceChanged: (next) {
-      setState(() { _audioEnhance = next; _volume = next.clampedGain; _volumeVN.value = _volume; });
-      unawaited(MpvProControls.applyAudioEnhance(
-        _player, next, includeLoudnorm: ref.read(playerEngineSettingsProvider).audioLoudnorm,
-      ));
-    },
-    onToggleMiniWindow: () => unawaited(_toggleMiniWindow()),
-  ));
-
-  void _toggleStatsHud() {
-    final next = !_showStatsHud;
-    setState(() => _showStatsHud = next);
-    _telemetryTimer?.cancel();
-    if (next) {
-      unawaited(_refreshTelemetry());
-      _telemetryTimer = Timer.periodic(const Duration(milliseconds: 1200), (_) => unawaited(_refreshTelemetry()));
-    }
-  }
-
-  Future<void> _refreshTelemetry() async {
-    if (!mounted || !_showStatsHud) return;
-    final snapshot = await MpvEngineConfigurator.queryTelemetry(_player);
-    if (mounted && _showStatsHud) _telemetryVN.value = snapshot;
-  }
-
-  void _onConnectTick() {
-    if (!mounted) return;
-    final cs = ref.read(connectRuntimeProvider);
-    if (!cs.started || !cs.settings.allowControl || (cs.devices.isEmpty && cs.controllers.isEmpty)) return;
-    unawaited(reportPlayerConnectState(
-      core: ref.read(firaCoreProvider), target: widget.target, playing: _playing,
-      position: _positionVN.value, duration: _durationVN.value,
-      volume: _volume.clamp(0.0, 100.0), queue: widget.queue,
-    ));
-    unawaited(_pollConnectCommands());
-  }
-
-  Future<void> _pollConnectCommands() async {
-    if (!mounted) return;
-    try {
-      for (final cmd in await ref.read(firaCoreProvider).connectPollCommands()) {
-        if (!mounted) return;
-        await applyPlayerConnectCommand(
-          cmd: cmd, player: _player,
-          onStop: () { if (mounted) Navigator.of(context).maybePop(); },
-          onSetVolume: _setVolumeLevel,
-          onOpenQueueTarget: (next, autoPlay) async {
-            if (!mounted) return;
-            _handingOffToReplacement = true;
-            _stopAndSilenceSync();
-            await Navigator.of(context).pushReplacement(
-              MaterialPageRoute<void>(builder: (_) => VideoPlayerPage(
-                target: next, autoPlay: autoPlay,
-                fullscreenController: _fullscreen, androidPipController: _androidPip,
-              )),
-            );
-          },
-        );
-      }
-    } catch (_) {}
   }
 
   void _scheduleHideOsd() {
@@ -610,6 +528,7 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage> {
     if (!_fullscreen.isSupported) { _handleDoubleTapPlayPause(); return; }
     final next = await _fullscreen.toggleFullScreen();
     if (!mounted) return;
+    setState(() {});
     final zh = Localizations.localeOf(context).languageCode.startsWith('zh');
     _showTransient(buildFullscreenFeedback(next, zh: zh));
   }
@@ -641,6 +560,7 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage> {
   Future<void> _handleExit() async {
     if (await _fullscreen.handleEscapeKey()) {
       if (!mounted || _teardown.isDisposed) return;
+      setState(() {});
       final zh = Localizations.localeOf(context).languageCode.startsWith('zh');
       _showTransient(buildFullscreenFeedback(false, zh: zh));
       return;
@@ -678,13 +598,22 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage> {
 
   void _toggleMute() => _setVolumeLevel(_volume > 0 ? (_preMuteVolume = _volume) * 0 : (_preMuteVolume > 0 ? _preMuteVolume : 100.0));
 
+  void _setPlaybackSpeed(double nextSpeed, {bool showFeedback = false}) {
+    setState(() => _speed = nextSpeed);
+    unawaited(_player.setRate(nextSpeed));
+    if (ref.read(playerEngineSettingsProvider).rememberSpeed) {
+      _persistEngineSettings((s) => s.copyWith(lastPlaybackSpeed: nextSpeed));
+    }
+    if (showFeedback) _showTransient(buildSpeedFeedback(nextSpeed));
+  }
+
   void _stepSpeed(int stepDelta) {
     var idx = _speedSteps.indexWhere((s) => (s - _speed).abs() < 0.01);
     if (idx < 0) idx = 2;
-    final nextSpeed = _speedSteps[(idx + stepDelta).clamp(0, _speedSteps.length - 1)];
-    setState(() => _speed = nextSpeed);
-    unawaited(_player.setRate(nextSpeed));
-    _showTransient(buildSpeedFeedback(nextSpeed));
+    _setPlaybackSpeed(
+      _speedSteps[(idx + stepDelta).clamp(0, _speedSteps.length - 1)],
+      showFeedback: true,
+    );
   }
 
   void _handleDoubleTapPlayPause() {
@@ -714,53 +643,71 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage> {
     } catch (_) {}
   }
 
-  KeyEventResult _handleKey(FocusNode _, KeyEvent event) => dispatchPlayerKeyShortcut(
-    event,
-    locked: _locked,
-    onToggleStatsHud: _toggleStatsHud,
-    onToggleLock: _toggleScreenLock,
-    onExit: () => unawaited(_handleExit()),
-    onRevealLockHint: _revealLockHint,
-    onPlayOrPause: () { unawaited(_player.playOrPause()); _revealOsd(); },
-    onSeekRelative: (d) { _seekRelative(d); _revealOsd(); },
-    onVolumeDelta: (d) => _setVolumeLevel(_volume + d),
-    onToggleMute: _toggleMute,
-    onToggleDanmaku: () => setState(
-      () => _danmakuConfig = _danmakuConfig.copyWith(enabled: !_danmakuConfig.enabled),
-    ),
-    onSkipActiveSegment: () {
-      final seg = _skipSegments.where((s) => s.contains(_positionVN.value)).firstOrNull;
-      if (seg != null) {
-        unawaited(_player.seek(seg.end));
-      } else {
-        unawaited(_captureScreenshot());
-      }
-    },
-    onNextEpisode: _zapNext,
-    onPreviousEpisode: _zapPrevious,
-    onPreviousChannel: _zapPrevious,
-    onNextChannel: _zapNext,
-    onToggleFullscreen: () => unawaited(_toggleFullscreen()),
-    onCaptureScreenshot: () => unawaited(_captureScreenshot()),
-    onStepSpeed: _stepSpeed,
-    onStepFrame: (fwd) => unawaited(MpvEngineConfigurator.stepFrame(_player, forward: fwd)),
-    discMenuInteractiveMode: _discMenuInteractive,
-    onOpenDiscTopMenu: (widget.opticalDisc != null ||
-            widget.target.uri.toLowerCase().startsWith('bd://') ||
-            widget.target.uri.toLowerCase().startsWith('dvd://'))
-        ? () => unawaited(_openOrToggleInteractiveDiscMenu(popup: false))
-        : null,
-    onOpenDiscPopupMenu: (widget.opticalDisc != null ||
-            widget.target.uri.toLowerCase().startsWith('bd://'))
-        ? () => unawaited(_openOrToggleInteractiveDiscMenu(popup: true))
-        : null,
-    onDiscNavKey: (cmd) => unawaited(MpvInteractiveDiscNav.sendCommand(_player, cmd)),
-    onResetSpeed: _resetPlaybackSpeed,
-    onSubDelayDelta: _adjustSubDelayBy,
-    onCycleAudioTrack: _cycleAudioTrack,
-    onCycleSubtitleTrack: _cycleSubtitleTrack,
-    onQuickShaderSlot: _applyQuickShaderSlot,
-  );
+  KeyEventResult _handleKey(FocusNode _, KeyEvent event) {
+    final primary = FocusManager.instance.primaryFocus;
+    final hasOsdButtonFocus = primary != null &&
+        primary != _focusNode &&
+        _focusNode.descendants.contains(primary);
+    return dispatchPlayerKeyShortcut(
+      event,
+      locked: _locked,
+      osdVisible: _osdVisibleVN.value && !_locked,
+      hasOsdButtonFocus: hasOsdButtonFocus,
+      onShowOsd: _revealOsd,
+      onOsdInteraction: _scheduleHideOsd,
+      onMediaPlay: () {
+        unawaited(_player.play());
+        _syncPlay.sendPlay(_positionVN.value);
+        _revealOsd();
+      },
+      onMediaPause: () {
+        unawaited(_player.pause());
+        _syncPlay.sendPause(_positionVN.value);
+        _revealOsd();
+      },
+      onToggleStatsHud: _toggleStatsHud,
+      onToggleLock: _toggleScreenLock,
+      onExit: () => unawaited(_handleExit()),
+      onRevealLockHint: _revealLockHint,
+      onPlayOrPause: () { unawaited(_player.playOrPause()); _revealOsd(); },
+      onSeekRelative: (d) { _seekRelative(d); _revealOsd(); },
+      onVolumeDelta: (d) => _setVolumeLevel(_volume + d),
+      onToggleMute: _toggleMute,
+      onToggleDanmaku: () => setState(
+        () => _danmakuConfig = _danmakuConfig.copyWith(enabled: !_danmakuConfig.enabled),
+      ),
+      onSkipActiveSegment: () {
+        final seg = _skipSegments.where((s) => s.contains(_positionVN.value)).firstOrNull;
+        if (seg != null) {
+          unawaited(_player.seek(seg.end));
+        } else {
+          unawaited(_captureScreenshot());
+        }
+      },
+      onNextEpisode: _zapNext,
+      onPreviousEpisode: _zapPrevious,
+      onPreviousChannel: _zapPrevious,
+      onNextChannel: _zapNext,
+      onToggleFullscreen: () => unawaited(_toggleFullscreen()),
+      onCaptureScreenshot: () => unawaited(_captureScreenshot()),
+      onStepSpeed: _stepSpeed,
+      onStepFrame: (fwd) => unawaited(MpvEngineConfigurator.stepFrame(_player, forward: fwd)),
+      discMenuInteractiveMode: _discMenuInteractive,
+      onOpenDiscTopMenu: _hasOpticalDiscSupport
+          ? () => unawaited(_openOrToggleInteractiveDiscMenu(popup: false))
+          : null,
+      onOpenDiscPopupMenu: (widget.opticalDisc != null ||
+              widget.target.uri.toLowerCase().startsWith('bd://'))
+          ? () => unawaited(_openOrToggleInteractiveDiscMenu(popup: true))
+          : null,
+      onDiscNavKey: (cmd) => unawaited(MpvInteractiveDiscNav.sendCommand(_player, cmd)),
+      onResetSpeed: _resetPlaybackSpeed,
+      onSubDelayDelta: _adjustSubDelayBy,
+      onCycleAudioTrack: _cycleAudioTrack,
+      onCycleSubtitleTrack: _cycleSubtitleTrack,
+      onQuickShaderSlot: _applyQuickShaderSlot,
+    );
+  }
 
   void _update(VoidCallback fn) { if (mounted && !_teardown.isDisposed) setState(fn); }
 
@@ -775,6 +722,7 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage> {
       if (!handoff) () => unawaited(_fullscreen.restoreIfNeeded()),
       if (!handoff) () => unawaited(_miniWindow.restoreIfNeeded()),
       if (!handoff) () => unawaited(_androidPip.dispose(disableAutoPip: true)),
+      if (!handoff) () => unawaited(_androidBrightness.resetBrightness()),
       if (!handoff) () => _connectNotifier.setPlayerActive(false),
       if (!handoff) () => unawaited(reportPlayerConnectIdle(_core)),
       () => unawaited(_persistProgress(fromDispose: true)),
@@ -815,7 +763,7 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage> {
                 locked: _locked, gesturesDisabled: _discMenuInteractive,
                 volume: _volume.clamp(0.0, 100.0), brightness: _brightness,
                 volumeVN: _volumeVN, brightnessVN: _brightnessVN,
-                speed: _speed, positionVN: _positionVN, durationVN: _durationVN,
+                speed: _speed, zoomScale: _videoZoom, positionVN: _positionVN, durationVN: _durationVN,
                 onHover: () { if (!_discMenuInteractive) _revealOsd(fromHover: true); },
                 onTapToggleOsd: () { _osdVisibleVN.value = !_osdVisibleVN.value; if (_osdVisibleVN.value) _scheduleHideOsd(); },
                 onRevealLockHint: _revealLockHint, onSeekRelative: _seekRelative,
@@ -823,7 +771,9 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage> {
                 onDoubleTapPlayPause: _handleDoubleTapPlayPause,
                 onMouseWheelVolumeDelta: (delta) => _setVolumeLevel(_volume + delta),
                 onDoubleClickToggleFullscreen: () => unawaited(_toggleFullscreen()),
-                onBrightnessChanged: (b) { _brightness = b; _brightnessVN.value = b; },
+                onZoomChanged: _onPinchZoomChanged,
+                onZoomEnd: _onPinchZoomEnd,
+                onBrightnessChanged: _onBrightnessGestureChanged,
                 onVolumeChanged: (v) { _volume = v; _volumeVN.value = v; unawaited(_player.setVolume(v)); },
                 onDragStateChanged: (mode, origin, preview) {
                   _scrubPreviewPosVN.value = preview;
@@ -861,7 +811,7 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage> {
               DanmakuOverlay(items: _danmakuItems, positionListenable: _positionVN, config: _danmakuConfig),
               ValueListenableBuilder<double>(
                 valueListenable: _brightnessVN,
-                builder: (_, b, _) => b < 0.999
+                builder: (_, b, _) => (!_usesNativeBrightness && b < 0.999)
                     ? IgnorePointer(child: ColoredBox(color: Colors.black.withValues(alpha: (1.0 - b).clamp(0.0, 0.85))))
                     : const SizedBox.shrink(),
               ),
@@ -888,7 +838,12 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage> {
                             syncPlayParticipants: _syncPlay.isConnected ? _syncPlay.participants : 0,
                             onBack: () => unawaited(_exitPlayer()),
                             onOpenChapters: () => _openModalWithOsdHold(
-                              showPlayerChaptersModal(context, chapters: _chapters, onSeek: (pos) => unawaited(_player.seek(pos))),
+                              showPlayerChaptersModal(
+                                context,
+                                chapters: _chapters,
+                                currentPosition: _positionVN.value,
+                                onSeek: (pos) => unawaited(_player.seek(pos)),
+                              ),
                             ),
                             onOpenBlurayMenu: _openBlurayMenuSheet,
                             onOpenSleepTimer: () => _openModalWithOsdHold(showPlayerSleepTimerSheet(context, controller: _sleepTimer)),
@@ -915,6 +870,13 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage> {
                           playing: _playing, volume: _volume, speed: _speed, speedSteps: _speedSteps,
                           chapters: _chapters, hasPreviousEpisode: hasPrev, hasNextEpisode: hasNext,
                           hasRouteSwitcher: widget.routes.isNotEmpty && widget.onResolveRouteEpisode != null,
+                          showQuickSkipOp: shouldShowQuickSkipOpButton(
+                            target: widget.target, queue: queue,
+                            routes: widget.routes, skipSegments: _skipSegments,
+                          ),
+                          videoFit: _videoFit,
+                          showFullscreenButton: _fullscreen.isSupported,
+                          isFullScreen: _fullscreen.isFullScreen,
                           qualityLabel: _qualityPreset == PlayerQualityPreset.original ? null : _qualityPreset.shortLabel,
                           liveSpecStrip: PlayerLiveSpecStrip(
                             telemetryListenable: _telemetryVN, videoWidth: _videoWidth, videoHeight: _videoHeight,
@@ -923,7 +885,11 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage> {
                           onRequestTrickplayFrame: _trickplayLoader,
                           onPreviousEpisode: hasPrev ? _zapPrevious : null, onNextEpisode: hasNext ? _zapNext : null,
                           onOpenRoutes: widget.routes.isNotEmpty && widget.onResolveRouteEpisode != null ? _openRoutesSheet : null,
-                          onOpenQuality: _openQualitySheet, onSliderStart: () => _hideTimer?.cancel(),
+                          onOpenQuality: _openQualitySheet,
+                          onVolumeChanged: _setVolumeLevel,
+                          onToggleFitCrop: _toggleFitCrop,
+                          onToggleFullscreen: () => unawaited(_toggleFullscreen()),
+                          onSliderStart: () => _hideTimer?.cancel(),
                           onSliderChange: (v) => _sliderDragMsVN.value = v,
                           onSliderEnd: (v) {
                             _sliderDragMsVN.value = null;
@@ -936,7 +902,7 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage> {
                             unawaited(_player.playOrPause());
                             if (willPlay) { _syncPlay.sendPlay(_positionVN.value); } else { _syncPlay.sendPause(_positionVN.value); }
                           },
-                          onToggleMute: _toggleMute, onSelectSpeed: (v) { setState(() => _speed = v); _player.setRate(v); },
+                          onToggleMute: _toggleMute, onSelectSpeed: (v) => _setPlaybackSpeed(v),
                           onOpenAudioTracks: _openAudioTracksModal, onOpenSubtitleTracks: _openSubtitleTracksModal,
                         )),
                       ),
@@ -957,6 +923,7 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage> {
                 seekOrigin: _seekOrigin, scrubPreviewPos: _scrubPreviewPosVN.value,
                 scrubPreviewPosListenable: _scrubPreviewPosVN,
                 volumeListenable: _volumeVN, brightnessListenable: _brightnessVN,
+                zoomScale: _videoZoom,
                 osdVisibleListenable: _osdVisibleVN,
                 transientFeedback: null,
                 transientFeedbackListenable: _transientFeedbackVN, showOsd: _osdVisibleVN.value,

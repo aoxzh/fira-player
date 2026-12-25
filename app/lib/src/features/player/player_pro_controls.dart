@@ -235,6 +235,23 @@ abstract final class MpvProControls {
       } catch (_) {}
     }
   }
+
+  /// Sets per-session secondary subtitle track (`secondary-sid`) without leaking into global style.
+  static Future<void> setSecondarySubtitle(
+    Player player,
+    String? secondarySubId,
+  ) async {
+    final platform = player.platform;
+    if (platform is! NativePlayer) return;
+    try {
+      await platform.setProperty(
+        'secondary-sid',
+        (secondarySubId == null || secondarySubId.isEmpty)
+            ? 'no'
+            : secondarySubId,
+      );
+    } catch (_) {}
+  }
 }
 
 /// 桌面窗口管理适配器（便于测试注入，不依赖真实桌面窗口句柄）。
