@@ -5,6 +5,7 @@
 // 保证所有 UI 组件测试零耦合通过。
 
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -1637,11 +1638,36 @@ class FiraCoreUnavailableException implements Exception {
   String toString() => 'Fira core unavailable: $reason';
 }
 
+/// Reserved maintenance command keys routed natively through `FiraCore::set_setting`.
+const String kFiraCmdPurgeOrphans = '__fira_cmd__:purge_orphans';
+const String kFiraCmdResultPurgeOrphans = '__fira_cmd_result__:purge_orphans';
+const String kFiraCmdResetAllData = '__fira_cmd__:reset_all_data';
+const String kFiraCmdRescanAllSources = '__fira_cmd__:rescan_all_sources';
+const String kFiraCmdResultRescanAllSources =
+    '__fira_cmd_result__:rescan_all_sources';
+const String kFiraCmdRescanSource = '__fira_cmd__:rescan_source';
+const String kFiraCmdResultRescanSource = '__fira_cmd_result__:rescan_source';
+
 /// Fira 核心门面。
 class FiraCoreService {
   FiraCoreService({this.nativeInitializer});
 
   final Future<int> Function()? nativeInitializer;
+
+  @visibleForTesting
+  Future<int> Function()? debugPurgeOrphanMediaOverride;
+
+  @visibleForTesting
+  Future<({int sourcesScanned, int added, int updated, int orphansPurged})>
+  Function({bool force})?
+  debugRescanAllSourcesOverride;
+
+  @visibleForTesting
+  Future<(int added, int updated)> Function(int sourceId, {bool force})?
+  debugRescanSourceOverride;
+
+  @visibleForTesting
+  Future<void> Function()? debugResetAllAppDataOverride;
   Future<void>? _initFuture;
   bool _nativeAvailable = false;
   String? _initError;
@@ -1959,6 +1985,82 @@ class FiraCoreService {
       probeHeaders: probeHeaders,
     );
     return (stats.added.toInt(), stats.updated.toInt());
+  }
+
+  /// 重新扫描单个媒体源；当 [force] 为 `true` 时强制驱逐 VFS / DirectMode 缓存并绕过共享扫描索引。
+  Future<(int added, int updated)> rescanSource(
+    int sourceId, {
+    bool force = true,
+  }) async {
+    final override = debugRescanSourceOverride;
+    if (override != null) {
+      return override(sourceId, force: force);
+    }
+    await _requireNative();
+    await setSetting(kFiraCmdRescanSource, '$sourceId:${force ? 1 : 0}');
+    final raw = await getSetting(kFiraCmdResultRescanSource);
+    if (raw != null && raw.trim().isNotEmpty) {
+      try {
+        final decoded = jsonDecode(raw);
+        if (decoded is Map<String, dynamic>) {
+          final added = (decoded['added'] as num?)?.toInt() ?? 0;
+          final updated = (decoded['updated'] as num?)?.toInt() ?? 0;
+          return (added, updated);
+        }
+      } catch (_) {}
+    }
+    return scanSource(sourceId, probeHeaders: true);
+  }
+
+  /// 清理片库中所有已删源遗留的孤立影视条目、悬空文件记录与幽灵 FTS5 索引，返回清理条数。
+  Future<int> purgeOrphanMedia() async {
+    final override = debugPurgeOrphanMediaOverride;
+    if (override != null) {
+      return override();
+    }
+    await ensureInitialized();
+    if (!_nativeAvailable) return 0;
+    await setSetting(kFiraCmdPurgeOrphans, '1');
+    final raw = await getSetting(kFiraCmdResultPurgeOrphans);
+    return int.tryParse(raw?.trim() ?? '') ?? 0;
+  }
+
+  /// 全量重新扫描全部已启用媒体源并在扫描结束后自动清理孤立影视条目。
+  Future<({int sourcesScanned, int added, int updated, int orphansPurged})>
+  rescanAllSources({bool force = true}) async {
+    final override = debugRescanAllSourcesOverride;
+    if (override != null) {
+      return override(force: force);
+    }
+    await _requireNative();
+    await setSetting(kFiraCmdRescanAllSources, force ? '1' : '0');
+    final raw = await getSetting(kFiraCmdResultRescanAllSources);
+    if (raw != null && raw.trim().isNotEmpty) {
+      try {
+        final decoded = jsonDecode(raw);
+        if (decoded is Map<String, dynamic>) {
+          return (
+            sourcesScanned:
+                (decoded['sources_scanned'] as num?)?.toInt() ?? 0,
+            added: (decoded['added'] as num?)?.toInt() ?? 0,
+            updated: (decoded['updated'] as num?)?.toInt() ?? 0,
+            orphansPurged: (decoded['orphans_purged'] as num?)?.toInt() ?? 0,
+          );
+        }
+      } catch (_) {}
+    }
+    return (sourcesScanned: 0, added: 0, updated: 0, orphansPurged: 0);
+  }
+
+  /// 一键清除 Rust 核心全部应用数据（数据库用户表、磁盘缓存、离线任务与系统钥匙串凭据）。
+  Future<void> resetAllAppData() async {
+    final override = debugResetAllAppDataOverride;
+    if (override != null) {
+      return override();
+    }
+    await ensureInitialized();
+    if (!_nativeAvailable) return;
+    await setSetting(kFiraCmdResetAllData, '1');
   }
 
   Future<List<FiraPluginInfo>> pluginList() async {

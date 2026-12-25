@@ -85,6 +85,28 @@ impl Library {
         if migrated {
             writer.execute_batch("PRAGMA optimize;").db()?;
         }
+        // 启动自愈：自动清理旧版本删源或异常中断遗留的悬空文件、孤立影视条目与 FTS5 幽灵索引。
+        match crate::purge_orphan_media_conn(&mut writer) {
+            Ok(report) if report.has_changes() => {
+                tracing::info!(
+                    target: "fira_library::maintenance",
+                    removed_items = report.removed_item_ids.len(),
+                    removed_dangling_files = report.removed_dangling_files,
+                    removed_dangling_links = report.removed_dangling_links,
+                    removed_dangling_fts = report.removed_dangling_fts,
+                    refreshed_items = report.refreshed_items,
+                    "startup orphan media purge completed"
+                );
+            }
+            Ok(_) => {}
+            Err(err) => {
+                tracing::warn!(
+                    target: "fira_library::maintenance",
+                    error = %err,
+                    "startup orphan media purge failed"
+                );
+            }
+        }
 
         let readers = (0..READER_COUNT)
             .map(|_| {
@@ -94,7 +116,8 @@ impl Library {
                 )
                 .db()?;
                 conn.execute_batch(
-                    "PRAGMA busy_timeout = 5000;
+                    "PRAGMA foreign_keys = ON;
+                     PRAGMA busy_timeout = 5000;
                      PRAGMA query_only = ON;
                      PRAGMA temp_store = MEMORY;
                      PRAGMA cache_size = -8000;

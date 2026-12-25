@@ -355,6 +355,18 @@ impl fira_core::CredentialStore for FileCredentials {
         }
         Ok(())
     }
+
+    fn clear_all(&self) -> Result<()> {
+        let mut guard = self
+            .state
+            .lock()
+            .map_err(|_| FiraError::internal("credential store poisoned"))?;
+        guard.entries.clear();
+        guard.locked = false;
+        let _ = std::fs::remove_file(&self.path);
+        let _ = std::fs::remove_file(self.path.with_extension("json.tmp"));
+        Ok(())
+    }
 }
 
 // ---------------------------------------------------------------------------

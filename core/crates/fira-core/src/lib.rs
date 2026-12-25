@@ -51,9 +51,9 @@ pub use fira_library::{
     ItemCredit, Library, LibraryFilter, LibraryHealthReport, LibraryKindFilter, LibrarySortBy,
     ManualMetadataOverride, MediaItemDetail, MediaVersionEntry, NsfwFacetCount, NsfwFacets,
     NsfwItemMetadata, NsfwLibraryFilter, NsfwMediaItem, NsfwMetadataUpdate, NsfwSortBy,
-    OfflineDownloadRecord, OfflineStatus, PersonCreditItem, PersonDetail, ProfileWatchProgress,
-    SaveProfileProgressInput, SmartCollectionRules, SourceRecord, UpdateProfileInput, UserProfile,
-    ViewingStats, WatchedStateFilter,
+    OfflineDownloadRecord, OfflineStatus, OrphanPurgeReport, PersonCreditItem, PersonDetail,
+    ProfileWatchProgress, SaveProfileProgressInput, SmartCollectionRules, SourceRecord,
+    UpdateProfileInput, UserProfile, ViewingStats, WatchedStateFilter,
 };
 pub use fira_media_probe::trickplay::{
     encode_bif, encode_bif_from_frames, BifFrameEntry, BifHeader, BifIndex, TrickplaySheet,
@@ -143,6 +143,34 @@ pub(crate) const REMOTE_OP_TIMEOUT: Duration = Duration::from_secs(20);
 /// 从 NAS 远端侧车读取并转码缓存到本地的最大单张图片大小（8 MiB）。
 pub(crate) const MAX_SIDECAR_ARTWORK_BYTES: u64 = 8 * 1024 * 1024;
 
+/// 经 `set_setting` 路由的内部维护命令键（零 FRB 破坏性变更，跨端原生生效）。
+pub const CMD_PURGE_ORPHANS: &str = "__fira_cmd__:purge_orphans";
+/// `CMD_PURGE_ORPHANS` 执行结果计数写入键。
+pub const CMD_RESULT_PURGE_ORPHANS: &str = "__fira_cmd_result__:purge_orphans";
+/// 经 `set_setting` 路由的一键清除全部应用数据（重置）命令键。
+pub const CMD_RESET_ALL_DATA: &str = "__fira_cmd__:reset_all_data";
+/// 经 `set_setting` 路由的全部媒体源强制重新扫描命令键。
+pub const CMD_RESCAN_ALL_SOURCES: &str = "__fira_cmd__:rescan_all_sources";
+/// `CMD_RESCAN_ALL_SOURCES` 执行结果 JSON 写入键。
+pub const CMD_RESULT_RESCAN_ALL_SOURCES: &str = "__fira_cmd_result__:rescan_all_sources";
+/// 经 `set_setting` 路由的单源重新扫描命令键（值为 `"<source_id>"` 或 `"<source_id>:<0|1>"`）。
+pub const CMD_RESCAN_SOURCE: &str = "__fira_cmd__:rescan_source";
+/// `CMD_RESCAN_SOURCE` 执行结果 JSON 写入键。
+pub const CMD_RESULT_RESCAN_SOURCE: &str = "__fira_cmd_result__:rescan_source";
+
+/// 全源重新扫描的完整统计摘要（供 Flutter 桥接层展示扫描与清理反馈）。
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct RescanAllReport {
+    /// 实际执行扫描的媒体源数量。
+    pub sources_scanned: usize,
+    /// 合计新增入库文件数。
+    pub added: u64,
+    /// 合计更新入库文件数。
+    pub updated: u64,
+    /// 合计移除的失效文件与孤立影视条目数。
+    pub orphans_purged: u64,
+}
+
 /// 系统钥匙串凭据存储抽象：明文密钥仅留在系统钥匙串中，核心层按引用读取。
 pub trait CredentialStore: Send + Sync {
     /// 读取指定引用的凭据；不存在或解密失败返回 `None`。
@@ -151,6 +179,10 @@ pub trait CredentialStore: Send + Sync {
     fn set(&self, key: &str, secret: &str) -> Result<()>;
     /// 删除凭据。
     fn delete(&self, key: &str) -> Result<()>;
+    /// 清空全部已保存凭据（用于「清除应用数据」重置操作）。
+    fn clear_all(&self) -> Result<()> {
+        Ok(())
+    }
 }
 
 /// Fira 核心服务实例（由 FFI 桥接层或 `fira-node` 持有）。
@@ -299,6 +331,238 @@ impl FiraCore {
     /// 订阅核心事件流。
     pub fn subscribe(&self) -> broadcast::Receiver<CoreEvent> {
         self.events.subscribe()
+    }
+
+    /// 写入应用设置，并透明路由 `__fira_cmd__:` 保留维护命令（孤立清理 / 全量重扫 / 清除应用数据）。
+    pub async fn set_setting(&self, key: String, value: String) -> Result<()> {
+        match key.as_str() {
+            CMD_PURGE_ORPHANS => {
+                let purged = self.purge_orphan_media().await?;
+                self.library
+                    .set_setting(CMD_RESULT_PURGE_ORPHANS.to_string(), purged.to_string())
+                    .await?;
+                Ok(())
+            }
+            CMD_RESET_ALL_DATA => self.reset_all_data().await,
+            CMD_RESCAN_ALL_SOURCES => {
+                let trimmed = value.trim();
+                let force = !(trimmed == "0" || trimmed.eq_ignore_ascii_case("false"));
+                let report = self.rescan_all_sources_report(force).await?;
+                let payload = serde_json::json!({
+                    "sources_scanned": report.sources_scanned,
+                    "added": report.added,
+                    "updated": report.updated,
+                    "orphans_purged": report.orphans_purged,
+                })
+                .to_string();
+                self.library
+                    .set_setting(CMD_RESULT_RESCAN_ALL_SOURCES.to_string(), payload)
+                    .await?;
+                Ok(())
+            }
+            CMD_RESCAN_SOURCE => {
+                let trimmed = value.trim();
+                let (id_part, force) = match trimmed.split_once(':') {
+                    Some((id_str, force_str)) => {
+                        let f = force_str.trim();
+                        (
+                            id_str.trim(),
+                            !(f == "0" || f.eq_ignore_ascii_case("false")),
+                        )
+                    }
+                    None => (trimmed, true),
+                };
+                let source_id = id_part.parse::<i64>().map_err(|_| {
+                    FiraError::invalid(format!("invalid rescan_source id: {value}"))
+                })?;
+                let stats = self.rescan_source(SourceId(source_id), force).await?;
+                let payload = serde_json::json!({
+                    "added": stats.added,
+                    "updated": stats.updated,
+                    "removed": stats.removed,
+                })
+                .to_string();
+                self.library
+                    .set_setting(CMD_RESULT_RESCAN_SOURCE.to_string(), payload)
+                    .await?;
+                Ok(())
+            }
+            _ => self.library.set_setting(key, value).await,
+        }
+    }
+
+    /// 清理片库内所有孤立影视条目、悬空文件/轨道与 FTS5 幽灵索引，同步释放缩略图缓存与残留离线文件，返回清理条数。
+    pub async fn purge_orphan_media(&self) -> Result<u64> {
+        let report = self.library.purge_orphan_media().await?;
+        self.cleanup_purged_item_artifacts(&report.removed_item_ids, &report.removed_offline_paths)
+            .await;
+        if report.has_changes() {
+            tracing::info!(
+                target: "fira_core::maintenance",
+                removed_items = report.removed_item_ids.len(),
+                removed_dangling_files = report.removed_dangling_files,
+                removed_dangling_links = report.removed_dangling_links,
+                removed_dangling_fts = report.removed_dangling_fts,
+                refreshed_items = report.refreshed_items,
+                "purged orphan media records"
+            );
+            let _ = self.events.send(CoreEvent::LibraryChanged {
+                scope: LibraryScope::Catalog,
+            });
+        }
+        let count = if !report.removed_item_ids.is_empty() {
+            report.removed_item_ids.len() as u64
+        } else {
+            report.removed_dangling_files
+                + report.removed_dangling_links
+                + report.removed_dangling_fts
+        };
+        Ok(count)
+    }
+
+    async fn cleanup_purged_item_artifacts(
+        &self,
+        removed_item_ids: &[MediaItemId],
+        removed_offline_paths: &[(MediaItemId, String)],
+    ) {
+        if !removed_item_ids.is_empty() {
+            let removed_set: std::collections::HashSet<MediaItemId> =
+                removed_item_ids.iter().copied().collect();
+            if let Ok(mut tc) = self.trickplay_cache.write() {
+                tc.retain(|k, _| !removed_set.contains(k));
+            }
+            if let Ok(mut ts) = self.trickplay_sprite_urls.write() {
+                ts.retain(|(k, _), _| !removed_set.contains(k));
+            }
+            for item_id in removed_item_ids {
+                let _ = self.offline_remove(*item_id).await;
+            }
+        }
+        for (_, local_path) in removed_offline_paths {
+            let p = PathBuf::from(local_path);
+            let _ = std::fs::remove_file(&p);
+            let mut part = p.as_os_str().to_os_string();
+            part.push(".part");
+            let _ = std::fs::remove_file(PathBuf::from(part));
+        }
+    }
+
+    /// 一键清除全部应用数据（重置）：取消全部进行中的扫描与离线下载、清空 SQLite 用户表、
+    /// 清理磁盘缓存目录（海报/字幕/缩略图/离线/插件/规则/IPTV）与钥匙串凭据，并广播 `LibraryChanged`。
+    pub async fn reset_all_data(&self) -> Result<()> {
+        // 1. 立即取消所有进行中的扫库任务。
+        if let Ok(mut scans) = self.active_scans.write() {
+            for (_, flag) in scans.drain() {
+                flag.store(true, Ordering::Release);
+            }
+        }
+
+        // 2. 取消并清理所有离线下载任务与本地文件。
+        if let Ok(downloads) = self.library.list_offline_downloads().await {
+            for dl in downloads {
+                let _ = self.offline_cancel(dl.item_id).await;
+                let _ = self.offline_remove(dl.item_id).await;
+            }
+        }
+
+        // 3. 清理全部源凭据与已知内置集成凭据，并调用凭据存储的 `clear_all`。
+        if let Some(store) = &self.credentials {
+            if let Ok(sources) = self.library.list_sources().await {
+                for src in sources {
+                    if let Some(cref) = src
+                        .config
+                        .credential_ref
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                    {
+                        let _ = store.delete(cref);
+                    }
+                }
+            }
+            for known_key in [
+                CRED_TMDB_API_KEY,
+                CRED_BANGUMI_TOKEN,
+                CRED_NSFW_ENDPOINT_TOKEN,
+                CRED_TRAKT_ACCESS_TOKEN,
+                CRED_TRAKT_REFRESH_TOKEN,
+                CRED_TRAKT_CLIENT_ID,
+                CRED_TRAKT_CLIENT_SECRET,
+                CRED_BANGUMI_ACCESS_TOKEN,
+                CRED_SIMKL_ACCESS_TOKEN,
+                CRED_SIMKL_CLIENT_ID,
+                CRED_OPENSUBTITLES_API_KEY,
+                CRED_DANDANPLAY_APP_ID,
+                CRED_DANDANPLAY_APP_SECRET,
+                CRED_AI_TRANSLATOR_API_KEY,
+                sync_engine::CRED_SYNC_HTTP_TOKEN,
+            ] {
+                let _ = store.delete(known_key);
+            }
+            let _ = store.clear_all();
+        }
+
+        // 4. 清空内存缓存（VFS / DirectMode / Trickplay / 搜索候选 / 规则 / IPTV / 插件）。
+        if let Ok(mut cache) = self.vfs_cache.write() {
+            cache.clear();
+        }
+        self.direct_cache.clear_all();
+        if let Ok(mut tc) = self.trickplay_cache.write() {
+            tc.clear();
+        }
+        if let Ok(mut ts) = self.trickplay_sprite_urls.write() {
+            ts.clear();
+        }
+        if let Ok(mut sc) = self.search_candidate_cache.write() {
+            sc.clear();
+        }
+        self.network_away.store(false, Ordering::Relaxed);
+
+        for rule in self.kazumi_list_rules() {
+            let _ = self.kazumi_delete_rule(&rule.id);
+        }
+        for playlist in self.iptv_list_playlists() {
+            let _ = self.iptv_delete_playlist(&playlist.id);
+        }
+        for plugin in self.plugin_list() {
+            let _ = self.plugin_uninstall(&plugin.id);
+        }
+
+        // 5. 事务性清空数据库全部用户表（保留迁移表与默认 Owner 档案）。
+        self.library.reset_all_data().await?;
+
+        // 6. 清理 data_dir 下磁盘缓存目录与外围配置文件（不动已打开的 SQLite 数据库文件）。
+        for sub_dir in [
+            "artwork",
+            "subtitles",
+            "trickplay",
+            "offline",
+            "cache",
+            "danmaku",
+            "kazumi_rules",
+            "iptv",
+            "plugins",
+        ] {
+            let target = self.data_dir.join(sub_dir);
+            if target.exists() {
+                let _ = std::fs::remove_dir_all(&target);
+            }
+        }
+        let _ = std::fs::remove_file(self.data_dir.join("connect_peers.json"));
+
+        tracing::info!(
+            target: "fira_core::maintenance",
+            data_dir = %self.data_dir.display(),
+            "completed full app data reset"
+        );
+
+        let _ = self.events.send(CoreEvent::LibraryChanged {
+            scope: LibraryScope::Sources,
+        });
+        let _ = self.events.send(CoreEvent::LibraryChanged {
+            scope: LibraryScope::Catalog,
+        });
+        Ok(())
     }
 
     /// 局域网自动发现 NAS（mDNS / WS-Discovery / SSDP，复用自 `moonmusic`）。
@@ -1102,28 +1366,21 @@ impl FiraCore {
         let report = self.library.delete_source_and_report(id).await?;
 
         // 4. 取消被移除条目关联的离线下载任务并清理磁盘缓存与缩略图缓存。
-        if !report.removed_item_ids.is_empty() {
-            let removed_set: std::collections::HashSet<MediaItemId> =
-                report.removed_item_ids.iter().copied().collect();
-            if let Ok(mut tc) = self.trickplay_cache.write() {
-                tc.retain(|k, _| !removed_set.contains(k));
+        self.cleanup_purged_item_artifacts(&report.removed_item_ids, &report.removed_offline_paths)
+            .await;
+
+        // 5. 顺带清理数据库内可能存在的历史遗留孤立条目，保证删除后片库 100% 同步。
+        if let Ok(extra) = self.library.purge_orphan_media().await {
+            if extra.has_changes() {
+                self.cleanup_purged_item_artifacts(
+                    &extra.removed_item_ids,
+                    &extra.removed_offline_paths,
+                )
+                .await;
             }
-            if let Ok(mut ts) = self.trickplay_sprite_urls.write() {
-                ts.retain(|(k, _), _| !removed_set.contains(k));
-            }
-            for item_id in &report.removed_item_ids {
-                let _ = self.offline_remove(*item_id).await;
-            }
-        }
-        for (_, local_path) in &report.removed_offline_paths {
-            let p = PathBuf::from(local_path);
-            let _ = std::fs::remove_file(&p);
-            let mut part = p.as_os_str().to_os_string();
-            part.push(".part");
-            let _ = std::fs::remove_file(PathBuf::from(part));
         }
 
-        // 5. 若该源关联的钥匙串凭据不再被其他媒体源引用，一并安全清除。
+        // 6. 若该源关联的钥匙串凭据不再被其他媒体源引用，一并安全清除。
         if let (Some(cred_ref), Some(store)) = (&report.orphan_credential_ref, &self.credentials) {
             let _ = store.delete(cred_ref);
         }
@@ -1171,6 +1428,66 @@ impl FiraCore {
         Ok(out)
     }
 
+    /// 重新扫描指定媒体源；当 `force = true` 时驱逐 VFS / DirectMode 缓存并绕过 `.fira/index` 共享索引强制全量探测。
+    pub async fn rescan_source(&self, source_id: SourceId, force: bool) -> Result<IngestStats> {
+        if force {
+            if let Ok(mut cache) = self.vfs_cache.write() {
+                cache.remove(&source_id);
+            }
+            self.direct_cache.clear_source(source_id);
+        }
+        self.scan_source_inner(source_id, true, force).await
+    }
+
+    /// 重新扫描全部已启用媒体源并在扫描结束后自动执行孤立影视条目清理。
+    pub async fn rescan_all_sources(&self, force: bool) -> Result<IngestStats> {
+        let report = self.rescan_all_sources_report(force).await?;
+        Ok(IngestStats {
+            added: report.added,
+            updated: report.updated,
+            removed: report.orphans_purged,
+        })
+    }
+
+    /// 重新扫描全部已启用媒体源并返回包含扫描源数量与清理孤立条目数的详细报告。
+    pub async fn rescan_all_sources_report(&self, force: bool) -> Result<RescanAllReport> {
+        let sources = self.library.list_sources().await?;
+        let mut out = RescanAllReport::default();
+        for source in sources {
+            if !source.config.enabled {
+                continue;
+            }
+            let Some(source_id) = source.config.id else {
+                continue;
+            };
+            if source.config.scan_mode().skips_auto_scan() {
+                continue;
+            }
+            out.sources_scanned += 1;
+            match self.rescan_source(source_id, force).await {
+                Ok(stats) => {
+                    out.added += stats.added;
+                    out.updated += stats.updated;
+                    out.orphans_purged += stats.removed;
+                }
+                Err(err) => {
+                    tracing::warn!(
+                        target: "fira_core::scanner",
+                        source_id = source_id.0,
+                        error = %err,
+                        "rescan_all_sources single source failed"
+                    );
+                }
+            }
+        }
+        let purged = self.purge_orphan_media().await?;
+        out.orphans_purged += purged;
+        let _ = self.events.send(CoreEvent::LibraryChanged {
+            scope: LibraryScope::Catalog,
+        });
+        Ok(out)
+    }
+
     /// 扫描指定文件系统媒体源（本地 / SMB / WebDAV / NFS / SFTP）并入库。
     ///
     /// - 若源配置为 `selected` 模式，仅扫描其 `selected_paths` 列表内的子目录或视频文件；
@@ -1179,6 +1496,16 @@ impl FiraCore {
         &self,
         source_id: SourceId,
         probe_headers: bool,
+    ) -> Result<IngestStats> {
+        self.scan_source_inner(source_id, probe_headers, false)
+            .await
+    }
+
+    async fn scan_source_inner(
+        &self,
+        source_id: SourceId,
+        probe_headers: bool,
+        force_bypass_shared_index: bool,
     ) -> Result<IngestStats> {
         let record = self.library.get_source(source_id).await?;
         let scan_guard = ActiveScanGuard::register(self.active_scans.clone(), source_id);
@@ -1214,7 +1541,7 @@ impl FiraCore {
         let options = ScanOptions {
             probe_headers,
             read_nfo: true,
-            use_shared_index: shared_index_enabled,
+            use_shared_index: shared_index_enabled && !force_bypass_shared_index,
             write_shared_index: shared_index_enabled && record.config.kind != SourceKind::Local,
             device_id,
         };
@@ -1453,6 +1780,13 @@ impl FiraCore {
         if scan_guard.is_cancelled() {
             return Ok(IngestStats::default());
         }
+        // 自动联动清理任何已删源遗留或本次扫描产生的孤立影视条目与悬空索引。
+        if let Ok(purged) = self.purge_orphan_media().await {
+            stats.removed += purged;
+        }
+        if scan_guard.is_cancelled() {
+            return Ok(IngestStats::default());
+        }
         self.library.mark_source_scanned(source_id, None).await?;
 
         tracing::info!(
@@ -1585,7 +1919,12 @@ impl FiraCore {
             done: total,
             total: Some(total),
         });
-        let stats = match self.library.ingest_server_entries(source_id, entries).await {
+        let seen_paths: std::collections::HashSet<String> = entries
+            .iter()
+            .filter(|e| e.kind != MediaKind::Series && !e.external_id.trim().is_empty())
+            .map(|e| e.external_id.clone())
+            .collect();
+        let mut stats = match self.library.ingest_server_entries(source_id, entries).await {
             Ok(s) => s,
             Err(err) if err.code == ErrorCode::NotFound || scan_guard.is_cancelled() => {
                 return Ok(IngestStats::default());
@@ -1595,12 +1934,31 @@ impl FiraCore {
         if scan_guard.is_cancelled() {
             return Ok(IngestStats::default());
         }
+        if !seen_paths.is_empty() {
+            match self
+                .library
+                .prune_missing_source_paths(source_id, seen_paths)
+                .await
+            {
+                Ok(n) => stats.removed += n,
+                Err(err) if err.code == ErrorCode::NotFound || scan_guard.is_cancelled() => {
+                    return Ok(IngestStats::default());
+                }
+                Err(err) => return Err(err),
+            }
+        }
+        if let Ok(purged) = self.purge_orphan_media().await {
+            stats.removed += purged;
+        }
+        if scan_guard.is_cancelled() {
+            return Ok(IngestStats::default());
+        }
         self.library.mark_source_scanned(source_id, None).await?;
         let _ = self.events.send(CoreEvent::ScanFinished {
             source_id,
             added: stats.added,
             updated: stats.updated,
-            removed: 0,
+            removed: stats.removed,
         });
         let _ = self.events.send(CoreEvent::LibraryChanged {
             scope: LibraryScope::Catalog,
@@ -4041,5 +4399,280 @@ mod tests {
         let _ = std::fs::remove_dir_all(&data_dir);
         let _ = std::fs::remove_dir_all(&dir_a);
         let _ = std::fs::remove_dir_all(&dir_b);
+    }
+
+    #[tokio::test]
+    async fn reset_all_data_wipes_sources_media_settings_fts_caches_and_allows_fresh_scan() {
+        struct MemCreds(std::sync::Mutex<HashMap<String, String>>);
+        impl CredentialStore for MemCreds {
+            fn get(&self, key: &str) -> Option<String> {
+                self.0.lock().ok()?.get(key).cloned()
+            }
+            fn set(&self, key: &str, secret: &str) -> Result<()> {
+                self.0
+                    .lock()
+                    .map_err(|_| FiraError::internal("poisoned"))?
+                    .insert(key.to_string(), secret.to_string());
+                Ok(())
+            }
+            fn delete(&self, key: &str) -> Result<()> {
+                self.0
+                    .lock()
+                    .map_err(|_| FiraError::internal("poisoned"))?
+                    .remove(key);
+                Ok(())
+            }
+            fn clear_all(&self) -> Result<()> {
+                self.0
+                    .lock()
+                    .map_err(|_| FiraError::internal("poisoned"))?
+                    .clear();
+                Ok(())
+            }
+        }
+
+        let data_dir = std::env::temp_dir().join(format!(
+            "fira_core_reset_data_{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        let media_dir = std::env::temp_dir().join(format!(
+            "fira_core_reset_media_{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        std::fs::create_dir_all(&data_dir).unwrap();
+        std::fs::create_dir_all(&media_dir).unwrap();
+        let video_file = media_dir.join("Blade.Runner.2049.2017.mkv");
+        std::fs::write(&video_file, b"fake-video-content").unwrap();
+
+        // Pre-create cache dirs to verify reset_all_data cleans disk caches
+        let artwork_dir = data_dir.join("artwork");
+        let subtitles_dir = data_dir.join("subtitles");
+        let trickplay_dir = data_dir.join("trickplay");
+        std::fs::create_dir_all(&artwork_dir).unwrap();
+        std::fs::create_dir_all(&subtitles_dir).unwrap();
+        std::fs::create_dir_all(&trickplay_dir).unwrap();
+        std::fs::write(artwork_dir.join("poster.jpg"), b"img").unwrap();
+        std::fs::write(subtitles_dir.join("sub.srt"), b"sub").unwrap();
+        std::fs::write(trickplay_dir.join("preview.bif"), b"bif").unwrap();
+
+        let creds = Arc::new(MemCreds(std::sync::Mutex::new(HashMap::new())));
+        creds.set("src_secret", "top-secret").unwrap();
+        creds.set(CRED_TMDB_API_KEY, "tmdb-key").unwrap();
+
+        let core = FiraCore::open(&data_dir, Some(creds.clone()))
+            .await
+            .unwrap();
+        let src_id = core
+            .add_source(SourceConfig {
+                id: None,
+                kind: SourceKind::Local,
+                name: "Main Movies".into(),
+                addresses: vec![media_dir.to_string_lossy().to_string()],
+                root_path: String::new(),
+                credential_ref: Some("src_secret".into()),
+                options: std::collections::BTreeMap::new(),
+                enabled: true,
+            })
+            .await
+            .unwrap();
+        core.scan_source(src_id, false).await.unwrap();
+        core.set_setting("user.pref".into(), "dark".into())
+            .await
+            .unwrap();
+        assert_eq!(
+            core.library().list_media(None, 10, 0).await.unwrap().len(),
+            1
+        );
+        assert_eq!(
+            core.library()
+                .search_media("Blade", 10)
+                .await
+                .unwrap()
+                .len(),
+            1
+        );
+
+        let active_flag = Arc::new(AtomicBool::new(false));
+        core.active_scans
+            .write()
+            .unwrap()
+            .insert(src_id, active_flag.clone());
+        let mut rx = core.subscribe();
+
+        // Trigger reset_all_data via maintenance command path in FiraCore::set_setting
+        core.set_setting(CMD_RESET_ALL_DATA.into(), "1".into())
+            .await
+            .unwrap();
+
+        assert!(active_flag.load(Ordering::Acquire));
+        assert!(core.library().list_sources().await.unwrap().is_empty());
+        assert!(core
+            .library()
+            .list_media(None, 10, 0)
+            .await
+            .unwrap()
+            .is_empty());
+        assert!(core
+            .library()
+            .search_media("Blade", 10)
+            .await
+            .unwrap()
+            .is_empty());
+        assert_eq!(
+            core.library()
+                .get_setting("user.pref".into())
+                .await
+                .unwrap(),
+            None
+        );
+        assert!(creds.get("src_secret").is_none());
+        assert!(creds.get(CRED_TMDB_API_KEY).is_none());
+        assert!(!artwork_dir.exists());
+        assert!(!subtitles_dir.exists());
+        assert!(!trickplay_dir.exists());
+
+        let mut saw_sources = false;
+        let mut saw_catalog = false;
+        while let Ok(ev) = rx.try_recv() {
+            match ev {
+                CoreEvent::LibraryChanged {
+                    scope: LibraryScope::Sources,
+                } => saw_sources = true,
+                CoreEvent::LibraryChanged {
+                    scope: LibraryScope::Catalog,
+                } => saw_catalog = true,
+                _ => {}
+            }
+        }
+        assert!(saw_sources && saw_catalog);
+
+        // Immediately add a fresh source and scan without restarting FiraCore!
+        let fresh_id = core
+            .add_source(SourceConfig {
+                id: None,
+                kind: SourceKind::Local,
+                name: "Fresh After Reset".into(),
+                addresses: vec![media_dir.to_string_lossy().to_string()],
+                root_path: String::new(),
+                credential_ref: None,
+                options: std::collections::BTreeMap::new(),
+                enabled: true,
+            })
+            .await
+            .unwrap();
+        let stats = core.scan_source(fresh_id, false).await.unwrap();
+        assert_eq!(stats.added, 1);
+        assert_eq!(
+            core.library().list_media(None, 10, 0).await.unwrap().len(),
+            1
+        );
+        assert!(video_file.exists());
+
+        let _ = std::fs::remove_dir_all(&data_dir);
+        let _ = std::fs::remove_dir_all(&media_dir);
+    }
+
+    #[tokio::test]
+    async fn rescan_all_sources_and_purge_orphan_commands_work_end_to_end() {
+        let data_dir = std::env::temp_dir().join(format!(
+            "fira_core_rescan_all_data_{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        let media_dir = std::env::temp_dir().join(format!(
+            "fira_core_rescan_all_media_{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        std::fs::create_dir_all(&data_dir).unwrap();
+        std::fs::create_dir_all(&media_dir).unwrap();
+        let movie_1 = media_dir.join("Inception (2010).mkv");
+        let movie_2 = media_dir.join("Tenet (2020).mkv");
+        std::fs::write(&movie_1, b"m1").unwrap();
+        std::fs::write(&movie_2, b"m2").unwrap();
+
+        let core = FiraCore::open(&data_dir, None).await.unwrap();
+        let src_id = core
+            .add_source(SourceConfig {
+                id: None,
+                kind: SourceKind::Local,
+                name: "Nolan".into(),
+                addresses: vec![media_dir.to_string_lossy().to_string()],
+                root_path: String::new(),
+                credential_ref: None,
+                options: std::collections::BTreeMap::new(),
+                enabled: true,
+            })
+            .await
+            .unwrap();
+
+        // Rescan all via set_setting command
+        core.set_setting(CMD_RESCAN_ALL_SOURCES.into(), "1".into())
+            .await
+            .unwrap();
+        let res_json = core
+            .library()
+            .get_setting(CMD_RESULT_RESCAN_ALL_SOURCES.into())
+            .await
+            .unwrap()
+            .expect("rescan result json");
+        let parsed: serde_json::Value = serde_json::from_str(&res_json).unwrap();
+        assert_eq!(parsed["sources_scanned"], 1);
+        assert_eq!(parsed["added"], 2);
+
+        // Delete movie_2 from disk and run rescan_all_sources(true)
+        std::fs::remove_file(&movie_2).unwrap();
+        let rescan_stats = core.rescan_all_sources(true).await.unwrap();
+        assert_eq!(rescan_stats.updated, 1);
+        assert!(rescan_stats.removed >= 1);
+        let remaining = core.library().list_media(None, 20, 0).await.unwrap();
+        assert_eq!(remaining.len(), 1);
+        assert_eq!(remaining[0].title, "Inception");
+
+        // Inject a synthetic orphaned media_item directly into SQLite and purge via command
+        core.library()
+            .write(|conn| {
+                conn.execute_batch(
+                    "INSERT INTO media_item (uid, kind, title, sort_title, added_at, updated_at)
+                     VALUES ('orphan:movie:1', 'movie', 'Stray Movie', 'stray movie', 100, 100);",
+                )
+                .map_err(|e| FiraError::new(ErrorCode::Database, e.to_string()))?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+        assert_eq!(
+            core.library().list_media(None, 20, 0).await.unwrap().len(),
+            2
+        );
+
+        core.set_setting(CMD_PURGE_ORPHANS.into(), "1".into())
+            .await
+            .unwrap();
+        let count_str = core
+            .library()
+            .get_setting(CMD_RESULT_PURGE_ORPHANS.into())
+            .await
+            .unwrap()
+            .expect("purge result count");
+        assert_eq!(count_str, "1");
+        assert_eq!(
+            core.library().list_media(None, 20, 0).await.unwrap().len(),
+            1
+        );
+
+        // Also test single-source rescan command
+        core.set_setting(CMD_RESCAN_SOURCE.into(), format!("{}:1", src_id.0))
+            .await
+            .unwrap();
+        let single_json = core
+            .library()
+            .get_setting(CMD_RESULT_RESCAN_SOURCE.into())
+            .await
+            .unwrap()
+            .expect("single rescan result");
+        let single_parsed: serde_json::Value = serde_json::from_str(&single_json).unwrap();
+        assert_eq!(single_parsed["updated"], 1);
+
+        let _ = std::fs::remove_dir_all(&data_dir);
+        let _ = std::fs::remove_dir_all(&media_dir);
     }
 }

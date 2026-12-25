@@ -20,6 +20,7 @@ const LOCAL_SETTING_PREFIXES: &[&str] = &[
     "cast.",
     "enrich.manual_",
     "plugins.official_nsfw_",
+    "__fira_cmd",
 ];
 
 /// 返回该设置键是否仅限本机、不应同步到其他设备。

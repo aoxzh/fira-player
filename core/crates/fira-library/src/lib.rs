@@ -121,6 +121,33 @@ pub struct IngestStats {
     pub removed: u64,
 }
 
+/// 孤立影视条目与失效文件清理报告（用于启动自愈、扫库联动与手动维护）。
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct OrphanPurgeReport {
+    /// 清理的失效 `media_file` 行数（其 `source_id` 所属媒体源已不存在）。
+    pub removed_dangling_files: u64,
+    /// 清理的悬空 `media_item_file` 行数（指向不存在的 `file_id` 或 `item_id`）。
+    pub removed_dangling_links: u64,
+    /// 清理的孤立影视条目 ID（含电影、单集、剧集、NSFW 与其他）。
+    pub removed_item_ids: Vec<MediaItemId>,
+    /// 清理的残留 FTS5 `search_index` 行数（指向不存在的 `media_item`）。
+    pub removed_dangling_fts: u64,
+    /// 本次移除的离线缓存本地文件路径列表（用于核心层清理磁盘残留）。
+    pub removed_offline_paths: Vec<(MediaItemId, String)>,
+    /// 悬空文件被移除后仍有其他版本存活并已刷新画质徽章的条目数量。
+    pub refreshed_items: u64,
+}
+
+impl OrphanPurgeReport {
+    /// 本次清理是否实际移除了任何悬空/孤立记录。
+    pub fn has_changes(&self) -> bool {
+        self.removed_dangling_files > 0
+            || self.removed_dangling_links > 0
+            || !self.removed_item_ids.is_empty()
+            || self.removed_dangling_fts > 0
+    }
+}
+
 /// 删除媒体源后的级联清理报告（供核心层同步释放缓存、离线任务与孤立凭据）。
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct DeletedSourceReport {
@@ -597,61 +624,13 @@ impl Library {
                 }
             }
 
-            // 5. 清理所有被移除条目对应的按 UID 关联的非外键表（观影进度、分档案进度、片头片尾跳过区间）。
-            for uid in &deleted_uids {
-                let still_exists: i64 = tx
-                    .query_row(
-                        "SELECT COUNT(*) FROM media_item WHERE uid = ?1",
-                        params![uid],
-                        |r| r.get(0),
-                    )
-                    .db()?;
-                if still_exists == 0 {
-                    tx.execute(
-                        "DELETE FROM watch_progress WHERE item_uid = ?1",
-                        params![uid],
-                    )
-                    .db()?;
-                    tx.execute(
-                        "DELETE FROM profile_watch_progress WHERE media_uid = ?1",
-                        params![uid],
-                    )
-                    .db()?;
-                    tx.execute(
-                        "DELETE FROM intro_segment WHERE item_stable_id = ?1",
-                        params![uid],
-                    )
-                    .db()?;
-                }
-            }
-
-            // 6. 清理已无任何作品引用的孤立演职员与类型标签行。
-            for person_id in affected_person_ids {
-                let refs: i64 = tx
-                    .query_row(
-                        "SELECT COUNT(*) FROM media_credit WHERE person_id = ?1",
-                        params![person_id],
-                        |r| r.get(0),
-                    )
-                    .db()?;
-                if refs == 0 {
-                    tx.execute("DELETE FROM person WHERE id = ?1", params![person_id])
-                        .db()?;
-                }
-            }
-            for genre_id in affected_genre_ids {
-                let refs: i64 = tx
-                    .query_row(
-                        "SELECT COUNT(*) FROM media_genre WHERE genre_id = ?1",
-                        params![genre_id],
-                        |r| r.get(0),
-                    )
-                    .db()?;
-                if refs == 0 {
-                    tx.execute("DELETE FROM genre WHERE id = ?1", params![genre_id])
-                        .db()?;
-                }
-            }
+            // 5-6. 清理被移除条目对应的按 UID 关联表与孤立演职员/类型标签行。
+            finalize_purged_items_tx(
+                &tx,
+                &deleted_uids,
+                &affected_person_ids,
+                &affected_genre_ids,
+            )?;
 
             let mut sorted_ids: Vec<MediaItemId> =
                 deleted_item_ids.into_iter().map(MediaItemId).collect();
@@ -660,6 +639,63 @@ impl Library {
 
             tx.commit().db()?;
             Ok(report)
+        })
+        .await
+    }
+
+    /// 事务性地扫描并清理数据库内所有悬空文件记录、孤立影视条目（含电影/单集/空剧集/NSFW）、
+    /// 残留 FTS5 索引与无引用的演职员/类型/观影进度记录，并对多版本存活条目刷新画质徽章。
+    pub async fn purge_orphan_media(&self) -> Result<OrphanPurgeReport> {
+        self.write(purge_orphan_media_conn).await
+    }
+
+    /// 事务性地清空全部用户数据表（媒体源、影片、文件、轨道、FTS5、观影进度、片单、离线任务、
+    /// 演职员/类型、同步队列、设置与非 Owner 档案），同时完整保留 `_schema_migrations` 与默认
+    /// `owner` 档案，确保运行中的应用无需重启即可立即重新添加源与扫库。
+    pub async fn reset_all_data(&self) -> Result<()> {
+        self.write(|conn| {
+            let tx = conn.transaction().db()?;
+            tx.execute_batch(
+                "DELETE FROM media_item_file;
+                 DELETE FROM media_stream;
+                 DELETE FROM media_file;
+                 DELETE FROM collection_item;
+                 DELETE FROM collection;
+                 DELETE FROM enrich_candidate;
+                 DELETE FROM media_credit;
+                 DELETE FROM person;
+                 DELETE FROM media_genre;
+                 DELETE FROM genre;
+                 DELETE FROM offline_download;
+                 DELETE FROM search_index;
+                 DELETE FROM media_item;
+                 DELETE FROM source;
+                 DELETE FROM watch_progress;
+                 DELETE FROM profile_watch_progress;
+                 DELETE FROM intro_segment;
+                 DELETE FROM subtitle_translation_cache;
+                 DELETE FROM sync_outbox;
+                 DELETE FROM sync_field_state;
+                 DELETE FROM sync_cursor;
+                 DELETE FROM setting;
+                 DELETE FROM user_profile WHERE uid != 'owner';
+                 UPDATE user_profile
+                    SET name = 'Owner',
+                        avatar_color = '#FF6B1A',
+                        is_kids = 0,
+                        max_rating = NULL,
+                        pin_hash = NULL,
+                        updated_at = 0
+                  WHERE uid = 'owner';
+                 INSERT OR IGNORE INTO user_profile (
+                     uid, name, avatar_color, is_kids, max_rating, pin_hash, created_at, updated_at
+                 ) VALUES (
+                     'owner', 'Owner', '#FF6B1A', 0, NULL, NULL, 0, 0
+                 );",
+            )
+            .db()?;
+            tx.commit().db()?;
+            Ok(())
         })
         .await
     }
@@ -2505,6 +2541,259 @@ fn purge_media_item_tx(
     Ok(())
 }
 
+/// 清理已移除条目对应的非外键 UID 表（观影进度、分档案进度、片头片尾区间）以及失去全部引用的演职员/类型行。
+fn finalize_purged_items_tx(
+    tx: &rusqlite::Transaction<'_>,
+    deleted_uids: &HashSet<String>,
+    affected_person_ids: &HashSet<i64>,
+    affected_genre_ids: &HashSet<i64>,
+) -> Result<()> {
+    for uid in deleted_uids {
+        let still_exists: i64 = tx
+            .query_row(
+                "SELECT COUNT(*) FROM media_item WHERE uid = ?1",
+                params![uid],
+                |r| r.get(0),
+            )
+            .db()?;
+        if still_exists == 0 {
+            tx.execute(
+                "DELETE FROM watch_progress WHERE item_uid = ?1",
+                params![uid],
+            )
+            .db()?;
+            tx.execute(
+                "DELETE FROM profile_watch_progress WHERE media_uid = ?1",
+                params![uid],
+            )
+            .db()?;
+            tx.execute(
+                "DELETE FROM intro_segment WHERE item_stable_id = ?1",
+                params![uid],
+            )
+            .db()?;
+        }
+    }
+
+    for person_id in affected_person_ids {
+        let refs: i64 = tx
+            .query_row(
+                "SELECT COUNT(*) FROM media_credit WHERE person_id = ?1",
+                params![person_id],
+                |r| r.get(0),
+            )
+            .db()?;
+        if refs == 0 {
+            tx.execute("DELETE FROM person WHERE id = ?1", params![person_id])
+                .db()?;
+        }
+    }
+    for genre_id in affected_genre_ids {
+        let refs: i64 = tx
+            .query_row(
+                "SELECT COUNT(*) FROM media_genre WHERE genre_id = ?1",
+                params![genre_id],
+                |r| r.get(0),
+            )
+            .db()?;
+        if refs == 0 {
+            tx.execute("DELETE FROM genre WHERE id = ?1", params![genre_id])
+                .db()?;
+        }
+    }
+    Ok(())
+}
+
+/// 在给定连接上事务性执行孤立影视条目与悬空文件清理（供 `Library::open` 启动自愈与 `Library::purge_orphan_media` 复用）。
+pub(crate) fn purge_orphan_media_conn(
+    conn: &mut rusqlite::Connection,
+) -> Result<OrphanPurgeReport> {
+    let tx = conn.transaction().db()?;
+    let mut report = OrphanPurgeReport::default();
+    let mut items_with_removed_files: HashSet<i64> = HashSet::new();
+
+    // 1. 删除所属媒体源已不存在的悬空 media_file，并先记录受影响的影视条目以便刷新多版本画质徽章。
+    {
+        let mut stmt = tx
+            .prepare(
+                "SELECT DISTINCT mif.item_id
+                 FROM media_item_file mif
+                 INNER JOIN media_file mf ON mf.id = mif.file_id
+                 WHERE mf.source_id NOT IN (SELECT id FROM source)",
+            )
+            .db()?;
+        let rows = stmt.query_map([], |r| r.get::<_, i64>(0)).db()?;
+        for r in rows {
+            items_with_removed_files.insert(r.db()?);
+        }
+    }
+    tx.execute(
+        "DELETE FROM media_item_file
+         WHERE file_id IN (SELECT id FROM media_file WHERE source_id NOT IN (SELECT id FROM source))",
+        [],
+    )
+    .db()?;
+    tx.execute(
+        "DELETE FROM media_stream
+         WHERE file_id IN (SELECT id FROM media_file WHERE source_id NOT IN (SELECT id FROM source))",
+        [],
+    )
+    .db()?;
+    let removed_files = tx
+        .execute(
+            "DELETE FROM media_file WHERE source_id NOT IN (SELECT id FROM source)",
+            [],
+        )
+        .db()?;
+    report.removed_dangling_files = removed_files as u64;
+    // 顺带清理指向不存在 media_file 的孤立 media_stream。
+    tx.execute(
+        "DELETE FROM media_stream WHERE file_id NOT IN (SELECT id FROM media_file)",
+        [],
+    )
+    .db()?;
+
+    // 2. 删除指向不存在 file_id 或 item_id 的悬空 media_item_file 映射行。
+    {
+        let mut stmt = tx
+            .prepare(
+                "SELECT DISTINCT item_id
+                 FROM media_item_file
+                 WHERE file_id NOT IN (SELECT id FROM media_file)
+                   AND item_id IN (SELECT id FROM media_item)",
+            )
+            .db()?;
+        let rows = stmt.query_map([], |r| r.get::<_, i64>(0)).db()?;
+        for r in rows {
+            items_with_removed_files.insert(r.db()?);
+        }
+    }
+    let removed_links = tx
+        .execute(
+            "DELETE FROM media_item_file
+             WHERE file_id NOT IN (SELECT id FROM media_file)
+                OR item_id NOT IN (SELECT id FROM media_item)",
+            [],
+        )
+        .db()?;
+    report.removed_dangling_links = removed_links as u64;
+
+    // 3. 收集并彻底清理所有非 series 且零剩余关联文件的孤立 media_item，随后自底向上清理零子集零文件的 series。
+    let mut deleted_item_ids: HashSet<i64> = HashSet::new();
+    let mut deleted_uids: HashSet<String> = HashSet::new();
+    let mut affected_parents: HashSet<i64> = HashSet::new();
+    let mut affected_person_ids: HashSet<i64> = HashSet::new();
+    let mut affected_genre_ids: HashSet<i64> = HashSet::new();
+
+    let orphan_non_series: Vec<i64> = {
+        let mut stmt = tx
+            .prepare(
+                "SELECT mi.id
+                 FROM media_item mi
+                 WHERE mi.kind != 'series'
+                   AND NOT EXISTS (SELECT 1 FROM media_item_file mif WHERE mif.item_id = mi.id)
+                   AND NOT EXISTS (SELECT 1 FROM media_item child WHERE child.parent_id = mi.id)",
+            )
+            .db()?;
+        let rows = stmt.query_map([], |r| r.get::<_, i64>(0)).db()?;
+        let mut ids = Vec::new();
+        for r in rows {
+            ids.push(r.db()?);
+        }
+        ids
+    };
+    for item_id in orphan_non_series {
+        purge_media_item_tx(
+            &tx,
+            item_id,
+            &mut deleted_item_ids,
+            &mut deleted_uids,
+            &mut affected_parents,
+            &mut affected_person_ids,
+            &mut affected_genre_ids,
+            &mut report.removed_offline_paths,
+        )?;
+    }
+
+    // 自底向上迭代清理所有无剩余子集且无直接文件的 series 条目（支持多层嵌套）。
+    loop {
+        let empty_series: Vec<i64> = {
+            let mut stmt = tx
+                .prepare(
+                    "SELECT mi.id
+                     FROM media_item mi
+                     WHERE mi.kind = 'series'
+                       AND NOT EXISTS (SELECT 1 FROM media_item child WHERE child.parent_id = mi.id)
+                       AND NOT EXISTS (SELECT 1 FROM media_item_file mif WHERE mif.item_id = mi.id)",
+                )
+                .db()?;
+            let rows = stmt.query_map([], |r| r.get::<_, i64>(0)).db()?;
+            let mut ids = Vec::new();
+            for r in rows {
+                ids.push(r.db()?);
+            }
+            ids
+        };
+        if empty_series.is_empty() {
+            break;
+        }
+        for series_id in empty_series {
+            purge_media_item_tx(
+                &tx,
+                series_id,
+                &mut deleted_item_ids,
+                &mut deleted_uids,
+                &mut affected_parents,
+                &mut affected_person_ids,
+                &mut affected_genre_ids,
+                &mut report.removed_offline_paths,
+            )?;
+        }
+    }
+
+    // 4. 清理 FTS5 search_index 中指向已不存在 media_item 的幽灵检索行。
+    let removed_fts = tx
+        .execute(
+            "DELETE FROM search_index WHERE item_id NOT IN (SELECT id FROM media_item)",
+            [],
+        )
+        .db()?;
+    report.removed_dangling_fts = removed_fts as u64;
+
+    // 5. 复用统一逻辑清理非外键 UID 表（进度/分档案进度/跳过区间）与孤立演职员/类型标签。
+    finalize_purged_items_tx(
+        &tx,
+        &deleted_uids,
+        &affected_person_ids,
+        &affected_genre_ids,
+    )?;
+
+    // 6. 对因删除悬空文件而受影响但仍有其他来源文件存活的多版本条目刷新分辨率/HDR/编码徽章。
+    for item_id in items_with_removed_files {
+        if deleted_item_ids.contains(&item_id) {
+            continue;
+        }
+        let remaining_files: i64 = tx
+            .query_row(
+                "SELECT COUNT(*) FROM media_item_file WHERE item_id = ?1",
+                params![item_id],
+                |r| r.get(0),
+            )
+            .db()?;
+        if remaining_files > 0 {
+            refresh_surviving_item_badges_tx(&tx, item_id)?;
+            report.refreshed_items += 1;
+        }
+    }
+
+    let mut sorted_ids: Vec<MediaItemId> = deleted_item_ids.into_iter().map(MediaItemId).collect();
+    sorted_ids.sort_by_key(|m| m.0);
+    report.removed_item_ids = sorted_ids;
+
+    tx.commit().db()?;
+    Ok(report)
+}
+
 struct SurvivingFileBadgeRow {
     version_label: String,
     width: Option<i64>,
@@ -3743,5 +4032,549 @@ mod tests {
         assert!(lib.list_media(None, 20, 0).await.unwrap().is_empty());
 
         let _ = std::fs::remove_file(&db_path);
+    }
+
+    #[tokio::test]
+    async fn startup_open_auto_purges_legacy_orphans_while_preserving_intact_sources() {
+        let db_path = std::env::temp_dir().join(format!(
+            "fira_startup_orphan_purge_{}.sqlite",
+            uuid::Uuid::new_v4().simple()
+        ));
+        let _ = std::fs::remove_file(&db_path);
+
+        let intact_source_id;
+        let shared_movie_id;
+        {
+            let lib = Library::open(&db_path).expect("open initial db");
+            let deleted_source = lib
+                .add_source(SourceConfig {
+                    id: None,
+                    kind: SourceKind::Smb,
+                    name: "Old NAS".into(),
+                    addresses: vec!["smb://192.168.1.99/movies".into()],
+                    root_path: String::new(),
+                    credential_ref: None,
+                    options: BTreeMap::new(),
+                    enabled: true,
+                })
+                .await
+                .unwrap();
+            let deleted_nsfw_source = lib
+                .add_source(SourceConfig {
+                    id: None,
+                    kind: SourceKind::Local,
+                    name: "Old NSFW".into(),
+                    addresses: vec!["/old/nsfw".into()],
+                    root_path: String::new(),
+                    credential_ref: None,
+                    options: BTreeMap::from([(IS_NSFW_OPTION_KEY.to_string(), "true".to_string())]),
+                    enabled: true,
+                })
+                .await
+                .unwrap();
+            intact_source_id = lib
+                .add_source(SourceConfig {
+                    id: None,
+                    kind: SourceKind::Local,
+                    name: "Keep Local".into(),
+                    addresses: vec!["/keep/media".into()],
+                    root_path: String::new(),
+                    credential_ref: None,
+                    options: BTreeMap::new(),
+                    enabled: true,
+                })
+                .await
+                .unwrap();
+
+            // 1. Deleted NAS has: an exclusive movie, an exclusive series+episode, and a 4K HDR copy of a shared movie.
+            lib.ingest_scanned_videos(
+                deleted_source,
+                vec![
+                    ScannedVideo {
+                        path: fira_vfs::VfsPath::parse("Ghost.Movie.2022.mkv").unwrap(),
+                        size: 2048,
+                        mtime_ms: 100,
+                        parsed: fira_scanner::filename::parse_video_filename(
+                            "Ghost.Movie.2022.mkv",
+                            None,
+                        ),
+                        probe: None,
+                        nfo: None,
+                        series_nfo: None,
+                        sidecar_poster: None,
+                        sidecar_backdrop: None,
+                        sidecar_episode_thumb: None,
+                        external_subtitles: vec![],
+                    },
+                    ScannedVideo {
+                        path: fira_vfs::VfsPath::parse("GhostShow/GhostShow.S01E01.mkv").unwrap(),
+                        size: 2048,
+                        mtime_ms: 100,
+                        parsed: fira_scanner::filename::parse_video_filename(
+                            "GhostShow.S01E01.mkv",
+                            Some("GhostShow"),
+                        ),
+                        probe: None,
+                        nfo: None,
+                        series_nfo: None,
+                        sidecar_poster: None,
+                        sidecar_backdrop: None,
+                        sidecar_episode_thumb: None,
+                        external_subtitles: vec![],
+                    },
+                    ScannedVideo {
+                        path: fira_vfs::VfsPath::parse("Dune.2021.2160p.HDR10.HEVC.mkv").unwrap(),
+                        size: 9_000_000,
+                        mtime_ms: 100,
+                        parsed: fira_scanner::filename::parse_video_filename(
+                            "Dune.2021.2160p.HDR10.HEVC.mkv",
+                            None,
+                        ),
+                        probe: Some(VideoProbeInfo {
+                            container: "mkv".into(),
+                            duration_ms: 9_000_000,
+                            video_codec: Some("hevc".into()),
+                            width: Some(3840),
+                            height: Some(2160),
+                            hdr: HdrFormat::Hdr10,
+                            bitrate_bps: Some(40_000_000),
+                            streams: vec![],
+                            chapters: vec![],
+                        }),
+                        nfo: None,
+                        series_nfo: None,
+                        sidecar_poster: None,
+                        sidecar_backdrop: None,
+                        sidecar_episode_thumb: None,
+                        external_subtitles: vec![],
+                    },
+                ],
+            )
+            .await
+            .unwrap();
+
+            // 2. Deleted NSFW source has a private vault item.
+            lib.ingest_scanned_videos(
+                deleted_nsfw_source,
+                vec![ScannedVideo {
+                    path: fira_vfs::VfsPath::parse("ABC-123.mp4").unwrap(),
+                    size: 1024,
+                    mtime_ms: 100,
+                    parsed: fira_scanner::filename::parse_video_filename("ABC-123.mp4", None),
+                    probe: None,
+                    nfo: None,
+                    series_nfo: None,
+                    sidecar_poster: None,
+                    sidecar_backdrop: None,
+                    sidecar_episode_thumb: None,
+                    external_subtitles: vec![],
+                }],
+            )
+            .await
+            .unwrap();
+
+            // 3. Intact source has a 1080p copy of Dune AND its own movie Arrival.
+            lib.ingest_scanned_videos(
+                intact_source_id,
+                vec![
+                    ScannedVideo {
+                        path: fira_vfs::VfsPath::parse("Dune.2021.1080p.h264.mkv").unwrap(),
+                        size: 2_000_000,
+                        mtime_ms: 200,
+                        parsed: fira_scanner::filename::parse_video_filename(
+                            "Dune.2021.1080p.h264.mkv",
+                            None,
+                        ),
+                        probe: Some(VideoProbeInfo {
+                            container: "mkv".into(),
+                            duration_ms: 9_000_000,
+                            video_codec: Some("h264".into()),
+                            width: Some(1920),
+                            height: Some(1080),
+                            hdr: HdrFormat::Sdr,
+                            bitrate_bps: Some(8_000_000),
+                            streams: vec![],
+                            chapters: vec![],
+                        }),
+                        nfo: None,
+                        series_nfo: None,
+                        sidecar_poster: None,
+                        sidecar_backdrop: None,
+                        sidecar_episode_thumb: None,
+                        external_subtitles: vec![],
+                    },
+                    ScannedVideo {
+                        path: fira_vfs::VfsPath::parse("Arrival.2016.mkv").unwrap(),
+                        size: 2_000_000,
+                        mtime_ms: 200,
+                        parsed: fira_scanner::filename::parse_video_filename(
+                            "Arrival.2016.mkv",
+                            None,
+                        ),
+                        probe: None,
+                        nfo: None,
+                        series_nfo: None,
+                        sidecar_poster: None,
+                        sidecar_backdrop: None,
+                        sidecar_episode_thumb: None,
+                        external_subtitles: vec![],
+                    },
+                ],
+            )
+            .await
+            .unwrap();
+
+            let items = lib.list_media(None, 50, 0).await.unwrap();
+            let ghost_movie = items.iter().find(|m| m.title == "Ghost Movie").unwrap();
+            let dune = items.iter().find(|m| m.title == "Dune").unwrap();
+            shared_movie_id = dune.id;
+
+            // Attach watch_progress, credits, genres, collection, intro_segment, and enrich_candidate to Ghost Movie
+            lib.save_watch_progress(WatchProgress {
+                item_uid: ghost_movie.uid.0.clone(),
+                position_ms: 50_000,
+                duration_ms: 100_000,
+                is_watched: false,
+                play_count: 1,
+                last_played_at: 1000,
+                selected_audio_lang: None,
+                selected_sub_lang: None,
+                sub_offset_ms: 0,
+                audio_offset_ms: 0,
+            })
+            .await
+            .unwrap();
+            lib.upsert_item_credits(
+                ghost_movie.id,
+                vec![CreditInput {
+                    name: "Orphan Actor".into(),
+                    original_name: None,
+                    tmdb_id: None,
+                    biography: None,
+                    profile_image_path: None,
+                    role: CreditRole::Actor,
+                    character_name: None,
+                    position: 0,
+                }],
+            )
+            .await
+            .unwrap();
+            lib.upsert_item_genres(ghost_movie.id, vec!["OrphanGenre".into()])
+                .await
+                .unwrap();
+            let col = lib
+                .create_collection("Test Col".into(), String::new(), false, None)
+                .await
+                .unwrap();
+            lib.add_to_collection(col, ghost_movie.id).await.unwrap();
+
+            // Simulate pre-v0.3.1 bug: delete sources with PRAGMA foreign_keys = OFF, leaving dangling media_file & orphaned media_item + dangling FTS!
+            let raw = rusqlite::Connection::open(&db_path).unwrap();
+            raw.execute_batch(&format!(
+                "PRAGMA foreign_keys = OFF;
+                 DELETE FROM source WHERE id IN ({}, {});
+                 INSERT INTO search_index(item_id, title, keys) VALUES (999999, 'Phantom Ghost', 'phantom ghost');",
+                deleted_source.0, deleted_nsfw_source.0
+            ))
+            .unwrap();
+        }
+
+        // Re-opening Library::open MUST automatically heal 100% of legacy orphans!
+        let healed = Library::open(&db_path).expect("reopen triggers auto purge");
+
+        let remaining = healed.list_media(None, 50, 0).await.unwrap();
+        let titles: Vec<&str> = remaining.iter().map(|m| m.title.as_str()).collect();
+        assert_eq!(titles.len(), 2, "only Dune and Arrival should survive");
+        assert!(titles.contains(&"Dune"));
+        assert!(titles.contains(&"Arrival"));
+
+        // Ghost movie, GhostShow series+episode, NSFW item, and Phantom FTS are 100% gone
+        assert!(healed.search_media("Ghost", 10).await.unwrap().is_empty());
+        assert!(healed.search_media("Phantom", 10).await.unwrap().is_empty());
+        assert!(healed.search_media("ABC-123", 10).await.unwrap().is_empty());
+        assert!(healed
+            .list_nsfw_media(NsfwLibraryFilter::default())
+            .await
+            .unwrap()
+            .is_empty());
+        assert!(healed
+            .find_person_by_name("Orphan Actor")
+            .await
+            .unwrap()
+            .is_none());
+        assert!(healed.list_genres().await.unwrap().is_empty());
+
+        // Surviving multi-file Dune had its badge refreshed from 4K HDR10 -> 1080p SDR (no HDR badge)
+        let dune_detail = healed.get_media_detail(shared_movie_id).await.unwrap();
+        assert_eq!(
+            dune_detail.summary.resolution_badge.as_deref(),
+            Some("1080p")
+        );
+        assert_eq!(dune_detail.summary.hdr_badge, None);
+        assert_eq!(dune_detail.summary.video_codec.as_deref(), Some("h264"));
+
+        // Intact source still present
+        let sources = healed.list_sources().await.unwrap();
+        assert_eq!(sources.len(), 1);
+        assert_eq!(sources[0].config.id, Some(intact_source_id));
+
+        let _ = std::fs::remove_file(&db_path);
+        let _ = std::fs::remove_file(db_path.with_extension("sqlite-wal"));
+        let _ = std::fs::remove_file(db_path.with_extension("sqlite-shm"));
+    }
+
+    #[tokio::test]
+    async fn delete_source_cleans_every_source_kind_with_foreign_keys_enabled() {
+        let db_path = std::env::temp_dir().join(format!(
+            "fira_all_kinds_delete_{}.sqlite",
+            uuid::Uuid::new_v4().simple()
+        ));
+        let _ = std::fs::remove_file(&db_path);
+        let lib = Library::open(&db_path).expect("open db");
+
+        // Verify PRAGMA foreign_keys = ON on both writer and reader connections
+        let writer_fk: i64 = lib
+            .write(|c| c.query_row("PRAGMA foreign_keys;", [], |r| r.get(0)).db())
+            .await
+            .unwrap();
+        let reader_fk: i64 = lib
+            .read(|c| c.query_row("PRAGMA foreign_keys;", [], |r| r.get(0)).db())
+            .await
+            .unwrap();
+        assert_eq!(writer_fk, 1);
+        assert_eq!(reader_fk, 1);
+
+        let all_kinds = [
+            (SourceKind::Local, false),
+            (SourceKind::Smb, false),
+            (SourceKind::WebDav, false),
+            (SourceKind::Nfs, false),
+            (SourceKind::Sftp, false),
+            (SourceKind::OpenList, false),
+            (SourceKind::Dlna, false),
+            (SourceKind::Jellyfin, false),
+            (SourceKind::Emby, false),
+            (SourceKind::Plex, false),
+            (SourceKind::Local, true), // NSFW source
+        ];
+
+        for (idx, (kind, is_nsfw)) in all_kinds.into_iter().enumerate() {
+            let mut options = BTreeMap::new();
+            if is_nsfw {
+                options.insert(IS_NSFW_OPTION_KEY.to_string(), "true".to_string());
+            }
+            let sid = lib
+                .add_source(SourceConfig {
+                    id: None,
+                    kind,
+                    name: format!("src-{idx}-{}", kind.as_str()),
+                    addresses: vec![format!("http://example.invalid/{idx}")],
+                    root_path: String::new(),
+                    credential_ref: None,
+                    options,
+                    enabled: true,
+                })
+                .await
+                .unwrap();
+
+            if matches!(
+                kind,
+                SourceKind::Jellyfin | SourceKind::Emby | SourceKind::Plex
+            ) {
+                lib.ingest_server_entries(
+                    sid,
+                    vec![ServerMediaEntry {
+                        uid: format!("srv:{idx}:movie"),
+                        kind: MediaKind::Movie,
+                        parent_uid: None,
+                        parent_title: None,
+                        parent_year: None,
+                        season_no: None,
+                        episode_no: None,
+                        title: format!("Server Movie {idx}"),
+                        original_title: None,
+                        year: Some(2024),
+                        overview: None,
+                        rating: None,
+                        duration_ms: 1000,
+                        poster_path: None,
+                        backdrop_path: None,
+                        resolution_badge: None,
+                        hdr_badge: None,
+                        video_codec: None,
+                        external_id: format!("ext-{idx}"),
+                        container: "mkv".into(),
+                        size_bytes: 1000,
+                        streams: vec![],
+                        played: None,
+                        playback_position_ms: None,
+                        last_played_at_ms: None,
+                        is_favorite: None,
+                    }],
+                )
+                .await
+                .unwrap();
+            } else {
+                let filename = format!("KindMovie{idx}.2024.mkv");
+                lib.ingest_scanned_videos(
+                    sid,
+                    vec![ScannedVideo {
+                        path: fira_vfs::VfsPath::parse(&filename).unwrap(),
+                        size: 1000,
+                        mtime_ms: 100,
+                        parsed: fira_scanner::filename::parse_video_filename(&filename, None),
+                        probe: None,
+                        nfo: None,
+                        series_nfo: None,
+                        sidecar_poster: None,
+                        sidecar_backdrop: None,
+                        sidecar_episode_thumb: None,
+                        external_subtitles: vec![],
+                    }],
+                )
+                .await
+                .unwrap();
+            }
+
+            let report = lib.delete_source_and_report(sid).await.unwrap();
+            assert!(report.source_deleted, "failed deleting {:?}", kind);
+            assert_eq!(
+                report.removed_files, 1,
+                "failed removing file for {:?}",
+                kind
+            );
+            assert_eq!(
+                report.removed_item_ids.len(),
+                1,
+                "failed removing item for {:?}",
+                kind
+            );
+        }
+
+        assert!(lib.list_sources().await.unwrap().is_empty());
+        assert!(lib.list_media(None, 50, 0).await.unwrap().is_empty());
+        assert!(lib
+            .list_nsfw_media(NsfwLibraryFilter::default())
+            .await
+            .unwrap()
+            .is_empty());
+
+        let _ = std::fs::remove_file(&db_path);
+        let _ = std::fs::remove_file(db_path.with_extension("sqlite-wal"));
+        let _ = std::fs::remove_file(db_path.with_extension("sqlite-shm"));
+    }
+
+    #[tokio::test]
+    async fn reset_all_data_wipes_user_tables_and_keeps_schema_and_owner_profile() {
+        let db_path = std::env::temp_dir().join(format!(
+            "fira_reset_all_{}.sqlite",
+            uuid::Uuid::new_v4().simple()
+        ));
+        let _ = std::fs::remove_file(&db_path);
+        let lib = Library::open(&db_path).expect("open db");
+
+        let sid = lib
+            .add_source(SourceConfig {
+                id: None,
+                kind: SourceKind::Local,
+                name: "Local".into(),
+                addresses: vec!["/movies".into()],
+                root_path: String::new(),
+                credential_ref: None,
+                options: BTreeMap::new(),
+                enabled: true,
+            })
+            .await
+            .unwrap();
+        lib.ingest_scanned_videos(
+            sid,
+            vec![ScannedVideo {
+                path: fira_vfs::VfsPath::parse("ResetTest.2024.mkv").unwrap(),
+                size: 1234,
+                mtime_ms: 100,
+                parsed: fira_scanner::filename::parse_video_filename("ResetTest.2024.mkv", None),
+                probe: None,
+                nfo: None,
+                series_nfo: None,
+                sidecar_poster: None,
+                sidecar_backdrop: None,
+                sidecar_episode_thumb: None,
+                external_subtitles: vec![],
+            }],
+        )
+        .await
+        .unwrap();
+        lib.set_setting("ui.custom".into(), "42".into())
+            .await
+            .unwrap();
+        lib.create_collection("Favs".into(), String::new(), false, None)
+            .await
+            .unwrap();
+
+        lib.reset_all_data().await.expect("reset_all_data");
+
+        assert!(lib.list_sources().await.unwrap().is_empty());
+        assert!(lib.list_media(None, 50, 0).await.unwrap().is_empty());
+        assert!(lib.search_media("ResetTest", 10).await.unwrap().is_empty());
+        assert!(lib.list_collections().await.unwrap().is_empty());
+        assert_eq!(lib.get_setting("ui.custom".into()).await.unwrap(), None);
+
+        // Schema migrations and default owner profile remain intact
+        let (migration_count, owner_count): (i64, i64) = lib
+            .read(|c| {
+                let m = c
+                    .query_row("SELECT COUNT(*) FROM _schema_migrations", [], |r| r.get(0))
+                    .db()?;
+                let o = c
+                    .query_row(
+                        "SELECT COUNT(*) FROM user_profile WHERE uid = 'owner'",
+                        [],
+                        |r| r.get(0),
+                    )
+                    .db()?;
+                Ok((m, o))
+            })
+            .await
+            .unwrap();
+        assert!(migration_count >= 11);
+        assert_eq!(owner_count, 1);
+
+        // Immediate fresh add_source + ingest works without reopening
+        let fresh_sid = lib
+            .add_source(SourceConfig {
+                id: None,
+                kind: SourceKind::Local,
+                name: "Fresh".into(),
+                addresses: vec!["/fresh".into()],
+                root_path: String::new(),
+                credential_ref: None,
+                options: BTreeMap::new(),
+                enabled: true,
+            })
+            .await
+            .unwrap();
+        lib.ingest_scanned_videos(
+            fresh_sid,
+            vec![ScannedVideo {
+                path: fira_vfs::VfsPath::parse("FreshStart.2025.mkv").unwrap(),
+                size: 999,
+                mtime_ms: 200,
+                parsed: fira_scanner::filename::parse_video_filename("FreshStart.2025.mkv", None),
+                probe: None,
+                nfo: None,
+                series_nfo: None,
+                sidecar_poster: None,
+                sidecar_backdrop: None,
+                sidecar_episode_thumb: None,
+                external_subtitles: vec![],
+            }],
+        )
+        .await
+        .unwrap();
+        assert_eq!(lib.list_media(None, 10, 0).await.unwrap().len(), 1);
+
+        let _ = std::fs::remove_file(&db_path);
+        let _ = std::fs::remove_file(db_path.with_extension("sqlite-wal"));
+        let _ = std::fs::remove_file(db_path.with_extension("sqlite-shm"));
     }
 }

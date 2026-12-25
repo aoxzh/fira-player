@@ -2047,12 +2047,12 @@ pub fn get_setting(key: String) -> std::result::Result<Option<String>, String> {
         .map_err(|e| e.to_string())
 }
 
-/// 写入应用设置。
+/// 写入应用设置（同时支持内部维护命令路由）。
 #[frb]
 pub fn set_setting(key: String, value: String) -> std::result::Result<(), String> {
     let st = state().map_err(|e| e.to_string())?;
     st.runtime
-        .block_on(st.core.library().set_setting(key, value))
+        .block_on(st.core.set_setting(key, value))
         .map_err(|e| e.to_string())
 }
 
