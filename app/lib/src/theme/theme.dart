@@ -72,6 +72,15 @@ ThemeData _buildTheme({
   final snackBorder = isDark
       ? Colors.white.withValues(alpha: isOled ? 0.16 : 0.12)
       : colors.hairlineBorder;
+  final popupBg = isOled
+      ? Color.alphaBlend(
+          Colors.white.withValues(alpha: 0.03),
+          colors.surfaceElevated,
+        )
+      : colors.surfaceElevated;
+  final popupBorder = isDark
+      ? Colors.white.withValues(alpha: isOled ? 0.16 : 0.12)
+      : colors.hairlineBorder;
   final tooltipBg = isOled
       ? const Color(0xF514141C)
       : isDark
@@ -206,10 +215,10 @@ ThemeData _buildTheme({
       ),
     ),
     dialogTheme: DialogThemeData(
-      backgroundColor: colors.surfaceElevated,
+      backgroundColor: popupBg,
       surfaceTintColor: Colors.transparent,
-      elevation: isDark ? 12 : 8,
-      shadowColor: colors.glassShadow,
+      elevation: isDark ? 14 : 8,
+      shadowColor: colors.glassShadow.withValues(alpha: isDark ? 0.55 : 0.20),
       titleTextStyle: cinemaText.titleLarge?.copyWith(color: onSurface),
       contentTextStyle: cinemaText.bodyMedium?.copyWith(
         color: colors.onSurfaceVariant,
@@ -217,19 +226,36 @@ ThemeData _buildTheme({
       ),
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(FiraRadius.card),
-        side: BorderSide(color: colors.hairlineBorder, width: 1),
+        side: BorderSide(color: popupBorder, width: 1),
       ),
     ),
     popupMenuTheme: PopupMenuThemeData(
-      color: colors.surfaceElevated,
+      color: popupBg,
       surfaceTintColor: Colors.transparent,
-      elevation: isDark ? 10 : 6,
-      shadowColor: colors.glassShadow,
-      menuPadding: const EdgeInsets.symmetric(vertical: 6),
-      textStyle: cinemaText.bodyMedium?.copyWith(color: onSurface),
+      elevation: isDark ? 14 : 8,
+      shadowColor: colors.glassShadow.withValues(alpha: isDark ? 0.60 : 0.22),
+      menuPadding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
+      iconColor: colors.onSurfaceVariant,
+      iconSize: 18,
+      enableFeedback: true,
+      labelTextStyle: WidgetStateProperty.resolveWith((states) {
+        final disabled = states.contains(WidgetState.disabled);
+        return cinemaText.bodyMedium?.copyWith(
+          fontSize: 13.5,
+          fontWeight: FontWeight.w500,
+          color: disabled
+              ? colors.onSurfaceVariant.withValues(alpha: 0.45)
+              : onSurface,
+        );
+      }),
+      textStyle: cinemaText.bodyMedium?.copyWith(
+        fontSize: 13.5,
+        fontWeight: FontWeight.w500,
+        color: onSurface,
+      ),
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(FiraRadius.md),
-        side: BorderSide(color: colors.hairlineBorder, width: 1),
+        side: BorderSide(color: popupBorder, width: 1),
       ),
     ),
     snackBarTheme: SnackBarThemeData(

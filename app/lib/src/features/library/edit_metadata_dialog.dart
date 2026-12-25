@@ -1,4 +1,4 @@
-// Flame Cinema inline "Edit Metadata / 编辑元数据" modal dialog.
+// Flame Cinema inline "Edit Metadata / 编辑元数据" adaptive modal dialog.
 // Allows editing title, original title, year, rating (0.0-10.0), overview,
 // and external IDs (TMDB, IMDb, Bangumi) with explicit clear toggles.
 
@@ -9,6 +9,7 @@ import '../../bridge/fira_core_service.dart';
 import '../../bridge/fira_library_bridge_ext.dart';
 import '../../l10n/generated/app_localizations.dart';
 import '../../theme/theme.dart';
+import '../../widgets/fira_adaptive_sheet.dart';
 
 /// Opens the inline Edit Metadata modal for [item].
 /// Returns `true` when changes were saved, or `null`/`false` if dismissed.
@@ -16,13 +17,13 @@ Future<bool?> showEditMetadataDialog(
   BuildContext context, {
   required FiraMediaItem item,
 }) {
-  return showDialog<bool>(
+  return showFiraAdaptiveDialog<bool>(
     context: context,
     builder: (_) => EditMetadataDialog(item: item),
   );
 }
 
-/// Clean Flame Cinema dark modal for manually overriding media item metadata
+/// Clean Flame Cinema modal for manually overriding media item metadata
 /// and external IDs via `FiraCoreService.applyManualMetadataOverride`.
 class EditMetadataDialog extends ConsumerStatefulWidget {
   const EditMetadataDialog({super.key, required this.item});
@@ -213,8 +214,6 @@ class _EditMetadataDialogState extends ConsumerState<EditMetadataDialog> {
             decoration: InputDecoration(
               labelText: label,
               hintText: cleared ? l10n.editMetaWillBeCleared : hint,
-              isDense: true,
-              border: const OutlineInputBorder(),
             ),
           ),
         ),
@@ -222,7 +221,7 @@ class _EditMetadataDialogState extends ConsumerState<EditMetadataDialog> {
         FilterChip(
           key: clearKey,
           selected: cleared,
-          selectedColor: colors.danger.withValues(alpha: 0.20),
+          selectedColor: colors.danger.withValues(alpha: 0.16),
           checkmarkColor: colors.danger,
           label: Text(l10n.commonClear),
           onSelected: _saving ? null : onClearToggled,
@@ -238,284 +237,206 @@ class _EditMetadataDialogState extends ConsumerState<EditMetadataDialog> {
     final textTheme = Theme.of(context).textTheme;
     final size = MediaQuery.sizeOf(context);
     final compact = size.width < 520;
-    final maxHeight = (size.height * 0.86).clamp(360.0, 740.0);
+    final maxHeight = (size.height * 0.86).clamp(360.0, 760.0);
 
-    return Dialog(
-      insetPadding: EdgeInsets.symmetric(
-        horizontal: compact ? FiraSpacing.md : FiraSpacing.xl,
-        vertical: FiraSpacing.lg,
+    return FiraAdaptiveDialog(
+      maxWidth: 560,
+      maxHeight: maxHeight,
+      titleText: l10n.mediaActionEditMetadata,
+      subtitle: widget.item.title,
+      leading: Icon(
+        Icons.edit_note_rounded,
+        size: 20,
+        color: colors.onSurfaceVariant,
       ),
-      backgroundColor: colors.surfaceElevated,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(FiraRadius.xl),
-        side: BorderSide(color: colors.outline),
-      ),
-      child: ConstrainedBox(
-        constraints: BoxConstraints(maxWidth: 560, maxHeight: maxHeight),
-        child: Padding(
-          padding: EdgeInsets.all(compact ? FiraSpacing.md : FiraSpacing.lg),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                children: [
-                  Icon(Icons.edit_note_rounded, color: colors.accent),
-                  const SizedBox(width: FiraSpacing.sm),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          l10n.mediaActionEditMetadata,
-                          style: textTheme.titleLarge?.copyWith(
-                            fontWeight: FontWeight.w700,
-                          ),
-                        ),
-                        Text(
-                          widget.item.title,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: textTheme.bodySmall?.copyWith(
-                            color: colors.onSurfaceVariant,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  IconButton(
-                    tooltip: l10n.connectClose,
-                    onPressed: _saving
-                        ? null
-                        : () => Navigator.of(context).maybePop(false),
-                    icon: const Icon(Icons.close_rounded),
-                  ),
-                ],
+      onClose: _saving ? null : () => Navigator.of(context).maybePop(false),
+      closeTooltip: l10n.connectClose,
+      content: SingleChildScrollView(
+        padding: EdgeInsets.all(compact ? FiraSpacing.md : FiraSpacing.lg),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            if (_errorMessage != null) ...[
+              FiraSurfaceCard(
+                key: const Key('edit_meta_error_banner'),
+                isError: true,
+                padding: const EdgeInsets.symmetric(
+                  horizontal: FiraSpacing.md,
+                  vertical: FiraSpacing.sm,
+                ),
+                child: Text(
+                  _errorMessage!,
+                  style: textTheme.bodySmall?.copyWith(color: colors.danger),
+                ),
               ),
-              if (_errorMessage != null) ...[
-                const SizedBox(height: FiraSpacing.sm),
-                Container(
-                  key: const Key('edit_meta_error_banner'),
-                  width: double.infinity,
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: FiraSpacing.md,
-                    vertical: FiraSpacing.sm,
-                  ),
-                  decoration: BoxDecoration(
-                    color: colors.danger.withValues(alpha: 0.12),
-                    borderRadius: BorderRadius.circular(FiraRadius.sm),
-                    border: Border.all(
-                      color: colors.danger.withValues(alpha: 0.35),
+              const SizedBox(height: FiraSpacing.md),
+            ],
+            TextField(
+              key: const Key('edit_meta_title_field'),
+              controller: _titleCtrl,
+              enabled: !_saving,
+              decoration: InputDecoration(labelText: l10n.librarySortTitle),
+            ),
+            const SizedBox(height: FiraSpacing.md),
+            TextField(
+              key: const Key('edit_meta_original_title_field'),
+              controller: _originalTitleCtrl,
+              enabled: !_saving,
+              decoration: InputDecoration(labelText: l10n.editMetaOriginalTitle),
+            ),
+            const SizedBox(height: FiraSpacing.md),
+            Row(
+              children: [
+                Expanded(
+                  child: TextField(
+                    key: const Key('edit_meta_year_field'),
+                    controller: _yearCtrl,
+                    enabled: !_saving,
+                    keyboardType: TextInputType.number,
+                    decoration: InputDecoration(
+                      labelText: l10n.libraryYear,
+                      hintText: '2024',
                     ),
                   ),
-                  child: Text(
-                    _errorMessage!,
-                    style: textTheme.bodySmall?.copyWith(color: colors.danger),
+                ),
+                SizedBox(width: compact ? FiraSpacing.sm : FiraSpacing.md),
+                Expanded(
+                  child: TextField(
+                    key: const Key('edit_meta_rating_field'),
+                    controller: _ratingCtrl,
+                    enabled: !_saving,
+                    keyboardType: const TextInputType.numberWithOptions(
+                      decimal: true,
+                    ),
+                    decoration: InputDecoration(
+                      labelText: l10n.editMetaRatingLabel,
+                      hintText: '8.5',
+                    ),
                   ),
                 ),
               ],
-              const SizedBox(height: FiraSpacing.md),
-              Flexible(
-                child: SingleChildScrollView(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      TextField(
-                        key: const Key('edit_meta_title_field'),
-                        controller: _titleCtrl,
-                        enabled: !_saving,
-                        decoration: InputDecoration(
-                          labelText: l10n.librarySortTitle,
-                          isDense: true,
-                          border: const OutlineInputBorder(),
-                        ),
-                      ),
-                      const SizedBox(height: FiraSpacing.md),
-                      TextField(
-                        key: const Key('edit_meta_original_title_field'),
-                        controller: _originalTitleCtrl,
-                        enabled: !_saving,
-                        decoration: InputDecoration(
-                          labelText: l10n.editMetaOriginalTitle,
-                          isDense: true,
-                          border: const OutlineInputBorder(),
-                        ),
-                      ),
-                      const SizedBox(height: FiraSpacing.md),
-                      Row(
-                        children: [
-                          Expanded(
-                            child: TextField(
-                              key: const Key('edit_meta_year_field'),
-                              controller: _yearCtrl,
-                              enabled: !_saving,
-                              keyboardType: TextInputType.number,
-                              decoration: InputDecoration(
-                                labelText: l10n.libraryYear,
-                                hintText: '2024',
-                                isDense: true,
-                                border: const OutlineInputBorder(),
-                              ),
-                            ),
-                          ),
-                          const SizedBox(width: FiraSpacing.md),
-                          Expanded(
-                            child: TextField(
-                              key: const Key('edit_meta_rating_field'),
-                              controller: _ratingCtrl,
-                              enabled: !_saving,
-                              keyboardType:
-                                  const TextInputType.numberWithOptions(
-                                    decimal: true,
-                                  ),
-                              decoration: InputDecoration(
-                                labelText: l10n.editMetaRatingLabel,
-                                hintText: '8.5',
-                                isDense: true,
-                                border: const OutlineInputBorder(),
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: FiraSpacing.md),
-                      TextField(
-                        key: const Key('edit_meta_overview_field'),
-                        controller: _overviewCtrl,
-                        enabled: !_saving,
-                        minLines: 3,
-                        maxLines: 5,
-                        decoration: InputDecoration(
-                          labelText: l10n.mediaDetailOverview,
-                          alignLabelWithHint: true,
-                          border: const OutlineInputBorder(),
-                        ),
-                      ),
-                      const SizedBox(height: FiraSpacing.lg),
-                      Text(
-                        l10n.editMetaExternalIds,
-                        style: textTheme.titleSmall?.copyWith(
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
-                      const SizedBox(height: FiraSpacing.xs),
-                      Text(
-                        l10n.editMetaExternalIdsHint,
-                        style: textTheme.bodySmall?.copyWith(
-                          color: colors.onSurfaceVariant,
-                        ),
-                      ),
-                      const SizedBox(height: FiraSpacing.sm),
-                      _buildExternalIdRow(
-                        context: context,
-                        fieldKey: const Key('edit_meta_tmdb_field'),
-                        clearKey: const Key('edit_meta_clear_tmdb'),
-                        controller: _tmdbCtrl,
-                        label: 'TMDB ID',
-                        hint: 'e.g. 27205',
-                        cleared: _clearTmdb,
-                        numeric: true,
-                        onChanged: (v) {
-                          final trimmed = v.trim();
-                          setState(() {
-                            if (trimmed.isNotEmpty) {
-                              _tmdbHadText = true;
-                              _clearTmdb = false;
-                            } else if (_tmdbHadText) {
-                              _clearTmdb = true;
-                            }
-                          });
-                        },
-                        onClearToggled: (v) => setState(() {
-                          _clearTmdb = v;
-                          if (v) _tmdbCtrl.clear();
-                        }),
-                      ),
-                      const SizedBox(height: FiraSpacing.sm),
-                      _buildExternalIdRow(
-                        context: context,
-                        fieldKey: const Key('edit_meta_imdb_field'),
-                        clearKey: const Key('edit_meta_clear_imdb'),
-                        controller: _imdbCtrl,
-                        label: 'IMDb ID',
-                        hint: 'e.g. tt1375666',
-                        cleared: _clearImdb,
-                        numeric: false,
-                        onChanged: (v) {
-                          final trimmed = v.trim();
-                          setState(() {
-                            if (trimmed.isNotEmpty) {
-                              _imdbHadText = true;
-                              _clearImdb = false;
-                            } else if (_imdbHadText) {
-                              _clearImdb = true;
-                            }
-                          });
-                        },
-                        onClearToggled: (v) => setState(() {
-                          _clearImdb = v;
-                          if (v) _imdbCtrl.clear();
-                        }),
-                      ),
-                      const SizedBox(height: FiraSpacing.sm),
-                      _buildExternalIdRow(
-                        context: context,
-                        fieldKey: const Key('edit_meta_bangumi_field'),
-                        clearKey: const Key('edit_meta_clear_bangumi'),
-                        controller: _bangumiCtrl,
-                        label: 'Bangumi ID',
-                        hint: 'e.g. 400602',
-                        cleared: _clearBangumi,
-                        numeric: true,
-                        onChanged: (v) {
-                          final trimmed = v.trim();
-                          setState(() {
-                            if (trimmed.isNotEmpty) {
-                              _bangumiHadText = true;
-                              _clearBangumi = false;
-                            } else if (_bangumiHadText) {
-                              _clearBangumi = true;
-                            }
-                          });
-                        },
-                        onClearToggled: (v) => setState(() {
-                          _clearBangumi = v;
-                          if (v) _bangumiCtrl.clear();
-                        }),
-                      ),
-                    ],
-                  ),
-                ),
+            ),
+            const SizedBox(height: FiraSpacing.md),
+            TextField(
+              key: const Key('edit_meta_overview_field'),
+              controller: _overviewCtrl,
+              enabled: !_saving,
+              minLines: 3,
+              maxLines: 5,
+              decoration: InputDecoration(
+                labelText: l10n.mediaDetailOverview,
+                alignLabelWithHint: true,
               ),
-              const SizedBox(height: FiraSpacing.lg),
-              Row(
-                mainAxisAlignment: MainAxisAlignment.end,
-                children: [
-                  TextButton(
-                    key: const Key('edit_meta_cancel_btn'),
-                    onPressed: _saving
-                        ? null
-                        : () => Navigator.of(context).maybePop(false),
-                    child: Text(l10n.connectCancel),
-                  ),
-                  const SizedBox(width: FiraSpacing.sm),
-                  FilledButton.icon(
-                    key: const Key('edit_meta_save_btn'),
-                    onPressed: _saving ? null : _save,
-                    icon: _saving
-                        ? const SizedBox.square(
-                            dimension: 16,
-                            child: CircularProgressIndicator(strokeWidth: 2),
-                          )
-                        : const Icon(Icons.save_rounded, size: 18),
-                    label: Text(l10n.editMetaSaveChanges),
-                  ),
-                ],
+            ),
+            const SizedBox(height: FiraSpacing.lg),
+            FiraSectionHeader(title: l10n.editMetaExternalIds),
+            const SizedBox(height: FiraSpacing.xs),
+            Text(
+              l10n.editMetaExternalIdsHint,
+              style: textTheme.bodySmall?.copyWith(
+                color: colors.onSurfaceVariant,
               ),
-            ],
-          ),
+            ),
+            const SizedBox(height: FiraSpacing.md),
+            _buildExternalIdRow(
+              context: context,
+              fieldKey: const Key('edit_meta_tmdb_field'),
+              clearKey: const Key('edit_meta_clear_tmdb'),
+              controller: _tmdbCtrl,
+              label: 'TMDB ID',
+              hint: 'e.g. 27205',
+              cleared: _clearTmdb,
+              numeric: true,
+              onChanged: (v) {
+                final trimmed = v.trim();
+                setState(() {
+                  if (trimmed.isNotEmpty) {
+                    _tmdbHadText = true;
+                    _clearTmdb = false;
+                  } else if (_tmdbHadText) {
+                    _clearTmdb = true;
+                  }
+                });
+              },
+              onClearToggled: (v) => setState(() {
+                _clearTmdb = v;
+                if (v) _tmdbCtrl.clear();
+              }),
+            ),
+            const SizedBox(height: FiraSpacing.sm + 2),
+            _buildExternalIdRow(
+              context: context,
+              fieldKey: const Key('edit_meta_imdb_field'),
+              clearKey: const Key('edit_meta_clear_imdb'),
+              controller: _imdbCtrl,
+              label: 'IMDb ID',
+              hint: 'e.g. tt1375666',
+              cleared: _clearImdb,
+              numeric: false,
+              onChanged: (v) {
+                final trimmed = v.trim();
+                setState(() {
+                  if (trimmed.isNotEmpty) {
+                    _imdbHadText = true;
+                    _clearImdb = false;
+                  } else if (_imdbHadText) {
+                    _clearImdb = true;
+                  }
+                });
+              },
+              onClearToggled: (v) => setState(() {
+                _clearImdb = v;
+                if (v) _imdbCtrl.clear();
+              }),
+            ),
+            const SizedBox(height: FiraSpacing.sm + 2),
+            _buildExternalIdRow(
+              context: context,
+              fieldKey: const Key('edit_meta_bangumi_field'),
+              clearKey: const Key('edit_meta_clear_bangumi'),
+              controller: _bangumiCtrl,
+              label: 'Bangumi ID',
+              hint: 'e.g. 400602',
+              cleared: _clearBangumi,
+              numeric: true,
+              onChanged: (v) {
+                final trimmed = v.trim();
+                setState(() {
+                  if (trimmed.isNotEmpty) {
+                    _bangumiHadText = true;
+                    _clearBangumi = false;
+                  } else if (_bangumiHadText) {
+                    _clearBangumi = true;
+                  }
+                });
+              },
+              onClearToggled: (v) => setState(() {
+                _clearBangumi = v;
+                if (v) _bangumiCtrl.clear();
+              }),
+            ),
+          ],
         ),
       ),
+      actions: [
+        TextButton(
+          key: const Key('edit_meta_cancel_btn'),
+          onPressed: _saving ? null : () => Navigator.of(context).maybePop(false),
+          child: Text(l10n.connectCancel),
+        ),
+        FilledButton.icon(
+          key: const Key('edit_meta_save_btn'),
+          onPressed: _saving ? null : _save,
+          icon: _saving
+              ? const SizedBox.square(
+                  dimension: 15,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                )
+              : const Icon(Icons.save_rounded, size: 17),
+          label: Text(l10n.editMetaSaveChanges),
+        ),
+      ],
     );
   }
 }

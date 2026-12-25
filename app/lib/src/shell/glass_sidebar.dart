@@ -1,8 +1,8 @@
 // 2026 iPadOS 26 / macOS Tahoe 悬浮玻璃侧栏 + Android 16 中屏折叠屏玻璃导航轨：
 // - FiraGlassSidebar（>= 840dp）：内嵌式悬浮玻璃面板（10dp 悬空边距 + 20dp 外圆角 + 同心子项圆角），
-//   支持 212dp / 68dp 弹簧折叠切换与底部低噪工具栏；
+//   结构化双分区布局（Primary Navigation + Manage & Tools），支持 212dp / 68dp 弹簧折叠且短窗口平滑滚动不溢出；
 // - FiraMediumGlassRail（600–839dp）：72dp 纤细悬浮玻璃导航轨，竖向可滚动永不溢出短折叠屏，
-//   内置快捷工具菜单提供 Downloads / Plugins / Open URL 入口。
+//   底部工具区对齐一致，内置 Liquid-Glass 风格工具弹窗菜单。
 
 import 'package:material_ui/material_ui.dart';
 
@@ -136,188 +136,236 @@ class FiraGlassSidebar extends StatelessWidget {
                 return Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    // 极简品牌标识 + 折叠开关
-                    Padding(
-                      padding: EdgeInsets.fromLTRB(
-                        showCompact ? FiraSpacing.xs : FiraSpacing.md + 2,
-                        FiraSpacing.md + 2,
-                        showCompact ? FiraSpacing.xs : FiraSpacing.xs + 2,
-                        FiraSpacing.md,
-                      ),
-                      child: Row(
-                        mainAxisAlignment: showCompact
-                            ? MainAxisAlignment.center
-                            : MainAxisAlignment.start,
-                        children: [
-                          const FiraBrandMark(size: 30),
-                          if (!showCompact) ...[
-                            const SizedBox(width: FiraSpacing.sm + 2),
-                            Expanded(
-                              child: Text(
-                                appTitle,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: Theme.of(context).textTheme.titleSmall
-                                    ?.copyWith(
-                                      fontWeight: FontWeight.w700,
-                                      letterSpacing: -0.2,
-                                    ),
-                              ),
+                    // Top Header: Brand mark + Title + Compact Collapse toggle
+                    _SidebarBrandHeader(
+                      appTitle: appTitle,
+                      compact: showCompact,
+                      collapseTooltip: l10n.navCompactRail,
+                      expandTooltip: l10n.navExpandRail,
+                      onToggleCompact: onToggleCompact,
+                    ),
+
+                    // Scrollable dual-group body: anchors Group 2 to bottom on tall
+                    // windows and scrolls seamlessly on short (600px) windows with zero overflow.
+                    Expanded(
+                      child: CustomScrollView(
+                        key: const Key('fira_glass_sidebar_scroll'),
+                        slivers: [
+                          SliverToBoxAdapter(
+                            child: Column(
+                              key: const Key('sidebar_primary_group'),
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                for (final d in primaryDestinations)
+                                  _GlassSidebarItem(
+                                    key: d.itemKey,
+                                    icon: d.icon,
+                                    selectedIcon: d.selectedIcon,
+                                    label: d.label,
+                                    selected: selectedIndex == d.index,
+                                    compact: showCompact,
+                                    borderRadius: itemRadius,
+                                    onTap: () => onSelectDestination(d.index),
+                                  ),
+                              ],
                             ),
-                            IconButton(
-                              key: const Key('cinema_rail_collapse_btn'),
-                              visualDensity: VisualDensity.compact,
-                              tooltip: l10n.navCompactRail,
-                              onPressed: onToggleCompact,
-                              icon: Icon(
-                                Icons.keyboard_double_arrow_left_rounded,
-                                size: 17,
-                                color: colors.onSurfaceVariant,
-                              ),
+                          ),
+                          SliverFillRemaining(
+                            hasScrollBody: false,
+                            child: Column(
+                              key: const Key('sidebar_manage_group'),
+                              mainAxisAlignment: MainAxisAlignment.end,
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                const SizedBox(height: FiraSpacing.sm),
+                                Padding(
+                                  padding: EdgeInsets.symmetric(
+                                    horizontal: showCompact
+                                        ? FiraSpacing.sm
+                                        : FiraSpacing.md,
+                                    vertical: FiraSpacing.xs + 2,
+                                  ),
+                                  child: Divider(
+                                    height: 1,
+                                    thickness: 0.75,
+                                    color: colors.hairlineBorder,
+                                  ),
+                                ),
+                                _GlassSidebarItem(
+                                  key: const Key('nav_dest_sources'),
+                                  icon: Icons.dns_outlined,
+                                  selectedIcon: Icons.dns_rounded,
+                                  label: sourcesLabel,
+                                  selected: selectedIndex == FiraNavDestination.sourcesIndex,
+                                  compact: showCompact,
+                                  quiet: true,
+                                  borderRadius: itemRadius,
+                                  onTap: () => onSelectDestination(FiraNavDestination.sourcesIndex),
+                                ),
+                                _GlassSidebarItem(
+                                  key: const Key('nav_dest_downloads'),
+                                  icon: Icons.download_for_offline_outlined,
+                                  selectedIcon: Icons.download_for_offline_rounded,
+                                  label: downloadsLabel,
+                                  selected: false,
+                                  compact: showCompact,
+                                  quiet: true,
+                                  borderRadius: itemRadius,
+                                  onTap: onOpenDownloads,
+                                ),
+                                _GlassSidebarItem(
+                                  key: const Key('nav_dest_plugins'),
+                                  icon: Icons.extension_outlined,
+                                  selectedIcon: Icons.extension_rounded,
+                                  label: pluginsLabel,
+                                  selected: false,
+                                  compact: showCompact,
+                                  quiet: true,
+                                  borderRadius: itemRadius,
+                                  onTap: onOpenPlugins,
+                                ),
+                                _GlassSidebarItem(
+                                  key: const Key('nav_dest_open_url'),
+                                  icon: Icons.link_rounded,
+                                  selectedIcon: Icons.link_rounded,
+                                  label: l10n.sourcesOpenUrlBtn,
+                                  tooltipOverride: l10n.navOpenUrlShortcut,
+                                  selected: false,
+                                  compact: showCompact,
+                                  quiet: true,
+                                  borderRadius: itemRadius,
+                                  onTap: onOpenUrl,
+                                ),
+                                _GlassSidebarItem(
+                                  key: const Key('nav_dest_settings'),
+                                  icon: Icons.settings_outlined,
+                                  selectedIcon: Icons.settings_rounded,
+                                  label: settingsLabel,
+                                  selected: selectedIndex == FiraNavDestination.settingsIndex,
+                                  compact: showCompact,
+                                  quiet: true,
+                                  borderRadius: itemRadius,
+                                  onTap: () => onSelectDestination(FiraNavDestination.settingsIndex),
+                                ),
+                                const SizedBox(height: FiraSpacing.sm),
+                              ],
                             ),
-                          ],
+                          ),
                         ],
                       ),
                     ),
-                    if (showCompact)
-                      Center(
-                        child: IconButton(
-                          key: const Key('cinema_rail_expand_btn'),
-                          visualDensity: VisualDensity.compact,
-                          tooltip: l10n.navExpandRail,
-                          onPressed: onToggleCompact,
-                          icon: Icon(
-                            Icons.keyboard_double_arrow_right_rounded,
-                            size: 17,
-                            color: colors.onSurfaceVariant,
-                          ),
-                        ),
-                      ),
-                    const SizedBox(height: FiraSpacing.xs),
-
-                    // 核心观影目的地（含已启用的官方扩展插件，短窗口下自动可滚动不溢出）
-                    Expanded(
-                      child: SingleChildScrollView(
-                        padding: EdgeInsets.zero,
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: [
-                            for (final d in primaryDestinations)
-                              _GlassSidebarItem(
-                                key: d.itemKey,
-                                icon: d.icon,
-                                selectedIcon: d.selectedIcon,
-                                label: d.label,
-                                selected: selectedIndex == d.index,
-                                compact: showCompact,
-                                borderRadius: itemRadius,
-                                onTap: () => onSelectDestination(d.index),
-                              ),
-                          ],
-                        ),
-                      ),
-                    ),
-
-                    // 底部低噪工具群（Open URL / Downloads / Plugins / Sources / Settings）
-                    Padding(
-                      padding: EdgeInsets.symmetric(
-                        horizontal: showCompact
-                            ? FiraSpacing.xs
-                            : FiraSpacing.md,
-                        vertical: FiraSpacing.xs,
-                      ),
-                      child: Divider(height: 1, color: colors.hairlineBorder),
-                    ),
-                    if (showCompact) ...[
-                      _SidebarUtilityIcon(
-                        icon: Icons.link_rounded,
-                        tooltip: l10n.navOpenUrlShortcut,
-                        onTap: onOpenUrl,
-                      ),
-                      _SidebarUtilityIcon(
-                        icon: Icons.download_for_offline_outlined,
-                        tooltip: downloadsLabel,
-                        onTap: onOpenDownloads,
-                      ),
-                      _SidebarUtilityIcon(
-                        icon: Icons.extension_outlined,
-                        tooltip: pluginsLabel,
-                        onTap: onOpenPlugins,
-                      ),
-                      _SidebarUtilityIcon(
-                        icon: Icons.dns_outlined,
-                        tooltip: sourcesLabel,
-                        selected: selectedIndex == FiraNavDestination.sourcesIndex,
-                        onTap: () => onSelectDestination(
-                          FiraNavDestination.sourcesIndex,
-                        ),
-                      ),
-                      _SidebarUtilityIcon(
-                        icon: Icons.settings_outlined,
-                        tooltip: settingsLabel,
-                        selected: selectedIndex == FiraNavDestination.settingsIndex,
-                        onTap: () => onSelectDestination(
-                          FiraNavDestination.settingsIndex,
-                        ),
-                      ),
-                      const SizedBox(height: FiraSpacing.sm),
-                    ] else ...[
-                      Padding(
-                        padding: const EdgeInsets.fromLTRB(
-                          FiraSpacing.sm,
-                          FiraSpacing.xs,
-                          FiraSpacing.sm,
-                          FiraSpacing.xs,
-                        ),
-                        child: Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-                          children: [
-                            _SidebarUtilityIcon(
-                              icon: Icons.link_rounded,
-                              tooltip: l10n.navOpenUrlShortcut,
-                              onTap: onOpenUrl,
-                            ),
-                            _SidebarUtilityIcon(
-                              icon: Icons.download_for_offline_outlined,
-                              tooltip: downloadsLabel,
-                              onTap: onOpenDownloads,
-                            ),
-                            _SidebarUtilityIcon(
-                              icon: Icons.extension_outlined,
-                              tooltip: pluginsLabel,
-                              onTap: onOpenPlugins,
-                            ),
-                            _SidebarUtilityIcon(
-                              icon: Icons.dns_outlined,
-                              tooltip: sourcesLabel,
-                              selected: selectedIndex == FiraNavDestination.sourcesIndex,
-                              onTap: () => onSelectDestination(
-                                FiraNavDestination.sourcesIndex,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                      _GlassSidebarItem(
-                        icon: Icons.settings_outlined,
-                        selectedIcon: Icons.settings_rounded,
-                        label: settingsLabel,
-                        selected: selectedIndex == FiraNavDestination.settingsIndex,
-                        compact: false,
-                        quiet: true,
-                        borderRadius: itemRadius,
-                        onTap: () => onSelectDestination(
-                          FiraNavDestination.settingsIndex,
-                        ),
-                      ),
-                      const SizedBox(height: FiraSpacing.sm),
-                    ],
                   ],
                 );
               },
             ),
           ),
         ),
+      ),
+    );
+  }
+}
+
+class _SidebarBrandHeader extends StatelessWidget {
+  const _SidebarBrandHeader({
+    required this.appTitle,
+    required this.compact,
+    required this.collapseTooltip,
+    required this.expandTooltip,
+    required this.onToggleCompact,
+  });
+
+  final String appTitle;
+  final bool compact;
+  final String collapseTooltip;
+  final String expandTooltip;
+  final VoidCallback onToggleCompact;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.firaColors;
+    if (compact) {
+      return Padding(
+        padding: const EdgeInsets.fromLTRB(
+          FiraSpacing.xs,
+          FiraSpacing.md,
+          FiraSpacing.xs,
+          FiraSpacing.xs + 2,
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const FiraBrandMark(size: 30),
+            const SizedBox(height: FiraSpacing.xs + 2),
+            SizedBox(
+              width: 34,
+              height: 28,
+              child: IconButton(
+                key: const Key('cinema_rail_expand_btn'),
+                padding: EdgeInsets.zero,
+                visualDensity: VisualDensity.compact,
+                tooltip: expandTooltip,
+                onPressed: onToggleCompact,
+                style: IconButton.styleFrom(
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(FiraRadius.sm),
+                  ),
+                ),
+                icon: Icon(
+                  Icons.keyboard_double_arrow_right_rounded,
+                  size: 17,
+                  color: colors.onSurfaceVariant,
+                ),
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(
+        FiraSpacing.md + 2,
+        FiraSpacing.md + 2,
+        FiraSpacing.sm,
+        FiraSpacing.md,
+      ),
+      child: Row(
+        children: [
+          const FiraBrandMark(size: 30),
+          const SizedBox(width: FiraSpacing.sm + 2),
+          Expanded(
+            child: Text(
+              appTitle,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                fontWeight: FontWeight.w700,
+                letterSpacing: -0.2,
+              ),
+            ),
+          ),
+          SizedBox(
+            width: 32,
+            height: 32,
+            child: IconButton(
+              key: const Key('cinema_rail_collapse_btn'),
+              padding: EdgeInsets.zero,
+              visualDensity: VisualDensity.compact,
+              tooltip: collapseTooltip,
+              onPressed: onToggleCompact,
+              style: IconButton.styleFrom(
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(FiraRadius.sm),
+                ),
+              ),
+              icon: Icon(
+                Icons.keyboard_double_arrow_left_rounded,
+                size: 17,
+                color: colors.onSurfaceVariant,
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -384,102 +432,152 @@ class FiraMediumGlassRail extends StatelessWidget {
                   padding: EdgeInsets.only(bottom: FiraSpacing.sm),
                   child: FiraBrandMark(size: 28),
                 ),
-                // 可滚动中段，确保 480–650dp 矮折叠方屏永不纵向溢出
+                // Scrollable body anchoring utility buttons cleanly to bottom while
+                // remaining 100% overflow-proof on short square foldables.
                 Expanded(
-                  child: SingleChildScrollView(
-                    child: Column(
-                      children: [
-                        for (final d in primaryDestinations)
-                          _MediumRailTile(
-                            key: d.itemKey,
-                            icon: d.icon,
-                            selectedIcon: d.selectedIcon,
-                            label: d.label,
-                            selected: selectedIndex == d.index,
-                            borderRadius: itemRadius,
-                            onTap: () => onSelectDestination(d.index),
-                          ),
-                      ],
-                    ),
-                  ),
-                ),
-                Divider(height: FiraSpacing.md, color: colors.hairlineBorder),
-                // 底部快捷工具：Sources / Settings / 更多工具（Downloads / Plugins / Open URL）
-                _SidebarUtilityIcon(
-                  icon: selectedIndex == FiraNavDestination.sourcesIndex
-                      ? Icons.dns_rounded
-                      : Icons.dns_outlined,
-                  tooltip: sourcesLabel,
-                  selected: selectedIndex == FiraNavDestination.sourcesIndex,
-                  onTap: () => onSelectDestination(
-                    FiraNavDestination.sourcesIndex,
-                  ),
-                ),
-                _SidebarUtilityIcon(
-                  icon: selectedIndex == FiraNavDestination.settingsIndex
-                      ? Icons.settings_rounded
-                      : Icons.settings_outlined,
-                  tooltip: settingsLabel,
-                  selected: selectedIndex == FiraNavDestination.settingsIndex,
-                  onTap: () => onSelectDestination(
-                    FiraNavDestination.settingsIndex,
-                  ),
-                ),
-                PopupMenuButton<String>(
-                  key: const Key('medium_rail_tools_btn'),
-                  tooltip: l10n.navToolsTooltip,
-                  icon: Icon(
-                    Icons.more_horiz_rounded,
-                    size: 20,
-                    color: colors.onSurfaceVariant,
-                  ),
-                  onSelected: (value) {
-                    switch (value) {
-                      case 'url':
-                        onOpenUrl();
-                      case 'downloads':
-                        onOpenDownloads();
-                      case 'plugins':
-                        onOpenPlugins();
-                    }
-                  },
-                  itemBuilder: (_) => [
-                    PopupMenuItem<String>(
-                      value: 'url',
-                      child: ListTile(
-                        dense: true,
-                        contentPadding: EdgeInsets.zero,
-                        leading: const Icon(Icons.link_rounded, size: 19),
-                        title: Text(l10n.sourcesOpenUrlBtn),
-                      ),
-                    ),
-                    PopupMenuItem<String>(
-                      value: 'downloads',
-                      child: ListTile(
-                        dense: true,
-                        contentPadding: EdgeInsets.zero,
-                        leading: const Icon(
-                          Icons.download_for_offline_outlined,
-                          size: 19,
+                  child: CustomScrollView(
+                    slivers: [
+                      SliverToBoxAdapter(
+                        child: Column(
+                          children: [
+                            for (final d in primaryDestinations)
+                              _MediumRailTile(
+                                key: d.itemKey,
+                                icon: d.icon,
+                                selectedIcon: d.selectedIcon,
+                                label: d.label,
+                                selected: selectedIndex == d.index,
+                                borderRadius: itemRadius,
+                                onTap: () => onSelectDestination(d.index),
+                              ),
+                          ],
                         ),
-                        title: Text(downloadsLabel),
                       ),
-                    ),
-                    PopupMenuItem<String>(
-                      value: 'plugins',
-                      child: ListTile(
-                        dense: true,
-                        contentPadding: EdgeInsets.zero,
-                        leading: const Icon(Icons.extension_outlined, size: 19),
-                        title: Text(pluginsLabel),
+                      SliverFillRemaining(
+                        hasScrollBody: false,
+                        child: Column(
+                          mainAxisAlignment: MainAxisAlignment.end,
+                          children: [
+                            Padding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: FiraSpacing.xs,
+                                vertical: FiraSpacing.sm,
+                              ),
+                              child: Divider(
+                                height: 1,
+                                thickness: 0.75,
+                                color: colors.hairlineBorder,
+                              ),
+                            ),
+                            _MediumRailUtilityButton(
+                              icon: selectedIndex == FiraNavDestination.sourcesIndex
+                                  ? Icons.dns_rounded
+                                  : Icons.dns_outlined,
+                              tooltip: sourcesLabel,
+                              selected: selectedIndex == FiraNavDestination.sourcesIndex,
+                              borderRadius: itemRadius,
+                              onTap: () => onSelectDestination(FiraNavDestination.sourcesIndex),
+                            ),
+                            const SizedBox(height: FiraSpacing.xs),
+                            _MediumRailUtilityButton(
+                              icon: selectedIndex == FiraNavDestination.settingsIndex
+                                  ? Icons.settings_rounded
+                                  : Icons.settings_outlined,
+                              tooltip: settingsLabel,
+                              selected: selectedIndex == FiraNavDestination.settingsIndex,
+                              borderRadius: itemRadius,
+                              onTap: () => onSelectDestination(FiraNavDestination.settingsIndex),
+                            ),
+                            const SizedBox(height: FiraSpacing.xs),
+                            PopupMenuButton<String>(
+                              key: const Key('medium_rail_tools_btn'),
+                              tooltip: l10n.navToolsTooltip,
+                              offset: const Offset(FiraSizes.mediumRailWidth - 4, 0),
+                              onSelected: (value) {
+                                switch (value) {
+                                  case 'url':
+                                    onOpenUrl();
+                                  case 'downloads':
+                                    onOpenDownloads();
+                                  case 'plugins':
+                                    onOpenPlugins();
+                                }
+                              },
+                              itemBuilder: (menuCtx) => [
+                                _buildMediumToolMenuItem(
+                                  menuCtx,
+                                  value: 'url',
+                                  icon: Icons.link_rounded,
+                                  label: l10n.sourcesOpenUrlBtn,
+                                ),
+                                _buildMediumToolMenuItem(
+                                  menuCtx,
+                                  value: 'downloads',
+                                  icon: Icons.download_for_offline_outlined,
+                                  label: downloadsLabel,
+                                ),
+                                _buildMediumToolMenuItem(
+                                  menuCtx,
+                                  value: 'plugins',
+                                  icon: Icons.extension_outlined,
+                                  label: pluginsLabel,
+                                ),
+                              ],
+                              child: SizedBox(
+                                width: 40,
+                                height: 40,
+                                child: DecoratedBox(
+                                  decoration: BoxDecoration(
+                                    borderRadius: BorderRadius.circular(
+                                      itemRadius,
+                                    ),
+                                  ),
+                                  child: Icon(
+                                    Icons.more_horiz_rounded,
+                                    size: 20,
+                                    color: colors.onSurfaceVariant,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
                       ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
               ],
             ),
           ),
         ),
+      ),
+    );
+  }
+
+  PopupMenuItem<String> _buildMediumToolMenuItem(
+    BuildContext context, {
+    required String value,
+    required IconData icon,
+    required String label,
+  }) {
+    final colors = context.firaColors;
+    return PopupMenuItem<String>(
+      value: value,
+      height: 38,
+      padding: const EdgeInsets.symmetric(horizontal: FiraSpacing.md),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, size: 18, color: colors.onSurfaceVariant),
+          const SizedBox(width: FiraSpacing.sm + 2),
+          Flexible(
+            child: Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -560,7 +658,7 @@ class _MediumRailTile extends StatelessWidget {
                   children: [
                     Icon(
                       selected ? selectedIcon : icon,
-                      size: 21,
+                      size: 20,
                       color: selected ? colors.accent : colors.onSurfaceVariant,
                     ),
                     const SizedBox(height: 3),
@@ -591,6 +689,70 @@ class _MediumRailTile extends StatelessWidget {
   }
 }
 
+class _MediumRailUtilityButton extends StatelessWidget {
+  const _MediumRailUtilityButton({
+    required this.icon,
+    required this.tooltip,
+    required this.selected,
+    required this.borderRadius,
+    required this.onTap,
+  });
+
+  final IconData icon;
+  final String tooltip;
+  final bool selected;
+  final double borderRadius;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final colors = context.firaColors;
+    final radius = BorderRadius.circular(borderRadius);
+    final activeBg = Color.alphaBlend(
+      colors.accent.withValues(alpha: isDark ? 0.16 : 0.12),
+      isDark ? colors.surfaceVariant : Colors.white,
+    );
+
+    return Tooltip(
+      message: tooltip,
+      child: FiraPressScale(
+        pressedScale: 0.94,
+        hoverScale: 1.04,
+        borderRadius: radius,
+        child: Material(
+          type: MaterialType.transparency,
+          child: InkWell(
+            onTap: onTap,
+            borderRadius: radius,
+            child: AnimatedContainer(
+              duration: FiraMotion.resolveDuration(context, FiraDurations.fast),
+              curve: FiraSprings.fastEffectsCurve,
+              width: 40,
+              height: 40,
+              decoration: BoxDecoration(
+                color: selected ? activeBg : Colors.transparent,
+                borderRadius: radius,
+                border: Border.all(
+                  color: selected
+                      ? colors.accent.withValues(alpha: isDark ? 0.38 : 0.30)
+                      : Colors.transparent,
+                  width: 0.85,
+                ),
+              ),
+              child: Icon(
+                icon,
+                size: 19,
+                color: selected ? colors.accent : colors.onSurfaceVariant,
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 class _GlassSidebarItem extends StatefulWidget {
   const _GlassSidebarItem({
     super.key,
@@ -602,6 +764,7 @@ class _GlassSidebarItem extends StatefulWidget {
     required this.borderRadius,
     required this.onTap,
     this.quiet = false,
+    this.tooltipOverride,
   });
 
   final IconData icon;
@@ -612,6 +775,7 @@ class _GlassSidebarItem extends StatefulWidget {
   final double borderRadius;
   final VoidCallback onTap;
   final bool quiet;
+  final String? tooltipOverride;
 
   @override
   State<_GlassSidebarItem> createState() => _GlassSidebarItemState();
@@ -669,6 +833,7 @@ class _GlassSidebarItemState extends State<_GlassSidebarItem> {
               duration: dur,
               curve: FiraSprings.fastEffectsCurve,
               height: 40,
+              width: compact ? 40 : null,
               padding: EdgeInsets.symmetric(
                 horizontal: compact ? 0 : FiraSpacing.sm + 4,
               ),
@@ -713,7 +878,7 @@ class _GlassSidebarItemState extends State<_GlassSidebarItem> {
                 children: [
                   if (compact)
                     Positioned(
-                      left: 3,
+                      left: 2.5,
                       child: AnimatedContainer(
                         duration: dur,
                         curve: FiraSprings.fastSpatialCurve,
@@ -760,7 +925,7 @@ class _GlassSidebarItemState extends State<_GlassSidebarItem> {
                         curve: FiraSprings.fastSpatialCurve,
                         child: Icon(
                           selected ? widget.selectedIcon : widget.icon,
-                          size: quiet ? 18 : 20,
+                          size: quiet ? 19 : 20,
                           color: selected ? colors.accent : fg,
                         ),
                       ),
@@ -797,61 +962,21 @@ class _GlassSidebarItemState extends State<_GlassSidebarItem> {
       ),
     );
 
+    final tooltipText = widget.tooltipOverride ?? widget.label;
+    final wrapped = compact
+        ? Center(
+            child: Tooltip(message: tooltipText, child: content),
+          )
+        : (widget.tooltipOverride != null
+              ? Tooltip(message: tooltipText, child: content)
+              : content);
+
     return Padding(
       padding: EdgeInsets.symmetric(
         horizontal: compact ? FiraSpacing.xs + 2 : FiraSpacing.sm,
         vertical: 2,
       ),
-      child: compact ? Tooltip(message: widget.label, child: content) : content,
-    );
-  }
-}
-
-class _SidebarUtilityIcon extends StatelessWidget {
-  const _SidebarUtilityIcon({
-    required this.icon,
-    required this.tooltip,
-    required this.onTap,
-    this.selected = false,
-  });
-
-  final IconData icon;
-  final String tooltip;
-  final VoidCallback onTap;
-  final bool selected;
-
-  @override
-  Widget build(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final colors = context.firaColors;
-    return Tooltip(
-      message: tooltip,
-      child: FiraPressScale(
-        pressedScale: 0.93,
-        hoverScale: 1.06,
-        borderRadius: BorderRadius.circular(FiraRadius.sm),
-        child: IconButton(
-          visualDensity: VisualDensity.compact,
-          onPressed: onTap,
-          style: selected
-              ? IconButton.styleFrom(
-                  backgroundColor: Color.alphaBlend(
-                    colors.accent.withValues(alpha: isDark ? 0.15 : 0.10),
-                    isDark ? colors.surfaceVariant : Colors.white,
-                  ),
-                  side: BorderSide(
-                    color: colors.accent.withValues(alpha: isDark ? 0.38 : 0.30),
-                    width: 0.85,
-                  ),
-                )
-              : null,
-          icon: Icon(
-            icon,
-            size: 19,
-            color: selected ? colors.accent : colors.onSurfaceVariant,
-          ),
-        ),
-      ),
+      child: wrapped,
     );
   }
 }

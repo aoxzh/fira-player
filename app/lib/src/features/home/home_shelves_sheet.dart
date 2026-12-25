@@ -10,6 +10,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../bridge/fira_core_service.dart';
 import '../../l10n/generated/app_localizations.dart';
 import '../../theme/theme.dart';
+import '../../widgets/fira_adaptive_sheet.dart';
 
 /// SQLite setting key persisting Home shelf visibility, order, and pinned collections.
 const String homeShelvesConfigSettingKey = 'home.shelves_config';
@@ -119,10 +120,10 @@ class HomeShelfEntry {
     HomeShelfKind.continueWatching => Icons.play_circle_outline_rounded,
     HomeShelfKind.nextUp => Icons.skip_next_rounded,
     HomeShelfKind.recentlyAdded => Icons.new_releases_outlined,
-    HomeShelfKind.favorites => Icons.favorite_rounded,
+    HomeShelfKind.favorites => Icons.favorite_outline_rounded,
     HomeShelfKind.unwatched => Icons.visibility_off_outlined,
-    HomeShelfKind.topRated => Icons.star_rounded,
-    HomeShelfKind.pinnedCollection => Icons.video_collection_rounded,
+    HomeShelfKind.topRated => Icons.star_outline_rounded,
+    HomeShelfKind.pinnedCollection => Icons.video_collection_outlined,
   };
 }
 
@@ -287,19 +288,26 @@ class HomeShelvesConfigNotifier extends Notifier<List<HomeShelfEntry>> {
   }
 }
 
-/// Opens the "Customize Home" sheet allowing users to enable/disable, reorder,
-/// and pin collections onto the Home Screen.
+/// Opens the "Customize Home" adaptive sheet allowing users to enable/disable,
+/// reorder, and pin collections onto the Home Screen.
 Future<void> showHomeShelvesSheet(BuildContext context) {
-  return showModalBottomSheet<void>(
+  final l10n = AppLocalizations.of(context);
+  return showFiraAdaptiveSheet<void>(
     context: context,
-    isScrollControlled: true,
-    showDragHandle: true,
-    builder: (_) => const HomeShelvesSheet(),
+    title: l10n.homeCustomizeTitle,
+    subtitle: l10n.homeCustomizeSubtitle,
+    sideSheetWidth: 420,
+    builder: (_) => const HomeShelvesSheet(embeddedInAdaptiveSheet: true),
   );
 }
 
 class HomeShelvesSheet extends ConsumerWidget {
-  const HomeShelvesSheet({super.key});
+  const HomeShelvesSheet({
+    super.key,
+    this.embeddedInAdaptiveSheet = false,
+  });
+
+  final bool embeddedInAdaptiveSheet;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -316,57 +324,33 @@ class HomeShelvesSheet extends ConsumerWidget {
           s.collectionId!,
     };
 
-    return SafeArea(
-      child: ConstrainedBox(
-        constraints: BoxConstraints(
-          maxHeight: MediaQuery.sizeOf(context).height * 0.82,
-        ),
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(
-            FiraSpacing.lg,
-            0,
-            FiraSpacing.lg,
-            FiraSpacing.lg,
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (!embeddedInAdaptiveSheet)
+          FiraSheetHeader(
+            title: l10n.homeCustomizeTitle,
+            subtitle: l10n.homeCustomizeSubtitle,
+            onClose: () => Navigator.of(context).maybePop(),
+            closeTooltip: l10n.connectClose,
           ),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                children: [
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          l10n.homeCustomizeTitle,
-                          style: textTheme.titleLarge?.copyWith(
-                            fontWeight: FontWeight.w700,
-                          ),
-                        ),
-                        const SizedBox(height: 2),
-                        Text(
-                          l10n.homeCustomizeSubtitle,
-                          style: textTheme.bodySmall?.copyWith(
-                            color: colors.onSurfaceVariant,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  TextButton.icon(
-                    key: const Key('home_shelves_reset_btn'),
-                    onPressed: () => unawaited(notifier.resetDefaults()),
-                    icon: const Icon(Icons.restart_alt_rounded, size: 17),
-                    label: Text(l10n.homeCustomizeReset),
-                  ),
-                ],
-              ),
-              const SizedBox(height: FiraSpacing.md),
-              Flexible(
-                child: ReorderableListView.builder(
+        Flexible(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.fromLTRB(
+              FiraSpacing.lg,
+              FiraSpacing.md,
+              FiraSpacing.lg,
+              FiraSpacing.lg,
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                ReorderableListView.builder(
                   key: const Key('home_shelves_reorder_list'),
                   shrinkWrap: true,
+                  physics: const NeverScrollableScrollPhysics(),
                   buildDefaultDragHandles: false,
                   itemCount: shelves.length,
                   onReorderItem: (oldIndex, newIndex) =>
@@ -377,42 +361,54 @@ class HomeShelvesSheet extends ConsumerWidget {
                         shelf.kind == HomeShelfKind.pinnedCollection;
                     return Padding(
                       key: ValueKey('home_shelf_row_${shelf.id}'),
-                      padding: const EdgeInsets.only(bottom: FiraSpacing.xs + 2),
-                      child: Material(
-                        color: colors.surfaceElevated,
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(FiraRadius.md),
-                          side: BorderSide(color: colors.hairlineBorder),
+                      padding: const EdgeInsets.only(
+                        bottom: FiraSpacing.xs + 2,
+                      ),
+                      child: FiraSurfaceCard(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: FiraSpacing.md,
+                          vertical: FiraSpacing.xs + 2,
                         ),
-                        clipBehavior: Clip.antiAlias,
-                        child: ListTile(
-                        dense: true,
-                        leading: ReorderableDragStartListener(
-                          index: index,
-                          child: Icon(
-                            Icons.drag_handle_rounded,
-                            color: colors.onSurfaceVariant,
-                          ),
-                        ),
-                        title: Row(
+                        child: Row(
                           children: [
-                            Icon(shelf.icon, size: 18, color: colors.accent),
-                            const SizedBox(width: FiraSpacing.sm),
+                            ReorderableDragStartListener(
+                              index: index,
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: FiraSpacing.xs,
+                                  vertical: FiraSpacing.xs,
+                                ),
+                                child: Icon(
+                                  Icons.drag_indicator_rounded,
+                                  size: 18,
+                                  color: colors.onSurfaceVariant.withValues(
+                                    alpha: 0.72,
+                                  ),
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: FiraSpacing.xs),
+                            Icon(
+                              shelf.icon,
+                              size: 19,
+                              color: shelf.enabled
+                                  ? colors.onSurface
+                                  : colors.onSurfaceVariant,
+                            ),
+                            const SizedBox(width: FiraSpacing.md),
                             Expanded(
                               child: Text(
                                 shelf.displayTitle(l10n),
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                                 style: textTheme.bodyMedium?.copyWith(
-                                  fontWeight: FontWeight.w600,
+                                  fontWeight: FontWeight.w500,
+                                  color: shelf.enabled
+                                      ? colors.onSurface
+                                      : colors.onSurfaceVariant,
                                 ),
                               ),
                             ),
-                          ],
-                        ),
-                        trailing: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
                             if (isPinned && shelf.collectionId != null)
                               IconButton(
                                 key: Key(
@@ -422,7 +418,7 @@ class HomeShelvesSheet extends ConsumerWidget {
                                 visualDensity: VisualDensity.compact,
                                 icon: Icon(
                                   Icons.close_rounded,
-                                  size: 18,
+                                  size: 17,
                                   color: colors.onSurfaceVariant,
                                 ),
                                 onPressed: () => unawaited(
@@ -437,49 +433,63 @@ class HomeShelvesSheet extends ConsumerWidget {
                             ),
                           ],
                         ),
-                        ),
                       ),
                     );
                   },
                 ),
-              ),
-              if (collections.isNotEmpty) ...[
-                const SizedBox(height: FiraSpacing.md),
-                Text(
-                  l10n.homePinCollectionsHeading,
-                  style: textTheme.titleSmall?.copyWith(
-                    fontWeight: FontWeight.w700,
+                if (collections.isNotEmpty) ...[
+                  const SizedBox(height: FiraSpacing.md),
+                  FiraSectionHeader(
+                    title: l10n.homePinCollectionsHeading,
+                    count: collections.length,
                   ),
-                ),
-                const SizedBox(height: FiraSpacing.sm),
-                Wrap(
-                  spacing: FiraSpacing.xs,
-                  runSpacing: FiraSpacing.xs,
-                  children: [
-                    for (final c in collections)
-                      FilterChip(
-                        key: Key('home_pin_collection_${c.id}'),
-                        avatar: Icon(
-                          c.isSmart
-                              ? Icons.auto_awesome_rounded
-                              : Icons.video_collection_outlined,
-                          size: 15,
+                  const SizedBox(height: FiraSpacing.sm),
+                  Wrap(
+                    spacing: FiraSpacing.sm,
+                    runSpacing: FiraSpacing.sm,
+                    children: [
+                      for (final c in collections)
+                        FilterChip(
+                          key: Key('home_pin_collection_${c.id}'),
+                          avatar: Icon(
+                            c.isSmart
+                                ? Icons.auto_awesome_outlined
+                                : Icons.video_collection_outlined,
+                            size: 15,
+                            color: pinnedIds.contains(c.id)
+                                ? colors.accent
+                                : colors.onSurfaceVariant,
+                          ),
+                          label: Text('${c.name} (${c.itemCount})'),
+                          selected: pinnedIds.contains(c.id),
+                          onSelected: (selected) => unawaited(
+                            selected
+                                ? notifier.pinCollection(c)
+                                : notifier.unpinCollection(c.id),
+                          ),
                         ),
-                        label: Text('${c.name} (${c.itemCount})'),
-                        selected: pinnedIds.contains(c.id),
-                        onSelected: (selected) => unawaited(
-                          selected
-                              ? notifier.pinCollection(c)
-                              : notifier.unpinCollection(c.id),
-                        ),
-                      ),
-                  ],
-                ),
+                    ],
+                  ),
+                ],
               ],
-            ],
+            ),
           ),
         ),
-      ),
+        FiraSheetFooter(
+          leading: TextButton.icon(
+            key: const Key('home_shelves_reset_btn'),
+            onPressed: () => unawaited(notifier.resetDefaults()),
+            icon: const Icon(Icons.restart_alt_rounded, size: 17),
+            label: Text(l10n.homeCustomizeReset),
+          ),
+          children: [
+            FilledButton(
+              onPressed: () => Navigator.of(context).maybePop(),
+              child: Text(l10n.connectClose),
+            ),
+          ],
+        ),
+      ],
     );
   }
 }

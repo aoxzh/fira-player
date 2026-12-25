@@ -50,6 +50,7 @@ class FiraFloatingNavBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     final colors = context.firaColors;
     final dur = FiraMotion.resolveDuration(context, FiraDurations.normal);
     final safeSelectedIndex = destinations.isEmpty
@@ -61,6 +62,9 @@ class FiraFloatingNavBar extends StatelessWidget {
     final pillDiameter = collapsed
         ? FiraSizes.floatingNavCollapsedHeight
         : FiraSizes.floatingNavHeight - 2;
+    final activePillColor = isDark
+        ? colors.accentSoft
+        : colors.accent.withValues(alpha: 0.13);
 
     return Stack(
       alignment: Alignment.bottomCenter,
@@ -107,7 +111,7 @@ class FiraFloatingNavBar extends StatelessWidget {
                                 surfaceTintColor: Colors.transparent,
                                 elevation: 0,
                                 indicatorColor: isBarDestinationActive
-                                    ? colors.accentSoft
+                                    ? activePillColor
                                     : Colors.transparent,
                                 indicatorShape: const StadiumBorder(),
                                 labelBehavior: collapsed
@@ -142,7 +146,7 @@ class FiraFloatingNavBar extends StatelessWidget {
                                 surfaceTintColor: Colors.transparent,
                                 elevation: 0,
                                 indicatorColor: isBarDestinationActive
-                                    ? colors.accentSoft
+                                    ? activePillColor
                                     : Colors.transparent,
                                 indicatorShape: const StadiumBorder(),
                                 labelBehavior: collapsed
@@ -207,7 +211,9 @@ class FiraFloatingNavBar extends StatelessWidget {
                         showShadow: true,
                         tintColor: isSearchActive
                             ? Color.alphaBlend(
-                                colors.accent.withValues(alpha: 0.22),
+                                colors.accent.withValues(
+                                  alpha: isDark ? 0.22 : 0.15,
+                                ),
                                 colors.surfaceElevated,
                               )
                             : null,
@@ -383,8 +389,18 @@ class _AdaptiveCompactNavStrip extends StatelessWidget {
               margin: const EdgeInsets.symmetric(horizontal: 2, vertical: 4),
               padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 3),
               decoration: BoxDecoration(
-                color: selected ? colors.accentSoft : Colors.transparent,
+                color: selected
+                    ? (Theme.of(context).brightness == Brightness.dark
+                          ? colors.accentSoft
+                          : colors.accent.withValues(alpha: 0.13))
+                    : Colors.transparent,
                 borderRadius: BorderRadius.circular(FiraRadius.pill),
+                border: selected
+                    ? Border.all(
+                        color: colors.accent.withValues(alpha: 0.28),
+                        width: 0.75,
+                      )
+                    : null,
               ),
               child: Column(
                 mainAxisAlignment: MainAxisAlignment.center,

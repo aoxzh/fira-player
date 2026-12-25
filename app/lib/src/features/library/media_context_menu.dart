@@ -10,6 +10,7 @@ import '../../bridge/fira_core_service.dart';
 import '../../bridge/fira_library_bridge_ext.dart';
 import '../../l10n/generated/app_localizations.dart';
 import '../../theme/theme.dart';
+import '../../widgets/fira_adaptive_sheet.dart';
 import '../../widgets/fira_motion.dart';
 import '../player/video_player_page.dart';
 import '../sources/bluray_folder_opener.dart';
@@ -53,8 +54,10 @@ enum MediaQuickAction {
   mediaInfo,
 }
 
-/// Builds the localized quick action descriptor list for [item].
-List<_QuickActionSpec> _buildQuickActionSpecs(
+enum _QuickActionGroup { playback, organize, metadata, destructive }
+
+/// Builds the localized quick action descriptor groups for [item].
+List<List<_QuickActionSpec>> _buildGroupedQuickActionSpecs(
   BuildContext context, {
   required FiraMediaItem item,
   required bool showAddToCollection,
@@ -64,23 +67,28 @@ List<_QuickActionSpec> _buildQuickActionSpecs(
 }) {
   final l10n = AppLocalizations.of(context);
   final canResume = item.positionMs > 0 && !item.isWatched;
-  return [
+
+  final playback = <_QuickActionSpec>[
     _QuickActionSpec(
       action: MediaQuickAction.playOrResume,
+      group: _QuickActionGroup.playback,
       icon: Icons.play_arrow_rounded,
       label: canResume ? l10n.actionResume : l10n.actionPlay,
+      isPrimary: true,
     ),
-    _QuickActionSpec(
-      action: MediaQuickAction.toggleFavorite,
-      icon: item.isFavorite
-          ? Icons.favorite_rounded
-          : Icons.favorite_border_rounded,
-      label: item.isFavorite
-          ? l10n.mediaActionRemoveFromFavorites
-          : l10n.mediaActionAddToFavorites,
-    ),
+  ];
+
+  final organize = <_QuickActionSpec>[
+    if (!item.isFavorite)
+      _QuickActionSpec(
+        action: MediaQuickAction.toggleFavorite,
+        group: _QuickActionGroup.organize,
+        icon: Icons.favorite_border_rounded,
+        label: l10n.mediaActionAddToFavorites,
+      ),
     _QuickActionSpec(
       action: MediaQuickAction.toggleWatched,
+      group: _QuickActionGroup.organize,
       icon: item.isWatched
           ? Icons.visibility_off_outlined
           : Icons.check_circle_outline_rounded,
@@ -91,40 +99,71 @@ List<_QuickActionSpec> _buildQuickActionSpecs(
     if (showAddToCollection && item.id > 0)
       _QuickActionSpec(
         action: MediaQuickAction.addToCollection,
+        group: _QuickActionGroup.organize,
         icon: Icons.playlist_add_rounded,
         label: l10n.collectionsAddToList,
       ),
+  ];
+
+  final metadata = <_QuickActionSpec>[
     if (showFixMatch && item.id > 0)
       _QuickActionSpec(
         action: MediaQuickAction.fixMatch,
+        group: _QuickActionGroup.metadata,
         icon: Icons.auto_fix_high_rounded,
         label: l10n.mediaActionFixMatch,
       ),
     if (showEditMetadata && item.id > 0)
       _QuickActionSpec(
         action: MediaQuickAction.editMetadata,
+        group: _QuickActionGroup.metadata,
         icon: Icons.edit_note_rounded,
         label: l10n.mediaActionEditMetadata,
       ),
     if (showMediaInfo)
       _QuickActionSpec(
         action: MediaQuickAction.mediaInfo,
+        group: _QuickActionGroup.metadata,
         icon: Icons.info_outline_rounded,
         label: l10n.mediaActionMediaInfo,
       ),
+  ];
+
+  final destructive = <_QuickActionSpec>[
+    if (item.isFavorite)
+      _QuickActionSpec(
+        action: MediaQuickAction.toggleFavorite,
+        group: _QuickActionGroup.destructive,
+        icon: Icons.heart_broken_outlined,
+        label: l10n.mediaActionRemoveFromFavorites,
+        isDestructive: true,
+      ),
+  ];
+
+  return [
+    if (playback.isNotEmpty) playback,
+    if (organize.isNotEmpty) organize,
+    if (metadata.isNotEmpty) metadata,
+    if (destructive.isNotEmpty) destructive,
   ];
 }
 
 class _QuickActionSpec {
   const _QuickActionSpec({
     required this.action,
+    required this.group,
     required this.icon,
     required this.label,
+    this.isPrimary = false,
+    this.isDestructive = false,
   });
 
   final MediaQuickAction action;
+  final _QuickActionGroup group;
   final IconData icon;
   final String label;
+  final bool isPrimary;
+  final bool isDestructive;
 }
 
 /// Desktop right-click context menu anchored at [globalPosition].
@@ -137,10 +176,11 @@ Future<MediaQuickAction?> showMediaContextMenuAt(
   bool showEditMetadata = true,
   bool showMediaInfo = true,
 }) {
-  final overlay =
-      Overlay.of(context).context.findRenderObject() as RenderBox?;
+  final overlay = Overlay.of(context).context.findRenderObject() as RenderBox?;
   final overlaySize = overlay?.size ?? MediaQuery.sizeOf(context);
-  final specs = _buildQuickActionSpecs(
+  final colors = context.firaColors;
+  final textTheme = Theme.of(context).textTheme;
+  final groups = _buildGroupedQuickActionSpecs(
     context,
     item: item,
     showAddToCollection: showAddToCollection,
@@ -148,37 +188,62 @@ Future<MediaQuickAction?> showMediaContextMenuAt(
     showEditMetadata: showEditMetadata,
     showMediaInfo: showMediaInfo,
   );
+
+  final entries = <PopupMenuEntry<MediaQuickAction>>[];
+  for (var g = 0; g < groups.length; g++) {
+    if (g > 0) {
+      entries.add(const PopupMenuDivider(height: 8));
+    }
+    for (final spec in groups[g]) {
+      final iconColor = spec.isDestructive
+          ? colors.danger
+          : spec.isPrimary
+          ? colors.accent
+          : colors.onSurfaceVariant;
+      final labelColor = spec.isDestructive ? colors.danger : colors.onSurface;
+      entries.add(
+        PopupMenuItem<MediaQuickAction>(
+          key: Key('media_ctx_${spec.action.name}'),
+          value: spec.action,
+          height: 38,
+          padding: const EdgeInsets.symmetric(horizontal: FiraSpacing.md),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(spec.icon, size: 18, color: iconColor),
+              const SizedBox(width: FiraSpacing.sm + 2),
+              Flexible(
+                child: Text(
+                  spec.label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: textTheme.bodyMedium?.copyWith(
+                    fontSize: 13.5,
+                    fontWeight: spec.isPrimary
+                        ? FontWeight.w600
+                        : FontWeight.w500,
+                    color: labelColor,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+  }
+
   return showMenu<MediaQuickAction>(
     context: context,
     position: RelativeRect.fromRect(
       Rect.fromLTWH(globalPosition.dx, globalPosition.dy, 1, 1),
       Offset.zero & overlaySize,
     ),
-    items: [
-      for (final spec in specs)
-        PopupMenuItem<MediaQuickAction>(
-          key: Key('media_ctx_${spec.action.name}'),
-          value: spec.action,
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(spec.icon, size: 18),
-              const SizedBox(width: FiraSpacing.sm),
-              Flexible(
-                child: Text(
-                  spec.label,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
-              ),
-            ],
-          ),
-        ),
-    ],
+    items: entries,
   );
 }
 
-/// Mobile / TV long-press quick actions bottom sheet.
+/// Mobile / TV long-press quick actions adaptive sheet.
 Future<MediaQuickAction?> showMediaQuickActionsSheet(
   BuildContext context, {
   required FiraMediaItem item,
@@ -187,8 +252,7 @@ Future<MediaQuickAction?> showMediaQuickActionsSheet(
   bool showEditMetadata = true,
   bool showMediaInfo = true,
 }) {
-  final colors = context.firaColors;
-  final specs = _buildQuickActionSpecs(
+  final groups = _buildGroupedQuickActionSpecs(
     context,
     item: item,
     showAddToCollection: showAddToCollection,
@@ -196,54 +260,57 @@ Future<MediaQuickAction?> showMediaQuickActionsSheet(
     showEditMetadata: showEditMetadata,
     showMediaInfo: showMediaInfo,
   );
-  return showModalBottomSheet<MediaQuickAction>(
+  final subtitleParts = <String>[
+    if (item.year != null) '${item.year}',
+    if (item.resolutionBadge?.isNotEmpty == true) item.resolutionBadge!,
+    if (item.hdrBadge?.isNotEmpty == true) item.hdrBadge!,
+  ];
+
+  return showFiraAdaptiveSheet<MediaQuickAction>(
     context: context,
-    showDragHandle: true,
-    builder: (ctx) => SafeArea(
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(
-              FiraSpacing.lg,
-              0,
-              FiraSpacing.lg,
-              FiraSpacing.sm,
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  item.title,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: Theme.of(ctx).textTheme.titleMedium?.copyWith(
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-                if (item.year != null)
-                  Text(
-                    '${item.year}',
-                    style: Theme.of(ctx).textTheme.bodySmall?.copyWith(
-                      color: colors.onSurfaceVariant,
+    title: item.title,
+    subtitle: subtitleParts.isNotEmpty ? subtitleParts.join(' · ') : null,
+    preferSideSheetOnWide: false,
+    maxDialogWidth: 420,
+    builder: (ctx) {
+      final colors = ctx.firaColors;
+      return SingleChildScrollView(
+        padding: const EdgeInsets.fromLTRB(
+          FiraSpacing.lg,
+          FiraSpacing.md,
+          FiraSpacing.lg,
+          FiraSpacing.lg,
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            for (var g = 0; g < groups.length; g++) ...[
+              if (g > 0) const SizedBox(height: FiraSpacing.sm + 2),
+              FiraGroupedList(
+                children: [
+                  for (final spec in groups[g])
+                    FiraListRow(
+                      key: Key('media_sheet_${spec.action.name}'),
+                      icon: spec.icon,
+                      title: spec.label,
+                      destructive: spec.isDestructive,
+                      trailing: spec.isPrimary
+                          ? Icon(
+                              Icons.chevron_right_rounded,
+                              size: 18,
+                              color: colors.accent,
+                            )
+                          : const SizedBox.shrink(),
+                      onTap: () => Navigator.of(ctx).pop(spec.action),
                     ),
-                  ),
-              ],
-            ),
-          ),
-          const Divider(height: 1),
-          for (final spec in specs)
-            ListTile(
-              key: Key('media_sheet_${spec.action.name}'),
-              leading: Icon(spec.icon),
-              title: Text(spec.label),
-              onTap: () => Navigator.of(ctx).pop(spec.action),
-            ),
-          const SizedBox(height: FiraSpacing.sm),
-        ],
-      ),
-    ),
+                ],
+              ),
+            ],
+          ],
+        ),
+      );
+    },
   );
 }
 

@@ -1,4 +1,4 @@
-// 加入片单底部面板：勾选要加入的手动片单，或快速新建一个片单。
+// 加入片单自适应面板：勾选要加入的手动片单，或快速新建一个片单。
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
@@ -6,23 +6,33 @@ import 'package:material_ui/material_ui.dart';
 import '../../bridge/fira_core_service.dart';
 import '../../l10n/generated/app_localizations.dart';
 import '../../theme/theme.dart';
+import '../../widgets/fira_adaptive_sheet.dart';
 
 Future<void> showCollectionPickerSheet(
   BuildContext context, {
   required int itemId,
 }) {
-  return showModalBottomSheet<void>(
+  final l10n = AppLocalizations.of(context);
+  return showFiraAdaptiveSheet<void>(
     context: context,
-    showDragHandle: true,
-    isScrollControlled: true,
-    builder: (_) => CollectionPickerSheet(itemId: itemId),
+    title: l10n.collectionsAddToList,
+    sideSheetWidth: 400,
+    builder: (_) => CollectionPickerSheet(
+      itemId: itemId,
+      embeddedInAdaptiveSheet: true,
+    ),
   );
 }
 
 class CollectionPickerSheet extends ConsumerStatefulWidget {
-  const CollectionPickerSheet({super.key, required this.itemId});
+  const CollectionPickerSheet({
+    super.key,
+    required this.itemId,
+    this.embeddedInAdaptiveSheet = false,
+  });
 
   final int itemId;
+  final bool embeddedInAdaptiveSheet;
 
   @override
   ConsumerState<CollectionPickerSheet> createState() =>
@@ -85,6 +95,7 @@ class _CollectionPickerSheetState extends ConsumerState<CollectionPickerSheet> {
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
+    final colors = context.firaColors;
     final colsAsync = ref.watch(collectionsProvider);
     final memberIds =
         ref.watch(itemCollectionIdsProvider(widget.itemId)).asData?.value ??
@@ -93,60 +104,108 @@ class _CollectionPickerSheetState extends ConsumerState<CollectionPickerSheet> {
         .where((c) => !c.isSmart)
         .toList();
 
-    return SafeArea(
-      top: false,
-      child: Padding(
-        padding: EdgeInsets.fromLTRB(
-          FiraSpacing.lg,
-          0,
-          FiraSpacing.lg,
-          MediaQuery.viewInsetsOf(context).bottom + FiraSpacing.lg,
-        ),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              l10n.collectionsAddToList,
-              style: Theme.of(
-                context,
-              ).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w700),
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (!widget.embeddedInAdaptiveSheet)
+          FiraSheetHeader(
+            title: l10n.collectionsAddToList,
+            onClose: () => Navigator.of(context).maybePop(),
+            closeTooltip: l10n.connectClose,
+          ),
+        Flexible(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.fromLTRB(
+              FiraSpacing.lg,
+              FiraSpacing.md,
+              FiraSpacing.lg,
+              FiraSpacing.lg,
             ),
-            const SizedBox(height: FiraSpacing.sm),
-            Row(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Expanded(
-                  child: TextField(
-                    controller: _quickNameCtrl,
-                    enabled: !_busy,
-                    decoration: InputDecoration(
-                      labelText: l10n.collectionsNewManual,
-                      isDense: true,
-                      border: const OutlineInputBorder(),
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.center,
+                  children: [
+                    Expanded(
+                      child: TextField(
+                        key: const Key('collection_picker_new_field'),
+                        controller: _quickNameCtrl,
+                        enabled: !_busy,
+                        textInputAction: TextInputAction.done,
+                        onSubmitted: (_) => _quickCreateAndAdd(),
+                        decoration: InputDecoration(
+                          labelText: l10n.collectionsNewManual,
+                        ),
+                      ),
                     ),
+                    const SizedBox(width: FiraSpacing.sm),
+                    FilledButton.tonal(
+                      key: const Key('collection_picker_create_btn'),
+                      onPressed: _busy ? null : _quickCreateAndAdd,
+                      child: Text(l10n.connectAdd),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: FiraSpacing.md),
+                if (manual.isEmpty)
+                  FiraSurfaceCard(
+                    padding: const EdgeInsets.all(FiraSpacing.lg),
+                    child: Row(
+                      children: [
+                        Icon(
+                          Icons.video_collection_outlined,
+                          size: 20,
+                          color: colors.onSurfaceVariant,
+                        ),
+                        const SizedBox(width: FiraSpacing.md),
+                        Expanded(
+                          child: Text(
+                            l10n.collectionsEmpty,
+                            style: Theme.of(context).textTheme.bodyMedium
+                                ?.copyWith(color: colors.onSurfaceVariant),
+                          ),
+                        ),
+                      ],
+                    ),
+                  )
+                else
+                  FiraGroupedList(
+                    children: [
+                      for (final col in manual)
+                        FiraListRow(
+                          key: Key('collection_picker_row_${col.id}'),
+                          icon: Icons.video_collection_outlined,
+                          title: col.name,
+                          badge: FiraMetaTag(label: '${col.itemCount}'),
+                          enabled: !_busy,
+                          trailing: Checkbox(
+                            value: memberIds.contains(col.id),
+                            onChanged: _busy
+                                ? null
+                                : (_) =>
+                                      _toggle(col.id, memberIds.contains(col.id)),
+                          ),
+                          onTap: () =>
+                              _toggle(col.id, memberIds.contains(col.id)),
+                        ),
+                    ],
                   ),
-                ),
-                const SizedBox(width: FiraSpacing.sm),
-                FilledButton.tonal(
-                  onPressed: _busy ? null : _quickCreateAndAdd,
-                  child: Text(l10n.connectAdd),
-                ),
               ],
             ),
-            const SizedBox(height: FiraSpacing.sm),
-            for (final col in manual)
-              CheckboxListTile(
-                contentPadding: EdgeInsets.zero,
-                value: memberIds.contains(col.id),
-                title: Text(col.name),
-                subtitle: Text('${col.itemCount}'),
-                onChanged: _busy
-                    ? null
-                    : (_) => _toggle(col.id, memberIds.contains(col.id)),
-              ),
+          ),
+        ),
+        FiraSheetFooter(
+          children: [
+            FilledButton(
+              onPressed: () => Navigator.of(context).maybePop(),
+              child: Text(l10n.connectClose),
+            ),
           ],
         ),
-      ),
+      ],
     );
   }
 }

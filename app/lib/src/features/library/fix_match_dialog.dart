@@ -1,4 +1,4 @@
-// TMM + fnOS-style Live Candidate "Fix Match / 手动修正匹配" Dialog.
+// TMM + fnOS-style Live Candidate "Fix Match / 手动修正匹配" Adaptive Dialog.
 // Live read-only multi-provider search (`searchEnrichCandidates`),
 // Movie/Series/Anime reclassification, provider filter, whole-series apply,
 // optional Kodi/TMM `.nfo` + artwork export, and direct TMDB/Bangumi/IMDb IDs.
@@ -14,62 +14,14 @@ import '../../bridge/fira_library_bridge_ext.dart';
 import '../../l10n/generated/app_localizations.dart';
 import '../../rust/frb_generated.dart';
 import '../../theme/theme.dart';
-import '../../widgets/fira_motion.dart';
-import 'media_detail_hero.dart';
+import '../../widgets/fira_adaptive_sheet.dart';
+import 'fix_match_dialog_parts.dart';
+import 'library_state.dart';
 
-/// Parsed external metadata identifier (`tmdb` / `bangumi` / `imdb`).
-@immutable
-class ParsedExternalMatchId {
-  const ParsedExternalMatchId({required this.provider, required this.providerId});
-  final String provider;
-  final String providerId;
-  String get displayLabel => '${provider.toUpperCase()} · $providerId';
+export 'fix_match_dialog_parts.dart'
+    show FixMatchResult, ParsedExternalMatchId, parseDirectMatchId;
 
-  @override
-  bool operator ==(Object other) =>
-      identical(this, other) ||
-      other is ParsedExternalMatchId && provider == other.provider && providerId == other.providerId;
-
-  @override
-  int get hashCode => Object.hash(provider, providerId);
-}
-
-/// Result returned when a user binds a match inside [FixMatchDialog].
-@immutable
-class FixMatchResult {
-  const FixMatchResult({
-    required this.provider, required this.providerId, required this.title,
-    this.year, this.candidateId, this.mediaKind, this.nfoWritten = false,
-  });
-  final String provider;
-  final String providerId;
-  final String title;
-  final int? year;
-  final int? candidateId;
-  final String? mediaKind;
-  final bool nfoWritten;
-}
-
-/// Parses a user-entered TMDB ID, Bangumi ID, IMDb ID (`tt...`), or URL.
-ParsedExternalMatchId? parseDirectMatchId(String raw, {String preferredProvider = 'tmdb'}) {
-  final trimmed = raw.trim();
-  if (trimmed.isEmpty) return null;
-  final imdb = RegExp(r'(?:imdb(?:\.com/title/)?[:/]*)?(tt\d{5,12})', caseSensitive: false).firstMatch(trimmed);
-  if (imdb != null) return ParsedExternalMatchId(provider: 'imdb', providerId: imdb.group(1)!.toLowerCase());
-  final tmdb = RegExp(r'(?:tmdb[:/]+|themoviedb\.org/(?:movie|tv)/)(\d{1,10})', caseSensitive: false).firstMatch(trimmed);
-  if (tmdb != null) return ParsedExternalMatchId(provider: 'tmdb', providerId: tmdb.group(1)!);
-  final bgm = RegExp(r'(?:(?:bangumi|bgm)[:/]+|(?:bgm\.tv|bangumi\.tv)/subject/)(\d{1,10})', caseSensitive: false).firstMatch(trimmed);
-  if (bgm != null) return ParsedExternalMatchId(provider: 'bangumi', providerId: bgm.group(1)!);
-  if (RegExp(r'^\d{1,10}$').hasMatch(trimmed)) {
-    final normalized = preferredProvider.toLowerCase();
-    if (normalized == 'bangumi' || normalized == 'tmdb') {
-      return ParsedExternalMatchId(provider: normalized, providerId: trimmed);
-    }
-  }
-  return null;
-}
-
-/// Opens the live-search "Fix Match / 手动修正匹配" dialog for [item].
+/// Opens the live-search "Fix Match / 手动修正匹配" adaptive dialog for [item].
 Future<FixMatchResult?> showFixMatchDialog(
   BuildContext context, {
   required FiraMediaItem item,
@@ -80,7 +32,7 @@ Future<FixMatchResult?> showFixMatchDialog(
   String? rawFilePath,
   bool initialWriteNfo = false,
   bool autoSearchOnOpen = false,
-}) => showDialog<FixMatchResult>(
+}) => showFiraAdaptiveDialog<FixMatchResult>(
   context: context,
   builder: (_) => FixMatchDialog(
     item: item,
@@ -195,11 +147,15 @@ class _FixMatchDialogState extends ConsumerState<FixMatchDialog> {
     String? provider,
   }) async {
     if (core is FiraLibraryBridgeHooks) {
-      final hooked = (core as FiraLibraryBridgeHooks).onSearchEnrichCandidates(query, year: year, kind: kind, provider: provider, limit: 15);
+      final hooked = (core as FiraLibraryBridgeHooks).onSearchEnrichCandidates(
+        query, year: year, kind: kind, provider: provider, limit: 15,
+      );
       if (hooked != null) return hooked;
     }
     if (_hasNativeBridge(core)) {
-      return core.searchEnrichCandidates(query, year: year, kind: kind, provider: provider, limit: 15);
+      return core.searchEnrichCandidates(
+        query, year: year, kind: kind, provider: provider, limit: 15,
+      );
     }
     return null;
   }
@@ -236,7 +192,11 @@ class _FixMatchDialogState extends ConsumerState<FixMatchDialog> {
   }
 
   void _invalidateLibraryState() {
-    ref.read(libraryRefreshTickProvider.notifier).bump();
+    // Evict stale in-memory FileImage cache so replaced TV posters, backdrops,
+    // and episode stills refresh immediately after a Fix Match re-bind.
+    PaintingBinding.instance.imageCache.clear();
+    PaintingBinding.instance.imageCache.clearLiveImages();
+    invalidateAllLibraryProviders(ref);
     ref.invalidate(mediaDetailProvider(widget.item.id));
     ref.invalidate(enrichCandidatesProvider);
   }
@@ -266,17 +226,21 @@ class _FixMatchDialogState extends ConsumerState<FixMatchDialog> {
     String? titleQuery,
     int? yearQuery,
   }) {
-    final itemScoped = source.where((c) => c.mediaItemId == widget.item.id || widget.item.id <= 0).toList();
+    final itemScoped = source
+        .where((c) => c.mediaItemId == widget.item.id || widget.item.id <= 0)
+        .toList();
     final pool = itemScoped.isNotEmpty ? itemScoped : source;
     final needle = (titleQuery ?? '').trim().toLowerCase();
 
     var matched = pool.where((c) {
-      final okProvider = _searchProvider == null || c.provider.toLowerCase() == _searchProvider;
+      final okProvider =
+          _searchProvider == null || c.provider.toLowerCase() == _searchProvider;
       final okTitle = needle.isEmpty ||
           c.title.toLowerCase().contains(needle) ||
           (c.originalTitle?.toLowerCase().contains(needle) ?? false) ||
           c.providerId.toLowerCase().contains(needle);
-      final okYear = yearQuery == null || c.year == null || (c.year! - yearQuery).abs() <= 1;
+      final okYear =
+          yearQuery == null || c.year == null || (c.year! - yearQuery).abs() <= 1;
       return okProvider && okTitle && okYear;
     }).toList();
 
@@ -297,7 +261,8 @@ class _FixMatchDialogState extends ConsumerState<FixMatchDialog> {
     final query = _titleCtrl.text.trim();
     final yearText = _yearCtrl.text.trim();
     final parsedYear = yearText.isEmpty ? null : int.tryParse(yearText);
-    if (yearText.isNotEmpty && (parsedYear == null || parsedYear < 1888 || parsedYear > 2100)) {
+    if (yearText.isNotEmpty &&
+        (parsedYear == null || parsedYear < 1888 || parsedYear > 2100)) {
       setState(() => _statusError = AppLocalizations.of(context).fixMatchInvalidYearError);
       return;
     }
@@ -311,7 +276,9 @@ class _FixMatchDialogState extends ConsumerState<FixMatchDialog> {
     final core = ref.read(firaCoreProvider);
     try {
       if (query.isNotEmpty) {
-        final live = await _tryLiveSearch(core, query, year: parsedYear, kind: _targetKind, provider: _searchProvider);
+        final live = await _tryLiveSearch(
+          core, query, year: parsedYear, kind: _targetKind, provider: _searchProvider,
+        );
         if (live != null) {
           if (!mounted) return;
           setState(() {
@@ -322,7 +289,6 @@ class _FixMatchDialogState extends ConsumerState<FixMatchDialog> {
         }
       }
 
-      // Legacy fallback for pure-Dart test fakes without live search hooks.
       if (widget.item.id > 0 && query.isNotEmpty) {
         try {
           await core.setSetting(
@@ -338,7 +304,9 @@ class _FixMatchDialogState extends ConsumerState<FixMatchDialog> {
       setState(() {
         _showingLiveResults = false;
         _pendingCandidates = merged;
-        _visiblePendingCandidates = _filterPendingCandidates(merged, titleQuery: query, yearQuery: parsedYear);
+        _visiblePendingCandidates = _filterPendingCandidates(
+          merged, titleQuery: query, yearQuery: parsedYear,
+        );
       });
     } catch (e) {
       if (mounted) setState(() => _statusError = '$e');
@@ -363,11 +331,8 @@ class _FixMatchDialogState extends ConsumerState<FixMatchDialog> {
     final core = ref.read(firaCoreProvider);
     try {
       final applied = await _tryLiveApply(
-        core,
-        widget.item.id,
-        provider: provider,
-        externalId: providerId,
-        targetKind: _targetKind,
+        core, widget.item.id,
+        provider: provider, externalId: providerId, targetKind: _targetKind,
       );
       if (applied == null && pendingCandidateId != null) {
         await core.resolveEnrichCandidate(pendingCandidateId, accept: true);
@@ -408,11 +373,8 @@ class _FixMatchDialogState extends ConsumerState<FixMatchDialog> {
     try {
       if (widget.item.id > 0) {
         final applied = await _tryLiveApply(
-          core,
-          widget.item.id,
-          provider: parsed.provider,
-          externalId: parsed.providerId,
-          targetKind: _targetKind,
+          core, widget.item.id,
+          provider: parsed.provider, externalId: parsed.providerId, targetKind: _targetKind,
         );
         if (applied != null) {
           _invalidateLibraryState();
@@ -442,7 +404,11 @@ class _FixMatchDialogState extends ConsumerState<FixMatchDialog> {
       } else if (widget.item.id > 0) {
         await core.setSetting(
           'enrich.manual_match.${widget.item.id}',
-          jsonEncode({'provider': parsed.provider, 'provider_id': parsed.providerId, 'media_kind': _targetKind}),
+          jsonEncode({
+            'provider': parsed.provider,
+            'provider_id': parsed.providerId,
+            'media_kind': _targetKind,
+          }),
         );
         await core.enrichMediaItem(widget.item.id);
         final refreshed = await core.listEnrichCandidates(limit: 100);
@@ -500,498 +466,369 @@ class _FixMatchDialogState extends ConsumerState<FixMatchDialog> {
     final textTheme = Theme.of(context).textTheme;
     final size = MediaQuery.sizeOf(context);
     final compact = size.width < 520;
-    final maxHeight = (size.height * 0.86).clamp(340.0, 760.0);
+    final maxHeight = (size.height * 0.86).clamp(360.0, 760.0);
+    final rawPath = widget.rawFilePath?.trim();
 
-    return Dialog(
-      insetPadding: EdgeInsets.symmetric(horizontal: compact ? FiraSpacing.md : FiraSpacing.xl, vertical: FiraSpacing.lg),
-      backgroundColor: colors.surfaceElevated,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(FiraRadius.card),
-        side: BorderSide(color: colors.hairlineBorder),
+    return FiraAdaptiveDialog(
+      maxWidth: 620,
+      maxHeight: maxHeight,
+      titleText: l10n.fixMatchDialogTitle,
+      subtitle: widget.item.title,
+      extraSubtitle: (rawPath != null && rawPath.isNotEmpty)
+          ? Text(
+              rawPath,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: textTheme.bodySmall?.copyWith(
+                fontFamily: 'monospace',
+                fontSize: 11,
+                color: colors.onSurfaceVariant,
+              ),
+            )
+          : null,
+      leading: Icon(
+        Icons.auto_fix_high_rounded,
+        size: 20,
+        color: colors.onSurfaceVariant,
       ),
-      child: ConstrainedBox(
-        constraints: BoxConstraints(maxWidth: 620, maxHeight: maxHeight),
-        child: Padding(
-          padding: EdgeInsets.all(compact ? FiraSpacing.md : FiraSpacing.lg),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                children: [
-                  Icon(Icons.auto_fix_high_rounded, size: 20, color: colors.onSurfaceVariant),
-                  const SizedBox(width: FiraSpacing.sm),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(l10n.fixMatchDialogTitle, style: textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w700)),
-                        Text(
-                          widget.item.title,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: textTheme.bodySmall?.copyWith(color: colors.onSurfaceVariant),
-                        ),
-                        if (widget.rawFilePath != null && widget.rawFilePath!.trim().isNotEmpty)
-                          Text(
-                            widget.rawFilePath!.trim(),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: textTheme.bodySmall?.copyWith(
-                              fontFamily: 'monospace',
-                              fontSize: 11,
-                              color: colors.onSurfaceVariant,
-                            ),
-                          ),
-                      ],
-                    ),
+      onClose: () => Navigator.of(context).maybePop(),
+      closeTooltip: l10n.connectClose,
+      contentPadding: EdgeInsets.all(compact ? FiraSpacing.md : FiraSpacing.lg),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          SizedBox(
+            width: double.infinity,
+            child: SegmentedButton<_FixMatchMode>(
+              key: const Key('fix_match_mode_segmented'),
+              showSelectedIcon: !compact,
+              style: compact
+                  ? const ButtonStyle(
+                      visualDensity: VisualDensity.compact,
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      padding: WidgetStatePropertyAll(
+                        EdgeInsets.symmetric(horizontal: FiraSpacing.xs),
+                      ),
+                    )
+                  : null,
+              segments: [
+                ButtonSegment(
+                  value: _FixMatchMode.search,
+                  icon: compact ? null : const Icon(Icons.search_rounded, size: 17),
+                  label: Text(
+                    l10n.fixMatchSearchTitleTab,
+                    key: const Key('fix_match_mode_search'),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
                   ),
-                  IconButton(
-                    tooltip: l10n.connectClose,
-                    onPressed: () => Navigator.of(context).maybePop(),
-                    icon: const Icon(Icons.close_rounded),
-                  ),
-                ],
-              ),
-              const SizedBox(height: FiraSpacing.md),
-              SizedBox(
-                width: double.infinity,
-                child: SegmentedButton<_FixMatchMode>(
-                  key: const Key('fix_match_mode_segmented'),
-                  showSelectedIcon: !compact,
-                  style: compact
-                      ? const ButtonStyle(
-                          visualDensity: VisualDensity.compact,
-                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                          padding: WidgetStatePropertyAll(EdgeInsets.symmetric(horizontal: FiraSpacing.xs)),
-                        )
-                      : null,
-                  segments: [
-                    ButtonSegment(
-                      value: _FixMatchMode.search,
-                      icon: compact ? null : const Icon(Icons.search_rounded, size: 17),
-                      label: Text(l10n.fixMatchSearchTitleTab, key: const Key('fix_match_mode_search'), maxLines: 1, overflow: TextOverflow.ellipsis),
-                    ),
-                    ButtonSegment(
-                      value: _FixMatchMode.directId,
-                      icon: compact ? null : const Icon(Icons.tag_rounded, size: 17),
-                      label: Text(l10n.fixMatchDirectIdTab, key: const Key('fix_match_mode_id'), maxLines: 1, overflow: TextOverflow.ellipsis),
-                    ),
-                  ],
-                  selected: {_mode},
-                  onSelectionChanged: (s) => setState(() {
-                    _mode = s.first;
-                    _statusError = null;
-                  }),
                 ),
-              ),
-              if (_statusError != null) ...[
-                const SizedBox(height: FiraSpacing.sm),
-                FiraSurfaceCard(
-                  isError: true,
-                  padding: const EdgeInsets.symmetric(horizontal: FiraSpacing.md, vertical: FiraSpacing.sm),
-                  child: Text(_statusError!, style: textTheme.bodySmall?.copyWith(color: colors.danger)),
+                ButtonSegment(
+                  value: _FixMatchMode.directId,
+                  icon: compact ? null : const Icon(Icons.tag_rounded, size: 17),
+                  label: Text(
+                    l10n.fixMatchDirectIdTab,
+                    key: const Key('fix_match_mode_id'),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
                 ),
               ],
-              const SizedBox(height: FiraSpacing.md),
-              Flexible(
-                child: AnimatedSwitcher(
-                  duration: FiraMotion.resolveDuration(context, FiraDurations.fast),
-                  child: _mode == _FixMatchMode.search
-                      ? _buildSearchBody(context, l10n, compact)
-                      : _buildDirectIdBody(context, l10n),
-                ),
-              ),
-            ],
+              selected: {_mode},
+              onSelectionChanged: (s) => setState(() {
+                _mode = s.first;
+                _statusError = null;
+              }),
+            ),
           ),
-        ),
+          if (_statusError != null) ...[
+            const SizedBox(height: FiraSpacing.sm),
+            FiraSurfaceCard(
+              isError: true,
+              padding: const EdgeInsets.symmetric(
+                horizontal: FiraSpacing.md,
+                vertical: FiraSpacing.sm,
+              ),
+              child: Text(
+                _statusError!,
+                style: textTheme.bodySmall?.copyWith(color: colors.danger),
+              ),
+            ),
+          ],
+          const SizedBox(height: FiraSpacing.md),
+          Flexible(
+            child: _mode == _FixMatchMode.search
+                ? _buildSearchBody(context, l10n, compact)
+                : FixMatchDirectIdForm(
+                    key: const ValueKey('fix_match_direct_id_body'),
+                    idProvider: _idProvider,
+                    idController: _idCtrl,
+                    optionsBar: _buildOptions(l10n, includeProvider: false),
+                    onSelectProvider: (provider) => setState(() {
+                      _idProvider = provider;
+                      _statusError = null;
+                    }),
+                    onIdChanged: (v) {
+                      final detected = parseDirectMatchId(
+                        v,
+                        preferredProvider: _idProvider,
+                      );
+                      setState(() {
+                        if (detected != null &&
+                            (v.toLowerCase().contains('tt') ||
+                                v.toLowerCase().contains('tmdb') ||
+                                v.toLowerCase().contains('bgm') ||
+                                v.toLowerCase().contains('bangumi'))) {
+                          _idProvider = detected.provider;
+                        }
+                        _statusError = null;
+                      });
+                    },
+                    onPasteFromClipboard: _pasteIdFromClipboard,
+                    onSubmit: _bindDirectId,
+                  ),
+          ),
+        ],
       ),
+      actions: _mode == _FixMatchMode.directId
+          ? [
+              TextButton(
+                onPressed: () => Navigator.of(context).maybePop(),
+                child: Text(l10n.connectCancel),
+              ),
+              FilledButton.icon(
+                key: const Key('fix_match_bind_id_btn'),
+                onPressed: _bindingDirectId ? null : _bindDirectId,
+                icon: _bindingDirectId
+                    ? const SizedBox.square(
+                        dimension: 15,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Icon(Icons.link_rounded, size: 17),
+                label: Text(l10n.fixMatchBindAndRefresh),
+              ),
+            ]
+          : null,
     );
   }
 
-  Widget _buildOptionCheckbox({
-    required Key key,
-    required bool value,
-    required String label,
-    required ValueChanged<bool> onChanged,
-  }) => InkWell(
-    key: key,
-    borderRadius: BorderRadius.circular(FiraRadius.tag),
-    onTap: () => onChanged(!value),
-    child: Padding(
-      padding: const EdgeInsets.symmetric(vertical: 2),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          SizedBox(
-            width: 20,
-            height: 20,
-            child: Checkbox(value: value, onChanged: (v) => onChanged(v ?? false), materialTapTargetSize: MaterialTapTargetSize.shrinkWrap),
-          ),
-          const SizedBox(width: FiraSpacing.xs),
-          Flexible(
-            child: Text(
-              label,
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
-              style: Theme.of(context).textTheme.bodySmall?.copyWith(color: context.firaColors.onSurfaceVariant),
-            ),
-          ),
-        ],
-      ),
-    ),
-  );
+  Widget _buildOptions(AppLocalizations l10n, {required bool includeProvider}) {
+    return FixMatchOptionsBar(
+      targetKind: _targetKind,
+      includeProviderFilter: includeProvider,
+      searchProvider: _searchProvider,
+      isSeriesTarget: _isSeriesTarget,
+      applyToSeries: _applyToSeries,
+      writeNfo: _writeNfo,
+      kindLabel: (kind) => _kindLabel(kind, l10n),
+      onSelectKind: (kind) {
+        if (_targetKind == kind) return;
+        setState(() {
+          _targetKind = kind;
+          if (kind == 'anime') _idProvider = 'bangumi';
+        });
+        if (_hasSearched && _mode == _FixMatchMode.search) _searchCandidates();
+      },
+      onSelectProvider: (provider) {
+        if (_searchProvider == provider) return;
+        setState(() {
+          _searchProvider = provider;
+          if (!_showingLiveResults) {
+            _visiblePendingCandidates = _filterPendingCandidates(
+              _pendingCandidates,
+              titleQuery: _titleCtrl.text,
+              yearQuery: int.tryParse(_yearCtrl.text.trim()),
+            );
+          }
+        });
+        if (_hasSearched && _mode == _FixMatchMode.search) _searchCandidates();
+      },
+      onToggleApplyToSeries: (v) => setState(() => _applyToSeries = v),
+      onToggleWriteNfo: (v) => setState(() => _writeNfo = v),
+    );
+  }
 
-  Widget _buildTargetKindAndOptions(BuildContext context, AppLocalizations l10n, {required bool includeProviderFilter}) => Column(
-    crossAxisAlignment: CrossAxisAlignment.start,
-    mainAxisSize: MainAxisSize.min,
-    children: [
-      Wrap(
-        spacing: FiraSpacing.xs,
-        runSpacing: FiraSpacing.xs,
-        crossAxisAlignment: WrapCrossAlignment.center,
-        children: [
-          for (final kind in const ['movie', 'series', 'anime'])
-            ChoiceChip(
-              key: Key('fix_match_kind_$kind'),
-              visualDensity: VisualDensity.compact,
-              label: Text(_kindLabel(kind, l10n)),
-              selected: _targetKind == kind,
-              onSelected: (_) {
-                if (_targetKind == kind) return;
-                setState(() {
-                  _targetKind = kind;
-                  if (kind == 'anime') _idProvider = 'bangumi';
-                });
-                if (_hasSearched && _mode == _FixMatchMode.search) _searchCandidates();
-              },
-            ),
-          if (includeProviderFilter) ...[
-            SizedBox(height: 18, child: VerticalDivider(width: FiraSpacing.sm, color: context.firaColors.hairlineBorder)),
-            for (final entry in <(String?, String, String)>[
-              (null, 'all', l10n.libraryAll),
-              ('tmdb', 'tmdb', 'TMDb'),
-              ('bangumi', 'bangumi', 'Bangumi'),
-              ('itunes', 'itunes', 'iTunes'),
-            ])
-              ChoiceChip(
-                key: Key('fix_match_search_provider_${entry.$2}'),
-                visualDensity: VisualDensity.compact,
-                label: Text(entry.$3),
-                selected: _searchProvider == entry.$1,
-                onSelected: (_) {
-                  if (_searchProvider == entry.$1) return;
-                  setState(() {
-                    _searchProvider = entry.$1;
-                    if (!_showingLiveResults) {
-                      _visiblePendingCandidates = _filterPendingCandidates(_pendingCandidates, titleQuery: _titleCtrl.text, yearQuery: int.tryParse(_yearCtrl.text.trim()));
-                    }
-                  });
-                  if (_hasSearched && _mode == _FixMatchMode.search) _searchCandidates();
-                },
-              ),
-          ],
-        ],
-      ),
-      const SizedBox(height: FiraSpacing.xs),
-      Wrap(
-        spacing: FiraSpacing.md,
-        runSpacing: FiraSpacing.xxs,
-        crossAxisAlignment: WrapCrossAlignment.center,
-        children: [
-          if (_isSeriesTarget)
-            _buildOptionCheckbox(
-              key: const Key('fix_match_apply_series_toggle'),
-              value: _applyToSeries,
-              label: l10n.fixMatchApplyToSeries,
-              onChanged: (v) => setState(() => _applyToSeries = v),
-            ),
-          _buildOptionCheckbox(
-            key: const Key('fix_match_write_nfo_toggle'),
-            value: _writeNfo,
-            label: l10n.fixMatchWriteNfoArtwork,
-            onChanged: (v) => setState(() => _writeNfo = v),
-          ),
-        ],
-      ),
-    ],
-  );
-
-  Widget _buildSearchBody(BuildContext context, AppLocalizations l10n, bool compact) {
+  Widget _buildSearchBody(
+    BuildContext context,
+    AppLocalizations l10n,
+    bool compact,
+  ) {
     final colors = context.firaColors;
     final titleField = TextField(
       key: const Key('fix_match_title_field'),
       controller: _titleCtrl,
       textInputAction: TextInputAction.search,
       onSubmitted: (_) => _searchCandidates(),
-      decoration: InputDecoration(labelText: l10n.fixMatchTitleField, isDense: true, border: const OutlineInputBorder()),
+      decoration: InputDecoration(labelText: l10n.fixMatchTitleField),
     );
     final yearField = TextField(
       key: const Key('fix_match_year_field'),
       controller: _yearCtrl,
       keyboardType: TextInputType.number,
       onSubmitted: (_) => _searchCandidates(),
-      decoration: InputDecoration(labelText: l10n.libraryYear, isDense: true, border: const OutlineInputBorder()),
+      decoration: InputDecoration(labelText: l10n.libraryYear),
     );
     final searchBtn = FilledButton.icon(
       key: const Key('fix_match_search_btn'),
       onPressed: _loading ? null : _searchCandidates,
       icon: _loading
-          ? const SizedBox.square(dimension: 15, child: CircularProgressIndicator(strokeWidth: 2))
-          : const Icon(Icons.search_rounded, size: 18),
+          ? const SizedBox.square(
+              dimension: 15,
+              child: CircularProgressIndicator(strokeWidth: 2),
+            )
+          : const Icon(Icons.search_rounded, size: 17),
       label: Text(l10n.navSearch),
     );
-    final resultCount = _showingLiveResults ? _liveCandidates.length : _visiblePendingCandidates.length;
-
-    return Column(
-      key: const ValueKey('fix_match_search_body'),
-      mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        if (compact) ...[
-          titleField,
-          const SizedBox(height: FiraSpacing.sm),
-          Row(children: [Expanded(child: yearField), const SizedBox(width: FiraSpacing.sm), searchBtn]),
-        ] else
-          Row(children: [
-            Expanded(flex: 3, child: titleField),
-            const SizedBox(width: FiraSpacing.sm),
-            SizedBox(width: 96, child: yearField),
-            const SizedBox(width: FiraSpacing.sm),
-            searchBtn,
-          ]),
-        const SizedBox(height: FiraSpacing.sm),
-        _buildTargetKindAndOptions(context, l10n, includeProviderFilter: true),
-        const SizedBox(height: FiraSpacing.sm),
-        Flexible(
-          child: _loading && resultCount == 0
-              ? const Center(child: Padding(padding: EdgeInsets.all(FiraSpacing.xl), child: CircularProgressIndicator()))
-              : resultCount == 0
-              ? Center(
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(vertical: FiraSpacing.xl, horizontal: FiraSpacing.md),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Icon(Icons.movie_filter_outlined, size: 32, color: colors.onSurfaceVariant),
-                        const SizedBox(height: FiraSpacing.sm),
-                        Text(
-                          _hasSearched ? l10n.fixMatchNoCandidates : l10n.fixMatchSearchPrompt,
-                          textAlign: TextAlign.center,
-                          style: Theme.of(context).textTheme.bodySmall?.copyWith(color: colors.onSurfaceVariant),
-                        ),
-                      ],
-                    ),
-                  ),
-                )
-              : ListView.separated(
-                  shrinkWrap: true,
-                  itemCount: resultCount,
-                  separatorBuilder: (_, _) => const SizedBox(height: FiraSpacing.sm),
-                  itemBuilder: (context, idx) {
-                    if (_showingLiveResults) {
-                      final c = _liveCandidates[idx];
-                      final key = '${c.provider}:${c.providerId}';
-                      return _buildCandidateRow(
-                        context,
-                        cardKey: Key('fix_match_live_candidate_${c.provider}_${c.providerId}'),
-                        bindKey: Key('fix_match_apply_${c.provider}_${c.providerId}'),
-                        busy: _bindingKey == key,
-                        provider: c.provider, mediaKind: c.mediaKind, title: c.title,
-                        originalTitle: c.originalTitle, year: c.year, overview: c.overview,
-                        rating: c.rating, posterUrl: c.posterUrl, confidence: c.confidence,
-                        onBind: () => _bindCandidate(key: key, provider: c.provider, providerId: c.providerId, title: c.title, year: c.year),
-                        l10n: l10n,
-                      );
-                    }
-                    final c = _visiblePendingCandidates[idx];
-                    final key = 'pending:${c.id}';
-                    return _buildCandidateRow(
-                      context,
-                      cardKey: Key('fix_match_candidate_${c.id}'),
-                      bindKey: Key('fix_match_bind_${c.id}'),
-                      busy: _bindingKey == key,
-                      provider: c.provider, mediaKind: c.mediaKind, title: c.title,
-                      originalTitle: c.originalTitle, year: c.year, overview: c.overview,
-                      rating: c.rating, posterUrl: c.posterUrl, confidence: c.confidence,
-                      onBind: () => _bindCandidate(key: key, provider: c.provider, providerId: c.providerId, title: c.title, year: c.year, pendingCandidateId: c.id),
-                      l10n: l10n,
-                    );
-                  },
-                ),
-        ),
-      ],
-    );
-  }
-
-  Widget _buildCandidateRow(
-    BuildContext context, {
-    required Key cardKey, required Key bindKey, required bool busy,
-    required String provider, required String mediaKind, required String title,
-    required String? originalTitle, required int? year, required String? overview,
-    required double? rating, required String? posterUrl, required double confidence,
-    required VoidCallback onBind, required AppLocalizations l10n,
-  }) {
-    final colors = context.firaColors;
-    final textTheme = Theme.of(context).textTheme;
-    final pct = (confidence * 100).round().clamp(0, 100);
+    final resultCount = _showingLiveResults
+        ? _liveCandidates.length
+        : _visiblePendingCandidates.length;
     final disabled = _bindingKey != null || _bindingDirectId;
 
-    return FiraSurfaceCard(
-      key: cardKey,
-      backgroundColor: colors.surfaceVariant,
-      padding: const EdgeInsets.all(FiraSpacing.sm + 2),
-      onTap: disabled ? null : onBind,
-      child: Row(
+    return SingleChildScrollView(
+      key: const ValueKey('fix_match_search_body'),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          ClipRRect(
-            borderRadius: BorderRadius.circular(FiraRadius.tag),
-            child: SizedBox(width: 48, height: 72, child: MediaDetailArtwork(path: posterUrl, seed: title, isBackdrop: false)),
-          ),
-          const SizedBox(width: FiraSpacing.md),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
+          if (compact) ...[
+            titleField,
+            const SizedBox(height: FiraSpacing.sm),
+            Row(
               children: [
-                Wrap(
-                  spacing: FiraSpacing.xs,
-                  runSpacing: FiraSpacing.xs,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  children: [
-                    FiraMetaTag(label: provider.toUpperCase()),
-                    FiraMetaTag(label: '$pct%', tone: pct >= 85 ? FiraMetaTagTone.success : FiraMetaTagTone.neutral),
-                    FiraMetaTag(label: _kindLabel(mediaKind, l10n)),
-                    if (rating != null && rating > 0) FiraMetaTag(label: '★ ${rating.toStringAsFixed(1)}'),
-                  ],
-                ),
-                const SizedBox(height: FiraSpacing.xs),
-                Text(year != null ? '$title ($year)' : title, maxLines: 2, overflow: TextOverflow.ellipsis, style: textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w700)),
-                if (originalTitle != null && originalTitle.trim().isNotEmpty && originalTitle != title)
-                  Text(originalTitle, maxLines: 1, overflow: TextOverflow.ellipsis, style: textTheme.bodySmall?.copyWith(color: colors.onSurfaceVariant)),
-                if (overview != null && overview.trim().isNotEmpty) ...[
-                  const SizedBox(height: FiraSpacing.xs),
-                  Text(overview.trim(), maxLines: 2, overflow: TextOverflow.ellipsis, style: textTheme.bodySmall?.copyWith(color: colors.onSurfaceVariant)),
-                ],
-                const SizedBox(height: FiraSpacing.sm),
-                Align(
-                  alignment: Alignment.centerRight,
-                  child: FilledButton.tonalIcon(
-                    key: bindKey,
-                    style: FilledButton.styleFrom(visualDensity: VisualDensity.compact),
-                    onPressed: disabled ? null : onBind,
-                    icon: busy
-                        ? const SizedBox.square(dimension: 14, child: CircularProgressIndicator(strokeWidth: 2))
-                        : const Icon(Icons.check_rounded, size: 16),
-                    label: Text(l10n.fixMatchBindMatch),
-                  ),
-                ),
+                Expanded(child: yearField),
+                const SizedBox(width: FiraSpacing.sm),
+                searchBtn,
               ],
             ),
-          ),
+          ] else
+            Row(
+              children: [
+                Expanded(flex: 3, child: titleField),
+                const SizedBox(width: FiraSpacing.sm),
+                SizedBox(width: 96, child: yearField),
+                const SizedBox(width: FiraSpacing.sm),
+                searchBtn,
+              ],
+            ),
+          const SizedBox(height: FiraSpacing.sm + 2),
+          _buildOptions(l10n, includeProvider: true),
+          const SizedBox(height: FiraSpacing.sm + 2),
+          if (_loading && resultCount == 0)
+            const Center(
+              child: Padding(
+                padding: EdgeInsets.all(FiraSpacing.xl),
+                child: CircularProgressIndicator(),
+              ),
+            )
+          else if (resultCount == 0)
+            Center(
+              child: Padding(
+                padding: const EdgeInsets.symmetric(
+                  vertical: FiraSpacing.xl,
+                  horizontal: FiraSpacing.md,
+                ),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      Icons.movie_filter_outlined,
+                      size: 32,
+                      color: colors.onSurfaceVariant,
+                    ),
+                    const SizedBox(height: FiraSpacing.sm),
+                    Text(
+                      _hasSearched
+                          ? l10n.fixMatchNoCandidates
+                          : l10n.fixMatchSearchPrompt,
+                      textAlign: TextAlign.center,
+                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                        color: colors.onSurfaceVariant,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            )
+          else
+            Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                for (var idx = 0; idx < resultCount; idx++) ...[
+                  if (idx > 0) const SizedBox(height: FiraSpacing.sm),
+                  if (_showingLiveResults)
+                    _buildLiveCard(_liveCandidates[idx], disabled, l10n)
+                  else
+                    _buildPendingCard(
+                      _visiblePendingCandidates[idx],
+                      disabled,
+                      l10n,
+                    ),
+                ],
+              ],
+            ),
         ],
       ),
     );
   }
 
-  Widget _buildDirectIdBody(BuildContext context, AppLocalizations l10n) {
-    final colors = context.firaColors;
-    final textTheme = Theme.of(context).textTheme;
-    final parsed = parseDirectMatchId(_idCtrl.text, preferredProvider: _idProvider);
-    final hintText = switch (_idProvider) {
-      'bangumi' => '400602 / bgm:400602',
-      'imdb' => 'tt1375666',
-      _ => '27205 / tmdb:27205',
-    };
+  Widget _buildLiveCard(
+    FiraSearchEnrichCandidate c,
+    bool disabled,
+    AppLocalizations l10n,
+  ) {
+    final key = '${c.provider}:${c.providerId}';
+    return FixMatchCandidateCard(
+      key: Key('fix_match_live_candidate_${c.provider}_${c.providerId}'),
+      bindKey: Key('fix_match_apply_${c.provider}_${c.providerId}'),
+      busy: _bindingKey == key,
+      disabled: disabled,
+      provider: c.provider,
+      mediaKindLabel: _kindLabel(c.mediaKind, l10n),
+      title: c.title,
+      originalTitle: c.originalTitle,
+      year: c.year,
+      overview: c.overview,
+      rating: c.rating,
+      posterUrl: c.posterUrl,
+      confidence: c.confidence,
+      onBind: () => _bindCandidate(
+        key: key,
+        provider: c.provider,
+        providerId: c.providerId,
+        title: c.title,
+        year: c.year,
+      ),
+    );
+  }
 
-    return Column(
-      key: const ValueKey('fix_match_direct_id_body'),
-      mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Flexible(
-          child: SingleChildScrollView(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text(l10n.fixMatchMetadataSource, style: textTheme.labelLarge?.copyWith(fontWeight: FontWeight.w700)),
-                const SizedBox(height: FiraSpacing.xs),
-                Wrap(
-                  spacing: FiraSpacing.xs,
-                  runSpacing: FiraSpacing.xs,
-                  children: [
-                    for (final entry in const [('tmdb', 'TMDB ID'), ('bangumi', 'Bangumi ID'), ('imdb', 'IMDb ID (tt...)')])
-                      ChoiceChip(
-                        key: Key('fix_match_provider_${entry.$1}'),
-                        label: Text(entry.$2),
-                        selected: _idProvider == entry.$1,
-                        onSelected: (_) => setState(() {
-                          _idProvider = entry.$1;
-                          _statusError = null;
-                        }),
-                      ),
-                  ],
-                ),
-                const SizedBox(height: FiraSpacing.md),
-                TextField(
-                  key: const Key('fix_match_id_field'),
-                  controller: _idCtrl,
-                  onChanged: (v) {
-                    final detected = parseDirectMatchId(v, preferredProvider: _idProvider);
-                    setState(() {
-                      if (detected != null &&
-                          (v.toLowerCase().contains('tt') || v.toLowerCase().contains('tmdb') || v.toLowerCase().contains('bgm') || v.toLowerCase().contains('bangumi'))) {
-                        _idProvider = detected.provider;
-                      }
-                      _statusError = null;
-                    });
-                  },
-                  onSubmitted: (_) => _bindDirectId(),
-                  decoration: InputDecoration(
-                    labelText: l10n.fixMatchPasteIdLabel,
-                    hintText: hintText,
-                    border: const OutlineInputBorder(),
-                    suffixIcon: IconButton(
-                      tooltip: l10n.openUrlPasteTooltip,
-                      onPressed: _pasteIdFromClipboard,
-                      icon: const Icon(Icons.content_paste_rounded, size: 18),
-                    ),
-                  ),
-                ),
-                const SizedBox(height: FiraSpacing.sm),
-                if (parsed != null)
-                  FiraMetaTag(key: const Key('fix_match_parsed_id_badge'), icon: Icons.verified_rounded, label: parsed.displayLabel, tone: FiraMetaTagTone.success)
-                else
-                  Text(l10n.fixMatchIdHelperText, style: textTheme.bodySmall?.copyWith(color: colors.onSurfaceVariant)),
-                const SizedBox(height: FiraSpacing.md),
-                _buildTargetKindAndOptions(context, l10n, includeProviderFilter: false),
-              ],
-            ),
-          ),
-        ),
-        const SizedBox(height: FiraSpacing.md),
-        SizedBox(
-          width: double.infinity,
-          child: Wrap(
-            alignment: WrapAlignment.end,
-            spacing: FiraSpacing.sm,
-            runSpacing: FiraSpacing.xs,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            children: [
-              TextButton(onPressed: () => Navigator.of(context).maybePop(), child: Text(l10n.connectCancel)),
-              FilledButton.icon(
-                key: const Key('fix_match_bind_id_btn'),
-                onPressed: _bindingDirectId ? null : _bindDirectId,
-                icon: _bindingDirectId
-                    ? const SizedBox.square(dimension: 15, child: CircularProgressIndicator(strokeWidth: 2))
-                    : const Icon(Icons.link_rounded, size: 18),
-                label: Text(l10n.fixMatchBindAndRefresh),
-              ),
-            ],
-          ),
-        ),
-      ],
+  Widget _buildPendingCard(
+    FiraEnrichCandidate c,
+    bool disabled,
+    AppLocalizations l10n,
+  ) {
+    final key = 'pending:${c.id}';
+    return FixMatchCandidateCard(
+      key: Key('fix_match_candidate_${c.id}'),
+      bindKey: Key('fix_match_bind_${c.id}'),
+      busy: _bindingKey == key,
+      disabled: disabled,
+      provider: c.provider,
+      mediaKindLabel: _kindLabel(c.mediaKind, l10n),
+      title: c.title,
+      originalTitle: c.originalTitle,
+      year: c.year,
+      overview: c.overview,
+      rating: c.rating,
+      posterUrl: c.posterUrl,
+      confidence: c.confidence,
+      onBind: () => _bindCandidate(
+        key: key,
+        provider: c.provider,
+        providerId: c.providerId,
+        title: c.title,
+        year: c.year,
+        pendingCandidateId: c.id,
+      ),
     );
   }
 }
