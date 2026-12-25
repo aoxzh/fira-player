@@ -5,6 +5,7 @@
 //! Fira Player 影视扫描器：目录遍历、视频与外挂字幕/NFO/侧车海报匹配。
 
 pub mod bdmv;
+pub mod extras;
 pub mod filename;
 pub mod intro_detect;
 pub mod nfo;
@@ -23,6 +24,9 @@ pub use bdmv::{
     BdmvMovieObject, BdmvObjectType, BdmvPlayItem, BdmvPlaybackType, BdmvPlaylist,
     BdmvSubtitleStream, BdmvThumbnail, BdmvTitleEntry, BdmvVideoStream, HdmvPlayCommand,
     HdmvPlayOpcode, BDMV_CLOCK_HZ, MIN_MAIN_FEATURE_DURATION_MS, MPLS_HEADER_SIZE,
+};
+pub use extras::{
+    classify_extra_dir_name, detect_jellyfin_extra, is_extra_dir_name, DetectedExtra,
 };
 pub use intro_detect::{
     classify_chapter_title, detect_intro_segments, detect_intro_segments_from_tuples,
@@ -49,7 +53,7 @@ pub use strm::{parse_strm, parse_strm_bytes, ParsedStrm};
 
 use crate::filename::{parse_video_filename, ParsedFilename};
 use crate::shared_index::ShardEntry;
-use fira_types::{HdrFormat, MediaKind, MediaStreamInfo, Result, StreamKind, VideoProbeInfo};
+use fira_types::{HdrFormat, MediaStreamInfo, Result, StreamKind, VideoProbeInfo};
 use fira_vfs::{EntryKind, Vfs, VfsPath};
 use futures_util::stream::{self, StreamExt};
 use std::collections::{HashMap, VecDeque};
@@ -89,6 +93,28 @@ pub struct ScannedVideo {
     pub sidecar_backdrop: Option<VfsPath>,
     /// 单集专属侧车缩略图 / 剧照路径（如 `<ep_stem>-thumb.{jpg,jpeg,png,webp}` 或 `<ep_stem>.{jpg,jpeg,png,webp}`）。
     pub sidecar_episode_thumb: Option<VfsPath>,
+}
+
+impl ScannedVideo {
+    /// 是否为识别出的 Jellyfin / 动漫特典附加视频。
+    pub fn is_extra(&self) -> bool {
+        self.parsed.is_extra()
+    }
+
+    /// 特典分类标识（如 `trailer` / `behind_the_scenes` / `ncop_nced` / `bonus`）。
+    pub fn extra_kind(&self) -> Option<&str> {
+        self.parsed.extra_kind.as_deref()
+    }
+
+    /// 特典所属父影片 / 剧集的规范化相对目录路径。
+    pub fn extra_parent_dir(&self) -> Option<&str> {
+        self.parsed.extra_parent_dir.as_deref()
+    }
+
+    /// 特典所属父影片 / 剧集的清洗后片名。
+    pub fn extra_parent_title(&self) -> Option<&str> {
+        self.parsed.extra_parent_title.as_deref()
+    }
 }
 
 /// 扫描选项。
@@ -197,7 +223,10 @@ fn stem_of(name: &str) -> &str {
     name.rsplit_once('.').map(|(s, _)| s).unwrap_or(name)
 }
 
-/// 判断目录名是否为应跳过的 NAS 回收站 / 快照 / 系统垃圾 / 预告片样片目录（保留 `Specials`/`OVA`/`SP`）。
+/// 判断目录名是否为应跳过的 NAS 回收站 / 快照 / 系统垃圾 / 样片目录。
+///
+/// Jellyfin / 动漫二级特典目录（`Extras`、`Trailers`、`Behind the Scenes`、`Deleted Scenes`、
+/// `Featurettes`、`Interviews`、`Bonus`、`Specials`、`特典`、`花絮` 等）会被正常进入并识别为附属特典。
 pub fn is_ignored_dir(name: &str) -> bool {
     if name.starts_with('.') {
         return true;
@@ -216,23 +245,6 @@ pub fn is_ignored_dir(name: &str) -> bool {
             | "lost+found"
             | "sample"
             | "samples"
-            | "trailer"
-            | "trailers"
-            | "featurettes"
-            | "behind the scenes"
-            | "deleted scenes"
-            | "interviews"
-            | "bonus"
-            | "bonus features"
-            | "scenes"
-            | "shorts"
-    )
-}
-
-fn is_movie_extras_dir(name: &str) -> bool {
-    matches!(
-        name.trim().to_ascii_lowercase().as_str(),
-        "extras" | "extra"
     )
 }
 
@@ -381,7 +393,15 @@ where
                     }
                     let lower = name.to_ascii_lowercase();
                     if is_video_file(&lower) {
-                        if !is_ignored_video_file(&name, entry.meta.size) {
+                        let extra_hit = extras::detect_jellyfin_extra(entry.path.as_str(), &name);
+                        let keep_as_extra = extra_hit.as_ref().is_some_and(|e| {
+                            // 根目录裸 `-sample` 垃圾样片仍过滤；位于影片目录或特典子目录内的特典全部保留
+                            !(e.extra_kind == "sample"
+                                && !e.matched_by_dir
+                                && e.parent_dir.is_none()
+                                && entry.meta.size < SAMPLE_JUNK_MAX_BYTES)
+                        });
+                        if keep_as_extra || !is_ignored_video_file(&name, entry.meta.size) {
                             videos.push(entry);
                         }
                     } else if is_subtitle_file(&lower) {
@@ -651,6 +671,11 @@ where
             }
         }
 
+        // 优先遍历正片与分季目录，再遍历 Extras/特典等二级目录，确保流式入库时父影片/剧集先建库。
+        sub_dirs.sort_by_key(|p| {
+            let is_extra = p.file_name().is_some_and(extras::is_extra_dir_name);
+            (is_extra, p.as_str().to_string())
+        });
         for sd in &sub_dirs {
             queue.push_back(sd.clone());
         }
@@ -678,10 +703,10 @@ where
             continue;
         }
 
-        // 若本目录无 `tvshow.nfo` 或海报（如位于 `Show/Season 01/` 或 `Show/Season 01/4K HDR/` 下），
-        // 自动向最多 2 级祖先目录回退继承。
+        // 若本目录无 `tvshow.nfo` 或海报（如位于 `Show/Season 01/` 或 `Show/Season 01/Extras/` 下），
+        // 自动向最多 3 级祖先目录回退继承。
         let mut ancestor_cursor = dir.parent();
-        for _ in 0..2 {
+        for _ in 0..3 {
             let Some(anc) = ancestor_cursor else {
                 break;
             };
@@ -730,16 +755,15 @@ where
             .collect();
         let video_name_refs: Vec<&str> = video_names.iter().map(String::as_str).collect();
         let dir_sibling_hint = smart_parser::analyze_dir_siblings(&video_name_refs);
-        let in_movie_extras_dir = dir.file_name().is_some_and(is_movie_extras_dir);
 
-        // 先用零 IO 的最新文件名解析器过滤电影花絮目录（如 `Movie/extras/Movie_t01.mkv`），
-        // 保留剧集特典目录中的剧集分集（如 `Show/Extras/S00E01.mkv`、`SP01.mkv`）。
+        // 对每个视频运行智能解析（自动识别 Jellyfin / 动漫二级特典文件夹与后缀），
+        // 仅跳过无任何所属父影片/剧集目录的根目录孤立特典文件夹（如 `<root>/Trailers/Ghost.mkv`）。
         let mut eligible_videos = Vec::with_capacity(videos.len());
         for (video, file_name) in videos.into_iter().zip(video_names) {
             let fresh_parsed = smart_parser::parse_path_smart(&video.path, Some(&dir_sibling_hint));
-            if in_movie_extras_dir
-                && dir_tvshow_nfo.is_none()
-                && fresh_parsed.kind == MediaKind::Movie
+            if fresh_parsed.is_extra()
+                && fresh_parsed.extra_parent_dir.is_none()
+                && fresh_parsed.extra_parent_title.is_none()
             {
                 continue;
             }
@@ -853,7 +877,7 @@ where
                                     .eq_ignore_ascii_case(v_stem)
                             }) {
                                 item_nfo = read_nfo_file(vfs, matched_nfo).await;
-                            } else if dir_movie_nfo_ref.is_some() {
+                            } else if !fresh_parsed.is_extra() && dir_movie_nfo_ref.is_some() {
                                 item_nfo = dir_movie_nfo_ref.clone();
                             }
                         }
@@ -1185,6 +1209,7 @@ async fn read_nfo_file(vfs: &dyn Vfs, path: &VfsPath) -> Option<ParsedNfo> {
 #[allow(clippy::expect_used, clippy::unwrap_used)]
 mod tests {
     use super::*;
+    use fira_types::MediaKind;
     use fira_vfs::LocalVfs;
 
     #[tokio::test]
@@ -1850,12 +1875,12 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn skips_movie_extras_clips_while_preserving_tv_extras_episodes() {
+    async fn detects_movie_extras_as_attached_other_while_preserving_tv_special_episodes() {
         let dir =
             std::env::temp_dir().join(format!("fira_movie_extras_filter_{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
 
-        // Movie + movie extras / bonus / deleted scenes (MUST skip bonus clips)
+        // Movie + Jellyfin/anime extra subfolders (MUST be detected as Other extras attached to Akira)
         std::fs::create_dir_all(dir.join("Akira (1988)/extras")).expect("mkdir extras");
         std::fs::create_dir_all(dir.join("Akira (1988)/Deleted Scenes")).expect("mkdir del");
         std::fs::create_dir_all(dir.join("Akira (1988)/Bonus")).expect("mkdir bonus");
@@ -1863,8 +1888,6 @@ mod tests {
             .expect("write main");
         std::fs::write(dir.join("Akira (1988)/extras/Akira_t01.mkv"), b"extra1")
             .expect("write extra1");
-        std::fs::write(dir.join("Akira (1988)/extras/Akira_t02.mkv"), b"extra2")
-            .expect("write extra2");
         std::fs::write(dir.join("Akira (1988)/Deleted Scenes/cut01.mkv"), b"del")
             .expect("write del");
         std::fs::write(dir.join("Akira (1988)/Bonus/making_of.mkv"), b"bonus")
@@ -1891,13 +1914,27 @@ mod tests {
         .await
         .expect("scan");
 
-        assert_eq!(scanned.len(), 2);
+        assert_eq!(scanned.len(), 5);
         let movie = scanned
             .iter()
             .find(|v| v.parsed.kind == MediaKind::Movie)
             .expect("main movie");
         assert_eq!(movie.parsed.title, "Akira");
         assert_eq!(movie.parsed.year, Some(1988));
+
+        let extras: Vec<_> = scanned.iter().filter(|v| v.is_extra()).collect();
+        assert_eq!(extras.len(), 3);
+        for extra in &extras {
+            assert_eq!(extra.parsed.kind, MediaKind::Other);
+            assert_eq!(extra.extra_parent_dir(), Some("Akira (1988)"));
+            assert_eq!(extra.extra_parent_title(), Some("Akira"));
+        }
+        assert!(extras
+            .iter()
+            .any(|e| e.extra_kind() == Some("deleted_scene")));
+        assert!(extras
+            .iter()
+            .any(|e| e.extra_kind() == Some("behind_the_scenes")));
 
         let tv_sp = scanned
             .iter()
@@ -1906,6 +1943,88 @@ mod tests {
         assert_eq!(tv_sp.parsed.title, "Ultraman");
         assert_eq!(tv_sp.parsed.season, Some(0));
         assert_eq!(tv_sp.parsed.episode, Some(1));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn scans_dune_movie_and_frieren_series_jellyfin_extras_with_parent_ordering() {
+        let dir =
+            std::env::temp_dir().join(format!("fira_jellyfin_extras_scan_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+
+        // Movie: Dune (2021) + Extras + Trailers + 特典
+        std::fs::create_dir_all(dir.join("Dune (2021)/Extras")).expect("mkdir");
+        std::fs::create_dir_all(dir.join("Dune (2021)/Trailers")).expect("mkdir");
+        std::fs::create_dir_all(dir.join("Dune (2021)/特典")).expect("mkdir");
+        std::fs::write(dir.join("Dune (2021)/Dune.2021.mkv"), b"dune").expect("write");
+        std::fs::write(dir.join("Dune (2021)/Extras/Behind the Scenes.mkv"), b"bts")
+            .expect("write");
+        std::fs::write(
+            dir.join("Dune (2021)/Trailers/Official-trailer.mkv"),
+            b"trailer",
+        )
+        .expect("write");
+        std::fs::write(dir.join("Dune (2021)/特典/Making Of.mkv"), b"making").expect("write");
+
+        // Series: Frieren/Season 1 + Extras + 特典
+        std::fs::create_dir_all(dir.join("Frieren/Season 1")).expect("mkdir");
+        std::fs::create_dir_all(dir.join("Frieren/Extras")).expect("mkdir");
+        std::fs::create_dir_all(dir.join("Frieren/特典")).expect("mkdir");
+        std::fs::write(dir.join("Frieren/Season 1/Frieren S01E01.mkv"), b"ep1").expect("write");
+        std::fs::write(dir.join("Frieren/Extras/NCOP01.mkv"), b"ncop").expect("write");
+        std::fs::write(dir.join("Frieren/特典/PV01.mkv"), b"pv").expect("write");
+
+        let vfs = LocalVfs::new(&dir).expect("vfs");
+        let scanned = scan_directory(
+            &vfs,
+            &VfsPath::root(),
+            &ScanOptions {
+                probe_headers: false,
+                use_shared_index: false,
+                ..Default::default()
+            },
+        )
+        .await
+        .expect("scan");
+
+        assert_eq!(scanned.len(), 7);
+        let dune_extras: Vec<_> = scanned
+            .iter()
+            .filter(|v| v.extra_parent_dir() == Some("Dune (2021)"))
+            .collect();
+        assert_eq!(dune_extras.len(), 3);
+        assert!(dune_extras
+            .iter()
+            .any(|v| v.extra_kind() == Some("trailer") && v.parsed.title == "Official"));
+        assert!(dune_extras
+            .iter()
+            .any(|v| v.extra_kind() == Some("behind_the_scenes")
+                && v.parsed.title == "Behind the Scenes"));
+        assert!(dune_extras.iter().any(|v| v.parsed.title == "Making Of"));
+
+        let frieren_extras: Vec<_> = scanned
+            .iter()
+            .filter(|v| v.extra_parent_dir() == Some("Frieren"))
+            .collect();
+        assert_eq!(frieren_extras.len(), 2);
+        assert!(frieren_extras
+            .iter()
+            .any(|v| v.extra_kind() == Some("ncop_nced") && v.parsed.title == "NCOP01"));
+        assert!(frieren_extras
+            .iter()
+            .any(|v| v.extra_kind() == Some("trailer") && v.parsed.title == "PV01"));
+
+        // Verify Season 1 episode is scanned BEFORE Extras/NCOP01 (BFS ordering rule)
+        let ep_idx = scanned
+            .iter()
+            .position(|v| v.path.as_str().ends_with("Frieren S01E01.mkv"))
+            .expect("ep idx");
+        let ncop_idx = scanned
+            .iter()
+            .position(|v| v.path.as_str().ends_with("NCOP01.mkv"))
+            .expect("ncop idx");
+        assert!(ep_idx < ncop_idx, "Season 1 must be scanned before Extras/");
 
         let _ = std::fs::remove_dir_all(&dir);
     }

@@ -59,6 +59,23 @@ pub struct ParsedFilename {
     /// 解析质量启发式置信度（`0.0..=1.0`，供 Match Workbench 排序与展示）。
     #[serde(default)]
     pub parse_confidence: f32,
+    /// Jellyfin / 动漫特典分类（如 `trailer` / `behind_the_scenes` / `deleted_scene` / `featurette` /
+    /// `interview` / `scene` / `short` / `ncop_nced` / `menu` / `bonus` / `special`）。
+    #[serde(default)]
+    pub extra_kind: Option<String>,
+    /// 特典所属父影片 / 剧集的规范化相对目录路径（已向上跳过 `Extras`/`特典`/`Season 1` 等子目录）。
+    #[serde(default)]
+    pub extra_parent_dir: Option<String>,
+    /// 特典所属父影片 / 剧集的清洗后片名（用于同源目录或标题关联）。
+    #[serde(default)]
+    pub extra_parent_title: Option<String>,
+}
+
+impl ParsedFilename {
+    /// 是否为识别出的 Jellyfin / 动漫特典附加视频。
+    pub fn is_extra(&self) -> bool {
+        self.extra_kind.is_some()
+    }
 }
 
 impl Default for ParsedFilename {
@@ -82,6 +99,9 @@ impl Default for ParsedFilename {
             embedded_bangumi_id: None,
             embedded_tvdb_id: None,
             parse_confidence: 0.0,
+            extra_kind: None,
+            extra_parent_dir: None,
+            extra_parent_title: None,
         }
     }
 }

@@ -14,6 +14,7 @@ import 'person_detail_page.dart';
 import 'poster_card.dart';
 
 export 'media_detail_episodes_section.dart';
+export 'media_detail_extras_section.dart';
 
 /// 将核心库演职员角色字符串映射为 [PersonRole]。
 PersonRole parsePersonRole(String raw) => switch (raw.trim().toLowerCase()) {

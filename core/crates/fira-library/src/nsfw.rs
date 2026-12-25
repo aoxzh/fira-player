@@ -290,12 +290,14 @@ impl Library {
                         m.title, m.original_title, m.year, m.overview, m.rating, m.duration_ms,
                         m.poster_path, m.backdrop_path, m.resolution_badge, m.hdr_badge, m.video_codec,
                         COALESCE(w.position_ms, 0), COALESCE(w.is_watched, 0), m.is_favorite,
-                        (SELECT COUNT(*) FROM media_item c WHERE c.parent_id = m.id),
+                        (SELECT COUNT(*) FROM media_item c WHERE c.parent_id = m.id AND c.kind = 'episode'),
                         m.release_code, m.studio_name, m.series_name, m.nsfw_tags_json
                  FROM media_item m
                  LEFT JOIN watch_progress w ON w.item_uid = m.uid
                  WHERE COALESCE(m.is_nsfw, 0) != 0
-                   AND m.kind IN ('movie', 'series', 'other')",
+                   AND m.kind IN ('movie', 'series', 'other')
+                   AND m.parent_id IS NULL
+                   AND COALESCE(m.extra_type, '') = ''",
             );
             let mut values: Vec<Value> = Vec::new();
 
@@ -440,7 +442,9 @@ impl Library {
                     "SELECT studio_name, series_name, nsfw_tags_json
                      FROM media_item
                      WHERE COALESCE(is_nsfw, 0) != 0
-                       AND kind IN ('movie', 'series', 'other')",
+                       AND kind IN ('movie', 'series', 'other')
+                       AND parent_id IS NULL
+                       AND COALESCE(extra_type, '') = ''",
                 )
                 .db()?;
             let mut studio_counts: BTreeMap<String, u64> = BTreeMap::new();
@@ -490,6 +494,8 @@ impl Library {
                      INNER JOIN media_item m ON m.id = mc.item_id
                      WHERE COALESCE(m.is_nsfw, 0) != 0
                        AND m.kind IN ('movie', 'series', 'other')
+                       AND m.parent_id IS NULL
+                       AND COALESCE(m.extra_type, '') = ''
                        AND mc.role = 'actor'
                      GROUP BY p.id, p.name
                      HAVING cnt > 0

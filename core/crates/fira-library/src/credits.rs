@@ -623,13 +623,15 @@ impl Library {
                             mi.duration_ms, mi.poster_path, mi.backdrop_path, mi.resolution_badge,
                             mi.hdr_badge, mi.video_codec, COALESCE(wp.position_ms, 0),
                             COALESCE(wp.is_watched, 0), mi.is_favorite,
-                            (SELECT COUNT(*) FROM media_item ch WHERE ch.parent_id = mi.id),
+                            (SELECT COUNT(*) FROM media_item ch WHERE ch.parent_id = mi.id AND ch.kind = 'episode'),
                             mc.role, mc.character_name
                      FROM media_credit mc
                      INNER JOIN media_item mi ON mi.id = mc.item_id
                      LEFT JOIN watch_progress wp ON wp.item_uid = mi.uid
                      WHERE mc.person_id = ?1
                        AND mi.kind IN ('movie', 'series', 'other')
+                       AND mi.parent_id IS NULL
+                       AND COALESCE(mi.extra_type, '') = ''
                        AND COALESCE(mi.is_nsfw, 0) = 0
                      ORDER BY COALESCE(mi.year, 0) DESC, mi.sort_title ASC, mc.position ASC",
                 )
@@ -734,6 +736,8 @@ impl Library {
                      INNER JOIN media_genre mg ON mg.genre_id = g.id
                      INNER JOIN media_item mi ON mi.id = mg.item_id
                      WHERE mi.kind IN ('movie', 'series', 'other')
+                       AND mi.parent_id IS NULL
+                       AND COALESCE(mi.extra_type, '') = ''
                        AND COALESCE(mi.is_nsfw, 0) = 0
                      GROUP BY g.id, g.name
                      HAVING cnt > 0
@@ -770,7 +774,7 @@ impl Library {
                         mi.duration_ms, mi.poster_path, mi.backdrop_path, mi.resolution_badge,
                         mi.hdr_badge, mi.video_codec, COALESCE(wp.position_ms, 0),
                         COALESCE(wp.is_watched, 0), mi.is_favorite,
-                        (SELECT COUNT(*) FROM media_item ch WHERE ch.parent_id = mi.id)
+                        (SELECT COUNT(*) FROM media_item ch WHERE ch.parent_id = mi.id AND ch.kind = 'episode')
                  FROM media_item mi
                  LEFT JOIN watch_progress wp ON wp.item_uid = mi.uid
                  WHERE COALESCE(mi.is_nsfw, 0) = 0",
@@ -779,7 +783,9 @@ impl Library {
 
             match filter.kind {
                 LibraryKindFilter::All => {
-                    sql.push_str(" AND mi.kind IN ('movie', 'series', 'other')");
+                    sql.push_str(
+                        " AND mi.kind IN ('movie', 'series', 'other') AND mi.parent_id IS NULL AND COALESCE(mi.extra_type, '') = ''",
+                    );
                 }
                 LibraryKindFilter::Movie => {
                     sql.push_str(" AND mi.kind = 'movie'");
@@ -788,7 +794,9 @@ impl Library {
                     sql.push_str(" AND mi.kind = 'series'");
                 }
                 LibraryKindFilter::Other => {
-                    sql.push_str(" AND mi.kind = 'other'");
+                    sql.push_str(
+                        " AND mi.kind = 'other' AND mi.parent_id IS NULL AND COALESCE(mi.extra_type, '') = ''",
+                    );
                 }
                 LibraryKindFilter::Anime => {
                     sql.push_str(" AND mi.kind IN ('movie', 'series') AND (mi.bangumi_id IS NOT NULL OR EXISTS (SELECT 1 FROM media_genre mg INNER JOIN genre g ON g.id = mg.genre_id WHERE mg.item_id = mi.id AND g.norm_name IN (");

@@ -805,13 +805,15 @@ impl Library {
                                     m.title, m.original_title, m.year, m.overview, m.rating, m.duration_ms,
                                     m.poster_path, m.backdrop_path, m.resolution_badge, m.hdr_badge, m.video_codec,
                                     COALESCE(p.position_ms, 0), COALESCE(p.is_watched, 0), m.is_favorite,
-                                    (SELECT COUNT(*) FROM media_item c WHERE c.parent_id = m.id),
+                                    (SELECT COUNT(*) FROM media_item c WHERE c.parent_id = m.id AND c.kind = 'episode'),
                                     m.overlay_json
                              FROM search_index s
                              INNER JOIN media_item m ON m.id = s.item_id
                              LEFT JOIN profile_watch_progress p
                                ON p.media_uid = m.uid AND p.profile_id = ?1
-                             WHERE search_index MATCH ?2 AND m.kind = ?3 AND COALESCE(m.is_nsfw, 0) = 0
+                             WHERE search_index MATCH ?2 AND m.kind = ?3
+                               AND NOT (m.kind = 'other' AND (m.parent_id IS NOT NULL OR COALESCE(m.extra_type, '') != ''))
+                               AND COALESCE(m.is_nsfw, 0) = 0
                              ORDER BY bm25(search_index) ASC",
                         )
                         .db()?;
@@ -823,13 +825,15 @@ impl Library {
                                     m.title, m.original_title, m.year, m.overview, m.rating, m.duration_ms,
                                     m.poster_path, m.backdrop_path, m.resolution_badge, m.hdr_badge, m.video_codec,
                                     COALESCE(p.position_ms, 0), COALESCE(p.is_watched, 0), m.is_favorite,
-                                    (SELECT COUNT(*) FROM media_item c WHERE c.parent_id = m.id),
+                                    (SELECT COUNT(*) FROM media_item c WHERE c.parent_id = m.id AND c.kind = 'episode'),
                                     m.overlay_json
                              FROM search_index s
                              INNER JOIN media_item m ON m.id = s.item_id
                              LEFT JOIN profile_watch_progress p
                                ON p.media_uid = m.uid AND p.profile_id = ?1
-                             WHERE search_index MATCH ?2 AND COALESCE(m.is_nsfw, 0) = 0
+                             WHERE search_index MATCH ?2
+                               AND NOT (m.kind = 'other' AND (m.parent_id IS NOT NULL OR COALESCE(m.extra_type, '') != ''))
+                               AND COALESCE(m.is_nsfw, 0) = 0
                              ORDER BY bm25(search_index) ASC",
                         )
                         .db()?;
@@ -842,12 +846,14 @@ impl Library {
                                 m.title, m.original_title, m.year, m.overview, m.rating, m.duration_ms,
                                 m.poster_path, m.backdrop_path, m.resolution_badge, m.hdr_badge, m.video_codec,
                                 COALESCE(p.position_ms, 0), COALESCE(p.is_watched, 0), m.is_favorite,
-                                (SELECT COUNT(*) FROM media_item c WHERE c.parent_id = m.id),
+                                (SELECT COUNT(*) FROM media_item c WHERE c.parent_id = m.id AND c.kind = 'episode'),
                                 m.overlay_json
                          FROM media_item m
                          LEFT JOIN profile_watch_progress p
                            ON p.media_uid = m.uid AND p.profile_id = ?1
-                         WHERE m.kind = ?2 AND COALESCE(m.is_nsfw, 0) = 0
+                         WHERE m.kind = ?2
+                           AND NOT (m.kind = 'other' AND (m.parent_id IS NOT NULL OR COALESCE(m.extra_type, '') != ''))
+                           AND COALESCE(m.is_nsfw, 0) = 0
                          ORDER BY m.added_at DESC, m.sort_title ASC",
                     )
                     .db()?;
@@ -859,12 +865,15 @@ impl Library {
                                 m.title, m.original_title, m.year, m.overview, m.rating, m.duration_ms,
                                 m.poster_path, m.backdrop_path, m.resolution_badge, m.hdr_badge, m.video_codec,
                                 COALESCE(p.position_ms, 0), COALESCE(p.is_watched, 0), m.is_favorite,
-                                (SELECT COUNT(*) FROM media_item c WHERE c.parent_id = m.id),
+                                (SELECT COUNT(*) FROM media_item c WHERE c.parent_id = m.id AND c.kind = 'episode'),
                                 m.overlay_json
                          FROM media_item m
                          LEFT JOIN profile_watch_progress p
                            ON p.media_uid = m.uid AND p.profile_id = ?1
-                         WHERE m.kind IN ('movie', 'series', 'other') AND COALESCE(m.is_nsfw, 0) = 0
+                         WHERE m.kind IN ('movie', 'series', 'other')
+                           AND m.parent_id IS NULL
+                           AND COALESCE(m.extra_type, '') = ''
+                           AND COALESCE(m.is_nsfw, 0) = 0
                          ORDER BY m.added_at DESC, m.sort_title ASC",
                     )
                     .db()?;
@@ -914,12 +923,14 @@ impl Library {
                             m.title, m.original_title, m.year, m.overview, m.rating, m.duration_ms,
                             m.poster_path, m.backdrop_path, m.resolution_badge, m.hdr_badge, m.video_codec,
                             COALESCE(p.position_ms, 0), COALESCE(p.is_watched, 0), m.is_favorite,
-                            (SELECT COUNT(*) FROM media_item c WHERE c.parent_id = m.id),
+                            (SELECT COUNT(*) FROM media_item c WHERE c.parent_id = m.id AND c.kind = 'episode'),
                             m.overlay_json
                      FROM media_item m
                      INNER JOIN profile_watch_progress p
                        ON p.media_uid = m.uid AND p.profile_id = ?1
-                     WHERE p.position_ms > 0 AND p.is_watched = 0 AND COALESCE(m.is_nsfw, 0) = 0
+                     WHERE p.position_ms > 0 AND p.is_watched = 0
+                       AND NOT (m.kind = 'other' AND (m.parent_id IS NOT NULL OR COALESCE(m.extra_type, '') != ''))
+                       AND COALESCE(m.is_nsfw, 0) = 0
                      ORDER BY p.last_played_at DESC",
                 )
                 .db()?;

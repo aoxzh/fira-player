@@ -320,11 +320,13 @@ impl Library {
                             m.title, m.original_title, m.year, m.overview, m.rating, m.duration_ms,
                             m.poster_path, m.backdrop_path, m.resolution_badge, m.hdr_badge, m.video_codec,
                             COALESCE(w.position_ms, 0), COALESCE(w.is_watched, 0), m.is_favorite,
-                            (SELECT COUNT(*) FROM media_item c WHERE c.parent_id = m.id),
+                            (SELECT COUNT(*) FROM media_item c WHERE c.parent_id = m.id AND c.kind = 'episode'),
                             m.added_at
                      FROM media_item m
                      LEFT JOIN watch_progress w ON w.item_uid = m.uid
                      WHERE m.kind IN ('movie', 'series', 'other')
+                       AND m.parent_id IS NULL
+                       AND COALESCE(m.extra_type, '') = ''
                        AND COALESCE(m.is_nsfw, 0) = 0
                        AND m.id != ?1
                        AND m.id != ?2",

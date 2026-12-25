@@ -714,11 +714,14 @@ class _MediaDetailPageState extends ConsumerState<MediaDetailPage> {
 
     final isFavorite = _favoriteOverride ?? summary.isFavorite;
     final isWatched = _watchedOverride ?? summary.isWatched;
-    final isSeries = summary.kind == 'series' || detail.episodes.isNotEmpty;
+    final splitChildren = splitRegularEpisodesAndExtras(detail.episodes);
+    final isSeries =
+        summary.kind == 'series' || splitChildren.episodes.isNotEmpty;
     final episodes = applyEpisodeWatchedOverrides(
-      detail.episodes,
+      splitChildren.episodes,
       _localEpisodeWatchedOverrides,
     );
+    final extras = splitChildren.extras;
     final groupedSeasons = groupEpisodesBySeason(episodes);
     final seasonKeys = sortedSeasonKeys(groupedSeasons.keys);
     final activeSeason =
@@ -915,6 +918,8 @@ class _MediaDetailPageState extends ConsumerState<MediaDetailPage> {
           onMarkSeasonUnwatched: markUnwatchedCb,
           onPreloadNextUnwatched: preloadCb,
           preloadingEpisodes: _preloadingEpisodes,
+          extras: extras,
+          onPlayExtra: (extra) => _playItem(extra),
           similarItems: similarItems,
           onTapSimilarItem: openSimilar,
         ),

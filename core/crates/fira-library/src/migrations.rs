@@ -209,6 +209,15 @@ CREATE INDEX IF NOT EXISTS idx_media_item_release_code
     ON media_item(release_code) WHERE release_code IS NOT NULL;
 "#;
 
+const MIGRATION_0012_JELLYFIN_EXTRAS: &str = r#"
+-- Fira Player（焰狮影院）Jellyfin 二级文件夹特典分类与父子索引（Migration 0012）
+
+ALTER TABLE media_item ADD COLUMN extra_type TEXT;
+
+CREATE INDEX IF NOT EXISTS idx_media_item_parent_kind
+    ON media_item(parent_id, kind) WHERE parent_id IS NOT NULL;
+"#;
+
 const MIGRATIONS: &[(i64, &str)] = &[
     (1, include_str!("../migrations/0001_initial.sql")),
     (2, include_str!("../migrations/0002_enrich.sql")),
@@ -221,6 +230,7 @@ const MIGRATIONS: &[(i64, &str)] = &[
     (9, MIGRATION_0009_SOURCE_SCAN_MODE),
     (10, MIGRATION_0010_PROFILES_AND_PARENTAL),
     (11, MIGRATION_0011_NSFW_VAULT_ISOLATION),
+    (12, MIGRATION_0012_JELLYFIN_EXTRAS),
 ];
 
 /// 执行所有未应用的 SQL 迁移，返回是否发生了结构变更。
@@ -455,5 +465,23 @@ mod tests {
             )
             .expect("query source.is_nsfw");
         assert_eq!(src_is_nsfw, 0);
+
+        // 验证 Migration 12 的特典类型列与父子索引已创建
+        let extra_idx: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND name = 'idx_media_item_parent_kind'",
+                [],
+                |r| r.get(0),
+            )
+            .expect("check extra parent index");
+        assert_eq!(extra_idx, 1);
+        let extra_col: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM pragma_table_info('media_item') WHERE name = 'extra_type'",
+                [],
+                |r| r.get(0),
+            )
+            .expect("check extra_type column");
+        assert_eq!(extra_col, 1);
     }
 }

@@ -122,6 +122,36 @@ pub fn parse_path_smart(
     dir_sibling_hint: Option<&DirSeriesHint>,
 ) -> ParsedFilename {
     let file_name = path.file_name().unwrap_or_default();
+    if let Some(extra) = crate::extras::detect_jellyfin_extra(path.as_str(), file_name) {
+        let raw_stem = strip_extension(file_name);
+        let resolution = detect_resolution(&raw_stem);
+        let hdr = detect_hdr(&raw_stem);
+        let video_codec = detect_codec(&raw_stem);
+        let release_group = extract_true_leading_group(&raw_stem);
+        return ParsedFilename {
+            title: extra.clean_title,
+            kind: MediaKind::Other,
+            year: extra.parent_year,
+            season: Some(0),
+            episode: None,
+            resolution,
+            hdr,
+            video_codec,
+            release_group,
+            secondary_title: None,
+            folder_title_hint: extra.parent_title.clone(),
+            part_hint: None,
+            is_final_season: false,
+            embedded_tmdb_id: None,
+            embedded_imdb_id: None,
+            embedded_bangumi_id: None,
+            embedded_tvdb_id: None,
+            parse_confidence: 0.90,
+            extra_kind: Some(extra.extra_kind),
+            extra_parent_dir: extra.parent_dir,
+            extra_parent_title: extra.parent_title,
+        };
+    }
     let ancestors = collect_ancestors(path.parent().as_ref(), 4);
     let ancestor_refs: Vec<&str> = ancestors.iter().map(String::as_str).collect();
     parse_filename_with_ancestors(file_name, &ancestor_refs, None, dir_sibling_hint)
@@ -178,6 +208,9 @@ pub fn parse_disc_dir_smart(disc_dir: &VfsPath) -> ParsedFilename {
         embedded_bangumi_id: ctx.embedded_ids.bangumi_id,
         embedded_tvdb_id: ctx.embedded_ids.tvdb_id,
         parse_confidence: confidence,
+        extra_kind: None,
+        extra_parent_dir: None,
+        extra_parent_title: None,
     }
 }
 
@@ -423,6 +456,9 @@ pub fn parse_filename_with_ancestors(
         embedded_bangumi_id: embedded_ids.bangumi_id,
         embedded_tvdb_id: embedded_ids.tvdb_id,
         parse_confidence: confidence,
+        extra_kind: None,
+        extra_parent_dir: None,
+        extra_parent_title: None,
     }
 }
 
@@ -495,6 +531,9 @@ fn build_episode_result(
         embedded_bangumi_id: embedded_ids.bangumi_id,
         embedded_tvdb_id: embedded_ids.tvdb_id,
         parse_confidence: confidence,
+        extra_kind: None,
+        extra_parent_dir: None,
+        extra_parent_title: None,
     }
 }
 

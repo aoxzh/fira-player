@@ -137,7 +137,7 @@ impl Library {
                             mi.duration_ms, mi.poster_path, mi.backdrop_path, mi.resolution_badge,
                             mi.hdr_badge, mi.video_codec, COALESCE(wp.position_ms, 0),
                             COALESCE(wp.is_watched, 0), mi.is_favorite,
-                            (SELECT COUNT(*) FROM media_item ch WHERE ch.parent_id = mi.id)
+                            (SELECT COUNT(*) FROM media_item ch WHERE ch.parent_id = mi.id AND ch.kind = 'episode')
                      FROM watch_progress wp
                      JOIN media_item mi ON mi.uid = wp.item_uid
                      WHERE wp.last_played_at > 0 AND COALESCE(mi.is_nsfw, 0) = 0

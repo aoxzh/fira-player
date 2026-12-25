@@ -113,6 +113,8 @@ class MediaDetailSectionsConfig {
     this.onMarkSeasonUnwatched,
     this.onPreloadNextUnwatched,
     this.preloadingEpisodes = false,
+    this.extras = const [],
+    this.onPlayExtra,
     required this.similarItems,
     required this.onTapSimilarItem,
   });
@@ -137,6 +139,8 @@ class MediaDetailSectionsConfig {
   final VoidCallback? onMarkSeasonUnwatched;
   final VoidCallback? onPreloadNextUnwatched;
   final bool preloadingEpisodes;
+  final List<FiraMediaItem> extras;
+  final ValueChanged<FiraMediaItem>? onPlayExtra;
   final List<FiraMediaItem> similarItems;
   final ValueChanged<FiraMediaItem> onTapSimilarItem;
 }
@@ -345,46 +349,27 @@ Widget _buildEpisodesBlock(
   AppLocalizations l10n,
   MediaDetailHeroConfig heroConfig,
   MediaDetailSectionsConfig s,
-) {
-  final summary = heroConfig.detail.summary;
-  return Column(
-    crossAxisAlignment: CrossAxisAlignment.start,
-    children: [
-      if (s.activeSeason != null &&
-          s.activeSeasonEpisodes.isNotEmpty &&
-          s.onDownloadSeason != null)
-        Padding(
-          padding: const EdgeInsets.only(bottom: FiraSpacing.sm),
-          child: OutlinedButton.icon(
-            key: const Key('download_entire_season_btn'),
-            onPressed: heroConfig.downloadingSeason ? null : s.onDownloadSeason,
-            icon: heroConfig.downloadingSeason
-                ? const SizedBox.square(
-                    dimension: 15,
-                    child: CircularProgressIndicator(strokeWidth: 2),
-                  )
-                : const Icon(Icons.downloading_rounded, size: 17),
-            label: Text(l10n.mediaActionDownloadSeason),
-          ),
-        ),
-      MediaDetailEpisodesSection(
-        seasonKeys: s.seasonKeys,
-        groupedSeasons: s.groupedSeasons,
-        activeSeason: s.activeSeason,
-        seriesBackdropPath: summary.backdropPath ?? summary.posterPath,
-        onSelectSeason: s.onSelectSeason,
-        onPlayEpisode: s.onPlayEpisode,
-        onToggleEpisodeWatched: s.onToggleEpisodeWatched,
-        onEpisodeSecondaryTapUp: s.onEpisodeSecondaryTapUp,
-        onEpisodeLongPress: s.onEpisodeLongPress,
-        onMarkSeasonWatched: s.onMarkSeasonWatched,
-        onMarkSeasonUnwatched: s.onMarkSeasonUnwatched,
-        onPreloadNextUnwatched: s.onPreloadNextUnwatched,
-        preloadingEpisodes: s.preloadingEpisodes,
-      ),
-    ],
-  );
-}
+) => MediaDetailEpisodesBlock(
+  downloadSeasonLabel: l10n.mediaActionDownloadSeason,
+  downloadingSeason: heroConfig.downloadingSeason,
+  seasonKeys: s.seasonKeys,
+  groupedSeasons: s.groupedSeasons,
+  activeSeason: s.activeSeason,
+  activeSeasonEpisodes: s.activeSeasonEpisodes,
+  seriesBackdropPath:
+      heroConfig.detail.summary.backdropPath ??
+      heroConfig.detail.summary.posterPath,
+  onSelectSeason: s.onSelectSeason,
+  onPlayEpisode: s.onPlayEpisode,
+  onToggleEpisodeWatched: s.onToggleEpisodeWatched,
+  onEpisodeSecondaryTapUp: s.onEpisodeSecondaryTapUp,
+  onEpisodeLongPress: s.onEpisodeLongPress,
+  onDownloadSeason: s.onDownloadSeason,
+  onMarkSeasonWatched: s.onMarkSeasonWatched,
+  onMarkSeasonUnwatched: s.onMarkSeasonUnwatched,
+  onPreloadNextUnwatched: s.onPreloadNextUnwatched,
+  preloadingEpisodes: s.preloadingEpisodes,
+);
 
 class _ScrollableDetailRightPane extends StatelessWidget {
   const _ScrollableDetailRightPane({
@@ -436,6 +421,15 @@ class _ScrollableDetailRightPane extends StatelessWidget {
               ),
             if (heroConfig.isSeries)
               section(_buildEpisodesBlock(l10n, heroConfig, sections)),
+            if (sections.extras.isNotEmpty && sections.onPlayExtra != null)
+              section(
+                MediaDetailExtrasSection(
+                  extras: sections.extras,
+                  parentBackdropPath:
+                      summary.backdropPath ?? summary.posterPath,
+                  onPlayExtra: sections.onPlayExtra!,
+                ),
+              ),
             if (sections.credits.isNotEmpty)
               section(
                 MediaDetailCastSection(
@@ -527,6 +521,14 @@ class MediaDetailAdaptiveBody extends StatelessWidget {
           ),
         if (heroConfig.isSeries)
           section(_buildEpisodesBlock(l10n, heroConfig, sections)),
+        if (sections.extras.isNotEmpty && sections.onPlayExtra != null)
+          section(
+            MediaDetailExtrasSection(
+              extras: sections.extras,
+              parentBackdropPath: summary.backdropPath ?? summary.posterPath,
+              onPlayExtra: sections.onPlayExtra!,
+            ),
+          ),
         if (sections.similarItems.isNotEmpty)
           section(
             MediaDetailSimilarSection(

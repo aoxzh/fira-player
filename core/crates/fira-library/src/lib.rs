@@ -749,7 +749,15 @@ impl Library {
             };
             let source_is_nsfw = source_nsfw_flag != 0;
 
-            for video in videos {
+            // 先入库电影与剧集正片单集，再入库 Jellyfin / 动漫二级目录特典，
+            // 确保同批次内父影片 / 父剧集已建立并可供特典精确挂载。
+            let (regular_videos, extra_videos): (Vec<ScannedVideo>, Vec<ScannedVideo>) =
+                videos.into_iter().partition(|v| !v.is_extra());
+            let mut ordered_videos = regular_videos;
+            ordered_videos.extend(extra_videos);
+            let mut newly_ingested_parents: Vec<(i64, Option<String>, String)> = Vec::new();
+
+            for video in ordered_videos {
                 let container = video
                     .probe
                     .as_ref()
@@ -868,8 +876,106 @@ impl Library {
                         .unwrap_or_else(|| p.as_str().to_string())
                 });
 
-                // 区分电影 vs 剧集/番剧单集
-                if video.parsed.kind == MediaKind::Episode {
+                // 区分特典 vs 剧集/番剧单集 vs 电影
+                if video.is_extra() {
+                    let extra_kind = video
+                        .extra_kind()
+                        .unwrap_or("bonus")
+                        .trim()
+                        .to_ascii_lowercase();
+                    let extra_kind = if extra_kind.is_empty() {
+                        "bonus".to_string()
+                    } else {
+                        extra_kind
+                    };
+
+                    // 记录该文件此前挂载的旧条目 ID（用于重扫自愈：把历史误归类为独立电影/剧集的特典干净迁移并清理）
+                    let prev_item_ids = list_item_ids_for_file_tx(&tx, file_id)?;
+
+                    let parent_id = resolve_extra_parent_id_tx(
+                        &tx,
+                        source_id.0,
+                        file_id,
+                        video.extra_parent_dir(),
+                        video.extra_parent_title(),
+                        video.parsed.year,
+                        video.series_nfo.as_ref(),
+                    )?;
+
+                    let extra_title = video
+                        .nfo
+                        .as_ref()
+                        .and_then(|n| n.title.clone())
+                        .filter(|t| !t.trim().is_empty())
+                        .unwrap_or_else(|| video.parsed.title.clone());
+                    let extra_uid = build_extra_uid(source_id.0, video.path.as_str(), &extra_kind);
+                    let extra_thumb_path = video
+                        .sidecar_episode_thumb
+                        .as_ref()
+                        .map(|p| {
+                            resolved_artwork
+                                .get(p.as_str())
+                                .cloned()
+                                .unwrap_or_else(|| p.as_str().to_string())
+                        })
+                        .or_else(|| backdrop_path.clone())
+                        .or_else(|| poster_path.clone());
+
+                    let extra_id = upsert_media_item(
+                        &tx,
+                        &extra_uid,
+                        MediaKind::Other,
+                        parent_id,
+                        Some(0),
+                        None,
+                        &extra_title,
+                        video.nfo.as_ref().and_then(|n| n.original_title.as_deref()),
+                        video.parsed.year,
+                        video.nfo.as_ref().and_then(|n| n.overview.as_deref()),
+                        video.nfo.as_ref().and_then(|n| n.rating),
+                        duration_ms,
+                        None,
+                        None,
+                        None,
+                        extra_thumb_path.as_deref(),
+                        extra_thumb_path.as_deref(),
+                        res_badge.as_deref(),
+                        hdr_badge.as_deref(),
+                        video_codec.as_deref(),
+                        now,
+                    )?;
+
+                    tx.execute(
+                        "UPDATE media_item
+                         SET kind = 'other',
+                             parent_id = ?1,
+                             season_no = 0,
+                             extra_type = ?2,
+                             updated_at = ?3
+                         WHERE id = ?4",
+                        params![parent_id, &extra_kind, now, extra_id],
+                    )
+                    .db()?;
+                    // 特典不进入全局顶层 FTS5 搜索索引，避免污染电影/剧集搜索结果
+                    tx.execute(
+                        "DELETE FROM search_index WHERE item_id = ?1",
+                        params![extra_id],
+                    )
+                    .db()?;
+
+                    link_item_file(
+                        &tx,
+                        extra_id,
+                        file_id,
+                        res_badge.as_deref().unwrap_or(""),
+                    )?;
+                    if source_is_nsfw {
+                        apply_ingested_nsfw_fields(&tx, extra_id, video.nfo.as_ref(), now)?;
+                    }
+
+                    // 清理该文件此前误归类产生的孤立独立电影/剧集条目
+                    reclassify_stale_links_for_file_tx(&tx, file_id, extra_id, &prev_item_ids)?;
+                } else if video.parsed.kind == MediaKind::Episode {
                     let series_title = video
                         .series_nfo
                         .as_ref()
@@ -1067,6 +1173,12 @@ impl Library {
                     if source_is_nsfw {
                         apply_ingested_nsfw_fields(&tx, ep_id, video.nfo.as_ref(), now)?;
                     }
+                    let parent_dir_hint = infer_parent_dir_for_regular_file(video.path.as_str());
+                    newly_ingested_parents.push((
+                        series_id,
+                        parent_dir_hint,
+                        sort_key(&series_title),
+                    ));
                 } else {
                     let title = video
                         .nfo
@@ -1138,7 +1250,18 @@ impl Library {
                     if source_is_nsfw {
                         apply_ingested_nsfw_fields(&tx, movie_id, video.nfo.as_ref(), now)?;
                     }
+                    let parent_dir_hint = infer_parent_dir_for_regular_file(video.path.as_str());
+                    newly_ingested_parents.push((
+                        movie_id,
+                        parent_dir_hint,
+                        sort_key(&title),
+                    ));
                 }
+            }
+
+            // 若此前流式批次中已有未挂载父条目的特典（先扫到特典、后扫到正片），在此自动补挂
+            if !newly_ingested_parents.is_empty() {
+                reattach_unlinked_extras_tx(&tx, source_id.0, &newly_ingested_parents, now)?;
             }
 
             tx.commit().db()?;
@@ -1302,10 +1425,11 @@ impl Library {
                             m.title, m.original_title, m.year, m.overview, m.rating, m.duration_ms,
                             m.poster_path, m.backdrop_path, m.resolution_badge, m.hdr_badge, m.video_codec,
                             COALESCE(w.position_ms, 0), COALESCE(w.is_watched, 0), m.is_favorite,
-                            (SELECT COUNT(*) FROM media_item c WHERE c.parent_id = m.id)
+                            (SELECT COUNT(*) FROM media_item c WHERE c.parent_id = m.id AND c.kind = 'episode')
                      FROM media_item m
                      INNER JOIN watch_progress w ON w.item_uid = m.uid
                      WHERE w.position_ms > 0 AND w.is_watched = 0
+                       AND NOT (m.kind = 'other' AND (m.parent_id IS NOT NULL OR COALESCE(m.extra_type, '') != ''))
                        AND COALESCE(m.is_nsfw, 0) = 0
                      ORDER BY w.last_played_at DESC
                      LIMIT ?1",
@@ -1316,7 +1440,7 @@ impl Library {
         .await
     }
 
-    /// 列出影视条目（按类型过滤，默认仅顶层电影与剧集）。
+    /// 列出影视条目（按类型过滤，默认仅顶层电影与剧集，严格排除挂载特典）。
     pub async fn list_media(
         &self,
         kind: Option<MediaKind>,
@@ -1331,10 +1455,12 @@ impl Library {
                                 m.title, m.original_title, m.year, m.overview, m.rating, m.duration_ms,
                                 m.poster_path, m.backdrop_path, m.resolution_badge, m.hdr_badge, m.video_codec,
                                 COALESCE(w.position_ms, 0), COALESCE(w.is_watched, 0), m.is_favorite,
-                                (SELECT COUNT(*) FROM media_item c WHERE c.parent_id = m.id)
+                                (SELECT COUNT(*) FROM media_item c WHERE c.parent_id = m.id AND c.kind = 'episode')
                          FROM media_item m
                          LEFT JOIN watch_progress w ON w.item_uid = m.uid
-                         WHERE m.kind = ?1 AND COALESCE(m.is_nsfw, 0) = 0
+                         WHERE m.kind = ?1
+                           AND NOT (m.kind = 'other' AND (m.parent_id IS NOT NULL OR COALESCE(m.extra_type, '') != ''))
+                           AND COALESCE(m.is_nsfw, 0) = 0
                          ORDER BY m.added_at DESC, m.sort_title ASC
                          LIMIT ?2 OFFSET ?3",
                     )
@@ -1347,10 +1473,12 @@ impl Library {
                                 m.title, m.original_title, m.year, m.overview, m.rating, m.duration_ms,
                                 m.poster_path, m.backdrop_path, m.resolution_badge, m.hdr_badge, m.video_codec,
                                 COALESCE(w.position_ms, 0), COALESCE(w.is_watched, 0), m.is_favorite,
-                                (SELECT COUNT(*) FROM media_item c WHERE c.parent_id = m.id)
+                                (SELECT COUNT(*) FROM media_item c WHERE c.parent_id = m.id AND c.kind = 'episode')
                          FROM media_item m
                          LEFT JOIN watch_progress w ON w.item_uid = m.uid
                          WHERE m.kind IN ('movie', 'series', 'other')
+                           AND m.parent_id IS NULL
+                           AND COALESCE(m.extra_type, '') = ''
                            AND COALESCE(m.is_nsfw, 0) = 0
                          ORDER BY m.added_at DESC, m.sort_title ASC
                          LIMIT ?1 OFFSET ?2",
@@ -1379,7 +1507,7 @@ impl Library {
         .await
     }
 
-    /// 获取条目详情（剧集返回分集列表，影片/单集返回主文件与音字幕轨道）。
+    /// 获取条目详情（剧集返回分集与特典列表，电影返回主文件、音字幕轨道及挂载特典列表）。
     pub async fn get_media_detail(&self, id: MediaItemId) -> Result<MediaItemDetail> {
         self.read(move |conn| {
             let mut stmt = conn
@@ -1388,7 +1516,7 @@ impl Library {
                             m.title, m.original_title, m.year, m.overview, m.rating, m.duration_ms,
                             m.poster_path, m.backdrop_path, m.resolution_badge, m.hdr_badge, m.video_codec,
                             COALESCE(w.position_ms, 0), COALESCE(w.is_watched, 0), m.is_favorite,
-                            (SELECT COUNT(*) FROM media_item c WHERE c.parent_id = m.id)
+                            (SELECT COUNT(*) FROM media_item c WHERE c.parent_id = m.id AND c.kind = 'episode')
                      FROM media_item m
                      LEFT JOIN watch_progress w ON w.item_uid = m.uid
                      WHERE m.id = ?1",
@@ -1409,7 +1537,10 @@ impl Library {
                      FROM media_item m
                      LEFT JOIN watch_progress w ON w.item_uid = m.uid
                      WHERE m.parent_id = ?1
-                     ORDER BY COALESCE(m.season_no, 0) ASC, COALESCE(m.episode_no, 0) ASC, m.sort_title ASC",
+                     ORDER BY CASE WHEN m.kind = 'other' THEN 1 ELSE 0 END ASC,
+                              COALESCE(m.season_no, 0) ASC,
+                              COALESCE(m.episode_no, 0) ASC,
+                              m.sort_title ASC",
                 )
                 .db()?;
             let episodes = collect_summaries(&mut ep_stmt, params![id.0])?;
@@ -1495,11 +1626,13 @@ impl Library {
                             m.title, m.original_title, m.year, m.overview, m.rating, m.duration_ms,
                             m.poster_path, m.backdrop_path, m.resolution_badge, m.hdr_badge, m.video_codec,
                             COALESCE(w.position_ms, 0), COALESCE(w.is_watched, 0), m.is_favorite,
-                            (SELECT COUNT(*) FROM media_item c WHERE c.parent_id = m.id)
+                            (SELECT COUNT(*) FROM media_item c WHERE c.parent_id = m.id AND c.kind = 'episode')
                      FROM search_index s
                      INNER JOIN media_item m ON m.id = s.item_id
                      LEFT JOIN watch_progress w ON w.item_uid = m.uid
-                     WHERE search_index MATCH ?1 AND COALESCE(m.is_nsfw, 0) = 0
+                     WHERE search_index MATCH ?1
+                       AND NOT (m.kind = 'other' AND (m.parent_id IS NOT NULL OR COALESCE(m.extra_type, '') != ''))
+                       AND COALESCE(m.is_nsfw, 0) = 0
                      ORDER BY bm25(search_index) ASC
                      LIMIT ?2",
                 )
@@ -2437,6 +2570,365 @@ fn apply_ingested_nsfw_fields(
         ],
     )
     .db()?;
+    Ok(())
+}
+
+fn fnv1a_64_extra(s: &str) -> u64 {
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for b in s.as_bytes() {
+        hash ^= u64::from(*b);
+        hash = hash.wrapping_mul(0x0100_0000_01b3);
+    }
+    hash
+}
+
+fn build_extra_uid(source_id: i64, rel_path: &str, extra_kind: &str) -> String {
+    let norm = rel_path.replace('\\', "/");
+    let key = format!("{source_id}:{norm}");
+    format!("extra:{extra_kind}:{:016x}", fnv1a_64_extra(&key))
+}
+
+fn list_item_ids_for_file_tx(tx: &rusqlite::Transaction<'_>, file_id: i64) -> Result<Vec<i64>> {
+    let mut stmt = tx
+        .prepare("SELECT item_id FROM media_item_file WHERE file_id = ?1")
+        .db()?;
+    let rows = stmt
+        .query_map(params![file_id], |r| r.get::<_, i64>(0))
+        .db()?;
+    let mut out = Vec::new();
+    for row in rows {
+        out.push(row.db()?);
+    }
+    Ok(out)
+}
+
+fn path_has_extra_subfolder_under(path: &str, parent_dir: &str) -> bool {
+    let norm_path = path.replace('\\', "/");
+    let norm_parent = parent_dir.trim_matches('/');
+    let rest = norm_path
+        .strip_prefix(norm_parent)
+        .and_then(|s| s.strip_prefix('/'))
+        .unwrap_or(&norm_path);
+    let mut segments: Vec<&str> = rest.split('/').collect();
+    if !segments.is_empty() {
+        segments.pop(); // drop filename
+    }
+    segments
+        .iter()
+        .any(|seg| fira_scanner::classify_extra_dir_name(seg).is_some())
+}
+
+fn infer_parent_dir_for_regular_file(rel_path: &str) -> Option<String> {
+    let norm = rel_path.replace('\\', "/");
+    let parts: Vec<&str> = norm
+        .trim_matches('/')
+        .split('/')
+        .filter(|s| !s.is_empty())
+        .collect();
+    if parts.len() <= 1 {
+        return None;
+    }
+    let dir_segments = &parts[..parts.len() - 1];
+    for idx in (0..dir_segments.len()).rev() {
+        let seg = dir_segments[idx].trim();
+        if seg.is_empty()
+            || fira_scanner::classify_extra_dir_name(seg).is_some()
+            || fira_scanner::smart_parser::parse_pure_season_dir(seg).is_some()
+            || fira_scanner::smart_parser::is_generic_wrapper_dir(seg)
+        {
+            continue;
+        }
+        return Some(dir_segments[..=idx].join("/"));
+    }
+    None
+}
+
+fn resolve_extra_parent_id_tx(
+    tx: &rusqlite::Transaction<'_>,
+    source_id: i64,
+    current_file_id: i64,
+    extra_parent_dir: Option<&str>,
+    extra_parent_title: Option<&str>,
+    extra_year: Option<i32>,
+    series_nfo: Option<&fira_scanner::ParsedNfo>,
+) -> Result<Option<i64>> {
+    // 1. 优先按继承到的 tvshow.nfo 外部 ID 精准命中父剧集
+    if let Some(snfo) = series_nfo {
+        if let Some(tid) = snfo.tmdb_id {
+            if let Some(id) = tx
+                .query_row(
+                    "SELECT id FROM media_item WHERE kind = 'series' AND tmdb_id = ?1 LIMIT 1",
+                    params![tid],
+                    |r| r.get::<_, i64>(0),
+                )
+                .optional()
+                .db()?
+            {
+                return Ok(Some(id));
+            }
+        }
+        if let Some(bid) = snfo.bangumi_id {
+            if let Some(id) = tx
+                .query_row(
+                    "SELECT id FROM media_item WHERE kind = 'series' AND bangumi_id = ?1 LIMIT 1",
+                    params![bid],
+                    |r| r.get::<_, i64>(0),
+                )
+                .optional()
+                .db()?
+            {
+                return Ok(Some(id));
+            }
+        }
+    }
+
+    // 2. 按同媒体源内父目录前缀匹配正片电影或正片单集对应的父剧集
+    if let Some(raw_dir) = extra_parent_dir {
+        let norm_dir = raw_dir.replace('\\', "/");
+        let norm_dir = norm_dir.trim_matches('/');
+        if !norm_dir.is_empty() {
+            let prefix = format!("{norm_dir}/");
+            let upper = format!("{norm_dir}0");
+            let mut stmt = tx
+                .prepare(
+                    "SELECT mf.path, mi.id, mi.kind, mi.parent_id
+                     FROM media_file mf
+                     INNER JOIN media_item_file mif ON mif.file_id = mf.id
+                     INNER JOIN media_item mi ON mi.id = mif.item_id
+                     WHERE mf.source_id = ?1
+                       AND mf.id != ?2
+                       AND mf.path >= ?3
+                       AND mf.path < ?4
+                       AND mi.kind IN ('movie', 'episode')
+                     ORDER BY CASE WHEN mi.kind = 'movie' THEN 0 ELSE 1 END ASC, mi.id ASC",
+                )
+                .db()?;
+            let rows = stmt
+                .query_map(params![source_id, current_file_id, &prefix, &upper], |r| {
+                    Ok((
+                        r.get::<_, String>(0)?,
+                        r.get::<_, i64>(1)?,
+                        r.get::<_, String>(2)?,
+                        r.get::<_, Option<i64>>(3)?,
+                    ))
+                })
+                .db()?;
+            for row in rows {
+                let (path, item_id, kind, ep_parent_id) = row.db()?;
+                if path_has_extra_subfolder_under(&path, norm_dir) {
+                    continue;
+                }
+                if kind == "movie" {
+                    return Ok(Some(item_id));
+                }
+                if kind == "episode" {
+                    if let Some(pid) = ep_parent_id {
+                        return Ok(Some(pid));
+                    }
+                }
+            }
+        }
+    }
+
+    // 3. 回退按规范化父片名 + 年份匹配（优先同源条目）
+    let title_candidate = series_nfo
+        .and_then(|n| n.title.as_deref())
+        .filter(|s| !s.trim().is_empty())
+        .or(extra_parent_title)
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+
+    if let Some(parent_title) = title_candidate {
+        let key = sort_key(parent_title);
+        if !key.is_empty() {
+            let matched: Option<i64> = tx
+                .query_row(
+                    "SELECT m.id
+                     FROM media_item m
+                     WHERE m.kind IN ('movie', 'series')
+                       AND m.parent_id IS NULL
+                       AND m.sort_title = ?1
+                       AND (?2 IS NULL OR m.year IS NULL OR m.year = ?2)
+                     ORDER BY
+                       CASE WHEN EXISTS (
+                         SELECT 1 FROM media_item_file mif
+                         INNER JOIN media_file mf ON mf.id = mif.file_id
+                         WHERE mif.item_id = m.id AND mf.source_id = ?3
+                       ) OR EXISTS (
+                         SELECT 1 FROM media_item ep
+                         INNER JOIN media_item_file mif ON mif.item_id = ep.id
+                         INNER JOIN media_file mf ON mf.id = mif.file_id
+                         WHERE ep.parent_id = m.id AND ep.kind = 'episode' AND mf.source_id = ?3
+                       ) THEN 0 ELSE 1 END ASC,
+                       CASE WHEN m.year = ?2 THEN 0 ELSE 1 END ASC,
+                       m.id ASC
+                     LIMIT 1",
+                    params![key, extra_year, source_id],
+                    |r| r.get(0),
+                )
+                .optional()
+                .db()?;
+            if matched.is_some() {
+                return Ok(matched);
+            }
+        }
+    }
+
+    Ok(None)
+}
+
+fn reclassify_stale_links_for_file_tx(
+    tx: &rusqlite::Transaction<'_>,
+    file_id: i64,
+    new_item_id: i64,
+    prev_item_ids: &[i64],
+) -> Result<()> {
+    let mut candidate_parents: HashSet<i64> = HashSet::new();
+    for &old_id in prev_item_ids {
+        if old_id == new_item_id {
+            continue;
+        }
+        tx.execute(
+            "DELETE FROM media_item_file WHERE item_id = ?1 AND file_id = ?2",
+            params![old_id, file_id],
+        )
+        .db()?;
+
+        let remaining_files: i64 = tx
+            .query_row(
+                "SELECT COUNT(*) FROM media_item_file WHERE item_id = ?1",
+                params![old_id],
+                |r| r.get(0),
+            )
+            .db()?;
+        let remaining_children: i64 = tx
+            .query_row(
+                "SELECT COUNT(*) FROM media_item WHERE parent_id = ?1",
+                params![old_id],
+                |r| r.get(0),
+            )
+            .db()?;
+        if remaining_files == 0 && remaining_children == 0 {
+            if let Some(old_parent) = tx
+                .query_row(
+                    "SELECT parent_id FROM media_item WHERE id = ?1",
+                    params![old_id],
+                    |r| r.get::<_, Option<i64>>(0),
+                )
+                .optional()
+                .db()?
+                .flatten()
+            {
+                candidate_parents.insert(old_parent);
+            }
+            tx.execute(
+                "DELETE FROM search_index WHERE item_id = ?1",
+                params![old_id],
+            )
+            .db()?;
+            tx.execute(
+                "DELETE FROM enrich_candidate WHERE media_item_id = ?1",
+                params![old_id],
+            )
+            .db()?;
+            tx.execute("DELETE FROM media_item WHERE id = ?1", params![old_id])
+                .db()?;
+        }
+    }
+
+    for pid in candidate_parents {
+        let remaining_children: i64 = tx
+            .query_row(
+                "SELECT COUNT(*) FROM media_item WHERE parent_id = ?1",
+                params![pid],
+                |r| r.get(0),
+            )
+            .db()?;
+        let remaining_files: i64 = tx
+            .query_row(
+                "SELECT COUNT(*) FROM media_item_file WHERE item_id = ?1",
+                params![pid],
+                |r| r.get(0),
+            )
+            .db()?;
+        if remaining_children == 0 && remaining_files == 0 {
+            tx.execute("DELETE FROM search_index WHERE item_id = ?1", params![pid])
+                .db()?;
+            tx.execute(
+                "DELETE FROM enrich_candidate WHERE media_item_id = ?1",
+                params![pid],
+            )
+            .db()?;
+            tx.execute(
+                "DELETE FROM media_item WHERE id = ?1 AND kind = 'series'",
+                params![pid],
+            )
+            .db()?;
+        }
+    }
+
+    Ok(())
+}
+
+fn reattach_unlinked_extras_tx(
+    tx: &rusqlite::Transaction<'_>,
+    source_id: i64,
+    newly_ingested_parents: &[(i64, Option<String>, String)],
+    now: i64,
+) -> Result<()> {
+    let mut stmt = tx
+        .prepare(
+            "SELECT mi.id, mf.path
+             FROM media_item mi
+             INNER JOIN media_item_file mif ON mif.item_id = mi.id
+             INNER JOIN media_file mf ON mf.id = mif.file_id
+             WHERE mf.source_id = ?1
+               AND mi.kind = 'other'
+               AND mi.parent_id IS NULL
+               AND COALESCE(mi.extra_type, '') != ''",
+        )
+        .db()?;
+    let orphan_extras: Vec<(i64, String)> = stmt
+        .query_map(params![source_id], |r| Ok((r.get(0)?, r.get(1)?)))
+        .db()?
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .db()?;
+    drop(stmt);
+
+    for (extra_id, extra_path) in orphan_extras {
+        let file_name = extra_path.rsplit('/').next().unwrap_or(&extra_path);
+        let Some(detected) = fira_scanner::detect_jellyfin_extra(&extra_path, file_name) else {
+            continue;
+        };
+        let detected_dir = detected
+            .parent_dir
+            .as_deref()
+            .map(|d| d.replace('\\', "/").trim_matches('/').to_string());
+        let detected_title_key = detected.parent_title.as_deref().map(sort_key);
+
+        let matched_parent = newly_ingested_parents
+            .iter()
+            .find(|(_, pdir, ptitle_key)| {
+                let dir_match = match (detected_dir.as_deref(), pdir.as_deref()) {
+                    (Some(a), Some(b)) if !a.is_empty() && !b.is_empty() => a == b,
+                    _ => false,
+                };
+                let title_match = detected_title_key
+                    .as_deref()
+                    .is_some_and(|tk| !tk.is_empty() && tk == ptitle_key.as_str());
+                dir_match || title_match
+            })
+            .map(|(pid, _, _)| *pid);
+
+        if let Some(pid) = matched_parent {
+            tx.execute(
+                "UPDATE media_item SET parent_id = ?1, updated_at = ?2 WHERE id = ?3",
+                params![pid, now, extra_id],
+            )
+            .db()?;
+        }
+    }
+
     Ok(())
 }
 
@@ -4572,6 +5064,358 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(lib.list_media(None, 10, 0).await.unwrap().len(), 1);
+
+        let _ = std::fs::remove_file(&db_path);
+        let _ = std::fs::remove_file(db_path.with_extension("sqlite-wal"));
+        let _ = std::fs::remove_file(db_path.with_extension("sqlite-shm"));
+    }
+
+    #[tokio::test]
+    async fn jellyfin_extras_attach_to_parent_movie_and_series_without_polluting_top_level() {
+        let dir = std::env::temp_dir().join(format!(
+            "fira_jellyfin_extras_lib_fs_{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        let db_path = std::env::temp_dir().join(format!(
+            "fira_jellyfin_extras_lib_{}_{}.sqlite",
+            std::process::id(),
+            now_ms()
+        ));
+        let _ = std::fs::remove_file(&db_path);
+
+        // Movie: Dune (2021) + 3 extras (Extras/, Trailers/, 特典/)
+        std::fs::create_dir_all(dir.join("Dune (2021)/Extras")).unwrap();
+        std::fs::create_dir_all(dir.join("Dune (2021)/Trailers")).unwrap();
+        std::fs::create_dir_all(dir.join("Dune (2021)/特典")).unwrap();
+        std::fs::write(dir.join("Dune (2021)/Dune.2021.mkv"), b"dune-main").unwrap();
+        std::fs::write(
+            dir.join("Dune (2021)/Extras/Behind the Scenes.mkv"),
+            b"dune-bts",
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("Dune (2021)/Trailers/Official-trailer.mkv"),
+            b"dune-trailer",
+        )
+        .unwrap();
+        std::fs::write(dir.join("Dune (2021)/特典/Making Of.mkv"), b"dune-making").unwrap();
+
+        // Series: Frieren + Season 1 + Extras/NCOP01 + 特典/PV01
+        std::fs::create_dir_all(dir.join("Frieren/Season 1")).unwrap();
+        std::fs::create_dir_all(dir.join("Frieren/Extras")).unwrap();
+        std::fs::create_dir_all(dir.join("Frieren/特典")).unwrap();
+        std::fs::write(
+            dir.join("Frieren/Season 1/Frieren S01E01.mkv"),
+            b"frieren-ep1",
+        )
+        .unwrap();
+        std::fs::write(dir.join("Frieren/Extras/NCOP01.mkv"), b"frieren-ncop").unwrap();
+        std::fs::write(dir.join("Frieren/特典/PV01.mkv"), b"frieren-pv").unwrap();
+
+        let vfs = fira_vfs::LocalVfs::new(&dir).unwrap();
+        let scanned = fira_scanner::scan_directory(
+            &vfs,
+            &fira_vfs::VfsPath::root(),
+            &fira_scanner::ScanOptions {
+                probe_headers: false,
+                use_shared_index: false,
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+
+        let lib = Library::open(&db_path).unwrap();
+        let sid = lib
+            .add_source(SourceConfig {
+                id: None,
+                kind: SourceKind::Local,
+                name: "ExtrasTest".into(),
+                addresses: vec![dir.to_string_lossy().to_string()],
+                root_path: String::new(),
+                credential_ref: None,
+                options: BTreeMap::new(),
+                enabled: true,
+            })
+            .await
+            .unwrap();
+
+        lib.ingest_scanned_videos(sid, scanned).await.unwrap();
+
+        // Top-level library must have ONLY 2 items: Dune (Movie) and Frieren (Series)
+        let top_all = lib.list_media(None, 50, 0).await.unwrap();
+        assert_eq!(
+            top_all.len(),
+            2,
+            "expected only Dune and Frieren at top level, got: {:?}",
+            top_all
+                .iter()
+                .map(|m| (&m.title, m.kind, m.parent_id))
+                .collect::<Vec<_>>()
+        );
+        let top_movies = lib.list_media(Some(MediaKind::Movie), 50, 0).await.unwrap();
+        assert_eq!(top_movies.len(), 1);
+        assert_eq!(top_movies[0].title, "Dune");
+        assert_eq!(top_movies[0].child_count, 0);
+
+        let top_series = lib
+            .list_media(Some(MediaKind::Series), 50, 0)
+            .await
+            .unwrap();
+        assert_eq!(top_series.len(), 1);
+        assert_eq!(top_series[0].title, "Frieren");
+        assert_eq!(top_series[0].child_count, 1);
+
+        // Filtered queries & search must NOT leak extras
+        let filtered_all = lib
+            .list_items_filtered(LibraryFilter::default())
+            .await
+            .unwrap();
+        assert_eq!(filtered_all.len(), 2);
+        let filtered_other = lib
+            .list_items_filtered(LibraryFilter {
+                kind: LibraryKindFilter::Other,
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        assert!(filtered_other.is_empty());
+        assert!(lib.search_media("NCOP01", 20).await.unwrap().is_empty());
+        assert!(lib.search_media("Making Of", 20).await.unwrap().is_empty());
+
+        // Movie detail must return all 3 attached extras with correct parent_id
+        let dune_detail = lib.get_media_detail(top_movies[0].id).await.unwrap();
+        assert_eq!(dune_detail.episodes.len(), 3);
+        for extra in &dune_detail.episodes {
+            assert_eq!(extra.kind, MediaKind::Other);
+            assert_eq!(extra.parent_id, Some(top_movies[0].id));
+            assert!(extra.uid.0.starts_with("extra:"));
+        }
+        assert!(dune_detail
+            .episodes
+            .iter()
+            .any(|e| e.uid.0.starts_with("extra:trailer:")));
+        assert!(dune_detail
+            .episodes
+            .iter()
+            .any(|e| e.title == "Behind the Scenes"));
+        assert!(dune_detail.episodes.iter().any(|e| e.title == "Making Of"));
+
+        // Watching an extra must NOT leak into Continue Watching top-level shelf
+        lib.save_watch_progress(WatchProgress {
+            item_uid: dune_detail.episodes[0].uid.0.clone(),
+            position_ms: 30_000,
+            duration_ms: 120_000,
+            is_watched: false,
+            play_count: 1,
+            last_played_at: now_ms(),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+        assert!(lib.list_continue_watching(20).await.unwrap().is_empty());
+
+        // Series detail must return 1 episode + 2 attached extras
+        let frieren_detail = lib.get_media_detail(top_series[0].id).await.unwrap();
+        let regular_eps: Vec<_> = frieren_detail
+            .episodes
+            .iter()
+            .filter(|e| e.kind == MediaKind::Episode)
+            .collect();
+        let series_extras: Vec<_> = frieren_detail
+            .episodes
+            .iter()
+            .filter(|e| e.kind == MediaKind::Other)
+            .collect();
+        assert_eq!(regular_eps.len(), 1);
+        assert_eq!(regular_eps[0].season_no, Some(1));
+        assert_eq!(regular_eps[0].episode_no, Some(1));
+        assert_eq!(series_extras.len(), 2);
+        assert!(series_extras
+            .iter()
+            .all(|e| e.parent_id == Some(top_series[0].id)));
+        assert!(series_extras
+            .iter()
+            .any(|e| e.uid.0.starts_with("extra:ncop_nced:") && e.title == "NCOP01"));
+        assert!(series_extras
+            .iter()
+            .any(|e| e.uid.0.starts_with("extra:trailer:") && e.title == "PV01"));
+
+        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::remove_file(&db_path);
+        let _ = std::fs::remove_file(db_path.with_extension("sqlite-wal"));
+        let _ = std::fs::remove_file(db_path.with_extension("sqlite-shm"));
+    }
+
+    #[tokio::test]
+    async fn rescan_reparents_previously_misclassified_extra_movies_and_handles_out_of_order_batches(
+    ) {
+        let db_path = std::env::temp_dir().join(format!(
+            "fira_jellyfin_extras_rescan_{}_{}.sqlite",
+            std::process::id(),
+            now_ms()
+        ));
+        let _ = std::fs::remove_file(&db_path);
+        let lib = Library::open(&db_path).unwrap();
+        let sid = lib
+            .add_source(SourceConfig {
+                id: None,
+                kind: SourceKind::Local,
+                name: "RescanExtras".into(),
+                addresses: vec!["/media".into()],
+                root_path: String::new(),
+                credential_ref: None,
+                options: BTreeMap::new(),
+                enabled: true,
+            })
+            .await
+            .unwrap();
+
+        // 1. Simulate legacy scan that misclassified `Dune (2021)/Extras/Behind the Scenes.mkv` as a standalone Movie
+        let legacy_extra_parsed = fira_scanner::filename::ParsedFilename {
+            title: "Behind the Scenes".to_string(),
+            kind: MediaKind::Movie,
+            ..Default::default()
+        };
+        let dune_path = fira_vfs::VfsPath::parse("Dune (2021)/Dune.2021.mkv").unwrap();
+        let bts_path =
+            fira_vfs::VfsPath::parse("Dune (2021)/Extras/Behind the Scenes.mkv").unwrap();
+        lib.ingest_scanned_videos(
+            sid,
+            vec![
+                ScannedVideo {
+                    path: dune_path.clone(),
+                    size: 4_000_000,
+                    mtime_ms: 100,
+                    parsed: fira_scanner::parse_path_smart(&dune_path, None),
+                    nfo: None,
+                    series_nfo: None,
+                    probe: None,
+                    external_subtitles: vec![],
+                    sidecar_poster: None,
+                    sidecar_backdrop: None,
+                    sidecar_episode_thumb: None,
+                },
+                ScannedVideo {
+                    path: bts_path.clone(),
+                    size: 500_000,
+                    mtime_ms: 100,
+                    parsed: legacy_extra_parsed,
+                    nfo: None,
+                    series_nfo: None,
+                    probe: None,
+                    external_subtitles: vec![],
+                    sidecar_poster: None,
+                    sidecar_backdrop: None,
+                    sidecar_episode_thumb: None,
+                },
+            ],
+        )
+        .await
+        .unwrap();
+        assert_eq!(lib.list_media(None, 20, 0).await.unwrap().len(), 2);
+
+        // 2. Rescan with Jellyfin extra detection -> bogus standalone movie is purged and re-parented to Dune!
+        lib.ingest_scanned_videos(
+            sid,
+            vec![
+                ScannedVideo {
+                    path: dune_path.clone(),
+                    size: 4_000_000,
+                    mtime_ms: 100,
+                    parsed: fira_scanner::parse_path_smart(&dune_path, None),
+                    nfo: None,
+                    series_nfo: None,
+                    probe: None,
+                    external_subtitles: vec![],
+                    sidecar_poster: None,
+                    sidecar_backdrop: None,
+                    sidecar_episode_thumb: None,
+                },
+                ScannedVideo {
+                    path: bts_path.clone(),
+                    size: 500_000,
+                    mtime_ms: 100,
+                    parsed: fira_scanner::parse_path_smart(&bts_path, None),
+                    nfo: None,
+                    series_nfo: None,
+                    probe: None,
+                    external_subtitles: vec![],
+                    sidecar_poster: None,
+                    sidecar_backdrop: None,
+                    sidecar_episode_thumb: None,
+                },
+            ],
+        )
+        .await
+        .unwrap();
+
+        let top_after = lib.list_media(None, 20, 0).await.unwrap();
+        assert_eq!(top_after.len(), 1);
+        assert_eq!(top_after[0].title, "Dune");
+        let dune_detail = lib.get_media_detail(top_after[0].id).await.unwrap();
+        assert_eq!(dune_detail.episodes.len(), 1);
+        assert_eq!(dune_detail.episodes[0].title, "Behind the Scenes");
+        assert_eq!(dune_detail.episodes[0].parent_id, Some(top_after[0].id));
+
+        // 3. Out-of-order streaming batches: Extra arrives in batch 1 BEFORE Series episode arrives in batch 2
+        let ncop_path = fira_vfs::VfsPath::parse("Frieren/Extras/NCOP01.mkv").unwrap();
+        let ep1_path = fira_vfs::VfsPath::parse("Frieren/Season 1/Frieren S01E01.mkv").unwrap();
+        lib.ingest_scanned_videos(
+            sid,
+            vec![ScannedVideo {
+                path: ncop_path.clone(),
+                size: 200_000,
+                mtime_ms: 200,
+                parsed: fira_scanner::parse_path_smart(&ncop_path, None),
+                nfo: None,
+                series_nfo: None,
+                probe: None,
+                external_subtitles: vec![],
+                sidecar_poster: None,
+                sidecar_backdrop: None,
+                sidecar_episode_thumb: None,
+            }],
+        )
+        .await
+        .unwrap();
+        // Unattached extra must STILL stay hidden from top-level library
+        assert_eq!(lib.list_media(None, 20, 0).await.unwrap().len(), 1);
+
+        lib.ingest_scanned_videos(
+            sid,
+            vec![ScannedVideo {
+                path: ep1_path.clone(),
+                size: 1_500_000,
+                mtime_ms: 200,
+                parsed: fira_scanner::parse_path_smart(&ep1_path, None),
+                nfo: None,
+                series_nfo: None,
+                probe: None,
+                external_subtitles: vec![],
+                sidecar_poster: None,
+                sidecar_backdrop: None,
+                sidecar_episode_thumb: None,
+            }],
+        )
+        .await
+        .unwrap();
+
+        let series = lib
+            .list_media(Some(MediaKind::Series), 20, 0)
+            .await
+            .unwrap();
+        assert_eq!(series.len(), 1);
+        assert_eq!(series[0].title, "Frieren");
+        let frieren_detail = lib.get_media_detail(series[0].id).await.unwrap();
+        assert_eq!(frieren_detail.episodes.len(), 2);
+        assert!(frieren_detail
+            .episodes
+            .iter()
+            .any(|e| e.kind == MediaKind::Other
+                && e.title == "NCOP01"
+                && e.parent_id == Some(series[0].id)));
 
         let _ = std::fs::remove_file(&db_path);
         let _ = std::fs::remove_file(db_path.with_extension("sqlite-wal"));
