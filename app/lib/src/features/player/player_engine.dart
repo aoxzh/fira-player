@@ -21,21 +21,21 @@ import 'player_engine_types.dart';
 
 export 'player_engine_types.dart';
 
-/// 持久化播放引擎配置。
+/// 持久化播放引擎配置（全新安装默认最大化硬件解码、GPU 影院级渲染与高保真音画规格）。
 @immutable
 class PlayerEngineSettings {
   const PlayerEngineSettings({
     this.hwdecMode = FiraHwdecMode.auto,
-    this.renderProfile = FiraRenderProfile.balanced,
+    this.renderProfile = FiraRenderProfile.cinema,
     this.hdrToneMapping = FiraHdrToneMapping.bt2446a,
     this.hdrBrightnessPreset = FiraHdrBrightnessPreset.bright,
-    this.bufferSizeMb = 150,
+    this.bufferSizeMb = 256,
     this.enableLibass = true,
     this.audioPassthrough = false,
     this.audioPassthroughMode,
     this.defaultVideoFit = FiraVideoFit.contain,
     this.deinterlaceMode = FiraDeinterlaceMode.no,
-    this.deband = false,
+    this.deband = true,
     this.aspectRatio = FiraAspectRatioPreset.auto,
     this.audioLoudnorm = false,
     this.androidVideoRenderer = FiraAndroidVideoRenderer.auto,
@@ -53,7 +53,7 @@ class PlayerEngineSettings {
     this.audioNightModeDrc = false,
     this.audioVoiceBoost = false,
     this.backgroundAudioPlayback = false,
-    this.autoFrameRateMatching = false,
+    this.autoFrameRateMatching = true,
     this.afrAllowNonSeamless = false,
   });
 
@@ -95,7 +95,7 @@ class PlayerEngineSettings {
           ? FiraAudioPassthroughMode.all
           : FiraAudioPassthroughMode.off);
 
-  static const List<int> bufferOptionsMb = [64, 150, 300];
+  static const List<int> bufferOptionsMb = [64, 150, 256, 512];
   static const List<String> defaultProtocolWhitelist = [
     'file',
     'http',
@@ -240,7 +240,7 @@ class PlayerEngineSettings {
     }
 
     final rawBuf = json['bufferSizeMb'];
-    final buf = rawBuf is num ? rawBuf.round().clamp(32, 512) : 150;
+    final buf = rawBuf is num ? rawBuf.round().clamp(32, 1024) : 256;
     final legacyPassthrough = json['audioPassthrough'] is bool
         ? json['audioPassthrough'] as bool
         : false;
@@ -263,7 +263,7 @@ class PlayerEngineSettings {
       renderProfile: parseEnum(
         FiraRenderProfile.values,
         json['renderProfile'],
-        FiraRenderProfile.balanced,
+        FiraRenderProfile.cinema,
       ),
       hdrToneMapping: parseEnum(
         FiraHdrToneMapping.values,
@@ -293,7 +293,7 @@ class PlayerEngineSettings {
         json['deinterlaceMode'],
         FiraDeinterlaceMode.no,
       ),
-      deband: json['deband'] is bool ? json['deband'] as bool : false,
+      deband: json['deband'] is bool ? json['deband'] as bool : true,
       aspectRatio: parseEnum(
         FiraAspectRatioPreset.values,
         json['aspectRatio'],
@@ -357,7 +357,7 @@ class PlayerEngineSettings {
           : false,
       autoFrameRateMatching: json['autoFrameRateMatching'] is bool
           ? json['autoFrameRateMatching'] as bool
-          : false,
+          : true,
       afrAllowNonSeamless: json['afrAllowNonSeamless'] is bool
           ? json['afrAllowNonSeamless'] as bool
           : false,
@@ -398,6 +398,10 @@ class PlayerEngineSettings {
           ? 'd3d11va,d3d11va-copy,auto-safe'
           : isAndroid
           ? 'mediacodec,mediacodec-copy,auto-safe'
+          : isMacOS || isIOS
+          ? 'videotoolbox,videotoolbox-copy,auto-safe'
+          : isLinux
+          ? 'vaapi,vaapi-copy,nvdec,nvdec-copy,auto-safe'
           : 'auto-safe',
       FiraHwdecMode.gpuCopy => isWindows
           ? 'd3d11va-copy'
@@ -438,35 +442,33 @@ class PlayerEngineSettings {
       isLinux: isLinux,
       androidSdkVersion: androidSdkVersion,
     );
-    // Android 移动端默认上限 64 MiB 防止高码率片源导致 OOM/频繁 GC 卡顿。
+    // Android 移动端上限 128 MiB（native 内存），足够流畅缓冲 4K UHD 原盘 remux 且避免内存压力。
     final effectiveBufferMb = isAndroid
-        ? bufferSizeMb.clamp(32, 64)
+        ? bufferSizeMb.clamp(32, 128)
         : bufferSizeMb;
     final backBytesMb = isAndroid
-        ? (effectiveBufferMb ~/ 3).clamp(16, 24)
-        : (effectiveBufferMb ~/ 3).clamp(32, 100);
+        ? (effectiveBufferMb ~/ 3).clamp(16, 42)
+        : (effectiveBufferMb ~/ 3).clamp(32, 170);
     final isCinema = renderProfile == FiraRenderProfile.cinema;
-    final useFastScale = !isCinema;
+    final isBalanced = renderProfile == FiraRenderProfile.balanced;
+    final isSmooth = renderProfile == FiraRenderProfile.smooth;
 
     final props = <String, String>{
-      // 1. 硬件解码与声画同步管线（覆盖 4K H.264 / HEVC 10bit / AV1 / VP9）
+      // 1. 硬件解码与声画同步管线（覆盖 4K/8K H.264 / HEVC 10bit / AV1 / VP9）
       // 注意：Android 不在此处直接 setProperty('vo', ...) 或强制 'opengl-es'，
       // 交由 VideoControllerConfiguration 托管以便 Android 14+ 正常启用 Vulkan gpu-next。
       'hwdec': hwdec,
       'hwdec-codecs': 'all',
       'vd-lavc-threads': '0',
       'vd-lavc-dr': 'yes',
-      'vd-lavc-fast':
-          (renderProfile == FiraRenderProfile.smooth || isAndroid)
-              ? 'yes'
-              : 'no',
+      'vd-lavc-fast': isSmooth ? 'yes' : 'no',
       'video-sync': 'audio',
       'autosync': '30',
       'initial-audio-sync': 'yes',
       'audio-buffer': '0.2',
       'framedrop': 'vo',
 
-      // 2. 播放列表安全放行与高码率 4K 缓冲
+      // 2. 播放列表安全放行与高码率 4K UHD Blu-ray Remux 大缓存预读
       // 注意：demuxer-lavf-o 列表值必须用 [...] 括起，否则 mpv 会按逗号拆分并报错
       // "Expected '=' and a value."！
       'load-unsafe-playlists': 'yes',
@@ -480,7 +482,7 @@ class PlayerEngineSettings {
           ? '${effectiveBufferMb * 1024 * 1024}'
           : '${effectiveBufferMb}MiB',
       'demuxer-max-back-bytes': '${backBytesMb}MiB',
-      'demuxer-readahead-secs': isAndroid ? '20' : '30',
+      'demuxer-readahead-secs': isAndroid ? '30' : '60',
       'cache-pause': 'yes',
       'cache-pause-wait': '1',
       'hr-seek': 'yes',
@@ -493,7 +495,7 @@ class PlayerEngineSettings {
       if (gpuShaderCacheDir != null && gpuShaderCacheDir.isNotEmpty)
         'gpu-shader-cache-dir': gpuShaderCacheDir,
 
-      // 3. 4K HDR10 / HLG / Dolby Vision 色调映射与 YaoPlayer 四档 SDR 亮度预设
+      // 3. 4K HDR10 / HLG / Dolby Vision 色调映射、动态峰值检测与原生 HDR 直通提示
       'tone-mapping': hdrBrightnessPreset == FiraHdrBrightnessPreset.raw
           ? 'clip'
           : switch (hdrToneMapping) {
@@ -511,34 +513,61 @@ class PlayerEngineSettings {
           FiraHdrBrightnessPreset.vivid => '150',
           FiraHdrBrightnessPreset.raw => 'auto',
         },
-      if (isCinema) 'gamut-mapping-mode': 'perceptual',
+      if (isCinema || isBalanced) 'gamut-mapping-mode': 'perceptual',
       'tone-mapping-max-boost': '1.0',
       'hdr-compute-peak': isCinema ? 'yes' : 'no',
       'target-colorspace-hint':
-          hdrToneMapping == FiraHdrToneMapping.passthrough ? 'yes' : 'no',
+          (hdrToneMapping == FiraHdrToneMapping.passthrough || isCinema)
+              ? 'yes'
+              : 'no',
 
-      // 4. 缩放、去隔行、去色带与画面比例（默认关闭高开销后处理确保 Windows D3D11 / 骁龙 4K60 满帧）
+      // 4. GPU 影院级高精缩放、16-bit 浮点帧缓冲、去隔行、去色带与画面比例
       'interpolation': 'no',
-      'dither': isCinema ? 'fruit' : 'no',
-      'linear-downscaling': 'no',
+      'fbo-format': isCinema ? 'rgba16hf' : 'auto',
+      'dither': isSmooth ? 'no' : 'fruit',
+      'dither-depth': isSmooth ? 'no' : 'auto',
+      'linear-downscaling': isCinema ? 'yes' : 'no',
       'sigmoid-upscaling': isCinema ? 'yes' : 'no',
-      'scale': useFastScale ? 'bilinear' : 'ewa_lanczossharp',
-      'dscale': useFastScale ? 'bilinear' : 'mitchell',
-      'cscale': isCinema ? 'spline36' : 'bilinear',
-      'correct-downscaling': useFastScale ? 'no' : 'yes',
+      'scale': isCinema
+          ? 'ewa_lanczossharp'
+          : isBalanced
+          ? 'spline36'
+          : 'bilinear',
+      'dscale': isSmooth ? 'bilinear' : 'mitchell',
+      'cscale': isCinema
+          ? 'ewa_lanczos'
+          : isBalanced
+          ? 'spline36'
+          : 'bilinear',
+      'correct-downscaling': isSmooth ? 'no' : 'yes',
+      if (isCinema) ...{
+        'scale-antiring': '0.7',
+        'cscale-antiring': '0.7',
+        'dscale-antiring': '0.7',
+      },
       'deinterlace': deinterlaceMode.name,
-      'deband': (deband || isCinema) ? 'yes' : 'no',
+      'deband': deband ? 'yes' : 'no',
       'video-aspect-override': aspectRatio.mpvAspectOverride,
 
-      // 5. 默认关闭重型 GLSL，仅在开启响度均衡时附加 loudnorm，并启用高倍速清晰音高保护
+      // 5. 高保真音频重采样、无损声道保留、高倍速音高保护（默认不加载重型第三方 GLSL）
       'glsl-shaders': '',
       'af': audioLoudnorm
           ? 'lavfi=[loudnorm],scaletempo2=max-speed=8'
           : 'scaletempo2=max-speed=8',
+      'audio-pitch-correction': 'yes',
+      'audio-channels': 'auto-safe',
+      'audio-normalize-downmix': 'no',
+      'audio-resample-filter-size': '32',
+      'audio-resample-cutoff': '0.97',
+      'volume-max': '200',
+      'audio-spdif': effectiveAudioPassthroughMode.mpvSpdifValue,
 
-      // 6. Configurable audio/subtitle auto-selection, Android libass system font fallback & passthrough
+      // 6. 高清 HiDPI 字幕渲染（libass）、自动轨选、Android 系统字体回退与高色深截图
       'embeddedfonts': 'yes',
       'sub-ass': enableLibass ? 'yes' : 'no',
+      'blend-subtitles': 'no',
+      'sub-scale-by-window': 'yes',
+      'sub-fix-timing': 'yes',
       if (isAndroid && enableLibass) ...{
         'sub-fonts-dir': '/system/fonts',
         'sub-font': 'Noto Sans CJK SC',
@@ -556,12 +585,13 @@ class PlayerEngineSettings {
               ? (autoSelectForcedSubtitles ? 'forced' : 'no')
               : (autoSelectForcedSubtitles ? 'forced' : 'yes'),
       'screenshot-high-bit-depth': 'yes',
-      'audio-pitch-correction': 'yes',
-      'audio-spdif': effectiveAudioPassthroughMode.mpvSpdifValue,
     };
 
-    if (deband || isCinema) {
+    if (deband) {
       props['deband-iterations'] = '2';
+      props['deband-threshold'] = '48';
+      props['deband-range'] = '16';
+      props['deband-grain'] = '24';
     }
 
     // 7. 用户自定义 mpv.conf 原始键值对（最后合入，允许高阶玩家精准覆盖）
@@ -700,7 +730,7 @@ class MpvEngineConfigurator {
     // `sub-fonts-dir=/system/fonts`, `embeddedfonts=yes`, and `sub-font` fallback.
     // Turning enableLibass off cleanly falls back to Flutter SubtitleView.
     final useLibass = settings.enableLibass;
-    final bufMb = android ? settings.bufferSizeMb.clamp(32, 64) : settings.bufferSizeMb;
+    final bufMb = android ? settings.bufferSizeMb.clamp(32, 128) : settings.bufferSizeMb;
     return PlayerConfiguration(
       title: 'Fira Player',
       osc: false,

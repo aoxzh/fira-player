@@ -168,6 +168,113 @@ void main() {
 
     expect(find.text('视频引擎 · 4K HDR 与硬解调优'), findsOneWidget);
     expect(find.text('150 MB'), findsOneWidget);
+    expect(find.text('256 MB'), findsOneWidget);
+    expect(find.text('512 MB'), findsOneWidget);
     expect(find.text('原生 libass 特效字幕与内嵌字体渲染'), findsOneWidget);
+  });
+
+  group('Issue #6 — Max-Quality Hardware & Picture/Audio Defaults', () {
+    test('fresh install defaults maximize cinema GPU rendering, HW decode, HDR, 4K cache & AFR', () {
+      const defaults = PlayerEngineSettings();
+      expect(defaults.renderProfile, FiraRenderProfile.cinema);
+      expect(defaults.hwdecMode, FiraHwdecMode.auto);
+      expect(defaults.androidVideoRenderer, FiraAndroidVideoRenderer.auto);
+      expect(defaults.hdrToneMapping, FiraHdrToneMapping.bt2446a);
+      expect(defaults.bufferSizeMb, 256);
+      expect(defaults.deband, isTrue);
+      expect(defaults.enableLibass, isTrue);
+      expect(defaults.autoFrameRateMatching, isTrue);
+      expect(defaults.afrAllowNonSeamless, isFalse);
+
+      // Empty persisted JSON also hydrates to max-quality defaults.
+      expect(PlayerEngineSettings.fromJson(const {}), equals(defaults));
+
+      final winProps = defaults.buildMpvProperties(
+        isWindows: true,
+        isAndroid: false,
+        isMacOS: false,
+        isIOS: false,
+        isLinux: false,
+      );
+      expect(winProps['hwdec'], 'd3d11va,d3d11va-copy,auto-safe');
+      expect(winProps['scale'], 'ewa_lanczossharp');
+      expect(winProps['dscale'], 'mitchell');
+      expect(winProps['cscale'], 'ewa_lanczos');
+      expect(winProps['correct-downscaling'], 'yes');
+      expect(winProps['linear-downscaling'], 'yes');
+      expect(winProps['sigmoid-upscaling'], 'yes');
+      expect(winProps['scale-antiring'], '0.7');
+      expect(winProps['cscale-antiring'], '0.7');
+      expect(winProps['dscale-antiring'], '0.7');
+      expect(winProps['fbo-format'], 'rgba16hf');
+      expect(winProps['dither'], 'fruit');
+      expect(winProps['dither-depth'], 'auto');
+      expect(winProps['deband'], 'yes');
+      expect(winProps['deband-iterations'], '2');
+      expect(winProps['tone-mapping'], 'bt.2446a');
+      expect(winProps['gamut-mapping-mode'], 'perceptual');
+      expect(winProps['hdr-compute-peak'], 'yes');
+      expect(winProps['target-colorspace-hint'], 'yes');
+      expect(winProps['demuxer-max-bytes'], '256MiB');
+      expect(winProps['demuxer-readahead-secs'], '60');
+      expect(winProps['audio-pitch-correction'], 'yes');
+      expect(winProps['audio-channels'], 'auto-safe');
+      expect(winProps['audio-normalize-downmix'], 'no');
+      expect(winProps['audio-resample-filter-size'], '32');
+      expect(winProps['audio-resample-cutoff'], '0.97');
+      expect(winProps['blend-subtitles'], 'no');
+      expect(winProps['sub-scale-by-window'], 'yes');
+
+      // Cross-platform hardware-first auto hwdec chains
+      expect(
+        defaults.resolveHwdecValue(
+          isWindows: false,
+          isAndroid: false,
+          isMacOS: true,
+          isIOS: false,
+          isLinux: false,
+        ),
+        'videotoolbox,videotoolbox-copy,auto-safe',
+      );
+      expect(
+        defaults.resolveHwdecValue(
+          isWindows: false,
+          isAndroid: false,
+          isMacOS: false,
+          isIOS: false,
+          isLinux: true,
+        ),
+        'vaapi,vaapi-copy,nvdec,nvdec-copy,auto-safe',
+      );
+    });
+
+    test('explicitly saved user preferences override defaults cleanly on hydration', () {
+      final saved = PlayerEngineSettings.fromJson(const {
+        'renderProfile': 'balanced',
+        'hwdecMode': 'software',
+        'bufferSizeMb': 64,
+        'deband': false,
+        'autoFrameRateMatching': false,
+      });
+      expect(saved.renderProfile, FiraRenderProfile.balanced);
+      expect(saved.hwdecMode, FiraHwdecMode.software);
+      expect(saved.bufferSizeMb, 64);
+      expect(saved.deband, isFalse);
+      expect(saved.autoFrameRateMatching, isFalse);
+
+      final balancedProps = saved.buildMpvProperties(
+        isWindows: true,
+        isAndroid: false,
+        isMacOS: false,
+        isIOS: false,
+        isLinux: false,
+      );
+      expect(balancedProps['hwdec'], 'no');
+      expect(balancedProps['scale'], 'spline36');
+      expect(balancedProps['cscale'], 'spline36');
+      expect(balancedProps['dscale'], 'mitchell');
+      expect(balancedProps['deband'], 'no');
+      expect(balancedProps['demuxer-max-bytes'], '64MiB');
+    });
   });
 }

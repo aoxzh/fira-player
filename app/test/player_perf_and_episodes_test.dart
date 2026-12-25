@@ -24,9 +24,15 @@ Widget _wrapApp(Widget child, {Locale locale = const Locale('zh')}) {
 }
 
 void main() {
-  group('Windows libmpv A/V Sync & Zero-Copy HW Decode Config', () {
-    test('Windows auto mode selects zero-copy d3d11va, explicit A/V sync, cache & disables heavy shaders by default', () {
+  group('Windows libmpv A/V Sync, Zero-Copy HW Decode & Cinema Quality Config', () {
+    test('Windows defaults maximize HW decode, cinema GPU scaling, HDR & 4K remux cache', () {
       const defaults = PlayerEngineSettings();
+      expect(defaults.renderProfile, FiraRenderProfile.cinema);
+      expect(defaults.hwdecMode, FiraHwdecMode.auto);
+      expect(defaults.bufferSizeMb, 256);
+      expect(defaults.deband, isTrue);
+      expect(defaults.autoFrameRateMatching, isTrue);
+
       final winProps = defaults.buildMpvProperties(
         isWindows: true,
         isAndroid: false,
@@ -47,20 +53,34 @@ void main() {
       expect(winProps['framedrop'], 'vo');
       expect(winProps['hr-seek'], 'yes');
 
-      // Cache & readahead tuned to prevent NAS/remote underruns
+      // Generous 4K UHD Blu-ray remux cache & readahead
       expect(winProps['cache'], 'yes');
-      expect(winProps['demuxer-max-bytes'], '150MiB');
-      expect(winProps['demuxer-max-back-bytes'], '50MiB');
-      expect(winProps['demuxer-readahead-secs'], '30');
+      expect(winProps['demuxer-max-bytes'], '256MiB');
+      expect(winProps['demuxer-max-back-bytes'], '85MiB');
+      expect(winProps['demuxer-readahead-secs'], '60');
 
-      // Fast lightweight scaling on Windows balanced default
-      expect(winProps['scale'], 'bilinear');
-      expect(winProps['dscale'], 'bilinear');
-      expect(winProps['correct-downscaling'], 'no');
+      // Maximum-quality Cinema GPU scaling, 16-bit FBO & debanding on default
+      expect(winProps['scale'], 'ewa_lanczossharp');
+      expect(winProps['dscale'], 'mitchell');
+      expect(winProps['cscale'], 'ewa_lanczos');
+      expect(winProps['correct-downscaling'], 'yes');
+      expect(winProps['linear-downscaling'], 'yes');
+      expect(winProps['sigmoid-upscaling'], 'yes');
+      expect(winProps['fbo-format'], 'rgba16hf');
+      expect(winProps['dither'], 'fruit');
+      expect(winProps['dither-depth'], 'auto');
+      expect(winProps['deband'], 'yes');
+      expect(winProps['hdr-compute-peak'], 'yes');
+      expect(winProps['target-colorspace-hint'], 'yes');
 
-      // Heavy GLSL shaders strictly OFF by default; pitch-preserving scaletempo2 enabled
+      // Heavy third-party GLSL shaders OFF by default; high-precision audio & pitch protection ON
       expect(winProps['glsl-shaders'], '');
       expect(winProps['af'], 'scaletempo2=max-speed=8');
+      expect(winProps['audio-pitch-correction'], 'yes');
+      expect(winProps['audio-channels'], 'auto-safe');
+      expect(winProps['audio-normalize-downmix'], 'no');
+      expect(winProps['audio-resample-filter-size'], '32');
+      expect(winProps['blend-subtitles'], 'no');
 
       // Hardware acceleration enabled on VideoControllerConfiguration
       final vcCfg = MpvEngineConfigurator.createVideoControllerConfiguration(defaults);

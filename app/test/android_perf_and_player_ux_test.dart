@@ -164,7 +164,7 @@ void main() {
   });
 
   group('Android libmpv Hardware Decoding & Mobile Player UX', () {
-    test('Android mpv config uses zero-copy mediacodec chain, 64 MiB cap, fast scale & surface timing', () {
+    test('Android mpv config uses zero-copy mediacodec chain, 128 MiB cap, cinema GPU scaling & surface timing', () {
       const settings = PlayerEngineSettings();
       final props = settings.buildMpvProperties(
         isWindows: false,
@@ -181,17 +181,33 @@ void main() {
           reason: 'Android 14+ gpu-next uses Vulkan/OpenGL managed by AndroidVideoController');
       expect(props['framedrop'], 'vo');
       expect(props['video-sync'], 'audio');
-      expect(props['scale'], 'bilinear');
-      expect(props['demuxer-max-bytes'], '${64 * 1024 * 1024}');
+      expect(props['scale'], 'ewa_lanczossharp');
+      expect(props['dscale'], 'mitchell');
+      expect(props['cscale'], 'ewa_lanczos');
+      expect(props['fbo-format'], 'rgba16hf');
+      expect(props['demuxer-max-bytes'], '${128 * 1024 * 1024}');
+      expect(props['demuxer-readahead-secs'], '30');
       expect(props['sub-ass'], 'yes');
       expect(props['sub-fonts-dir'], '/system/fonts');
       expect(props['sub-font'], 'Noto Sans CJK SC');
+
+      final smoothProps = settings
+          .copyWith(renderProfile: FiraRenderProfile.smooth)
+          .buildMpvProperties(
+            isWindows: false,
+            isAndroid: true,
+            isMacOS: false,
+            isIOS: false,
+            isLinux: false,
+          );
+      expect(smoothProps['scale'], 'bilinear');
+      expect(smoothProps['vd-lavc-fast'], 'yes');
 
       final playerCfg = MpvEngineConfigurator.createPlayerConfiguration(
         settings,
         isAndroidOverride: true,
       );
-      expect(playerCfg.bufferSize, 64 * 1024 * 1024);
+      expect(playerCfg.bufferSize, 128 * 1024 * 1024);
       expect(playerCfg.libass, isTrue);
 
       final playerCfgNoAss = MpvEngineConfigurator.createPlayerConfiguration(

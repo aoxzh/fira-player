@@ -654,18 +654,18 @@ void main() {
     test('PlayerEngineSettings persists backgroundAudioPlayback & AFR toggles', () {
       const defaults = PlayerEngineSettings();
       expect(defaults.backgroundAudioPlayback, isFalse);
-      expect(defaults.autoFrameRateMatching, isFalse);
+      expect(defaults.autoFrameRateMatching, isTrue);
       expect(defaults.afrAllowNonSeamless, isFalse);
 
       final updated = defaults.copyWith(
         backgroundAudioPlayback: true,
-        autoFrameRateMatching: true,
+        autoFrameRateMatching: false,
         afrAllowNonSeamless: true,
       );
       final restored = PlayerEngineSettings.fromJson(updated.toJson());
       expect(restored, updated);
       expect(restored.backgroundAudioPlayback, isTrue);
-      expect(restored.autoFrameRateMatching, isTrue);
+      expect(restored.autoFrameRateMatching, isFalse);
       expect(restored.afrAllowNonSeamless, isTrue);
     });
 
@@ -684,12 +684,21 @@ void main() {
         final afrSwitch = find.byKey(const Key('settings_afr_switch'));
         expect(bgSwitch, findsOneWidget);
         expect(afrSwitch, findsOneWidget);
+        // AFR is enabled by default for optimal 24p playback, so the non-seamless sub-toggle is visible.
+        expect(
+          find.byKey(const Key('settings_afr_non_seamless_switch')),
+          findsOneWidget,
+        );
+
+        await tester.ensureVisible(afrSwitch);
+        await tester.tap(afrSwitch);
+        await tester.pumpAndSettle();
+
         expect(
           find.byKey(const Key('settings_afr_non_seamless_switch')),
           findsNothing,
         );
 
-        await tester.ensureVisible(afrSwitch);
         await tester.tap(afrSwitch);
         await tester.pumpAndSettle();
 
