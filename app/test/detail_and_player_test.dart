@@ -203,8 +203,8 @@ void main() {
           scrollable: find.byType(Scrollable).first,
         );
         expect(find.text('Media Streams & Subtitles'), findsOneWidget);
-        expect(find.text('TRUEHD'), findsOneWidget);
-        expect(find.text('ASS'), findsOneWidget);
+        expect(find.text('TRUEHD'), findsWidgets);
+        expect(find.text('ASS'), findsWidgets);
         expect(find.text('EXT'), findsOneWidget);
         expect(tester.takeException(), isNull);
       }
@@ -215,8 +215,10 @@ void main() {
       // Scroll back to top and verify Enrich callback & Favorite optimistic toggle.
       await tester.drag(find.byType(CustomScrollView), const Offset(0, 600));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Enrich'));
-      await tester.pump();
+      await tester.tap(find.byKey(const Key('detail_more_actions_btn')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('detail_menu_enrich')));
+      await tester.pumpAndSettle();
       expect(enrichTapped, isTrue);
 
       await tester.tap(find.text('Favorite'));

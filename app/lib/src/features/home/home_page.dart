@@ -1,15 +1,17 @@
-// 2026 无边框影院首页：全幅 58vh Theatrical Hero + 16:9「继续观看」+ 16:9「下一集 (Next Up)」+ 无边框 2:3「最近添加」海报墙。
+// 2026 无边框影院首页：支持自定义栏目排序与开关（Hero / 继续观看 / Next Up / 最近添加 / 收藏 / 未观看 / 高分 / 固定片单）。
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../bridge/fira_core_service.dart';
+import '../../bridge/fira_library_bridge_ext.dart';
 import '../../l10n/generated/app_localizations.dart';
 import '../../layout/window_size.dart';
 import '../../theme/theme.dart';
 import '../../widgets/fira_mascot.dart';
 import '../../widgets/fira_motion.dart';
+import '../library/media_context_menu.dart';
 import '../library/media_detail_page.dart';
 import '../library/poster_card.dart';
 import '../player/video_player_page.dart';
@@ -18,6 +20,9 @@ import '../sources/local_media_scanner.dart';
 import '../sources/open_url_dialog.dart';
 import 'home_hero_banner.dart';
 import 'home_quickstart_hero.dart';
+import 'home_shelves_sheet.dart';
+
+export 'home_shelves_sheet.dart';
 
 class HomePage extends ConsumerWidget {
   const HomePage({
@@ -158,6 +163,110 @@ class HomePage extends ConsumerWidget {
         .toList(growable: false);
   }
 
+  Widget _buildTopActions(
+    BuildContext context,
+    AppLocalizations l10n,
+    bool zh,
+    bool compact,
+  ) => Wrap(
+    spacing: FiraSpacing.xs,
+    runSpacing: FiraSpacing.xs,
+    alignment: WrapAlignment.end,
+    children: [
+      _HeroTopActionPill(
+        buttonKey: const Key('home_hero_open_url_btn'),
+        compact: compact,
+        icon: Icons.link_rounded,
+        label: zh ? '打开链接' : 'Open URL',
+        onPressed: () => showOpenUrlPlaybackDialog(context),
+      ),
+      _HeroTopActionPill(
+        buttonKey: const Key('home_hero_open_disc_btn'),
+        compact: compact,
+        icon: Icons.album_outlined,
+        label: zh ? '打开光盘' : 'Open Disc',
+        onPressed: () => showOpticalDiscPickerAndOpen(context),
+      ),
+      _HeroTopActionPill(
+        compact: compact,
+        icon: Icons.folder_open_rounded,
+        label: l10n.actionOpenLocalFile,
+        onPressed: () => _openLocalVideo(context),
+      ),
+      _HeroTopActionPill(
+        buttonKey: const Key('home_customize_shelves_btn'),
+        compact: compact,
+        icon: Icons.tune_rounded,
+        label: zh ? '自定义首页' : 'Customize Home',
+        onPressed: () => showHomeShelvesSheet(context),
+      ),
+    ],
+  );
+
+  List<Widget> _buildPosterHorizontalShelf({
+    required BuildContext context,
+    required WidgetRef ref,
+    required double gutter,
+    required String title,
+    required String chevronKeyPrefix,
+    required List<FiraMediaItem> items,
+  }) {
+    if (items.isEmpty) return const [];
+    return [
+      SliverPadding(
+        padding: EdgeInsets.fromLTRB(
+          gutter,
+          FiraSpacing.md,
+          gutter,
+          FiraSpacing.md,
+        ),
+        sliver: SliverToBoxAdapter(
+          child: FiraSectionHeader(title: title, count: items.length),
+        ),
+      ),
+      SliverToBoxAdapter(
+        child: FiraHorizontalShelf(
+          height: 274,
+          horizontalPadding: gutter,
+          chevronKeyPrefix: chevronKeyPrefix,
+          itemCount: items.length,
+          itemBuilder: (context, idx) {
+            final item = items[idx];
+            return SizedBox(
+              width: 152,
+              child: FiraEntrance(
+                staggerIndex: idx,
+                offset: const Offset(0, 12),
+                child: FiraPressScale(
+                  pressedScale: 0.97,
+                  hoverScale: 1.0,
+                  borderRadius: BorderRadius.circular(FiraRadius.posterGrid),
+                  child: PosterCard(
+                    item: item,
+                    onTap: () => _openDetail(context, ref, item),
+                    onSecondaryTapUp: (pos) => handleMediaCardSecondaryTap(
+                      context: context,
+                      ref: ref,
+                      item: item,
+                      globalPosition: pos,
+                      onPlay: () => _playItem(context, ref, item),
+                    ),
+                    onLongPress: () => handleMediaCardLongPress(
+                      context: context,
+                      ref: ref,
+                      item: item,
+                      onPlay: () => _playItem(context, ref, item),
+                    ),
+                  ),
+                ),
+              ),
+            );
+          },
+        ),
+      ),
+    ];
+  }
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final l10n = AppLocalizations.of(context);
@@ -176,6 +285,7 @@ class HomePage extends ConsumerWidget {
     final recentAsync = initialRecent == null
         ? ref.watch(libraryMediaProvider(null))
         : AsyncValue.data(initialRecent!);
+    final shelves = ref.watch(homeShelvesConfigProvider);
 
     final cw = cwAsync.value ?? const <FiraMediaItem>[];
     final liveNextUp = nextUpAsync.value ?? const <FiraMediaItem>[];
@@ -205,186 +315,343 @@ class HomePage extends ConsumerWidget {
         ? recent
         : (cw.isNotEmpty ? cw : nextUp);
     final compactHeroActions = MediaQuery.sizeOf(context).width < 600;
+    final enabledShelves = shelves
+        .where((s) => s.enabled)
+        .toList(growable: false);
+    final heroEnabled = enabledShelves.any(
+      (s) => s.kind == HomeShelfKind.heroBanner,
+    );
 
-    return CustomScrollView(
-      scrollCacheExtent: const ScrollCacheExtent.pixels(640),
-      slivers: [
-        // Edge-to-edge full-bleed theatrical hero stage (no boxy card wrapper!)
-        SliverToBoxAdapter(
-          child: FiraEntrance(
-            duration: FiraDurations.normal,
-            offset: const Offset(0, 8),
-            beginScale: 0.992,
-            child: HomeHeroBanner(
-              items: heroItems,
-              fullBleed: true,
-              onPlay: (item) => _playItem(context, ref, item),
-              onOpenDetail: (item) => _openDetail(context, ref, item),
-              trailingTopAction: Wrap(
-                spacing: FiraSpacing.xs,
-                runSpacing: FiraSpacing.xs,
-                alignment: WrapAlignment.end,
-                children: [
-                  _HeroTopActionPill(
-                    buttonKey: const Key('home_hero_open_url_btn'),
-                    compact: compactHeroActions,
-                    icon: Icons.link_rounded,
-                    label: zh ? '打开链接' : 'Open URL',
-                    onPressed: () => showOpenUrlPlaybackDialog(context),
+    final slivers = <Widget>[];
+    if (!heroEnabled) {
+      slivers.add(
+        SliverPadding(
+          padding: EdgeInsets.fromLTRB(
+            gutter,
+            FiraSpacing.lg,
+            gutter,
+            FiraSpacing.sm,
+          ),
+          sliver: SliverToBoxAdapter(
+            child: Row(
+              children: [
+                Text(
+                  l10n.navHome,
+                  style: Theme.of(context).textTheme.headlineMedium?.copyWith(
+                    fontWeight: FontWeight.w700,
                   ),
-                  _HeroTopActionPill(
-                    buttonKey: const Key('home_hero_open_disc_btn'),
-                    compact: compactHeroActions,
-                    icon: Icons.album_outlined,
-                    label: zh ? '打开光盘' : 'Open Disc',
-                    onPressed: () => showOpticalDiscPickerAndOpen(context),
-                  ),
-                  _HeroTopActionPill(
-                    compact: compactHeroActions,
-                    icon: Icons.folder_open_rounded,
-                    label: l10n.actionOpenLocalFile,
-                    onPressed: () => _openLocalVideo(context),
-                  ),
-                ],
-              ),
+                ),
+                const Spacer(),
+                _buildTopActions(context, l10n, zh, compactHeroActions),
+              ],
             ),
           ),
         ),
+      );
+    }
 
-        // 16:9 Widescreen "Continue Watching" Shelf
-        if (cw.isNotEmpty) ...[
-          SliverPadding(
-            padding: EdgeInsets.fromLTRB(
-              gutter,
-              FiraSpacing.lg,
-              gutter,
-              FiraSpacing.md,
-            ),
-            sliver: SliverToBoxAdapter(
-              child: FiraSectionHeader(
-                title: l10n.homeContinueWatching,
-                count: cw.length,
-              ),
-            ),
-          ),
-          SliverToBoxAdapter(
-            child: FiraHorizontalShelf(
-              height: 236,
-              horizontalPadding: gutter,
-              chevronKeyPrefix: 'cw',
-              itemCount: cw.length,
-              itemBuilder: (context, idx) => FiraEntrance(
-                staggerIndex: idx,
-                offset: const Offset(0, 12),
-                child: FiraPressScale(
-                  pressedScale: 0.97,
-                  hoverScale: 1.0,
-                  borderRadius: BorderRadius.circular(FiraRadius.stillCard),
-                  child: ContinueWatchingCard(
-                    item: cw[idx],
-                    onTap: () => _playItem(context, ref, cw[idx]),
+    for (final shelf in enabledShelves) {
+      switch (shelf.kind) {
+        case HomeShelfKind.heroBanner:
+          slivers.add(
+            SliverToBoxAdapter(
+              child: FiraEntrance(
+                duration: FiraDurations.normal,
+                offset: const Offset(0, 8),
+                beginScale: 0.992,
+                child: HomeHeroBanner(
+                  items: heroItems,
+                  fullBleed: true,
+                  onPlay: (item) => _playItem(context, ref, item),
+                  onOpenDetail: (item) => _openDetail(context, ref, item),
+                  trailingTopAction: _buildTopActions(
+                    context,
+                    l10n,
+                    zh,
+                    compactHeroActions,
                   ),
                 ),
               ),
             ),
-          ),
-        ],
-
-        // 16:9 Widescreen "Next Up" Shelf (Jellyfin Parity)
-        if (nextUp.isNotEmpty) ...[
-          SliverPadding(
-            padding: EdgeInsets.fromLTRB(
-              gutter,
-              FiraSpacing.md,
-              gutter,
-              FiraSpacing.md,
-            ),
-            sliver: SliverToBoxAdapter(
-              child: FiraSectionHeader(
-                title: zh ? '接下来看 · Next Up' : 'Next Up',
-                count: nextUp.length,
+          );
+        case HomeShelfKind.continueWatching:
+          if (cw.isEmpty) break;
+          slivers.addAll([
+            SliverPadding(
+              padding: EdgeInsets.fromLTRB(
+                gutter,
+                FiraSpacing.lg,
+                gutter,
+                FiraSpacing.md,
               ),
-            ),
-          ),
-          SliverToBoxAdapter(
-            child: FiraHorizontalShelf(
-              height: 252,
-              horizontalPadding: gutter,
-              chevronKeyPrefix: 'next_up',
-              itemCount: nextUp.length,
-              itemBuilder: (context, idx) {
-                final item = nextUp[idx];
-                return FiraEntrance(
-                  staggerIndex: idx,
-                  offset: const Offset(0, 12),
-                  child: FiraPressScale(
-                    pressedScale: 0.97,
-                    hoverScale: 1.0,
-                    borderRadius: BorderRadius.circular(FiraRadius.stillCard),
-                    child: ContinueWatchingCard(
-                      item: item,
-                      badgeText: item.episodeNo != null
-                          ? 'S${(item.seasonNo ?? 1).toString().padLeft(2, '0')}E${item.episodeNo.toString().padLeft(2, '0')}'
-                          : (zh ? '待播剧集' : 'NEXT UP'),
-                      subtitleOverride: item.year != null
-                          ? '${item.year}${item.childCount > 0 ? ' · ${item.childCount} EP' : ''}'
-                          : null,
-                      onTap: () => item.kind == 'episode'
-                          ? _playItem(context, ref, item)
-                          : _openDetail(context, ref, item),
-                    ),
-                  ),
-                );
-              },
-            ),
-          ),
-        ],
-
-        // Frameless 2:3 Theatrical Poster Grid ("Recently Added")
-        if (recent.isNotEmpty) ...[
-          SliverPadding(
-            padding: EdgeInsets.fromLTRB(
-              gutter,
-              FiraSpacing.md,
-              gutter,
-              FiraSpacing.md,
-            ),
-            sliver: SliverToBoxAdapter(
-              child: FiraSectionHeader(
-                title: l10n.homeRecentlyAdded,
-                count: recent.length,
-              ),
-            ),
-          ),
-          SliverPadding(
-            padding: EdgeInsets.fromLTRB(gutter, 0, gutter, FiraSpacing.xxxl),
-            sliver: SliverGrid(
-              gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
-                maxCrossAxisExtent: 188,
-                childAspectRatio: 0.56,
-                mainAxisSpacing: FiraSpacing.xl,
-                crossAxisSpacing: FiraSpacing.md + 4,
-              ),
-              delegate: SliverChildBuilderDelegate(
-                (context, idx) => FiraEntrance(
-                  staggerIndex: idx,
-                  offset: const Offset(0, 14),
-                  child: FiraPressScale(
-                    pressedScale: 0.97,
-                    hoverScale: 1.0,
-                    borderRadius: BorderRadius.circular(FiraRadius.posterGrid),
-                    child: PosterCard(
-                      item: recent[idx],
-                      onTap: () => _openDetail(context, ref, recent[idx]),
-                    ),
-                  ),
+              sliver: SliverToBoxAdapter(
+                child: FiraSectionHeader(
+                  title: l10n.homeContinueWatching,
+                  count: cw.length,
                 ),
-                childCount: recent.length,
               ),
             ),
-          ),
-        ],
-      ],
+            SliverToBoxAdapter(
+              child: FiraHorizontalShelf(
+                height: 236,
+                horizontalPadding: gutter,
+                chevronKeyPrefix: 'cw',
+                itemCount: cw.length,
+                itemBuilder: (context, idx) {
+                  final item = cw[idx];
+                  return FiraEntrance(
+                    staggerIndex: idx,
+                    offset: const Offset(0, 12),
+                    child: FiraPressScale(
+                      pressedScale: 0.97,
+                      hoverScale: 1.0,
+                      borderRadius: BorderRadius.circular(FiraRadius.stillCard),
+                      child: ContinueWatchingCard(
+                        item: item,
+                        onTap: () => _playItem(context, ref, item),
+                        onSecondaryTapUp: (pos) => handleMediaCardSecondaryTap(
+                          context: context,
+                          ref: ref,
+                          item: item,
+                          globalPosition: pos,
+                          onPlay: () => _playItem(context, ref, item),
+                        ),
+                        onLongPress: () => handleMediaCardLongPress(
+                          context: context,
+                          ref: ref,
+                          item: item,
+                          onPlay: () => _playItem(context, ref, item),
+                        ),
+                      ),
+                    ),
+                  );
+                },
+              ),
+            ),
+          ]);
+        case HomeShelfKind.nextUp:
+          if (nextUp.isEmpty) break;
+          slivers.addAll([
+            SliverPadding(
+              padding: EdgeInsets.fromLTRB(
+                gutter,
+                FiraSpacing.md,
+                gutter,
+                FiraSpacing.md,
+              ),
+              sliver: SliverToBoxAdapter(
+                child: FiraSectionHeader(
+                  title: zh ? '接下来看 · Next Up' : 'Next Up',
+                  count: nextUp.length,
+                ),
+              ),
+            ),
+            SliverToBoxAdapter(
+              child: FiraHorizontalShelf(
+                height: 252,
+                horizontalPadding: gutter,
+                chevronKeyPrefix: 'next_up',
+                itemCount: nextUp.length,
+                itemBuilder: (context, idx) {
+                  final item = nextUp[idx];
+                  return FiraEntrance(
+                    staggerIndex: idx,
+                    offset: const Offset(0, 12),
+                    child: FiraPressScale(
+                      pressedScale: 0.97,
+                      hoverScale: 1.0,
+                      borderRadius: BorderRadius.circular(FiraRadius.stillCard),
+                      child: ContinueWatchingCard(
+                        item: item,
+                        badgeText: item.episodeNo != null
+                            ? 'S${(item.seasonNo ?? 1).toString().padLeft(2, '0')}E${item.episodeNo.toString().padLeft(2, '0')}'
+                            : (zh ? '待播剧集' : 'NEXT UP'),
+                        subtitleOverride: item.year != null
+                            ? '${item.year}${item.childCount > 0 ? ' · ${item.childCount} EP' : ''}'
+                            : null,
+                        onTap: () => item.kind == 'episode'
+                            ? _playItem(context, ref, item)
+                            : _openDetail(context, ref, item),
+                        onSecondaryTapUp: (pos) => handleMediaCardSecondaryTap(
+                          context: context,
+                          ref: ref,
+                          item: item,
+                          globalPosition: pos,
+                          onPlay: () => _playItem(context, ref, item),
+                        ),
+                        onLongPress: () => handleMediaCardLongPress(
+                          context: context,
+                          ref: ref,
+                          item: item,
+                          onPlay: () => _playItem(context, ref, item),
+                        ),
+                      ),
+                    ),
+                  );
+                },
+              ),
+            ),
+          ]);
+        case HomeShelfKind.recentlyAdded:
+          if (recent.isEmpty) break;
+          slivers.addAll([
+            SliverPadding(
+              padding: EdgeInsets.fromLTRB(
+                gutter,
+                FiraSpacing.md,
+                gutter,
+                FiraSpacing.md,
+              ),
+              sliver: SliverToBoxAdapter(
+                child: FiraSectionHeader(
+                  title: l10n.homeRecentlyAdded,
+                  count: recent.length,
+                ),
+              ),
+            ),
+            SliverPadding(
+              padding: EdgeInsets.fromLTRB(gutter, 0, gutter, FiraSpacing.lg),
+              sliver: SliverGrid(
+                gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
+                  maxCrossAxisExtent: 188,
+                  childAspectRatio: 0.56,
+                  mainAxisSpacing: FiraSpacing.xl,
+                  crossAxisSpacing: FiraSpacing.md + 4,
+                ),
+                delegate: SliverChildBuilderDelegate((context, idx) {
+                  final item = recent[idx];
+                  return FiraEntrance(
+                    staggerIndex: idx,
+                    offset: const Offset(0, 14),
+                    child: FiraPressScale(
+                      pressedScale: 0.97,
+                      hoverScale: 1.0,
+                      borderRadius: BorderRadius.circular(
+                        FiraRadius.posterGrid,
+                      ),
+                      child: PosterCard(
+                        item: item,
+                        onTap: () => _openDetail(context, ref, item),
+                        onSecondaryTapUp: (pos) => handleMediaCardSecondaryTap(
+                          context: context,
+                          ref: ref,
+                          item: item,
+                          globalPosition: pos,
+                          onPlay: () => _playItem(context, ref, item),
+                        ),
+                        onLongPress: () => handleMediaCardLongPress(
+                          context: context,
+                          ref: ref,
+                          item: item,
+                          onPlay: () => _playItem(context, ref, item),
+                        ),
+                      ),
+                    ),
+                  );
+                }, childCount: recent.length),
+              ),
+            ),
+          ]);
+        case HomeShelfKind.favorites:
+          final favItems = initialRecent != null
+              ? recent.where((m) => m.isFavorite).toList(growable: false)
+              : (ref
+                        .watch(
+                          filteredLibraryMediaProvider(
+                            const FiraLibraryFilter(
+                              favoritesOnly: true,
+                              limit: 24,
+                            ),
+                          ),
+                        )
+                        .asData
+                        ?.value ??
+                    recent.where((m) => m.isFavorite).toList(growable: false));
+          slivers.addAll(
+            _buildPosterHorizontalShelf(
+              context: context,
+              ref: ref,
+              gutter: gutter,
+              title: shelf.displayTitle(l10n, isZh: zh),
+              chevronKeyPrefix: 'home_favorites',
+              items: favItems,
+            ),
+          );
+        case HomeShelfKind.unwatched:
+          final unwatchedItems = initialRecent != null
+              ? recent.where((m) => !m.isWatched).toList(growable: false)
+              : (ref
+                        .watch(
+                          filteredLibraryMediaProvider(
+                            const FiraLibraryFilter(
+                              watchedState: 'unwatched',
+                              limit: 24,
+                            ),
+                          ),
+                        )
+                        .asData
+                        ?.value ??
+                    recent.where((m) => !m.isWatched).toList(growable: false));
+          slivers.addAll(
+            _buildPosterHorizontalShelf(
+              context: context,
+              ref: ref,
+              gutter: gutter,
+              title: shelf.displayTitle(l10n, isZh: zh),
+              chevronKeyPrefix: 'home_unwatched',
+              items: unwatchedItems,
+            ),
+          );
+        case HomeShelfKind.topRated:
+          final topRatedItems = initialRecent != null
+              ? (recent.where((m) => (m.rating ?? 0) > 0).toList()
+                  ..sort((a, b) => (b.rating ?? 0).compareTo(a.rating ?? 0)))
+              : (ref
+                        .watch(
+                          filteredLibraryMediaProvider(
+                            const FiraLibraryFilter(
+                              sortBy: 'rating_desc',
+                              limit: 24,
+                            ),
+                          ),
+                        )
+                        .asData
+                        ?.value ??
+                    const <FiraMediaItem>[]);
+          slivers.addAll(
+            _buildPosterHorizontalShelf(
+              context: context,
+              ref: ref,
+              gutter: gutter,
+              title: shelf.displayTitle(l10n, isZh: zh),
+              chevronKeyPrefix: 'home_top_rated',
+              items: topRatedItems,
+            ),
+          );
+        case HomeShelfKind.pinnedCollection:
+          final colId = shelf.collectionId;
+          if (colId == null) break;
+          final colItems =
+              ref.watch(collectionItemsProvider(colId)).asData?.value ??
+              const <FiraMediaItem>[];
+          slivers.addAll(
+            _buildPosterHorizontalShelf(
+              context: context,
+              ref: ref,
+              gutter: gutter,
+              title: shelf.displayTitle(l10n, isZh: zh),
+              chevronKeyPrefix: 'home_col_$colId',
+              items: colItems,
+            ),
+          );
+      }
+    }
+
+    slivers.add(const SliverToBoxAdapter(child: SizedBox(height: FiraSpacing.xxl)));
+
+    return CustomScrollView(
+      scrollCacheExtent: const ScrollCacheExtent.pixels(640),
+      slivers: slivers,
     );
   }
 }

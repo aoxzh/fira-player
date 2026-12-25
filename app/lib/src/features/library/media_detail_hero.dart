@@ -29,6 +29,7 @@ class MediaDetailHeroBanner extends StatelessWidget {
     required this.onToggleFavorite,
     required this.onToggleWatched,
     required this.onPlayPrimary,
+    this.onStartOver,
     required this.onAddToCollection,
     required this.onOfflineDownload,
     required this.onCast,
@@ -61,6 +62,7 @@ class MediaDetailHeroBanner extends StatelessWidget {
   final VoidCallback onToggleFavorite;
   final VoidCallback onToggleWatched;
   final VoidCallback onPlayPrimary;
+  final VoidCallback? onStartOver;
   final VoidCallback onAddToCollection;
   final VoidCallback onOfflineDownload;
   final VoidCallback onCast;
@@ -380,17 +382,24 @@ class MediaDetailHeroBanner extends StatelessWidget {
     final s = detail.summary;
     final container = detail.container.trim().toUpperCase();
     final opticalLabel = _opticalDiscBadgeLabel(detail);
+    final extraBadges = extractAudioSubtitleBadges(detail.streams);
     return Wrap(
       spacing: FiraSpacing.xs + 2,
       runSpacing: FiraSpacing.xs + 2,
       children: [
         if (opticalLabel != null)
           TechBadge(label: opticalLabel, tone: TechBadgeTone.cyan),
-        if (s.resolutionBadge?.isNotEmpty == true) TechBadge(label: s.resolutionBadge!, tone: TechBadgeTone.cyan),
-        if (s.hdrBadge?.isNotEmpty == true) TechBadge(label: s.hdrBadge!, tone: TechBadgeTone.gold),
-        if (s.videoCodec?.isNotEmpty == true) TechBadge(label: s.videoCodec!.toUpperCase()),
-        if (container.isNotEmpty && opticalLabel == null) TechBadge(label: container),
-        if (detail.fileSize > 0) TechBadge(label: formatMediaFileSize(detail.fileSize)),
+        if (s.resolutionBadge?.isNotEmpty == true)
+          TechBadge(label: s.resolutionBadge!, tone: TechBadgeTone.cyan),
+        if (s.hdrBadge?.isNotEmpty == true)
+          TechBadge(label: s.hdrBadge!, tone: TechBadgeTone.gold),
+        if (s.videoCodec?.isNotEmpty == true)
+          TechBadge(label: s.videoCodec!.toUpperCase()),
+        if (container.isNotEmpty && opticalLabel == null)
+          TechBadge(label: container),
+        if (detail.fileSize > 0)
+          TechBadge(label: formatMediaFileSize(detail.fileSize)),
+        for (final b in extraBadges) TechBadge(label: b.label, tone: b.tone),
       ],
     );
   }
@@ -446,6 +455,106 @@ class MediaDetailHeroBanner extends StatelessWidget {
         .where((s) => s.kind.toLowerCase() == 'subtitle')
         .toList(growable: false);
 
+    final moreEntries = <PopupMenuEntry<String>>[
+      if (summary.id > 0)
+        PopupMenuItem<String>(
+          key: const Key('detail_menu_add_collection'),
+          value: 'collection',
+          child: Row(
+            children: [
+              const Icon(Icons.playlist_add_rounded, size: 18),
+              const SizedBox(width: FiraSpacing.sm),
+              Text(l10n.collectionsAddToList),
+            ],
+          ),
+        ),
+      if (primaryPlayItem.id > 0)
+        PopupMenuItem<String>(
+          key: const Key('detail_menu_offline'),
+          value: 'offline',
+          child: Row(
+            children: [
+              const Icon(Icons.download_for_offline_outlined, size: 18),
+              const SizedBox(width: FiraSpacing.sm),
+              Text(l10n.offlineDownload),
+            ],
+          ),
+        ),
+      if (primaryPlayItem.id > 0)
+        PopupMenuItem<String>(
+          key: const Key('detail_menu_cast'),
+          value: 'cast',
+          child: Row(
+            children: [
+              const Icon(Icons.cast_rounded, size: 18),
+              const SizedBox(width: FiraSpacing.sm),
+              Text(l10n.castActionLabel),
+            ],
+          ),
+        ),
+      if (canRevealFile && primaryPlayItem.id > 0)
+        PopupMenuItem<String>(
+          key: const Key('detail_menu_reveal_file'),
+          value: 'reveal',
+          child: Row(
+            children: [
+              const Icon(Icons.folder_open_rounded, size: 18),
+              const SizedBox(width: FiraSpacing.sm),
+              Text(l10n.revealInFolder),
+            ],
+          ),
+        ),
+      if (onEnrichTap != null)
+        PopupMenuItem<String>(
+          key: const Key('detail_menu_enrich'),
+          value: 'enrich',
+          child: Row(
+            children: [
+              const Icon(Icons.auto_awesome_rounded, size: 18),
+              const SizedBox(width: FiraSpacing.sm),
+              Text(zh ? '重新刮削' : 'Refresh Metadata'),
+            ],
+          ),
+        ),
+      if (onFixMatch != null)
+        PopupMenuItem<String>(
+          key: const Key('detail_fix_match_btn'),
+          value: 'fix_match',
+          child: Row(
+            children: [
+              const Icon(Icons.auto_fix_high_rounded, size: 18),
+              const SizedBox(width: FiraSpacing.sm),
+              Text(zh ? '手动匹配' : 'Fix Match'),
+            ],
+          ),
+        ),
+      if (onShowMediaInfo != null)
+        PopupMenuItem<String>(
+          key: const Key('detail_media_info_btn'),
+          value: 'media_info',
+          child: Row(
+            children: [
+              const Icon(Icons.info_outline_rounded, size: 18),
+              const SizedBox(width: FiraSpacing.sm),
+              Text(zh ? '媒体规格' : 'Media Info'),
+            ],
+          ),
+        ),
+      if (summary.id > 0 && onWriteNfo != null)
+        PopupMenuItem<String>(
+          key: const Key('detail_write_nfo_btn'),
+          enabled: !writingNfo,
+          value: 'write_nfo',
+          child: Row(
+            children: [
+              const Icon(Icons.description_outlined, size: 18),
+              const SizedBox(width: FiraSpacing.sm),
+              Text(zh ? '写回 NFO' : 'Write NFO'),
+            ],
+          ),
+        ),
+    ];
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -484,6 +593,14 @@ class MediaDetailHeroBanner extends StatelessWidget {
                 style: const TextStyle(fontWeight: FontWeight.w700),
               ),
             ),
+            if (canResume && onStartOver != null)
+              secondaryBtn(
+                Icons.replay_rounded,
+                FiraPalette.cinemaWhiteButton,
+                zh ? '从头播放' : 'Start Over',
+                onStartOver!,
+                buttonKey: const Key('detail_start_over_btn'),
+              ),
             secondaryBtn(
               isFavorite
                   ? Icons.favorite_rounded
@@ -506,27 +623,6 @@ class MediaDetailHeroBanner extends StatelessWidget {
                   : (isWatched ? 'Watched' : 'Mark Watched'),
               onToggleWatched,
             ),
-            if (summary.id > 0)
-              secondaryBtn(
-                Icons.playlist_add_rounded,
-                FiraPalette.cinemaWhiteButton,
-                l10n.collectionsAddToList,
-                onAddToCollection,
-              ),
-            if (primaryPlayItem.id > 0)
-              secondaryBtn(
-                Icons.download_for_offline_outlined,
-                FiraPalette.cinemaWhiteButton,
-                l10n.offlineDownload,
-                onOfflineDownload,
-              ),
-            if (primaryPlayItem.id > 0)
-              secondaryBtn(
-                Icons.cast_rounded,
-                FiraPalette.cinemaWhiteButton,
-                l10n.castActionLabel,
-                onCast,
-              ),
             if (primaryPlayItem.id > 0)
               secondaryBtn(
                 Icons.open_in_new_rounded,
@@ -534,60 +630,61 @@ class MediaDetailHeroBanner extends StatelessWidget {
                 l10n.externalPlayerOpenWith,
                 onOpenExternalPlayer,
               ),
-            if (canRevealFile && primaryPlayItem.id > 0)
-              secondaryBtn(
-                Icons.folder_open_rounded,
-                FiraPalette.cinemaWhiteButton,
-                l10n.revealInFolder,
-                onRevealFile,
-              ),
-            if (onEnrichTap != null)
-              secondaryBtn(
-                Icons.auto_awesome_rounded,
-                FiraPalette.cinemaWhiteButton,
-                zh ? '重新刮削' : 'Enrich',
-                onEnrichTap!,
-              ),
-            if (onFixMatch != null)
-              secondaryBtn(
-                Icons.auto_fix_high_rounded,
-                FiraPalette.cinemaWhiteButton,
-                zh ? '手动匹配' : 'Fix Match',
-                onFixMatch!,
-                buttonKey: const Key('detail_fix_match_btn'),
-              ),
-            if (onShowMediaInfo != null)
-              secondaryBtn(
-                Icons.info_outline_rounded,
-                FiraPalette.cinemaWhiteButton,
-                zh ? '媒体规格' : 'Media Info',
-                onShowMediaInfo!,
-                buttonKey: const Key('detail_media_info_btn'),
-              ),
-            if (summary.id > 0 && onWriteNfo != null)
-              OutlinedButton.icon(
-                key: const Key('detail_write_nfo_btn'),
-                style: OutlinedButton.styleFrom(
-                  foregroundColor: FiraPalette.cinemaWhiteButton,
-                  backgroundColor: colors.glassSurface,
-                  side: BorderSide(color: colors.hairlineBorder),
+            if (moreEntries.isNotEmpty)
+              PopupMenuButton<String>(
+                key: const Key('detail_more_actions_btn'),
+                tooltip: zh ? '更多操作' : 'More Actions',
+                onSelected: (value) {
+                  switch (value) {
+                    case 'collection':
+                      onAddToCollection();
+                    case 'offline':
+                      onOfflineDownload();
+                    case 'cast':
+                      onCast();
+                    case 'reveal':
+                      onRevealFile();
+                    case 'enrich':
+                      onEnrichTap?.call();
+                    case 'fix_match':
+                      onFixMatch?.call();
+                    case 'media_info':
+                      onShowMediaInfo?.call();
+                    case 'write_nfo':
+                      onWriteNfo?.call();
+                  }
+                },
+                itemBuilder: (_) => moreEntries,
+                child: Container(
                   padding: const EdgeInsets.symmetric(
-                    horizontal: FiraSpacing.md + 2,
-                    vertical: FiraSpacing.sm,
+                    horizontal: FiraSpacing.md,
+                    vertical: FiraSpacing.sm + 1,
+                  ),
+                  decoration: BoxDecoration(
+                    color: colors.glassSurface,
+                    borderRadius: BorderRadius.circular(FiraRadius.pill),
+                    border: Border.all(color: colors.hairlineBorder),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (writingNfo)
+                        const SizedBox.square(
+                          dimension: 15,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            color: FiraPalette.cinemaWhiteButton,
+                          ),
+                        )
+                      else
+                        const Icon(
+                          Icons.more_horiz_rounded,
+                          size: 20,
+                          color: FiraPalette.cinemaWhiteButton,
+                        ),
+                    ],
                   ),
                 ),
-                onPressed: writingNfo ? null : onWriteNfo,
-                icon: writingNfo
-                    ? const SizedBox.square(
-                        dimension: 15,
-                        child: CircularProgressIndicator(strokeWidth: 2),
-                      )
-                    : const Icon(
-                        Icons.description_outlined,
-                        size: 17,
-                        color: FiraPalette.cinemaWhiteButton,
-                      ),
-                label: Text(zh ? '写回 NFO' : 'Write NFO'),
               ),
           ],
         ),
@@ -763,4 +860,95 @@ String formatMediaTimestamp(Duration d) {
   final s = sec % 60;
   final ms = '${m.toString().padLeft(2, '0')}:${s.toString().padLeft(2, '0')}';
   return h > 0 ? '$h:$ms' : ms;
+}
+
+/// Tech badge descriptor extracted from audio & subtitle streams.
+@immutable
+class MediaStreamBadgeSpec {
+  const MediaStreamBadgeSpec(this.label, this.tone);
+
+  final String label;
+  final TechBadgeTone tone;
+}
+
+/// Extracts concise Infuse-style audio (`ATMOS`, `TRUEHD`, `DTS-HD`, `EAC3`, `5.1`/`7.1`)
+/// and subtitle (`ASS`, `PGS`) tech badges from [streams].
+List<MediaStreamBadgeSpec> extractAudioSubtitleBadges(
+  List<FiraMediaStream> streams,
+) {
+  final badges = <MediaStreamBadgeSpec>[];
+  final seen = <String>{};
+  void add(String label, TechBadgeTone tone) {
+    if (seen.add(label)) {
+      badges.add(MediaStreamBadgeSpec(label, tone));
+    }
+  }
+
+  final audios = streams.where((s) => s.kind.toLowerCase() == 'audio');
+  var hasAtmos = false;
+  String? bestAudioCodec;
+  var bestAudioRank = -1;
+  var maxChannels = 0;
+
+  for (final a in audios) {
+    final codec = a.codec.trim().toLowerCase();
+    final title = (a.title ?? '').trim().toLowerCase();
+    final combined = '$codec $title';
+    if (combined.contains('atmos') ||
+        combined.contains('joc') ||
+        combined.contains('ec-3+joc')) {
+      hasAtmos = true;
+    }
+    if ((a.channels ?? 0) > maxChannels) {
+      maxChannels = a.channels!;
+    }
+    final (label, rank) = switch (combined) {
+      final c when c.contains('truehd') || c.contains('mlp') => ('TRUEHD', 6),
+      final c when c.contains('dts:x') || c.contains('dtsx') => ('DTS:X', 6),
+      final c
+          when c.contains('dts-hd') ||
+              c.contains('dts_hd') ||
+              c.contains('dtshd') ||
+              c.contains('dts-ma') ||
+              c.contains('dts hd') =>
+        ('DTS-HD', 5),
+      final c when c.contains('eac3') || c.contains('ec-3') || c.contains('ec3') =>
+        ('EAC3', 4),
+      final c when c.contains('dts') => ('DTS', 3),
+      final c when c.contains('flac') => ('FLAC', 3),
+      final c when c.contains('ac3') || c.contains('ac-3') => ('AC3', 2),
+      final c when c.contains('opus') => ('OPUS', 1),
+      final c when c.contains('aac') => ('AAC', 1),
+      _ => (null, -1),
+    };
+    if (label != null && rank > bestAudioRank) {
+      bestAudioRank = rank;
+      bestAudioCodec = label;
+    }
+  }
+
+  if (hasAtmos) add('ATMOS', TechBadgeTone.gold);
+  if (bestAudioCodec != null) add(bestAudioCodec, TechBadgeTone.flame);
+  if (maxChannels >= 8) {
+    add('7.1', TechBadgeTone.neutral);
+  } else if (maxChannels >= 6) {
+    add('5.1', TechBadgeTone.neutral);
+  }
+
+  final subs = streams.where((s) => s.kind.toLowerCase() == 'subtitle');
+  var subBadgesAdded = 0;
+  for (final s in subs) {
+    if (subBadgesAdded >= 2) break;
+    final codec = s.codec.trim().toLowerCase();
+    final label = switch (codec) {
+      final c when c == 'ass' || c == 'ssa' || c.contains('ass') => 'ASS',
+      final c when c.contains('pgs') || c.contains('hdmv_pgs') => 'PGS',
+      _ => null,
+    };
+    if (label != null && !seen.contains(label)) {
+      add(label, TechBadgeTone.neutral);
+      subBadgesAdded++;
+    }
+  }
+  return badges;
 }

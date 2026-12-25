@@ -17,6 +17,7 @@ import '../settings/tv_external_player_card.dart';
 import '../sources/bluray_folder_opener.dart';
 import 'collection_picker_sheet.dart';
 import 'fix_match_dialog.dart';
+import 'media_context_menu.dart';
 import 'media_detail_hero.dart';
 import 'media_detail_sections.dart';
 import 'media_info_sheet.dart';
@@ -61,7 +62,7 @@ class MediaDetailPage extends ConsumerStatefulWidget {
 class _MediaDetailPageState extends ConsumerState<MediaDetailPage> {
   bool? _favoriteOverride;
   bool? _watchedOverride;
-  final Set<int> _locallyWatchedEpisodeIds = <int>{};
+  final Map<int, bool> _localEpisodeWatchedOverrides = <int, bool>{};
   bool _overviewExpanded = false;
   int? _selectedSeason;
   int _selectedVersionIndex = 0;
@@ -231,13 +232,14 @@ class _MediaDetailPageState extends ConsumerState<MediaDetailPage> {
     FiraMediaItem item, {
     List<FiraMediaItem> orderedEpisodes = const [],
     FiraMediaVersion? selectedVersion,
+    bool startFromBeginning = false,
   }) async {
     if (_resolvingPlayback) return;
     setState(() => _resolvingPlayback = true);
     try {
-      final target = await _resolveTargetForVersion(item, selectedVersion);
+      final resolved = await _resolveTargetForVersion(item, selectedVersion);
       if (!mounted) return;
-      if (target == null) {
+      if (resolved == null) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text(
@@ -249,6 +251,21 @@ class _MediaDetailPageState extends ConsumerState<MediaDetailPage> {
         );
         return;
       }
+      final target = startFromBeginning
+          ? FiraPlaybackTarget(
+              itemId: resolved.itemId,
+              itemUid: resolved.itemUid,
+              title: resolved.title,
+              subtitle: resolved.subtitle,
+              uri: resolved.uri,
+              viaProxy: resolved.viaProxy,
+              container: resolved.container,
+              sizeBytes: resolved.sizeBytes,
+              resumePositionMs: 0,
+              durationMs: resolved.durationMs,
+              externalSubtitles: resolved.externalSubtitles,
+            )
+          : resolved;
       if (await tryOpenLocalOpticalDiscForTarget(
         context,
         target: target,
@@ -462,18 +479,19 @@ class _MediaDetailPageState extends ConsumerState<MediaDetailPage> {
     );
   }
 
-  Future<void> _markSeasonWatched(
+  Future<void> _markSeasonWatchedState(
     int seriesId,
     int? seasonNo,
-    List<FiraMediaItem> seasonEpisodes,
-  ) async {
+    List<FiraMediaItem> seasonEpisodes, {
+    required bool watched,
+  }) async {
     final zh = _isZh(context);
     final core = ref.read(firaCoreProvider);
     final updatedCount = seriesId > 0
         ? await core.markSeriesOrSeasonWatched(
             seriesId: seriesId,
             seasonNo: seasonNo,
-            watched: true,
+            watched: watched,
           )
         : 0;
     if (updatedCount == 0) {
@@ -481,15 +499,15 @@ class _MediaDetailPageState extends ConsumerState<MediaDetailPage> {
         final durMs = ep.durationMs > 0 ? ep.durationMs : 1000;
         await core.saveWatchProgress(
           itemUid: ep.uid,
-          positionMs: durMs,
+          positionMs: watched ? durMs : 0,
           durationMs: durMs,
         );
       }
     }
     setState(() {
-      _watchedOverride = true;
+      _watchedOverride = watched;
       for (final ep in seasonEpisodes) {
-        _locallyWatchedEpisodeIds.add(ep.id);
+        _localEpisodeWatchedOverrides[ep.id] = watched;
       }
     });
     ref.read(libraryRefreshTickProvider.notifier).bump();
@@ -499,10 +517,37 @@ class _MediaDetailPageState extends ConsumerState<MediaDetailPage> {
     ScaffoldMessenger.maybeOf(context)?.showSnackBar(
       SnackBar(
         content: Text(
-          zh ? '已标记本季 $count 集为已观看' : 'Marked $count episodes as watched',
+          watched
+              ? (zh
+                    ? '已标记本季 $count 集为已观看'
+                    : 'Marked $count episodes as watched')
+              : (zh
+                    ? '已标记本季 $count 集为未观看'
+                    : 'Marked $count episodes as unwatched'),
         ),
       ),
     );
+  }
+
+  Future<void> _toggleEpisodeWatched(FiraMediaItem episode) async {
+    final next = !episode.isWatched;
+    final durMs = episode.durationMs > 0 ? episode.durationMs : 1000;
+    setState(() => _localEpisodeWatchedOverrides[episode.id] = next);
+    try {
+      await ref
+          .read(firaCoreProvider)
+          .saveWatchProgress(
+            itemUid: episode.uid,
+            positionMs: next ? durMs : 0,
+            durationMs: durMs,
+          );
+      ref.read(libraryRefreshTickProvider.notifier).bump();
+      ref.invalidate(mediaDetailProvider(widget.initialItem.id));
+    } catch (_) {
+      if (mounted) {
+        setState(() => _localEpisodeWatchedOverrides[episode.id] = !next);
+      }
+    }
   }
 
   Future<void> _writeNfo(FiraMediaItem summary, {bool overwrite = false}) async {
@@ -660,42 +705,17 @@ class _MediaDetailPageState extends ConsumerState<MediaDetailPage> {
     final isFavorite = _favoriteOverride ?? summary.isFavorite;
     final isWatched = _watchedOverride ?? summary.isWatched;
     final isSeries = summary.kind == 'series' || detail.episodes.isNotEmpty;
-    final episodes = _locallyWatchedEpisodeIds.isEmpty
-        ? detail.episodes
-        : [
-            for (final ep in detail.episodes)
-              _locallyWatchedEpisodeIds.contains(ep.id) && !ep.isWatched
-                  ? FiraMediaItem(
-                      id: ep.id,
-                      uid: ep.uid,
-                      kind: ep.kind,
-                      title: ep.title,
-                      originalTitle: ep.originalTitle,
-                      year: ep.year,
-                      overview: ep.overview,
-                      rating: ep.rating,
-                      seasonNo: ep.seasonNo,
-                      episodeNo: ep.episodeNo,
-                      posterPath: ep.posterPath,
-                      backdropPath: ep.backdropPath,
-                      resolutionBadge: ep.resolutionBadge,
-                      hdrBadge: ep.hdrBadge,
-                      videoCodec: ep.videoCodec,
-                      durationMs: ep.durationMs,
-                      positionMs: ep.durationMs > 0 ? ep.durationMs : 1000,
-                      isWatched: true,
-                      isFavorite: ep.isFavorite,
-                      childCount: ep.childCount,
-                    )
-                  : ep,
-          ];
-    final groupedSeasons = _groupSeasons(episodes);
-    final seasonKeys = _sortedSeasonKeys(groupedSeasons.keys);
+    final episodes = applyEpisodeWatchedOverrides(
+      detail.episodes,
+      _localEpisodeWatchedOverrides,
+    );
+    final groupedSeasons = groupEpisodesBySeason(episodes);
+    final seasonKeys = sortedSeasonKeys(groupedSeasons.keys);
     final activeSeason =
         _selectedSeason != null && groupedSeasons.containsKey(_selectedSeason)
         ? _selectedSeason
         : (seasonKeys.isNotEmpty ? seasonKeys.first : null);
-    final primaryPlayItem = _resolvePrimaryPlayItem(
+    final primaryPlayItem = resolvePrimaryPlayItem(
       summary,
       groupedSeasons,
       seasonKeys,
@@ -731,6 +751,12 @@ class _MediaDetailPageState extends ConsumerState<MediaDetailPage> {
                 primaryPlayItem,
                 orderedEpisodes: episodes,
                 selectedVersion: activeVersion,
+              ),
+              onStartOver: () => _playItem(
+                primaryPlayItem,
+                orderedEpisodes: episodes,
+                selectedVersion: activeVersion,
+                startFromBeginning: true,
               ),
               onAddToCollection: () =>
                   showCollectionPickerSheet(context, itemId: summary.id),
@@ -842,11 +868,45 @@ class _MediaDetailPageState extends ConsumerState<MediaDetailPage> {
                   onSelectSeason: (s) => setState(() => _selectedSeason = s),
                   onPlayEpisode: (ep, list) =>
                       _playItem(ep, orderedEpisodes: list),
+                  onToggleEpisodeWatched: _toggleEpisodeWatched,
+                  onEpisodeSecondaryTapUp: (ep, pos) =>
+                      handleMediaCardSecondaryTap(
+                        context: context,
+                        ref: ref,
+                        item: ep,
+                        globalPosition: pos,
+                        onPlay: () => _playItem(
+                          ep,
+                          orderedEpisodes:
+                              groupedSeasons[activeSeason] ?? const [],
+                        ),
+                        onToggleWatched: () => _toggleEpisodeWatched(ep),
+                      ),
+                  onEpisodeLongPress: (ep) => handleMediaCardLongPress(
+                    context: context,
+                    ref: ref,
+                    item: ep,
+                    onPlay: () => _playItem(
+                      ep,
+                      orderedEpisodes:
+                          groupedSeasons[activeSeason] ?? const [],
+                    ),
+                    onToggleWatched: () => _toggleEpisodeWatched(ep),
+                  ),
                   onMarkSeasonWatched: activeSeason != null
-                      ? () => _markSeasonWatched(
+                      ? () => _markSeasonWatchedState(
                           summary.id,
                           activeSeason,
                           groupedSeasons[activeSeason] ?? const [],
+                          watched: true,
+                        )
+                      : null,
+                  onMarkSeasonUnwatched: activeSeason != null
+                      ? () => _markSeasonWatchedState(
+                          summary.id,
+                          activeSeason,
+                          groupedSeasons[activeSeason] ?? const [],
+                          watched: false,
                         )
                       : null,
                   onPreloadNextUnwatched: summary.id > 0
@@ -896,43 +956,5 @@ class _MediaDetailPageState extends ConsumerState<MediaDetailPage> {
         ],
       ),
     );
-  }
-
-  Map<int, List<FiraMediaItem>> _groupSeasons(List<FiraMediaItem> episodes) {
-    final map = <int, List<FiraMediaItem>>{};
-    for (final ep in episodes) {
-      map.putIfAbsent(ep.seasonNo ?? 1, () => []).add(ep);
-    }
-    for (final list in map.values) {
-      list.sort((a, b) {
-        final cmp = (a.episodeNo ?? 0).compareTo(b.episodeNo ?? 0);
-        return cmp != 0 ? cmp : a.title.compareTo(b.title);
-      });
-    }
-    return map;
-  }
-
-  /// 正片季（1, 2, ...）排前，第 0 季（特别篇 / Specials）排后。
-  List<int> _sortedSeasonKeys(Iterable<int> keys) => keys.toList()
-    ..sort(
-      (a, b) => a == 0 && b != 0
-          ? 1
-          : (b == 0 && a != 0 ? -1 : a.compareTo(b)),
-    );
-
-  FiraMediaItem _resolvePrimaryPlayItem(
-    FiraMediaItem summary,
-    Map<int, List<FiraMediaItem>> groupedSeasons,
-    List<int> sortedSeasons,
-  ) {
-    final ordered = [for (final s in sortedSeasons) ...?groupedSeasons[s]];
-    if (ordered.isEmpty) return summary;
-    for (final ep in ordered) {
-      if (!ep.isWatched && ep.positionMs > 0) return ep;
-    }
-    for (final ep in ordered) {
-      if (!ep.isWatched) return ep;
-    }
-    return ordered.first;
   }
 }

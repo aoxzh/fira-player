@@ -16,6 +16,9 @@ class MediaDetailEpisodeCard extends StatefulWidget {
     required this.fallbackIndex,
     required this.zh,
     required this.onTap,
+    this.onToggleWatched,
+    this.onSecondaryTapUp,
+    this.onLongPress,
     this.seriesBackdropPath,
   });
 
@@ -23,6 +26,9 @@ class MediaDetailEpisodeCard extends StatefulWidget {
   final int fallbackIndex;
   final bool zh;
   final VoidCallback onTap;
+  final VoidCallback? onToggleWatched;
+  final ValueChanged<Offset>? onSecondaryTapUp;
+  final VoidCallback? onLongPress;
   final String? seriesBackdropPath;
 
   @override
@@ -92,17 +98,37 @@ class _MediaDetailEpisodeCardState extends State<MediaDetailEpisodeCard> {
                 ]
               : const [],
         ),
-        child: Material(
-          color: Colors.transparent,
-          borderRadius: BorderRadius.circular(FiraRadius.stillCard),
-          clipBehavior: Clip.antiAlias,
-          child: InkWell(
-            onFocusChange: (hasFocus) {
-              if (_focused != hasFocus) setState(() => _focused = hasFocus);
-            },
-            onHighlightChanged: _setPressed,
-            onTap: widget.onTap,
+        child: GestureDetector(
+          behavior: HitTestBehavior.translucent,
+          onSecondaryTapUp: widget.onSecondaryTapUp != null
+              ? (details) => widget.onSecondaryTapUp!(details.globalPosition)
+              : null,
+          child: Material(
+            color: Colors.transparent,
             borderRadius: BorderRadius.circular(FiraRadius.stillCard),
+            clipBehavior: Clip.antiAlias,
+            child: InkWell(
+              onFocusChange: (hasFocus) {
+                if (_focused != hasFocus) setState(() => _focused = hasFocus);
+                if (hasFocus) {
+                  WidgetsBinding.instance.addPostFrameCallback((_) {
+                    if (!mounted) return;
+                    if (Scrollable.maybeOf(context) == null) return;
+                    Scrollable.ensureVisible(
+                      context,
+                      alignment: 0.5,
+                      duration: MediaQuery.disableAnimationsOf(context)
+                          ? Duration.zero
+                          : FiraDurations.normal,
+                      curve: Curves.easeOutCubic,
+                    );
+                  });
+                }
+              },
+              onHighlightChanged: _setPressed,
+              onTap: widget.onTap,
+              onLongPress: widget.onLongPress,
+              borderRadius: BorderRadius.circular(FiraRadius.stillCard),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
@@ -299,6 +325,31 @@ class _MediaDetailEpisodeCardState extends State<MediaDetailEpisodeCard> {
                               ),
                             ),
                           ],
+                          if (widget.onToggleWatched != null) ...[
+                            const SizedBox(width: FiraSpacing.xs),
+                            Tooltip(
+                              message: episode.isWatched
+                                  ? (widget.zh ? '标记为未看' : 'Mark Unwatched')
+                                  : (widget.zh ? '标记为已看' : 'Mark Watched'),
+                              child: InkResponse(
+                                key: Key('episode_toggle_watched_${episode.id}'),
+                                radius: 16,
+                                onTap: widget.onToggleWatched,
+                                child: Padding(
+                                  padding: const EdgeInsets.all(2),
+                                  child: Icon(
+                                    episode.isWatched
+                                        ? Icons.check_circle_rounded
+                                        : Icons.check_circle_outline_rounded,
+                                    size: 18,
+                                    color: episode.isWatched
+                                        ? FiraPalette.darkFlameGold
+                                        : colors.onSurfaceVariant,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ],
                         ],
                       ),
                       if (episode.overview != null &&
@@ -346,6 +397,7 @@ class _MediaDetailEpisodeCardState extends State<MediaDetailEpisodeCard> {
               ],
             ),
           ),
+        ),
         ),
       ),
     );

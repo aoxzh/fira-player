@@ -1,9 +1,9 @@
-// 片库海报墙（全部 / 电影 / 剧集与番剧）。
+// 片库海报墙（全部 / 电影 / 剧集与番剧），支持分页无限滚动、排序/筛选持久化、列表视图与 A–Z 索引条。
 
 import 'dart:async';
 
-import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../../bridge/fira_core_service.dart';
 import '../../bridge/fira_library_bridge_ext.dart';
@@ -11,108 +11,18 @@ import '../../l10n/generated/app_localizations.dart';
 import '../../layout/window_size.dart';
 import '../../theme/theme.dart';
 import '../../widgets/fira_mascot.dart';
+import '../stats/viewing_stats_page.dart';
 import 'collections_page.dart';
 import 'downloads_page.dart';
 import 'enrich_review_sheet.dart';
-import '../stats/viewing_stats_page.dart';
 import 'library_health_page.dart';
+import 'library_list_and_scrubber.dart';
+import 'library_state.dart';
+import 'media_context_menu.dart';
 import 'media_detail_page.dart';
 import 'poster_card.dart';
 
-/// Infuse-style poster wall density presets.
-enum LibraryGridDensity {
-  compact(
-    settingValue: 'compact',
-    maxCrossAxisExtent: 144,
-    childAspectRatio: 0.57,
-    mainAxisSpacing: FiraSpacing.md,
-    crossAxisSpacing: FiraSpacing.sm + 2,
-  ),
-  standard(
-    settingValue: 'standard',
-    maxCrossAxisExtent: 196,
-    childAspectRatio: 0.58,
-    mainAxisSpacing: FiraSpacing.lg,
-    crossAxisSpacing: FiraSpacing.md,
-  ),
-  large(
-    settingValue: 'large',
-    maxCrossAxisExtent: 256,
-    childAspectRatio: 0.59,
-    mainAxisSpacing: FiraSpacing.xl,
-    crossAxisSpacing: FiraSpacing.lg,
-  );
-
-  const LibraryGridDensity({
-    required this.settingValue,
-    required this.maxCrossAxisExtent,
-    required this.childAspectRatio,
-    required this.mainAxisSpacing,
-    required this.crossAxisSpacing,
-  });
-
-  final String settingValue;
-  final double maxCrossAxisExtent;
-  final double childAspectRatio;
-  final double mainAxisSpacing;
-  final double crossAxisSpacing;
-
-  String label(bool isZh) => switch (this) {
-    LibraryGridDensity.compact => isZh ? '紧凑' : 'Compact',
-    LibraryGridDensity.standard => isZh ? '标准' : 'Standard',
-    LibraryGridDensity.large => isZh ? '大图' : 'Large',
-  };
-
-  IconData get icon => switch (this) {
-    LibraryGridDensity.compact => Icons.apps_rounded,
-    LibraryGridDensity.standard => Icons.grid_view_rounded,
-    LibraryGridDensity.large => Icons.view_agenda_outlined,
-  };
-
-  static LibraryGridDensity fromSetting(String? raw) => switch (raw?.trim()) {
-    'compact' => LibraryGridDensity.compact,
-    'large' => LibraryGridDensity.large,
-    _ => LibraryGridDensity.standard,
-  };
-}
-
-/// Persists poster wall density via `library.grid_density` with clean in-memory fallback.
-final libraryGridDensityProvider =
-    NotifierProvider<LibraryGridDensityNotifier, LibraryGridDensity>(
-      LibraryGridDensityNotifier.new,
-    );
-
-class LibraryGridDensityNotifier extends Notifier<LibraryGridDensity> {
-  static const String settingKey = 'library.grid_density';
-  bool _hydrated = false;
-
-  @override
-  LibraryGridDensity build() {
-    if (!_hydrated) {
-      _hydrated = true;
-      unawaited(_hydrate());
-    }
-    return LibraryGridDensity.standard;
-  }
-
-  Future<void> _hydrate() async {
-    try {
-      final saved = await ref.read(firaCoreProvider).getSetting(settingKey);
-      if (saved != null && saved.trim().isNotEmpty) {
-        state = LibraryGridDensity.fromSetting(saved);
-      }
-    } catch (_) {}
-  }
-
-  Future<void> set(LibraryGridDensity density) async {
-    state = density;
-    try {
-      await ref
-          .read(firaCoreProvider)
-          .setSetting(settingKey, density.settingValue);
-    } catch (_) {}
-  }
-}
+export 'library_state.dart';
 
 class LibraryPage extends ConsumerStatefulWidget {
   const LibraryPage({super.key, required this.onOpenSources});
@@ -123,100 +33,149 @@ class LibraryPage extends ConsumerStatefulWidget {
   ConsumerState<LibraryPage> createState() => _LibraryPageState();
 }
 
-enum _LibrarySort { recent, rating, year, title }
-
-enum _LibraryYearRange {
-  all,
-  y2026,
-  y2025,
-  y2024,
-  decade2020s,
-  decade2010s,
-  decade2000s,
-  classic,
-}
-
-extension _LibraryYearRangeExt on _LibraryYearRange {
-  int? get minYear => switch (this) {
-    _LibraryYearRange.all => null,
-    _LibraryYearRange.y2026 => 2026,
-    _LibraryYearRange.y2025 => 2025,
-    _LibraryYearRange.y2024 => 2024,
-    _LibraryYearRange.decade2020s => 2020,
-    _LibraryYearRange.decade2010s => 2010,
-    _LibraryYearRange.decade2000s => 2000,
-    _LibraryYearRange.classic => null,
-  };
-
-  int? get maxYear => switch (this) {
-    _LibraryYearRange.all => null,
-    _LibraryYearRange.y2026 => 2026,
-    _LibraryYearRange.y2025 => 2025,
-    _LibraryYearRange.y2024 => 2024,
-    _LibraryYearRange.decade2020s => 2029,
-    _LibraryYearRange.decade2010s => 2019,
-    _LibraryYearRange.decade2000s => 2009,
-    _LibraryYearRange.classic => 1999,
-  };
-
-  String label(bool isZh) => switch (this) {
-    _LibraryYearRange.all => isZh ? '全部年份' : 'All Years',
-    _LibraryYearRange.y2026 => '2026',
-    _LibraryYearRange.y2025 => '2025',
-    _LibraryYearRange.y2024 => '2024',
-    _LibraryYearRange.decade2020s => '2020s',
-    _LibraryYearRange.decade2010s => '2010s',
-    _LibraryYearRange.decade2000s => '2000s',
-    _LibraryYearRange.classic => isZh ? '1999 及以前' : 'Classic (≤1999)',
-  };
-}
-
 class _LibraryPageState extends ConsumerState<LibraryPage> {
-  String? _selectedKind;
+  final ScrollController _scrollController = ScrollController();
+
   String? _selectedGenre;
-  _LibraryYearRange _yearRange = _LibraryYearRange.all;
-  bool _only4k = false;
-  bool _onlyHdr = false;
-  bool _onlyUnwatched = false;
-  bool _onlyFavorites = false;
-  _LibrarySort _sort = _LibrarySort.recent;
+  LibraryYearRange _yearRange = LibraryYearRange.all;
   bool _enriching = false;
 
-  bool get _hasActiveFilters =>
-      _only4k ||
-      _onlyHdr ||
-      _onlyUnwatched ||
-      _onlyFavorites ||
+  // Incremental pagination state (for pages beyond page 0).
+  String _activeQuerySignature = '';
+  int _activeRefreshTick = -1;
+  final List<FiraMediaItem> _extraItems = <FiraMediaItem>[];
+  final Set<int> _extraItemIds = <int>{};
+  int _nextOffset = kLibraryPageSize;
+  bool _loadingMore = false;
+  bool _exhausted = false;
+  int _pageRequestGen = 0;
+
+  // Cached layout metrics for A–Z jump scrolling.
+  double _lastViewportWidth = 0;
+  double _lastGutter = FiraSpacing.pageGutter;
+
+  @override
+  void initState() {
+    super.initState();
+    _scrollController.addListener(_onScroll);
+  }
+
+  @override
+  void dispose() {
+    _scrollController
+      ..removeListener(_onScroll)
+      ..dispose();
+    super.dispose();
+  }
+
+  String _querySignature(LibraryPreferencesState prefs) =>
+      '${prefs.kind ?? 'all'}|${_selectedGenre ?? ''}|${_yearRange.name}|'
+      '${prefs.uhdOnly}|${prefs.hdrOnly}|${prefs.hideWatched}|'
+      '${prefs.favoritesOnly}|${prefs.sortBy}';
+
+  void _resetPaginationIfNeeded(String signature, int refreshTick) {
+    if (_activeQuerySignature == signature &&
+        _activeRefreshTick == refreshTick) {
+      return;
+    }
+    _activeQuerySignature = signature;
+    _activeRefreshTick = refreshTick;
+    _extraItems.clear();
+    _extraItemIds.clear();
+    _nextOffset = kLibraryPageSize;
+    _loadingMore = false;
+    _exhausted = false;
+    _pageRequestGen++;
+    if (_scrollController.hasClients) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _scrollController.hasClients) {
+          _scrollController.jumpTo(0);
+        }
+      });
+    }
+  }
+
+  void _onScroll() {
+    if (_loadingMore || _exhausted || !_scrollController.hasClients) return;
+    final pos = _scrollController.position;
+    if (pos.maxScrollExtent <= 0) return;
+    if (pos.pixels >= pos.maxScrollExtent - 360) {
+      unawaited(_loadNextPage());
+    }
+  }
+
+  Future<void> _loadNextPage() async {
+    if (_loadingMore || _exhausted) return;
+    final prefs = ref.read(libraryPreferencesProvider);
+    final page0Filter = prefs.toFilter(
+      genre: _selectedGenre,
+      yearRange: _yearRange,
+      limit: kLibraryPageSize,
+      offset: 0,
+    );
+    final page0 = ref.read(filteredLibraryMediaProvider(page0Filter)).value;
+    if (page0 == null || page0.length < kLibraryPageSize) {
+      if (mounted) setState(() => _exhausted = true);
+      return;
+    }
+
+    final gen = _pageRequestGen;
+    final offset = _nextOffset;
+    setState(() => _loadingMore = true);
+    try {
+      final nextFilter = prefs.toFilter(
+        genre: _selectedGenre,
+        yearRange: _yearRange,
+        limit: kLibraryPageSize,
+        offset: offset,
+      );
+      final nextPage = await ref.read(
+        filteredLibraryMediaProvider(nextFilter).future,
+      );
+      if (!mounted || gen != _pageRequestGen) return;
+
+      final existingIds = <int>{
+        for (final m in page0) m.id,
+        ..._extraItemIds,
+      };
+      final fresh = <FiraMediaItem>[];
+      for (final m in nextPage) {
+        if (existingIds.add(m.id)) {
+          fresh.add(m);
+          _extraItemIds.add(m.id);
+        }
+      }
+
+      setState(() {
+        _extraItems.addAll(fresh);
+        _nextOffset = offset + kLibraryPageSize;
+        _loadingMore = false;
+        if (nextPage.length < kLibraryPageSize || fresh.isEmpty) {
+          _exhausted = true;
+        }
+      });
+    } catch (_) {
+      if (mounted && gen == _pageRequestGen) {
+        setState(() => _loadingMore = false);
+      }
+    }
+  }
+
+  bool _hasActiveFilters(LibraryPreferencesState prefs) =>
+      prefs.uhdOnly ||
+      prefs.hdrOnly ||
+      prefs.hideWatched ||
+      prefs.favoritesOnly ||
       _selectedGenre != null ||
-      _yearRange != _LibraryYearRange.all;
+      _yearRange != LibraryYearRange.all;
 
   void _clearFilters() {
     setState(() {
       _selectedGenre = null;
-      _yearRange = _LibraryYearRange.all;
-      _only4k = false;
-      _onlyHdr = false;
-      _onlyUnwatched = false;
-      _onlyFavorites = false;
+      _yearRange = LibraryYearRange.all;
     });
+    unawaited(ref.read(libraryPreferencesProvider.notifier).clearQuickFilters());
   }
-
-  FiraLibraryFilter _buildFilter() => FiraLibraryFilter(
-    kind: _selectedKind ?? 'all',
-    genre: _selectedGenre,
-    yearMin: _yearRange.minYear,
-    yearMax: _yearRange.maxYear,
-    hdrOnly: _onlyHdr,
-    minResolutionHeight: _only4k ? 2160 : null,
-    watchedState: _onlyUnwatched ? 'unwatched' : 'all',
-    favoritesOnly: _onlyFavorites,
-    sortBy: switch (_sort) {
-      _LibrarySort.recent => 'added_desc',
-      _LibrarySort.rating => 'rating_desc',
-      _LibrarySort.year => 'year_desc',
-      _LibrarySort.title => 'title_asc',
-    },
-  );
 
   Future<void> _openDetail(FiraMediaItem item) async {
     await Navigator.of(context).push(
@@ -267,13 +226,60 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
     }
   }
 
+  void _jumpToLetter(
+    String letter,
+    List<FiraMediaItem> items,
+    LibraryPreferencesState prefs,
+    LibraryGridDensity density,
+  ) {
+    if (!_scrollController.hasClients || items.isEmpty) return;
+    final targetIndex = findAlphabetJumpIndex(
+      items,
+      letter,
+      ascending: prefs.sortAscending,
+    );
+    double targetOffset;
+    if (prefs.viewMode == LibraryViewMode.list) {
+      targetOffset = targetIndex * kLibraryListTileExtent;
+    } else {
+      final usableWidth = (_lastViewportWidth - _lastGutter * 2).clamp(
+        160.0,
+        10000.0,
+      );
+      final crossAxisCount =
+          ((usableWidth + density.crossAxisSpacing) /
+                  (density.maxCrossAxisExtent + density.crossAxisSpacing))
+              .ceil()
+              .clamp(1, 20);
+      final tileWidth =
+          (usableWidth - density.crossAxisSpacing * (crossAxisCount - 1)) /
+          crossAxisCount;
+      final tileHeight = tileWidth / density.childAspectRatio;
+      final row = targetIndex ~/ crossAxisCount;
+      targetOffset = row * (tileHeight + density.mainAxisSpacing);
+    }
+    final maxExtent = _scrollController.position.maxScrollExtent;
+    _scrollController.jumpTo(targetOffset.clamp(0.0, maxExtent));
+  }
+
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
     final gutter = context.widthClass >= WindowWidthClass.expanded
         ? FiraSpacing.pageGutterDesktop
         : FiraSpacing.pageGutter;
-    final filter = _buildFilter();
+    final prefs = ref.watch(libraryPreferencesProvider);
+    final prefsNotifier = ref.read(libraryPreferencesProvider.notifier);
+    final refreshTick = ref.watch(libraryRefreshTickProvider);
+    final signature = _querySignature(prefs);
+    _resetPaginationIfNeeded(signature, refreshTick);
+
+    final filter = prefs.toFilter(
+      genre: _selectedGenre,
+      yearRange: _yearRange,
+      limit: kLibraryPageSize,
+      offset: 0,
+    );
     final itemsAsync = ref.watch(filteredLibraryMediaProvider(filter));
     final genres =
         ref.watch(libraryGenresProvider).asData?.value ??
@@ -284,13 +290,9 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
     final colors = context.firaColors;
     final disableAnimations = MediaQuery.disableAnimationsOf(context);
     final density = ref.watch(libraryGridDensityProvider);
+    final hasFilters = _hasActiveFilters(prefs);
     final filterTransitionKey = ValueKey(
-      '${_selectedKind ?? 'all'}_${_selectedGenre ?? ''}_${_yearRange.name}_$_only4k'
-      '_$_onlyHdr'
-      '_$_onlyUnwatched'
-      '_$_onlyFavorites'
-      '_${_sort.name}'
-      '_${density.settingValue}',
+      '${signature}_${density.settingValue}_${prefs.viewMode.settingValue}',
     );
 
     return Column(
@@ -330,9 +332,9 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
                     label: Text(isZh ? '番剧' : 'Anime'),
                   ),
                 ],
-                selected: {_selectedKind},
+                selected: {prefs.kind},
                 onSelectionChanged: (set) =>
-                    setState(() => _selectedKind = set.first),
+                    unawaited(prefsNotifier.setKind(set.first)),
               );
               final actionButtons = <Widget>[
                 OutlinedButton.icon(
@@ -461,39 +463,48 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
                 crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
                   FilterChip(
+                    key: const Key('library_uhd_chip'),
                     visualDensity: chipDensity,
                     materialTapTargetSize: tapTarget,
                     label: const Text('4K UHD'),
-                    selected: _only4k,
-                    onSelected: (v) => setState(() => _only4k = v),
+                    selected: prefs.uhdOnly,
+                    onSelected: (v) =>
+                        unawaited(prefsNotifier.setQuickFilters(uhdOnly: v)),
                   ),
                   FilterChip(
+                    key: const Key('library_hdr_chip'),
                     visualDensity: chipDensity,
                     materialTapTargetSize: tapTarget,
                     label: const Text('HDR / DV'),
-                    selected: _onlyHdr,
-                    onSelected: (v) => setState(() => _onlyHdr = v),
+                    selected: prefs.hdrOnly,
+                    onSelected: (v) =>
+                        unawaited(prefsNotifier.setQuickFilters(hdrOnly: v)),
                   ),
                   FilterChip(
                     key: const Key('library_hide_watched_chip'),
                     visualDensity: chipDensity,
                     materialTapTargetSize: tapTarget,
                     avatar: Icon(
-                      _onlyUnwatched
+                      prefs.hideWatched
                           ? Icons.visibility_off_rounded
                           : Icons.visibility_off_outlined,
                       size: 16,
                     ),
                     label: Text(isZh ? '隐藏已看' : 'Hide Watched'),
-                    selected: _onlyUnwatched,
-                    onSelected: (v) => setState(() => _onlyUnwatched = v),
+                    selected: prefs.hideWatched,
+                    onSelected: (v) => unawaited(
+                      prefsNotifier.setQuickFilters(hideWatched: v),
+                    ),
                   ),
                   FilterChip(
+                    key: const Key('library_favorites_chip'),
                     visualDensity: chipDensity,
                     materialTapTargetSize: tapTarget,
                     label: Text(isZh ? '仅收藏' : 'Favorites'),
-                    selected: _onlyFavorites,
-                    onSelected: (v) => setState(() => _onlyFavorites = v),
+                    selected: prefs.favoritesOnly,
+                    onSelected: (v) => unawaited(
+                      prefsNotifier.setQuickFilters(favoritesOnly: v),
+                    ),
                   ),
                   PopupMenuButton<String>(
                     key: const Key('library_genre_filter_btn'),
@@ -519,17 +530,15 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
                         size: 16,
                         color: _selectedGenre != null ? colors.accent : null,
                       ),
-                      label: Text(
-                        _selectedGenre ?? (isZh ? '类型' : 'Genre'),
-                      ),
+                      label: Text(_selectedGenre ?? (isZh ? '类型' : 'Genre')),
                     ),
                   ),
-                  PopupMenuButton<_LibraryYearRange>(
+                  PopupMenuButton<LibraryYearRange>(
                     key: const Key('library_year_filter_btn'),
                     onSelected: (v) => setState(() => _yearRange = v),
                     itemBuilder: (_) => [
-                      for (final preset in _LibraryYearRange.values)
-                        PopupMenuItem<_LibraryYearRange>(
+                      for (final preset in LibraryYearRange.values)
+                        PopupMenuItem<LibraryYearRange>(
                           value: preset,
                           child: Text(preset.label(isZh)),
                         ),
@@ -540,18 +549,18 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
                       avatar: Icon(
                         Icons.calendar_today_outlined,
                         size: 15,
-                        color: _yearRange != _LibraryYearRange.all
+                        color: _yearRange != LibraryYearRange.all
                             ? colors.accent
                             : null,
                       ),
                       label: Text(
-                        _yearRange == _LibraryYearRange.all
+                        _yearRange == LibraryYearRange.all
                             ? (isZh ? '年份' : 'Year')
                             : _yearRange.label(isZh),
                       ),
                     ),
                   ),
-                  if (_hasActiveFilters)
+                  if (hasFilters)
                     ActionChip(
                       key: const Key('library_inline_clear_filters_chip'),
                       visualDensity: chipDensity,
@@ -560,45 +569,99 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
                       label: Text(isZh ? '清除筛选' : 'Clear'),
                       onPressed: _clearFilters,
                     ),
-                  PopupMenuButton<_LibrarySort>(
-                    onSelected: (s) => setState(() => _sort = s),
+                  PopupMenuButton<LibrarySortField>(
+                    key: const Key('library_sort_menu_btn'),
+                    onSelected: (s) => unawaited(prefsNotifier.setSortField(s)),
                     itemBuilder: (_) => [
                       PopupMenuItem(
-                        value: _LibrarySort.recent,
+                        key: const Key('library_sort_recent'),
+                        value: LibrarySortField.recent,
                         child: Text(isZh ? '按最近添加' : 'Recently Added'),
                       ),
                       PopupMenuItem(
-                        value: _LibrarySort.rating,
+                        key: const Key('library_sort_rating'),
+                        value: LibrarySortField.rating,
                         child: Text(isZh ? '按评分最高' : 'Highest Rated'),
                       ),
                       PopupMenuItem(
-                        value: _LibrarySort.year,
-                        child: Text(isZh ? '按年份最新' : 'Newest Year'),
+                        key: const Key('library_sort_year'),
+                        value: LibrarySortField.year,
+                        child: Text(isZh ? '按年份排序' : 'Year'),
                       ),
                       PopupMenuItem(
-                        value: _LibrarySort.title,
-                        child: Text(isZh ? '按标题排序' : 'Title A-Z'),
+                        key: const Key('library_sort_title'),
+                        value: LibrarySortField.title,
+                        child: Text(isZh ? '按标题排序' : 'Title'),
                       ),
                     ],
                     child: Chip(
                       visualDensity: chipDensity,
                       materialTapTargetSize: tapTarget,
                       avatar: const Icon(Icons.sort_rounded, size: 16),
-                      label: Text(switch (_sort) {
-                        _LibrarySort.recent => isZh ? '最近添加' : 'Recent',
-                        _LibrarySort.rating => isZh ? '评分' : 'Rating',
-                        _LibrarySort.year => isZh ? '年份' : 'Year',
-                        _LibrarySort.title => isZh ? '标题' : 'Title',
+                      label: Text(switch (prefs.sortField) {
+                        LibrarySortField.recent => isZh ? '最近添加' : 'Recent',
+                        LibrarySortField.rating => isZh ? '评分' : 'Rating',
+                        LibrarySortField.year => isZh ? '年份' : 'Year',
+                        LibrarySortField.title => isZh ? '标题' : 'Title',
                       }),
                     ),
                   ),
-                  _DensitySwitcher(
-                    density: density,
-                    compact: compactBar,
-                    isZh: isZh,
-                    onChanged: (next) =>
-                        ref.read(libraryGridDensityProvider.notifier).set(next),
+                  Tooltip(
+                    message: prefs.sortAscending
+                        ? (isZh ? '升序（点击切换降序）' : 'Ascending (tap for Descending)')
+                        : (isZh ? '降序（点击切换升序）' : 'Descending (tap for Ascending)'),
+                    child: ActionChip(
+                      key: const Key('library_sort_direction_btn'),
+                      visualDensity: chipDensity,
+                      materialTapTargetSize: tapTarget,
+                      avatar: Icon(
+                        prefs.sortAscending
+                            ? Icons.arrow_upward_rounded
+                            : Icons.arrow_downward_rounded,
+                        size: 15,
+                        color: colors.accent,
+                      ),
+                      label: Text(prefs.sortAscending ? 'ASC' : 'DESC'),
+                      onPressed: () =>
+                          unawaited(prefsNotifier.toggleSortDirection()),
+                    ),
                   ),
+                  Tooltip(
+                    message: prefs.viewMode == LibraryViewMode.grid
+                        ? (isZh ? '切换列表视图' : 'Switch to List View')
+                        : (isZh ? '切换海报网格' : 'Switch to Grid View'),
+                    child: ActionChip(
+                      key: const Key('library_view_mode_toggle'),
+                      visualDensity: chipDensity,
+                      materialTapTargetSize: tapTarget,
+                      avatar: Icon(
+                        prefs.viewMode == LibraryViewMode.grid
+                            ? Icons.view_list_rounded
+                            : Icons.grid_view_rounded,
+                        size: 16,
+                      ),
+                      label: Text(
+                        prefs.viewMode == LibraryViewMode.grid
+                            ? (isZh ? '列表' : 'List')
+                            : (isZh ? '网格' : 'Grid'),
+                      ),
+                      onPressed: () => unawaited(
+                        prefsNotifier.setViewMode(
+                          prefs.viewMode == LibraryViewMode.grid
+                              ? LibraryViewMode.list
+                              : LibraryViewMode.grid,
+                        ),
+                      ),
+                    ),
+                  ),
+                  if (prefs.viewMode == LibraryViewMode.grid)
+                    LibraryDensitySwitcher(
+                      density: density,
+                      compact: compactBar,
+                      isZh: isZh,
+                      onChanged: (next) =>
+                          ref.read(libraryGridDensityProvider.notifier).set(next),
+                    ),
                 ],
               );
             },
@@ -614,10 +677,19 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
               title: l10n.navLibrary,
               body: err.toString(),
             ),
-            data: (items) {
+            data: (page0) {
+              final combined = _extraItems.isEmpty
+                  ? page0
+                  : <FiraMediaItem>[...page0, ..._extraItems];
+              final items = LibrarySortField.requiresClientReverse(prefs.sortBy)
+                  ? combined.reversed.toList(growable: false)
+                  : combined;
+              final canLoadMore =
+                  !_exhausted && page0.length >= kLibraryPageSize;
+
               Widget content;
               if (items.isEmpty) {
-                if (_hasActiveFilters) {
+                if (hasFilters) {
                   content = FiraEmptyState(
                     key: ValueKey('lib_empty_filtered_$filterTransitionKey'),
                     pose: FiraMascotPose.thinking,
@@ -647,26 +719,157 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
                   );
                 }
               } else {
-                content = GridView.builder(
-                  key: ValueKey('lib_grid_${filterTransitionKey}_${items.length}'),
-                  scrollCacheExtent: const ScrollCacheExtent.pixels(640),
-                  padding: EdgeInsets.fromLTRB(
-                    gutter,
-                    FiraSpacing.sm,
-                    gutter,
-                    FiraSpacing.xxl,
-                  ),
-                  gridDelegate: SliverGridDelegateWithMaxCrossAxisExtent(
-                    maxCrossAxisExtent: density.maxCrossAxisExtent,
-                    childAspectRatio: density.childAspectRatio,
-                    mainAxisSpacing: density.mainAxisSpacing,
-                    crossAxisSpacing: density.crossAxisSpacing,
-                  ),
-                  itemCount: items.length,
-                  itemBuilder: (context, idx) => PosterCard(
-                    item: items[idx],
-                    onTap: () => _openDetail(items[idx]),
-                  ),
+                final showScrubber = prefs.isTitleSorted && items.length >= 2;
+                final rightPad = showScrubber ? gutter + 28 : gutter;
+                final availableBuckets = showScrubber
+                    ? {
+                        for (final item in items)
+                          alphabetBucketForTitle(item.title),
+                      }
+                    : const <String>{};
+
+                content = LayoutBuilder(
+                  key: ValueKey('lib_content_${filterTransitionKey}_${items.length}'),
+                  builder: (context, constraints) {
+                    _lastViewportWidth = constraints.maxWidth;
+                    _lastGutter = gutter;
+
+                    final scrollView = CustomScrollView(
+                      controller: _scrollController,
+                      scrollCacheExtent: const ScrollCacheExtent.pixels(640),
+                      slivers: [
+                        if (prefs.viewMode == LibraryViewMode.list)
+                          SliverPadding(
+                            padding: EdgeInsets.fromLTRB(
+                              gutter,
+                              FiraSpacing.sm,
+                              rightPad,
+                              canLoadMore ? FiraSpacing.md : FiraSpacing.xxl,
+                            ),
+                            sliver: SliverFixedExtentList.builder(
+                              itemExtent: kLibraryListTileExtent,
+                              itemCount: items.length,
+                              itemBuilder: (context, idx) {
+                                final item = items[idx];
+                                return LibraryListTile(
+                                  item: item,
+                                  isZh: isZh,
+                                  onTap: () => _openDetail(item),
+                                  onSecondaryTapUp: (pos) =>
+                                      handleMediaCardSecondaryTap(
+                                        context: context,
+                                        ref: ref,
+                                        item: item,
+                                        globalPosition: pos,
+                                      ),
+                                  onLongPress: () => handleMediaCardLongPress(
+                                    context: context,
+                                    ref: ref,
+                                    item: item,
+                                  ),
+                                );
+                              },
+                            ),
+                          )
+                        else
+                          SliverPadding(
+                            padding: EdgeInsets.fromLTRB(
+                              gutter,
+                              FiraSpacing.sm,
+                              rightPad,
+                              canLoadMore ? FiraSpacing.md : FiraSpacing.xxl,
+                            ),
+                            sliver: SliverGrid(
+                              gridDelegate:
+                                  SliverGridDelegateWithMaxCrossAxisExtent(
+                                    maxCrossAxisExtent:
+                                        density.maxCrossAxisExtent,
+                                    childAspectRatio: density.childAspectRatio,
+                                    mainAxisSpacing: density.mainAxisSpacing,
+                                    crossAxisSpacing: density.crossAxisSpacing,
+                                  ),
+                              delegate: SliverChildBuilderDelegate(
+                                (context, idx) {
+                                  final item = items[idx];
+                                  return PosterCard(
+                                    item: item,
+                                    onTap: () => _openDetail(item),
+                                    onSecondaryTapUp: (pos) =>
+                                        handleMediaCardSecondaryTap(
+                                          context: context,
+                                          ref: ref,
+                                          item: item,
+                                          globalPosition: pos,
+                                        ),
+                                    onLongPress: () => handleMediaCardLongPress(
+                                      context: context,
+                                      ref: ref,
+                                      item: item,
+                                    ),
+                                  );
+                                },
+                                childCount: items.length,
+                              ),
+                            ),
+                          ),
+                        if (canLoadMore || _loadingMore)
+                          SliverToBoxAdapter(
+                            child: Padding(
+                              padding: const EdgeInsets.fromLTRB(
+                                FiraSpacing.lg,
+                                FiraSpacing.sm,
+                                FiraSpacing.lg,
+                                FiraSpacing.xxl,
+                              ),
+                              child: Center(
+                                child: _loadingMore
+                                    ? const SizedBox(
+                                        width: 24,
+                                        height: 24,
+                                        child: CircularProgressIndicator(
+                                          strokeWidth: 2.2,
+                                        ),
+                                      )
+                                    : OutlinedButton.icon(
+                                        key: const Key('library_load_more_btn'),
+                                        onPressed: () =>
+                                            unawaited(_loadNextPage()),
+                                        icon: const Icon(
+                                          Icons.expand_more_rounded,
+                                        ),
+                                        label: Text(
+                                          isZh ? '加载更多' : 'Load More',
+                                        ),
+                                      ),
+                              ),
+                            ),
+                          ),
+                      ],
+                    );
+
+                    if (!showScrubber) return scrollView;
+                    return Stack(
+                      children: [
+                        scrollView,
+                        Positioned(
+                          right: 6,
+                          top: FiraSpacing.sm,
+                          bottom: FiraSpacing.lg,
+                          child: Center(
+                            child: LibraryAlphabetScrubber(
+                              availableBuckets: availableBuckets,
+                              onSelectLetter: (letter) => _jumpToLetter(
+                                letter,
+                                items,
+                                prefs,
+                                density,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
+                    );
+                  },
                 );
               }
               return AnimatedSwitcher(
@@ -675,99 +878,14 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
                     : FiraDurations.fast,
                 switchInCurve: Curves.easeOutCubic,
                 switchOutCurve: Curves.easeInCubic,
-                transitionBuilder: (child, anim) => FadeTransition(
-                  opacity: anim,
-                  child: child,
-                ),
+                transitionBuilder: (child, anim) =>
+                    FadeTransition(opacity: anim, child: child),
                 child: content,
               );
             },
           ),
         ),
       ],
-    );
-  }
-}
-
-class _DensitySwitcher extends StatelessWidget {
-  const _DensitySwitcher({
-    required this.density,
-    required this.compact,
-    required this.isZh,
-    required this.onChanged,
-  });
-
-  final LibraryGridDensity density;
-  final bool compact;
-  final bool isZh;
-  final ValueChanged<LibraryGridDensity> onChanged;
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = context.firaColors;
-    final textTheme = Theme.of(context).textTheme;
-    return DecoratedBox(
-      key: const Key('library_density_switcher'),
-      decoration: BoxDecoration(
-        color: colors.surfaceVariant,
-        borderRadius: BorderRadius.circular(FiraRadius.pill),
-        border: Border.all(color: colors.outline),
-      ),
-      child: Padding(
-        padding: const EdgeInsets.all(FiraSpacing.xxs),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            for (final preset in LibraryGridDensity.values)
-              Tooltip(
-                message: preset.label(isZh),
-                child: Material(
-                  color: preset == density
-                      ? colors.accentSoft
-                      : Colors.transparent,
-                  borderRadius: BorderRadius.circular(FiraRadius.pill),
-                  child: InkWell(
-                    key: Key('library_density_${preset.settingValue}'),
-                    borderRadius: BorderRadius.circular(FiraRadius.pill),
-                    onTap: () => onChanged(preset),
-                    child: Padding(
-                      padding: EdgeInsets.symmetric(
-                        horizontal: compact ? FiraSpacing.sm : FiraSpacing.sm + 2,
-                        vertical: FiraSpacing.xs + 1,
-                      ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Icon(
-                            preset.icon,
-                            size: 15,
-                            color: preset == density
-                                ? colors.accent
-                                : colors.onSurfaceVariant,
-                          ),
-                          if (!compact) ...[
-                            const SizedBox(width: FiraSpacing.xs),
-                            Text(
-                              preset.label(isZh),
-                              style: textTheme.labelSmall?.copyWith(
-                                fontWeight: preset == density
-                                    ? FontWeight.w700
-                                    : FontWeight.w500,
-                                color: preset == density
-                                    ? colors.accent
-                                    : colors.onSurfaceVariant,
-                              ),
-                            ),
-                          ],
-                        ],
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-          ],
-        ),
-      ),
     );
   }
 }

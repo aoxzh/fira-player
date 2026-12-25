@@ -402,7 +402,7 @@ void main() {
       tester.view.devicePixelRatio = 1.0;
       addTearDown(tester.view.reset);
 
-      // 1) Series detail also displays Fix Match button.
+      // 1) Series detail also displays Fix Match inside the overflow menu.
       await tester.pumpWidget(
         _wrapApp(
           const MediaDetailPage(initialItem: _sampleSeries),
@@ -410,7 +410,13 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('detail_more_actions_btn')));
+      await tester.pumpAndSettle();
       expect(find.byKey(const Key('detail_fix_match_btn')), findsOneWidget);
+      Navigator.of(
+        tester.element(find.byKey(const Key('detail_fix_match_btn'))),
+      ).pop();
+      await tester.pumpAndSettle();
 
       // 2) Movie detail opens Fix Match dialog, searches by title+year, and binds candidate.
       await tester.pumpWidget(
@@ -424,6 +430,8 @@ void main() {
       );
       await tester.pumpAndSettle();
 
+      await tester.tap(find.byKey(const Key('detail_more_actions_btn')));
+      await tester.pumpAndSettle();
       await tester.tap(find.byKey(const Key('detail_fix_match_btn')));
       await tester.pumpAndSettle();
 
@@ -568,6 +576,8 @@ void main() {
       );
       await tester.pumpAndSettle();
 
+      await tester.tap(find.byKey(const Key('detail_more_actions_btn')));
+      await tester.pumpAndSettle();
       final infoBtn = find.byKey(const Key('detail_media_info_btn'));
       expect(infoBtn, findsOneWidget);
       await tester.tap(infoBtn);
@@ -604,7 +614,7 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('TRUEHD'), findsWidgets);
-      expect(find.text('7.1'), findsOneWidget);
+      expect(find.text('7.1'), findsWidgets);
       expect(find.text('EMBEDDED'), findsOneWidget);
       expect(find.text('EXTERNAL'), findsOneWidget);
       expect(tester.takeException(), isNull);
@@ -689,7 +699,7 @@ void main() {
       await tester.pumpAndSettle();
 
       double currentExtent() {
-        final grid = tester.widget<GridView>(find.byType(GridView));
+        final grid = tester.widget<SliverGrid>(find.byType(SliverGrid));
         final delegate =
             grid.gridDelegate as SliverGridDelegateWithMaxCrossAxisExtent;
         return delegate.maxCrossAxisExtent;
@@ -737,7 +747,7 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      final grid = tester.widget<GridView>(find.byType(GridView));
+      final grid = tester.widget<SliverGrid>(find.byType(SliverGrid));
       final delegate =
           grid.gridDelegate as SliverGridDelegateWithMaxCrossAxisExtent;
       expect(delegate.maxCrossAxisExtent, LibraryGridDensity.large.maxCrossAxisExtent);
@@ -746,7 +756,7 @@ void main() {
       core.throwOnSettings = true;
       await tester.tap(find.byKey(const Key('library_density_compact')));
       await tester.pumpAndSettle();
-      final updatedGrid = tester.widget<GridView>(find.byType(GridView));
+      final updatedGrid = tester.widget<SliverGrid>(find.byType(SliverGrid));
       final updatedDelegate =
           updatedGrid.gridDelegate as SliverGridDelegateWithMaxCrossAxisExtent;
       expect(

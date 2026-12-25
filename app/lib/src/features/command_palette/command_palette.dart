@@ -1,7 +1,10 @@
-// 全局命令面板（Ctrl+K / Cmd+K）：快速检索影片或一键跳转到各核心页面。
+// 全局命令面板（Ctrl+K / Cmd+K）：快速检索影片（带海报缩略图）或一键跳转核心页面，
+// 支持 ArrowDown / ArrowUp / Enter 全键盘导航高亮。
 
 import 'dart:async';
+import 'dart:io';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -38,6 +41,13 @@ class _QuickAction {
   final VoidCallback onRun;
 }
 
+class _PaletteEntry {
+  const _PaletteEntry({this.media, this.action});
+
+  final FiraMediaItem? media;
+  final _QuickAction? action;
+}
+
 class CommandPaletteDialog extends ConsumerStatefulWidget {
   const CommandPaletteDialog({super.key, required this.onNavigateTab});
 
@@ -50,14 +60,24 @@ class CommandPaletteDialog extends ConsumerStatefulWidget {
 
 class _CommandPaletteDialogState extends ConsumerState<CommandPaletteDialog> {
   final TextEditingController _queryCtrl = TextEditingController();
+  late final FocusNode _inputFocusNode;
+  final Map<int, GlobalKey> _rowKeys = <int, GlobalKey>{};
   Timer? _debounce;
   List<FiraMediaItem> _matches = const [];
   bool _searching = false;
   int _searchGen = 0;
+  int _selectedIndex = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _inputFocusNode = FocusNode(onKeyEvent: _handleKeyEvent);
+  }
 
   @override
   void dispose() {
     _debounce?.cancel();
+    _inputFocusNode.dispose();
     _queryCtrl.dispose();
     super.dispose();
   }
@@ -70,20 +90,27 @@ class _CommandPaletteDialogState extends ConsumerState<CommandPaletteDialog> {
       setState(() {
         _matches = const [];
         _searching = false;
+        _selectedIndex = 0;
       });
       return;
     }
-    setState(() => _searching = true);
+    setState(() {
+      _searching = true;
+      _selectedIndex = 0;
+    });
     _debounce = Timer(const Duration(milliseconds: 140), () async {
       final gen = ++_searchGen;
       try {
-        final found = await ref.read(firaCoreProvider).searchMedia(q, limit: 12);
+        final found = await ref
+            .read(firaCoreProvider)
+            .searchMedia(q, limit: 12);
         if (!mounted || gen != _searchGen || _queryCtrl.text.trim() != q) {
           return;
         }
         setState(() {
           _matches = found;
           _searching = false;
+          _selectedIndex = 0;
         });
       } catch (_) {
         if (mounted && gen == _searchGen) setState(() => _searching = false);
@@ -93,12 +120,12 @@ class _CommandPaletteDialogState extends ConsumerState<CommandPaletteDialog> {
 
   List<_QuickAction> _actions(BuildContext context, AppLocalizations l10n) {
     void openPage(Widget page) {
-      Navigator.of(context).pop();
+      if (Navigator.of(context).canPop()) Navigator.of(context).pop();
       Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => page));
     }
 
     void goTab(int idx) {
-      Navigator.of(context).pop();
+      if (Navigator.of(context).canPop()) Navigator.of(context).pop();
       widget.onNavigateTab(idx);
     }
 
@@ -161,6 +188,87 @@ class _CommandPaletteDialogState extends ConsumerState<CommandPaletteDialog> {
     ];
   }
 
+  List<_PaletteEntry> _buildEntries(
+    BuildContext context,
+    AppLocalizations l10n,
+  ) {
+    final query = _queryCtrl.text.trim().toLowerCase();
+    final filteredActions = _actions(context, l10n)
+        .where((a) => query.isEmpty || a.label.toLowerCase().contains(query))
+        .toList();
+    return [
+      for (final m in _matches) _PaletteEntry(media: m),
+      for (final a in filteredActions) _PaletteEntry(action: a),
+    ];
+  }
+
+  void _openMedia(FiraMediaItem item) {
+    if (Navigator.of(context).canPop()) Navigator.of(context).pop();
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => MediaDetailPage(initialItem: item),
+      ),
+    );
+  }
+
+  void _activateEntry(_PaletteEntry entry) {
+    if (entry.media != null) {
+      _openMedia(entry.media!);
+    } else if (entry.action != null) {
+      entry.action!.onRun();
+    }
+  }
+
+  void _ensureSelectedVisible(int index) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final ctx = _rowKeys[index]?.currentContext;
+      if (ctx != null) {
+        Scrollable.ensureVisible(
+          ctx,
+          alignment: 0.5,
+          duration: MediaQuery.disableAnimationsOf(context)
+              ? Duration.zero
+              : FiraDurations.fast,
+          curve: Curves.easeOutCubic,
+        );
+      }
+    });
+  }
+
+  KeyEventResult _handleKeyEvent(FocusNode node, KeyEvent event) {
+    if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
+      return KeyEventResult.ignored;
+    }
+    final l10n = AppLocalizations.of(context);
+    final entries = _buildEntries(context, l10n);
+    if (entries.isEmpty) return KeyEventResult.ignored;
+
+    if (event.logicalKey == LogicalKeyboardKey.arrowDown) {
+      final next = (_selectedIndex + 1) % entries.length;
+      setState(() => _selectedIndex = next);
+      _ensureSelectedVisible(next);
+      return KeyEventResult.handled;
+    }
+    if (event.logicalKey == LogicalKeyboardKey.arrowUp) {
+      final next = (_selectedIndex - 1 + entries.length) % entries.length;
+      setState(() => _selectedIndex = next);
+      _ensureSelectedVisible(next);
+      return KeyEventResult.handled;
+    }
+    if (event is KeyDownEvent &&
+        (event.logicalKey == LogicalKeyboardKey.enter ||
+            event.logicalKey == LogicalKeyboardKey.numpadEnter)) {
+      final safeIdx = _selectedIndex.clamp(0, entries.length - 1);
+      _activateEntry(entries[safeIdx]);
+      return KeyEventResult.handled;
+    }
+    return KeyEventResult.ignored;
+  }
+
+  GlobalKey _keyForIndex(int index) =>
+      _rowKeys.putIfAbsent(index, GlobalKey.new);
+
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
@@ -169,6 +277,10 @@ class _CommandPaletteDialogState extends ConsumerState<CommandPaletteDialog> {
     final filteredActions = _actions(context, l10n)
         .where((a) => query.isEmpty || a.label.toLowerCase().contains(query))
         .toList();
+    final totalEntries = _matches.length + filteredActions.length;
+    final activeIndex = totalEntries == 0
+        ? -1
+        : _selectedIndex.clamp(0, totalEntries - 1);
 
     return Dialog(
       insetPadding: const EdgeInsets.symmetric(horizontal: 24, vertical: 48),
@@ -181,7 +293,9 @@ class _CommandPaletteDialogState extends ConsumerState<CommandPaletteDialog> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               TextField(
+                key: const Key('cmd_palette_input'),
                 controller: _queryCtrl,
+                focusNode: _inputFocusNode,
                 autofocus: true,
                 onChanged: _onQueryChanged,
                 decoration: InputDecoration(
@@ -227,28 +341,32 @@ class _CommandPaletteDialogState extends ConsumerState<CommandPaletteDialog> {
                                     ?.copyWith(color: colors.onSurfaceVariant),
                               ),
                             ),
-                            for (final item in _matches)
-                              ListTile(
-                                dense: true,
-                                leading: Icon(
-                                  item.kind == 'series'
-                                      ? Icons.tv_rounded
-                                      : Icons.movie_rounded,
-                                  color: colors.flameGold,
-                                ),
-                                title: Text(item.title),
-                                subtitle: item.year != null
-                                    ? Text('${item.year}')
-                                    : null,
-                                onTap: () {
-                                  Navigator.of(context).pop();
-                                  Navigator.of(context).push(
-                                    MaterialPageRoute<void>(
-                                      builder: (_) =>
-                                          MediaDetailPage(initialItem: item),
-                                    ),
-                                  );
+                            for (var i = 0; i < _matches.length; i++)
+                              _PaletteRowShell(
+                                key: _keyForIndex(i),
+                                rowKey: Key('cmd_palette_row_$i'),
+                                selected: activeIndex == i,
+                                onHover: () {
+                                  if (_selectedIndex != i) {
+                                    setState(() => _selectedIndex = i);
+                                  }
                                 },
+                                child: ListTile(
+                                  dense: true,
+                                  selected: activeIndex == i,
+                                  leading: _PalettePosterThumb(
+                                    item: _matches[i],
+                                  ),
+                                  title: Text(
+                                    _matches[i].title,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                                  subtitle: _mediaSubtitle(_matches[i]) != null
+                                      ? Text(_mediaSubtitle(_matches[i])!)
+                                      : null,
+                                  onTap: () => _openMedia(_matches[i]),
+                                ),
                               ),
                           ],
                           if (filteredActions.isNotEmpty) ...[
@@ -262,15 +380,34 @@ class _CommandPaletteDialogState extends ConsumerState<CommandPaletteDialog> {
                                     ?.copyWith(color: colors.onSurfaceVariant),
                               ),
                             ),
-                            for (final action in filteredActions)
-                              ListTile(
-                                dense: true,
-                                leading: Icon(
-                                  action.icon,
-                                  color: colors.cinemaCyan,
-                                ),
-                                title: Text(action.label),
-                                onTap: action.onRun,
+                            for (var i = 0; i < filteredActions.length; i++)
+                              Builder(
+                                builder: (context) {
+                                  final entryIdx = _matches.length + i;
+                                  final action = filteredActions[i];
+                                  return _PaletteRowShell(
+                                    key: _keyForIndex(entryIdx),
+                                    rowKey: Key('cmd_palette_row_$entryIdx'),
+                                    selected: activeIndex == entryIdx,
+                                    onHover: () {
+                                      if (_selectedIndex != entryIdx) {
+                                        setState(
+                                          () => _selectedIndex = entryIdx,
+                                        );
+                                      }
+                                    },
+                                    child: ListTile(
+                                      dense: true,
+                                      selected: activeIndex == entryIdx,
+                                      leading: Icon(
+                                        action.icon,
+                                        color: colors.cinemaCyan,
+                                      ),
+                                      title: Text(action.label),
+                                      onTap: action.onRun,
+                                    ),
+                                  );
+                                },
                               ),
                           ],
                         ],
@@ -280,6 +417,106 @@ class _CommandPaletteDialogState extends ConsumerState<CommandPaletteDialog> {
           ),
         ),
       ),
+    );
+  }
+
+  String? _mediaSubtitle(FiraMediaItem item) {
+    final parts = <String>[
+      if (item.year != null) '${item.year}',
+      if (item.rating != null && item.rating! > 0)
+        '★ ${item.rating!.toStringAsFixed(1)}',
+      if (item.resolutionBadge != null) item.resolutionBadge!,
+    ];
+    return parts.isEmpty ? null : parts.join(' · ');
+  }
+}
+
+class _PaletteRowShell extends StatelessWidget {
+  const _PaletteRowShell({
+    super.key,
+    required this.rowKey,
+    required this.selected,
+    required this.onHover,
+    required this.child,
+  });
+
+  final Key rowKey;
+  final bool selected;
+  final VoidCallback onHover;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.firaColors;
+    return MouseRegion(
+      onEnter: (_) => onHover(),
+      child: Padding(
+        key: rowKey,
+        padding: const EdgeInsets.only(bottom: 2),
+        child: Material(
+          color: selected ? colors.accentSoft : Colors.transparent,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(FiraRadius.sm),
+            side: BorderSide(
+              color: selected
+                  ? colors.accent.withValues(alpha: 0.55)
+                  : Colors.transparent,
+              width: 0.9,
+            ),
+          ),
+          clipBehavior: Clip.antiAlias,
+          child: child,
+        ),
+      ),
+    );
+  }
+}
+
+class _PalettePosterThumb extends StatelessWidget {
+  const _PalettePosterThumb({required this.item});
+
+  final FiraMediaItem item;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.firaColors;
+    final path = (item.posterPath ?? item.backdropPath)?.trim() ?? '';
+    Widget fallback() => DecoratedBox(
+      decoration: BoxDecoration(color: colors.surfaceElevated),
+      child: Center(
+        child: Icon(
+          item.kind == 'series' || item.kind == 'anime'
+              ? Icons.tv_rounded
+              : Icons.movie_rounded,
+          color: colors.flameGold,
+          size: 18,
+        ),
+      ),
+    );
+
+    Widget content;
+    if (path.startsWith('http://') || path.startsWith('https://')) {
+      content = Image.network(
+        path,
+        fit: BoxFit.cover,
+        cacheWidth: 96,
+        errorBuilder: (_, _, _) => fallback(),
+      );
+    } else if (path.isNotEmpty) {
+      content = Image.file(
+        File(path),
+        fit: BoxFit.cover,
+        cacheWidth: 96,
+        errorBuilder: (_, _, _) => fallback(),
+      );
+    } else {
+      content = fallback();
+    }
+
+    return ClipRRect(
+      key: Key('cmd_palette_thumb_${item.id}'),
+      borderRadius: BorderRadius.circular(FiraRadius.xs),
+      child: SizedBox(width: 30, height: 42, child: content),
     );
   }
 }

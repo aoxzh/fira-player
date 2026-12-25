@@ -1,5 +1,7 @@
 // 影视详情页子分区：剧情简介、演职员头像条（LIB-08）、分季单集网格与媒体轨道明细。
 
+import 'dart:io';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../../bridge/fira_core_service.dart';
@@ -184,16 +186,10 @@ class MediaDetailCastSection extends StatelessWidget {
                     child: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        CircleAvatar(
-                          radius: 17,
-                          backgroundColor: colors.accentSoft,
-                          child: Text(
-                            _initials(credits[i].name),
-                            style: textTheme.labelSmall?.copyWith(
-                              color: colors.flameGold,
-                              fontWeight: FontWeight.w800,
-                            ),
-                          ),
+                        _CreditAvatar(
+                          name: credits[i].name,
+                          avatarPath: credits[i].avatarPath,
+                          initials: _initials(credits[i].name),
                         ),
                         const SizedBox(width: FiraSpacing.sm),
                         Column(
@@ -242,6 +238,10 @@ class MediaDetailEpisodesSection extends StatelessWidget {
     required this.onPlayEpisode,
     this.seriesBackdropPath,
     this.onMarkSeasonWatched,
+    this.onMarkSeasonUnwatched,
+    this.onToggleEpisodeWatched,
+    this.onEpisodeSecondaryTapUp,
+    this.onEpisodeLongPress,
     this.onPreloadNextUnwatched,
     this.preloadingEpisodes = false,
   });
@@ -254,6 +254,11 @@ class MediaDetailEpisodesSection extends StatelessWidget {
   onPlayEpisode;
   final String? seriesBackdropPath;
   final VoidCallback? onMarkSeasonWatched;
+  final VoidCallback? onMarkSeasonUnwatched;
+  final ValueChanged<FiraMediaItem>? onToggleEpisodeWatched;
+  final void Function(FiraMediaItem episode, Offset globalPosition)?
+  onEpisodeSecondaryTapUp;
+  final ValueChanged<FiraMediaItem>? onEpisodeLongPress;
   final VoidCallback? onPreloadNextUnwatched;
   final bool preloadingEpisodes;
 
@@ -325,6 +330,14 @@ class MediaDetailEpisodesSection extends StatelessWidget {
                     icon: const Icon(Icons.done_all_rounded, size: 17),
                     label: Text(zh ? '标记整季已看' : 'Mark Season Watched'),
                   ),
+                if (onMarkSeasonUnwatched != null &&
+                    episodes.any((e) => e.isWatched))
+                  TextButton.icon(
+                    key: const Key('mark_season_unwatched_btn'),
+                    onPressed: onMarkSeasonUnwatched,
+                    icon: const Icon(Icons.remove_done_rounded, size: 17),
+                    label: Text(zh ? '标记整季未看' : 'Mark Season Unwatched'),
+                  ),
               ],
             ),
           ],
@@ -393,6 +406,18 @@ class MediaDetailEpisodesSection extends StatelessWidget {
                               zh: zh,
                               seriesBackdropPath: seriesBackdropPath,
                               onTap: () => onPlayEpisode(episodes[i], episodes),
+                              onToggleWatched: onToggleEpisodeWatched != null
+                                  ? () => onToggleEpisodeWatched!(episodes[i])
+                                  : null,
+                              onSecondaryTapUp: onEpisodeSecondaryTapUp != null
+                                  ? (pos) => onEpisodeSecondaryTapUp!(
+                                      episodes[i],
+                                      pos,
+                                    )
+                                  : null,
+                              onLongPress: onEpisodeLongPress != null
+                                  ? () => onEpisodeLongPress!(episodes[i])
+                                  : null,
                             ),
                           ),
                       ],
@@ -591,4 +616,140 @@ class MediaDetailStreamsSection extends StatelessWidget {
       ],
     );
   }
+}
+
+class _CreditAvatar extends StatelessWidget {
+  const _CreditAvatar({
+    required this.name,
+    required this.avatarPath,
+    required this.initials,
+  });
+
+  final String name;
+  final String? avatarPath;
+  final String initials;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.firaColors;
+    final textTheme = Theme.of(context).textTheme;
+    final trimmed = avatarPath?.trim() ?? '';
+
+    Widget fallback() => CircleAvatar(
+      radius: 17,
+      backgroundColor: colors.accentSoft,
+      child: Text(
+        initials,
+        style: textTheme.labelSmall?.copyWith(
+          color: colors.flameGold,
+          fontWeight: FontWeight.w800,
+        ),
+      ),
+    );
+
+    if (trimmed.isEmpty) return fallback();
+    if (trimmed.startsWith('http://') || trimmed.startsWith('https://')) {
+      return ClipOval(
+        child: Image.network(
+          trimmed,
+          width: 34,
+          height: 34,
+          fit: BoxFit.cover,
+          cacheWidth: 96,
+          errorBuilder: (_, _, _) => fallback(),
+        ),
+      );
+    }
+    return ClipOval(
+      child: Image.file(
+        File(trimmed),
+        width: 34,
+        height: 34,
+        fit: BoxFit.cover,
+        cacheWidth: 96,
+        errorBuilder: (_, _, _) => fallback(),
+      ),
+    );
+  }
+}
+
+/// Applies optimistic local watched overrides to [episodes].
+List<FiraMediaItem> applyEpisodeWatchedOverrides(
+  List<FiraMediaItem> episodes,
+  Map<int, bool> overrides,
+) {
+  if (overrides.isEmpty) return episodes;
+  return [
+    for (final ep in episodes)
+      if (overrides.containsKey(ep.id) && overrides[ep.id] != ep.isWatched)
+        FiraMediaItem(
+          id: ep.id,
+          uid: ep.uid,
+          kind: ep.kind,
+          parentId: ep.parentId,
+          title: ep.title,
+          originalTitle: ep.originalTitle,
+          year: ep.year,
+          overview: ep.overview,
+          rating: ep.rating,
+          seasonNo: ep.seasonNo,
+          episodeNo: ep.episodeNo,
+          posterPath: ep.posterPath,
+          backdropPath: ep.backdropPath,
+          resolutionBadge: ep.resolutionBadge,
+          hdrBadge: ep.hdrBadge,
+          videoCodec: ep.videoCodec,
+          durationMs: ep.durationMs,
+          positionMs: overrides[ep.id]!
+              ? (ep.durationMs > 0 ? ep.durationMs : 1000)
+              : 0,
+          isWatched: overrides[ep.id]!,
+          isFavorite: ep.isFavorite,
+          childCount: ep.childCount,
+        )
+      else
+        ep,
+  ];
+}
+
+/// Groups episodes by season number and sorts each season by episode number.
+Map<int, List<FiraMediaItem>> groupEpisodesBySeason(
+  List<FiraMediaItem> episodes,
+) {
+  final map = <int, List<FiraMediaItem>>{};
+  for (final ep in episodes) {
+    map.putIfAbsent(ep.seasonNo ?? 1, () => []).add(ep);
+  }
+  for (final list in map.values) {
+    list.sort((a, b) {
+      final cmp = (a.episodeNo ?? 0).compareTo(b.episodeNo ?? 0);
+      return cmp != 0 ? cmp : a.title.compareTo(b.title);
+    });
+  }
+  return map;
+}
+
+/// 正片季（1, 2, ...）排前，第 0 季（特别篇 / Specials）排后。
+List<int> sortedSeasonKeys(Iterable<int> keys) => keys.toList()
+  ..sort(
+    (a, b) => a == 0 && b != 0
+        ? 1
+        : (b == 0 && a != 0 ? -1 : a.compareTo(b)),
+  );
+
+/// Picks the next episode to resume or watch (or falls back to series summary).
+FiraMediaItem resolvePrimaryPlayItem(
+  FiraMediaItem summary,
+  Map<int, List<FiraMediaItem>> groupedSeasons,
+  List<int> sortedSeasons,
+) {
+  final ordered = [for (final s in sortedSeasons) ...?groupedSeasons[s]];
+  if (ordered.isEmpty) return summary;
+  for (final ep in ordered) {
+    if (!ep.isWatched && ep.positionMs > 0) return ep;
+  }
+  for (final ep in ordered) {
+    if (!ep.isWatched) return ep;
+  }
+  return ordered.first;
 }

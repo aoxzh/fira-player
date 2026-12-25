@@ -16,17 +16,38 @@ bool _isCardActivateKey(LogicalKeyboardKey key) =>
     key == LogicalKeyboardKey.space ||
     key == LogicalKeyboardKey.gameButtonA;
 
+void _scrollCardIntoViewOnFocus(BuildContext context, bool Function() isMounted) {
+  WidgetsBinding.instance.addPostFrameCallback((_) {
+    if (!isMounted()) return;
+    if (Scrollable.maybeOf(context) == null) return;
+    Scrollable.ensureVisible(
+      context,
+      alignment: 0.5,
+      duration: MediaQuery.disableAnimationsOf(context)
+          ? Duration.zero
+          : FiraDurations.normal,
+      curve: Curves.easeOutCubic,
+    );
+  });
+}
+
 /// 2:3 无边框影院海报卡片（支持 1.035× 悬停/聚焦微浮、按压回弹、柔光描边与播放徽标渐显）。
 class PosterCard extends StatefulWidget {
   const PosterCard({
     super.key,
     required this.item,
     required this.onTap,
+    this.onSecondaryTapUp,
+    this.onLongPress,
+    this.unwatchedCount,
     this.heroTag,
   });
 
   final FiraMediaItem item;
   final VoidCallback onTap;
+  final ValueChanged<Offset>? onSecondaryTapUp;
+  final VoidCallback? onLongPress;
+  final int? unwatchedCount;
   final Object? heroTag;
 
   @override
@@ -58,6 +79,9 @@ class _PosterCardState extends State<PosterCard> {
         : (highlighted ? 1.035 : 1.0);
     // Keep at most ONE subtle top-right micro-tag (no badge soup!)
     final cornerBadge = item.hdrBadge ?? item.resolutionBadge;
+    final isEpisodic = item.kind == 'series' || item.kind == 'anime';
+    final effectiveUnwatchedCount =
+        widget.unwatchedCount ?? (isEpisodic ? item.childCount : 0);
 
     Widget artwork = _PosterArtwork(item: item);
     if (widget.heroTag != null) {
@@ -70,6 +94,57 @@ class _PosterCardState extends State<PosterCard> {
         fit: StackFit.expand,
         children: [
           artwork,
+          if (item.isWatched)
+            Positioned(
+              top: FiraSpacing.sm,
+              left: FiraSpacing.sm,
+              child: Container(
+                key: Key('poster_watched_badge_${item.id}'),
+                padding: const EdgeInsets.all(3),
+                decoration: BoxDecoration(
+                  color: FiraPalette.oledBackground.withValues(alpha: 0.78),
+                  shape: BoxShape.circle,
+                  border: Border.all(
+                    color: FiraPalette.darkFlameGold.withValues(alpha: 0.65),
+                    width: 0.9,
+                  ),
+                ),
+                child: const Icon(
+                  Icons.check_rounded,
+                  size: 13,
+                  color: FiraPalette.darkFlameGold,
+                ),
+              ),
+            )
+          else if (isEpisodic && effectiveUnwatchedCount > 0)
+            Positioned(
+              top: FiraSpacing.sm,
+              left: FiraSpacing.sm,
+              child: Container(
+                key: Key('poster_unwatched_pill_${item.id}'),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: FiraSpacing.xs + 3,
+                  vertical: 2,
+                ),
+                decoration: BoxDecoration(
+                  color: FiraPalette.oledBackground.withValues(alpha: 0.80),
+                  borderRadius: BorderRadius.circular(FiraRadius.pill),
+                  border: Border.all(
+                    color: colors.accent.withValues(alpha: 0.55),
+                    width: 0.85,
+                  ),
+                ),
+                child: Text(
+                  '$effectiveUnwatchedCount',
+                  style: const TextStyle(
+                    color: FiraPalette.cinemaWhiteButton,
+                    fontSize: 10.5,
+                    fontWeight: FontWeight.w700,
+                    height: 1.2,
+                  ),
+                ),
+              ),
+            ),
           if (cornerBadge != null)
             Positioned(
               top: FiraSpacing.sm,
@@ -193,10 +268,19 @@ class _PosterCardState extends State<PosterCard> {
     final column = Focus(
       onFocusChange: (hasFocus) {
         if (_focused != hasFocus) setState(() => _focused = hasFocus);
+        if (hasFocus) {
+          _scrollCardIntoViewOnFocus(context, () => mounted);
+        }
       },
       onKeyEvent: (_, event) {
         if (event is KeyDownEvent && _isCardActivateKey(event.logicalKey)) {
           widget.onTap();
+          return KeyEventResult.handled;
+        }
+        if (event is KeyDownEvent &&
+            event.logicalKey == LogicalKeyboardKey.contextMenu &&
+            widget.onLongPress != null) {
+          widget.onLongPress!();
           return KeyEventResult.handled;
         }
         return KeyEventResult.ignored;
@@ -206,6 +290,10 @@ class _PosterCardState extends State<PosterCard> {
         onTapUp: (_) => _setPressed(false),
         onTapCancel: () => _setPressed(false),
         onTap: widget.onTap,
+        onSecondaryTapUp: widget.onSecondaryTapUp != null
+            ? (details) => widget.onSecondaryTapUp!(details.globalPosition)
+            : null,
+        onLongPress: widget.onLongPress,
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -267,12 +355,16 @@ class ContinueWatchingCard extends StatefulWidget {
     super.key,
     required this.item,
     required this.onTap,
+    this.onSecondaryTapUp,
+    this.onLongPress,
     this.badgeText,
     this.subtitleOverride,
   });
 
   final FiraMediaItem item;
   final VoidCallback onTap;
+  final ValueChanged<Offset>? onSecondaryTapUp;
+  final VoidCallback? onLongPress;
   final String? badgeText;
   final String? subtitleOverride;
 
@@ -429,10 +521,19 @@ class _ContinueWatchingCardState extends State<ContinueWatchingCard> {
       child: Focus(
         onFocusChange: (hasFocus) {
           if (_focused != hasFocus) setState(() => _focused = hasFocus);
+          if (hasFocus) {
+            _scrollCardIntoViewOnFocus(context, () => mounted);
+          }
         },
         onKeyEvent: (_, event) {
           if (event is KeyDownEvent && _isCardActivateKey(event.logicalKey)) {
             widget.onTap();
+            return KeyEventResult.handled;
+          }
+          if (event is KeyDownEvent &&
+              event.logicalKey == LogicalKeyboardKey.contextMenu &&
+              widget.onLongPress != null) {
+            widget.onLongPress!();
             return KeyEventResult.handled;
           }
           return KeyEventResult.ignored;
@@ -442,6 +543,10 @@ class _ContinueWatchingCardState extends State<ContinueWatchingCard> {
           onTapUp: (_) => _setPressed(false),
           onTapCancel: () => _setPressed(false),
           onTap: widget.onTap,
+          onSecondaryTapUp: widget.onSecondaryTapUp != null
+              ? (details) => widget.onSecondaryTapUp!(details.globalPosition)
+              : null,
+          onLongPress: widget.onLongPress,
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [

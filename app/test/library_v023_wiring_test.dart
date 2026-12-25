@@ -468,9 +468,14 @@ void main() {
       );
       await tester.pumpAndSettle();
 
+      final moreBtn = find.byKey(const Key('detail_more_actions_btn'));
+      expect(moreBtn, findsOneWidget);
+      await tester.ensureVisible(moreBtn);
+      await tester.tap(moreBtn);
+      await tester.pumpAndSettle();
+
       final nfoBtn = find.byKey(const Key('detail_write_nfo_btn'));
       expect(nfoBtn, findsOneWidget);
-      await tester.ensureVisible(nfoBtn);
       await tester.tap(nfoBtn);
       await tester.pumpAndSettle();
 
