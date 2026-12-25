@@ -544,13 +544,17 @@ class _SearchPageState extends ConsumerState<SearchPage> {
     BuildContext context, {
     required AppLocalizations l10n,
     required double gutter,
+    required double bottomClearance,
   }) {
     if (_recentQueries.isEmpty) {
-      return FiraEmptyState(
-        key: const ValueKey('search_empty_prompt'),
-        pose: FiraMascotPose.thinking,
-        title: l10n.navSearch,
-        body: l10n.searchEmptyPrompt,
+      return Padding(
+        padding: EdgeInsets.only(bottom: bottomClearance),
+        child: FiraEmptyState(
+          key: const ValueKey('search_empty_prompt'),
+          pose: FiraMascotPose.thinking,
+          title: l10n.navSearch,
+          body: l10n.searchEmptyPrompt,
+        ),
       );
     }
     return SingleChildScrollView(
@@ -559,7 +563,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
         gutter,
         FiraSpacing.md,
         gutter,
-        FiraSpacing.xxl,
+        bottomClearance,
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -641,7 +645,12 @@ class _SearchPageState extends ConsumerState<SearchPage> {
         ),
       );
     } else if (query.isEmpty && !hasAnyHits) {
-      body = _buildEmptyWithRecents(context, l10n: l10n, gutter: gutter);
+      body = _buildEmptyWithRecents(
+        context,
+        l10n: l10n,
+        gutter: gutter,
+        bottomClearance: bottomClearance,
+      );
     } else if (_error != null) {
       body = FiraEmptyState(
         key: const ValueKey('search_error'),

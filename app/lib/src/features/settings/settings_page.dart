@@ -470,14 +470,11 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: FiraSpacing.sm + 2),
-                    child: Text(
-                      l10n.settingsAboutSectionHeading,
-                      style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
+                  _SettingsGroupHeading(
+                    icon: Icons.info_outline_rounded,
+                    title: l10n.settingsAboutSectionHeading,
+                    highlighted:
+                        twoPane && _selectedCategory == _SettingsCategory.about,
                   ),
                   const AboutSectionCard(),
                 ],
@@ -661,6 +658,48 @@ class _SettingsNavRailItemState extends State<_SettingsNavRailItem> {
   }
 }
 
+class _SettingsGroupHeading extends StatelessWidget {
+  const _SettingsGroupHeading({
+    required this.title,
+    this.icon,
+    this.highlighted = false,
+  });
+
+  final String title;
+  final IconData? icon;
+  final bool highlighted;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.firaColors;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: FiraSpacing.sm + 2),
+      child: Row(
+        children: [
+          if (icon != null) ...[
+            Icon(
+              icon!,
+              size: 18,
+              color: highlighted ? colors.accent : colors.onSurfaceVariant,
+            ),
+            const SizedBox(width: FiraSpacing.sm),
+          ],
+          Expanded(
+            child: Text(
+              title,
+              style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                fontWeight: FontWeight.w600,
+                letterSpacing: -0.15,
+                color: highlighted ? colors.onSurface : null,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 class _SettingsSectionBlock extends StatelessWidget {
   const _SettingsSectionBlock({
     super.key,
@@ -677,31 +716,14 @@ class _SettingsSectionBlock extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final colors = context.firaColors;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-            Padding(
-              padding: const EdgeInsets.only(bottom: FiraSpacing.sm + 2),
-              child: Row(
-                children: [
-                  if (icon != null) ...[
-                    Icon(icon!, size: 18, color: colors.onSurfaceVariant),
-                    const SizedBox(width: FiraSpacing.sm),
-                  ],
-                  Expanded(
-                    child: Text(
-                      title,
-                      style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                        fontWeight: FontWeight.w600,
-                        letterSpacing: -0.15,
-                        color: highlighted ? colors.onSurface : null,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
+        _SettingsGroupHeading(
+          title: title,
+          icon: icon,
+          highlighted: highlighted,
+        ),
         SettingsCardSurface(child: child),
       ],
     );

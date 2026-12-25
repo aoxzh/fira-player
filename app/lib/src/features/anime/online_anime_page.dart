@@ -9,7 +9,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../l10n/generated/app_localizations.dart';
-import '../../layout/window_size.dart';
+import '../../layout/adaptive_layout.dart';
 import '../../theme/theme.dart';
 import '../../widgets/fira_mascot.dart';
 import 'bangumi_anime_enricher.dart';
@@ -324,9 +324,14 @@ class _OnlineAnimePageState extends ConsumerState<OnlineAnimePage> {
     _maybeScheduleFirstRunConsent(community, rules, isAppStore);
     _maybeAutoRefreshStaleRules(community, rules, isAppStore);
 
-    final gutter = context.widthClass >= WindowWidthClass.expanded
-        ? FiraSpacing.pageGutterDesktop
-        : FiraSpacing.pageGutter;
+    final adaptive = FiraAdaptiveInfo.of(context);
+    final gutter = adaptive.horizontalGutter;
+    final bottomClearance = (adaptive.isCompact
+            ? FiraSizes.floatingNavHeight +
+                FiraSizes.floatingNavMargin * 2 +
+                FiraSpacing.lg
+            : FiraSpacing.xxxl) +
+        MediaQuery.paddingOf(context).bottom;
 
     return CustomScrollView(
       slivers: [
@@ -343,9 +348,19 @@ class _OnlineAnimePageState extends ConsumerState<OnlineAnimePage> {
               children: [
                 LayoutBuilder(
                   builder: (context, constraints) {
+                    final compactActions = constraints.maxWidth < 600;
                     final actionButtons = <Widget>[
                       if (!isAppStore)
                         OutlinedButton.icon(
+                          style: compactActions
+                              ? OutlinedButton.styleFrom(
+                                  visualDensity: VisualDensity.compact,
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 10,
+                                    vertical: 8,
+                                  ),
+                                )
+                              : null,
                           onPressed: community.syncing
                               ? null
                               : () => showCommunitySourcesConsentDialog(
@@ -353,18 +368,27 @@ class _OnlineAnimePageState extends ConsumerState<OnlineAnimePage> {
                                   ref,
                                   domain: CommunitySourceDomain.anime,
                                 ),
-                          icon: const Icon(Icons.public_rounded, size: 18),
+                          icon: const Icon(Icons.public_rounded, size: 17),
                           label: Text(l10n.communitySourcesSyncNow),
                         ),
                       FilledButton.tonalIcon(
+                        style: compactActions
+                            ? FilledButton.styleFrom(
+                                visualDensity: VisualDensity.compact,
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 12,
+                                  vertical: 8,
+                                ),
+                              )
+                            : null,
                         onPressed: () => showKazumiRulesSheet(context),
-                        icon: const Icon(Icons.rule_folder_rounded, size: 18),
+                        icon: const Icon(Icons.rule_folder_rounded, size: 17),
                         label: Text(
                           '${l10n.animeManageRules} ($enabledCount)',
                         ),
                       ),
                     ];
-                    if (constraints.maxWidth >= 820) {
+                    if (constraints.maxWidth >= 740) {
                       return FiraPageHeader(
                         title: l10n.animeHubTitle,
                         subtitle: l10n.animeHubSubtitle,
@@ -379,10 +403,17 @@ class _OnlineAnimePageState extends ConsumerState<OnlineAnimePage> {
                           subtitle: l10n.animeHubSubtitle,
                         ),
                         const SizedBox(height: FiraSpacing.sm),
-                        Wrap(
-                          spacing: FiraSpacing.xs,
-                          runSpacing: FiraSpacing.xs,
-                          children: actionButtons,
+                        SingleChildScrollView(
+                          scrollDirection: Axis.horizontal,
+                          child: Row(
+                            children: [
+                              for (var i = 0; i < actionButtons.length; i++) ...[
+                                if (i > 0)
+                                  const SizedBox(width: FiraSpacing.xs),
+                                actionButtons[i],
+                              ],
+                            ],
+                          ),
                         ),
                       ],
                     );
@@ -390,6 +421,7 @@ class _OnlineAnimePageState extends ConsumerState<OnlineAnimePage> {
                 ),
                 const SizedBox(height: FiraSpacing.md),
                 Row(
+                  crossAxisAlignment: CrossAxisAlignment.center,
                   children: [
                     Expanded(
                       child: TextField(
@@ -398,6 +430,12 @@ class _OnlineAnimePageState extends ConsumerState<OnlineAnimePage> {
                         onChanged: (_) => setState(() {}),
                         onSubmitted: (q) => unawaited(_runSearch(q)),
                         decoration: InputDecoration(
+                          isDense: true,
+                          contentPadding: const EdgeInsets.symmetric(
+                            horizontal: FiraSpacing.md,
+                            vertical: 12,
+                          ),
+                          border: const OutlineInputBorder(),
                           prefixIcon: const Icon(Icons.search_rounded),
                           hintText: l10n.animeSearchHint,
                           suffixIcon: _searchCtrl.text.isNotEmpty
@@ -424,9 +462,13 @@ class _OnlineAnimePageState extends ConsumerState<OnlineAnimePage> {
                       ),
                     ),
                     const SizedBox(width: FiraSpacing.sm),
-                    FilledButton(
-                      onPressed: () => unawaited(_runSearch(_searchCtrl.text)),
-                      child: Text(l10n.navSearch),
+                    SizedBox(
+                      height: 44,
+                      child: FilledButton(
+                        onPressed: () =>
+                            unawaited(_runSearch(_searchCtrl.text)),
+                        child: Text(l10n.navSearch),
+                      ),
                     ),
                   ],
                 ),
@@ -526,13 +568,20 @@ class _OnlineAnimePageState extends ConsumerState<OnlineAnimePage> {
               gutter,
               FiraSpacing.xs,
               gutter,
-              FiraSpacing.xxxl,
+              bottomClearance,
             ),
             child: AnimatedSwitcher(
               duration: MediaQuery.disableAnimationsOf(context)
                   ? Duration.zero
                   : FiraDurations.fast,
               switchInCurve: Curves.easeOutCubic,
+              layoutBuilder: (currentChild, previousChildren) => Stack(
+                alignment: Alignment.topLeft,
+                children: [
+                  ...previousChildren,
+                  ?currentChild,
+                ],
+              ),
               child: KeyedSubtree(
                 key: ValueKey('anime_tab_${_activeTab.name}'),
                 child: switch (_activeTab) {
@@ -590,6 +639,12 @@ class _OnlineAnimePageState extends ConsumerState<OnlineAnimePage> {
                       initialRoad: rec.lastRoadIndex,
                       initialCoverUrl: rec.coverUrl,
                     ),
+                    onFallbackSearch: (rec) => unawaited(
+                      _openSourceSheetForBangumi(
+                        title: rec.title,
+                        coverUrl: rec.coverUrl,
+                      ),
+                    ),
                   ),
                   _AnimeDiscoveryTab.history => AnimeHistorySection(
                     records: history,
@@ -604,6 +659,12 @@ class _OnlineAnimePageState extends ConsumerState<OnlineAnimePage> {
                       ),
                       initialRoad: rec.lastRoadIndex,
                       initialCoverUrl: rec.coverUrl,
+                    ),
+                    onFallbackSearch: (rec) => unawaited(
+                      _openSourceSheetForBangumi(
+                        title: rec.title,
+                        coverUrl: rec.coverUrl,
+                      ),
                     ),
                   ),
                 },

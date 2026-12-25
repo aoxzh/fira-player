@@ -660,22 +660,26 @@ class _PosterArtwork extends StatelessWidget {
           colors: [top, bottom],
         ),
       ),
-      child: Center(
-        child: Padding(
-          padding: const EdgeInsets.all(FiraSpacing.md),
-          child: Text(
-            item.title,
-            textAlign: TextAlign.center,
-            maxLines: 3,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(
-              color: FiraPalette.cinemaWhiteButton.withValues(alpha: 0.72),
-              fontSize: 13,
-              fontWeight: FontWeight.w600,
+      child: preferBackdrop
+          ? const SizedBox.expand()
+          : Center(
+              child: Padding(
+                padding: const EdgeInsets.all(FiraSpacing.md),
+                child: Text(
+                  item.title,
+                  textAlign: TextAlign.center,
+                  maxLines: 3,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: FiraPalette.cinemaWhiteButton.withValues(
+                      alpha: 0.72,
+                    ),
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
             ),
-          ),
-        ),
-      ),
     );
   }
 }

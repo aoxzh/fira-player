@@ -237,8 +237,35 @@ class BangumiScheduleSection extends StatelessWidget {
               ? Duration.zero
               : FiraDurations.fast,
           switchInCurve: Curves.easeOutCubic,
+          layoutBuilder: (currentChild, previousChildren) => Stack(
+            alignment: Alignment.topLeft,
+            children: [
+              ...previousChildren,
+              ?currentChild,
+            ],
+          ),
           child: calendarAsync.isLoading
-              ? const LinearProgressIndicator(key: ValueKey('sched_loading'))
+              ? Padding(
+                  key: const ValueKey('sched_loading'),
+                  padding: const EdgeInsets.symmetric(vertical: FiraSpacing.lg),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const SizedBox(
+                        width: 16,
+                        height: 16,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      ),
+                      const SizedBox(width: FiraSpacing.sm),
+                      Text(
+                        zh ? '正在加载每日放送...' : 'Loading airing schedule...',
+                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                          color: colors.onSurfaceVariant,
+                        ),
+                      ),
+                    ],
+                  ),
+                )
               : items.isEmpty
               ? Padding(
                   key: ValueKey('sched_empty_$selectedWeekday'),
@@ -261,26 +288,38 @@ class BangumiScheduleSection extends StatelessWidget {
                     ],
                   ),
                 )
-              : Wrap(
+              : LayoutBuilder(
                   key: ValueKey('sched_day_$selectedWeekday'),
-                  spacing: FiraSpacing.md,
-                  runSpacing: FiraSpacing.lg,
-                  children: [
-                    for (final item in items)
-                      _FramelessAnimePosterTile(
-                        title: item.title,
-                        subtitle:
-                            (item.episodeCount != null &&
-                                item.episodeCount! > 0)
-                            ? (zh
-                                  ? '共 ${item.episodeCount} 话'
-                                  : '${item.episodeCount} eps')
-                            : null,
-                        coverUrl: item.coverUrl,
-                        rating: item.score,
-                        onTap: () => onTapAnime(item),
-                      ),
-                  ],
+                  builder: (context, constraints) {
+                    const spacing = FiraSpacing.md;
+                    final maxW = constraints.maxWidth;
+                    final cols = ((maxW + spacing) / (136 + spacing))
+                        .floor()
+                        .clamp(2, 8);
+                    final tileW = ((maxW - spacing * (cols - 1)) / cols)
+                        .clamp(108.0, 184.0);
+                    return Wrap(
+                      spacing: spacing,
+                      runSpacing: FiraSpacing.lg,
+                      children: [
+                        for (final item in items)
+                          _FramelessAnimePosterTile(
+                            width: tileW,
+                            title: item.title,
+                            subtitle:
+                                (item.episodeCount != null &&
+                                    item.episodeCount! > 0)
+                                ? (zh
+                                      ? '共 ${item.episodeCount} 话'
+                                      : '${item.episodeCount} eps')
+                                : null,
+                            coverUrl: item.coverUrl,
+                            rating: item.score,
+                            onTap: () => onTapAnime(item),
+                          ),
+                      ],
+                    );
+                  },
                 ),
         ),
       ],
@@ -306,6 +345,7 @@ class BangumiTrendingSection extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
+    final zh = Localizations.localeOf(context).languageCode.startsWith('zh');
     final colors = context.firaColors;
     final items = trendingAsync.asData?.value ?? const <BangumiSubjectDetail>[];
 
@@ -338,33 +378,83 @@ class BangumiTrendingSection extends StatelessWidget {
               ? Duration.zero
               : FiraDurations.fast,
           switchInCurve: Curves.easeOutCubic,
+          layoutBuilder: (currentChild, previousChildren) => Stack(
+            alignment: Alignment.topLeft,
+            children: [
+              ...previousChildren,
+              ?currentChild,
+            ],
+          ),
           child: trendingAsync.isLoading
-              ? const LinearProgressIndicator(key: ValueKey('trend_loading'))
+              ? Padding(
+                  key: const ValueKey('trend_loading'),
+                  padding: const EdgeInsets.symmetric(vertical: FiraSpacing.lg),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const SizedBox(
+                        width: 16,
+                        height: 16,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      ),
+                      const SizedBox(width: FiraSpacing.sm),
+                      Text(
+                        zh ? '正在加载热门番剧...' : 'Loading trending anime...',
+                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                          color: colors.onSurfaceVariant,
+                        ),
+                      ),
+                    ],
+                  ),
+                )
               : items.isEmpty
               ? Padding(
                   key: ValueKey('trend_empty_$selectedTag'),
                   padding: const EdgeInsets.symmetric(vertical: FiraSpacing.lg),
-                  child: Text(
-                    l10n.animeWatchlistEmpty,
-                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                      color: colors.onSurfaceVariant,
-                    ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        Icons.local_fire_department_outlined,
+                        size: 16,
+                        color: colors.onSurfaceVariant,
+                      ),
+                      const SizedBox(width: FiraSpacing.xs),
+                      Text(
+                        zh ? '离线模式或暂无热门番剧数据' : 'Trending unavailable offline',
+                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                          color: colors.onSurfaceVariant,
+                        ),
+                      ),
+                    ],
                   ),
                 )
-              : Wrap(
+              : LayoutBuilder(
                   key: ValueKey('trend_tag_$selectedTag'),
-                  spacing: FiraSpacing.md,
-                  runSpacing: FiraSpacing.lg,
-                  children: [
-                    for (final subject in items)
-                      _FramelessAnimePosterTile(
-                        title: subject.title,
-                        subtitle: subject.airDate,
-                        coverUrl: subject.coverUrl,
-                        rating: subject.rating,
-                        onTap: () => onTapSubject(subject),
-                      ),
-                  ],
+                  builder: (context, constraints) {
+                    const spacing = FiraSpacing.md;
+                    final maxW = constraints.maxWidth;
+                    final cols = ((maxW + spacing) / (136 + spacing))
+                        .floor()
+                        .clamp(2, 8);
+                    final tileW = ((maxW - spacing * (cols - 1)) / cols)
+                        .clamp(108.0, 184.0);
+                    return Wrap(
+                      spacing: spacing,
+                      runSpacing: FiraSpacing.lg,
+                      children: [
+                        for (final subject in items)
+                          _FramelessAnimePosterTile(
+                            width: tileW,
+                            title: subject.title,
+                            subtitle: subject.airDate,
+                            coverUrl: subject.coverUrl,
+                            rating: subject.rating,
+                            onTap: () => onTapSubject(subject),
+                          ),
+                      ],
+                    );
+                  },
                 ),
         ),
       ],
@@ -394,6 +484,7 @@ class AnimeWatchlistSection extends StatelessWidget {
     required this.onSelectStatus,
     required this.onChangeStatus,
     required this.onOpenRecord,
+    this.onFallbackSearch,
   });
 
   final List<KazumiWatchRecord> records;
@@ -404,6 +495,7 @@ class AnimeWatchlistSection extends StatelessWidget {
   onChangeStatus;
   final void Function(KazumiRuleModel rule, KazumiWatchRecord record)
   onOpenRecord;
+  final ValueChanged<KazumiWatchRecord>? onFallbackSearch;
 
   @override
   Widget build(BuildContext context) {
@@ -454,22 +546,36 @@ class AnimeWatchlistSection extends StatelessWidget {
             ),
           )
         else
-          Wrap(
-            spacing: FiraSpacing.md,
-            runSpacing: FiraSpacing.md,
-            children: [
-              for (final rec in filtered)
-                _WatchlistTile(
-                  record: rec,
-                  rule: rules
-                      .where((r) => r.name == rec.ruleName)
-                      .firstOrNull,
-                  statusLabel: statusLabel(rec.watchStatus),
-                  allStatusLabel: statusLabel,
-                  onOpen: (rule) => onOpenRecord(rule, rec),
-                  onChangeStatus: (st) => onChangeStatus(rec, st),
-                ),
-            ],
+          LayoutBuilder(
+            builder: (context, constraints) {
+              const spacing = FiraSpacing.md;
+              final maxW = constraints.maxWidth;
+              final cols = ((maxW + spacing) / (288 + spacing))
+                  .floor()
+                  .clamp(1, 4);
+              final cardW = (maxW - spacing * (cols - 1)) / cols;
+              return Wrap(
+                spacing: spacing,
+                runSpacing: spacing,
+                children: [
+                  for (final rec in filtered)
+                    _WatchlistTile(
+                      width: cardW,
+                      record: rec,
+                      rule: rules
+                          .where((r) => r.name == rec.ruleName)
+                          .firstOrNull,
+                      statusLabel: statusLabel(rec.watchStatus),
+                      allStatusLabel: statusLabel,
+                      onOpen: (rule) => onOpenRecord(rule, rec),
+                      onFallbackSearch: onFallbackSearch == null
+                          ? null
+                          : () => onFallbackSearch!(rec),
+                      onChangeStatus: (st) => onChangeStatus(rec, st),
+                    ),
+                ],
+              );
+            },
           ),
       ],
     );
@@ -478,19 +584,23 @@ class AnimeWatchlistSection extends StatelessWidget {
 
 class _WatchlistTile extends StatelessWidget {
   const _WatchlistTile({
+    required this.width,
     required this.record,
     required this.rule,
     required this.statusLabel,
     required this.allStatusLabel,
     required this.onOpen,
+    this.onFallbackSearch,
     required this.onChangeStatus,
   });
 
+  final double width;
   final KazumiWatchRecord record;
   final KazumiRuleModel? rule;
   final String statusLabel;
   final String Function(KazumiWatchStatus) allStatusLabel;
   final ValueChanged<KazumiRuleModel> onOpen;
+  final VoidCallback? onFallbackSearch;
   final ValueChanged<KazumiWatchStatus> onChangeStatus;
 
   @override
@@ -498,10 +608,10 @@ class _WatchlistTile extends StatelessWidget {
     final colors = context.firaColors;
     final textTheme = Theme.of(context).textTheme;
     return SizedBox(
-      width: 288,
+      width: width,
       child: FiraSurfaceCard(
         padding: const EdgeInsets.all(FiraSpacing.sm),
-        onTap: rule == null ? null : () => onOpen(rule!),
+        onTap: rule != null ? () => onOpen(rule!) : onFallbackSearch,
         child: Row(
           children: [
             AnimeSmallPosterThumb(
@@ -560,6 +670,7 @@ class _WatchlistTile extends StatelessWidget {
 
 class _FramelessAnimePosterTile extends StatefulWidget {
   const _FramelessAnimePosterTile({
+    this.width = 132,
     required this.title,
     this.subtitle,
     this.coverUrl,
@@ -567,6 +678,7 @@ class _FramelessAnimePosterTile extends StatefulWidget {
     required this.onTap,
   });
 
+  final double width;
   final String title;
   final String? subtitle;
   final String? coverUrl;
@@ -601,8 +713,10 @@ class _FramelessAnimePosterTileState extends State<_FramelessAnimePosterTile> {
         ? 1.0
         : (_pressed ? 0.965 : (highlighted ? 1.035 : 1.0));
 
+    final tileWidth = widget.width;
+    final tileHeight = tileWidth * 1.5;
     final tile = SizedBox(
-      width: 132,
+      width: tileWidth,
       child: Focus(
         onFocusChange: (hasFocus) {
           if (_focused != hasFocus) setState(() => _focused = hasFocus);
@@ -640,8 +754,8 @@ class _FramelessAnimePosterTileState extends State<_FramelessAnimePosterTile> {
                     children: [
                       AnimeSmallPosterThumb(
                         url: widget.coverUrl,
-                        width: 132,
-                        height: 198,
+                        width: tileWidth,
+                        height: tileHeight,
                         badgeText: (widget.rating != null && widget.rating! > 0)
                             ? '★ ${widget.rating!.toStringAsFixed(1)}'
                             : null,
@@ -738,12 +852,14 @@ class AnimeHistorySection extends StatelessWidget {
     required this.records,
     required this.rules,
     required this.onOpenRecord,
+    this.onFallbackSearch,
   });
 
   final List<KazumiWatchRecord> records;
   final List<KazumiRuleModel> rules;
   final void Function(KazumiRuleModel rule, KazumiWatchRecord record)
   onOpenRecord;
+  final ValueChanged<KazumiWatchRecord>? onFallbackSearch;
 
   static String _formatPos(int ms) {
     if (ms <= 0) return '';
@@ -771,71 +887,83 @@ class AnimeHistorySection extends StatelessWidget {
       );
     }
 
-    return Wrap(
-      spacing: FiraSpacing.md,
-      runSpacing: FiraSpacing.md,
-      children: [
-        for (final rec in sorted)
-          RepaintBoundary(
-            child: SizedBox(
-              width: 288,
-              child: FiraSurfaceCard(
-                padding: const EdgeInsets.all(FiraSpacing.sm),
-                onTap: () {
-                  final rule = rules
-                      .where((r) => r.name == rec.ruleName)
-                      .firstOrNull;
-                  if (rule != null) onOpenRecord(rule, rec);
-                },
-                child: Row(
-                  children: [
-                    AnimeSmallPosterThumb(
-                      url: rec.coverUrl,
-                      width: 56,
-                      height: 84,
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        const spacing = FiraSpacing.md;
+        final maxW = constraints.maxWidth;
+        final cols = ((maxW + spacing) / (288 + spacing)).floor().clamp(1, 4);
+        final cardW = (maxW - spacing * (cols - 1)) / cols;
+        return Wrap(
+          spacing: spacing,
+          runSpacing: spacing,
+          children: [
+            for (final rec in sorted)
+              RepaintBoundary(
+                child: SizedBox(
+                  width: cardW,
+                  child: FiraSurfaceCard(
+                    padding: const EdgeInsets.all(FiraSpacing.sm),
+                    onTap: () {
+                      final rule = rules
+                          .where((r) => r.name == rec.ruleName)
+                          .firstOrNull;
+                      if (rule != null) {
+                        onOpenRecord(rule, rec);
+                      } else {
+                        onFallbackSearch?.call(rec);
+                      }
+                    },
+                    child: Row(
+                      children: [
+                        AnimeSmallPosterThumb(
+                          url: rec.coverUrl,
+                          width: 56,
+                          height: 84,
+                        ),
+                        const SizedBox(width: FiraSpacing.sm),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                rec.title,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: textTheme.bodyMedium?.copyWith(
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                              const SizedBox(height: 4),
+                              Text(
+                                [
+                                  rec.ruleName,
+                                  if (rec.lastEpisodeName.isNotEmpty)
+                                    rec.lastEpisodeName,
+                                  if (_formatPos(rec.lastPositionMs).isNotEmpty)
+                                    _formatPos(rec.lastPositionMs),
+                                ].join(' · '),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: textTheme.bodySmall?.copyWith(
+                                  color: colors.onSurfaceVariant,
+                                ),
+                              ),
+                              const SizedBox(height: FiraSpacing.xs),
+                              FiraMetaTag(
+                                label: zh ? '继续观看' : 'Resume',
+                                tone: FiraMetaTagTone.accent,
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
                     ),
-                    const SizedBox(width: FiraSpacing.sm),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            rec.title,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: textTheme.bodyMedium?.copyWith(
-                              fontWeight: FontWeight.w700,
-                            ),
-                          ),
-                          const SizedBox(height: 4),
-                          Text(
-                            [
-                              rec.ruleName,
-                              if (rec.lastEpisodeName.isNotEmpty)
-                                rec.lastEpisodeName,
-                              if (_formatPos(rec.lastPositionMs).isNotEmpty)
-                                _formatPos(rec.lastPositionMs),
-                            ].join(' · '),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: textTheme.bodySmall?.copyWith(
-                              color: colors.onSurfaceVariant,
-                            ),
-                          ),
-                          const SizedBox(height: FiraSpacing.xs),
-                          FiraMetaTag(
-                            label: zh ? '继续观看' : 'Resume',
-                            tone: FiraMetaTagTone.accent,
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
+                  ),
                 ),
               ),
-            ),
-          ),
-      ],
+          ],
+        );
+      },
     );
   }
 }

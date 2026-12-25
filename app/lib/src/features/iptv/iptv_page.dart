@@ -13,7 +13,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../bridge/fira_core_service.dart';
 import '../../l10n/generated/app_localizations.dart';
-import '../../layout/window_size.dart';
+import '../../layout/adaptive_layout.dart';
 import '../../theme/theme.dart';
 import '../../widgets/fira_mascot.dart';
 import '../anime/community_sources_consent.dart';
@@ -131,6 +131,8 @@ class _IptvPageState extends ConsumerState<IptvPage> {
       setState(() => _query = '');
       return;
     }
+    // Immediately rebuild so the clear suffix button appears without debounce lag.
+    setState(() {});
     _searchDebounce = Timer(const Duration(milliseconds: 200), () {
       if (mounted) setState(() => _query = value);
     });
@@ -334,13 +336,17 @@ class _IptvPageState extends ConsumerState<IptvPage> {
     epgCtrl.dispose();
   }
 
-  List<IptvChannel> _filterChannels(IptvState state, DateTime now) {
+  List<IptvChannel> _filterChannels(
+    IptvState state,
+    DateTime now,
+    String? effectiveGroup,
+  ) {
     final q = _query.trim().toLowerCase();
     return state.allChannels.where((ch) {
       if (_favoritesOnly && !state.favoriteChannelIds.contains(ch.id)) {
         return false;
       }
-      if (_selectedGroup != null && ch.group != _selectedGroup) {
+      if (effectiveGroup != null && ch.group != effectiveGroup) {
         return false;
       }
       if (q.isEmpty) return true;
@@ -364,38 +370,71 @@ class _IptvPageState extends ConsumerState<IptvPage> {
     final isAppStore = ref.watch(communityAppStoreChannelProvider);
     _maybeScheduleFirstRunConsent(community, state, isAppStore);
     final now = _now;
-    final gutter = context.widthClass >= WindowWidthClass.expanded
-        ? FiraSpacing.pageGutterDesktop
-        : FiraSpacing.pageGutter;
+    final adaptive = FiraAdaptiveInfo.of(context);
+    final gutter = adaptive.horizontalGutter;
+    final bottomClearance = (adaptive.isCompact
+            ? FiraSizes.floatingNavHeight +
+                FiraSizes.floatingNavMargin * 2 +
+                FiraSpacing.lg
+            : FiraSpacing.xxxl) +
+        MediaQuery.paddingOf(context).bottom;
 
     if (state.playlists.isEmpty) {
-      return FiraEmptyState(
-        pose: FiraMascotPose.happy,
-        title: l10n.iptvEmptyTitle,
-        body: l10n.iptvEmptyBody,
-        primaryAction: FilledButton.icon(
-          onPressed: _showImportDialog,
-          icon: const Icon(Icons.live_tv_rounded),
-          label: Text(l10n.iptvImportCta),
-        ),
-        secondaryAction: !isAppStore
-            ? OutlinedButton.icon(
-                onPressed: community.syncing
-                    ? null
-                    : () => showCommunitySourcesConsentDialog(
-                        context,
-                        ref,
-                        domain: CommunitySourceDomain.iptv,
-                      ),
-                icon: const Icon(Icons.public_rounded),
-                label: Text(l10n.communitySourcesSyncNow),
-              )
-            : null,
+      return CustomScrollView(
+        slivers: [
+          SliverPadding(
+            padding: EdgeInsets.fromLTRB(
+              gutter,
+              FiraSpacing.xl,
+              gutter,
+              FiraSpacing.md,
+            ),
+            sliver: SliverToBoxAdapter(
+              child: FiraPageHeader(
+                title: l10n.iptvTitle,
+                subtitle: l10n.iptvSubtitle,
+              ),
+            ),
+          ),
+          SliverFillRemaining(
+            hasScrollBody: false,
+            child: Padding(
+              padding: EdgeInsets.fromLTRB(gutter, 0, gutter, bottomClearance),
+              child: FiraEmptyState(
+                pose: FiraMascotPose.happy,
+                title: l10n.iptvEmptyTitle,
+                body: l10n.iptvEmptyBody,
+                primaryAction: FilledButton.icon(
+                  onPressed: _showImportDialog,
+                  icon: const Icon(Icons.live_tv_rounded),
+                  label: Text(l10n.iptvImportCta),
+                ),
+                secondaryAction: !isAppStore
+                    ? OutlinedButton.icon(
+                        onPressed: community.syncing
+                            ? null
+                            : () => showCommunitySourcesConsentDialog(
+                                context,
+                                ref,
+                                domain: CommunitySourceDomain.iptv,
+                              ),
+                        icon: const Icon(Icons.public_rounded),
+                        label: Text(l10n.communitySourcesSyncNow),
+                      )
+                    : null,
+              ),
+            ),
+          ),
+        ],
       );
     }
 
-    final filtered = _filterChannels(state, now);
     final groups = state.groups;
+    final effectiveGroup =
+        (_selectedGroup != null && groups.contains(_selectedGroup))
+        ? _selectedGroup
+        : null;
+    final filtered = _filterChannels(state, now, effectiveGroup);
 
     return CustomScrollView(
       slivers: [
@@ -412,56 +451,88 @@ class _IptvPageState extends ConsumerState<IptvPage> {
               children: [
                 LayoutBuilder(
                   builder: (context, constraints) {
+                    final compactActions = constraints.maxWidth < 600;
                     final headerSubtitle =
                         '${l10n.iptvChannelsCount(state.allChannels.length)} · ${l10n.iptvSubtitle}';
-                    final actionButtons = <Widget>[
-                      if (!isAppStore)
-                        OutlinedButton.icon(
-                          onPressed: community.syncing
-                              ? null
-                              : () => showCommunitySourcesConsentDialog(
+                    final importBtn = FilledButton.icon(
+                      style: compactActions
+                          ? FilledButton.styleFrom(
+                              visualDensity: VisualDensity.compact,
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 12,
+                                vertical: 8,
+                              ),
+                            )
+                          : null,
+                      onPressed: _showImportDialog,
+                      icon: const Icon(Icons.add_rounded, size: 17),
+                      label: Text(l10n.iptvImportCta),
+                    );
+                    final refreshEpgBtn = OutlinedButton.icon(
+                      style: compactActions
+                          ? OutlinedButton.styleFrom(
+                              visualDensity: VisualDensity.compact,
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 10,
+                                vertical: 8,
+                              ),
+                            )
+                          : null,
+                      onPressed: state.isRefreshingEpg
+                          ? null
+                          : () async {
+                              final count = await ref
+                                  .read(iptvStateProvider.notifier)
+                                  .refreshEpg();
+                              if (!context.mounted) return;
+                              final err = ref.read(iptvStateProvider).epgError;
+                              if (err.isNotEmpty) {
+                                ScaffoldMessenger.maybeOf(
                                   context,
-                                  ref,
-                                  domain: CommunitySourceDomain.iptv,
-                                ),
-                          icon: const Icon(Icons.public_rounded, size: 18),
-                          label: Text(l10n.communitySourcesSyncNow),
-                        ),
-                      OutlinedButton.icon(
-                        onPressed: state.isRefreshingEpg
-                            ? null
-                            : () async {
-                                final count = await ref
-                                    .read(iptvStateProvider.notifier)
-                                    .refreshEpg();
-                                if (!context.mounted) return;
-                                final err = ref.read(iptvStateProvider).epgError;
-                                if (err.isNotEmpty) {
-                                  ScaffoldMessenger.maybeOf(
-                                    context,
-                                  )?.showSnackBar(SnackBar(content: Text(err)));
-                                } else if (count > 0) {
-                                  ScaffoldMessenger.maybeOf(
-                                    context,
-                                  )?.showSnackBar(
-                                    SnackBar(
-                                      content: Text(
-                                        '${l10n.iptvRefreshEpg}: $count',
-                                      ),
+                                )?.showSnackBar(SnackBar(content: Text(err)));
+                              } else {
+                                ScaffoldMessenger.maybeOf(
+                                  context,
+                                )?.showSnackBar(
+                                  SnackBar(
+                                    content: Text(
+                                      count > 0
+                                          ? '${l10n.iptvRefreshEpg}: $count'
+                                          : l10n.iptvNoEpg,
                                     ),
-                                  );
-                                }
-                              },
-                        icon: const Icon(Icons.schedule_rounded, size: 18),
-                        label: Text(l10n.iptvRefreshEpg),
-                      ),
-                      FilledButton.icon(
-                        onPressed: _showImportDialog,
-                        icon: const Icon(Icons.add_rounded, size: 18),
-                        label: Text(l10n.iptvImportCta),
-                      ),
-                    ];
-                    if (constraints.maxWidth >= 1020) {
+                                  ),
+                                );
+                              }
+                            },
+                      icon: const Icon(Icons.schedule_rounded, size: 17),
+                      label: Text(l10n.iptvRefreshEpg),
+                    );
+                    final syncBtn = !isAppStore
+                        ? OutlinedButton.icon(
+                            style: compactActions
+                                ? OutlinedButton.styleFrom(
+                                    visualDensity: VisualDensity.compact,
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 10,
+                                      vertical: 8,
+                                    ),
+                                  )
+                                : null,
+                            onPressed: community.syncing
+                                ? null
+                                : () => showCommunitySourcesConsentDialog(
+                                    context,
+                                    ref,
+                                    domain: CommunitySourceDomain.iptv,
+                                  ),
+                            icon: const Icon(Icons.public_rounded, size: 17),
+                            label: Text(l10n.communitySourcesSyncNow),
+                          )
+                        : null;
+                    final actionButtons = compactActions
+                        ? <Widget>[importBtn, refreshEpgBtn, ?syncBtn]
+                        : <Widget>[?syncBtn, refreshEpgBtn, importBtn];
+                    if (constraints.maxWidth >= 860) {
                       return FiraPageHeader(
                         title: l10n.iptvTitle,
                         subtitle: headerSubtitle,
@@ -476,10 +547,17 @@ class _IptvPageState extends ConsumerState<IptvPage> {
                           subtitle: headerSubtitle,
                         ),
                         const SizedBox(height: FiraSpacing.sm),
-                        Wrap(
-                          spacing: FiraSpacing.xs,
-                          runSpacing: FiraSpacing.xs,
-                          children: actionButtons,
+                        SingleChildScrollView(
+                          scrollDirection: Axis.horizontal,
+                          child: Row(
+                            children: [
+                              for (var i = 0; i < actionButtons.length; i++) ...[
+                                if (i > 0)
+                                  const SizedBox(width: FiraSpacing.xs),
+                                actionButtons[i],
+                              ],
+                            ],
+                          ),
                         ),
                       ],
                     );
@@ -488,22 +566,31 @@ class _IptvPageState extends ConsumerState<IptvPage> {
                 const SizedBox(height: FiraSpacing.md),
 
                 // Playlists summary bar with delete action
-                Wrap(
-                  spacing: FiraSpacing.xs,
-                  runSpacing: FiraSpacing.xs,
-                  children: [
-                    for (final pl in state.playlists)
-                      InputChip(
-                        avatar: const Icon(Icons.playlist_play_rounded, size: 16),
-                        label: Text('${pl.name} (${pl.channels.length})'),
-                        deleteButtonTooltipMessage: l10n.iptvDeletePlaylist,
-                        onDeleted: () => ref
-                            .read(iptvStateProvider.notifier)
-                            .deletePlaylist(pl.id),
-                      ),
-                  ],
+                SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: Row(
+                    children: [
+                      for (var i = 0; i < state.playlists.length; i++) ...[
+                        if (i > 0) const SizedBox(width: FiraSpacing.xs),
+                        InputChip(
+                          visualDensity: VisualDensity.compact,
+                          avatar: const Icon(
+                            Icons.playlist_play_rounded,
+                            size: 16,
+                          ),
+                          label: Text(
+                            '${state.playlists[i].name} (${state.playlists[i].channels.length})',
+                          ),
+                          deleteButtonTooltipMessage: l10n.iptvDeletePlaylist,
+                          onDeleted: () => ref
+                              .read(iptvStateProvider.notifier)
+                              .deletePlaylist(state.playlists[i].id),
+                        ),
+                      ],
+                    ],
+                  ),
                 ),
-                const SizedBox(height: FiraSpacing.md),
+                const SizedBox(height: FiraSpacing.sm + 2),
 
                 // Search bar + Favorites toggle
                 Row(
@@ -532,11 +619,12 @@ class _IptvPageState extends ConsumerState<IptvPage> {
                     ),
                     const SizedBox(width: FiraSpacing.sm),
                     FilterChip(
+                      visualDensity: VisualDensity.compact,
                       avatar: Icon(
                         _favoritesOnly
                             ? Icons.star_rounded
                             : Icons.star_border_rounded,
-                        size: 18,
+                        size: 17,
                         color: _favoritesOnly ? colors.accent : null,
                       ),
                       label: Text(l10n.iptvFavoritesOnly),
@@ -545,7 +633,7 @@ class _IptvPageState extends ConsumerState<IptvPage> {
                     ),
                   ],
                 ),
-                const SizedBox(height: FiraSpacing.md),
+                const SizedBox(height: FiraSpacing.sm + 2),
 
                 // Group filter pills
                 SingleChildScrollView(
@@ -553,15 +641,17 @@ class _IptvPageState extends ConsumerState<IptvPage> {
                   child: Row(
                     children: [
                       ChoiceChip(
+                        visualDensity: VisualDensity.compact,
                         label: Text(l10n.iptvAllGroups),
-                        selected: _selectedGroup == null,
+                        selected: effectiveGroup == null,
                         onSelected: (_) => setState(() => _selectedGroup = null),
                       ),
                       for (final g in groups) ...[
                         const SizedBox(width: FiraSpacing.xs),
                         ChoiceChip(
+                          visualDensity: VisualDensity.compact,
                           label: Text(g),
-                          selected: _selectedGroup == g,
+                          selected: effectiveGroup == g,
                           onSelected: (_) => setState(() => _selectedGroup = g),
                         ),
                       ],
@@ -575,9 +665,12 @@ class _IptvPageState extends ConsumerState<IptvPage> {
         if (filtered.isEmpty)
           SliverFillRemaining(
             hasScrollBody: false,
-            child: FiraEmptyState(
-              pose: FiraMascotPose.thinking,
-              title: l10n.animeNoSearchResults,
+            child: Padding(
+              padding: EdgeInsets.only(bottom: bottomClearance),
+              child: FiraEmptyState(
+                pose: FiraMascotPose.thinking,
+                title: l10n.animeNoSearchResults,
+              ),
             ),
           )
         else
@@ -586,7 +679,7 @@ class _IptvPageState extends ConsumerState<IptvPage> {
               gutter,
               FiraSpacing.xs,
               gutter,
-              FiraSpacing.xxxl,
+              bottomClearance,
             ),
             sliver: SliverGrid(
               delegate: SliverChildBuilderDelegate((context, idx) {
@@ -608,11 +701,11 @@ class _IptvPageState extends ConsumerState<IptvPage> {
                       .toggleFavorite(ch.id),
                 );
               }, childCount: filtered.length),
-              gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
-                maxCrossAxisExtent: 340,
+              gridDelegate: SliverGridDelegateWithMaxCrossAxisExtent(
+                maxCrossAxisExtent: adaptive.isCompact ? 420 : 340,
                 mainAxisSpacing: FiraSpacing.md,
                 crossAxisSpacing: FiraSpacing.md,
-                mainAxisExtent: 156,
+                mainAxisExtent: 144,
               ),
             ),
           ),
@@ -782,17 +875,17 @@ class _IptvChannelCardState extends State<_IptvChannelCard> {
                     ),
                   ),
                 ),
-                const SizedBox(height: FiraSpacing.xs),
-                Text(
-                  nextProgram != null
-                      ? '${l10n.iptvNextUp}: ${nextProgram.title}'
-                      : '',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: textTheme.labelSmall?.copyWith(
-                    color: colors.onSurfaceVariant,
+                if (nextProgram != null) ...[
+                  const SizedBox(height: FiraSpacing.xs),
+                  Text(
+                    '${l10n.iptvNextUp}: ${nextProgram.title}',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: textTheme.labelSmall?.copyWith(
+                      color: colors.onSurfaceVariant,
+                    ),
                   ),
-                ),
+                ],
               ] else
                 Text(
                   l10n.iptvNoEpg,

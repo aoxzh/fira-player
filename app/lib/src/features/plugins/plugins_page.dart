@@ -8,6 +8,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../bridge/fira_core_service.dart';
 import '../../bridge/fira_library_bridge_ext.dart';
 import '../../l10n/generated/app_localizations.dart';
+import '../../layout/adaptive_layout.dart';
 import '../../theme/theme.dart';
 import '../../widgets/fira_mascot.dart';
 import '../anime/kazumi_rules_sheet.dart';
@@ -111,18 +112,63 @@ class _PluginsPageState extends ConsumerState<PluginsPage> {
     );
   }
 
+  Future<void> _confirmUninstall(FiraPluginInfo plugin) async {
+    final l10n = AppLocalizations.of(context);
+    final colors = context.firaColors;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('${l10n.pluginsUninstall} · ${plugin.name}'),
+        content: Text(plugin.id),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: Text(l10n.connectCancel),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(
+              backgroundColor: colors.danger,
+              foregroundColor: Colors.white,
+            ),
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: Text(l10n.pluginsUninstall),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    setState(() => _busy = true);
+    try {
+      await ref.read(firaCoreProvider).pluginUninstall(plugin.id);
+      _refresh();
+    } catch (e) {
+      _snack('$e');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
     final colors = context.firaColors;
+    final adaptive = FiraAdaptiveInfo.of(context);
+    final gutter = adaptive.horizontalGutter;
     final pluginsAsync = ref.watch(channelPluginsProvider(_channel));
 
-    final isCompactBar = MediaQuery.sizeOf(context).width < 600;
+    final isCompactBar = MediaQuery.sizeOf(context).width < 840;
     final disableAnim = MediaQuery.disableAnimationsOf(context);
+    final bottomPad = MediaQuery.paddingOf(context).bottom + FiraSpacing.xxl;
 
     return Scaffold(
       appBar: AppBar(
         title: Text(l10n.pluginsTitle),
+        bottom: _busy
+            ? const PreferredSize(
+                preferredSize: Size.fromHeight(2),
+                child: LinearProgressIndicator(minHeight: 2),
+              )
+            : null,
         actions: isCompactBar
             ? [
                 IconButton(
@@ -164,6 +210,7 @@ class _PluginsPageState extends ConsumerState<PluginsPage> {
                     ),
                   ],
                 ),
+                const SizedBox(width: FiraSpacing.xs),
               ]
             : [
                 TextButton.icon(
@@ -181,18 +228,23 @@ class _PluginsPageState extends ConsumerState<PluginsPage> {
                   icon: const Icon(Icons.folder_open_rounded, size: 18),
                   label: Text(l10n.pluginsInstallFolder),
                 ),
+                const SizedBox(width: FiraSpacing.md),
               ],
       ),
       body: SingleChildScrollView(
-        padding: const EdgeInsets.fromLTRB(
-          FiraSpacing.lg,
+        padding: EdgeInsets.fromLTRB(
+          gutter,
           FiraSpacing.md,
-          FiraSpacing.lg,
-          FiraSpacing.xl,
+          gutter,
+          bottomPad,
         ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
+        child: Center(
+          child: ConstrainedBox(
+            key: const Key('plugins_page_content_constraint'),
+            constraints: const BoxConstraints(maxWidth: 920),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
           OfficialPluginsHubCard(channel: _channel, busy: _busy),
           const SizedBox(height: FiraSpacing.lg),
           FiraSectionHeader(
@@ -311,23 +363,16 @@ class _PluginsPageState extends ConsumerState<PluginsPage> {
                       },
                       onTest: () => _testInvoke(plugins[i]),
                       onExport: () => _exportRuleCode(plugins[i]),
-                      onUninstall: () async {
-                        try {
-                          await ref
-                              .read(firaCoreProvider)
-                              .pluginUninstall(plugins[i].id);
-                          _refresh();
-                        } catch (e) {
-                          _snack('$e');
-                        }
-                      },
+                      onUninstall: () => _confirmUninstall(plugins[i]),
                     ),
                   ],
                 ],
               );
             },
           ),
-          ],
+              ],
+            ),
+          ),
         ),
       ),
     );

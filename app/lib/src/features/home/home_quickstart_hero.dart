@@ -6,7 +6,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../l10n/generated/app_localizations.dart';
-import '../../layout/window_size.dart';
+import '../../layout/adaptive_layout.dart';
 import '../../theme/theme.dart';
 import '../../widgets/fira_mascot.dart';
 import '../../widgets/fira_motion.dart';
@@ -38,10 +38,15 @@ class HomeQuickStartHero extends StatelessWidget {
     final zh = Localizations.localeOf(context).languageCode.startsWith('zh');
     final colors = context.firaColors;
     final textTheme = Theme.of(context).textTheme;
-    final wide = context.widthClass >= WindowWidthClass.expanded;
-    final gutter = wide
-        ? FiraSpacing.pageGutterDesktop
-        : FiraSpacing.pageGutter;
+    final adaptive = FiraAdaptiveInfo.of(context);
+    final wide = adaptive.isExpandedOrLarger;
+    final gutter = adaptive.horizontalGutter;
+    final bottomClearance = (adaptive.isCompact
+            ? FiraSizes.floatingNavHeight +
+                FiraSizes.floatingNavMargin * 2 +
+                FiraSpacing.lg
+            : FiraSpacing.xl) +
+        MediaQuery.paddingOf(context).bottom;
 
     final cards = <_QuickStartSpec>[
       _QuickStartSpec(
@@ -88,11 +93,14 @@ class HomeQuickStartHero extends StatelessWidget {
       ),
     ];
 
-    return Center(
+    return Align(
+      alignment: Alignment.topCenter,
       child: SingleChildScrollView(
-        padding: EdgeInsets.symmetric(
-          horizontal: gutter,
-          vertical: FiraSpacing.xl,
+        padding: EdgeInsets.fromLTRB(
+          gutter,
+          FiraSpacing.xl,
+          gutter,
+          bottomClearance,
         ),
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 860),
@@ -176,6 +184,30 @@ class HomeQuickStartHero extends StatelessWidget {
                   );
                 },
               ),
+              if (onOpenAnime != null || onOpenIptv != null) ...[
+                const SizedBox(height: FiraSpacing.md),
+                Wrap(
+                  spacing: FiraSpacing.sm,
+                  runSpacing: FiraSpacing.sm,
+                  alignment: WrapAlignment.center,
+                  children: [
+                    if (onOpenAnime != null)
+                      FilledButton.tonalIcon(
+                        key: const Key('home_quickstart_open_anime_btn'),
+                        onPressed: onOpenAnime,
+                        icon: const Icon(Icons.live_tv_rounded, size: 17),
+                        label: Text(l10n.animeHubTitle),
+                      ),
+                    if (onOpenIptv != null)
+                      FilledButton.tonalIcon(
+                        key: const Key('home_quickstart_open_iptv_btn'),
+                        onPressed: onOpenIptv,
+                        icon: const Icon(Icons.tv_rounded, size: 17),
+                        label: Text(l10n.iptvTitle),
+                      ),
+                  ],
+                ),
+              ],
               const SizedBox(height: FiraSpacing.md),
               Wrap(
                 spacing: FiraSpacing.xs,
@@ -205,18 +237,6 @@ class HomeQuickStartHero extends StatelessWidget {
                     icon: const Icon(Icons.radar_rounded, size: 16),
                     label: Text(zh ? '扫描本机视频' : 'Auto-Scan Videos'),
                   ),
-                  if (onOpenAnime != null)
-                    TextButton.icon(
-                      onPressed: onOpenAnime,
-                      icon: const Icon(Icons.live_tv_rounded, size: 16),
-                      label: Text(l10n.animeHubTitle),
-                    ),
-                  if (onOpenIptv != null)
-                    TextButton.icon(
-                      onPressed: onOpenIptv,
-                      icon: const Icon(Icons.tv_rounded, size: 16),
-                      label: Text(l10n.iptvTitle),
-                    ),
                 ],
               ),
             ],

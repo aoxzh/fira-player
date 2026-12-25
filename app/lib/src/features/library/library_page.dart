@@ -15,6 +15,7 @@ import '../stats/viewing_stats_page.dart';
 import 'collections_page.dart';
 import 'downloads_page.dart';
 import 'enrich_review_sheet.dart';
+import 'library_filter_bar.dart';
 import 'library_health_page.dart';
 import 'library_list_and_scrubber.dart';
 import 'library_state.dart';
@@ -495,7 +496,15 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
                       style: Theme.of(context).textTheme.headlineMedium?.copyWith(fontWeight: FontWeight.w700, letterSpacing: -0.3),
                     ),
                     const SizedBox(width: FiraSpacing.md),
-                    Flexible(child: segmented),
+                    Expanded(
+                      child: Align(
+                        alignment: Alignment.centerLeft,
+                        child: SingleChildScrollView(
+                          scrollDirection: Axis.horizontal,
+                          child: segmented,
+                        ),
+                      ),
+                    ),
                     const SizedBox(width: FiraSpacing.sm),
                     _buildToolsOverflowMenu(context, l10n, colors, pendingCount, compactLabel: constraints.maxWidth < 740, showNsfwVault: nsfwEnabled),
                   ],
@@ -561,184 +570,36 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
         ),
         Padding(
           padding: EdgeInsets.fromLTRB(gutter, 0, gutter, FiraSpacing.sm),
-          child: LayoutBuilder(
-            builder: (context, constraints) {
-              final compactBar = constraints.maxWidth < 600;
-              final chipDensity = compactBar
-                  ? VisualDensity.compact
-                  : VisualDensity.standard;
-              final tapTarget = compactBar
-                  ? MaterialTapTargetSize.shrinkWrap
-                  : null;
-              Widget qChip(
-                String keyName,
-                String label,
-                bool selected,
-                ValueChanged<bool> onSelected, {
-                Widget? avatar,
-              }) => FilterChip(
-                key: Key(keyName),
-                visualDensity: chipDensity,
-                materialTapTargetSize: tapTarget,
-                avatar: avatar,
-                label: Text(label),
-                selected: selected,
-                onSelected: onSelected,
-              );
-              return Wrap(
-                spacing: FiraSpacing.xs,
-                runSpacing: FiraSpacing.xs,
-                crossAxisAlignment: WrapCrossAlignment.center,
-                children: [
-                  qChip(
-                    'library_uhd_chip',
-                    '4K UHD',
-                    prefs.uhdOnly,
-                    (v) => unawaited(prefsNotifier.setQuickFilters(uhdOnly: v)),
-                  ),
-                  qChip(
-                    'library_hdr_chip',
-                    'HDR / DV',
-                    prefs.hdrOnly,
-                    (v) => unawaited(prefsNotifier.setQuickFilters(hdrOnly: v)),
-                  ),
-                  qChip(
-                    'library_hide_watched_chip',
-                    l10n.libraryHideWatched,
-                    prefs.hideWatched,
-                    (v) => unawaited(
-                      prefsNotifier.setQuickFilters(hideWatched: v),
-                    ),
-                    avatar: Icon(
-                      prefs.hideWatched
-                          ? Icons.visibility_off_rounded
-                          : Icons.visibility_off_outlined,
-                      size: 16,
-                    ),
-                  ),
-                  qChip(
-                    'library_favorites_chip',
-                    l10n.libraryFavoritesOnly,
-                    prefs.favoritesOnly,
-                    (v) => unawaited(
-                      prefsNotifier.setQuickFilters(favoritesOnly: v),
-                    ),
-                  ),
-                  PopupMenuButton<String>(
-                    key: const Key('library_genre_filter_btn'),
-                    onSelected: (v) => setState(() => _selectedGenre = v.isEmpty ? null : v),
-                    itemBuilder: (_) => [
-                      PopupMenuItem<String>(value: '', child: Text(l10n.libraryAllGenres)),
-                      for (final g in genres)
-                        PopupMenuItem<String>(value: g.name, child: Text('${g.name} (${g.itemCount})')),
-                    ],
-                    child: Chip(
-                      visualDensity: chipDensity,
-                      materialTapTargetSize: tapTarget,
-                      avatar: Icon(Icons.category_outlined, size: 16, color: _selectedGenre != null ? colors.accent : null),
-                      label: Text(_selectedGenre ?? l10n.libraryGenre),
-                    ),
-                  ),
-                  PopupMenuButton<LibraryYearRange>(
-                    key: const Key('library_year_filter_btn'),
-                    onSelected: (v) => setState(() => _yearRange = v),
-                    itemBuilder: (_) => [
-                      for (final p in LibraryYearRange.values)
-                        PopupMenuItem<LibraryYearRange>(value: p, child: Text(p.localizedLabel(l10n))),
-                    ],
-                    child: Chip(
-                      visualDensity: chipDensity,
-                      materialTapTargetSize: tapTarget,
-                      avatar: Icon(Icons.calendar_today_outlined, size: 15, color: _yearRange != LibraryYearRange.all ? colors.accent : null),
-                      label: Text(_yearRange == LibraryYearRange.all ? l10n.libraryYear : _yearRange.localizedLabel(l10n)),
-                    ),
-                  ),
-                  if (hasFilters)
-                    ActionChip(
-                      key: const Key('library_inline_clear_filters_chip'),
-                      visualDensity: chipDensity,
-                      materialTapTargetSize: tapTarget,
-                      avatar: const Icon(Icons.close_rounded, size: 15),
-                      label: Text(l10n.commonClear),
-                      onPressed: _clearFilters,
-                    ),
-                  PopupMenuButton<LibrarySortField>(
-                    key: const Key('library_sort_menu_btn'),
-                    onSelected: (s) => unawaited(prefsNotifier.setSortField(s)),
-                    itemBuilder: (_) => [
-                      for (final s in [
-                        ('library_sort_recent', LibrarySortField.recent, l10n.librarySortRecentMenu),
-                        ('library_sort_rating', LibrarySortField.rating, l10n.librarySortRatingMenu),
-                        ('library_sort_year', LibrarySortField.year, l10n.librarySortYearMenu),
-                        ('library_sort_title', LibrarySortField.title, l10n.librarySortTitleMenu),
-                      ])
-                        PopupMenuItem(key: Key(s.$1), value: s.$2, child: Text(s.$3)),
-                    ],
-                    child: Chip(
-                      visualDensity: chipDensity,
-                      materialTapTargetSize: tapTarget,
-                      avatar: const Icon(Icons.sort_rounded, size: 16),
-                      label: Text(switch (prefs.sortField) {
-                        LibrarySortField.recent => l10n.librarySortRecent,
-                        LibrarySortField.rating => l10n.librarySortRating,
-                        LibrarySortField.year => l10n.libraryYear,
-                        LibrarySortField.title => l10n.librarySortTitle,
-                      }),
-                    ),
-                  ),
-                  Tooltip(
-                    message: prefs.sortAscending ? l10n.librarySortAscTooltip : l10n.librarySortDescTooltip,
-                    child: ActionChip(
-                      key: const Key('library_sort_direction_btn'),
-                      visualDensity: chipDensity,
-                      materialTapTargetSize: tapTarget,
-                      avatar: Icon(
-                        prefs.sortAscending ? Icons.arrow_upward_rounded : Icons.arrow_downward_rounded,
-                        size: 15,
-                        color: colors.onSurfaceVariant,
-                      ),
-                      label: Text(
-                        prefs.sortAscending ? 'ASC' : 'DESC',
-                        style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                          color: colors.onSurfaceVariant,
-                          fontWeight: FontWeight.w600,
-                          letterSpacing: 0.2,
-                        ),
-                      ),
-                      onPressed: () => unawaited(prefsNotifier.toggleSortDirection()),
-                    ),
-                  ),
-                  Tooltip(
-                    message: prefs.viewMode == LibraryViewMode.grid
-                        ? l10n.librarySwitchToListTooltip
-                        : l10n.librarySwitchToGridTooltip,
-                    child: ActionChip(
-                      key: const Key('library_view_mode_toggle'),
-                      visualDensity: chipDensity,
-                      materialTapTargetSize: tapTarget,
-                      avatar: Icon(
-                        prefs.viewMode == LibraryViewMode.grid ? Icons.view_list_rounded : Icons.grid_view_rounded,
-                        size: 16,
-                      ),
-                      label: Text(
-                        prefs.viewMode == LibraryViewMode.grid ? l10n.libraryViewList : l10n.libraryViewGrid,
-                      ),
-                      onPressed: () => unawaited(
-                        prefsNotifier.setViewMode(
-                          prefs.viewMode == LibraryViewMode.grid ? LibraryViewMode.list : LibraryViewMode.grid,
-                        ),
-                      ),
-                    ),
-                  ),
-                  if (prefs.viewMode == LibraryViewMode.grid)
-                    LibraryDensitySwitcher(
-                      density: density,
-                      compact: compactBar,
-                      onChanged: (next) => ref.read(libraryGridDensityProvider.notifier).set(next),
-                    ),
-                ],
-              );
-            },
+          child: LibraryFilterBar(
+            prefs: prefs,
+            genres: genres,
+            selectedGenre: _selectedGenre,
+            yearRange: _yearRange,
+            density: density,
+            hasFilters: hasFilters,
+            onToggleUhd: (v) =>
+                unawaited(prefsNotifier.setQuickFilters(uhdOnly: v)),
+            onToggleHdr: (v) =>
+                unawaited(prefsNotifier.setQuickFilters(hdrOnly: v)),
+            onToggleHideWatched: (v) =>
+                unawaited(prefsNotifier.setQuickFilters(hideWatched: v)),
+            onToggleFavorites: (v) =>
+                unawaited(prefsNotifier.setQuickFilters(favoritesOnly: v)),
+            onSelectGenre: (g) => setState(() => _selectedGenre = g),
+            onSelectYearRange: (y) => setState(() => _yearRange = y),
+            onClearFilters: _clearFilters,
+            onSelectSortField: (s) => unawaited(prefsNotifier.setSortField(s)),
+            onToggleSortDirection: () =>
+                unawaited(prefsNotifier.toggleSortDirection()),
+            onToggleViewMode: () => unawaited(
+              prefsNotifier.setViewMode(
+                prefs.viewMode == LibraryViewMode.grid
+                    ? LibraryViewMode.list
+                    : LibraryViewMode.grid,
+              ),
+            ),
+            onSelectDensity: (next) =>
+                ref.read(libraryGridDensityProvider.notifier).set(next),
           ),
         ),
         Expanded(
