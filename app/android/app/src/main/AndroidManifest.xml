@@ -12,6 +12,8 @@
         android:label="fira_player"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher"
+        android:roundIcon="@mipmap/ic_launcher_round"
+        android:banner="@drawable/tv_banner"
         android:usesCleartextTraffic="true"
         android:largeHeap="true"
         android:enableOnBackInvokedCallback="true">
