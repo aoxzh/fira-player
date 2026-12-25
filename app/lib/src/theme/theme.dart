@@ -23,6 +23,8 @@ ThemeData firaDarkTheme({bool oled = false}) {
       ? FiraColors.dark.copyWith(
           surfaceVariant: FiraPalette.oledSurfaceVariant,
           surfaceElevated: FiraPalette.oledSurfaceElevated,
+          hairlineBorder: FiraPalette.oledHairlineBorder,
+          glassSpecularTop: FiraPalette.oledGlassSpecularTop,
         )
       : FiraColors.dark;
   return _buildTheme(
@@ -34,6 +36,7 @@ ThemeData firaDarkTheme({bool oled = false}) {
     onBackground: FiraPalette.darkOnBackground,
     onSurface: FiraPalette.darkOnSurface,
     colors: colors,
+    isOled: oled,
   );
 }
 
@@ -58,7 +61,23 @@ ThemeData _buildTheme({
   required Color onBackground,
   required Color onSurface,
   required FiraColors colors,
+  bool isOled = false,
 }) {
+  final isDark = brightness == Brightness.dark;
+  final snackBg = isOled
+      ? const Color(0xF5121218)
+      : isDark
+      ? const Color(0xF21B1B24)
+      : const Color(0xFAFFFFFF);
+  final snackBorder = isDark
+      ? Colors.white.withValues(alpha: isOled ? 0.16 : 0.12)
+      : colors.hairlineBorder;
+  final tooltipBg = isOled
+      ? const Color(0xF514141C)
+      : isDark
+      ? const Color(0xF51D1D26)
+      : const Color(0xF81B1917);
+  final tooltipFg = isDark ? onSurface : const Color(0xFFFAF8F5);
   final scheme = ColorScheme(
     brightness: brightness,
     primary: colors.accent,
@@ -189,22 +208,122 @@ ThemeData _buildTheme({
     dialogTheme: DialogThemeData(
       backgroundColor: colors.surfaceElevated,
       surfaceTintColor: Colors.transparent,
+      elevation: isDark ? 12 : 8,
+      shadowColor: colors.glassShadow,
+      titleTextStyle: cinemaText.titleLarge?.copyWith(color: onSurface),
+      contentTextStyle: cinemaText.bodyMedium?.copyWith(
+        color: colors.onSurfaceVariant,
+        height: 1.45,
+      ),
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(FiraRadius.card),
         side: BorderSide(color: colors.hairlineBorder, width: 1),
       ),
     ),
+    popupMenuTheme: PopupMenuThemeData(
+      color: colors.surfaceElevated,
+      surfaceTintColor: Colors.transparent,
+      elevation: isDark ? 10 : 6,
+      shadowColor: colors.glassShadow,
+      menuPadding: const EdgeInsets.symmetric(vertical: 6),
+      textStyle: cinemaText.bodyMedium?.copyWith(color: onSurface),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(FiraRadius.md),
+        side: BorderSide(color: colors.hairlineBorder, width: 1),
+      ),
+    ),
+    snackBarTheme: SnackBarThemeData(
+      behavior: SnackBarBehavior.floating,
+      elevation: isDark ? 8 : 5,
+      backgroundColor: snackBg,
+      contentTextStyle: cinemaText.bodyMedium?.copyWith(
+        color: onSurface,
+        fontWeight: FontWeight.w500,
+      ),
+      actionTextColor: colors.accent,
+      closeIconColor: colors.onSurfaceVariant,
+      insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(FiraRadius.md),
+        side: BorderSide(color: snackBorder, width: 1),
+      ),
+    ),
+    tooltipTheme: TooltipThemeData(
+      waitDuration: const Duration(milliseconds: 300),
+      showDuration: const Duration(milliseconds: 2200),
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+      margin: const EdgeInsets.symmetric(horizontal: 12),
+      preferBelow: true,
+      textStyle: cinemaText.labelSmall?.copyWith(
+        color: tooltipFg,
+        fontSize: 11.5,
+        fontWeight: FontWeight.w500,
+        letterSpacing: 0.1,
+      ),
+      decoration: BoxDecoration(
+        color: tooltipBg,
+        borderRadius: BorderRadius.circular(FiraRadius.control),
+        border: Border.all(
+          color: isDark
+              ? Colors.white.withValues(alpha: 0.14)
+              : Colors.white.withValues(alpha: 0.12),
+          width: 0.75,
+        ),
+        boxShadow: [
+          BoxShadow(
+            color: colors.glassShadow.withValues(alpha: isDark ? 0.40 : 0.22),
+            blurRadius: 12,
+            offset: const Offset(0, 4),
+          ),
+        ],
+      ),
+    ),
     chipTheme: ChipThemeData(
       backgroundColor: colors.surfaceVariant,
-      selectedColor: colors.accent.withValues(alpha: 0.16),
-      side: BorderSide(color: colors.hairlineBorder, width: 0.75),
+      selectedColor: isDark
+          ? colors.accent.withValues(alpha: 0.18)
+          : colors.accentSoft,
+      checkmarkColor: colors.accent,
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+      labelPadding: const EdgeInsets.symmetric(horizontal: 4),
+      labelStyle: cinemaText.labelMedium?.copyWith(
+        color: onSurface,
+        fontWeight: FontWeight.w500,
+      ),
+      secondaryLabelStyle: cinemaText.labelMedium?.copyWith(
+        color: colors.accent,
+        fontWeight: FontWeight.w600,
+      ),
+      side: WidgetStateBorderSide.resolveWith((states) {
+        if (states.contains(WidgetState.selected)) {
+          return BorderSide(
+            color: colors.accent.withValues(alpha: isDark ? 0.55 : 0.45),
+            width: 1,
+          );
+        }
+        return BorderSide(color: colors.hairlineBorder, width: 0.85);
+      }),
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(FiraRadius.control),
       ),
     ),
     inputDecorationTheme: InputDecorationTheme(
       filled: true,
-      fillColor: colors.surfaceVariant,
+      isDense: true,
+      fillColor: isDark
+          ? colors.surfaceVariant
+          : Color.alphaBlend(
+              colors.surfaceVariant.withValues(alpha: 0.72),
+              colors.surfaceElevated,
+            ),
+      hoverColor: colors.surfaceVariant.withValues(alpha: isDark ? 0.85 : 0.9),
+      contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+      hintStyle: cinemaText.bodyMedium?.copyWith(
+        color: colors.onSurfaceVariant.withValues(alpha: 0.82),
+      ),
+      labelStyle: cinemaText.bodyMedium?.copyWith(
+        color: colors.onSurfaceVariant,
+      ),
       border: OutlineInputBorder(
         borderRadius: BorderRadius.circular(FiraRadius.control),
         borderSide: BorderSide(color: colors.hairlineBorder),
@@ -215,7 +334,15 @@ ThemeData _buildTheme({
       ),
       focusedBorder: OutlineInputBorder(
         borderRadius: BorderRadius.circular(FiraRadius.control),
-        borderSide: BorderSide(color: colors.accent, width: 1.25),
+        borderSide: BorderSide(color: colors.accent, width: 1.5),
+      ),
+      errorBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(FiraRadius.control),
+        borderSide: BorderSide(color: colors.danger, width: 1),
+      ),
+      focusedErrorBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(FiraRadius.control),
+        borderSide: BorderSide(color: colors.danger, width: 1.5),
       ),
     ),
   );

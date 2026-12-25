@@ -250,6 +250,7 @@ abstract final class FiraPalette {
   static const Color lightOnSurface = Color(0xFF141418);
   static const Color lightOnSurfaceVariant = Color(0xFF63636B);
   static const Color lightOutline = Color(0x1F141418);
+  static const Color lightHairlineBorder = Color(0x1C201B16);
   static const Color lightAccent = Color(0xFFD94E0A);
   static const Color lightAccentSoft = Color(0xFFFFEFE5);
   static const Color lightFlameGold = Color(0xFFA36200);
@@ -258,10 +259,10 @@ abstract final class FiraPalette {
   static const Color lightWarning = Color(0xFFB4690E);
   static const Color lightDanger = Color(0xFFC41E3A);
   static const Color lightScrim = Color(0x66000000);
-  static const Color lightGlassSpecularTop = Color(0x80FFFFFF);
-  static const Color lightGlassSpecularBottom = Color(0x1EFFFFFF);
-  static const Color lightGlassSheen = Color(0x28FFFFFF);
-  static const Color lightGlassShadow = Color(0x1A141418);
+  static const Color lightGlassSpecularTop = Color(0xCCFFFFFF);
+  static const Color lightGlassSpecularBottom = Color(0x28241E18);
+  static const Color lightGlassSheen = Color(0x40FFFFFF);
+  static const Color lightGlassShadow = Color(0x1F1C1814);
 
   // Dark（2026 影院黑曜石：#07070A / #101015 / #14141A / #181820）
   static const Color darkBackground = Color(0xFF07070A);
@@ -297,6 +298,8 @@ abstract final class FiraPalette {
   static const Color oledSurface = Color(0xFF08080B);
   static const Color oledSurfaceVariant = Color(0xFF121217);
   static const Color oledSurfaceElevated = Color(0xFF0D0D12);
+  static const Color oledHairlineBorder = Color(0x1CFFFFFF);
+  static const Color oledGlassSpecularTop = Color(0x2EFFFFFF);
 }
 
 /// 语义扩展色板（通过 `context.firaColors` 访问）。
@@ -366,7 +369,7 @@ class FiraColors extends ThemeExtension<FiraColors> {
     scrim: FiraPalette.lightScrim,
     cinemaWhiteButton: FiraPalette.lightOnBackground,
     cinemaWhiteInk: Colors.white,
-    hairlineBorder: FiraPalette.lightOutline,
+    hairlineBorder: FiraPalette.lightHairlineBorder,
     glassSurface: FiraPalette.lightSurfaceVariant,
     onSurface: FiraPalette.lightOnSurface,
     glassSpecularTop: FiraPalette.lightGlassSpecularTop,

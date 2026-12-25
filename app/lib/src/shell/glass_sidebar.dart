@@ -505,8 +505,15 @@ class _MediumRailTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+    final isOled = isDark && theme.scaffoldBackgroundColor == Colors.black;
     final colors = context.firaColors;
     final dur = FiraMotion.resolveDuration(context, FiraDurations.fast);
+    final activeBg = Color.alphaBlend(
+      colors.accent.withValues(alpha: isDark ? 0.16 : 0.12),
+      isDark ? colors.surfaceVariant : Colors.white,
+    );
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 2),
       child: Tooltip(
@@ -526,14 +533,27 @@ class _MediumRailTile extends StatelessWidget {
                 width: double.infinity,
                 padding: const EdgeInsets.symmetric(vertical: 7, horizontal: 2),
                 decoration: BoxDecoration(
-                  color: selected ? colors.accentSoft : Colors.transparent,
+                  color: selected ? activeBg : Colors.transparent,
                   borderRadius: BorderRadius.circular(borderRadius),
                   border: Border.all(
                     color: selected
-                        ? colors.accent.withValues(alpha: 0.28)
+                        ? colors.accent.withValues(
+                            alpha: isOled ? 0.44 : (isDark ? 0.34 : 0.30),
+                          )
                         : Colors.transparent,
-                    width: 0.75,
+                    width: 0.85,
                   ),
+                  boxShadow: selected
+                      ? [
+                          BoxShadow(
+                            color: (isDark ? colors.accent : colors.glassShadow)
+                                .withValues(alpha: isDark ? 0.14 : 0.08),
+                            blurRadius: 10,
+                            spreadRadius: -2,
+                            offset: isDark ? Offset.zero : const Offset(0, 2),
+                          ),
+                        ]
+                      : null,
                 ),
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
@@ -602,6 +622,9 @@ class _GlassSidebarItemState extends State<_GlassSidebarItem> {
 
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+    final isOled = isDark && theme.scaffoldBackgroundColor == Colors.black;
     final colors = context.firaColors;
     final dur = FiraMotion.resolveDuration(context, FiraDurations.fast);
     final selected = widget.selected;
@@ -610,16 +633,23 @@ class _GlassSidebarItemState extends State<_GlassSidebarItem> {
     final radius = BorderRadius.circular(widget.borderRadius);
 
     final fg = selected
-        ? Theme.of(context).colorScheme.onSurface
+        ? theme.colorScheme.onSurface
         : (_hovered
-              ? Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.92)
+              ? theme.colorScheme.onSurface.withValues(alpha: 0.92)
               : colors.onSurfaceVariant);
 
+    final activeBase = Color.alphaBlend(
+      colors.accent.withValues(alpha: isOled ? 0.16 : (isDark ? 0.13 : 0.10)),
+      isDark ? colors.surfaceVariant : Colors.white,
+    );
     final bg = selected
-        ? colors.surfaceVariant.withValues(alpha: 0.9)
+        ? activeBase
         : (_hovered
-              ? colors.surfaceVariant.withValues(alpha: 0.5)
+              ? colors.surfaceVariant.withValues(alpha: isDark ? 0.52 : 0.65)
               : Colors.transparent);
+    final activeBorder = colors.accent.withValues(
+      alpha: isOled ? 0.44 : (isDark ? 0.34 : 0.30),
+    );
 
     final content = MouseRegion(
       onEnter: (_) => setState(() => _hovered = true),
@@ -644,15 +674,39 @@ class _GlassSidebarItemState extends State<_GlassSidebarItem> {
               ),
               decoration: BoxDecoration(
                 color: bg,
+                gradient: selected
+                    ? LinearGradient(
+                        begin: Alignment.topCenter,
+                        end: Alignment.bottomCenter,
+                        colors: [
+                          Color.alphaBlend(
+                            Colors.white.withValues(alpha: isDark ? 0.06 : 0.5),
+                            activeBase,
+                          ),
+                          activeBase,
+                        ],
+                      )
+                    : null,
                 borderRadius: radius,
                 border: Border.all(
                   color: selected
-                      ? colors.hairlineBorder
+                      ? activeBorder
                       : (_hovered
-                            ? colors.hairlineBorder.withValues(alpha: 0.6)
+                            ? colors.hairlineBorder.withValues(alpha: 0.7)
                             : Colors.transparent),
-                  width: 0.75,
+                  width: selected ? 0.9 : 0.75,
                 ),
+                boxShadow: selected
+                    ? [
+                        BoxShadow(
+                          color: (isDark ? colors.accent : colors.glassShadow)
+                              .withValues(alpha: isDark ? 0.14 : 0.08),
+                          blurRadius: isDark ? 12 : 8,
+                          spreadRadius: isDark ? -3 : -1,
+                          offset: isDark ? Offset.zero : const Offset(0, 2),
+                        ),
+                      ]
+                    : null,
               ),
               child: Stack(
                 alignment: Alignment.center,
@@ -768,6 +822,7 @@ class _SidebarUtilityIcon extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     final colors = context.firaColors;
     return Tooltip(
       message: tooltip,
@@ -780,8 +835,14 @@ class _SidebarUtilityIcon extends StatelessWidget {
           onPressed: onTap,
           style: selected
               ? IconButton.styleFrom(
-                  backgroundColor: colors.surfaceVariant,
-                  side: BorderSide(color: colors.hairlineBorder, width: 0.75),
+                  backgroundColor: Color.alphaBlend(
+                    colors.accent.withValues(alpha: isDark ? 0.15 : 0.10),
+                    isDark ? colors.surfaceVariant : Colors.white,
+                  ),
+                  side: BorderSide(
+                    color: colors.accent.withValues(alpha: isDark ? 0.38 : 0.30),
+                    width: 0.85,
+                  ),
                 )
               : null,
           icon: Icon(

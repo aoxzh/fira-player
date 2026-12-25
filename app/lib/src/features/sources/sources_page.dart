@@ -293,32 +293,20 @@ class _SourcesPageState extends ConsumerState<SourcesPage> {
     }
   }
 
-  Widget _buildHeader(BuildContext context, AppLocalizations l10n) {
-    final colors = context.firaColors;
-    return FiraPageHeader(
-      title: l10n.sourcesTitle,
-      actions: [
-        if (_autoEnriching)
-          Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              const SizedBox(
-                width: 14,
-                height: 14,
-                child: CircularProgressIndicator(strokeWidth: 2),
-              ),
-              const SizedBox(width: FiraSpacing.xs),
-              Text(
-                l10n.sourcesAutoEnrichingLabel,
-                style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                  color: colors.onSurfaceVariant,
-                ),
-              ),
-            ],
-          ),
-      ],
-    );
-  }
+  Widget _buildHeader(BuildContext context, AppLocalizations l10n) => FiraPageHeader(
+    title: l10n.sourcesTitle,
+    actions: [
+      if (_autoEnriching)
+        Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2)),
+            const SizedBox(width: FiraSpacing.xs),
+            Text(l10n.sourcesAutoEnrichingLabel, style: Theme.of(context).textTheme.bodySmall?.copyWith(color: context.firaColors.onSurfaceVariant)),
+          ],
+        ),
+    ],
+  );
 
   Widget _buildCoreUnavailableBanner(BuildContext context, AppLocalizations l10n, String err) {
     final colors = context.firaColors;
@@ -336,20 +324,9 @@ class _SourcesPageState extends ConsumerState<SourcesPage> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(
-                  l10n.sourcesCoreUnavailableTitle,
-                  style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                    color: colors.danger,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
+                Text(l10n.sourcesCoreUnavailableTitle, style: Theme.of(context).textTheme.titleSmall?.copyWith(color: colors.danger, fontWeight: FontWeight.w600)),
                 const SizedBox(height: 2),
-                Text(
-                  err,
-                  maxLines: 3,
-                  overflow: TextOverflow.ellipsis,
-                  style: Theme.of(context).textTheme.bodySmall?.copyWith(color: colors.onSurfaceVariant),
-                ),
+                Text(err, maxLines: 3, overflow: TextOverflow.ellipsis, style: Theme.of(context).textTheme.bodySmall?.copyWith(color: colors.onSurfaceVariant)),
               ],
             ),
           ),
@@ -752,32 +729,62 @@ class _SourceItemCard extends StatelessWidget {
 
   static String _formatLastScanned(int? rawTs, AppLocalizations l10n) {
     if (rawTs == null || rawTs <= 0) return l10n.sourcesNeverScanned;
-    final ms = rawTs < 100000000000 ? rawTs * 1000 : rawTs;
-    final dt = DateTime.fromMillisecondsSinceEpoch(ms);
+    final dt = DateTime.fromMillisecondsSinceEpoch(
+      rawTs < 100000000000 ? rawTs * 1000 : rawTs,
+    );
     String two(int n) => n.toString().padLeft(2, '0');
     return l10n.sourcesLastScanned(
       '${dt.year}-${two(dt.month)}-${two(dt.day)} ${two(dt.hour)}:${two(dt.minute)}',
     );
   }
 
+  Widget _actionIcon({
+    Key? key,
+    required String tooltip,
+    required VoidCallback? onPressed,
+    required Widget icon,
+  }) => IconButton(
+    key: key,
+    tooltip: tooltip,
+    padding: const EdgeInsets.all(5),
+    constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+    onPressed: onPressed,
+    icon: icon,
+  );
+
   @override
   Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final isZh = Localizations.localeOf(context).languageCode.startsWith('zh');
     final colors = context.firaColors;
     final isServer = isMediaServerKind(src.kind);
     final isDirect = src.scanMode == 'direct';
-    final hasError = src.lastScanError != null && src.lastScanError!.trim().isNotEmpty;
+    final hasError =
+        src.lastScanError != null && src.lastScanError!.trim().isNotEmpty;
     final rootDisplay = src.rootPath.length > 24
         ? '/…${src.rootPath.substring(src.rootPath.length - 20)}'
         : '/${src.rootPath}';
-    final iconData = src.kind == 'local'
-        ? Icons.folder_rounded
-        : isServer
-        ? Icons.video_library_rounded
-        : Icons.cloud_queue_rounded;
-    final iconColor = hasError ? colors.danger : colors.onSurfaceVariant;
+    final (protoLabel, protoIcon, protoColor) = resolveFiraProtocolVisual(
+      src.kind,
+      colors,
+      isDark,
+    );
+    final badgeTint = hasError ? colors.danger : protoColor;
     final scanModes = isServer
         ? const ['direct', 'all', 'selected', 'on_demand']
         : const ['all', 'selected', 'on_demand'];
+    final (statusLabel, statusTone, statusIcon) = scanning
+        ? (l10n.sourcesScanningBadge, FiraMetaTagTone.accent, Icons.sync_rounded)
+        : hasError
+        ? (isZh ? '扫描异常' : 'Error', FiraMetaTagTone.danger, Icons.error_outline_rounded)
+        : isDirect
+        ? (isZh ? '直连就绪' : 'Direct', FiraMetaTagTone.success, Icons.bolt_rounded)
+        : (src.lastScannedAt != null && src.lastScannedAt! > 0)
+        ? (isZh ? '已就绪' : 'Ready', FiraMetaTagTone.success, Icons.check_circle_outline_rounded)
+        : (isZh ? '待扫描' : 'Pending', FiraMetaTagTone.neutral, Icons.schedule_rounded);
+    final endpointCount = src.addresses.length > 1
+        ? (isZh ? '${src.addresses.length} 线路' : '${src.addresses.length} endpoints')
+        : null;
 
     return FiraSurfaceCard(
       margin: const EdgeInsets.only(bottom: FiraSpacing.md),
@@ -789,9 +796,18 @@ class _SourceItemCard extends StatelessWidget {
           Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Padding(
-                padding: const EdgeInsets.only(top: 2),
-                child: Icon(iconData, size: 22, color: iconColor),
+              Container(
+                width: 34,
+                height: 34,
+                decoration: BoxDecoration(
+                  color: badgeTint.withValues(alpha: isDark ? 0.14 : 0.10),
+                  borderRadius: BorderRadius.circular(FiraRadius.control),
+                  border: Border.all(
+                    color: badgeTint.withValues(alpha: isDark ? 0.30 : 0.25),
+                    width: 0.75,
+                  ),
+                ),
+                child: Icon(protoIcon, size: 18, color: badgeTint),
               ),
               const SizedBox(width: FiraSpacing.md),
               Expanded(
@@ -807,9 +823,20 @@ class _SourceItemCard extends StatelessWidget {
                           src.name,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
-                          style: Theme.of(context).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w600),
+                          style: Theme.of(context).textTheme.titleSmall
+                              ?.copyWith(fontWeight: FontWeight.w600),
                         ),
-                        FiraMetaTag(label: src.kind.toUpperCase()),
+                        FiraProtocolBadge(
+                          key: Key('source_protocol_badge_${src.id}'),
+                          label: protoLabel,
+                          color: protoColor,
+                        ),
+                        FiraMetaTag(
+                          key: Key('source_status_pill_${src.id}'),
+                          label: statusLabel,
+                          icon: statusIcon,
+                          tone: statusTone,
+                        ),
                         PopupMenuButton<String>(
                           key: Key('source_scan_mode_${src.id}'),
                           tooltip: l10n.sourcesChangeScanModeTooltip,
@@ -821,33 +848,17 @@ class _SourceItemCard extends StatelessWidget {
                                 child: Row(
                                   mainAxisSize: MainAxisSize.min,
                                   children: [
-                                    Icon(
-                                      src.scanMode == mode
-                                          ? Icons.radio_button_checked_rounded
-                                          : Icons.radio_button_off_rounded,
-                                      size: 16,
-                                      color: src.scanMode == mode
-                                          ? colors.accent
-                                          : colors.onSurfaceVariant,
-                                    ),
+                                    Icon(src.scanMode == mode ? Icons.radio_button_checked_rounded : Icons.radio_button_off_rounded, size: 16, color: src.scanMode == mode ? colors.accent : colors.onSurfaceVariant),
                                     const SizedBox(width: 8),
                                     Text(sourceScanModeLabel(mode, l10n)),
                                   ],
                                 ),
                               ),
                           ],
-                          child: FiraMetaTag(
-                            label: sourceScanModeLabel(src.scanMode, l10n),
-                            icon: isDirect ? Icons.bolt_rounded : null,
-                          ),
+                          child: FiraMetaTag(label: sourceScanModeLabel(src.scanMode, l10n), icon: isDirect ? Icons.bolt_rounded : null),
                         ),
-                        if (src.rootPath.isNotEmpty)
-                          FiraMetaTag(label: rootDisplay),
-                        if (scanning)
-                          FiraMetaTag(
-                            label: l10n.sourcesScanningBadge,
-                            tone: FiraMetaTagTone.accent,
-                          ),
+                        if (src.rootPath.isNotEmpty) FiraMetaTag(label: rootDisplay),
+                        if (endpointCount != null) FiraMetaTag(label: endpointCount),
                       ],
                     ),
                     const SizedBox(height: 4),
@@ -855,7 +866,8 @@ class _SourceItemCard extends StatelessWidget {
                       src.addresses.join(' · '),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: Theme.of(context).textTheme.bodySmall?.copyWith(color: colors.onSurfaceVariant),
+                      style: Theme.of(context).textTheme.bodySmall
+                          ?.copyWith(color: colors.onSurfaceVariant),
                     ),
                     const SizedBox(height: 2),
                     Text(
@@ -865,7 +877,8 @@ class _SourceItemCard extends StatelessWidget {
                       key: Key('source_last_scanned_${src.id}'),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: Theme.of(context).textTheme.labelSmall?.copyWith(color: colors.onSurfaceVariant),
+                      style: Theme.of(context).textTheme.labelSmall
+                          ?.copyWith(color: colors.onSurfaceVariant),
                     ),
                     if (hasError)
                       Padding(
@@ -874,7 +887,8 @@ class _SourceItemCard extends StatelessWidget {
                           l10n.sourcesLastScanError(src.lastScanError!.trim()),
                           maxLines: 2,
                           overflow: TextOverflow.ellipsis,
-                          style: Theme.of(context).textTheme.bodySmall?.copyWith(color: colors.danger),
+                          style: Theme.of(context).textTheme.bodySmall
+                              ?.copyWith(color: colors.danger),
                         ),
                       ),
                   ],
@@ -884,7 +898,7 @@ class _SourceItemCard extends StatelessWidget {
           ),
           const SizedBox(height: FiraSpacing.sm),
           Divider(height: 1, color: colors.hairlineBorder),
-          const SizedBox(height: FiraSpacing.xs + 2),
+          const SizedBox(height: FiraSpacing.xs),
           SizedBox(
             width: double.infinity,
             child: Wrap(
@@ -899,10 +913,10 @@ class _SourceItemCard extends StatelessWidget {
                     style: FilledButton.styleFrom(
                       visualDensity: VisualDensity.compact,
                       tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
                     ),
                     onPressed: deleting ? null : onBrowseDirect,
-                    icon: const Icon(Icons.bolt_rounded, size: 16),
+                    icon: const Icon(Icons.bolt_rounded, size: 15),
                     label: Text(l10n.sourcesBrowseDirectBtn),
                   )
                 else
@@ -910,58 +924,46 @@ class _SourceItemCard extends StatelessWidget {
                     style: TextButton.styleFrom(
                       visualDensity: VisualDensity.compact,
                       tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
                     ),
                     onPressed: deleting ? null : onBrowse,
-                    icon: const Icon(Icons.folder_open_outlined, size: 16),
+                    icon: const Icon(Icons.folder_open_outlined, size: 15),
                     label: Text(l10n.sourcesActionBrowsePlay),
                   ),
                 Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     if (supportsSourceSpeedTest(src.kind))
-                      IconButton(
+                      _actionIcon(
                         key: Key('source_speed_test_${src.id}'),
                         tooltip: l10n.sourcesSpeedTest,
-                        padding: const EdgeInsets.all(6),
-                        constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
                         onPressed: deleting ? null : onSpeedTest,
-                        icon: const Icon(Icons.speed_rounded, size: 19),
+                        icon: const Icon(Icons.speed_rounded, size: 18),
                       ),
                     if (src.kind != 'local')
-                      IconButton(
+                      _actionIcon(
                         tooltip: l10n.sourcesActionEdit,
-                        padding: const EdgeInsets.all(6),
-                        constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
                         onPressed: deleting ? null : onEdit,
-                        icon: const Icon(Icons.edit_outlined, size: 19),
+                        icon: const Icon(Icons.edit_outlined, size: 18),
                       ),
-                    IconButton(
+                    _actionIcon(
                       tooltip: l10n.actionScan,
-                      padding: const EdgeInsets.all(6),
-                      constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
                       onPressed: (scanning || deleting) ? null : onScan,
                       icon: scanning
-                          ? const SizedBox(width: 15, height: 15, child: CircularProgressIndicator(strokeWidth: 2))
-                          : const Icon(Icons.refresh_rounded, size: 19),
+                          ? const SizedBox(
+                              width: 14,
+                              height: 14,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            )
+                          : const Icon(Icons.refresh_rounded, size: 18),
                     ),
-                    IconButton(
+                    _actionIcon(
                       key: Key('source_delete_${src.id}'),
                       tooltip: l10n.sourcesActionDelete,
-                      padding: const EdgeInsets.all(6),
-                      constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
                       onPressed: deleting ? null : () => unawaited(onDelete()),
                       icon: deleting
-                          ? SizedBox(
-                              key: Key('source_deleting_indicator_${src.id}'),
-                              width: 15,
-                              height: 15,
-                              child: CircularProgressIndicator(
-                                strokeWidth: 2,
-                                color: colors.danger,
-                              ),
-                            )
-                          : Icon(Icons.delete_outline_rounded, size: 19, color: colors.danger),
+                          ? SizedBox(key: Key('source_deleting_indicator_${src.id}'), width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2, color: colors.danger))
+                          : Icon(Icons.delete_outline_rounded, size: 18, color: colors.danger),
                     ),
                   ],
                 ),

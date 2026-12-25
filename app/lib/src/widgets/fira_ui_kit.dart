@@ -198,6 +198,7 @@ class FiraSurfaceCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     final colors = context.firaColors;
     final radius = BorderRadius.circular(FiraRadius.card);
     final baseBg = backgroundColor ?? colors.surfaceElevated;
@@ -205,15 +206,33 @@ class FiraSurfaceCard extends StatelessWidget {
         ? Color.alphaBlend(colors.danger.withValues(alpha: 0.06), baseBg)
         : baseBg;
     final borderColor = isError
-        ? colors.danger.withValues(alpha: 0.45)
+        ? colors.danger.withValues(alpha: 0.48)
         : selected
-        ? colors.accent.withValues(alpha: 0.65)
+        ? colors.accent.withValues(alpha: isDark ? 0.65 : 0.55)
         : colors.hairlineBorder;
+    // Warm Ivory Light Mode lifts white cards gently off #FAF8F5 with a
+    // whisper-soft warm shadow; Dark/OLED stays flat and crisp.
+    final lightShadows = isDark
+        ? null
+        : [
+            BoxShadow(
+              color: colors.glassShadow.withValues(alpha: 0.065),
+              blurRadius: 12,
+              spreadRadius: -2,
+              offset: const Offset(0, 3),
+            ),
+            BoxShadow(
+              color: colors.glassShadow.withValues(alpha: 0.035),
+              blurRadius: 3,
+              offset: const Offset(0, 1),
+            ),
+          ];
 
     Widget card;
     if (onTap != null) {
       card = Material(
         color: resolvedBg,
+        elevation: 0,
         shape: RoundedRectangleBorder(
           borderRadius: radius,
           side: BorderSide(color: borderColor, width: 1),
@@ -225,6 +244,15 @@ class FiraSurfaceCard extends StatelessWidget {
           child: Padding(padding: padding, child: child),
         ),
       );
+      if (lightShadows != null) {
+        card = DecoratedBox(
+          decoration: BoxDecoration(
+            borderRadius: radius,
+            boxShadow: lightShadows,
+          ),
+          child: card,
+        );
+      }
     } else {
       card = Container(
         padding: padding,
@@ -232,6 +260,7 @@ class FiraSurfaceCard extends StatelessWidget {
           color: resolvedBg,
           borderRadius: radius,
           border: Border.all(color: borderColor, width: 1),
+          boxShadow: lightShadows,
         ),
         child: child,
       );
@@ -241,6 +270,67 @@ class FiraSurfaceCard extends StatelessWidget {
       card = Padding(padding: margin!, child: card);
     }
     return card;
+  }
+}
+
+/// Protocol display metadata (label, icon, refined accent color) for media source cards.
+(String, IconData, Color) resolveFiraProtocolVisual(
+  String rawKind,
+  FiraColors colors,
+  bool isDark,
+) => switch (rawKind.trim().toLowerCase()) {
+  'local' => ('Local', Icons.folder_rounded, colors.success),
+  'smb' => ('SMB', Icons.storage_rounded, colors.cinemaCyan),
+  'webdav' => ('WebDAV', Icons.cloud_queue_rounded, colors.accent),
+  'nfs' => ('NFS', Icons.dns_rounded, colors.flameGold),
+  'sftp' => ('SFTP', Icons.lock_outline_rounded, colors.cinemaCyan),
+  'jellyfin' => (
+    'Jellyfin',
+    Icons.video_library_rounded,
+    isDark ? const Color(0xFFAA7BFF) : const Color(0xFF6B3FD6),
+  ),
+  'emby' => ('Emby', Icons.video_library_rounded, colors.success),
+  'plex' => ('Plex', Icons.video_library_rounded, colors.flameGold),
+  'openlist' || 'alist' => ('OpenList', Icons.cloud_done_outlined, colors.accent),
+  'dlna' || 'upnp' => ('DLNA', Icons.connected_tv_rounded, colors.cinemaCyan),
+  _ => (rawKind.toUpperCase(), Icons.cloud_queue_rounded, colors.onSurfaceVariant),
+};
+
+/// Compact protocol accent pill (`Local`, `SMB`, `WebDAV`, `Jellyfin`, etc.).
+class FiraProtocolBadge extends StatelessWidget {
+  const FiraProtocolBadge({
+    super.key,
+    required this.label,
+    required this.color,
+  });
+
+  final String label;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2.5),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: isDark ? 0.14 : 0.10),
+        borderRadius: BorderRadius.circular(FiraRadius.tag),
+        border: Border.all(
+          color: color.withValues(alpha: isDark ? 0.34 : 0.28),
+          width: 0.75,
+        ),
+      ),
+      child: Text(
+        label,
+        style: TextStyle(
+          fontSize: 10.5,
+          height: 1.15,
+          fontWeight: FontWeight.w700,
+          letterSpacing: 0.35,
+          color: color,
+        ),
+      ),
+    );
   }
 }
 
@@ -270,11 +360,16 @@ class FiraMetaTag extends StatelessWidget {
 
     final (Color bg, Color border, Color fg) = switch (tone) {
       FiraMetaTagTone.neutral => (
-        colors.surfaceVariant,
+        isDark
+            ? colors.surfaceVariant
+            : Color.alphaBlend(
+                colors.surfaceVariant.withValues(alpha: 0.85),
+                colors.surfaceElevated,
+              ),
         colors.hairlineBorder,
         isDark
-            ? colors.onSurface.withValues(alpha: 0.88)
-            : colors.onSurfaceVariant,
+            ? colors.onSurface.withValues(alpha: 0.90)
+            : colors.onSurface.withValues(alpha: 0.82),
       ),
       FiraMetaTagTone.accent => (
         colors.accent.withValues(alpha: alphaBg),
@@ -298,10 +393,10 @@ class FiraMetaTag extends StatelessWidget {
       maxLines: 1,
       overflow: TextOverflow.ellipsis,
       style: TextStyle(
-        fontSize: 11,
+        fontSize: 10.5,
         height: 1.15,
-        fontWeight: FontWeight.w600,
-        letterSpacing: 0.3,
+        fontWeight: FontWeight.w700,
+        letterSpacing: 0.45,
         color: fg,
         fontFeatures: const [FontFeature.tabularFigures()],
       ),
@@ -312,7 +407,7 @@ class FiraMetaTag extends StatelessWidget {
       decoration: BoxDecoration(
         color: bg,
         borderRadius: BorderRadius.circular(FiraRadius.tag),
-        border: Border.all(color: border, width: 0.75),
+        border: Border.all(color: border, width: isDark ? 0.75 : 0.9),
       ),
       child: icon == null
           ? labelWidget
@@ -320,7 +415,7 @@ class FiraMetaTag extends StatelessWidget {
               mainAxisSize: MainAxisSize.min,
               children: [
                 Icon(icon, size: 11.5, color: fg),
-                const SizedBox(width: 4),
+                const SizedBox(width: 3.5),
                 Flexible(child: labelWidget),
               ],
             ),

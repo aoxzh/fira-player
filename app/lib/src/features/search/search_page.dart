@@ -70,7 +70,7 @@ List<String> recordRecentSearchQuery(List<String> existing, String query) {
   ].take(kMaxRecentSearchQueries).toList(growable: false);
 }
 
-enum _SearchKindFilter { all, movie, series, uhdHdr }
+enum _SearchKindFilter { all, movie, series, people, uhdHdr }
 
 class SearchPage extends ConsumerStatefulWidget {
   const SearchPage({
@@ -286,12 +286,70 @@ class _SearchPageState extends ConsumerState<SearchPage> {
       _SearchKindFilter.all => _results,
       _SearchKindFilter.movie => _movieResults,
       _SearchKindFilter.series => _seriesResults,
+      _SearchKindFilter.people => const [],
       _SearchKindFilter.uhdHdr =>
         _results
             .where((m) => m.resolutionBadge == '4K' || m.hdrBadge != null)
             .toList(growable: false),
     };
   }
+
+  Widget _buildPeopleWrap(
+    BuildContext context,
+    AppLocalizations l10n,
+    FiraColors colors,
+    TextTheme textTheme,
+  ) => Wrap(
+    spacing: FiraSpacing.sm,
+    runSpacing: FiraSpacing.sm,
+    children: [
+      for (final person in _matchedPeople)
+        InkWell(
+          key: Key('search_person_${person.id}'),
+          onTap: () => _openPerson(person),
+          borderRadius: BorderRadius.circular(FiraRadius.pill),
+          child: Container(
+            padding: const EdgeInsets.fromLTRB(
+              FiraSpacing.xs + 2,
+              FiraSpacing.xs + 2,
+              FiraSpacing.md,
+              FiraSpacing.xs + 2,
+            ),
+            decoration: BoxDecoration(
+              color: colors.surfaceElevated,
+              borderRadius: BorderRadius.circular(FiraRadius.pill),
+              border: Border.all(color: colors.hairlineBorder),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                _SearchPersonAvatar(person: person),
+                const SizedBox(width: FiraSpacing.sm),
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      person.name,
+                      style: textTheme.bodySmall?.copyWith(
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    if (person.credits.isNotEmpty)
+                      Text(
+                        l10n.searchPersonCreditsCount(person.credits.length),
+                        style: textTheme.labelSmall?.copyWith(
+                          color: colors.onSurfaceVariant,
+                        ),
+                      ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
+    ],
+  );
 
   Future<void> _openDetail(FiraMediaItem item) async {
     final q = _controller.text.trim();
@@ -479,59 +537,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
           SliverPadding(
             padding: EdgeInsets.fromLTRB(gutter, 0, gutter, FiraSpacing.lg),
             sliver: SliverToBoxAdapter(
-              child: Wrap(
-                spacing: FiraSpacing.sm,
-                runSpacing: FiraSpacing.sm,
-                children: [
-                  for (final person in _matchedPeople)
-                    InkWell(
-                      key: Key('search_person_${person.id}'),
-                      onTap: () => _openPerson(person),
-                      borderRadius: BorderRadius.circular(FiraRadius.pill),
-                      child: Container(
-                        padding: const EdgeInsets.fromLTRB(
-                          FiraSpacing.xs + 2,
-                          FiraSpacing.xs + 2,
-                          FiraSpacing.md,
-                          FiraSpacing.xs + 2,
-                        ),
-                        decoration: BoxDecoration(
-                          color: colors.surfaceElevated,
-                          borderRadius: BorderRadius.circular(FiraRadius.pill),
-                          border: Border.all(color: colors.hairlineBorder),
-                        ),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            _SearchPersonAvatar(person: person),
-                            const SizedBox(width: FiraSpacing.sm),
-                            Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Text(
-                                  person.name,
-                                  style: textTheme.bodySmall?.copyWith(
-                                    fontWeight: FontWeight.w700,
-                                  ),
-                                ),
-                                if (person.credits.isNotEmpty)
-                                  Text(
-                                    l10n.searchPersonCreditsCount(
-                                      person.credits.length,
-                                    ),
-                                    style: textTheme.labelSmall?.copyWith(
-                                      color: colors.onSurfaceVariant,
-                                    ),
-                                  ),
-                              ],
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                ],
-              ),
+              child: _buildPeopleWrap(context, l10n, colors, textTheme),
             ),
           ),
         ],
@@ -666,6 +672,28 @@ class _SearchPageState extends ConsumerState<SearchPage> {
         maxCrossAxisExtent: maxGridExtent,
         bottomClearance: bottomClearance,
       );
+    } else if (_filter == _SearchKindFilter.people) {
+      body = _matchedPeople.isEmpty
+          ? FiraEmptyState(
+              key: const ValueKey('search_no_results_people'),
+              pose: FiraMascotPose.thinking,
+              title: l10n.searchNoResults,
+            )
+          : SingleChildScrollView(
+              key: ValueKey('search_people_only_${_matchedPeople.length}'),
+              padding: EdgeInsets.fromLTRB(
+                gutter,
+                FiraSpacing.sm,
+                gutter,
+                bottomClearance,
+              ),
+              child: _buildPeopleWrap(
+                context,
+                l10n,
+                colors,
+                Theme.of(context).textTheme,
+              ),
+            );
     } else if (filtered.isEmpty) {
       body = FiraEmptyState(
         key: ValueKey('search_no_results_${_filter.name}'),
@@ -690,6 +718,17 @@ class _SearchPageState extends ConsumerState<SearchPage> {
 
     final totalCount =
         _results.length + _matchedCollections.length + _matchedPeople.length;
+    final activeFilteredCount = switch (_filter) {
+      _SearchKindFilter.all => totalCount,
+      _SearchKindFilter.people => _matchedPeople.length,
+      _ => filtered.length,
+    };
+    final isZh = Localizations.localeOf(context).languageCode.startsWith('zh');
+    final resultSummaryLabel = _filter == _SearchKindFilter.all
+        ? (isZh ? '共找到 $totalCount 条结果' : '$totalCount results')
+        : (isZh
+              ? '显示 $activeFilteredCount / $totalCount 条'
+              : 'Showing $activeFilteredCount of $totalCount');
     final constrainSearchBar = !adaptive.isCompact;
 
     return Column(
@@ -800,26 +839,44 @@ class _SearchPageState extends ConsumerState<SearchPage> {
                     alignment: constrainSearchBar
                         ? Alignment.center
                         : Alignment.centerLeft,
-                    child: SingleChildScrollView(
-                      scrollDirection: Axis.horizontal,
-                      child: Row(
-                        children: [
-                          for (final (idx, spec) in [
-                            ('search_chip_all', l10n.searchAllCount(totalCount), _SearchKindFilter.all),
-                            ('search_chip_movie', l10n.libraryMovies, _SearchKindFilter.movie),
-                            ('search_chip_series', l10n.personFilterSeries, _SearchKindFilter.series),
-                            ('search_chip_uhd', '4K / HDR', _SearchKindFilter.uhdHdr),
-                          ].indexed) ...[
-                            if (idx > 0) const SizedBox(width: FiraSpacing.sm),
-                            _SearchFilterChip(
-                              key: Key(spec.$1),
-                              label: spec.$2,
-                              selected: _filter == spec.$3,
-                              onTap: () => setState(() => _filter = spec.$3),
-                            ),
-                          ],
-                        ],
-                      ),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: constrainSearchBar
+                          ? CrossAxisAlignment.center
+                          : CrossAxisAlignment.start,
+                      children: [
+                        SingleChildScrollView(
+                          scrollDirection: Axis.horizontal,
+                          child: Row(
+                            children: [
+                              for (final (idx, spec) in [
+                                ('search_chip_all', l10n.searchAllCount(totalCount), _SearchKindFilter.all),
+                                ('search_chip_movie', _movieResults.isEmpty ? l10n.libraryMovies : '${l10n.libraryMovies} (${_movieResults.length})', _SearchKindFilter.movie),
+                                ('search_chip_series', _seriesResults.isEmpty ? l10n.personFilterSeries : '${l10n.personFilterSeries} (${_seriesResults.length})', _SearchKindFilter.series),
+                                ('search_chip_people', _matchedPeople.isEmpty ? l10n.personTitle : '${l10n.personTitle} (${_matchedPeople.length})', _SearchKindFilter.people),
+                                ('search_chip_uhd', '4K / HDR', _SearchKindFilter.uhdHdr),
+                              ].indexed) ...[
+                                if (idx > 0) const SizedBox(width: FiraSpacing.sm),
+                                _SearchFilterChip(
+                                  key: Key(spec.$1),
+                                  label: spec.$2,
+                                  selected: _filter == spec.$3,
+                                  onTap: () => setState(() => _filter = spec.$3),
+                                ),
+                              ],
+                            ],
+                          ),
+                        ),
+                        const SizedBox(height: FiraSpacing.xs + 2),
+                        Text(
+                          resultSummaryLabel,
+                          key: const Key('search_result_summary'),
+                          style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                            color: colors.onSurfaceVariant,
+                            fontFeatures: const [FontFeature.tabularFigures()],
+                          ),
+                        ),
+                      ],
                     ),
                   ),
                 )
@@ -844,14 +901,11 @@ class _SearchPersonAvatar extends StatelessWidget {
   final FiraPersonDetail person;
 
   String _initials(String name) {
-    final trimmed = name.trim();
-    if (trimmed.isEmpty) return '?';
-    final parts = trimmed.split(RegExp(r'\s+'));
-    if (parts.length >= 2) {
-      return '${parts.first[0]}${parts.last[0]}'.toUpperCase();
-    }
-    return (trimmed.length >= 2 ? trimmed.substring(0, 2) : trimmed)
-        .toUpperCase();
+    final t = name.trim();
+    if (t.isEmpty) return '?';
+    final parts = t.split(RegExp(r'\s+'));
+    if (parts.length >= 2) return '${parts.first[0]}${parts.last[0]}'.toUpperCase();
+    return (t.length >= 2 ? t.substring(0, 2) : t).toUpperCase();
   }
 
   @override
@@ -869,31 +923,13 @@ class _SearchPersonAvatar extends StatelessWidget {
         ),
       ),
     );
-    if (path.startsWith('http://') || path.startsWith('https://')) {
-      return ClipOval(
-        child: Image.network(
-          path,
-          width: 32,
-          height: 32,
-          fit: BoxFit.cover,
-          cacheWidth: 96,
-          errorBuilder: (_, _, _) => fallback(),
-        ),
-      );
-    }
-    if (path.isNotEmpty) {
-      return ClipOval(
-        child: Image.file(
-          File(path),
-          width: 32,
-          height: 32,
-          fit: BoxFit.cover,
-          cacheWidth: 96,
-          errorBuilder: (_, _, _) => fallback(),
-        ),
-      );
-    }
-    return fallback();
+    if (path.isEmpty) return fallback();
+    final isNet = path.startsWith('http://') || path.startsWith('https://');
+    return ClipOval(
+      child: isNet
+          ? Image.network(path, width: 32, height: 32, fit: BoxFit.cover, cacheWidth: 96, errorBuilder: (_, _, _) => fallback())
+          : Image.file(File(path), width: 32, height: 32, fit: BoxFit.cover, cacheWidth: 96, errorBuilder: (_, _, _) => fallback()),
+    );
   }
 }
 

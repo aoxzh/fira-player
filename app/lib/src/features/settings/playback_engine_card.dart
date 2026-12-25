@@ -10,6 +10,51 @@ import '../../l10n/generated/app_localizations.dart';
 import '../../theme/theme.dart';
 import '../player/player_engine.dart';
 import 'settings_card_primitives.dart';
+import 'settings_search_index.dart';
+
+/// 判断当前播放引擎是否处于“最高硬件画质”默认基准配置。
+bool isAtMaxHardwareQuality(PlayerEngineSettings s) =>
+    s.hwdecMode == FiraHwdecMode.auto &&
+    s.renderProfile == FiraRenderProfile.cinema &&
+    s.hdrToneMapping == FiraHdrToneMapping.bt2446a &&
+    s.hdrBrightnessPreset == FiraHdrBrightnessPreset.bright &&
+    s.bufferSizeMb >= 256 &&
+    s.enableLibass &&
+    s.deband &&
+    s.autoFrameRateMatching;
+
+/// 构造当前画质引擎的精简摘要片段（如 `Cinema · HW Auto · BT.2446A · 256 MiB · AFR`）。
+List<String> formatPlaybackQualitySummaryParts(
+  PlayerEngineSettings s,
+  AppLocalizations l10n,
+) {
+  final profile = switch (s.renderProfile) {
+    FiraRenderProfile.cinema => 'Cinema',
+    FiraRenderProfile.balanced => 'Balanced',
+    FiraRenderProfile.smooth => 'Smooth',
+  };
+  final hwdec = switch (s.hwdecMode) {
+    FiraHwdecMode.auto => 'HW Auto',
+    FiraHwdecMode.gpuCopy => 'HW Copy',
+    FiraHwdecMode.gpuDirect => 'HW Direct',
+    FiraHwdecMode.software => 'SW Decode',
+  };
+  final hdr = switch (s.hdrToneMapping) {
+    FiraHdrToneMapping.bt2446a => 'BT.2446a',
+    FiraHdrToneMapping.spline => 'Spline',
+    FiraHdrToneMapping.hable => 'Hable',
+    FiraHdrToneMapping.reinhard => 'Reinhard',
+    FiraHdrToneMapping.mobius => 'Mobius',
+    FiraHdrToneMapping.passthrough => 'HDR Pass',
+  };
+  return [
+    profile,
+    hwdec,
+    hdr,
+    '${s.bufferSizeMb} MiB',
+    if (s.autoFrameRateMatching) 'AFR',
+  ];
+}
 
 /// 播放引擎与画质设置卡片（持久化至 SQLite `setting` 表，实时生效）。
 class PlaybackEngineSettingsCard extends ConsumerStatefulWidget {
@@ -46,6 +91,15 @@ class _PlaybackEngineSettingsCardState
       _lastSyncedConf = settings.customMpvConf;
     }
 
+    final isZh = isChineseLanguageCode(
+      Localizations.localeOf(context).languageCode,
+    );
+    final atMaxQuality = isAtMaxHardwareQuality(settings);
+    final summaryText = formatPlaybackQualitySummaryParts(
+      settings,
+      l10n,
+    ).join(' · ');
+
     return SettingsCardSurface(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -55,6 +109,114 @@ class _PlaybackEngineSettingsCardState
             tint: colors.cinemaCyan,
             title: l10n.engineCardTitle,
             subtitle: l10n.engineCardSubtitle,
+            trailing: FiraMetaTag(
+              label: atMaxQuality
+                  ? (isZh ? '最高画质' : 'MAX QUALITY')
+                  : (isZh ? '自定义' : 'CUSTOM'),
+              tone: atMaxQuality
+                  ? FiraMetaTagTone.success
+                  : FiraMetaTagTone.accent,
+            ),
+          ),
+          const SizedBox(height: FiraSpacing.md),
+
+          // Active Quality Summary Strip + 1-tap Restore Max Hardware Quality
+          Container(
+            key: const Key('playback_engine_quality_summary'),
+            width: double.infinity,
+            padding: const EdgeInsets.symmetric(
+              horizontal: FiraSpacing.md,
+              vertical: FiraSpacing.sm + 2,
+            ),
+            decoration: BoxDecoration(
+              color: colors.surfaceVariant.withValues(
+                alpha: Theme.of(context).brightness == Brightness.dark
+                    ? 0.65
+                    : 0.72,
+              ),
+              borderRadius: BorderRadius.circular(FiraRadius.control),
+              border: Border.all(
+                color: atMaxQuality
+                    ? colors.success.withValues(alpha: 0.30)
+                    : colors.accent.withValues(alpha: 0.35),
+                width: 0.85,
+              ),
+            ),
+            child: Wrap(
+              spacing: FiraSpacing.sm,
+              runSpacing: FiraSpacing.sm,
+              alignment: WrapAlignment.spaceBetween,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      atMaxQuality
+                          ? Icons.verified_rounded
+                          : Icons.tune_rounded,
+                      size: 16,
+                      color: atMaxQuality ? colors.success : colors.accent,
+                    ),
+                    const SizedBox(width: FiraSpacing.xs + 2),
+                    Flexible(
+                      child: Text(
+                        summaryText,
+                        style: Theme.of(context).textTheme.labelMedium
+                            ?.copyWith(
+                              fontWeight: FontWeight.w600,
+                              letterSpacing: 0.15,
+                              fontFeatures: const [
+                                FontFeature.tabularFigures(),
+                              ],
+                            ),
+                      ),
+                    ),
+                  ],
+                ),
+                if (!atMaxQuality)
+                  FilledButton.tonalIcon(
+                    key: const Key('playback_engine_restore_max_btn'),
+                    style: FilledButton.styleFrom(
+                      visualDensity: VisualDensity.compact,
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 6,
+                      ),
+                    ),
+                    onPressed: () {
+                      notifier.update(
+                        settings.copyWith(
+                          hwdecMode: FiraHwdecMode.auto,
+                          renderProfile: FiraRenderProfile.cinema,
+                          hdrToneMapping: FiraHdrToneMapping.bt2446a,
+                          hdrBrightnessPreset: FiraHdrBrightnessPreset.bright,
+                          bufferSizeMb: 256,
+                          enableLibass: true,
+                          deband: true,
+                          autoFrameRateMatching: true,
+                        ),
+                      );
+                      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+                        SnackBar(
+                          content: Text(
+                            isZh
+                                ? '已恢复最高硬件画质默认配置'
+                                : 'Restored Max Hardware Quality defaults',
+                          ),
+                        ),
+                      );
+                    },
+                    icon: const Icon(Icons.auto_awesome_rounded, size: 15),
+                    label: Text(
+                      isZh
+                          ? '恢复最高硬件画质'
+                          : 'Restore Max Hardware Quality',
+                    ),
+                  ),
+              ],
+            ),
           ),
           const SizedBox(height: FiraSpacing.md),
 

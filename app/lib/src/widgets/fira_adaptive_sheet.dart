@@ -298,10 +298,14 @@ class _FiraGlassBottomSheetFrame extends StatelessWidget {
               const SizedBox(height: FiraSpacing.sm + 2),
               Center(
                 child: Container(
-                  width: 36,
+                  width: 38,
                   height: 4,
                   decoration: BoxDecoration(
-                    color: colors.onSurfaceVariant.withValues(alpha: 0.35),
+                    color: colors.onSurfaceVariant.withValues(
+                      alpha: Theme.of(context).brightness == Brightness.dark
+                          ? 0.36
+                          : 0.28,
+                    ),
                     borderRadius: BorderRadius.circular(FiraRadius.pill),
                   ),
                 ),

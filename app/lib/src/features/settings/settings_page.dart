@@ -22,6 +22,7 @@ import 'media_integrations_card.dart';
 import 'playback_engine_card.dart';
 import 'scrobbler_settings_card.dart';
 import 'settings_card_primitives.dart';
+import 'settings_search_index.dart';
 import 'sync_settings_card.dart';
 import 'tv_external_player_card.dart';
 
@@ -36,11 +37,28 @@ class SettingsPage extends ConsumerStatefulWidget {
 
 class _SettingsPageState extends ConsumerState<SettingsPage> {
   _SettingsCategory _selectedCategory = _SettingsCategory.appearance;
+  final TextEditingController _searchCtrl = TextEditingController();
+  String _searchQuery = '';
   final Map<_SettingsCategory, GlobalKey> _sectionKeys = {
     for (final c in _SettingsCategory.values) c: GlobalKey(),
   };
 
+  @override
+  void dispose() {
+    _searchCtrl.dispose();
+    super.dispose();
+  }
+
+  void _clearSearch() {
+    _searchCtrl.clear();
+    setState(() => _searchQuery = '');
+  }
+
   void _jumpTo(_SettingsCategory category) {
+    if (_searchQuery.isNotEmpty) {
+      _searchCtrl.clear();
+      _searchQuery = '';
+    }
     setState(() => _selectedCategory = category);
     final ctx = _sectionKeys[category]?.currentContext;
     if (ctx != null) {
@@ -174,6 +192,126 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
       ),
     ];
 
+    final langCode = Localizations.localeOf(context).languageCode;
+    final query = _searchQuery.trim();
+    final isFiltering = query.isNotEmpty;
+
+    bool showSection(SettingsFilterSection sec, [String extraTitle = '']) =>
+        matchesSettingsFilter(
+          section: sec,
+          query: query,
+          extraTitle: extraTitle,
+        );
+
+    final showAppearance = showSection(
+      SettingsFilterSection.appearance,
+      '${l10n.settingsAppearance} ${l10n.settingsThemeOled} ${l10n.settingsLanguage}',
+    );
+    final showTvExternal = showSection(SettingsFilterSection.tvExternal);
+    final showMetadata = showSection(
+      SettingsFilterSection.metadata,
+      '${l10n.settingsMetadataTitle} ${l10n.healthTitle} ${l10n.pluginsTitle}',
+    );
+    final showIntegrations = showSection(SettingsFilterSection.integrations);
+    final showSync = showSection(
+      SettingsFilterSection.sync,
+      l10n.settingsCatSync,
+    );
+    final showScrobbler = showSection(SettingsFilterSection.scrobbler);
+    final showConnect = showSection(SettingsFilterSection.connect);
+    final showDlna = showSection(SettingsFilterSection.dlna);
+    final showPlaybackEngine = showSection(
+      SettingsFilterSection.playbackEngine,
+      '${l10n.engineCardTitle} ${l10n.settingsCatPlayback}',
+    );
+    final showBluray = showSection(SettingsFilterSection.bluray);
+    final showDesktopTray =
+        isDesktopTraySupported &&
+        showSection(SettingsFilterSection.desktopTray);
+    final showEngineInfo = showSection(
+      SettingsFilterSection.engineInfo,
+      l10n.settingsEngine,
+    );
+    final showAbout = showSection(
+      SettingsFilterSection.about,
+      '${l10n.settingsAboutSectionHeading} ${l10n.settingsCatAbout}',
+    );
+
+    final visibleSectionCount = [
+      showAppearance,
+      showTvExternal,
+      showMetadata,
+      showIntegrations,
+      showSync,
+      showScrobbler,
+      showConnect,
+      showDlna,
+      showPlaybackEngine,
+      showBluray,
+      showDesktopTray,
+      showEngineInfo,
+      showAbout,
+    ].where((v) => v).length;
+
+    final showSyncGroup = showSync || showScrobbler || showConnect || showDlna;
+    final showPlaybackGroup =
+        showPlaybackEngine || showBluray || showDesktopTray || showEngineInfo;
+
+    Widget buildQuickSearchBar() => Padding(
+      padding: const EdgeInsets.only(bottom: FiraSpacing.lg),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          TextField(
+            key: const Key('settings_quick_search_field'),
+            controller: _searchCtrl,
+            onChanged: (v) => setState(() => _searchQuery = v),
+            decoration: InputDecoration(
+              hintText: settingsQuickSearchHint(langCode),
+              prefixIcon: Icon(
+                Icons.search_rounded,
+                size: 19,
+                color: isFiltering ? colors.accent : colors.onSurfaceVariant,
+              ),
+              suffixIcon: isFiltering
+                  ? IconButton(
+                      key: const Key('settings_quick_search_clear_btn'),
+                      tooltip: settingsQuickSearchResetLabel(langCode),
+                      onPressed: _clearSearch,
+                      icon: const Icon(Icons.close_rounded, size: 18),
+                    )
+                  : null,
+            ),
+          ),
+          if (isFiltering) ...[
+            const SizedBox(height: FiraSpacing.xs + 2),
+            Row(
+              children: [
+                FiraMetaTag(
+                  label: settingsQuickSearchCountLabel(
+                    langCode,
+                    visibleSectionCount,
+                  ),
+                  tone: visibleSectionCount > 0
+                      ? FiraMetaTagTone.accent
+                      : FiraMetaTagTone.neutral,
+                ),
+                const Spacer(),
+                TextButton(
+                  onPressed: _clearSearch,
+                  style: TextButton.styleFrom(
+                    visualDensity: VisualDensity.compact,
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  ),
+                  child: Text(settingsQuickSearchResetLabel(langCode)),
+                ),
+              ],
+            ),
+          ],
+        ],
+      ),
+    );
+
     Widget buildDetailScroll({required bool twoPane}) => SingleChildScrollView(
       padding: EdgeInsets.fromLTRB(
         twoPane ? FiraSpacing.lg : gutter,
@@ -192,6 +330,9 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
               if (!twoPane) ...[
                 FiraPageHeader(title: l10n.settingsTitle),
                 const SizedBox(height: FiraSpacing.md),
+              ],
+              buildQuickSearchBar(),
+              if (!twoPane && !isFiltering) ...[
                 SingleChildScrollView(
                   scrollDirection: Axis.horizontal,
                   child: Row(
@@ -211,278 +352,362 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                 const SizedBox(height: FiraSpacing.lg),
               ],
 
-              // 1. Appearance, Language & TV Mode
-              _SettingsSectionBlock(
-                key: _sectionKeys[_SettingsCategory.appearance],
-                title: l10n.settingsAppearance,
-                icon: Icons.palette_outlined,
-                highlighted:
-                    twoPane &&
-                    _selectedCategory == _SettingsCategory.appearance,
-                child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  SegmentedButton<ThemeMode>(
-                    segments: [
-                      ButtonSegment(
-                        value: ThemeMode.dark,
-                        label: Text(l10n.settingsThemeDark),
-                      ),
-                      ButtonSegment(
-                        value: ThemeMode.light,
-                        label: Text(l10n.settingsThemeLight),
-                      ),
-                      ButtonSegment(
-                        value: ThemeMode.system,
-                        label: Text(l10n.settingsThemeSystem),
-                      ),
-                    ],
-                    selected: {themeMode},
-                    onSelectionChanged: (set) =>
-                        ref.read(themeModeProvider.notifier).set(set.first),
+              if (isFiltering && visibleSectionCount == 0)
+                FiraSurfaceCard(
+                  key: const Key('settings_quick_search_empty'),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: FiraSpacing.xl,
+                    vertical: FiraSpacing.xl + 4,
                   ),
-                  const SizedBox(height: FiraSpacing.sm),
-                  SwitchListTile(
-                    contentPadding: EdgeInsets.zero,
-                    title: Text(l10n.settingsThemeOled),
-                    value: oled,
-                    onChanged: (v) =>
-                        ref.read(oledBlackProvider.notifier).set(v),
-                  ),
-                  Divider(height: FiraSpacing.lg, color: colors.hairlineBorder),
-                  SettingsSubLabel(l10n.settingsLanguage),
-                  Wrap(
-                    spacing: FiraSpacing.sm,
-                    runSpacing: FiraSpacing.sm,
-                    children: [
-                      for (final entry in const [
-                        (Locale('zh'), '简体中文'),
-                        (kTraditionalChineseLocale, '繁體中文'),
-                        (Locale('en'), 'English'),
-                        (Locale('ja'), '日本語'),
-                      ])
-                        ChoiceChip(
-                          label: Text(entry.$2),
-                          selected:
-                              locale.languageCode == entry.$1.languageCode &&
-                              (locale.scriptCode == entry.$1.scriptCode ||
-                                  (entry.$1.scriptCode == 'Hant' &&
-                                      locale.countryCode == 'TW')),
-                          onSelected: (_) =>
-                              ref.read(localeProvider.notifier).set(entry.$1),
-                        ),
-                    ],
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(height: FiraSpacing.md),
-            const TvAndExternalPlayerSettingsCard(),
-            const SizedBox(height: FiraSpacing.xl),
-
-            // 2. Library & Sources (Metadata, Plugins, Integrations)
-            _SettingsSectionBlock(
-              key: _sectionKeys[_SettingsCategory.library],
-              title: l10n.settingsMetadataTitle,
-              icon: Icons.auto_fix_high_rounded,
-              highlighted:
-                  twoPane && _selectedCategory == _SettingsCategory.library,
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    l10n.settingsMetadataDesc,
-                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                      color: colors.onSurfaceVariant,
-                      height: 1.45,
-                    ),
-                  ),
-                  const SizedBox(height: FiraSpacing.sm),
-                  SwitchListTile(
-                    contentPadding: EdgeInsets.zero,
-                    title: Text(l10n.settingsAutoEnrichToggle),
-                    value: autoEnrich,
-                    onChanged: (v) =>
-                        ref.read(autoEnrichAfterScanProvider.notifier).set(v),
-                  ),
-                  SwitchListTile(
-                    contentPadding: EdgeInsets.zero,
-                    title: Text(l10n.settingsSharedScanIndexToggle),
-                    value: ref.watch(sharedScanIndexProvider),
-                    onChanged: (v) =>
-                        ref.read(sharedScanIndexProvider.notifier).set(v),
-                  ),
-                  const SizedBox(height: FiraSpacing.sm),
-                  Wrap(
-                    spacing: FiraSpacing.sm,
-                    runSpacing: FiraSpacing.sm,
-                    children: [
-                      OutlinedButton.icon(
-                        onPressed: () => _promptSecretDialog(
-                          context,
-                          title: l10n.settingsTmdbDialogTitle,
-                          hint: 'v3 API Key / v4 Bearer Token',
-                          hasExisting: enrichStatus.hasTmdbKey,
-                          onSave: (s) => core.setTmdbApiKey(s),
-                        ),
-                        icon: Icon(
-                          enrichStatus.hasTmdbKey
-                              ? Icons.verified_user_rounded
-                              : Icons.key_rounded,
-                          size: 17,
-                        ),
-                        label: Text(
-                          enrichStatus.hasTmdbKey
-                              ? l10n.settingsTmdbConfigured
-                              : l10n.settingsTmdbKeyBtn,
-                        ),
-                      ),
-                      OutlinedButton.icon(
-                        onPressed: () => _promptSecretDialog(
-                          context,
-                          title: l10n.settingsBangumiDialogTitle,
-                          hint: 'Access Token',
-                          hasExisting: enrichStatus.hasBangumiToken,
-                          onSave: (s) => core.setBangumiToken(s),
-                        ),
-                        icon: const Icon(Icons.vpn_key_outlined, size: 17),
-                        label: Text(
-                          enrichStatus.hasBangumiToken
-                              ? l10n.settingsBangumiConfigured
-                              : l10n.settingsBangumiTokenBtn,
-                        ),
-                      ),
-                      FilledButton.tonalIcon(
-                        onPressed: () => showEnrichReviewSheet(context),
-                        icon: const Icon(Icons.fact_check_outlined, size: 17),
-                        label: Text(l10n.settingsReviewQueueBtn(pendingCount)),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: FiraSpacing.lg),
-                  SettingsGroupContainer(
-                    children: [
-                      SettingsInteractiveRow(
-                        key: const Key('settings_library_health_tile'),
-                        icon: Icons.health_and_safety_outlined,
-                        title: l10n.healthTitle,
-                        subtitle: l10n.settingsLibraryHealthSubtitle,
-                        onTap: () => Navigator.of(context).push(
-                          MaterialPageRoute<void>(
-                            builder: (_) => const LibraryHealthPage(),
-                          ),
-                        ),
-                      ),
-                      SettingsInteractiveRow(
-                        icon: Icons.extension_rounded,
-                        title: l10n.pluginsTitle,
-                        subtitle: l10n.pluginsNote,
-                        onTap: () => Navigator.of(context).push(
-                          MaterialPageRoute<void>(
-                            builder: (_) => const PluginsPage(),
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(height: FiraSpacing.md),
-            const MediaIntegrationsCard(),
-            const SizedBox(height: FiraSpacing.xl),
-
-            // 3. Sync, Scrobbler, Connect & DLNA
-            KeyedSubtree(
-              key: _sectionKeys[_SettingsCategory.sync],
-              child: const Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  SyncSettingsCard(),
-                  SizedBox(height: FiraSpacing.md),
-                  ScrobblerSettingsCard(),
-                  SizedBox(height: FiraSpacing.md),
-                  ConnectSettingsCard(),
-                  SizedBox(height: FiraSpacing.md),
-                  DlnaReceiverCard(),
-                ],
-              ),
-            ),
-            const SizedBox(height: FiraSpacing.xl),
-
-            // 4. Playback & Engine
-            KeyedSubtree(
-              key: _sectionKeys[_SettingsCategory.playback],
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  const PlaybackEngineSettingsCard(),
-                  const SizedBox(height: FiraSpacing.md),
-                  const BlurayMenuSettingsCard(),
-                  if (isDesktopTraySupported) ...[
-                    const SizedBox(height: FiraSpacing.md),
-                    const DesktopProductivityCard(),
-                  ],
-                  const SizedBox(height: FiraSpacing.md),
-                  SettingsCardSurface(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: FiraSpacing.lg,
-                      vertical: FiraSpacing.md,
-                    ),
-                    child: Row(
+                  child: Center(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
                       children: [
-                        SettingsIconBadge(
-                          icon: Icons.memory_rounded,
-                          tint: colors.onSurfaceVariant,
+                        Icon(
+                          Icons.manage_search_rounded,
                           size: 34,
-                          iconSize: 17,
+                          color: colors.onSurfaceVariant,
                         ),
-                        const SizedBox(width: FiraSpacing.md),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                l10n.settingsEngine,
-                                style: Theme.of(context).textTheme.titleSmall
-                                    ?.copyWith(fontWeight: FontWeight.w700),
-                              ),
-                              const SizedBox(height: 2),
-                              Text(
-                                l10n.settingsEngineNote,
-                                style: Theme.of(context).textTheme.bodySmall
-                                    ?.copyWith(color: colors.onSurfaceVariant),
-                              ),
-                            ],
-                          ),
+                        const SizedBox(height: FiraSpacing.sm),
+                        Text(
+                          settingsQuickSearchEmptyTitle(langCode, query),
+                          textAlign: TextAlign.center,
+                          style: Theme.of(context).textTheme.titleSmall
+                              ?.copyWith(fontWeight: FontWeight.w600),
+                        ),
+                        const SizedBox(height: FiraSpacing.xs),
+                        Text(
+                          settingsQuickSearchEmptyBody(langCode),
+                          textAlign: TextAlign.center,
+                          style: Theme.of(context).textTheme.bodySmall
+                              ?.copyWith(color: colors.onSurfaceVariant),
+                        ),
+                        const SizedBox(height: FiraSpacing.md),
+                        OutlinedButton.icon(
+                          onPressed: _clearSearch,
+                          icon: const Icon(Icons.close_rounded, size: 16),
+                          label: Text(settingsQuickSearchResetLabel(langCode)),
                         ),
                       ],
                     ),
                   ),
-                ],
-              ),
-            ),
-            const SizedBox(height: FiraSpacing.xl),
+                ),
 
-            // 5. Updates & About (Redesigned Cinema Showcase)
-            KeyedSubtree(
-              key: _sectionKeys[_SettingsCategory.about],
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  _SettingsGroupHeading(
-                    icon: Icons.info_outline_rounded,
-                    title: l10n.settingsAboutSectionHeading,
-                    highlighted:
-                        twoPane && _selectedCategory == _SettingsCategory.about,
+              // 1. Appearance, Language & TV Mode
+              if (showAppearance) ...[
+                _SettingsSectionBlock(
+                  key: _sectionKeys[_SettingsCategory.appearance],
+                  title: l10n.settingsAppearance,
+                  icon: Icons.palette_outlined,
+                  highlighted:
+                      twoPane &&
+                      _selectedCategory == _SettingsCategory.appearance,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      SegmentedButton<ThemeMode>(
+                        segments: [
+                          ButtonSegment(
+                            value: ThemeMode.dark,
+                            label: Text(l10n.settingsThemeDark),
+                          ),
+                          ButtonSegment(
+                            value: ThemeMode.light,
+                            label: Text(l10n.settingsThemeLight),
+                          ),
+                          ButtonSegment(
+                            value: ThemeMode.system,
+                            label: Text(l10n.settingsThemeSystem),
+                          ),
+                        ],
+                        selected: {themeMode},
+                        onSelectionChanged: (set) =>
+                            ref.read(themeModeProvider.notifier).set(set.first),
+                      ),
+                      const SizedBox(height: FiraSpacing.sm),
+                      SwitchListTile(
+                        contentPadding: EdgeInsets.zero,
+                        title: Text(l10n.settingsThemeOled),
+                        value: oled,
+                        onChanged: (v) =>
+                            ref.read(oledBlackProvider.notifier).set(v),
+                      ),
+                      Divider(
+                        height: FiraSpacing.lg,
+                        color: colors.hairlineBorder,
+                      ),
+                      SettingsSubLabel(l10n.settingsLanguage),
+                      Wrap(
+                        spacing: FiraSpacing.sm,
+                        runSpacing: FiraSpacing.sm,
+                        children: [
+                          for (final entry in const [
+                            (Locale('zh'), '简体中文'),
+                            (kTraditionalChineseLocale, '繁體中文'),
+                            (Locale('en'), 'English'),
+                            (Locale('ja'), '日本語'),
+                          ])
+                            ChoiceChip(
+                              label: Text(entry.$2),
+                              selected:
+                                  locale.languageCode == entry.$1.languageCode &&
+                                  (locale.scriptCode == entry.$1.scriptCode ||
+                                      (entry.$1.scriptCode == 'Hant' &&
+                                          locale.countryCode == 'TW')),
+                              onSelected: (_) => ref
+                                  .read(localeProvider.notifier)
+                                  .set(entry.$1),
+                            ),
+                        ],
+                      ),
+                    ],
                   ),
-                  const AboutSectionCard(),
-                ],
-              ),
-            ),
-          ],
+                ),
+                const SizedBox(height: FiraSpacing.md),
+              ],
+              if (showTvExternal) ...[
+                const TvAndExternalPlayerSettingsCard(),
+                const SizedBox(height: FiraSpacing.xl),
+              ],
+
+              // 2. Library & Sources (Metadata, Plugins, Integrations)
+              if (showMetadata) ...[
+                _SettingsSectionBlock(
+                  key: _sectionKeys[_SettingsCategory.library],
+                  title: l10n.settingsMetadataTitle,
+                  icon: Icons.auto_fix_high_rounded,
+                  highlighted:
+                      twoPane && _selectedCategory == _SettingsCategory.library,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        l10n.settingsMetadataDesc,
+                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                          color: colors.onSurfaceVariant,
+                          height: 1.45,
+                        ),
+                      ),
+                      const SizedBox(height: FiraSpacing.sm),
+                      SwitchListTile(
+                        contentPadding: EdgeInsets.zero,
+                        title: Text(l10n.settingsAutoEnrichToggle),
+                        value: autoEnrich,
+                        onChanged: (v) => ref
+                            .read(autoEnrichAfterScanProvider.notifier)
+                            .set(v),
+                      ),
+                      SwitchListTile(
+                        contentPadding: EdgeInsets.zero,
+                        title: Text(l10n.settingsSharedScanIndexToggle),
+                        value: ref.watch(sharedScanIndexProvider),
+                        onChanged: (v) =>
+                            ref.read(sharedScanIndexProvider.notifier).set(v),
+                      ),
+                      const SizedBox(height: FiraSpacing.sm),
+                      Wrap(
+                        spacing: FiraSpacing.sm,
+                        runSpacing: FiraSpacing.sm,
+                        children: [
+                          OutlinedButton.icon(
+                            onPressed: () => _promptSecretDialog(
+                              context,
+                              title: l10n.settingsTmdbDialogTitle,
+                              hint: 'v3 API Key / v4 Bearer Token',
+                              hasExisting: enrichStatus.hasTmdbKey,
+                              onSave: (s) => core.setTmdbApiKey(s),
+                            ),
+                            icon: Icon(
+                              enrichStatus.hasTmdbKey
+                                  ? Icons.verified_user_rounded
+                                  : Icons.key_rounded,
+                              size: 17,
+                            ),
+                            label: Text(
+                              enrichStatus.hasTmdbKey
+                                  ? l10n.settingsTmdbConfigured
+                                  : l10n.settingsTmdbKeyBtn,
+                            ),
+                          ),
+                          OutlinedButton.icon(
+                            onPressed: () => _promptSecretDialog(
+                              context,
+                              title: l10n.settingsBangumiDialogTitle,
+                              hint: 'Access Token',
+                              hasExisting: enrichStatus.hasBangumiToken,
+                              onSave: (s) => core.setBangumiToken(s),
+                            ),
+                            icon: const Icon(Icons.vpn_key_outlined, size: 17),
+                            label: Text(
+                              enrichStatus.hasBangumiToken
+                                  ? l10n.settingsBangumiConfigured
+                                  : l10n.settingsBangumiTokenBtn,
+                            ),
+                          ),
+                          FilledButton.tonalIcon(
+                            onPressed: () => showEnrichReviewSheet(context),
+                            icon: const Icon(
+                              Icons.fact_check_outlined,
+                              size: 17,
+                            ),
+                            label: Text(
+                              l10n.settingsReviewQueueBtn(pendingCount),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: FiraSpacing.lg),
+                      SettingsGroupContainer(
+                        children: [
+                          SettingsInteractiveRow(
+                            key: const Key('settings_library_health_tile'),
+                            icon: Icons.health_and_safety_outlined,
+                            title: l10n.healthTitle,
+                            subtitle: l10n.settingsLibraryHealthSubtitle,
+                            onTap: () => Navigator.of(context).push(
+                              MaterialPageRoute<void>(
+                                builder: (_) => const LibraryHealthPage(),
+                              ),
+                            ),
+                          ),
+                          SettingsInteractiveRow(
+                            icon: Icons.extension_rounded,
+                            title: l10n.pluginsTitle,
+                            subtitle: l10n.pluginsNote,
+                            onTap: () => Navigator.of(context).push(
+                              MaterialPageRoute<void>(
+                                builder: (_) => const PluginsPage(),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: FiraSpacing.md),
+              ],
+              if (showIntegrations) ...[
+                const MediaIntegrationsCard(),
+                const SizedBox(height: FiraSpacing.xl),
+              ],
+
+              // 3. Sync, Scrobbler, Connect & DLNA
+              if (showSyncGroup) ...[
+                KeyedSubtree(
+                  key: _sectionKeys[_SettingsCategory.sync],
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      if (showSync) ...[
+                        const SyncSettingsCard(),
+                        const SizedBox(height: FiraSpacing.md),
+                      ],
+                      if (showScrobbler) ...[
+                        const ScrobblerSettingsCard(),
+                        const SizedBox(height: FiraSpacing.md),
+                      ],
+                      if (showConnect) ...[
+                        const ConnectSettingsCard(),
+                        const SizedBox(height: FiraSpacing.md),
+                      ],
+                      if (showDlna) const DlnaReceiverCard(),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: FiraSpacing.xl),
+              ],
+
+              // 4. Playback & Engine
+              if (showPlaybackGroup) ...[
+                KeyedSubtree(
+                  key: _sectionKeys[_SettingsCategory.playback],
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      if (showPlaybackEngine) ...[
+                        const PlaybackEngineSettingsCard(),
+                        const SizedBox(height: FiraSpacing.md),
+                      ],
+                      if (showBluray) ...[
+                        const BlurayMenuSettingsCard(),
+                        const SizedBox(height: FiraSpacing.md),
+                      ],
+                      if (showDesktopTray) ...[
+                        const DesktopProductivityCard(),
+                        const SizedBox(height: FiraSpacing.md),
+                      ],
+                      if (showEngineInfo)
+                        SettingsCardSurface(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: FiraSpacing.lg,
+                            vertical: FiraSpacing.md,
+                          ),
+                          child: Row(
+                            children: [
+                              SettingsIconBadge(
+                                icon: Icons.memory_rounded,
+                                tint: colors.onSurfaceVariant,
+                                size: 34,
+                                iconSize: 17,
+                              ),
+                              const SizedBox(width: FiraSpacing.md),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      l10n.settingsEngine,
+                                      style: Theme.of(context)
+                                          .textTheme
+                                          .titleSmall
+                                          ?.copyWith(
+                                            fontWeight: FontWeight.w700,
+                                          ),
+                                    ),
+                                    const SizedBox(height: 2),
+                                    Text(
+                                      l10n.settingsEngineNote,
+                                      style: Theme.of(context)
+                                          .textTheme
+                                          .bodySmall
+                                          ?.copyWith(
+                                            color: colors.onSurfaceVariant,
+                                          ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: FiraSpacing.xl),
+              ],
+
+              // 5. Updates & About (Redesigned Cinema Showcase)
+              if (showAbout)
+                KeyedSubtree(
+                  key: _sectionKeys[_SettingsCategory.about],
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      _SettingsGroupHeading(
+                        icon: Icons.info_outline_rounded,
+                        title: l10n.settingsAboutSectionHeading,
+                        highlighted:
+                            twoPane &&
+                            _selectedCategory == _SettingsCategory.about,
+                      ),
+                      const AboutSectionCard(),
+                    ],
+                  ),
+                ),
+            ],
+          ),
         ),
-      ),
       ),
     );
 

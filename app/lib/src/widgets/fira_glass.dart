@@ -127,6 +127,16 @@ class FiraGlassSurface extends StatelessWidget {
     final baseColor = (tintColor ?? colors.surfaceElevated).withValues(
       alpha: effectiveOpacity,
     );
+    final lightBottomTint = tintColor == null
+        ? Color.alphaBlend(
+            FiraPalette.lightBackground.withValues(alpha: 0.42),
+            baseColor,
+          )
+        : baseColor;
+    final gradientTop = isDark
+        ? Color.alphaBlend(colors.glassSheen, baseColor)
+        : Color.alphaBlend(Colors.white.withValues(alpha: 0.55), baseColor);
+    final gradientBottom = isDark ? baseColor : lightBottomTint;
 
     Widget content = Container(
       padding: padding,
@@ -136,21 +146,25 @@ class FiraGlassSurface extends StatelessWidget {
         gradient: LinearGradient(
           begin: Alignment.topLeft,
           end: Alignment.bottomRight,
-          colors: [
-            Color.alphaBlend(colors.glassSheen, baseColor),
-            baseColor,
-          ],
+          colors: [gradientTop, gradientBottom],
         ),
         border: showSpecularRim
             ? null
-            : Border.all(color: colors.hairlineBorder, width: 0.75),
+            : Border.all(
+                color: colors.hairlineBorder,
+                width: isDark ? 0.75 : 0.9,
+              ),
       ),
       child: child,
     );
 
     if (showSpecularRim) {
       final rimTop = isDark
-          ? Colors.white.withValues(alpha: FiraGlassTokens.darkRimTopAlpha)
+          ? Colors.white.withValues(
+              alpha: isOled
+                  ? FiraGlassTokens.darkRimTopAlpha + 0.04
+                  : FiraGlassTokens.darkRimTopAlpha,
+            )
           : colors.glassSpecularTop;
       final rimBottom = isDark
           ? Colors.white.withValues(alpha: FiraGlassTokens.darkRimBottomAlpha)
@@ -161,7 +175,7 @@ class FiraGlassSurface extends StatelessWidget {
           topColor: rimTop,
           middleColor: colors.hairlineBorder,
           bottomColor: rimBottom,
-          strokeWidth: rimWidth,
+          strokeWidth: isDark ? rimWidth : (rimWidth < 1.0 ? 1.0 : rimWidth),
         ),
         child: content,
       );
@@ -189,18 +203,18 @@ class FiraGlassSurface extends StatelessWidget {
           boxShadow: [
             BoxShadow(
               color: colors.glassShadow.withValues(
-                alpha: isOled ? 0.36 : (isDark ? 0.28 : 0.10),
+                alpha: isOled ? 0.42 : (isDark ? 0.30 : 0.09),
               ),
-              blurRadius: tier.shadowBlur,
-              spreadRadius: -4,
-              offset: Offset(0, tier.shadowOffsetY),
+              blurRadius: isDark ? tier.shadowBlur : tier.shadowBlur * 0.9,
+              spreadRadius: isDark ? -4 : -3,
+              offset: Offset(0, isDark ? tier.shadowOffsetY : tier.shadowOffsetY * 0.75),
             ),
             BoxShadow(
               color: colors.glassShadow.withValues(
-                alpha: isDark ? 0.14 : 0.05,
+                alpha: isDark ? 0.16 : 0.055,
               ),
-              blurRadius: 6,
-              offset: const Offset(0, 2),
+              blurRadius: isDark ? 6 : 5,
+              offset: const Offset(0, 1.5),
             ),
           ],
         ),
