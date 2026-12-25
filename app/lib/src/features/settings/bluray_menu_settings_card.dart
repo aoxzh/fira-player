@@ -12,6 +12,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../theme/theme.dart';
 import '../../widgets/tech_badge.dart';
 import '../player/bluray_runtime.dart';
+import 'settings_card_primitives.dart';
 
 /// User choice returned by [showBlurayBdjSetupPrompt] when opening a BD-J disc
 /// before a compatible Java 8-21 JVM or `libbluray-j2se` JAR is installed.
@@ -350,51 +351,34 @@ class _BlurayMenuSettingsCardState
     final notifier = ref.read(blurayMenuSettingsProvider.notifier);
     final status = widget.statusOverride ?? _status;
 
-    return Card(
+    return SettingsCardSurface(
       key: const Key('settings_bluray_menu_card'),
-      child: Padding(
-        padding: const EdgeInsets.all(FiraSpacing.lg),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                Icon(Icons.album_rounded, color: colors.cinemaCyan),
-                const SizedBox(width: FiraSpacing.sm),
-                Expanded(
-                  child: Text(
-                    isZh
-                        ? '蓝光原盘完整导航菜单 · HDMV & BD-J'
-                        : 'Full Blu-ray Disc Menu · HDMV & BD-J',
-                    style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                ),
-                IconButton(
-                  key: const Key('settings_bluray_refresh_btn'),
-                  tooltip: isZh ? '重新检测运行环境' : 'Re-check Runtime',
-                  onPressed: _probing ? null : () => unawaited(_refreshStatus()),
-                  icon: _probing
-                      ? const SizedBox(
-                          width: 16,
-                          height: 16,
-                          child: CircularProgressIndicator(strokeWidth: 2),
-                        )
-                      : const Icon(Icons.refresh_rounded, size: 18),
-                ),
-              ],
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          SettingsCardHeader(
+            icon: Icons.album_rounded,
+            tint: colors.cinemaCyan,
+            title: isZh
+                ? '蓝光原盘完整导航菜单 · HDMV & BD-J'
+                : 'Full Blu-ray Disc Menu · HDMV & BD-J',
+            subtitle: isZh
+                ? '加载 BDMV 文件夹或 .iso 镜像时像实体蓝光机一样优先进入原盘开场交互界面（动态背景、正片播放、章节、音轨字幕与花絮），全程 LGPL 合规。'
+                : 'Boot straight into the native Blu-ray disc menu (HDMV & BD-J animated backgrounds, chapters, audio/subtitles, extras) for BDMV folders and .iso images.',
+            trailing: IconButton(
+              key: const Key('settings_bluray_refresh_btn'),
+              tooltip: isZh ? '重新检测运行环境' : 'Re-check Runtime',
+              onPressed: _probing ? null : () => unawaited(_refreshStatus()),
+              icon: _probing
+                  ? const SizedBox(
+                      width: 16,
+                      height: 16,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : const Icon(Icons.refresh_rounded, size: 18),
             ),
-            const SizedBox(height: FiraSpacing.xs),
-            Text(
-              isZh
-                  ? '加载 BDMV 文件夹或 .iso 镜像时像实体蓝光机一样优先进入原盘开场交互界面（动态背景、正片播放、章节、音轨字幕与花絮），全程 LGPL 合规。'
-                  : 'Boot straight into the native Blu-ray disc menu (HDMV & BD-J animated backgrounds, chapters, audio/subtitles, extras) for BDMV folders and .iso images.',
-              style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                color: colors.onSurfaceVariant,
-              ),
-            ),
-            const SizedBox(height: FiraSpacing.md),
+          ),
+          const SizedBox(height: FiraSpacing.md),
 
             if (status != null) ...[
               _RuntimeStatusChipsRow(status: status, isZh: isZh),
@@ -593,8 +577,7 @@ class _BlurayMenuSettingsCardState
             ),
           ],
         ),
-      ),
-    );
+      );
   }
 }
 

@@ -8,6 +8,7 @@ import '../../layout/tv_focus.dart';
 import '../../platform/external_player.dart';
 import '../../theme/theme.dart';
 import '../../widgets/tech_badge.dart';
+import 'settings_card_primitives.dart';
 
 /// 用户偏好的外部播放器（null 表示自动选择检测到的第一个或弹出选择器）。
 class PreferredExternalPlayerNotifier extends Notifier<ExternalPlayerId?> {
@@ -86,96 +87,64 @@ class _TvAndExternalPlayerSettingsCardState
     return Column(
       children: [
         // TV 10-Foot 遥控模式卡片
-        Card(
-          child: Padding(
-            padding: const EdgeInsets.all(FiraSpacing.lg),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    Icon(Icons.tv_rounded, color: colors.flameGold),
-                    const SizedBox(width: FiraSpacing.sm),
-                    Expanded(
-                      child: Text(
-                        l10n.tvModeTitle,
-                        style: textTheme.titleMedium?.copyWith(
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
-                    ),
-                    TechBadge(
-                      label: activeProfile.name.toUpperCase(),
-                      tone: activeProfile.isTv
-                          ? TechBadgeTone.flame
-                          : TechBadgeTone.cyan,
-                    ),
-                  ],
+        SettingsCardSurface(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              SettingsCardHeader(
+                icon: Icons.tv_rounded,
+                tint: colors.flameGold,
+                title: l10n.tvModeTitle,
+                subtitle: l10n.tvModeNote,
+                trailing: TechBadge(
+                  label: activeProfile.name.toUpperCase(),
+                  tone: activeProfile.isTv
+                      ? TechBadgeTone.flame
+                      : TechBadgeTone.cyan,
                 ),
-                const SizedBox(height: FiraSpacing.xs),
-                Text(
-                  l10n.tvModeNote,
-                  style: textTheme.bodySmall?.copyWith(
-                    color: colors.onSurfaceVariant,
+              ),
+              const SizedBox(height: FiraSpacing.md),
+              SegmentedButton<bool>(
+                segments: [
+                  ButtonSegment<bool>(
+                    value: false,
+                    icon: const Icon(Icons.auto_mode_rounded, size: 18),
+                    label: Text(l10n.tvModeAuto),
                   ),
-                ),
-                const SizedBox(height: FiraSpacing.md),
-                SegmentedButton<bool>(
-                  segments: [
-                    ButtonSegment<bool>(
-                      value: false,
-                      icon: const Icon(Icons.auto_mode_rounded, size: 18),
-                      label: Text(l10n.tvModeAuto),
-                    ),
-                    ButtonSegment<bool>(
-                      value: true,
-                      icon: const Icon(Icons.live_tv_rounded, size: 18),
-                      label: Text(l10n.tvModeEnabled),
-                    ),
-                  ],
-                  selected: {profileOverride == UiProfile.tv},
-                  onSelectionChanged: (selection) {
-                    ref
-                        .read(uiProfileOverrideProvider.notifier)
-                        .setOverride(selection.first ? UiProfile.tv : null);
-                  },
-                ),
-              ],
-            ),
+                  ButtonSegment<bool>(
+                    value: true,
+                    icon: const Icon(Icons.live_tv_rounded, size: 18),
+                    label: Text(l10n.tvModeEnabled),
+                  ),
+                ],
+                selected: {profileOverride == UiProfile.tv},
+                onSelectionChanged: (selection) {
+                  ref
+                      .read(uiProfileOverrideProvider.notifier)
+                      .setOverride(selection.first ? UiProfile.tv : null);
+                },
+              ),
+            ],
           ),
         ),
         const SizedBox(height: FiraSpacing.md),
 
         // 外部播放器逃生舱（PLY-12）卡片
-        Card(
-          child: Padding(
-            padding: const EdgeInsets.all(FiraSpacing.lg),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    Icon(Icons.open_in_new_rounded, color: colors.cinemaCyan),
-                    const SizedBox(width: FiraSpacing.sm),
-                    Expanded(
-                      child: Text(
-                        l10n.externalPlayerTitle,
-                        style: textTheme.titleMedium?.copyWith(
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
-                    ),
-                    const TechBadge(label: 'PLY-12', tone: TechBadgeTone.gold),
-                  ],
+        SettingsCardSurface(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              SettingsCardHeader(
+                icon: Icons.open_in_new_rounded,
+                tint: colors.cinemaCyan,
+                title: l10n.externalPlayerTitle,
+                subtitle: l10n.externalPlayerNote,
+                trailing: const TechBadge(
+                  label: 'PLY-12',
+                  tone: TechBadgeTone.gold,
                 ),
-                const SizedBox(height: FiraSpacing.xs),
-                Text(
-                  l10n.externalPlayerNote,
-                  style: textTheme.bodySmall?.copyWith(
-                    color: colors.onSurfaceVariant,
-                  ),
-                ),
-                const SizedBox(height: FiraSpacing.md),
+              ),
+              const SizedBox(height: FiraSpacing.md),
                 if (detected.isEmpty)
                   Text(
                     l10n.externalPlayerNoneDetected,
@@ -256,7 +225,6 @@ class _TvAndExternalPlayerSettingsCardState
               ],
             ),
           ),
-        ),
       ],
     );
   }

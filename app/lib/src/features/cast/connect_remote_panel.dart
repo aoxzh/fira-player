@@ -8,6 +8,8 @@ import 'package:material_ui/material_ui.dart';
 import '../../bridge/fira_core_service.dart';
 import '../../l10n/generated/app_localizations.dart';
 import '../../theme/theme.dart';
+import '../../widgets/tech_badge.dart';
+import '../settings/settings_card_primitives.dart';
 import 'connect_runtime.dart';
 
 /// 打开某台已配对 / 已连接设备的遥控面板。
@@ -33,6 +35,7 @@ class RemoteControlDialog extends ConsumerStatefulWidget {
 
 class _RemoteControlDialogState extends ConsumerState<RemoteControlDialog> {
   bool _busy = false;
+  bool _pinging = false;
   String? _error;
   int? _seekValue;
   double? _volumeValue;
@@ -58,12 +61,21 @@ class _RemoteControlDialogState extends ConsumerState<RemoteControlDialog> {
   }
 
   Future<void> _ping() async {
+    if (_pinging) return;
+    if (mounted) {
+      setState(() {
+        _pinging = true;
+        _error = null;
+      });
+    }
     try {
       await ref
           .read(connectRuntimeProvider.notifier)
           .pingRemote(widget.device.deviceId);
     } catch (e) {
       if (mounted) setState(() => _error = _cleanError(e));
+    } finally {
+      if (mounted) setState(() => _pinging = false);
     }
   }
 
@@ -121,27 +133,87 @@ class _RemoteControlDialogState extends ConsumerState<RemoteControlDialog> {
     final volume = (_volumeValue ?? remote?.volume ?? 1.0).clamp(0.0, 1.0);
     final isPlaying = remote?.isPlaying ?? false;
 
+    final isZh = Localizations.localeOf(context).languageCode.startsWith('zh');
+    final dialogWidth =
+        (MediaQuery.sizeOf(context).width - 64).clamp(240.0, 380.0);
+
     return AlertDialog(
-      title: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+      title: Row(
         children: [
-          Text(l10n.connectRemoteControl),
-          const SizedBox(height: 2),
-          Text(
-            widget.device.name,
-            style: Theme.of(
-              context,
-            ).textTheme.bodySmall?.copyWith(color: colors.onSurfaceVariant),
+          SettingsIconBadge(
+            icon: Icons.settings_remote_rounded,
+            tint: colors.cinemaCyan,
+            size: 34,
+            iconSize: 18,
           ),
+          const SizedBox(width: FiraSpacing.sm + 2),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  l10n.connectRemoteControl,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  widget.device.name,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                    color: colors.onSurfaceVariant,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          if (remote != null)
+            TechBadge(
+              label: _stateLabel(l10n, remote.state),
+              tone: isPlaying ? TechBadgeTone.flame : TechBadgeTone.cyan,
+            ),
         ],
       ),
       content: SizedBox(
-        width: 380,
+        width: dialogWidth,
         child: remote == null
-            ? const Padding(
-                padding: EdgeInsets.symmetric(vertical: FiraSpacing.xl),
-                child: Center(child: CircularProgressIndicator()),
-              )
+            ? (_error != null && _error!.trim().isNotEmpty)
+                  ? Padding(
+                      padding: const EdgeInsets.symmetric(
+                        vertical: FiraSpacing.md,
+                      ),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          SettingsIconBadge(
+                            icon: Icons.wifi_off_rounded,
+                            tint: colors.danger,
+                            size: 44,
+                            iconSize: 22,
+                          ),
+                          const SizedBox(height: FiraSpacing.md),
+                          Text(
+                            _error!,
+                            key: const Key('connect_remote_error_text'),
+                            textAlign: TextAlign.center,
+                            style: Theme.of(context).textTheme.bodySmall
+                                ?.copyWith(color: colors.danger),
+                          ),
+                          const SizedBox(height: FiraSpacing.md),
+                          FilledButton.tonalIcon(
+                            key: const Key('connect_remote_retry_btn'),
+                            onPressed: _pinging ? null : _ping,
+                            icon: const Icon(Icons.refresh_rounded, size: 16),
+                            label: Text(isZh ? '重试连接' : 'Retry'),
+                          ),
+                        ],
+                      ),
+                    )
+                  : const Padding(
+                      padding: EdgeInsets.symmetric(vertical: FiraSpacing.xl),
+                      child: Center(child: CircularProgressIndicator()),
+                    )
             : Column(
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -154,20 +226,23 @@ class _RemoteControlDialogState extends ConsumerState<RemoteControlDialog> {
                       fontWeight: FontWeight.w700,
                     ),
                   ),
-                  const SizedBox(height: 2),
-                  Text(
-                    [
-                      _stateLabel(l10n, remote.state),
-                      if (media?.subtitle != null &&
-                          media!.subtitle!.isNotEmpty)
-                        media.subtitle!,
-                      if (remote.queueLen > 1)
-                        '${remote.queueIndex + 1}/${remote.queueLen}',
-                    ].join(' · '),
-                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                      color: colors.onSurfaceVariant,
+                  if ((media?.subtitle != null &&
+                          media!.subtitle!.isNotEmpty) ||
+                      remote.queueLen > 1) ...[
+                    const SizedBox(height: 2),
+                    Text(
+                      [
+                        if (media?.subtitle != null &&
+                            media!.subtitle!.isNotEmpty)
+                          media.subtitle!,
+                        if (remote.queueLen > 1)
+                          '${remote.queueIndex + 1}/${remote.queueLen}',
+                      ].join(' · '),
+                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                        color: colors.onSurfaceVariant,
+                      ),
                     ),
-                  ),
+                  ],
                   const SizedBox(height: FiraSpacing.md),
                   Row(
                     children: [

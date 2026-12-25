@@ -8,6 +8,7 @@ import '../../bridge/fira_library_bridge_ext.dart';
 import '../../theme/theme.dart';
 import '../../widgets/tech_badge.dart';
 import '../player/video_player_page.dart';
+import '../settings/settings_card_primitives.dart';
 
 /// Opens the DLNA MediaServer inspect & browse dialog.
 Future<void> showDlnaBrowserDialog(
@@ -180,8 +181,9 @@ class _DlnaBrowserDialogState extends ConsumerState<DlnaBrowserDialog> {
       resumePositionMs: 0,
       durationMs: item.durationMs ?? 0,
     );
-    Navigator.of(context).pop();
-    await Navigator.of(context).push(
+    final nav = Navigator.of(context);
+    nav.pop();
+    await nav.push(
       MaterialPageRoute<void>(
         builder: (_) => VideoPlayerPage(target: target),
       ),
@@ -202,29 +204,41 @@ class _DlnaBrowserDialogState extends ConsumerState<DlnaBrowserDialog> {
     final colors = context.firaColors;
     final textTheme = Theme.of(context).textTheme;
     final items = _page?.items ?? const <FiraDlnaBrowseItem>[];
+    final viewport = MediaQuery.sizeOf(context);
+    final dialogWidth = (viewport.width - 48).clamp(260.0, 560.0);
+    final dialogHeight = (viewport.height * 0.68).clamp(220.0, 460.0);
+    final compactInput = dialogWidth < 360;
 
     return AlertDialog(
       title: Row(
         children: [
-          Icon(Icons.connected_tv_rounded, color: colors.cinemaCyan),
+          SettingsIconBadge(
+            icon: Icons.connected_tv_rounded,
+            tint: colors.cinemaCyan,
+            size: 32,
+            iconSize: 17,
+          ),
           const SizedBox(width: FiraSpacing.sm),
           Expanded(
             child: Text(
               zh ? '浏览 DLNA / UPnP 媒体服务器' : 'Browse DLNA / UPnP Media Server',
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
             ),
           ),
         ],
       ),
       content: SizedBox(
-        width: 560,
-        height: 460,
+        width: dialogWidth,
+        height: dialogHeight,
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Row(
-              children: [
-                Expanded(
-                  child: TextField(
+            if (compactInput)
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  TextField(
                     key: const Key('dlna_description_url_field'),
                     controller: _urlCtrl,
                     decoration: InputDecoration(
@@ -237,21 +251,63 @@ class _DlnaBrowserDialogState extends ConsumerState<DlnaBrowserDialog> {
                     ),
                     onSubmitted: (_) => _inspectAndLoadRoot(),
                   ),
-                ),
-                const SizedBox(width: FiraSpacing.sm),
-                FilledButton.icon(
-                  key: const Key('dlna_inspect_btn'),
-                  onPressed: _loading ? null : _inspectAndLoadRoot,
-                  icon: const Icon(Icons.search_rounded, size: 18),
-                  label: Text(zh ? '连接浏览' : 'Inspect'),
-                ),
-              ],
-            ),
+                  const SizedBox(height: FiraSpacing.xs + 2),
+                  FilledButton.icon(
+                    key: const Key('dlna_inspect_btn'),
+                    onPressed: _loading ? null : _inspectAndLoadRoot,
+                    icon: const Icon(Icons.search_rounded, size: 18),
+                    label: Text(zh ? '连接浏览' : 'Inspect'),
+                  ),
+                ],
+              )
+            else
+              Row(
+                children: [
+                  Expanded(
+                    child: TextField(
+                      key: const Key('dlna_description_url_field'),
+                      controller: _urlCtrl,
+                      decoration: InputDecoration(
+                        labelText: zh
+                            ? '设备描述 XML 地址'
+                            : 'Device Description XML URL',
+                        hintText: 'http://192.168.1.2:8200/rootDesc.xml',
+                        isDense: true,
+                        border: const OutlineInputBorder(),
+                      ),
+                      onSubmitted: (_) => _inspectAndLoadRoot(),
+                    ),
+                  ),
+                  const SizedBox(width: FiraSpacing.sm),
+                  FilledButton.icon(
+                    key: const Key('dlna_inspect_btn'),
+                    onPressed: _loading ? null : _inspectAndLoadRoot,
+                    icon: const Icon(Icons.search_rounded, size: 18),
+                    label: Text(zh ? '连接浏览' : 'Inspect'),
+                  ),
+                ],
+              ),
             if (_error != null) ...[
               const SizedBox(height: FiraSpacing.sm),
-              Text(
-                _error!,
-                style: textTheme.bodySmall?.copyWith(color: colors.danger),
+              Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: FiraSpacing.sm + 2,
+                  vertical: FiraSpacing.xs + 2,
+                ),
+                decoration: BoxDecoration(
+                  color: colors.danger.withValues(alpha: 0.10),
+                  borderRadius: BorderRadius.circular(FiraRadius.sm),
+                  border: Border.all(
+                    color: colors.danger.withValues(alpha: 0.35),
+                    width: 0.75,
+                  ),
+                ),
+                child: Text(
+                  _error!,
+                  maxLines: 3,
+                  overflow: TextOverflow.ellipsis,
+                  style: textTheme.bodySmall?.copyWith(color: colors.danger),
+                ),
               ),
             ],
             if (_server != null) ...[

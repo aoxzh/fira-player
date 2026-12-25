@@ -8,6 +8,9 @@ import 'package:material_ui/material_ui.dart';
 import '../../bridge/fira_core_service.dart';
 import '../../l10n/generated/app_localizations.dart';
 import '../../theme/theme.dart';
+import '../../widgets/fira_mascot.dart';
+import '../../widgets/tech_badge.dart';
+import '../settings/settings_card_primitives.dart';
 import 'connect_remote_panel.dart';
 import 'connect_runtime.dart';
 
@@ -265,8 +268,13 @@ class _CastDeviceSheetState extends ConsumerState<CastDeviceSheet> {
             children: [
               Row(
                 children: [
-                  Icon(Icons.cast_connected_rounded, color: colors.cinemaCyan),
-                  const SizedBox(width: FiraSpacing.sm),
+                  SettingsIconBadge(
+                    icon: Icons.cast_connected_rounded,
+                    tint: colors.cinemaCyan,
+                    size: 36,
+                    iconSize: 18,
+                  ),
+                  const SizedBox(width: FiraSpacing.md),
                   Expanded(
                     child: Text(
                       l10n.castTitle,
@@ -275,6 +283,13 @@ class _CastDeviceSheetState extends ConsumerState<CastDeviceSheet> {
                       ),
                     ),
                   ),
+                  if (_devices.isNotEmpty) ...[
+                    TechBadge(
+                      label: '${_devices.length}',
+                      tone: TechBadgeTone.cyan,
+                    ),
+                    const SizedBox(width: FiraSpacing.xs),
+                  ],
                   IconButton(
                     tooltip: l10n.castRefresh,
                     onPressed: _loading ? null : _refresh,
@@ -282,63 +297,80 @@ class _CastDeviceSheetState extends ConsumerState<CastDeviceSheet> {
                   ),
                 ],
               ),
+              const SizedBox(height: FiraSpacing.sm),
               if (status != null) _buildActiveCard(context, l10n, status),
               if (_error != null && _error!.trim().isNotEmpty) ...[
                 const SizedBox(height: FiraSpacing.sm),
-                Text(
-                  _error!,
-                  style: Theme.of(
-                    context,
-                  ).textTheme.bodySmall?.copyWith(color: colors.danger),
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: FiraSpacing.md,
+                    vertical: FiraSpacing.sm,
+                  ),
+                  decoration: BoxDecoration(
+                    color: colors.danger.withValues(alpha: 0.10),
+                    borderRadius: BorderRadius.circular(FiraRadius.sm),
+                    border: Border.all(
+                      color: colors.danger.withValues(alpha: 0.35),
+                      width: 0.75,
+                    ),
+                  ),
+                  child: Text(
+                    _error!,
+                    style: Theme.of(
+                      context,
+                    ).textTheme.bodySmall?.copyWith(color: colors.danger),
+                  ),
                 ),
               ],
               const SizedBox(height: FiraSpacing.sm),
               if (firaDevices.isNotEmpty) ...[
-                Text(
-                  l10n.castFiraDevices,
-                  style: Theme.of(context).textTheme.labelLarge?.copyWith(
-                    color: colors.onSurfaceVariant,
-                  ),
+                SettingsSubLabel(l10n.castFiraDevices),
+                SettingsGroupContainer(
+                  children: [
+                    for (final d in firaDevices)
+                      SettingsInteractiveRow(
+                        icon: Icons.podcasts_rounded,
+                        tint: colors.flameGold,
+                        title: d.name,
+                        subtitle: [
+                          if (d.platform.isNotEmpty) d.platform,
+                          '${d.host}:${d.port}',
+                        ].join(' · '),
+                        badge: TechBadge(
+                          label: d.connected
+                              ? l10n.connectConnected
+                              : l10n.connectPaired,
+                          tone: d.connected
+                              ? TechBadgeTone.cyan
+                              : TechBadgeTone.gold,
+                        ),
+                        trailing: _busyFiraId == d.deviceId
+                            ? const SizedBox(
+                                width: 18,
+                                height: 18,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                ),
+                              )
+                            : d.connected
+                            ? TextButton(
+                                onPressed: () =>
+                                    showRemoteControlDialog(context, device: d),
+                                child: Text(l10n.connectOpenRemote),
+                              )
+                            : const Icon(Icons.play_arrow_rounded),
+                        onTap: _busy ? null : () => _playOnFira(d),
+                      ),
+                  ],
                 ),
-                for (final d in firaDevices)
-                  ListTile(
-                    contentPadding: EdgeInsets.zero,
-                    leading: Icon(
-                      Icons.podcasts_rounded,
-                      color: colors.flameGold,
-                    ),
-                    title: Text(d.name),
-                    subtitle: Text(
-                      [
-                        if (d.platform.isNotEmpty) d.platform,
-                        '${d.host}:${d.port}',
-                        if (d.connected)
-                          l10n.connectConnected
-                        else
-                          l10n.connectPaired,
-                      ].join(' · '),
-                    ),
-                    trailing: _busyFiraId == d.deviceId
-                        ? const SizedBox(
-                            width: 18,
-                            height: 18,
-                            child: CircularProgressIndicator(strokeWidth: 2),
-                          )
-                        : d.connected
-                        ? TextButton(
-                            onPressed: () =>
-                                showRemoteControlDialog(context, device: d),
-                            child: Text(l10n.connectOpenRemote),
-                          )
-                        : const Icon(Icons.play_arrow_rounded),
-                    onTap: _busy ? null : () => _playOnFira(d),
-                  ),
-                Divider(color: colors.outline),
+                const SizedBox(height: FiraSpacing.md),
               ],
               if (_loading && _devices.isEmpty)
                 Padding(
                   padding: const EdgeInsets.all(FiraSpacing.lg),
                   child: Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
                     children: [
                       const SizedBox(
                         width: 18,
@@ -353,10 +385,22 @@ class _CastDeviceSheetState extends ConsumerState<CastDeviceSheet> {
               else if (_devices.isEmpty)
                 Padding(
                   padding: const EdgeInsets.symmetric(vertical: FiraSpacing.lg),
-                  child: Text(
-                    l10n.castNoDevices,
-                    style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                      color: colors.onSurfaceVariant,
+                  child: Center(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const FiraMascot(
+                          pose: FiraMascotPose.sleeping,
+                          size: 72,
+                        ),
+                        const SizedBox(height: FiraSpacing.sm),
+                        Text(
+                          l10n.castNoDevices,
+                          textAlign: TextAlign.center,
+                          style: Theme.of(context).textTheme.bodyMedium
+                              ?.copyWith(color: colors.onSurfaceVariant),
+                        ),
+                      ],
                     ),
                   ),
                 )
@@ -365,42 +409,54 @@ class _CastDeviceSheetState extends ConsumerState<CastDeviceSheet> {
                   child: ListView(
                     shrinkWrap: true,
                     children: [
-                      for (final d in _devices)
-                        ListTile(
-                          contentPadding: EdgeInsets.zero,
-                          leading: Icon(
-                            d.isChromecast
-                                ? Icons.cast_rounded
-                                : Icons.tv_rounded,
-                            color: colors.cinemaCyan,
-                          ),
-                          title: Text(d.name),
-                          subtitle: Text(
-                            [
-                              d.isChromecast
-                                  ? l10n.castDeviceKindChromecast
-                                  : l10n.castDeviceKindDlna,
-                              '${d.host}:${d.port}',
-                              if (d.model != null && d.model!.isNotEmpty)
-                                d.model!,
-                            ].join(' · '),
-                          ),
-                          trailing: _busyDeviceId == d.id
-                              ? const SizedBox(
-                                  width: 18,
-                                  height: 18,
-                                  child: CircularProgressIndicator(
-                                    strokeWidth: 2,
-                                  ),
-                                )
-                              : status?.deviceId == d.id
-                              ? Icon(
-                                  Icons.check_circle_rounded,
-                                  color: colors.cinemaCyan,
-                                )
-                              : null,
-                          onTap: _busy ? null : () => _cast(d),
-                        ),
+                      SettingsGroupContainer(
+                        children: [
+                          for (final d in _devices)
+                            SettingsInteractiveRow(
+                              icon: d.isChromecast
+                                  ? Icons.cast_rounded
+                                  : Icons.tv_rounded,
+                              tint: status?.deviceId == d.id
+                                  ? colors.accent
+                                  : colors.cinemaCyan,
+                              title: d.name,
+                              subtitle: [
+                                '${d.host}:${d.port}',
+                                if (d.model != null &&
+                                    d.model!.isNotEmpty &&
+                                    d.model!.toLowerCase() !=
+                                        (d.isChromecast
+                                                ? l10n.castDeviceKindChromecast
+                                                : l10n.castDeviceKindDlna)
+                                            .toLowerCase())
+                                  d.model!,
+                              ].join(' · '),
+                              badge: TechBadge(
+                                label: d.isChromecast
+                                    ? l10n.castDeviceKindChromecast
+                                    : l10n.castDeviceKindDlna,
+                                tone: status?.deviceId == d.id
+                                    ? TechBadgeTone.flame
+                                    : TechBadgeTone.cyan,
+                              ),
+                              trailing: _busyDeviceId == d.id
+                                  ? const SizedBox(
+                                      width: 18,
+                                      height: 18,
+                                      child: CircularProgressIndicator(
+                                        strokeWidth: 2,
+                                      ),
+                                    )
+                                  : status?.deviceId == d.id
+                                  ? Icon(
+                                      Icons.check_circle_rounded,
+                                      color: colors.cinemaCyan,
+                                    )
+                                  : const Icon(Icons.chevron_right_rounded),
+                              onTap: _busy ? null : () => _cast(d),
+                            ),
+                        ],
+                      ),
                     ],
                   ),
                 ),
@@ -419,13 +475,13 @@ class _CastDeviceSheetState extends ConsumerState<CastDeviceSheet> {
     final colors = context.firaColors;
     final total = status.durationMs > 0 ? status.durationMs : 1;
     final pos = status.positionMs.clamp(0, total);
-    return Card(
+    return SettingsCardSurface(
       margin: const EdgeInsets.only(bottom: FiraSpacing.sm),
-      child: Padding(
-        padding: const EdgeInsets.all(FiraSpacing.md),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
+      padding: const EdgeInsets.all(FiraSpacing.md),
+      borderColor: colors.flameGold.withValues(alpha: 0.35),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
             Row(
               children: [
                 Icon(Icons.cast_connected_rounded, color: colors.flameGold),
@@ -513,7 +569,6 @@ class _CastDeviceSheetState extends ConsumerState<CastDeviceSheet> {
             ),
           ],
         ),
-      ),
-    );
+      );
   }
 }

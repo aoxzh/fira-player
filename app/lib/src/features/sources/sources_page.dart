@@ -13,6 +13,7 @@ import '../../layout/window_size.dart';
 import '../../theme/theme.dart';
 import '../../widgets/fira_mascot.dart';
 import '../../widgets/tech_badge.dart';
+import '../settings/settings_card_primitives.dart';
 import 'bluray_folder_opener.dart';
 import 'dlna_browser_dialog.dart';
 import 'local_media_scanner.dart';
@@ -32,6 +33,7 @@ class SourcesPage extends ConsumerStatefulWidget {
 class _SourcesPageState extends ConsumerState<SourcesPage> {
   bool _discovering = false;
   bool _autoEnriching = false;
+  bool _scanningAll = false;
   List<FiraDiscoveredService> _discovered = const [];
   final Set<int> _scanningIds = {};
 
@@ -148,14 +150,102 @@ class _SourcesPageState extends ConsumerState<SourcesPage> {
     FiraDiscoveredService? prefill,
     FiraSource? existing,
   }) async {
+    var shouldScan = true;
     final savedId = await showNetworkSourceDialog(
       context,
       prefill: prefill,
       existing: existing,
+      onScanImmediatelyChanged: (v) => shouldScan = v,
     );
     if (savedId == null || !mounted) return;
     ref.read(libraryRefreshTickProvider.notifier).bump();
-    await _scanSource(savedId);
+    if (shouldScan) {
+      await _scanSource(savedId);
+    }
+  }
+
+  Future<void> _scanAllSources(List<FiraSource> sources) async {
+    if (_scanningAll || sources.isEmpty) return;
+    final isZh = Localizations.localeOf(context).languageCode.startsWith('zh');
+    setState(() => _scanningAll = true);
+    var totalAdded = 0;
+    var totalUpdated = 0;
+    var failed = 0;
+    try {
+      final core = ref.read(firaCoreProvider);
+      for (final src in sources.where((s) => s.enabled)) {
+        if (!mounted) break;
+        setState(() => _scanningIds.add(src.id));
+        try {
+          final (added, updated) = await core.scanSource(src.id);
+          totalAdded += added;
+          totalUpdated += updated;
+        } catch (e) {
+          failed++;
+          unawaited(
+            AppDiagnosticLog.instance.error(
+              'Sources',
+              'Batch scan #${src.id} failed',
+              e,
+            ),
+          );
+        } finally {
+          if (mounted) setState(() => _scanningIds.remove(src.id));
+        }
+      }
+      ref.read(libraryRefreshTickProvider.notifier).bump();
+      if (mounted) {
+        final msg = failed > 0
+            ? (isZh
+                  ? '全部扫库完成：新增 $totalAdded，更新 $totalUpdated（$failed 个源出错）'
+                  : 'Scan all finished: +$totalAdded / ~$totalUpdated ($failed failed)')
+            : (isZh
+                  ? '全部扫库完成：新增 $totalAdded，更新 $totalUpdated'
+                  : 'Scan all finished: +$totalAdded / ~$totalUpdated');
+        ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+          SnackBar(content: Text(msg)),
+        );
+      }
+      if (mounted &&
+          (totalAdded > 0 || totalUpdated > 0) &&
+          ref.read(autoEnrichAfterScanProvider)) {
+        await _runAutoEnrich();
+      }
+    } finally {
+      if (mounted) setState(() => _scanningAll = false);
+    }
+  }
+
+  Future<void> _confirmAndDeleteSource(FiraSource src) async {
+    final isZh = Localizations.localeOf(context).languageCode.startsWith('zh');
+    final colors = context.firaColors;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        key: const Key('sources_delete_confirm_dialog'),
+        title: Text(isZh ? '删除媒体源？' : 'Delete Media Source?'),
+        content: Text(
+          isZh
+              ? '确定移除「${src.name}」吗？该媒体源及其已索引的片库条目将被移除（不会删除 NAS 或本地原始文件）。'
+              : 'Remove "${src.name}"? This source and its indexed library entries will be removed (original files on disk/NAS are never deleted).',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: Text(isZh ? '取消' : 'Cancel'),
+          ),
+          FilledButton(
+            key: const Key('sources_delete_confirm_btn'),
+            style: FilledButton.styleFrom(backgroundColor: colors.danger),
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: Text(isZh ? '删除源' : 'Delete'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    await ref.read(firaCoreProvider).deleteSource(src.id);
+    ref.read(libraryRefreshTickProvider.notifier).bump();
   }
 
   Future<void> _openServerDialog({FiraSource? existing}) async {
@@ -188,25 +278,47 @@ class _SourcesPageState extends ConsumerState<SourcesPage> {
       ),
       children: [
         if (coreUnavailableErr != null)
-          Card(
+          SettingsCardSurface(
             key: const Key('sources_core_unavailable_banner'),
             margin: const EdgeInsets.only(bottom: FiraSpacing.md),
-            child: ListTile(
-              leading: Icon(Icons.error_outline_rounded, color: colors.danger),
-              title: Text(
-                isZh
-                    ? '原生媒体引擎未加载，无法添加或扫描 NAS 源'
-                    : 'Native media core unavailable — cannot add or scan NAS sources',
-                style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                  color: colors.danger,
-                  fontWeight: FontWeight.w700,
+            borderColor: colors.danger.withValues(alpha: 0.45),
+            padding: const EdgeInsets.all(FiraSpacing.md),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                SettingsIconBadge(
+                  icon: Icons.error_outline_rounded,
+                  tint: colors.danger,
+                  size: 34,
+                  iconSize: 18,
                 ),
-              ),
-              subtitle: Text(
-                coreUnavailableErr,
-                maxLines: 3,
-                overflow: TextOverflow.ellipsis,
-              ),
+                const SizedBox(width: FiraSpacing.md),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        isZh
+                            ? '原生媒体引擎未加载，无法添加或扫描 NAS 源'
+                            : 'Native media core unavailable — cannot add or scan NAS sources',
+                        style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                          color: colors.danger,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        coreUnavailableErr,
+                        maxLines: 3,
+                        overflow: TextOverflow.ellipsis,
+                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                          color: colors.onSurfaceVariant,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
             ),
           ),
         Wrap(
@@ -215,8 +327,10 @@ class _SourcesPageState extends ConsumerState<SourcesPage> {
           crossAxisAlignment: WrapCrossAlignment.center,
           alignment: WrapAlignment.spaceBetween,
           children: [
-            Row(
-              mainAxisSize: MainAxisSize.min,
+            Wrap(
+              spacing: FiraSpacing.sm,
+              runSpacing: FiraSpacing.xs,
+              crossAxisAlignment: WrapCrossAlignment.center,
               children: [
                 Text(
                   l10n.sourcesTitle,
@@ -224,21 +338,24 @@ class _SourcesPageState extends ConsumerState<SourcesPage> {
                     fontWeight: FontWeight.w700,
                   ),
                 ),
-                if (_autoEnriching) ...[
-                  const SizedBox(width: FiraSpacing.md),
-                  const SizedBox(
-                    width: 16,
-                    height: 16,
-                    child: CircularProgressIndicator(strokeWidth: 2),
+                if (_autoEnriching)
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const SizedBox(
+                        width: 16,
+                        height: 16,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      ),
+                      const SizedBox(width: FiraSpacing.xs),
+                      Text(
+                        isZh ? '正在免 Key 自动刮削海报…' : 'Auto-enriching artwork…',
+                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                          color: colors.flameGold,
+                        ),
+                      ),
+                    ],
                   ),
-                  const SizedBox(width: FiraSpacing.xs),
-                  Text(
-                    isZh ? '正在免 Key 自动刮削海报…' : 'Auto-enriching artwork…',
-                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                      color: colors.flameGold,
-                    ),
-                  ),
-                ],
               ],
             ),
             Wrap(
@@ -291,6 +408,24 @@ class _SourcesPageState extends ConsumerState<SourcesPage> {
                   icon: const Icon(Icons.radar_rounded),
                   label: Text(l10n.actionDiscoverLan),
                 ),
+                if ((sourcesAsync.asData?.value ?? const <FiraSource>[])
+                    .isNotEmpty)
+                  FilledButton.tonalIcon(
+                    key: const Key('sources_scan_all_btn'),
+                    onPressed: _scanningAll
+                        ? null
+                        : () => _scanAllSources(
+                            sourcesAsync.asData?.value ?? const [],
+                          ),
+                    icon: _scanningAll
+                        ? const SizedBox(
+                            width: 16,
+                            height: 16,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : const Icon(Icons.sync_rounded, size: 18),
+                    label: Text(isZh ? '全部扫库' : 'Scan All Sources'),
+                  ),
               ],
             ),
           ],
@@ -302,32 +437,60 @@ class _SourcesPageState extends ConsumerState<SourcesPage> {
           ),
         ] else if (_discovered.isNotEmpty) ...[
           const SizedBox(height: FiraSpacing.lg),
-          Card(
+          SettingsCardSurface(
+            padding: const EdgeInsets.all(FiraSpacing.md),
             child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                for (final svc in _discovered)
+                SettingsCardHeader(
+                  icon: Icons.radar_rounded,
+                  tint: colors.accent,
+                  title: isZh ? '局域网发现的服务' : 'Discovered LAN Services',
+                  trailing: TechBadge(
+                    label: '${_discovered.length}',
+                    tone: TechBadgeTone.flame,
+                  ),
+                ),
+                const SizedBox(height: FiraSpacing.sm),
+                for (var i = 0; i < _discovered.length; i++) ...[
+                  if (i > 0)
+                    Divider(height: 1, color: colors.hairlineBorder),
                   ListTile(
-                    leading: Icon(Icons.storage_rounded, color: colors.accent),
-                    title: Text(svc.name),
+                    contentPadding: EdgeInsets.zero,
+                    leading: SettingsIconBadge(
+                      icon: Icons.storage_rounded,
+                      tint: colors.accent,
+                      size: 34,
+                      iconSize: 17,
+                    ),
+                    title: Text(
+                      _discovered[i].name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
                     subtitle: Text(
-                      '${svc.kind.toUpperCase()} · ${svc.host}:${svc.port}',
+                      '${_discovered[i].kind.toUpperCase()} · ${_discovered[i].host}:${_discovered[i].port}',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
                     ),
                     trailing:
-                        (svc.kind.toLowerCase().contains('dlna') ||
-                            svc.kind.toLowerCase().contains('upnp'))
+                        (_discovered[i].kind.toLowerCase().contains('dlna') ||
+                            _discovered[i].kind.toLowerCase().contains('upnp'))
                         ? FilledButton.tonal(
                             onPressed: () => showDlnaBrowserDialog(
                               context,
                               initialDescriptionUrl:
-                                  'http://${svc.host}:${svc.port}${svc.path ?? ''}',
+                                  'http://${_discovered[i].host}:${_discovered[i].port}${_discovered[i].path ?? ''}',
                             ),
                             child: Text(isZh ? '浏览 DLNA' : 'Browse DLNA'),
                           )
                         : FilledButton.tonal(
-                            onPressed: () => _openNetworkDialog(prefill: svc),
+                            onPressed: () =>
+                                _openNetworkDialog(prefill: _discovered[i]),
                             child: Text(l10n.actionAddSource),
                           ),
                   ),
+                ],
               ],
             ),
           ),
@@ -354,188 +517,277 @@ class _SourcesPageState extends ConsumerState<SourcesPage> {
             return Column(
               children: [
                 for (final src in sources)
-                  Card(
-                    margin: const EdgeInsets.only(bottom: FiraSpacing.md),
-                    child: ListTile(
-                      leading: Icon(
-                        src.kind == 'local'
-                            ? Icons.folder_rounded
-                            : isMediaServerKind(src.kind)
-                            ? Icons.video_library_rounded
-                            : Icons.cloud_queue_rounded,
-                        color: colors.flameGold,
-                      ),
-                      title: Row(
-                        children: [
-                          Flexible(
-                            child: Text(
-                              src.name,
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                          ),
-                          const SizedBox(width: FiraSpacing.sm),
-                          TechBadge(
-                            label: src.kind.toUpperCase(),
-                            tone: TechBadgeTone.cyan,
-                          ),
-                          if (src.rootPath.isNotEmpty) ...[
-                            const SizedBox(width: FiraSpacing.xs),
-                            TechBadge(
-                              label: '/${src.rootPath}',
-                              tone: TechBadgeTone.gold,
-                            ),
-                          ],
-                        ],
-                      ),
-                      subtitle: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Text(
-                            src.addresses.join(' · '),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                          if (src.lastScanError != null &&
-                              src.lastScanError!.trim().isNotEmpty)
-                            Text(
-                              '${isZh ? '上次扫描出错' : 'Last scan error'}: ${src.lastScanError!.trim()}',
-                              maxLines: 2,
-                              overflow: TextOverflow.ellipsis,
-                              style: Theme.of(context).textTheme.bodySmall
-                                  ?.copyWith(color: colors.danger),
-                            ),
-                        ],
-                      ),
-                      trailing: MediaQuery.sizeOf(context).width < 520
-                          ? Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                IconButton(
-                                  tooltip: l10n.actionScan,
-                                  onPressed: _scanningIds.contains(src.id)
-                                      ? null
-                                      : () => _scanSource(src.id),
-                                  icon: _scanningIds.contains(src.id)
-                                      ? const SizedBox(
-                                          width: 18,
-                                          height: 18,
-                                          child: CircularProgressIndicator(
-                                            strokeWidth: 2,
-                                          ),
-                                        )
-                                      : const Icon(Icons.refresh_rounded),
-                                ),
-                                PopupMenuButton<String>(
-                                  onSelected: (act) async {
-                                    if (act == 'browse') {
-                                      unawaited(
-                                        showSavedSourceBrowser(
-                                          context,
-                                          source: src,
-                                        ),
-                                      );
-                                    } else if (act == 'edit') {
-                                      if (isMediaServerKind(src.kind)) {
-                                        unawaited(
-                                          _openServerDialog(existing: src),
-                                        );
-                                      } else {
-                                        unawaited(
-                                          _openNetworkDialog(existing: src),
-                                        );
-                                      }
-                                    } else if (act == 'delete') {
-                                      await ref
-                                          .read(firaCoreProvider)
-                                          .deleteSource(src.id);
-                                      ref
-                                          .read(libraryRefreshTickProvider.notifier)
-                                          .bump();
-                                    }
-                                  },
-                                  itemBuilder: (_) => [
-                                    if (!isMediaServerKind(src.kind))
-                                      PopupMenuItem(
-                                        value: 'browse',
-                                        child: Text(
-                                          isZh ? '浏览文件并直接播放' : 'Browse & Play',
-                                        ),
-                                      ),
-                                    if (src.kind != 'local')
-                                      PopupMenuItem(
-                                        value: 'edit',
-                                        child: Text(
-                                          isZh ? '编辑源配置' : 'Edit Source',
-                                        ),
-                                      ),
-                                    PopupMenuItem(
-                                      value: 'delete',
-                                      child: Text(
-                                        isZh ? '删除源' : 'Delete Source',
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ],
-                            )
-                          : Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                if (!isMediaServerKind(src.kind))
-                                  IconButton(
-                                    tooltip: isZh ? '浏览文件并直接播放' : 'Browse & Play',
-                                    onPressed: () =>
-                                        showSavedSourceBrowser(context, source: src),
-                                    icon: const Icon(Icons.folder_open_outlined),
-                                  ),
-                                if (src.kind != 'local')
-                                  IconButton(
-                                    tooltip: isZh ? '编辑源配置' : 'Edit Source',
-                                    onPressed: () => isMediaServerKind(src.kind)
-                                        ? _openServerDialog(existing: src)
-                                        : _openNetworkDialog(existing: src),
-                                    icon: const Icon(Icons.edit_outlined),
-                                  ),
-                                IconButton(
-                                  tooltip: l10n.actionScan,
-                                  onPressed: _scanningIds.contains(src.id)
-                                      ? null
-                                      : () => _scanSource(src.id),
-                                  icon: _scanningIds.contains(src.id)
-                                      ? const SizedBox(
-                                          width: 18,
-                                          height: 18,
-                                          child: CircularProgressIndicator(
-                                            strokeWidth: 2,
-                                          ),
-                                        )
-                                      : const Icon(Icons.refresh_rounded),
-                                ),
-                                IconButton(
-                                  tooltip: isZh ? '删除源' : 'Delete Source',
-                                  onPressed: () async {
-                                    await ref
-                                        .read(firaCoreProvider)
-                                        .deleteSource(src.id);
-                                    ref
-                                        .read(libraryRefreshTickProvider.notifier)
-                                        .bump();
-                                  },
-                                  icon: Icon(
-                                    Icons.delete_outline_rounded,
-                                    color: colors.danger,
-                                  ),
-                                ),
-                              ],
-                            ),
-                    ),
+                  _SourceItemCard(
+                    src: src,
+                    isZh: isZh,
+                    l10n: l10n,
+                    scanning: _scanningIds.contains(src.id),
+                    compact: MediaQuery.sizeOf(context).width < 520,
+                    onBrowse: () => showSavedSourceBrowser(context, source: src),
+                    onEdit: () => isMediaServerKind(src.kind)
+                        ? _openServerDialog(existing: src)
+                        : _openNetworkDialog(existing: src),
+                    onScan: () => _scanSource(src.id),
+                    onDelete: () => _confirmAndDeleteSource(src),
                   ),
               ],
             );
           },
         ),
       ],
+    );
+  }
+}
+
+class _SourceItemCard extends StatefulWidget {
+  const _SourceItemCard({
+    required this.src,
+    required this.isZh,
+    required this.l10n,
+    required this.scanning,
+    required this.compact,
+    required this.onBrowse,
+    required this.onEdit,
+    required this.onScan,
+    required this.onDelete,
+  });
+
+  final FiraSource src;
+  final bool isZh;
+  final AppLocalizations l10n;
+  final bool scanning;
+  final bool compact;
+  final VoidCallback onBrowse;
+  final VoidCallback onEdit;
+  final VoidCallback onScan;
+  final Future<void> Function() onDelete;
+
+  @override
+  State<_SourceItemCard> createState() => _SourceItemCardState();
+}
+
+class _SourceItemCardState extends State<_SourceItemCard> {
+  bool _hovered = false;
+
+  static String _formatLastScanned(int? rawTs, bool isZh) {
+    if (rawTs == null || rawTs <= 0) {
+      return isZh ? '尚未扫描' : 'Never scanned';
+    }
+    final ms = rawTs < 100000000000 ? rawTs * 1000 : rawTs;
+    final dt = DateTime.fromMillisecondsSinceEpoch(ms);
+    String two(int n) => n.toString().padLeft(2, '0');
+    final stamp =
+        '${dt.year}-${two(dt.month)}-${two(dt.day)} ${two(dt.hour)}:${two(dt.minute)}';
+    return isZh ? '上次扫描 $stamp' : 'Last scanned $stamp';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.firaColors;
+    final src = widget.src;
+    final isZh = widget.isZh;
+    final disableAnim = MediaQuery.disableAnimationsOf(context);
+    final hasError =
+        src.lastScanError != null && src.lastScanError!.trim().isNotEmpty;
+    final rootDisplay = src.rootPath.length > 24
+        ? '/…${src.rootPath.substring(src.rootPath.length - 20)}'
+        : '/${src.rootPath}';
+    final iconData = src.kind == 'local'
+        ? Icons.folder_rounded
+        : isMediaServerKind(src.kind)
+        ? Icons.video_library_rounded
+        : Icons.cloud_queue_rounded;
+    final tint = hasError
+        ? colors.danger
+        : src.kind == 'local'
+        ? colors.flameGold
+        : colors.cinemaCyan;
+
+    return Padding(
+      padding: const EdgeInsets.only(bottom: FiraSpacing.md),
+      child: MouseRegion(
+        onEnter: (_) => setState(() => _hovered = true),
+        onExit: (_) => setState(() => _hovered = false),
+        child: AnimatedContainer(
+          duration: disableAnim ? Duration.zero : FiraDurations.fast,
+          curve: Curves.easeOutCubic,
+          decoration: BoxDecoration(
+            color: colors.surfaceElevated,
+            borderRadius: BorderRadius.circular(FiraRadius.lg),
+            border: Border.all(
+              color: hasError
+                  ? colors.danger.withValues(alpha: 0.45)
+                  : _hovered
+                  ? colors.accent.withValues(alpha: 0.35)
+                  : colors.hairlineBorder,
+              width: _hovered ? 1.0 : 0.75,
+            ),
+          ),
+          child: ListTile(
+            contentPadding: const EdgeInsets.symmetric(
+              horizontal: FiraSpacing.md,
+              vertical: FiraSpacing.xs + 2,
+            ),
+            leading: SettingsIconBadge(
+              icon: iconData,
+              tint: tint,
+              size: 40,
+              iconSize: 20,
+            ),
+            title: Wrap(
+              spacing: FiraSpacing.xs + 2,
+              runSpacing: FiraSpacing.xs,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                Text(
+                  src.name,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                TechBadge(
+                  label: src.kind.toUpperCase(),
+                  tone: TechBadgeTone.cyan,
+                ),
+                if (src.rootPath.isNotEmpty)
+                  TechBadge(
+                    label: rootDisplay,
+                    tone: TechBadgeTone.gold,
+                  ),
+                if (widget.scanning)
+                  TechBadge(
+                    label: isZh ? '扫描中' : 'SCANNING',
+                    tone: TechBadgeTone.flame,
+                  ),
+              ],
+            ),
+            subtitle: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const SizedBox(height: 2),
+                Text(
+                  src.addresses.join(' · '),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                    color: colors.onSurfaceVariant,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  _formatLastScanned(src.lastScannedAt, isZh),
+                  key: Key('source_last_scanned_${src.id}'),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                    color: colors.onSurfaceVariant,
+                  ),
+                ),
+                if (hasError) ...[
+                  const SizedBox(height: 4),
+                  Text(
+                    '${isZh ? '上次扫描出错' : 'Last scan error'}: ${src.lastScanError!.trim()}',
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                      color: colors.danger,
+                    ),
+                  ),
+                ],
+              ],
+            ),
+            trailing: widget.compact
+                ? Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      IconButton(
+                        tooltip: widget.l10n.actionScan,
+                        onPressed: widget.scanning ? null : widget.onScan,
+                        icon: widget.scanning
+                            ? const SizedBox(
+                                width: 18,
+                                height: 18,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                ),
+                              )
+                            : const Icon(Icons.refresh_rounded),
+                      ),
+                      PopupMenuButton<String>(
+                        onSelected: (act) async {
+                          if (act == 'browse') {
+                            widget.onBrowse();
+                          } else if (act == 'edit') {
+                            widget.onEdit();
+                          } else if (act == 'delete') {
+                            await widget.onDelete();
+                          }
+                        },
+                        itemBuilder: (_) => [
+                          if (!isMediaServerKind(src.kind))
+                            PopupMenuItem(
+                              value: 'browse',
+                              child: Text(
+                                isZh ? '浏览文件并直接播放' : 'Browse & Play',
+                              ),
+                            ),
+                          if (src.kind != 'local')
+                            PopupMenuItem(
+                              value: 'edit',
+                              child: Text(isZh ? '编辑源配置' : 'Edit Source'),
+                            ),
+                          PopupMenuItem(
+                            value: 'delete',
+                            child: Text(isZh ? '删除源' : 'Delete Source'),
+                          ),
+                        ],
+                      ),
+                    ],
+                  )
+                : Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (!isMediaServerKind(src.kind))
+                        IconButton(
+                          tooltip: isZh ? '浏览文件并直接播放' : 'Browse & Play',
+                          onPressed: widget.onBrowse,
+                          icon: const Icon(Icons.folder_open_outlined),
+                        ),
+                      if (src.kind != 'local')
+                        IconButton(
+                          tooltip: isZh ? '编辑源配置' : 'Edit Source',
+                          onPressed: widget.onEdit,
+                          icon: const Icon(Icons.edit_outlined),
+                        ),
+                      IconButton(
+                        tooltip: widget.l10n.actionScan,
+                        onPressed: widget.scanning ? null : widget.onScan,
+                        icon: widget.scanning
+                            ? const SizedBox(
+                                width: 18,
+                                height: 18,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                ),
+                              )
+                            : const Icon(Icons.refresh_rounded),
+                      ),
+                      IconButton(
+                        tooltip: isZh ? '删除源' : 'Delete Source',
+                        onPressed: () => unawaited(widget.onDelete()),
+                        icon: Icon(
+                          Icons.delete_outline_rounded,
+                          color: colors.danger,
+                        ),
+                      ),
+                    ],
+                  ),
+          ),
+        ),
+      ),
     );
   }
 }

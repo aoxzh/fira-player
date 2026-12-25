@@ -8,6 +8,8 @@ import 'package:material_ui/material_ui.dart';
 import '../../bridge/fira_core_service.dart';
 import '../../l10n/generated/app_localizations.dart';
 import '../../theme/theme.dart';
+import '../../widgets/tech_badge.dart';
+import '../settings/settings_card_primitives.dart';
 import 'connect_remote_panel.dart';
 import 'connect_runtime.dart';
 import 'pairing_code_dialog.dart';
@@ -199,34 +201,23 @@ class _ConnectSettingsCardState extends ConsumerState<ConnectSettingsCard> {
     final portParsed = int.tryParse(_portController.text.trim()) ?? 0;
     final canAdd = hostText.isNotEmpty && portParsed >= 1 && portParsed <= 65535;
 
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(FiraSpacing.lg),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                Icon(Icons.podcasts_rounded, color: colors.cinemaCyan),
-                const SizedBox(width: FiraSpacing.sm),
-                Expanded(
-                  child: Text(
-                    l10n.connectSectionTitle,
-                    style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                ),
-              ],
+    return SettingsCardSurface(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          SettingsCardHeader(
+            icon: Icons.podcasts_rounded,
+            tint: colors.cinemaCyan,
+            title: l10n.connectSectionTitle,
+            subtitle: l10n.connectSectionNote,
+            trailing: TechBadge(
+              label: runtime.started ? ':${runtime.port}' : 'OFF',
+              tone: runtime.started
+                  ? TechBadgeTone.cyan
+                  : TechBadgeTone.neutral,
             ),
-            const SizedBox(height: FiraSpacing.xs),
-            Text(
-              l10n.connectSectionNote,
-              style: Theme.of(
-                context,
-              ).textTheme.bodySmall?.copyWith(color: colors.onSurfaceVariant),
-            ),
-            const SizedBox(height: FiraSpacing.sm),
+          ),
+          const SizedBox(height: FiraSpacing.sm),
             Row(
               children: [
                 Icon(
@@ -473,7 +464,6 @@ class _ConnectSettingsCardState extends ConsumerState<ConnectSettingsCard> {
             ),
           ],
         ),
-      ),
-    );
+      );
   }
 }

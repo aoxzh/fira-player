@@ -7,6 +7,7 @@ import '../../bridge/fira_core_service.dart';
 import '../../l10n/generated/app_localizations.dart';
 import '../../theme/theme.dart';
 import '../../widgets/tech_badge.dart';
+import '../settings/settings_card_primitives.dart';
 
 class DlnaReceiverCard extends ConsumerStatefulWidget {
   const DlnaReceiverCard({super.key});
@@ -70,42 +71,25 @@ class _DlnaReceiverCardState extends ConsumerState<DlnaReceiverCard> {
       _nameCtrl.text = status.friendlyName;
     }
 
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(FiraSpacing.lg),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Wrap(
-              spacing: FiraSpacing.sm,
-              runSpacing: FiraSpacing.xs,
-              crossAxisAlignment: WrapCrossAlignment.center,
-              children: [
-                Icon(Icons.tv_rounded, color: colors.flameGold),
-                Text(
-                  l10n.dlnaReceiverTitle,
-                  style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-                TechBadge(
-                  label: status.running
-                      ? '${l10n.dlnaReceiverRunningOn}: ${status.port}'
-                      : l10n.dlnaReceiverStopped,
-                  tone: status.running
-                      ? TechBadgeTone.cyan
-                      : TechBadgeTone.neutral,
-                ),
-              ],
+    return SettingsCardSurface(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          SettingsCardHeader(
+            icon: Icons.tv_rounded,
+            tint: colors.flameGold,
+            title: l10n.dlnaReceiverTitle,
+            subtitle: l10n.dlnaReceiverNote,
+            trailing: TechBadge(
+              label: status.running
+                  ? '${l10n.dlnaReceiverRunningOn}: ${status.port}'
+                  : l10n.dlnaReceiverStopped,
+              tone: status.running
+                  ? TechBadgeTone.cyan
+                  : TechBadgeTone.neutral,
             ),
-            const SizedBox(height: FiraSpacing.xs),
-            Text(
-              l10n.dlnaReceiverNote,
-              style: Theme.of(
-                context,
-              ).textTheme.bodySmall?.copyWith(color: colors.onSurfaceVariant),
-            ),
-            const SizedBox(height: FiraSpacing.sm),
+          ),
+          const SizedBox(height: FiraSpacing.sm),
             SwitchListTile(
               contentPadding: EdgeInsets.zero,
               title: Text(l10n.dlnaReceiverEnable),
@@ -145,7 +129,6 @@ class _DlnaReceiverCardState extends ConsumerState<DlnaReceiverCard> {
             ],
           ],
         ),
-      ),
-    );
+      );
   }
 }

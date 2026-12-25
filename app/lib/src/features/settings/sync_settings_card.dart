@@ -6,6 +6,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../bridge/fira_core_service.dart';
 import '../../l10n/generated/app_localizations.dart';
 import '../../theme/theme.dart';
+import '../../widgets/tech_badge.dart';
+import 'settings_card_primitives.dart';
 
 class SyncSettingsCard extends ConsumerStatefulWidget {
   const SyncSettingsCard({super.key});
@@ -160,34 +162,21 @@ class _SyncSettingsCardState extends ConsumerState<SyncSettingsCard> {
     final applied = report?.applied ?? cfg.lastApplied;
     final lastError = _error ?? cfg.lastError;
 
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(FiraSpacing.lg),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                Icon(Icons.sync_rounded, color: colors.cinemaCyan),
-                const SizedBox(width: FiraSpacing.sm),
-                Expanded(
-                  child: Text(
-                    l10n.syncSectionTitle,
-                    style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                ),
-              ],
+    return SettingsCardSurface(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          SettingsCardHeader(
+            icon: Icons.sync_rounded,
+            tint: colors.cinemaCyan,
+            title: l10n.syncSectionTitle,
+            subtitle: l10n.syncSectionNote,
+            trailing: TechBadge(
+              label: _enabled ? _channel.toUpperCase() : 'OFF',
+              tone: _enabled ? TechBadgeTone.cyan : TechBadgeTone.neutral,
             ),
-            const SizedBox(height: FiraSpacing.xs),
-            Text(
-              l10n.syncSectionNote,
-              style: Theme.of(
-                context,
-              ).textTheme.bodySmall?.copyWith(color: colors.onSurfaceVariant),
-            ),
-            const SizedBox(height: FiraSpacing.sm),
+          ),
+          const SizedBox(height: FiraSpacing.sm),
             SwitchListTile(
               contentPadding: EdgeInsets.zero,
               title: Text(l10n.syncEnabled),
@@ -380,8 +369,7 @@ class _SyncSettingsCardState extends ConsumerState<SyncSettingsCard> {
             ),
           ],
         ),
-      ),
-    );
+      );
   }
 
   Widget _stat(BuildContext context, String label, int value) {

@@ -14,6 +14,7 @@ import '../../bridge/fira_core_service.dart';
 import '../../bridge/fira_library_bridge_ext.dart';
 import '../../theme/theme.dart';
 import '../../widgets/tech_badge.dart';
+import 'settings_card_primitives.dart';
 
 /// Non-sensitive boolean presence state for media integration keychain secrets.
 @immutable
@@ -89,11 +90,16 @@ class MediaIntegrationsNotifier extends Notifier<MediaIntegrationsStatus> {
     String? appId,
     String? appSecret,
   }) async {
-    final normId = appId?.trim();
-    final normSecret = appSecret?.trim();
-    final hasCreds =
-        (normId != null && normId.isNotEmpty) &&
-        (normSecret != null && normSecret.isNotEmpty);
+    final normId = appId?.trim() ?? '';
+    final normSecret = appSecret?.trim() ?? '';
+    final hasId = normId.isNotEmpty;
+    final hasSecret = normSecret.isNotEmpty;
+    if (hasId != hasSecret) {
+      throw ArgumentError(
+        'Both DanDanPlay App ID and App Secret are required together.',
+      );
+    }
+    final hasCreds = hasId && hasSecret;
     final core = ref.read(firaCoreProvider);
     await core.setDandanplayCredentials(
       appId: hasCreds ? normId : null,
@@ -173,8 +179,20 @@ class MediaIntegrationsCard extends ConsumerWidget {
     );
     if (result == null || !context.mounted) return;
     final messenger = ScaffoldMessenger.maybeOf(context);
+    final clear = result.$1.isEmpty && result.$2.isEmpty;
+    if (!clear && (result.$1.isEmpty || result.$2.isEmpty)) {
+      messenger?.showSnackBar(
+        SnackBar(
+          content: Text(
+            zh
+                ? '请同时填写 App ID 和 App Secret'
+                : 'Both App ID and App Secret are required',
+          ),
+        ),
+      );
+      return;
+    }
     try {
-      final clear = result.$1.isEmpty && result.$2.isEmpty;
       await onSave(clear ? null : result.$1, clear ? null : result.$2);
       if (!context.mounted) return;
       messenger?.showSnackBar(
@@ -196,155 +214,109 @@ class MediaIntegrationsCard extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final zh = Localizations.localeOf(context).languageCode.startsWith('zh');
     final colors = context.firaColors;
-    final textTheme = Theme.of(context).textTheme;
     final status = ref.watch(mediaIntegrationsProvider);
     final notifier = ref.read(mediaIntegrationsProvider.notifier);
 
-    return Card(
+    return SettingsCardSurface(
       key: const Key('media_integrations_card'),
-      child: Padding(
-        padding: const EdgeInsets.all(FiraSpacing.lg),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                Icon(Icons.subtitles_outlined, color: colors.cinemaCyan),
-                const SizedBox(width: FiraSpacing.sm),
-                Expanded(
-                  child: Text(
-                    zh
-                        ? '字幕、弹幕与 AI 翻译钥匙串凭据'
-                        : 'Subtitles, Danmaku & AI Translator Keys',
-                    style: textTheme.titleMedium?.copyWith(
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: FiraSpacing.xs),
-            Text(
-              zh
-                  ? '按需配置 OpenSubtitles、弹弹Play 与 AI 双语字幕翻译密钥，均存入系统加密钥匙串。'
-                  : 'Optional OS-keychain credentials for OpenSubtitles search, DanDanPlay hash matching, and AI bilingual subtitle translation.',
-              style: textTheme.bodySmall?.copyWith(
-                color: colors.onSurfaceVariant,
-              ),
-            ),
-            const SizedBox(height: FiraSpacing.md),
-            ListTile(
-              key: const Key('settings_opensubtitles_tile'),
-              contentPadding: EdgeInsets.zero,
-              leading: Icon(Icons.closed_caption_outlined, color: colors.accent),
-              title: Row(
-                children: [
-                  const Flexible(child: Text('OpenSubtitles API Key')),
-                  if (status.hasOpensubtitlesKey) ...[
-                    const SizedBox(width: FiraSpacing.xs),
-                    TechBadge(
-                      label: zh ? '已配置' : 'CONFIGURED',
-                      tone: TechBadgeTone.gold,
-                    ),
-                  ],
-                ],
-              ),
-              subtitle: Text(
-                zh
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          SettingsCardHeader(
+            icon: Icons.subtitles_outlined,
+            tint: colors.cinemaCyan,
+            title: zh
+                ? '字幕、弹幕与 AI 翻译钥匙串凭据'
+                : 'Subtitles, Danmaku & AI Translator Keys',
+            subtitle: zh
+                ? '按需配置 OpenSubtitles、弹弹Play 与 AI 双语字幕翻译密钥，均存入系统加密钥匙串。'
+                : 'Optional OS-keychain credentials for OpenSubtitles search, DanDanPlay hash matching, and AI bilingual subtitle translation.',
+          ),
+          const SizedBox(height: FiraSpacing.md),
+          SettingsGroupContainer(
+            children: [
+              SettingsInteractiveRow(
+                key: const Key('settings_opensubtitles_tile'),
+                icon: Icons.closed_caption_outlined,
+                tint: colors.accent,
+                title: 'OpenSubtitles API Key',
+                subtitle: zh
                     ? '在线匹配下载多语言外挂字幕（ENR-05）'
                     : 'Online 64-bit hash & title subtitle search (ENR-05)',
-              ),
-              trailing: OutlinedButton(
-                key: const Key('settings_opensubtitles_btn'),
-                onPressed: () => _showSingleSecretDialog(
-                  context,
-                  title: 'OpenSubtitles API Key',
-                  hint: 'OpenSubtitles REST v1 API Key',
-                  hasExisting: status.hasOpensubtitlesKey,
-                  onSave: notifier.setOpensubtitlesApiKey,
-                ),
-                child: Text(zh ? '配置' : 'Configure'),
-              ),
-            ),
-            Divider(height: FiraSpacing.md, color: colors.hairlineBorder),
-            ListTile(
-              key: const Key('settings_dandanplay_tile'),
-              contentPadding: EdgeInsets.zero,
-              leading: Icon(Icons.chat_bubble_outline_rounded, color: colors.flameGold),
-              title: Row(
-                children: [
-                  Flexible(
-                    child: Text(
-                      zh ? '弹弹Play (DanDanPlay)' : 'DanDanPlay Credentials',
-                    ),
+                badge: status.hasOpensubtitlesKey
+                    ? TechBadge(
+                        label: zh ? '已配置' : 'CONFIGURED',
+                        tone: TechBadgeTone.gold,
+                      )
+                    : null,
+                trailing: OutlinedButton(
+                  key: const Key('settings_opensubtitles_btn'),
+                  onPressed: () => _showSingleSecretDialog(
+                    context,
+                    title: 'OpenSubtitles API Key',
+                    hint: 'OpenSubtitles REST v1 API Key',
+                    hasExisting: status.hasOpensubtitlesKey,
+                    onSave: notifier.setOpensubtitlesApiKey,
                   ),
-                  if (status.hasDandanplayCredentials) ...[
-                    const SizedBox(width: FiraSpacing.xs),
-                    TechBadge(
-                      label: zh ? '已配置' : 'CONFIGURED',
-                      tone: TechBadgeTone.gold,
-                    ),
-                  ],
-                ],
+                  child: Text(zh ? '配置' : 'Configure'),
+                ),
               ),
-              subtitle: Text(
-                zh
+              SettingsInteractiveRow(
+                key: const Key('settings_dandanplay_tile'),
+                icon: Icons.chat_bubble_outline_rounded,
+                tint: colors.flameGold,
+                title: zh ? '弹弹Play (DanDanPlay)' : 'DanDanPlay Credentials',
+                subtitle: zh
                     ? '视频哈希自动匹配番剧弹幕（ENR-07）'
                     : 'Hash-based danmaku auto-matching (ENR-07)',
-              ),
-              trailing: OutlinedButton(
-                key: const Key('settings_dandanplay_btn'),
-                onPressed: () => _showDandanplayDialog(
-                  context,
-                  hasExisting: status.hasDandanplayCredentials,
-                  onSave: (id, secret) => notifier.setDandanplayCredentials(
-                    appId: id,
-                    appSecret: secret,
+                badge: status.hasDandanplayCredentials
+                    ? TechBadge(
+                        label: zh ? '已配置' : 'CONFIGURED',
+                        tone: TechBadgeTone.gold,
+                      )
+                    : null,
+                trailing: OutlinedButton(
+                  key: const Key('settings_dandanplay_btn'),
+                  onPressed: () => _showDandanplayDialog(
+                    context,
+                    hasExisting: status.hasDandanplayCredentials,
+                    onSave: (id, secret) => notifier.setDandanplayCredentials(
+                      appId: id,
+                      appSecret: secret,
+                    ),
                   ),
+                  child: Text(zh ? '配置' : 'Configure'),
                 ),
-                child: Text(zh ? '配置' : 'Configure'),
               ),
-            ),
-            Divider(height: FiraSpacing.md, color: colors.hairlineBorder),
-            ListTile(
-              key: const Key('settings_ai_translator_tile'),
-              contentPadding: EdgeInsets.zero,
-              leading: Icon(Icons.translate_rounded, color: colors.cinemaCyan),
-              title: Row(
-                children: [
-                  Flexible(
-                    child: Text(
-                      zh ? 'AI 双语字幕翻译密钥' : 'AI Translator API Key',
-                    ),
-                  ),
-                  if (status.hasAiTranslatorKey) ...[
-                    const SizedBox(width: FiraSpacing.xs),
-                    TechBadge(
-                      label: zh ? '已配置' : 'CONFIGURED',
-                      tone: TechBadgeTone.gold,
-                    ),
-                  ],
-                ],
-              ),
-              subtitle: Text(
-                zh
+              SettingsInteractiveRow(
+                key: const Key('settings_ai_translator_tile'),
+                icon: Icons.translate_rounded,
+                tint: colors.cinemaCyan,
+                title: zh ? 'AI 双语字幕翻译密钥' : 'AI Translator API Key',
+                subtitle: zh
                     ? '支持 ASS/SRT/VTT 远端与本地双语字幕实时缓存翻译（ENR-06）'
                     : 'Bilingual ASS/SRT/VTT translation with SQLite cache (ENR-06)',
-              ),
-              trailing: OutlinedButton(
-                key: const Key('settings_ai_translator_btn'),
-                onPressed: () => _showSingleSecretDialog(
-                  context,
-                  title: zh ? 'AI 双语字幕翻译 API Key' : 'AI Translator API Key',
-                  hint: 'OpenAI-compatible / DeepL / Gemini API Key',
-                  hasExisting: status.hasAiTranslatorKey,
-                  onSave: notifier.setAiTranslatorApiKey,
+                badge: status.hasAiTranslatorKey
+                    ? TechBadge(
+                        label: zh ? '已配置' : 'CONFIGURED',
+                        tone: TechBadgeTone.gold,
+                      )
+                    : null,
+                trailing: OutlinedButton(
+                  key: const Key('settings_ai_translator_btn'),
+                  onPressed: () => _showSingleSecretDialog(
+                    context,
+                    title: zh ? 'AI 双语字幕翻译 API Key' : 'AI Translator API Key',
+                    hint: 'OpenAI-compatible / DeepL / Gemini API Key',
+                    hasExisting: status.hasAiTranslatorKey,
+                    onSave: notifier.setAiTranslatorApiKey,
+                  ),
+                  child: Text(zh ? '配置' : 'Configure'),
                 ),
-                child: Text(zh ? '配置' : 'Configure'),
               ),
-            ),
-          ],
-        ),
+            ],
+          ),
+        ],
       ),
     );
   }
@@ -442,6 +414,7 @@ class _DandanplayCredentialsDialogState
     extends State<_DandanplayCredentialsDialog> {
   final TextEditingController _appIdCtrl = TextEditingController();
   final TextEditingController _appSecretCtrl = TextEditingController();
+  String? _validationError;
 
   @override
   void dispose() {
@@ -450,9 +423,32 @@ class _DandanplayCredentialsDialogState
     super.dispose();
   }
 
+  void _submit() {
+    final id = _appIdCtrl.text.trim();
+    final secret = _appSecretCtrl.text.trim();
+    if (id.isEmpty != secret.isEmpty) {
+      setState(() {
+        _validationError = widget.zh
+            ? '请同时填写 App ID 和 App Secret，或全部留空后清除。'
+            : 'Please provide both App ID and App Secret, or use Clear to remove.';
+      });
+      return;
+    }
+    if (id.isEmpty && secret.isEmpty) {
+      setState(() {
+        _validationError = widget.zh
+            ? '请输入 App ID 和 App Secret。'
+            : 'Enter both App ID and App Secret.';
+      });
+      return;
+    }
+    Navigator.of(context).pop((id, secret));
+  }
+
   @override
   Widget build(BuildContext context) {
     final zh = widget.zh;
+    final colors = context.firaColors;
     return AlertDialog(
       title: Text(zh ? '弹弹Play (DanDanPlay) 凭据' : 'DanDanPlay Credentials'),
       content: Column(
@@ -469,6 +465,11 @@ class _DandanplayCredentialsDialogState
           TextField(
             key: const Key('dandanplay_appid_input'),
             controller: _appIdCtrl,
+            onChanged: (_) {
+              if (_validationError != null) {
+                setState(() => _validationError = null);
+              }
+            },
             decoration: const InputDecoration(
               labelText: 'App ID',
               isDense: true,
@@ -480,12 +481,27 @@ class _DandanplayCredentialsDialogState
             key: const Key('dandanplay_secret_input'),
             controller: _appSecretCtrl,
             obscureText: true,
+            onChanged: (_) {
+              if (_validationError != null) {
+                setState(() => _validationError = null);
+              }
+            },
             decoration: const InputDecoration(
               labelText: 'App Secret',
               isDense: true,
               border: OutlineInputBorder(),
             ),
           ),
+          if (_validationError != null) ...[
+            const SizedBox(height: FiraSpacing.sm),
+            Text(
+              _validationError!,
+              key: const Key('dandanplay_validation_error'),
+              style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                color: colors.danger,
+              ),
+            ),
+          ],
         ],
       ),
       actions: [
@@ -501,10 +517,7 @@ class _DandanplayCredentialsDialogState
         ),
         FilledButton(
           key: const Key('dandanplay_save_btn'),
-          onPressed: () => Navigator.of(context).pop((
-            _appIdCtrl.text.trim(),
-            _appSecretCtrl.text.trim(),
-          )),
+          onPressed: _submit,
           child: Text(zh ? '保存' : 'Save'),
         ),
       ],

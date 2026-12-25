@@ -7,6 +7,7 @@ import '../../bridge/fira_core_service.dart';
 import '../../l10n/generated/app_localizations.dart';
 import '../../theme/theme.dart';
 import '../../widgets/tech_badge.dart';
+import '../settings/settings_card_primitives.dart';
 
 class NetworkFailoverCard extends ConsumerStatefulWidget {
   const NetworkFailoverCard({super.key});
@@ -67,85 +68,73 @@ class _NetworkFailoverCardState extends ConsumerState<NetworkFailoverCard> {
       _ssidsCtrl.text = status.homeSsids;
     }
 
-    return Card(
+    final disableAnim = MediaQuery.disableAnimationsOf(context);
+    return SettingsCardSurface(
       margin: const EdgeInsets.only(bottom: FiraSpacing.lg),
-      child: Padding(
-        padding: const EdgeInsets.all(FiraSpacing.md),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Wrap(
-              spacing: FiraSpacing.sm,
-              runSpacing: FiraSpacing.xs,
-              crossAxisAlignment: WrapCrossAlignment.center,
-              children: [
-                Icon(
-                  status.isAway
-                      ? Icons.public_rounded
-                      : Icons.home_work_rounded,
-                  color: status.isAway ? colors.flameGold : colors.cinemaCyan,
-                  size: 20,
-                ),
-                Text(
-                  l10n.networkFailoverTitle,
-                  style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                    fontWeight: FontWeight.w700,
+      padding: const EdgeInsets.all(FiraSpacing.md),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          SettingsCardHeader(
+            icon: status.isAway
+                ? Icons.public_rounded
+                : Icons.home_work_rounded,
+            tint: status.isAway ? colors.flameGold : colors.cinemaCyan,
+            title: l10n.networkFailoverTitle,
+            trailing: AnimatedSwitcher(
+              duration: disableAnim ? Duration.zero : FiraDurations.fast,
+              child: TechBadge(
+                key: ValueKey(status.isAway),
+                label: status.isAway
+                    ? l10n.networkFailoverAway
+                    : l10n.networkFailoverHome,
+                tone: status.isAway
+                    ? TechBadgeTone.gold
+                    : TechBadgeTone.cyan,
+              ),
+            ),
+          ),
+          const SizedBox(height: FiraSpacing.xs),
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            dense: true,
+            title: Text(l10n.networkManualAway),
+            value: status.manualAway,
+            onChanged: _saving ? null : (v) => _save(manualAway: v),
+          ),
+          Row(
+            children: [
+              Expanded(
+                child: TextField(
+                  controller: _ssidsCtrl,
+                  enabled: !_saving,
+                  decoration: InputDecoration(
+                    labelText: l10n.networkHomeSsids,
+                    hintText: l10n.networkHomeSsidsHint,
+                    isDense: true,
+                    border: const OutlineInputBorder(),
                   ),
                 ),
-                TechBadge(
-                  label: status.isAway
-                      ? l10n.networkFailoverAway
-                      : l10n.networkFailoverHome,
-                  tone: status.isAway
-                      ? TechBadgeTone.gold
-                      : TechBadgeTone.cyan,
-                ),
-              ],
-            ),
-            const SizedBox(height: FiraSpacing.xs),
-            SwitchListTile(
-              contentPadding: EdgeInsets.zero,
-              dense: true,
-              title: Text(l10n.networkManualAway),
-              value: status.manualAway,
-              onChanged: _saving
-                  ? null
-                  : (v) => _save(manualAway: v),
-            ),
-            Row(
-              children: [
-                Expanded(
-                  child: TextField(
-                    controller: _ssidsCtrl,
-                    enabled: !_saving,
-                    decoration: InputDecoration(
-                      labelText: l10n.networkHomeSsids,
-                      hintText: l10n.networkHomeSsidsHint,
-                      isDense: true,
-                      border: const OutlineInputBorder(),
-                    ),
-                  ),
-                ),
-                const SizedBox(width: FiraSpacing.sm),
-                FilledButton.tonal(
-                  onPressed: _saving
-                      ? null
-                      : () => _save(manualAway: status.manualAway),
-                  child: Text(l10n.connectSave),
-                ),
-              ],
-            ),
-            if (_error != null && _error!.isNotEmpty) ...[
-              const SizedBox(height: FiraSpacing.xs),
-              Text(
-                _error!,
-                style: Theme.of(
-                  context,
-                ).textTheme.bodySmall?.copyWith(color: colors.danger),
+              ),
+              const SizedBox(width: FiraSpacing.sm),
+              FilledButton.tonal(
+                onPressed: _saving
+                    ? null
+                    : () => _save(manualAway: status.manualAway),
+                child: Text(l10n.connectSave),
               ),
             ],
+          ),
+          if (_error != null && _error!.isNotEmpty) ...[
+            const SizedBox(height: FiraSpacing.xs),
+            Text(
+              _error!,
+              style: Theme.of(
+                context,
+              ).textTheme.bodySmall?.copyWith(color: colors.danger),
+            ),
           ],
-        ),
+        ],
       ),
     );
   }

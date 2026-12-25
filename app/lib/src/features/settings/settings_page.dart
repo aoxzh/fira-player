@@ -1,32 +1,30 @@
-// 2026 双栏分组设置页（桌面 >= 840px：左侧分类导航 + 右侧发丝线分组偏好面板；移动端：干净分组流）。
+// 2026 双栏分组设置页（桌面 >= 840px：左侧分类导航 + 右侧发丝线分组偏好面板；移动端：快捷导航栏 + 干净分组流）。
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
-import '../../bridge/app_diagnostic_log.dart';
 import '../../bridge/fira_core_service.dart';
 import '../../l10n/generated/app_localizations.dart';
 import '../../layout/window_size.dart';
+import '../../platform/desktop_tray/desktop_tray_controller.dart';
 import '../../theme/theme.dart';
 import '../../theme/theme_settings.dart';
-import '../../widgets/fira_mascot.dart';
-import '../../widgets/tech_badge.dart';
 import '../cast/connect_settings_card.dart';
 import '../cast/dlna_receiver_card.dart';
 import '../library/enrich_review_sheet.dart';
 import '../library/library_health_page.dart';
 import '../plugins/plugins_page.dart';
-import 'app_update_dialog.dart';
-import 'app_updater.dart';
+import 'about_section_card.dart';
 import 'bluray_menu_settings_card.dart';
 import 'desktop_tray_card.dart';
 import 'media_integrations_card.dart';
 import 'playback_engine_card.dart';
 import 'scrobbler_settings_card.dart';
+import 'settings_card_primitives.dart';
 import 'sync_settings_card.dart';
 import 'tv_external_player_card.dart';
 
-enum _SettingsCategory { appearance, playback, library, sync, about }
+enum _SettingsCategory { appearance, library, sync, playback, about }
 
 class SettingsPage extends ConsumerStatefulWidget {
   const SettingsPage({super.key});
@@ -45,9 +43,10 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     setState(() => _selectedCategory = category);
     final ctx = _sectionKeys[category]?.currentContext;
     if (ctx != null) {
+      final disableAnim = MediaQuery.disableAnimationsOf(ctx);
       Scrollable.ensureVisible(
         ctx,
-        duration: FiraDurations.normal,
+        duration: disableAnim ? Duration.zero : FiraDurations.normal,
         curve: Curves.easeOutCubic,
       );
     }
@@ -121,29 +120,6 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     }
   }
 
-  Future<void> _checkAppUpdateManual(BuildContext context) async {
-    final l10n = AppLocalizations.of(context);
-    final messenger = ScaffoldMessenger.maybeOf(context);
-    messenger?.showSnackBar(SnackBar(content: Text(l10n.updaterChecking)));
-    final res = await checkForFiraUpdate();
-    if (!context.mounted) return;
-    messenger?.hideCurrentSnackBar();
-    switch (res) {
-      case AppUpdateAvailable(:final info):
-        await showAppUpdateDialog(
-          context,
-          info: info,
-          allowSkipVersion: false,
-        );
-      case AppUpdateUpToDate(:final currentVersion):
-        messenger?.showSnackBar(
-          SnackBar(content: Text('${l10n.updaterUpToDate} (v$currentVersion)')),
-        );
-      case AppUpdateError(:final message):
-        messenger?.showSnackBar(SnackBar(content: Text(message)));
-    }
-  }
-
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
@@ -160,6 +136,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
         ref.watch(enrichCandidatesProvider).value?.length ?? 0;
     final autoEnrich = ref.watch(autoEnrichAfterScanProvider);
     final isTwoPane = MediaQuery.sizeOf(context).width >= 840;
+    final disableAnim = MediaQuery.disableAnimationsOf(context);
     final gutter = context.widthClass >= WindowWidthClass.expanded
         ? FiraSpacing.pageGutterDesktop
         : FiraSpacing.pageGutter;
@@ -171,11 +148,6 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
         isZh ? '外观与 TV 模式' : 'Appearance & TV',
       ),
       (
-        _SettingsCategory.playback,
-        Icons.play_circle_outline_rounded,
-        isZh ? '播放与解码引擎' : 'Playback & Engine',
-      ),
-      (
         _SettingsCategory.library,
         Icons.video_library_outlined,
         isZh ? '片库与刮削源' : 'Library & Sources',
@@ -184,6 +156,11 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
         _SettingsCategory.sync,
         Icons.sync_rounded,
         isZh ? '同步与观影记录' : 'Sync & Scrobbler',
+      ),
+      (
+        _SettingsCategory.playback,
+        Icons.play_circle_outline_rounded,
+        isZh ? '播放与解码引擎' : 'Playback & Engine',
       ),
       (
         _SettingsCategory.about,
@@ -207,126 +184,36 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
             if (!isTwoPane) ...[
               Text(
                 l10n.settingsTitle,
-                style: Theme.of(context).textTheme.headlineMedium,
+                style: Theme.of(context).textTheme.headlineMedium?.copyWith(
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+              const SizedBox(height: FiraSpacing.md),
+              SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: Row(
+                  children: [
+                    for (var i = 0; i < categories.length; i++) ...[
+                      if (i > 0) const SizedBox(width: FiraSpacing.xs + 2),
+                      ChoiceChip(
+                        avatar: Icon(categories[i].$2, size: 16),
+                        label: Text(categories[i].$3),
+                        selected: _selectedCategory == categories[i].$1,
+                        onSelected: (_) => _jumpTo(categories[i].$1),
+                      ),
+                    ],
+                  ],
+                ),
               ),
               const SizedBox(height: FiraSpacing.lg),
             ],
 
-            // 1. Updates & Brand Header Banner (clean hairline surface)
-            _SettingsSectionBlock(
-              key: _sectionKeys[_SettingsCategory.about],
-              title: isZh ? '应用信息与更新' : 'Updates & About',
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      const FiraBrandMark(size: 52),
-                      const SizedBox(width: FiraSpacing.md),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              '${l10n.appTitle} · Fira Player',
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: Theme.of(context).textTheme.titleLarge,
-                            ),
-                            const SizedBox(height: 2),
-                            Text(
-                              l10n.appSubtitle,
-                              style: Theme.of(context).textTheme.bodySmall
-                                  ?.copyWith(color: colors.onSurfaceVariant),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: FiraSpacing.md),
-                  Wrap(
-                    spacing: FiraSpacing.xs + 2,
-                    runSpacing: FiraSpacing.xs + 2,
-                    crossAxisAlignment: WrapCrossAlignment.center,
-                    children: [
-                      const TechBadge(label: 'MPL-2.0'),
-                      const TechBadge(
-                        label: 'LGPL LIBMPV',
-                        tone: TechBadgeTone.cyan,
-                      ),
-                      const TechBadge(label: 'v$kFiraAppVersion'),
-                      if (core.proxyPort != null)
-                        TechBadge(label: 'PROXY 127.0.0.1:${core.proxyPort}'),
-                      FilledButton.tonalIcon(
-                        onPressed: () => _checkAppUpdateManual(context),
-                        icon: const Icon(
-                          Icons.system_update_alt_rounded,
-                          size: 16,
-                        ),
-                        label: Text(l10n.updaterCheck),
-                      ),
-                      OutlinedButton.icon(
-                        key: const Key('settings_open_logs_btn'),
-                        onPressed: () async {
-                          final ok =
-                              await AppDiagnosticLog.instance.openLogFolder();
-                          final dir =
-                              await AppDiagnosticLog.instance.getLogDir();
-                          if (!context.mounted) return;
-                          ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-                            SnackBar(
-                              content: Text(
-                                ok
-                                    ? (isZh
-                                          ? '已打开日志目录：${dir?.path ?? ""}'
-                                          : 'Opened log folder: ${dir?.path ?? ""}')
-                                    : (isZh
-                                          ? '日志目录：${dir?.path ?? "不可用"}'
-                                          : 'Log folder: ${dir?.path ?? "unavailable"}'),
-                              ),
-                            ),
-                          );
-                        },
-                        icon: const Icon(Icons.folder_open_rounded, size: 16),
-                        label: Text(isZh ? '打开日志目录' : 'Open Log Folder'),
-                      ),
-                      OutlinedButton.icon(
-                        key: const Key('settings_export_logs_btn'),
-                        onPressed: () async {
-                          final exported = await AppDiagnosticLog.instance
-                              .exportDiagnosticSnapshot(
-                                appVersion: kFiraAppVersion,
-                              );
-                          if (!context.mounted) return;
-                          ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-                            SnackBar(
-                              content: Text(
-                                exported != null
-                                    ? (isZh
-                                          ? '已导出诊断日志：$exported'
-                                          : 'Exported diagnostics: $exported')
-                                    : (isZh
-                                          ? '导出诊断日志失败'
-                                          : 'Failed to export diagnostics'),
-                              ),
-                            ),
-                          );
-                        },
-                        icon: const Icon(Icons.bug_report_outlined, size: 16),
-                        label: Text(isZh ? '导出诊断日志' : 'Export Diagnostics'),
-                      ),
-                    ],
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(height: FiraSpacing.xl),
-
-            // 2. Appearance, Language & TV Mode
+            // 1. Appearance, Language & TV Mode
             _SettingsSectionBlock(
               key: _sectionKeys[_SettingsCategory.appearance],
               title: l10n.settingsAppearance,
+              icon: Icons.palette_outlined,
+              tint: colors.accent,
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
@@ -358,13 +245,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                         ref.read(oledBlackProvider.notifier).set(v),
                   ),
                   Divider(height: FiraSpacing.lg, color: colors.hairlineBorder),
-                  Text(
-                    l10n.settingsLanguage,
-                    style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                  const SizedBox(height: FiraSpacing.sm),
+                  SettingsSubLabel(l10n.settingsLanguage),
                   Wrap(
                     spacing: FiraSpacing.sm,
                     runSpacing: FiraSpacing.sm,
@@ -394,10 +275,12 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
             const TvAndExternalPlayerSettingsCard(),
             const SizedBox(height: FiraSpacing.xl),
 
-            // 3. Library & Sources (Metadata, Plugins, Desktop Productivity)
+            // 2. Library & Sources (Metadata, Plugins, Integrations)
             _SettingsSectionBlock(
               key: _sectionKeys[_SettingsCategory.library],
               title: isZh ? '元数据刮削（免 Key 开箱可用）' : 'Metadata & Scraping (Zero-Key)',
+              icon: Icons.auto_fix_high_rounded,
+              tint: colors.cinemaCyan,
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
@@ -407,6 +290,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                         : 'Works out of the box with zero API keys via Apple iTunes, TVMaze, Bangumi, AniList & IMDb. Optional TMDB key adds richer artwork.',
                     style: Theme.of(context).textTheme.bodySmall?.copyWith(
                       color: colors.onSurfaceVariant,
+                      height: 1.45,
                     ),
                   ),
                   const SizedBox(height: FiraSpacing.sm),
@@ -485,48 +369,35 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                       ),
                     ],
                   ),
-                  Divider(height: FiraSpacing.xl, color: colors.hairlineBorder),
-                  ListTile(
-                    key: const Key('settings_library_health_tile'),
-                    contentPadding: EdgeInsets.zero,
-                    leading: Icon(
-                      Icons.health_and_safety_outlined,
-                      color: colors.cinemaCyan,
-                    ),
-                    title: Text(l10n.healthTitle),
-                    subtitle: Text(
-                      isZh
-                          ? '检查重复版本、缺失海报、未匹配元数据、失效文件与蓝光原盘 BDMV 索引'
-                          : 'Inspect duplicate versions, missing posters, unmatched items, dead files & BDMV discs',
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                    trailing: const Icon(Icons.chevron_right_rounded),
-                    onTap: () => Navigator.of(context).push(
-                      MaterialPageRoute<void>(
-                        builder: (_) => const LibraryHealthPage(),
+                  const SizedBox(height: FiraSpacing.lg),
+                  SettingsGroupContainer(
+                    children: [
+                      SettingsInteractiveRow(
+                        key: const Key('settings_library_health_tile'),
+                        icon: Icons.health_and_safety_outlined,
+                        tint: colors.cinemaCyan,
+                        title: l10n.healthTitle,
+                        subtitle: isZh
+                            ? '检查重复版本、缺失海报、未匹配元数据、失效文件与蓝光原盘 BDMV 索引'
+                            : 'Inspect duplicate versions, missing posters, unmatched items, dead files & BDMV discs',
+                        onTap: () => Navigator.of(context).push(
+                          MaterialPageRoute<void>(
+                            builder: (_) => const LibraryHealthPage(),
+                          ),
+                        ),
                       ),
-                    ),
-                  ),
-                  Divider(height: FiraSpacing.md, color: colors.hairlineBorder),
-                  ListTile(
-                    contentPadding: EdgeInsets.zero,
-                    leading: Icon(
-                      Icons.extension_rounded,
-                      color: colors.onSurfaceVariant,
-                    ),
-                    title: Text(l10n.pluginsTitle),
-                    subtitle: Text(
-                      l10n.pluginsNote,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                    trailing: const Icon(Icons.chevron_right_rounded),
-                    onTap: () => Navigator.of(context).push(
-                      MaterialPageRoute<void>(
-                        builder: (_) => const PluginsPage(),
+                      SettingsInteractiveRow(
+                        icon: Icons.extension_rounded,
+                        tint: colors.flameGold,
+                        title: l10n.pluginsTitle,
+                        subtitle: l10n.pluginsNote,
+                        onTap: () => Navigator.of(context).push(
+                          MaterialPageRoute<void>(
+                            builder: (_) => const PluginsPage(),
+                          ),
+                        ),
                       ),
-                    ),
+                    ],
                   ),
                 ],
               ),
@@ -535,7 +406,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
             const MediaIntegrationsCard(),
             const SizedBox(height: FiraSpacing.xl),
 
-            // 4. Sync, Scrobbler, Connect & DLNA
+            // 3. Sync, Scrobbler, Connect & DLNA
             KeyedSubtree(
               key: _sectionKeys[_SettingsCategory.sync],
               child: const Column(
@@ -553,7 +424,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
             ),
             const SizedBox(height: FiraSpacing.xl),
 
-            // 5. Playback & Engine
+            // 4. Playback & Engine
             KeyedSubtree(
               key: _sectionKeys[_SettingsCategory.playback],
               child: Column(
@@ -562,18 +433,67 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                   const PlaybackEngineSettingsCard(),
                   const SizedBox(height: FiraSpacing.md),
                   const BlurayMenuSettingsCard(),
+                  if (isDesktopTraySupported) ...[
+                    const SizedBox(height: FiraSpacing.md),
+                    const DesktopProductivityCard(),
+                  ],
                   const SizedBox(height: FiraSpacing.md),
-                  const DesktopProductivityCard(),
-                  const SizedBox(height: FiraSpacing.md),
-                  ListTile(
-                    contentPadding: EdgeInsets.zero,
-                    leading: Icon(
-                      Icons.memory_rounded,
-                      color: colors.onSurfaceVariant,
+                  SettingsCardSurface(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: FiraSpacing.lg,
+                      vertical: FiraSpacing.md,
                     ),
-                    title: Text(l10n.settingsEngine),
-                    subtitle: Text(l10n.settingsEngineNote),
+                    child: Row(
+                      children: [
+                        SettingsIconBadge(
+                          icon: Icons.memory_rounded,
+                          tint: colors.onSurfaceVariant,
+                          size: 34,
+                          iconSize: 17,
+                        ),
+                        const SizedBox(width: FiraSpacing.md),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                l10n.settingsEngine,
+                                style: Theme.of(context).textTheme.titleSmall
+                                    ?.copyWith(fontWeight: FontWeight.w700),
+                              ),
+                              const SizedBox(height: 2),
+                              Text(
+                                l10n.settingsEngineNote,
+                                style: Theme.of(context).textTheme.bodySmall
+                                    ?.copyWith(color: colors.onSurfaceVariant),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
+                ],
+              ),
+            ),
+            const SizedBox(height: FiraSpacing.xl),
+
+            // 5. Updates & About (Redesigned Cinema Showcase)
+            KeyedSubtree(
+              key: _sectionKeys[_SettingsCategory.about],
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: FiraSpacing.sm + 2),
+                    child: Text(
+                      isZh ? '关于与更新' : 'About & Updates',
+                      style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
+                  const AboutSectionCard(),
                 ],
               ),
             ),
@@ -589,7 +509,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         SizedBox(
-          width: 236,
+          width: 240,
           child: DecoratedBox(
             decoration: BoxDecoration(
               border: Border(
@@ -617,49 +537,12 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                   ),
                 ),
                 for (final c in categories)
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: 4),
-                    child: InkWell(
-                      onTap: () => _jumpTo(c.$1),
-                      borderRadius: BorderRadius.circular(FiraRadius.md),
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: FiraSpacing.md,
-                          vertical: 10,
-                        ),
-                        decoration: BoxDecoration(
-                          color: _selectedCategory == c.$1
-                              ? colors.surfaceVariant
-                              : Colors.transparent,
-                          borderRadius: BorderRadius.circular(FiraRadius.md),
-                        ),
-                        child: Row(
-                          children: [
-                            Icon(
-                              c.$2,
-                              size: 18,
-                              color: _selectedCategory == c.$1
-                                  ? colors.accent
-                                  : colors.onSurfaceVariant,
-                            ),
-                            const SizedBox(width: FiraSpacing.sm + 2),
-                            Expanded(
-                              child: Text(
-                                c.$3,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: Theme.of(context).textTheme.bodyMedium
-                                    ?.copyWith(
-                                      fontWeight: _selectedCategory == c.$1
-                                          ? FontWeight.w600
-                                          : FontWeight.w500,
-                                    ),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
+                  _SettingsNavRailItem(
+                    icon: c.$2,
+                    label: c.$3,
+                    selected: _selectedCategory == c.$1,
+                    disableAnim: disableAnim,
+                    onTap: () => _jumpTo(c.$1),
                   ),
               ],
             ),
@@ -671,15 +554,120 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
   }
 }
 
+class _SettingsNavRailItem extends StatefulWidget {
+  const _SettingsNavRailItem({
+    required this.icon,
+    required this.label,
+    required this.selected,
+    required this.disableAnim,
+    required this.onTap,
+  });
+
+  final IconData icon;
+  final String label;
+  final bool selected;
+  final bool disableAnim;
+  final VoidCallback onTap;
+
+  @override
+  State<_SettingsNavRailItem> createState() => _SettingsNavRailItemState();
+}
+
+class _SettingsNavRailItemState extends State<_SettingsNavRailItem> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.firaColors;
+    final duration = widget.disableAnim ? Duration.zero : FiraDurations.fast;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 4),
+      child: MouseRegion(
+        cursor: SystemMouseCursors.click,
+        onEnter: (_) => setState(() => _hovered = true),
+        onExit: (_) => setState(() => _hovered = false),
+        child: InkWell(
+          onTap: widget.onTap,
+          borderRadius: BorderRadius.circular(FiraRadius.md),
+          child: AnimatedContainer(
+            duration: duration,
+            curve: Curves.easeOutCubic,
+            padding: const EdgeInsets.symmetric(
+              horizontal: FiraSpacing.md,
+              vertical: 10,
+            ),
+            decoration: BoxDecoration(
+              color: widget.selected
+                  ? colors.surfaceVariant
+                  : _hovered
+                  ? colors.surfaceVariant.withValues(alpha: 0.45)
+                  : Colors.transparent,
+              borderRadius: BorderRadius.circular(FiraRadius.md),
+              border: Border.all(
+                color: widget.selected
+                    ? colors.hairlineBorder
+                    : Colors.transparent,
+                width: 0.75,
+              ),
+            ),
+            child: Row(
+              children: [
+                AnimatedContainer(
+                  duration: duration,
+                  curve: Curves.easeOutCubic,
+                  width: 3,
+                  height: widget.selected ? 16 : 0,
+                  margin: const EdgeInsets.only(right: FiraSpacing.sm),
+                  decoration: BoxDecoration(
+                    color: colors.accent,
+                    borderRadius: BorderRadius.circular(FiraRadius.pill),
+                  ),
+                ),
+                Icon(
+                  widget.icon,
+                  size: 18,
+                  color: widget.selected
+                      ? colors.accent
+                      : colors.onSurfaceVariant,
+                ),
+                const SizedBox(width: FiraSpacing.sm + 2),
+                Expanded(
+                  child: Text(
+                    widget.label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                      fontWeight: widget.selected
+                          ? FontWeight.w600
+                          : FontWeight.w500,
+                      color: widget.selected
+                          ? colors.onSurface
+                          : colors.onSurfaceVariant,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 class _SettingsSectionBlock extends StatelessWidget {
   const _SettingsSectionBlock({
     super.key,
     required this.title,
     required this.child,
+    this.icon,
+    this.tint,
   });
 
   final String title;
   final Widget child;
+  final IconData? icon;
+  final Color? tint;
 
   @override
   Widget build(BuildContext context) {
@@ -689,25 +677,29 @@ class _SettingsSectionBlock extends StatelessWidget {
       children: [
         Padding(
           padding: const EdgeInsets.only(bottom: FiraSpacing.sm + 2),
-          child: Text(
-            title,
-            style: Theme.of(
-              context,
-            ).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700),
+          child: Row(
+            children: [
+              if (icon != null) ...[
+                SettingsIconBadge(
+                  icon: icon!,
+                  tint: tint ?? colors.accent,
+                  size: 28,
+                  iconSize: 15,
+                ),
+                const SizedBox(width: FiraSpacing.sm),
+              ],
+              Expanded(
+                child: Text(
+                  title,
+                  style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+            ],
           ),
         ),
-        Material(
-          color: colors.surfaceElevated,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(FiraRadius.lg),
-            side: BorderSide(color: colors.hairlineBorder, width: 0.75),
-          ),
-          clipBehavior: Clip.antiAlias,
-          child: Padding(
-            padding: const EdgeInsets.all(FiraSpacing.lg),
-            child: SizedBox(width: double.infinity, child: child),
-          ),
-        ),
+        SettingsCardSurface(child: child),
       ],
     );
   }

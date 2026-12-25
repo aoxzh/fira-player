@@ -21,6 +21,7 @@ import '../../rust/api.dart' as rust_api;
 import '../../rust/frb_generated.dart';
 import '../../theme/theme.dart';
 import '../../widgets/tech_badge.dart';
+import 'settings_card_primitives.dart';
 
 /// Masks sensitive tokens for safe UI rendering (never reveals full secret).
 String maskScrobblerSecret(String raw) {
@@ -407,6 +408,8 @@ class _ScrobblerSettingsCardState extends ConsumerState<ScrobblerSettingsCard> {
   late final TextEditingController _simklIdCtrl;
   late final TextEditingController _simklTokenCtrl;
   bool _obscureTokens = true;
+  bool _bgmUserEdited = false;
+  String _lastSyncedBgmUser = '';
   bool _requestingDeviceCode = false;
   bool _pollingDeviceToken = false;
   FiraTraktDeviceCode? _activeDeviceCode;
@@ -416,6 +419,7 @@ class _ScrobblerSettingsCardState extends ConsumerState<ScrobblerSettingsCard> {
   void initState() {
     super.initState();
     final initial = ref.read(scrobblerSettingsProvider);
+    _lastSyncedBgmUser = initial.bangumiUsername;
     _bgmUserCtrl = TextEditingController(text: initial.bangumiUsername);
     _bgmTokenCtrl = TextEditingController();
     _traktIdCtrl = TextEditingController();
@@ -443,6 +447,8 @@ class _ScrobblerSettingsCardState extends ConsumerState<ScrobblerSettingsCard> {
           simklClientId: _simklIdCtrl.text,
           simklAccessToken: _simklTokenCtrl.text,
         );
+    _bgmUserEdited = false;
+    _lastSyncedBgmUser = _bgmUserCtrl.text.trim();
     _bgmTokenCtrl.clear();
     _traktIdCtrl.clear();
     _simklIdCtrl.clear();
@@ -533,32 +539,29 @@ class _ScrobblerSettingsCardState extends ConsumerState<ScrobblerSettingsCard> {
     final colors = context.firaColors;
     final textTheme = Theme.of(context).textTheme;
     final settings = ref.watch(scrobblerSettingsProvider);
+    if (!_bgmUserEdited && settings.bangumiUsername != _lastSyncedBgmUser) {
+      _lastSyncedBgmUser = settings.bangumiUsername;
+      _bgmUserCtrl.text = settings.bangumiUsername;
+    }
 
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(FiraSpacing.md),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
+    return SettingsCardSurface(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          SettingsCardHeader(
+            icon: Icons.sync_alt_rounded,
+            tint: colors.flameGold,
+            title: l10n.scrobblerTitle,
+            subtitle: l10n.scrobblerSubtitle,
+            trailing: Wrap(
+              spacing: FiraSpacing.xs,
+              runSpacing: FiraSpacing.xs,
               children: [
-                Icon(Icons.sync_alt_rounded, color: colors.flameGold),
-                const SizedBox(width: FiraSpacing.sm),
-                Expanded(
-                  child: Text(
-                    l10n.scrobblerTitle,
-                    style: textTheme.titleMedium?.copyWith(
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                ),
-                if (settings.hasTraktAccessToken) ...[
+                if (settings.hasTraktAccessToken)
                   TechBadge(
                     label: zh ? 'OAUTH 已授权' : 'OAUTH LINKED',
                     tone: TechBadgeTone.gold,
                   ),
-                  const SizedBox(width: FiraSpacing.xs),
-                ],
                 if (settings.isAnyConfigured)
                   TechBadge(
                     label: l10n.scrobblerConfiguredBadge,
@@ -566,13 +569,7 @@ class _ScrobblerSettingsCardState extends ConsumerState<ScrobblerSettingsCard> {
                   ),
               ],
             ),
-            const SizedBox(height: FiraSpacing.xs),
-            Text(
-              l10n.scrobblerSubtitle,
-              style: textTheme.bodySmall?.copyWith(
-                color: colors.onSurfaceVariant,
-              ),
-            ),
+          ),
 
             SwitchListTile(
               dense: true,
@@ -595,61 +592,74 @@ class _ScrobblerSettingsCardState extends ConsumerState<ScrobblerSettingsCard> {
               ),
             ),
             const SizedBox(height: FiraSpacing.xs),
-            Row(
-              children: [
-                Expanded(
-                  child: TextField(
-                    key: const Key('scrobbler_bgm_username'),
-                    controller: _bgmUserCtrl,
-                    decoration: InputDecoration(
-                      labelText: l10n.scrobblerBangumiUsername,
-                      isDense: true,
-                      border: const OutlineInputBorder(),
-                    ),
+            LayoutBuilder(
+              builder: (context, constraints) {
+                final stacked = constraints.maxWidth < 520;
+                final userField = TextField(
+                  key: const Key('scrobbler_bgm_username'),
+                  controller: _bgmUserCtrl,
+                  onChanged: (_) => _bgmUserEdited = true,
+                  decoration: InputDecoration(
+                    labelText: l10n.scrobblerBangumiUsername,
+                    isDense: true,
+                    border: const OutlineInputBorder(),
                   ),
-                ),
-                const SizedBox(width: FiraSpacing.sm),
-                Expanded(
-                  child: TextField(
-                    key: const Key('scrobbler_bgm_token'),
-                    controller: _bgmTokenCtrl,
-                    obscureText: _obscureTokens,
-                    decoration: InputDecoration(
-                      labelText: l10n.scrobblerBangumiToken,
-                      hintText: settings.hasBangumi
-                          ? (settings.bangumiTokenMask.isNotEmpty
-                                ? settings.bangumiTokenMask
-                                : '••••••••')
-                          : null,
-                      isDense: true,
-                      border: const OutlineInputBorder(),
-                      suffixIcon: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          IconButton(
-                            onPressed: () => setState(
-                              () => _obscureTokens = !_obscureTokens,
-                            ),
-                            icon: Icon(
-                              _obscureTokens
-                                  ? Icons.visibility_outlined
-                                  : Icons.visibility_off_outlined,
-                              size: 18,
-                            ),
+                );
+                final tokenField = TextField(
+                  key: const Key('scrobbler_bgm_token'),
+                  controller: _bgmTokenCtrl,
+                  obscureText: _obscureTokens,
+                  decoration: InputDecoration(
+                    labelText: l10n.scrobblerBangumiToken,
+                    hintText: settings.hasBangumi
+                        ? (settings.bangumiTokenMask.isNotEmpty
+                              ? settings.bangumiTokenMask
+                              : '••••••••')
+                        : null,
+                    isDense: true,
+                    border: const OutlineInputBorder(),
+                    suffixIcon: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        IconButton(
+                          onPressed: () => setState(
+                            () => _obscureTokens = !_obscureTokens,
                           ),
-                          if (settings.hasBangumi)
-                            IconButton(
-                              onPressed: () => ref
-                                  .read(scrobblerSettingsProvider.notifier)
-                                  .clearBangumiToken(),
-                              icon: const Icon(Icons.clear_rounded, size: 18),
-                            ),
-                        ],
-                      ),
+                          icon: Icon(
+                            _obscureTokens
+                                ? Icons.visibility_outlined
+                                : Icons.visibility_off_outlined,
+                            size: 18,
+                          ),
+                        ),
+                        if (settings.hasBangumi)
+                          IconButton(
+                            onPressed: () => ref
+                                .read(scrobblerSettingsProvider.notifier)
+                                .clearBangumiToken(),
+                            icon: const Icon(Icons.clear_rounded, size: 18),
+                          ),
+                      ],
                     ),
                   ),
-                ),
-              ],
+                );
+                if (stacked) {
+                  return Column(
+                    children: [
+                      userField,
+                      const SizedBox(height: FiraSpacing.sm),
+                      tokenField,
+                    ],
+                  );
+                }
+                return Row(
+                  children: [
+                    Expanded(child: userField),
+                    const SizedBox(width: FiraSpacing.sm),
+                    Expanded(child: tokenField),
+                  ],
+                );
+              },
             ),
             const SizedBox(height: FiraSpacing.sm),
 
@@ -792,44 +802,56 @@ class _ScrobblerSettingsCardState extends ConsumerState<ScrobblerSettingsCard> {
               ],
             ),
             const SizedBox(height: FiraSpacing.xs),
-            Row(
-              children: [
-                Expanded(
-                  child: TextField(
-                    key: const Key('scrobbler_simkl_client_id'),
-                    controller: _simklIdCtrl,
-                    obscureText: _obscureTokens,
-                    decoration: InputDecoration(
-                      labelText: 'Simkl Client ID',
-                      hintText: settings.hasSimklClientId
-                          ? (settings.simklClientIdMask.isNotEmpty
-                                ? settings.simklClientIdMask
-                                : '••••••••')
-                          : null,
-                      isDense: true,
-                      border: const OutlineInputBorder(),
-                    ),
+            LayoutBuilder(
+              builder: (context, constraints) {
+                final stacked = constraints.maxWidth < 520;
+                final idField = TextField(
+                  key: const Key('scrobbler_simkl_client_id'),
+                  controller: _simklIdCtrl,
+                  obscureText: _obscureTokens,
+                  decoration: InputDecoration(
+                    labelText: 'Simkl Client ID',
+                    hintText: settings.hasSimklClientId
+                        ? (settings.simklClientIdMask.isNotEmpty
+                              ? settings.simklClientIdMask
+                              : '••••••••')
+                        : null,
+                    isDense: true,
+                    border: const OutlineInputBorder(),
                   ),
-                ),
-                const SizedBox(width: FiraSpacing.sm),
-                Expanded(
-                  child: TextField(
-                    key: const Key('scrobbler_simkl_token'),
-                    controller: _simklTokenCtrl,
-                    obscureText: _obscureTokens,
-                    decoration: InputDecoration(
-                      labelText: 'Simkl Access Token',
-                      hintText: settings.hasSimklAccessToken
-                          ? (settings.simklTokenMask.isNotEmpty
-                                ? settings.simklTokenMask
-                                : '••••••••')
-                          : null,
-                      isDense: true,
-                      border: const OutlineInputBorder(),
-                    ),
+                );
+                final tokenField = TextField(
+                  key: const Key('scrobbler_simkl_token'),
+                  controller: _simklTokenCtrl,
+                  obscureText: _obscureTokens,
+                  decoration: InputDecoration(
+                    labelText: 'Simkl Access Token',
+                    hintText: settings.hasSimklAccessToken
+                        ? (settings.simklTokenMask.isNotEmpty
+                              ? settings.simklTokenMask
+                              : '••••••••')
+                        : null,
+                    isDense: true,
+                    border: const OutlineInputBorder(),
                   ),
-                ),
-              ],
+                );
+                if (stacked) {
+                  return Column(
+                    children: [
+                      idField,
+                      const SizedBox(height: FiraSpacing.sm),
+                      tokenField,
+                    ],
+                  );
+                }
+                return Row(
+                  children: [
+                    Expanded(child: idField),
+                    const SizedBox(width: FiraSpacing.sm),
+                    Expanded(child: tokenField),
+                  ],
+                );
+              },
             ),
             const SizedBox(height: FiraSpacing.sm),
 
@@ -864,7 +886,6 @@ class _ScrobblerSettingsCardState extends ConsumerState<ScrobblerSettingsCard> {
             ),
           ],
         ),
-      ),
-    );
+      );
   }
 }

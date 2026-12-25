@@ -76,23 +76,78 @@ import 'remote_folder_picker.dart';
   );
 }
 
+String _safeDecodeComponent(String raw) {
+  try {
+    return Uri.decodeComponent(raw);
+  } catch (_) {
+    return raw;
+  }
+}
+
+/// Percent-encodes an SMB share name segment so spaces, `#`, `%`, `?`, and CJK
+/// characters are preserved safely when serialized as an `smb://host/share` URL.
+String buildEncodedSmbAddress(String base, String share) {
+  final cleanBase = base.trim().replaceFirst(RegExp(r'/+$'), '');
+  if (cleanBase.isEmpty) return '';
+  final cleanShare = share.trim();
+  if (cleanShare.isEmpty) return cleanBase;
+  return '$cleanBase/${Uri.encodeComponent(cleanShare)}';
+}
+
+/// Parses an existing saved SMB/NFS/WebDAV address back into `(hostOrUrl, decodedShareOrExport)`.
+(String, String) parseExistingNetworkAddress(String kind, String addr) {
+  final trimmed = addr.trim();
+  if (kind == 'smb') {
+    if (trimmed.toLowerCase().startsWith('smb://')) {
+      final rest = trimmed.substring(6);
+      final slashIdx = rest.indexOf('/');
+      if (slashIdx < 0) return (rest, '');
+      final host = rest.substring(0, slashIdx);
+      final afterSlash = rest.substring(slashIdx + 1);
+      final nextSlash = afterSlash.indexOf('/');
+      final rawShare =
+          nextSlash < 0 ? afterSlash : afterSlash.substring(0, nextSlash);
+      return (host, _safeDecodeComponent(rawShare));
+    }
+  } else if (kind == 'nfs') {
+    final uri = Uri.tryParse(trimmed);
+    if (uri != null && uri.scheme == 'nfs') {
+      final host = uri.hasPort ? '${uri.host}:${uri.port}' : uri.host;
+      return (host, _safeDecodeComponent(uri.path));
+    }
+  }
+  return (trimmed, '');
+}
+
 /// 弹窗结果：保存成功返回源 ID，取消返回 `null`。
+///
+/// 若提供 [onScanImmediatelyChanged]，会在保存前回调用户是否勾选了「保存后立即扫描」。
 Future<int?> showNetworkSourceDialog(
   BuildContext context, {
   FiraDiscoveredService? prefill,
   FiraSource? existing,
+  ValueChanged<bool>? onScanImmediatelyChanged,
 }) {
   return showDialog<int>(
     context: context,
-    builder: (_) => _NetworkSourceDialog(prefill: prefill, existing: existing),
+    builder: (_) => _NetworkSourceDialog(
+      prefill: prefill,
+      existing: existing,
+      onScanImmediatelyChanged: onScanImmediatelyChanged,
+    ),
   );
 }
 
 class _NetworkSourceDialog extends ConsumerStatefulWidget {
-  const _NetworkSourceDialog({this.prefill, this.existing});
+  const _NetworkSourceDialog({
+    this.prefill,
+    this.existing,
+    this.onScanImmediatelyChanged,
+  });
 
   final FiraDiscoveredService? prefill;
   final FiraSource? existing;
+  final ValueChanged<bool>? onScanImmediatelyChanged;
 
   @override
   ConsumerState<_NetworkSourceDialog> createState() =>
@@ -111,6 +166,7 @@ class _NetworkSourceDialogState extends ConsumerState<_NetworkSourceDialog> {
 
   bool _guest = false;
   bool _replacePassword = false;
+  bool _scanImmediately = true;
   bool _listingShares = false;
   bool _discoveringLan = false;
   bool _testing = false;
@@ -181,24 +237,8 @@ class _NetworkSourceDialogState extends ConsumerState<_NetworkSourceDialog> {
   }
 
   /// 从已保存的 URL 解析出 `(hostOrUrl, shareOrExport)`，便于回填表单。
-  (String, String) _parseExistingAddress(String kind, String addr) {
-    final trimmed = addr.trim();
-    if (kind == 'smb') {
-      final uri = Uri.tryParse(trimmed);
-      if (uri != null && uri.scheme == 'smb') {
-        final host = uri.hasPort ? '${uri.host}:${uri.port}' : uri.host;
-        final share = uri.pathSegments.isNotEmpty ? uri.pathSegments.first : '';
-        return (host, share);
-      }
-    } else if (kind == 'nfs') {
-      final uri = Uri.tryParse(trimmed);
-      if (uri != null && uri.scheme == 'nfs') {
-        final host = uri.hasPort ? '${uri.host}:${uri.port}' : uri.host;
-        return (host, uri.path);
-      }
-    }
-    return (trimmed, '');
-  }
+  (String, String) _parseExistingAddress(String kind, String addr) =>
+      parseExistingNetworkAddress(kind, addr);
 
   @override
   void dispose() {
@@ -243,7 +283,7 @@ class _NetworkSourceDialogState extends ConsumerState<_NetworkSourceDialog> {
     if (_kind == 'smb') {
       final p = _parsedHost;
       if (p.base.isEmpty) return '';
-      return p.share.isEmpty ? p.base : '${p.base}/${p.share}';
+      return buildEncodedSmbAddress(p.base, p.share);
     }
     if (_kind == 'nfs') {
       final p = _parsedHost;
@@ -459,6 +499,7 @@ class _NetworkSourceDialogState extends ConsumerState<_NetworkSourceDialog> {
         );
       }
       if (mounted) {
+        widget.onScanImmediatelyChanged?.call(_scanImmediately);
         Navigator.of(context).pop(resultId);
       }
     } catch (e) {
@@ -478,6 +519,9 @@ class _NetworkSourceDialogState extends ConsumerState<_NetworkSourceDialog> {
     final colors = context.firaColors;
     final busy = _saving || _testing || _listingShares || _discoveringLan;
 
+    final dialogWidth =
+        (MediaQuery.sizeOf(context).width - 48).clamp(260.0, 480.0);
+
     return AlertDialog(
       title: Text(
         _isEdit
@@ -485,7 +529,7 @@ class _NetworkSourceDialogState extends ConsumerState<_NetworkSourceDialog> {
             : (isZh ? '添加网络媒体源' : 'Add Network Source'),
       ),
       content: SizedBox(
-        width: 480,
+        width: dialogWidth,
         child: SingleChildScrollView(
           child: Column(
             mainAxisSize: MainAxisSize.min,
@@ -606,6 +650,7 @@ class _NetworkSourceDialogState extends ConsumerState<_NetworkSourceDialog> {
                 const SizedBox(height: FiraSpacing.md),
               ],
               TextField(
+                key: const Key('network_source_host_field'),
                 controller: _hostCtrl,
                 enabled: !busy,
                 decoration: InputDecoration(
@@ -686,6 +731,7 @@ class _NetworkSourceDialogState extends ConsumerState<_NetworkSourceDialog> {
                   children: [
                     Expanded(
                       child: TextField(
+                        key: const Key('network_source_share_field'),
                         controller: _shareCtrl,
                         enabled: !busy,
                         decoration: InputDecoration(
@@ -777,6 +823,27 @@ class _NetworkSourceDialogState extends ConsumerState<_NetworkSourceDialog> {
               ),
               const SizedBox(height: FiraSpacing.sm),
 
+              CheckboxListTile(
+                key: const Key('network_source_scan_now_toggle'),
+                contentPadding: EdgeInsets.zero,
+                dense: true,
+                controlAffinity: ListTileControlAffinity.leading,
+                title: Text(
+                  isZh
+                      ? '保存后立即扫描入库'
+                      : 'Scan library immediately after saving',
+                ),
+                subtitle: Text(
+                  isZh
+                      ? '取消勾选可仅保存源（按需浏览，适合超大网盘 / NAS 共享）'
+                      : 'Uncheck to save for on-demand browsing without an immediate full scan',
+                ),
+                value: _scanImmediately,
+                onChanged: busy
+                    ? null
+                    : (v) => setState(() => _scanImmediately = v ?? true),
+              ),
+
               ExpansionTile(
                 tilePadding: EdgeInsets.zero,
                 title: Text(
@@ -832,8 +899,12 @@ class _NetworkSourceDialogState extends ConsumerState<_NetworkSourceDialog> {
           onPressed: busy ? null : _save,
           child: Text(
             _isEdit
-                ? (isZh ? '保存修改' : 'Save')
-                : (isZh ? '添加并扫描' : 'Add & Scan'),
+                ? (_scanImmediately
+                      ? (isZh ? '保存并扫描' : 'Save & Scan')
+                      : (isZh ? '仅保存修改' : 'Save Only'))
+                : (_scanImmediately
+                      ? (isZh ? '添加并扫描' : 'Add & Scan')
+                      : (isZh ? '仅保存源' : 'Save Only')),
           ),
         ),
       ],

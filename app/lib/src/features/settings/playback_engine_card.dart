@@ -9,6 +9,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../theme/theme.dart';
 import '../player/player_engine.dart';
 import '../player/player_settings_sheet.dart';
+import 'settings_card_primitives.dart';
 
 /// 播放引擎与画质设置卡片（持久化至 SQLite `setting` 表，实时生效）。
 class PlaybackEngineSettingsCard extends ConsumerStatefulWidget {
@@ -42,38 +43,21 @@ class _PlaybackEngineSettingsCardState
       _lastSyncedConf = settings.customMpvConf;
     }
 
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(FiraSpacing.lg),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                Icon(Icons.high_quality_rounded, color: colors.cinemaCyan),
-                const SizedBox(width: FiraSpacing.sm),
-                Expanded(
-                  child: Text(
-                    isZh
-                        ? '视频引擎 · 4K HDR 与硬解调优'
-                        : 'Video Engine · 4K HDR & Hardware Decode',
-                    style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: FiraSpacing.xs),
-            Text(
-              isZh
-                  ? '基于开源 libmpv + FFmpeg + libplacebo + libass，支持 4K 10bit HEVC/AV1 硬解、HDR10/HLG/杜比视界色域映射、16 MiB 代理预读与完整 ASS 特效字幕。'
-                  : 'Powered by open-source libmpv + FFmpeg + libplacebo + libass for 4K 10-bit HEVC/AV1 HW decode, HDR10/HLG/Dolby Vision tone mapping, and native ASS subtitles.',
-              style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                color: colors.onSurfaceVariant,
-              ),
-            ),
-            const SizedBox(height: FiraSpacing.md),
+    return SettingsCardSurface(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          SettingsCardHeader(
+            icon: Icons.high_quality_rounded,
+            tint: colors.cinemaCyan,
+            title: isZh
+                ? '视频引擎 · 4K HDR 与硬解调优'
+                : 'Video Engine · 4K HDR & Hardware Decode',
+            subtitle: isZh
+                ? '基于开源 libmpv + FFmpeg + libplacebo + libass，支持 4K 10bit HEVC/AV1 硬解、HDR10/HLG/杜比视界色域映射、16 MiB 代理预读与完整 ASS 特效字幕。'
+                : 'Powered by open-source libmpv + FFmpeg + libplacebo + libass for 4K 10-bit HEVC/AV1 HW decode, HDR10/HLG/Dolby Vision tone mapping, and native ASS subtitles.',
+          ),
+          const SizedBox(height: FiraSpacing.md),
 
             Text(
               isZh ? '硬件解码模式' : 'Hardware Decoding',
@@ -363,7 +347,6 @@ class _PlaybackEngineSettingsCardState
             ),
           ],
         ),
-      ),
-    );
+      );
   }
 }

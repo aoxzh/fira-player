@@ -12,10 +12,11 @@ import 'bluray_folder_opener.dart';
 
 typedef RemoteFolderLoader = Future<FiraSourceListing> Function(String path);
 
-/// 规范化远端相对子路径（去掉首尾斜杠、`.` 与空段）。
+/// 规范化远端相对子路径（去掉首尾斜杠、`.`、`..` 与空段，防止路径穿越触发 VFS 拒绝）。
 String normalizeRemotePath(String raw) => raw
     .split(RegExp(r'[\\/]'))
-    .where((s) => s.isNotEmpty && s != '.')
+    .map((s) => s.trim())
+    .where((s) => s.isNotEmpty && s != '.' && s != '..')
     .join('/');
 
 /// 把文件字节数格式化为紧凑文本（如 `4.2 GB`）。
@@ -179,12 +180,15 @@ class _RemoteFolderPickerBodyState extends State<_RemoteFolderPickerBody> {
                   ),
                   const SizedBox(width: FiraSpacing.xs),
                   Expanded(
-                    child: Text(
-                      _path.isEmpty ? '/' : '/$_path',
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                        fontWeight: FontWeight.w600,
+                    child: SingleChildScrollView(
+                      scrollDirection: Axis.horizontal,
+                      reverse: true,
+                      child: Text(
+                        _path.isEmpty ? '/' : '/$_path',
+                        maxLines: 1,
+                        style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                          fontWeight: FontWeight.w600,
+                        ),
                       ),
                     ),
                   ),
