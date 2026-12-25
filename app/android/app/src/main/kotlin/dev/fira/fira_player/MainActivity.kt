@@ -31,9 +31,11 @@ class MainActivity : FlutterActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         // Register JavaVM and applicationContext for Rust JNI (CredentialCipher & ndk-context)
-        // before Dart invokes any FFI calls.
+        // and bootstrap Android BD-J process env vars (JAVA_HOME / LIBBLURAY_CP / _JAVA_OPTIONS)
+        // before Dart or MediaKit loads libmpv.so.
         System.loadLibrary("fira_bridge")
         initRustAndroidContext(applicationContext)
+        BlurayAndroidRuntime.bootstrapEnvironment(applicationContext)
         super.onCreate(savedInstanceState)
         enableHighRefreshRate()
     }
@@ -227,6 +229,44 @@ class MainActivity : FlutterActivity() {
         ).setMethodCallHandler { call, result ->
             when (call.method) {
                 "getAndroidSdkVersion" -> result.success(Build.VERSION.SDK_INT)
+
+                "getAndroidRuntimePaths" -> {
+                    result.success(BlurayAndroidRuntime.describeRuntimePaths(applicationContext))
+                }
+
+                "setProcessEnv" -> {
+                    val name = call.argument<String>("name")?.trim()
+                    val value = call.argument<String>("value")
+                    if (name.isNullOrEmpty() || value == null) {
+                        result.error("INVALID_ARGS", "name and value are required", null)
+                        return@setMethodCallHandler
+                    }
+                    result.success(BlurayAndroidRuntime.setEnv(name, value))
+                }
+
+                "applyAndroidBdjEnv" -> {
+                    val applied = BlurayAndroidRuntime.applyEnvironment(
+                        context = applicationContext,
+                        customJavaHome = call.argument<String>("javaHome"),
+                        customBdjClasspath = call.argument<String>("bdjClasspath"),
+                        customCacheDir = call.argument<String>("cacheDir"),
+                        customPersistentDir = call.argument<String>("persistentDir"),
+                        extraJavaOptions = call.argument<String>("extraJavaOptions"),
+                    )
+                    result.success(applied)
+                }
+
+                "prepareExtractedBdjRuntime" -> {
+                    val path = call.argument<String>("path")?.trim()
+                    if (path.isNullOrEmpty()) {
+                        result.error("INVALID_PATH", "path is required", null)
+                        return@setMethodCallHandler
+                    }
+                    result.success(
+                        BlurayAndroidRuntime.prepareExtractedRuntime(applicationContext, path),
+                    )
+                }
+
                 else -> result.notImplemented()
             }
         }

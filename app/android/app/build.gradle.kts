@@ -122,6 +122,15 @@ android {
         versionName = flutter.versionName
     }
 
+    packaging {
+        jniLibs {
+            // Extract libmpv.so and native libraries into applicationInfo.nativeLibraryDir
+            // so runtime diagnostics can inspect libmpv.so on disk and future Android BD-J
+            // builds can leverage apk_data_file SELinux native-lib staging if needed.
+            useLegacyPackaging = true
+        }
+    }
+
     buildTypes {
         release {
             proguardFiles(
