@@ -9,10 +9,12 @@ use crate::normalize::norm_key;
 use crate::Library;
 use fira_types::{MediaItemId, Result, SourceId};
 use rusqlite::params;
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
 /// 库健康问题类型。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum HealthIssueKind {
     /// 缺少海报图片。
     MissingPoster,
@@ -20,10 +22,12 @@ pub enum HealthIssueKind {
     UnmatchedMetadata,
     /// 本地源文件不存在或孤立片目无关联文件。
     MissingFile,
+    /// 光盘原盘条目（Blu-ray BDMV 文件夹或蓝光/DVD ISO 镜像）。
+    OpticalDisc,
 }
 
 /// 媒体库健康总览。
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HealthSummary {
     /// 电影与剧集总数（不含单集行）。
     pub total_items: u64,
@@ -35,10 +39,12 @@ pub struct HealthSummary {
     pub unmatched_metadata_count: u64,
     /// 失效本地文件或无文件孤立条目数。
     pub missing_file_count: u64,
+    /// 光盘原盘条目数（Blu-ray BDMV 文件夹与 ISO 镜像）。
+    pub optical_disc_count: u64,
 }
 
 /// 重复影片组内的单个版本。
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DuplicateVideoEntry {
     /// 媒体条目 ID。
     pub item_id: MediaItemId,
@@ -91,7 +97,7 @@ impl DuplicateVideoEntry {
 }
 
 /// 一组重复影片版本。
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DuplicateVideoGroup {
     /// 分组键。
     pub key: String,
@@ -106,7 +112,7 @@ pub struct DuplicateVideoGroup {
 }
 
 /// 单条库健康问题记录。
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HealthIssueItem {
     /// 问题分类。
     pub kind: HealthIssueKind,
@@ -124,6 +130,23 @@ pub struct HealthIssueItem {
     pub path: String,
     /// 问题说明。
     pub detail: String,
+}
+
+/// 完整的媒体库健康诊断报告（`LIB-10`）。
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LibraryHealthReport {
+    /// 各项健康指标总览。
+    pub summary: HealthSummary,
+    /// 重复影片分组列表。
+    pub duplicate_groups: Vec<DuplicateVideoGroup>,
+    /// 失效或不可达的本地文件与孤立条目。
+    pub missing_files: Vec<HealthIssueItem>,
+    /// 缺少海报封面的条目。
+    pub missing_posters: Vec<HealthIssueItem>,
+    /// 未匹配外部元数据的条目。
+    pub unmatched_metadata: Vec<HealthIssueItem>,
+    /// 光盘原盘（BDMV 文件夹 / 蓝光与 DVD ISO 镜像）清单。
+    pub optical_discs: Vec<HealthIssueItem>,
 }
 
 /// 待删除文件的元数据定位信息（供核心层决定是否同步删除磁盘/NAS 文件）。
@@ -234,21 +257,143 @@ fn duplicate_group_key(row: &RawDupRow) -> String {
     )
 }
 
-fn local_file_exists(addresses_json: &str, rel_path: &str) -> bool {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum LocalFileStatus {
+    Exists,
+    RootUnreachable,
+    FileMissing,
+}
+
+fn check_local_file_status(addresses_json: &str, rel_path: &str) -> LocalFileStatus {
     let addrs: Vec<String> = serde_json::from_str(addresses_json).unwrap_or_default();
-    let Some(base) = addrs.first() else {
-        return false;
+    let Some(base) = addrs.first().map(|s| s.trim()).filter(|s| !s.is_empty()) else {
+        return LocalFileStatus::RootUnreachable;
     };
-    let mut full = std::path::PathBuf::from(base);
-    for seg in rel_path.split('/').filter(|s| !s.is_empty()) {
+    let root = std::path::PathBuf::from(base);
+    if !root.exists() {
+        return LocalFileStatus::RootUnreachable;
+    }
+    let mut full = root;
+    for seg in rel_path.split(['/', '\\']).filter(|s| !s.is_empty()) {
         full.push(seg);
     }
-    full.exists()
+    if full.exists() {
+        LocalFileStatus::Exists
+    } else {
+        LocalFileStatus::FileMissing
+    }
+}
+
+fn collect_optical_disc_issues(conn: &rusqlite::Connection) -> Result<Vec<HealthIssueItem>> {
+    let mut stmt = conn
+        .prepare(
+            "SELECT mf.id, mf.source_id, mf.path, mf.container,
+                    mf.width, mf.height, mf.hdr_type,
+                    s.name, s.kind,
+                    mi.id, mi.title, mi.year, mi.resolution_badge, mi.hdr_badge
+             FROM media_file mf
+             JOIN source s ON s.id = mf.source_id
+             LEFT JOIN media_item_file mif ON mif.file_id = mf.id
+             LEFT JOIN media_item mi ON mi.id = mif.item_id
+             WHERE LOWER(mf.container) IN ('bdmv', 'bdmv_iso', 'iso')
+                OR LOWER(mf.path) LIKE '%.bdmv'
+                OR LOWER(mf.path) LIKE '%.mpls'
+                OR LOWER(mf.path) LIKE '%.iso'
+             ORDER BY mf.id DESC",
+        )
+        .db()?;
+
+    let rows = stmt
+        .query_map([], |r| {
+            Ok((
+                r.get::<_, i64>(0)?,
+                r.get::<_, i64>(1)?,
+                r.get::<_, String>(2)?,
+                r.get::<_, String>(3)?,
+                r.get::<_, Option<i64>>(4)?,
+                r.get::<_, Option<i64>>(5)?,
+                r.get::<_, String>(6)?,
+                r.get::<_, String>(7)?,
+                r.get::<_, String>(8)?,
+                r.get::<_, Option<i64>>(9)?,
+                r.get::<_, Option<String>>(10)?,
+                r.get::<_, Option<i32>>(11)?,
+                r.get::<_, Option<String>>(12)?,
+                r.get::<_, Option<String>>(13)?,
+            ))
+        })
+        .db()?;
+
+    let mut out = Vec::new();
+    for row in rows {
+        let (
+            file_id,
+            source_id,
+            path,
+            container,
+            width,
+            height,
+            hdr_type,
+            source_name,
+            source_kind,
+            item_id,
+            title,
+            year,
+            item_res,
+            item_hdr,
+        ) = row.db()?;
+        let lower_container = container.to_ascii_lowercase();
+        let lower_path = path.to_ascii_lowercase();
+        let kind_label = if lower_container == "bdmv"
+            || lower_path.ends_with(".bdmv")
+            || lower_path.ends_with(".mpls")
+        {
+            "Blu-ray BDMV folder"
+        } else if lower_container == "bdmv_iso" {
+            if source_kind == "local" {
+                "Blu-ray UDF ISO image"
+            } else {
+                "Remote Blu-ray ISO image (mount share or extract BDMV for menus)"
+            }
+        } else if source_kind == "local" {
+            "Optical disc ISO image"
+        } else {
+            "Remote optical disc ISO image (mount share or extract BDMV for menus)"
+        };
+
+        let mut tags = Vec::new();
+        if let Some(res) = derive_resolution_badge(width, height, item_res) {
+            tags.push(res);
+        }
+        if let Some(hdr) = derive_hdr_badge(&hdr_type, item_hdr) {
+            tags.push(hdr);
+        }
+        if !source_name.trim().is_empty() {
+            tags.push(source_name);
+        }
+        let detail = if tags.is_empty() {
+            kind_label.to_string()
+        } else {
+            format!("{kind_label} ({})", tags.join(" · "))
+        };
+
+        out.push(HealthIssueItem {
+            kind: HealthIssueKind::OpticalDisc,
+            item_id: MediaItemId(item_id.unwrap_or(0)),
+            file_id: Some(file_id),
+            source_id: Some(SourceId(source_id)),
+            title: title.unwrap_or_else(|| path.clone()),
+            year,
+            path,
+            detail,
+        });
+    }
+    Ok(out)
 }
 
 fn collect_missing_file_issues(conn: &rusqlite::Connection) -> Result<Vec<HealthIssueItem>> {
     let mut out = Vec::new();
-    // 1. 本地源中磁盘上已不存在的文件
+    // 1. 本地源中磁盘上已不存在或根目录不可达的文件
     let mut stmt = conn
         .prepare(
             "SELECT mf.id, mf.source_id, mf.path, s.addresses_json,
@@ -276,18 +421,21 @@ fn collect_missing_file_issues(conn: &rusqlite::Connection) -> Result<Vec<Health
         .db()?;
     for row in rows {
         let (file_id, source_id, path, addrs_json, item_id, title, year) = row.db()?;
-        if !local_file_exists(&addrs_json, &path) {
-            out.push(HealthIssueItem {
-                kind: HealthIssueKind::MissingFile,
-                item_id: MediaItemId(item_id.unwrap_or(0)),
-                file_id: Some(file_id),
-                source_id: Some(SourceId(source_id)),
-                title: title.unwrap_or_else(|| path.clone()),
-                year,
-                path,
-                detail: "Local file missing on disk".into(),
-            });
-        }
+        let detail = match check_local_file_status(&addrs_json, &path) {
+            LocalFileStatus::Exists => continue,
+            LocalFileStatus::RootUnreachable => "Local source folder unreachable (drive disconnected?)",
+            LocalFileStatus::FileMissing => "Local file missing on disk",
+        };
+        out.push(HealthIssueItem {
+            kind: HealthIssueKind::MissingFile,
+            item_id: MediaItemId(item_id.unwrap_or(0)),
+            file_id: Some(file_id),
+            source_id: Some(SourceId(source_id)),
+            title: title.unwrap_or_else(|| path.clone()),
+            year,
+            path,
+            detail: detail.into(),
+        });
     }
 
     // 2. 没有任何文件关联的孤立电影 / 单集条目
@@ -460,15 +608,43 @@ impl Library {
                 .db()?;
             let duplicate_group_count = collect_duplicate_groups(conn)?.len() as u64;
             let missing_file_count = collect_missing_file_issues(conn)?.len() as u64;
+            let optical_disc_count = collect_optical_disc_issues(conn)?.len() as u64;
             Ok(HealthSummary {
                 total_items: total_items.max(0) as u64,
                 duplicate_group_count,
                 missing_poster_count: missing_poster_count.max(0) as u64,
                 unmatched_metadata_count: unmatched_metadata_count.max(0) as u64,
                 missing_file_count,
+                optical_disc_count,
             })
         })
         .await
+    }
+
+    /// 生成完整的媒体库健康诊断报告（一次性返回总览、重复组、失效文件、缺失海报、未匹配元数据与光盘/BDMV 条目）。
+    pub async fn health_report(&self, limit: u32) -> Result<LibraryHealthReport> {
+        let summary = self.health_summary().await?;
+        let duplicate_groups = self.health_duplicates().await?;
+        let missing_files = self
+            .health_issues(HealthIssueKind::MissingFile, limit)
+            .await?;
+        let missing_posters = self
+            .health_issues(HealthIssueKind::MissingPoster, limit)
+            .await?;
+        let unmatched_metadata = self
+            .health_issues(HealthIssueKind::UnmatchedMetadata, limit)
+            .await?;
+        let optical_discs = self
+            .health_issues(HealthIssueKind::OpticalDisc, limit)
+            .await?;
+        Ok(LibraryHealthReport {
+            summary,
+            duplicate_groups,
+            missing_files,
+            missing_posters,
+            unmatched_metadata,
+            optical_discs,
+        })
     }
 
     /// 列出全部重复影片分组（按画质推荐保留版本）。
@@ -486,6 +662,11 @@ impl Library {
         self.read(move |conn| match kind {
                 HealthIssueKind::MissingFile => {
                     let mut list = collect_missing_file_issues(conn)?;
+                    list.truncate(limit as usize);
+                    Ok(list)
+                }
+                HealthIssueKind::OpticalDisc => {
+                    let mut list = collect_optical_disc_issues(conn)?;
                     list.truncate(limit as usize);
                     Ok(list)
                 }
@@ -755,5 +936,194 @@ mod tests {
         assert!(lib.remove_media_file(drop_id).await.unwrap());
         assert!(lib.health_duplicates().await.unwrap().is_empty());
         let _ = std::fs::remove_file(&tmp);
+    }
+
+    #[tokio::test]
+    async fn health_report_detects_optical_discs_unreachable_roots_and_uid_link_lookup() {
+        let base = std::env::temp_dir().join(format!(
+            "fira_health_report_test_{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&base);
+        let media_dir = base.join("local_media");
+        std::fs::create_dir_all(&media_dir).unwrap();
+        let db_path = base.join("lib.sqlite");
+        let lib = Library::open(&db_path).unwrap();
+
+        let local_sid = lib
+            .add_source(SourceConfig {
+                id: None,
+                kind: SourceKind::Local,
+                name: "Local Disk".into(),
+                addresses: vec![media_dir.to_string_lossy().to_string()],
+                root_path: String::new(),
+                credential_ref: None,
+                options: BTreeMap::new(),
+                enabled: true,
+            })
+            .await
+            .unwrap();
+
+        let unreachable_sid = lib
+            .add_source(SourceConfig {
+                id: None,
+                kind: SourceKind::Local,
+                name: "Unplugged USB".into(),
+                addresses: vec![base.join("nonexistent_drive").to_string_lossy().to_string()],
+                root_path: String::new(),
+                credential_ref: None,
+                options: BTreeMap::new(),
+                enabled: true,
+            })
+            .await
+            .unwrap();
+
+        let jf_sid = lib
+            .add_source(SourceConfig {
+                id: None,
+                kind: SourceKind::Jellyfin,
+                name: "Home Jellyfin".into(),
+                addresses: vec!["https://jf.example.invalid".into()],
+                root_path: String::new(),
+                credential_ref: None,
+                options: BTreeMap::new(),
+                enabled: true,
+            })
+            .await
+            .unwrap();
+
+        // Create actual local BDMV descriptor file so it is NOT flagged missing
+        let bdmv_dir = media_dir.join("Dune_BDMV").join("BDMV");
+        std::fs::create_dir_all(&bdmv_dir).unwrap();
+        std::fs::write(bdmv_dir.join("index.bdmv"), b"INDX0300").unwrap();
+        std::fs::write(media_dir.join("BladeRunner.iso"), b"iso").unwrap();
+
+        let bdmv_video = ScannedVideo {
+            path: VfsPath::parse("Dune_BDMV/BDMV/index.bdmv").unwrap(),
+            size: 50_000_000_000,
+            mtime_ms: 1000,
+            parsed: parse_video_filename("Dune (2021) 2160p HDR10.bdmv", None),
+            nfo: None,
+            series_nfo: None,
+            probe: Some(VideoProbeInfo {
+                container: "bdmv".into(),
+                width: Some(3840),
+                height: Some(2160),
+                hdr: HdrFormat::Hdr10,
+                video_codec: Some("hevc".into()),
+                ..VideoProbeInfo::default()
+            }),
+            external_subtitles: vec![],
+            sidecar_poster: None,
+            sidecar_backdrop: None,
+            sidecar_episode_thumb: None,
+        };
+        let iso_video = ScannedVideo {
+            path: VfsPath::parse("BladeRunner.iso").unwrap(),
+            size: 40_000_000_000,
+            mtime_ms: 1000,
+            parsed: parse_video_filename("Blade Runner (1982).iso", None),
+            nfo: None,
+            series_nfo: None,
+            probe: Some(VideoProbeInfo {
+                container: "bdmv_iso".into(),
+                ..VideoProbeInfo::default()
+            }),
+            external_subtitles: vec![],
+            sidecar_poster: None,
+            sidecar_backdrop: None,
+            sidecar_episode_thumb: None,
+        };
+        let missing_video = ScannedVideo {
+            path: VfsPath::parse("Gone.2020.mkv").unwrap(),
+            size: 1_000_000,
+            mtime_ms: 1000,
+            parsed: parse_video_filename("Gone (2020).mkv", None),
+            nfo: None,
+            series_nfo: None,
+            probe: None,
+            external_subtitles: vec![],
+            sidecar_poster: None,
+            sidecar_backdrop: None,
+            sidecar_episode_thumb: None,
+        };
+        lib.ingest_scanned_videos(local_sid, vec![bdmv_video, iso_video, missing_video])
+            .await
+            .unwrap();
+
+        let unplugged_video = ScannedVideo {
+            path: VfsPath::parse("USB_Film.2023.mkv").unwrap(),
+            size: 2_000_000,
+            mtime_ms: 1000,
+            parsed: parse_video_filename("USB Film (2023).mkv", None),
+            nfo: None,
+            series_nfo: None,
+            probe: None,
+            external_subtitles: vec![],
+            sidecar_poster: None,
+            sidecar_backdrop: None,
+            sidecar_episode_thumb: None,
+        };
+        lib.ingest_scanned_videos(unreachable_sid, vec![unplugged_video])
+            .await
+            .unwrap();
+
+        // Also link Dune to Jellyfin to test fixed find_media_file_link_by_uid SQL join
+        let jf_dune = ScannedVideo {
+            path: VfsPath::parse("jf-item-999").unwrap(),
+            size: 12_000_000_000,
+            mtime_ms: 1000,
+            parsed: parse_video_filename("Dune (2021) 1080p.mkv", None),
+            nfo: None,
+            series_nfo: None,
+            probe: None,
+            external_subtitles: vec![],
+            sidecar_poster: None,
+            sidecar_backdrop: None,
+            sidecar_episode_thumb: None,
+        };
+        lib.ingest_scanned_videos(jf_sid, vec![jf_dune])
+            .await
+            .unwrap();
+
+        let report = lib.health_report(100).await.unwrap();
+        assert_eq!(report.summary.optical_disc_count, 2);
+        assert_eq!(report.optical_discs.len(), 2);
+        assert!(report
+            .optical_discs
+            .iter()
+            .any(|d| d.detail.contains("Blu-ray BDMV folder") && d.detail.contains("4K")));
+        assert!(report
+            .optical_discs
+            .iter()
+            .any(|d| d.detail.contains("Blu-ray UDF ISO image")));
+
+        assert_eq!(report.summary.missing_file_count, 2);
+        assert!(report
+            .missing_files
+            .iter()
+            .any(|m| m.detail.contains("Local file missing on disk")));
+        assert!(report
+            .missing_files
+            .iter()
+            .any(|m| m.detail.contains("Local source folder unreachable")));
+
+        // Verify find_media_file_link_by_uid works via media_item_file and prefers Jellyfin
+        let dune = lib
+            .list_media(Some(fira_types::MediaKind::Movie), 20, 0)
+            .await
+            .unwrap()
+            .into_iter()
+            .find(|m| m.title == "Dune")
+            .unwrap();
+        let (linked_sid, linked_path) = lib
+            .find_media_file_link_by_uid(dune.uid.0)
+            .await
+            .unwrap()
+            .expect("linked media server file");
+        assert_eq!(linked_sid, jf_sid);
+        assert_eq!(linked_path, "jf-item-999");
+
+        let _ = std::fs::remove_dir_all(&base);
     }
 }

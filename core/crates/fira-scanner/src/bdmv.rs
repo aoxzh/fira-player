@@ -462,8 +462,72 @@ pub struct BdmvDiscMetadata {
     pub thumbnails: Vec<BdmvThumbnail>,
 }
 
+/// 判断 `bdmt_*.xml` 中的光盘标题是否为刻录/制作工具生成的占位名称
+/// （如 `BDMV`、`DISC 1`、`UNTITLED`、`MAIN` 等），避免覆盖包含真实片名与年份的目录名。
+pub fn is_generic_bdmv_disc_title(raw: &str) -> bool {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return true;
+    }
+    let normalized: String = trimmed
+        .to_ascii_lowercase()
+        .chars()
+        .map(|c| if c.is_alphanumeric() { c } else { ' ' })
+        .collect();
+    let collapsed = normalized.split_whitespace().collect::<Vec<_>>().join(" ");
+    if matches!(
+        collapsed.as_str(),
+        "" | "bdmv"
+            | "bd"
+            | "bdrom"
+            | "bd rom"
+            | "bluray"
+            | "blu ray"
+            | "bluray disc"
+            | "blu ray disc"
+            | "disc"
+            | "disk"
+            | "dvd"
+            | "dvd video"
+            | "volume"
+            | "untitled"
+            | "unknown"
+            | "main"
+            | "movie"
+            | "video"
+            | "avchd"
+    ) {
+        return true;
+    }
+    // 匹配 `disc 1` / `disk 02` / `volume 1` / `bd 01`
+    let parts: Vec<&str> = collapsed.split_whitespace().collect();
+    parts.len() == 2
+        && matches!(parts[0], "disc" | "disk" | "volume" | "bd" | "dvd")
+        && parts[1].chars().all(|c| c.is_ascii_digit())
+}
+
+/// 按分辨率面积从高到低排序 `bdmt_*.xml` 缩略图（无尺寸信息排在最后，同尺寸保持原序）。
+pub fn rank_bdmv_thumbnails(thumbnails: &[BdmvThumbnail]) -> Vec<&BdmvThumbnail> {
+    let mut indexed: Vec<(usize, &BdmvThumbnail)> = thumbnails.iter().enumerate().collect();
+    indexed.sort_by(|(idx_a, a), (idx_b, b)| {
+        let area_a = a
+            .width
+            .zip(a.height)
+            .map(|(w, h)| u64::from(w).saturating_mul(u64::from(h)))
+            .unwrap_or(0);
+        let area_b = b
+            .width
+            .zip(b.height)
+            .map(|(w, h)| u64::from(w).saturating_mul(u64::from(h)))
+            .unwrap_or(0);
+        area_b.cmp(&area_a).then_with(|| idx_a.cmp(idx_b))
+    });
+    indexed.into_iter().map(|(_, t)| t).collect()
+}
+
 /// 解析 `BDMV/META/DL/bdmt_<lang>.xml` 文件。
 pub fn parse_bdmt_xml(xml: &str, language_hint: Option<&str>) -> Result<BdmvDiscMetadata> {
+    let xml = xml.trim_start_matches('\u{feff}');
     let mut reader = Reader::from_str(xml);
     reader.config_mut().trim_text(false);
 
@@ -477,6 +541,7 @@ pub fn parse_bdmt_xml(xml: &str, language_hint: Option<&str>) -> Result<BdmvDisc
 
     let mut stack: Vec<String> = Vec::new();
     let mut current_text = String::new();
+    let mut has_explicit_title_name = false;
 
     loop {
         match reader.read_event() {
@@ -509,6 +574,8 @@ pub fn parse_bdmt_xml(xml: &str, language_hint: Option<&str>) -> Result<BdmvDisc
                 let name = e.into_inner();
                 if let Some(resolved) = quick_xml::escape::resolve_xml_entity(&name) {
                     current_text.push_str(resolved);
+                } else if let Some(ch) = resolve_numeric_entity(&name) {
+                    current_text.push(ch);
                 }
             }
             Ok(Event::CData(e)) => current_text.push_str(&e.into_inner()),
@@ -520,7 +587,10 @@ pub fn parse_bdmt_xml(xml: &str, language_hint: Option<&str>) -> Result<BdmvDisc
 
                 if !text.is_empty() {
                     match (parent, tag.as_str()) {
-                        (Some("title"), "name") if out.title.is_none() => out.title = Some(text),
+                        (Some("title"), "name") if !has_explicit_title_name => {
+                            out.title = Some(text);
+                            has_explicit_title_name = true;
+                        }
                         (_, "name") if out.title.is_none() => out.title = Some(text),
                         (_, "numsets") => out.num_sets = text.parse::<u32>().ok(),
                         (_, "setnumber") => out.set_number = text.parse::<u32>().ok(),
@@ -540,6 +610,37 @@ pub fn parse_bdmt_xml(xml: &str, language_hint: Option<&str>) -> Result<BdmvDisc
     }
 
     Ok(out)
+}
+
+fn resolve_numeric_entity(name: &str) -> Option<char> {
+    let rest = name.strip_prefix('#')?;
+    let code = if let Some(hex) = rest.strip_prefix(['x', 'X']) {
+        u32::from_str_radix(hex, 16).ok()?
+    } else {
+        rest.parse::<u32>().ok()?
+    };
+    char::from_u32(code)
+}
+
+fn decode_bdmt_xml_bytes(bytes: &[u8]) -> Option<String> {
+    if bytes.starts_with(&[0xEF, 0xBB, 0xBF]) {
+        return std::str::from_utf8(&bytes[3..]).ok().map(str::to_string);
+    }
+    if bytes.starts_with(&[0xFF, 0xFE]) && bytes.len() >= 4 {
+        let units: Vec<u16> = bytes[2..]
+            .chunks_exact(2)
+            .map(|c| u16::from_le_bytes([c[0], c[1]]))
+            .collect();
+        return String::from_utf16(&units).ok();
+    }
+    if bytes.starts_with(&[0xFE, 0xFF]) && bytes.len() >= 4 {
+        let units: Vec<u16> = bytes[2..]
+            .chunks_exact(2)
+            .map(|c| u16::from_be_bytes([c[0], c[1]]))
+            .collect();
+        return String::from_utf16(&units).ok();
+    }
+    std::str::from_utf8(bytes).ok().map(str::to_string)
 }
 
 fn parse_bdmt_thumbnail_attrs(e: &quick_xml::events::BytesStart<'_>) -> Option<BdmvThumbnail> {
@@ -1285,6 +1386,82 @@ pub struct BdmvDiscMenu {
     pub extras: Vec<BdmvPlaylist>,
 }
 
+impl BdmvDiscMenu {
+    /// 返回分辨率最高的 `bdmt_*.xml` 光盘缩略图条目（如有）。
+    pub fn best_thumbnail(&self) -> Option<&BdmvThumbnail> {
+        rank_bdmv_thumbnails(&self.thumbnails).into_iter().next()
+    }
+}
+
+/// 从 `BDMV/META/DL/` 安全解析最高分辨率且真实存在的 `bdmt_*.xml` 光盘缩略图 VFS 路径。
+///
+/// 兼容 `cover.jpg`、`META/DL/cover.jpg`、`BDMV/META/DL/cover.jpg` 等 `href` 写法，
+/// 拒绝包含 `..` 的路径穿越，并在区分大小写的文件系统（Linux / NAS）上支持大小写无关回退匹配。
+pub async fn resolve_bdmv_thumbnail_path(
+    vfs: &dyn Vfs,
+    disc_root: &VfsPath,
+    thumbnails: &[BdmvThumbnail],
+) -> Option<VfsPath> {
+    if thumbnails.is_empty() {
+        return None;
+    }
+    let bdmv_dir = resolve_bdmv_dir(disc_root);
+    let meta_dir = bdmv_dir.join("META").join("DL");
+    let meta_files: HashMap<String, VfsPath> = vfs
+        .list_dir(&meta_dir)
+        .await
+        .ok()
+        .map(|entries| {
+            entries
+                .into_iter()
+                .filter(|e| e.meta.kind == EntryKind::File && e.meta.size > 0)
+                .filter_map(|e| {
+                    let name = e.path.file_name()?.to_ascii_lowercase();
+                    Some((name, e.path))
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+
+    for thumb in rank_bdmv_thumbnails(thumbnails) {
+        let normalized = thumb.href.trim().replace('\\', "/");
+        let trimmed = normalized.trim_start_matches("./").trim_matches('/');
+        if trimmed.is_empty() || trimmed.split('/').any(|s| s == ".." || s.is_empty()) {
+            continue;
+        }
+        let stripped = strip_bdmv_meta_prefix(trimmed);
+        // 1. 直接匹配 BDMV/META/DL 下的文件名（支持大小写无关回退）
+        if !stripped.contains('/') {
+            if let Some(found) = meta_files.get(&stripped.to_ascii_lowercase()) {
+                return Some(found.clone());
+            }
+        }
+        // 2. 子路径直接探测 BDMV/META/DL/<stripped>
+        if let Some(rel) = VfsPath::parse(stripped) {
+            let candidate = meta_dir.join(rel.as_str());
+            if let Ok(meta) = vfs.stat(&candidate).await {
+                if meta.kind == EntryKind::File && meta.size > 0 {
+                    return Some(candidate);
+                }
+            }
+        }
+    }
+    None
+}
+
+fn strip_bdmv_meta_prefix(path: &str) -> &str {
+    let lower = path.to_ascii_lowercase();
+    if lower.starts_with("bdmv/meta/dl/") {
+        &path["bdmv/meta/dl/".len()..]
+    } else if lower.starts_with("meta/dl/") {
+        &path["meta/dl/".len()..]
+    } else if lower.starts_with("dl/") {
+        &path["dl/".len()..]
+    } else {
+        path
+    }
+}
+
 /// 从蓝光原盘的全部 `.mpls` 播放列表中选出主正片：
 ///
 /// - 过滤空列表以及时长不足 5 分钟（[`MIN_MAIN_FEATURE_DURATION_MS`]）的菜单、警告片、短花絮；
@@ -1486,7 +1663,9 @@ pub async fn inspect_bdmv_disc(vfs: &dyn Vfs, root: &VfsPath) -> Result<BdmvDisc
         None => Vec::new(),
     };
 
-    // 读取 BDMV/META/DL/bdmt_*.xml（优先中文 zho/chi，其次 eng，再次首个可用语言）
+    // 读取 BDMV/META/DL/bdmt_*.xml（优先中文 zho/chi，其次 eng，再次 jpn 与其他语言）。
+    // 按语言优先级合并标题与缩略图：若高优先级语言文件缺少标题（或为占位名）或缺少缩略图，
+    // 自动向后续语言文件回退补齐。
     let meta_dir = bdmv_dir.join("META").join("DL");
     let mut metadata: Option<BdmvDiscMetadata> = None;
     if let Ok(entries) = vfs.list_dir(&meta_dir).await {
@@ -1512,15 +1691,54 @@ pub async fn inspect_bdmv_disc(vfs: &dyn Vfs, root: &VfsPath) -> Result<BdmvDisc
             }
         }
         candidates.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
+        let mut merged = BdmvDiscMetadata::default();
+        let mut fallback_generic_title: Option<(String, Option<String>)> = None;
+        let mut parsed_any = false;
         for (_, lang, path) in candidates {
             if let Some(bytes) = read_small_file(vfs, &path).await {
-                if let Ok(text) = std::str::from_utf8(&bytes) {
-                    if let Ok(parsed) = parse_bdmt_xml(text, Some(&lang)) {
-                        metadata = Some(parsed);
-                        break;
+                if let Some(text) = decode_bdmt_xml_bytes(&bytes) {
+                    if let Ok(parsed) = parse_bdmt_xml(&text, Some(&lang)) {
+                        parsed_any = true;
+                        if merged.title.is_none() {
+                            if let Some(ref t) = parsed.title {
+                                if !is_generic_bdmv_disc_title(t) {
+                                    merged.title = Some(t.clone());
+                                    merged.language = parsed.language.clone();
+                                } else if fallback_generic_title.is_none() {
+                                    fallback_generic_title =
+                                        Some((t.clone(), parsed.language.clone()));
+                                }
+                            }
+                        }
+                        if merged.language.is_none() {
+                            merged.language = parsed.language.clone();
+                        }
+                        if merged.num_sets.is_none() {
+                            merged.num_sets = parsed.num_sets;
+                        }
+                        if merged.set_number.is_none() {
+                            merged.set_number = parsed.set_number;
+                        }
+                        if merged.thumbnails.is_empty() && !parsed.thumbnails.is_empty() {
+                            merged.thumbnails = parsed.thumbnails;
+                        }
+                        if merged.title.is_some() && !merged.thumbnails.is_empty() {
+                            break;
+                        }
                     }
                 }
             }
+        }
+        if merged.title.is_none() {
+            if let Some((generic, lang)) = fallback_generic_title {
+                merged.title = Some(generic);
+                if merged.language.is_none() {
+                    merged.language = lang;
+                }
+            }
+        }
+        if parsed_any {
+            metadata = Some(merged);
         }
     }
 
@@ -2034,5 +2252,73 @@ mod tests {
         let xml = r#"<disclib><di:discinfo xmlns:di="urn:BDA:bdmv;discinfo"><di:title><di:name>Demo</di:name></di:title><di:description><di:thumbnail href="META\DL\cover.jpg" size="640x360"/></di:description></di:discinfo></disclib>"#;
         let meta = parse_bdmt_xml(xml, Some("zho")).expect("bdmt");
         assert_eq!(meta.thumbnails[0].href, "META/DL/cover.jpg");
+    }
+
+    #[tokio::test]
+    async fn bdmt_xml_decodes_numeric_entities_utf16_merges_languages_and_ranks_thumbnails() {
+        // 1. Numeric XML entities + UTF-8 BOM + <title><name> precedence
+        let xml = "\u{feff}<disclib><di:discinfo xmlns:di=\"urn:BDA:bdmv;discinfo\">\
+            <di:extra><di:name>Wrong Name</di:name></di:extra>\
+            <di:title><di:name>Schindler&#39;s List &#x2014; 4K</di:name></di:title>\
+            <di:description>\
+              <di:thumbnail href=\"small.jpg\" size=\"416x240\"/>\
+              <di:thumbnail href=\"../escape.jpg\" size=\"9999x9999\"/>\
+              <di:thumbnail href=\"LARGE_COVER.JPG\" size=\"640x360\"/>\
+            </di:description></di:discinfo></disclib>";
+        let parsed = parse_bdmt_xml(xml, Some("eng")).expect("parse bdmt");
+        assert_eq!(parsed.title.as_deref(), Some("Schindler's List \u{2014} 4K"));
+        assert_eq!(rank_bdmv_thumbnails(&parsed.thumbnails)[0].href, "../escape.jpg");
+        assert_eq!(rank_bdmv_thumbnails(&parsed.thumbnails)[1].href, "LARGE_COVER.JPG");
+
+        // 2. Generic disc title detection
+        assert!(is_generic_bdmv_disc_title("BDMV"));
+        assert!(is_generic_bdmv_disc_title("DISC 1"));
+        assert!(is_generic_bdmv_disc_title("  Blu-Ray_Disc  "));
+        assert!(!is_generic_bdmv_disc_title("The Matrix"));
+        assert!(!is_generic_bdmv_disc_title("黑客帝国"));
+
+        // 3. Multi-language merge + UTF-16 LE BOM + thumbnail resolution (ignoring traversal & picking 640x360)
+        let dir = std::env::temp_dir().join(format!(
+            "fira_bdmt_enrich_{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        let meta_dl = dir.join("BDMV").join("META").join("DL");
+        std::fs::create_dir_all(&meta_dl).expect("mkdir meta/dl");
+
+        // zho file has generic title "DISC 1" and NO thumbnails
+        std::fs::write(
+            meta_dl.join("bdmt_zho.xml"),
+            r#"<disclib><di:discinfo xmlns:di="urn:BDA:bdmv;discinfo"><di:title><di:name>DISC 1</di:name></di:title></di:discinfo></disclib>"#,
+        )
+        .expect("write zho");
+
+        // eng file is UTF-16 LE with real title and 2 thumbnails (+ traversal entry)
+        let eng_xml = r#"<disclib><di:discinfo xmlns:di="urn:BDA:bdmv;discinfo"><di:title><di:name>Blade Runner 2049</di:name></di:title><di:description><di:thumbnail href="thumb_sm.jpg" size="416x240"/><di:thumbnail href="../secret.jpg" size="1920x1080"/><di:thumbnail href="META\DL\thumb_lg.jpg" size="640x360"/></di:description></di:discinfo></disclib>"#;
+        let mut utf16_bytes = vec![0xFFu8, 0xFEu8];
+        for unit in eng_xml.encode_utf16() {
+            utf16_bytes.extend_from_slice(&unit.to_le_bytes());
+        }
+        std::fs::write(meta_dl.join("bdmt_eng.xml"), utf16_bytes).expect("write eng utf16");
+        std::fs::write(meta_dl.join("thumb_sm.jpg"), b"small-img").expect("write sm");
+        std::fs::write(meta_dl.join("THUMB_LG.JPG"), b"large-img").expect("write lg");
+
+        let vfs = LocalVfs::new(&dir).expect("vfs");
+        let menu = inspect_bdmv_disc(&vfs, &VfsPath::root())
+            .await
+            .expect("inspect");
+        assert_eq!(menu.disc_title.as_deref(), Some("Blade Runner 2049"));
+        assert_eq!(menu.disc_language.as_deref(), Some("eng"));
+        assert_eq!(menu.thumbnails.len(), 3);
+
+        let resolved_thumb = resolve_bdmv_thumbnail_path(&vfs, &VfsPath::root(), &menu.thumbnails)
+            .await
+            .expect("resolved thumb");
+        assert!(resolved_thumb
+            .as_str()
+            .to_ascii_lowercase()
+            .ends_with("bdmv/meta/dl/thumb_lg.jpg"));
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

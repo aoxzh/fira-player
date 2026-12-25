@@ -203,8 +203,93 @@ pub fn pick_best_version(
     })
 }
 
+/// 网络与可用性感知版本选择器（`SRC-09` + `SRC-10`）。
+///
+/// - 自动规避磁盘文件已丢失/外置硬盘未挂载的本机版本（若存在其他可用版本）；
+/// - 在家（`is_away == false`）：优先本机可用文件 > 局域网直连（SMB/NFS）> WebDAV/SFTP > 远端媒体服务器；
+/// - 在外（`is_away == true`）：优先本机可用文件 > 远端直连/媒体服务器（含配置了公网/Tailscale 地址的多地址 NAS 源）> 仅局域网可达源。
+pub fn pick_best_version_for_network(
+    versions: &[MediaVersionEntry],
+    is_away: bool,
+    source_has_remote_addr: impl Fn(SourceId) -> bool,
+    local_available: impl Fn(&MediaVersionEntry) -> bool,
+) -> Option<&MediaVersionEntry> {
+    if versions.is_empty() {
+        return None;
+    }
+
+    let score = |entry: &MediaVersionEntry| -> i64 {
+        let tier_score: i64 = if entry.source_kind == SourceKind::Local {
+            if local_available(entry) {
+                20_000
+            } else {
+                // 本机磁盘缺失/硬盘未挂载时降权到最低，允许平滑回退到 NAS / 媒体服务器版本
+                -10_000
+            }
+        } else if is_away {
+            match entry.source_kind {
+                SourceKind::Jellyfin
+                | SourceKind::Emby
+                | SourceKind::Plex
+                | SourceKind::Plugin => 12_000,
+                SourceKind::WebDav | SourceKind::OpenList | SourceKind::Sftp => {
+                    if source_has_remote_addr(entry.source_id) {
+                        11_000
+                    } else {
+                        2_000
+                    }
+                }
+                SourceKind::Smb | SourceKind::Nfs => {
+                    if source_has_remote_addr(entry.source_id) {
+                        10_000
+                    } else {
+                        1_000
+                    }
+                }
+                SourceKind::Dlna => 1_000,
+                SourceKind::Local => 20_000,
+            }
+        } else {
+            match entry.source_kind {
+                SourceKind::Smb | SourceKind::Nfs => 14_000,
+                SourceKind::WebDav | SourceKind::OpenList | SourceKind::Sftp | SourceKind::Dlna => {
+                    8_000
+                }
+                SourceKind::Jellyfin
+                | SourceKind::Emby
+                | SourceKind::Plex
+                | SourceKind::Plugin => 5_000,
+                SourceKind::Local => 20_000,
+            }
+        };
+
+        // 叠加画质、HDR、编码与入库质量分（不重复叠加 locality）
+        let quality = entry.selection_score(false)
+            - match entry.source_kind {
+                SourceKind::Local => 300,
+                SourceKind::Smb | SourceKind::Nfs => 200,
+                SourceKind::WebDav | SourceKind::OpenList | SourceKind::Sftp | SourceKind::Dlna => {
+                    100
+                }
+                SourceKind::Jellyfin
+                | SourceKind::Emby
+                | SourceKind::Plex
+                | SourceKind::Plugin => 0,
+            };
+
+        tier_score + quality
+    };
+
+    versions.iter().max_by(|a, b| {
+        score(a)
+            .cmp(&score(b))
+            .then_with(|| a.size_bytes.cmp(&b.size_bytes))
+            .then_with(|| b.file_id.cmp(&a.file_id))
+    })
+}
+
 impl Library {
-    /// 列出指定影视条目关联的全部媒体文件版本（按画质与文件大小降序）。
+    /// 列出指定影视条目关联的全部已启用媒体文件版本（按画质与文件大小降序）。
     pub async fn list_item_versions(&self, item_id: MediaItemId) -> Result<Vec<MediaVersionEntry>> {
         self.read(move |conn| {
             let mut stmt = conn
@@ -217,6 +302,7 @@ impl Library {
                      INNER JOIN media_file mf ON mf.id = mif.file_id
                      INNER JOIN source s ON s.id = mf.source_id
                      WHERE mif.item_id = ?1
+                       AND s.enabled = 1
                      ORDER BY mif.quality_score DESC, mf.size DESC, mf.id ASC",
                 )
                 .db()?;
@@ -443,6 +529,35 @@ mod tests {
         assert_eq!(best_quality.source_kind, SourceKind::Jellyfin);
         assert_eq!(best_quality.hdr_type, HdrFormat::DolbyVision);
         assert_eq!(best_quality.resolution.as_deref(), Some("4K"));
+
+        // 网络感知选路（SRC-10）：
+        // 1) 在家且本机磁盘不可用（拔出外置硬盘） -> 自动跳过本机，选局域网 SMB 4K HDR10
+        let home_missing_local = pick_best_version_for_network(
+            &versions,
+            false,
+            |sid| sid == jellyfin_sid,
+            |_| false,
+        )
+        .expect("home fallback");
+        assert_eq!(home_missing_local.source_kind, SourceKind::Smb);
+
+        // 2) 外出模式且本机不可用、SMB 无公网地址 -> 自动切远端 Jellyfin
+        let away_remote = pick_best_version_for_network(
+            &versions,
+            true,
+            |sid| sid == jellyfin_sid,
+            |_| false,
+        )
+        .expect("away remote");
+        assert_eq!(away_remote.source_kind, SourceKind::Jellyfin);
+
+        // 3) 禁用某个源后 list_item_versions 不再返回该禁用源版本
+        let mut disabled_jf = lib.get_source(jellyfin_sid).await.expect("get jf").config;
+        disabled_jf.enabled = false;
+        lib.update_source(disabled_jf).await.expect("disable jf");
+        let enabled_only = lib.list_item_versions(dune_id).await.expect("enabled versions");
+        assert_eq!(enabled_only.len(), 2);
+        assert!(enabled_only.iter().all(|v| v.source_id != jellyfin_sid));
 
         let _ = std::fs::remove_file(&db_path);
     }

@@ -33,13 +33,13 @@ pub use fira_enrich::{
     TraktDeviceCode, TraktDevicePollResult, TraktTokenResponse, WatchedHistoryEntry,
 };
 pub use fira_library::{
-    CachedSubtitleTranslation, CollectionSummary, CreditInput, CreditRole, DuplicateVideoEntry,
-    DuplicateVideoGroup, EnrichApplyPayload, EnrichCandidateInput, EnrichCandidateRecord,
-    GenreCount, HealthIssueItem, HealthIssueKind, HealthSummary, IngestStats, IntroSegmentInput,
-    IntroSegmentKind, IntroSegmentRecord, ItemCredit, Library, LibraryFilter, LibraryKindFilter,
-    LibrarySortBy, MediaItemDetail, MediaVersionEntry, OfflineDownloadRecord, OfflineStatus,
-    PersonCreditItem, PersonDetail, SmartCollectionRules, SourceRecord, ViewingStats,
-    WatchedStateFilter,
+    pick_best_version_for_network, CachedSubtitleTranslation, CollectionSummary, CreditInput,
+    CreditRole, DuplicateVideoEntry, DuplicateVideoGroup, EnrichApplyPayload, EnrichCandidateInput,
+    EnrichCandidateRecord, GenreCount, HealthIssueItem, HealthIssueKind, HealthSummary,
+    IngestStats, IntroSegmentInput, IntroSegmentKind, IntroSegmentRecord, ItemCredit, Library,
+    LibraryFilter, LibraryHealthReport, LibraryKindFilter, LibrarySortBy, MediaItemDetail,
+    MediaVersionEntry, OfflineDownloadRecord, OfflineStatus, PersonCreditItem, PersonDetail,
+    SmartCollectionRules, SourceRecord, ViewingStats, WatchedStateFilter,
 };
 pub use fira_media_probe::trickplay::{
     BifFrameEntry, BifHeader, BifIndex, TrickplaySheet, TrickplaySpriteCue,
@@ -62,8 +62,8 @@ pub use kazumi::{KazumiPlaybackResolution, KazumiRuleSearchGroup, StoredKazumiRu
 pub use local_discovery::LocalMediaFolder;
 pub use media_server::{NegotiatedPlaybackStream, StreamDeliveryMode};
 pub use network::{
-    evaluate_network_away, order_addresses_for_network, NetworkEnvironment, NetworkStatus,
-    SETTING_HOME_SSIDS, SETTING_MANUAL_AWAY,
+    evaluate_network_away, has_remote_address, order_addresses_for_network, NetworkEnvironment,
+    NetworkStatus, SETTING_HOME_SSIDS, SETTING_MANUAL_AWAY,
 };
 pub use offline::{OfflineStorageSummary, DEFAULT_OFFLINE_QUOTA_MB, SETTING_OFFLINE_QUOTA_MB};
 pub use plugins::InstalledPluginInfo;
@@ -800,6 +800,11 @@ impl FiraCore {
         self.library.health_summary().await
     }
 
+    /// 生成完整的媒体库健康诊断报告（总览、重复影片、失效文件、缺失海报、未匹配元数据与光盘/BDMV 条目）。
+    pub async fn health_report(&self, limit: u32) -> Result<LibraryHealthReport> {
+        self.library.health_report(limit).await
+    }
+
     /// 列出重复影片分组。
     pub async fn health_duplicates(&self) -> Result<Vec<DuplicateVideoGroup>> {
         self.library.health_duplicates().await
@@ -1087,6 +1092,34 @@ impl FiraCore {
         self.resolve_playback_uncached(detail.summary.id).await
     }
 
+    /// 为指定影视条目的特定文件版本（`file_id`）解析播放目标（`SRC-09` 手动切换版本）。
+    pub async fn resolve_playback_for_file(
+        &self,
+        item_id: MediaItemId,
+        file_id: i64,
+    ) -> Result<PlaybackTarget> {
+        let detail = self.library.get_media_detail(item_id).await?;
+        let versions = self.library.list_item_versions(detail.summary.id).await?;
+        let chosen = versions
+            .into_iter()
+            .find(|v| v.file_id == file_id)
+            .ok_or_else(|| {
+                FiraError::not_found(format!(
+                    "version file {file_id} not found for media item {item_id}"
+                ))
+            })?;
+        let streams = self.library.list_file_streams(chosen.file_id).await?;
+        self.resolve_playback_with_selected_file(
+            detail,
+            chosen.source_id,
+            chosen.path,
+            chosen.size_bytes,
+            chosen.container,
+            streams,
+        )
+        .await
+    }
+
     pub(crate) async fn resolve_playback_uncached(
         &self,
         item_id: MediaItemId,
@@ -1106,6 +1139,56 @@ impl FiraCore {
             }
         }
 
+        // 多版本聚合与网络感知选路（SRC-09 / SRC-10）：
+        // 结合 Home/Away 状态、多地址远端可达性与本机磁盘文件可用性，动态选出最佳播放版本。
+        let versions = self
+            .library
+            .list_item_versions(detail.summary.id)
+            .await
+            .unwrap_or_default();
+        if !versions.is_empty() {
+            let mut source_map: HashMap<SourceId, SourceConfig> = HashMap::new();
+            for v in &versions {
+                if let std::collections::hash_map::Entry::Vacant(slot) =
+                    source_map.entry(v.source_id)
+                {
+                    if let Ok(rec) = self.library.get_source(v.source_id).await {
+                        slot.insert(rec.config);
+                    }
+                }
+            }
+            let is_away = self.is_network_away();
+            if let Some(chosen) = pick_best_version_for_network(
+                &versions,
+                is_away,
+                |sid| {
+                    source_map
+                        .get(&sid)
+                        .is_some_and(|cfg| has_remote_address(&cfg.addresses))
+                },
+                |entry| {
+                    source_map
+                        .get(&entry.source_id)
+                        .and_then(|cfg| cfg.addresses.first())
+                        .is_some_and(|base| Path::new(&join_local_path(base, &entry.path)).exists())
+                },
+            )
+            .cloned()
+            {
+                let streams = self.library.list_file_streams(chosen.file_id).await?;
+                return self
+                    .resolve_playback_with_selected_file(
+                        detail,
+                        chosen.source_id,
+                        chosen.path,
+                        chosen.size_bytes,
+                        chosen.container,
+                        streams,
+                    )
+                    .await;
+            }
+        }
+
         let source_id = detail
             .source_id
             .ok_or_else(|| FiraError::not_found("media item has no linked source file"))?;
@@ -1113,6 +1196,24 @@ impl FiraCore {
             .file_path
             .clone()
             .ok_or_else(|| FiraError::not_found("media item has no file path"))?;
+        let file_size = detail.file_size;
+        let container = detail.container.clone();
+        let streams = detail.streams.clone();
+        self.resolve_playback_with_selected_file(
+            detail, source_id, rel_path, file_size, container, streams,
+        )
+        .await
+    }
+
+    async fn resolve_playback_with_selected_file(
+        &self,
+        detail: MediaItemDetail,
+        source_id: SourceId,
+        rel_path: String,
+        file_size: u64,
+        container: String,
+        streams: Vec<MediaStreamInfo>,
+    ) -> Result<PlaybackTarget> {
         let source = self.library.get_source(source_id).await?;
 
         if source.config.kind.is_filesystem() {
@@ -1126,7 +1227,7 @@ impl FiraCore {
                     let local_path = join_local_path(base, &rel_path);
                     let size_bytes = std::fs::metadata(&local_path)
                         .map(|m| m.len())
-                        .unwrap_or(detail.file_size);
+                        .unwrap_or(file_size);
                     return Ok(PlaybackTarget {
                         item_id: detail.summary.id,
                         item_uid: detail.summary.uid.0,
@@ -1170,21 +1271,21 @@ impl FiraCore {
                         &token,
                         &rel_path,
                     )?;
-                    let container = if detail.container.trim().is_empty() {
+                    let eff_container = if container.trim().is_empty() {
                         "mkv"
                     } else {
-                        detail.container.as_str()
+                        container.as_str()
                     };
                     let stream_url = self
                         .proxy
                         .register_upstream_video(
                             url,
                             headers,
-                            (detail.file_size > 0).then_some(detail.file_size),
-                            Some(format!("video.{container}")),
+                            (file_size > 0).then_some(file_size),
+                            Some(format!("video.{eff_container}")),
                         )
                         .await?;
-                    for s in detail.streams.iter().filter(|s| s.is_external) {
+                    for s in streams.iter().filter(|s| s.is_external) {
                         if let Some(ref delivery) = s.external_path {
                             if let Ok((surl, sh)) = media_server::jellyfin_subtitle_source(
                                 source.config.kind,
@@ -1214,22 +1315,22 @@ impl FiraCore {
                     (stream_url, true, subs)
                 }
                 SourceKind::Plex => {
-                    let (url, headers, container, size) =
+                    let (url, headers, plex_container, size) =
                         media_server::plex_stream_source(&base_url, &token, &rel_path).await?;
                     let size_hint = if size > 0 {
                         Some(size)
                     } else {
-                        (detail.file_size > 0).then_some(detail.file_size)
+                        (file_size > 0).then_some(file_size)
                     };
-                    let container = if container.trim().is_empty() {
-                        detail.container.as_str()
-                    } else {
+                    let eff_container = if plex_container.trim().is_empty() {
                         container.as_str()
+                    } else {
+                        plex_container.as_str()
                     };
-                    let container = if container.trim().is_empty() {
+                    let eff_container = if eff_container.trim().is_empty() {
                         "mkv"
                     } else {
-                        container
+                        eff_container
                     };
                     let stream_url = self
                         .proxy
@@ -1237,7 +1338,7 @@ impl FiraCore {
                             url,
                             headers,
                             size_hint,
-                            Some(format!("video.{container}")),
+                            Some(format!("video.{eff_container}")),
                         )
                         .await?;
                     (stream_url, true, subs)
@@ -1252,7 +1353,7 @@ impl FiraCore {
                 .ok_or_else(|| FiraError::invalid("local source missing root folder"))?;
             let full = join_local_path(base, &rel_path);
             let mut subs = Vec::new();
-            for s in detail.streams.iter().filter(|s| s.is_external) {
+            for s in streams.iter().filter(|s| s.is_external) {
                 if let Some(ref sp) = s.external_path {
                     subs.push(ExternalSubtitleTarget {
                         title: s.title.clone().unwrap_or_else(|| sp.clone()),
@@ -1310,16 +1411,16 @@ impl FiraCore {
                     }
                 } else {
                     self.proxy
-                        .register_video(vfs.clone(), vpath, Some(detail.file_size))
+                        .register_video(vfs.clone(), vpath, Some(file_size))
                         .await?
                 }
             } else {
                 self.proxy
-                    .register_video(vfs.clone(), vpath, Some(detail.file_size))
+                    .register_video(vfs.clone(), vpath, Some(file_size))
                     .await?
             };
             let mut subs = Vec::new();
-            for s in detail.streams.iter().filter(|s| s.is_external) {
+            for s in streams.iter().filter(|s| s.is_external) {
                 if let Some(ref sp) = s.external_path {
                     if let Some(sub_vpath) = VfsPath::parse(sp) {
                         if let Ok(sub_url) =
@@ -1350,8 +1451,8 @@ impl FiraCore {
             subtitle,
             uri,
             via_proxy,
-            container: detail.container,
-            size_bytes: detail.file_size,
+            container,
+            size_bytes: file_size,
             resume_position_ms: if detail.summary.is_watched {
                 0
             } else {
@@ -1743,7 +1844,7 @@ async fn cache_remote_sidecar(
 
 pub(crate) fn join_local_path(base: &str, rel: &str) -> String {
     let mut path = PathBuf::from(base);
-    for seg in rel.split('/').filter(|s| !s.is_empty()) {
+    for seg in rel.split(['/', '\\']).filter(|s| !s.is_empty()) {
         path.push(seg);
     }
     path.to_string_lossy().to_string()

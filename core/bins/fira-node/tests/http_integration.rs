@@ -257,6 +257,26 @@ async fn scan_library_summary_items_and_hls_transcode_routes() {
     assert_eq!(summary["total_movies"], 1);
     assert_eq!(summary["sources_count"], 1);
 
+    // Library health report endpoint returns structured LIB-10 report.
+    let health_resp = router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::GET)
+                .uri("/api/v1/library/health?limit=50")
+                .header(header::AUTHORIZATION, auth_header)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(health_resp.status(), StatusCode::OK);
+    let health_report = read_json(health_resp).await;
+    assert_eq!(health_report["summary"]["total_items"], 1);
+    assert_eq!(health_report["summary"]["missing_file_count"], 0);
+    assert_eq!(health_report["summary"]["optical_disc_count"], 0);
+    assert!(health_report["optical_discs"].is_array());
+
     // Items endpoint returns the scanned item.
     let items_resp = router
         .clone()

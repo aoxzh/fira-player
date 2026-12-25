@@ -36,14 +36,14 @@ pub use fira_scanner::intro_detect::{
 pub use intro_segments::{IntroSegmentInput, IntroSegmentRecord};
 pub use library_health::{
     DuplicateVideoEntry, DuplicateVideoGroup, HealthIssueItem, HealthIssueKind, HealthSummary,
-    MediaFileRef,
+    LibraryHealthReport, MediaFileRef,
 };
 pub use offline::{OfflineDownloadRecord, OfflineStatus};
 pub use server_ingest::ServerMediaEntry;
 pub use stats::ViewingStats;
 pub use subtitle_cache::CachedSubtitleTranslation;
 pub use sync_store::{is_local_only_setting, SyncApplySummary};
-pub use versions::{pick_best_version, MediaVersionEntry};
+pub use versions::{pick_best_version, pick_best_version_for_network, MediaVersionEntry};
 
 use crate::db::DbResultExt;
 use crate::normalize::{fts_query, search_keys, sort_key};
@@ -1072,7 +1072,63 @@ impl Library {
         .await
     }
 
-    /// 根据稳定 `item_uid` 查找关联的媒体源 ID 与远端路径（用于向 Jellyfin/Emby 回写进度）。
+    /// 查询指定媒体文件记录的全部内封及外挂音视频/字幕轨道。
+    pub async fn list_file_streams(&self, file_id: i64) -> Result<Vec<MediaStreamInfo>> {
+        self.read(move |conn| {
+            let mut st = conn
+                .prepare(
+                    "SELECT stream_index, kind, codec, language, title, width, height, channels, is_default, is_forced, is_external, external_path
+                     FROM media_stream WHERE file_id = ?1 ORDER BY is_external ASC, stream_index ASC",
+                )
+                .db()?;
+            let mapped = st
+                .query_map(params![file_id], |r| {
+                    let kind_str: String = r.get(1)?;
+                    Ok(MediaStreamInfo {
+                        index: r.get(0)?,
+                        kind: StreamKind::parse(&kind_str).unwrap_or(StreamKind::Video),
+                        codec: r.get(2)?,
+                        language: r.get(3)?,
+                        title: r.get(4)?,
+                        width: r.get::<_, Option<i64>>(5)?.map(|v| v as u32),
+                        height: r.get::<_, Option<i64>>(6)?.map(|v| v as u32),
+                        channels: r.get::<_, Option<i64>>(7)?.map(|v| v as u16),
+                        is_default: r.get::<_, i32>(8)? != 0,
+                        is_forced: r.get::<_, i32>(9)? != 0,
+                        is_external: r.get::<_, i32>(10)? != 0,
+                        external_path: r.get(11)?,
+                    })
+                })
+                .db()?;
+            let mut streams = Vec::new();
+            for item in mapped {
+                streams.push(item.db()?);
+            }
+            Ok(streams)
+        })
+        .await
+    }
+
+    /// 查询单部影视条目的外部元数据 ID（`(tmdb_id, imdb_id, bangumi_id)`）。
+    pub async fn get_item_external_ids(
+        &self,
+        item_id: MediaItemId,
+    ) -> Result<(Option<i64>, Option<String>, Option<i64>)> {
+        self.read(move |conn| {
+            let row = conn
+                .query_row(
+                    "SELECT tmdb_id, imdb_id, bangumi_id FROM media_item WHERE id = ?1",
+                    params![item_id.0],
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                )
+                .optional()
+                .db()?;
+            Ok(row.unwrap_or((None, None, None)))
+        })
+        .await
+    }
+
+    /// 根据稳定 `item_uid` 查找关联的媒体源 ID 与远端路径（用于向 Jellyfin/Emby/Plex 回写进度，优先媒体服务器源）。
     pub async fn find_media_file_link_by_uid(
         &self,
         item_uid: String,
@@ -1082,9 +1138,11 @@ impl Library {
                 .query_row(
                     "SELECT mf.source_id, mf.path
                      FROM media_item mi
-                     JOIN media_file mf ON mf.media_item_id = mi.id
+                     INNER JOIN media_item_file mif ON mif.item_id = mi.id
+                     INNER JOIN media_file mf ON mf.id = mif.file_id
+                     INNER JOIN source s ON s.id = mf.source_id
                      WHERE mi.uid = ?1
-                     ORDER BY mf.id ASC
+                     ORDER BY CASE WHEN s.kind IN ('jellyfin', 'emby', 'plex') THEN 0 ELSE 1 END ASC, mf.id ASC
                      LIMIT 1",
                     params![item_uid],
                     |r| Ok((SourceId(r.get(0)?), r.get::<_, String>(1)?)),

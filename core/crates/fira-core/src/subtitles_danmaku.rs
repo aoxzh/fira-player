@@ -680,13 +680,49 @@ impl FiraCore {
     }
 
     /// 显式写回标准 Kodi / Jellyfin / TinyMediaManager `.nfo` 侧车文件（`overwrite == false` 时绝不覆写已有 `.nfo`）。
+    ///
+    /// 自动回填数据库中的外部 ID、类型、演职员与海报信息，并针对以下目录结构精准定位目标路径：
+    /// - 剧集位于 `Show/Season 01/S01E01.mkv` 等分季目录时，`tvshow.nfo` 写回至剧集根目录 `Show/tvshow.nfo`；
+    /// - 蓝光 BDMV 目录条目（`Disc/BDMV/index.bdmv`）写回至光盘根目录 `Disc/movie.nfo`。
     pub async fn write_nfo_for_item(
         &self,
         item_id: MediaItemId,
         overwrite: bool,
     ) -> Result<NfoWriteReport> {
         let detail = self.library.get_media_detail(item_id).await?;
-        let doc = build_nfo_document(&detail.summary);
+        let mut doc = build_nfo_document(&detail.summary);
+        if let Ok((tmdb_id, imdb_id, bangumi_id)) =
+            self.library.get_item_external_ids(item_id).await
+        {
+            if doc.tmdb_id.is_none() {
+                doc.tmdb_id = tmdb_id;
+            }
+            if doc.imdb_id.is_none() {
+                doc.imdb_id = imdb_id;
+            }
+            if doc.bangumi_id.is_none() {
+                doc.bangumi_id = bangumi_id;
+            }
+        }
+        if let Ok(genres) = self.library.list_item_genres(item_id).await {
+            doc.genres = genres;
+        }
+        if let Ok(credits) = self.library.list_item_credits(item_id).await {
+            for credit in credits {
+                match credit.role {
+                    fira_library::CreditRole::Director => doc.directors.push(credit.name),
+                    fira_library::CreditRole::Writer => doc.writers.push(credit.name),
+                    fira_library::CreditRole::Studio => doc.studios.push(credit.name),
+                    fira_library::CreditRole::Actor => doc.actors.push(fira_scanner::NfoActor {
+                        name: credit.name,
+                        role: credit.character_name,
+                        order: Some(credit.position),
+                        thumb: credit.profile_image_path,
+                    }),
+                    fira_library::CreditRole::Producer | fira_library::CreditRole::Crew => {}
+                }
+            }
+        }
         let xml = render_nfo(&doc)?;
 
         // 剧集主条目自身可能未直接挂 file_path，优先从第一集推导剧集目录
@@ -718,13 +754,7 @@ impl FiraCore {
             ));
         }
 
-        let target_rel = if is_series_dir {
-            parent_dir_join_rel(&rel_path, TVSHOW_NFO_FILENAME)
-        } else {
-            let file_name = rel_path.rsplit('/').next().unwrap_or(&rel_path);
-            let nfo_name = nfo_filename_for_video(file_name);
-            parent_dir_join_rel(&rel_path, &nfo_name)
-        };
+        let target_rel = resolve_nfo_target_rel_path(&rel_path, is_series_dir);
 
         if source.config.kind == SourceKind::Local {
             let base = source
@@ -1145,6 +1175,49 @@ fn strip_extension_rel(rel_path: &str) -> String {
             .unwrap_or(&normalized)
             .to_string(),
     }
+}
+
+fn resolve_nfo_target_rel_path(rel_path: &str, is_series_dir: bool) -> String {
+    let normalized = rel_path.trim().replace('\\', "/");
+    let parts: Vec<&str> = normalized.split('/').filter(|s| !s.is_empty()).collect();
+
+    if is_series_dir {
+        // `Show/Season 01/S01E01.mkv` -> `Show/tvshow.nfo`
+        let dir_parts = if parts.len() > 1 {
+            &parts[..parts.len() - 1]
+        } else {
+            &[][..]
+        };
+        let show_parts = if dir_parts
+            .last()
+            .is_some_and(|dir_name| fira_scanner::is_season_dir_name(dir_name))
+        {
+            &dir_parts[..dir_parts.len() - 1]
+        } else {
+            dir_parts
+        };
+        if show_parts.is_empty() {
+            return TVSHOW_NFO_FILENAME.to_string();
+        }
+        return format!("{}/{TVSHOW_NFO_FILENAME}", show_parts.join("/"));
+    }
+
+    // `Movies/Dune/BDMV/index.bdmv` -> `Movies/Dune/movie.nfo`
+    if let Some(bdmv_idx) = parts.iter().position(|p| p.eq_ignore_ascii_case("BDMV")) {
+        let disc_root = &parts[..bdmv_idx];
+        if disc_root.is_empty() {
+            return fira_scanner::MOVIE_NFO_FILENAME.to_string();
+        }
+        return format!(
+            "{}/{}",
+            disc_root.join("/"),
+            fira_scanner::MOVIE_NFO_FILENAME
+        );
+    }
+
+    let file_name = parts.last().copied().unwrap_or(normalized.as_str());
+    let nfo_name = nfo_filename_for_video(file_name);
+    parent_dir_join_rel(&normalized, &nfo_name)
 }
 
 fn parent_dir_join_rel(rel_path: &str, file_name: &str) -> String {
@@ -2006,6 +2079,210 @@ mod tests {
         assert!(decoded_gbk.contains("你好世界"));
         let doc = SubtitleDocument::parse(&decoded_gbk, Some(SubtitleFormat::Srt)).unwrap();
         assert_eq!(doc.extract_translatable_cues()[0].text, "你好世界");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn bdmv_scan_enriches_poster_health_report_and_nfo_writeback_paths() {
+        let dir = temp_test_dir("bdmv_nfo_health");
+        let media_dir = dir.join("media");
+
+        // 1. Blu-ray BDMV folder with native bdmt_zho.xml title & thumbnail (no root poster.jpg)
+        let disc_root = media_dir.join("Dune (2021) 2160p HDR10");
+        let bdmv_dir = disc_root.join("BDMV");
+        std::fs::create_dir_all(bdmv_dir.join("META").join("DL")).unwrap();
+        std::fs::create_dir_all(bdmv_dir.join("STREAM")).unwrap();
+        std::fs::write(bdmv_dir.join("index.bdmv"), b"INDX0300").unwrap();
+        std::fs::write(bdmv_dir.join("STREAM").join("00001.m2ts"), vec![1u8; 8192]).unwrap();
+        std::fs::write(
+            bdmv_dir.join("META").join("DL").join("bdmt_zho.xml"),
+            r#"<disclib><di:discinfo xmlns:di="urn:BDA:bdmv;discinfo"><di:title><di:name>沙丘 4K</di:name></di:title><di:description><di:thumbnail href="dune_cover.jpg" size="640x360"/></di:description></di:discinfo></disclib>"#,
+        )
+        .unwrap();
+        std::fs::write(
+            bdmv_dir.join("META").join("DL").join("dune_cover.jpg"),
+            b"\xFF\xD8\xFF\xE0DUNE\xFF\xD9",
+        )
+        .unwrap();
+
+        // 2. Series inside Season 01 subdir -> tvshow.nfo must land in Show root, not Season 01
+        let season_dir = media_dir.join("Frieren").join("Season 01");
+        std::fs::create_dir_all(&season_dir).unwrap();
+        std::fs::write(season_dir.join("S01E01.mkv"), b"ep1").unwrap();
+
+        let core = FiraCore::open(dir.join("data"), None).await.unwrap();
+        let sid = core
+            .add_source(SourceConfig {
+                id: None,
+                kind: SourceKind::Local,
+                name: "LocalLib".into(),
+                addresses: vec![media_dir.to_string_lossy().to_string()],
+                root_path: String::new(),
+                credential_ref: None,
+                options: BTreeMap::new(),
+                enabled: true,
+            })
+            .await
+            .unwrap();
+        core.scan_source(sid, false).await.unwrap();
+
+        let movies = core
+            .library()
+            .list_media(Some(MediaKind::Movie), 10, 0)
+            .await
+            .unwrap();
+        assert_eq!(movies.len(), 1);
+        let dune = &movies[0];
+        assert_eq!(dune.title, "沙丘");
+        assert_eq!(dune.year, Some(2021));
+        assert!(dune
+            .poster_path
+            .as_deref()
+            .is_some_and(|p| p.ends_with("dune_cover.jpg")));
+
+        // Add genres & credits to verify rich NFO writeback
+        core.upsert_item_genres(dune.id, vec!["科幻".into(), "冒险".into()])
+            .await
+            .unwrap();
+        core.upsert_item_credits(
+            dune.id,
+            vec![
+                fira_library::CreditInput {
+                    name: "Denis Villeneuve".into(),
+                    original_name: None,
+                    tmdb_id: None,
+                    biography: None,
+                    profile_image_path: None,
+                    role: fira_library::CreditRole::Director,
+                    character_name: None,
+                    position: 0,
+                },
+                fira_library::CreditInput {
+                    name: "Timothee Chalamet".into(),
+                    original_name: None,
+                    tmdb_id: None,
+                    biography: None,
+                    profile_image_path: None,
+                    role: fira_library::CreditRole::Actor,
+                    character_name: Some("Paul Atreides".into()),
+                    position: 1,
+                },
+            ],
+        )
+        .await
+        .unwrap();
+
+        let bdmv_nfo = core.write_nfo_for_item(dune.id, false).await.unwrap();
+        assert_eq!(bdmv_nfo.outcome, fira_scanner::NfoWriteOutcome::Written);
+        assert!(disc_root.join("movie.nfo").is_file());
+        assert!(!bdmv_dir.join("index.nfo").exists());
+        let written_xml = std::fs::read_to_string(disc_root.join("movie.nfo")).unwrap();
+        let reparsed = fira_scanner::parse_nfo(&written_xml).expect("valid written movie.nfo");
+        assert_eq!(reparsed.title.as_deref(), Some("沙丘"));
+        assert!(reparsed.genres.contains(&"科幻".to_string()));
+        assert!(reparsed.directors.contains(&"Denis Villeneuve".to_string()));
+        assert!(reparsed.actors.contains(&"Timothee Chalamet".to_string()));
+
+        // Series NFO lands in Frieren/tvshow.nfo (NOT Frieren/Season 01/tvshow.nfo)
+        let series_list = core
+            .library()
+            .list_media(Some(MediaKind::Series), 10, 0)
+            .await
+            .unwrap();
+        assert_eq!(series_list.len(), 1);
+        let series_nfo = core
+            .write_nfo_for_item(series_list[0].id, false)
+            .await
+            .unwrap();
+        assert_eq!(series_nfo.outcome, fira_scanner::NfoWriteOutcome::Written);
+        assert!(media_dir.join("Frieren").join("tvshow.nfo").is_file());
+        assert!(!season_dir.join("tvshow.nfo").exists());
+
+        // Library health report detects optical disc and confirms Dune has poster (not missing)
+        let report = core.health_report(50).await.unwrap();
+        assert_eq!(report.summary.optical_disc_count, 1);
+        assert_eq!(report.optical_discs.len(), 1);
+        assert!(report
+            .missing_posters
+            .iter()
+            .all(|m| m.item_id != dune.id));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn resolve_playback_skips_missing_local_copy_and_supports_explicit_file_selection() {
+        let dir = temp_test_dir("multi_version_playback");
+        let disk_a = dir.join("disk_a");
+        let disk_b = dir.join("disk_b");
+        std::fs::create_dir_all(&disk_a).unwrap();
+        std::fs::create_dir_all(&disk_b).unwrap();
+
+        let file_a = disk_a.join("Inception (2010) 2160p HDR10.mkv");
+        let file_b = disk_b.join("Inception (2010) 1080p.mkv");
+        std::fs::write(&file_a, vec![0u8; 4096]).unwrap();
+        std::fs::write(&file_b, vec![0u8; 2048]).unwrap();
+
+        let core = FiraCore::open(dir.join("data"), None).await.unwrap();
+        let sid_a = core
+            .add_source(SourceConfig {
+                id: None,
+                kind: SourceKind::Local,
+                name: "USB 4K".into(),
+                addresses: vec![disk_a.to_string_lossy().to_string()],
+                root_path: String::new(),
+                credential_ref: None,
+                options: BTreeMap::new(),
+                enabled: true,
+            })
+            .await
+            .unwrap();
+        let sid_b = core
+            .add_source(SourceConfig {
+                id: None,
+                kind: SourceKind::Local,
+                name: "Internal SSD".into(),
+                addresses: vec![disk_b.to_string_lossy().to_string()],
+                root_path: String::new(),
+                credential_ref: None,
+                options: BTreeMap::new(),
+                enabled: true,
+            })
+            .await
+            .unwrap();
+        core.scan_source(sid_a, false).await.unwrap();
+        core.scan_source(sid_b, false).await.unwrap();
+
+        let movies = core
+            .library()
+            .list_media(Some(MediaKind::Movie), 10, 0)
+            .await
+            .unwrap();
+        assert_eq!(movies.len(), 1);
+        let item_id = movies[0].id;
+        let versions = core.list_item_versions(item_id).await.unwrap();
+        assert_eq!(versions.len(), 2);
+
+        // Both available -> resolves higher quality 4K version on disk_a
+        let target_4k = core.resolve_playback(item_id).await.unwrap();
+        assert!(target_4k.uri.contains("2160p"));
+
+        // Explicit version selection via resolve_playback_for_file -> 1080p version on disk_b
+        let v_1080 = versions
+            .iter()
+            .find(|v| v.source_id == sid_b)
+            .expect("1080p version");
+        let target_explicit = core
+            .resolve_playback_for_file(item_id, v_1080.file_id)
+            .await
+            .unwrap();
+        assert!(target_explicit.uri.contains("1080p"));
+
+        // Remove disk_a file (simulating unplugged external drive) -> auto falls back to disk_b!
+        std::fs::remove_file(&file_a).unwrap();
+        let target_fallback = core.resolve_playback(item_id).await.unwrap();
+        assert!(target_fallback.uri.contains("1080p"));
 
         let _ = std::fs::remove_dir_all(&dir);
     }

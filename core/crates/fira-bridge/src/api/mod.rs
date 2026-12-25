@@ -1037,7 +1037,7 @@ pub fn health_duplicates() -> std::result::Result<Vec<DuplicateVideoGroupDto>, S
         .collect())
 }
 
-/// 按类型列出库健康问题（missing_poster / unmatched_metadata / missing_file）。
+/// 按类型列出库健康问题（missing_poster / unmatched_metadata / missing_file / optical_disc）。
 #[frb]
 pub fn health_issues(
     kind: String,
@@ -1048,6 +1048,7 @@ pub fn health_issues(
         "missing_poster" => fira_core::HealthIssueKind::MissingPoster,
         "unmatched_metadata" => fira_core::HealthIssueKind::UnmatchedMetadata,
         "missing_file" => fira_core::HealthIssueKind::MissingFile,
+        "optical_disc" | "bdmv" | "disc" => fira_core::HealthIssueKind::OpticalDisc,
         other => return Err(format!("unknown health issue kind: {other}")),
     };
     let items = st
@@ -1061,6 +1062,7 @@ pub fn health_issues(
                 fira_core::HealthIssueKind::MissingPoster => "missing_poster",
                 fira_core::HealthIssueKind::UnmatchedMetadata => "unmatched_metadata",
                 fira_core::HealthIssueKind::MissingFile => "missing_file",
+                fira_core::HealthIssueKind::OpticalDisc => "optical_disc",
             }
             .to_string(),
             item_id: i.item_id.0,
@@ -4958,6 +4960,18 @@ https://live.example.invalid/news/index.m3u8\n";
         let log_dir = get_log_dir().expect("get_log_dir");
         assert!(std::path::Path::new(&log_dir).is_dir());
         let _discovered = discover_local_media_folders().expect("discover_local_media_folders");
+
+        // Wave 11 (LIB-10): Optical Disc / BDMV health_issues via additive kind string
+        let bdmv_root = media_dir.join("Solaris_UHD").join("BDMV");
+        std::fs::create_dir_all(&bdmv_root).expect("mkdir bdmv");
+        std::fs::write(bdmv_root.join("index.bdmv"), b"INDX0300").expect("write index.bdmv");
+        scan_source(sid, false).expect("rescan with bdmv");
+        let optical = health_issues("optical_disc".into(), 50).expect("health optical_disc");
+        assert_eq!(optical.len(), 1);
+        assert_eq!(optical[0].kind, "optical_disc");
+        assert!(optical[0].path.ends_with("BDMV/index.bdmv"));
+        let bdmv_alias = health_issues("bdmv".into(), 50).expect("health bdmv alias");
+        assert_eq!(bdmv_alias.len(), 1);
 
         let _ = std::fs::remove_dir_all(&base);
     }

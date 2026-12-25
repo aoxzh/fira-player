@@ -24,7 +24,9 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, post};
 use axum::{Json, Router};
 use fira_core::FiraCore;
-use fira_library::{GenreCount, IntroSegmentRecord, MediaVersionEntry, PersonDetail};
+use fira_library::{
+    GenreCount, IntroSegmentRecord, LibraryHealthReport, MediaVersionEntry, PersonDetail,
+};
 use fira_sync::{HttpPullRequest, HttpPullResponse, HttpPushRequest, HttpPushResponse};
 use fira_types::{ErrorCode, FiraError, MediaItemId, MediaItemSummary, MediaKind};
 use serde::{Deserialize, Serialize};
@@ -118,6 +120,7 @@ pub fn build_router(state: AppState) -> Router {
         .route("/healthz", get(healthz))
         .route("/api/v1/info", get(node_info))
         .route("/api/v1/library/summary", get(library_summary))
+        .route("/api/v1/library/health", get(library_health))
         .route("/api/v1/items", get(list_items))
         .route("/api/v1/items/{id}/versions", get(list_item_versions))
         .route(
@@ -250,6 +253,20 @@ async fn library_summary(
         sources_count,
         scan,
     }))
+}
+
+#[derive(Debug, Deserialize)]
+struct HealthQuery {
+    limit: Option<u32>,
+}
+
+async fn library_health(
+    State(state): State<AppState>,
+    Query(query): Query<HealthQuery>,
+) -> Result<Json<LibraryHealthReport>, ApiError> {
+    let limit = query.limit.unwrap_or(100).clamp(1, 500);
+    let report = state.core.health_report(limit).await?;
+    Ok(Json(report))
 }
 
 #[derive(Debug, Deserialize)]

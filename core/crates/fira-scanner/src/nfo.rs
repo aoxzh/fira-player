@@ -78,14 +78,18 @@ pub struct ParsedNfo {
     pub fanarts: Vec<String>,
 }
 
-/// 解析 `.nfo` XML 文本。容错处理常见的非法尾随字符、XML 实体转义与 CDATA。
+/// 解析 `.nfo` XML 文本。容错处理 UTF-8 BOM、非法尾随字符、XML 实体转义与 CDATA。
 pub fn parse_nfo(xml: &str) -> Option<ParsedNfo> {
+    let xml = xml.trim_start_matches('\u{feff}');
     let mut reader = Reader::from_str(xml);
     reader.config_mut().trim_text(false);
 
     let mut out = ParsedNfo::default();
     let mut stack: Vec<String> = Vec::new();
     let mut current_uniqueid_type: Option<String> = None;
+    let mut current_rating_is_default = false;
+    let mut has_default_rating = false;
+    let mut fallback_outline: Option<String> = None;
     let mut current_text = String::new();
 
     loop {
@@ -105,6 +109,11 @@ pub fn parse_nfo(xml: &str) -> Option<ParsedNfo> {
                     current_uniqueid_type = e.attributes().flatten().find_map(|attr| {
                         let k = attr.key.as_ref().to_ascii_lowercase();
                         (k == "type").then(|| attr.value.as_ref().to_ascii_lowercase())
+                    });
+                } else if name == "rating" {
+                    current_rating_is_default = e.attributes().flatten().any(|attr| {
+                        attr.key.as_ref().eq_ignore_ascii_case("default")
+                            && attr.value.as_ref().eq_ignore_ascii_case("true")
                     });
                 }
                 current_text.clear();
@@ -143,8 +152,13 @@ pub fn parse_nfo(xml: &str) -> Option<ParsedNfo> {
                     match (parent, tag) {
                         (Some("actor"), "name") => out.actors.push(text),
                         (Some("ratings") | Some("rating"), "value") => {
-                            if out.rating.is_none() {
-                                out.rating = text.parse::<f32>().ok();
+                            if let Ok(val) = text.parse::<f32>() {
+                                if current_rating_is_default && !has_default_rating {
+                                    out.rating = Some(val);
+                                    has_default_rating = true;
+                                } else if out.rating.is_none() {
+                                    out.rating = Some(val);
+                                }
                             }
                         }
                         (Some("fanart"), "thumb") => out.fanarts.push(text),
@@ -153,12 +167,29 @@ pub fn parse_nfo(xml: &str) -> Option<ParsedNfo> {
                         (_, "originaltitle") if stack.len() == 2 => {
                             out.original_title = Some(text);
                         }
-                        (_, "year") if stack.len() == 2 => out.year = text.parse::<i32>().ok(),
-                        (_, "premiered") if stack.len() == 2 => out.premiered = Some(text),
+                        (_, "year") if stack.len() == 2 => {
+                            if let Ok(y) = text.parse::<i32>() {
+                                if y > 1800 {
+                                    out.year = Some(y);
+                                }
+                            }
+                        }
+                        (_, "premiered") if stack.len() == 2 => {
+                            if out.year.is_none() {
+                                out.year = parse_year_prefix(&text);
+                            }
+                            out.premiered = Some(text);
+                        }
                         (_, "aired") if stack.len() == 2 && out.premiered.is_none() => {
+                            if out.year.is_none() {
+                                out.year = parse_year_prefix(&text);
+                            }
                             out.premiered = Some(text);
                         }
                         (_, "plot") if stack.len() == 2 => out.overview = Some(text),
+                        (_, "outline") if stack.len() == 2 && fallback_outline.is_none() => {
+                            fallback_outline = Some(text);
+                        }
                         (_, "rating") if stack.len() == 2 && out.rating.is_none() => {
                             out.rating = text.parse::<f32>().ok();
                         }
@@ -170,9 +201,14 @@ pub fn parse_nfo(xml: &str) -> Option<ParsedNfo> {
                         }
                         (_, "tmdbid") => out.tmdb_id = text.parse::<i64>().ok(),
                         (_, "imdbid") => out.imdb_id = Some(text),
+                        (_, "id") if stack.len() == 2 && out.imdb_id.is_none() => {
+                            if text.to_ascii_lowercase().starts_with("tt") {
+                                out.imdb_id = Some(text);
+                            }
+                        }
                         (_, "tvdbid") => out.tvdb_id = text.parse::<i64>().ok(),
                         (_, "uniqueid") => match current_uniqueid_type.as_deref() {
-                            Some("tmdb") => out.tmdb_id = text.parse::<i64>().ok(),
+                            Some("tmdb" | "themoviedb") => out.tmdb_id = text.parse::<i64>().ok(),
                             Some("imdb") => out.imdb_id = Some(text),
                             Some("bangumi" | "bgm") => out.bangumi_id = text.parse::<i64>().ok(),
                             Some("tvdb") => out.tvdb_id = text.parse::<i64>().ok(),
@@ -184,18 +220,35 @@ pub fn parse_nfo(xml: &str) -> Option<ParsedNfo> {
                     }
                 }
 
-                if stack.last().map(String::as_str) == Some("uniqueid") {
+                let closing = stack.last().map(String::as_str);
+                if closing == Some("uniqueid") {
                     current_uniqueid_type = None;
+                } else if closing == Some("rating") {
+                    current_rating_is_default = false;
                 }
                 stack.pop();
             }
             Ok(Event::Eof) => break,
-            Err(_) => return out.kind.map(|_| out),
+            Err(_) => {
+                if out.overview.is_none() {
+                    out.overview = fallback_outline;
+                }
+                return out.kind.map(|_| out);
+            }
             _ => {}
         }
     }
 
+    if out.overview.is_none() {
+        out.overview = fallback_outline;
+    }
     out.kind.map(|_| out)
+}
+
+fn parse_year_prefix(date_str: &str) -> Option<i32> {
+    let prefix = date_str.trim().get(0..4)?;
+    let year = prefix.parse::<i32>().ok()?;
+    (1888..=2100).contains(&year).then_some(year)
 }
 
 fn resolve_numeric_entity(name: &str) -> Option<char> {
@@ -269,5 +322,31 @@ mod tests {
             parsed.overview.as_deref(),
             Some("包含 <尖括号> 与 & 符号的剧情简介")
         );
+    }
+
+    #[test]
+    fn parses_bom_legacy_id_themoviedb_outline_premiered_year_and_default_rating() {
+        let xml = "\u{feff}<?xml version=\"1.0\" encoding=\"utf-8\"?>
+        <movie>
+          <title>Dune</title>
+          <premiered>2021-10-22</premiered>
+          <outline>A mythic and emotionally charged hero's journey.</outline>
+          <id>tt1160419</id>
+          <uniqueid type=\"themoviedb\">438631</uniqueid>
+          <ratings>
+            <rating name=\"rotten\" max=\"10\"><value>7.5</value></rating>
+            <rating name=\"tmdb\" max=\"10\" default=\"true\"><value>8.1</value></rating>
+          </ratings>
+        </movie>";
+        let parsed = parse_nfo(xml).expect("valid nfo");
+        assert_eq!(parsed.title.as_deref(), Some("Dune"));
+        assert_eq!(parsed.year, Some(2021));
+        assert_eq!(
+            parsed.overview.as_deref(),
+            Some("A mythic and emotionally charged hero's journey.")
+        );
+        assert_eq!(parsed.imdb_id.as_deref(), Some("tt1160419"));
+        assert_eq!(parsed.tmdb_id, Some(438_631));
+        assert_eq!(parsed.rating, Some(8.1));
     }
 }

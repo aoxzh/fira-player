@@ -94,6 +94,13 @@ pub fn order_addresses_for_network(addresses: &[String], is_away: bool) -> Vec<S
     remote
 }
 
+/// 判断多地址源是否配置了至少一个非局域网地址（公网域名、HTTPS 反代或 Tailscale `100.64.0.0/10`）。
+pub fn has_remote_address(addresses: &[String]) -> bool {
+    addresses
+        .iter()
+        .any(|addr| !addr.trim().is_empty() && !is_lan_address(addr))
+}
+
 fn is_lan_address(raw: &str) -> bool {
     let trimmed = raw.trim();
     let host = extract_host(trimmed);

@@ -13,8 +13,9 @@ pub mod shared_index;
 pub mod strm;
 
 pub use bdmv::{
-    build_bdmv_disc_menu, detect_bluray_iso_signature, inspect_bdmv_disc, parse_bdmt_xml,
-    parse_index_bdmv, parse_movie_object_bdmv, parse_mpls, resolve_mobj_playlists,
+    build_bdmv_disc_menu, detect_bluray_iso_signature, inspect_bdmv_disc,
+    is_generic_bdmv_disc_title, parse_bdmt_xml, parse_index_bdmv, parse_movie_object_bdmv,
+    parse_mpls, rank_bdmv_thumbnails, resolve_bdmv_thumbnail_path, resolve_mobj_playlists,
     select_main_feature_playlist, select_main_feature_playlist_with_min_duration, ticks_to_ms,
     BdmvAudioStream, BdmvChapter, BdmvDiscMenu, BdmvDiscMetadata, BdmvIndex, BdmvIndexEntry,
     BdmvMovieObject, BdmvObjectType, BdmvPlayItem, BdmvPlaybackType, BdmvPlaylist,
@@ -266,13 +267,30 @@ pub async fn scan_directory(
                     .file_name()
                     .filter(|s| !s.is_empty())
                     .unwrap_or("Blu-ray Disc");
-                let display_title = disc_menu
+                let mut parsed = parse_video_filename(&format!("{folder_title}.bdmv"), None);
+                if let Some(disc_title) = disc_menu
                     .as_ref()
                     .and_then(|m| m.disc_title.as_deref())
                     .map(str::trim)
-                    .filter(|s| !s.is_empty())
-                    .unwrap_or(folder_title);
-                let parsed = parse_video_filename(&format!("{display_title}.bdmv"), None);
+                    .filter(|s| !s.is_empty() && !bdmv::is_generic_bdmv_disc_title(s))
+                {
+                    let disc_parsed = parse_video_filename(&format!("{disc_title}.bdmv"), None);
+                    if !disc_parsed.title.is_empty() {
+                        parsed.title = disc_parsed.title;
+                    }
+                    if disc_parsed.year.is_some() {
+                        parsed.year = disc_parsed.year;
+                    }
+                    if parsed.resolution.is_none() {
+                        parsed.resolution = disc_parsed.resolution;
+                    }
+                    if parsed.hdr == HdrFormat::Sdr {
+                        parsed.hdr = disc_parsed.hdr;
+                    }
+                    if parsed.video_codec.is_none() {
+                        parsed.video_codec = disc_parsed.video_codec;
+                    }
+                }
                 let mut item_nfo = None;
                 if options.read_nfo {
                     for nfo_path in &nfo_files {
@@ -288,17 +306,88 @@ pub async fn scan_directory(
                         }
                     }
                 }
+                // 若光盘根目录无侧车海报，自动从 `BDMV/META/DL/bdmt_*.xml` 选取最高分辨率原生缩略图
+                let disc_poster = if poster.is_some() {
+                    poster.clone()
+                } else if let Some(ref menu) = disc_menu {
+                    bdmv::resolve_bdmv_thumbnail_path(vfs, &dir, &menu.thumbnails).await
+                } else {
+                    None
+                };
+                // 汇总 `BDMV/STREAM/*.m2ts` 实际体积（若为空则回退至 `index.bdmv` 大小）
+                let stream_dir = dir.join("BDMV").join("STREAM");
+                let total_disc_size = match vfs.list_dir(&stream_dir).await {
+                    Ok(stream_entries) => {
+                        let sum: u64 = stream_entries
+                            .iter()
+                            .filter(|e| {
+                                e.meta.kind == EntryKind::File
+                                    && e.path
+                                        .file_name()
+                                        .is_some_and(|n| n.to_ascii_lowercase().ends_with(".m2ts"))
+                            })
+                            .map(|e| e.meta.size)
+                            .sum();
+                        if sum > 0 {
+                            sum
+                        } else {
+                            descriptor_meta.size
+                        }
+                    }
+                    Err(_) => descriptor_meta.size,
+                };
+                // 顺带收集光盘根目录与 `Subs/`/`Subtitles/` 下的外挂字幕（仅遍历实际存在的子目录，避免 Windows 大小写重复与无效网络 IO）
+                let mut bdmv_subs = subtitles.clone();
+                for sd in &sub_dirs {
+                    if sd.file_name().is_some_and(|n| {
+                        let l = n.to_ascii_lowercase();
+                        l == "subs" || l == "subtitles"
+                    }) {
+                        if let Ok(sub_entries) = vfs.list_dir(sd).await {
+                            for se in sub_entries {
+                                if se.meta.kind == EntryKind::File
+                                    && is_subtitle_file(se.path.file_name().unwrap_or_default())
+                                {
+                                    bdmv_subs.push(se.path);
+                                }
+                            }
+                        }
+                    }
+                }
+                let external_subtitles: Vec<MediaStreamInfo> = bdmv_subs
+                    .iter()
+                    .enumerate()
+                    .map(|(idx, sub_path)| {
+                        let sub_name = sub_path.file_name().unwrap_or_default();
+                        let format = ext_lower(sub_name).unwrap_or_else(|| "srt".to_string());
+                        let lang = detect_subtitle_language(sub_name, folder_title);
+                        MediaStreamInfo {
+                            index: -((idx as i32) + 1),
+                            kind: StreamKind::Subtitle,
+                            codec: format,
+                            language: lang,
+                            title: Some(sub_name.to_string()),
+                            width: None,
+                            height: None,
+                            channels: None,
+                            is_default: false,
+                            is_forced: false,
+                            is_external: true,
+                            external_path: Some(sub_path.as_str().to_string()),
+                        }
+                    })
+                    .collect();
                 let probe = build_bdmv_probe_info(disc_menu.as_ref());
                 results.push(ScannedVideo {
                     path: descriptor_path,
-                    size: descriptor_meta.size,
+                    size: total_disc_size,
                     mtime_ms: descriptor_meta.mtime_ms,
                     parsed,
                     nfo: item_nfo,
                     series_nfo: None,
                     probe: Some(probe),
-                    external_subtitles: Vec::new(),
-                    sidecar_poster: poster.clone(),
+                    external_subtitles,
+                    sidecar_poster: disc_poster,
                     sidecar_backdrop: backdrop.clone(),
                     sidecar_episode_thumb: None,
                 });
@@ -316,8 +405,8 @@ pub async fn scan_directory(
             }
         }
 
-        for sd in sub_dirs {
-            queue.push_back(sd);
+        for sd in &sub_dirs {
+            queue.push_back(sd.clone());
         }
 
         // 即使当前目录不含直属视频（典型结构：`Show/tvshow.nfo` + `Show/poster.jpg` + `Show/Season 01/ep.mkv`），
@@ -366,15 +455,19 @@ pub async fn scan_directory(
             }
         }
 
-        // 若存在 `Subs` / `Subtitles` 子目录，顺带收集外挂字幕
-        for sub_dir_name in ["Subs", "Subtitles", "subs", "subtitles"] {
-            let sub_dir = dir.join(sub_dir_name);
-            if let Ok(sub_entries) = vfs.list_dir(&sub_dir).await {
-                for se in sub_entries {
-                    if se.meta.kind == EntryKind::File
-                        && is_subtitle_file(se.path.file_name().unwrap_or_default())
-                    {
-                        subtitles.push(se.path);
+        // 仅在存在 `Subs` / `Subtitles` 子目录时顺带收集外挂字幕（避免重复与无效网络列目录）
+        for sd in &sub_dirs {
+            if sd.file_name().is_some_and(|n| {
+                let l = n.to_ascii_lowercase();
+                l == "subs" || l == "subtitles"
+            }) {
+                if let Ok(sub_entries) = vfs.list_dir(sd).await {
+                    for se in sub_entries {
+                        if se.meta.kind == EntryKind::File
+                            && is_subtitle_file(se.path.file_name().unwrap_or_default())
+                        {
+                            subtitles.push(se.path);
+                        }
                     }
                 }
             }
@@ -665,7 +758,8 @@ fn is_image_file(lower_name: &str) -> bool {
     )
 }
 
-fn is_season_dir_name(name: &str) -> bool {
+/// 判断目录名是否为剧集分季子目录（如 `Season 01`、`S01`、`Specials`、`第1季`）。
+pub fn is_season_dir_name(name: &str) -> bool {
     let trimmed = name.trim();
     let lower = trimmed.to_ascii_lowercase();
     if lower == "specials" || lower == "extras" || lower == "ova" || lower == "sp" {
@@ -1049,6 +1143,74 @@ mod tests {
             iso_item.probe.as_ref().map(|p| p.container.as_str()),
             Some("bdmv_iso")
         );
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn enriches_bdmv_folder_from_bdmt_title_thumbnail_stream_size_and_subtitles() {
+        let dir = std::env::temp_dir().join(format!(
+            "fira_bdmv_bdmt_enrich_scan_{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+
+        // Disc 1: no root poster.jpg, has bdmt_zho.xml title + BDMV/META/DL/cover_lg.jpg + Subs/ + .m2ts clips
+        let disc1 = dir.join("The Matrix (1999) 2160p HDR10");
+        let bdmv1 = disc1.join("BDMV");
+        std::fs::create_dir_all(bdmv1.join("STREAM")).expect("mkdir stream");
+        std::fs::create_dir_all(bdmv1.join("META").join("DL")).expect("mkdir meta");
+        std::fs::create_dir_all(disc1.join("Subs")).expect("mkdir subs");
+        std::fs::write(bdmv1.join("index.bdmv"), b"INDX0300").expect("write index");
+        std::fs::write(bdmv1.join("STREAM").join("00001.m2ts"), vec![0u8; 4096]).expect("m2ts1");
+        std::fs::write(bdmv1.join("STREAM").join("00002.m2ts"), vec![0u8; 2048]).expect("m2ts2");
+        std::fs::write(
+            bdmv1.join("META").join("DL").join("bdmt_zho.xml"),
+            r#"<disclib><di:discinfo xmlns:di="urn:BDA:bdmv;discinfo"><di:title><di:name>黑客帝国</di:name></di:title><di:description><di:thumbnail href="cover_sm.jpg" size="416x240"/><di:thumbnail href="cover_lg.jpg" size="640x360"/></di:description></di:discinfo></disclib>"#,
+        )
+        .expect("write bdmt");
+        std::fs::write(bdmv1.join("META").join("DL").join("cover_sm.jpg"), b"sm").expect("sm");
+        std::fs::write(bdmv1.join("META").join("DL").join("cover_lg.jpg"), b"lg-jpg").expect("lg");
+        std::fs::write(disc1.join("Subs").join("matrix.chs.ass"), b"[Script Info]").expect("sub");
+
+        // Disc 2: generic bdmt title ("DISC 1") must fall back to clean folder title
+        let disc2 = dir.join("Arrival (2016) 1080p");
+        let bdmv2 = disc2.join("BDMV");
+        std::fs::create_dir_all(bdmv2.join("META").join("DL")).expect("mkdir meta2");
+        std::fs::write(bdmv2.join("index.bdmv"), b"INDX0200").expect("write index2");
+        std::fs::write(
+            bdmv2.join("META").join("DL").join("bdmt_eng.xml"),
+            r#"<disclib><di:discinfo xmlns:di="urn:BDA:bdmv;discinfo"><di:title><di:name>DISC 1</di:name></di:title></di:discinfo></disclib>"#,
+        )
+        .expect("write bdmt2");
+
+        let vfs = LocalVfs::new(&dir).expect("vfs");
+        let scanned = scan_directory(&vfs, &VfsPath::root(), &ScanOptions::default())
+            .await
+            .expect("scan");
+        assert_eq!(scanned.len(), 2);
+
+        let m1 = scanned
+            .iter()
+            .find(|v| v.path.as_str().contains("The Matrix"))
+            .expect("disc1");
+        assert_eq!(m1.parsed.title, "黑客帝国");
+        assert_eq!(m1.parsed.year, Some(1999));
+        assert_eq!(m1.parsed.hdr, HdrFormat::Hdr10);
+        assert_eq!(m1.size, 6144);
+        assert_eq!(
+            m1.sidecar_poster.as_ref().map(|p| p.as_str()),
+            Some("The Matrix (1999) 2160p HDR10/BDMV/META/DL/cover_lg.jpg")
+        );
+        assert_eq!(m1.external_subtitles.len(), 1);
+        assert_eq!(m1.external_subtitles[0].language.as_deref(), Some("zh-Hans"));
+
+        let m2 = scanned
+            .iter()
+            .find(|v| v.path.as_str().contains("Arrival"))
+            .expect("disc2");
+        assert_eq!(m2.parsed.title, "Arrival");
+        assert_eq!(m2.parsed.year, Some(2016));
 
         let _ = std::fs::remove_dir_all(&dir);
     }

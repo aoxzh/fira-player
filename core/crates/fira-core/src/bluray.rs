@@ -318,7 +318,13 @@ impl FiraCore {
             }
         }
 
-        let title = plan.disc_title.clone().unwrap_or(detail.summary.title);
+        let title = plan
+            .disc_title
+            .as_deref()
+            .map(str::trim)
+            .filter(|t| !t.is_empty() && !fira_scanner::bdmv::is_generic_bdmv_disc_title(t))
+            .map(str::to_string)
+            .unwrap_or(detail.summary.title);
         Ok(PlaybackTarget {
             item_id: detail.summary.id,
             item_uid: detail.summary.uid.0,
