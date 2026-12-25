@@ -21,6 +21,7 @@ import 'library_state.dart';
 import 'match_workbench_page.dart';
 import 'media_context_menu.dart';
 import 'media_detail_page.dart';
+import 'nsfw_vault_page.dart';
 import 'poster_card.dart';
 
 export 'library_state.dart';
@@ -295,31 +296,17 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
   }
 
   void _handleToolAction(String value) {
+    final nav = Navigator.of(context);
+    void push(Widget page) => nav.push(MaterialPageRoute<void>(builder: (_) => page));
     switch (value) {
-      case 'collections':
-        Navigator.of(context).push(
-          MaterialPageRoute<void>(builder: (_) => const CollectionsPage()),
-        );
-      case 'downloads':
-        Navigator.of(context).push(
-          MaterialPageRoute<void>(builder: (_) => const DownloadsPage()),
-        );
-      case 'health':
-        Navigator.of(context).push(
-          MaterialPageRoute<void>(builder: (_) => const LibraryHealthPage()),
-        );
-      case 'workbench':
-        Navigator.of(context).push(
-          MaterialPageRoute<void>(builder: (_) => const MatchWorkbenchPage()),
-        );
-      case 'stats':
-        Navigator.of(context).push(
-          MaterialPageRoute<void>(builder: (_) => const ViewingStatsPage()),
-        );
-      case 'scrape':
-        unawaited(_runBatchEnrich());
-      case 'pending':
-        showEnrichReviewSheet(context);
+      case 'collections': push(const CollectionsPage());
+      case 'downloads': push(const DownloadsPage());
+      case 'health': push(const LibraryHealthPage());
+      case 'workbench': push(const MatchWorkbenchPage());
+      case 'stats': push(const ViewingStatsPage());
+      case 'nsfw_vault': push(const NsfwVaultPage());
+      case 'scrape': unawaited(_runBatchEnrich());
+      case 'pending': showEnrichReviewSheet(context);
     }
   }
 
@@ -329,16 +316,19 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
     FiraColors colors,
     int pendingCount, {
     required bool compactLabel,
+    required bool showNsfwVault,
   }) {
-    final workbenchLabel = Localizations.localeOf(context).languageCode.startsWith('zh')
-        ? '影片识别工作台'
-        : 'Match Workbench';
+    final zh = Localizations.localeOf(context).languageCode.startsWith('zh');
+    final workbenchLabel = zh ? '影片识别工作台' : 'Match Workbench';
+    final vaultLabel = zh ? '隐私片库' : 'Private Vault';
     final specs = <(String, IconData, String, bool)>[
       ('collections', Icons.video_collection_outlined, l10n.collectionsTitle, true),
       ('downloads', Icons.download_for_offline_outlined, l10n.offlineTitle, true),
       ('health', Icons.health_and_safety_outlined, l10n.healthTitle, true),
       ('workbench', Icons.auto_fix_high_outlined, workbenchLabel, true),
       ('stats', Icons.bar_chart_rounded, l10n.statsTitle, true),
+      if (showNsfwVault)
+        ('nsfw_vault', Icons.lock_outline_rounded, vaultLabel, true),
       ('scrape', Icons.auto_awesome_rounded, l10n.libraryScrapeMetadata, !_enriching),
       if (pendingCount > 0)
         ('pending', Icons.fact_check_outlined, l10n.libraryPendingCount(pendingCount), true),
@@ -438,26 +428,17 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
       offset: 0,
     );
     final itemsAsync = ref.watch(filteredLibraryMediaProvider(filter));
-    final genres =
-        ref.watch(libraryGenresProvider).asData?.value ??
-        const <FiraGenreCount>[];
-    final pendingCount =
-        ref.watch(enrichCandidatesProvider).value?.length ?? 0;
+    final genres = ref.watch(libraryGenresProvider).asData?.value ?? const <FiraGenreCount>[];
+    final pendingCount = ref.watch(enrichCandidatesProvider).value?.length ?? 0;
+    final nsfwEnabled = ref.watch(nsfwPluginConfigProvider).asData?.value.enabled ?? false;
     final colors = context.firaColors;
     final disableAnimations = MediaQuery.disableAnimationsOf(context);
     final density = ref.watch(libraryGridDensityProvider);
-    final adaptiveMaxExtent = resolveAdaptiveLibraryGridExtent(
-      adaptive,
-      density,
-    );
+    final adaptiveMaxExtent = resolveAdaptiveLibraryGridExtent(adaptive, density);
     final hasFilters = _hasActiveFilters(prefs);
-    final filterTransitionKey = ValueKey(
-      '${signature}_${density.settingValue}_${prefs.viewMode.settingValue}',
-    );
+    final filterTransitionKey = ValueKey('${signature}_${density.settingValue}_${prefs.viewMode.settingValue}');
     final bottomClearance = (adaptive.isCompact
-            ? FiraSizes.floatingNavHeight +
-                FiraSizes.floatingNavMargin * 2 +
-                FiraSpacing.lg
+            ? FiraSizes.floatingNavHeight + FiraSizes.floatingNavMargin * 2 + FiraSpacing.lg
             : FiraSpacing.xxl) +
         MediaQuery.paddingOf(context).bottom;
 
@@ -465,12 +446,7 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Padding(
-          padding: EdgeInsets.fromLTRB(
-            gutter,
-            FiraSpacing.xl,
-            gutter,
-            FiraSpacing.md,
-          ),
+          padding: EdgeInsets.fromLTRB(gutter, FiraSpacing.xl, gutter, FiraSpacing.md),
           child: LayoutBuilder(
             builder: (context, constraints) {
               final compactHeader = constraints.maxWidth < 600;
@@ -479,29 +455,20 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
                 key: const Key('library_kind_segmented'),
                 showSelectedIcon: !collapseSecondaryTools,
                 style: collapseSecondaryTools
-                    ? ButtonStyle(
+                    ? const ButtonStyle(
                         visualDensity: VisualDensity.compact,
                         tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                        padding: const WidgetStatePropertyAll(
-                          EdgeInsets.symmetric(horizontal: FiraSpacing.sm),
-                        ),
+                        padding: WidgetStatePropertyAll(EdgeInsets.symmetric(horizontal: FiraSpacing.sm)),
                       )
                     : null,
                 segments: [
                   ButtonSegment(value: null, label: Text(l10n.libraryAll)),
                   ButtonSegment(value: 'movie', label: Text(l10n.libraryMovies)),
-                  ButtonSegment(
-                    value: 'series',
-                    label: Text(l10n.librarySeries),
-                  ),
-                  ButtonSegment(
-                    value: 'anime',
-                    label: Text(l10n.libraryAnime),
-                  ),
+                  ButtonSegment(value: 'series', label: Text(l10n.librarySeries)),
+                  ButtonSegment(value: 'anime', label: Text(l10n.libraryAnime)),
                 ],
                 selected: {prefs.kind},
-                onSelectionChanged: (set) =>
-                    unawaited(prefsNotifier.setKind(set.first)),
+                onSelectionChanged: (set) => unawaited(prefsNotifier.setKind(set.first)),
               );
 
               if (compactHeader) {
@@ -511,7 +478,7 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
                     FiraPageHeader(
                       title: l10n.navLibrary,
                       actions: [
-                        _buildToolsOverflowMenu(context, l10n, colors, pendingCount, compactLabel: true),
+                        _buildToolsOverflowMenu(context, l10n, colors, pendingCount, compactLabel: true, showNsfwVault: nsfwEnabled),
                       ],
                     ),
                     const SizedBox(height: FiraSpacing.sm),
@@ -526,28 +493,19 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
                   children: [
                     Text(
                       l10n.navLibrary,
-                      style: Theme.of(context).textTheme.headlineMedium?.copyWith(
-                        fontWeight: FontWeight.w700,
-                        letterSpacing: -0.3,
-                      ),
+                      style: Theme.of(context).textTheme.headlineMedium?.copyWith(fontWeight: FontWeight.w700, letterSpacing: -0.3),
                     ),
                     const SizedBox(width: FiraSpacing.md),
                     Flexible(child: segmented),
                     const SizedBox(width: FiraSpacing.sm),
-                    _buildToolsOverflowMenu(
-                      context,
-                      l10n,
-                      colors,
-                      pendingCount,
-                      compactLabel: constraints.maxWidth < 740,
-                    ),
+                    _buildToolsOverflowMenu(context, l10n, colors, pendingCount, compactLabel: constraints.maxWidth < 740, showNsfwVault: nsfwEnabled),
                   ],
                 );
               }
 
-              final workbenchLabel = Localizations.localeOf(context).languageCode.startsWith('zh')
-                  ? '影片识别工作台'
-                  : 'Match Workbench';
+              final zh = Localizations.localeOf(context).languageCode.startsWith('zh');
+              final workbenchLabel = zh ? '影片识别工作台' : 'Match Workbench';
+              final vaultLabel = zh ? '隐私片库' : 'Private Vault';
               final wideTools = <(String, IconData, String)>[
                 ('collections', Icons.video_collection_outlined, l10n.collectionsTitle),
                 ('downloads', Icons.download_for_offline_outlined, l10n.offlineTitle),
@@ -572,6 +530,13 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
                           onPressed: () => _handleToolAction(t.$1),
                           icon: Icon(t.$2, size: 17),
                           label: Text(t.$3),
+                        ),
+                      if (nsfwEnabled)
+                        TextButton.icon(
+                          key: const Key('library_tool_nsfw_vault'),
+                          onPressed: () => _handleToolAction('nsfw_vault'),
+                          icon: const Icon(Icons.lock_outline_rounded, size: 17),
+                          label: Text(vaultLabel),
                         ),
                       TextButton.icon(
                         onPressed: _enriching ? null : _runBatchEnrich,
