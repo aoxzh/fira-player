@@ -8,7 +8,7 @@
 
 use axum::body::Body;
 use axum::http::{header, Method, Request, StatusCode};
-use fira_library::{CreditInput, CreditRole, IntroSegmentInput};
+use fira_library::{CreditInput, CreditRole, IntroSegmentInput, ManualMetadataOverride};
 use fira_node::config::NodeConfig;
 use fira_node::syncplay::{SyncPlayServerMessage, ROOM_CODE_LEN};
 use fira_node::transcode::HwAccelKind;
@@ -1116,6 +1116,501 @@ async fn scan_endpoint_honors_on_demand_scan_mode_and_degrades_trickplay_without
     let items_json = read_json(items_resp).await;
     assert_eq!(items_json["count"], 1);
     assert_eq!(items_json["items"][0]["title"], "Arrival");
+
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[tokio::test]
+async fn profiles_crud_isolated_progress_and_parental_controls_via_http() {
+    let root = temp_workspace("nod05_profiles");
+    let media_dir = root.join("media");
+    std::fs::create_dir_all(&media_dir).unwrap();
+    std::fs::write(
+        media_dir.join("My Neighbor Totoro (1988).mkv"),
+        b"totoro-bytes",
+    )
+    .unwrap();
+    std::fs::write(media_dir.join("Alien (1979).mkv"), b"alien-bytes-123456").unwrap();
+
+    let cfg = test_config(
+        root.join("data"),
+        vec![media_dir.clone()],
+        Some("family-token"),
+    );
+    let (state, router) = init_app_with_mode(cfg, true).await.unwrap();
+    let auth_header = "Bearer family-token";
+
+    // Scan both movies.
+    let scan_resp = router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/v1/scan")
+                .header(header::AUTHORIZATION, auth_header)
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(r#"{"probe_headers":false}"#))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(scan_resp.status(), StatusCode::OK);
+
+    // Apply parental content ratings via overlay_json.
+    let all_items = state.core.library().list_media(None, 20, 0).await.unwrap();
+    let totoro = all_items
+        .iter()
+        .find(|m| m.title.contains("Totoro"))
+        .unwrap()
+        .clone();
+    let alien = all_items
+        .iter()
+        .find(|m| m.title.contains("Alien"))
+        .unwrap()
+        .clone();
+
+    state
+        .core
+        .library()
+        .set_manual_metadata_override(
+            totoro.id,
+            ManualMetadataOverride {
+                overlay_json: Some(json!({"content_rating": "G"})),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    state
+        .core
+        .library()
+        .set_manual_metadata_override(
+            alien.id,
+            ManualMetadataOverride {
+                overlay_json: Some(json!({"content_rating": "R"})),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+
+    // 1. Default Owner profile exists out of the box.
+    let list_resp = router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::GET)
+                .uri("/api/v1/profiles")
+                .header(header::AUTHORIZATION, auth_header)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(list_resp.status(), StatusCode::OK);
+    let profiles_json = read_json(list_resp).await;
+    assert_eq!(profiles_json["count"], 1);
+    assert_eq!(profiles_json["profiles"][0]["name"], "Owner");
+    assert_eq!(profiles_json["profiles"][0]["uid"], "owner");
+    assert!(profiles_json["profiles"][0].get("pin_hash").is_none());
+    let owner_id = profiles_json["profiles"][0]["id"].as_i64().unwrap();
+
+    // Deleting default Owner is forbidden (400).
+    let del_owner = router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::DELETE)
+                .uri(format!("/api/v1/profiles/{owner_id}"))
+                .header(header::AUTHORIZATION, auth_header)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(del_owner.status(), StatusCode::BAD_REQUEST);
+
+    // 2. Create a Kids profile with PG ceiling and PIN.
+    let create_resp = router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/v1/profiles")
+                .header(header::AUTHORIZATION, auth_header)
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    json!({
+                        "name": "Kids",
+                        "avatar_color": "#2ec4b6",
+                        "is_kids": true,
+                        "max_rating": "PG",
+                        "pin": "4321"
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(create_resp.status(), StatusCode::CREATED);
+    let kids = read_json(create_resp).await;
+    assert_eq!(kids["name"], "Kids");
+    assert_eq!(kids["avatar_color"], "#2EC4B6");
+    assert_eq!(kids["is_kids"], true);
+    assert_eq!(kids["max_rating"], "PG");
+    assert_eq!(kids["has_pin"], true);
+    assert!(kids.get("pin_hash").is_none());
+    let kids_id = kids["id"].as_i64().unwrap();
+
+    // Verify PIN endpoint checks salted SHA-256 hash.
+    let pin_ok = router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri(format!("/api/v1/profiles/{kids_id}/verify-pin"))
+                .header(header::AUTHORIZATION, auth_header)
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(r#"{"pin":"4321"}"#))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(pin_ok.status(), StatusCode::OK);
+    assert_eq!(read_json(pin_ok).await["valid"], true);
+
+    let pin_bad = router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri(format!("/api/v1/profiles/{kids_id}/verify-pin"))
+                .header(header::AUTHORIZATION, auth_header)
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(r#"{"pin":"9999"}"#))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(pin_bad.status(), StatusCode::OK);
+    assert_eq!(read_json(pin_bad).await["valid"], false);
+
+    // 3. Parental filtering via X-Fira-Profile on GET /api/v1/library/items.
+    let owner_catalog = router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::GET)
+                .uri("/api/v1/library/items?limit=20")
+                .header(header::AUTHORIZATION, auth_header)
+                .header("X-Fira-Profile", owner_id.to_string())
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(owner_catalog.status(), StatusCode::OK);
+    let owner_catalog_json = read_json(owner_catalog).await;
+    assert_eq!(owner_catalog_json["count"], 2);
+    assert_eq!(owner_catalog_json["profile_id"], owner_id);
+
+    let kids_catalog = router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::GET)
+                .uri("/api/v1/library/items?limit=20")
+                .header(header::AUTHORIZATION, auth_header)
+                .header("X-Fira-Profile", kids_id.to_string())
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(kids_catalog.status(), StatusCode::OK);
+    let kids_catalog_json = read_json(kids_catalog).await;
+    assert_eq!(kids_catalog_json["count"], 1);
+    assert_eq!(kids_catalog_json["profile_id"], kids_id);
+    assert!(kids_catalog_json["items"][0]["title"]
+        .as_str()
+        .unwrap()
+        .contains("Totoro"));
+
+    // Unknown X-Fira-Profile returns 404 (never silently bypasses parental controls).
+    let unknown_prof = router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::GET)
+                .uri("/api/v1/library/items")
+                .header(header::AUTHORIZATION, auth_header)
+                .header("X-Fira-Profile", "nonexistent-profile")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(unknown_prof.status(), StatusCode::NOT_FOUND);
+
+    // 4. Isolated profile watch progress & continue watching.
+    let save_owner_prog = router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri(format!("/api/v1/profiles/{owner_id}/progress"))
+                .header(header::AUTHORIZATION, auth_header)
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    json!({
+                        "media_uid": alien.uid.0,
+                        "position_ms": 420_000,
+                        "duration_ms": 7_020_000
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(save_owner_prog.status(), StatusCode::OK);
+
+    let save_kids_prog = router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri(format!("/api/v1/profiles/{kids_id}/progress"))
+                .header(header::AUTHORIZATION, auth_header)
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    json!({
+                        "media_uid": totoro.uid.0,
+                        "position_ms": 180_000,
+                        "duration_ms": 5_160_000
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(save_kids_prog.status(), StatusCode::OK);
+
+    // GET /api/v1/profiles/{id}/progress returns only that profile's progress.
+    let kids_prog_resp = router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::GET)
+                .uri(format!("/api/v1/profiles/{kids_id}/progress"))
+                .header(header::AUTHORIZATION, auth_header)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(kids_prog_resp.status(), StatusCode::OK);
+    let kids_prog_json = read_json(kids_prog_resp).await;
+    assert_eq!(kids_prog_json["count"], 1);
+    assert_eq!(kids_prog_json["progress"][0]["media_uid"], totoro.uid.0);
+    assert_eq!(kids_prog_json["progress"][0]["position_ms"], 180_000);
+
+    // GET /api/v1/library/continue respects X-Fira-Profile isolation.
+    let owner_cw = router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::GET)
+                .uri("/api/v1/library/continue")
+                .header(header::AUTHORIZATION, auth_header)
+                .header("X-Fira-Profile", "owner")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(owner_cw.status(), StatusCode::OK);
+    let owner_cw_json = read_json(owner_cw).await;
+    assert_eq!(owner_cw_json["count"], 1);
+    assert_eq!(owner_cw_json["items"][0]["uid"], alien.uid.0);
+    assert_eq!(owner_cw_json["items"][0]["position_ms"], 420_000);
+
+    let kids_cw = router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::GET)
+                .uri("/api/v1/library/continue")
+                .header(header::AUTHORIZATION, auth_header)
+                .header("X-Fira-Profile", kids_id.to_string())
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(kids_cw.status(), StatusCode::OK);
+    let kids_cw_json = read_json(kids_cw).await;
+    assert_eq!(kids_cw_json["count"], 1);
+    assert_eq!(kids_cw_json["items"][0]["uid"], totoro.uid.0);
+    assert_eq!(kids_cw_json["items"][0]["position_ms"], 180_000);
+
+    // Legacy single-user continue watching (no X-Fira-Profile header) stays untouched.
+    let legacy_cw = router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::GET)
+                .uri("/api/v1/library/continue")
+                .header(header::AUTHORIZATION, auth_header)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(legacy_cw.status(), StatusCode::OK);
+    assert_eq!(read_json(legacy_cw).await["count"], 0);
+
+    // 5. Direct stream Range endpoint + Sources list work with Bearer auth.
+    let stream_resp = router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::GET)
+                .uri(format!("/api/v1/items/{}/stream", alien.id.0))
+                .header(header::AUTHORIZATION, auth_header)
+                .header(header::RANGE, "bytes=0-4")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(stream_resp.status(), StatusCode::PARTIAL_CONTENT);
+    assert_eq!(
+        stream_resp.headers().get(header::CONTENT_RANGE).unwrap(),
+        "bytes 0-4/18"
+    );
+    let range_bytes = stream_resp.into_body().collect().await.unwrap().to_bytes();
+    assert_eq!(&range_bytes[..], b"alien");
+
+    let sources_resp = router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::GET)
+                .uri("/api/v1/sources")
+                .header(header::AUTHORIZATION, auth_header)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(sources_resp.status(), StatusCode::OK);
+    assert_eq!(read_json(sources_resp).await["count"], 1);
+
+    // 6. Delete Kids profile returns 204 and removes it cleanly.
+    let del_kids = router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::DELETE)
+                .uri(format!("/api/v1/profiles/{kids_id}"))
+                .header(header::AUTHORIZATION, auth_header)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(del_kids.status(), StatusCode::NO_CONTENT);
+
+    let after_del = router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::GET)
+                .uri(format!("/api/v1/profiles/{kids_id}/progress"))
+                .header(header::AUTHORIZATION, auth_header)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(after_del.status(), StatusCode::NOT_FOUND);
+
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[tokio::test]
+async fn web_ui_root_and_alias_serve_flame_cinema_html_with_security_headers() {
+    let root = temp_workspace("nod05_web_ui");
+    let cfg = test_config(root.join("data"), vec![], Some("web-ui-secret-token"));
+    let (_state, router) = init_app_with_mode(cfg, true).await.unwrap();
+
+    for path in ["/", "/web"] {
+        // Web UI shell must load even when Bearer auth is enabled so the UI can prompt for a token.
+        let resp = router
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::GET)
+                    .uri(path)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            resp.status(),
+            StatusCode::OK,
+            "path {path} should return 200"
+        );
+
+        let headers = resp.headers();
+        assert_eq!(
+            headers.get(header::CONTENT_TYPE).unwrap(),
+            "text/html; charset=utf-8"
+        );
+        assert_eq!(
+            headers.get(header::X_CONTENT_TYPE_OPTIONS).unwrap(),
+            "nosniff"
+        );
+        assert_eq!(headers.get(header::X_FRAME_OPTIONS).unwrap(), "DENY");
+        assert_eq!(headers.get(header::REFERRER_POLICY).unwrap(), "no-referrer");
+        let csp = headers
+            .get("content-security-policy")
+            .unwrap()
+            .to_str()
+            .unwrap();
+        assert!(csp.contains("default-src 'self'"));
+        assert!(csp.contains("frame-ancestors 'none'"));
+        assert!(csp.contains("object-src 'none'"));
+
+        let body_bytes = resp.into_body().collect().await.unwrap().to_bytes();
+        let html = String::from_utf8(body_bytes.to_vec()).unwrap();
+        assert!(html.contains("Fira Node"));
+        assert!(html.contains("#0A080C"));
+        assert!(html.contains("#FF6B1A"));
+        assert!(html.contains("sessionStorage"));
+        assert!(!html.contains("web-ui-secret-token"));
+        assert!(!html.contains("innerHTML"));
+        assert!(!html.contains("localStorage"));
+        assert!(!html.contains("https://"));
+    }
+
+    // API endpoints still strictly enforce Bearer token auth.
+    let api_unauth = router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::GET)
+                .uri("/api/v1/profiles")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(api_unauth.status(), StatusCode::UNAUTHORIZED);
 
     let _ = std::fs::remove_dir_all(&root);
 }

@@ -2,13 +2,14 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-//! `fira-node` — Optional headless server for Fira Player (`NOD-01`..`NOD-04`).
+//! `fira-node` — Optional headless server for Fira Player (`NOD-01`..`NOD-05`).
 //!
 //! Provides:
 //! - Remote HLC Sync Hub (`/api/sync/v1/*`) compatible with `fira-sync::HttpSyncChannel`
-//! - 7×24 background library scanner and catalog query API (`/api/v1/scan`, `/api/v1/library/summary`, `/api/v1/items`)
+//! - 7×24 background library scanner and catalog query API (`/api/v1/scan`, `/api/v1/library/summary`, `/api/v1/library/items`, `/api/v1/library/continue`)
 //! - Adaptive hardware HLS transcoder (`/api/v1/transcode/*`) with VAAPI/QSV/NVENC/VideoToolbox/software fallback
 //! - Real-time SyncPlay Watch-Together WebSocket hub (`/api/syncplay/v1/*`)
+//! - Multi-user family profiles, parental controls, and built-in Flame Cinema Web Dashboard (`GET /`, `/api/v1/profiles/*`)
 
 pub mod auth;
 pub mod config;
@@ -17,6 +18,7 @@ pub mod scanner;
 pub mod sync_hub;
 pub mod syncplay;
 pub mod transcode;
+pub mod web_ui;
 
 use crate::config::NodeConfig;
 use crate::routes::{build_router, AppState};

@@ -14,6 +14,7 @@ pub mod library_health;
 pub mod migrations;
 pub mod normalize;
 pub mod offline;
+pub mod profiles;
 pub mod server_ingest;
 pub mod stats;
 pub mod subtitle_cache;
@@ -39,6 +40,12 @@ pub use library_health::{
     LibraryHealthReport, MediaFileRef,
 };
 pub use offline::{OfflineDownloadRecord, OfflineStatus};
+pub use profiles::{
+    hash_profile_pin, item_allowed_for_profile, normalize_avatar_color, normalize_rating_ceiling,
+    verify_profile_pin_hash, ContentRatingTier, CreateProfileInput, ProfileWatchProgress,
+    SaveProfileProgressInput, UpdateProfileInput, UserProfile, DEFAULT_AVATAR_COLOR,
+    DEFAULT_OWNER_PROFILE_UID,
+};
 pub use server_ingest::ServerMediaEntry;
 pub use stats::ViewingStats;
 pub use subtitle_cache::CachedSubtitleTranslation;

@@ -13,7 +13,7 @@
 
 use axum::body::Body;
 use axum::extract::State;
-use axum::http::{header, Request, StatusCode};
+use axum::http::{header, Method, Request, StatusCode};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use axum::Json;
@@ -103,13 +103,18 @@ fn extract_query_token(query: Option<&str>) -> Option<&str> {
     None
 }
 
-/// Axum middleware enforcing Bearer authentication on all paths except `/healthz`.
+/// Axum middleware enforcing Bearer authentication on all API paths except `/healthz`
+/// and the zero-data static Web UI shell (`GET /`, `GET /web`).
 pub async fn bearer_auth_middleware(
     State(auth): State<Arc<BearerAuth>>,
     request: Request<Body>,
     next: Next,
 ) -> Response {
-    if request.uri().path() == "/healthz" {
+    let path = request.uri().path();
+    if path == "/healthz" {
+        return next.run(request).await;
+    }
+    if (path == "/" || path == "/web") && matches!(*request.method(), Method::GET | Method::HEAD) {
         return next.run(request).await;
     }
     if !auth.is_enabled() {
@@ -125,10 +130,14 @@ pub async fn bearer_auth_middleware(
         return next.run(request).await;
     }
 
-    // WebSocket clients in restricted environments (e.g. browsers) cannot attach
-    // custom Authorization headers; accept `?token=<secret>` strictly on WS routes
-    // using the same constant-time SHA-256 verification and never logging the value.
-    if request.uri().path().starts_with("/api/syncplay/v1/ws/") {
+    // Browser WebSocket and native HTML5 `<video>` requests cannot attach custom
+    // Authorization headers; accept `?token=<secret>` strictly on WS routes and
+    // read-only media stream routes using constant-time SHA-256 verification.
+    let allows_query_token = path.starts_with("/api/syncplay/v1/ws/")
+        || (*request.method() == Method::GET
+            && (path.starts_with("/api/v1/transcode/")
+                || (path.starts_with("/api/v1/items/") && path.ends_with("/stream"))));
+    if allows_query_token {
         if let Some(query_token) = extract_query_token(request.uri().query()) {
             if auth.verify_token(query_token) {
                 return next.run(request).await;

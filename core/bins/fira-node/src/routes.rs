@@ -15,26 +15,34 @@ use crate::transcode::{
     content_type_for_segment, validate_media_input_path, HwAccelCapabilities, QualityPreset,
     TranscodeManager, TranscodeSessionInfo,
 };
+use crate::web_ui::serve_web_dashboard;
 use axum::body::Body;
 use axum::extract::ws::WebSocketUpgrade;
 use axum::extract::{Path as AxumPath, Query, State};
-use axum::http::{header, StatusCode};
+use axum::http::{header, HeaderMap, StatusCode};
 use axum::middleware;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, post};
 use axum::{Json, Router};
 use fira_core::FiraCore;
 use fira_library::{
-    GenreCount, IntroSegmentRecord, LibraryHealthReport, MediaVersionEntry, PersonDetail,
+    CreateProfileInput, GenreCount, IntroSegmentRecord, LibraryHealthReport, MediaVersionEntry,
+    PersonDetail, ProfileWatchProgress, SaveProfileProgressInput, UserProfile,
 };
 use fira_sync::{HttpPullRequest, HttpPullResponse, HttpPushRequest, HttpPushResponse};
 use fira_types::{ErrorCode, FiraError, MediaItemId, MediaItemSummary, MediaKind};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
-use std::path::PathBuf;
+use std::io::SeekFrom;
+use std::path::{Path, PathBuf};
 use std::str::FromStr;
 use std::sync::Arc;
 use std::time::Instant;
+use tokio::io::{AsyncReadExt, AsyncSeekExt};
+use tokio_util::io::ReaderStream;
+
+/// HTTP header selecting a family profile (`id` or `uid`) for scoped catalog & progress queries.
+pub const PROFILE_HEADER: &str = "x-fira-profile";
 
 /// Shared state passed to all `fira-node` HTTP handlers.
 #[derive(Clone)]
@@ -117,11 +125,24 @@ pub fn build_router(state: AppState) -> Router {
     let auth = Arc::new(BearerAuth::new(state.config.token.as_deref()));
 
     Router::new()
+        .route("/", get(serve_web_dashboard))
+        .route("/web", get(serve_web_dashboard))
         .route("/healthz", get(healthz))
         .route("/api/v1/info", get(node_info))
+        .route("/api/v1/sources", get(list_sources))
+        .route("/api/v1/profiles", get(list_profiles).post(create_profile))
+        .route("/api/v1/profiles/{id}", delete(delete_profile))
+        .route("/api/v1/profiles/{id}/verify-pin", post(verify_profile_pin))
+        .route(
+            "/api/v1/profiles/{id}/progress",
+            get(list_profile_progress).post(save_profile_progress),
+        )
         .route("/api/v1/library/summary", get(library_summary))
         .route("/api/v1/library/health", get(library_health))
+        .route("/api/v1/library/items", get(list_items))
+        .route("/api/v1/library/continue", get(list_continue_watching))
         .route("/api/v1/items", get(list_items))
+        .route("/api/v1/items/{id}/stream", get(stream_item_direct))
         .route("/api/v1/items/{id}/versions", get(list_item_versions))
         .route(
             "/api/v1/items/{id}/intro-segments",
@@ -283,32 +304,73 @@ struct ItemsResponse {
     count: usize,
     limit: u32,
     offset: u32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    profile_id: Option<i64>,
+}
+
+async fn resolve_optional_profile(
+    state: &AppState,
+    headers: &HeaderMap,
+) -> Result<Option<UserProfile>, ApiError> {
+    let Some(raw) = headers.get(PROFILE_HEADER) else {
+        return Ok(None);
+    };
+    let selector = raw
+        .to_str()
+        .map_err(|_| ApiError::bad_request("invalid X-Fira-Profile header encoding"))?
+        .trim();
+    if selector.is_empty() {
+        return Ok(None);
+    }
+    let profile = state.core.library().resolve_profile(selector).await?;
+    Ok(Some(profile))
 }
 
 async fn list_items(
     State(state): State<AppState>,
+    headers: HeaderMap,
     Query(query): Query<ItemsQuery>,
 ) -> Result<Json<ItemsResponse>, ApiError> {
     let limit = query.limit.unwrap_or(50).clamp(1, 200);
     let offset = query.offset.unwrap_or(0);
+    let kind = match query
+        .kind
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        Some(raw) => Some(MediaKind::parse(raw).ok_or_else(|| {
+            ApiError::bad_request(format!(
+                "unsupported kind '{raw}' (expected movie|series|season|episode|other)"
+            ))
+        })?),
+        None => None,
+    };
+    let q = query
+        .q
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
 
-    let items = if let Some(q) = query.q.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-        state.core.library().search_media(q, limit).await?
+    let profile = resolve_optional_profile(&state, &headers).await?;
+    let (items, profile_id) = if let Some(prof) = profile {
+        let items = state
+            .core
+            .library()
+            .list_media_for_profile(prof.id, kind, q, limit, offset)
+            .await?;
+        (items, Some(prof.id))
+    } else if let Some(ref search_q) = q {
+        (
+            state.core.library().search_media(search_q, limit).await?,
+            None,
+        )
     } else {
-        let kind = match query
-            .kind
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-        {
-            Some(raw) => Some(MediaKind::parse(raw).ok_or_else(|| {
-                ApiError::bad_request(format!(
-                    "unsupported kind '{raw}' (expected movie|series|season|episode|other)"
-                ))
-            })?),
-            None => None,
-        };
-        state.core.library().list_media(kind, limit, offset).await?
+        (
+            state.core.library().list_media(kind, limit, offset).await?,
+            None,
+        )
     };
 
     let count = items.len();
@@ -317,7 +379,325 @@ async fn list_items(
         count,
         limit,
         offset,
+        profile_id,
     }))
+}
+
+#[derive(Debug, Deserialize)]
+struct ContinueQuery {
+    limit: Option<u32>,
+}
+
+#[derive(Debug, Serialize)]
+struct ContinueWatchingResponse {
+    items: Vec<MediaItemSummary>,
+    count: usize,
+    limit: u32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    profile_id: Option<i64>,
+}
+
+async fn list_continue_watching(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Query(query): Query<ContinueQuery>,
+) -> Result<Json<ContinueWatchingResponse>, ApiError> {
+    let limit = query.limit.unwrap_or(20).clamp(1, 100);
+    let profile = resolve_optional_profile(&state, &headers).await?;
+    let (items, profile_id) = if let Some(prof) = profile {
+        let items = state
+            .core
+            .library()
+            .list_continue_watching_for_profile(prof.id, limit)
+            .await?;
+        (items, Some(prof.id))
+    } else {
+        (
+            state.core.library().list_continue_watching(limit).await?,
+            None,
+        )
+    };
+    let count = items.len();
+    Ok(Json(ContinueWatchingResponse {
+        items,
+        count,
+        limit,
+        profile_id,
+    }))
+}
+
+#[derive(Debug, Serialize)]
+struct SourceSummaryItem {
+    id: i64,
+    kind: String,
+    name: String,
+    enabled: bool,
+    scan_mode: String,
+    last_scanned_at: Option<i64>,
+    last_scan_error: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+struct SourcesListResponse {
+    sources: Vec<SourceSummaryItem>,
+    count: usize,
+}
+
+async fn list_sources(
+    State(state): State<AppState>,
+) -> Result<Json<SourcesListResponse>, ApiError> {
+    let records = state.core.library().list_sources().await?;
+    let sources: Vec<SourceSummaryItem> = records
+        .into_iter()
+        .map(|rec| {
+            let scan_mode = rec.config.scan_mode().as_str().to_string();
+            SourceSummaryItem {
+                id: rec.config.id.map(|id| id.0).unwrap_or(0),
+                kind: rec.config.kind.as_str().to_string(),
+                name: rec.config.name,
+                enabled: rec.config.enabled,
+                scan_mode,
+                last_scanned_at: rec.last_scanned_at,
+                last_scan_error: rec.last_scan_error,
+            }
+        })
+        .collect();
+    let count = sources.len();
+    Ok(Json(SourcesListResponse { sources, count }))
+}
+
+#[derive(Debug, Serialize)]
+struct ProfilesListResponse {
+    profiles: Vec<UserProfile>,
+    count: usize,
+}
+
+async fn list_profiles(
+    State(state): State<AppState>,
+) -> Result<Json<ProfilesListResponse>, ApiError> {
+    let profiles = state.core.library().list_profiles().await?;
+    let count = profiles.len();
+    Ok(Json(ProfilesListResponse { profiles, count }))
+}
+
+async fn create_profile(
+    State(state): State<AppState>,
+    Json(req): Json<CreateProfileInput>,
+) -> Result<(StatusCode, Json<UserProfile>), ApiError> {
+    let created = state.core.library().create_profile(req).await?;
+    Ok((StatusCode::CREATED, Json(created)))
+}
+
+async fn delete_profile(
+    State(state): State<AppState>,
+    AxumPath(profile_id): AxumPath<i64>,
+) -> Result<StatusCode, ApiError> {
+    if state.core.library().delete_profile(profile_id).await? {
+        Ok(StatusCode::NO_CONTENT)
+    } else {
+        Err(ApiError::not_found(format!(
+            "user profile {profile_id} not found"
+        )))
+    }
+}
+
+#[derive(Debug, Deserialize)]
+struct VerifyPinRequest {
+    pin: String,
+}
+
+#[derive(Debug, Serialize)]
+struct VerifyPinResponse {
+    profile_id: i64,
+    valid: bool,
+}
+
+async fn verify_profile_pin(
+    State(state): State<AppState>,
+    AxumPath(profile_id): AxumPath<i64>,
+    Json(req): Json<VerifyPinRequest>,
+) -> Result<Json<VerifyPinResponse>, ApiError> {
+    let valid = state
+        .core
+        .library()
+        .verify_profile_pin(profile_id, req.pin)
+        .await?;
+    Ok(Json(VerifyPinResponse { profile_id, valid }))
+}
+
+#[derive(Debug, Deserialize)]
+struct ProfileProgressQuery {
+    limit: Option<u32>,
+}
+
+#[derive(Debug, Serialize)]
+struct ProfileProgressListResponse {
+    profile_id: i64,
+    progress: Vec<ProfileWatchProgress>,
+    count: usize,
+}
+
+async fn list_profile_progress(
+    State(state): State<AppState>,
+    AxumPath(profile_id): AxumPath<i64>,
+    Query(query): Query<ProfileProgressQuery>,
+) -> Result<Json<ProfileProgressListResponse>, ApiError> {
+    let limit = query.limit.unwrap_or(100).clamp(1, 500);
+    let progress = state
+        .core
+        .library()
+        .list_profile_progress(profile_id, limit)
+        .await?;
+    let count = progress.len();
+    Ok(Json(ProfileProgressListResponse {
+        profile_id,
+        progress,
+        count,
+    }))
+}
+
+async fn save_profile_progress(
+    State(state): State<AppState>,
+    AxumPath(profile_id): AxumPath<i64>,
+    Json(req): Json<SaveProfileProgressInput>,
+) -> Result<Json<ProfileWatchProgress>, ApiError> {
+    let saved = state
+        .core
+        .library()
+        .save_profile_progress(profile_id, req)
+        .await?;
+    Ok(Json(saved))
+}
+
+fn content_type_for_video_path(path: &Path) -> &'static str {
+    let ext = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|s| s.to_ascii_lowercase());
+    match ext.as_deref() {
+        Some("mp4" | "m4v") => "video/mp4",
+        Some("webm") => "video/webm",
+        Some("mkv") => "video/x-matroska",
+        Some("mov") => "video/quicktime",
+        Some("ts" | "m2ts") => "video/mp2t",
+        Some("ogv") => "video/ogg",
+        _ => "application/octet-stream",
+    }
+}
+
+fn parse_byte_range(header_val: &str, total: u64) -> Option<(u64, u64)> {
+    if total == 0 {
+        return None;
+    }
+    let spec = header_val.trim().strip_prefix("bytes=")?;
+    let first = spec.split(',').next()?.trim();
+    let (start_s, end_s) = first.split_once('-')?;
+    if start_s.is_empty() {
+        let suffix: u64 = end_s.trim().parse().ok()?;
+        if suffix == 0 {
+            return None;
+        }
+        let start = total.saturating_sub(suffix);
+        Some((start, total - 1))
+    } else {
+        let start: u64 = start_s.trim().parse().ok()?;
+        if start >= total {
+            return None;
+        }
+        let end = if end_s.trim().is_empty() {
+            total - 1
+        } else {
+            end_s.trim().parse::<u64>().ok()?.min(total - 1)
+        };
+        if start > end {
+            return None;
+        }
+        Some((start, end))
+    }
+}
+
+async fn stream_item_direct(
+    State(state): State<AppState>,
+    AxumPath(item_id): AxumPath<i64>,
+    headers: HeaderMap,
+) -> Result<Response, ApiError> {
+    let target = state.core.resolve_playback(MediaItemId(item_id)).await?;
+    let clean_path =
+        validate_media_input_path(&PathBuf::from(&target.uri), &state.config.media_dirs)?;
+    let mut file = tokio::fs::File::open(&clean_path)
+        .await
+        .map_err(|_| ApiError::not_found("media file not accessible"))?;
+    let total = file
+        .metadata()
+        .await
+        .map_err(|e| {
+            ApiError::new(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "internal_error",
+                e.to_string(),
+            )
+        })?
+        .len();
+    let content_type = content_type_for_video_path(&clean_path);
+
+    if let Some(range_raw) = headers.get(header::RANGE).and_then(|v| v.to_str().ok()) {
+        let Some((start, end)) = parse_byte_range(range_raw, total) else {
+            return Response::builder()
+                .status(StatusCode::RANGE_NOT_SATISFIABLE)
+                .header(header::CONTENT_RANGE, format!("bytes */{total}"))
+                .body(Body::empty())
+                .map_err(|e| {
+                    ApiError::new(
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        "internal_error",
+                        e.to_string(),
+                    )
+                });
+        };
+        let len = end - start + 1;
+        file.seek(SeekFrom::Start(start)).await.map_err(|e| {
+            ApiError::new(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "internal_error",
+                e.to_string(),
+            )
+        })?;
+        let stream = ReaderStream::new(file.take(len));
+        return Response::builder()
+            .status(StatusCode::PARTIAL_CONTENT)
+            .header(header::CONTENT_TYPE, content_type)
+            .header(header::ACCEPT_RANGES, "bytes")
+            .header(header::CONTENT_LENGTH, len.to_string())
+            .header(
+                header::CONTENT_RANGE,
+                format!("bytes {start}-{end}/{total}"),
+            )
+            .header(header::CACHE_CONTROL, "private, no-store")
+            .body(Body::from_stream(stream))
+            .map_err(|e| {
+                ApiError::new(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "internal_error",
+                    e.to_string(),
+                )
+            });
+    }
+
+    let stream = ReaderStream::new(file);
+    Response::builder()
+        .status(StatusCode::OK)
+        .header(header::CONTENT_TYPE, content_type)
+        .header(header::ACCEPT_RANGES, "bytes")
+        .header(header::CONTENT_LENGTH, total.to_string())
+        .header(header::CACHE_CONTROL, "private, no-store")
+        .body(Body::from_stream(stream))
+        .map_err(|e| {
+            ApiError::new(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "internal_error",
+                e.to_string(),
+            )
+        })
 }
 
 #[derive(Debug, Serialize)]

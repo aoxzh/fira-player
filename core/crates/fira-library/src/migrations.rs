@@ -148,6 +148,49 @@ const MIGRATION_0009_SOURCE_SCAN_MODE: &str = r#"
 ALTER TABLE source ADD COLUMN scan_mode TEXT NOT NULL DEFAULT 'all';
 "#;
 
+const MIGRATION_0010_PROFILES_AND_PARENTAL: &str = r#"
+-- Fira Player（焰狮影院）多用户档案、家长控制分级与分档案观影进度（Migration 0010，NOD-05）
+
+CREATE TABLE IF NOT EXISTS user_profile (
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    uid          TEXT NOT NULL UNIQUE,
+    name         TEXT NOT NULL,
+    avatar_color TEXT NOT NULL DEFAULT '#FF6B1A',
+    is_kids      INTEGER NOT NULL DEFAULT 0,
+    max_rating   TEXT,
+    pin_hash     TEXT,
+    created_at   INTEGER NOT NULL DEFAULT 0,
+    updated_at   INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE INDEX IF NOT EXISTS idx_user_profile_uid
+    ON user_profile(uid);
+
+CREATE TABLE IF NOT EXISTS profile_watch_progress (
+    profile_id     INTEGER NOT NULL REFERENCES user_profile(id) ON DELETE CASCADE,
+    media_uid      TEXT NOT NULL,
+    position_ms    INTEGER NOT NULL DEFAULT 0,
+    duration_ms    INTEGER NOT NULL DEFAULT 0,
+    is_watched     INTEGER NOT NULL DEFAULT 0,
+    play_count     INTEGER NOT NULL DEFAULT 0,
+    last_played_at INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY(profile_id, media_uid)
+);
+
+CREATE INDEX IF NOT EXISTS idx_profile_watch_progress_recent
+    ON profile_watch_progress(profile_id, last_played_at DESC);
+
+CREATE INDEX IF NOT EXISTS idx_profile_watch_progress_in_progress
+    ON profile_watch_progress(profile_id, last_played_at DESC, media_uid)
+    WHERE position_ms > 0 AND is_watched = 0;
+
+INSERT OR IGNORE INTO user_profile (
+    uid, name, avatar_color, is_kids, max_rating, pin_hash, created_at, updated_at
+) VALUES (
+    'owner', 'Owner', '#FF6B1A', 0, NULL, NULL, 0, 0
+);
+"#;
+
 const MIGRATIONS: &[(i64, &str)] = &[
     (1, include_str!("../migrations/0001_initial.sql")),
     (2, include_str!("../migrations/0002_enrich.sql")),
@@ -158,6 +201,7 @@ const MIGRATIONS: &[(i64, &str)] = &[
     (7, MIGRATION_0007_CREDITS_AND_GENRES),
     (8, MIGRATION_0008_PERF_INDEXES),
     (9, MIGRATION_0009_SOURCE_SCAN_MODE),
+    (10, MIGRATION_0010_PROFILES_AND_PARENTAL),
 ];
 
 /// 执行所有未应用的 SQL 迁移，返回是否发生了结构变更。
@@ -350,5 +394,27 @@ mod tests {
             )
             .expect("query scan_mode");
         assert_eq!(mode, "all");
+
+        // 验证 Migration 10 的多用户档案表、分档案观影进度表与默认 Owner 档案已幂等创建
+        for table in ["user_profile", "profile_watch_progress"] {
+            let exists: i64 = conn
+                .query_row(
+                    "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = ?1",
+                    rusqlite::params![table],
+                    |r| r.get(0),
+                )
+                .expect("check profile table");
+            assert_eq!(exists, 1, "missing table {table}");
+        }
+        let (owner_name, owner_color, owner_kids): (String, String, i32) = conn
+            .query_row(
+                "SELECT name, avatar_color, is_kids FROM user_profile WHERE uid = 'owner'",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .expect("default owner profile seeded");
+        assert_eq!(owner_name, "Owner");
+        assert_eq!(owner_color, "#FF6B1A");
+        assert_eq!(owner_kids, 0);
     }
 }

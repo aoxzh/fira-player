@@ -39,7 +39,8 @@ pub use fira_library::{
     IngestStats, IntroSegmentInput, IntroSegmentKind, IntroSegmentRecord, ItemCredit, Library,
     LibraryFilter, LibraryHealthReport, LibraryKindFilter, LibrarySortBy, ManualMetadataOverride,
     MediaItemDetail, MediaVersionEntry, OfflineDownloadRecord, OfflineStatus, PersonCreditItem,
-    PersonDetail, SmartCollectionRules, SourceRecord, ViewingStats, WatchedStateFilter,
+    PersonDetail, ProfileWatchProgress, SaveProfileProgressInput, SmartCollectionRules,
+    SourceRecord, UpdateProfileInput, UserProfile, ViewingStats, WatchedStateFilter,
 };
 pub use fira_media_probe::trickplay::{
     encode_bif, encode_bif_from_frames, BifFrameEntry, BifHeader, BifIndex, TrickplaySheet,
