@@ -99,32 +99,147 @@ impl FiraCore {
     }
 
     /// 刮削单个影视条目（高置信度自动下载 WebP 海报并落库，中置信度写入待确认队列）。
+    ///
+    /// 自动读取并消费 `FixMatchDialog` 写入的 `enrich.manual_match.{id}`（直接 TMDB/IMDb/Bangumi ID 精确拉取）
+    /// 与 `enrich.manual_query.{id}`（自定义片名与可选年份检索）覆写设置。
     pub async fn enrich_media_item(&self, item_id: MediaItemId) -> Result<EnrichRunStats> {
-        let detail = self.library.get_media_detail(item_id).await?;
         let service = self.build_enrich_service()?;
-        let query = EnrichQuery {
-            item_id,
-            kind: detail.summary.kind,
-            title: detail.summary.title.clone(),
-            original_title: detail.summary.original_title.clone(),
-            year: detail.summary.year,
-            prefer_anime: should_prefer_anime(
-                detail.summary.kind,
-                &detail.summary.title,
-                detail.summary.original_title.as_deref(),
-            ),
-        };
+        self.enrich_media_item_with_service(item_id, &service).await
+    }
 
-        let outcome = service.enrich_one(&query).await?;
+    /// 使用指定 [`EnrichService`] 刮削单个影视条目（便于离线单测）。
+    pub async fn enrich_media_item_with_service(
+        &self,
+        item_id: MediaItemId,
+        service: &EnrichService,
+    ) -> Result<EnrichRunStats> {
+        let detail = self.library.get_media_detail(item_id).await?;
+        let manual_match_key = format!("enrich.manual_match.{}", item_id.0);
+        let manual_query_key = format!("enrich.manual_query.{}", item_id.0);
+
+        let manual_match_raw = self
+            .library
+            .get_setting(manual_match_key.clone())
+            .await
+            .ok()
+            .flatten()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
+        let manual_query_raw = self
+            .library
+            .get_setting(manual_query_key.clone())
+            .await
+            .ok()
+            .flatten()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
+
         let mut stats = EnrichRunStats {
             processed: 1,
             ..Default::default()
         };
-        self.apply_outcome(&service, item_id, outcome, &mut stats)
+
+        // 1. 优先响应直接 ID 精确绑定（enrich.manual_match.{id}）
+        if let Some(raw_match) = manual_match_raw {
+            let _ = self.library.delete_setting(manual_match_key).await;
+            let _ = self.library.delete_setting(manual_query_key.clone()).await;
+
+            if let Some(manual) = parse_manual_match_setting(&raw_match, detail.summary.kind) {
+                let lookup_kind = manual.kind;
+                let outcome = match service
+                    .lookup_by_provider_id(lookup_kind, &manual.provider, &manual.provider_id)
+                    .await?
+                {
+                    Some(matched) => {
+                        EnrichOutcome::AutoApplied(EnrichCandidate::from_match(matched, 1.0))
+                    }
+                    None => EnrichOutcome::NoMatch,
+                };
+                self.apply_outcome(service, item_id, outcome, &mut stats)
+                    .await?;
+
+                // 若用户显式指定了 IMDb ID，确保将 imdb_id 同步持久化到 media_item
+                if manual.provider.eq_ignore_ascii_case("imdb") {
+                    let _ = self
+                        .library
+                        .set_manual_metadata_override(
+                            item_id,
+                            fira_library::ManualMetadataOverride {
+                                imdb_id: Some(Some(manual.provider_id.clone())),
+                                ..Default::default()
+                            },
+                        )
+                        .await;
+                }
+
+                if detail.summary.kind == MediaKind::Series {
+                    let updated_eps = self
+                        .enrich_series_episodes(
+                            service,
+                            item_id,
+                            Some(&manual.provider),
+                            Some(&manual.provider_id),
+                        )
+                        .await
+                        .unwrap_or(0);
+                    if updated_eps > 0 && stats.auto_applied == 0 {
+                        stats.auto_applied = 1;
+                    }
+                }
+                let _ = self.events.send(CoreEvent::LibraryChanged {
+                    scope: LibraryScope::Catalog,
+                });
+                return Ok(stats);
+            }
+        }
+
+        // 2. 响应自定义片名/年份查询（enrich.manual_query.{id}）或常规自动刮削
+        let query = if let Some(raw_query) = manual_query_raw {
+            let _ = self.library.delete_setting(manual_query_key).await;
+            if let Some(manual_q) = parse_manual_query_setting(&raw_query, detail.summary.kind) {
+                EnrichQuery {
+                    item_id,
+                    kind: manual_q.kind,
+                    prefer_anime: should_prefer_anime(manual_q.kind, &manual_q.title, None),
+                    title: manual_q.title,
+                    original_title: None,
+                    year: manual_q.year,
+                }
+            } else {
+                EnrichQuery {
+                    item_id,
+                    kind: detail.summary.kind,
+                    title: detail.summary.title.clone(),
+                    original_title: detail.summary.original_title.clone(),
+                    year: detail.summary.year,
+                    prefer_anime: should_prefer_anime(
+                        detail.summary.kind,
+                        &detail.summary.title,
+                        detail.summary.original_title.as_deref(),
+                    ),
+                }
+            }
+        } else {
+            EnrichQuery {
+                item_id,
+                kind: detail.summary.kind,
+                title: detail.summary.title.clone(),
+                original_title: detail.summary.original_title.clone(),
+                year: detail.summary.year,
+                prefer_anime: should_prefer_anime(
+                    detail.summary.kind,
+                    &detail.summary.title,
+                    detail.summary.original_title.as_deref(),
+                ),
+            }
+        };
+
+        let outcome = service.enrich_one(&query).await?;
+        self.apply_outcome(service, item_id, outcome, &mut stats)
             .await?;
         if detail.summary.kind == MediaKind::Series {
             let updated_eps = self
-                .enrich_series_episodes(&service, item_id, None, None)
+                .enrich_series_episodes(service, item_id, None, None)
                 .await
                 .unwrap_or(0);
             if updated_eps > 0 && stats.auto_applied == 0 {
@@ -842,6 +957,86 @@ fn contains_kana(s: &str) -> bool {
         .any(|c| ('\u{3040}'..='\u{309F}').contains(&c) || ('\u{30A0}'..='\u{30FF}').contains(&c))
 }
 
+struct ParsedManualMatch {
+    provider: String,
+    provider_id: String,
+    kind: MediaKind,
+}
+
+struct ParsedManualQuery {
+    title: String,
+    year: Option<i32>,
+    kind: MediaKind,
+}
+
+fn parse_manual_match_setting(raw: &str, fallback_kind: MediaKind) -> Option<ParsedManualMatch> {
+    let val: serde_json::Value = serde_json::from_str(raw).ok()?;
+    let provider = val
+        .get("provider")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())?
+        .to_ascii_lowercase();
+    let provider_id = val
+        .get("provider_id")
+        .and_then(|v| {
+            v.as_str()
+                .map(str::to_string)
+                .or_else(|| v.as_i64().map(|n| n.to_string()))
+        })
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())?;
+    let kind = val
+        .get("media_kind")
+        .or_else(|| val.get("kind"))
+        .and_then(|v| v.as_str())
+        .and_then(MediaKind::parse)
+        .unwrap_or(fallback_kind);
+    Some(ParsedManualMatch {
+        provider,
+        provider_id,
+        kind,
+    })
+}
+
+fn parse_manual_query_setting(raw: &str, fallback_kind: MediaKind) -> Option<ParsedManualQuery> {
+    if let Ok(val) = serde_json::from_str::<serde_json::Value>(raw) {
+        if let Some(obj) = val.as_object() {
+            let title = obj
+                .get("title")
+                .or_else(|| obj.get("query"))
+                .and_then(|v| v.as_str())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())?
+                .to_string();
+            let year = obj
+                .get("year")
+                .and_then(|v| {
+                    v.as_i64()
+                        .map(|n| n as i32)
+                        .or_else(|| v.as_str().and_then(|s| s.trim().parse::<i32>().ok()))
+                })
+                .filter(|y| (1880..=2100).contains(y));
+            let kind = obj
+                .get("kind")
+                .or_else(|| obj.get("media_kind"))
+                .and_then(|v| v.as_str())
+                .and_then(MediaKind::parse)
+                .unwrap_or(fallback_kind);
+            return Some(ParsedManualQuery { title, year, kind });
+        }
+    }
+    let plain = raw.trim();
+    if plain.is_empty() {
+        return None;
+    }
+    Some(ParsedManualQuery {
+        title: plain.to_string(),
+        year: None,
+        kind: fallback_kind,
+    })
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
@@ -1140,6 +1335,224 @@ mod tests {
         assert!(still.ends_with(".webp"));
         assert!(Path::new(still).is_file());
         assert_eq!(ep1.backdrop_path.as_deref(), Some(still));
+
+        server.abort();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn enrich_media_item_honors_manual_query_and_manual_match_and_clears_overrides() {
+        let dir = std::env::temp_dir().join(format!(
+            "fira_fix_match_test_{}_{}",
+            std::process::id(),
+            now_ms()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        let media_dir = dir.join("media");
+        std::fs::create_dir_all(&media_dir).unwrap();
+        std::fs::write(media_dir.join("Mysterious.Clip.2001.mkv"), b"movie").unwrap();
+
+        let core = FiraCore::open(dir.join("data"), None).await.unwrap();
+        let sid = core
+            .add_source(SourceConfig {
+                id: None,
+                kind: SourceKind::Local,
+                name: "Movies".into(),
+                addresses: vec![media_dir.to_string_lossy().to_string()],
+                root_path: String::new(),
+                credential_ref: None,
+                options: BTreeMap::new(),
+                enabled: true,
+            })
+            .await
+            .unwrap();
+        core.scan_source(sid, false).await.unwrap();
+
+        let item_id = core
+            .library()
+            .list_media(Some(MediaKind::Movie), 10, 0)
+            .await
+            .unwrap()[0]
+            .id;
+
+        let app = Router::new()
+            .route(
+                "/3/search/movie",
+                get(
+                    |axum::extract::Query(params): axum::extract::Query<
+                        std::collections::HashMap<String, String>,
+                    >| async move {
+                        let q = params.get("query").cloned().unwrap_or_default();
+                        if q.contains("Interstellar") {
+                            Json(serde_json::json!({
+                                "results": [{
+                                    "id": 157336,
+                                    "title": "星际穿越",
+                                    "original_title": "Interstellar",
+                                    "release_date": "2014-11-05",
+                                    "overview": "穿越虫洞寻找新家园。",
+                                    "vote_average": 8.4,
+                                    "poster_path": "/interstellar.png"
+                                }]
+                            }))
+                        } else {
+                            Json(serde_json::json!({ "results": [] }))
+                        }
+                    },
+                ),
+            )
+            .route(
+                "/3/movie/603",
+                get(|| async {
+                    Json(serde_json::json!({
+                        "id": 603,
+                        "title": "黑客帝国",
+                        "original_title": "The Matrix",
+                        "release_date": "1999-03-30",
+                        "overview": "红药丸还是蓝药丸。",
+                        "vote_average": 8.2,
+                        "poster_path": "/matrix.png"
+                    }))
+                }),
+            )
+            .route(
+                "/3/find/tt0133093",
+                get(|| async {
+                    Json(serde_json::json!({
+                        "movie_results": [{
+                            "id": 603,
+                            "title": "黑客帝国 IMDb",
+                            "original_title": "The Matrix",
+                            "release_date": "1999-03-30",
+                            "overview": "通过 IMDb ID 精确匹配。",
+                            "vote_average": 8.7
+                        }],
+                        "tv_results": []
+                    }))
+                }),
+            )
+            .route(
+                "/v0/subjects/400602",
+                get(|| async {
+                    Json(serde_json::json!({
+                        "id": 400602,
+                        "name": "葬送のフリーレン",
+                        "name_cn": "葬送的芙莉莲",
+                        "summary": "打倒魔王之后的故事。",
+                        "date": "2023-09-29",
+                        "rating": { "score": 8.8 }
+                    }))
+                }),
+            )
+            .route("/img/w500/interstellar.png", get(|| async { TINY_PNG }))
+            .route("/img/w500/matrix.png", get(|| async { TINY_PNG }));
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+
+        let http = reqwest::Client::new();
+        let tmdb = TmdbClient::with_endpoints(
+            format!("http://{addr}/3"),
+            format!("http://{addr}/img"),
+            Some("mock-key".to_string()),
+            http.clone(),
+        )
+        .unwrap();
+        let bgm =
+            BangumiClient::with_endpoint(format!("http://{addr}"), None, http.clone()).unwrap();
+        let artwork = ArtworkCache::new(dir.join("data").join("artwork")).unwrap();
+        let service = EnrichService::with_all_clients(
+            tmdb,
+            bgm,
+            ItunesClient::disabled(),
+            TvMazeClient::disabled(),
+            AniListClient::disabled(),
+            ImdbSuggestClient::disabled(),
+            artwork,
+        );
+
+        // Case 1: enrich.manual_query.{id} overrides title/year and gets consumed
+        let qkey = format!("enrich.manual_query.{}", item_id.0);
+        core.library()
+            .set_setting(
+                qkey.clone(),
+                serde_json::json!({ "title": "Interstellar", "year": 2014, "kind": "movie" })
+                    .to_string(),
+            )
+            .await
+            .unwrap();
+        let stats1 = core
+            .enrich_media_item_with_service(item_id, &service)
+            .await
+            .unwrap();
+        assert_eq!(stats1.auto_applied, 1);
+        assert!(core.library().get_setting(qkey).await.unwrap().is_none());
+        let after1 = core.library().get_media_detail(item_id).await.unwrap();
+        assert_eq!(after1.summary.title, "星际穿越");
+        assert_eq!(after1.summary.year, Some(2014));
+
+        // Case 2: enrich.manual_match.{id} direct TMDB ID lookup
+        let mkey = format!("enrich.manual_match.{}", item_id.0);
+        core.library()
+            .set_setting(
+                mkey.clone(),
+                serde_json::json!({ "provider": "tmdb", "provider_id": "603", "media_kind": "movie" })
+                    .to_string(),
+            )
+            .await
+            .unwrap();
+        let stats2 = core
+            .enrich_media_item_with_service(item_id, &service)
+            .await
+            .unwrap();
+        assert_eq!(stats2.auto_applied, 1);
+        assert!(core
+            .library()
+            .get_setting(mkey.clone())
+            .await
+            .unwrap()
+            .is_none());
+        let after2 = core.library().get_media_detail(item_id).await.unwrap();
+        assert_eq!(after2.summary.title, "黑客帝国");
+        assert_eq!(after2.summary.year, Some(1999));
+
+        // Case 3: enrich.manual_match.{id} direct IMDb ID lookup via TMDB /find
+        core.library()
+            .set_setting(
+                mkey.clone(),
+                serde_json::json!({ "provider": "imdb", "provider_id": "tt0133093", "media_kind": "movie" })
+                    .to_string(),
+            )
+            .await
+            .unwrap();
+        let stats3 = core
+            .enrich_media_item_with_service(item_id, &service)
+            .await
+            .unwrap();
+        assert_eq!(stats3.auto_applied, 1);
+        let after3 = core.library().get_media_detail(item_id).await.unwrap();
+        assert_eq!(after3.summary.title, "黑客帝国 IMDb");
+
+        // Case 4: enrich.manual_match.{id} direct Bangumi subject lookup
+        core.library()
+            .set_setting(
+                mkey.clone(),
+                serde_json::json!({ "provider": "bangumi", "provider_id": "400602", "media_kind": "series" })
+                    .to_string(),
+            )
+            .await
+            .unwrap();
+        let stats4 = core
+            .enrich_media_item_with_service(item_id, &service)
+            .await
+            .unwrap();
+        assert_eq!(stats4.auto_applied, 1);
+        let after4 = core.library().get_media_detail(item_id).await.unwrap();
+        assert_eq!(after4.summary.title, "葬送的芙莉莲");
+        assert_eq!(after4.summary.year, Some(2023));
 
         server.abort();
         let _ = std::fs::remove_dir_all(&dir);

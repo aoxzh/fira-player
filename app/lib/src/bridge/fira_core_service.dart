@@ -252,6 +252,7 @@ class FiraSource {
     this.username,
     this.credentialRef,
     required this.enabled,
+    this.scanMode = 'all',
     this.lastScannedAt,
     this.lastScanError,
   });
@@ -264,6 +265,9 @@ class FiraSource {
   final String? username;
   final String? credentialRef;
   final bool enabled;
+
+  /// Source scan mode: `"all"` | `"selected"` | `"on_demand"`.
+  final String scanMode;
   final int? lastScannedAt;
   final String? lastScanError;
 
@@ -279,6 +283,7 @@ class FiraSource {
     username: dto.username,
     credentialRef: dto.credentialRef,
     enabled: dto.enabled,
+    scanMode: dto.scanMode,
     lastScannedAt: dto.lastScannedAt,
     lastScanError: dto.lastScanError,
   );
@@ -464,6 +469,7 @@ class FiraOfflineDownload {
   final int updatedAt;
 
   bool get isActive => status == 'queued' || status == 'downloading';
+  bool get isPaused => status == 'paused';
 
   factory FiraOfflineDownload.fromDto(rust_api.OfflineDownloadDto dto) =>
       FiraOfflineDownload(

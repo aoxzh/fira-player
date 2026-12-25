@@ -248,6 +248,73 @@ impl BangumiClient {
         Ok(body.list.into_iter().filter_map(subject_to_match).collect())
     }
 
+    /// 按 Bangumi 条目 ID 直接拉取条目元数据（`GET /v0/subjects/{subject_id}`，回退 `/subject/{subject_id}`）。
+    pub async fn fetch_subject(&self, subject_id: i64) -> Result<Option<EnrichMatch>> {
+        if !self.enabled || subject_id <= 0 {
+            return Ok(None);
+        }
+        let v0_url = format!("{}/v0/subjects/{subject_id}", self.api_base);
+        let mut req = self
+            .client
+            .get(&v0_url)
+            .header(reqwest::header::USER_AGENT, BANGUMI_USER_AGENT);
+        if let Some(token) = self.access_token.as_deref() {
+            req = req.bearer_auth(token);
+        }
+        let resp = req.send().await.map_err(|e| {
+            FiraError::new(
+                ErrorCode::Network,
+                format!("Bangumi subject request failed: {}", e.without_url()),
+            )
+        })?;
+        let status = resp.status().as_u16();
+        if status == 404 {
+            return Ok(None);
+        }
+        if matches!(status, 405 | 501) {
+            let legacy_url = format!("{}/subject/{subject_id}?responseGroup=large", self.api_base);
+            let mut lreq = self
+                .client
+                .get(&legacy_url)
+                .header(reqwest::header::USER_AGENT, BANGUMI_USER_AGENT);
+            if let Some(token) = self.access_token.as_deref() {
+                lreq = lreq.bearer_auth(token);
+            }
+            let lresp = lreq.send().await.map_err(|e| {
+                FiraError::new(
+                    ErrorCode::Network,
+                    format!("Bangumi legacy subject request failed: {}", e.without_url()),
+                )
+            })?;
+            if lresp.status().as_u16() == 404 {
+                return Ok(None);
+            }
+            if !lresp.status().is_success() {
+                return Err(map_bangumi_status(lresp.status().as_u16()));
+            }
+            let subject: BgmSubject = lresp.json().await.map_err(|e| {
+                FiraError::new(
+                    ErrorCode::Decode,
+                    format!(
+                        "failed to parse Bangumi legacy subject: {}",
+                        e.without_url()
+                    ),
+                )
+            })?;
+            return Ok(subject_to_match(subject));
+        }
+        if !resp.status().is_success() {
+            return Err(map_bangumi_status(status));
+        }
+        let subject: BgmSubject = resp.json().await.map_err(|e| {
+            FiraError::new(
+                ErrorCode::Decode,
+                format!("failed to parse Bangumi v0 subject: {}", e.without_url()),
+            )
+        })?;
+        Ok(subject_to_match(subject))
+    }
+
     /// 拉取指定 Bangumi 条目的分集列表（含中文分集标题、原名与分集剧情简介 `desc`，无需 API Key）。
     ///
     /// 调用 `GET /v0/episodes?subject_id={subject_id}&limit=100`；`type = 0` 映射为第 1 季正片，

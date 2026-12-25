@@ -7,6 +7,7 @@
 
 use crate::db::DbResultExt;
 use crate::{insert_stream, link_item_file, upsert_media_item, IngestStats, Library};
+use fira_sync::{EntityKind, Hlc};
 use fira_types::{now_ms, MediaKind, MediaStreamInfo, Result, SourceId};
 use rusqlite::{params, Connection, OptionalExtension};
 
@@ -57,6 +58,14 @@ pub struct ServerMediaEntry {
     pub size_bytes: u64,
     /// 音频 / 视频 / 字幕轨道。
     pub streams: Vec<MediaStreamInfo>,
+    /// 服务器上报的已看状态（2-Way Pull Sync：Jellyfin `UserData.Played` / Plex `viewCount > 0`）。
+    pub played: Option<bool>,
+    /// 服务器上报的播放进度（毫秒：Jellyfin `PlaybackPositionTicks / 10_000` / Plex `viewOffset`）。
+    pub playback_position_ms: Option<u64>,
+    /// 服务器上报的最近观看时间（Unix 毫秒：Jellyfin `LastPlayedDate` / Plex `lastViewedAt * 1000`）。
+    pub last_played_at_ms: Option<i64>,
+    /// 服务器上报的收藏状态（Jellyfin `UserData.IsFavorite`）。
+    pub is_favorite: Option<bool>,
 }
 
 impl Library {
@@ -104,7 +113,7 @@ impl Library {
                         entry.video_codec.as_deref(),
                         now,
                     )?;
-                    let _ = item_id;
+                    reconcile_server_favorite(&tx, item_id, &entry, now)?;
                     continue;
                 }
 
@@ -236,6 +245,8 @@ impl Library {
                     file_id,
                     entry.resolution_badge.as_deref().unwrap_or(""),
                 )?;
+                reconcile_server_favorite(&tx, item_id, &entry, now)?;
+                reconcile_server_watch_progress(&tx, &entry, now)?;
             }
 
             tx.commit().db()?;
@@ -243,6 +254,165 @@ impl Library {
         })
         .await
     }
+}
+
+fn latest_local_hlc_ms(conn: &Connection, entity: EntityKind, entity_id: &str) -> Result<i64> {
+    let mut stmt = conn
+        .prepare("SELECT hlc FROM sync_field_state WHERE entity = ?1 AND entity_id = ?2")
+        .db()?;
+    let rows = stmt
+        .query_map(params![entity.as_str(), entity_id], |r| {
+            r.get::<_, String>(0)
+        })
+        .db()?;
+    let mut max_ms = 0i64;
+    for row in rows {
+        let raw = row.db()?;
+        if let Some(hlc) = Hlc::parse(&raw) {
+            max_ms = max_ms.max(hlc.wall_ms);
+        }
+    }
+    Ok(max_ms)
+}
+
+fn reconcile_server_favorite(
+    conn: &Connection,
+    item_id: i64,
+    entry: &ServerMediaEntry,
+    now: i64,
+) -> Result<()> {
+    let Some(remote_fav) = entry.is_favorite else {
+        return Ok(());
+    };
+    let remote_ts = entry.last_played_at_ms.unwrap_or(0);
+    let local_hlc_ms = latest_local_hlc_ms(conn, EntityKind::TrackState, &entry.uid)?;
+    if local_hlc_ms > 0 && (remote_ts == 0 || local_hlc_ms > remote_ts) {
+        return Ok(());
+    }
+    conn.execute(
+        "UPDATE media_item SET is_favorite = ?1, updated_at = ?2 WHERE id = ?3",
+        params![i32::from(remote_fav), now, item_id],
+    )
+    .db()?;
+    Ok(())
+}
+
+fn reconcile_server_watch_progress(
+    conn: &Connection,
+    entry: &ServerMediaEntry,
+    now: i64,
+) -> Result<()> {
+    if entry.played.is_none() && entry.playback_position_ms.is_none() {
+        return Ok(());
+    }
+    let remote_watched = entry.played.unwrap_or(false);
+    let remote_pos = entry.playback_position_ms.unwrap_or(0) as i64;
+    let remote_ts = entry.last_played_at_ms.unwrap_or(0);
+    let item_dur = entry.duration_ms.min(i64::MAX as u64) as i64;
+
+    let existing: Option<(i64, i64, i32, i64, i64)> = conn
+        .query_row(
+            "SELECT position_ms, duration_ms, is_watched, play_count, last_played_at
+             FROM watch_progress WHERE item_uid = ?1",
+            params![entry.uid],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+        )
+        .optional()
+        .db()?;
+
+    let local_hlc_ms = latest_local_hlc_ms(conn, EntityKind::WatchProgress, &entry.uid)?;
+
+    match existing {
+        None => {
+            if !remote_watched && remote_pos <= 0 {
+                return Ok(());
+            }
+            let eff_pos = if remote_watched && remote_pos == 0 {
+                item_dur
+            } else {
+                remote_pos
+            };
+            let eff_ts = if remote_ts > 0 { remote_ts } else { now };
+            let plays = if remote_watched { 1i64 } else { 0i64 };
+            conn.execute(
+                "INSERT INTO watch_progress
+                 (item_uid, position_ms, duration_ms, is_watched, play_count, last_played_at,
+                  sub_offset_ms, audio_offset_ms)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, 0, 0)",
+                params![
+                    entry.uid,
+                    eff_pos,
+                    item_dur,
+                    i32::from(remote_watched),
+                    plays,
+                    eff_ts,
+                ],
+            )
+            .db()?;
+        }
+        Some((local_pos, local_dur, local_watched_i, local_plays, local_last_played)) => {
+            let local_watched = local_watched_i != 0;
+            let effective_local_ts = local_last_played.max(local_hlc_ms);
+            let eff_dur = local_dur.max(item_dur);
+
+            if remote_ts > 0 {
+                // Respect newer local timestamp / HLC
+                if remote_ts < effective_local_ts {
+                    return Ok(());
+                }
+                let eff_pos = if remote_watched && remote_pos == 0 {
+                    eff_dur
+                } else {
+                    remote_pos
+                };
+                let eff_plays = if remote_watched {
+                    local_plays.max(1)
+                } else {
+                    local_plays
+                };
+                conn.execute(
+                    "UPDATE watch_progress
+                     SET position_ms = ?1, duration_ms = ?2, is_watched = ?3,
+                         play_count = ?4, last_played_at = ?5
+                     WHERE item_uid = ?6",
+                    params![
+                        eff_pos,
+                        eff_dur,
+                        i32::from(remote_watched),
+                        eff_plays,
+                        remote_ts,
+                        entry.uid,
+                    ],
+                )
+                .db()?;
+            } else {
+                // Remote has no timestamp: never wipe newer local state, only monotonically advance
+                if local_hlc_ms > 0 {
+                    return Ok(());
+                }
+                if remote_watched && !local_watched {
+                    let eff_pos = if remote_pos > 0 { remote_pos } else { eff_dur };
+                    conn.execute(
+                        "UPDATE watch_progress
+                         SET position_ms = ?1, duration_ms = ?2, is_watched = 1,
+                             play_count = MAX(play_count, 1), last_played_at = MAX(last_played_at, ?3)
+                         WHERE item_uid = ?4",
+                        params![eff_pos, eff_dur, now, entry.uid],
+                    )
+                    .db()?;
+                } else if !local_watched && remote_pos > local_pos {
+                    conn.execute(
+                        "UPDATE watch_progress
+                         SET position_ms = ?1, duration_ms = ?2, last_played_at = MAX(last_played_at, ?3)
+                         WHERE item_uid = ?4",
+                        params![remote_pos, eff_dur, now, entry.uid],
+                    )
+                    .db()?;
+                }
+            }
+        }
+    }
+    Ok(())
 }
 
 fn find_item_id_by_uid(conn: &Connection, uid: &str) -> Result<Option<i64>> {

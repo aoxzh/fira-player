@@ -346,6 +346,56 @@ impl TraktClient {
         }
     }
 
+    /// Refresh an expired Trakt OAuth2 access token using `POST /oauth/token` (`grant_type=refresh_token`).
+    pub async fn refresh_access_token(&self, refresh_token: &str) -> Result<TraktTokenResponse> {
+        let rt = refresh_token.trim();
+        if rt.is_empty() {
+            return Err(FiraError::new(
+                ErrorCode::Auth,
+                "Trakt refresh_token must not be empty",
+            ));
+        }
+        let secret = self.client_secret.as_deref().ok_or_else(|| {
+            FiraError::new(
+                ErrorCode::Auth,
+                "Trakt client_secret is required to refresh access token",
+            )
+        })?;
+        self.check_circuit()?;
+        let url = format!("{}/oauth/token", self.api_base);
+        let resp = self
+            .client
+            .post(&url)
+            .header("trakt-api-version", "2")
+            .header("trakt-api-key", &self.client_id)
+            .json(&json!({
+                "refresh_token": rt,
+                "client_id": self.client_id,
+                "client_secret": secret,
+                "redirect_uri": "urn:ietf:wg:oauth:2.0:oob",
+                "grant_type": "refresh_token",
+            }))
+            .send()
+            .await
+            .map_err(|e| self.record_network_err("Trakt token refresh", e))?;
+        let status = resp.status();
+        if !status.is_success() {
+            return Err(self.map_http_status(status, "Trakt token refresh"));
+        }
+        let token: TraktTokenResponse = resp.json().await.map_err(|e| {
+            FiraError::new(ErrorCode::Decode, format!("Trakt refresh token JSON: {e}"))
+        })?;
+        self.breaker.record_success();
+        Ok(token)
+    }
+
+    /// Clone this client with an updated OAuth2 bearer access token.
+    pub fn with_access_token(&self, access_token: impl Into<String>) -> Self {
+        let mut next = self.clone();
+        next.access_token = clean_opt(Some(access_token.into()));
+        next
+    }
+
     fn require_token(&self) -> Result<&str> {
         self.access_token.as_deref().ok_or_else(|| {
             FiraError::new(

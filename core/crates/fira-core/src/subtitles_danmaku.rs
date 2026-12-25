@@ -870,7 +870,10 @@ impl FiraCore {
         if !matches!(source.config.kind, SourceKind::Jellyfin | SourceKind::Emby) {
             return Ok(Vec::new());
         }
-        let base_url = crate::media_server::server_base_url(&source.config)?;
+        let base_url = crate::media_server::server_base_url_for_network(
+            &source.config,
+            self.is_network_away(),
+        )?;
         let token = self
             .resolve_password(&source.config, None)
             .filter(|t| !t.trim().is_empty())

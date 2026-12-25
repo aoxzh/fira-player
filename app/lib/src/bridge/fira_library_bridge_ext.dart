@@ -275,6 +275,108 @@ class FiraTraktDevicePoll {
       FiraTraktDevicePoll(status: dto.status, authorized: dto.authorized);
 }
 
+/// Result of benchmarking throughput on a network share or media server source.
+@immutable
+class FiraSourceSpeedTest {
+  const FiraSourceSpeedTest({
+    required this.sourceId,
+    required this.testedPath,
+    required this.bytesRead,
+    required this.latencyMs,
+    required this.elapsedMs,
+    required this.mbps,
+    required this.mbPerSec,
+  });
+
+  final int sourceId;
+  final String testedPath;
+  final int bytesRead;
+  final int latencyMs;
+  final int elapsedMs;
+  final double mbps;
+  final double mbPerSec;
+
+  factory FiraSourceSpeedTest.fromDto(rust_api.SourceSpeedTestDto dto) =>
+      FiraSourceSpeedTest(
+        sourceId: dto.sourceId,
+        testedPath: dto.testedPath,
+        bytesRead: dto.bytesRead.toInt(),
+        latencyMs: dto.latencyMs.toInt(),
+        elapsedMs: dto.elapsedMs.toInt(),
+        mbps: dto.mbps,
+        mbPerSec: dto.mbPerSec,
+      );
+}
+
+/// Summary returned by Trakt 2-way watched history sync.
+@immutable
+class FiraTraktSyncReport {
+  const FiraTraktSyncReport({
+    required this.pulled,
+    required this.matched,
+    required this.updated,
+  });
+
+  final int pulled;
+  final int matched;
+  final int updated;
+
+  factory FiraTraktSyncReport.fromDto(rust_api.TraktSyncReportDto dto) =>
+      FiraTraktSyncReport(
+        pulled: dto.pulled,
+        matched: dto.matched,
+        updated: dto.updated,
+      );
+}
+
+/// Manual metadata & external ID override payload for editing a library item.
+@immutable
+class FiraManualMetadataOverride {
+  const FiraManualMetadataOverride({
+    this.title,
+    this.originalTitle,
+    this.year,
+    this.overview,
+    this.rating,
+    this.tmdbId,
+    this.clearTmdbId = false,
+    this.bangumiId,
+    this.clearBangumiId = false,
+    this.imdbId,
+    this.clearImdbId = false,
+    this.overlayJson,
+  });
+
+  final String? title;
+  final String? originalTitle;
+  final int? year;
+  final String? overview;
+  final double? rating;
+  final int? tmdbId;
+  final bool clearTmdbId;
+  final int? bangumiId;
+  final bool clearBangumiId;
+  final String? imdbId;
+  final bool clearImdbId;
+  final String? overlayJson;
+
+  rust_api.ManualMetadataOverrideDto toDto() =>
+      rust_api.ManualMetadataOverrideDto(
+        title: title,
+        originalTitle: originalTitle,
+        year: year,
+        overview: overview,
+        rating: rating,
+        tmdbId: tmdbId,
+        clearTmdbId: clearTmdbId,
+        bangumiId: bangumiId,
+        clearBangumiId: clearBangumiId,
+        imdbId: imdbId,
+        clearImdbId: clearImdbId,
+        overlayJson: overlayJson,
+      );
+}
+
 /// Optional hooks that pure-Dart test fakes extending `FiraCoreService` can mix
 /// in to intercept statically-dispatched [FiraLibraryBridgeExt] calls.
 mixin FiraLibraryBridgeHooks {
@@ -314,6 +416,25 @@ mixin FiraLibraryBridgeHooks {
   }) => null;
   Future<List<FiraPluginInfo>>? onListPluginsForChannel(String channel) => null;
   Future<String>? onBuiltinPublicDomainRuleJson() => null;
+  Future<void>? onSetItemWatched(int itemId, {required bool watched}) => null;
+  Future<int>? onSetSeasonWatched(
+    int seriesId, {
+    required int seasonNumber,
+    required bool watched,
+  }) => null;
+  Future<FiraOfflineDownload>? onOfflinePause(int itemId) => null;
+  Future<FiraOfflineDownload>? onOfflineResume(int itemId) => null;
+  Future<FiraSourceSpeedTest>? onBenchmarkSourceSpeed(
+    int sourceId, {
+    int? sampleBytes,
+  }) => null;
+  Future<FiraTraktSyncReport>? onTraktSyncWatchedHistory({int? limit}) => null;
+  Future<void>? onApplyManualMetadataOverride(
+    int itemId,
+    FiraManualMetadataOverride overrideData,
+  ) => null;
+  Future<void>? onSetSourceScanMode(int sourceId, String scanMode) => null;
+  Future<String>? onGetSourceScanMode(int sourceId) => null;
 }
 
 String? _normalizeOptionalSecret(String? raw) {
@@ -613,6 +734,114 @@ extension FiraLibraryBridgeExt on FiraCoreService {
     if (hooked != null) return hooked;
     await _ensureRustBridge();
     return rust_api.builtinPublicDomainRuleJson();
+  }
+
+  // ---------------------------------------------------------------------------
+  // v0.2.6: Explicit Watched Toggle, Offline Pause/Resume, Speed Test,
+  // Trakt 2-Way Sync, Manual Metadata Override & Source Scan Mode
+  // ---------------------------------------------------------------------------
+
+  /// Explicitly marks a movie, episode, or series watched or unwatched.
+  Future<void> setItemWatched(int itemId, {required bool watched}) async {
+    final hooked = _hooks?.onSetItemWatched(itemId, watched: watched);
+    if (hooked != null) return hooked;
+    await _ensureRustBridge();
+    await rust_api.setItemWatched(itemId: itemId, watched: watched);
+  }
+
+  /// Explicitly marks all episodes of a season watched or unwatched, returning updated count.
+  Future<int> setSeasonWatched(
+    int seriesId, {
+    required int seasonNumber,
+    required bool watched,
+  }) async {
+    final hooked = _hooks?.onSetSeasonWatched(
+      seriesId,
+      seasonNumber: seasonNumber,
+      watched: watched,
+    );
+    if (hooked != null) return hooked;
+    await _ensureRustBridge();
+    return rust_api.setSeasonWatched(
+      seriesId: seriesId,
+      seasonNumber: seasonNumber,
+      watched: watched,
+    );
+  }
+
+  /// Pauses an active offline download while preserving its `.part` file.
+  Future<FiraOfflineDownload> offlinePause(int itemId) async {
+    final hooked = _hooks?.onOfflinePause(itemId);
+    if (hooked != null) return hooked;
+    await _ensureRustBridge();
+    final dto = await rust_api.offlinePause(itemId: itemId);
+    return FiraOfflineDownload.fromDto(dto);
+  }
+
+  /// Resumes a paused/failed offline download from its `.part` file (enforces Wi-Fi-only).
+  Future<FiraOfflineDownload> offlineResume(int itemId) async {
+    final hooked = _hooks?.onOfflineResume(itemId);
+    if (hooked != null) return hooked;
+    await _ensureRustBridge();
+    final dto = await rust_api.offlineResume(itemId: itemId);
+    return FiraOfflineDownload.fromDto(dto);
+  }
+
+  /// Runs a sequential read throughput benchmark on a configured source.
+  Future<FiraSourceSpeedTest> benchmarkSourceSpeed(
+    int sourceId, {
+    int? sampleBytes,
+  }) async {
+    final hooked = _hooks?.onBenchmarkSourceSpeed(
+      sourceId,
+      sampleBytes: sampleBytes,
+    );
+    if (hooked != null) return hooked;
+    await _ensureRustBridge();
+    final dto = await rust_api.benchmarkSourceSpeed(
+      sourceId: sourceId,
+      sampleBytes: sampleBytes == null ? null : BigInt.from(sampleBytes),
+    );
+    return FiraSourceSpeedTest.fromDto(dto);
+  }
+
+  /// Pulls Trakt watched history (auto-refreshing expired/401 tokens) and reconciles into SQLite.
+  Future<FiraTraktSyncReport> traktSyncWatchedHistory({int? limit}) async {
+    final hooked = _hooks?.onTraktSyncWatchedHistory(limit: limit);
+    if (hooked != null) return hooked;
+    await _ensureRustBridge();
+    final dto = await rust_api.traktSyncWatchedHistory(limit: limit);
+    return FiraTraktSyncReport.fromDto(dto);
+  }
+
+  /// Applies manual metadata edits and external ID overrides to a library item.
+  Future<void> applyManualMetadataOverride(
+    int itemId,
+    FiraManualMetadataOverride overrideData,
+  ) async {
+    final hooked = _hooks?.onApplyManualMetadataOverride(itemId, overrideData);
+    if (hooked != null) return hooked;
+    await _ensureRustBridge();
+    await rust_api.applyManualMetadataOverride(
+      itemId: itemId,
+      overrideData: overrideData.toDto(),
+    );
+  }
+
+  /// Updates the scan mode (`"all"` | `"selected"` | `"on_demand"`) for a source.
+  Future<void> setSourceScanMode(int sourceId, String scanMode) async {
+    final hooked = _hooks?.onSetSourceScanMode(sourceId, scanMode);
+    if (hooked != null) return hooked;
+    await _ensureRustBridge();
+    await rust_api.setSourceScanMode(sourceId: sourceId, scanMode: scanMode);
+  }
+
+  /// Reads the scan mode (`"all"` | `"selected"` | `"on_demand"`) for a source.
+  Future<String> getSourceScanMode(int sourceId) async {
+    final hooked = _hooks?.onGetSourceScanMode(sourceId);
+    if (hooked != null) return hooked;
+    await _ensureRustBridge();
+    return rust_api.getSourceScanMode(sourceId: sourceId);
   }
 }
 

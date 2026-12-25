@@ -91,6 +91,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   LibraryFilterDto dco_decode_box_autoadd_library_filter_dto(dynamic raw);
 
   @protected
+  ManualMetadataOverrideDto dco_decode_box_autoadd_manual_metadata_override_dto(
+    dynamic raw,
+  );
+
+  @protected
   MediaVersionDto dco_decode_box_autoadd_media_version_dto(dynamic raw);
 
   @protected
@@ -412,6 +417,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   LocalMediaFolderDto dco_decode_local_media_folder_dto(dynamic raw);
 
   @protected
+  ManualMetadataOverrideDto dco_decode_manual_metadata_override_dto(
+    dynamic raw,
+  );
+
+  @protected
   MediaDetailDto dco_decode_media_detail_dto(dynamic raw);
 
   @protected
@@ -559,6 +569,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   SourceShareDto dco_decode_source_share_dto(dynamic raw);
 
   @protected
+  SourceSpeedTestDto dco_decode_source_speed_test_dto(dynamic raw);
+
+  @protected
   SyncConfigDto dco_decode_sync_config_dto(dynamic raw);
 
   @protected
@@ -569,6 +582,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   TraktDevicePollDto dco_decode_trakt_device_poll_dto(dynamic raw);
+
+  @protected
+  TraktSyncReportDto dco_decode_trakt_sync_report_dto(dynamic raw);
 
   @protected
   TrickplayFrameDto dco_decode_trickplay_frame_dto(dynamic raw);
@@ -675,6 +691,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   LibraryFilterDto sse_decode_box_autoadd_library_filter_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  ManualMetadataOverrideDto sse_decode_box_autoadd_manual_metadata_override_dto(
     SseDeserializer deserializer,
   );
 
@@ -1118,6 +1139,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  ManualMetadataOverrideDto sse_decode_manual_metadata_override_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   MediaDetailDto sse_decode_media_detail_dto(SseDeserializer deserializer);
 
   @protected
@@ -1293,6 +1319,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   SourceShareDto sse_decode_source_share_dto(SseDeserializer deserializer);
 
   @protected
+  SourceSpeedTestDto sse_decode_source_speed_test_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   SyncConfigDto sse_decode_sync_config_dto(SseDeserializer deserializer);
 
   @protected
@@ -1305,6 +1336,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   TraktDevicePollDto sse_decode_trakt_device_poll_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  TraktSyncReportDto sse_decode_trakt_sync_report_dto(
     SseDeserializer deserializer,
   );
 
@@ -1433,6 +1469,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_box_autoadd_library_filter_dto(
     LibraryFilterDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_manual_metadata_override_dto(
+    ManualMetadataOverrideDto self,
     SseSerializer serializer,
   );
 
@@ -1995,6 +2037,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_manual_metadata_override_dto(
+    ManualMetadataOverrideDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_media_detail_dto(
     MediaDetailDto self,
     SseSerializer serializer,
@@ -2226,6 +2274,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_source_speed_test_dto(
+    SourceSpeedTestDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_sync_config_dto(SyncConfigDto self, SseSerializer serializer);
 
   @protected
@@ -2240,6 +2294,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_trakt_device_poll_dto(
     TraktDevicePollDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_trakt_sync_report_dto(
+    TraktSyncReportDto self,
     SseSerializer serializer,
   );
 

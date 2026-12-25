@@ -489,6 +489,90 @@ impl EnrichService {
         &self.inner.imdb
     }
 
+    /// 按显式指定的外部提供方与 ID（`tmdb` / `bangumi` / `imdb`）直接精确拉取元数据（用于 Fix Match）。
+    pub async fn lookup_by_provider_id(
+        &self,
+        kind: MediaKind,
+        provider: &str,
+        provider_id: &str,
+    ) -> Result<Option<EnrichMatch>> {
+        let _permit = self
+            .inner
+            .semaphore
+            .acquire()
+            .await
+            .map_err(|_| FiraError::internal("enrich concurrency semaphore closed"))?;
+
+        let prov = provider.trim().to_ascii_lowercase();
+        let pid = provider_id.trim();
+        if pid.is_empty() {
+            return Ok(None);
+        }
+
+        match prov.as_str() {
+            "tmdb" => {
+                let id = pid.parse::<i64>().map_err(|_| {
+                    FiraError::invalid(format!("invalid TMDB ID '{pid}': expected numeric ID"))
+                })?;
+                if !self.inner.tmdb.is_configured() {
+                    return Err(FiraError::new(
+                        ErrorCode::Auth,
+                        "TMDB API key is not configured",
+                    ));
+                }
+                self.inner.tmdb.fetch_by_id(kind, id).await
+            }
+            "bangumi" | "bgm" => {
+                let id = pid.parse::<i64>().map_err(|_| {
+                    FiraError::invalid(format!("invalid Bangumi ID '{pid}': expected numeric ID"))
+                })?;
+                self.inner.bangumi.fetch_subject(id).await
+            }
+            "imdb" => {
+                let normalized = if pid.to_ascii_lowercase().starts_with("tt") {
+                    pid.to_ascii_lowercase()
+                } else {
+                    return Err(FiraError::invalid(format!(
+                        "invalid IMDb ID '{pid}': expected tt... format"
+                    )));
+                };
+                if self.inner.tmdb.is_configured() {
+                    if let Ok(Some(found)) =
+                        self.inner.tmdb.find_by_imdb_id(kind, &normalized).await
+                    {
+                        return Ok(Some(found));
+                    }
+                }
+                if self.inner.imdb.is_enabled() {
+                    let hits = self.inner.imdb.search(kind, &normalized).await?;
+                    if let Some(exact) = hits
+                        .into_iter()
+                        .find(|m| m.provider_id.eq_ignore_ascii_case(&normalized))
+                    {
+                        return Ok(Some(exact));
+                    }
+                    // Try opposite kind in case IMDb qid differs (e.g. tvMiniSeries / tvMovie)
+                    let alt_kind = if matches!(kind, MediaKind::Series) {
+                        MediaKind::Movie
+                    } else {
+                        MediaKind::Series
+                    };
+                    let alt_hits = self.inner.imdb.search(alt_kind, &normalized).await?;
+                    if let Some(exact) = alt_hits
+                        .into_iter()
+                        .find(|m| m.provider_id.eq_ignore_ascii_case(&normalized))
+                    {
+                        return Ok(Some(exact));
+                    }
+                }
+                Ok(None)
+            }
+            other => Err(FiraError::invalid(format!(
+                "unsupported manual match provider '{other}' (expected tmdb|imdb|bangumi)"
+            ))),
+        }
+    }
+
     /// 对单个影视条目执行多提供方并发刮削、置信度决策与跨提供方字段补全。
     pub async fn enrich_one(&self, query: &EnrichQuery) -> Result<EnrichOutcome> {
         let _permit = self

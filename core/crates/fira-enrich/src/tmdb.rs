@@ -194,71 +194,214 @@ impl TmdbClient {
 
         let mut out = Vec::with_capacity(payload.results.len());
         for item in payload.results {
-            let title = if is_tv {
-                item.name.or(item.title)
-            } else {
-                item.title.or(item.name)
-            };
-            let Some(title) = title
-                .map(|s| s.trim().to_string())
-                .filter(|s| !s.is_empty())
-            else {
-                continue;
-            };
-
-            let original_title = if is_tv {
-                item.original_name.or(item.original_title)
-            } else {
-                item.original_title.or(item.original_name)
+            if let Some(m) = self.item_to_match(item, is_tv) {
+                out.push(m);
             }
+        }
+        Ok(out)
+    }
+
+    /// 按 TMDB 数字 ID 直接获取单部电影或剧集元数据（用于 Fix Match 手动绑定）。
+    pub async fn fetch_by_id(&self, kind: MediaKind, tmdb_id: i64) -> Result<Option<EnrichMatch>> {
+        let Some(key) = self.api_key.as_deref() else {
+            return Err(FiraError::new(
+                ErrorCode::Auth,
+                "TMDB API key is not configured",
+            ));
+        };
+        if tmdb_id <= 0 {
+            return Ok(None);
+        }
+        let is_tv = matches!(
+            kind,
+            MediaKind::Series | MediaKind::Season | MediaKind::Episode
+        );
+        let endpoint = if is_tv {
+            format!("/tv/{tmdb_id}")
+        } else {
+            format!("/movie/{tmdb_id}")
+        };
+        let mut url = url::Url::parse(&format!("{}{}", self.api_base, endpoint))
+            .map_err(|e| FiraError::invalid(format!("invalid TMDB detail URL: {e}")))?;
+        {
+            let mut pairs = url.query_pairs_mut();
+            pairs.append_pair("language", "zh-CN");
+            if !is_bearer_token(key) {
+                pairs.append_pair("api_key", key);
+            }
+        }
+        let mut req = self.client.get(url);
+        if is_bearer_token(key) {
+            req = req.bearer_auth(key);
+        }
+        let resp = req.send().await.map_err(|e| {
+            FiraError::new(
+                ErrorCode::Network,
+                format!("TMDB detail request failed: {}", e.without_url()),
+            )
+        })?;
+        let status = resp.status();
+        if status.as_u16() == 404 {
+            return Ok(None);
+        }
+        if !status.is_success() {
+            let code = match status.as_u16() {
+                401 | 403 => ErrorCode::Auth,
+                429 | 503 => ErrorCode::RateLimited,
+                500..=599 => ErrorCode::Network,
+                _ => ErrorCode::Internal,
+            };
+            return Err(FiraError::new(
+                code,
+                format!("TMDB detail failed with HTTP {}", status.as_u16()),
+            ));
+        }
+        let item: TmdbResultItem = resp.json().await.map_err(|e| {
+            FiraError::new(
+                ErrorCode::Decode,
+                format!("failed to parse TMDB detail response: {}", e.without_url()),
+            )
+        })?;
+        Ok(self.item_to_match(item, is_tv))
+    }
+
+    /// 通过 TMDB `/find/{imdb_id}?external_source=imdb_id` 按 IMDb ID 反查元数据。
+    pub async fn find_by_imdb_id(
+        &self,
+        kind: MediaKind,
+        imdb_id: &str,
+    ) -> Result<Option<EnrichMatch>> {
+        let Some(key) = self.api_key.as_deref() else {
+            return Ok(None);
+        };
+        let cleaned = imdb_id.trim();
+        if cleaned.is_empty() {
+            return Ok(None);
+        }
+        let is_tv = matches!(
+            kind,
+            MediaKind::Series | MediaKind::Season | MediaKind::Episode
+        );
+        let mut url = url::Url::parse(&format!("{}/find/{cleaned}", self.api_base))
+            .map_err(|e| FiraError::invalid(format!("invalid TMDB find URL: {e}")))?;
+        {
+            let mut pairs = url.query_pairs_mut();
+            pairs.append_pair("external_source", "imdb_id");
+            pairs.append_pair("language", "zh-CN");
+            if !is_bearer_token(key) {
+                pairs.append_pair("api_key", key);
+            }
+        }
+        let mut req = self.client.get(url);
+        if is_bearer_token(key) {
+            req = req.bearer_auth(key);
+        }
+        let resp = req.send().await.map_err(|e| {
+            FiraError::new(
+                ErrorCode::Network,
+                format!("TMDB find request failed: {}", e.without_url()),
+            )
+        })?;
+        let status = resp.status();
+        if status.as_u16() == 404 {
+            return Ok(None);
+        }
+        if !status.is_success() {
+            let code = match status.as_u16() {
+                401 | 403 => ErrorCode::Auth,
+                429 | 503 => ErrorCode::RateLimited,
+                500..=599 => ErrorCode::Network,
+                _ => ErrorCode::Internal,
+            };
+            return Err(FiraError::new(
+                code,
+                format!("TMDB find failed with HTTP {}", status.as_u16()),
+            ));
+        }
+        let payload: TmdbFindResponse = resp.json().await.map_err(|e| {
+            FiraError::new(
+                ErrorCode::Decode,
+                format!("failed to parse TMDB find response: {}", e.without_url()),
+            )
+        })?;
+        if is_tv {
+            if let Some(item) = payload.tv_results.into_iter().next() {
+                return Ok(self.item_to_match(item, true));
+            }
+            if let Some(item) = payload.movie_results.into_iter().next() {
+                return Ok(self.item_to_match(item, false));
+            }
+        } else {
+            if let Some(item) = payload.movie_results.into_iter().next() {
+                return Ok(self.item_to_match(item, false));
+            }
+            if let Some(item) = payload.tv_results.into_iter().next() {
+                return Ok(self.item_to_match(item, true));
+            }
+        }
+        Ok(None)
+    }
+
+    fn item_to_match(&self, item: TmdbResultItem, is_tv: bool) -> Option<EnrichMatch> {
+        let title = if is_tv {
+            item.name.or(item.title)
+        } else {
+            item.title.or(item.name)
+        };
+        let title = title
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())?;
+
+        let original_title = if is_tv {
+            item.original_name.or(item.original_title)
+        } else {
+            item.original_title.or(item.original_name)
+        }
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+
+        let date_str = if is_tv {
+            item.first_air_date.or(item.release_date)
+        } else {
+            item.release_date.or(item.first_air_date)
+        };
+        let parsed_year = date_str.as_deref().and_then(parse_year_prefix);
+
+        let overview = item
+            .overview
             .map(|s| s.trim().to_string())
             .filter(|s| !s.is_empty());
 
-            let date_str = if is_tv {
-                item.first_air_date.or(item.release_date)
-            } else {
-                item.release_date.or(item.first_air_date)
-            };
-            let parsed_year = date_str.as_deref().and_then(parse_year_prefix);
+        let rating = item
+            .vote_average
+            .filter(|v| v.is_finite() && *v > 0.0)
+            .map(|v| (v as f32).clamp(0.0, 10.0));
 
-            let overview = item
-                .overview
-                .map(|s| s.trim().to_string())
-                .filter(|s| !s.is_empty());
+        let poster_url = item
+            .poster_path
+            .as_deref()
+            .map(str::trim)
+            .filter(|p| !p.is_empty())
+            .map(|p| format!("{}/w500{}", self.image_base, ensure_leading_slash(p)));
 
-            let rating = item
-                .vote_average
-                .filter(|v| v.is_finite() && *v > 0.0)
-                .map(|v| (v as f32).clamp(0.0, 10.0));
+        let backdrop_url = item
+            .backdrop_path
+            .as_deref()
+            .map(str::trim)
+            .filter(|p| !p.is_empty())
+            .map(|p| format!("{}/w1280{}", self.image_base, ensure_leading_slash(p)));
 
-            let poster_url = item
-                .poster_path
-                .as_deref()
-                .map(str::trim)
-                .filter(|p| !p.is_empty())
-                .map(|p| format!("{}/w500{}", self.image_base, ensure_leading_slash(p)));
-
-            let backdrop_url = item
-                .backdrop_path
-                .as_deref()
-                .map(str::trim)
-                .filter(|p| !p.is_empty())
-                .map(|p| format!("{}/w1280{}", self.image_base, ensure_leading_slash(p)));
-
-            out.push(EnrichMatch {
-                provider: "tmdb".to_string(),
-                provider_id: item.id.to_string(),
-                title,
-                original_title,
-                year: parsed_year,
-                overview,
-                rating,
-                poster_url,
-                backdrop_url,
-            });
-        }
-
-        Ok(out)
+        Some(EnrichMatch {
+            provider: "tmdb".to_string(),
+            provider_id: item.id.to_string(),
+            title,
+            original_title,
+            year: parsed_year,
+            overview,
+            rating,
+            poster_url,
+            backdrop_url,
+        })
     }
 
     /// 拉取指定 TMDB 剧集某一季的全部单集元数据（中文标题、分集剧情简介、剧照与评分）。
@@ -432,6 +575,14 @@ struct TmdbEpisodeItem {
 struct TmdbSearchResponse {
     #[serde(default)]
     results: Vec<TmdbResultItem>,
+}
+
+#[derive(Debug, Deserialize)]
+struct TmdbFindResponse {
+    #[serde(default)]
+    movie_results: Vec<TmdbResultItem>,
+    #[serde(default)]
+    tv_results: Vec<TmdbResultItem>,
 }
 
 #[derive(Debug, Deserialize)]

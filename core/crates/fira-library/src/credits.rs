@@ -883,9 +883,7 @@ impl Library {
             match filter.watched_state {
                 WatchedStateFilter::All => {}
                 WatchedStateFilter::Unwatched => {
-                    sql.push_str(
-                        " AND COALESCE(wp.is_watched, 0) = 0 AND COALESCE(wp.position_ms, 0) = 0",
-                    );
+                    sql.push_str(" AND COALESCE(wp.is_watched, 0) = 0");
                 }
                 WatchedStateFilter::InProgress => {
                     sql.push_str(
@@ -1248,6 +1246,7 @@ mod tests {
         assert_eq!(watched.len(), 1);
         assert_eq!(watched[0].id, interstellar);
 
+        // Hide Watched (Unwatched) hides is_watched = 1 while keeping InProgress visible
         let unwatched = lib
             .list_items_filtered(LibraryFilter {
                 watched_state: WatchedStateFilter::Unwatched,
@@ -1255,8 +1254,11 @@ mod tests {
             })
             .await
             .expect("unwatched");
-        assert_eq!(unwatched.len(), 1);
-        assert_eq!(unwatched[0].id, frieren);
+        assert_eq!(unwatched.len(), 2);
+        let unwatched_ids: Vec<MediaItemId> = unwatched.iter().map(|i| i.id).collect();
+        assert!(unwatched_ids.contains(&frieren));
+        assert!(unwatched_ids.contains(&inception));
+        assert!(!unwatched_ids.contains(&interstellar));
 
         let _ = std::fs::remove_file(&db_path);
     }

@@ -16,10 +16,16 @@ use fira_enrich::{
     ScrobbleOutcome, ScrobblerProvider, SimklClient, TraktClient, TraktDeviceCode,
     TraktDevicePollResult, WatchedHistoryEntry,
 };
-use fira_types::{ErrorCode, FiraError, MediaItemId, MediaKind, Result};
+use fira_library::TraktWatchedSyncInput;
+use fira_types::{
+    now_ms, CoreEvent, ErrorCode, FiraError, LibraryScope, MediaItemId, MediaKind, Result,
+};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+
+/// Trakt OAuth2 Token 过期时间（Unix 秒）在本地设置表中的键名（非敏感）。
+pub const SETTING_TRAKT_TOKEN_EXPIRES_AT: &str = "sync.trakt_token_expires_at";
 
 /// Trakt OAuth2 Client ID 在系统钥匙串中的引用键名。
 pub const CRED_TRAKT_CLIENT_ID: &str = "scrobbler.trakt_client_id";
@@ -107,6 +113,17 @@ pub struct ScrobbleProviderReport {
     pub outcome: Option<ScrobbleOutcome>,
     /// 失败时的错误说明（不包含任何敏感令牌）。
     pub error: Option<String>,
+}
+
+/// Trakt 双向已看历史拉取归并统计。
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TraktSyncReport {
+    /// 从 Trakt 拉取的观影历史记录总数。
+    pub pulled: u32,
+    /// 命中本地片库条目的数量（按 TMDB / IMDb ID 匹配）。
+    pub matched: u32,
+    /// 本次新标记为已看（状态发生变化）的条目数。
+    pub updated: u32,
 }
 
 impl FiraCore {
@@ -309,12 +326,71 @@ impl FiraCore {
     ) -> Result<TraktDevicePollResult> {
         let res = client.poll_device_token(device_code).await?;
         if let TraktDevicePollResult::Authorized(ref token) = res {
-            self.write_scrobbler_secret(CRED_TRAKT_ACCESS_TOKEN, Some(&token.access_token))?;
-            if !token.refresh_token.trim().is_empty() {
-                self.write_scrobbler_secret(CRED_TRAKT_REFRESH_TOKEN, Some(&token.refresh_token))?;
-            }
+            self.persist_trakt_token(token).await?;
         }
         Ok(res)
+    }
+
+    async fn persist_trakt_token(&self, token: &fira_enrich::TraktTokenResponse) -> Result<()> {
+        self.write_scrobbler_secret(CRED_TRAKT_ACCESS_TOKEN, Some(&token.access_token))?;
+        if !token.refresh_token.trim().is_empty() {
+            self.write_scrobbler_secret(CRED_TRAKT_REFRESH_TOKEN, Some(&token.refresh_token))?;
+        }
+        if token.expires_in > 0 {
+            let issued = if token.created_at > 0 {
+                token.created_at
+            } else {
+                (now_ms() / 1000).max(0) as u64
+            };
+            let expires_at = issued.saturating_add(token.expires_in);
+            let _ = self
+                .library
+                .set_setting(
+                    SETTING_TRAKT_TOKEN_EXPIRES_AT.to_string(),
+                    expires_at.to_string(),
+                )
+                .await;
+        }
+        Ok(())
+    }
+
+    /// 检查并在过期前（或强制刷新时）使用 `refresh_token` 轮换 Trakt OAuth2 令牌。
+    ///
+    /// 返回 `Ok(true)` 表示已成功轮换新令牌，`Ok(false)` 表示当前令牌仍在有效期内无需刷新。
+    pub async fn trakt_refresh_token_if_needed(&self, force: bool) -> Result<bool> {
+        let client = self.build_trakt_client()?;
+        self.trakt_refresh_token_if_needed_with_client(&client, force)
+            .await
+    }
+
+    /// 使用自定义 [`TraktClient`] 执行令牌轮换（便于离线单测）。
+    pub async fn trakt_refresh_token_if_needed_with_client(
+        &self,
+        client: &TraktClient,
+        force: bool,
+    ) -> Result<bool> {
+        if !force {
+            let now_secs = (now_ms() / 1000).max(0) as u64;
+            let expires_at = self
+                .library
+                .get_setting(SETTING_TRAKT_TOKEN_EXPIRES_AT.to_string())
+                .await
+                .ok()
+                .flatten()
+                .and_then(|v| v.trim().parse::<u64>().ok());
+            // 未记录过期时间或距离过期超过 5 分钟时暂不主动刷新
+            if expires_at.is_none_or(|exp| now_secs.saturating_add(300) < exp) {
+                return Ok(false);
+            }
+        }
+        let refresh_token = self
+            .read_scrobbler_secret(CRED_TRAKT_REFRESH_TOKEN)
+            .ok_or_else(|| {
+                FiraError::new(ErrorCode::Auth, "Trakt refresh_token is not configured")
+            })?;
+        let rotated = client.refresh_access_token(&refresh_token).await?;
+        self.persist_trakt_token(&rotated).await?;
+        Ok(true)
     }
 
     /// 将指定影视条目的播放状态（`Start` / `Pause` / `Stop`）同步到所有已启用的 Scrobbler 平台。
@@ -331,8 +407,73 @@ impl FiraCore {
         let mut reports = Vec::new();
 
         if cfg.trakt_enabled {
+            let _ = self.trakt_refresh_token_if_needed(false).await;
             match self.build_trakt_client() {
-                Ok(c) => providers.push(Arc::new(c)),
+                Ok(c) => {
+                    let media = self.build_scrobble_media_ids(item_id).await?;
+                    let clamped = if progress_percent.is_finite() {
+                        progress_percent.clamp(0.0, 100.0)
+                    } else {
+                        0.0
+                    };
+                    let threshold = sanitize_threshold(cfg.auto_scrobble_threshold_percent);
+                    let eff_progress = if action == ScrobbleAction::Stop && clamped < threshold {
+                        clamped.min(79.0)
+                    } else {
+                        clamped
+                    };
+                    match c.scrobble(action, &media, eff_progress).await {
+                        Ok(outcome) => reports.push(ScrobbleProviderReport {
+                            provider: "trakt".to_string(),
+                            outcome: Some(outcome),
+                            error: None,
+                        }),
+                        Err(err) if err.code == ErrorCode::Auth => {
+                            // 401 令牌过期时自动尝试一次 refresh_token 轮换并重试
+                            if self
+                                .trakt_refresh_token_if_needed(true)
+                                .await
+                                .unwrap_or(false)
+                            {
+                                match self.build_trakt_client() {
+                                    Ok(refreshed) => {
+                                        match refreshed.scrobble(action, &media, eff_progress).await
+                                        {
+                                            Ok(outcome) => reports.push(ScrobbleProviderReport {
+                                                provider: "trakt".to_string(),
+                                                outcome: Some(outcome),
+                                                error: None,
+                                            }),
+                                            Err(retry_err) => {
+                                                reports.push(ScrobbleProviderReport {
+                                                    provider: "trakt".to_string(),
+                                                    outcome: None,
+                                                    error: Some(retry_err.message),
+                                                })
+                                            }
+                                        }
+                                    }
+                                    Err(e) => reports.push(ScrobbleProviderReport {
+                                        provider: "trakt".to_string(),
+                                        outcome: None,
+                                        error: Some(e.message),
+                                    }),
+                                }
+                            } else {
+                                reports.push(ScrobbleProviderReport {
+                                    provider: "trakt".to_string(),
+                                    outcome: None,
+                                    error: Some(err.message),
+                                });
+                            }
+                        }
+                        Err(err) => reports.push(ScrobbleProviderReport {
+                            provider: "trakt".to_string(),
+                            outcome: None,
+                            error: Some(err.message),
+                        }),
+                    }
+                }
                 Err(e) => reports.push(ScrobbleProviderReport {
                     provider: "trakt".to_string(),
                     outcome: None,
@@ -439,20 +580,80 @@ impl FiraCore {
         client.fetch_watching_anime(username).await
     }
 
-    /// 拉取当前 Trakt 账号的最近观影历史记录。
+    /// 拉取当前 Trakt 账号的最近观影历史记录（自动处理过期或 401 令牌轮换）。
     pub async fn trakt_pull_watched_history(&self, limit: u32) -> Result<Vec<WatchedHistoryEntry>> {
+        let _ = self.trakt_refresh_token_if_needed(false).await;
         let client = self.build_trakt_client()?;
         self.trakt_pull_watched_history_with_client(&client, limit)
             .await
     }
 
-    /// 使用自定义 [`TraktClient`] 拉取观影历史。
+    /// 使用自定义 [`TraktClient`] 拉取观影历史（收到 401 时自动使用 `refresh_token` 轮换并重试一次）。
     pub async fn trakt_pull_watched_history_with_client(
         &self,
         client: &TraktClient,
         limit: u32,
     ) -> Result<Vec<WatchedHistoryEntry>> {
-        client.pull_watched_history(limit).await
+        match client.pull_watched_history(limit).await {
+            Ok(entries) => Ok(entries),
+            Err(err) if err.code == ErrorCode::Auth => {
+                if self
+                    .trakt_refresh_token_if_needed_with_client(client, true)
+                    .await
+                    .unwrap_or(false)
+                {
+                    if let Some(new_token) = self.read_scrobbler_secret(CRED_TRAKT_ACCESS_TOKEN) {
+                        let refreshed = client.with_access_token(new_token);
+                        return refreshed.pull_watched_history(limit).await;
+                    }
+                }
+                Err(err)
+            }
+            Err(err) => Err(err),
+        }
+    }
+
+    /// 拉取 Trakt 观影历史并按 TMDB / IMDb ID 双向归并到本地 SQLite 资料库，返回同步统计。
+    pub async fn trakt_sync_watched_history(&self, limit: u32) -> Result<TraktSyncReport> {
+        let _ = self.trakt_refresh_token_if_needed(false).await;
+        let client = self.build_trakt_client()?;
+        self.trakt_sync_watched_history_with_client(&client, limit)
+            .await
+    }
+
+    /// 使用自定义 [`TraktClient`] 拉取并归并 Trakt 已看历史（便于离线单测）。
+    pub async fn trakt_sync_watched_history_with_client(
+        &self,
+        client: &TraktClient,
+        limit: u32,
+    ) -> Result<TraktSyncReport> {
+        let effective_limit = if limit == 0 { 100 } else { limit.clamp(1, 200) };
+        let entries = self
+            .trakt_pull_watched_history_with_client(client, effective_limit)
+            .await?;
+        let pulled = entries.len() as u32;
+        let inputs: Vec<TraktWatchedSyncInput> = entries
+            .into_iter()
+            .map(|e| TraktWatchedSyncInput {
+                tmdb_id: e.ids.tmdb_id.and_then(|v| i64::try_from(v).ok()),
+                imdb_id: e.ids.imdb_id,
+                season: e.ids.season,
+                episode: e.ids.episode,
+                watched_at_ms: crate::media_server::parse_iso8601_utc_ms(&e.watched_at),
+            })
+            .collect();
+
+        let (matched, updated) = self.library.reconcile_trakt_watched_history(inputs).await?;
+        if updated > 0 {
+            let _ = self.events.send(CoreEvent::LibraryChanged {
+                scope: LibraryScope::Catalog,
+            });
+        }
+        Ok(TraktSyncReport {
+            pulled,
+            matched,
+            updated,
+        })
     }
 
     async fn build_scrobble_media_ids(&self, item_id: MediaItemId) -> Result<ScrobbleMediaIds> {
@@ -866,6 +1067,150 @@ mod tests {
         assert!(!status.has_simkl_client_id);
         assert!(!status.has_simkl_access_token);
 
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn trakt_sync_watched_history_refreshes_401_token_and_reconciles_sqlite() {
+        let dir = temp_scrobbler_dir("trakt_2way");
+        let media_dir = dir.join("media");
+        std::fs::create_dir_all(&media_dir).unwrap();
+        std::fs::write(media_dir.join("Interstellar.2014.mkv"), b"movie").unwrap();
+
+        let keychain = Arc::new(MemoryKeychain::default());
+        let core = FiraCore::open(dir.join("data"), Some(keychain.clone()))
+            .await
+            .unwrap();
+        let sid = core
+            .add_source(SourceConfig {
+                id: None,
+                kind: SourceKind::Local,
+                name: "Movies".into(),
+                addresses: vec![media_dir.to_string_lossy().to_string()],
+                root_path: String::new(),
+                credential_ref: None,
+                options: BTreeMap::new(),
+                enabled: true,
+            })
+            .await
+            .unwrap();
+        core.scan_source(sid, false).await.unwrap();
+        let item_id = core
+            .library()
+            .list_media(Some(MediaKind::Movie), 10, 0)
+            .await
+            .unwrap()[0]
+            .id;
+
+        // Bind TMDB ID 157336 on local movie
+        core.set_manual_metadata_override(
+            item_id,
+            fira_library::ManualMetadataOverride {
+                tmdb_id: Some(Some(157336)),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+
+        // Seed expired access_token + valid refresh_token
+        keychain.set(CRED_TRAKT_CLIENT_ID, "cid").unwrap();
+        keychain.set(CRED_TRAKT_CLIENT_SECRET, "csec").unwrap();
+        keychain
+            .set(CRED_TRAKT_ACCESS_TOKEN, "expired-tok")
+            .unwrap();
+        keychain.set(CRED_TRAKT_REFRESH_TOKEN, "ref-tok-1").unwrap();
+
+        let app = Router::new()
+            .route(
+                "/oauth/token",
+                post(|| async {
+                    Json(serde_json::json!({
+                        "access_token": "fresh-tok-2",
+                        "token_type": "bearer",
+                        "expires_in": 7776000,
+                        "refresh_token": "ref-tok-2",
+                        "scope": "public",
+                        "created_at": 1760000000
+                    }))
+                }),
+            )
+            .route(
+                "/sync/history",
+                get(|headers: axum::http::HeaderMap| async move {
+                    let auth = headers
+                        .get(axum::http::header::AUTHORIZATION)
+                        .and_then(|v| v.to_str().ok())
+                        .unwrap_or("");
+                    if auth == "Bearer fresh-tok-2" {
+                        (
+                            StatusCode::OK,
+                            Json(serde_json::json!([
+                                {
+                                    "id": 1,
+                                    "watched_at": "2026-07-01T10:00:00Z",
+                                    "type": "movie",
+                                    "movie": {
+                                        "title": "Interstellar",
+                                        "year": 2014,
+                                        "ids": { "tmdb": 157336, "imdb": "tt0816692" }
+                                    }
+                                }
+                            ])),
+                        )
+                    } else {
+                        (StatusCode::UNAUTHORIZED, Json(serde_json::json!({})))
+                    }
+                }),
+            );
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+
+        let client = TraktClient::with_endpoint(
+            format!("http://{addr}"),
+            "cid",
+            Some("csec".to_string()),
+            Some("expired-tok".to_string()),
+            reqwest::Client::new(),
+        )
+        .unwrap();
+
+        let report = core
+            .trakt_sync_watched_history_with_client(&client, 50)
+            .await
+            .unwrap();
+        assert_eq!(report.pulled, 1);
+        assert_eq!(report.matched, 1);
+        assert_eq!(report.updated, 1);
+
+        // Verify token rotation persisted to keychain
+        assert_eq!(
+            keychain.get(CRED_TRAKT_ACCESS_TOKEN).as_deref(),
+            Some("fresh-tok-2")
+        );
+        assert_eq!(
+            keychain.get(CRED_TRAKT_REFRESH_TOKEN).as_deref(),
+            Some("ref-tok-2")
+        );
+
+        // Verify local movie is now marked watched
+        let detail = core.library().get_media_detail(item_id).await.unwrap();
+        assert!(detail.summary.is_watched);
+
+        // Second sync is idempotent (matched=1, updated=0)
+        let client2 = client.with_access_token("fresh-tok-2");
+        let report2 = core
+            .trakt_sync_watched_history_with_client(&client2, 50)
+            .await
+            .unwrap();
+        assert_eq!(report2.matched, 1);
+        assert_eq!(report2.updated, 0);
+
+        server.abort();
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

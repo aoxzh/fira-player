@@ -13,8 +13,8 @@ use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::Value;
 use std::collections::BTreeMap;
 
-/// 仅保留在本机的设置键前缀（设备 ID、同步通道配置等不参与跨设备同步）。
-const LOCAL_SETTING_PREFIXES: &[&str] = &["sync.", "connect.", "cast."];
+/// 仅保留在本机的设置键前缀（设备 ID、同步通道配置、临时 Fix Match 覆写等不参与跨设备同步）。
+const LOCAL_SETTING_PREFIXES: &[&str] = &["sync.", "connect.", "cast.", "enrich.manual_"];
 
 /// 返回该设置键是否仅限本机、不应同步到其他设备。
 pub fn is_local_only_setting(key: &str) -> bool {
