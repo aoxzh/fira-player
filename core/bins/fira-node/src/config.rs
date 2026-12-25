@@ -182,9 +182,9 @@ impl NodeConfig {
             };
         let mut trickplay_interval_secs =
             match get_env("FIRA_NODE_TRICKPLAY_INTERVAL_SECS").and_then(normalize_non_empty) {
-                Some(raw) => raw
-                    .parse::<u32>()
-                    .map_err(|e| format!("invalid FIRA_NODE_TRICKPLAY_INTERVAL_SECS '{raw}': {e}"))?,
+                Some(raw) => raw.parse::<u32>().map_err(|e| {
+                    format!("invalid FIRA_NODE_TRICKPLAY_INTERVAL_SECS '{raw}': {e}")
+                })?,
                 None => DEFAULT_TRICKPLAY_INTERVAL_SECS,
             };
         let mut trickplay_width =

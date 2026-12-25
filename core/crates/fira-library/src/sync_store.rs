@@ -691,7 +691,7 @@ fn materialize_collection_item(
         .db()?;
         return Ok(true);
     }
-    if pending.present == Some(true) || pending.position.is_some() || pending.added_at.is_some() {
+    if pending.present == Some(true) {
         let pos = match pending.position {
             Some(p) => p,
             None => conn
@@ -718,6 +718,27 @@ fn materialize_collection_item(
         )
         .db()?;
         return Ok(true);
+    }
+    if pending.position.is_some() || pending.added_at.is_some() {
+        // 仅有 position / added_at 变更而无 present=true 时仅更新已存在的成员，绝不复活已删除条目。
+        let added = pending.added_at.filter(|&v| v > 0);
+        let affected = conn
+            .execute(
+                "UPDATE collection_item
+                 SET position = COALESCE(?1, position),
+                     added_at = COALESCE(?2, added_at)
+                 WHERE collection_id = ?3 AND item_id = ?4",
+                params![pending.position, added, collection_id, item_id],
+            )
+            .db()?;
+        if affected > 0 {
+            conn.execute(
+                "UPDATE collection SET updated_at = ?1 WHERE id = ?2",
+                params![now, collection_id],
+            )
+            .db()?;
+            return Ok(true);
+        }
     }
     Ok(false)
 }
@@ -930,8 +951,11 @@ fn materialize_media_overlay(
     .db()?;
 
     if pending.title.is_some() || pending.original_title.is_some() {
-        conn.execute("DELETE FROM search_index WHERE item_id = ?1", params![item_id])
-            .db()?;
+        conn.execute(
+            "DELETE FROM search_index WHERE item_id = ?1",
+            params![item_id],
+        )
+        .db()?;
         let mut parts: Vec<&str> = vec![final_title];
         if let Some(orig) = final_original {
             parts.push(orig);

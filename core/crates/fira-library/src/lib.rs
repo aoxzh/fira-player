@@ -105,6 +105,8 @@ pub struct IngestStats {
     pub added: u64,
     /// 更新文件数。
     pub updated: u64,
+    /// 本次干净全量扫描清理的已删除/重命名失效文件数。
+    pub removed: u64,
 }
 
 impl Library {
@@ -289,8 +291,8 @@ impl Library {
             let mut options: BTreeMap<String, String> =
                 serde_json::from_str(&options_json).unwrap_or_default();
             options.insert(SCAN_MODE_OPTION_KEY.to_string(), mode.as_str().to_string());
-            let updated_options = serde_json::to_string(&options)
-                .map_err(|e| FiraError::invalid(e.to_string()))?;
+            let updated_options =
+                serde_json::to_string(&options).map_err(|e| FiraError::invalid(e.to_string()))?;
             conn.execute(
                 "UPDATE source SET scan_mode = ?1, options_json = ?2 WHERE id = ?3",
                 params![mode.as_str(), updated_options, id.0],
@@ -550,7 +552,7 @@ impl Library {
                         .series_nfo
                         .as_ref()
                         .and_then(|n| n.original_title.clone());
-                    let series_year = video
+                    let mut series_year = video
                         .series_nfo
                         .as_ref()
                         .and_then(|n| n.year)
@@ -562,7 +564,37 @@ impl Library {
                     } else if let Some(bid) = series_bgm {
                         MediaUid::from_bangumi(bid, None)
                     } else {
-                        MediaUid::from_metadata("series", &series_title, series_year, None, None)
+                        // BUG-NAS-2: 防止同一部剧集因某集带年份、某集无年份而分裂成多张剧集卡片。
+                        let normalized_sort = sort_key(&series_title);
+                        let matched_existing: Option<(String, Option<i32>)> = tx
+                            .query_row(
+                                "SELECT uid, year FROM media_item
+                                 WHERE kind = 'series'
+                                   AND tmdb_id IS NULL
+                                   AND bangumi_id IS NULL
+                                   AND sort_title = ?1
+                                   AND (?2 IS NULL OR year IS NULL OR year = ?2)
+                                 ORDER BY CASE WHEN year IS NOT NULL THEN 0 ELSE 1 END, id ASC
+                                 LIMIT 1",
+                                params![normalized_sort, series_year],
+                                |r| Ok((r.get(0)?, r.get(1)?)),
+                            )
+                            .optional()
+                            .db()?;
+                        if let Some((existing_uid, existing_year)) = matched_existing {
+                            if series_year.is_none() {
+                                series_year = existing_year;
+                            }
+                            MediaUid(existing_uid)
+                        } else {
+                            MediaUid::from_metadata(
+                                "series",
+                                &series_title,
+                                series_year,
+                                None,
+                                None,
+                            )
+                        }
                     };
 
                     let series_id = upsert_media_item(
@@ -614,13 +646,30 @@ impl Library {
                     } else if let Some(bid) = series_bgm {
                         MediaUid::from_bangumi(bid, Some(episode_no))
                     } else {
-                        MediaUid::from_metadata(
-                            "episode",
-                            &series_title,
-                            series_year,
-                            Some(season_no),
-                            Some(episode_no),
-                        )
+                        let existing_ep_uid: Option<String> = tx
+                            .query_row(
+                                "SELECT uid FROM media_item
+                                 WHERE kind = 'episode'
+                                   AND parent_id = ?1
+                                   AND season_no = ?2
+                                   AND episode_no = ?3
+                                 LIMIT 1",
+                                params![series_id, i64::from(season_no), i64::from(episode_no)],
+                                |r| r.get(0),
+                            )
+                            .optional()
+                            .db()?;
+                        if let Some(uid) = existing_ep_uid {
+                            MediaUid(uid)
+                        } else {
+                            MediaUid::from_metadata(
+                                "episode",
+                                &series_title,
+                                series_year,
+                                Some(season_no),
+                                Some(episode_no),
+                            )
+                        }
                     };
 
                     let ep_thumb_path = video
@@ -728,6 +777,138 @@ impl Library {
 
             tx.commit().db()?;
             Ok(stats)
+        })
+        .await
+    }
+
+    /// 清理指定媒体源在一次干净全量扫描中已消失（被删除或重命名）的文件记录与孤立条目（`BUG-NAS-3`）。
+    ///
+    /// **断网/未挂载 NAS 安全护栏**：
+    /// - 若该源原有文件数 `> 0` 且本次 `seen_paths` 为空（例如 `/mnt/nas` 未挂载为空目录），
+    ///   立即拒绝清理并返回 `0`，绝不清空用户的影视库；
+    /// - 删除孤立 `media_item` 时绝不删除 `watch_progress`（按 `item_uid` 独立保存，文件恢复后自动续播）。
+    pub async fn prune_missing_source_paths(
+        &self,
+        source_id: SourceId,
+        seen_paths: std::collections::HashSet<String>,
+    ) -> Result<u64> {
+        self.write(move |conn| {
+            let tx = conn.transaction().db()?;
+            let existing_files: Vec<(i64, String)> = {
+                let mut stmt = tx
+                    .prepare("SELECT id, path FROM media_file WHERE source_id = ?1")
+                    .db()?;
+                let rows = stmt
+                    .query_map(params![source_id.0], |r| Ok((r.get(0)?, r.get(1)?)))
+                    .db()?;
+                let mut out = Vec::new();
+                for r in rows {
+                    out.push(r.db()?);
+                }
+                out
+            };
+
+            // 关键安全护栏：原有库非空但全量扫描返回 0 个文件时，视为未挂载/临时空目录，禁止清库。
+            if !existing_files.is_empty() && seen_paths.is_empty() {
+                return Ok(0);
+            }
+
+            let stale_ids: Vec<i64> = existing_files
+                .into_iter()
+                .filter_map(|(id, path)| (!seen_paths.contains(&path)).then_some(id))
+                .collect();
+            if stale_ids.is_empty() {
+                return Ok(0);
+            }
+
+            let mut affected_items: std::collections::HashSet<i64> =
+                std::collections::HashSet::new();
+            for fid in &stale_ids {
+                let mut stmt = tx
+                    .prepare("SELECT item_id FROM media_item_file WHERE file_id = ?1")
+                    .db()?;
+                let rows = stmt.query_map(params![fid], |r| r.get::<_, i64>(0)).db()?;
+                for r in rows {
+                    affected_items.insert(r.db()?);
+                }
+                tx.execute(
+                    "DELETE FROM media_item_file WHERE file_id = ?1",
+                    params![fid],
+                )
+                .db()?;
+                tx.execute("DELETE FROM media_stream WHERE file_id = ?1", params![fid])
+                    .db()?;
+                tx.execute("DELETE FROM media_file WHERE id = ?1", params![fid])
+                    .db()?;
+            }
+
+            let mut affected_parents: std::collections::HashSet<i64> =
+                std::collections::HashSet::new();
+            for item_id in affected_items {
+                let remaining: i64 = tx
+                    .query_row(
+                        "SELECT COUNT(*) FROM media_item_file WHERE item_id = ?1",
+                        params![item_id],
+                        |r| r.get(0),
+                    )
+                    .db()?;
+                if remaining == 0 {
+                    let parent_id: Option<i64> = tx
+                        .query_row(
+                            "SELECT parent_id FROM media_item WHERE id = ?1",
+                            params![item_id],
+                            |r| r.get(0),
+                        )
+                        .optional()
+                        .db()?
+                        .flatten();
+                    if let Some(pid) = parent_id {
+                        affected_parents.insert(pid);
+                    }
+                    tx.execute(
+                        "DELETE FROM search_index WHERE item_id = ?1",
+                        params![item_id],
+                    )
+                    .db()?;
+                    tx.execute(
+                        "DELETE FROM media_item WHERE id = ?1 AND kind IN ('movie', 'episode')",
+                        params![item_id],
+                    )
+                    .db()?;
+                }
+            }
+
+            for parent_id in affected_parents {
+                let remaining_children: i64 = tx
+                    .query_row(
+                        "SELECT COUNT(*) FROM media_item WHERE parent_id = ?1",
+                        params![parent_id],
+                        |r| r.get(0),
+                    )
+                    .db()?;
+                let remaining_files: i64 = tx
+                    .query_row(
+                        "SELECT COUNT(*) FROM media_item_file WHERE item_id = ?1",
+                        params![parent_id],
+                        |r| r.get(0),
+                    )
+                    .db()?;
+                if remaining_children == 0 && remaining_files == 0 {
+                    tx.execute(
+                        "DELETE FROM search_index WHERE item_id = ?1",
+                        params![parent_id],
+                    )
+                    .db()?;
+                    tx.execute(
+                        "DELETE FROM media_item WHERE id = ?1 AND kind = 'series'",
+                        params![parent_id],
+                    )
+                    .db()?;
+                }
+            }
+
+            tx.commit().db()?;
+            Ok(stale_ids.len() as u64)
         })
         .await
     }

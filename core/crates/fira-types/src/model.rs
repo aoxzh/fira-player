@@ -174,21 +174,7 @@ impl SourceConfig {
             return Vec::new();
         };
         if let Some(inner) = raw.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
-            let mut out = Vec::new();
-            for part in inner.split(',') {
-                let item = part.trim();
-                let unquoted = item
-                    .strip_prefix('"')
-                    .and_then(|s| s.strip_suffix('"'))
-                    .unwrap_or(item)
-                    .replace("\\\"", "\"")
-                    .replace("\\\\", "\\");
-                let cleaned = unquoted.trim();
-                if !cleaned.is_empty() {
-                    out.push(cleaned.to_string());
-                }
-            }
-            return out;
+            return parse_json_string_array_inner(inner);
         }
         raw.split(['\n', ';'])
             .map(|s| s.trim().to_string())
@@ -557,4 +543,119 @@ pub struct ExternalSubtitleTarget {
     pub format: String,
     /// 本地路径或回环代理 URL。
     pub uri: String,
+}
+
+/// 解析 JSON 字符串数组内容（位于 `[` 与 `]` 之间），正确处理路径内逗号与转义引号/反斜杠。
+fn parse_json_string_array_inner(inner: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut chars = inner.chars().peekable();
+    while let Some(&ch) = chars.peek() {
+        if ch.is_whitespace() || ch == ',' {
+            chars.next();
+            continue;
+        }
+        if ch == '"' {
+            chars.next();
+            let mut buf = String::new();
+            let mut escaped = false;
+            for c in chars.by_ref() {
+                if escaped {
+                    match c {
+                        '"' => buf.push('"'),
+                        '\\' => buf.push('\\'),
+                        '/' => buf.push('/'),
+                        'n' => buf.push('\n'),
+                        'r' => buf.push('\r'),
+                        't' => buf.push('\t'),
+                        other => {
+                            buf.push('\\');
+                            buf.push(other);
+                        }
+                    }
+                    escaped = false;
+                } else if c == '\\' {
+                    escaped = true;
+                } else if c == '"' {
+                    break;
+                } else {
+                    buf.push(c);
+                }
+            }
+            let cleaned = buf.trim();
+            if !cleaned.is_empty() {
+                out.push(cleaned.to_string());
+            }
+        } else {
+            let mut buf = String::new();
+            while let Some(&c) = chars.peek() {
+                if c == ',' {
+                    break;
+                }
+                buf.push(c);
+                chars.next();
+            }
+            let cleaned = buf.trim();
+            if !cleaned.is_empty() {
+                out.push(cleaned.to_string());
+            }
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn selected_paths_parses_json_array_with_commas_and_escapes() {
+        let mut cfg = SourceConfig {
+            id: None,
+            kind: SourceKind::Local,
+            name: "Test".into(),
+            addresses: vec!["/media".into()],
+            root_path: String::new(),
+            credential_ref: None,
+            options: BTreeMap::new(),
+            enabled: true,
+        };
+        cfg.options.insert(
+            SELECTED_PATHS_OPTION_KEY.into(),
+            r#"["Movies, 4K", "Anime\\2026", "Director's \"Cut\""]"#.into(),
+        );
+        assert_eq!(
+            cfg.selected_paths(),
+            vec![
+                "Movies, 4K".to_string(),
+                r"Anime\2026".to_string(),
+                r#"Director's "Cut""#.to_string(),
+            ]
+        );
+    }
+
+    #[test]
+    fn selected_paths_parses_newline_and_semicolon_lists() {
+        let mut cfg = SourceConfig {
+            id: None,
+            kind: SourceKind::Local,
+            name: "Test".into(),
+            addresses: vec!["/media".into()],
+            root_path: String::new(),
+            credential_ref: None,
+            options: BTreeMap::new(),
+            enabled: true,
+        };
+        cfg.options.insert(
+            SELECTED_PATHS_OPTION_KEY.into(),
+            "Movies\nTV Shows; Anime/Season 1 ".into(),
+        );
+        assert_eq!(
+            cfg.selected_paths(),
+            vec![
+                "Movies".to_string(),
+                "TV Shows".to_string(),
+                "Anime/Season 1".to_string(),
+            ]
+        );
+    }
 }

@@ -674,7 +674,10 @@ impl Library {
             let final_original = new_original.as_deref().or(existing_original.as_deref());
 
             let final_year = override_data.year.or(existing_year);
-            let final_overview = override_data.overview.as_deref().or(existing_overview.as_deref());
+            let final_overview = override_data
+                .overview
+                .as_deref()
+                .or(existing_overview.as_deref());
             let final_rating = override_data.rating.map(f64::from).or(existing_rating);
 
             let final_tmdb = match override_data.tmdb_id {
@@ -765,7 +768,13 @@ impl Library {
             }
 
             if let Some(ref t) = new_title {
-                enqueue_local_op(&tx, EntityKind::MediaOverlay, &item_uid, "title", Some(json!(t)))?;
+                enqueue_local_op(
+                    &tx,
+                    EntityKind::MediaOverlay,
+                    &item_uid,
+                    "title",
+                    Some(json!(t)),
+                )?;
             }
             if let Some(ref o) = new_original {
                 enqueue_local_op(
@@ -777,7 +786,13 @@ impl Library {
                 )?;
             }
             if let Some(y) = override_data.year {
-                enqueue_local_op(&tx, EntityKind::MediaOverlay, &item_uid, "year", Some(json!(y)))?;
+                enqueue_local_op(
+                    &tx,
+                    EntityKind::MediaOverlay,
+                    &item_uid,
+                    "year",
+                    Some(json!(y)),
+                )?;
             }
             if let Some(ref ov) = override_data.overview {
                 enqueue_local_op(

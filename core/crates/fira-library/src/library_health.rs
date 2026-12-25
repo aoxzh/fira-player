@@ -423,7 +423,9 @@ fn collect_missing_file_issues(conn: &rusqlite::Connection) -> Result<Vec<Health
         let (file_id, source_id, path, addrs_json, item_id, title, year) = row.db()?;
         let detail = match check_local_file_status(&addrs_json, &path) {
             LocalFileStatus::Exists => continue,
-            LocalFileStatus::RootUnreachable => "Local source folder unreachable (drive disconnected?)",
+            LocalFileStatus::RootUnreachable => {
+                "Local source folder unreachable (drive disconnected?)"
+            }
             LocalFileStatus::FileMissing => "Local file missing on disk",
         };
         out.push(HealthIssueItem {
@@ -940,10 +942,8 @@ mod tests {
 
     #[tokio::test]
     async fn health_report_detects_optical_discs_unreachable_roots_and_uid_link_lookup() {
-        let base = std::env::temp_dir().join(format!(
-            "fira_health_report_test_{}",
-            std::process::id()
-        ));
+        let base =
+            std::env::temp_dir().join(format!("fira_health_report_test_{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&base);
         let media_dir = base.join("local_media");
         std::fs::create_dir_all(&media_dir).unwrap();

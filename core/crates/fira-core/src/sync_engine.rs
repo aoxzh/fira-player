@@ -153,12 +153,7 @@ pub async fn pull_and_apply(
     Ok(SyncReport {
         pushed: 0,
         pulled: summary.received,
-        applied: summary.applied
-            + summary.watch_progress
-            + summary.favorites
-            + summary.settings
-            + summary.collections
-            + summary.metadata_overrides,
+        applied: summary.applied,
         watch_progress: summary.watch_progress,
         favorites: summary.favorites,
         settings: summary.settings,
@@ -763,5 +758,73 @@ mod tests {
         let orig_hits = lib_b.search_media("Sousou", 10).await.unwrap();
         assert_eq!(orig_hits.len(), 1);
         assert_eq!(orig_hits[0].id, movie_b);
+    }
+
+    #[tokio::test]
+    async fn position_only_collection_item_op_does_not_resurrect_deleted_item_and_applied_exact() {
+        use fira_sync::{EntityKind, Hlc, SyncChannel, SyncOp};
+
+        let share = temp_dir("share-no-resurrect");
+        let dir_a = temp_dir("a-no-resurrect");
+        let dir_b = temp_dir("b-no-resurrect");
+        let lib_a = open_lib(&dir_a);
+        let lib_b = open_lib(&dir_b);
+        let share_vfs = local_vfs(&share);
+        let ch_a = NasFolderChannel::new(share_vfs.clone(), "dev-a");
+        let ch_b = NasFolderChannel::new(share_vfs, "dev-b");
+
+        let movie_a = seed_movie(&lib_a, "Blade Runner (1982).mkv").await;
+        let movie_b = seed_movie(&lib_b, "Blade Runner (1982).mkv").await;
+        let item_uid = lib_a.get_media_detail(movie_a).await.unwrap().summary.uid.0;
+
+        let col_a = lib_a
+            .create_collection("Sci-Fi".into(), String::new(), false, None)
+            .await
+            .unwrap();
+        let col_uid = lib_a
+            .list_collections()
+            .await
+            .unwrap()
+            .into_iter()
+            .find(|c| c.id == col_a)
+            .unwrap()
+            .uid;
+        lib_a.add_to_collection(col_a, movie_a).await.unwrap();
+
+        let pushed = sync_once(&ch_a, &lib_a).await.unwrap();
+        let pulled = sync_once(&ch_b, &lib_b).await.unwrap();
+        // applied counts each winning op exactly once (no double-counting with materialized entity counts).
+        assert_eq!(pulled.pulled, pushed.pushed);
+        assert_eq!(pulled.applied, pulled.pulled);
+
+        // Remove movie from collection on A and sync deletion to B.
+        lib_a.remove_from_collection(col_a, movie_a).await.unwrap();
+        sync_once(&ch_a, &lib_a).await.unwrap();
+        sync_once(&ch_b, &lib_b).await.unwrap();
+
+        let col_b = lib_b.list_collections().await.unwrap()[0].id;
+        assert!(lib_b.list_collection_items(col_b).await.unwrap().is_empty());
+
+        // Inject a position-only op (no present=true) with a newer HLC — must NOT resurrect the deleted item.
+        let pos_only_op = SyncOp {
+            hlc: Hlc {
+                wall_ms: fira_types::now_ms() + 60_000,
+                counter: 0,
+                device: "dev-a".into(),
+            },
+            entity: EntityKind::CollectionItem,
+            entity_id: format!("{col_uid}/{item_uid}"),
+            field: "position".into(),
+            value: Some(serde_json::json!(42)),
+        };
+        ch_a.push(&[pos_only_op]).await.unwrap();
+
+        let r_stale = sync_once(&ch_b, &lib_b).await.unwrap();
+        assert_eq!(r_stale.collections, 0);
+        assert!(lib_b.list_collection_items(col_b).await.unwrap().is_empty());
+        assert_eq!(
+            lib_b.list_item_collection_ids(movie_b).await.unwrap().len(),
+            0
+        );
     }
 }

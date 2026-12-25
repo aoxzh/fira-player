@@ -34,10 +34,20 @@ pub struct ParsedFilename {
 
 /// 解析视频文件名（可含父目录名作为剧集名回退提示）。
 pub fn parse_video_filename(file_name: &str, parent_dir: Option<&str>) -> ParsedFilename {
+    parse_video_filename_with_context(file_name, parent_dir, None)
+}
+
+/// 解析视频文件名，支持传入父目录（剧集名提示）与分季目录提取的季号提示（`BUG-NAS-2`）。
+pub fn parse_video_filename_with_context(
+    file_name: &str,
+    parent_dir: Option<&str>,
+    season_hint: Option<u32>,
+) -> ParsedFilename {
     let stem = strip_extension(file_name);
     let resolution = detect_resolution(&stem);
     let hdr = detect_hdr(&stem);
     let video_codec = detect_codec(&stem);
+    let parent_year = parent_dir.and_then(extract_year);
 
     // 1. 标准剧集 S01E02 / S1E02 / 1x02
     if let Some((raw_title, season, episode)) = match_standard_tv(&stem) {
@@ -50,7 +60,7 @@ pub fn parse_video_filename(file_name: &str, parent_dir: Option<&str>) -> Parsed
         return ParsedFilename {
             title: if title.is_empty() { stem } else { title },
             kind: MediaKind::Episode,
-            year: extract_year(&raw_title),
+            year: extract_year(&raw_title).or(parent_year),
             season: Some(season),
             episode: Some(episode),
             resolution,
@@ -64,17 +74,22 @@ pub fn parse_video_filename(file_name: &str, parent_dir: Option<&str>) -> Parsed
     //    `[ANi] 葬送的芙莉莲 - 12 [1080P][Baha][CHT]`
     //    `[Nekomoe kissaten][Frieren][03][1080p][JPSC]`
     //    `[Group] Title OVA 01 [1080p]`
-    if let Some((group, raw_title, season, episode)) = match_anime_fansub(&stem) {
+    if let Some((group, raw_title, is_special, episode)) = match_anime_fansub(&stem) {
         let mut title = clean_title(&raw_title);
         if title.is_empty() {
             if let Some(dir) = parent_dir {
                 title = clean_title(dir);
             }
         }
+        let season = if is_special {
+            0
+        } else {
+            season_hint.unwrap_or(1)
+        };
         return ParsedFilename {
             title: if title.is_empty() { stem } else { title },
             kind: MediaKind::Episode,
-            year: extract_year(&raw_title),
+            year: extract_year(&raw_title).or(parent_year),
             season: Some(season),
             episode: Some(episode),
             resolution,
@@ -82,6 +97,29 @@ pub fn parse_video_filename(file_name: &str, parent_dir: Option<&str>) -> Parsed
             video_codec,
             release_group: group,
         };
+    }
+
+    // 2.5 分季目录内的纯集数文件名（如 `Show/第2季/第01集.mkv`、`Show/Season 02/EP01.mkv`、
+    //     `Show/Season 02/E05.mkv`、`Show/Season 02/01.mkv`、`Show/Specials/SP01.mkv`）
+    if let Some(folder_season) = season_hint {
+        if let Some((is_special, episode)) = match_bare_season_episode(&stem) {
+            let title = parent_dir
+                .map(clean_title)
+                .filter(|t| !t.is_empty())
+                .unwrap_or_else(|| stem.clone());
+            let season = if is_special { 0 } else { folder_season };
+            return ParsedFilename {
+                title,
+                kind: MediaKind::Episode,
+                year: extract_year(&stem).or(parent_year),
+                season: Some(season),
+                episode: Some(episode),
+                resolution,
+                hdr,
+                video_codec,
+                release_group: extract_leading_group(file_name),
+            };
+        }
     }
 
     // 3. 电影 / 独立视频：提取年份并截断技术后缀
@@ -130,25 +168,25 @@ fn match_standard_tv(stem: &str) -> Option<(String, u32, u32)> {
     Some((raw_title.to_string(), season, episode))
 }
 
-fn match_anime_fansub(stem: &str) -> Option<(Option<String>, String, u32, u32)> {
+fn match_anime_fansub(stem: &str) -> Option<(Option<String>, String, bool, u32)> {
     // 形式 A：`[Group][Title][03][1080p]...`
     static RE_BRACKETS: OnceLock<Regex> = OnceLock::new();
     let re_br = RE_BRACKETS.get_or_init(|| {
-        Regex::new(r"^[\[【](?P<group>[^\]】]+)[\]】]\s*[\[【](?P<title>[^\]】]+)[\]】]\s*[\[【](?P<sp>SP|OVA|OAD)?\s*(?P<ep>\d{1,3})(?:v\d)?[\]】]")
+        Regex::new(r"(?i)^[\[【](?P<group>[^\]】]+)[\]】]\s*[\[【](?P<title>[^\]】]+)[\]】]\s*[\[【](?P<sp>SP|OVA|OAD)?\s*(?P<ep>\d{1,3})(?:v\d)?[\]】]")
             .unwrap_or_else(|_| unreachable!("static regex"))
     });
     if let Some(caps) = re_br.captures(stem) {
         let group = caps.name("group").map(|m| m.as_str().trim().to_string());
         let title = caps.name("title")?.as_str().to_string();
         let ep: u32 = caps.name("ep")?.as_str().parse().ok()?;
-        let season = if caps.name("sp").is_some() { 0 } else { 1 };
-        return Some((group, title, season, ep));
+        let is_special = caps.name("sp").is_some();
+        return Some((group, title, is_special, ep));
     }
 
     // 形式 B：`[Group] Title - 12 [1080P]` 或 `Title - SP01 [1080P]` 或 `Title 第03话`
     static RE_DASH: OnceLock<Regex> = OnceLock::new();
     let re_dash = RE_DASH.get_or_init(|| {
-        Regex::new(r"^(?:[\[【](?P<group>[^\]】]+)[\]】]\s*)?(?P<title>.+?)(?:\s*[-–—]\s*|\s+第\s*)(?P<sp>SP|OVA|OAD)?\s*(?P<ep>\d{1,3})(?:v\d)?(?:\s*[话話集]|\s*[\[\(【（]|\s*$)")
+        Regex::new(r"(?i)^(?:[\[【](?P<group>[^\]】]+)[\]】]\s*)?(?P<title>.+?)(?:\s*[-–—]\s*|\s+第\s*)(?P<sp>SP|OVA|OAD)?\s*(?P<ep>\d{1,3})(?:v\d)?(?:\s*[话話集]|\s*[\[\(【（]|\s*$)")
             .unwrap_or_else(|_| unreachable!("static regex"))
     });
     if let Some(caps) = re_dash.captures(stem) {
@@ -156,8 +194,66 @@ fn match_anime_fansub(stem: &str) -> Option<(Option<String>, String, u32, u32)> 
         let group = caps.name("group").map(|m| m.as_str().trim().to_string());
         let title = caps.name("title")?.as_str().to_string();
         // 避免把 "Movie 2024" 中的年份误判为集数（正则限定 1..=3 位数字，已经排除 4 位年份）
-        let season = if caps.name("sp").is_some() { 0 } else { 1 };
-        return Some((group, title, season, ep));
+        let is_special = caps.name("sp").is_some();
+        return Some((group, title, is_special, ep));
+    }
+
+    None
+}
+
+/// 匹配位于分季文件夹（如 `Season 02/`、`第2季/`、`Specials/`）内的纯集数文件名。
+fn match_bare_season_episode(stem: &str) -> Option<(bool, u32)> {
+    // 去掉开头字幕组标签再匹配纯集数
+    static RE_LEAD_GROUP: OnceLock<Regex> = OnceLock::new();
+    let re_lead = RE_LEAD_GROUP.get_or_init(|| {
+        Regex::new(r"^(?:[\[【][^\]】]+[\]】]\s*)+")
+            .unwrap_or_else(|_| unreachable!("static regex"))
+    });
+    let rest = re_lead.replace(stem.trim(), "");
+    let rest = rest.trim();
+
+    // `第01集` / `第1话` / `第 05 話`
+    static RE_ZH_EP: OnceLock<Regex> = OnceLock::new();
+    let re_zh = RE_ZH_EP.get_or_init(|| {
+        Regex::new(r"^第\s*(?P<ep>\d{1,4})\s*[集话話](?:$|[\s._\-\[\(【（])")
+            .unwrap_or_else(|_| unreachable!("static regex"))
+    });
+    if let Some(caps) = re_zh.captures(rest) {
+        let ep: u32 = caps.name("ep")?.as_str().parse().ok()?;
+        return Some((false, ep));
+    }
+
+    // `SP01` / `OVA 02` / `OAD01`
+    static RE_SP: OnceLock<Regex> = OnceLock::new();
+    let re_sp = RE_SP.get_or_init(|| {
+        Regex::new(r"(?i)^(?:SP|OVA|OAD)[\s._\-]*(?P<ep>\d{1,3})(?:v\d)?(?:$|[\s._\-\[\(【（])")
+            .unwrap_or_else(|_| unreachable!("static regex"))
+    });
+    if let Some(caps) = re_sp.captures(rest) {
+        let ep: u32 = caps.name("ep")?.as_str().parse().ok()?;
+        return Some((true, ep));
+    }
+
+    // `EP01` / `E05` / `Episode 03`
+    static RE_EP: OnceLock<Regex> = OnceLock::new();
+    let re_ep = RE_EP.get_or_init(|| {
+        Regex::new(r"(?i)^(?:EP|Episode|E)[\s._\-]*(?P<ep>\d{1,4})(?:v\d)?(?:$|[\s._\-\[\(【（])")
+            .unwrap_or_else(|_| unreachable!("static regex"))
+    });
+    if let Some(caps) = re_ep.captures(rest) {
+        let ep: u32 = caps.name("ep")?.as_str().parse().ok()?;
+        return Some((false, ep));
+    }
+
+    // 纯数字集号：`01` / `01 - Pilot` / `02 [1080p]`（限定 1..=3 位，避免误伤 4 位年份）
+    static RE_NUM: OnceLock<Regex> = OnceLock::new();
+    let re_num = RE_NUM.get_or_init(|| {
+        Regex::new(r"^(?P<ep>\d{1,3})(?:v\d)?(?:$|[\s._\-\[\(【（])")
+            .unwrap_or_else(|_| unreachable!("static regex"))
+    });
+    if let Some(caps) = re_num.captures(rest) {
+        let ep: u32 = caps.name("ep")?.as_str().parse().ok()?;
+        return Some((false, ep));
     }
 
     None
@@ -266,16 +362,22 @@ fn clean_movie_title(stem: &str, year: Option<i32>) -> String {
 }
 
 fn clean_title(raw: &str) -> String {
-    // 去掉首尾括号组，替换 `.` 与 `_` 为空格
+    // 去掉方括号标签与圆括号年份 `(2024)` / `（2024）`，替换 `.` 与 `_` 为空格
     static RE_BRACKET: OnceLock<Regex> = OnceLock::new();
     let re = RE_BRACKET.get_or_init(|| {
         Regex::new(r"[\[【][^\]】]*[\]】]").unwrap_or_else(|_| unreachable!("static regex"))
     });
+    static RE_PAREN_YEAR: OnceLock<Regex> = OnceLock::new();
+    let re_yr = RE_PAREN_YEAR.get_or_init(|| {
+        Regex::new(r"[\(（]\s*(?:19|20)\d{2}\s*[\)）]")
+            .unwrap_or_else(|_| unreachable!("static regex"))
+    });
     let stripped = re.replace_all(raw, " ");
+    let stripped = re_yr.replace_all(&stripped, " ");
     let replaced = stripped
         .replace(['.', '_'], " ")
         .trim_matches(|c: char| {
-            c.is_whitespace() || matches!(c, '(' | ')' | '-' | '–' | '—' | '[' | ']')
+            c.is_whitespace() || matches!(c, '(' | ')' | '（' | '）' | '-' | '–' | '—' | '[' | ']')
         })
         .to_string();
     replaced.split_whitespace().collect::<Vec<_>>().join(" ")
@@ -327,5 +429,45 @@ mod tests {
         assert_eq!(p.season, Some(0));
         assert_eq!(p.episode, Some(1));
         assert_eq!(p.video_codec.as_deref(), Some("hevc"));
+    }
+
+    #[test]
+    fn parses_bare_episodes_and_fansub_with_season_folder_hint() {
+        let p1 = parse_video_filename_with_context("第01集.mkv", Some("三体 (2023)"), Some(2));
+        assert_eq!(p1.kind, MediaKind::Episode);
+        assert_eq!(p1.title, "三体");
+        assert_eq!(p1.year, Some(2023));
+        assert_eq!(p1.season, Some(2));
+        assert_eq!(p1.episode, Some(1));
+
+        let p2 =
+            parse_video_filename_with_context("EP05.1080p.mkv", Some("Severance (2022)"), Some(2));
+        assert_eq!(p2.kind, MediaKind::Episode);
+        assert_eq!(p2.title, "Severance");
+        assert_eq!(p2.year, Some(2022));
+        assert_eq!(p2.season, Some(2));
+        assert_eq!(p2.episode, Some(5));
+
+        let p3 = parse_video_filename_with_context("03.mkv", Some("Frieren（2023）"), Some(2));
+        assert_eq!(p3.kind, MediaKind::Episode);
+        assert_eq!(p3.title, "Frieren");
+        assert_eq!(p3.year, Some(2023));
+        assert_eq!(p3.season, Some(2));
+        assert_eq!(p3.episode, Some(3));
+
+        let p4 = parse_video_filename_with_context(
+            "[ANi] 葬送的芙莉莲 - 01 [1080P].mp4",
+            Some("葬送的芙莉莲"),
+            Some(2),
+        );
+        assert_eq!(p4.kind, MediaKind::Episode);
+        assert_eq!(p4.title, "葬送的芙莉莲");
+        assert_eq!(p4.season, Some(2));
+        assert_eq!(p4.episode, Some(1));
+
+        let p5 = parse_video_filename_with_context("SP02.mkv", Some("葬送的芙莉莲"), Some(0));
+        assert_eq!(p5.kind, MediaKind::Episode);
+        assert_eq!(p5.season, Some(0));
+        assert_eq!(p5.episode, Some(2));
     }
 }

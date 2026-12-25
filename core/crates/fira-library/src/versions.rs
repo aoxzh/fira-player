@@ -228,10 +228,9 @@ pub fn pick_best_version_for_network(
             }
         } else if is_away {
             match entry.source_kind {
-                SourceKind::Jellyfin
-                | SourceKind::Emby
-                | SourceKind::Plex
-                | SourceKind::Plugin => 12_000,
+                SourceKind::Jellyfin | SourceKind::Emby | SourceKind::Plex | SourceKind::Plugin => {
+                    12_000
+                }
                 SourceKind::WebDav | SourceKind::OpenList | SourceKind::Sftp => {
                     if source_has_remote_addr(entry.source_id) {
                         11_000
@@ -255,10 +254,9 @@ pub fn pick_best_version_for_network(
                 SourceKind::WebDav | SourceKind::OpenList | SourceKind::Sftp | SourceKind::Dlna => {
                     8_000
                 }
-                SourceKind::Jellyfin
-                | SourceKind::Emby
-                | SourceKind::Plex
-                | SourceKind::Plugin => 5_000,
+                SourceKind::Jellyfin | SourceKind::Emby | SourceKind::Plex | SourceKind::Plugin => {
+                    5_000
+                }
                 SourceKind::Local => 20_000,
             }
         };
@@ -271,10 +269,9 @@ pub fn pick_best_version_for_network(
                 SourceKind::WebDav | SourceKind::OpenList | SourceKind::Sftp | SourceKind::Dlna => {
                     100
                 }
-                SourceKind::Jellyfin
-                | SourceKind::Emby
-                | SourceKind::Plex
-                | SourceKind::Plugin => 0,
+                SourceKind::Jellyfin | SourceKind::Emby | SourceKind::Plex | SourceKind::Plugin => {
+                    0
+                }
             };
 
         tier_score + quality
@@ -532,30 +529,25 @@ mod tests {
 
         // 网络感知选路（SRC-10）：
         // 1) 在家且本机磁盘不可用（拔出外置硬盘） -> 自动跳过本机，选局域网 SMB 4K HDR10
-        let home_missing_local = pick_best_version_for_network(
-            &versions,
-            false,
-            |sid| sid == jellyfin_sid,
-            |_| false,
-        )
-        .expect("home fallback");
+        let home_missing_local =
+            pick_best_version_for_network(&versions, false, |sid| sid == jellyfin_sid, |_| false)
+                .expect("home fallback");
         assert_eq!(home_missing_local.source_kind, SourceKind::Smb);
 
         // 2) 外出模式且本机不可用、SMB 无公网地址 -> 自动切远端 Jellyfin
-        let away_remote = pick_best_version_for_network(
-            &versions,
-            true,
-            |sid| sid == jellyfin_sid,
-            |_| false,
-        )
-        .expect("away remote");
+        let away_remote =
+            pick_best_version_for_network(&versions, true, |sid| sid == jellyfin_sid, |_| false)
+                .expect("away remote");
         assert_eq!(away_remote.source_kind, SourceKind::Jellyfin);
 
         // 3) 禁用某个源后 list_item_versions 不再返回该禁用源版本
         let mut disabled_jf = lib.get_source(jellyfin_sid).await.expect("get jf").config;
         disabled_jf.enabled = false;
         lib.update_source(disabled_jf).await.expect("disable jf");
-        let enabled_only = lib.list_item_versions(dune_id).await.expect("enabled versions");
+        let enabled_only = lib
+            .list_item_versions(dune_id)
+            .await
+            .expect("enabled versions");
         assert_eq!(enabled_only.len(), 2);
         assert!(enabled_only.iter().all(|v| v.source_id != jellyfin_sid));
 

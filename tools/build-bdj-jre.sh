@@ -3,7 +3,7 @@
 # License, v. 2.0. If a copy of the MPL was not distributed with this
 # file, You can obtain one at https://mozilla.org/MPL/2.0/.
 #
-# Builds a stripped minimal Eclipse Temurin / OpenJDK 21 LTS JRE via `jlink`
+# Builds a stripped minimal OpenJDK 21 LTS JRE (Azul Zulu / Eclipse Temurin) via `jlink`
 # for zero-setup Blu-ray BD-J interactive disc menus on Linux and macOS.
 #
 # Hard requirements:
@@ -109,9 +109,19 @@ RESOLVED_JDK=""
 RESOLVED_VER=""
 REJECTED=""
 
+normalize_jdk_home() {
+  local cand="$1"
+  if [ -d "$cand/Contents/Home" ] && [ ! -x "$cand/bin/jlink" ]; then
+    printf '%s' "$cand/Contents/Home"
+  else
+    printf '%s' "$cand"
+  fi
+}
+
 try_candidate() {
   local cand="$1"
   [ -n "$cand" ] || return 1
+  cand="$(normalize_jdk_home "$cand")"
   [ -d "$cand" ] || return 1
   local ver
   ver="$(read_jdk_version "$cand" || true)"
@@ -129,8 +139,10 @@ try_candidate() {
 
 resolve_jdk21() {
   if [ -n "$JDK_HOME" ]; then
+    local norm_home
+    norm_home="$(normalize_jdk_home "$JDK_HOME")"
     local ver
-    ver="$(read_jdk_version "$JDK_HOME" || true)"
+    ver="$(read_jdk_version "$norm_home" || true)"
     if [ -z "$ver" ]; then
       echo "Error: explicit --jdk-home is missing bin/jlink or release: $JDK_HOME" >&2
       return 1
@@ -138,14 +150,14 @@ resolve_jdk21() {
     local maj
     maj="$(major_of "$ver")"
     if [ "$maj" -ge 24 ] 2>/dev/null; then
-      echo "Error: JDK $ver at $JDK_HOME is Java 24+, which removed SecurityManager (JEP 486) and breaks libbluray BD-J. Install Eclipse Temurin 21 LTS." >&2
+      echo "Error: JDK $ver at $norm_home is Java 24+, which removed SecurityManager (JEP 486) and breaks libbluray BD-J. Install OpenJDK 21 LTS (Azul Zulu / Eclipse Temurin)." >&2
       return 1
     fi
     if [ "$maj" != "21" ]; then
-      echo "Error: BD-J jlink build requires Java 21 LTS (found Java $ver at $JDK_HOME)." >&2
+      echo "Error: BD-J jlink build requires Java 21 LTS (found Java $ver at $norm_home)." >&2
       return 1
     fi
-    RESOLVED_JDK="$JDK_HOME"
+    RESOLVED_JDK="$norm_home"
     RESOLVED_VER="$ver"
     return 0
   fi
@@ -178,12 +190,12 @@ resolve_jdk21() {
       if try_candidate "$d"; then return 0; fi
     done
   else
-    for d in /usr/lib/jvm/*temurin*21* /usr/lib/jvm/*21*; do
+    for d in /usr/lib/jvm/*zulu*21* /usr/lib/jvm/*temurin*21* /usr/lib/jvm/*21*; do
       if try_candidate "$d"; then return 0; fi
     done
   fi
 
-  echo "Error: Eclipse Temurin / OpenJDK 21 LTS is required for BD-J jlink (Java 24+ removed SecurityManager under JEP 486).${REJECTED:+ Found non-21 JDK(s): $REJECTED.}" >&2
+  echo "Error: OpenJDK 21 LTS (Azul Zulu / Eclipse Temurin) is required for BD-J jlink (Java 24+ removed SecurityManager under JEP 486).${REJECTED:+ Found non-21 JDK(s): $REJECTED.}" >&2
   return 1
 }
 
@@ -199,8 +211,8 @@ if [ "$DRY_RUN" = "1" ]; then
   exit 0
 fi
 
-if [ "$FORCE" != "1" ] && [ -f "$OUTPUT_DIR/$JVM_REL" ] && [ -f "$OUTPUT_DIR/release" ]; then
-  if grep -q '^JAVA_VERSION="21\.' "$OUTPUT_DIR/release"; then
+if [ "$FORCE" != "1" ] && [ -f "$OUTPUT_DIR/$JVM_REL" ] && [ -f "$OUTPUT_DIR/release" ] && [ -d "$OUTPUT_DIR/legal" ]; then
+  if grep -Eq '^JAVA_VERSION="21(\.|")' "$OUTPUT_DIR/release"; then
     echo "Existing minimal BD-J JRE 21 already present at $OUTPUT_DIR ($(du -sh "$OUTPUT_DIR" | awk '{print $1}')); skipping jlink."
     exit 0
   fi
@@ -227,7 +239,7 @@ if [ ! -f "$STAGE_DIR/$JVM_REL" ]; then
   exit 1
 fi
 
-if ! grep -q '^JAVA_VERSION="21\.' "$STAGE_DIR/release"; then
+if ! grep -Eq '^JAVA_VERSION="21(\.|")' "$STAGE_DIR/release"; then
   echo "Error: jlink output is not Java 21 LTS" >&2
   cat "$STAGE_DIR/release" >&2
   rm -rf "$STAGE_DIR"
@@ -235,7 +247,9 @@ if ! grep -q '^JAVA_VERSION="21\.' "$STAGE_DIR/release"; then
 fi
 
 if [ ! -d "$STAGE_DIR/legal" ]; then
-  echo "Warning: OpenJDK legal/ directory not found in $STAGE_DIR" >&2
+  rm -rf "$STAGE_DIR"
+  echo "Error: OpenJDK legal/ directory missing in $STAGE_DIR (required for GPLv2+CE compliance)" >&2
+  exit 1
 fi
 
 rm -rf "$OUTPUT_DIR"

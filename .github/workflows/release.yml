@@ -121,10 +121,10 @@ jobs:
             exit 1
           fi
 
-      - name: Set up JDK 17
+      - name: Set up JDK 17 (Azul Zulu)
         uses: actions/setup-java@v6
         with:
-          distribution: temurin
+          distribution: zulu
           java-version: "17"
 
       - name: Install Android NDK 28.2.13676358
@@ -284,10 +284,10 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v7
 
-      - name: Set up JDK 21 (Temurin LTS for minimal BD-J jlink JRE)
+      - name: Set up JDK 21 (Azul Zulu LTS for minimal BD-J jlink JRE)
         uses: actions/setup-java@v6
         with:
-          distribution: temurin
+          distribution: zulu
           java-version: "21"
 
       - name: Install Rust toolchain (x86_64-pc-windows-msvc)
@@ -355,7 +355,7 @@ jobs:
             }
           }
           $jreRel = Get-Content -Raw (Join-Path $release 'bdj\jre\release')
-          if ($jreRel -notmatch 'JAVA_VERSION="21\.') {
+          if ($jreRel -notmatch 'JAVA_VERSION="21(\.|")') {
             throw "Windows bundled BD-J JRE must be Java 21 LTS; got: $jreRel"
           }
           ./tools/check-lgpl-mpv.ps1 -BinaryPath (Join-Path $release 'libmpv-2.dll') -RequireBluray
@@ -401,10 +401,10 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v7
 
-      - name: Set up JDK 21 (Temurin LTS for minimal BD-J jlink JRE)
+      - name: Set up JDK 21 (Azul Zulu LTS for minimal BD-J jlink JRE)
         uses: actions/setup-java@v6
         with:
-          distribution: temurin
+          distribution: zulu
           java-version: "21"
 
       - name: Install Linux desktop & libmpv build dependencies
@@ -443,7 +443,7 @@ jobs:
 
       - name: Prepare bundled BD-J JARs + minimal JRE 21 (Linux)
         # Note: upstream Predidit/libmpv-linux-build compiles libmpv.so.2 with -Dlibbluray=disabled.
-        # Pre-bundling LGPL libbluray-j2se JARs + stripped Temurin 21 jlink JRE (GLIBC <= 2.17)
+        # Pre-bundling LGPL libbluray-j2se JARs + stripped Azul Zulu 21 jlink JRE (GLIBC <= 2.35)
         # makes BD-J zero-setup ready as soon as a user provides an LGPL libbluray-enabled
         # libmpv.so.2 (in bluray_runtime/libmpv/ or Settings) without breaking GLIBC <= 2.35.
         run: |
@@ -655,7 +655,12 @@ jobs:
             usr/share/bdj/jre/release; do
             test -f "$tmpdir/squashfs-root/$req" || { echo "::error::AppImage missing $req"; rm -rf "$tmpdir"; exit 1; }
           done
-          grep -q '^JAVA_VERSION="21\.' "$tmpdir/squashfs-root/usr/share/bdj/jre/release" || {
+          test -d "$tmpdir/squashfs-root/usr/share/bdj/jre/legal" || {
+            echo "::error::AppImage missing usr/share/bdj/jre/legal"
+            rm -rf "$tmpdir"
+            exit 1
+          }
+          grep -Eq '^JAVA_VERSION="21(\.|")' "$tmpdir/squashfs-root/usr/share/bdj/jre/release" || {
             echo "::error::AppImage bundled BD-J JRE is not Java 21 LTS"
             rm -rf "$tmpdir"
             exit 1
@@ -701,10 +706,10 @@ jobs:
             exit 1
           }
 
-      - name: Set up JDK 21 (Temurin LTS arm64 for minimal BD-J jlink JRE)
+      - name: Set up JDK 21 (Azul Zulu LTS arm64 for minimal BD-J jlink JRE)
         uses: actions/setup-java@v6
         with:
-          distribution: temurin
+          distribution: zulu
           java-version: "21"
 
       - name: Install Rust toolchain (aarch64-apple-darwin)
@@ -739,7 +744,7 @@ jobs:
 
       - name: Bundle BD-J JARs + minimal JRE 21 & package macOS tar.gz and dmg
         # Note: upstream Predidit/libmpv-darwin-build Mpv.xcframework omits libbluray.
-        # Pre-bundling LGPL libbluray-j2se JARs + arm64 Temurin 21 jlink JRE inside
+        # Pre-bundling LGPL libbluray-j2se JARs + arm64 Azul Zulu 21 jlink JRE inside
         # Contents/Resources/bdj/ readies zero-setup BD-J whenever an LGPL libbluray-enabled
         # libmpv.dylib override is present.
         run: |
@@ -778,7 +783,8 @@ jobs:
           test -f "$APP_PATH/Contents/Resources/bdj/libbluray-j2se-1.5.1.jar"
           test -f "$APP_PATH/Contents/Resources/bdj/libbluray-awt-j2se-1.5.1.jar"
           test -f "$APP_PATH/Contents/Resources/bdj/jre/lib/server/libjvm.dylib"
-          grep -q '^JAVA_VERSION="21\.' "$APP_PATH/Contents/Resources/bdj/jre/release"
+          test -d "$APP_PATH/Contents/Resources/bdj/jre/legal"
+          grep -Eq '^JAVA_VERSION="21(\.|")' "$APP_PATH/Contents/Resources/bdj/jre/release"
           jvm_archs=$(lipo -archs "$APP_PATH/Contents/Resources/bdj/jre/lib/server/libjvm.dylib")
           echo "bundled macOS BD-J JRE architecture: $jvm_archs"
           echo "$jvm_archs" | grep -qw arm64 || {

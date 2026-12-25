@@ -933,7 +933,8 @@ impl FiraCore {
                     out.updated += stats.updated;
                 }
                 Err(err) => {
-                    out.errors.push(format!("source {}: {}", source_id.0, err.message));
+                    out.errors
+                        .push(format!("source {}: {}", source_id.0, err.message));
                 }
             }
         }
@@ -983,10 +984,11 @@ impl FiraCore {
             write_shared_index: shared_index_enabled && record.config.kind != SourceKind::Local,
             device_id,
         };
-        let mut videos = if record.config.scan_mode() == SourceScanMode::Selected {
+        let scan_mode = record.config.scan_mode();
+        let (mut videos, had_dir_errors) = if scan_mode == SourceScanMode::Selected {
             let selected = record.config.selected_paths();
             match scan_selected_paths(vfs.as_ref(), &root, &selected, &options).await {
-                Ok(v) => v,
+                Ok(v) => (v, false),
                 Err(err) => {
                     let _ = self
                         .library
@@ -1001,8 +1003,8 @@ impl FiraCore {
                 }
             }
         } else {
-            match fira_scanner::scan_directory(vfs.as_ref(), &root, &options).await {
-                Ok(v) => v,
+            match fira_scanner::scan_directory_with_report(vfs.as_ref(), &root, &options).await {
+                Ok(report) => (report.videos, report.had_dir_errors),
                 Err(err) => {
                     let _ = self
                         .library
@@ -1018,6 +1020,9 @@ impl FiraCore {
             }
         };
 
+        let seen_paths: std::collections::HashSet<String> =
+            videos.iter().map(|v| v.path.as_str().to_string()).collect();
+
         let resolved_artwork = self
             .prepare_sidecar_artwork(&record.config, vfs.as_ref(), &mut videos)
             .await;
@@ -1030,17 +1035,28 @@ impl FiraCore {
             total: Some(total),
         });
 
-        let stats = self
+        let mut stats = self
             .library
             .ingest_scanned_videos_with_artwork(source_id, videos, resolved_artwork)
             .await?;
+
+        // BUG-NAS-3: 仅在干净的全量扫描（scan_mode == All 且无任何子目录列目录错误）后清理已删除/重命名的文件。
+        // 内部额外带有空目录护栏：若原有库非空但本次扫描返回 0 文件，绝不清空库。
+        let removed = if scan_mode == SourceScanMode::All && !had_dir_errors {
+            self.library
+                .prune_missing_source_paths(source_id, seen_paths)
+                .await?
+        } else {
+            0
+        };
+        stats.removed = removed;
         self.library.mark_source_scanned(source_id, None).await?;
 
         let _ = self.events.send(CoreEvent::ScanFinished {
             source_id,
             added: stats.added,
             updated: stats.updated,
-            removed: 0,
+            removed,
         });
         let _ = self.events.send(CoreEvent::LibraryChanged {
             scope: LibraryScope::Catalog,
@@ -1314,11 +1330,10 @@ impl FiraCore {
         if source.config.kind.is_filesystem() {
             if bluray::is_disc_iso_path(&rel_path) {
                 if source.config.kind == SourceKind::Local {
-                    let base = source
-                        .config
-                        .addresses
-                        .first()
-                        .ok_or_else(|| FiraError::invalid("local source missing root folder"))?;
+                    let base =
+                        source.config.addresses.first().ok_or_else(|| {
+                            FiraError::invalid("local source missing root folder")
+                        })?;
                     let local_path = join_local_path(base, &rel_path);
                     let size_bytes = std::fs::metadata(&local_path)
                         .map(|m| m.len())
@@ -1908,6 +1923,8 @@ async fn scan_selected_paths(
     }
     let mut seen = std::collections::HashSet::new();
     let mut collected = Vec::new();
+    let mut succeeded_paths = 0usize;
+    let mut last_error: Option<FiraError> = None;
     let root_str = root.as_str();
 
     for raw in selected_paths {
@@ -1931,12 +1948,37 @@ async fn scan_selected_paths(
 
         let meta = match vfs.stat(&target).await {
             Ok(m) => m,
-            Err(err) if err.code == ErrorCode::NotFound => continue,
-            Err(err) => return Err(err),
+            Err(err) if err.code == ErrorCode::NotFound => {
+                succeeded_paths += 1;
+                continue;
+            }
+            Err(err) => {
+                tracing::warn!(
+                    target: "fira_core",
+                    path = %target.as_str(),
+                    error = %err,
+                    "selected path stat failed; continuing remaining selected paths"
+                );
+                last_error = Some(err);
+                continue;
+            }
         };
         match meta.kind {
             fira_vfs::EntryKind::Dir => {
-                let batch = fira_scanner::scan_directory(vfs, &target, options).await?;
+                let batch = match fira_scanner::scan_directory(vfs, &target, options).await {
+                    Ok(b) => b,
+                    Err(err) => {
+                        tracing::warn!(
+                            target: "fira_core",
+                            path = %target.as_str(),
+                            error = %err,
+                            "selected directory scan failed; continuing remaining selected paths"
+                        );
+                        last_error = Some(err);
+                        continue;
+                    }
+                };
+                succeeded_paths += 1;
                 for video in batch {
                     if seen.insert(video.path.as_str().to_string()) {
                         collected.push(video);
@@ -1944,10 +1986,13 @@ async fn scan_selected_paths(
                 }
             }
             fira_vfs::EntryKind::File => {
+                succeeded_paths += 1;
                 let Some(file_name) = target.file_name() else {
                     continue;
                 };
-                if !fira_scanner::is_video_file(file_name) {
+                if !fira_scanner::is_video_file(file_name)
+                    || fira_scanner::is_ignored_video_file(file_name, meta.size)
+                {
                     continue;
                 }
                 if !seen.insert(target.as_str().to_string()) {
@@ -1979,7 +2024,15 @@ async fn scan_selected_paths(
                     sidecar_episode_thumb: None,
                 });
             }
-            fira_vfs::EntryKind::Other => {}
+            fira_vfs::EntryKind::Other => {
+                succeeded_paths += 1;
+            }
+        }
+    }
+
+    if succeeded_paths == 0 && collected.is_empty() {
+        if let Some(err) = last_error {
+            return Err(err);
         }
     }
 
@@ -2066,7 +2119,7 @@ mod tests {
         std::fs::create_dir_all(&movie_dir).expect("mkdir movie");
         std::fs::create_dir_all(media_dir.join("@eaDir")).expect("mkdir sysdir");
         std::fs::write(movie_dir.join("Dune.2021.mkv"), b"fake-mkv-payload").expect("write mkv");
-        std::fs::write(media_dir.join("Trailer.mp4"), b"fake-mp4").expect("write mp4");
+        std::fs::write(media_dir.join("Clip.mp4"), b"fake-mp4").expect("write mp4");
         // Write a tiny valid 1x1 PNG as sidecar poster
         let png_bytes: &[u8] = &[
             0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48,
@@ -2099,7 +2152,7 @@ mod tests {
             .expect("browse_source");
         assert_eq!(pre_listing.folders, vec!["Dune"]);
         assert_eq!(pre_listing.video_files, 1);
-        assert_eq!(pre_listing.files[0].name, "Trailer.mp4");
+        assert_eq!(pre_listing.files[0].name, "Clip.mp4");
 
         // 2. Reject inline secrets in update_source
         let sid = core.add_source(cfg.clone()).await.expect("add_source");
@@ -2960,6 +3013,264 @@ mod tests {
                 .scan_mode(),
             SourceScanMode::All
         );
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[tokio::test]
+    async fn nas_series_coalesces_year_mismatch_prunes_deleted_and_guards_empty_unmounted_share() {
+        let base = std::env::temp_dir().join(format!(
+            "fira_core_nas_prune_coalesce_{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        let data_dir = base.join("data");
+        let media_dir = base.join("nas");
+        std::fs::create_dir_all(&data_dir).unwrap();
+        std::fs::create_dir_all(media_dir.join("Show (2024)/Season 01")).unwrap();
+        std::fs::create_dir_all(media_dir.join("Show/Season 02")).unwrap();
+
+        // One episode under `Show (2024)/Season 01` (year=Some(2024)), another under `Show/Season 02` (year=None)
+        std::fs::write(media_dir.join("Show (2024)/Season 01/EP01.mkv"), b"ep1").unwrap();
+        std::fs::write(media_dir.join("Show/Season 02/EP01.mkv"), b"ep2").unwrap();
+        // Two movies to test prune on delete + watch_progress preservation + empty-share guard
+        std::fs::write(media_dir.join("KeepMovie (2020).mkv"), b"keep").unwrap();
+        std::fs::write(media_dir.join("OldMovie (2021).mkv"), b"old").unwrap();
+
+        let core = FiraCore::open(&data_dir, None).await.unwrap();
+        let sid = core
+            .add_source(SourceConfig {
+                id: None,
+                kind: SourceKind::Local,
+                name: "NAS".into(),
+                addresses: vec![media_dir.to_string_lossy().into_owned()],
+                root_path: String::new(),
+                credential_ref: None,
+                options: BTreeMap::new(),
+                enabled: true,
+            })
+            .await
+            .unwrap();
+
+        let s1 = core.scan_source(sid, false).await.unwrap();
+        assert_eq!(s1.added, 4);
+        assert_eq!(s1.removed, 0);
+
+        // BUG-NAS-2: `Show (2024)` + `Show` must coalesce into ONE Series card with 2 episodes!
+        let series_list = core
+            .library()
+            .list_media(Some(MediaKind::Series), 20, 0)
+            .await
+            .unwrap();
+        assert_eq!(series_list.len(), 1);
+        let detail = core
+            .library()
+            .get_media_detail(series_list[0].id)
+            .await
+            .unwrap();
+        assert_eq!(detail.episodes.len(), 2);
+
+        // Record watch progress on OldMovie before deleting it from disk
+        let movies = core
+            .library()
+            .list_media(Some(MediaKind::Movie), 20, 0)
+            .await
+            .unwrap();
+        let old_movie = movies
+            .iter()
+            .find(|m| m.title == "OldMovie")
+            .expect("OldMovie present");
+        core.library()
+            .save_watch_progress(fira_types::WatchProgress {
+                item_uid: old_movie.uid.0.clone(),
+                position_ms: 42_000,
+                duration_ms: 120_000,
+                is_watched: false,
+                play_count: 1,
+                last_played_at: fira_types::now_ms(),
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+
+        // BUG-NAS-3: Delete OldMovie on NAS -> clean full scan prunes it and reports removed=1
+        std::fs::remove_file(media_dir.join("OldMovie (2021).mkv")).unwrap();
+        let s2 = core.scan_source(sid, false).await.unwrap();
+        assert_eq!(s2.removed, 1);
+        let movies_after = core
+            .library()
+            .list_media(Some(MediaKind::Movie), 20, 0)
+            .await
+            .unwrap();
+        assert_eq!(movies_after.len(), 1);
+        assert_eq!(movies_after[0].title, "KeepMovie");
+
+        // Re-adding OldMovie later preserves its watch_progress!
+        std::fs::write(media_dir.join("OldMovie (2021).mkv"), b"old-back").unwrap();
+        let _ = core.scan_source(sid, false).await.unwrap();
+        let restored = core
+            .library()
+            .list_media(Some(MediaKind::Movie), 20, 0)
+            .await
+            .unwrap()
+            .into_iter()
+            .find(|m| m.title == "OldMovie")
+            .expect("OldMovie restored");
+        assert_eq!(restored.position_ms, 42_000);
+
+        // BUG-NAS-3 Offline-NAS Safety Guard: simulating empty unmounted NAS directory (0 files)
+        // MUST NOT wipe existing library items!
+        std::fs::remove_dir_all(&media_dir).unwrap();
+        std::fs::create_dir_all(&media_dir).unwrap();
+        let s3 = core.scan_source(sid, false).await.unwrap();
+        assert_eq!(s3.removed, 0);
+        let movies_guarded = core
+            .library()
+            .list_media(Some(MediaKind::Movie), 20, 0)
+            .await
+            .unwrap();
+        assert_eq!(movies_guarded.len(), 2);
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[tokio::test]
+    async fn scan_selected_paths_continues_past_single_failed_path() {
+        struct PartialDeniedVfs {
+            inner: fira_vfs::LocalVfs,
+        }
+
+        impl Vfs for PartialDeniedVfs {
+            fn kind(&self) -> SourceKind {
+                SourceKind::Local
+            }
+            fn capabilities(&self) -> fira_vfs::VfsCapabilities {
+                self.inner.capabilities()
+            }
+            fn list_dir<'life0, 'life1, 'async_trait>(
+                &'life0 self,
+                path: &'life1 VfsPath,
+            ) -> std::pin::Pin<
+                Box<
+                    dyn std::future::Future<Output = Result<Vec<fira_vfs::DirEntry>>>
+                        + Send
+                        + 'async_trait,
+                >,
+            >
+            where
+                'life0: 'async_trait,
+                'life1: 'async_trait,
+                Self: 'async_trait,
+            {
+                Box::pin(async move {
+                    if path.as_str() == "Locked" {
+                        return Err(FiraError::new(
+                            ErrorCode::PermissionDenied,
+                            "access denied to Locked",
+                        ));
+                    }
+                    self.inner.list_dir(path).await
+                })
+            }
+            fn stat<'life0, 'life1, 'async_trait>(
+                &'life0 self,
+                path: &'life1 VfsPath,
+            ) -> std::pin::Pin<
+                Box<
+                    dyn std::future::Future<Output = Result<fira_vfs::FileMeta>>
+                        + Send
+                        + 'async_trait,
+                >,
+            >
+            where
+                'life0: 'async_trait,
+                'life1: 'async_trait,
+                Self: 'async_trait,
+            {
+                Box::pin(async move {
+                    if path.as_str() == "Locked" {
+                        return Err(FiraError::new(
+                            ErrorCode::PermissionDenied,
+                            "access denied to Locked",
+                        ));
+                    }
+                    self.inner.stat(path).await
+                })
+            }
+            fn read_range<'life0, 'life1, 'async_trait>(
+                &'life0 self,
+                path: &'life1 VfsPath,
+                range: std::ops::Range<u64>,
+            ) -> std::pin::Pin<
+                Box<dyn std::future::Future<Output = Result<bytes::Bytes>> + Send + 'async_trait>,
+            >
+            where
+                'life0: 'async_trait,
+                'life1: 'async_trait,
+                Self: 'async_trait,
+            {
+                Box::pin(async move { self.inner.read_range(path, range).await })
+            }
+            fn write_atomic<'life0, 'life1, 'async_trait>(
+                &'life0 self,
+                path: &'life1 VfsPath,
+                data: bytes::Bytes,
+            ) -> std::pin::Pin<
+                Box<dyn std::future::Future<Output = Result<()>> + Send + 'async_trait>,
+            >
+            where
+                'life0: 'async_trait,
+                'life1: 'async_trait,
+                Self: 'async_trait,
+            {
+                Box::pin(async move { self.inner.write_atomic(path, data).await })
+            }
+            fn create_dir_all<'life0, 'life1, 'async_trait>(
+                &'life0 self,
+                path: &'life1 VfsPath,
+            ) -> std::pin::Pin<
+                Box<dyn std::future::Future<Output = Result<()>> + Send + 'async_trait>,
+            >
+            where
+                'life0: 'async_trait,
+                'life1: 'async_trait,
+                Self: 'async_trait,
+            {
+                Box::pin(async move { self.inner.create_dir_all(path).await })
+            }
+        }
+
+        let base = std::env::temp_dir().join(format!(
+            "fira_core_selected_resilience_{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        std::fs::create_dir_all(base.join("Locked")).unwrap();
+        std::fs::create_dir_all(base.join("Good")).unwrap();
+        std::fs::write(base.join("Good/Arrival (2016).mkv"), b"movie").unwrap();
+
+        let vfs = PartialDeniedVfs {
+            inner: fira_vfs::LocalVfs::new(&base).unwrap(),
+        };
+        let opts = ScanOptions {
+            probe_headers: false,
+            use_shared_index: false,
+            ..Default::default()
+        };
+
+        // One path fails PermissionDenied, second succeeds -> must return Arrival instead of aborting.
+        let found = scan_selected_paths(
+            &vfs,
+            &VfsPath::root(),
+            &["Locked".into(), "Good".into()],
+            &opts,
+        )
+        .await
+        .unwrap();
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].parsed.title, "Arrival");
+
+        // All selected paths fail -> must bubble up error.
+        let all_fail = scan_selected_paths(&vfs, &VfsPath::root(), &["Locked".into()], &opts).await;
+        assert!(all_fail.is_err());
 
         let _ = std::fs::remove_dir_all(&base);
     }

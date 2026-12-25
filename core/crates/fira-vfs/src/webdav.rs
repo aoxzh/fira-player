@@ -721,6 +721,41 @@ fn url_for_base(base_url: &str, path: &VfsPath) -> String {
     }
 }
 
+/// 对 WebDAV href 的路径部分转义未编码的 `#` 与 `?`，避免 `url::Url` 将文件名中的 `#`/`?` 误截为 fragment/query。
+fn escape_href_path_delimiters(href: &str) -> String {
+    let split_pos = if let Some(rest) = href
+        .strip_prefix("http://")
+        .or_else(|| href.strip_prefix("https://"))
+    {
+        let prefix_len = href.len() - rest.len();
+        match rest.find('/') {
+            Some(idx) => prefix_len + idx,
+            None => return href.to_string(),
+        }
+    } else if let Some(rest) = href.strip_prefix("//") {
+        match rest.find('/') {
+            Some(idx) => 2 + idx,
+            None => return href.to_string(),
+        }
+    } else {
+        0
+    };
+    let (head, tail) = href.split_at(split_pos);
+    if !tail.contains('#') && !tail.contains('?') {
+        return href.to_string();
+    }
+    let mut out = String::with_capacity(href.len() + 8);
+    out.push_str(head);
+    for ch in tail.chars() {
+        match ch {
+            '#' => out.push_str("%23"),
+            '?' => out.push_str("%3F"),
+            _ => out.push(ch),
+        }
+    }
+    out
+}
+
 /// 服务器返回的 `href` → [`VfsPath`]。
 ///
 /// 服务器可能返回绝对 URL（`https://host/dav/a.mp3`）、协议相对 URL（`//host/dav/a.mp3`）、
@@ -730,15 +765,16 @@ fn href_to_path(base_path: &str, href: &str) -> Option<VfsPath> {
     if href.is_empty() {
         return None;
     }
-    let raw_path = if href.starts_with("http://") || href.starts_with("https://") {
-        url::Url::parse(href).ok()?.path().to_string()
-    } else if let Some(rest) = href.strip_prefix("//") {
+    let safe_href = escape_href_path_delimiters(href);
+    let raw_path = if safe_href.starts_with("http://") || safe_href.starts_with("https://") {
+        url::Url::parse(&safe_href).ok()?.path().to_string()
+    } else if let Some(rest) = safe_href.strip_prefix("//") {
         url::Url::parse(&format!("http:{rest}"))
             .ok()?
             .path()
             .to_string()
     } else {
-        href.to_string()
+        safe_href
     };
     let decoded = percent_decode_str(&raw_path).decode_utf8().ok()?;
     let decoded = decoded.trim_end_matches('/');
@@ -758,7 +794,8 @@ fn href_to_child_path(final_url: &str, dir: &VfsPath, href: &str) -> Option<VfsP
         let p = format!("{}/", base.path());
         base.set_path(&p);
     }
-    let resolved = base.join(href.trim()).ok()?;
+    let safe_href = escape_href_path_delimiters(href.trim());
+    let resolved = base.join(&safe_href).ok()?;
     let base_dec = percent_decode_str(base.path()).decode_utf8().ok()?;
     let href_dec = percent_decode_str(resolved.path()).decode_utf8().ok()?;
     let base_trim = base_dec.trim_end_matches('/');
@@ -1226,6 +1263,22 @@ mod tests {
         assert_eq!(resolve_entity("#65"), Some('A'));
         assert_eq!(resolve_entity("#x4E2D"), Some('中'));
         assert_eq!(resolve_entity("nope"), None);
+    }
+
+    #[test]
+    fn href_preserves_unencoded_hash_question_spaces_and_cjk() {
+        let dir = VfsPath::parse("番剧").expect("valid dir");
+        let child = href_to_child_path(
+            "https://nas.local/dav/%E7%95%AA%E5%89%A7/",
+            &dir,
+            "[ANi] 电影 #1 - Part?2 [1080p].mkv",
+        )
+        .expect("相对 href 中的 # 与 ? 不应被截断");
+        assert_eq!(child.as_str(), "番剧/[ANi] 电影 #1 - Part?2 [1080p].mkv");
+
+        let abs = href_to_path("/dav", "https://nas.local/dav/Media #1/Test?A%20B.mkv")
+            .expect("绝对 href 中的 # 与 ? 不应被截断");
+        assert_eq!(abs.as_str(), "Media #1/Test?A B.mkv");
     }
 
     #[test]

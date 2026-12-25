@@ -37,7 +37,7 @@ pub use nfo_writer::{
 };
 pub use strm::{parse_strm, parse_strm_bytes, ParsedStrm};
 
-use crate::filename::{parse_video_filename, ParsedFilename};
+use crate::filename::{parse_video_filename, parse_video_filename_with_context, ParsedFilename};
 use crate::shared_index::ShardEntry;
 use fira_types::{HdrFormat, MediaStreamInfo, Result, StreamKind, VideoProbeInfo};
 use fira_vfs::{EntryKind, Vfs, VfsPath};
@@ -106,9 +106,64 @@ impl Default for ScanOptions {
     }
 }
 
+/// 带目录错误标记的扫描结果（用于区分干净全量扫描与部分子目录失败扫描）。
+#[derive(Debug, Clone, Default)]
+pub struct ScanDirectoryReport {
+    /// 扫描得到的全部视频条目。
+    pub videos: Vec<ScannedVideo>,
+    /// 遍历过程中是否有任意子目录发生列目录错误（为 `true` 时禁止执行已删除文件清理）。
+    pub had_dir_errors: bool,
+}
+
+/// 采样/预告片类垃圾视频体积阈值（150 MiB）。
+const SAMPLE_JUNK_MAX_BYTES: u64 = 150 * 1024 * 1024;
+
 /// 判断路径是否为支持的视频文件。
 pub fn is_video_file(name: &str) -> bool {
     ext_lower(name).is_some_and(|e| VIDEO_EXTENSIONS.contains(&e.as_str()))
+}
+
+/// 判断视频文件是否为应忽略的垃圾文件（AppleDouble `._*`、隐藏点文件、`sample` / `trailer` / `RARBG.com` 等）。
+pub fn is_ignored_video_file(name: &str, size_bytes: u64) -> bool {
+    if name.starts_with('.') {
+        return true;
+    }
+    let lower = name.to_ascii_lowercase();
+    if lower.contains("rarbg.com") {
+        return true;
+    }
+    let stem = stem_of(&lower).trim();
+    if matches!(stem, "sample" | "trailer" | "preview" | "rarbg") {
+        return true;
+    }
+    for suffix in [
+        "-sample", "_sample", ".sample", " sample", "-trailer", "_trailer", ".trailer", " trailer",
+        "-preview", "_preview", ".preview", " preview",
+    ] {
+        if stem.ends_with(suffix) {
+            return true;
+        }
+    }
+    for marker in [
+        ".sample.",
+        "-sample-",
+        "_sample_",
+        ".trailer.",
+        "-trailer-",
+        "_trailer_",
+    ] {
+        if stem.contains(marker) {
+            return true;
+        }
+    }
+    if size_bytes < SAMPLE_JUNK_MAX_BYTES
+        && stem
+            .split(['.', '_', '-', ' ', '[', ']', '(', ')'])
+            .any(|tok| matches!(tok, "sample" | "trailer" | "preview"))
+    {
+        return true;
+    }
+    false
 }
 
 /// 判断路径是否为外挂字幕文件。
@@ -125,11 +180,30 @@ fn stem_of(name: &str) -> &str {
     name.rsplit_once('.').map(|(s, _)| s).unwrap_or(name)
 }
 
-fn is_ignored_dir(name: &str) -> bool {
+/// 判断目录名是否为应跳过的 NAS 回收站 / 快照 / 系统垃圾 / 预告片样片目录（保留 `Specials`/`OVA`/`SP`）。
+pub fn is_ignored_dir(name: &str) -> bool {
+    if name.starts_with('.') {
+        return true;
+    }
+    let lower = name.trim().to_ascii_lowercase();
     matches!(
-        name,
-        ".fira" | ".lekis" | "@eaDir" | "#recycle" | "$RECYCLE.BIN" | "System Volume Information"
-    ) || name.starts_with('.')
+        lower.as_str(),
+        "@eadir"
+            | "#recycle"
+            | "#snapshot"
+            | "@recycle"
+            | "@recently-snapshot"
+            | "$recycle.bin"
+            | "system volume information"
+            | "__macosx"
+            | "lost+found"
+            | "sample"
+            | "samples"
+            | "trailer"
+            | "trailers"
+            | "featurettes"
+            | "behind the scenes"
+    )
 }
 
 /// 从外挂字幕文件名后缀提取语言标签（如 `ep01.chs.ass` -> `zh-Hans`）。
@@ -169,9 +243,19 @@ pub async fn scan_directory(
     root: &VfsPath,
     options: &ScanOptions,
 ) -> Result<Vec<ScannedVideo>> {
+    Ok(scan_directory_with_report(vfs, root, options).await?.videos)
+}
+
+/// 遍历 VFS 目录树，并返回包含目录错误标记的完整 [`ScanDirectoryReport`]。
+pub async fn scan_directory_with_report(
+    vfs: &dyn Vfs,
+    root: &VfsPath,
+    options: &ScanOptions,
+) -> Result<ScanDirectoryReport> {
     let mut queue = VecDeque::new();
     queue.push_back(root.clone());
     let mut results = Vec::new();
+    let mut had_dir_errors = false;
     // 缓存剧集根目录的 `tvshow.nfo` 与侧车海报/剧照，以便 `Show/Season 01/ep.mkv` 的子目录继承
     let mut dir_tvshow_cache: HashMap<String, ParsedNfo> = HashMap::new();
     let mut dir_artwork_cache: HashMap<String, (Option<VfsPath>, Option<VfsPath>)> = HashMap::new();
@@ -190,6 +274,7 @@ pub async fn scan_directory(
                     // 绝不能静默返回空列表假装“扫描成功 0 个文件”。
                     return Err(err);
                 }
+                had_dir_errors = true;
                 tracing::warn!(target: "fira_scanner", dir = %dir.as_str(), error = %err, "list_dir failed");
                 continue;
             }
@@ -216,9 +301,15 @@ pub async fn scan_directory(
                     }
                 }
                 EntryKind::File => {
+                    // 跳过隐藏点文件与 macOS AppleDouble 资源分叉（如 `._Movie.mkv`）
+                    if name.starts_with('.') {
+                        continue;
+                    }
                     let lower = name.to_ascii_lowercase();
                     if is_video_file(&lower) {
-                        videos.push(entry);
+                        if !is_ignored_video_file(&name, entry.meta.size) {
+                            videos.push(entry);
+                        }
                     } else if is_subtitle_file(&lower) {
                         subtitles.push(entry.path);
                     } else if lower.ends_with(".nfo") {
@@ -487,8 +578,9 @@ pub async fn scan_directory(
 
         let mut dir_nfo_loaded = false;
         let mut dir_movie_nfo: Option<ParsedNfo> = None;
-        // 如果所在目录名为 `Season 01` / `S01` / `第1季` 等季目录，则把祖父目录名作为剧集名提示
-        let parent_dir_name = resolve_series_hint_dir(&dir);
+        // 如果所在目录名为 `Season 02` / `S02` / `第2季` / `Specials` 等分季目录，
+        // 同时保留祖父目录作为剧集名提示与分季号提示（`BUG-NAS-2`）。
+        let (parent_dir_name, season_hint) = resolve_series_hint_and_season(&dir);
         let mut shard_entries: Vec<ShardEntry> = Vec::with_capacity(videos.len());
         let mut shard_dirty = cached_map.len() != videos.len();
 
@@ -550,7 +642,11 @@ pub async fn scan_directory(
                     }
                 }
 
-                let parsed = parse_video_filename(&file_name, parent_dir_name.as_deref());
+                let parsed = parse_video_filename_with_context(
+                    &file_name,
+                    parent_dir_name.as_deref(),
+                    season_hint,
+                );
                 let mut item_nfo = None;
                 if options.read_nfo {
                     if let Some(matched_nfo) = nfo_files.iter().find(|p| {
@@ -653,7 +749,10 @@ pub async fn scan_directory(
         }
     }
 
-    Ok(results)
+    Ok(ScanDirectoryReport {
+        videos: results,
+        had_dir_errors,
+    })
 }
 
 fn build_bdmv_probe_info(menu: Option<&BdmvDiscMenu>) -> VideoProbeInfo {
@@ -758,33 +857,82 @@ fn is_image_file(lower_name: &str) -> bool {
     )
 }
 
-/// 判断目录名是否为剧集分季子目录（如 `Season 01`、`S01`、`Specials`、`第1季`）。
-pub fn is_season_dir_name(name: &str) -> bool {
+/// 从分季子目录名提取季号（如 `Season 02` -> `Some(2)`、`S02` -> `Some(2)`、
+/// `第2季` / `第二季` -> `Some(2)`、`Specials` / `OVA` / `SP` -> `Some(0)`）。
+pub fn extract_season_from_dir_name(name: &str) -> Option<u32> {
     let trimmed = name.trim();
     let lower = trimmed.to_ascii_lowercase();
-    if lower == "specials" || lower == "extras" || lower == "ova" || lower == "sp" {
-        return true;
+    if matches!(
+        lower.as_str(),
+        "specials" | "extras" | "ova" | "sp" | "特别篇" | "特典" | "番外"
+    ) {
+        return Some(0);
     }
     if let Some(rest) = lower.strip_prefix("season") {
         let r = rest.trim_start_matches([' ', '_', '-', '.']);
-        return !r.is_empty() && r.chars().all(|c| c.is_ascii_digit());
-    }
-    if let Some(rest) = lower.strip_prefix('s') {
-        return (1..=3).contains(&rest.len()) && rest.chars().all(|c| c.is_ascii_digit());
-    }
-    trimmed.starts_with('第') && (trimmed.ends_with('季') || trimmed.ends_with('部'))
-}
-
-fn resolve_series_hint_dir(dir: &VfsPath) -> Option<String> {
-    let name = dir.file_name()?;
-    if is_season_dir_name(name) {
-        if let Some(parent) = dir.parent() {
-            if let Some(pname) = parent.file_name() {
-                return Some(pname.to_string());
-            }
+        if !r.is_empty() && r.chars().all(|c| c.is_ascii_digit()) {
+            return r.parse::<u32>().ok();
         }
     }
-    Some(name.to_string())
+    if let Some(rest) = lower.strip_prefix('s') {
+        if (1..=3).contains(&rest.len()) && rest.chars().all(|c| c.is_ascii_digit()) {
+            return rest.parse::<u32>().ok();
+        }
+    }
+    if let Some(inner) = trimmed
+        .strip_prefix('第')
+        .and_then(|s| s.strip_suffix('季').or_else(|| s.strip_suffix('部')))
+    {
+        let inner = inner.trim();
+        if !inner.is_empty() && inner.chars().all(|c| c.is_ascii_digit()) {
+            return inner.parse::<u32>().ok();
+        }
+        return parse_chinese_season_number(inner);
+    }
+    None
+}
+
+fn parse_chinese_season_number(raw: &str) -> Option<u32> {
+    let digit = |c: char| -> Option<u32> {
+        match c {
+            '零' | '〇' => Some(0),
+            '一' => Some(1),
+            '二' | '两' => Some(2),
+            '三' => Some(3),
+            '四' => Some(4),
+            '五' => Some(5),
+            '六' => Some(6),
+            '七' => Some(7),
+            '八' => Some(8),
+            '九' => Some(9),
+            _ => None,
+        }
+    };
+    let chars: Vec<char> = raw.chars().collect();
+    match chars.as_slice() {
+        [c] if *c == '十' => Some(10),
+        [c] => digit(*c),
+        ['十', u] => Some(10 + digit(*u)?),
+        [t, '十'] => Some(digit(*t)? * 10),
+        [t, '十', u] => Some(digit(*t)? * 10 + digit(*u)?),
+        _ => None,
+    }
+}
+
+/// 判断目录名是否为剧集分季子目录（如 `Season 01`、`S01`、`Specials`、`第1季`）。
+pub fn is_season_dir_name(name: &str) -> bool {
+    extract_season_from_dir_name(name).is_some()
+}
+
+fn resolve_series_hint_and_season(dir: &VfsPath) -> (Option<String>, Option<u32>) {
+    let Some(name) = dir.file_name() else {
+        return (None, None);
+    };
+    if let Some(season_no) = extract_season_from_dir_name(name) {
+        let series_dir = dir.parent().and_then(|p| p.file_name().map(str::to_string));
+        return (series_dir, Some(season_no));
+    }
+    (Some(name.to_string()), None)
 }
 
 fn find_episode_sidecar_thumb(image_files: &[VfsPath], video_stem_lower: &str) -> Option<VfsPath> {
@@ -1093,10 +1241,8 @@ mod tests {
 
     #[tokio::test]
     async fn collapses_bdmv_disc_folder_and_detects_iso_images() {
-        let dir = std::env::temp_dir().join(format!(
-            "fira_bdmv_iso_scan_test_{}",
-            std::process::id()
-        ));
+        let dir =
+            std::env::temp_dir().join(format!("fira_bdmv_iso_scan_test_{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
 
         // 1. Blu-ray BDMV folder with multiple .m2ts clips inside STREAM/
@@ -1149,10 +1295,8 @@ mod tests {
 
     #[tokio::test]
     async fn enriches_bdmv_folder_from_bdmt_title_thumbnail_stream_size_and_subtitles() {
-        let dir = std::env::temp_dir().join(format!(
-            "fira_bdmv_bdmt_enrich_scan_{}",
-            std::process::id()
-        ));
+        let dir =
+            std::env::temp_dir().join(format!("fira_bdmv_bdmt_enrich_scan_{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
 
         // Disc 1: no root poster.jpg, has bdmt_zho.xml title + BDMV/META/DL/cover_lg.jpg + Subs/ + .m2ts clips
@@ -1170,7 +1314,11 @@ mod tests {
         )
         .expect("write bdmt");
         std::fs::write(bdmv1.join("META").join("DL").join("cover_sm.jpg"), b"sm").expect("sm");
-        std::fs::write(bdmv1.join("META").join("DL").join("cover_lg.jpg"), b"lg-jpg").expect("lg");
+        std::fs::write(
+            bdmv1.join("META").join("DL").join("cover_lg.jpg"),
+            b"lg-jpg",
+        )
+        .expect("lg");
         std::fs::write(disc1.join("Subs").join("matrix.chs.ass"), b"[Script Info]").expect("sub");
 
         // Disc 2: generic bdmt title ("DISC 1") must fall back to clean folder title
@@ -1203,7 +1351,10 @@ mod tests {
             Some("The Matrix (1999) 2160p HDR10/BDMV/META/DL/cover_lg.jpg")
         );
         assert_eq!(m1.external_subtitles.len(), 1);
-        assert_eq!(m1.external_subtitles[0].language.as_deref(), Some("zh-Hans"));
+        assert_eq!(
+            m1.external_subtitles[0].language.as_deref(),
+            Some("zh-Hans")
+        );
 
         let m2 = scanned
             .iter()
@@ -1211,6 +1362,139 @@ mod tests {
             .expect("disc2");
         assert_eq!(m2.parsed.title, "Arrival");
         assert_eq!(m2.parsed.year, Some(2016));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn skips_appledouble_sample_trailer_and_nas_trash_dirs_while_keeping_specials() {
+        let dir = std::env::temp_dir().join(format!("fira_nas_junk_scan_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("mkdir");
+
+        // Real movie + Specials episode (MUST keep)
+        std::fs::write(dir.join("Dune (2021) 2160p.mkv"), b"movie").expect("movie");
+        std::fs::create_dir_all(dir.join("Frieren/Specials")).expect("mkdir specials");
+        std::fs::write(dir.join("Frieren/Specials/SP01.mkv"), b"sp").expect("sp");
+
+        // AppleDouble & dotfiles (MUST skip)
+        std::fs::write(dir.join("._Dune (2021) 2160p.mkv"), b"fork").expect("fork");
+        std::fs::write(dir.join(".hidden.mkv"), b"hidden").expect("hidden");
+
+        // Sample / trailer / RARBG junk files (MUST skip)
+        std::fs::write(dir.join("Dune.2021-sample.mkv"), b"sample").expect("sample");
+        std::fs::write(dir.join("Dune.2021.Trailer.mp4"), b"trailer").expect("trailer");
+        std::fs::write(dir.join("RARBG.com.mp4"), b"rarbg").expect("rarbg");
+
+        // NAS trash & sample/trailer directories (MUST skip)
+        for junk_dir in [
+            "#snapshot",
+            "@Recycle",
+            "@Recently-Snapshot",
+            "__MACOSX",
+            "lost+found",
+            "Samples",
+            "Trailers",
+            "Featurettes",
+            "Behind The Scenes",
+        ] {
+            let p = dir.join(junk_dir);
+            std::fs::create_dir_all(&p).expect("mkdir junk");
+            std::fs::write(p.join("Ghost (2024).mkv"), b"ghost").expect("ghost");
+        }
+
+        let vfs = LocalVfs::new(&dir).expect("vfs");
+        let report = scan_directory_with_report(
+            &vfs,
+            &VfsPath::root(),
+            &ScanOptions {
+                probe_headers: false,
+                use_shared_index: false,
+                ..Default::default()
+            },
+        )
+        .await
+        .expect("scan");
+        assert!(!report.had_dir_errors);
+        assert_eq!(report.videos.len(), 2);
+        let paths: Vec<&str> = report.videos.iter().map(|v| v.path.as_str()).collect();
+        assert!(paths.contains(&"Dune (2021) 2160p.mkv"));
+        assert!(paths.contains(&"Frieren/Specials/SP01.mkv"));
+
+        let sp = report
+            .videos
+            .iter()
+            .find(|v| v.path.as_str().ends_with("SP01.mkv"))
+            .expect("sp");
+        assert_eq!(sp.parsed.kind, fira_types::MediaKind::Episode);
+        assert_eq!(sp.parsed.title, "Frieren");
+        assert_eq!(sp.parsed.season, Some(0));
+        assert_eq!(sp.parsed.episode, Some(1));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn preserves_season_number_from_chinese_and_english_season_folders() {
+        let dir =
+            std::env::temp_dir().join(format!("fira_nas_season_folder_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+
+        std::fs::create_dir_all(dir.join("三体 (2023)/第2季")).expect("mkdir s2");
+        std::fs::write(dir.join("三体 (2023)/第2季/第01集.mkv"), b"ep1").expect("ep1");
+        std::fs::write(dir.join("三体 (2023)/第2季/02.mkv"), b"ep2").expect("ep2");
+
+        std::fs::create_dir_all(dir.join("葬送的芙莉莲/Season 02")).expect("mkdir anime s2");
+        std::fs::write(
+            dir.join("葬送的芙莉莲/Season 02/[ANi] 葬送的芙莉莲 - 01 [1080P].mp4"),
+            b"anime",
+        )
+        .expect("anime");
+        std::fs::write(dir.join("葬送的芙莉莲/Season 02/EP02.mkv"), b"ep2").expect("ep2");
+
+        let vfs = LocalVfs::new(&dir).expect("vfs");
+        let scanned = scan_directory(
+            &vfs,
+            &VfsPath::root(),
+            &ScanOptions {
+                probe_headers: false,
+                use_shared_index: false,
+                ..Default::default()
+            },
+        )
+        .await
+        .expect("scan");
+        assert_eq!(scanned.len(), 4);
+
+        for v in &scanned {
+            assert_eq!(
+                v.parsed.kind,
+                fira_types::MediaKind::Episode,
+                "expected episode for {}",
+                v.path.as_str()
+            );
+            assert_eq!(
+                v.parsed.season,
+                Some(2),
+                "expected season 2 for {}",
+                v.path.as_str()
+            );
+        }
+
+        let santi_ep1 = scanned
+            .iter()
+            .find(|v| v.path.as_str().contains("第01集"))
+            .expect("santi ep1");
+        assert_eq!(santi_ep1.parsed.title, "三体");
+        assert_eq!(santi_ep1.parsed.year, Some(2023));
+        assert_eq!(santi_ep1.parsed.episode, Some(1));
+
+        let anime_ep1 = scanned
+            .iter()
+            .find(|v| v.path.as_str().contains("[ANi]"))
+            .expect("anime ep1");
+        assert_eq!(anime_ep1.parsed.title, "葬送的芙莉莲");
+        assert_eq!(anime_ep1.parsed.episode, Some(1));
 
         let _ = std::fs::remove_dir_all(&dir);
     }

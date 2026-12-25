@@ -393,8 +393,16 @@ fn parse_smb_server(url: &str) -> Result<SmbServer> {
     if !url.starts_with("smb://") {
         return Err(FiraError::invalid("SMB address must start with smb://"));
     }
-    let parsed =
-        url::Url::parse(url).map_err(|e| FiraError::invalid(format!("SMB 地址不合法: {e}")))?;
+    // `url::Url` 会把 `..` 规范化掉，所以要在**原始字符串**上先拒绝它。
+    if raw_path_segments(url).any(|seg| seg == "..") {
+        return Err(FiraError::invalid("SMB 地址里的路径包含 ..，已拒绝"));
+    }
+
+    // BUG-NAS-4: SMB 共享名或子路径中可能包含原始 `#` / `?`（如 `smb://nas/Media #1`），
+    // 直接传给 `url::Url::parse` 会被误拆为 fragment/query 导致截断；先仅对路径段转义 `#` 与 `?`。
+    let safe_url = escape_smb_url_path_delimiters(url);
+    let parsed = url::Url::parse(&safe_url)
+        .map_err(|e| FiraError::invalid(format!("SMB 地址不合法: {e}")))?;
     let host = parsed
         .host_str()
         .filter(|h| !h.is_empty())
@@ -406,12 +414,7 @@ fn parse_smb_server(url: &str) -> Result<SmbServer> {
     };
     let port = parsed.port().unwrap_or(DEFAULT_PORT);
 
-    // `url::Url` 会把 `..` 规范化掉，所以要在**原始字符串**上先拒绝它。
-    if raw_path_segments(url).any(|seg| seg == "..") {
-        return Err(FiraError::invalid("SMB 地址里的路径包含 ..，已拒绝"));
-    }
-
-    // `Url::path()` 返回的是未解码的 path，中文 / 空格要先 percent 解码。
+    // `Url::path()` 返回的是未解码的 path，中文 / 空格 / `#` / `?` 要先 percent 解码。
     let path = percent_decode(parsed.path());
     Ok(SmbServer {
         addr: format!("{host}:{port}"),
@@ -419,6 +422,27 @@ fn parse_smb_server(url: &str) -> Result<SmbServer> {
         password: parsed.password().map(percent_decode),
         path: path.trim_matches('/').to_string(),
     })
+}
+
+fn escape_smb_url_path_delimiters(url: &str) -> String {
+    let Some(rest) = url.strip_prefix("smb://") else {
+        return url.to_string();
+    };
+    let Some(slash_idx) = rest.find('/') else {
+        return url.to_string();
+    };
+    let split_pos = "smb://".len() + slash_idx;
+    let (authority, path_part) = url.split_at(split_pos);
+    let mut out = String::with_capacity(url.len() + 8);
+    out.push_str(authority);
+    for ch in path_part.chars() {
+        match ch {
+            '#' => out.push_str("%23"),
+            '?' => out.push_str("%3F"),
+            _ => out.push(ch),
+        }
+    }
+    out
 }
 
 /// 解析 `smb://[user[:pass@]host[:port]/share[/path]`。
@@ -618,6 +642,20 @@ mod tests {
         let vfs = SmbVfs::connect("smb://nas/share", Some("from_keychain".to_string()))
             .expect("应能构造");
         assert_eq!(vfs.password, "from_keychain");
+    }
+
+    #[test]
+    fn parses_share_and_path_with_hash_question_spaces_and_cjk() {
+        let target =
+            parse_smb_url("smb://nas/Media #1/电影 [2024]/Episode?01%20%E4%B8%AD%E6%96%87")
+                .expect("含 # 与 ? 的 SMB 共享路径不应被截断");
+        assert_eq!(target.share, "Media #1");
+        assert_eq!(target.root, "电影 [2024]/Episode?01 中文");
+
+        let encoded =
+            parse_smb_url("smb://nas/Media%20%231/%E5%BD%B1%E9%9F%B3%E5%BA%93").expect("应能解码");
+        assert_eq!(encoded.share, "Media #1");
+        assert_eq!(encoded.root, "影音库");
     }
 
     #[test]

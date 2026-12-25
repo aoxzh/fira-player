@@ -1176,10 +1176,7 @@ mod tests {
 
         // 先放 2 个历史日切日志（未超过 max_log_files = 2）
         for (name, wall) in [("20260101.log.zst", 1_000_i64), ("20260102.log.zst", 2_000)] {
-            let encoded = encode_log(
-                &new_header("dev-a", wall),
-                &[op(wall, 0, "dev-a", "loved")],
-            )?;
+            let encoded = encode_log(&new_header("dev-a", wall), &[op(wall, 0, "dev-a", "loved")])?;
             vfs.write_atomic(&a_dir.join(name), Bytes::from(encoded))
                 .await?;
         }

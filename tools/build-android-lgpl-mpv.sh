@@ -24,8 +24,10 @@ UPSTREAM_REPO="https://github.com/Predidit/libmpv-android-video-build.git"
 UPSTREAM_REF="v1.3.2"
 LIBUDFREAD_REPO="https://code.videolan.org/videolan/libudfread.git"
 LIBUDFREAD_VERSION="1.2.0"
+LIBUDFREAD_PINNED_SHA="c3cd5cbb097924557ea4d9da1ff76a74620c51a8"
 LIBBLURAY_REPO="https://code.videolan.org/videolan/libbluray.git"
 LIBBLURAY_VERSION="1.5.1"
+LIBBLURAY_PINNED_SHA="a24f4fad4d62893de647abc8671397747b2359dd"
 
 WORK_DIR="$PWD/build-android-lgpl-mpv"
 OUTPUT_DIR="$PWD/dist/android-lgpl-mpv"
@@ -205,11 +207,56 @@ mkdir -p "$WORK_DIR" "$OUTPUT_DIR"
 WORK_DIR="$(cd "$WORK_DIR" && pwd)"
 OUTPUT_DIR="$(cd "$OUTPUT_DIR" && pwd)"
 
+git_clone_retry() {
+  local ref="$1" repo="$2" dest="$3"
+  for attempt in 1 2 3; do
+    rm -rf "$dest"
+    if git clone --depth 1 --branch "$ref" "$repo" "$dest"; then
+      return 0
+    fi
+    if [ "$attempt" -eq 3 ]; then
+      echo "ERROR: git clone $repo ($ref) failed after 3 attempts" >&2
+      return 1
+    fi
+    echo "WARN: git clone $repo ($ref) attempt $attempt failed; retrying in $((attempt * 5))s..." >&2
+    sleep $((attempt * 5))
+  done
+}
+
+verify_pinned_git_sha() {
+  local dir="$1" expected="$2" label="$3"
+  local actual
+  actual="$(git -C "$dir" rev-parse HEAD)"
+  if [ "$actual" != "$expected" ]; then
+    echo "ERROR: $label commit SHA mismatch (expected $expected, got $actual)" >&2
+    exit 1
+  fi
+  echo "  [OK] $label commit SHA verified ($actual)"
+}
+
+git_sync_ref() {
+  local ref="$1" repo="$2" dest="$3"
+  if [ ! -d "$dest/.git" ]; then
+    git_clone_retry "$ref" "$repo" "$dest"
+    return 0
+  fi
+  for attempt in 1 2 3; do
+    if git -C "$dest" fetch --depth 1 origin "$ref" && git -C "$dest" checkout -f FETCH_HEAD; then
+      git -C "$dest" reset --hard FETCH_HEAD
+      return 0
+    fi
+    if [ "$attempt" -eq 3 ]; then
+      echo "WARN: git fetch $repo ($ref) failed after 3 attempts; re-cloning cleanly..." >&2
+      git_clone_retry "$ref" "$repo" "$dest"
+      return 0
+    fi
+    echo "WARN: git fetch $repo ($ref) attempt $attempt failed; retrying in $((attempt * 5))s..." >&2
+    sleep $((attempt * 5))
+  done
+}
+
 UPSTREAM_DIR="$WORK_DIR/libmpv-android-video-build"
-if [ ! -d "$UPSTREAM_DIR/.git" ]; then
-  rm -rf "$UPSTREAM_DIR"
-  git clone --depth 1 --branch "$UPSTREAM_REF" "$UPSTREAM_REPO" "$UPSTREAM_DIR"
-fi
+git_sync_ref "$UPSTREAM_REF" "$UPSTREAM_REPO" "$UPSTREAM_DIR"
 
 BS_DIR="$UPSTREAM_DIR/buildscripts"
 cd "$BS_DIR"
@@ -238,18 +285,16 @@ chmod +x include/download-deps.sh patch.sh build.sh
 # Fetch & patch libudfread (LGPLv2.1+) and libbluray (LGPLv2.1+)
 # ---------------------------------------------------------------------------
 echo "== Fetching libudfread ${LIBUDFREAD_VERSION} (LGPLv2.1+)..."
-if [ ! -d deps/libudfread/.git ]; then
-  rm -rf deps/libudfread
-  git clone --depth 1 --branch "$LIBUDFREAD_VERSION" "$LIBUDFREAD_REPO" deps/libudfread
+git_sync_ref "$LIBUDFREAD_VERSION" "$LIBUDFREAD_REPO" deps/libudfread
+if [ "$LIBUDFREAD_VERSION" = "1.2.0" ]; then
+  verify_pinned_git_sha deps/libudfread "$LIBUDFREAD_PINNED_SHA" "libudfread 1.2.0"
 fi
 
 echo "== Fetching libbluray ${LIBBLURAY_VERSION} (LGPLv2.1+)..."
-if [ ! -d deps/libbluray/.git ]; then
-  rm -rf deps/libbluray
-  git clone --depth 1 --branch "$LIBBLURAY_VERSION" "$LIBBLURAY_REPO" deps/libbluray
-else
-  git -C deps/libbluray reset --hard HEAD
-  git -C deps/libbluray clean -fdx
+git_sync_ref "$LIBBLURAY_VERSION" "$LIBBLURAY_REPO" deps/libbluray
+git -C deps/libbluray clean -fdx
+if [ "$LIBBLURAY_VERSION" = "1.5.1" ]; then
+  verify_pinned_git_sha deps/libbluray "$LIBBLURAY_PINNED_SHA" "libbluray 1.5.1"
 fi
 
 echo "== Applying fandangos Android Blu-ray patches (005..008) to libbluray..."
@@ -416,6 +461,14 @@ fi
 
 unset CC CXX # meson reads compilers from crossfile.txt
 
+# Verify transitive static deps (built by ffmpeg/libass/libudfread) are visible to pkg-config.
+for pc in freetype2 libxml-2.0 libudfread; do
+	if ! pkg-config --exists "$pc"; then
+		echo "ERROR: libbluray build missing required pkg-config package: $pc" >&2
+		exit 1
+	fi
+done
+
 rm -rf "$build"
 meson setup "$build" --cross-file "$prefix_dir"/crossfile.txt \
 	--buildtype=release \
@@ -445,6 +498,14 @@ fi
 
 unset CC CXX # meson reads compilers from crossfile.txt
 
+# Verify transitive static deps (built by ffmpeg/libass/libudfread) are visible to pkg-config.
+for pc in freetype2 libxml-2.0 libudfread; do
+	if ! pkg-config --exists "$pc"; then
+		echo "ERROR: libbluray build missing required pkg-config package: $pc" >&2
+		exit 1
+	fi
+done
+
 rm -rf "$build"
 meson setup "$build" --cross-file "$prefix_dir"/crossfile.txt \
 	--buildtype=release \
@@ -470,11 +531,14 @@ import sys
 
 bs = Path(sys.argv[1])
 
-# 1. depinfo.sh: add dep_libudfread, dep_libbluray, and add libbluray to LGPL dep_mpv
+# 1. depinfo.sh: add dep_libudfread, dep_libbluray, and add libbluray to LGPL dep_mpv.
+# Note: dep_mpv builds ffmpeg (which builds libxml2) and libass (which builds freetype)
+# before libbluray; omitting freetype/libxml2 from dep_libbluray prevents build.sh from
+# re-invoking upstream scripts/freetype.sh (which lacks `rm -rf $build` and crashes Meson).
 depinfo = bs / "include/depinfo.sh"
 text = depinfo.read_text(encoding="utf-8")
 if "dep_libudfread=" not in text:
-    text += "\ndep_libudfread=()\ndep_libbluray=(freetype libxml2 libudfread)\n"
+    text += "\ndep_libudfread=()\ndep_libbluray=(libudfread)\n"
 target_mpv = "dep_mpv=(ffmpeg libass libplacebo)"
 if target_mpv in text:
     text = text.replace(target_mpv, "dep_mpv=(ffmpeg libass libplacebo libbluray)", 1)
@@ -538,11 +602,29 @@ verify_android_libmpv "$BUILT_LIBMPV"
 echo "== Building libmediakitandroidhelper.so (arm64-v8a)..."
 pushd deps/media-kit-android-helper >/dev/null
 chmod +x gradlew
-ANDROID_HOME="$HOST_ANDROID_SDK" ANDROID_SDK_ROOT="$HOST_ANDROID_SDK" ./gradlew assembleRelease
+for attempt in 1 2 3; do
+  if ANDROID_HOME="$HOST_ANDROID_SDK" ANDROID_SDK_ROOT="$HOST_ANDROID_SDK" ./gradlew --no-daemon assembleRelease; then
+    break
+  fi
+  if [ "$attempt" -eq 3 ]; then
+    echo "ERROR: media-kit-android-helper Gradle build failed after 3 attempts" >&2
+    exit 1
+  fi
+  echo "WARN: media-kit-android-helper Gradle attempt $attempt failed; retrying in $((attempt * 15))s..." >&2
+  sleep $((attempt * 15))
+done
 HELPER_APK="app/build/outputs/apk/release/app-release.apk"
 unzip -o "$HELPER_APK" "lib/arm64-v8a/libmediakitandroidhelper.so" -d app/build/outputs/apk/release >/dev/null
 BUILT_HELPER="$PWD/app/build/outputs/apk/release/lib/arm64-v8a/libmediakitandroidhelper.so"
-test -f "$BUILT_HELPER"
+test -s "$BUILT_HELPER"
+if command -v file >/dev/null 2>&1; then
+  helper_desc="$(file "$BUILT_HELPER")"
+  echo "   helper file: $helper_desc"
+  if ! grep -qi 'aarch64\|ARM aarch64' <<<"$helper_desc"; then
+    echo "ERROR: Expected ARM64 (aarch64) libmediakitandroidhelper.so, got: $helper_desc" >&2
+    exit 1
+  fi
+fi
 popd >/dev/null
 
 # ---------------------------------------------------------------------------
@@ -585,7 +667,7 @@ if [ "$SKIP_BDJ_JARS" != "1" ]; then
     JAVA_VER_ASM="1.6"
   fi
 
-  ant -f "$BS_DIR/deps/libbluray/src/libbluray/bdj/build.xml" \
+  JAVA_HOME="$BDJ_JDK" PATH="$BDJ_JDK/bin:$PATH" ant -f "$BS_DIR/deps/libbluray/src/libbluray/bdj/build.xml" \
     -Dbuild="$BDJ_BUILD_TMP" \
     -Ddist="$OUTPUT_DIR/bdj" \
     -Dbootclasspath="" \

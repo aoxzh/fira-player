@@ -170,15 +170,30 @@ impl FiraCore {
     }
 
     /// 写入或清除 Trakt.tv 凭据（仅写入系统加密钥匙串）。
+    ///
+    /// - 全部参数为 `None` 时清除所有 Trakt 凭据；
+    /// - 任意参数为 `Some(...)` 时仅更新对应键，保留其它 `None` 字段已存密钥（防止保存 Client ID 时误清 OAuth Token）。
     pub fn set_trakt_credentials(
         &self,
         client_id: Option<&str>,
         client_secret: Option<&str>,
         access_token: Option<&str>,
     ) -> Result<()> {
-        self.write_scrobbler_secret(CRED_TRAKT_CLIENT_ID, client_id)?;
-        self.write_scrobbler_secret(CRED_TRAKT_CLIENT_SECRET, client_secret)?;
-        self.write_scrobbler_secret(CRED_TRAKT_ACCESS_TOKEN, access_token)
+        if client_id.is_none() && client_secret.is_none() && access_token.is_none() {
+            self.write_scrobbler_secret(CRED_TRAKT_CLIENT_ID, None)?;
+            self.write_scrobbler_secret(CRED_TRAKT_CLIENT_SECRET, None)?;
+            return self.write_scrobbler_secret(CRED_TRAKT_ACCESS_TOKEN, None);
+        }
+        if let Some(cid) = client_id {
+            self.write_scrobbler_secret(CRED_TRAKT_CLIENT_ID, Some(cid))?;
+        }
+        if let Some(csec) = client_secret {
+            self.write_scrobbler_secret(CRED_TRAKT_CLIENT_SECRET, Some(csec))?;
+        }
+        if let Some(tok) = access_token {
+            self.write_scrobbler_secret(CRED_TRAKT_ACCESS_TOKEN, Some(tok))?;
+        }
+        Ok(())
     }
 
     /// 写入或清除 Bangumi.tv Personal Access Token（仅写入系统加密钥匙串）。
@@ -187,13 +202,25 @@ impl FiraCore {
     }
 
     /// 写入或清除 Simkl 凭据（仅写入系统加密钥匙串）。
+    ///
+    /// - 全部参数为 `None` 时清除所有 Simkl 凭据；
+    /// - 任意参数为 `Some(...)` 时仅更新对应键，保留另一个 `None` 字段已存密钥。
     pub fn set_simkl_credentials(
         &self,
         client_id: Option<&str>,
         access_token: Option<&str>,
     ) -> Result<()> {
-        self.write_scrobbler_secret(CRED_SIMKL_CLIENT_ID, client_id)?;
-        self.write_scrobbler_secret(CRED_SIMKL_ACCESS_TOKEN, access_token)
+        if client_id.is_none() && access_token.is_none() {
+            self.write_scrobbler_secret(CRED_SIMKL_CLIENT_ID, None)?;
+            return self.write_scrobbler_secret(CRED_SIMKL_ACCESS_TOKEN, None);
+        }
+        if let Some(cid) = client_id {
+            self.write_scrobbler_secret(CRED_SIMKL_CLIENT_ID, Some(cid))?;
+        }
+        if let Some(tok) = access_token {
+            self.write_scrobbler_secret(CRED_SIMKL_ACCESS_TOKEN, Some(tok))?;
+        }
+        Ok(())
     }
 
     fn read_scrobbler_secret(&self, key: &str) -> Option<String> {
@@ -780,6 +807,65 @@ mod tests {
         assert_eq!(watching[0].ep_status, 5);
 
         server.abort();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn partial_scrobbler_credential_updates_preserve_sibling_secrets() {
+        let dir = temp_scrobbler_dir("partial_creds");
+        let keychain = Arc::new(MemoryKeychain::default());
+        let core = FiraCore::open(dir.join("data"), Some(keychain.clone()))
+            .await
+            .unwrap();
+
+        // 1. Seed full Trakt & Simkl credentials.
+        core.set_trakt_credentials(
+            Some("trakt-cid-1"),
+            Some("trakt-sec-1"),
+            Some("trakt-tok-1"),
+        )
+        .unwrap();
+        core.set_simkl_credentials(Some("simkl-cid-1"), Some("simkl-tok-1"))
+            .unwrap();
+
+        // 2. Partial Trakt update (only client_id) must preserve client_secret & access_token.
+        core.set_trakt_credentials(Some("trakt-cid-2"), None, None)
+            .unwrap();
+        assert_eq!(
+            keychain.get(CRED_TRAKT_CLIENT_ID).as_deref(),
+            Some("trakt-cid-2")
+        );
+        assert_eq!(
+            keychain.get(CRED_TRAKT_CLIENT_SECRET).as_deref(),
+            Some("trakt-sec-1")
+        );
+        assert_eq!(
+            keychain.get(CRED_TRAKT_ACCESS_TOKEN).as_deref(),
+            Some("trakt-tok-1")
+        );
+
+        // 3. Partial Simkl update (only access_token) must preserve client_id.
+        core.set_simkl_credentials(None, Some("simkl-tok-2"))
+            .unwrap();
+        assert_eq!(
+            keychain.get(CRED_SIMKL_CLIENT_ID).as_deref(),
+            Some("simkl-cid-1")
+        );
+        assert_eq!(
+            keychain.get(CRED_SIMKL_ACCESS_TOKEN).as_deref(),
+            Some("simkl-tok-2")
+        );
+
+        // 4. Passing all None clears all keys for each provider.
+        core.set_trakt_credentials(None, None, None).unwrap();
+        core.set_simkl_credentials(None, None).unwrap();
+        let status = core.scrobbler_credential_status();
+        assert!(!status.has_trakt_client_id);
+        assert!(!status.has_trakt_client_secret);
+        assert!(!status.has_trakt_access_token);
+        assert!(!status.has_simkl_client_id);
+        assert!(!status.has_simkl_access_token);
+
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

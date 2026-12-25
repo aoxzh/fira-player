@@ -54,10 +54,10 @@ jobs:
             nasm yasm ant python3 python3-jinja2 python3-jsonschema \
             zip unzip wget curl git file binutils patch zstd
 
-      - name: Set up JDK 8 (Temurin, for BD-J JAR compilation)
+      - name: Set up JDK 8 (Azul Zulu, for BD-J JAR compilation)
         uses: actions/setup-java@v6
         with:
-          distribution: temurin
+          distribution: zulu
           java-version: "8"
 
       - name: Capture JAVA8_HOME
@@ -66,16 +66,16 @@ jobs:
           echo "JAVA8_HOME=$JAVA_HOME" >> "$GITHUB_ENV"
           "$JAVA_HOME/bin/javac" -version
 
-      - name: Set up JDK 17 (Temurin, for media-kit-android-helper Gradle build)
+      - name: Set up JDK 17 (Azul Zulu, for media-kit-android-helper Gradle build)
         uses: actions/setup-java@v6
         with:
-          distribution: temurin
+          distribution: zulu
           java-version: "17"
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v5
 
-      - name: Install Android NDK (${{ inputs.ndk_version || '28.2.13676358' }})
+      - name: Install Android NDK (${{ inputs.ndk_version || '28.2.13676358' }}) & helper build tools
         env:
           NDK_VERSION: ${{ inputs.ndk_version || '28.2.13676358' }}
         run: |
@@ -83,7 +83,11 @@ jobs:
           SDK="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
           SDKMANAGER=$(ls -d "$SDK"/cmdline-tools/*/bin/sdkmanager | sort -V | tail -n1)
           yes | "$SDKMANAGER" --licenses > /dev/null || true
-          "$SDKMANAGER" "ndk;${NDK_VERSION}"
+          "$SDKMANAGER" \
+            "ndk;${NDK_VERSION}" \
+            "cmake;3.22.1" \
+            "platforms;android-35" \
+            "build-tools;35.0.0"
           echo "ANDROID_SDK_ROOT=$SDK" >> "$GITHUB_ENV"
           echo "ANDROID_HOME=$SDK" >> "$GITHUB_ENV"
           echo "ANDROID_NDK_HOME=$SDK/ndk/${NDK_VERSION}" >> "$GITHUB_ENV"

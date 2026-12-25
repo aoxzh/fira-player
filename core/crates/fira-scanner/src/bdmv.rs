@@ -2266,9 +2266,18 @@ mod tests {
               <di:thumbnail href=\"LARGE_COVER.JPG\" size=\"640x360\"/>\
             </di:description></di:discinfo></disclib>";
         let parsed = parse_bdmt_xml(xml, Some("eng")).expect("parse bdmt");
-        assert_eq!(parsed.title.as_deref(), Some("Schindler's List \u{2014} 4K"));
-        assert_eq!(rank_bdmv_thumbnails(&parsed.thumbnails)[0].href, "../escape.jpg");
-        assert_eq!(rank_bdmv_thumbnails(&parsed.thumbnails)[1].href, "LARGE_COVER.JPG");
+        assert_eq!(
+            parsed.title.as_deref(),
+            Some("Schindler's List \u{2014} 4K")
+        );
+        assert_eq!(
+            rank_bdmv_thumbnails(&parsed.thumbnails)[0].href,
+            "../escape.jpg"
+        );
+        assert_eq!(
+            rank_bdmv_thumbnails(&parsed.thumbnails)[1].href,
+            "LARGE_COVER.JPG"
+        );
 
         // 2. Generic disc title detection
         assert!(is_generic_bdmv_disc_title("BDMV"));
@@ -2278,10 +2287,7 @@ mod tests {
         assert!(!is_generic_bdmv_disc_title("黑客帝国"));
 
         // 3. Multi-language merge + UTF-16 LE BOM + thumbnail resolution (ignoring traversal & picking 640x360)
-        let dir = std::env::temp_dir().join(format!(
-            "fira_bdmt_enrich_{}",
-            std::process::id()
-        ));
+        let dir = std::env::temp_dir().join(format!("fira_bdmt_enrich_{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let meta_dl = dir.join("BDMV").join("META").join("DL");
         std::fs::create_dir_all(&meta_dl).expect("mkdir meta/dl");

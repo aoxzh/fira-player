@@ -2203,10 +2203,7 @@ mod tests {
         let report = core.health_report(50).await.unwrap();
         assert_eq!(report.summary.optical_disc_count, 1);
         assert_eq!(report.optical_discs.len(), 1);
-        assert!(report
-            .missing_posters
-            .iter()
-            .all(|m| m.item_id != dune.id));
+        assert!(report.missing_posters.iter().all(|m| m.item_id != dune.id));
 
         let _ = std::fs::remove_dir_all(&dir);
     }

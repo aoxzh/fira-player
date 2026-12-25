@@ -2,7 +2,7 @@
 # License, v. 2.0. If a copy of the MPL was not distributed with this
 # file, You can obtain one at https://mozilla.org/MPL/2.0/.
 #
-# Builds a stripped minimal Eclipse Temurin / OpenJDK 21 LTS JRE via `jlink`
+# Builds a stripped minimal OpenJDK 21 LTS JRE (Azul Zulu / Eclipse Temurin) via `jlink`
 # for zero-setup Blu-ray BD-J interactive disc menus.
 #
 # Hard requirements:
@@ -74,7 +74,7 @@ function Resolve-Jdk21 {
             throw "Explicit -JdkHome does not contain bin\jlink.exe and release: $ExplicitHome"
         }
         if ($info.Major -ge 24) {
-            throw "JDK $($info.Version) at $($info.Home) is Java 24+, which removed SecurityManager (JEP 486) and breaks libbluray BD-J. Install Eclipse Temurin 21 LTS."
+            throw "JDK $($info.Version) at $($info.Home) is Java 24+, which removed SecurityManager (JEP 486) and breaks libbluray BD-J. Install OpenJDK 21 LTS (Azul Zulu / Eclipse Temurin)."
         }
         if ($info.Major -ne 21) {
             throw "BD-J jlink build requires Java 21 LTS (found Java $($info.Version) at $($info.Home))."
@@ -109,7 +109,10 @@ function Resolve-Jdk21 {
         )
     }
     if ($localAppData) {
-        $scanRoots += (Join-Path $localAppData 'Programs\Eclipse Adoptium')
+        $scanRoots += @(
+            (Join-Path $localAppData 'Programs\Zulu'),
+            (Join-Path $localAppData 'Programs\Eclipse Adoptium')
+        )
     }
 
     foreach ($scanRoot in $scanRoots) {
@@ -136,7 +139,7 @@ function Resolve-Jdk21 {
     } else {
         " No JDK with jlink.exe was found."
     }
-    throw "Eclipse Temurin / OpenJDK 21 LTS is required for BD-J jlink (Java 24+ removed SecurityManager under JEP 486).$detail Set -JdkHome or JAVA_HOME to a JDK 21 installation."
+    throw "OpenJDK 21 LTS (Azul Zulu / Eclipse Temurin) is required for BD-J jlink (Java 24+ removed SecurityManager under JEP 486).$detail Set -JdkHome or JAVA_HOME to a JDK 21 installation."
 }
 
 if (-not $OutputDir) {
@@ -175,9 +178,10 @@ if ($DryRun) {
 # Skip rebuild if an existing valid Java 21 JRE is already installed (unless -Force).
 $existingJvm = Join-Path $OutputDir 'bin\server\jvm.dll'
 $existingRelease = Join-Path $OutputDir 'release'
-if (-not $Force -and (Test-Path $existingJvm) -and (Test-Path $existingRelease)) {
+$existingLegal = Join-Path $OutputDir 'legal'
+if (-not $Force -and (Test-Path $existingJvm) -and (Test-Path $existingRelease) -and (Test-Path $existingLegal)) {
     $existingContent = Get-Content -Raw -Path $existingRelease
-    if ($existingContent -match 'JAVA_VERSION="21\.') {
+    if ($existingContent -match 'JAVA_VERSION="21(\.|")') {
         $mb = [math]::Round(((Get-ChildItem -Path $OutputDir -Recurse -File | Measure-Object -Property Length -Sum).Sum / 1MB), 1)
         Write-Host "Existing minimal BD-J JRE 21 already present at $OutputDir ($mb MB); skipping jlink (use -Force to rebuild)."
         exit 0
@@ -218,11 +222,13 @@ if (-not (Test-Path $stageRelease)) {
     throw "jlink output is missing release metadata: $stageDir"
 }
 $stageReleaseText = Get-Content -Raw -Path $stageRelease
-if ($stageReleaseText -notmatch 'JAVA_VERSION="21\.') {
+if ($stageReleaseText -notmatch 'JAVA_VERSION="21(\.|")') {
+    if (Test-Path $stageDir) { Remove-Item -Recurse -Force $stageDir }
     throw "jlink output is not Java 21 LTS: $stageReleaseText"
 }
 if (-not (Test-Path $stageLegal)) {
-    Write-Warning "OpenJDK legal/ directory not found in $stageDir"
+    if (Test-Path $stageDir) { Remove-Item -Recurse -Force $stageDir }
+    throw "OpenJDK legal/ directory missing in $stageDir (required for GPLv2+CE compliance)"
 }
 
 if (Test-Path $OutputDir) { Remove-Item -Recurse -Force $OutputDir }

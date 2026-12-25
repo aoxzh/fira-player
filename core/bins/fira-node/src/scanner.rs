@@ -477,7 +477,22 @@ impl ScanManager {
             return Ok(Vec::new());
         }
 
-        let items = self.core.library().list_media(None, 500, 0).await?;
+        let mut items = Vec::new();
+        let page_size = 500u32;
+        let mut offset = 0u32;
+        loop {
+            let page = self
+                .core
+                .library()
+                .list_media(None, page_size, offset)
+                .await?;
+            let count = page.len() as u32;
+            items.extend(page);
+            if count < page_size {
+                break;
+            }
+            offset = offset.saturating_add(page_size);
+        }
         let mut item_ids: Vec<MediaItemId> = Vec::new();
         for item in items {
             if item.kind == fira_types::MediaKind::Series {
@@ -642,21 +657,14 @@ pub async fn generate_trickplay_bif_for_video(
     let frame_pattern = work_dir.join("frame_%06d.jpg");
 
     let mut cmd = Command::new(ffmpeg_path);
-    cmd.args([
-        "-hide_banner",
-        "-loglevel",
-        "error",
-        "-nostdin",
-        "-y",
-        "-i",
-    ])
-    .arg(video_path)
-    .args(["-vf", &vf, "-q:v", "6"])
-    .arg(&frame_pattern)
-    .stdin(Stdio::null())
-    .stdout(Stdio::null())
-    .stderr(Stdio::piped())
-    .kill_on_drop(true);
+    cmd.args(["-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-i"])
+        .arg(video_path)
+        .args(["-vf", &vf, "-q:v", "6"])
+        .arg(&frame_pattern)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true);
 
     let output = tokio::time::timeout(timeout, cmd.output())
         .await
