@@ -54,7 +54,55 @@ class _ConnectPairingHostState extends ConsumerState<ConnectPairingHost> {
         }
       },
     );
+    ref.listen<ConnectIncomingUiAction?>(
+      connectRuntimeProvider.select((s) => s.incomingUiAction),
+      (previous, next) {
+        if (next != null && next.seq != previous?.seq) {
+          ref.read(connectRuntimeProvider.notifier).clearIncomingUiAction();
+          _handleRemoteUiAction(context, next);
+        }
+      },
+    );
     return widget.child;
+  }
+
+  void _handleRemoteUiAction(
+    BuildContext context,
+    ConnectIncomingUiAction action,
+  ) {
+    final primary = FocusManager.instance.primaryFocus;
+    switch (action.kind) {
+      case 'dpad_up':
+        if (!(primary?.focusInDirection(TraversalDirection.up) ?? false)) {
+          primary?.previousFocus();
+        }
+      case 'dpad_down':
+        if (!(primary?.focusInDirection(TraversalDirection.down) ?? false)) {
+          primary?.nextFocus();
+        }
+      case 'dpad_left':
+        if (!(primary?.focusInDirection(TraversalDirection.left) ?? false)) {
+          primary?.previousFocus();
+        }
+      case 'dpad_right':
+        if (!(primary?.focusInDirection(TraversalDirection.right) ?? false)) {
+          primary?.nextFocus();
+        }
+      case 'dpad_select':
+        final targetCtx = primary?.context;
+        if (targetCtx != null) {
+          Actions.maybeInvoke<ActivateIntent>(targetCtx, const ActivateIntent());
+        }
+      case 'back':
+        unawaited(Navigator.of(context).maybePop());
+      case 'text':
+        final text = action.text;
+        if (text != null && text.isNotEmpty) {
+          ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+            SnackBar(content: Text('Remote input: $text')),
+          );
+        }
+    }
   }
 
   Future<void> _showCode(ConnectIncomingPairing pairing) async {

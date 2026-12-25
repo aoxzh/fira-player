@@ -11,6 +11,8 @@ import '../../theme/theme.dart';
 import '../../widgets/fira_mascot.dart';
 import '../../widgets/tech_badge.dart';
 import '../settings/settings_card_primitives.dart';
+import 'connect_device_badge.dart';
+import 'connect_remote_page.dart';
 import 'connect_remote_panel.dart';
 import 'connect_runtime.dart';
 
@@ -330,11 +332,16 @@ class _CastDeviceSheetState extends ConsumerState<CastDeviceSheet> {
                   children: [
                     for (final d in firaDevices)
                       SettingsInteractiveRow(
-                        icon: Icons.podcasts_rounded,
+                        icon: connectDeviceRoleIcon(
+                          inferConnectDeviceRole(d),
+                          platform: d.platform,
+                        ),
                         tint: colors.flameGold,
                         title: d.name,
                         subtitle: [
-                          if (d.platform.isNotEmpty) d.platform,
+                          connectDeviceRoleLabel(inferConnectDeviceRole(d)),
+                          if (d.platform.isNotEmpty)
+                            connectPlatformDisplayName(d.platform),
                           '${d.host}:${d.port}',
                         ].join(' · '),
                         badge: TechBadge(
@@ -354,10 +361,30 @@ class _CastDeviceSheetState extends ConsumerState<CastDeviceSheet> {
                                 ),
                               )
                             : d.connected
-                            ? TextButton(
-                                onPressed: () =>
-                                    showRemoteControlDialog(context, device: d),
-                                child: Text(l10n.connectOpenRemote),
+                            ? Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  IconButton(
+                                    tooltip: 'Phone Remote',
+                                    visualDensity: VisualDensity.compact,
+                                    onPressed: () => openConnectRemotePage(
+                                      context,
+                                      device: d,
+                                    ),
+                                    icon: Icon(
+                                      Icons.settings_remote_rounded,
+                                      size: 19,
+                                      color: colors.accent,
+                                    ),
+                                  ),
+                                  TextButton(
+                                    onPressed: () => showRemoteControlDialog(
+                                      context,
+                                      device: d,
+                                    ),
+                                    child: Text(l10n.connectOpenRemote),
+                                  ),
+                                ],
                               )
                             : const Icon(Icons.play_arrow_rounded),
                         onTap: _busy ? null : () => _playOnFira(d),

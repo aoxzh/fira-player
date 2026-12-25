@@ -300,7 +300,7 @@ pub enum Request {
 }
 
 /// 播放控制动作。
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Control {
     /// 播放 / 继续。
@@ -320,10 +320,47 @@ pub enum Control {
         /// 目标位置（毫秒）。
         position_ms: u64,
     },
+    /// 相对快进 / 快退（正数快进，负数快退，毫秒）。
+    SeekRelative {
+        /// 相对偏移（毫秒）。
+        delta_ms: i64,
+    },
     /// 音量。
     Volume {
         /// 0..=1。
         volume: f32,
+    },
+    /// 静音开关。
+    ToggleMute,
+    /// 全屏开关。
+    ToggleFullscreen,
+    /// 切换下一条音轨。
+    CycleAudio,
+    /// 切换下一条字幕轨（含关闭）。
+    CycleSubtitle,
+    /// 设置播放倍速（0.25..=4.0）。
+    SetSpeed {
+        /// 倍速值。
+        speed: f32,
+    },
+    /// 方向键：上。
+    DpadUp,
+    /// 方向键：下。
+    DpadDown,
+    /// 方向键：左。
+    DpadLeft,
+    /// 方向键：右。
+    DpadRight,
+    /// 方向键：确认 / OK。
+    DpadSelect,
+    /// 返回键。
+    Back,
+    /// 菜单 / 信息键。
+    Menu,
+    /// 远端文本输入（如搜索词或跳转时间 `12:30`）。
+    SendText {
+        /// 输入文本内容。
+        text: String,
     },
 }
 
@@ -370,10 +407,47 @@ pub enum LocalCommand {
         /// 目标位置（毫秒）。
         position_ms: u64,
     },
+    /// 相对快进 / 快退（毫秒）。
+    SeekRelative {
+        /// 相对偏移（毫秒）。
+        delta_ms: i64,
+    },
     /// 音量。
     Volume {
         /// 0..=1。
         volume: f32,
+    },
+    /// 静音开关。
+    ToggleMute,
+    /// 全屏开关。
+    ToggleFullscreen,
+    /// 切换下一条音轨。
+    CycleAudio,
+    /// 切换下一条字幕轨。
+    CycleSubtitle,
+    /// 设置播放倍速。
+    SetSpeed {
+        /// 倍速（0.25..=4.0）。
+        speed: f32,
+    },
+    /// 方向键：上。
+    DpadUp,
+    /// 方向键：下。
+    DpadDown,
+    /// 方向键：左。
+    DpadLeft,
+    /// 方向键：右。
+    DpadRight,
+    /// 方向键：确认 / OK。
+    DpadSelect,
+    /// 返回键。
+    Back,
+    /// 菜单 / 信息键。
+    Menu,
+    /// 远端文本输入。
+    SendText {
+        /// 输入文本内容。
+        text: String,
     },
     /// 打开并播放远端推送的队列。
     PlayQueue {
@@ -482,5 +556,93 @@ mod tests {
             n += 1;
         }
         assert_eq!(n, 4);
+    }
+
+    #[tokio::test]
+    async fn extended_remote_controls_roundtrip_through_lines() {
+        let msgs = vec![
+            Msg::Request {
+                id: 10,
+                req: Request::Control {
+                    action: Control::SeekRelative { delta_ms: -10_000 },
+                },
+            },
+            Msg::Request {
+                id: 11,
+                req: Request::Control {
+                    action: Control::SetSpeed { speed: 1.5 },
+                },
+            },
+            Msg::Request {
+                id: 12,
+                req: Request::Control {
+                    action: Control::ToggleFullscreen,
+                },
+            },
+            Msg::Request {
+                id: 13,
+                req: Request::Control {
+                    action: Control::ToggleMute,
+                },
+            },
+            Msg::Request {
+                id: 14,
+                req: Request::Control {
+                    action: Control::CycleAudio,
+                },
+            },
+            Msg::Request {
+                id: 15,
+                req: Request::Control {
+                    action: Control::CycleSubtitle,
+                },
+            },
+            Msg::Request {
+                id: 16,
+                req: Request::Control {
+                    action: Control::DpadUp,
+                },
+            },
+            Msg::Request {
+                id: 17,
+                req: Request::Control {
+                    action: Control::DpadSelect,
+                },
+            },
+            Msg::Request {
+                id: 18,
+                req: Request::Control {
+                    action: Control::Back,
+                },
+            },
+            Msg::Request {
+                id: 19,
+                req: Request::Control {
+                    action: Control::Menu,
+                },
+            },
+            Msg::Request {
+                id: 20,
+                req: Request::Control {
+                    action: Control::SendText {
+                        text: "12:30".into(),
+                    },
+                },
+            },
+        ];
+        let mut wire = Vec::new();
+        for m in &msgs {
+            write_msg(&mut wire, m).await.unwrap();
+        }
+        let mut reader = tokio::io::BufReader::new(&wire[..]);
+        let mut n = 0;
+        while let Some(m) = read_msg(&mut reader).await.unwrap() {
+            assert_eq!(
+                serde_json::to_string(&m).unwrap(),
+                serde_json::to_string(&msgs[n]).unwrap()
+            );
+            n += 1;
+        }
+        assert_eq!(n, msgs.len());
     }
 }

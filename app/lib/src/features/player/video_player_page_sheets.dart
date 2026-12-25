@@ -225,6 +225,16 @@ extension _VideoPlayerSheets on _VideoPlayerPageState {
           cmd: cmd, player: _player,
           onStop: () { if (mounted) Navigator.of(context).maybePop(); },
           onSetVolume: _setVolumeLevel,
+          onNext: _zapNext,
+          onPrevious: _zapPrevious,
+          onSeekRelative: (delta) { _seekRelative(delta); _revealOsd(); },
+          onToggleMute: _toggleMute,
+          onToggleFullscreen: () => unawaited(_toggleFullscreen()),
+          onSetSpeed: (s) => _setPlaybackSpeed(s, showFeedback: true),
+          onCycleAudio: _cycleAudioTrackFromRemote,
+          onCycleSubtitle: _cycleSubtitleTrackFromRemote,
+          onDpad: _handleRemoteDpad,
+          onSendText: _handleRemoteText,
           onOpenQueueTarget: (next, autoPlay) async {
             if (!mounted) return;
             _handingOffToReplacement = true;
@@ -239,6 +249,102 @@ extension _VideoPlayerSheets on _VideoPlayerPageState {
         );
       }
     } catch (_) {}
+  }
+
+  void _cycleAudioTrackFromRemote() {
+    final realTracks = _tracks.audio
+        .where((t) => t.id != 'auto' && t.id != 'no')
+        .toList();
+    if (realTracks.isEmpty) return;
+    final currentIdx = realTracks.indexWhere((t) => t.id == _activeTrack.audio.id);
+    final next = realTracks[(currentIdx + 1) % realTracks.length];
+    _activeTrack = _activeTrack.copyWith(audio: next);
+    _saveTrackPreferences();
+    unawaited(_player.setAudioTrack(next));
+    _showTransient(FiraTransientFeedback(
+      icon: Icons.audiotrack_rounded,
+      label: next.title ?? next.language ?? next.id,
+      accentColor: FiraPalette.darkCinemaCyan,
+    ));
+  }
+
+  void _cycleSubtitleTrackFromRemote() {
+    final realTracks = _tracks.subtitle
+        .where((t) => t.id != 'auto' && t.id != 'no')
+        .toList();
+    final options = <SubtitleTrack>[...realTracks, SubtitleTrack.no()];
+    final currentIdx = options.indexWhere((t) => t.id == _activeTrack.subtitle.id);
+    final next = options[(currentIdx + 1) % options.length];
+    _activeTrack = _activeTrack.copyWith(subtitle: next);
+    _saveTrackPreferences();
+    unawaited(_player.setSubtitleTrack(next));
+    _showTransient(FiraTransientFeedback(
+      icon: Icons.subtitles_rounded,
+      label: next.id == 'no' ? 'Subtitles Off' : (next.title ?? next.language ?? next.id),
+      accentColor: FiraPalette.darkCinemaCyan,
+    ));
+  }
+
+  void _handleRemoteDpad(String kind) {
+    if (_discMenuInteractive) {
+      final nav = switch (kind) {
+        'dpad_up' => BlurayDiscNavCommand.up,
+        'dpad_down' => BlurayDiscNavCommand.down,
+        'dpad_left' => BlurayDiscNavCommand.left,
+        'dpad_right' => BlurayDiscNavCommand.right,
+        'dpad_select' => BlurayDiscNavCommand.select,
+        'back' => BlurayDiscNavCommand.prev,
+        'menu' => BlurayDiscNavCommand.menu,
+        _ => null,
+      };
+      if (nav != null) unawaited(MpvInteractiveDiscNav.sendCommand(_player, nav));
+      return;
+    }
+    switch (kind) {
+      case 'dpad_left':
+        _seekRelative(const Duration(seconds: -10));
+        _revealOsd();
+      case 'dpad_right':
+        _seekRelative(const Duration(seconds: 10));
+        _revealOsd();
+      case 'dpad_up':
+        _setVolumeLevel(_volume + 5.0);
+        _revealOsd();
+      case 'dpad_down':
+        _setVolumeLevel(_volume - 5.0);
+        _revealOsd();
+      case 'dpad_select':
+        _handleDoubleTapPlayPause();
+      case 'back':
+        unawaited(_handleExit());
+      case 'menu':
+        if (_osdVisibleVN.value) {
+          _hideTimer?.cancel();
+          _osdVisibleVN.value = false;
+        } else {
+          _revealOsd();
+        }
+    }
+  }
+
+  void _handleRemoteText(String text) {
+    final jumped = parseRemoteJumpTimestamp(text);
+    if (jumped != null) {
+      final dur = _durationVN.value;
+      final clamped = dur > Duration.zero && jumped > dur ? dur : jumped;
+      unawaited(_player.seek(clamped));
+      _showTransient(FiraTransientFeedback(
+        icon: Icons.schedule_rounded,
+        label: 'Jump $text',
+        accentColor: FiraPalette.darkCinemaCyan,
+      ));
+      return;
+    }
+    _showTransient(FiraTransientFeedback(
+      icon: Icons.keyboard_rounded,
+      label: text,
+      accentColor: FiraPalette.darkCinemaCyan,
+    ));
   }
 
   void _openAudioTracksModal() => _openModalWithOsdHold(showPlayerAudioTracksModal(

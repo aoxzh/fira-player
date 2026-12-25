@@ -330,7 +330,34 @@ void persistPlayerTrackPref({
   unawaited(pref.save(core, itemUid));
 }
 
-/// 执行单条 Fira Connect 局域网遥控指令。
+/// 解析手机遥控器键盘输入的跳转时间（支持 `HH:MM:SS`、`MM:SS`、`90s`、`12m`）。
+Duration? parseRemoteJumpTimestamp(String raw) {
+  final s = raw.trim().toLowerCase();
+  if (s.isEmpty) return null;
+  final colonParts = s.split(':');
+  if (colonParts.length == 2 || colonParts.length == 3) {
+    final nums = colonParts.map(int.tryParse).toList();
+    if (nums.every((n) => n != null && n >= 0)) {
+      if (nums.length == 2) {
+        return Duration(minutes: nums[0]!, seconds: nums[1]!);
+      }
+      return Duration(hours: nums[0]!, minutes: nums[1]!, seconds: nums[2]!);
+    }
+  }
+  final unitMatch = RegExp(r'^(\d+)\s*(s|sec|m|min|h|hr)$').firstMatch(s);
+  if (unitMatch != null) {
+    final value = int.tryParse(unitMatch.group(1)!) ?? 0;
+    return switch (unitMatch.group(2)) {
+      's' || 'sec' => Duration(seconds: value),
+      'm' || 'min' => Duration(minutes: value),
+      'h' || 'hr' => Duration(hours: value),
+      _ => null,
+    };
+  }
+  return null;
+}
+
+/// 执行单条 Fira Connect 局域网遥控指令（兼容旧基础命令及 v0.2.6 手机遥控器全量指令）。
 Future<void> applyPlayerConnectCommand({
   required FiraLocalCommand cmd,
   required Player player,
@@ -338,7 +365,29 @@ Future<void> applyPlayerConnectCommand({
   required ValueChanged<double> onSetVolume,
   required Future<void> Function(FiraPlaybackTarget target, bool autoPlay)
   onOpenQueueTarget,
+  VoidCallback? onNext,
+  VoidCallback? onPrevious,
+  ValueChanged<Duration>? onSeekRelative,
+  VoidCallback? onToggleMute,
+  VoidCallback? onToggleFullscreen,
+  ValueChanged<double>? onSetSpeed,
+  VoidCallback? onCycleAudio,
+  VoidCallback? onCycleSubtitle,
+  ValueChanged<String>? onDpad,
+  ValueChanged<String>? onSendText,
 }) async {
+  if (cmd.kind.startsWith('text:')) {
+    final payload = cmd.kind.substring(5).trim();
+    if (payload.isNotEmpty) {
+      final jumped = parseRemoteJumpTimestamp(payload);
+      if (jumped != null && onSendText == null) {
+        await player.seek(jumped);
+      } else {
+        onSendText?.call(payload);
+      }
+    }
+    return;
+  }
   switch (cmd.kind) {
     case 'play':
       await player.play();
@@ -348,12 +397,65 @@ Future<void> applyPlayerConnectCommand({
       await player.playOrPause();
     case 'stop':
       onStop();
+    case 'next':
+      onNext?.call();
+    case 'previous':
+      onPrevious?.call();
     case 'seek':
       if (cmd.positionMs case final pos?) {
         await player.seek(Duration(milliseconds: pos.clamp(0, 1 << 40)));
       }
+    case 'seek_relative':
+      final deltaMs = cmd.volume != null
+          ? (cmd.volume! * 1000).round()
+          : (cmd.positionMs ?? 0);
+      final delta = Duration(milliseconds: deltaMs);
+      if (onSeekRelative != null) {
+        onSeekRelative(delta);
+      } else {
+        final nextPos = player.state.position + delta;
+        await player.seek(nextPos.isNegative ? Duration.zero : nextPos);
+      }
+    case 'seek_forward':
+      final delta = Duration(milliseconds: (cmd.positionMs ?? 10000).abs());
+      if (onSeekRelative != null) {
+        onSeekRelative(delta);
+      } else {
+        await player.seek(player.state.position + delta);
+      }
+    case 'seek_backward':
+      final delta = Duration(milliseconds: -(cmd.positionMs ?? 10000).abs());
+      if (onSeekRelative != null) {
+        onSeekRelative(delta);
+      } else {
+        final nextPos = player.state.position + delta;
+        await player.seek(nextPos.isNegative ? Duration.zero : nextPos);
+      }
     case 'volume':
       onSetVolume((cmd.volume ?? 0).clamp(0.0, 1.0) * 100.0);
+    case 'toggle_mute':
+      onToggleMute?.call();
+    case 'toggle_fullscreen':
+      onToggleFullscreen?.call();
+    case 'set_speed':
+      final speed = (cmd.volume ?? 1.0).clamp(0.25, 4.0).toDouble();
+      if (onSetSpeed != null) {
+        onSetSpeed(speed);
+      } else {
+        await player.setRate(speed);
+      }
+    case 'cycle_audio':
+      onCycleAudio?.call();
+    case 'cycle_subtitle':
+      onCycleSubtitle?.call();
+    case 'dpad_up':
+    case 'dpad_down':
+    case 'dpad_left':
+    case 'dpad_right':
+    case 'dpad_select':
+    case 'back':
+    case 'menu':
+      onDpad?.call(cmd.kind);
     case 'play_queue':
       final next = resolveConnectQueueTarget(cmd);
       if (next != null) await onOpenQueueTarget(next, cmd.play ?? true);

@@ -28,6 +28,19 @@ class ConnectIncomingPlay {
   final bool autoPlay;
 }
 
+/// 远端手机遥控器在非播放页面发送的全局界面导航 / 输入动作（D-Pad / 返回 / 菜单 / 文本）。
+class ConnectIncomingUiAction {
+  const ConnectIncomingUiAction({
+    required this.seq,
+    required this.kind,
+    this.text,
+  });
+
+  final int seq;
+  final String kind;
+  final String? text;
+}
+
 /// Connect 运行时快照。
 class ConnectRuntimeState {
   const ConnectRuntimeState({
@@ -45,6 +58,7 @@ class ConnectRuntimeState {
     this.controllers = const [],
     this.incomingPairing,
     this.incomingPlay,
+    this.incomingUiAction,
   });
 
   final bool started;
@@ -55,6 +69,7 @@ class ConnectRuntimeState {
   final List<String> controllers;
   final ConnectIncomingPairing? incomingPairing;
   final ConnectIncomingPlay? incomingPlay;
+  final ConnectIncomingUiAction? incomingUiAction;
 
   ConnectRuntimeState copyWith({
     bool? started,
@@ -67,6 +82,8 @@ class ConnectRuntimeState {
     bool clearIncomingPairing = false,
     ConnectIncomingPlay? incomingPlay,
     bool clearIncomingPlay = false,
+    ConnectIncomingUiAction? incomingUiAction,
+    bool clearIncomingUiAction = false,
   }) {
     return ConnectRuntimeState(
       started: started ?? this.started,
@@ -81,6 +98,9 @@ class ConnectRuntimeState {
       incomingPlay: clearIncomingPlay
           ? null
           : (incomingPlay ?? this.incomingPlay),
+      incomingUiAction: clearIncomingUiAction
+          ? null
+          : (incomingUiAction ?? this.incomingUiAction),
     );
   }
 }
@@ -91,6 +111,7 @@ class ConnectRuntimeNotifier extends Notifier<ConnectRuntimeState> {
   bool _cycleStarted = false;
   bool _polling = false;
   bool _playerActive = false;
+  int _uiActionSeq = 0;
 
   void setPlayerActive(bool active) {
     _playerActive = active;
@@ -99,6 +120,12 @@ class ConnectRuntimeNotifier extends Notifier<ConnectRuntimeState> {
   void clearIncomingPlay() {
     if (state.incomingPlay != null) {
       state = state.copyWith(clearIncomingPlay: true);
+    }
+  }
+
+  void clearIncomingUiAction() {
+    if (state.incomingUiAction != null) {
+      state = state.copyWith(clearIncomingUiAction: true);
     }
   }
 
@@ -169,6 +196,32 @@ class ConnectRuntimeNotifier extends Notifier<ConnectRuntimeState> {
                 autoPlay: cmd.play ?? true,
               ),
             );
+          } else if (cmd.kind == 'dpad_up' ||
+              cmd.kind == 'dpad_down' ||
+              cmd.kind == 'dpad_left' ||
+              cmd.kind == 'dpad_right' ||
+              cmd.kind == 'dpad_select' ||
+              cmd.kind == 'back' ||
+              cmd.kind == 'menu') {
+            _uiActionSeq += 1;
+            state = state.copyWith(
+              incomingUiAction: ConnectIncomingUiAction(
+                seq: _uiActionSeq,
+                kind: cmd.kind,
+              ),
+            );
+          } else if (cmd.kind.startsWith('text:')) {
+            final text = cmd.kind.substring(5).trim();
+            if (text.isNotEmpty) {
+              _uiActionSeq += 1;
+              state = state.copyWith(
+                incomingUiAction: ConnectIncomingUiAction(
+                  seq: _uiActionSeq,
+                  kind: 'text',
+                  text: text,
+                ),
+              );
+            }
           }
         }
       }
@@ -284,6 +337,27 @@ class ConnectRuntimeNotifier extends Notifier<ConnectRuntimeState> {
       state = state.copyWith(remoteStates: next);
     }
     return remote;
+  }
+
+  /// 向远端设备发送遥控命令，并按需立即拉取最新播放状态。
+  Future<void> sendControl({
+    required String deviceId,
+    required String kind,
+    int? positionMs,
+    double? volume,
+    bool refreshState = true,
+  }) async {
+    await ref
+        .read(firaCoreProvider)
+        .connectControl(
+          deviceId: deviceId,
+          kind: kind,
+          positionMs: positionMs,
+          volume: volume,
+        );
+    if (refreshState && ref.mounted) {
+      await pingRemote(deviceId);
+    }
   }
 
   void clearIncomingPairing([String? peerId]) {
