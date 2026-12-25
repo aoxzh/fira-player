@@ -7,7 +7,6 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../bridge/fira_core_service.dart';
 import '../../theme/theme.dart';
-import '../../widgets/tech_badge.dart';
 
 bool _isCardActivateKey(LogicalKeyboardKey key) =>
     key == LogicalKeyboardKey.enter ||
@@ -115,7 +114,7 @@ class _PosterCardState extends State<PosterCard> {
                 child: const Icon(
                   Icons.check_rounded,
                   size: 13,
-                  color: FiraPalette.darkFlameGold,
+                  color: FiraPalette.cinemaWhiteButton,
                 ),
               ),
             )
@@ -149,19 +148,12 @@ class _PosterCardState extends State<PosterCard> {
             Positioned(
               top: badgeInset,
               right: badgeInset,
-              child: FiraGlassSurface(
-                tier: FiraGlassTier.pill,
-                enableDesktopBlur: false,
-                tintColor: FiraPalette.oledBackground,
-                opacity: 0.76,
-                borderRadius: concentricBadgeRadius,
-                padding: const EdgeInsets.all(1.5),
-                child: TechBadge(
-                  label: cornerBadge,
-                  tone: item.hdrBadge != null
-                      ? TechBadgeTone.gold
-                      : TechBadgeTone.neutral,
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  color: FiraPalette.oledBackground.withValues(alpha: 0.78),
+                  borderRadius: BorderRadius.circular(FiraRadius.tag),
                 ),
+                child: FiraMetaTag(label: cornerBadge),
               ),
             ),
           // 桌面悬停或键盘/TV 聚焦时平滑渐显播放徽标；移动端常规滚动保持零额外动画负担
@@ -253,13 +245,6 @@ class _PosterCardState extends State<PosterCard> {
             borderRadius: BorderRadius.circular(FiraRadius.posterGrid),
             boxShadow: highlighted
                 ? [
-                    BoxShadow(
-                      color: colors.accent.withValues(
-                        alpha: _focused ? 0.34 : 0.18,
-                      ),
-                      blurRadius: _focused ? 20 : 14,
-                      spreadRadius: _focused ? 1 : 0,
-                    ),
                     BoxShadow(
                       color: FiraPalette.oledBackground.withValues(alpha: 0.45),
                       blurRadius: 16,
@@ -410,10 +395,6 @@ class _ContinueWatchingCardState extends State<ContinueWatchingCard> {
             : null);
 
     final stillBadgeInset = FiraSpacing.xs + 2;
-    final stillBadgeRadius = FiraRadius.concentricBorderRadius(
-      FiraRadius.stillCard,
-      stillBadgeInset,
-    );
 
     Widget stillFrame = ClipRRect(
       borderRadius: BorderRadius.circular(FiraRadius.stillCard),
@@ -437,14 +418,12 @@ class _ContinueWatchingCardState extends State<ContinueWatchingCard> {
             Positioned(
               top: stillBadgeInset,
               left: stillBadgeInset,
-              child: FiraGlassSurface(
-                tier: FiraGlassTier.pill,
-                enableDesktopBlur: false,
-                tintColor: FiraPalette.oledBackground,
-                opacity: 0.76,
-                borderRadius: stillBadgeRadius,
-                padding: const EdgeInsets.all(1.5),
-                child: TechBadge(label: epTag),
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  color: FiraPalette.oledBackground.withValues(alpha: 0.78),
+                  borderRadius: BorderRadius.circular(FiraRadius.tag),
+                ),
+                child: FiraMetaTag(label: epTag),
               ),
             ),
           Center(
@@ -525,10 +504,9 @@ class _ContinueWatchingCardState extends State<ContinueWatchingCard> {
             boxShadow: highlighted
                 ? [
                     BoxShadow(
-                      color: colors.accent.withValues(
-                        alpha: _focused ? 0.30 : 0.16,
-                      ),
+                      color: FiraPalette.oledBackground.withValues(alpha: 0.42),
                       blurRadius: 16,
+                      offset: const Offset(0, 6),
                     ),
                   ]
                 : const [],

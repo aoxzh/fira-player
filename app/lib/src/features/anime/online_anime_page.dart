@@ -312,8 +312,6 @@ class _OnlineAnimePageState extends ConsumerState<OnlineAnimePage> {
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
-    final colors = context.firaColors;
-    final textTheme = Theme.of(context).textTheme;
     final rules = ref.watch(kazumiRulesProvider);
     final enabledCount = rules.where((r) => r.enabled).length;
     final history = ref.watch(kazumiHistoryProvider);
@@ -343,56 +341,52 @@ class _OnlineAnimePageState extends ConsumerState<OnlineAnimePage> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Wrap(
-                  spacing: FiraSpacing.md,
-                  runSpacing: FiraSpacing.sm,
-                  alignment: WrapAlignment.spaceBetween,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  children: [
-                    Column(
+                LayoutBuilder(
+                  builder: (context, constraints) {
+                    final actionButtons = <Widget>[
+                      if (!isAppStore)
+                        OutlinedButton.icon(
+                          onPressed: community.syncing
+                              ? null
+                              : () => showCommunitySourcesConsentDialog(
+                                  context,
+                                  ref,
+                                  domain: CommunitySourceDomain.anime,
+                                ),
+                          icon: const Icon(Icons.public_rounded, size: 18),
+                          label: Text(l10n.communitySourcesSyncNow),
+                        ),
+                      FilledButton.tonalIcon(
+                        onPressed: () => showKazumiRulesSheet(context),
+                        icon: const Icon(Icons.rule_folder_rounded, size: 18),
+                        label: Text(
+                          '${l10n.animeManageRules} ($enabledCount)',
+                        ),
+                      ),
+                    ];
+                    if (constraints.maxWidth >= 820) {
+                      return FiraPageHeader(
+                        title: l10n.animeHubTitle,
+                        subtitle: l10n.animeHubSubtitle,
+                        actions: actionButtons,
+                      );
+                    }
+                    return Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text(
-                          l10n.animeHubTitle,
-                          style: textTheme.headlineMedium?.copyWith(
-                            fontWeight: FontWeight.w700,
-                          ),
+                        FiraPageHeader(
+                          title: l10n.animeHubTitle,
+                          subtitle: l10n.animeHubSubtitle,
                         ),
-                        const SizedBox(height: FiraSpacing.xxs),
-                        Text(
-                          l10n.animeHubSubtitle,
-                          style: textTheme.bodySmall?.copyWith(
-                            color: colors.onSurfaceVariant,
-                          ),
+                        const SizedBox(height: FiraSpacing.sm),
+                        Wrap(
+                          spacing: FiraSpacing.xs,
+                          runSpacing: FiraSpacing.xs,
+                          children: actionButtons,
                         ),
                       ],
-                    ),
-                    Wrap(
-                      spacing: FiraSpacing.xs,
-                      runSpacing: FiraSpacing.xs,
-                      children: [
-                        if (!isAppStore)
-                          OutlinedButton.icon(
-                            onPressed: community.syncing
-                                ? null
-                                : () => showCommunitySourcesConsentDialog(
-                                    context,
-                                    ref,
-                                    domain: CommunitySourceDomain.anime,
-                                  ),
-                            icon: const Icon(Icons.public_rounded, size: 18),
-                            label: Text(l10n.communitySourcesSyncNow),
-                          ),
-                        FilledButton.tonalIcon(
-                          onPressed: () => showKazumiRulesSheet(context),
-                          icon: const Icon(Icons.rule_folder_rounded, size: 18),
-                          label: Text(
-                            '${l10n.animeManageRules} ($enabledCount)',
-                          ),
-                        ),
-                      ],
-                    ),
-                  ],
+                    );
+                  },
                 ),
                 const SizedBox(height: FiraSpacing.md),
                 Row(

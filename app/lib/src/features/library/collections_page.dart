@@ -13,7 +13,6 @@ import '../../l10n/generated/app_localizations.dart';
 import '../../layout/window_size.dart';
 import '../../theme/theme.dart';
 import '../../widgets/fira_mascot.dart';
-import '../../widgets/tech_badge.dart';
 import 'media_detail_page.dart';
 import 'poster_card.dart';
 
@@ -324,8 +323,12 @@ class _CollectionsPageState extends ConsumerState<CollectionsPage> {
                           child: Material(
                             color: Colors.transparent,
                             elevation: 8 * t,
-                            shadowColor: colors.accent.withValues(alpha: 0.35),
-                            borderRadius: BorderRadius.circular(FiraRadius.md),
+                            shadowColor: FiraPalette.oledBackground.withValues(
+                              alpha: 0.45,
+                            ),
+                            borderRadius: BorderRadius.circular(
+                              FiraRadius.card,
+                            ),
                             child: inner,
                           ),
                         );
@@ -338,110 +341,114 @@ class _CollectionsPageState extends ConsumerState<CollectionsPage> {
                     return Padding(
                       key: ValueKey('collection_row_${col.id}'),
                       padding: const EdgeInsets.only(bottom: FiraSpacing.sm),
-                      child: Card(
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(FiraRadius.md),
-                          side: BorderSide(color: colors.hairlineBorder),
-                        ),
-                        child: ListTile(
-                          contentPadding: const EdgeInsets.symmetric(
-                            horizontal: FiraSpacing.md,
-                            vertical: FiraSpacing.xs,
-                          ),
-                          leading: ClipRRect(
-                            borderRadius: BorderRadius.circular(FiraRadius.sm),
-                            child: SizedBox(
-                              width: 44,
-                              height: 60,
-                              child:
-                                  (col.coverPosterPath != null &&
-                                      col.coverPosterPath!.isNotEmpty)
-                                  ? Image.file(
-                                      File(col.coverPosterPath!),
-                                      fit: BoxFit.cover,
-                                      cacheWidth: 160,
-                                      gaplessPlayback: true,
-                                      filterQuality: FilterQuality.medium,
-                                      errorBuilder: (_, _, _) => DecoratedBox(
+                      child: FiraSurfaceCard(
+                        padding: EdgeInsets.zero,
+                        child: Material(
+                          type: MaterialType.transparency,
+                          borderRadius: BorderRadius.circular(FiraRadius.card),
+                          clipBehavior: Clip.antiAlias,
+                          child: ListTile(
+                            contentPadding: const EdgeInsets.symmetric(
+                              horizontal: FiraSpacing.md,
+                              vertical: FiraSpacing.xs,
+                            ),
+                            leading: ClipRRect(
+                              borderRadius: BorderRadius.circular(
+                                FiraRadius.control,
+                              ),
+                              child: SizedBox(
+                                width: 44,
+                                height: 60,
+                                child:
+                                    (col.coverPosterPath != null &&
+                                        col.coverPosterPath!.isNotEmpty)
+                                    ? Image.file(
+                                        File(col.coverPosterPath!),
+                                        fit: BoxFit.cover,
+                                        cacheWidth: 160,
+                                        gaplessPlayback: true,
+                                        filterQuality: FilterQuality.medium,
+                                        errorBuilder: (_, _, _) => DecoratedBox(
+                                          decoration: BoxDecoration(
+                                            color: colors.surfaceVariant,
+                                          ),
+                                          child: Icon(
+                                            col.isSmart
+                                                ? Icons.auto_awesome_rounded
+                                                : Icons
+                                                      .video_collection_rounded,
+                                            color: colors.onSurfaceVariant,
+                                          ),
+                                        ),
+                                      )
+                                    : DecoratedBox(
                                         decoration: BoxDecoration(
-                                          color: colors.surfaceElevated,
+                                          color: colors.surfaceVariant,
                                         ),
                                         child: Icon(
                                           col.isSmart
                                               ? Icons.auto_awesome_rounded
                                               : Icons.video_collection_rounded,
-                                          color: col.isSmart
-                                              ? colors.flameGold
-                                              : colors.cinemaCyan,
+                                          color: colors.onSurfaceVariant,
                                         ),
                                       ),
-                                    )
-                                  : DecoratedBox(
-                                      decoration: BoxDecoration(
-                                        color: colors.surfaceElevated,
-                                      ),
-                                      child: Icon(
-                                        col.isSmart
-                                            ? Icons.auto_awesome_rounded
-                                            : Icons.video_collection_rounded,
-                                        color: col.isSmart
-                                            ? colors.flameGold
-                                            : colors.cinemaCyan,
-                                      ),
-                                    ),
+                              ),
                             ),
-                          ),
-                          title: Row(
-                            children: [
-                              Flexible(
-                                child: Text(
-                                  col.name,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: const TextStyle(
-                                    fontWeight: FontWeight.w700,
+                            title: Row(
+                              children: [
+                                Flexible(
+                                  child: Text(
+                                    col.name,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                      fontWeight: FontWeight.w700,
+                                    ),
                                   ),
                                 ),
-                              ),
-                              const SizedBox(width: FiraSpacing.sm),
-                              if (col.isSmart)
-                                TechBadge(
-                                  label: l10n.collectionsSmartBadge,
-                                  tone: TechBadgeTone.gold,
-                                ),
-                            ],
-                          ),
-                          subtitle: Text(
-                            col.description.isEmpty
-                                ? '${col.itemCount}'
-                                : '${col.description} · ${col.itemCount}',
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                          trailing: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              IconButton(
-                                tooltip: l10n.connectForget,
-                                onPressed: () => _delete(col),
-                                icon: const Icon(Icons.delete_outline_rounded),
-                              ),
-                              ReorderableDragStartListener(
-                                key: Key('collection_drag_handle_${col.id}'),
-                                index: index,
-                                child: Padding(
-                                  padding: const EdgeInsets.all(FiraSpacing.xs),
-                                  child: Icon(
-                                    Icons.drag_handle_rounded,
-                                    color: colors.onSurfaceVariant,
+                                const SizedBox(width: FiraSpacing.sm),
+                                if (col.isSmart)
+                                  FiraMetaTag(
+                                    label: l10n.collectionsSmartBadge,
+                                  ),
+                              ],
+                            ),
+                            subtitle: Text(
+                              col.description.isEmpty
+                                  ? '${col.itemCount}'
+                                  : '${col.description} · ${col.itemCount}',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                            trailing: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                IconButton(
+                                  tooltip: l10n.connectForget,
+                                  onPressed: () => _delete(col),
+                                  icon: const Icon(
+                                    Icons.delete_outline_rounded,
                                   ),
                                 ),
+                                ReorderableDragStartListener(
+                                  key: Key('collection_drag_handle_${col.id}'),
+                                  index: index,
+                                  child: Padding(
+                                    padding: const EdgeInsets.all(
+                                      FiraSpacing.xs,
+                                    ),
+                                    child: Icon(
+                                      Icons.drag_handle_rounded,
+                                      color: colors.onSurfaceVariant,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                            onTap: () => Navigator.of(context).push(
+                              MaterialPageRoute<void>(
+                                builder: (_) =>
+                                    CollectionDetailPage(collection: col),
                               ),
-                            ],
-                          ),
-                          onTap: () => Navigator.of(context).push(
-                            MaterialPageRoute<void>(
-                              builder: (_) =>
-                                  CollectionDetailPage(collection: col),
                             ),
                           ),
                         ),
@@ -590,41 +597,51 @@ class _CollectionDetailPageState extends ConsumerState<CollectionDetailPage> {
                       return Padding(
                         key: ValueKey('collection_item_row_${item.id}'),
                         padding: const EdgeInsets.only(bottom: FiraSpacing.sm),
-                        child: Card(
-                          child: ListTile(
-                            title: Text(
-                              item.title,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
-                                fontWeight: FontWeight.w600,
-                              ),
+                        child: FiraSurfaceCard(
+                          padding: EdgeInsets.zero,
+                          child: Material(
+                            type: MaterialType.transparency,
+                            borderRadius: BorderRadius.circular(
+                              FiraRadius.card,
                             ),
-                            subtitle: Text(
-                              [
-                                if (item.year != null) '${item.year}',
-                                if (item.resolutionBadge != null)
-                                  item.resolutionBadge!,
-                                if (item.hdrBadge != null) item.hdrBadge!,
-                              ].join(' · '),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                            trailing: ReorderableDragStartListener(
-                              key: Key('collection_item_drag_handle_${item.id}'),
-                              index: index,
-                              child: Padding(
-                                padding: const EdgeInsets.all(FiraSpacing.xs),
-                                child: Icon(
-                                  Icons.drag_handle_rounded,
-                                  color: colors.onSurfaceVariant,
+                            clipBehavior: Clip.antiAlias,
+                            child: ListTile(
+                              title: Text(
+                                item.title,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  fontWeight: FontWeight.w600,
                                 ),
                               ),
-                            ),
-                            onTap: () => Navigator.of(context).push(
-                              MaterialPageRoute<void>(
-                                builder: (_) =>
-                                    MediaDetailPage(initialItem: item),
+                              subtitle: Text(
+                                [
+                                  if (item.year != null) '${item.year}',
+                                  if (item.resolutionBadge != null)
+                                    item.resolutionBadge!,
+                                  if (item.hdrBadge != null) item.hdrBadge!,
+                                ].join(' · '),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                              trailing: ReorderableDragStartListener(
+                                key: Key(
+                                  'collection_item_drag_handle_${item.id}',
+                                ),
+                                index: index,
+                                child: Padding(
+                                  padding: const EdgeInsets.all(FiraSpacing.xs),
+                                  child: Icon(
+                                    Icons.drag_handle_rounded,
+                                    color: colors.onSurfaceVariant,
+                                  ),
+                                ),
+                              ),
+                              onTap: () => Navigator.of(context).push(
+                                MaterialPageRoute<void>(
+                                  builder: (_) =>
+                                      MediaDetailPage(initialItem: item),
+                                ),
                               ),
                             ),
                           ),

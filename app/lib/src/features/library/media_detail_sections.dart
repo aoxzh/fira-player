@@ -7,7 +7,6 @@ import 'package:material_ui/material_ui.dart';
 import '../../bridge/fira_core_service.dart';
 import '../../l10n/generated/app_localizations.dart';
 import '../../theme/theme.dart';
-import '../../widgets/tech_badge.dart';
 import 'media_detail_hero.dart';
 import 'person_detail_page.dart';
 import 'poster_card.dart';
@@ -75,10 +74,7 @@ class MediaDetailOverviewSection extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text(
-          l10n.mediaDetailOverview,
-          style: textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700),
-        ),
+        FiraSectionHeader(title: l10n.mediaDetailOverview),
         const SizedBox(height: FiraSpacing.sm),
         AnimatedSize(
           duration: disableAnimations ? Duration.zero : FiraDurations.fast,
@@ -155,10 +151,7 @@ class MediaDetailCastSection extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text(
-          l10n.personTitle,
-          style: textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700),
-        ),
+        FiraSectionHeader(title: l10n.personTitle),
         const SizedBox(height: FiraSpacing.md),
         SingleChildScrollView(
           scrollDirection: Axis.horizontal,
@@ -179,9 +172,7 @@ class MediaDetailCastSection extends StatelessWidget {
                     decoration: BoxDecoration(
                       color: colors.surfaceElevated,
                       borderRadius: BorderRadius.circular(FiraRadius.pill),
-                      border: Border.all(
-                        color: colors.outline.withValues(alpha: 0.75),
-                      ),
+                      border: Border.all(color: colors.hairlineBorder),
                     ),
                     child: Row(
                       mainAxisSize: MainAxisSize.min,
@@ -352,12 +343,6 @@ class MediaDetailEpisodesSection extends StatelessWidget {
                   ChoiceChip(
                     label: Text(seasonLabel(seasonKeys[i])),
                     selected: seasonKeys[i] == activeSeason,
-                    selectedColor: colors.accent.withValues(alpha: 0.22),
-                    side: BorderSide(
-                      color: seasonKeys[i] == activeSeason
-                          ? colors.accent
-                          : colors.outline,
-                    ),
                     onSelected: (_) => onSelectSeason(seasonKeys[i]),
                   ),
                 ],
@@ -447,12 +432,7 @@ class MediaDetailSimilarSection extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text(
-          l10n.mediaDetailMoreLikeThis,
-          style: Theme.of(
-            context,
-          ).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700),
-        ),
+        FiraSectionHeader(title: l10n.mediaDetailMoreLikeThis),
         const SizedBox(height: FiraSpacing.md),
         SizedBox(
           height: 274,
@@ -502,12 +482,12 @@ class MediaDetailStreamsSection extends StatelessWidget {
           children: [
             Row(
               children: [
-                Icon(icon, size: 17, color: colors.accent),
+                Icon(icon, size: 17, color: colors.onSurfaceVariant),
                 const SizedBox(width: FiraSpacing.sm),
                 Text(
                   heading,
                   style: textTheme.labelLarge?.copyWith(
-                    fontWeight: FontWeight.w700,
+                    fontWeight: FontWeight.w600,
                   ),
                 ),
               ],
@@ -523,58 +503,53 @@ class MediaDetailStreamsSection extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text(
-          l10n.mediaDetailStreamsHeading,
-          style: textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700),
-        ),
+        FiraSectionHeader(title: l10n.mediaDetailStreamsHeading),
         const SizedBox(height: FiraSpacing.md),
-        DecoratedBox(
-          decoration: BoxDecoration(
-            color: colors.surfaceElevated,
-            borderRadius: BorderRadius.circular(FiraRadius.lg),
-            border: Border.all(color: colors.outline.withValues(alpha: 0.7)),
-          ),
-          child: Padding(
-            padding: const EdgeInsets.all(FiraSpacing.lg),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
+        FiraSurfaceCard(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              if (videos.isNotEmpty)
+                group(
+                  Icons.videocam_rounded,
+                  l10n.mediaDetailVideoStreams,
+                  videos,
+                ),
+              if (audios.isNotEmpty) ...[
                 if (videos.isNotEmpty)
-                  group(
-                    Icons.videocam_rounded,
-                    l10n.mediaDetailVideoStreams,
-                    videos,
+                  Divider(
+                    height: FiraSpacing.xl,
+                    color: colors.hairlineBorder,
                   ),
-                if (audios.isNotEmpty) ...[
-                  if (videos.isNotEmpty)
-                    Divider(height: FiraSpacing.xl, color: colors.outline),
-                  group(
-                    Icons.audiotrack_rounded,
-                    l10n.mediaDetailAudioStreams,
-                    audios,
-                  ),
-                ],
-                if (subs.isNotEmpty) ...[
-                  if (videos.isNotEmpty || audios.isNotEmpty)
-                    Divider(height: FiraSpacing.xl, color: colors.outline),
-                  group(
-                    Icons.subtitles_rounded,
-                    l10n.playerSubtitles,
-                    subs,
-                  ),
-                ],
-                if (videos.isEmpty && audios.isEmpty && subs.isEmpty)
-                  Text(
-                    l10n.mediaDetailContainerSize(
-                      detail.container.toUpperCase(),
-                      formatMediaFileSize(detail.fileSize),
-                    ),
-                    style: textTheme.bodyMedium?.copyWith(
-                      color: colors.onSurfaceVariant,
-                    ),
-                  ),
+                group(
+                  Icons.audiotrack_rounded,
+                  l10n.mediaDetailAudioStreams,
+                  audios,
+                ),
               ],
-            ),
+              if (subs.isNotEmpty) ...[
+                if (videos.isNotEmpty || audios.isNotEmpty)
+                  Divider(
+                    height: FiraSpacing.xl,
+                    color: colors.hairlineBorder,
+                  ),
+                group(
+                  Icons.subtitles_rounded,
+                  l10n.playerSubtitles,
+                  subs,
+                ),
+              ],
+              if (videos.isEmpty && audios.isEmpty && subs.isEmpty)
+                Text(
+                  l10n.mediaDetailContainerSize(
+                    detail.container.toUpperCase(),
+                    formatMediaFileSize(detail.fileSize),
+                  ),
+                  style: textTheme.bodyMedium?.copyWith(
+                    color: colors.onSurfaceVariant,
+                  ),
+                ),
+            ],
           ),
         ),
       ],
@@ -592,22 +567,14 @@ class MediaDetailStreamsSection extends StatelessWidget {
         formatMediaChannels(s.channels!),
       if (s.title != null && s.title!.trim().isNotEmpty) s.title!.trim(),
     ];
-    final tone = switch (s.kind.toLowerCase()) {
-      'video' => TechBadgeTone.cyan,
-      'audio' => TechBadgeTone.flame,
-      _ => TechBadgeTone.neutral,
-    };
     return Wrap(
       spacing: FiraSpacing.xs + 2,
       runSpacing: FiraSpacing.xs,
       crossAxisAlignment: WrapCrossAlignment.center,
       children: [
-        TechBadge(
-          label: s.codec.isEmpty ? 'UNKNOWN' : s.codec.toUpperCase(),
-          tone: tone,
-        ),
+        FiraMetaTag(label: s.codec.isEmpty ? 'UNKNOWN' : s.codec.toUpperCase()),
         if (s.language != null && s.language!.trim().isNotEmpty)
-          TechBadge(label: s.language!.trim().toUpperCase()),
+          FiraMetaTag(label: s.language!.trim().toUpperCase()),
         if (details.isNotEmpty)
           Text(
             details.join(' · '),
@@ -615,12 +582,9 @@ class MediaDetailStreamsSection extends StatelessWidget {
               color: colors.onSurfaceVariant,
             ),
           ),
-        if (s.isDefault)
-          const TechBadge(label: 'DEFAULT', tone: TechBadgeTone.cyan),
-        if (s.isForced)
-          const TechBadge(label: 'FORCED', tone: TechBadgeTone.gold),
-        if (s.isExternal)
-          const TechBadge(label: 'EXT', tone: TechBadgeTone.gold),
+        if (s.isDefault) const FiraMetaTag(label: 'DEFAULT'),
+        if (s.isForced) const FiraMetaTag(label: 'FORCED'),
+        if (s.isExternal) const FiraMetaTag(label: 'EXT'),
       ],
     );
   }
@@ -645,12 +609,12 @@ class _CreditAvatar extends StatelessWidget {
 
     Widget fallback() => CircleAvatar(
       radius: 17,
-      backgroundColor: colors.accentSoft,
+      backgroundColor: colors.surfaceVariant,
       child: Text(
         initials,
         style: textTheme.labelSmall?.copyWith(
-          color: colors.flameGold,
-          fontWeight: FontWeight.w800,
+          color: colors.onSurfaceVariant,
+          fontWeight: FontWeight.w700,
         ),
       ),
     );

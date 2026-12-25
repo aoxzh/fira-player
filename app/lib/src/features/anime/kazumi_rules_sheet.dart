@@ -11,7 +11,6 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../l10n/generated/app_localizations.dart';
 import '../../theme/theme.dart';
-import '../../widgets/tech_badge.dart';
 import 'community_sources_consent.dart';
 import 'kazumi_rule_service.dart';
 
@@ -236,7 +235,10 @@ class _KazumiRulesSheetState extends ConsumerState<KazumiRulesSheet> {
             ),
             child: Row(
               children: [
-                Icon(Icons.auto_awesome_mosaic_rounded, color: colors.accent),
+                Icon(
+                  Icons.auto_awesome_mosaic_rounded,
+                  color: colors.onSurfaceVariant,
+                ),
                 const SizedBox(width: FiraSpacing.sm),
                 Expanded(
                   child: Text(
@@ -282,18 +284,16 @@ class _KazumiRulesSheetState extends ConsumerState<KazumiRulesSheet> {
           ),
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: FiraSpacing.lg),
-            child: Container(
-              width: double.infinity,
+            child: FiraSurfaceCard(
+              backgroundColor: colors.surfaceVariant,
               padding: const EdgeInsets.all(FiraSpacing.sm + 2),
-              decoration: BoxDecoration(
-                color: colors.surfaceVariant,
-                borderRadius: BorderRadius.circular(FiraRadius.md),
-                border: Border.all(color: colors.outline),
-              ),
-              child: Text(
-                l10n.animeRuleDisclaimer,
-                style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                  color: colors.onSurfaceVariant,
+              child: SizedBox(
+                width: double.infinity,
+                child: Text(
+                  l10n.animeRuleDisclaimer,
+                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                    color: colors.onSurfaceVariant,
+                  ),
                 ),
               ),
             ),
@@ -302,15 +302,10 @@ class _KazumiRulesSheetState extends ConsumerState<KazumiRulesSheet> {
           if (!isAppStore) ...[
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: FiraSpacing.lg),
-              child: Container(
+              child: FiraSurfaceCard(
                 padding: const EdgeInsets.symmetric(
                   horizontal: FiraSpacing.md,
                   vertical: FiraSpacing.xs,
-                ),
-                decoration: BoxDecoration(
-                  color: colors.surfaceElevated,
-                  borderRadius: BorderRadius.circular(FiraRadius.md),
-                  border: Border.all(color: colors.outline),
                 ),
                 child: Wrap(
                   spacing: FiraSpacing.sm,
@@ -323,7 +318,7 @@ class _KazumiRulesSheetState extends ConsumerState<KazumiRulesSheet> {
                         Icon(
                           Icons.public_rounded,
                           size: 18,
-                          color: colors.flameGold,
+                          color: colors.onSurfaceVariant,
                         ),
                         const SizedBox(width: FiraSpacing.sm),
                         Text(
@@ -457,8 +452,15 @@ class _KazumiRulesSheetState extends ConsumerState<KazumiRulesSheet> {
                         const SizedBox(height: FiraSpacing.sm),
                     itemBuilder: (_, idx) {
                       final rule = rules[idx];
-                      return Card(
-                        child: ExpansionTile(
+                      return FiraSurfaceCard(
+                        padding: EdgeInsets.zero,
+                        child: Material(
+                          type: MaterialType.transparency,
+                          borderRadius: BorderRadius.circular(FiraRadius.card),
+                          clipBehavior: Clip.antiAlias,
+                          child: ExpansionTile(
+                            shape: const Border(),
+                            collapsedShape: const Border(),
                           leading: Switch(
                             value: rule.enabled,
                             onChanged: (v) => ref
@@ -473,25 +475,13 @@ class _KazumiRulesSheetState extends ConsumerState<KazumiRulesSheet> {
                             spacing: FiraSpacing.xs,
                             runSpacing: FiraSpacing.xs,
                             children: [
-                              TechBadge(
-                                label: 'v${rule.version}',
-                                tone: TechBadgeTone.neutral,
-                              ),
+                              FiraMetaTag(label: 'v${rule.version}'),
                               if (rule.usePost)
-                                const TechBadge(
-                                  label: 'POST',
-                                  tone: TechBadgeTone.gold,
-                                ),
+                                const FiraMetaTag(label: 'POST'),
                               if (rule.useWebview)
-                                const TechBadge(
-                                  label: 'WEBVIEW',
-                                  tone: TechBadgeTone.flame,
-                                )
+                                const FiraMetaTag(label: 'WEBVIEW')
                               else
-                                const TechBadge(
-                                  label: 'DIRECT',
-                                  tone: TechBadgeTone.cyan,
-                                ),
+                                const FiraMetaTag(label: 'DIRECT'),
                             ],
                           ),
                           trailing: MediaQuery.sizeOf(context).width < 520
@@ -593,6 +583,7 @@ class _KazumiRulesSheetState extends ConsumerState<KazumiRulesSheet> {
                               ),
                             ),
                           ],
+                          ),
                         ),
                       );
                     },
@@ -660,54 +651,61 @@ class _KazumiRulesSheetState extends ConsumerState<KazumiRulesSheet> {
         final hasUpdate =
             existing != null && existing.version != entry.version;
         final busy = _installingNames.contains(entry.name);
-        return Card(
-          margin: EdgeInsets.zero,
-          child: ListTile(
-            title: Row(
-              children: [
-                Flexible(
-                  child: Text(
-                    entry.name,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(fontWeight: FontWeight.w700),
-                  ),
-                ),
-                const SizedBox(width: FiraSpacing.xs),
-                TechBadge(
-                  label: 'v${entry.version}',
-                  tone: hasUpdate ? TechBadgeTone.gold : TechBadgeTone.neutral,
-                ),
-              ],
-            ),
-            subtitle: entry.author.isNotEmpty
-                ? Text(
-                    'API ${entry.api} · ${entry.author}',
-                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                      color: colors.onSurfaceVariant,
-                    ),
-                  )
-                : Text(
-                    'API ${entry.api}',
-                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                      color: colors.onSurfaceVariant,
+        return FiraSurfaceCard(
+          padding: EdgeInsets.zero,
+          child: Material(
+            type: MaterialType.transparency,
+            borderRadius: BorderRadius.circular(FiraRadius.card),
+            clipBehavior: Clip.antiAlias,
+            child: ListTile(
+              title: Row(
+                children: [
+                  Flexible(
+                    child: Text(
+                      entry.name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(fontWeight: FontWeight.w700),
                     ),
                   ),
-            trailing: FilledButton.tonal(
-              onPressed: busy ? null : () => _installShopRule(entry),
-              child: busy
-                  ? const SizedBox(
-                      width: 14,
-                      height: 14,
-                      child: CircularProgressIndicator(strokeWidth: 2),
+                  const SizedBox(width: FiraSpacing.xs),
+                  FiraMetaTag(
+                    label: 'v${entry.version}',
+                    tone: hasUpdate
+                        ? FiraMetaTagTone.accent
+                        : FiraMetaTagTone.neutral,
+                  ),
+                ],
+              ),
+              subtitle: entry.author.isNotEmpty
+                  ? Text(
+                      'API ${entry.api} · ${entry.author}',
+                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                        color: colors.onSurfaceVariant,
+                      ),
                     )
                   : Text(
-                      existing == null
-                          ? (zh ? '安装' : 'Install')
-                          : (hasUpdate
-                                ? (zh ? '更新' : 'Update')
-                                : (zh ? '重装' : 'Reinstall')),
+                      'API ${entry.api}',
+                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                        color: colors.onSurfaceVariant,
+                      ),
                     ),
+              trailing: FilledButton.tonal(
+                onPressed: busy ? null : () => _installShopRule(entry),
+                child: busy
+                    ? const SizedBox(
+                        width: 14,
+                        height: 14,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : Text(
+                        existing == null
+                            ? (zh ? '安装' : 'Install')
+                            : (hasUpdate
+                                  ? (zh ? '更新' : 'Update')
+                                  : (zh ? '重装' : 'Reinstall')),
+                      ),
+              ),
             ),
           ),
         );
@@ -735,8 +733,8 @@ class _RuleFieldRow extends StatelessWidget {
             child: Text(
               label,
               style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                color: colors.flameGold,
-                fontWeight: FontWeight.w700,
+                color: colors.onSurfaceVariant,
+                fontWeight: FontWeight.w600,
               ),
             ),
           ),
