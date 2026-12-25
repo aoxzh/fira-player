@@ -7,10 +7,25 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../bridge/fira_core_service.dart';
 import '../../l10n/generated/app_localizations.dart';
-import '../../layout/window_size.dart';
+import '../../layout/adaptive_layout.dart';
 import '../../theme/theme.dart';
 import '../../widgets/fira_motion.dart';
 import '../../widgets/tech_badge.dart';
+
+/// 根据窗口宽度与高度分级计算影院 Hero 舞台自适应高度。
+double resolveHomeHeroHeight(FiraAdaptiveInfo adaptive) {
+  final screenH = adaptive.size.height;
+  if (adaptive.heightClass == WindowHeightClass.compact) {
+    return (screenH * 0.56).clamp(220.0, 280.0);
+  }
+  return switch (adaptive.widthClass) {
+    WindowWidthClass.compact => (screenH * 0.45).clamp(300.0, 380.0),
+    WindowWidthClass.medium => (screenH * 0.40).clamp(280.0, 360.0),
+    WindowWidthClass.expanded ||
+    WindowWidthClass.large ||
+    WindowWidthClass.extraLarge => (screenH * 0.52).clamp(340.0, 480.0),
+  };
+}
 
 /// 首页顶部无边框全幅影院 Hero 轮播舞台。
 class HomeHeroBanner extends StatefulWidget {
@@ -62,16 +77,12 @@ class _HomeHeroBannerState extends State<HomeHeroBanner> {
     final colors = context.firaColors;
     final canvasBg = Theme.of(context).scaffoldBackgroundColor;
     final artPath = item.backdropPath ?? item.posterPath;
-    final wide = context.widthClass >= WindowWidthClass.expanded;
-    final screenW = MediaQuery.sizeOf(context).width;
-    final screenH = MediaQuery.sizeOf(context).height;
-    final narrow = screenW < 480;
-    final heroHeight = wide
-        ? (screenH * 0.58).clamp(360.0, 540.0)
-        : (screenH * 0.48).clamp(340.0, 420.0);
-    final horizontalPad = wide
-        ? FiraSpacing.pageGutterDesktop
-        : FiraSpacing.pageGutter;
+    final adaptive = FiraAdaptiveInfo.of(context);
+    final wide = adaptive.isExpandedOrLarger;
+    final narrow = adaptive.size.width < 480;
+    final shortHeight = adaptive.heightClass == WindowHeightClass.compact;
+    final heroHeight = resolveHomeHeroHeight(adaptive);
+    final horizontalPad = adaptive.horizontalGutter;
 
     final metaParts = <String>[
       if (item.year != null) '${item.year}',
@@ -91,6 +102,7 @@ class _HomeHeroBannerState extends State<HomeHeroBanner> {
     );
 
     Widget stage = SizedBox(
+      key: const Key('home_hero_stage'),
       height: heroHeight,
       width: double.infinity,
       child: Stack(
@@ -150,9 +162,13 @@ class _HomeHeroBannerState extends State<HomeHeroBanner> {
           Padding(
             padding: EdgeInsets.fromLTRB(
               horizontalPad,
-              wide ? FiraSpacing.xl : FiraSpacing.lg,
+              shortHeight
+                  ? FiraSpacing.md
+                  : (wide ? FiraSpacing.xl : FiraSpacing.lg),
               horizontalPad,
-              wide ? FiraSpacing.xl : FiraSpacing.lg,
+              shortHeight
+                  ? FiraSpacing.md
+                  : (wide ? FiraSpacing.xl : FiraSpacing.lg),
             ),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -253,14 +269,15 @@ class _HomeHeroBannerState extends State<HomeHeroBanner> {
                             ),
                         ],
                       ),
-                      if (item.overview != null &&
+                      if (!shortHeight &&
+                          item.overview != null &&
                           item.overview!.trim().isNotEmpty) ...[
                         const SizedBox(height: FiraSpacing.sm + 2),
                         ConstrainedBox(
                           constraints: const BoxConstraints(maxWidth: 540),
                           child: Text(
                             item.overview!.trim(),
-                            maxLines: 2,
+                            maxLines: heroHeight < 300 ? 1 : 2,
                             overflow: TextOverflow.ellipsis,
                             style: TextStyle(
                               color: FiraPalette.cinemaWhiteButton.withValues(
@@ -275,7 +292,11 @@ class _HomeHeroBannerState extends State<HomeHeroBanner> {
                     ],
                   ),
                 ),
-                SizedBox(height: narrow ? FiraSpacing.md : FiraSpacing.lg),
+                SizedBox(
+                  height: shortHeight || narrow
+                      ? FiraSpacing.sm + 2
+                      : FiraSpacing.lg,
+                ),
                 Row(
                   crossAxisAlignment: CrossAxisAlignment.center,
                   children: [
@@ -467,7 +488,7 @@ class _HeroIndicatorBar extends StatelessWidget {
                 padding: const EdgeInsets.symmetric(horizontal: 3, vertical: 8),
                 child: AnimatedContainer(
                   duration: dur,
-                  curve: FiraCurves.expressive,
+                  curve: FiraSprings.fastEffectsCurve,
                   width: i == currentIndex ? 26 : 7,
                   height: 4,
                   decoration: BoxDecoration(
@@ -513,24 +534,23 @@ class _HeroNavButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final colors = context.firaColors;
     return FiraPressScale(
       onTap: onTap,
       pressedScale: 0.92,
       hoverScale: 1.08,
       borderRadius: BorderRadius.circular(FiraRadius.pill),
-      child: Container(
-        width: 30,
-        height: 30,
-        decoration: BoxDecoration(
-          color: colors.glassSurface,
-          shape: BoxShape.circle,
-          border: Border.all(color: colors.hairlineBorder, width: 0.75),
-        ),
-        child: Icon(
-          icon,
-          size: 18,
-          color: FiraPalette.cinemaWhiteButton,
+      child: FiraGlassSurface(
+        tier: FiraGlassTier.pill,
+        enableDesktopBlur: true,
+        borderRadius: BorderRadius.circular(FiraRadius.pill),
+        child: SizedBox(
+          width: 30,
+          height: 30,
+          child: Icon(
+            icon,
+            size: 18,
+            color: FiraPalette.cinemaWhiteButton,
+          ),
         ),
       ),
     );

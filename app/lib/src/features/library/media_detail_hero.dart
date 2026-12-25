@@ -7,92 +7,30 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../bridge/fira_core_service.dart';
 import '../../l10n/generated/app_localizations.dart';
-import '../../layout/window_size.dart';
+import '../../layout/adaptive_layout.dart';
 import '../../theme/theme.dart';
 import '../../widgets/tech_badge.dart';
+import 'media_detail_split_layout.dart';
 
 export 'media_detail_episode_card.dart';
 
-/// 详情页顶部沉浸式 Hero 横幅与操作栏。
+/// 详情页顶部沉浸式 Hero 横幅与操作栏（用于紧凑手机与非铰链中屏纵向影院流）。
 class MediaDetailHeroBanner extends StatelessWidget {
   const MediaDetailHeroBanner({
     super.key,
-    required this.detail,
-    required this.primaryPlayItem,
-    required this.isFavorite,
-    required this.isWatched,
-    required this.isSeries,
-    required this.resolvingPlayback,
+    required this.config,
     required this.gutter,
-    required this.canRevealFile,
-    required this.onBack,
-    required this.onToggleFavorite,
-    required this.onToggleWatched,
-    required this.onPlayPrimary,
-    this.onStartOver,
-    required this.onAddToCollection,
-    required this.onOfflineDownload,
-    required this.onCast,
-    required this.onOpenExternalPlayer,
-    required this.onRevealFile,
-    this.onEnrichTap,
-    this.onFixMatch,
-    this.onEditMetadata,
-    this.onDownloadSeason,
-    this.downloadingSeason = false,
-    this.onShowMediaInfo,
-    this.onWriteNfo,
-    this.writingNfo = false,
-    this.selectedAudioIndex = 0,
-    this.selectedSubtitleIndex = 0,
-    this.onSelectAudioIndex,
-    this.onSelectSubtitleIndex,
-    this.versions = const [],
-    this.selectedVersionIndex = 0,
-    this.onPickVersion,
-    this.heroTag,
   });
 
-  final FiraMediaDetail detail;
-  final FiraMediaItem primaryPlayItem;
-  final bool isFavorite;
-  final bool isWatched;
-  final bool isSeries;
-  final bool resolvingPlayback;
+  final MediaDetailHeroConfig config;
   final double gutter;
-  final bool canRevealFile;
-  final VoidCallback onBack;
-  final VoidCallback onToggleFavorite;
-  final VoidCallback onToggleWatched;
-  final VoidCallback onPlayPrimary;
-  final VoidCallback? onStartOver;
-  final VoidCallback onAddToCollection;
-  final VoidCallback onOfflineDownload;
-  final VoidCallback onCast;
-  final VoidCallback onOpenExternalPlayer;
-  final VoidCallback onRevealFile;
-  final VoidCallback? onEnrichTap;
-  final VoidCallback? onFixMatch;
-  final VoidCallback? onEditMetadata;
-  final VoidCallback? onDownloadSeason;
-  final bool downloadingSeason;
-  final VoidCallback? onShowMediaInfo;
-  final VoidCallback? onWriteNfo;
-  final bool writingNfo;
-  final int selectedAudioIndex;
-  final int selectedSubtitleIndex;
-  final ValueChanged<int>? onSelectAudioIndex;
-  final ValueChanged<int>? onSelectSubtitleIndex;
-  final List<FiraMediaVersion> versions;
-  final int selectedVersionIndex;
-  final VoidCallback? onPickVersion;
-  final Object? heroTag;
 
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
     final colors = context.firaColors;
     final scaffoldBg = Theme.of(context).scaffoldBackgroundColor;
+    final detail = config.detail;
     final summary = detail.summary;
     final wide = context.widthClass >= WindowWidthClass.medium;
     final topPad = MediaQuery.paddingOf(context).top;
@@ -103,9 +41,15 @@ class MediaDetailHeroBanner extends StatelessWidget {
     final backdropKey =
         summary.backdropPath ?? summary.posterPath ?? summary.title;
 
-    final headerMeta = _buildHeaderMeta(context, l10n, detail, isSeries);
-    final techBadges = _buildTechBadges(detail);
-    final actionBar = _buildActionBar(l10n, colors);
+    final headerMeta = MediaDetailHeaderMeta(
+      detail: detail,
+      isSeries: config.isSeries,
+    );
+    final techBadges = MediaDetailTechBadges(
+      detail: detail,
+      versions: config.versions,
+    );
+    final actionBar = MediaDetailActionBar(config: config);
 
     return Stack(
       children: [
@@ -117,7 +61,7 @@ class MediaDetailHeroBanner extends StatelessWidget {
                 duration: disableAnimations
                     ? Duration.zero
                     : FiraDurations.slow,
-                switchInCurve: Curves.easeOutCubic,
+                switchInCurve: FiraSprings.fastEffectsCurve,
                 child: SizedBox.expand(
                   key: ValueKey('hero_backdrop_$backdropKey'),
                   child: MediaDetailArtwork(
@@ -157,21 +101,21 @@ class MediaDetailHeroBanner extends StatelessWidget {
             children: [
               Row(
                 children: [
-                  _circleHeroBtn(
-                    Icons.arrow_back_rounded,
-                    l10n.playerBack,
-                    onBack,
+                  MediaDetailCircleGlassButton(
+                    icon: Icons.arrow_back_rounded,
+                    tooltip: l10n.playerBack,
+                    onPressed: config.onBack,
                   ),
                   const Spacer(),
-                  _circleHeroBtn(
-                    isFavorite
+                  MediaDetailCircleGlassButton(
+                    icon: config.isFavorite
                         ? Icons.favorite_rounded
                         : Icons.favorite_border_rounded,
-                    isFavorite
+                    tooltip: config.isFavorite
                         ? l10n.mediaActionUnfavorite
                         : l10n.mediaActionFavorite,
-                    onToggleFavorite,
-                    color: isFavorite ? colors.danger : Colors.white,
+                    onPressed: config.onToggleFavorite,
+                    color: config.isFavorite ? colors.danger : Colors.white,
                   ),
                 ],
               ),
@@ -185,7 +129,12 @@ class MediaDetailHeroBanner extends StatelessWidget {
                       disableAnimations: disableAnimations,
                       slideOffset: const Offset(0, 0.03),
                       startScale: 0.96,
-                      child: _posterBox(summary, 172, 258),
+                      child: MediaDetailPosterBox(
+                        item: summary,
+                        width: 172,
+                        height: 258,
+                        heroTag: config.heroTag,
+                      ),
                     ),
                     const SizedBox(width: FiraSpacing.xl),
                     Expanded(
@@ -216,7 +165,12 @@ class MediaDetailHeroBanner extends StatelessWidget {
                       disableAnimations: disableAnimations,
                       slideOffset: const Offset(0, 0.03),
                       startScale: 0.96,
-                      child: _posterBox(summary, 108, 162),
+                      child: MediaDetailPosterBox(
+                        item: summary,
+                        width: 108,
+                        height: 162,
+                        heroTag: config.heroTag,
+                      ),
                     ),
                     const SizedBox(width: FiraSpacing.lg),
                     Expanded(
@@ -240,31 +194,62 @@ class MediaDetailHeroBanner extends StatelessWidget {
       ],
     );
   }
+}
 
-  Widget _circleHeroBtn(
-    IconData icon,
-    String tooltip,
-    VoidCallback onPressed, {
-    Color color = Colors.white,
-  }) => Material(
-    color: FiraPalette.darkBackground.withValues(alpha: 0.54),
-    shape: const CircleBorder(),
-    clipBehavior: Clip.antiAlias,
+/// 详情页顶部悬浮 Liquid Glass 圆形返回/收藏按钮。
+class MediaDetailCircleGlassButton extends StatelessWidget {
+  const MediaDetailCircleGlassButton({
+    super.key,
+    required this.icon,
+    required this.tooltip,
+    required this.onPressed,
+    this.color = Colors.white,
+  });
+
+  final IconData icon;
+  final String tooltip;
+  final VoidCallback onPressed;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) => FiraGlassSurface(
+    tier: FiraGlassTier.pill,
+    enableDesktopBlur: true,
+    tintColor: FiraPalette.darkBackground,
+    opacity: 0.62,
+    borderRadius: BorderRadius.circular(FiraRadius.pill),
     child: IconButton(
       tooltip: tooltip,
       onPressed: onPressed,
       icon: Icon(icon, color: color),
     ),
   );
+}
 
-  Widget _posterBox(FiraMediaItem item, double width, double height) {
+/// 2:3 电影海报精装相框（带共享元素 Hero 支持）。
+class MediaDetailPosterBox extends StatelessWidget {
+  const MediaDetailPosterBox({
+    super.key,
+    required this.item,
+    required this.width,
+    required this.height,
+    this.heroTag,
+  });
+
+  final FiraMediaItem item;
+  final double width;
+  final double height;
+  final Object? heroTag;
+
+  @override
+  Widget build(BuildContext context) {
     Widget poster = Container(
       width: width,
       height: height,
       decoration: BoxDecoration(
         borderRadius: BorderRadius.circular(FiraRadius.posterGrid),
         border: Border.all(
-          color: Colors.white.withValues(alpha: 0.14),
+          color: Colors.white.withValues(alpha: 0.16),
           width: 0.85,
         ),
         boxShadow: [
@@ -289,13 +274,24 @@ class MediaDetailHeroBanner extends StatelessWidget {
     }
     return poster;
   }
+}
 
-  Widget _buildHeaderMeta(
-    BuildContext context,
-    AppLocalizations l10n,
-    FiraMediaDetail detail,
-    bool isSeries,
-  ) {
+/// 详情页标题、原名、评分、年份、时长与集数元信息块。
+class MediaDetailHeaderMeta extends StatelessWidget {
+  const MediaDetailHeaderMeta({
+    super.key,
+    required this.detail,
+    required this.isSeries,
+    this.compactTitle = false,
+  });
+
+  final FiraMediaDetail detail;
+  final bool isSeries;
+  final bool compactTitle;
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context);
     final summary = detail.summary;
     final textTheme = Theme.of(context).textTheme;
     const metaStyle = TextStyle(
@@ -309,11 +305,15 @@ class MediaDetailHeroBanner extends StatelessWidget {
       children: [
         Text(
           summary.title,
-          style: textTheme.headlineMedium?.copyWith(
-            color: Colors.white,
-            fontWeight: FontWeight.w800,
-            height: 1.18,
-          ),
+          maxLines: compactTitle ? 2 : 3,
+          overflow: TextOverflow.ellipsis,
+          style:
+              (compactTitle ? textTheme.titleLarge : textTheme.headlineMedium)
+                  ?.copyWith(
+                    color: Colors.white,
+                    fontWeight: FontWeight.w800,
+                    height: 1.16,
+                  ),
         ),
         if (summary.originalTitle != null &&
             summary.originalTitle!.trim().isNotEmpty &&
@@ -321,12 +321,12 @@ class MediaDetailHeroBanner extends StatelessWidget {
           const SizedBox(height: FiraSpacing.xs),
           Text(
             summary.originalTitle!,
-            maxLines: 2,
+            maxLines: compactTitle ? 1 : 2,
             overflow: TextOverflow.ellipsis,
             style: textTheme.bodyMedium?.copyWith(color: Colors.white70),
           ),
         ],
-        const SizedBox(height: FiraSpacing.md),
+        SizedBox(height: compactTitle ? FiraSpacing.sm : FiraSpacing.md),
         Wrap(
           spacing: FiraSpacing.sm,
           runSpacing: FiraSpacing.xs,
@@ -336,7 +336,11 @@ class MediaDetailHeroBanner extends StatelessWidget {
               Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  const Icon(Icons.star_rounded, size: 15, color: FiraPalette.darkFlameGold),
+                  const Icon(
+                    Icons.star_rounded,
+                    size: 15,
+                    color: FiraPalette.darkFlameGold,
+                  ),
                   const SizedBox(width: 3),
                   Text(
                     summary.rating!.toStringAsFixed(1),
@@ -349,44 +353,69 @@ class MediaDetailHeroBanner extends StatelessWidget {
                 ],
               ),
             if (summary.year != null) Text('${summary.year}', style: metaStyle),
-            if (summary.durationMs > 0) Text(formatMediaRuntime(summary.durationMs, l10n: l10n), style: metaStyle),
+            if (summary.durationMs > 0)
+              Text(
+                formatMediaRuntime(summary.durationMs, l10n: l10n),
+                style: metaStyle,
+              ),
             if (isSeries && detail.episodes.isNotEmpty)
-              Text(l10n.mediaDetailEpisodesCount(detail.episodes.length), style: metaStyle),
+              Text(
+                l10n.mediaDetailEpisodesCount(detail.episodes.length),
+                style: metaStyle,
+              ),
           ],
         ),
       ],
     );
   }
+}
 
-  String? _opticalDiscBadgeLabel(FiraMediaDetail detail) {
-    final c = detail.container.trim().toLowerCase();
-    if (c == 'bdmv') return 'BLU-RAY BDMV';
-    if (c == 'bdmv_iso' || c == 'iso') return 'BLU-RAY ISO';
-    if (c == 'dvd') return 'DVD-VIDEO';
-    for (final v in versions) {
-      final vc = v.container.trim().toLowerCase();
-      final vp = v.path.toLowerCase();
-      if (vc == 'bdmv' ||
-          vp.contains('/bdmv/') ||
-          vp.contains(r'\bdmv\') ||
-          vp.endsWith('.bdmv') ||
-          vp.endsWith('.mpls')) {
-        return 'BLU-RAY BDMV';
-      }
-      if (vc == 'bdmv_iso' || vc == 'iso' || vp.endsWith('.iso')) {
-        return 'BLU-RAY ISO';
-      }
-      if (vc == 'dvd' || vp.contains('/video_ts/') || vp.contains(r'\video_ts\')) {
-        return 'DVD-VIDEO';
-      }
+String? opticalDiscBadgeLabel(
+  FiraMediaDetail detail,
+  List<FiraMediaVersion> versions,
+) {
+  final c = detail.container.trim().toLowerCase();
+  if (c == 'bdmv') return 'BLU-RAY BDMV';
+  if (c == 'bdmv_iso' || c == 'iso') return 'BLU-RAY ISO';
+  if (c == 'dvd') return 'DVD-VIDEO';
+  for (final v in versions) {
+    final vc = v.container.trim().toLowerCase();
+    final vp = v.path.toLowerCase();
+    if (vc == 'bdmv' ||
+        vp.contains('/bdmv/') ||
+        vp.contains(r'\bdmv\') ||
+        vp.endsWith('.bdmv') ||
+        vp.endsWith('.mpls')) {
+      return 'BLU-RAY BDMV';
     }
-    return null;
+    if (vc == 'bdmv_iso' || vc == 'iso' || vp.endsWith('.iso')) {
+      return 'BLU-RAY ISO';
+    }
+    if (vc == 'dvd' ||
+        vp.contains('/video_ts/') ||
+        vp.contains(r'\video_ts\')) {
+      return 'DVD-VIDEO';
+    }
   }
+  return null;
+}
 
-  Widget _buildTechBadges(FiraMediaDetail detail) {
+/// 详情页视频/HDR/音频/字幕/光盘技术规格徽章组。
+class MediaDetailTechBadges extends StatelessWidget {
+  const MediaDetailTechBadges({
+    super.key,
+    required this.detail,
+    this.versions = const [],
+  });
+
+  final FiraMediaDetail detail;
+  final List<FiraMediaVersion> versions;
+
+  @override
+  Widget build(BuildContext context) {
     final s = detail.summary;
     final container = detail.container.trim().toUpperCase();
-    final opticalLabel = _opticalDiscBadgeLabel(detail);
+    final opticalLabel = opticalDiscBadgeLabel(detail, versions);
     final extraBadges = extractAudioSubtitleBadges(detail.streams);
     return Wrap(
       spacing: FiraSpacing.xs + 2,
@@ -405,354 +434,6 @@ class MediaDetailHeroBanner extends StatelessWidget {
         if (detail.fileSize > 0)
           TechBadge(label: formatMediaFileSize(detail.fileSize)),
         for (final b in extraBadges) TechBadge(label: b.label, tone: b.tone),
-      ],
-    );
-  }
-
-  Widget _buildActionBar(
-    AppLocalizations l10n,
-    FiraColors colors,
-  ) {
-    final summary = detail.summary;
-    final effectiveWatched = primaryPlayItem.id == summary.id
-        ? isWatched
-        : primaryPlayItem.isWatched;
-    final canResume = primaryPlayItem.positionMs > 0 && !effectiveWatched;
-    final epTag = isSeries && primaryPlayItem.id != summary.id
-        ? 'S${(primaryPlayItem.seasonNo ?? 1).toString().padLeft(2, '0')}E${(primaryPlayItem.episodeNo ?? 1).toString().padLeft(2, '0')}'
-        : null;
-    final ts = formatMediaTimestamp(
-      Duration(milliseconds: primaryPlayItem.positionMs),
-    );
-    final playLabel = canResume
-        ? (epTag != null
-              ? '${l10n.actionResume} · $epTag ($ts)'
-              : '${l10n.actionResume} · $ts')
-        : (epTag != null ? '${l10n.actionPlay} · $epTag' : l10n.actionPlay);
-
-    Widget secondaryBtn(
-      IconData icon,
-      Color iconColor,
-      String label,
-      VoidCallback onPressed, {
-      Key? buttonKey,
-    }) => OutlinedButton.icon(
-      key: buttonKey,
-      style: OutlinedButton.styleFrom(
-        foregroundColor: FiraPalette.cinemaWhiteButton,
-        backgroundColor: colors.glassSurface,
-        side: BorderSide(color: colors.hairlineBorder),
-        padding: const EdgeInsets.symmetric(
-          horizontal: FiraSpacing.md + 2,
-          vertical: FiraSpacing.sm,
-        ),
-      ),
-      onPressed: onPressed,
-      icon: Icon(icon, size: 17, color: iconColor),
-      label: Text(label),
-    );
-
-    final audioTracks = detail.streams
-        .where((s) => s.kind.toLowerCase() == 'audio')
-        .toList(growable: false);
-    final subTracks = detail.streams
-        .where((s) => s.kind.toLowerCase() == 'subtitle')
-        .toList(growable: false);
-
-    PopupMenuItem<String> menuItem(
-      Key key,
-      String value,
-      IconData icon,
-      String label, {
-      bool enabled = true,
-    }) => PopupMenuItem<String>(
-      key: key,
-      enabled: enabled,
-      value: value,
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(icon, size: 18),
-          const SizedBox(width: FiraSpacing.sm),
-          Flexible(
-            child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis),
-          ),
-        ],
-      ),
-    );
-
-    final moreEntries = <PopupMenuEntry<String>>[
-      if (summary.id > 0)
-        menuItem(
-          const Key('detail_menu_add_collection'),
-          'collection',
-          Icons.playlist_add_rounded,
-          l10n.collectionsAddToList,
-        ),
-      if (primaryPlayItem.id > 0)
-        menuItem(
-          const Key('detail_menu_offline'),
-          'offline',
-          Icons.download_for_offline_outlined,
-          l10n.offlineDownload,
-        ),
-      if (isSeries && onDownloadSeason != null)
-        menuItem(
-          const Key('detail_menu_download_season'),
-          'download_season',
-          Icons.downloading_rounded,
-          l10n.mediaActionDownloadSeason,
-          enabled: !downloadingSeason,
-        ),
-      if (primaryPlayItem.id > 0)
-        menuItem(
-          const Key('detail_menu_cast'),
-          'cast',
-          Icons.cast_rounded,
-          l10n.castActionLabel,
-        ),
-      if (canRevealFile && primaryPlayItem.id > 0)
-        menuItem(
-          const Key('detail_menu_reveal_file'),
-          'reveal',
-          Icons.folder_open_rounded,
-          l10n.revealInFolder,
-        ),
-      if (onEnrichTap != null)
-        menuItem(
-          const Key('detail_menu_enrich'),
-          'enrich',
-          Icons.auto_awesome_rounded,
-          l10n.mediaActionRefreshMetadata,
-        ),
-      if (onFixMatch != null)
-        menuItem(
-          const Key('detail_fix_match_btn'),
-          'fix_match',
-          Icons.auto_fix_high_rounded,
-          l10n.mediaActionFixMatch,
-        ),
-      if (summary.id > 0 && onEditMetadata != null)
-        menuItem(
-          const Key('detail_edit_metadata_btn'),
-          'edit_metadata',
-          Icons.edit_note_rounded,
-          l10n.mediaActionEditMetadata,
-        ),
-      if (onShowMediaInfo != null)
-        menuItem(
-          const Key('detail_media_info_btn'),
-          'media_info',
-          Icons.info_outline_rounded,
-          l10n.mediaActionMediaInfo,
-        ),
-      if (summary.id > 0 && onWriteNfo != null)
-        menuItem(
-          const Key('detail_write_nfo_btn'),
-          'write_nfo',
-          Icons.description_outlined,
-          l10n.mediaActionWriteNfo,
-          enabled: !writingNfo,
-        ),
-    ];
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Wrap(
-          spacing: FiraSpacing.sm,
-          runSpacing: FiraSpacing.sm,
-          crossAxisAlignment: WrapCrossAlignment.center,
-          children: [
-            FilledButton.icon(
-              key: const Key('detail_primary_play_cta'),
-              style: FilledButton.styleFrom(
-                backgroundColor: FiraPalette.cinemaWhiteButton,
-                foregroundColor: FiraPalette.cinemaWhiteInk,
-                padding: const EdgeInsets.symmetric(
-                  horizontal: FiraSpacing.xl,
-                  vertical: FiraSpacing.md,
-                ),
-              ),
-              onPressed: resolvingPlayback ? null : onPlayPrimary,
-              icon: resolvingPlayback
-                  ? const SizedBox.square(
-                      dimension: 18,
-                      child: CircularProgressIndicator(
-                        strokeWidth: 2,
-                        color: FiraPalette.cinemaWhiteInk,
-                      ),
-                    )
-                  : Icon(
-                      _opticalDiscBadgeLabel(detail) != null
-                          ? Icons.album_rounded
-                          : Icons.play_arrow_rounded,
-                      size: 22,
-                    ),
-              label: Text(
-                playLabel,
-                style: const TextStyle(fontWeight: FontWeight.w700),
-              ),
-            ),
-            if (canResume && onStartOver != null)
-              secondaryBtn(
-                Icons.replay_rounded,
-                FiraPalette.cinemaWhiteButton,
-                l10n.mediaActionStartOver,
-                onStartOver!,
-                buttonKey: const Key('detail_start_over_btn'),
-              ),
-            secondaryBtn(
-              isFavorite
-                  ? Icons.favorite_rounded
-                  : Icons.favorite_border_rounded,
-              isFavorite ? colors.danger : FiraPalette.cinemaWhiteButton,
-              isFavorite
-                  ? l10n.mediaActionFavorited
-                  : l10n.mediaActionFavorite,
-              onToggleFavorite,
-            ),
-            secondaryBtn(
-              isWatched
-                  ? Icons.check_circle_rounded
-                  : Icons.check_circle_outline_rounded,
-              isWatched
-                  ? FiraPalette.darkFlameGold
-                  : FiraPalette.cinemaWhiteButton,
-              isWatched
-                  ? l10n.personWatchedBadge
-                  : l10n.mediaActionMarkWatched,
-              onToggleWatched,
-            ),
-            if (primaryPlayItem.id > 0)
-              secondaryBtn(
-                Icons.open_in_new_rounded,
-                FiraPalette.cinemaWhiteButton,
-                l10n.externalPlayerOpenWith,
-                onOpenExternalPlayer,
-              ),
-            if (moreEntries.isNotEmpty)
-              PopupMenuButton<String>(
-                key: const Key('detail_more_actions_btn'),
-                tooltip: l10n.mediaActionMore,
-                onSelected: (value) {
-                  switch (value) {
-                    case 'collection':
-                      onAddToCollection();
-                    case 'offline':
-                      onOfflineDownload();
-                    case 'download_season':
-                      onDownloadSeason?.call();
-                    case 'cast':
-                      onCast();
-                    case 'reveal':
-                      onRevealFile();
-                    case 'enrich':
-                      onEnrichTap?.call();
-                    case 'fix_match':
-                      onFixMatch?.call();
-                    case 'edit_metadata':
-                      onEditMetadata?.call();
-                    case 'media_info':
-                      onShowMediaInfo?.call();
-                    case 'write_nfo':
-                      onWriteNfo?.call();
-                  }
-                },
-                itemBuilder: (_) => moreEntries,
-                child: Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: FiraSpacing.md,
-                    vertical: FiraSpacing.sm + 1,
-                  ),
-                  decoration: BoxDecoration(
-                    color: colors.glassSurface,
-                    borderRadius: BorderRadius.circular(FiraRadius.pill),
-                    border: Border.all(color: colors.hairlineBorder),
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      if (writingNfo || downloadingSeason)
-                        const SizedBox.square(
-                          dimension: 15,
-                          child: CircularProgressIndicator(
-                            strokeWidth: 2,
-                            color: FiraPalette.cinemaWhiteButton,
-                          ),
-                        )
-                      else
-                        const Icon(
-                          Icons.more_horiz_rounded,
-                          size: 20,
-                          color: FiraPalette.cinemaWhiteButton,
-                        ),
-                    ],
-                  ),
-                ),
-              ),
-          ],
-        ),
-        if ((versions.length > 1 && onPickVersion != null) ||
-            (audioTracks.isNotEmpty && onSelectAudioIndex != null) ||
-            (subTracks.isNotEmpty && onSelectSubtitleIndex != null)) ...[
-          const SizedBox(height: FiraSpacing.sm + 2),
-          Wrap(
-            spacing: FiraSpacing.xs + 2,
-            runSpacing: FiraSpacing.xs,
-            children: [
-              if (versions.length > 1 && onPickVersion != null)
-                ActionChip(
-                  key: const Key('preplay_version_chip'),
-                  avatar: const Icon(Icons.layers_rounded, size: 15),
-                  label: Text(
-                    l10n.mediaDetailVersionChip(
-                      versions[selectedVersionIndex.clamp(0, versions.length - 1)].versionLabel,
-                    ),
-                  ),
-                  onPressed: onPickVersion,
-                ),
-              if (audioTracks.isNotEmpty && onSelectAudioIndex != null)
-                ActionChip(
-                  key: const Key('preplay_audio_chip'),
-                  avatar: const Icon(Icons.audiotrack_rounded, size: 15),
-                  label: Text(
-                    l10n.mediaDetailAudioChip(
-                      audioTracks[selectedAudioIndex.clamp(0, audioTracks.length - 1)].language?.toUpperCase() ?? audioTracks[selectedAudioIndex.clamp(0, audioTracks.length - 1)].codec.toUpperCase(),
-                    ),
-                  ),
-                  onPressed: () => onSelectAudioIndex!(
-                    (selectedAudioIndex + 1) % audioTracks.length,
-                  ),
-                ),
-              if (subTracks.isNotEmpty && onSelectSubtitleIndex != null)
-                ActionChip(
-                  key: const Key('preplay_sub_chip'),
-                  avatar: Icon(
-                    selectedSubtitleIndex < 0
-                        ? Icons.subtitles_off_rounded
-                        : Icons.subtitles_rounded,
-                    size: 15,
-                  ),
-                  label: Text(
-                    l10n.mediaDetailSubChip(
-                      selectedSubtitleIndex < 0
-                          ? l10n.playerNoSubtitles
-                          : (subTracks[selectedSubtitleIndex.clamp(0, subTracks.length - 1)].language?.toUpperCase() ?? subTracks[selectedSubtitleIndex.clamp(0, subTracks.length - 1)].codec.toUpperCase()),
-                    ),
-                  ),
-                  onPressed: () {
-                    final next = selectedSubtitleIndex < 0
-                        ? 0
-                        : (selectedSubtitleIndex + 1 < subTracks.length
-                              ? selectedSubtitleIndex + 1
-                              : -1);
-                    onSelectSubtitleIndex!(next);
-                  },
-                ),
-            ],
-          ),
-        ],
       ],
     );
   }

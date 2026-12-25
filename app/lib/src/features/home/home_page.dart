@@ -7,8 +7,9 @@ import 'package:material_ui/material_ui.dart';
 import '../../bridge/fira_core_service.dart';
 import '../../bridge/fira_library_bridge_ext.dart';
 import '../../l10n/generated/app_localizations.dart';
-import '../../layout/window_size.dart';
+import '../../layout/adaptive_layout.dart';
 import '../../theme/theme.dart';
+import '../../widgets/fira_adaptive_sheet.dart';
 import '../../widgets/fira_mascot.dart';
 import '../../widgets/fira_motion.dart';
 import '../library/media_context_menu.dart';
@@ -23,6 +24,16 @@ import 'home_quickstart_hero.dart';
 import 'home_shelves_sheet.dart';
 
 export 'home_shelves_sheet.dart';
+
+/// 根据自适应窗口分级计算首页横向海报栏卡片宽度（手机 144 / 折叠屏 160 / 平板桌面 172dp）。
+double resolveHomePosterCardWidth(FiraAdaptiveInfo adaptive) =>
+    switch (adaptive.widthClass) {
+      WindowWidthClass.compact => 144.0,
+      WindowWidthClass.medium => 160.0,
+      WindowWidthClass.expanded ||
+      WindowWidthClass.large ||
+      WindowWidthClass.extraLarge => 172.0,
+    };
 
 class HomePage extends ConsumerWidget {
   const HomePage({
@@ -153,54 +164,86 @@ class HomePage extends ConsumerWidget {
         .toList(growable: false);
   }
 
+  Future<void> _openCustomizeHomeSheet(BuildContext context) {
+    return showFiraAdaptiveSheet<void>(
+      context: context,
+      builder: (_) => const HomeShelvesSheet(),
+    );
+  }
+
   Widget _buildTopActions(
     BuildContext context,
     AppLocalizations l10n,
-    bool compact,
-  ) => Wrap(
-    spacing: FiraSpacing.xs,
-    runSpacing: FiraSpacing.xs,
-    alignment: WrapAlignment.end,
-    children: [
-      _HeroTopActionPill(
-        buttonKey: const Key('home_hero_open_url_btn'),
-        compact: compact,
-        icon: Icons.link_rounded,
-        label: l10n.homeOpenUrlShort,
-        onPressed: () => showOpenUrlPlaybackDialog(context),
-      ),
-      _HeroTopActionPill(
-        buttonKey: const Key('home_hero_open_disc_btn'),
-        compact: compact,
-        icon: Icons.album_outlined,
-        label: l10n.homeOpenDiscShort,
-        onPressed: () => showOpticalDiscPickerAndOpen(context),
-      ),
-      _HeroTopActionPill(
-        compact: compact,
-        icon: Icons.folder_open_rounded,
-        label: l10n.actionOpenLocalFile,
-        onPressed: () => _openLocalVideo(context),
-      ),
-      _HeroTopActionPill(
-        buttonKey: const Key('home_customize_shelves_btn'),
-        compact: compact,
-        icon: Icons.tune_rounded,
-        label: l10n.homeCustomize,
-        onPressed: () => showHomeShelvesSheet(context),
-      ),
-    ],
-  );
+    bool forceCollapsed,
+  ) {
+    final colors = context.firaColors;
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final collapsed = forceCollapsed || constraints.maxWidth < 740;
+        return FiraGlassSurface(
+          key: const Key('home_top_actions_capsule'),
+          tier: FiraGlassTier.pill,
+          enableDesktopBlur: true,
+          showShadow: true,
+          borderRadius: BorderRadius.circular(FiraRadius.pill),
+          padding: EdgeInsets.symmetric(
+            horizontal: collapsed ? FiraSpacing.xs : FiraSpacing.sm,
+            vertical: FiraSpacing.xs,
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              _HeroTopActionPill(
+                buttonKey: const Key('home_hero_open_url_btn'),
+                compact: collapsed,
+                icon: Icons.link_rounded,
+                label: l10n.homeOpenUrlShort,
+                onPressed: () => showOpenUrlPlaybackDialog(context),
+              ),
+              _HeroTopActionPill(
+                buttonKey: const Key('home_hero_open_disc_btn'),
+                compact: collapsed,
+                icon: Icons.album_outlined,
+                label: l10n.homeOpenDiscShort,
+                onPressed: () => showOpticalDiscPickerAndOpen(context),
+              ),
+              _HeroTopActionPill(
+                compact: collapsed,
+                icon: Icons.folder_open_rounded,
+                label: l10n.actionOpenLocalFile,
+                onPressed: () => _openLocalVideo(context),
+              ),
+              Container(
+                width: 1,
+                height: 18,
+                margin: const EdgeInsets.symmetric(horizontal: FiraSpacing.xs),
+                color: colors.hairlineBorder,
+              ),
+              _HeroTopActionPill(
+                buttonKey: const Key('home_customize_shelves_btn'),
+                compact: collapsed,
+                icon: Icons.tune_rounded,
+                label: l10n.homeCustomize,
+                onPressed: () => _openCustomizeHomeSheet(context),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
 
   List<Widget> _buildPosterHorizontalShelf({
     required BuildContext context,
     required WidgetRef ref,
     required double gutter,
+    required double cardWidth,
     required String title,
     required String chevronKeyPrefix,
     required List<FiraMediaItem> items,
   }) {
     if (items.isEmpty) return const [];
+    final shelfHeight = cardWidth * 1.5 + 54;
     return [
       SliverPadding(
         padding: EdgeInsets.fromLTRB(
@@ -215,14 +258,14 @@ class HomePage extends ConsumerWidget {
       ),
       SliverToBoxAdapter(
         child: FiraHorizontalShelf(
-          height: 274,
+          height: shelfHeight,
           horizontalPadding: gutter,
           chevronKeyPrefix: chevronKeyPrefix,
           itemCount: items.length,
           itemBuilder: (context, idx) {
             final item = items[idx];
             return SizedBox(
-              width: 152,
+              width: cardWidth,
               child: FiraEntrance(
                 staggerIndex: idx,
                 offset: const Offset(0, 12),
@@ -259,10 +302,15 @@ class HomePage extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final l10n = AppLocalizations.of(context);
-    final wide = context.widthClass >= WindowWidthClass.expanded;
-    final gutter = wide
-        ? FiraSpacing.pageGutterDesktop
-        : FiraSpacing.pageGutter;
+    final adaptive = FiraAdaptiveInfo.of(context);
+    final gutter = adaptive.horizontalGutter;
+    final shelfCardWidth = resolveHomePosterCardWidth(adaptive);
+    final recentGridExtent = switch (adaptive.widthClass) {
+      WindowWidthClass.compact => 156.0,
+      WindowWidthClass.medium => 172.0,
+      WindowWidthClass.expanded => 184.0,
+      WindowWidthClass.large || WindowWidthClass.extraLarge => 192.0,
+    };
 
     final cwAsync = initialContinueWatching == null
         ? ref.watch(continueWatchingProvider)
@@ -302,7 +350,7 @@ class HomePage extends ConsumerWidget {
     final heroItems = recent.isNotEmpty
         ? recent
         : (cw.isNotEmpty ? cw : nextUp);
-    final compactHeroActions = MediaQuery.sizeOf(context).width < 600;
+    final collapsedHeroActions = !adaptive.isExpandedOrLarger;
     final enabledShelves = shelves
         .where((s) => s.enabled)
         .toList(growable: false);
@@ -330,7 +378,7 @@ class HomePage extends ConsumerWidget {
                   ),
                 ),
                 const Spacer(),
-                _buildTopActions(context, l10n, compactHeroActions),
+                _buildTopActions(context, l10n, collapsedHeroActions),
               ],
             ),
           ),
@@ -355,7 +403,7 @@ class HomePage extends ConsumerWidget {
                   trailingTopAction: _buildTopActions(
                     context,
                     l10n,
-                    compactHeroActions,
+                    collapsedHeroActions,
                   ),
                 ),
               ),
@@ -499,8 +547,8 @@ class HomePage extends ConsumerWidget {
             SliverPadding(
               padding: EdgeInsets.fromLTRB(gutter, 0, gutter, FiraSpacing.lg),
               sliver: SliverGrid(
-                gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
-                  maxCrossAxisExtent: 188,
+                gridDelegate: SliverGridDelegateWithMaxCrossAxisExtent(
+                  maxCrossAxisExtent: recentGridExtent,
                   childAspectRatio: 0.56,
                   mainAxisSpacing: FiraSpacing.xl,
                   crossAxisSpacing: FiraSpacing.md + 4,
@@ -559,6 +607,7 @@ class HomePage extends ConsumerWidget {
               context: context,
               ref: ref,
               gutter: gutter,
+              cardWidth: shelfCardWidth,
               title: shelf.displayTitle(l10n),
               chevronKeyPrefix: 'home_favorites',
               items: favItems,
@@ -584,6 +633,7 @@ class HomePage extends ConsumerWidget {
               context: context,
               ref: ref,
               gutter: gutter,
+              cardWidth: shelfCardWidth,
               title: shelf.displayTitle(l10n),
               chevronKeyPrefix: 'home_unwatched',
               items: unwatchedItems,
@@ -610,6 +660,7 @@ class HomePage extends ConsumerWidget {
               context: context,
               ref: ref,
               gutter: gutter,
+              cardWidth: shelfCardWidth,
               title: shelf.displayTitle(l10n),
               chevronKeyPrefix: 'home_top_rated',
               items: topRatedItems,
@@ -626,6 +677,7 @@ class HomePage extends ConsumerWidget {
               context: context,
               ref: ref,
               gutter: gutter,
+              cardWidth: shelfCardWidth,
               title: shelf.displayTitle(l10n),
               chevronKeyPrefix: 'home_col_$colId',
               items: colItems,
@@ -634,7 +686,18 @@ class HomePage extends ConsumerWidget {
       }
     }
 
-    slivers.add(const SliverToBoxAdapter(child: SizedBox(height: FiraSpacing.xxl)));
+    final bottomClearance = (adaptive.isCompact
+            ? FiraSizes.floatingNavHeight +
+                FiraSizes.floatingNavMargin * 2 +
+                FiraSpacing.lg
+            : FiraSpacing.xxl) +
+        MediaQuery.paddingOf(context).bottom;
+    slivers.add(
+      SliverToBoxAdapter(
+        key: const Key('home_bottom_nav_clearance'),
+        child: SizedBox(height: bottomClearance),
+      ),
+    );
 
     return CustomScrollView(
       scrollCacheExtent: const ScrollCacheExtent.pixels(640),
@@ -660,7 +723,6 @@ class _HeroTopActionPill extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final colors = context.firaColors;
     if (compact) {
       return Tooltip(
         message: label,
@@ -670,10 +732,11 @@ class _HeroTopActionPill extends StatelessWidget {
             key: buttonKey,
             onPressed: onPressed,
             visualDensity: VisualDensity.compact,
+            constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
+            padding: const EdgeInsets.all(6),
             style: IconButton.styleFrom(
-              backgroundColor: colors.glassSurface,
               foregroundColor: FiraPalette.cinemaWhiteButton,
-              side: BorderSide(color: colors.hairlineBorder),
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
             ),
             icon: Icon(icon, size: 17),
           ),
@@ -681,18 +744,22 @@ class _HeroTopActionPill extends StatelessWidget {
       );
     }
     return FiraPressScale(
-      borderRadius: BorderRadius.circular(FiraRadius.button),
-      child: OutlinedButton.icon(
+      borderRadius: BorderRadius.circular(FiraRadius.pill),
+      child: TextButton.icon(
         key: buttonKey,
-        style: OutlinedButton.styleFrom(
-          backgroundColor: colors.glassSurface,
+        style: TextButton.styleFrom(
           foregroundColor: FiraPalette.cinemaWhiteButton,
-          side: BorderSide(color: colors.hairlineBorder),
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+          minimumSize: const Size(0, 32),
+          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
           visualDensity: VisualDensity.compact,
         ),
         onPressed: onPressed,
         icon: Icon(icon, size: 16),
-        label: Text(label),
+        label: Text(
+          label,
+          style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
+        ),
       ),
     );
   }

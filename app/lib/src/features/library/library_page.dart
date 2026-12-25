@@ -8,7 +8,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../bridge/fira_core_service.dart';
 import '../../bridge/fira_library_bridge_ext.dart';
 import '../../l10n/generated/app_localizations.dart';
-import '../../layout/window_size.dart';
+import '../../layout/adaptive_layout.dart';
 import '../../theme/theme.dart';
 import '../../widgets/fira_mascot.dart';
 import '../stats/viewing_stats_page.dart';
@@ -23,6 +23,34 @@ import 'media_detail_page.dart';
 import 'poster_card.dart';
 
 export 'library_state.dart';
+
+/// 根据窗口分级与用户密度偏好计算片库海报墙自适应 `maxCrossAxisExtent`：
+/// - compact（手机）: ~3 列；
+/// - medium（折叠屏/小平板）: 4–5 列；
+/// - expanded（平板）: 5–6 列；
+/// - large+（桌面大屏）: 7–8+ 列。
+double resolveAdaptiveLibraryGridExtent(
+  FiraAdaptiveInfo adaptive,
+  LibraryGridDensity density,
+) => switch (adaptive.widthClass) {
+  WindowWidthClass.compact => switch (density) {
+    LibraryGridDensity.compact => LibraryGridDensity.compact.maxCrossAxisExtent,
+    LibraryGridDensity.standard => 152.0,
+    LibraryGridDensity.large => LibraryGridDensity.large.maxCrossAxisExtent,
+  },
+  WindowWidthClass.medium => switch (density) {
+    LibraryGridDensity.compact => 136.0,
+    LibraryGridDensity.standard => 168.0,
+    LibraryGridDensity.large => 224.0,
+  },
+  WindowWidthClass.expanded => switch (density) {
+    LibraryGridDensity.compact => 144.0,
+    LibraryGridDensity.standard => 184.0,
+    LibraryGridDensity.large => 244.0,
+  },
+  WindowWidthClass.large ||
+  WindowWidthClass.extraLarge => density.maxCrossAxisExtent,
+};
 
 class LibraryPage extends ConsumerStatefulWidget {
   const LibraryPage({super.key, required this.onOpenSources});
@@ -233,6 +261,7 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
     List<FiraMediaItem> items,
     LibraryPreferencesState prefs,
     LibraryGridDensity density,
+    double maxCrossAxisExtent,
   ) {
     if (!_scrollController.hasClients || items.isEmpty) return;
     final targetIndex = findAlphabetJumpIndex(
@@ -250,7 +279,7 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
       );
       final crossAxisCount =
           ((usableWidth + density.crossAxisSpacing) /
-                  (density.maxCrossAxisExtent + density.crossAxisSpacing))
+                  (maxCrossAxisExtent + density.crossAxisSpacing))
               .ceil()
               .clamp(1, 20);
       final tileWidth =
@@ -264,12 +293,132 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
     _scrollController.jumpTo(targetOffset.clamp(0.0, maxExtent));
   }
 
+  void _handleToolAction(String value) {
+    switch (value) {
+      case 'collections':
+        Navigator.of(context).push(
+          MaterialPageRoute<void>(builder: (_) => const CollectionsPage()),
+        );
+      case 'downloads':
+        Navigator.of(context).push(
+          MaterialPageRoute<void>(builder: (_) => const DownloadsPage()),
+        );
+      case 'health':
+        Navigator.of(context).push(
+          MaterialPageRoute<void>(builder: (_) => const LibraryHealthPage()),
+        );
+      case 'stats':
+        Navigator.of(context).push(
+          MaterialPageRoute<void>(builder: (_) => const ViewingStatsPage()),
+        );
+      case 'scrape':
+        unawaited(_runBatchEnrich());
+      case 'pending':
+        showEnrichReviewSheet(context);
+    }
+  }
+
+  Widget _buildToolsOverflowMenu(
+    BuildContext context,
+    AppLocalizations l10n,
+    FiraColors colors,
+    int pendingCount, {
+    required bool compactLabel,
+  }) {
+    final specs = <(String, IconData, String, bool)>[
+      ('collections', Icons.video_collection_outlined, l10n.collectionsTitle, true),
+      ('downloads', Icons.download_for_offline_outlined, l10n.offlineTitle, true),
+      ('health', Icons.health_and_safety_outlined, l10n.healthTitle, true),
+      ('stats', Icons.bar_chart_rounded, l10n.statsTitle, true),
+      ('scrape', Icons.auto_awesome_rounded, l10n.libraryScrapeMetadata, !_enriching),
+      if (pendingCount > 0)
+        ('pending', Icons.fact_check_outlined, l10n.libraryPendingCount(pendingCount), true),
+    ];
+
+    return PopupMenuButton<String>(
+      key: const Key('library_tools_overflow_btn'),
+      tooltip: l10n.mediaActionMore,
+      onSelected: _handleToolAction,
+      itemBuilder: (_) => [
+        for (final s in specs)
+          PopupMenuItem<String>(
+            key: Key('library_tool_${s.$1}'),
+            value: s.$1,
+            enabled: s.$4,
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(s.$2, size: 18),
+                const SizedBox(width: FiraSpacing.sm),
+                Flexible(
+                  child: Text(s.$3, maxLines: 1, overflow: TextOverflow.ellipsis),
+                ),
+              ],
+            ),
+          ),
+      ],
+      child: FiraGlassSurface(
+        tier: FiraGlassTier.pill,
+        enableDesktopBlur: true,
+        borderRadius: BorderRadius.circular(FiraRadius.pill),
+        padding: EdgeInsets.symmetric(
+          horizontal: compactLabel ? FiraSpacing.sm + 2 : FiraSpacing.md,
+          vertical: FiraSpacing.xs + 3,
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (_enriching)
+              const SizedBox.square(
+                dimension: 14,
+                child: CircularProgressIndicator(strokeWidth: 2),
+              )
+            else
+              Icon(Icons.widgets_outlined, size: 17, color: colors.onSurface),
+            if (!compactLabel) ...[
+              const SizedBox(width: FiraSpacing.xs + 2),
+              Text(
+                l10n.mediaActionMore,
+                style: Theme.of(context).textTheme.labelLarge?.copyWith(
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ],
+            if (pendingCount > 0) ...[
+              const SizedBox(width: FiraSpacing.xs),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+                decoration: BoxDecoration(
+                  color: colors.accent,
+                  borderRadius: BorderRadius.circular(FiraRadius.pill),
+                ),
+                child: Text(
+                  '$pendingCount',
+                  style: const TextStyle(
+                    color: FiraPalette.cinemaWhiteButton,
+                    fontSize: 10.5,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+            ],
+            const SizedBox(width: 2),
+            Icon(
+              Icons.keyboard_arrow_down_rounded,
+              size: 16,
+              color: colors.onSurfaceVariant,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
-    final gutter = context.widthClass >= WindowWidthClass.expanded
-        ? FiraSpacing.pageGutterDesktop
-        : FiraSpacing.pageGutter;
+    final adaptive = FiraAdaptiveInfo.of(context);
+    final gutter = adaptive.horizontalGutter;
     final prefs = ref.watch(libraryPreferencesProvider);
     final prefsNotifier = ref.read(libraryPreferencesProvider.notifier);
     final refreshTick = ref.watch(libraryRefreshTickProvider);
@@ -291,10 +440,20 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
     final colors = context.firaColors;
     final disableAnimations = MediaQuery.disableAnimationsOf(context);
     final density = ref.watch(libraryGridDensityProvider);
+    final adaptiveMaxExtent = resolveAdaptiveLibraryGridExtent(
+      adaptive,
+      density,
+    );
     final hasFilters = _hasActiveFilters(prefs);
     final filterTransitionKey = ValueKey(
       '${signature}_${density.settingValue}_${prefs.viewMode.settingValue}',
     );
+    final bottomClearance = (adaptive.isCompact
+            ? FiraSizes.floatingNavHeight +
+                FiraSizes.floatingNavMargin * 2 +
+                FiraSpacing.lg
+            : FiraSpacing.xxl) +
+        MediaQuery.paddingOf(context).bottom;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -309,10 +468,11 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
           child: LayoutBuilder(
             builder: (context, constraints) {
               final compactHeader = constraints.maxWidth < 600;
+              final collapseSecondaryTools = constraints.maxWidth < 960;
               final segmented = SegmentedButton<String?>(
                 key: const Key('library_kind_segmented'),
-                showSelectedIcon: !compactHeader,
-                style: compactHeader
+                showSelectedIcon: !collapseSecondaryTools,
+                style: collapseSecondaryTools
                     ? ButtonStyle(
                         visualDensity: VisualDensity.compact,
                         tapTargetSize: MaterialTapTargetSize.shrinkWrap,
@@ -337,94 +497,66 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
                 onSelectionChanged: (set) =>
                     unawaited(prefsNotifier.setKind(set.first)),
               );
-              final actionButtons = <Widget>[
-                OutlinedButton.icon(
-                  onPressed: () => Navigator.of(context).push(
-                    MaterialPageRoute<void>(
-                      builder: (_) => const CollectionsPage(),
-                    ),
-                  ),
-                  icon: const Icon(Icons.video_collection_outlined, size: 18),
-                  label: Text(l10n.collectionsTitle),
-                ),
-                OutlinedButton.icon(
-                  onPressed: () => Navigator.of(context).push(
-                    MaterialPageRoute<void>(
-                      builder: (_) => const DownloadsPage(),
-                    ),
-                  ),
-                  icon: const Icon(
-                    Icons.download_for_offline_outlined,
-                    size: 18,
-                  ),
-                  label: Text(l10n.offlineTitle),
-                ),
-                OutlinedButton.icon(
-                  onPressed: () => Navigator.of(context).push(
-                    MaterialPageRoute<void>(
-                      builder: (_) => const LibraryHealthPage(),
-                    ),
-                  ),
-                  icon: const Icon(Icons.health_and_safety_outlined, size: 18),
-                  label: Text(l10n.healthTitle),
-                ),
-                OutlinedButton.icon(
-                  onPressed: () => Navigator.of(context).push(
-                    MaterialPageRoute<void>(
-                      builder: (_) => const ViewingStatsPage(),
-                    ),
-                  ),
-                  icon: const Icon(Icons.bar_chart_rounded, size: 18),
-                  label: Text(l10n.statsTitle),
-                ),
-                OutlinedButton.icon(
-                  onPressed: _enriching ? null : _runBatchEnrich,
-                  icon: _enriching
-                      ? const SizedBox(
-                          width: 14,
-                          height: 14,
-                          child: CircularProgressIndicator(strokeWidth: 2),
-                        )
-                      : const Icon(Icons.auto_awesome_rounded, size: 18),
-                  label: Text(l10n.libraryScrapeMetadata),
-                ),
-                if (pendingCount > 0)
-                  FilledButton.tonalIcon(
-                    onPressed: () => showEnrichReviewSheet(context),
-                    icon: const Icon(Icons.fact_check_outlined, size: 18),
-                    label: Text(l10n.libraryPendingCount(pendingCount)),
-                  ),
-              ];
 
               if (compactHeader) {
                 return Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(
-                      l10n.navLibrary,
-                      style: Theme.of(context).textTheme.headlineMedium
-                          ?.copyWith(fontWeight: FontWeight.w700),
+                    Row(
+                      children: [
+                        Text(
+                          l10n.navLibrary,
+                          style: Theme.of(context).textTheme.headlineMedium
+                              ?.copyWith(fontWeight: FontWeight.w700),
+                        ),
+                        const Spacer(),
+                        _buildToolsOverflowMenu(
+                          context,
+                          l10n,
+                          colors,
+                          pendingCount,
+                          compactLabel: true,
+                        ),
+                      ],
                     ),
                     const SizedBox(height: FiraSpacing.sm),
                     SingleChildScrollView(
                       scrollDirection: Axis.horizontal,
                       child: segmented,
                     ),
-                    const SizedBox(height: FiraSpacing.sm),
-                    SingleChildScrollView(
-                      scrollDirection: Axis.horizontal,
-                      child: Row(
-                        children: [
-                          for (var i = 0; i < actionButtons.length; i++) ...[
-                            if (i > 0) const SizedBox(width: FiraSpacing.xs),
-                            actionButtons[i],
-                          ],
-                        ],
-                      ),
+                  ],
+                );
+              }
+
+              if (collapseSecondaryTools) {
+                return Row(
+                  key: const Key('library_medium_single_row_header'),
+                  children: [
+                    Text(
+                      l10n.navLibrary,
+                      style: Theme.of(context).textTheme.headlineMedium
+                          ?.copyWith(fontWeight: FontWeight.w700),
+                    ),
+                    const SizedBox(width: FiraSpacing.md),
+                    Flexible(child: segmented),
+                    const SizedBox(width: FiraSpacing.sm),
+                    _buildToolsOverflowMenu(
+                      context,
+                      l10n,
+                      colors,
+                      pendingCount,
+                      compactLabel: constraints.maxWidth < 740,
                     ),
                   ],
                 );
               }
+
+              final wideTools = <(String, IconData, String)>[
+                ('collections', Icons.video_collection_outlined, l10n.collectionsTitle),
+                ('downloads', Icons.download_for_offline_outlined, l10n.offlineTitle),
+                ('health', Icons.health_and_safety_outlined, l10n.healthTitle),
+                ('stats', Icons.bar_chart_rounded, l10n.statsTitle),
+              ];
 
               return Wrap(
                 spacing: FiraSpacing.sm,
@@ -439,7 +571,28 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
                   ),
                   const SizedBox(width: FiraSpacing.md),
                   segmented,
-                  ...actionButtons,
+                  for (final t in wideTools)
+                    OutlinedButton.icon(
+                      onPressed: () => _handleToolAction(t.$1),
+                      icon: Icon(t.$2, size: 18),
+                      label: Text(t.$3),
+                    ),
+                  OutlinedButton.icon(
+                    onPressed: _enriching ? null : _runBatchEnrich,
+                    icon: _enriching
+                        ? const SizedBox.square(
+                            dimension: 14,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : const Icon(Icons.auto_awesome_rounded, size: 18),
+                    label: Text(l10n.libraryScrapeMetadata),
+                  ),
+                  if (pendingCount > 0)
+                    FilledButton.tonalIcon(
+                      onPressed: () => _handleToolAction('pending'),
+                      icon: const Icon(Icons.fact_check_outlined, size: 18),
+                      label: Text(l10n.libraryPendingCount(pendingCount)),
+                    ),
                 ],
               );
             },
@@ -456,79 +609,72 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
               final tapTarget = compactBar
                   ? MaterialTapTargetSize.shrinkWrap
                   : null;
+              Widget qChip(
+                String keyName,
+                String label,
+                bool selected,
+                ValueChanged<bool> onSelected, {
+                Widget? avatar,
+              }) => FilterChip(
+                key: Key(keyName),
+                visualDensity: chipDensity,
+                materialTapTargetSize: tapTarget,
+                avatar: avatar,
+                label: Text(label),
+                selected: selected,
+                onSelected: onSelected,
+              );
               return Wrap(
                 spacing: FiraSpacing.xs,
                 runSpacing: FiraSpacing.xs,
                 crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
-                  FilterChip(
-                    key: const Key('library_uhd_chip'),
-                    visualDensity: chipDensity,
-                    materialTapTargetSize: tapTarget,
-                    label: const Text('4K UHD'),
-                    selected: prefs.uhdOnly,
-                    onSelected: (v) =>
-                        unawaited(prefsNotifier.setQuickFilters(uhdOnly: v)),
+                  qChip(
+                    'library_uhd_chip',
+                    '4K UHD',
+                    prefs.uhdOnly,
+                    (v) => unawaited(prefsNotifier.setQuickFilters(uhdOnly: v)),
                   ),
-                  FilterChip(
-                    key: const Key('library_hdr_chip'),
-                    visualDensity: chipDensity,
-                    materialTapTargetSize: tapTarget,
-                    label: const Text('HDR / DV'),
-                    selected: prefs.hdrOnly,
-                    onSelected: (v) =>
-                        unawaited(prefsNotifier.setQuickFilters(hdrOnly: v)),
+                  qChip(
+                    'library_hdr_chip',
+                    'HDR / DV',
+                    prefs.hdrOnly,
+                    (v) => unawaited(prefsNotifier.setQuickFilters(hdrOnly: v)),
                   ),
-                  FilterChip(
-                    key: const Key('library_hide_watched_chip'),
-                    visualDensity: chipDensity,
-                    materialTapTargetSize: tapTarget,
+                  qChip(
+                    'library_hide_watched_chip',
+                    l10n.libraryHideWatched,
+                    prefs.hideWatched,
+                    (v) => unawaited(
+                      prefsNotifier.setQuickFilters(hideWatched: v),
+                    ),
                     avatar: Icon(
                       prefs.hideWatched
                           ? Icons.visibility_off_rounded
                           : Icons.visibility_off_outlined,
                       size: 16,
                     ),
-                    label: Text(l10n.libraryHideWatched),
-                    selected: prefs.hideWatched,
-                    onSelected: (v) => unawaited(
-                      prefsNotifier.setQuickFilters(hideWatched: v),
-                    ),
                   ),
-                  FilterChip(
-                    key: const Key('library_favorites_chip'),
-                    visualDensity: chipDensity,
-                    materialTapTargetSize: tapTarget,
-                    label: Text(l10n.libraryFavoritesOnly),
-                    selected: prefs.favoritesOnly,
-                    onSelected: (v) => unawaited(
+                  qChip(
+                    'library_favorites_chip',
+                    l10n.libraryFavoritesOnly,
+                    prefs.favoritesOnly,
+                    (v) => unawaited(
                       prefsNotifier.setQuickFilters(favoritesOnly: v),
                     ),
                   ),
                   PopupMenuButton<String>(
                     key: const Key('library_genre_filter_btn'),
-                    onSelected: (v) => setState(
-                      () => _selectedGenre = v.isEmpty ? null : v,
-                    ),
+                    onSelected: (v) => setState(() => _selectedGenre = v.isEmpty ? null : v),
                     itemBuilder: (_) => [
-                      PopupMenuItem<String>(
-                        value: '',
-                        child: Text(l10n.libraryAllGenres),
-                      ),
+                      PopupMenuItem<String>(value: '', child: Text(l10n.libraryAllGenres)),
                       for (final g in genres)
-                        PopupMenuItem<String>(
-                          value: g.name,
-                          child: Text('${g.name} (${g.itemCount})'),
-                        ),
+                        PopupMenuItem<String>(value: g.name, child: Text('${g.name} (${g.itemCount})')),
                     ],
                     child: Chip(
                       visualDensity: chipDensity,
                       materialTapTargetSize: tapTarget,
-                      avatar: Icon(
-                        Icons.category_outlined,
-                        size: 16,
-                        color: _selectedGenre != null ? colors.accent : null,
-                      ),
+                      avatar: Icon(Icons.category_outlined, size: 16, color: _selectedGenre != null ? colors.accent : null),
                       label: Text(_selectedGenre ?? l10n.libraryGenre),
                     ),
                   ),
@@ -536,27 +682,14 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
                     key: const Key('library_year_filter_btn'),
                     onSelected: (v) => setState(() => _yearRange = v),
                     itemBuilder: (_) => [
-                      for (final preset in LibraryYearRange.values)
-                        PopupMenuItem<LibraryYearRange>(
-                          value: preset,
-                          child: Text(preset.localizedLabel(l10n)),
-                        ),
+                      for (final p in LibraryYearRange.values)
+                        PopupMenuItem<LibraryYearRange>(value: p, child: Text(p.localizedLabel(l10n))),
                     ],
                     child: Chip(
                       visualDensity: chipDensity,
                       materialTapTargetSize: tapTarget,
-                      avatar: Icon(
-                        Icons.calendar_today_outlined,
-                        size: 15,
-                        color: _yearRange != LibraryYearRange.all
-                            ? colors.accent
-                            : null,
-                      ),
-                      label: Text(
-                        _yearRange == LibraryYearRange.all
-                            ? l10n.libraryYear
-                            : _yearRange.localizedLabel(l10n),
-                      ),
+                      avatar: Icon(Icons.calendar_today_outlined, size: 15, color: _yearRange != LibraryYearRange.all ? colors.accent : null),
+                      label: Text(_yearRange == LibraryYearRange.all ? l10n.libraryYear : _yearRange.localizedLabel(l10n)),
                     ),
                   ),
                   if (hasFilters)
@@ -572,26 +705,13 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
                     key: const Key('library_sort_menu_btn'),
                     onSelected: (s) => unawaited(prefsNotifier.setSortField(s)),
                     itemBuilder: (_) => [
-                      PopupMenuItem(
-                        key: const Key('library_sort_recent'),
-                        value: LibrarySortField.recent,
-                        child: Text(l10n.librarySortRecentMenu),
-                      ),
-                      PopupMenuItem(
-                        key: const Key('library_sort_rating'),
-                        value: LibrarySortField.rating,
-                        child: Text(l10n.librarySortRatingMenu),
-                      ),
-                      PopupMenuItem(
-                        key: const Key('library_sort_year'),
-                        value: LibrarySortField.year,
-                        child: Text(l10n.librarySortYearMenu),
-                      ),
-                      PopupMenuItem(
-                        key: const Key('library_sort_title'),
-                        value: LibrarySortField.title,
-                        child: Text(l10n.librarySortTitleMenu),
-                      ),
+                      for (final s in [
+                        ('library_sort_recent', LibrarySortField.recent, l10n.librarySortRecentMenu),
+                        ('library_sort_rating', LibrarySortField.rating, l10n.librarySortRatingMenu),
+                        ('library_sort_year', LibrarySortField.year, l10n.librarySortYearMenu),
+                        ('library_sort_title', LibrarySortField.title, l10n.librarySortTitleMenu),
+                      ])
+                        PopupMenuItem(key: Key(s.$1), value: s.$2, child: Text(s.$3)),
                     ],
                     child: Chip(
                       visualDensity: chipDensity,
@@ -606,23 +726,18 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
                     ),
                   ),
                   Tooltip(
-                    message: prefs.sortAscending
-                        ? l10n.librarySortAscTooltip
-                        : l10n.librarySortDescTooltip,
+                    message: prefs.sortAscending ? l10n.librarySortAscTooltip : l10n.librarySortDescTooltip,
                     child: ActionChip(
                       key: const Key('library_sort_direction_btn'),
                       visualDensity: chipDensity,
                       materialTapTargetSize: tapTarget,
                       avatar: Icon(
-                        prefs.sortAscending
-                            ? Icons.arrow_upward_rounded
-                            : Icons.arrow_downward_rounded,
+                        prefs.sortAscending ? Icons.arrow_upward_rounded : Icons.arrow_downward_rounded,
                         size: 15,
                         color: colors.accent,
                       ),
                       label: Text(prefs.sortAscending ? 'ASC' : 'DESC'),
-                      onPressed: () =>
-                          unawaited(prefsNotifier.toggleSortDirection()),
+                      onPressed: () => unawaited(prefsNotifier.toggleSortDirection()),
                     ),
                   ),
                   Tooltip(
@@ -634,21 +749,15 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
                       visualDensity: chipDensity,
                       materialTapTargetSize: tapTarget,
                       avatar: Icon(
-                        prefs.viewMode == LibraryViewMode.grid
-                            ? Icons.view_list_rounded
-                            : Icons.grid_view_rounded,
+                        prefs.viewMode == LibraryViewMode.grid ? Icons.view_list_rounded : Icons.grid_view_rounded,
                         size: 16,
                       ),
                       label: Text(
-                        prefs.viewMode == LibraryViewMode.grid
-                            ? l10n.libraryViewList
-                            : l10n.libraryViewGrid,
+                        prefs.viewMode == LibraryViewMode.grid ? l10n.libraryViewList : l10n.libraryViewGrid,
                       ),
                       onPressed: () => unawaited(
                         prefsNotifier.setViewMode(
-                          prefs.viewMode == LibraryViewMode.grid
-                              ? LibraryViewMode.list
-                              : LibraryViewMode.grid,
+                          prefs.viewMode == LibraryViewMode.grid ? LibraryViewMode.list : LibraryViewMode.grid,
                         ),
                       ),
                     ),
@@ -657,8 +766,7 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
                     LibraryDensitySwitcher(
                       density: density,
                       compact: compactBar,
-                      onChanged: (next) =>
-                          ref.read(libraryGridDensityProvider.notifier).set(next),
+                      onChanged: (next) => ref.read(libraryGridDensityProvider.notifier).set(next),
                     ),
                 ],
               );
@@ -738,7 +846,7 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
                               gutter,
                               FiraSpacing.sm,
                               rightPad,
-                              canLoadMore ? FiraSpacing.md : FiraSpacing.xxl,
+                              canLoadMore ? FiraSpacing.md : bottomClearance,
                             ),
                             sliver: SliverFixedExtentList.builder(
                               itemExtent: kLibraryListTileExtent,
@@ -770,13 +878,12 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
                               gutter,
                               FiraSpacing.sm,
                               rightPad,
-                              canLoadMore ? FiraSpacing.md : FiraSpacing.xxl,
+                              canLoadMore ? FiraSpacing.md : bottomClearance,
                             ),
                             sliver: SliverGrid(
                               gridDelegate:
                                   SliverGridDelegateWithMaxCrossAxisExtent(
-                                    maxCrossAxisExtent:
-                                        density.maxCrossAxisExtent,
+                                    maxCrossAxisExtent: adaptiveMaxExtent,
                                     childAspectRatio: density.childAspectRatio,
                                     mainAxisSpacing: density.mainAxisSpacing,
                                     crossAxisSpacing: density.crossAxisSpacing,
@@ -808,11 +915,11 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
                         if (canLoadMore || _loadingMore)
                           SliverToBoxAdapter(
                             child: Padding(
-                              padding: const EdgeInsets.fromLTRB(
+                              padding: EdgeInsets.fromLTRB(
                                 FiraSpacing.lg,
                                 FiraSpacing.sm,
                                 FiraSpacing.lg,
-                                FiraSpacing.xxl,
+                                bottomClearance,
                               ),
                               child: Center(
                                 child: _loadingMore
@@ -854,6 +961,7 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
                                 items,
                                 prefs,
                                 density,
+                                adaptiveMaxExtent,
                               ),
                             ),
                           ),

@@ -1,14 +1,15 @@
-// 2026 双栏分组设置页（桌面 >= 840px：左侧分类导航 + 右侧发丝线分组偏好面板；移动端：快捷导航栏 + 干净分组流）。
+// 2026 铰链感知 Master-Detail 设置页（>= 720dp 或垂直铰链折叠屏：FiraTwoPane 左侧 Liquid Glass 分类轨 + 右侧 <= 760dp 聚焦偏好面板；窄屏：快捷分类条 + 干净单列流）。
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../bridge/fira_core_service.dart';
 import '../../l10n/generated/app_localizations.dart';
-import '../../layout/window_size.dart';
+import '../../layout/adaptive_layout.dart';
 import '../../platform/desktop_tray/desktop_tray_controller.dart';
 import '../../theme/theme.dart';
 import '../../theme/theme_settings.dart';
+import '../../widgets/fira_adaptive_sheet.dart';
 import '../cast/connect_settings_card.dart';
 import '../cast/dlna_receiver_card.dart';
 import '../library/enrich_review_sheet.dart';
@@ -61,11 +62,11 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
   }) async {
     final l10n = AppLocalizations.of(context);
     final controller = TextEditingController();
-    final result = await showDialog<String?>(
+    final result = await showFiraAdaptiveDialog<String?>(
       context: context,
       builder: (ctx) {
         final dialogL10n = AppLocalizations.of(ctx);
-        return AlertDialog(
+        return FiraAdaptiveDialog(
           title: Text(title),
           content: Column(
             mainAxisSize: MainAxisSize.min,
@@ -135,11 +136,15 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     final pendingCount =
         ref.watch(enrichCandidatesProvider).value?.length ?? 0;
     final autoEnrich = ref.watch(autoEnrichAfterScanProvider);
-    final isTwoPane = MediaQuery.sizeOf(context).width >= 840;
+    final adaptive = FiraAdaptiveInfo.of(context);
     final disableAnim = MediaQuery.disableAnimationsOf(context);
-    final gutter = context.widthClass >= WindowWidthClass.expanded
-        ? FiraSpacing.pageGutterDesktop
-        : FiraSpacing.pageGutter;
+    final gutter = adaptive.horizontalGutter;
+    final compactBottomClearance = (adaptive.isCompact
+            ? FiraSizes.floatingNavHeight +
+                FiraSizes.floatingNavMargin * 2 +
+                FiraSpacing.lg
+            : FiraSpacing.xxxl) +
+        MediaQuery.paddingOf(context).bottom;
 
     final categories = [
       (
@@ -169,52 +174,58 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
       ),
     ];
 
-    final rightPane = SingleChildScrollView(
+    Widget buildDetailScroll({required bool twoPane}) => SingleChildScrollView(
       padding: EdgeInsets.fromLTRB(
-        isTwoPane ? FiraSpacing.xl : gutter,
+        twoPane ? FiraSpacing.lg : gutter,
         FiraSpacing.xl,
-        gutter,
-        FiraSpacing.xxxl,
+        twoPane ? gutter : gutter,
+        twoPane ? FiraSpacing.xxxl : compactBottomClearance,
       ),
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 820),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            if (!isTwoPane) ...[
-              Text(
-                l10n.settingsTitle,
-                style: Theme.of(context).textTheme.headlineMedium?.copyWith(
-                  fontWeight: FontWeight.w700,
+      child: Align(
+        alignment: Alignment.topLeft,
+        child: ConstrainedBox(
+          key: const Key('settings_detail_panel_constraint'),
+          constraints: const BoxConstraints(maxWidth: 760),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              if (!twoPane) ...[
+                Text(
+                  l10n.settingsTitle,
+                  style: Theme.of(context).textTheme.headlineMedium?.copyWith(
+                    fontWeight: FontWeight.w700,
+                  ),
                 ),
-              ),
-              const SizedBox(height: FiraSpacing.md),
-              SingleChildScrollView(
-                scrollDirection: Axis.horizontal,
-                child: Row(
-                  children: [
-                    for (var i = 0; i < categories.length; i++) ...[
-                      if (i > 0) const SizedBox(width: FiraSpacing.xs + 2),
-                      ChoiceChip(
-                        avatar: Icon(categories[i].$2, size: 16),
-                        label: Text(categories[i].$3),
-                        selected: _selectedCategory == categories[i].$1,
-                        onSelected: (_) => _jumpTo(categories[i].$1),
-                      ),
+                const SizedBox(height: FiraSpacing.md),
+                SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: Row(
+                    children: [
+                      for (var i = 0; i < categories.length; i++) ...[
+                        if (i > 0) const SizedBox(width: FiraSpacing.xs + 2),
+                        ChoiceChip(
+                          avatar: Icon(categories[i].$2, size: 16),
+                          label: Text(categories[i].$3),
+                          selected: _selectedCategory == categories[i].$1,
+                          onSelected: (_) => _jumpTo(categories[i].$1),
+                        ),
+                      ],
                     ],
-                  ],
+                  ),
                 ),
-              ),
-              const SizedBox(height: FiraSpacing.lg),
-            ],
+                const SizedBox(height: FiraSpacing.lg),
+              ],
 
-            // 1. Appearance, Language & TV Mode
-            _SettingsSectionBlock(
-              key: _sectionKeys[_SettingsCategory.appearance],
-              title: l10n.settingsAppearance,
-              icon: Icons.palette_outlined,
-              tint: colors.accent,
-              child: Column(
+              // 1. Appearance, Language & TV Mode
+              _SettingsSectionBlock(
+                key: _sectionKeys[_SettingsCategory.appearance],
+                title: l10n.settingsAppearance,
+                icon: Icons.palette_outlined,
+                tint: colors.accent,
+                highlighted:
+                    twoPane &&
+                    _selectedCategory == _SettingsCategory.appearance,
+                child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   SegmentedButton<ThemeMode>(
@@ -281,6 +292,8 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
               title: l10n.settingsMetadataTitle,
               icon: Icons.auto_fix_high_rounded,
               tint: colors.cinemaCyan,
+              highlighted:
+                  twoPane && _selectedCategory == _SettingsCategory.library,
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
@@ -482,62 +495,78 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
           ],
         ),
       ),
+      ),
     );
 
-    if (!isTwoPane) return rightPane;
+    final railProportion = switch (adaptive.widthClass) {
+      WindowWidthClass.extraLarge => 0.19,
+      WindowWidthClass.large => 0.22,
+      WindowWidthClass.expanded => 0.27,
+      WindowWidthClass.medium || WindowWidthClass.compact => 0.34,
+    };
 
-    return Row(
+    final leftGlassRail = Padding(
       key: const Key('settings_two_pane_layout'),
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        SizedBox(
-          width: 240,
-          child: DecoratedBox(
-            decoration: BoxDecoration(
-              border: Border(
-                right: BorderSide(color: colors.hairlineBorder, width: 0.75),
-              ),
-            ),
-            child: ListView(
-              padding: const EdgeInsets.fromLTRB(
-                FiraSpacing.lg,
-                FiraSpacing.xl,
-                FiraSpacing.md,
-                FiraSpacing.xl,
-              ),
-              children: [
-                Padding(
-                  padding: const EdgeInsets.only(
-                    left: FiraSpacing.sm,
-                    bottom: FiraSpacing.lg,
-                  ),
-                  child: Text(
-                    l10n.settingsTitle,
-                    style: Theme.of(context).textTheme.headlineSmall?.copyWith(
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                ),
-                for (final c in categories)
-                  _SettingsNavRailItem(
-                    icon: c.$2,
-                    label: c.$3,
-                    selected: _selectedCategory == c.$1,
-                    disableAnim: disableAnim,
-                    onTap: () => _jumpTo(c.$1),
-                  ),
-              ],
-            ),
+      padding: EdgeInsets.fromLTRB(
+        FiraSpacing.md,
+        FiraSpacing.lg,
+        0,
+        FiraSpacing.lg + MediaQuery.paddingOf(context).bottom,
+      ),
+      child: FiraGlassSurface(
+        key: const Key('settings_glass_rail'),
+        tier: FiraGlassTier.panel,
+        enableDesktopBlur: true,
+        borderRadius: BorderRadius.circular(FiraRadius.panel),
+        child: ListView(
+          padding: const EdgeInsets.fromLTRB(
+            FiraSpacing.md,
+            FiraSpacing.lg,
+            FiraSpacing.md,
+            FiraSpacing.lg,
           ),
+          children: [
+            Padding(
+              padding: const EdgeInsets.only(
+                left: FiraSpacing.sm,
+                bottom: FiraSpacing.md + 2,
+              ),
+              child: Text(
+                l10n.settingsTitle,
+                style: Theme.of(context).textTheme.headlineSmall?.copyWith(
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ),
+            for (final c in categories)
+              _SettingsNavRailItem(
+                key: Key('settings_nav_${c.$1.name}'),
+                icon: c.$2,
+                label: c.$3,
+                selected: _selectedCategory == c.$1,
+                disableAnim: disableAnim,
+                onTap: () => _jumpTo(c.$1),
+              ),
+          ],
         ),
-        Expanded(child: rightPane),
-      ],
+      ),
+    );
+
+    return FiraTwoPane(
+      proportion: railProportion,
+      minTwoPaneWidth: 720.0,
+      forceTwoPaneOnVerticalHinge: true,
+      paneGap: adaptive.hasVerticalHinge ? 16.0 : 12.0,
+      startPane: leftGlassRail,
+      endPane: buildDetailScroll(twoPane: true),
+      compactBuilder: (_, _, _) => buildDetailScroll(twoPane: false),
     );
   }
 }
 
 class _SettingsNavRailItem extends StatefulWidget {
   const _SettingsNavRailItem({
+    super.key,
     required this.icon,
     required this.label,
     required this.selected,
@@ -562,6 +591,10 @@ class _SettingsNavRailItemState extends State<_SettingsNavRailItem> {
   Widget build(BuildContext context) {
     final colors = context.firaColors;
     final duration = widget.disableAnim ? Duration.zero : FiraDurations.fast;
+    final innerRadius = FiraRadius.concentricBorderRadius(
+      FiraRadius.panel,
+      FiraSpacing.md,
+    );
     return Padding(
       padding: const EdgeInsets.only(bottom: 4),
       child: MouseRegion(
@@ -570,33 +603,33 @@ class _SettingsNavRailItemState extends State<_SettingsNavRailItem> {
         onExit: (_) => setState(() => _hovered = false),
         child: InkWell(
           onTap: widget.onTap,
-          borderRadius: BorderRadius.circular(FiraRadius.md),
+          borderRadius: innerRadius,
           child: AnimatedContainer(
             duration: duration,
-            curve: Curves.easeOutCubic,
+            curve: FiraSprings.fastEffectsCurve,
             padding: const EdgeInsets.symmetric(
               horizontal: FiraSpacing.md,
               vertical: 10,
             ),
             decoration: BoxDecoration(
               color: widget.selected
-                  ? colors.surfaceVariant
+                  ? colors.accentSoft
                   : _hovered
                   ? colors.surfaceVariant.withValues(alpha: 0.45)
                   : Colors.transparent,
-              borderRadius: BorderRadius.circular(FiraRadius.md),
+              borderRadius: innerRadius,
               border: Border.all(
                 color: widget.selected
-                    ? colors.hairlineBorder
+                    ? colors.accent.withValues(alpha: 0.42)
                     : Colors.transparent,
-                width: 0.75,
+                width: 0.85,
               ),
             ),
             child: Row(
               children: [
                 AnimatedContainer(
                   duration: duration,
-                  curve: Curves.easeOutCubic,
+                  curve: FiraSprings.fastSpatialCurve,
                   width: 3,
                   height: widget.selected ? 16 : 0,
                   margin: const EdgeInsets.only(right: FiraSpacing.sm),
@@ -644,12 +677,14 @@ class _SettingsSectionBlock extends StatelessWidget {
     required this.child,
     this.icon,
     this.tint,
+    this.highlighted = false,
   });
 
   final String title;
   final Widget child;
   final IconData? icon;
   final Color? tint;
+  final bool highlighted;
 
   @override
   Widget build(BuildContext context) {
@@ -675,6 +710,7 @@ class _SettingsSectionBlock extends StatelessWidget {
                   title,
                   style: Theme.of(context).textTheme.titleMedium?.copyWith(
                     fontWeight: FontWeight.w700,
+                    color: highlighted ? colors.onSurface : null,
                   ),
                 ),
               ),

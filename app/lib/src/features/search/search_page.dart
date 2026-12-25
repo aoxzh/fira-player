@@ -10,7 +10,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../bridge/fira_core_service.dart';
 import '../../l10n/generated/app_localizations.dart';
-import '../../layout/window_size.dart';
+import '../../layout/adaptive_layout.dart';
 import '../../theme/theme.dart';
 import '../../widgets/fira_mascot.dart';
 import '../../widgets/fira_motion.dart';
@@ -24,6 +24,18 @@ import '../library/poster_card.dart';
 /// SQLite setting key storing recent search queries (max 10).
 const String searchRecentQueriesSettingKey = 'search.recent_queries';
 const int kMaxRecentSearchQueries = 10;
+
+/// 平板/桌面搜索框最大宽度（居中悬浮 Liquid Glass 搜索条）。
+const double kSearchBarMaxWidth = 680.0;
+
+/// 根据自适应窗口分级计算搜索结果网格卡片最大列宽。
+double resolveSearchGridMaxExtent(FiraAdaptiveInfo adaptive) =>
+    switch (adaptive.widthClass) {
+      WindowWidthClass.compact => 164.0,
+      WindowWidthClass.medium => 176.0,
+      WindowWidthClass.expanded => 186.0,
+      WindowWidthClass.large || WindowWidthClass.extraLarge => 196.0,
+    };
 
 /// Decodes a JSON list of recent search queries safely.
 List<String> decodeRecentSearchQueries(String? raw) {
@@ -350,45 +362,47 @@ class _SearchPageState extends ConsumerState<SearchPage> {
     super.dispose();
   }
 
+  Widget _buildSearchPosterTile(BuildContext context, FiraMediaItem item, int idx) {
+    return FiraEntrance(
+      staggerIndex: idx,
+      offset: const Offset(0, 12),
+      child: FiraPressScale(
+        pressedScale: 0.97,
+        hoverScale: 1.0,
+        borderRadius: BorderRadius.circular(FiraRadius.posterGrid),
+        child: PosterCard(
+          item: item,
+          onTap: () => _openDetail(item),
+          onSecondaryTapUp: (pos) => handleMediaCardSecondaryTap(
+            context: context,
+            ref: ref,
+            item: item,
+            globalPosition: pos,
+          ),
+          onLongPress: () =>
+              handleMediaCardLongPress(context: context, ref: ref, item: item),
+        ),
+      ),
+    );
+  }
+
   Widget _buildPosterSliverGrid(
     List<FiraMediaItem> items,
     double gutter,
+    double maxCrossAxisExtent,
   ) => SliverPadding(
     padding: EdgeInsets.fromLTRB(gutter, 0, gutter, FiraSpacing.lg),
     sliver: SliverGrid(
-      gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
-        maxCrossAxisExtent: 196,
+      gridDelegate: SliverGridDelegateWithMaxCrossAxisExtent(
+        maxCrossAxisExtent: maxCrossAxisExtent,
         childAspectRatio: 0.58,
         mainAxisSpacing: FiraSpacing.lg,
         crossAxisSpacing: FiraSpacing.md,
       ),
-      delegate: SliverChildBuilderDelegate((context, idx) {
-        final item = items[idx];
-        return FiraEntrance(
-          staggerIndex: idx,
-          offset: const Offset(0, 12),
-          child: FiraPressScale(
-            pressedScale: 0.97,
-            hoverScale: 1.0,
-            borderRadius: BorderRadius.circular(FiraRadius.posterGrid),
-            child: PosterCard(
-              item: item,
-              onTap: () => _openDetail(item),
-              onSecondaryTapUp: (pos) => handleMediaCardSecondaryTap(
-                context: context,
-                ref: ref,
-                item: item,
-                globalPosition: pos,
-              ),
-              onLongPress: () => handleMediaCardLongPress(
-                context: context,
-                ref: ref,
-                item: item,
-              ),
-            ),
-          ),
-        );
-      }, childCount: items.length),
+      delegate: SliverChildBuilderDelegate(
+        (context, idx) => _buildSearchPosterTile(context, items[idx], idx),
+        childCount: items.length,
+      ),
     ),
   );
 
@@ -396,11 +410,21 @@ class _SearchPageState extends ConsumerState<SearchPage> {
     BuildContext context, {
     required AppLocalizations l10n,
     required double gutter,
+    required double maxCrossAxisExtent,
+    required double bottomClearance,
   }) {
     final colors = context.firaColors;
     final textTheme = Theme.of(context).textTheme;
     final movies = _movieResults;
     final series = _seriesResults;
+
+    SliverPadding headerSliver(Key key, String title, int count) =>
+        SliverPadding(
+          padding: EdgeInsets.fromLTRB(gutter, FiraSpacing.sm, gutter, FiraSpacing.sm),
+          sliver: SliverToBoxAdapter(
+            child: FiraSectionHeader(key: key, title: title, count: count),
+          ),
+        );
 
     return CustomScrollView(
       key: ValueKey(
@@ -408,56 +432,18 @@ class _SearchPageState extends ConsumerState<SearchPage> {
       ),
       slivers: [
         if (movies.isNotEmpty) ...[
-          SliverPadding(
-            padding: EdgeInsets.fromLTRB(
-              gutter,
-              FiraSpacing.sm,
-              gutter,
-              FiraSpacing.sm,
-            ),
-            sliver: SliverToBoxAdapter(
-              child: FiraSectionHeader(
-                key: const Key('search_section_movies'),
-                title: l10n.libraryMovies,
-                count: movies.length,
-              ),
-            ),
-          ),
-          _buildPosterSliverGrid(movies, gutter),
+          headerSliver(const Key('search_section_movies'), l10n.libraryMovies, movies.length),
+          _buildPosterSliverGrid(movies, gutter, maxCrossAxisExtent),
         ],
         if (series.isNotEmpty) ...[
-          SliverPadding(
-            padding: EdgeInsets.fromLTRB(
-              gutter,
-              FiraSpacing.sm,
-              gutter,
-              FiraSpacing.sm,
-            ),
-            sliver: SliverToBoxAdapter(
-              child: FiraSectionHeader(
-                key: const Key('search_section_series'),
-                title: l10n.librarySeries,
-                count: series.length,
-              ),
-            ),
-          ),
-          _buildPosterSliverGrid(series, gutter),
+          headerSliver(const Key('search_section_series'), l10n.librarySeries, series.length),
+          _buildPosterSliverGrid(series, gutter, maxCrossAxisExtent),
         ],
         if (_matchedCollections.isNotEmpty) ...[
-          SliverPadding(
-            padding: EdgeInsets.fromLTRB(
-              gutter,
-              FiraSpacing.sm,
-              gutter,
-              FiraSpacing.sm,
-            ),
-            sliver: SliverToBoxAdapter(
-              child: FiraSectionHeader(
-                key: const Key('search_section_collections'),
-                title: l10n.searchCollectionsSection,
-                count: _matchedCollections.length,
-              ),
-            ),
+          headerSliver(
+            const Key('search_section_collections'),
+            l10n.searchCollectionsSection,
+            _matchedCollections.length,
           ),
           SliverPadding(
             padding: EdgeInsets.fromLTRB(gutter, 0, gutter, FiraSpacing.lg),
@@ -485,23 +471,13 @@ class _SearchPageState extends ConsumerState<SearchPage> {
           ),
         ],
         if (_matchedPeople.isNotEmpty) ...[
-          SliverPadding(
-            padding: EdgeInsets.fromLTRB(
-              gutter,
-              FiraSpacing.sm,
-              gutter,
-              FiraSpacing.sm,
-            ),
-            sliver: SliverToBoxAdapter(
-              child: FiraSectionHeader(
-                key: const Key('search_section_people'),
-                title: l10n.personTitle,
-                count: _matchedPeople.length,
-              ),
-            ),
+          headerSliver(
+            const Key('search_section_people'),
+            l10n.personTitle,
+            _matchedPeople.length,
           ),
           SliverPadding(
-            padding: EdgeInsets.fromLTRB(gutter, 0, gutter, FiraSpacing.xxl),
+            padding: EdgeInsets.fromLTRB(gutter, 0, gutter, FiraSpacing.lg),
             sliver: SliverToBoxAdapter(
               child: Wrap(
                 spacing: FiraSpacing.sm,
@@ -559,6 +535,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
             ),
           ),
         ],
+        SliverToBoxAdapter(child: SizedBox(height: bottomClearance)),
       ],
     );
   }
@@ -635,10 +612,16 @@ class _SearchPageState extends ConsumerState<SearchPage> {
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
     final colors = context.firaColors;
-    final gutter = context.widthClass >= WindowWidthClass.expanded
-        ? FiraSpacing.pageGutterDesktop
-        : FiraSpacing.pageGutter;
+    final adaptive = FiraAdaptiveInfo.of(context);
+    final gutter = adaptive.horizontalGutter;
+    final maxGridExtent = resolveSearchGridMaxExtent(adaptive);
     final dur = FiraMotion.resolveDuration(context, FiraDurations.fast);
+    final bottomClearance = (adaptive.isCompact
+            ? FiraSizes.floatingNavHeight +
+                FiraSizes.floatingNavMargin * 2 +
+                FiraSpacing.lg
+            : FiraSpacing.xxl) +
+        MediaQuery.paddingOf(context).bottom;
 
     // Automatically re-run active search whenever a NAS/local scan completes.
     ref.listen<int>(libraryRefreshTickProvider, (prev, next) {
@@ -666,11 +649,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
         ),
       );
     } else if (query.isEmpty && !hasAnyHits) {
-      body = _buildEmptyWithRecents(
-        context,
-        l10n: l10n,
-        gutter: gutter,
-      );
+      body = _buildEmptyWithRecents(context, l10n: l10n, gutter: gutter);
     } else if (_error != null) {
       body = FiraEmptyState(
         key: const ValueKey('search_error'),
@@ -679,7 +658,13 @@ class _SearchPageState extends ConsumerState<SearchPage> {
         body: _error,
       );
     } else if (_filter == _SearchKindFilter.all && hasAnyHits) {
-      body = _buildGroupedResults(context, l10n: l10n, gutter: gutter);
+      body = _buildGroupedResults(
+        context,
+        l10n: l10n,
+        gutter: gutter,
+        maxCrossAxisExtent: maxGridExtent,
+        bottomClearance: bottomClearance,
+      );
     } else if (filtered.isEmpty) {
       body = FiraEmptyState(
         key: ValueKey('search_no_results_${_filter.name}'),
@@ -689,51 +674,22 @@ class _SearchPageState extends ConsumerState<SearchPage> {
     } else {
       body = GridView.builder(
         key: ValueKey('search_grid_${_filter.name}_${filtered.length}'),
-        padding: EdgeInsets.fromLTRB(
-          gutter,
-          FiraSpacing.sm,
-          gutter,
-          FiraSpacing.xxl,
-        ),
-        gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
-          maxCrossAxisExtent: 196,
+        padding: EdgeInsets.fromLTRB(gutter, FiraSpacing.sm, gutter, bottomClearance),
+        gridDelegate: SliverGridDelegateWithMaxCrossAxisExtent(
+          maxCrossAxisExtent: maxGridExtent,
           childAspectRatio: 0.58,
           mainAxisSpacing: FiraSpacing.lg,
           crossAxisSpacing: FiraSpacing.md,
         ),
         itemCount: filtered.length,
-        itemBuilder: (context, idx) {
-          final item = filtered[idx];
-          return FiraEntrance(
-            staggerIndex: idx,
-            offset: const Offset(0, 12),
-            child: FiraPressScale(
-              pressedScale: 0.97,
-              hoverScale: 1.0,
-              borderRadius: BorderRadius.circular(FiraRadius.posterGrid),
-              child: PosterCard(
-                item: item,
-                onTap: () => _openDetail(item),
-                onSecondaryTapUp: (pos) => handleMediaCardSecondaryTap(
-                  context: context,
-                  ref: ref,
-                  item: item,
-                  globalPosition: pos,
-                ),
-                onLongPress: () => handleMediaCardLongPress(
-                  context: context,
-                  ref: ref,
-                  item: item,
-                ),
-              ),
-            ),
-          );
-        },
+        itemBuilder: (context, idx) =>
+            _buildSearchPosterTile(context, filtered[idx], idx),
       );
     }
 
     final totalCount =
         _results.length + _matchedCollections.length + _matchedPeople.length;
+    final constrainSearchBar = !adaptive.isCompact;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -745,57 +701,92 @@ class _SearchPageState extends ConsumerState<SearchPage> {
             gutter,
             FiraSpacing.sm,
           ),
-          child: AnimatedContainer(
-            duration: dur,
-            curve: FiraCurves.standard,
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(FiraRadius.md),
-              boxShadow: _focused
-                  ? [
-                      BoxShadow(
-                        color: colors.accent.withValues(alpha: 0.16),
-                        blurRadius: 18,
-                        spreadRadius: -4,
-                      ),
-                    ]
-                  : const [],
-            ),
-            child: TextField(
-              key: const Key('search_input_field'),
-              controller: _controller,
-              focusNode: _focusNode,
-              textInputAction: TextInputAction.search,
-              onChanged: _onQueryChanged,
-              onSubmitted: _onSubmitted,
-              decoration: InputDecoration(
-                prefixIcon: Icon(
-                  Icons.search_rounded,
-                  color: _focused ? colors.accent : colors.onSurfaceVariant,
+          child: Center(
+            child: ConstrainedBox(
+              key: const Key('search_bar_constraint'),
+              constraints: BoxConstraints(
+                maxWidth: constrainSearchBar
+                    ? kSearchBarMaxWidth
+                    : double.infinity,
+              ),
+              child: AnimatedContainer(
+                duration: dur,
+                curve: FiraSprings.fastEffectsCurve,
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(FiraRadius.pill),
+                  boxShadow: _focused
+                      ? [
+                          BoxShadow(
+                            color: colors.accent.withValues(alpha: 0.18),
+                            blurRadius: 20,
+                            spreadRadius: -4,
+                          ),
+                        ]
+                      : const [],
                 ),
-                hintText: l10n.searchHint,
-                suffixIcon: AnimatedSwitcher(
-                  duration: dur,
-                  transitionBuilder: (child, anim) => FadeTransition(
-                    opacity: anim,
-                    child: ScaleTransition(scale: anim, child: child),
+                child: FiraGlassSurface(
+                  key: const Key('search_glass_bar'),
+                  tier: FiraGlassTier.pill,
+                  enableDesktopBlur: true,
+                  showShadow: true,
+                  borderRadius: BorderRadius.circular(FiraRadius.pill),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: FiraSpacing.xs,
+                    vertical: 2,
                   ),
-                  child: _controller.text.isEmpty
-                      ? const SizedBox.shrink(key: ValueKey('clear_empty'))
-                      : IconButton(
-                          key: const Key('search_clear_btn'),
-                          onPressed: () {
-                            _controller.clear();
-                            _onQueryChanged('');
-                          },
-                          icon: const Icon(Icons.close_rounded),
+                  child: TextField(
+                    key: const Key('search_input_field'),
+                    controller: _controller,
+                    focusNode: _focusNode,
+                    textInputAction: TextInputAction.search,
+                    onChanged: _onQueryChanged,
+                    onSubmitted: _onSubmitted,
+                    decoration: InputDecoration(
+                      filled: false,
+                      border: InputBorder.none,
+                      enabledBorder: InputBorder.none,
+                      focusedBorder: InputBorder.none,
+                      contentPadding: const EdgeInsets.symmetric(
+                        horizontal: FiraSpacing.sm,
+                        vertical: FiraSpacing.md,
+                      ),
+                      prefixIcon: Icon(
+                        Icons.search_rounded,
+                        color: _focused
+                            ? colors.accent
+                            : colors.onSurfaceVariant,
+                      ),
+                      hintText: l10n.searchHint,
+                      suffixIcon: AnimatedSwitcher(
+                        duration: dur,
+                        transitionBuilder: (child, anim) => FadeTransition(
+                          opacity: anim,
+                          child: ScaleTransition(scale: anim, child: child),
                         ),
+                        child: _controller.text.isEmpty
+                            ? const SizedBox.shrink(
+                                key: ValueKey('clear_empty'),
+                              )
+                            : IconButton(
+                                key: const Key('search_clear_btn'),
+                                onPressed: () {
+                                  _controller.clear();
+                                  _onQueryChanged('');
+                                },
+                                icon: const Icon(Icons.close_rounded),
+                              ),
+                      ),
+                    ),
+                  ),
                 ),
               ),
             ),
           ),
         ),
         FiraAnimatedSwitch(
-          alignment: Alignment.centerLeft,
+          alignment: constrainSearchBar
+              ? Alignment.center
+              : Alignment.centerLeft,
           duration: FiraDurations.fast,
           slideOffset: const Offset(0, -0.08),
           child: hasResults
@@ -807,44 +798,30 @@ class _SearchPageState extends ConsumerState<SearchPage> {
                     gutter,
                     FiraSpacing.sm,
                   ),
-                  child: SingleChildScrollView(
-                    scrollDirection: Axis.horizontal,
-                    child: Row(
-                      children: [
-                        _SearchFilterChip(
-                          key: const Key('search_chip_all'),
-                          label: l10n.searchAllCount(totalCount),
-                          selected: _filter == _SearchKindFilter.all,
-                          onTap: () =>
-                              setState(() => _filter = _SearchKindFilter.all),
-                        ),
-                        const SizedBox(width: FiraSpacing.sm),
-                        _SearchFilterChip(
-                          key: const Key('search_chip_movie'),
-                          label: l10n.libraryMovies,
-                          selected: _filter == _SearchKindFilter.movie,
-                          onTap: () =>
-                              setState(() => _filter = _SearchKindFilter.movie),
-                        ),
-                        const SizedBox(width: FiraSpacing.sm),
-                        _SearchFilterChip(
-                          key: const Key('search_chip_series'),
-                          label: l10n.personFilterSeries,
-                          selected: _filter == _SearchKindFilter.series,
-                          onTap: () => setState(
-                            () => _filter = _SearchKindFilter.series,
-                          ),
-                        ),
-                        const SizedBox(width: FiraSpacing.sm),
-                        _SearchFilterChip(
-                          key: const Key('search_chip_uhd'),
-                          label: '4K / HDR',
-                          selected: _filter == _SearchKindFilter.uhdHdr,
-                          onTap: () => setState(
-                            () => _filter = _SearchKindFilter.uhdHdr,
-                          ),
-                        ),
-                      ],
+                  child: Align(
+                    alignment: constrainSearchBar
+                        ? Alignment.center
+                        : Alignment.centerLeft,
+                    child: SingleChildScrollView(
+                      scrollDirection: Axis.horizontal,
+                      child: Row(
+                        children: [
+                          for (final (idx, spec) in [
+                            ('search_chip_all', l10n.searchAllCount(totalCount), _SearchKindFilter.all),
+                            ('search_chip_movie', l10n.libraryMovies, _SearchKindFilter.movie),
+                            ('search_chip_series', l10n.personFilterSeries, _SearchKindFilter.series),
+                            ('search_chip_uhd', '4K / HDR', _SearchKindFilter.uhdHdr),
+                          ].indexed) ...[
+                            if (idx > 0) const SizedBox(width: FiraSpacing.sm),
+                            _SearchFilterChip(
+                              key: Key(spec.$1),
+                              label: spec.$2,
+                              selected: _filter == spec.$3,
+                              onTap: () => setState(() => _filter = spec.$3),
+                            ),
+                          ],
+                        ],
+                      ),
                     ),
                   ),
                 )
