@@ -188,24 +188,29 @@ class _OnlineAnimePageState extends ConsumerState<OnlineAnimePage> {
     final kw = (overrideKeyword ?? _lastQuery).trim();
     if (kw.isEmpty) return;
     final gen = _searchGeneration;
+    final sw = Stopwatch()..start();
     try {
       final items = await ref
           .read(kazumiEngineProvider)
           .search(rule, kw)
           .timeout(const Duration(seconds: 15));
+      sw.stop();
       if (!mounted || gen != _searchGeneration) return;
       setState(() {
         _groupsByName[rule.name] = KazumiRuleSearchGroup(
           rule: rule,
           items: items,
+          latencyMs: sw.elapsedMilliseconds,
         );
       });
     } catch (e) {
+      sw.stop();
       if (!mounted || gen != _searchGeneration) return;
       setState(() {
         _groupsByName[rule.name] = KazumiRuleSearchGroup(
           rule: rule,
           error: '$e',
+          latencyMs: sw.elapsedMilliseconds,
         );
       });
     }

@@ -293,11 +293,15 @@ class KazumiRuleSearchGroup {
     required this.rule,
     this.items = const [],
     this.error,
+    this.latencyMs,
   });
 
   final KazumiRuleModel rule;
   final List<KazumiSearchItem> items;
   final String? error;
+
+  /// Measured wall-clock response duration in milliseconds for this rule search.
+  final int? latencyMs;
 }
 
 /// Single playable episode link inside a Kazumi route ("线路").

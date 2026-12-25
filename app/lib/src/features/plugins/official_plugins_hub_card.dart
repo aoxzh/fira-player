@@ -17,6 +17,7 @@ import '../../shell/glass_sidebar.dart';
 import '../../theme/theme.dart';
 import '../../widgets/fira_adaptive_sheet.dart';
 import '../library/nsfw_vault_page.dart';
+import '../nsfw/nsfw_online_store.dart';
 import 'nsfw_disclaimer_dialog.dart';
 
 /// Top section of `PluginsPage` listing the 3 Official Modular Plugins.
@@ -66,6 +67,9 @@ class _OfficialPluginsHubCardState
                 ? kOfficialNsfwDisclaimerVersion
                 : null,
           );
+      if (!nextEnabled) {
+        await ref.read(nsfwOnlineSearchHistoryProvider.notifier).clearAll();
+      }
       _snack(
         nextEnabled
             ? l10n.officialPluginNsfwEnabledSnack
@@ -732,6 +736,38 @@ class _NsfwPluginConfigSheetBodyState
                           style: TextStyle(color: colors.danger),
                         ),
                       ),
+                    OutlinedButton.icon(
+                      key: const Key('nsfw_config_clear_online_data_btn'),
+                      onPressed: _saving
+                          ? null
+                          : () async {
+                              final zh = Localizations.localeOf(
+                                context,
+                              ).languageCode.startsWith('zh');
+                              await ref
+                                  .read(
+                                    nsfwOnlineSearchHistoryProvider.notifier,
+                                  )
+                                  .clearAll();
+                              await ref
+                                  .read(nsfwOnlineHistoryProvider.notifier)
+                                  .clearHistory(includeFavorites: false);
+                              if (!mounted) return;
+                              setState(
+                                () => _statusMessage = zh
+                                    ? '已清除隔离的私密搜索与观看历史'
+                                    : 'Cleared isolated search & watch history',
+                              );
+                            },
+                      icon: const Icon(Icons.delete_sweep_outlined, size: 16),
+                      label: Text(
+                        Localizations.localeOf(
+                              context,
+                            ).languageCode.startsWith('zh')
+                            ? '清空私密历史'
+                            : 'Clear Private History',
+                      ),
+                    ),
                   ],
                 ),
               ],

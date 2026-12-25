@@ -21,6 +21,7 @@ import '../../platform/external_url.dart';
 import '../../theme/theme.dart';
 import '../../widgets/tech_badge.dart';
 import 'bangumi_anime_enricher.dart';
+import 'kazumi_rule_preview_card.dart';
 import 'kazumi_rule_service.dart';
 import 'online_anime_cards.dart';
 
@@ -848,15 +849,16 @@ class _KazumiLiveSearchPanelState extends State<KazumiLiveSearchPanel> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Row(
+                  Wrap(
+                    spacing: FiraSpacing.sm,
+                    runSpacing: FiraSpacing.xs,
+                    crossAxisAlignment: WrapCrossAlignment.center,
                     children: [
                       TechBadge(label: g.rule.name, tone: TechBadgeTone.cyan),
-                      const SizedBox(width: FiraSpacing.sm),
-                      Text(
-                        zh ? '${g.items.length} 个结果' : '${g.items.length} hits',
-                        style: textTheme.labelMedium?.copyWith(
-                          color: colors.onSurfaceVariant,
-                        ),
+                      KazumiLatencyHitPill(
+                        key: Key('anime_latency_badge_${g.rule.name}'),
+                        latencyMs: g.latencyMs,
+                        hitCount: g.items.length,
                       ),
                     ],
                   ),

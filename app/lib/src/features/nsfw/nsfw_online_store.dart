@@ -104,6 +104,48 @@ class NsfwOnlineLocalStore {
       tmp.renameSync(f.path);
     } catch (_) {}
   }
+
+  /// Loads isolated NSFW online search history strictly from `<appSupportDir>/fira_nsfw_online/`.
+  Future<List<String>> loadSearchHistory() async {
+    try {
+      final f = await _file('nsfw_search_history.json');
+      if (f == null || !f.existsSync()) return const [];
+      final decoded = jsonDecode(f.readAsStringSync());
+      if (decoded is! List) return const [];
+      return decoded
+          .whereType<String>()
+          .map((s) => s.trim())
+          .where((s) => s.isNotEmpty)
+          .toList(growable: false);
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  /// Atomically persists isolated NSFW online search history under `fira_nsfw_online/`.
+  Future<void> saveSearchHistory(List<String> keywords) async {
+    try {
+      final f = await _file('nsfw_search_history.json');
+      if (f == null) return;
+      if (keywords.isEmpty) {
+        if (f.existsSync()) f.deleteSync();
+        return;
+      }
+      final tmp = File('${f.path}.tmp');
+      tmp.writeAsStringSync(jsonEncode(keywords), flush: true);
+      tmp.renameSync(f.path);
+    } catch (_) {}
+  }
+
+  /// Removes isolated NSFW search history file (called on vault reset / clear).
+  Future<void> clearSearchHistory() async {
+    try {
+      final f = await _file('nsfw_search_history.json');
+      if (f != null && f.existsSync()) {
+        f.deleteSync();
+      }
+    } catch (_) {}
+  }
 }
 
 /// Isolated local store provider for Online NSFW rules & history.
@@ -342,4 +384,65 @@ class NsfwOnlineHistoryNotifier extends Notifier<List<KazumiWatchRecord>> {
 final nsfwOnlineHistoryProvider =
     NotifierProvider<NsfwOnlineHistoryNotifier, List<KazumiWatchRecord>>(
       NsfwOnlineHistoryNotifier.new,
+    );
+
+/// Manages isolated recent NSFW online search keywords persisted strictly under
+/// `<appSupportDir>/fira_nsfw_online/nsfw_search_history.json` (never shared
+/// with standard SearchPage or Anime history).
+class NsfwOnlineSearchHistoryNotifier extends Notifier<List<String>> {
+  static const int maxKeywords = 12;
+  Future<void>? _hydrateFuture;
+
+  @override
+  List<String> build() {
+    _hydrateFuture = _hydrate();
+    return const [];
+  }
+
+  Future<void> _hydrate() async {
+    final loaded = await ref.read(nsfwOnlineStoreProvider).loadSearchHistory();
+    if (!ref.mounted) return;
+    if (loaded.isNotEmpty && state.isEmpty) state = loaded;
+  }
+
+  Future<void> _ensureHydrated() async {
+    try {
+      await _hydrateFuture;
+    } catch (_) {}
+  }
+
+  Future<void> recordQuery(String rawQuery) async {
+    final q = rawQuery.trim();
+    if (q.isEmpty) return;
+    await _ensureHydrated();
+    if (!ref.mounted) return;
+    final lower = q.toLowerCase();
+    state = [
+      q,
+      ...state.where((e) => e.toLowerCase() != lower),
+    ].take(maxKeywords).toList(growable: false);
+    await ref.read(nsfwOnlineStoreProvider).saveSearchHistory(state);
+  }
+
+  Future<void> removeQuery(String query) async {
+    await _ensureHydrated();
+    if (!ref.mounted) return;
+    final lower = query.trim().toLowerCase();
+    state = state
+        .where((e) => e.toLowerCase() != lower)
+        .toList(growable: false);
+    await ref.read(nsfwOnlineStoreProvider).saveSearchHistory(state);
+  }
+
+  Future<void> clearAll() async {
+    await _ensureHydrated();
+    if (!ref.mounted) return;
+    state = const [];
+    await ref.read(nsfwOnlineStoreProvider).clearSearchHistory();
+  }
+}
+
+final nsfwOnlineSearchHistoryProvider =
+    NotifierProvider<NsfwOnlineSearchHistoryNotifier, List<String>>(
+      NsfwOnlineSearchHistoryNotifier.new,
     );

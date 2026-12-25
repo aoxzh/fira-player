@@ -10,6 +10,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../l10n/generated/app_localizations.dart';
 import '../../theme/theme.dart';
+import 'anime_hover_card.dart';
 import 'bangumi_anime_enricher.dart';
 import 'kazumi_rule_service.dart';
 
@@ -35,7 +36,7 @@ class AnimeSearchPosterCard extends ConsumerWidget {
 
     return SizedBox(
       width: 284,
-      child: FiraSurfaceCard(
+      child: AnimeHoverSurfaceCard(
         padding: const EdgeInsets.all(FiraSpacing.sm),
         onTap: () => onTap(bgm),
         child: Row(
@@ -257,10 +258,11 @@ class BangumiScheduleSection extends StatelessWidget {
                         child: CircularProgressIndicator(strokeWidth: 2),
                       ),
                       const SizedBox(width: FiraSpacing.sm),
-                      Text(
-                        zh ? '正在加载每日放送...' : 'Loading airing schedule...',
-                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                          color: colors.onSurfaceVariant,
+                      Flexible(
+                        child: Text(
+                          zh ? '正在加载每日放送...' : 'Loading airing schedule...',
+                          style: Theme.of(context).textTheme.bodySmall
+                              ?.copyWith(color: colors.onSurfaceVariant),
                         ),
                       ),
                     ],
@@ -279,10 +281,11 @@ class BangumiScheduleSection extends StatelessWidget {
                         color: colors.onSurfaceVariant,
                       ),
                       const SizedBox(width: FiraSpacing.xs),
-                      Text(
-                        zh ? '离线模式或暂无今日放送数据' : 'Schedule unavailable offline',
-                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                          color: colors.onSurfaceVariant,
+                      Flexible(
+                        child: Text(
+                          zh ? '离线模式或暂无今日放送数据' : 'Schedule unavailable offline',
+                          style: Theme.of(context).textTheme.bodySmall
+                              ?.copyWith(color: colors.onSurfaceVariant),
                         ),
                       ),
                     ],
@@ -398,10 +401,11 @@ class BangumiTrendingSection extends StatelessWidget {
                         child: CircularProgressIndicator(strokeWidth: 2),
                       ),
                       const SizedBox(width: FiraSpacing.sm),
-                      Text(
-                        zh ? '正在加载热门番剧...' : 'Loading trending anime...',
-                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                          color: colors.onSurfaceVariant,
+                      Flexible(
+                        child: Text(
+                          zh ? '正在加载热门番剧...' : 'Loading trending anime...',
+                          style: Theme.of(context).textTheme.bodySmall
+                              ?.copyWith(color: colors.onSurfaceVariant),
                         ),
                       ),
                     ],
@@ -420,10 +424,11 @@ class BangumiTrendingSection extends StatelessWidget {
                         color: colors.onSurfaceVariant,
                       ),
                       const SizedBox(width: FiraSpacing.xs),
-                      Text(
-                        zh ? '离线模式或暂无热门番剧数据' : 'Trending unavailable offline',
-                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                          color: colors.onSurfaceVariant,
+                      Flexible(
+                        child: Text(
+                          zh ? '离线模式或暂无热门番剧数据' : 'Trending unavailable offline',
+                          style: Theme.of(context).textTheme.bodySmall
+                              ?.copyWith(color: colors.onSurfaceVariant),
                         ),
                       ),
                     ],
@@ -609,7 +614,7 @@ class _WatchlistTile extends StatelessWidget {
     final textTheme = Theme.of(context).textTheme;
     return SizedBox(
       width: width,
-      child: FiraSurfaceCard(
+      child: AnimeHoverSurfaceCard(
         padding: const EdgeInsets.all(FiraSpacing.sm),
         onTap: rule != null ? () => onOpen(rule!) : onFallbackSearch,
         child: Row(
@@ -898,22 +903,21 @@ class AnimeHistorySection extends StatelessWidget {
           runSpacing: spacing,
           children: [
             for (final rec in sorted)
-              RepaintBoundary(
-                child: SizedBox(
-                  width: cardW,
-                  child: FiraSurfaceCard(
-                    padding: const EdgeInsets.all(FiraSpacing.sm),
-                    onTap: () {
-                      final rule = rules
-                          .where((r) => r.name == rec.ruleName)
-                          .firstOrNull;
-                      if (rule != null) {
-                        onOpenRecord(rule, rec);
-                      } else {
-                        onFallbackSearch?.call(rec);
-                      }
-                    },
-                    child: Row(
+              SizedBox(
+                width: cardW,
+                child: AnimeHoverSurfaceCard(
+                  padding: const EdgeInsets.all(FiraSpacing.sm),
+                  onTap: () {
+                    final rule = rules
+                        .where((r) => r.name == rec.ruleName)
+                        .firstOrNull;
+                    if (rule != null) {
+                      onOpenRecord(rule, rec);
+                    } else {
+                      onFallbackSearch?.call(rec);
+                    }
+                  },
+                  child: Row(
                       children: [
                         AnimeSmallPosterThumb(
                           url: rec.coverUrl,
@@ -960,8 +964,7 @@ class AnimeHistorySection extends StatelessWidget {
                     ),
                   ),
                 ),
-              ),
-          ],
+            ],
         );
       },
     );

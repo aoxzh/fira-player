@@ -18,9 +18,11 @@ import '../../platform/external_url.dart';
 import '../../theme/theme.dart';
 import '../../widgets/fira_mascot.dart';
 import '../../widgets/tech_badge.dart';
+import '../anime/kazumi_rule_preview_card.dart';
 import 'nsfw_online_detail_page.dart';
 import 'nsfw_online_store.dart';
 import 'nsfw_rules_sheet.dart';
+import 'nsfw_search_history_bar.dart';
 import 'nsfw_vault_widgets.dart';
 
 enum _NsfwOnlineSubTab { favorites, history }
@@ -100,6 +102,9 @@ class _NsfwOnlinePanelState extends ConsumerState<NsfwOnlinePanel> {
     }
 
     _searchCtrl.text = q;
+    unawaited(
+      ref.read(nsfwOnlineSearchHistoryProvider.notifier).recordQuery(q),
+    );
     setState(() {
       _searching = true;
       _lastQuery = q;
@@ -139,24 +144,29 @@ class _NsfwOnlinePanelState extends ConsumerState<NsfwOnlinePanel> {
     final kw = (overrideKeyword ?? _lastQuery).trim();
     if (kw.isEmpty) return;
     final gen = _searchGeneration;
+    final sw = Stopwatch()..start();
     try {
       final items = await ref
           .read(nsfwOnlineEngineProvider)
           .search(rule, kw)
           .timeout(const Duration(seconds: 15));
+      sw.stop();
       if (!mounted || gen != _searchGeneration) return;
       setState(() {
         _groupsByName[rule.name] = KazumiRuleSearchGroup(
           rule: rule,
           items: items,
+          latencyMs: sw.elapsedMilliseconds,
         );
       });
     } catch (e) {
+      sw.stop();
       if (!mounted || gen != _searchGeneration) return;
       setState(() {
         _groupsByName[rule.name] = KazumiRuleSearchGroup(
           rule: rule,
           error: '$e',
+          latencyMs: sw.elapsedMilliseconds,
         );
       });
     }
@@ -246,6 +256,7 @@ class _NsfwOnlinePanelState extends ConsumerState<NsfwOnlinePanel> {
     final rules = ref.watch(nsfwOnlineRulesProvider);
     final enabledCount = rules.where((r) => r.enabled).length;
     final history = ref.watch(nsfwOnlineHistoryProvider);
+    final searchHistory = ref.watch(nsfwOnlineSearchHistoryProvider);
 
     return Column(
       key: const Key('nsfw_online_panel'),
@@ -326,6 +337,18 @@ class _NsfwOnlinePanelState extends ConsumerState<NsfwOnlinePanel> {
                 ],
               );
             },
+          ),
+        ),
+
+        NsfwSearchHistoryBar(
+          keywords: searchHistory,
+          gutter: widget.gutter,
+          onSelect: (kw) => unawaited(_runSearch(kw)),
+          onRemove: (kw) => unawaited(
+            ref.read(nsfwOnlineSearchHistoryProvider.notifier).removeQuery(kw),
+          ),
+          onClearAll: () => unawaited(
+            ref.read(nsfwOnlineSearchHistoryProvider.notifier).clearAll(),
           ),
         ),
 
@@ -442,15 +465,16 @@ class _NsfwOnlinePanelState extends ConsumerState<NsfwOnlinePanel> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Row(
+                  Wrap(
+                    spacing: FiraSpacing.sm,
+                    runSpacing: FiraSpacing.xs,
+                    crossAxisAlignment: WrapCrossAlignment.center,
                     children: [
                       TechBadge(label: g.rule.name, tone: TechBadgeTone.cyan),
-                      const SizedBox(width: FiraSpacing.sm),
-                      Text(
-                        '${g.items.length}',
-                        style: textTheme.labelMedium?.copyWith(
-                          color: colors.onSurfaceVariant,
-                        ),
+                      KazumiLatencyHitPill(
+                        key: Key('nsfw_latency_badge_${g.rule.name}'),
+                        latencyMs: g.latencyMs,
+                        hitCount: g.items.length,
                       ),
                     ],
                   ),
@@ -535,6 +559,12 @@ class _NsfwOnlinePanelState extends ConsumerState<NsfwOnlinePanel> {
                             style: textTheme.bodySmall?.copyWith(
                               fontWeight: FontWeight.w600,
                             ),
+                          ),
+                          KazumiLatencyHitPill(
+                            key: Key('nsfw_latency_badge_${g.rule.name}'),
+                            latencyMs: g.latencyMs,
+                            hitCount: g.items.length,
+                            hasError: g.error != null,
                           ),
                           if (g.error != null)
                             FiraMetaTag(
@@ -667,6 +697,9 @@ class _NsfwOnlinePanelState extends ConsumerState<NsfwOnlinePanel> {
                     await ref
                         .read(nsfwOnlineHistoryProvider.notifier)
                         .clearHistory();
+                    await ref
+                        .read(nsfwOnlineSearchHistoryProvider.notifier)
+                        .clearAll();
                     if (!context.mounted) return;
                     ScaffoldMessenger.maybeOf(context)?.showSnackBar(
                       SnackBar(content: Text(l10n.nsfwOnlineHistoryCleared)),

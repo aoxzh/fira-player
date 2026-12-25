@@ -318,13 +318,16 @@ class KazumiRuleEngine {
 
     for (final rule in enabled) {
       var settled = false;
+      final sw = Stopwatch()..start();
       final timer = Timer(perRuleTimeout, () {
         if (settled || cancelled) return;
         settled = true;
+        sw.stop();
         finishOne(
           KazumiRuleSearchGroup(
             rule: rule,
             error: 'Timeout (${perRuleTimeout.inSeconds}s)',
+            latencyMs: sw.elapsedMilliseconds,
           ),
         );
       });
@@ -336,12 +339,26 @@ class KazumiRuleEngine {
           timer.cancel();
           if (settled || cancelled) return;
           settled = true;
-          finishOne(KazumiRuleSearchGroup(rule: rule, items: items));
+          sw.stop();
+          finishOne(
+            KazumiRuleSearchGroup(
+              rule: rule,
+              items: items,
+              latencyMs: sw.elapsedMilliseconds,
+            ),
+          );
         } catch (e) {
           timer.cancel();
           if (settled || cancelled) return;
           settled = true;
-          finishOne(KazumiRuleSearchGroup(rule: rule, error: '$e'));
+          sw.stop();
+          finishOne(
+            KazumiRuleSearchGroup(
+              rule: rule,
+              error: '$e',
+              latencyMs: sw.elapsedMilliseconds,
+            ),
+          );
         }
       }());
     }
@@ -356,18 +373,32 @@ class KazumiRuleEngine {
     if (enabled.isEmpty || keyword.trim().isEmpty) return const [];
     return Future.wait(
       enabled.map((rule) async {
+        final sw = Stopwatch()..start();
         try {
+          final items = await search(
+            rule,
+            keyword,
+          ).timeout(const Duration(seconds: 25));
+          sw.stop();
           return KazumiRuleSearchGroup(
             rule: rule,
-            items: await search(
-              rule,
-              keyword,
-            ).timeout(const Duration(seconds: 25)),
+            items: items,
+            latencyMs: sw.elapsedMilliseconds,
           );
         } on TimeoutException {
-          return KazumiRuleSearchGroup(rule: rule, error: 'Timeout (25s)');
+          sw.stop();
+          return KazumiRuleSearchGroup(
+            rule: rule,
+            error: 'Timeout (25s)',
+            latencyMs: sw.elapsedMilliseconds,
+          );
         } catch (e) {
-          return KazumiRuleSearchGroup(rule: rule, error: '$e');
+          sw.stop();
+          return KazumiRuleSearchGroup(
+            rule: rule,
+            error: '$e',
+            latencyMs: sw.elapsedMilliseconds,
+          );
         }
       }),
     );

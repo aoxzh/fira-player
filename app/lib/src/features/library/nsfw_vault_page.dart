@@ -4,6 +4,8 @@
 
 import 'dart:async';
 
+import 'package:flutter/services.dart'
+    show HardwareKeyboard, KeyDownEvent, KeyEvent, LogicalKeyboardKey;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -98,13 +100,36 @@ class _NsfwVaultPageState extends ConsumerState<NsfwVaultPage>
         widget.initialMode ??
         (widget.embeddedInShell ? NsfwHubMode.online : NsfwHubMode.vault);
     WidgetsBinding.instance.addObserver(this);
+    HardwareKeyboard.instance.addHandler(_handleKeyEvent);
   }
 
   @override
   void dispose() {
+    HardwareKeyboard.instance.removeHandler(_handleKeyEvent);
     WidgetsBinding.instance.removeObserver(this);
     _searchController.dispose();
     super.dispose();
+  }
+
+  bool _handleKeyEvent(KeyEvent event) {
+    if (!mounted || !_unlocked || event is! KeyDownEvent) return false;
+    if (event.logicalKey != LogicalKeyboardKey.keyL) return false;
+    final hw = HardwareKeyboard.instance;
+    if (!hw.isShiftPressed ||
+        hw.isControlPressed ||
+        hw.isAltPressed ||
+        hw.isMetaPressed) {
+      return false;
+    }
+    if (ModalRoute.of(context)?.isCurrent == false) return false;
+    final focusCtx = FocusManager.instance.primaryFocus?.context;
+    if (focusCtx != null &&
+        (focusCtx.widget is EditableText ||
+            focusCtx.findAncestorWidgetOfExactType<EditableText>() != null)) {
+      return false;
+    }
+    _lockVault();
+    return true;
   }
 
   @override
@@ -549,11 +574,16 @@ class _NsfwVaultPageState extends ConsumerState<NsfwVaultPage>
                 size: 20,
               ),
             ),
-            FilledButton.tonalIcon(
-              key: const Key('nsfw_vault_lock_btn'),
-              onPressed: _lockVault,
-              icon: const Icon(Icons.lock_outline_rounded, size: 17),
-              label: Text(l10n.nsfwVaultLockBtn),
+            Tooltip(
+              message: adaptive.isCompact
+                  ? l10n.nsfwVaultLockBtn
+                  : '${l10n.nsfwVaultLockBtn} (Shift+L)',
+              child: FilledButton.tonalIcon(
+                key: const Key('nsfw_vault_lock_btn'),
+                onPressed: _lockVault,
+                icon: const Icon(Icons.lock_outline_rounded, size: 17),
+                label: Text(l10n.nsfwVaultLockBtn),
+              ),
             ),
           ],
         ),

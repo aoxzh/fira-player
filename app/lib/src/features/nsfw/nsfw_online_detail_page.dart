@@ -63,6 +63,7 @@ class _NsfwOnlineDetailPageState extends ConsumerState<NsfwOnlineDetailPage> {
   String? _lastResolveDiagnostic;
   List<KazumiRoad> _roads = const [];
   int _selectedRoad = 0;
+  int? _selectedEpisodeIndex;
 
   @override
   void initState() {
@@ -261,8 +262,12 @@ class _NsfwOnlineDetailPageState extends ConsumerState<NsfwOnlineDetailPage> {
 
   Future<void> _playEpisode(KazumiRoad road, int epIndex) async {
     if (_resolving) return;
+    if (epIndex < 0 || epIndex >= road.episodes.length) return;
     final messenger = ScaffoldMessenger.maybeOf(context);
-    setState(() => _resolving = true);
+    setState(() {
+      _resolving = true;
+      _selectedEpisodeIndex = epIndex;
+    });
     try {
       final resolved = await _resolveEpisodeAt(road, epIndex);
       if (!mounted) return;
@@ -549,8 +554,10 @@ class _NsfwOnlineDetailPageState extends ConsumerState<NsfwOnlineDetailPage> {
                                   '${_roads[i].name} (${_roads[i].episodes.length})',
                                 ),
                                 selected: _selectedRoad == i,
-                                onSelected: (_) =>
-                                    setState(() => _selectedRoad = i),
+                                onSelected: (_) => setState(() {
+                                  _selectedRoad = i;
+                                  _selectedEpisodeIndex = null;
+                                }),
                               ),
                             ],
                           ],
@@ -559,6 +566,10 @@ class _NsfwOnlineDetailPageState extends ConsumerState<NsfwOnlineDetailPage> {
                       const SizedBox(height: FiraSpacing.md),
                     ],
                     if (activeRoad != null) ...[
+                      if (activeRoad.episodes.isNotEmpty) ...[
+                        _buildEpisodeNavBar(context, activeRoad, record),
+                        const SizedBox(height: FiraSpacing.md),
+                      ],
                       Row(
                         children: [
                           Expanded(
@@ -589,6 +600,70 @@ class _NsfwOnlineDetailPageState extends ConsumerState<NsfwOnlineDetailPage> {
                 ],
               ),
             ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildEpisodeNavBar(
+    BuildContext context,
+    KazumiRoad road,
+    KazumiWatchRecord? record,
+  ) {
+    final zh = Localizations.localeOf(context).languageCode.startsWith('zh');
+    final recordedIdx =
+        (record != null &&
+            record.lastRoadIndex == _selectedRoad &&
+            record.lastEpisodeName.isNotEmpty)
+        ? record.lastEpisodeIndex
+        : null;
+    final currentIdx = (_selectedEpisodeIndex ?? recordedIdx ?? 0).clamp(
+      0,
+      road.episodes.length - 1,
+    );
+    final hasPrev = currentIdx > 0;
+    final hasNext = currentIdx < road.episodes.length - 1;
+    final currentEp = road.episodes[currentIdx];
+
+    return FiraSurfaceCard(
+      key: const Key('nsfw_detail_episode_nav_bar'),
+      padding: const EdgeInsets.symmetric(
+        horizontal: FiraSpacing.sm + 2,
+        vertical: FiraSpacing.sm,
+      ),
+      child: Wrap(
+        spacing: FiraSpacing.xs,
+        runSpacing: FiraSpacing.xs,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          OutlinedButton.icon(
+            key: const Key('nsfw_detail_prev_ep_btn'),
+            onPressed: (_resolving || !hasPrev)
+                ? null
+                : () => unawaited(_playEpisode(road, currentIdx - 1)),
+            icon: const Icon(Icons.skip_previous_rounded, size: 17),
+            label: Text(zh ? '上一集' : 'Prev Ep'),
+          ),
+          FilledButton.icon(
+            key: const Key('nsfw_detail_play_current_btn'),
+            onPressed: _resolving
+                ? null
+                : () => unawaited(_playEpisode(road, currentIdx)),
+            icon: const Icon(Icons.play_arrow_rounded, size: 18),
+            label: Text(
+              '${recordedIdx != null ? (zh ? '继续: ' : 'Resume: ') : (zh ? '播放: ' : 'Play: ')}${currentEp.name}',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
+          OutlinedButton.icon(
+            key: const Key('nsfw_detail_next_ep_btn'),
+            onPressed: (_resolving || !hasNext)
+                ? null
+                : () => unawaited(_playEpisode(road, currentIdx + 1)),
+            icon: const Icon(Icons.skip_next_rounded, size: 17),
+            label: Text(zh ? '下一集' : 'Next Ep'),
           ),
         ],
       ),

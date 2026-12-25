@@ -12,6 +12,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../l10n/generated/app_localizations.dart';
 import '../../theme/theme.dart';
 import 'community_sources_consent.dart';
+import 'kazumi_rule_preview_card.dart';
 import 'kazumi_rule_service.dart';
 
 /// 弹出 Kazumi 规则管理抽屉。
@@ -90,19 +91,19 @@ class _KazumiRulesSheetState extends ConsumerState<KazumiRulesSheet> {
     );
   }
 
-  Future<void> _pasteJson() async {
+  Future<void> _pasteJson({String initialValue = ''}) async {
     final l10n = AppLocalizations.of(context);
-    final raw = await showDialog<String>(
-      context: context,
-      builder: (_) => _KazumiTextInputDialog(
-        title: l10n.animeRulePasteJson,
-        hintText: '{"api":"1","type":"anime",...} or Kazumi Base64 share string',
-        cancelLabel: l10n.serverCancel,
-        confirmLabel: l10n.pluginsImportRule,
-        width: 480,
-        minLines: 6,
-        maxLines: 12,
-      ),
+    final raw = await showKazumiRuleImportDialog(
+      context,
+      dialogKey: const Key('kazumi_rule_paste_dialog'),
+      inputKey: const Key('kazumi_rule_dialog_input'),
+      confirmKey: const Key('kazumi_rule_dialog_confirm_btn'),
+      clipboardBtnKey: const Key('kazumi_rule_dialog_clipboard_btn'),
+      title: l10n.animeRulePasteJson,
+      hintText: '{"api":"1","type":"anime",...} or Kazumi Base64 share string',
+      cancelLabel: l10n.serverCancel,
+      confirmLabel: l10n.pluginsImportRule,
+      initialValue: initialValue,
     );
     if (raw == null || raw.isEmpty || !mounted) return;
     setState(() => _busy = true);
@@ -116,6 +117,21 @@ class _KazumiRulesSheetState extends ConsumerState<KazumiRulesSheet> {
     } finally {
       if (mounted) setState(() => _busy = false);
     }
+  }
+
+  Future<void> _pasteFromClipboardQuick() async {
+    final zh = Localizations.localeOf(context).languageCode.startsWith('zh');
+    String clipText = '';
+    try {
+      final data = await Clipboard.getData(Clipboard.kTextPlain);
+      clipText = data?.text?.trim() ?? '';
+    } catch (_) {}
+    if (!mounted) return;
+    if (clipText.isEmpty) {
+      _snack(zh ? '剪贴板为空，请先复制规则 JSON 或 Base64' : 'Clipboard is empty');
+      return;
+    }
+    await _pasteJson(initialValue: clipText);
   }
 
   Future<void> _importLocalFile() async {
@@ -321,10 +337,11 @@ class _KazumiRulesSheetState extends ConsumerState<KazumiRulesSheet> {
                           color: colors.onSurfaceVariant,
                         ),
                         const SizedBox(width: FiraSpacing.sm),
-                        Text(
-                          l10n.communitySourcesToggleLabel,
-                          style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                            fontWeight: FontWeight.w600,
+                        Flexible(
+                          child: Text(
+                            l10n.communitySourcesToggleLabel,
+                            style: Theme.of(context).textTheme.bodyMedium
+                                ?.copyWith(fontWeight: FontWeight.w600),
                           ),
                         ),
                       ],
@@ -376,7 +393,20 @@ class _KazumiRulesSheetState extends ConsumerState<KazumiRulesSheet> {
               runSpacing: FiraSpacing.sm,
               children: [
                 FilledButton.icon(
-                  onPressed: _busy ? null : _pasteJson,
+                  key: const Key('kazumi_rules_clipboard_quick_btn'),
+                  onPressed: _busy ? null : _pasteFromClipboardQuick,
+                  icon: const Icon(Icons.content_paste_go_rounded, size: 18),
+                  label: Text(
+                    Localizations.localeOf(
+                          context,
+                        ).languageCode.startsWith('zh')
+                        ? '从剪贴板导入'
+                        : 'Paste from Clipboard',
+                  ),
+                ),
+                FilledButton.tonalIcon(
+                  key: const Key('kazumi_rules_paste_json_btn'),
+                  onPressed: _busy ? null : () => _pasteJson(),
                   icon: const Icon(Icons.paste_rounded, size: 18),
                   label: Text(l10n.animeRulePasteJson),
                 ),
@@ -760,8 +790,6 @@ class _KazumiTextInputDialog extends StatefulWidget {
     required this.confirmLabel,
     required this.width,
     this.initialValue = '',
-    this.minLines = 1,
-    this.maxLines = 1,
   });
 
   final String title;
@@ -770,8 +798,6 @@ class _KazumiTextInputDialog extends StatefulWidget {
   final String confirmLabel;
   final double width;
   final String initialValue;
-  final int minLines;
-  final int maxLines;
 
   @override
   State<_KazumiTextInputDialog> createState() => _KazumiTextInputDialogState();
@@ -796,12 +822,8 @@ class _KazumiTextInputDialogState extends State<_KazumiTextInputDialog> {
         width: widget.width,
         child: TextField(
           controller: _ctrl,
-          minLines: widget.minLines,
-          maxLines: widget.maxLines,
           decoration: InputDecoration(hintText: widget.hintText),
-          onSubmitted: widget.maxLines == 1
-              ? (v) => Navigator.of(context).pop(v.trim())
-              : null,
+          onSubmitted: (v) => Navigator.of(context).pop(v.trim()),
         ),
       ),
       actions: [
