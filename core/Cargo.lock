@@ -1227,6 +1227,7 @@ dependencies = [
  "fira-media-probe",
  "fira-types",
  "fira-vfs",
+ "futures-util",
  "quick-xml",
  "regex",
  "serde",

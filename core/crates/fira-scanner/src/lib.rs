@@ -39,9 +39,11 @@ pub use strm::{parse_strm, parse_strm_bytes, ParsedStrm};
 
 use crate::filename::{parse_video_filename, parse_video_filename_with_context, ParsedFilename};
 use crate::shared_index::ShardEntry;
-use fira_types::{HdrFormat, MediaStreamInfo, Result, StreamKind, VideoProbeInfo};
+use fira_types::{HdrFormat, MediaKind, MediaStreamInfo, Result, StreamKind, VideoProbeInfo};
 use fira_vfs::{EntryKind, Vfs, VfsPath};
+use futures_util::stream::{self, StreamExt};
 use std::collections::{HashMap, VecDeque};
+use std::future::Future;
 
 /// 支持的视频与光盘镜像文件扩展名（小写）。
 pub const VIDEO_EXTENSIONS: &[&str] = &[
@@ -111,6 +113,15 @@ impl Default for ScanOptions {
 pub struct ScanDirectoryReport {
     /// 扫描得到的全部视频条目。
     pub videos: Vec<ScannedVideo>,
+    /// 遍历过程中是否有任意子目录发生列目录错误（为 `true` 时禁止执行已删除文件清理）。
+    pub had_dir_errors: bool,
+}
+
+/// 流式目录扫描汇总报告（批次回调完成后返回）。
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ScanStreamReport {
+    /// 扫描并通过回调交付的视频总条数。
+    pub total_videos: u64,
     /// 遍历过程中是否有任意子目录发生列目录错误（为 `true` 时禁止执行已删除文件清理）。
     pub had_dir_errors: bool,
 }
@@ -203,6 +214,19 @@ pub fn is_ignored_dir(name: &str) -> bool {
             | "trailers"
             | "featurettes"
             | "behind the scenes"
+            | "deleted scenes"
+            | "interviews"
+            | "bonus"
+            | "bonus features"
+            | "scenes"
+            | "shorts"
+    )
+}
+
+fn is_movie_extras_dir(name: &str) -> bool {
+    matches!(
+        name.trim().to_ascii_lowercase().as_str(),
+        "extras" | "extra"
     )
 }
 
@@ -252,14 +276,50 @@ pub async fn scan_directory_with_report(
     root: &VfsPath,
     options: &ScanOptions,
 ) -> Result<ScanDirectoryReport> {
+    let videos = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let sink = std::sync::Arc::clone(&videos);
+    let report = scan_directory_streaming(vfs, root, options, move |batch| {
+        let sink = std::sync::Arc::clone(&sink);
+        async move {
+            if let Ok(mut guard) = sink.lock() {
+                guard.extend(batch);
+            }
+            Ok(())
+        }
+    })
+    .await?;
+    let collected = std::sync::Arc::try_unwrap(videos)
+        .ok()
+        .and_then(|m| m.into_inner().ok())
+        .unwrap_or_default();
+    Ok(ScanDirectoryReport {
+        videos: collected,
+        had_dir_errors: report.had_dir_errors,
+    })
+}
+
+/// 流式遍历 VFS 目录树：每个目录完成扫描后立即回调交付批次，且目录内探测按 VFS 建议并发度并行执行。
+///
+/// 相比一次性攒完全部结果再返回，NAS 首次扫库可在几百毫秒至数秒内开始入库，避免大片库长时间空白。
+pub async fn scan_directory_streaming<F, Fut>(
+    vfs: &dyn Vfs,
+    root: &VfsPath,
+    options: &ScanOptions,
+    mut on_batch: F,
+) -> Result<ScanStreamReport>
+where
+    F: FnMut(Vec<ScannedVideo>) -> Fut,
+    Fut: Future<Output = Result<()>>,
+{
     let mut queue = VecDeque::new();
     queue.push_back(root.clone());
-    let mut results = Vec::new();
+    let mut total_videos = 0u64;
     let mut had_dir_errors = false;
     // 缓存剧集根目录的 `tvshow.nfo` 与侧车海报/剧照，以便 `Show/Season 01/ep.mkv` 的子目录继承
     let mut dir_tvshow_cache: HashMap<String, ParsedNfo> = HashMap::new();
     let mut dir_artwork_cache: HashMap<String, (Option<VfsPath>, Option<VfsPath>)> = HashMap::new();
     let mut shared_index_writable = options.write_shared_index && vfs.capabilities().writable;
+    let probe_concurrency = vfs.capabilities().suggested_concurrency.clamp(1, 8);
     let mut first_dir = true;
 
     while let Some(dir) = queue.pop_front() {
@@ -469,7 +529,8 @@ pub async fn scan_directory_with_report(
                     })
                     .collect();
                 let probe = build_bdmv_probe_info(disc_menu.as_ref());
-                results.push(ScannedVideo {
+                total_videos += 1;
+                on_batch(vec![ScannedVideo {
                     path: descriptor_path,
                     size: total_disc_size,
                     mtime_ms: descriptor_meta.mtime_ms,
@@ -481,7 +542,8 @@ pub async fn scan_directory_with_report(
                     sidecar_poster: disc_poster,
                     sidecar_backdrop: backdrop.clone(),
                     sidecar_episode_thumb: None,
-                });
+                }])
+                .await?;
                 // 仅跳过 BDMV 内部光盘结构目录，同级其他目录（如有）仍正常继续遍历
                 for sd in sub_dirs {
                     let sname = sd.file_name().unwrap_or_default();
@@ -564,7 +626,35 @@ pub async fn scan_directory_with_report(
             }
         }
 
-        // 尝试加载该目录的 .fira/index 共享分片（命中 size + mtime 时跳过 NFO 与探针网络读）
+        // 如果所在目录名为 `Season 02` / `S02` / `第2季` / `Specials` 等分季目录，
+        // 同时保留祖父目录作为剧集名提示与分季号提示（`BUG-NAS-2`）。
+        let (parent_dir_name, season_hint) = resolve_series_hint_and_season(&dir);
+        let in_movie_extras_dir = dir.file_name().is_some_and(is_movie_extras_dir);
+
+        // 先用零 IO 的最新文件名解析器过滤电影花絮目录（如 `Movie/extras/Movie_t01.mkv`），
+        // 保留剧集特典目录中的剧集分集（如 `Show/Extras/S00E01.mkv`、`SP01.mkv`）。
+        let mut eligible_videos = Vec::with_capacity(videos.len());
+        for video in videos {
+            let file_name = video.path.file_name().unwrap_or_default().to_string();
+            let fresh_parsed = parse_video_filename_with_context(
+                &file_name,
+                parent_dir_name.as_deref(),
+                season_hint,
+            );
+            if in_movie_extras_dir
+                && dir_tvshow_nfo.is_none()
+                && fresh_parsed.kind == MediaKind::Movie
+            {
+                continue;
+            }
+            eligible_videos.push((video, file_name, fresh_parsed));
+        }
+        if eligible_videos.is_empty() {
+            continue;
+        }
+
+        // 尝试加载该目录的 .fira/index 共享分片（命中 size + mtime 时跳过 NFO 与探针网络读；
+        // 但始终用当前版本文件名解析器重算 `parsed`，自动修复旧版分片遗留的脏标题）。
         let cached_map: HashMap<String, ShardEntry> = if options.use_shared_index {
             shared_index::read_shard(vfs, &dir)
                 .await
@@ -576,151 +666,192 @@ pub async fn scan_directory_with_report(
             HashMap::new()
         };
 
-        let mut dir_nfo_loaded = false;
+        let mut shard_dirty = cached_map.len() != eligible_videos.len();
+        let has_cache_miss = eligible_videos.iter().any(|(video, file_name, _)| {
+            cached_map
+                .get(file_name)
+                .filter(|e| {
+                    e.size == video.meta.size
+                        && e.mtime_ms == video.meta.mtime_ms
+                        && (!options.probe_headers || e.probe.is_some())
+                })
+                .is_none()
+        });
+
         let mut dir_movie_nfo: Option<ParsedNfo> = None;
-        // 如果所在目录名为 `Season 02` / `S02` / `第2季` / `Specials` 等分季目录，
-        // 同时保留祖父目录作为剧集名提示与分季号提示（`BUG-NAS-2`）。
-        let (parent_dir_name, season_hint) = resolve_series_hint_and_season(&dir);
-        let mut shard_entries: Vec<ShardEntry> = Vec::with_capacity(videos.len());
-        let mut shard_dirty = cached_map.len() != videos.len();
-
-        for video in videos {
-            let file_name = video.path.file_name().unwrap_or_default().to_string();
-            let v_stem = stem_of(&file_name);
-            let v_stem_lower = v_stem.to_ascii_lowercase();
-
-            // 匹配外挂字幕（直接来自已列出的目录项，无额外网络 IO）
-            let mut ext_subs = Vec::new();
-            for (idx, sub_path) in subtitles.iter().enumerate() {
-                let sub_name = sub_path.file_name().unwrap_or_default();
-                let sub_lower = sub_name.to_ascii_lowercase();
-                if sub_lower.starts_with(&v_stem_lower) {
-                    let format = ext_lower(sub_name).unwrap_or_else(|| "srt".to_string());
-                    let lang = detect_subtitle_language(sub_name, v_stem);
-                    ext_subs.push(MediaStreamInfo {
-                        index: -((idx as i32) + 1),
-                        kind: StreamKind::Subtitle,
-                        codec: format,
-                        language: lang,
-                        title: Some(sub_name.to_string()),
-                        width: None,
-                        height: None,
-                        channels: None,
-                        is_default: false,
-                        is_forced: false,
-                        is_external: true,
-                        external_path: Some(sub_path.as_str().to_string()),
-                    });
+        if has_cache_miss && options.read_nfo {
+            for nfo_path in &nfo_files {
+                let lower = nfo_path
+                    .file_name()
+                    .unwrap_or_default()
+                    .to_ascii_lowercase();
+                if lower == "movie.nfo" {
+                    dir_movie_nfo = read_nfo_file(vfs, nfo_path).await;
+                    break;
                 }
             }
+        }
 
-            let cache_hit = cached_map.get(&file_name).filter(|e| {
-                e.size == video.meta.size
-                    && e.mtime_ms == video.meta.mtime_ms
-                    && (!options.probe_headers || e.probe.is_some())
-            });
+        let dir_movie_nfo_ref = &dir_movie_nfo;
+        let dir_tvshow_nfo_ref = &dir_tvshow_nfo;
+        let nfo_files_ref = &nfo_files;
+        let subtitles_ref = &subtitles;
+        let image_files_ref = &image_files;
+        let poster_ref = &poster;
+        let backdrop_ref = &backdrop;
+        let cached_map_ref = &cached_map;
 
-            let (parsed, item_nfo, series_nfo, probe) = if let Some(hit) = cache_hit {
-                (
-                    hit.parsed.clone(),
-                    hit.nfo.clone(),
-                    hit.series_nfo.clone(),
-                    hit.probe.clone(),
-                )
-            } else {
-                shard_dirty = true;
-                if options.read_nfo && !dir_nfo_loaded {
-                    dir_nfo_loaded = true;
-                    for nfo_path in &nfo_files {
-                        let lower = nfo_path
-                            .file_name()
-                            .unwrap_or_default()
-                            .to_ascii_lowercase();
-                        if lower == "movie.nfo" {
-                            dir_movie_nfo = read_nfo_file(vfs, nfo_path).await;
+        let processed_dir: Vec<(ShardEntry, ScannedVideo, bool)> =
+            stream::iter(eligible_videos.into_iter().map(
+                |(video, file_name, fresh_parsed)| async move {
+                    let v_stem = stem_of(&file_name);
+                    let v_stem_lower = v_stem.to_ascii_lowercase();
+
+                    // 匹配外挂字幕（直接来自已列出的目录项，无额外网络 IO）
+                    let mut ext_subs = Vec::new();
+                    for (idx, sub_path) in subtitles_ref.iter().enumerate() {
+                        let sub_name = sub_path.file_name().unwrap_or_default();
+                        let sub_lower = sub_name.to_ascii_lowercase();
+                        if sub_lower.starts_with(&v_stem_lower) {
+                            let format = ext_lower(sub_name).unwrap_or_else(|| "srt".to_string());
+                            let lang = detect_subtitle_language(sub_name, v_stem);
+                            ext_subs.push(MediaStreamInfo {
+                                index: -((idx as i32) + 1),
+                                kind: StreamKind::Subtitle,
+                                codec: format,
+                                language: lang,
+                                title: Some(sub_name.to_string()),
+                                width: None,
+                                height: None,
+                                channels: None,
+                                is_default: false,
+                                is_forced: false,
+                                is_external: true,
+                                external_path: Some(sub_path.as_str().to_string()),
+                            });
                         }
                     }
-                }
 
-                let parsed = parse_video_filename_with_context(
-                    &file_name,
-                    parent_dir_name.as_deref(),
-                    season_hint,
-                );
-                let mut item_nfo = None;
-                if options.read_nfo {
-                    if let Some(matched_nfo) = nfo_files.iter().find(|p| {
-                        stem_of(p.file_name().unwrap_or_default()).eq_ignore_ascii_case(v_stem)
-                    }) {
-                        item_nfo = read_nfo_file(vfs, matched_nfo).await;
-                    } else if dir_movie_nfo.is_some() {
-                        item_nfo = dir_movie_nfo.clone();
-                    }
-                }
+                    let cache_hit = cached_map_ref.get(&file_name).filter(|e| {
+                        e.size == video.meta.size
+                            && e.mtime_ms == video.meta.mtime_ms
+                            && (!options.probe_headers || e.probe.is_some())
+                    });
 
-                let probe = if options.probe_headers {
-                    if ext_lower(&file_name).as_deref() == Some("iso") {
-                        let mut info = VideoProbeInfo {
-                            container: "iso".to_string(),
-                            ..Default::default()
-                        };
-                        if let Ok(head) = vfs
-                            .read_range(&video.path, 0..video.meta.size.min(64 * 1024))
-                            .await
-                        {
-                            if bdmv::detect_bluray_iso_signature(&head) {
-                                info.container = "bdmv_iso".to_string();
-                            }
-                        }
-                        Some(info)
+                    let (parsed, item_nfo, series_nfo, probe, entry_dirty) = if let Some(hit) =
+                        cache_hit
+                    {
+                        let upgraded = hit.parsed != fresh_parsed;
+                        (
+                            fresh_parsed,
+                            hit.nfo.clone(),
+                            hit.series_nfo.clone(),
+                            hit.probe.clone(),
+                            upgraded,
+                        )
                     } else {
-                        match fira_media_probe::probe_vfs(vfs, &video.path, Some(video.meta.size))
-                            .await
-                        {
-                            Ok(p) => Some(p),
-                            Err(err) => {
-                                tracing::debug!(
-                                    target: "fira_scanner",
-                                    path = %video.path.as_str(),
-                                    error = %err,
-                                    "media probe failed, continuing with filename metadata"
-                                );
-                                None
+                        let mut item_nfo = None;
+                        if options.read_nfo {
+                            if let Some(matched_nfo) = nfo_files_ref.iter().find(|p| {
+                                stem_of(p.file_name().unwrap_or_default())
+                                    .eq_ignore_ascii_case(v_stem)
+                            }) {
+                                item_nfo = read_nfo_file(vfs, matched_nfo).await;
+                            } else if dir_movie_nfo_ref.is_some() {
+                                item_nfo = dir_movie_nfo_ref.clone();
                             }
                         }
-                    }
-                } else {
-                    None
-                };
 
-                (parsed, item_nfo, dir_tvshow_nfo.clone(), probe)
-            };
+                        let probe = if options.probe_headers {
+                            if ext_lower(&file_name).as_deref() == Some("iso") {
+                                let mut info = VideoProbeInfo {
+                                    container: "iso".to_string(),
+                                    ..Default::default()
+                                };
+                                if let Ok(head) = vfs
+                                    .read_range(&video.path, 0..video.meta.size.min(64 * 1024))
+                                    .await
+                                {
+                                    if bdmv::detect_bluray_iso_signature(&head) {
+                                        info.container = "bdmv_iso".to_string();
+                                    }
+                                }
+                                Some(info)
+                            } else {
+                                match fira_media_probe::probe_vfs(
+                                    vfs,
+                                    &video.path,
+                                    Some(video.meta.size),
+                                )
+                                .await
+                                {
+                                    Ok(p) => Some(p),
+                                    Err(err) => {
+                                        tracing::debug!(
+                                            target: "fira_scanner",
+                                            path = %video.path.as_str(),
+                                            error = %err,
+                                            "media probe failed, continuing with filename metadata"
+                                        );
+                                        None
+                                    }
+                                }
+                            }
+                        } else {
+                            None
+                        };
 
-            shard_entries.push(ShardEntry {
-                name: file_name,
-                size: video.meta.size,
-                mtime_ms: video.meta.mtime_ms,
-                parsed: parsed.clone(),
-                nfo: item_nfo.clone(),
-                series_nfo: series_nfo.clone(),
-                probe: probe.clone(),
-            });
+                        (
+                            fresh_parsed,
+                            item_nfo,
+                            dir_tvshow_nfo_ref.clone(),
+                            probe,
+                            true,
+                        )
+                    };
 
-            let sidecar_episode_thumb = find_episode_sidecar_thumb(&image_files, &v_stem_lower);
+                    let shard_entry = ShardEntry {
+                        name: file_name,
+                        size: video.meta.size,
+                        mtime_ms: video.meta.mtime_ms,
+                        parsed: parsed.clone(),
+                        nfo: item_nfo.clone(),
+                        series_nfo: series_nfo.clone(),
+                        probe: probe.clone(),
+                    };
 
-            results.push(ScannedVideo {
-                path: video.path,
-                size: video.meta.size,
-                mtime_ms: video.meta.mtime_ms,
-                parsed,
-                nfo: item_nfo,
-                series_nfo,
-                probe,
-                external_subtitles: ext_subs,
-                sidecar_poster: poster.clone(),
-                sidecar_backdrop: backdrop.clone(),
-                sidecar_episode_thumb,
-            });
+                    let sidecar_episode_thumb =
+                        find_episode_sidecar_thumb(image_files_ref, &v_stem_lower);
+
+                    let scanned = ScannedVideo {
+                        path: video.path,
+                        size: video.meta.size,
+                        mtime_ms: video.meta.mtime_ms,
+                        parsed,
+                        nfo: item_nfo,
+                        series_nfo,
+                        probe,
+                        external_subtitles: ext_subs,
+                        sidecar_poster: poster_ref.clone(),
+                        sidecar_backdrop: backdrop_ref.clone(),
+                        sidecar_episode_thumb,
+                    };
+
+                    (shard_entry, scanned, entry_dirty)
+                },
+            ))
+            .buffered(probe_concurrency)
+            .collect()
+            .await;
+
+        let mut shard_entries: Vec<ShardEntry> = Vec::with_capacity(processed_dir.len());
+        let mut dir_batch: Vec<ScannedVideo> = Vec::with_capacity(processed_dir.len());
+        for (shard_entry, scanned, entry_dirty) in processed_dir {
+            if entry_dirty {
+                shard_dirty = true;
+            }
+            shard_entries.push(shard_entry);
+            dir_batch.push(scanned);
         }
 
         if shared_index_writable && shard_dirty {
@@ -747,10 +878,15 @@ pub async fn scan_directory_with_report(
                 );
             }
         }
+
+        if !dir_batch.is_empty() {
+            total_videos += dir_batch.len() as u64;
+            on_batch(dir_batch).await?;
+        }
     }
 
-    Ok(ScanDirectoryReport {
-        videos: results,
+    Ok(ScanStreamReport {
+        total_videos,
         had_dir_errors,
     })
 }
@@ -1495,6 +1631,237 @@ mod tests {
             .expect("anime ep1");
         assert_eq!(anime_ep1.parsed.title, "葬送的芙莉莲");
         assert_eq!(anime_ep1.parsed.episode, Some(1));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn shared_index_recomputes_stale_parsed_filename_without_re_reading_nfo() {
+        use async_trait::async_trait;
+        use bytes::Bytes;
+        use fira_types::SourceKind;
+        use fira_vfs::{DirEntry, FileMeta, VfsCapabilities};
+        use std::ops::Range;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        struct CountingVfs {
+            inner: LocalVfs,
+            non_index_reads: AtomicUsize,
+        }
+
+        #[async_trait]
+        impl Vfs for CountingVfs {
+            fn kind(&self) -> SourceKind {
+                SourceKind::Smb
+            }
+            fn capabilities(&self) -> VfsCapabilities {
+                self.inner.capabilities()
+            }
+            async fn list_dir(&self, dir: &VfsPath) -> Result<Vec<DirEntry>> {
+                self.inner.list_dir(dir).await
+            }
+            async fn stat(&self, path: &VfsPath) -> Result<FileMeta> {
+                self.inner.stat(path).await
+            }
+            async fn read_range(&self, path: &VfsPath, range: Range<u64>) -> Result<Bytes> {
+                if !path.as_str().starts_with(".fira/") {
+                    self.non_index_reads.fetch_add(1, Ordering::Relaxed);
+                }
+                self.inner.read_range(path, range).await
+            }
+            async fn write_atomic(&self, path: &VfsPath, data: Bytes) -> Result<()> {
+                self.inner.write_atomic(path, data).await
+            }
+            async fn create_dir_all(&self, path: &VfsPath) -> Result<()> {
+                self.inner.create_dir_all(path).await
+            }
+        }
+
+        let dir =
+            std::env::temp_dir().join(format!("fira_stale_shared_idx_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let ep_dir = dir.join("SSSS.GRIDMAN (2018)/Season 01");
+        std::fs::create_dir_all(&ep_dir).expect("mkdir");
+        let ep_file = ep_dir.join("S01E01-E03.mkv");
+        std::fs::write(&ep_file, b"gridman-ep").expect("write ep");
+        std::fs::write(
+            ep_dir.join("S01E01-E03.nfo"),
+            "<episodedetails><title>Awakening</title><season>1</season><episode>1</episode></episodedetails>",
+        )
+        .expect("write nfo");
+
+        let vfs = CountingVfs {
+            inner: LocalVfs::new(&dir).expect("vfs"),
+            non_index_reads: AtomicUsize::new(0),
+        };
+        let vfs_dir = VfsPath::parse("SSSS.GRIDMAN (2018)/Season 01").expect("vfs dir");
+        let meta = vfs
+            .stat(&vfs_dir.join("S01E01-E03.mkv"))
+            .await
+            .expect("stat");
+
+        // 模拟旧版 Fira 写入 NAS 的脏 `.fira/index` 分片（标题被误解析为 "Season 01"）
+        let stale_entry = ShardEntry {
+            name: "S01E01-E03.mkv".to_string(),
+            size: meta.size,
+            mtime_ms: meta.mtime_ms,
+            parsed: ParsedFilename {
+                title: "Season 01".to_string(),
+                kind: MediaKind::Episode,
+                year: None,
+                season: Some(1),
+                episode: Some(1),
+                resolution: None,
+                hdr: HdrFormat::Sdr,
+                video_codec: None,
+                release_group: None,
+            },
+            nfo: Some(ParsedNfo {
+                kind: Some(NfoKind::Episode),
+                title: Some("Awakening".to_string()),
+                ..Default::default()
+            }),
+            series_nfo: None,
+            probe: None,
+        };
+        shared_index::write_shard(&vfs, &vfs_dir, 0, "legacy-device", &[stale_entry])
+            .await
+            .expect("seed stale shard");
+
+        vfs.non_index_reads.store(0, Ordering::Relaxed);
+        let scanned = scan_directory(
+            &vfs,
+            &VfsPath::root(),
+            &ScanOptions {
+                probe_headers: false,
+                read_nfo: true,
+                use_shared_index: true,
+                write_shared_index: true,
+                device_id: "new-device".into(),
+            },
+        )
+        .await
+        .expect("scan");
+
+        assert_eq!(scanned.len(), 1);
+        assert_eq!(scanned[0].parsed.title, "SSSS GRIDMAN");
+        assert_eq!(scanned[0].parsed.year, Some(2018));
+        assert_eq!(
+            scanned[0].nfo.as_ref().and_then(|n| n.title.as_deref()),
+            Some("Awakening")
+        );
+        // 依然命中共享索引缓存的 NFO，不发生额外的远端 NFO 读取
+        assert_eq!(vfs.non_index_reads.load(Ordering::Relaxed), 0);
+
+        // 可写共享上的分片应已自动自愈升级
+        let (_, upgraded) = shared_index::read_shard(&vfs, &vfs_dir)
+            .await
+            .expect("read upgraded")
+            .expect("shard present");
+        assert_eq!(upgraded[0].parsed.title, "SSSS GRIDMAN");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn skips_movie_extras_clips_while_preserving_tv_extras_episodes() {
+        let dir =
+            std::env::temp_dir().join(format!("fira_movie_extras_filter_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+
+        // Movie + movie extras / bonus / deleted scenes (MUST skip bonus clips)
+        std::fs::create_dir_all(dir.join("Akira (1988)/extras")).expect("mkdir extras");
+        std::fs::create_dir_all(dir.join("Akira (1988)/Deleted Scenes")).expect("mkdir del");
+        std::fs::create_dir_all(dir.join("Akira (1988)/Bonus")).expect("mkdir bonus");
+        std::fs::write(dir.join("Akira (1988)/Akira (1988) - 4K UHD.mkv"), b"main")
+            .expect("write main");
+        std::fs::write(dir.join("Akira (1988)/extras/Akira_t01.mkv"), b"extra1")
+            .expect("write extra1");
+        std::fs::write(dir.join("Akira (1988)/extras/Akira_t02.mkv"), b"extra2")
+            .expect("write extra2");
+        std::fs::write(dir.join("Akira (1988)/Deleted Scenes/cut01.mkv"), b"del")
+            .expect("write del");
+        std::fs::write(dir.join("Akira (1988)/Bonus/making_of.mkv"), b"bonus")
+            .expect("write bonus");
+
+        // TV show Extras with actual S00E01 episode (MUST keep as season 0 episode)
+        std::fs::create_dir_all(dir.join("Ultraman (1966)/Extras")).expect("mkdir tv extras");
+        std::fs::write(
+            dir.join("Ultraman (1966)/Extras/Ultraman (1966) - S00E01.mkv"),
+            b"tv-sp",
+        )
+        .expect("write tv sp");
+
+        let vfs = LocalVfs::new(&dir).expect("vfs");
+        let scanned = scan_directory(
+            &vfs,
+            &VfsPath::root(),
+            &ScanOptions {
+                probe_headers: false,
+                use_shared_index: false,
+                ..Default::default()
+            },
+        )
+        .await
+        .expect("scan");
+
+        assert_eq!(scanned.len(), 2);
+        let movie = scanned
+            .iter()
+            .find(|v| v.parsed.kind == MediaKind::Movie)
+            .expect("main movie");
+        assert_eq!(movie.parsed.title, "Akira");
+        assert_eq!(movie.parsed.year, Some(1988));
+
+        let tv_sp = scanned
+            .iter()
+            .find(|v| v.parsed.kind == MediaKind::Episode)
+            .expect("tv special");
+        assert_eq!(tv_sp.parsed.title, "Ultraman");
+        assert_eq!(tv_sp.parsed.season, Some(0));
+        assert_eq!(tv_sp.parsed.episode, Some(1));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn streaming_scan_delivers_batches_incrementally_per_directory() {
+        let dir = std::env::temp_dir().join(format!("fira_streaming_scan_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        for name in ["Alpha (2020)", "Beta (2021)", "Gamma (2022)"] {
+            let sub = dir.join(name);
+            std::fs::create_dir_all(&sub).expect("mkdir");
+            std::fs::write(sub.join(format!("{name}.mkv")), b"video").expect("write");
+        }
+
+        let vfs = LocalVfs::new(&dir).expect("vfs");
+        let batch_sizes = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let sink = std::sync::Arc::clone(&batch_sizes);
+        let report = scan_directory_streaming(
+            &vfs,
+            &VfsPath::root(),
+            &ScanOptions {
+                probe_headers: false,
+                use_shared_index: false,
+                ..Default::default()
+            },
+            move |batch| {
+                let sink = std::sync::Arc::clone(&sink);
+                async move {
+                    if let Ok(mut g) = sink.lock() {
+                        g.push(batch.len());
+                    }
+                    Ok(())
+                }
+            },
+        )
+        .await
+        .expect("stream scan");
+
+        assert!(!report.had_dir_errors);
+        assert_eq!(report.total_videos, 3);
+        let sizes = batch_sizes.lock().expect("lock").clone();
+        assert_eq!(sizes, vec![1, 1, 1]);
 
         let _ = std::fs::remove_dir_all(&dir);
     }

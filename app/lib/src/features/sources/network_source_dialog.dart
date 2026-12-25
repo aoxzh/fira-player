@@ -190,6 +190,7 @@ class _NetworkSourceDialogState extends ConsumerState<_NetworkSourceDialog> {
     if (existing != null) {
       _kind = existing.kind;
       _scanMode = existing.scanMode;
+      _scanImmediately = existing.scanMode != 'on_demand';
       _nameCtrl = TextEditingController(text: existing.name);
       final parsed = _parseExistingAddress(
         existing.kind,
@@ -846,7 +847,7 @@ class _NetworkSourceDialogState extends ConsumerState<_NetworkSourceDialog> {
                         if (v == null) return;
                         setState(() {
                           _scanMode = v;
-                          if (v == 'on_demand') _scanImmediately = false;
+                          _scanImmediately = v != 'on_demand';
                         });
                       },
               ),

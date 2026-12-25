@@ -12,6 +12,7 @@ fira-vfs.workspace = true
 bytes.workspace = true
 ciborium.workspace = true
 fira-media-probe.workspace = true
+futures-util.workspace = true
 quick-xml.workspace = true
 regex.workspace = true
 serde.workspace = true
