@@ -1,4 +1,4 @@
-// 在线字幕检索与一键下载挂载面板（OpenSubtitles 64 位文件哈希 + 片名检索，ENR-05）。
+// 在线字幕检索与一键下载挂载面板（SubtitleCat/HanSub、迅雷、射手、OpenSubtitles 多源聚合，ENR-05）。
 // 全部配色严格使用 tokens.dart，零硬编码十六进制色值。
 
 import 'dart:async';
@@ -195,16 +195,19 @@ class _PlayerOnlineSubtitleSheetState extends State<PlayerOnlineSubtitleSheet> {
                     ? '原生核心未加载，暂无法联网检索字幕'
                     : 'Native core unavailable for online subtitle search')
               : (zh
-                    ? '未找到匹配字幕，请调整关键词或检查 OpenSubtitles API Key'
-                    : 'No subtitles found. Try another query or check OpenSubtitles API key.');
+                    ? '未找到匹配字幕，请尝试精简片名或使用英文原名搜索'
+                    : 'No matching subtitles found. Try simplifying the title or using the original title.');
         }
       });
     } catch (e) {
       if (!mounted) return;
+      final raw = '$e'.replaceFirst(RegExp(r'^Exception:\s*'), '').trim();
       setState(() {
         _searching = false;
         _isError = true;
-        _statusMessage = '$e';
+        _statusMessage = zh
+            ? '所有字幕源均检索失败，请检查网络连接后重试（$raw）'
+            : 'All subtitle providers failed. Check your network and retry ($raw)';
       });
     }
   }
@@ -297,13 +300,27 @@ class _PlayerOnlineSubtitleSheetState extends State<PlayerOnlineSubtitleSheet> {
                   ),
                   const SizedBox(width: FiraSpacing.sm),
                   Expanded(
-                    child: Text(
-                      zh
-                          ? '在线字幕检索（OpenSubtitles）'
-                          : 'Online Subtitles (OpenSubtitles)',
-                      style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                        fontWeight: FontWeight.w700,
-                      ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          zh ? '在线字幕检索' : 'Online Subtitles',
+                          style: Theme.of(context).textTheme.titleMedium
+                              ?.copyWith(fontWeight: FontWeight.w700),
+                        ),
+                        Text(
+                          zh
+                              ? 'SubtitleCat · 迅雷 · 射手 · OpenSubtitles'
+                              : 'SubtitleCat · Thunder · Shooter · OpenSubtitles',
+                          style: Theme.of(context).textTheme.bodySmall
+                              ?.copyWith(
+                                color: colors.onSurfaceVariant,
+                                fontSize: 11,
+                              ),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ],
                     ),
                   ),
                   if (widget.itemId > 0)
@@ -398,9 +415,19 @@ class _PlayerOnlineSubtitleSheetState extends State<PlayerOnlineSubtitleSheet> {
                     itemBuilder: (_, idx) {
                       final item = _results[idx];
                       final busy = _downloadingFileId == item.fileId;
+                      final providerLabel = _providerDisplayLabel(
+                        item.provider,
+                        zh: zh,
+                      );
+                      final providerColor = _providerBadgeColor(
+                        item.provider,
+                        colors,
+                      );
+                      final formatUpper = item.format.trim().isEmpty
+                          ? 'SRT'
+                          : item.format.trim().toUpperCase();
                       final metaParts = <String>[
                         item.language.toUpperCase(),
-                        item.format.toUpperCase(),
                         if (item.downloadCount > 0) '↓${item.downloadCount}',
                         if (item.rating != null && item.rating! > 0)
                           '★${item.rating!.toStringAsFixed(1)}',
@@ -424,26 +451,37 @@ class _PlayerOnlineSubtitleSheetState extends State<PlayerOnlineSubtitleSheet> {
                             overflow: TextOverflow.ellipsis,
                             style: const TextStyle(fontWeight: FontWeight.w600),
                           ),
-                          subtitle: Wrap(
-                            spacing: FiraSpacing.xs,
-                            runSpacing: FiraSpacing.xxs,
-                            crossAxisAlignment: WrapCrossAlignment.center,
-                            children: [
-                              Text(
-                                metaParts.join(' · '),
-                                style: Theme.of(context).textTheme.bodySmall,
-                              ),
-                              if (item.moviehashMatch)
+                          subtitle: Padding(
+                            padding: const EdgeInsets.only(top: 3),
+                            child: Wrap(
+                              spacing: FiraSpacing.xs,
+                              runSpacing: FiraSpacing.xxs,
+                              crossAxisAlignment: WrapCrossAlignment.center,
+                              children: [
                                 _SubtitleTagBadge(
-                                  label: zh ? '哈希精确匹配' : 'HASH MATCH',
-                                  color: colors.cinemaCyan,
+                                  label: providerLabel,
+                                  color: providerColor,
                                 ),
-                              if (item.fromTrusted)
                                 _SubtitleTagBadge(
-                                  label: zh ? '可信来源' : 'TRUSTED',
-                                  color: colors.flameGold,
+                                  label: formatUpper,
+                                  color: colors.onSurfaceVariant,
                                 ),
-                            ],
+                                Text(
+                                  metaParts.join(' · '),
+                                  style: Theme.of(context).textTheme.bodySmall,
+                                ),
+                                if (item.moviehashMatch)
+                                  _SubtitleTagBadge(
+                                    label: zh ? '哈希精确匹配' : 'HASH MATCH',
+                                    color: colors.cinemaCyan,
+                                  ),
+                                if (item.fromTrusted)
+                                  _SubtitleTagBadge(
+                                    label: zh ? '可信来源' : 'TRUSTED',
+                                    color: colors.flameGold,
+                                  ),
+                              ],
+                            ),
                           ),
                           trailing: IconButton(
                             key: Key('online_subtitle_dl_${item.fileId}'),
@@ -501,5 +539,40 @@ class _SubtitleTagBadge extends StatelessWidget {
         ),
       ),
     );
+  }
+}
+
+String _providerDisplayLabel(String provider, {required bool zh}) {
+  switch (provider.trim().toLowerCase()) {
+    case 'subtitlecat':
+      return 'SubtitleCat';
+    case 'thunder':
+      return zh ? '迅雷' : 'Thunder';
+    case 'shooter':
+      return zh ? '射手' : 'Shooter';
+    case 'opensubtitles':
+      return 'OpenSubtitles';
+    case 'assrt':
+      return 'Assrt';
+    case 'zimuku':
+      return zh ? '字幕库' : 'Zimuku';
+    default:
+      final cleaned = provider.trim();
+      return cleaned.isEmpty ? 'Online' : cleaned;
+  }
+}
+
+Color _providerBadgeColor(String provider, FiraColors colors) {
+  switch (provider.trim().toLowerCase()) {
+    case 'subtitlecat':
+      return colors.cinemaCyan;
+    case 'thunder':
+      return colors.flameGold;
+    case 'shooter':
+      return colors.accent;
+    case 'opensubtitles':
+      return colors.onSurface;
+    default:
+      return colors.onSurfaceVariant;
   }
 }

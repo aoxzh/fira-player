@@ -15,11 +15,16 @@ use crate::FiraCore;
 use bytes::Bytes;
 use fira_enrich::{
     compute_dandanplay_file_hash, compute_opensubtitles_hash, compute_translation_cache_key,
-    decode_subtitle_bytes, opensubtitles_hash_ranges, parse_danmaku_auto, AssBilingualOptions,
-    BilingualMode, DandanplayClient, DandanplayCredentials, DanmakuComment, DanmakuMatchQuery,
-    DanmakuProvider, DownloadedSubtitle, OpenSubtitlesClient, SubtitleDocument, SubtitleFormat,
-    SubtitleProvider, SubtitleSearchQuery, SubtitleSearchResult, SubtitleTranslator,
-    SubtitleTranslatorConfig, TranslationCacheKey, DANDANPLAY_HASH_WINDOW_BYTES,
+    decode_subtitle_bytes, opensubtitles_hash_ranges, parse_danmaku_auto,
+    subtitle_search::{
+        compute_shooter_hash, compute_thunder_cid, sanitize_query_text, shooter_hash_ranges,
+        thunder_cid_ranges, ShooterSubtitleClient, SubtitleCatClient, ThunderSubtitleClient,
+    },
+    AssBilingualOptions, BilingualMode, DandanplayClient, DandanplayCredentials, DanmakuComment,
+    DanmakuMatchQuery, DanmakuProvider, DownloadedSubtitle, OpenSubtitlesClient, SubtitleDocument,
+    SubtitleFormat, SubtitleProvider, SubtitleSearchHub, SubtitleSearchQuery, SubtitleSearchResult,
+    SubtitleTranslator, SubtitleTranslatorConfig, TranslationCacheKey,
+    DANDANPLAY_HASH_WINDOW_BYTES,
 };
 use fira_library::{
     IntroSegmentInput, IntroSegmentKind, IntroSegmentRecord, SOURCE_CHAPTER, SOURCE_MANUAL,
@@ -204,6 +209,28 @@ impl FiraCore {
         OpenSubtitlesClient::new(self.read_credential(CRED_OPENSUBTITLES_API_KEY))
     }
 
+    /// 装配内置多源在线字幕聚合器：
+    /// - `subtitlecat`（移植自 `aoxzh/jellyfin-plugin-hansub`，免 API Key）
+    /// - `thunder`（迅雷字幕库，CID 哈希 + 关键词双模，免 API Key）
+    /// - `shooter`（射手/SVPlayer 4 点 MD5 哈希匹配，免 API Key）
+    /// - `opensubtitles`（仅当用户配置了 OpenSubtitles API Key 时启用，避免无密钥触发 HTTP 403）
+    pub fn build_subtitle_hub(&self) -> Result<SubtitleSearchHub> {
+        let mut hub = SubtitleSearchHub::new();
+        if let Ok(subcat) = SubtitleCatClient::new() {
+            hub.register(Arc::new(subcat));
+        }
+        if let Ok(thunder) = ThunderSubtitleClient::new() {
+            hub.register(Arc::new(thunder));
+        }
+        if let Ok(shooter) = ShooterSubtitleClient::new() {
+            hub.register(Arc::new(shooter));
+        }
+        if let Ok(os) = self.build_opensubtitles_client() {
+            hub.register(Arc::new(os));
+        }
+        Ok(hub)
+    }
+
     fn build_dandanplay_client(&self) -> Result<DandanplayClient> {
         let creds = match (
             self.read_credential(CRED_DANDANPLAY_APP_ID),
@@ -215,54 +242,219 @@ impl FiraCore {
         DandanplayClient::new(creds)
     }
 
-    /// 通过 `Vfs::read_range` 仅读取头尾各 64 KiB 计算指定条目的 OpenSubtitles 64 位哈希（零整文件读取）。
-    pub async fn compute_item_opensubtitles_hash(
+    /// 通过 `Vfs::read_range` 仅读取少量头尾/采样分片计算指定条目的多提供方文件哈希
+    /// （OpenSubtitles 64 位哈希、迅雷 SHA-1 CID、射手 4 点 MD5），零整文件读取。
+    pub async fn compute_item_subtitle_hashes(
         &self,
         item_id: MediaItemId,
-    ) -> Result<Option<String>> {
+    ) -> Result<(Option<String>, Option<String>, Option<String>)> {
         let detail = self.library.get_media_detail(item_id).await?;
         let (Some(source_id), Some(rel_path)) = (detail.source_id, detail.file_path.as_deref())
         else {
-            return Ok(None);
+            return Ok((None, None, None));
         };
         let source = self.library.get_source(source_id).await?;
         if !source.config.kind.is_filesystem() {
-            return Ok(None);
+            return Ok((None, None, None));
         }
 
         let vfs = self.vfs_for_source(&source.config)?;
         let Some(vpath) = VfsPath::parse(rel_path) else {
-            return Ok(None);
+            return Ok((None, None, None));
         };
         let file_size = if detail.file_size > 0 {
             detail.file_size
         } else {
             vfs.stat(&vpath).await.map(|m| m.size).unwrap_or(0)
         };
-        let Ok(((head_off, head_len), (tail_off, tail_len))) = opensubtitles_hash_ranges(file_size)
-        else {
-            return Ok(None);
+        if file_size == 0 {
+            return Ok((None, None, None));
+        }
+
+        // 1. OpenSubtitles 64 位头尾哈希
+        let os_hash = if let Ok(((head_off, head_len), (tail_off, tail_len))) =
+            opensubtitles_hash_ranges(file_size)
+        {
+            match (
+                vfs.read_range(&vpath, head_off..(head_off + head_len))
+                    .await,
+                vfs.read_range(&vpath, tail_off..(tail_off + tail_len))
+                    .await,
+            ) {
+                (Ok(head), Ok(tail)) => compute_opensubtitles_hash(file_size, &head, &tail).ok(),
+                _ => None,
+            }
+        } else {
+            None
         };
 
-        let head = vfs
-            .read_range(&vpath, head_off..(head_off + head_len))
-            .await?;
-        let tail = vfs
-            .read_range(&vpath, tail_off..(tail_off + tail_len))
-            .await?;
-        let hash = compute_opensubtitles_hash(file_size, &head, &tail)?;
-        Ok(Some(hash))
+        // 2. 迅雷 40 位 SHA-1 CID 哈希（最多 3×20 KiB）
+        let thunder_cid = if let Ok(ranges) = thunder_cid_ranges(file_size) {
+            let mut chunks = Vec::with_capacity(ranges.len());
+            let mut ok = true;
+            for (off, len) in ranges {
+                match vfs.read_range(&vpath, off..(off + len)).await {
+                    Ok(bytes) => chunks.push(bytes),
+                    Err(_) => {
+                        ok = false;
+                        break;
+                    }
+                }
+            }
+            if ok {
+                let slices: Vec<&[u8]> = chunks.iter().map(|b| b.as_ref()).collect();
+                compute_thunder_cid(&slices).ok()
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+
+        // 3. 射手（SVPlayer）4 点 4 KiB MD5 哈希
+        let shooter_hash = if let Ok(ranges) = shooter_hash_ranges(file_size) {
+            let mut chunks = Vec::with_capacity(4);
+            let mut ok = true;
+            for (off, len) in ranges {
+                match vfs.read_range(&vpath, off..(off + len)).await {
+                    Ok(bytes) => chunks.push(bytes),
+                    Err(_) => {
+                        ok = false;
+                        break;
+                    }
+                }
+            }
+            if ok && chunks.len() == 4 {
+                let arr: [&[u8]; 4] = [
+                    chunks[0].as_ref(),
+                    chunks[1].as_ref(),
+                    chunks[2].as_ref(),
+                    chunks[3].as_ref(),
+                ];
+                Some(compute_shooter_hash(&arr))
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+
+        Ok((os_hash, thunder_cid, shooter_hash))
     }
 
-    /// 在线搜索字幕（当传入 `item_id` 时自动补全片名/季集并经 `Vfs::read_range` 计算 64 位文件哈希）。
+    /// 通过 `Vfs::read_range` 仅读取头尾各 64 KiB 计算指定条目的 OpenSubtitles 64 位哈希（零整文件读取）。
+    pub async fn compute_item_opensubtitles_hash(
+        &self,
+        item_id: MediaItemId,
+    ) -> Result<Option<String>> {
+        let (os_hash, _, _) = self.compute_item_subtitle_hashes(item_id).await?;
+        Ok(os_hash)
+    }
+
+    async fn enrich_subtitle_query_from_item(
+        &self,
+        item_id: MediaItemId,
+        query: &mut SubtitleSearchQuery,
+    ) {
+        if let Ok(detail) = self.library.get_media_detail(item_id).await {
+            // 若为剧集单集，优先查父级剧集获取标准剧名与原名（避免把单集标题如 "Pilot" 当剧名）
+            if detail.summary.kind == MediaKind::Episode {
+                if let Some(parent_id) = detail.summary.parent_id {
+                    if let Ok(parent) = self.library.get_media_detail(parent_id).await {
+                        let series_detail = if parent.summary.kind == MediaKind::Season {
+                            if let Some(grand_id) = parent.summary.parent_id {
+                                self.library
+                                    .get_media_detail(grand_id)
+                                    .await
+                                    .unwrap_or(parent)
+                            } else {
+                                parent
+                            }
+                        } else {
+                            parent
+                        };
+                        if query.title.is_none() {
+                            query.title = Some(series_detail.summary.title.clone());
+                        }
+                        if query.original_title.is_none() {
+                            query.original_title = series_detail.summary.original_title.clone();
+                        }
+                        if query.year.is_none() {
+                            query.year = series_detail.summary.year;
+                        }
+                    }
+                }
+            }
+
+            if query.title.is_none() {
+                query.title = Some(detail.summary.title.clone());
+            }
+            if query.original_title.is_none() {
+                query.original_title = detail.summary.original_title.clone();
+            }
+            if query.year.is_none() {
+                query.year = detail.summary.year;
+            }
+            if query.season.is_none() {
+                query.season = detail.summary.season_no;
+            }
+            if query.episode.is_none() {
+                query.episode = detail.summary.episode_no;
+            }
+            if query.file_size.is_none() && detail.file_size > 0 {
+                query.file_size = Some(detail.file_size);
+            }
+            if query.file_name.is_none() {
+                if let Some(rel) = detail.file_path.as_deref() {
+                    let clean = sanitize_query_text(rel);
+                    if !clean.is_empty() {
+                        query.file_name = Some(clean);
+                    }
+                }
+            }
+            extract_uid_into_subtitle_query(&detail.summary.uid.0, query);
+        }
+
+        if query.file_hash.is_none() || query.thunder_cid.is_none() || query.shooter_hash.is_none()
+        {
+            if let Ok((os_hash, thunder_cid, shooter_hash)) =
+                self.compute_item_subtitle_hashes(item_id).await
+            {
+                if query.file_hash.is_none() {
+                    query.file_hash = os_hash;
+                }
+                if query.thunder_cid.is_none() {
+                    query.thunder_cid = thunder_cid;
+                }
+                if query.shooter_hash.is_none() {
+                    query.shooter_hash = shooter_hash;
+                }
+            }
+        }
+    }
+
+    /// 在线搜索字幕（聚合 SubtitleCat / 迅雷 / 射手与可选 OpenSubtitles，单源故障自动隔离不返回 403）。
     pub async fn search_online_subtitles(
         &self,
         item_id: Option<MediaItemId>,
         query: SubtitleSearchQuery,
     ) -> Result<Vec<SubtitleSearchResult>> {
-        let client = self.build_opensubtitles_client()?;
-        self.search_online_subtitles_with_client(item_id, query, &client)
+        let hub = self.build_subtitle_hub()?;
+        self.search_online_subtitles_with_hub(item_id, query, &hub)
             .await
+    }
+
+    /// 使用指定 [`SubtitleSearchHub`] 检索在线字幕（便于代理端点与多源单测注入）。
+    pub async fn search_online_subtitles_with_hub(
+        &self,
+        item_id: Option<MediaItemId>,
+        mut query: SubtitleSearchQuery,
+        hub: &SubtitleSearchHub,
+    ) -> Result<Vec<SubtitleSearchResult>> {
+        if let Some(id) = item_id {
+            self.enrich_subtitle_query_from_item(id, &mut query).await;
+        }
+        hub.search_all_resilient(&query).await
     }
 
     /// 使用指定 [`OpenSubtitlesClient`] 检索在线字幕（便于代理端点与离线单测注入）。
@@ -273,39 +465,43 @@ impl FiraCore {
         client: &OpenSubtitlesClient,
     ) -> Result<Vec<SubtitleSearchResult>> {
         if let Some(id) = item_id {
-            if let Ok(detail) = self.library.get_media_detail(id).await {
-                if query.title.is_none() {
-                    query.title = Some(detail.summary.title.clone());
-                }
-                if query.season.is_none() {
-                    query.season = detail.summary.season_no;
-                }
-                if query.episode.is_none() {
-                    query.episode = detail.summary.episode_no;
-                }
-                if query.file_size.is_none() && detail.file_size > 0 {
-                    query.file_size = Some(detail.file_size);
-                }
-                extract_uid_into_subtitle_query(&detail.summary.uid.0, &mut query);
-            }
-            if query.file_hash.is_none() {
-                if let Ok(Some(hash)) = self.compute_item_opensubtitles_hash(id).await {
-                    query.file_hash = Some(hash);
-                }
-            }
+            self.enrich_subtitle_query_from_item(id, &mut query).await;
         }
         client.search(&query).await
     }
 
-    /// 下载指定候选字幕；当 `save_next_to_item` 为 `Some(item_id)` 时优先保存到视频同目录侧车（只读源自动回落本地字幕缓存目录）。
+    /// 下载指定候选字幕（按 `result.provider` 自动路由至 SubtitleCat / 迅雷 / 射手 / OpenSubtitles）；
+    /// 当 `save_next_to_item` 为 `Some(item_id)` 时优先保存到视频同目录侧车（只读源自动回落本地字幕缓存目录）。
     pub async fn download_online_subtitle(
         &self,
         result: &SubtitleSearchResult,
         save_next_to_item: Option<MediaItemId>,
     ) -> Result<OnlineSubtitleDownloadResult> {
-        let client = self.build_opensubtitles_client()?;
-        self.download_online_subtitle_with_client(result, save_next_to_item, &client)
+        let hub = self.build_subtitle_hub()?;
+        self.download_online_subtitle_with_hub(result, save_next_to_item, &hub)
             .await
+    }
+
+    /// 使用指定 [`SubtitleSearchHub`] 下载字幕并执行可选侧车保存。
+    pub async fn download_online_subtitle_with_hub(
+        &self,
+        result: &SubtitleSearchResult,
+        save_next_to_item: Option<MediaItemId>,
+        hub: &SubtitleSearchHub,
+    ) -> Result<OnlineSubtitleDownloadResult> {
+        let subtitle = hub.download(result).await?;
+        let saved_path = if let Some(item_id) = save_next_to_item {
+            Some(
+                self.save_subtitle_sidecar_or_cache(item_id, &result.language, &subtitle)
+                    .await?,
+            )
+        } else {
+            None
+        };
+        Ok(OnlineSubtitleDownloadResult {
+            subtitle,
+            saved_path,
+        })
     }
 
     /// 使用指定 [`OpenSubtitlesClient`] 下载字幕并执行可选侧车保存。
@@ -1408,6 +1604,189 @@ mod tests {
         assert!(Path::new(&saved).is_file());
         assert!(saved.ends_with("Arrival.2016.zh-cn.srt"));
         assert!(std::fs::read_to_string(&saved).unwrap().contains("降临"));
+
+        server.abort();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn multi_provider_hub_isolates_403_and_saves_hansub_sidecar() {
+        let dir = temp_test_dir("hansub_hub");
+        let media_dir = dir.join("media");
+        std::fs::create_dir_all(&media_dir).unwrap();
+
+        let video_bytes = vec![0x3Bu8; OPENSUBTITLES_HASH_CHUNK_SIZE * 2 + 16_384];
+        let video_path = media_dir.join("Dune.2021.2160p.WEB-DL.mkv");
+        std::fs::write(&video_path, &video_bytes).unwrap();
+
+        let core = FiraCore::open(dir.join("data"), None).await.unwrap();
+        let sid = core
+            .add_source(SourceConfig {
+                id: None,
+                kind: SourceKind::Local,
+                name: "Local".into(),
+                addresses: vec![media_dir.to_string_lossy().to_string()],
+                root_path: String::new(),
+                credential_ref: None,
+                options: BTreeMap::new(),
+                enabled: true,
+            })
+            .await
+            .unwrap();
+        core.scan_source(sid, false).await.unwrap();
+        let items = core.library().list_media(None, 10, 0).await.unwrap();
+        let item_id = items[0].id;
+
+        let (os_hash, thunder_cid, shooter_hash) =
+            core.compute_item_subtitle_hashes(item_id).await.unwrap();
+        assert_eq!(os_hash.as_deref().map(str::len), Some(16));
+        assert_eq!(thunder_cid.as_deref().map(str::len), Some(40));
+        assert_eq!(
+            shooter_hash.as_deref().map(|s| s.split(';').count()),
+            Some(4)
+        );
+
+        let base_holder = Arc::new(tokio::sync::Mutex::new(String::new()));
+        let expected_cid = thunder_cid.unwrap();
+        let app = Router::new()
+            .route(
+                "/os/subtitles",
+                get(|| async {
+                    (
+                        axum::http::StatusCode::FORBIDDEN,
+                        Json(serde_json::json!({"message": "You cannot consume this service"})),
+                    )
+                }),
+            )
+            .route(
+                "/index.php",
+                get(|| async {
+                    r#"<html><body><table class="sub-table">
+                        <tr><td><a href="subs/100/Dune.2021.html">Dune.2021</a></td></tr>
+                    </table></body></html>"#
+                }),
+            )
+            .route(
+                "/subs/100/Dune.2021.html",
+                get(|| async {
+                    r#"<html><body>
+                        <a id="download_zh-CN" href="/subs/100/Dune.2021-zh-CN.srt">Download</a>
+                    </body></html>"#
+                }),
+            )
+            .route(
+                "/subs/100/Dune.2021-zh-CN.srt",
+                get(|| async { "1\n00:00:01,000 --> 00:00:03,000\n沙丘 HanSub\n" }),
+            )
+            .route(
+                "/thunder/subtitle",
+                get({
+                    let cid_exp = expected_cid.clone();
+                    move |State(base): State<Arc<tokio::sync::Mutex<String>>>,
+                          Query(params): Query<HashMap<String, String>>| {
+                        let cid_exp = cid_exp.clone();
+                        async move {
+                            let b = base.lock().await.clone();
+                            let is_cid = params.get("cid").map(String::as_str)
+                                == Some(cid_exp.as_str());
+                            Json(serde_json::json!({
+                                "code": 0,
+                                "data": [{
+                                    "gcid": "TH1",
+                                    "url": format!("{b}/dl/dune.ass"),
+                                    "ext": "ass",
+                                    "name": "Dune.2021.chs.ass",
+                                    "simple_name": "简体[ASS]沙丘",
+                                    "languages": ["简体"],
+                                    "score": 90.0,
+                                    "fingerprintf_score": if is_cid { 100.0 } else { 0.0 }
+                                }]
+                            }))
+                        }
+                    }
+                }),
+            )
+            .route(
+                "/dl/dune.ass",
+                get(|| async {
+                    "[Script Info]\nTitle: Dune\n[Events]\nDialogue: 0,0:00:01.00,0:00:03.00,Default,,0,0,0,,迅雷哈希命中\n"
+                }),
+            )
+            .with_state(base_holder.clone());
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        *base_holder.lock().await = format!("http://{addr}");
+        let server = tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+
+        let mut hub = SubtitleSearchHub::new();
+        hub.register(Arc::new(
+            OpenSubtitlesClient::with_endpoint(
+                format!("http://{addr}/os"),
+                Some("revoked-key".into()),
+                reqwest::Client::new(),
+            )
+            .unwrap()
+            .with_min_interval(Duration::ZERO),
+        ));
+        hub.register(Arc::new(
+            SubtitleCatClient::with_endpoint(format!("http://{addr}"), reqwest::Client::new())
+                .unwrap(),
+        ));
+        hub.register(Arc::new(
+            ThunderSubtitleClient::with_endpoint(
+                format!("http://{addr}/thunder/subtitle"),
+                reqwest::Client::new(),
+            )
+            .unwrap(),
+        ));
+
+        let results = core
+            .search_online_subtitles_with_hub(
+                Some(item_id),
+                SubtitleSearchQuery::new().with_languages(["zh-cn"]),
+                &hub,
+            )
+            .await
+            .unwrap();
+        assert_eq!(results.len(), 2);
+        // Thunder CID 精确哈希命中排第一，SubtitleCat 紧随其后，OpenSubtitles 403 被隔离
+        assert_eq!(results[0].provider, "thunder");
+        assert!(results[0].moviehash_match);
+        assert_eq!(results[1].provider, "subtitlecat");
+
+        let dl_subcat = core
+            .download_online_subtitle_with_hub(&results[1], Some(item_id), &hub)
+            .await
+            .unwrap();
+        let saved = dl_subcat.saved_path.expect("saved sidecar");
+        assert!(Path::new(&saved).is_file());
+        assert!(std::fs::read_to_string(&saved)
+            .unwrap()
+            .contains("沙丘 HanSub"));
+
+        // 当全部提供方均返回 403 时，才向调用方返回明确聚合错误
+        let mut failing_hub = SubtitleSearchHub::new();
+        failing_hub.register(Arc::new(
+            OpenSubtitlesClient::with_endpoint(
+                format!("http://{addr}/os"),
+                Some("revoked-key".into()),
+                reqwest::Client::new(),
+            )
+            .unwrap()
+            .with_min_interval(Duration::ZERO),
+        ));
+        let err = core
+            .search_online_subtitles_with_hub(
+                Some(item_id),
+                SubtitleSearchQuery::new().with_languages(["zh-cn"]),
+                &failing_hub,
+            )
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains("403"));
 
         server.abort();
         let _ = std::fs::remove_dir_all(&dir);
