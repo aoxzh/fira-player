@@ -27,7 +27,8 @@ param(
     [switch]$SkipZip,
     [switch]$NoVCRuntime,
     [switch]$SkipLgplCheck,
-    [switch]$SkipBlurayRuntime
+    [switch]$SkipBlurayRuntime,
+    [switch]$SkipBdjJre
 )
 
 $ErrorActionPreference = 'Stop'
@@ -70,6 +71,27 @@ if (-not $SkipBlurayRuntime) {
         & $fetchBluray -TargetDir $InDir
         if ($LASTEXITCODE -ne 0) { throw "Failed to install LGPL Blu-ray libmpv runtime into $InDir" }
     }
+    foreach ($jar in 'bdj\libbluray-j2se-1.5.1.jar', 'bdj\libbluray-awt-j2se-1.5.1.jar') {
+        if (-not (Test-Path (Join-Path $InDir $jar))) {
+            throw "Missing required BD-J JAR in Windows release bundle: $jar"
+        }
+    }
+}
+
+if (-not $SkipBdjJre) {
+    $buildJre = Join-Path $PSScriptRoot 'build-bdj-jre.ps1'
+    if (Test-Path $buildJre) {
+        & $buildJre -TargetDir $InDir
+        if ($LASTEXITCODE -ne 0) { throw "Failed to build minimal BD-J JRE 21 into $InDir" }
+    }
+    $jvmDll = Join-Path $InDir 'bdj\jre\bin\server\jvm.dll'
+    $jreRelease = Join-Path $InDir 'bdj\jre\release'
+    if (-not (Test-Path $jvmDll) -or -not (Test-Path $jreRelease)) {
+        throw "Missing bundled BD-J JRE 21 runtime in Windows release bundle ($InDir\bdj\jre)"
+    }
+    if ((Get-Content -Raw -Path $jreRelease) -notmatch 'JAVA_VERSION="21\.') {
+        throw "Bundled BD-J JRE is not Java 21 LTS ($jreRelease)"
+    }
 }
 
 if (-not $SkipLgplCheck) {
@@ -100,7 +122,7 @@ foreach ($stale in $staging, $zip, $sha) {
 # zip 里多一层 fira-player-<版本>-windows-x64\ 目录，解压时不会把文件撒一地。
 Copy-Item -Recurse $InDir $staging
 # 构建残留（调试符号、导入库）不进包。
-Get-ChildItem $staging -Recurse -Include '*.pdb', '*.lib', '*.exp', '*.ilk' | Remove-Item -Force
+Get-ChildItem $staging -Recurse -File -Include '*.pdb', '*.lib', '*.exp', '*.ilk' | Remove-Item -Force
 
 if (-not $NoVCRuntime) {
     $sys = Join-Path $env:SystemRoot 'System32'

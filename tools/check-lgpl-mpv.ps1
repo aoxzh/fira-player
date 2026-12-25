@@ -15,7 +15,7 @@ if (-not (Test-Path $BinaryPath)) {
 $bytes = [System.IO.File]::ReadAllBytes($BinaryPath)
 $ascii = [System.Text.Encoding]::ASCII.GetString($bytes)
 
-$forbidden = @('--enable-gpl', 'libx264', 'libx265', 'libxvid', 'gpl=true')
+$forbidden = @('--enable-gpl', 'libx264', 'libx265', 'libxvid', 'libdvdnav', 'gpl=true')
 $hits = @()
 foreach ($token in $forbidden) {
     if ($ascii.Contains($token)) {
@@ -25,7 +25,7 @@ foreach ($token in $forbidden) {
 
 if ($hits.Count -gt 0) {
     Write-Error "LGPL COMPLIANCE FAILURE in $BinaryPath! Found GPL markers: $($hits -join ', ')"
-    Write-Host "Replace this binary with an LGPLv2.1+ (-Dgpl=false / --disable-gpl) build before release. See docs/LGPL_LIBMPV.md."
+    Write-Host "Replace this binary with an LGPLv2.1+ (-Dgpl=false / --disable-gpl) build before release. See THIRD_PARTY_NOTICES.md / private/LGPL_LIBMPV.md."
     exit 2
 }
 

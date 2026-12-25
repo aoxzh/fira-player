@@ -9,10 +9,19 @@ on:
     tags:
       - "v*"
   workflow_dispatch:
+    inputs:
+      macos_runner:
+        description: "macOS arm64 runner label (default macos-15 avoids macos-latest/macos-26 queue saturation)"
+        required: false
+        default: "macos-15"
+        type: choice
+        options:
+          - macos-15
+          - macos-latest
 
 concurrency:
-  group: release-${{ github.ref_type }}
-  cancel-in-progress: true
+  group: release-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref_type != 'tag' }}
 
 permissions:
   contents: read
@@ -196,11 +205,18 @@ jobs:
     name: Windows x64
     needs: [version, preflight]
     runs-on: windows-latest
+    timeout-minutes: 45
     env:
       VERSION: ${{ needs.version.outputs.version }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
+
+      - name: Set up JDK 21 (Temurin LTS for minimal BD-J jlink JRE)
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "21"
 
       - name: Install Rust toolchain (x86_64-pc-windows-msvc)
         uses: dtolnay/rust-toolchain@stable
@@ -240,9 +256,39 @@ jobs:
         shell: pwsh
         run: ./tools/fetch-bluray-runtime.ps1 -TargetDir 'app\build\windows\x64\runner\Release'
 
-      - name: Package Windows portable zip (VC++ runtime & LGPL libmpv check)
+      - name: Build minimal BD-J JRE 21 (jlink, isolated bdj/jre runtime)
+        shell: pwsh
+        run: ./tools/build-bdj-jre.ps1 -TargetDir 'app\build\windows\x64\runner\Release'
+
+      - name: Package Windows portable zip (VC++ runtime, BD-J JRE 21 & LGPL libmpv check)
         shell: pwsh
         run: ./tools/package-windows.ps1 -SkipBuild -Version "$env:VERSION"
+
+      - name: Verify Windows Blu-ray & BD-J JRE 21 bundle
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $release = (Resolve-Path 'app\build\windows\x64\runner\Release').Path
+          foreach ($rel in @(
+            'libmpv-2.dll',
+            'bdj\libbluray-j2se-1.5.1.jar',
+            'bdj\libbluray-awt-j2se-1.5.1.jar',
+            'bdj\jre\bin\server\jvm.dll',
+            'bdj\jre\release',
+            'bdj\jre\legal'
+          )) {
+            $full = Join-Path $release $rel
+            if (-not (Test-Path $full)) {
+              throw "Missing required Windows Blu-ray/BD-J runtime artifact: $rel"
+            }
+          }
+          $jreRel = Get-Content -Raw (Join-Path $release 'bdj\jre\release')
+          if ($jreRel -notmatch 'JAVA_VERSION="21\.') {
+            throw "Windows bundled BD-J JRE must be Java 21 LTS; got: $jreRel"
+          }
+          ./tools/check-lgpl-mpv.ps1 -BinaryPath (Join-Path $release 'libmpv-2.dll') -RequireBluray
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Write-Host 'Windows LGPL libmpv (libbluray) + BD-J JARs + minimal JRE 21 verified!'
 
       - name: Build Windows Inno Setup installer (.exe)
         shell: pwsh
@@ -276,18 +322,25 @@ jobs:
     name: Linux x64
     needs: [version, preflight]
     runs-on: ubuntu-22.04
+    timeout-minutes: 45
     env:
       VERSION: ${{ needs.version.outputs.version }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
 
+      - name: Set up JDK 21 (Temurin LTS for minimal BD-J jlink JRE)
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "21"
+
       - name: Install Linux desktop & libmpv build dependencies
         run: |
           export DEBIAN_FRONTEND=noninteractive
           sudo -E apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 update
           sudo -E apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 install -y --no-install-recommends \
-            build-essential clang cmake ninja-build pkg-config patchelf \
+            build-essential clang cmake ninja-build pkg-config patchelf zstd \
             libgtk-3-dev libepoxy-dev liblzma-dev libasound2-dev \
             libx11-dev libxi-dev libayatana-appindicator3-dev \
             libglib2.0-bin libgdk-pixbuf-2.0-dev desktop-file-utils appstream \
@@ -316,6 +369,17 @@ jobs:
           flutter pub get
           flutter build linux --release
 
+      - name: Prepare bundled BD-J JARs + minimal JRE 21 (Linux)
+        # Note: upstream Predidit/libmpv-linux-build compiles libmpv.so.2 with -Dlibbluray=disabled.
+        # Pre-bundling LGPL libbluray-j2se JARs + stripped Temurin 21 jlink JRE (GLIBC <= 2.17)
+        # makes BD-J zero-setup ready as soon as a user provides an LGPL libbluray-enabled
+        # libmpv.so.2 (in bluray_runtime/libmpv/ or Settings) without breaking GLIBC <= 2.35.
+        run: |
+          set -euo pipefail
+          rm -rf dist/bdj-staging
+          bash tools/fetch-bdj-jars.sh --output-dir dist/bdj-staging
+          bash tools/build-bdj-jre.sh --output-dir dist/bdj-staging/jre
+
       - name: Package Linux tar.gz and AppImage
         run: |
           set -euo pipefail
@@ -324,6 +388,7 @@ jobs:
           stage="dist/fira-player-${VERSION}-linux-x64"
           rm -rf "$stage"
           cp -a "$bundle" "$stage"
+          cp -a dist/bdj-staging "$stage/bdj"
           tar -C dist -czf "dist/fira-player-${VERSION}-linux-x64.tar.gz" "fira-player-${VERSION}-linux-x64"
 
           appdir="dist/fira-player-${VERSION}-linux-x64.AppDir"
@@ -455,7 +520,12 @@ jobs:
           rm -f "$appdir"/usr/lib/libmpv* "$appdir"/usr/lib/libav* \
                 "$appdir"/usr/lib/libsw* "$appdir"/usr/lib/libpostproc* \
                 "$appdir"/usr/lib/libx264* "$appdir"/usr/lib/libx265* \
-                "$appdir"/usr/lib/libxvid*
+                "$appdir"/usr/lib/libxvid* "$appdir"/usr/lib/libdvdnav*
+
+          # Place isolated BD-J JARs + minimal JRE 21 in usr/share/bdj/ after linuxdeploy
+          # so patchelf never modifies JRE libraries and BlurayRuntimeManager discovers
+          # <exeDir>/../share/bdj/jre cleanly.
+          cp -a dist/bdj-staging "$appdir/usr/share/bdj"
 
           # Custom AppRun: remove linuxdeploy's symlink first so redirection doesn't clobber usr/bin/fira_player.
           rm -f "$appdir/AppRun"
@@ -480,15 +550,15 @@ jobs:
           chmod +x "$tool"
           ARCH=x86_64 APPIMAGE_EXTRACT_AND_RUN=1 "$tool" "$appdir" \
             "dist/fira-player-${VERSION}-linux-x64.AppImage"
-          rm -rf "$tool" "$linuxdeploy" "$appdir" "$stage"
+          rm -rf "$tool" "$linuxdeploy" "$appdir" "$stage" dist/bdj-staging
 
-      - name: Verify Linux AppImage (GLIBC <= 2.35, LGPL libmpv.so.2 & zero GPL codec libs)
+      - name: Verify Linux AppImage (GLIBC <= 2.35, LGPL libmpv.so.2, BD-J JRE 21 & zero GPL libs)
         run: |
           set -euo pipefail
           appimage="$(realpath "dist/fira-player-${VERSION}-linux-x64.AppImage")"
           tmpdir=$(mktemp -d)
           (cd "$tmpdir" && "$appimage" --appimage-extract >/dev/null)
-          bad_glibc=$(objdump -T "$tmpdir/squashfs-root/usr/bin/fira_player" "$tmpdir"/squashfs-root/usr/bin/lib/*.so 2>/dev/null \
+          bad_glibc=$(objdump -T "$tmpdir/squashfs-root/usr/bin/fira_player" "$tmpdir"/squashfs-root/usr/bin/lib/*.so "$tmpdir/squashfs-root/usr/share/bdj/jre/lib/server/libjvm.so" 2>/dev/null \
             | grep -oE 'GLIBC_2\.[0-9]+' | sort -Vu \
             | awk -F. '$2 > 35 { print }' || true)
           if [ -n "$bad_glibc" ]; then
@@ -506,7 +576,19 @@ jobs:
             rm -rf "$tmpdir"
             exit 1
           fi
-          gpl_libs=$(find "$tmpdir/squashfs-root" -type f \( -name 'libx264*' -o -name 'libx265*' -o -name 'libxvid*' \) || true)
+          for req in \
+            usr/share/bdj/libbluray-j2se-1.5.1.jar \
+            usr/share/bdj/libbluray-awt-j2se-1.5.1.jar \
+            usr/share/bdj/jre/lib/server/libjvm.so \
+            usr/share/bdj/jre/release; do
+            test -f "$tmpdir/squashfs-root/$req" || { echo "::error::AppImage missing $req"; rm -rf "$tmpdir"; exit 1; }
+          done
+          grep -q '^JAVA_VERSION="21\.' "$tmpdir/squashfs-root/usr/share/bdj/jre/release" || {
+            echo "::error::AppImage bundled BD-J JRE is not Java 21 LTS"
+            rm -rf "$tmpdir"
+            exit 1
+          }
+          gpl_libs=$(find "$tmpdir/squashfs-root" -type f \( -name 'libx264*' -o -name 'libx265*' -o -name 'libxvid*' -o -name 'libdvdnav*' \) || true)
           if [ -n "$gpl_libs" ]; then
             echo "::error::Forbidden GPL codec libraries found inside AppImage: $gpl_libs"
             rm -rf "$tmpdir"
@@ -526,9 +608,13 @@ jobs:
           if-no-files-found: error
 
   macos:
-    name: macOS arm64
+    name: macOS arm64 (App & fira-node)
     needs: [version, preflight]
-    runs-on: macos-latest
+    # Use macos-15 by default to avoid persistent macos-latest (macos-26-arm64) queue
+    # exhaustion, and build both Fira Player and fira-node on a single macOS runner to
+    # halve runner acquisition contention.
+    runs-on: ${{ inputs.macos_runner || 'macos-15' }}
+    timeout-minutes: 45
     env:
       VERSION: ${{ needs.version.outputs.version }}
     steps:
@@ -542,6 +628,12 @@ jobs:
             echo '::error::macOS releases are Apple Silicon only; this runner is not arm64'
             exit 1
           }
+
+      - name: Set up JDK 21 (Temurin LTS arm64 for minimal BD-J jlink JRE)
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "21"
 
       - name: Install Rust toolchain (aarch64-apple-darwin)
         uses: dtolnay/rust-toolchain@stable
@@ -557,7 +649,9 @@ jobs:
       - name: Cache Cargo artifacts
         uses: Swatinem/rust-cache@v2
         with:
-          workspaces: core
+          workspaces: |
+            core
+            core/bins/fira-node
           key: release-macos-arm64
 
       - name: Build macOS release (arm64)
@@ -571,7 +665,11 @@ jobs:
           fi
           flutter build macos --release
 
-      - name: Package macOS tar.gz and dmg
+      - name: Bundle BD-J JARs + minimal JRE 21 & package macOS tar.gz and dmg
+        # Note: upstream Predidit/libmpv-darwin-build Mpv.xcframework omits libbluray.
+        # Pre-bundling LGPL libbluray-j2se JARs + arm64 Temurin 21 jlink JRE inside
+        # Contents/Resources/bdj/ readies zero-setup BD-J whenever an LGPL libbluray-enabled
+        # libmpv.dylib override is present.
         run: |
           set -euo pipefail
           mkdir -p dist/dmg
@@ -584,12 +682,42 @@ jobs:
             echo "::error::expected an arm64-only app, got: $archs"
             exit 1
           }
-          mpv_fw=$(find "$APP_PATH/Contents/Frameworks" -maxdepth 3 -iname '*mpv*' | head -n1 || true)
-          echo "bundled macOS mpv framework/binary: ${mpv_fw:-NONE}"
-          test -n "$mpv_fw" || {
-            echo "::error::macOS app bundle is missing bundled Predidit/media-kit Mpv framework"
+          mpv_bin=$(find "$APP_PATH/Contents/Frameworks" -maxdepth 4 -type f \( -name 'Mpv' -o -name 'libmpv*.dylib' \) | head -n1 || true)
+          echo "bundled macOS mpv binary: ${mpv_bin:-NONE}"
+          test -n "$mpv_bin" || {
+            echo "::error::macOS app bundle is missing bundled Predidit/media-kit Mpv framework binary"
             exit 1
           }
+          if command -v pwsh >/dev/null 2>&1; then
+            pwsh -NoProfile -File tools/check-lgpl-mpv.ps1 -BinaryPath "$mpv_bin"
+          else
+            python3 - "$mpv_bin" <<'PY'
+          import sys
+          data = open(sys.argv[1], "rb").read()
+          bad = [t for t in (b"--enable-gpl", b"libx264", b"libx265", b"libxvid", b"libdvdnav", b"gpl=true") if t in data]
+          if bad:
+              sys.exit(f"LGPL COMPLIANCE FAILURE in {sys.argv[1]}: {bad}")
+          print(f"PASS: No GPL build markers detected in {sys.argv[1]}")
+          PY
+          fi
+
+          bash tools/fetch-bdj-jars.sh --output-dir "$APP_PATH/Contents/Resources/bdj"
+          bash tools/build-bdj-jre.sh --output-dir "$APP_PATH/Contents/Resources/bdj/jre"
+          test -f "$APP_PATH/Contents/Resources/bdj/libbluray-j2se-1.5.1.jar"
+          test -f "$APP_PATH/Contents/Resources/bdj/libbluray-awt-j2se-1.5.1.jar"
+          test -f "$APP_PATH/Contents/Resources/bdj/jre/lib/server/libjvm.dylib"
+          grep -q '^JAVA_VERSION="21\.' "$APP_PATH/Contents/Resources/bdj/jre/release"
+          jvm_archs=$(lipo -archs "$APP_PATH/Contents/Resources/bdj/jre/lib/server/libjvm.dylib")
+          echo "bundled macOS BD-J JRE architecture: $jvm_archs"
+          echo "$jvm_archs" | grep -qw arm64 || {
+            echo "::error::expected arm64 libjvm.dylib, got: $jvm_archs"
+            exit 1
+          }
+
+          # Refresh ad-hoc code signature after populating Contents/Resources/bdj/
+          # so Apple Silicon AMFI validates the bundle cleanly on launch.
+          codesign --force --deep --sign - "$APP_PATH"
+
           tar -C app/build/macos/Build/Products/Release -czf "dist/fira-player-${VERSION}-macos-arm64.tar.gz" "$(basename "$APP_PATH")"
           cp -R "$APP_PATH" dist/dmg/
           ln -s /Applications dist/dmg/Applications
@@ -597,13 +725,34 @@ jobs:
             "dist/fira-player-${VERSION}-macos-arm64.dmg"
           rm -rf dist/dmg
 
-      - name: Upload macOS artifacts
+      - name: Build & package fira-node (macos-arm64)
+        run: |
+          set -euo pipefail
+          cargo build --release --manifest-path core/bins/fira-node/Cargo.toml
+          mkdir -p dist stage-node
+          cp "core/bins/fira-node/target/release/fira-node" stage-node/fira-node
+          if command -v strip >/dev/null 2>&1; then
+            strip stage-node/fira-node || true
+          fi
+          lipo -archs stage-node/fira-node | grep -qw arm64
+          cp LICENSE stage-node/LICENSE
+          tar -czf "dist/fira-node-${VERSION}-macos-arm64.tar.gz" -C stage-node fira-node LICENSE
+          rm -rf stage-node
+
+      - name: Upload macOS player artifacts
         uses: actions/upload-artifact@v7
         with:
           name: fira-player-macos-arm64
           path: |
-            dist/*macos-arm64*.tar.gz
-            dist/*macos-arm64*.dmg
+            dist/fira-player-*macos-arm64*.tar.gz
+            dist/fira-player-*macos-arm64*.dmg
+          if-no-files-found: error
+
+      - name: Upload fira-node macOS artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: fira-node-macos-arm64
+          path: dist/fira-node-*macos-arm64*.tar.gz
           if-no-files-found: error
 
   fira-node:
@@ -684,50 +833,11 @@ jobs:
             dist/*.zip
           if-no-files-found: error
 
-  fira-node-macos:
-    name: fira-node Binary (macos-arm64)
-    needs: [version, preflight]
-    runs-on: macos-latest
-    env:
-      VERSION: ${{ needs.version.outputs.version }}
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v7
-
-      - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
-
-      - name: Cache Cargo artifacts
-        uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: core/bins/fira-node
-          prefix-key: fira-node-macos-arm64
-
-      - name: Build fira-node release binary
-        run: cargo build --release --manifest-path core/bins/fira-node/Cargo.toml
-
-      - name: Package fira-node (macOS)
-        run: |
-          set -euo pipefail
-          mkdir -p dist stage
-          cp "core/bins/fira-node/target/release/fira-node" stage/fira-node
-          if command -v strip >/dev/null 2>&1; then
-            strip stage/fira-node || true
-          fi
-          cp LICENSE stage/LICENSE
-          tar -czf "dist/fira-node-${VERSION}-macos-arm64.tar.gz" -C stage fira-node LICENSE
-
-      - name: Upload fira-node macOS artifact
-        uses: actions/upload-artifact@v7
-        with:
-          name: fira-node-macos-arm64
-          path: dist/*.tar.gz
-          if-no-files-found: error
-
   docker-fira-node:
     name: Docker fira-node (ghcr amd64/arm64)
     needs: [version, preflight, fira-node]
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     permissions:
       contents: read
       packages: write
@@ -756,14 +866,14 @@ jobs:
 
       - name: Set up QEMU
         if: startsWith(github.ref, 'refs/tags/')
-        uses: docker/setup-qemu-action@v3
+        uses: docker/setup-qemu-action@v4
 
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
+        uses: docker/setup-buildx-action@v4
 
       - name: Log in to GitHub Container Registry
         if: startsWith(github.ref, 'refs/tags/')
-        uses: docker/login-action@v3
+        uses: docker/login-action@v4
         with:
           registry: ${{ env.REGISTRY }}
           username: ${{ github.actor }}
@@ -771,7 +881,7 @@ jobs:
 
       - name: Extract Docker metadata
         id: meta
-        uses: docker/metadata-action@v5
+        uses: docker/metadata-action@v6
         with:
           images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
           tags: |
@@ -780,7 +890,7 @@ jobs:
             type=raw,value=latest,enable=${{ startsWith(github.ref, 'refs/tags/') && needs.version.outputs.prerelease == 'false' }}
 
       - name: Build and push multi-arch fira-node image
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@v7
         with:
           context: docker-ctx
           file: docker/Dockerfile.release
@@ -801,9 +911,8 @@ jobs:
       - linux
       - macos
       - fira-node
-      - fira-node-macos
     # Publish as long as core/Android/Windows/Linux/fira-node succeed; do not let
-    # GitHub hosted macOS runner queue outages block Docker pushes or GitHub Releases.
+    # transient GitHub hosted macOS runner queue outages block GitHub Releases.
     if: >-
       always()
       && !cancelled()
@@ -862,12 +971,10 @@ jobs:
             required+=(
               "fira-player-${VERSION}-macos-arm64.dmg"
               "fira-player-${VERSION}-macos-arm64.tar.gz"
-            )
-          fi
-          if [ "${{ needs.fira-node-macos.result }}" = "success" ]; then
-            required+=(
               "fira-node-${VERSION}-macos-arm64.tar.gz"
             )
+          else
+            echo "::warning::macOS job concluded with '${{ needs.macos.result }}'; publishing release without macOS assets. Re-run failed jobs to backfill macOS."
           fi
           for f in "${required[@]}"; do
             test -s "$f" || { echo "::error::Missing or empty required release asset: $f"; exit 1; }

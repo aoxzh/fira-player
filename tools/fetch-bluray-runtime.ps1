@@ -77,6 +77,56 @@ function Invoke-DownloadWithRetry {
     throw "Failed to download artifact into ${OutFile}: $lastErr"
 }
 
+function Resolve-WindowsBsdtar {
+    # Explicitly prefer Windows inbox bsdtar (libarchive, supports .7z and .tar.zst)
+    # so Git Bash GNU tar (often prepended to PATH in CI for unzip) never shadows it.
+    $sysTar = Join-Path $env:SystemRoot 'System32\tar.exe'
+    if (Test-Path $sysTar) { return $sysTar }
+    $cmd = Get-Command tar -ErrorAction SilentlyContinue
+    if ($cmd) { return $cmd.Source }
+    throw 'bsdtar (tar.exe) not found on Windows'
+}
+
+function Invoke-ExtractArchive {
+    param(
+        [string]$ArchivePath,
+        [string]$DestDir,
+        [string]$MemberPath = ''
+    )
+    $tarExe = Resolve-WindowsBsdtar
+    $tarArgs = @('-xf', $ArchivePath, '-C', $DestDir)
+    if ($MemberPath) { $tarArgs += $MemberPath }
+    & $tarExe @tarArgs
+    if ($LASTEXITCODE -eq 0) { return }
+
+    if ($MemberPath) {
+        & $tarExe -xf $ArchivePath -C $DestDir
+        if ($LASTEXITCODE -eq 0) { return }
+    }
+
+    # Fallback to 7-Zip if installed (pre-installed on GitHub windows-latest runners).
+    $sevenZip = (Get-Command 7z -ErrorAction SilentlyContinue).Source
+    if (-not $sevenZip -and (Test-Path 'C:\Program Files\7-Zip\7z.exe')) {
+        $sevenZip = 'C:\Program Files\7-Zip\7z.exe'
+    }
+    if ($sevenZip) {
+        if ($ArchivePath -match '\.tar\.zst$') {
+            & $sevenZip e -y "-o$DestDir" $ArchivePath | Out-Null
+            $extractedTar = Get-ChildItem -Path $DestDir -Filter '*.tar' | Select-Object -First 1
+            if ($extractedTar) {
+                & $sevenZip x -y "-o$DestDir" $extractedTar.FullName | Out-Null
+                Remove-Item -Force $extractedTar.FullName -ErrorAction SilentlyContinue
+                if ($LASTEXITCODE -eq 0) { return }
+            }
+        } else {
+            & $sevenZip x -y "-o$DestDir" $ArchivePath | Out-Null
+            if ($LASTEXITCODE -eq 0) { return }
+        }
+    }
+
+    throw "Failed to extract $ArchivePath using $tarExe (exit $LASTEXITCODE)"
+}
+
 # 1. Fetch & extract LGPL libmpv-2.dll with libbluray + libudfread + D3D11
 $mpvArchive = Join-Path $CacheDir 'mpv-dev-lgpl-x86_64-20261224-git-af4a2cd749.7z'
 $mpvExtractDir = Join-Path $CacheDir 'mpv-lgpl-extracted'
@@ -86,11 +136,7 @@ if (-not (Test-Path $cachedDll) -or ((Get-FileHash $cachedDll -Algorithm SHA256)
     Invoke-DownloadWithRetry -Urls @($mpvUrl) -OutFile $mpvArchive -ExpectedSha256 $mpvArchiveSha256
     if (Test-Path $mpvExtractDir) { Remove-Item -Recurse -Force $mpvExtractDir }
     New-Item -ItemType Directory -Force $mpvExtractDir | Out-Null
-    & tar -xf $mpvArchive -C $mpvExtractDir libmpv-2.dll
-    if ($LASTEXITCODE -ne 0) {
-        & tar -xf $mpvArchive -C $mpvExtractDir
-        if ($LASTEXITCODE -ne 0) { throw "Failed to extract $mpvArchive (tar exit $LASTEXITCODE)" }
-    }
+    Invoke-ExtractArchive -ArchivePath $mpvArchive -DestDir $mpvExtractDir -MemberPath 'libmpv-2.dll'
     $foundDll = Get-ChildItem -Path $mpvExtractDir -Recurse -Filter 'libmpv-2.dll' | Select-Object -First 1
     if (-not $foundDll) { throw "libmpv-2.dll not found inside $mpvArchive" }
     if ($foundDll.FullName -ne $cachedDll) {
@@ -124,8 +170,7 @@ if ($needJars) {
     Invoke-DownloadWithRetry -Urls $bdjPkgUrls -OutFile $bdjArchive -ExpectedSha256 $bdjPkgSha256
     if (Test-Path $bdjExtractDir) { Remove-Item -Recurse -Force $bdjExtractDir }
     New-Item -ItemType Directory -Force $bdjExtractDir | Out-Null
-    & tar -xf $bdjArchive -C $bdjExtractDir usr/share/java
-    if ($LASTEXITCODE -ne 0) { throw "Failed to extract BD-J JARs from $bdjArchive (tar exit $LASTEXITCODE)" }
+    Invoke-ExtractArchive -ArchivePath $bdjArchive -DestDir $bdjExtractDir -MemberPath 'usr/share/java'
     $j2seSrc = Get-ChildItem -Path $bdjExtractDir -Recurse -Filter 'libbluray-j2se-*.jar' | Select-Object -First 1
     $awtSrc = Get-ChildItem -Path $bdjExtractDir -Recurse -Filter 'libbluray-awt-j2se-*.jar' | Select-Object -First 1
     if (-not $j2seSrc -or -not $awtSrc) {

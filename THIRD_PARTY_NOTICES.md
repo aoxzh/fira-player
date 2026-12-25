@@ -22,11 +22,19 @@ All Rust workspace and `fira-node` dependencies are audited via `core/deny.toml`
 
 ## Dynamic LGPL Libraries & External Tools (Video Playback & Transcoding)
 
-- **libmpv** — LGPLv2.1+ (built with `-Dgpl=false -Dlibbluray=enabled`, dynamically linked in client bundles; verified by `tools/check-lgpl-mpv.ps1`)
-- **libbluray / libudfread / libbluray-j2se** — LGPLv2.1+ (VideoLAN; native HDMV & BD-J full Blu-ray disc menu navigation and UDF ISO reading)
-- **FFmpeg** — LGPLv2.1+ (built with `--disable-gpl`, dynamically linked in client playback; invoked strictly as an external host subprocess by optional `fira-node` HLS transcoding)
+- **libmpv** — LGPLv2.1+ (built with `-Dgpl=false`, dynamically linked in client bundles; verified by `tools/check-lgpl-mpv.ps1` with zero GPL `libx264`/`libx265`/`libxvid`/`libdvdnav` markers). Windows bundles an LGPL `libmpv-2.dll` built with `-Dlibbluray=enabled` (`libbluray 1.5.2` + `libudfread 1.3.0`).
+- **libbluray / libudfread / libbluray-j2se / libbluray-awt-j2se** — LGPLv2.1+ (VideoLAN; native HDMV & BD-J full Blu-ray disc menu navigation and UDF ISO reading; JARs bundled under `bdj/`).
+- **FFmpeg** — LGPLv2.1+ (built with `--disable-gpl`, dynamically linked in client playback; invoked strictly as an external host subprocess by optional `fira-node` HLS transcoding).
 - **libplacebo** — LGPLv2.1+
 - **libass** — ISC
+
+## Isolated BD-J Java Runtime (Separate Directory)
+
+- **Eclipse Temurin / OpenJDK 21 LTS (minimal `jlink` JRE)** — GNU General Public License, version 2, with the Classpath Exception (GPLv2+CE)  
+  Desktop release bundles include a minimal `jlink`-assembled OpenJDK 21 LTS runtime (`java.base,java.desktop,java.logging,java.xml,java.datatransfer,java.naming,java.prefs`) installed inside an isolated `bdj/jre/` directory alongside its unmodified `legal/` notices. It is strictly isolated from Fira Player's MPL-2.0 binaries (never statically linked) and is dynamically loaded by LGPL `libbluray` solely for BD-J interactive Blu-ray disc menus. Java 21 LTS is pinned because Java 24+ removes `SecurityManager` (JEP 486), which `libbluray` BD-J Xlet sandboxing requires.
+
+  - **Windows x64**: Full zero-setup HDMV & BD-J out of the box (`libmpv-2.dll` with `libbluray 1.5.2` + `bdj/` JARs + `bdj/jre/`).
+  - **Linux x64 & macOS arm64**: Pre-bundled `bdj/` JARs + `bdj/jre/` (`usr/share/bdj/` in AppImage, `bdj/` in Linux tarball, `Contents/Resources/bdj/` in macOS `.app`). Upstream `Predidit/media-kit` Linux (`-Dlibbluray=disabled`) and macOS `Mpv.xcframework` builds do not currently include `libbluray`; full HDMV/BD-J activates automatically when paired with an LGPL `libbluray`-enabled `libmpv` override.
 
 ## Flutter & Shaders
 
