@@ -41,10 +41,19 @@ class NsfwHttpResponse {
   final Map<String, String> headers;
 }
 
-/// Mockable transport callback for deterministic unit & widget tests.
+/// Mockable GET transport callback for deterministic unit & widget tests.
 typedef NsfwHttpFetcher = Future<NsfwHttpResponse> Function(
   Uri uri, {
   Map<String, String> headers,
+  bool allowLan,
+});
+
+/// Mockable multi-method transport callback (GET/POST/DELETE) for tests.
+typedef NsfwHttpMethodFetcher = Future<NsfwHttpResponse> Function(
+  String method,
+  Uri uri, {
+  Map<String, String> headers,
+  Object? body,
   bool allowLan,
 });
 
@@ -252,12 +261,14 @@ abstract final class NsfwSsrfGuard {
 class NsfwHttpClient {
   NsfwHttpClient({
     this.fetcher,
+    this.methodFetcher,
     this.dio,
     this.maxBytes = kNsfwMaxResponseBytes,
     this.timeout = kNsfwHttpTimeout,
   });
 
   final NsfwHttpFetcher? fetcher;
+  final NsfwHttpMethodFetcher? methodFetcher;
   final Dio? dio;
   final int maxBytes;
   final Duration timeout;
@@ -282,7 +293,26 @@ class NsfwHttpClient {
     bool allowLan = false,
     Map<String, String> customHeaders = const {},
     NsfwSourceSecret? secret,
+  }) => request(
+    'GET',
+    rawUrl,
+    allowLan: allowLan,
+    customHeaders: customHeaders,
+    secret: secret,
+  );
+
+  /// Performs an explicit HTTP request (`GET` / `POST` / `DELETE`) with SSRF
+  /// validation, credential scoping, cross-host redirect scrubbing, and bounded
+  /// response reading.
+  Future<NsfwHttpResponse> request(
+    String method,
+    String rawUrl, {
+    Object? body,
+    bool allowLan = false,
+    Map<String, String> customHeaders = const {},
+    NsfwSourceSecret? secret,
   }) async {
+    final upperMethod = method.trim().toUpperCase();
     var currentUri = NsfwSsrfGuard.parseAndValidate(
       rawUrl,
       allowLan: allowLan,
@@ -293,6 +323,7 @@ class NsfwHttpClient {
     var activeHeaders = <String, String>{
       'User-Agent': 'FiraPlayer/1.0',
       'Accept': 'application/json, text/plain, */*',
+      if (body != null) 'Content-Type': 'application/json',
       ...customHeaders,
       ...secretHeaders,
     };
@@ -301,8 +332,10 @@ class NsfwHttpClient {
       NsfwSsrfGuard.validateUri(currentUri, allowLan: allowLan);
 
       final response = await _performSingleHop(
+        upperMethod,
         currentUri,
         headers: activeHeaders,
+        requestBody: body,
         allowLan: allowLan,
       );
 
@@ -362,6 +395,50 @@ class NsfwHttpClient {
     );
   }
 
+  /// Explicit POST JSON request with SSRF validation and failure mapping.
+  Future<dynamic> postJson(
+    String rawUrl, {
+    Object? body,
+    bool allowLan = false,
+    Map<String, String> customHeaders = const {},
+    NsfwSourceSecret? secret,
+  }) async {
+    final resp = await request(
+      'POST',
+      rawUrl,
+      body: body,
+      allowLan: allowLan,
+      customHeaders: customHeaders,
+      secret: secret,
+    );
+    if (resp.body.trim().isEmpty) return const <String, dynamic>{};
+    try {
+      return jsonDecode(resp.body);
+    } catch (e) {
+      throw NsfwSourceFailure(
+        code: NsfwSourceFailureCode.parseError,
+        message: 'Failed to parse JSON response: $e',
+        statusCode: resp.statusCode,
+        host: resp.finalUri.host,
+        cause: e,
+      );
+    }
+  }
+
+  /// Explicit DELETE request with SSRF validation and failure mapping.
+  Future<NsfwHttpResponse> delete(
+    String rawUrl, {
+    bool allowLan = false,
+    Map<String, String> customHeaders = const {},
+    NsfwSourceSecret? secret,
+  }) => request(
+    'DELETE',
+    rawUrl,
+    allowLan: allowLan,
+    customHeaders: customHeaders,
+    secret: secret,
+  );
+
   /// Convenience helper that decodes a JSON payload and classifies parse errors.
   Future<dynamic> getJson(
     String rawUrl, {
@@ -389,11 +466,28 @@ class NsfwHttpClient {
   }
 
   Future<NsfwHttpResponse> _performSingleHop(
+    String method,
     Uri uri, {
     required Map<String, String> headers,
+    Object? requestBody,
     required bool allowLan,
   }) async {
-    if (fetcher != null) {
+    if (methodFetcher != null) {
+      try {
+        return await methodFetcher!(
+          method,
+          uri,
+          headers: headers,
+          body: requestBody,
+          allowLan: allowLan,
+        );
+      } on NsfwSourceFailure {
+        rethrow;
+      } catch (e) {
+        throw classifyException(e, host: uri.host);
+      }
+    }
+    if (fetcher != null && method == 'GET') {
       try {
         return await fetcher!(uri, headers: headers, allowLan: allowLan);
       } on NsfwSourceFailure {
@@ -405,9 +499,13 @@ class NsfwHttpClient {
 
     final dio = _ensureDio();
     try {
-      final res = await dio.getUri<List<int>>(
+      final res = await dio.requestUri<List<int>>(
         uri,
+        data: requestBody != null
+            ? (requestBody is String ? requestBody : jsonEncode(requestBody))
+            : null,
         options: Options(
+          method: method,
           headers: headers,
           responseType: ResponseType.bytes,
           followRedirects: false,

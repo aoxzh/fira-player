@@ -6,14 +6,16 @@ import 'dart:async';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../bridge/fira_core_service.dart';
 import '../../l10n/generated/app_localizations.dart';
 import '../../theme/theme.dart';
 import '../../widgets/fira_mascot.dart';
+import '../player/video_player_page.dart';
 import 'nsfw_l10n.dart';
 import 'nsfw_online_store.dart';
 import 'nsfw_vault_widgets.dart';
 
-enum NsfwLibrarySection { favorites, wanted, history }
+enum NsfwLibrarySection { favorites, wanted, history, downloads }
 
 /// Interactive Actors, Tags & Studios chip cloud aggregated from active source
 /// (`/api/index` + discovered works) and isolated library entries.
@@ -155,7 +157,8 @@ class NsfwOnlineEntitiesView extends ConsumerWidget {
   }
 }
 
-/// Segmented Library surface: Favorites · Wanted (with manual release-code add) · History.
+/// Segmented Library surface: Favorites · Wanted (with manual release-code add)
+/// · History · Downloads (isolated offline NSFW video queue).
 class NsfwOnlineLibraryView extends ConsumerStatefulWidget {
   const NsfwOnlineLibraryView({
     super.key,
@@ -164,6 +167,7 @@ class NsfwOnlineLibraryView extends ConsumerStatefulWidget {
     required this.bottomPadding,
     required this.onOpenDetail,
     required this.onSearchQuery,
+    this.onPlayOffline,
   });
 
   final bool blurThumbnails;
@@ -171,6 +175,9 @@ class NsfwOnlineLibraryView extends ConsumerStatefulWidget {
   final double bottomPadding;
   final ValueChanged<NsfwVideoSummary> onOpenDetail;
   final ValueChanged<String> onSearchQuery;
+
+  /// Optional test seam for intercepting offline `VideoPlayerPage` launches.
+  final Future<void> Function(FiraPlaybackTarget target)? onPlayOffline;
 
   @override
   ConsumerState<NsfwOnlineLibraryView> createState() =>
@@ -194,11 +201,26 @@ class _NsfwOnlineLibraryViewState extends ConsumerState<NsfwOnlineLibraryView> {
     _wantedCtrl.clear();
   }
 
+  Future<void> _playOfflineTask(NsfwDownloadTask task) async {
+    final target = NsfwDownloadManager.buildOfflinePlaybackTarget(task);
+    if (widget.onPlayOffline != null) {
+      await widget.onPlayOffline!(target);
+      return;
+    }
+    if (!mounted) return;
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => VideoPlayerPage(target: target),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
     final nl = NsfwL10n.of(context);
     final entries = ref.watch(nsfwOnlineLibraryProvider);
+    final downloads = ref.watch(nsfwDownloadManagerProvider);
     final favorites = entries.where((e) => e.isFavorite).toList(growable: false);
     final wanted = entries.where((e) => e.isWanted).toList(growable: false);
     final history = entries
@@ -224,7 +246,7 @@ class _NsfwOnlineLibraryViewState extends ConsumerState<NsfwOnlineLibraryView> {
                   style: SegmentedButton.styleFrom(
                     visualDensity: VisualDensity.compact,
                     tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                    padding: const EdgeInsets.symmetric(horizontal: 6),
+                    padding: const EdgeInsets.symmetric(horizontal: 4),
                   ),
                   segments: [
                     ButtonSegment(
@@ -250,6 +272,15 @@ class _NsfwOnlineLibraryViewState extends ConsumerState<NsfwOnlineLibraryView> {
                       label: Text(
                         '${nl.segHistory} (${history.length})',
                         key: const Key('nsfw_lib_seg_history'),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                    ButtonSegment(
+                      value: NsfwLibrarySection.downloads,
+                      label: Text(
+                        '${nl.segDownloads} (${downloads.length})',
+                        key: const Key('nsfw_lib_seg_downloads'),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                       ),
@@ -342,9 +373,162 @@ class _NsfwOnlineLibraryViewState extends ConsumerState<NsfwOnlineLibraryView> {
               emptyBody: l10n.nsfwOnlineEmptyHistoryBody,
               showProgress: true,
             ),
+            NsfwLibrarySection.downloads => _buildDownloadsList(
+              context,
+              downloads,
+            ),
           },
         ),
       ],
+    );
+  }
+
+  Widget _buildDownloadsList(
+    BuildContext context,
+    List<NsfwDownloadTask> downloads,
+  ) {
+    final nl = NsfwL10n.of(context);
+    final colors = context.firaColors;
+    final textTheme = Theme.of(context).textTheme;
+
+    if (downloads.isEmpty) {
+      return FiraEmptyState(
+        key: const Key('nsfw_online_downloads_empty'),
+        pose: FiraMascotPose.sleeping,
+        title: nl.downloadsEmptyTitle,
+        body: nl.downloadsEmptyBody,
+      );
+    }
+
+    return ListView.separated(
+      key: const Key('nsfw_online_downloads_list'),
+      padding: EdgeInsets.fromLTRB(
+        widget.gutter,
+        FiraSpacing.xs,
+        widget.gutter,
+        widget.bottomPadding,
+      ),
+      itemCount: downloads.length,
+      separatorBuilder: (_, _) => const SizedBox(height: FiraSpacing.sm),
+      itemBuilder: (context, index) {
+        final task = downloads[index];
+        final statusLabel = switch (task.status) {
+          NsfwDownloadStatus.queued ||
+          NsfwDownloadStatus.downloading =>
+            '${nl.statusDownloading} · ${task.percent}%',
+          NsfwDownloadStatus.paused => '${nl.statusPaused} · ${task.percent}%',
+          NsfwDownloadStatus.completed => nl.statusCompleted,
+          NsfwDownloadStatus.failed => nl.statusFailed,
+          NsfwDownloadStatus.cancelled => nl.statusCancelled,
+        };
+        final statusTone = switch (task.status) {
+          NsfwDownloadStatus.completed => FiraMetaTagTone.success,
+          NsfwDownloadStatus.failed => FiraMetaTagTone.danger,
+          _ => FiraMetaTagTone.neutral,
+        };
+        final isActive =
+            task.status == NsfwDownloadStatus.downloading ||
+            task.status == NsfwDownloadStatus.queued;
+        final canResume =
+            task.status == NsfwDownloadStatus.paused ||
+            task.status == NsfwDownloadStatus.failed ||
+            task.status == NsfwDownloadStatus.cancelled;
+
+        return FiraSurfaceCard(
+          key: Key('nsfw_download_card_${task.id}'),
+          padding: const EdgeInsets.all(FiraSpacing.sm + 2),
+          child: Row(
+            children: [
+              NsfwDiscreetPosterThumb(
+                url: task.coverUrl,
+                width: 72,
+                height: 48,
+                blurThumbnail: widget.blurThumbnails,
+                fallbackLabel: task.streamLabel,
+              ),
+              const SizedBox(width: FiraSpacing.md),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      task.title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: textTheme.bodyMedium?.copyWith(
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    const SizedBox(height: FiraSpacing.xs),
+                    Wrap(
+                      spacing: FiraSpacing.xs,
+                      runSpacing: FiraSpacing.xs,
+                      children: [
+                        FiraMetaTag(label: task.streamLabel),
+                        FiraMetaTag(label: statusLabel, tone: statusTone),
+                      ],
+                    ),
+                    if (isActive || task.status == NsfwDownloadStatus.paused) ...[
+                      const SizedBox(height: FiraSpacing.xs),
+                      LinearProgressIndicator(
+                        key: Key('nsfw_download_progress_${task.id}'),
+                        value: task.totalBytes > 0 ? task.progress : null,
+                        minHeight: 3,
+                        backgroundColor: colors.surfaceVariant,
+                        valueColor: AlwaysStoppedAnimation<Color>(colors.accent),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+              const SizedBox(width: FiraSpacing.xs),
+              if (task.status == NsfwDownloadStatus.completed)
+                FilledButton.tonalIcon(
+                  key: Key('nsfw_download_play_${task.id}'),
+                  style: FilledButton.styleFrom(
+                    minimumSize: const Size(0, FiraSizes.segmentedHeight),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: FiraSpacing.sm,
+                    ),
+                  ),
+                  onPressed: () => unawaited(_playOfflineTask(task)),
+                  icon: const Icon(Icons.play_arrow_rounded, size: 17),
+                  label: Text(nl.playOffline),
+                )
+              else if (isActive)
+                IconButton(
+                  key: Key('nsfw_download_pause_${task.id}'),
+                  tooltip: nl.pauseDownload,
+                  onPressed: () => ref
+                      .read(nsfwDownloadManagerProvider.notifier)
+                      .pauseDownload(task.id),
+                  icon: const Icon(Icons.pause_rounded, size: 19),
+                )
+              else if (canResume)
+                IconButton(
+                  key: Key('nsfw_download_resume_${task.id}'),
+                  tooltip: nl.resumeDownload,
+                  onPressed: () => ref
+                      .read(nsfwDownloadManagerProvider.notifier)
+                      .resumeDownload(task.id),
+                  icon: const Icon(Icons.play_arrow_rounded, size: 19),
+                ),
+              IconButton(
+                key: Key('nsfw_download_delete_${task.id}'),
+                tooltip: nl.delete,
+                onPressed: () => ref
+                    .read(nsfwDownloadManagerProvider.notifier)
+                    .deleteDownload(task.id),
+                icon: Icon(
+                  Icons.delete_outline_rounded,
+                  size: 18,
+                  color: colors.onSurfaceVariant,
+                ),
+              ),
+            ],
+          ),
+        );
+      },
     );
   }
 

@@ -1,10 +1,11 @@
 // Guided Peach-Mitao NSFW Sources Manager Sheet (`NsfwSourcesSheet`).
 //
-// Supports all 4 pluggable source adapters:
+// Supports all 5 pluggable source adapters:
 // 1. MacCMS v10 JSON API (`maccms_json`)
 // 2. Self-Hosted Peach Server (`peach_server`, default `allowLan: true`)
 // 3. Custom JSON Feed (`custom_json` with URL templates + dot-path `fieldMap`)
 // 4. Direct Feed (`direct_feed` — JSON playlist / M3U / RSS)
+// 5. Iwara-Compatible API (`iwara_api` — optional Account Sign-In / Bearer Token)
 //
 // Follows design/UI_DESIGN_SPEC.md:
 // - Strictly <= 2 badges per source card (adapter type + health status; no redundant ON/OFF tag).
@@ -12,7 +13,6 @@
 // - Per-source secrets saved strictly in `source_secrets.json` and NEVER exported.
 
 import 'dart:async';
-import 'dart:convert';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -22,6 +22,7 @@ import '../../theme/theme.dart';
 import '../../widgets/fira_adaptive_sheet.dart';
 import 'nsfw_l10n.dart';
 import 'nsfw_online_store.dart';
+import 'nsfw_source_editor_dialog.dart';
 
 /// Opens the Peach-Mitao NSFW Sources Manager inside a `FiraAdaptiveSheet`.
 Future<void> showNsfwSourcesSheet(BuildContext context) {
@@ -56,13 +57,14 @@ class _NsfwSourcesSheetState extends ConsumerState<NsfwSourcesSheet> {
     final secret = existing != null
         ? ref.read(nsfwOnlineSecretsProvider)[existing.id]
         : null;
-    final res = await showFiraAdaptiveDialog<(NsfwSourceConfig, NsfwSourceSecret?)>(
-      context: context,
-      builder: (_) => _SourceEditorDialog(
-        existing: existing,
-        existingSecret: secret,
-      ),
-    );
+    final res =
+        await showFiraAdaptiveDialog<(NsfwSourceConfig, NsfwSourceSecret?)>(
+          context: context,
+          builder: (_) => NsfwSourceEditorDialog(
+            existing: existing,
+            existingSecret: secret,
+          ),
+        );
     if (res == null || !mounted) return;
     try {
       await ref
@@ -76,7 +78,7 @@ class _NsfwSourcesSheetState extends ConsumerState<NsfwSourcesSheet> {
   Future<void> _openJsonImport({String initialText = ''}) async {
     final imported = await showFiraAdaptiveDialog<int>(
       context: context,
-      builder: (_) => _JsonImportDialog(initialText: initialText),
+      builder: (_) => NsfwSourceJsonImportDialog(initialText: initialText),
     );
     if (imported != null && imported > 0 && mounted) {
       _snack(NsfwL10n.of(context).sourcesImported(imported));
@@ -332,7 +334,7 @@ class _SourceItemCard extends StatelessWidget {
     final colors = context.firaColors;
     final textTheme = Theme.of(context).textTheme;
 
-    // Max 2 badges per card: adapter type + optional health status (no ON/OFF badge next to Switch!)
+    // Max 2 badges per card: adapter type + health status (no ON/OFF badge next to Switch!)
     final healthTone = switch (source.lastStatus) {
       'ok' => FiraMetaTagTone.success,
       'error' => FiraMetaTagTone.danger,
@@ -491,419 +493,6 @@ class _SourceItemCard extends StatelessWidget {
           ),
         ],
       ),
-    );
-  }
-}
-
-class _SourceEditorDialog extends StatefulWidget {
-  const _SourceEditorDialog({this.existing, this.existingSecret});
-
-  final NsfwSourceConfig? existing;
-  final NsfwSourceSecret? existingSecret;
-
-  @override
-  State<_SourceEditorDialog> createState() => _SourceEditorDialogState();
-}
-
-class _SourceEditorDialogState extends State<_SourceEditorDialog> {
-  late final TextEditingController _nameCtrl;
-  late final TextEditingController _baseUrlCtrl;
-  late final TextEditingController _tokenCtrl;
-  late final TextEditingController _cookieCtrl;
-  late final TextEditingController _listUrlCtrl;
-  late final TextEditingController _searchUrlCtrl;
-  late final TextEditingController _detailUrlCtrl;
-  late final TextEditingController _fieldMapCtrl;
-  late NsfwSourceAdapterType _adapterType;
-  late bool _allowLan;
-  String? _error;
-
-  @override
-  void initState() {
-    super.initState();
-    final ex = widget.existing;
-    final sec = widget.existingSecret;
-    _adapterType = ex?.adapterType ?? NsfwSourceAdapterType.maccmsJson;
-    _allowLan =
-        ex?.allowLan ?? (_adapterType == NsfwSourceAdapterType.peachServer);
-    _nameCtrl = TextEditingController(text: ex?.name ?? '');
-    _baseUrlCtrl = TextEditingController(text: ex?.baseUrl ?? '');
-    _tokenCtrl = TextEditingController(text: sec?.token ?? '');
-    _cookieCtrl = TextEditingController(text: sec?.cookie ?? '');
-    _listUrlCtrl = TextEditingController(text: ex?.listUrl ?? '');
-    _searchUrlCtrl = TextEditingController(text: ex?.searchUrl ?? '');
-    _detailUrlCtrl = TextEditingController(text: ex?.detailUrl ?? '');
-    _fieldMapCtrl = TextEditingController(
-      text: ex != null && ex.fieldMap.isNotEmpty
-          ? const JsonEncoder.withIndent('  ').convert(ex.fieldMap)
-          : '',
-    );
-  }
-
-  @override
-  void dispose() {
-    _nameCtrl.dispose();
-    _baseUrlCtrl.dispose();
-    _tokenCtrl.dispose();
-    _cookieCtrl.dispose();
-    _listUrlCtrl.dispose();
-    _searchUrlCtrl.dispose();
-    _detailUrlCtrl.dispose();
-    _fieldMapCtrl.dispose();
-    super.dispose();
-  }
-
-  void _submit() {
-    final name = _nameCtrl.text.trim();
-    final baseUrl = _baseUrlCtrl.text.trim();
-    if (name.isEmpty || baseUrl.isEmpty) {
-      setState(() => _error = 'Name and Base URL are required.');
-      return;
-    }
-    try {
-      NsfwSsrfGuard.parseAndValidate(baseUrl, allowLan: _allowLan);
-    } on NsfwSourceFailure catch (f) {
-      setState(() => _error = f.message);
-      return;
-    }
-
-    final fieldMap = <String, String>{};
-    final rawMap = _fieldMapCtrl.text.trim();
-    if (rawMap.isNotEmpty) {
-      try {
-        final decoded = jsonDecode(rawMap);
-        if (decoded is! Map) {
-          setState(() => _error = 'Field map must be a JSON object.');
-          return;
-        }
-        for (final e in decoded.entries) {
-          fieldMap[e.key.toString()] = e.value.toString();
-        }
-      } catch (e) {
-        setState(() => _error = 'Invalid fieldMap JSON: $e');
-        return;
-      }
-    }
-
-    final id = widget.existing?.id ?? NsfwSourceConfig.generateSourceId(name);
-    final cfg = NsfwSourceConfig(
-      id: id,
-      name: name,
-      adapterType: _adapterType,
-      baseUrl: baseUrl,
-      enabled: widget.existing?.enabled ?? true,
-      allowLan: _allowLan,
-      listUrl: _listUrlCtrl.text.trim().isEmpty
-          ? null
-          : _listUrlCtrl.text.trim(),
-      searchUrl: _searchUrlCtrl.text.trim().isEmpty
-          ? null
-          : _searchUrlCtrl.text.trim(),
-      detailUrl: _detailUrlCtrl.text.trim().isEmpty
-          ? null
-          : _detailUrlCtrl.text.trim(),
-      fieldMap: fieldMap,
-    );
-
-    final token = _tokenCtrl.text.trim();
-    final cookie = _cookieCtrl.text.trim();
-    final secret = NsfwSourceSecret(
-      sourceId: id,
-      token: token.isEmpty ? null : token,
-      cookie: cookie.isEmpty ? null : cookie,
-    );
-    Navigator.of(context).pop((cfg, secret));
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final nl = NsfwL10n.of(context);
-    final colors = context.firaColors;
-
-    return FiraAdaptiveDialog(
-      title: Text(widget.existing == null ? nl.addSource : nl.editSource),
-      maxWidth: 540,
-      content: SingleChildScrollView(
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            DropdownButtonFormField<NsfwSourceAdapterType>(
-              key: const Key('nsfw_editor_adapter_dropdown'),
-              initialValue: _adapterType,
-              decoration: InputDecoration(labelText: nl.fieldAdapterType),
-              items: [
-                for (final t in NsfwSourceAdapterType.values)
-                  DropdownMenuItem(
-                    value: t,
-                    child: Text(nl.adapterLabel(t)),
-                  ),
-              ],
-              onChanged: (next) {
-                if (next == null) return;
-                setState(() {
-                  _adapterType = next;
-                  if (widget.existing == null) {
-                    _allowLan = next == NsfwSourceAdapterType.peachServer;
-                  }
-                });
-              },
-            ),
-            const SizedBox(height: FiraSpacing.sm),
-            TextField(
-              key: const Key('nsfw_editor_name_input'),
-              controller: _nameCtrl,
-              decoration: InputDecoration(
-                labelText: nl.fieldSourceName,
-                hintText: 'My Peach Server',
-              ),
-            ),
-            const SizedBox(height: FiraSpacing.sm),
-            TextField(
-              key: const Key('nsfw_editor_url_input'),
-              controller: _baseUrlCtrl,
-              decoration: InputDecoration(
-                labelText: nl.fieldBaseUrl,
-                hintText: switch (_adapterType) {
-                  NsfwSourceAdapterType.maccmsJson =>
-                    'https://api.example.invalid/api.php/provide/vod/',
-                  NsfwSourceAdapterType.peachServer =>
-                    'http://192.168.1.50:8000',
-                  NsfwSourceAdapterType.customJson =>
-                    'https://catalog.example.invalid',
-                  NsfwSourceAdapterType.directFeed =>
-                    'https://feed.example.invalid/playlist.m3u',
-                },
-              ),
-            ),
-            const SizedBox(height: FiraSpacing.xs),
-            SwitchListTile.adaptive(
-              key: const Key('nsfw_editor_allow_lan_switch'),
-              contentPadding: EdgeInsets.zero,
-              title: Text(
-                nl.fieldAllowLan,
-                style: Theme.of(context).textTheme.bodySmall,
-              ),
-              value: _allowLan,
-              onChanged: (v) => setState(() => _allowLan = v),
-            ),
-            if (_adapterType == NsfwSourceAdapterType.customJson) ...[
-              const SizedBox(height: FiraSpacing.xs),
-              TextField(
-                key: const Key('nsfw_editor_list_url_input'),
-                controller: _listUrlCtrl,
-                decoration: InputDecoration(
-                  labelText: nl.fieldListUrl,
-                  hintText: '/api/list?page={page}&cat={category}',
-                ),
-              ),
-              const SizedBox(height: FiraSpacing.sm),
-              TextField(
-                key: const Key('nsfw_editor_search_url_input'),
-                controller: _searchUrlCtrl,
-                decoration: InputDecoration(
-                  labelText: nl.fieldSearchUrl,
-                  hintText: '/api/search?q={query}&page={page}',
-                ),
-              ),
-              const SizedBox(height: FiraSpacing.sm),
-              TextField(
-                key: const Key('nsfw_editor_detail_url_input'),
-                controller: _detailUrlCtrl,
-                decoration: InputDecoration(
-                  labelText: nl.fieldDetailUrl,
-                  hintText: '/api/work/{id}',
-                ),
-              ),
-              const SizedBox(height: FiraSpacing.sm),
-              TextField(
-                key: const Key('nsfw_editor_fieldmap_input'),
-                controller: _fieldMapCtrl,
-                maxLines: 3,
-                decoration: InputDecoration(
-                  labelText: nl.fieldMapJson,
-                  hintText: '{"items":"data.list","title":"name","streamUrl":"play.url"}',
-                ),
-              ),
-            ],
-            const SizedBox(height: FiraSpacing.sm),
-            TextField(
-              key: const Key('nsfw_editor_token_input'),
-              controller: _tokenCtrl,
-              obscureText: true,
-              decoration: InputDecoration(labelText: nl.fieldToken),
-            ),
-            const SizedBox(height: FiraSpacing.sm),
-            TextField(
-              key: const Key('nsfw_editor_cookie_input'),
-              controller: _cookieCtrl,
-              obscureText: true,
-              decoration: InputDecoration(labelText: nl.fieldCookie),
-            ),
-            if (_error != null) ...[
-              const SizedBox(height: FiraSpacing.sm),
-              Text(
-                _error!,
-                key: const Key('nsfw_editor_error_text'),
-                style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                  color: colors.danger,
-                ),
-              ),
-            ],
-          ],
-        ),
-      ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.of(context).pop(),
-          child: Text(nl.cancel),
-        ),
-        FilledButton(
-          key: const Key('nsfw_editor_save_btn'),
-          onPressed: _submit,
-          child: Text(nl.save),
-        ),
-      ],
-    );
-  }
-}
-
-class _JsonImportDialog extends ConsumerStatefulWidget {
-  const _JsonImportDialog({this.initialText = ''});
-
-  final String initialText;
-
-  @override
-  ConsumerState<_JsonImportDialog> createState() => _JsonImportDialogState();
-}
-
-class _JsonImportDialogState extends ConsumerState<_JsonImportDialog> {
-  late final TextEditingController _ctrl;
-  List<NsfwSourceConfig> _preview = const [];
-  String? _error;
-
-  @override
-  void initState() {
-    super.initState();
-    _ctrl = TextEditingController(text: widget.initialText);
-    _reparse(widget.initialText);
-  }
-
-  @override
-  void dispose() {
-    _ctrl.dispose();
-    super.dispose();
-  }
-
-  void _reparse(String raw) {
-    if (raw.trim().isEmpty) {
-      setState(() {
-        _preview = const [];
-        _error = null;
-      });
-      return;
-    }
-    try {
-      final parsed = parseNsfwSourcesJson(raw);
-      setState(() {
-        _preview = parsed;
-        _error = null;
-      });
-    } catch (e) {
-      setState(() {
-        _preview = const [];
-        _error = '$e';
-      });
-    }
-  }
-
-  Future<void> _confirm() async {
-    final count = await ref
-        .read(nsfwOnlineSourcesProvider.notifier)
-        .importFromJsonString(_ctrl.text);
-    if (mounted) Navigator.of(context).pop(count);
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final nl = NsfwL10n.of(context);
-    final colors = context.firaColors;
-    final textTheme = Theme.of(context).textTheme;
-
-    return FiraAdaptiveDialog(
-      title: Text(nl.importJson),
-      maxWidth: 540,
-      content: SingleChildScrollView(
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            TextField(
-              key: const Key('nsfw_source_json_input'),
-              controller: _ctrl,
-              maxLines: 6,
-              onChanged: _reparse,
-              decoration: const InputDecoration(
-                hintText:
-                    '{"name":"My Source","adapterType":"maccms_json","baseUrl":"https://api.example.invalid/provide/vod/"}',
-              ),
-            ),
-            const SizedBox(height: FiraSpacing.sm),
-            if (_preview.isNotEmpty)
-              FiraSurfaceCard(
-                key: const Key('nsfw_source_json_valid_preview'),
-                padding: const EdgeInsets.all(FiraSpacing.sm),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    for (final s in _preview.take(4))
-                      Padding(
-                        padding: const EdgeInsets.symmetric(vertical: 2),
-                        child: Row(
-                          children: [
-                            Icon(
-                              Icons.check_circle_outline_rounded,
-                              size: 16,
-                              color: colors.success,
-                            ),
-                            const SizedBox(width: FiraSpacing.xs),
-                            Expanded(
-                              child: Text(
-                                '${s.name} · ${nl.adapterLabel(s.adapterType)}',
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: textTheme.bodySmall,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                  ],
-                ),
-              )
-            else if (_error != null)
-              FiraSurfaceCard(
-                key: const Key('nsfw_source_json_error_preview'),
-                padding: const EdgeInsets.all(FiraSpacing.sm),
-                child: Text(
-                  '${nl.invalidJsonPreview}\n$_error',
-                  style: textTheme.bodySmall?.copyWith(color: colors.danger),
-                ),
-              ),
-          ],
-        ),
-      ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.of(context).pop(),
-          child: Text(nl.cancel),
-        ),
-        FilledButton(
-          key: const Key('nsfw_source_json_confirm_btn'),
-          onPressed: _preview.isNotEmpty ? () => unawaited(_confirm()) : null,
-          child: Text(nl.importJson),
-        ),
-      ],
     );
   }
 }

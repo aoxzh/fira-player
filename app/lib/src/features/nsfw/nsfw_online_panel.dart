@@ -55,6 +55,7 @@ class _NsfwOnlinePanelState extends ConsumerState<NsfwOnlinePanel> {
 
   // Discover state
   String? _selectedCategoryId;
+  NsfwIwaraSort _iwaraSort = NsfwIwaraSort.date;
   List<NsfwCategory> _categories = const [];
   List<NsfwVideoSummary> _discoverItems = const [];
   int _discoverPage = 1;
@@ -118,6 +119,7 @@ class _NsfwOnlinePanelState extends ConsumerState<NsfwOnlinePanel> {
     setState(() {
       _activeSourceId = target.id;
       _selectedCategoryId = null;
+      _iwaraSort = NsfwIwaraSort.date;
       _categories = const [];
       _discoverItems = const [];
       _discoverPage = 1;
@@ -155,12 +157,20 @@ class _NsfwOnlinePanelState extends ConsumerState<NsfwOnlinePanel> {
           cats = await engine.fetchCategories(source, secret: secret);
         } catch (_) {}
       }
-      final res = await engine.fetchBrowsePage(
-        source,
-        categoryId: _selectedCategoryId,
-        page: nextPage,
-        secret: secret,
-      );
+      final res = source.adapterType == NsfwSourceAdapterType.iwaraApi
+          ? await engine.iwaraAdapter.fetchBrowsePage(
+              source,
+              categoryId: _selectedCategoryId,
+              page: nextPage,
+              sort: _iwaraSort,
+              secret: secret,
+            )
+          : await engine.fetchBrowsePage(
+              source,
+              categoryId: _selectedCategoryId,
+              page: nextPage,
+              secret: secret,
+            );
       if (!mounted || gen != _discoverGeneration) return;
       setState(() {
         _categories = cats.isNotEmpty ? cats : res.categories;
@@ -493,6 +503,41 @@ class _NsfwOnlinePanelState extends ConsumerState<NsfwOnlinePanel> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        if (activeSource.adapterType == NsfwSourceAdapterType.iwaraApi)
+          Padding(
+            padding: EdgeInsets.fromLTRB(
+              widget.gutter,
+              0,
+              widget.gutter,
+              FiraSpacing.sm,
+            ),
+            child: SingleChildScrollView(
+              key: const Key('nsfw_iwara_sort_bar'),
+              scrollDirection: Axis.horizontal,
+              child: Row(
+                children: [
+                  for (var i = 0; i < NsfwIwaraSort.values.length; i++) ...[
+                    if (i > 0) const SizedBox(width: FiraSpacing.xs),
+                    ChoiceChip(
+                      key: Key(
+                        'nsfw_iwara_sort_${NsfwIwaraSort.values[i].wireValue}',
+                      ),
+                      visualDensity: VisualDensity.compact,
+                      materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      label: Text(nl.iwaraSortLabel(NsfwIwaraSort.values[i])),
+                      selected: _iwaraSort == NsfwIwaraSort.values[i],
+                      onSelected: (_) {
+                        final picked = NsfwIwaraSort.values[i];
+                        if (_iwaraSort == picked) return;
+                        setState(() => _iwaraSort = picked);
+                        unawaited(_loadDiscover(activeSource, reset: true));
+                      },
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ),
         if (_categories.isNotEmpty)
           Padding(
             padding: EdgeInsets.fromLTRB(

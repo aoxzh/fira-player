@@ -25,6 +25,8 @@ import '../../theme/theme.dart';
 import '../../widgets/fira_mascot.dart';
 import '../player/player_cinema_drawers.dart';
 import '../player/video_player_page.dart';
+import 'nsfw_creator_profile_page.dart';
+import 'nsfw_detail_iwara_sections.dart';
 import 'nsfw_l10n.dart';
 import 'nsfw_online_store.dart';
 import 'nsfw_online_widgets.dart';
@@ -71,6 +73,8 @@ class _NsfwOnlineDetailPageState extends ConsumerState<NsfwOnlineDetailPage> {
   NsfwSourceFailure? _failure;
   NsfwVideoDetail? _detail;
   int _selectedStreamIdx = 0;
+  bool _liked = false;
+  bool _togglingLike = false;
 
   @override
   void initState() {
@@ -98,6 +102,7 @@ class _NsfwOnlineDetailPageState extends ConsumerState<NsfwOnlineDetailPage> {
       setState(() {
         _detail = detail;
         _selectedStreamIdx = 0;
+        _liked = detail.liked;
         _loading = false;
       });
     } on NsfwSourceFailure catch (f) {
@@ -205,6 +210,91 @@ class _NsfwOnlineDetailPageState extends ConsumerState<NsfwOnlineDetailPage> {
     );
   }
 
+  Future<void> _openCreatorProfile({
+    required String username,
+    String? userId,
+    String? displayName,
+  }) async {
+    if (!mounted) return;
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => NsfwCreatorProfilePage(
+          source: widget.source,
+          username: username,
+          userId: userId,
+          displayName: displayName,
+          initialBlurThumbnails: _blurThumbnails,
+        ),
+      ),
+    );
+  }
+
+  Future<void> _promptDownload(NsfwVideoDetail detail) async {
+    if (detail.streams.isEmpty) return;
+    final picked = await showNsfwDownloadQualityDialog(
+      context,
+      streams: detail.streams,
+    );
+    if (picked == null || !mounted) return;
+    try {
+      await ref
+          .read(nsfwDownloadManagerProvider.notifier)
+          .enqueueDownload(
+            summary: detail.summary,
+            stream: picked,
+            allowLan: widget.source.allowLan,
+          );
+      if (!mounted) return;
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+        SnackBar(
+          content: Text(
+            NsfwL10n.of(context).downloadQueuedSnack(picked.displayLabel),
+          ),
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+        SnackBar(content: Text('$e')),
+      );
+    }
+  }
+
+  Future<void> _toggleIwaraLike(NsfwVideoDetail detail) async {
+    if (_togglingLike) return;
+    final secret = ref.read(nsfwOnlineSecretsProvider)[widget.source.id];
+    if (secret == null || (secret.token?.trim().isEmpty ?? true)) {
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+        SnackBar(content: Text(NsfwL10n.of(context).signInRequiredAction)),
+      );
+      return;
+    }
+    setState(() => _togglingLike = true);
+    final next = !_liked;
+    try {
+      await ref
+          .read(nsfwSourceEngineProvider)
+          .iwaraAdapter
+          .toggleLike(
+            widget.source,
+            videoId: detail.summary.itemId,
+            liked: next,
+            secret: secret,
+          );
+      if (!mounted) return;
+      setState(() {
+        _liked = next;
+        _togglingLike = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _togglingLike = false);
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+        SnackBar(content: Text('$e')),
+      );
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     ref.listen<bool>(nsfwVaultUnlockedProvider, (prev, next) {
@@ -309,6 +399,13 @@ class _NsfwOnlineDetailPageState extends ConsumerState<NsfwOnlineDetailPage> {
                             )
                           else if (detail != null) ...[
                             _buildStreamsSection(context, detail),
+                            if (widget.source.adapterType ==
+                                    NsfwSourceAdapterType.iwaraApi &&
+                                (detail.mergedCreatorUsername != null ||
+                                    detail.mergedCreatorName != null)) ...[
+                              const SizedBox(height: FiraSpacing.md),
+                              _buildCreatorBadgeRow(context, detail),
+                            ],
                             if (detail.mergedActors.isNotEmpty) ...[
                               const SizedBox(height: FiraSpacing.lg),
                               _buildEntityChipsSection(
@@ -317,6 +414,19 @@ class _NsfwOnlineDetailPageState extends ConsumerState<NsfwOnlineDetailPage> {
                                 keyPrefix: 'nsfw_detail_actor_',
                                 icon: Icons.person_outline_rounded,
                                 values: detail.mergedActors,
+                                onTapValue:
+                                    widget.source.adapterType ==
+                                            NsfwSourceAdapterType.iwaraApi &&
+                                        detail.mergedCreatorUsername != null
+                                    ? (val) => unawaited(
+                                        _openCreatorProfile(
+                                          username:
+                                              detail.mergedCreatorUsername!,
+                                          userId: detail.mergedCreatorId,
+                                          displayName: val,
+                                        ),
+                                      )
+                                    : null,
                               ),
                             ],
                             if (detail.mergedTags.isNotEmpty) ...[
@@ -349,6 +459,40 @@ class _NsfwOnlineDetailPageState extends ConsumerState<NsfwOnlineDetailPage> {
                                         height: 1.5,
                                       ),
                                 ),
+                              ),
+                            ],
+                            if (widget.source.adapterType ==
+                                NsfwSourceAdapterType.iwaraApi) ...[
+                              const SizedBox(height: FiraSpacing.lg),
+                              NsfwDetailCommentsSection(
+                                source: widget.source,
+                                videoId: detail.summary.itemId,
+                                onTapAuthor: (username, uid, display) =>
+                                    unawaited(
+                                      _openCreatorProfile(
+                                        username: username,
+                                        userId: uid,
+                                        displayName: display,
+                                      ),
+                                    ),
+                              ),
+                              const SizedBox(height: FiraSpacing.md),
+                              NsfwDetailRelatedSection(
+                                source: widget.source,
+                                videoId: detail.summary.itemId,
+                                blurThumbnails: _blurThumbnails,
+                                onOpenVideo: (related) =>
+                                    Navigator.of(context).push(
+                                      MaterialPageRoute<void>(
+                                        builder: (_) => NsfwOnlineDetailPage(
+                                          source: widget.source,
+                                          summary: related,
+                                          initialBlurThumbnails:
+                                              _blurThumbnails,
+                                          onLaunchPlayer: widget.onLaunchPlayer,
+                                        ),
+                                      ),
+                                    ),
                               ),
                             ],
                           ],
@@ -456,6 +600,29 @@ class _NsfwOnlineDetailPageState extends ConsumerState<NsfwOnlineDetailPage> {
                     : (hasResume ? nl.resume : nl.play),
               ),
             ),
+            if (detail != null && detail.streams.isNotEmpty)
+              OutlinedButton.icon(
+                key: const Key('nsfw_detail_download_btn'),
+                onPressed: () => unawaited(_promptDownload(detail)),
+                icon: const Icon(Icons.download_rounded, size: 17),
+                label: Text(nl.downloadAction),
+              ),
+            if (detail != null &&
+                widget.source.adapterType == NsfwSourceAdapterType.iwaraApi)
+              OutlinedButton.icon(
+                key: const Key('nsfw_detail_like_btn'),
+                onPressed: _togglingLike
+                    ? null
+                    : () => unawaited(_toggleIwaraLike(detail)),
+                icon: Icon(
+                  _liked
+                      ? Icons.thumb_up_rounded
+                      : Icons.thumb_up_outlined,
+                  size: 17,
+                  color: _liked ? colors.accent : null,
+                ),
+                label: Text(_liked ? nl.likedAction : nl.likeAction),
+              ),
             if (detail != null && detail.previewStreams.isNotEmpty)
               OutlinedButton.icon(
                 key: const Key('nsfw_detail_preview_btn'),
@@ -559,6 +726,29 @@ class _NsfwOnlineDetailPageState extends ConsumerState<NsfwOnlineDetailPage> {
                 icon: const Icon(Icons.play_arrow_rounded, size: 18),
                 label: Text(hasResume ? nl.resume : nl.play),
               ),
+              if (detail != null && detail.streams.isNotEmpty)
+                OutlinedButton.icon(
+                  key: const Key('nsfw_detail_download_btn'),
+                  onPressed: () => unawaited(_promptDownload(detail)),
+                  icon: const Icon(Icons.download_rounded, size: 17),
+                  label: Text(nl.downloadAction),
+                ),
+              if (detail != null &&
+                  widget.source.adapterType == NsfwSourceAdapterType.iwaraApi)
+                OutlinedButton.icon(
+                  key: const Key('nsfw_detail_like_btn'),
+                  onPressed: _togglingLike
+                      ? null
+                      : () => unawaited(_toggleIwaraLike(detail)),
+                  icon: Icon(
+                    _liked
+                        ? Icons.thumb_up_rounded
+                        : Icons.thumb_up_outlined,
+                    size: 17,
+                    color: _liked ? colors.accent : null,
+                  ),
+                  label: Text(_liked ? nl.likedAction : nl.likeAction),
+                ),
               if (detail != null && detail.previewStreams.isNotEmpty)
                 OutlinedButton.icon(
                   key: const Key('nsfw_detail_preview_btn'),
@@ -655,12 +845,41 @@ class _NsfwOnlineDetailPageState extends ConsumerState<NsfwOnlineDetailPage> {
     );
   }
 
+  Widget _buildCreatorBadgeRow(
+    BuildContext context,
+    NsfwVideoDetail detail,
+  ) {
+    final username =
+        detail.mergedCreatorUsername ?? detail.mergedCreatorName ?? '';
+    final display =
+        detail.mergedCreatorName ?? detail.mergedCreatorUsername ?? '';
+    if (username.isEmpty) return const SizedBox.shrink();
+    return Align(
+      alignment: Alignment.centerLeft,
+      child: ActionChip(
+        key: const Key('nsfw_detail_creator_chip'),
+        avatar: const Icon(Icons.account_circle_outlined, size: 18),
+        label: Text(
+          display == username ? '@$username' : '$display (@$username)',
+        ),
+        onPressed: () => unawaited(
+          _openCreatorProfile(
+            username: username,
+            userId: detail.mergedCreatorId,
+            displayName: display,
+          ),
+        ),
+      ),
+    );
+  }
+
   Widget _buildEntityChipsSection(
     BuildContext context, {
     required String title,
     required String keyPrefix,
     required IconData icon,
     required List<String> values,
+    ValueChanged<String>? onTapValue,
   }) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -677,9 +896,11 @@ class _NsfwOnlineDetailPageState extends ConsumerState<NsfwOnlineDetailPage> {
                   key: Key('$keyPrefix${values[i]}'),
                   avatar: Icon(icon, size: 15),
                   label: Text(values[i]),
-                  onPressed: () => Navigator.of(
-                    context,
-                  ).pop(NsfwDetailEntityTap(query: values[i])),
+                  onPressed: onTapValue != null
+                      ? () => onTapValue(values[i])
+                      : () => Navigator.of(
+                          context,
+                        ).pop(NsfwDetailEntityTap(query: values[i])),
                 ),
               ],
             ],

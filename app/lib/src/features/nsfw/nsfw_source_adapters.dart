@@ -13,9 +13,11 @@ import 'dart:convert';
 import 'nsfw_adapter_helpers.dart';
 import 'nsfw_feed_adapters.dart';
 import 'nsfw_http_client.dart';
+import 'nsfw_iwara_adapter.dart';
 import 'nsfw_online_models.dart';
 
 export 'nsfw_feed_adapters.dart';
+export 'nsfw_iwara_adapter.dart';
 
 /// Unified interface implemented by every NSFW source adapter.
 abstract class NsfwSourceAdapter {
@@ -748,12 +750,16 @@ class NsfwSourceEngine {
         NsfwSourceAdapterType.peachServer: PeachServerAdapter(client),
         NsfwSourceAdapterType.customJson: CustomJsonFeedAdapter(client),
         NsfwSourceAdapterType.directFeed: DirectFeedAdapter(client),
+        NsfwSourceAdapterType.iwaraApi: IwaraApiAdapter(client),
       };
 
   final NsfwHttpClient client;
   final Map<NsfwSourceAdapterType, NsfwSourceAdapter> _adapters;
 
   NsfwSourceAdapter adapterFor(NsfwSourceAdapterType type) => _adapters[type]!;
+
+  IwaraApiAdapter get iwaraAdapter =>
+      _adapters[NsfwSourceAdapterType.iwaraApi]! as IwaraApiAdapter;
 
   Future<List<NsfwCategory>> fetchCategories(
     NsfwSourceConfig config, {

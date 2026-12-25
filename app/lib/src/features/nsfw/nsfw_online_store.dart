@@ -14,10 +14,12 @@ import 'dart:io';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path_provider/path_provider.dart';
 
+import 'nsfw_download_manager.dart';
 import 'nsfw_http_client.dart';
 import 'nsfw_online_models.dart';
 import 'nsfw_source_adapters.dart';
 
+export 'nsfw_download_manager.dart';
 export 'nsfw_http_client.dart';
 export 'nsfw_online_models.dart';
 export 'nsfw_source_adapters.dart';
@@ -38,6 +40,25 @@ class NsfwOnlineLocalStore {
       );
       if (!dir.existsSync()) dir.createSync(recursive: true);
       return File('${dir.path}${Platform.pathSeparator}$name');
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Exposes a state file path under `<appSupportDir>/fira_nsfw_online/`.
+  Future<File?> stateFile(String name) => _file(name);
+
+  /// Isolated offline downloads directory strictly under
+  /// `<appSupportDir>/fira_nsfw_online/downloads/`.
+  Future<Directory?> downloadsDirectory() async {
+    if (memoryOnly) return null;
+    try {
+      final root = overrideDir ?? await getApplicationSupportDirectory();
+      final dir = Directory(
+        '${root.path}${Platform.pathSeparator}fira_nsfw_online${Platform.pathSeparator}downloads',
+      );
+      if (!dir.existsSync()) dir.createSync(recursive: true);
+      return dir;
     } catch (_) {
       return null;
     }
@@ -494,12 +515,13 @@ class NsfwOnlineLibraryNotifier extends Notifier<List<NsfwWatchEntry>> {
   }
 
   /// Clears watch history entries while keeping Favorites & Wanted intact
-  /// unless [includeFavorites] is true.
+  /// unless [includeFavorites] is true (which also wipes isolated downloads).
   Future<void> clearHistory({bool includeFavorites = false}) async {
     await _ensureHydrated();
     if (!ref.mounted) return;
     if (includeFavorites) {
       state = const [];
+      await ref.read(nsfwDownloadManagerProvider.notifier).clearAllDownloads();
     } else {
       state = state
           .where((e) => e.isFavorite || e.isWanted)

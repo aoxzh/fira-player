@@ -4,6 +4,7 @@
 
 import 'package:material_ui/material_ui.dart';
 
+import 'nsfw_iwara_adapter.dart';
 import 'nsfw_online_models.dart';
 
 enum _NsfwLang { en, zhHans, zhHant, ja }
@@ -193,6 +194,12 @@ class NsfwL10n {
       zh: '直链订阅源',
       zhHant: '直鏈訂閱源',
       ja: '直接フィード',
+    ),
+    NsfwSourceAdapterType.iwaraApi => _pick(
+      en: 'Iwara-Compatible API',
+      zh: 'Iwara 兼容 API',
+      zhHant: 'Iwara 相容 API',
+      ja: 'Iwara 互換 API',
     ),
   };
 
@@ -456,4 +463,276 @@ class NsfwL10n {
       _pick(en: 'Error', zh: '异常', zhHant: '異常', ja: 'エラー');
   String get statusIdle =>
       _pick(en: 'Ready', zh: '就绪', zhHant: '就緒', ja: '待機');
+
+  // Iwara-compatible API sort, rating & auth
+  String iwaraSortLabel(NsfwIwaraSort sort) => switch (sort) {
+    NsfwIwaraSort.date => _pick(
+      en: 'Latest',
+      zh: '最新',
+      zhHant: '最新',
+      ja: '最新',
+    ),
+    NsfwIwaraSort.trending => _pick(
+      en: 'Trending',
+      zh: '趋势',
+      zhHant: '趨勢',
+      ja: 'トレンド',
+    ),
+    NsfwIwaraSort.popularity => _pick(
+      en: 'Popular',
+      zh: '热门',
+      zhHant: '熱門',
+      ja: '人気',
+    ),
+    NsfwIwaraSort.views => _pick(
+      en: 'Views',
+      zh: '播放最多',
+      zhHant: '觀看最多',
+      ja: '再生数',
+    ),
+    NsfwIwaraSort.likes => _pick(
+      en: 'Likes',
+      zh: '点赞最多',
+      zhHant: '按讚最多',
+      ja: 'いいね数',
+    ),
+    NsfwIwaraSort.following => _pick(
+      en: 'Following',
+      zh: '关注动态',
+      zhHant: '追蹤動態',
+      ja: 'フォロー中',
+    ),
+  };
+
+  String iwaraRatingLabel(NsfwIwaraRating rating) => switch (rating) {
+    NsfwIwaraRating.all => _pick(
+      en: 'All',
+      zh: '全部',
+      zhHant: '全部',
+      ja: 'すべて',
+    ),
+    NsfwIwaraRating.ecchi => _pick(
+      en: 'Ecchi',
+      zh: 'R18',
+      zhHant: 'R18',
+      ja: 'R18',
+    ),
+    NsfwIwaraRating.general => _pick(
+      en: 'General',
+      zh: '全年龄',
+      zhHant: '全年齡',
+      ja: '一般',
+    ),
+  };
+
+  String get iwaraAccountSignIn => _pick(
+    en: 'Account Sign-In (Optional)',
+    zh: '账号登录（可选）',
+    zhHant: '帳號登入（可選）',
+    ja: 'アカウントログイン（任意）',
+  );
+  String get iwaraUsernameOrEmail => _pick(
+    en: 'Username or Email',
+    zh: '用户名或邮箱',
+    zhHant: '使用者名稱或信箱',
+    ja: 'ユーザー名またはメール',
+  );
+  String get iwaraPassword => _pick(
+    en: 'Password',
+    zh: '密码',
+    zhHant: '密碼',
+    ja: 'パスワード',
+  );
+  String get iwaraSignInBtn => _pick(
+    en: 'Sign In & Fetch Token',
+    zh: '登录并获取令牌',
+    zhHant: '登入並取得權杖',
+    ja: 'ログインしてトークン取得',
+  );
+  String get iwaraSigningIn => _pick(
+    en: 'Signing in...',
+    zh: '正在登录…',
+    zhHant: '登入中…',
+    ja: 'ログイン中…',
+  );
+  String get iwaraSignInOk => _pick(
+    en: 'Signed in. Token saved to local secrets.',
+    zh: '登录成功，令牌已存入本地隔离密钥。',
+    zhHant: '登入成功，權杖已存入本機隔離金鑰。',
+    ja: 'ログイン成功。トークンをローカル秘匿領域に保存しました。',
+  );
+  String get fieldRefreshToken => _pick(
+    en: 'Refresh Token (optional local secret)',
+    zh: 'Refresh Token（可选，仅本地保存）',
+    zhHant: 'Refresh Token（可選，僅本機保存）',
+    ja: 'リフレッシュトークン（任意・ローカル保存）',
+  );
+  String get iwaraBearerTokenField => _pick(
+    en: 'Bearer Access Token (optional local secret)',
+    zh: 'Bearer 访问令牌（可选，仅本地保存）',
+    zhHant: 'Bearer 存取權杖（可選，僅本機保存）',
+    ja: 'Bearer アクセストークン（任意・ローカル保存）',
+  );
+
+  // Creator Profile
+  String get creatorProfileTitle => _pick(
+    en: 'Creator Profile',
+    zh: '创作者主页',
+    zhHant: '創作者主頁',
+    ja: 'クリエイター',
+  );
+  String get creatorFollow => _pick(
+    en: 'Follow',
+    zh: '关注',
+    zhHant: '追蹤',
+    ja: 'フォロー',
+  );
+  String get creatorFollowing => _pick(
+    en: 'Following',
+    zh: '已关注',
+    zhHant: '已追蹤',
+    ja: 'フォロー中',
+  );
+  String creatorFollowersCount(int n) => _pick(
+    en: '$n Followers',
+    zh: '$n 关注者',
+    zhHant: '$n 追蹤者',
+    ja: 'フォロワー $n',
+  );
+  String creatorVideosCount(int n) => _pick(
+    en: '$n Videos',
+    zh: '$n 部作品',
+    zhHant: '$n 部作品',
+    ja: '動画 $n 件',
+  );
+  String get creatorVideosEmpty => _pick(
+    en: 'No videos found for this creator.',
+    zh: '该创作者暂无可展示作品。',
+    zhHant: '該創作者暫無可展示作品。',
+    ja: 'このクリエイターの動画はありません。',
+  );
+  String get signInRequiredAction => _pick(
+    en: 'Sign in or configure a Bearer token in Sources first.',
+    zh: '请先在「管理源」中登录账号或配置 Bearer 令牌。',
+    zhHant: '請先在「管理來源」中登入帳號或設定 Bearer 權杖。',
+    ja: '先にソース管理でログインまたは Bearer トークンを設定してください。',
+  );
+
+  // Detail: Download, Like, Comments, Related
+  String get downloadAction => _pick(
+    en: 'Download',
+    zh: '下载',
+    zhHant: '下載',
+    ja: 'ダウンロード',
+  );
+  String get chooseDownloadQuality => _pick(
+    en: 'Choose Download Quality',
+    zh: '选择下载清晰度',
+    zhHant: '選擇下載畫質',
+    ja: 'ダウンロード画質を選択',
+  );
+  String downloadQueuedSnack(String label) => _pick(
+    en: 'Added to NSFW Downloads ($label)',
+    zh: '已加入私密离线下载队列（$label）',
+    zhHant: '已加入私密離線下載佇列（$label）',
+    ja: 'NSFW オフラインダウンロードに追加しました（$label）',
+  );
+  String get likeAction => _pick(
+    en: 'Like',
+    zh: '点赞',
+    zhHant: '按讚',
+    ja: 'いいね',
+  );
+  String get likedAction => _pick(
+    en: 'Liked',
+    zh: '已赞',
+    zhHant: '已讚',
+    ja: 'いいね済',
+  );
+  String get commentsHeader => _pick(
+    en: 'Comments',
+    zh: '评论区',
+    zhHant: '留言區',
+    ja: 'コメント',
+  );
+  String get noCommentsYet => _pick(
+    en: 'No comments yet.',
+    zh: '暂无评论。',
+    zhHant: '暫無留言。',
+    ja: 'コメントはまだありません。',
+  );
+  String get relatedVideosHeader => _pick(
+    en: 'Related Videos',
+    zh: '相关推荐',
+    zhHant: '相關推薦',
+    ja: '関連動画',
+  );
+
+  // Offline Downloads Tab
+  String get segDownloads => _pick(
+    en: 'Downloads',
+    zh: '下载',
+    zhHant: '下載',
+    ja: '保存済',
+  );
+  String get downloadsEmptyTitle => _pick(
+    en: 'No Offline Downloads Yet',
+    zh: '暂无离线下载作品',
+    zhHant: '暫無離線下載作品',
+    ja: 'オフライン保存がありません',
+  );
+  String get downloadsEmptyBody => _pick(
+    en: 'Downloaded NSFW videos are stored privately inside the isolated vault directory and wiped automatically when vault data is cleared.',
+    zh: '已下载的视频严格保存在独立的私密目录中，支持离线直放，清空私密数据时会自动彻底删除。',
+    zhHant: '已下載的影片嚴格保存在獨立的私密目錄中，支援離線直放，清空私密資料時會自動徹底刪除。',
+    ja: '保存した動画は独立した秘密ディレクトリに隔離され、オフライン再生に対応し、データ消去時に自動削除されます。',
+  );
+  String get playOffline => _pick(
+    en: 'Play Offline',
+    zh: '离线播放',
+    zhHant: '離線播放',
+    ja: 'オフライン再生',
+  );
+  String get pauseDownload => _pick(
+    en: 'Pause',
+    zh: '暂停',
+    zhHant: '暫停',
+    ja: '一時停止',
+  );
+  String get resumeDownload => _pick(
+    en: 'Resume',
+    zh: '继续',
+    zhHant: '繼續',
+    ja: '再開',
+  );
+  String get statusDownloading => _pick(
+    en: 'Downloading',
+    zh: '下载中',
+    zhHant: '下載中',
+    ja: 'ダウンロード中',
+  );
+  String get statusPaused => _pick(
+    en: 'Paused',
+    zh: '已暂停',
+    zhHant: '已暫停',
+    ja: '一時停止中',
+  );
+  String get statusCompleted => _pick(
+    en: 'Offline Ready',
+    zh: '已就绪',
+    zhHant: '已就緒',
+    ja: 'オフライン再生可',
+  );
+  String get statusFailed => _pick(
+    en: 'Failed',
+    zh: '失败',
+    zhHant: '失敗',
+    ja: '失敗',
+  );
+  String get statusCancelled => _pick(
+    en: 'Cancelled',
+    zh: '已取消',
+    zhHant: '已取消',
+    ja: 'キャンセル済',
+  );
 }

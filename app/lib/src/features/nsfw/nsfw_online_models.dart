@@ -12,7 +12,8 @@ enum NsfwSourceAdapterType {
   maccmsJson('maccms_json'),
   peachServer('peach_server'),
   customJson('custom_json'),
-  directFeed('direct_feed');
+  directFeed('direct_feed'),
+  iwaraApi('iwara_api');
 
   const NsfwSourceAdapterType(this.wireValue);
 
@@ -30,6 +31,7 @@ enum NsfwSourceAdapterType {
       'peach' || 'peach_mitao' => NsfwSourceAdapterType.peachServer,
       'custom' || 'json' => NsfwSourceAdapterType.customJson,
       'direct' || 'm3u' || 'rss' || 'feed' => NsfwSourceAdapterType.directFeed,
+      'iwara' || 'iwaraapi' || 'iwaratool' => NsfwSourceAdapterType.iwaraApi,
       _ => NsfwSourceAdapterType.maccmsJson,
     };
   }
@@ -262,6 +264,7 @@ class NsfwSourceSecret {
   const NsfwSourceSecret({
     required this.sourceId,
     this.token,
+    this.refreshToken,
     this.cookie,
     this.apiKey,
     this.tokenHeaderName = 'X-Token',
@@ -269,12 +272,14 @@ class NsfwSourceSecret {
 
   final String sourceId;
   final String? token;
+  final String? refreshToken;
   final String? cookie;
   final String? apiKey;
   final String tokenHeaderName;
 
   bool get isEmpty =>
       (token == null || token!.trim().isEmpty) &&
+      (refreshToken == null || refreshToken!.trim().isEmpty) &&
       (cookie == null || cookie!.trim().isEmpty) &&
       (apiKey == null || apiKey!.trim().isEmpty);
 
@@ -286,11 +291,14 @@ class NsfwSourceSecret {
       final header = tokenHeaderName.trim().isEmpty
           ? 'X-Token'
           : tokenHeaderName.trim();
-      map[header] = t;
-      if (header.toLowerCase() != 'authorization') {
-        map['Authorization'] = t.toLowerCase().startsWith('bearer ')
-            ? t
-            : 'Bearer $t';
+      final formattedAuth = t.toLowerCase().startsWith('bearer ')
+          ? t
+          : 'Bearer $t';
+      if (header.toLowerCase() == 'authorization') {
+        map['Authorization'] = formattedAuth;
+      } else {
+        map[header] = t;
+        map['Authorization'] = formattedAuth;
       }
     }
     final k = apiKey?.trim();
@@ -307,6 +315,8 @@ class NsfwSourceSecret {
   Map<String, dynamic> toJson() => {
     'sourceId': sourceId,
     if (token != null && token!.trim().isNotEmpty) 'token': token!.trim(),
+    if (refreshToken != null && refreshToken!.trim().isNotEmpty)
+      'refreshToken': refreshToken!.trim(),
     if (cookie != null && cookie!.trim().isNotEmpty) 'cookie': cookie!.trim(),
     if (apiKey != null && apiKey!.trim().isNotEmpty) 'apiKey': apiKey!.trim(),
     'tokenHeaderName': tokenHeaderName,
@@ -316,6 +326,7 @@ class NsfwSourceSecret {
       NsfwSourceSecret(
         sourceId: (json['sourceId'] ?? '').toString().trim(),
         token: _optStr(json['token']),
+        refreshToken: _optStr(json['refreshToken']),
         cookie: _optStr(json['cookie']),
         apiKey: _optStr(json['apiKey']),
         tokenHeaderName:
@@ -351,6 +362,12 @@ class NsfwVideoSummary {
     this.detailUrl,
     this.webUrl,
     this.streamUrl,
+    this.creatorId,
+    this.creatorUsername,
+    this.creatorName,
+    this.rating,
+    this.likesCount,
+    this.viewsCount,
   });
 
   final String sourceId;
@@ -369,6 +386,12 @@ class NsfwVideoSummary {
   final String? detailUrl;
   final String? webUrl;
   final String? streamUrl;
+  final String? creatorId;
+  final String? creatorUsername;
+  final String? creatorName;
+  final String? rating;
+  final int? likesCount;
+  final int? viewsCount;
 
   String get key => '$sourceId::$itemId';
 
@@ -437,6 +460,13 @@ class NsfwVideoDetail {
     this.series,
     this.releaseDate,
     this.durationSec,
+    this.fileUrl,
+    this.creatorId,
+    this.creatorUsername,
+    this.creatorName,
+    this.liked = false,
+    this.likesCount,
+    this.viewsCount,
   });
 
   final NsfwVideoSummary summary;
@@ -451,6 +481,13 @@ class NsfwVideoDetail {
   final String? series;
   final String? releaseDate;
   final int? durationSec;
+  final String? fileUrl;
+  final String? creatorId;
+  final String? creatorUsername;
+  final String? creatorName;
+  final bool liked;
+  final int? likesCount;
+  final int? viewsCount;
 
   List<String> get mergedActors =>
       actors.isNotEmpty ? actors : summary.actors;
@@ -459,6 +496,12 @@ class NsfwVideoDetail {
   String? get mergedSeries => series ?? summary.series;
   String? get mergedReleaseDate => releaseDate ?? summary.releaseDate;
   int? get mergedDurationSec => durationSec ?? summary.durationSec;
+  String? get mergedCreatorId => creatorId ?? summary.creatorId;
+  String? get mergedCreatorUsername =>
+      creatorUsername ?? summary.creatorUsername;
+  String? get mergedCreatorName => creatorName ?? summary.creatorName;
+  int? get mergedLikesCount => likesCount ?? summary.likesCount;
+  int? get mergedViewsCount => viewsCount ?? summary.viewsCount;
 }
 
 @immutable
