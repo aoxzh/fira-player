@@ -1,5 +1,7 @@
 // 媒体库健康检查与重复片源清理页（重复版本 / 缺失海报 / 未匹配元数据 / 失效文件）。
 
+import 'dart:io';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -7,6 +9,9 @@ import '../../bridge/fira_core_service.dart';
 import '../../l10n/generated/app_localizations.dart';
 import '../../theme/theme.dart';
 import '../../widgets/tech_badge.dart';
+import '../player/bluray_runtime.dart';
+import '../sources/bluray_folder_opener.dart';
+import 'enrich_review_sheet.dart';
 
 class LibraryHealthPage extends ConsumerStatefulWidget {
   const LibraryHealthPage({super.key});
@@ -33,6 +38,7 @@ class _LibraryHealthPageState extends ConsumerState<LibraryHealthPage> {
     ref.invalidate(healthIssuesProvider('missing_poster'));
     ref.invalidate(healthIssuesProvider('unmatched_metadata'));
     ref.invalidate(healthIssuesProvider('missing_file'));
+    ref.invalidate(healthIssuesProvider('optical_disc'));
   }
 
   Future<void> _removeDuplicate(
@@ -117,16 +123,49 @@ class _LibraryHealthPageState extends ConsumerState<LibraryHealthPage> {
     }
   }
 
+  Future<void> _enrichAllPending() async {
+    if (_busy) return;
+    final isZh = Localizations.localeOf(context).languageCode.startsWith('zh');
+    setState(() => _busy = true);
+    try {
+      final stats = await ref.read(firaCoreProvider).enrichLibrary();
+      _refreshAll();
+      if (mounted) {
+        ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+          SnackBar(
+            content: Text(
+              isZh
+                  ? '批量刮削完成：自动匹配 ${stats.autoApplied}，待确认 ${stats.pendingReview}，未命中 ${stats.noMatch}'
+                  : 'Batch scrape done: ${stats.autoApplied} applied, ${stats.pendingReview} pending, ${stats.noMatch} unmatched',
+            ),
+          ),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+          SnackBar(content: Text('$e')),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
+    final isZh = Localizations.localeOf(context).languageCode.startsWith('zh');
     final colors = context.firaColors;
     final summary =
         ref.watch(healthSummaryProvider).asData?.value ??
         const FiraHealthSummary();
+    final opticalItems =
+        ref.watch(healthIssuesProvider('optical_disc')).asData?.value ??
+        const <FiraHealthIssueItem>[];
 
     return DefaultTabController(
-      length: 3,
+      length: 4,
       child: Scaffold(
         appBar: AppBar(
           title: Text(l10n.healthTitle),
@@ -138,6 +177,8 @@ class _LibraryHealthPageState extends ConsumerState<LibraryHealthPage> {
             ),
           ],
           bottom: TabBar(
+            isScrollable: true,
+            tabAlignment: TabAlignment.start,
             tabs: [
               Tab(text: '${l10n.healthDuplicates} (${summary.duplicateGroupCount})'),
               Tab(
@@ -145,6 +186,12 @@ class _LibraryHealthPageState extends ConsumerState<LibraryHealthPage> {
                     '${l10n.healthMissingPosters} (${summary.missingPosterCount + summary.unmatchedMetadataCount})',
               ),
               Tab(text: '${l10n.healthMissingFiles} (${summary.missingFileCount})'),
+              Tab(
+                key: const Key('health_tab_optical_disc'),
+                text: isZh
+                    ? '光盘 / BDMV (${opticalItems.length})'
+                    : 'Optical / BDMV (${opticalItems.length})',
+              ),
             ],
           ),
         ),
@@ -185,6 +232,14 @@ class _LibraryHealthPageState extends ConsumerState<LibraryHealthPage> {
                         ? TechBadgeTone.flame
                         : TechBadgeTone.neutral,
                   ),
+                  TechBadge(
+                    label: isZh
+                        ? '蓝光 / 光盘: ${opticalItems.length}'
+                        : 'Optical / BDMV: ${opticalItems.length}',
+                    tone: opticalItems.isNotEmpty
+                        ? TechBadgeTone.cyan
+                        : TechBadgeTone.neutral,
+                  ),
                 ],
               ),
             ),
@@ -193,8 +248,9 @@ class _LibraryHealthPageState extends ConsumerState<LibraryHealthPage> {
               child: TabBarView(
                 children: [
                   _buildDuplicatesTab(l10n, colors),
-                  _buildMetadataTab(l10n, colors),
+                  _buildMetadataTab(l10n, colors, isZh),
                   _buildMissingFilesTab(l10n, colors),
+                  _buildOpticalDiscTab(colors, isZh, opticalItems),
                 ],
               ),
             ),
@@ -315,13 +371,15 @@ class _LibraryHealthPageState extends ConsumerState<LibraryHealthPage> {
     );
   }
 
-  Widget _buildMetadataTab(AppLocalizations l10n, FiraColors colors) {
+  Widget _buildMetadataTab(AppLocalizations l10n, FiraColors colors, bool isZh) {
     final posters =
         ref.watch(healthIssuesProvider('missing_poster')).asData?.value ??
         const <FiraHealthIssueItem>[];
     final unmatched =
         ref.watch(healthIssuesProvider('unmatched_metadata')).asData?.value ??
         const <FiraHealthIssueItem>[];
+    final pendingCount =
+        ref.watch(enrichCandidatesProvider).asData?.value.length ?? 0;
     final combined = <int, FiraHealthIssueItem>{};
     for (final item in [...posters, ...unmatched]) {
       combined.putIfAbsent(item.itemId, () => item);
@@ -337,28 +395,207 @@ class _LibraryHealthPageState extends ConsumerState<LibraryHealthPage> {
         ),
       );
     }
-    return ListView.separated(
-      padding: const EdgeInsets.all(FiraSpacing.lg),
-      itemCount: list.length,
-      separatorBuilder: (_, _) => Divider(height: 1, color: colors.outline),
-      itemBuilder: (context, index) {
-        final item = list[index];
-        return ListTile(
-          contentPadding: EdgeInsets.zero,
-          title: Text(
-            item.year != null ? '${item.title} (${item.year})' : item.title,
+    return Column(
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(
+            FiraSpacing.lg,
+            FiraSpacing.md,
+            FiraSpacing.lg,
+            FiraSpacing.xs,
           ),
-          subtitle: Text(
-            item.path.isEmpty ? item.detail : '${item.detail} · ${item.path}',
-            maxLines: 2,
-            overflow: TextOverflow.ellipsis,
+          child: Wrap(
+            spacing: FiraSpacing.sm,
+            runSpacing: FiraSpacing.xs,
+            alignment: WrapAlignment.end,
+            children: [
+              FilledButton.icon(
+                key: const Key('health_batch_enrich_btn'),
+                onPressed: _busy ? null : _enrichAllPending,
+                icon: const Icon(Icons.auto_awesome_rounded, size: 18),
+                label: Text(isZh ? '一键批量刮削' : 'Batch Scrape All'),
+              ),
+              if (pendingCount > 0)
+                OutlinedButton.icon(
+                  key: const Key('health_open_review_queue_btn'),
+                  onPressed: _busy
+                      ? null
+                      : () => showEnrichReviewSheet(context),
+                  icon: const Icon(Icons.fact_check_outlined, size: 18),
+                  label: Text(
+                    isZh
+                        ? '待确认队列 ($pendingCount)'
+                        : 'Review Queue ($pendingCount)',
+                  ),
+                ),
+            ],
           ),
-          trailing: FilledButton.tonal(
-            onPressed: _busy ? null : () => _enrichItem(item.itemId),
-            child: Text(l10n.healthEnrichItem),
+        ),
+        Expanded(
+          child: ListView.separated(
+            padding: const EdgeInsets.all(FiraSpacing.lg),
+            itemCount: list.length,
+            separatorBuilder: (_, _) =>
+                Divider(height: 1, color: colors.outline),
+            itemBuilder: (context, index) {
+              final item = list[index];
+              return ListTile(
+                contentPadding: EdgeInsets.zero,
+                title: Text(
+                  item.year != null
+                      ? '${item.title} (${item.year})'
+                      : item.title,
+                ),
+                subtitle: Text(
+                  item.path.isEmpty
+                      ? item.detail
+                      : '${item.detail} · ${item.path}',
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                trailing: FilledButton.tonal(
+                  onPressed: _busy ? null : () => _enrichItem(item.itemId),
+                  child: Text(l10n.healthEnrichItem),
+                ),
+              );
+            },
           ),
-        );
-      },
+        ),
+      ],
+    );
+  }
+
+  Widget _buildOpticalDiscTab(
+    FiraColors colors,
+    bool isZh,
+    List<FiraHealthIssueItem> items,
+  ) {
+    final bdStatus = BlurayRuntimeManager.instance.lastStatus;
+    return Column(
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(
+            FiraSpacing.lg,
+            FiraSpacing.md,
+            FiraSpacing.lg,
+            FiraSpacing.xs,
+          ),
+          child: Card(
+            margin: EdgeInsets.zero,
+            child: ListTile(
+              leading: Icon(Icons.album_rounded, color: colors.cinemaCyan),
+              title: Text(
+                isZh
+                    ? '蓝光原盘 / ISO 导航菜单状态'
+                    : 'Blu-ray / ISO Disc Menu Runtime',
+                style: Theme.of(
+                  context,
+                ).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w700),
+              ),
+              subtitle: Text(
+                bdStatus == null
+                    ? (isZh
+                          ? '支持本地 BDMV 文件夹与 .iso 原盘完整交互菜单（可在设置中查看 JRE 21 运行时详情）'
+                          : 'Supports local BDMV folders and .iso full interactive disc menus (see Settings for JRE 21 runtime status)')
+                    : bdStatus.hasBundledJre
+                    ? (isZh
+                          ? '内置极简 JRE ${bdStatus.activeJava?.majorVersion ?? 21} (免配置) · HDMV & BD-J 已就绪'
+                          : 'Built-in JRE ${bdStatus.activeJava?.majorVersion ?? 21} · HDMV & BD-J ready')
+                    : bdStatus.canPlayBdjMenu
+                    ? (isZh
+                          ? 'HDMV & BD-J 完整导航菜单已就绪'
+                          : 'HDMV & BD-J full disc menus ready')
+                    : (isZh
+                          ? 'HDMV 菜单与原生 BDMV 标题/章节导航可用'
+                          : 'HDMV menus & native BDMV Title/Chapter navigation available'),
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+              ),
+              trailing: OutlinedButton.icon(
+                key: const Key('health_open_disc_picker_btn'),
+                onPressed: _busy
+                    ? null
+                    : () => showOpticalDiscPickerAndOpen(context),
+                icon: const Icon(Icons.folder_special_rounded, size: 16),
+                label: Text(isZh ? '打开光盘' : 'Open Disc'),
+              ),
+            ),
+          ),
+        ),
+        Expanded(
+          child: items.isEmpty
+              ? Center(
+                  child: Text(
+                    isZh
+                        ? '当前片库暂无已入库的 BDMV 原盘或 ISO 镜像'
+                        : 'No BDMV folders or optical disc ISO images indexed yet',
+                    style: Theme.of(context).textTheme.bodyLarge?.copyWith(
+                      color: colors.onSurfaceVariant,
+                    ),
+                  ),
+                )
+              : ListView.separated(
+                  padding: const EdgeInsets.all(FiraSpacing.lg),
+                  itemCount: items.length,
+                  separatorBuilder: (_, _) =>
+                      Divider(height: 1, color: colors.outline),
+                  itemBuilder: (context, index) {
+                    final item = items[index];
+                    final lowerPath = item.path.toLowerCase();
+                    final isIso = lowerPath.endsWith('.iso');
+                    final canLaunchLocal =
+                        item.path.isNotEmpty &&
+                        (File(item.path).existsSync() ||
+                            Directory(item.path).existsSync());
+                    return ListTile(
+                      contentPadding: EdgeInsets.zero,
+                      leading: Icon(
+                        Icons.album_rounded,
+                        color: colors.cinemaCyan,
+                      ),
+                      title: Wrap(
+                        spacing: FiraSpacing.xs,
+                        runSpacing: FiraSpacing.xxs,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: [
+                          Text(
+                            item.year != null
+                                ? '${item.title} (${item.year})'
+                                : item.title,
+                          ),
+                          TechBadge(
+                            label: isIso ? 'BD-ISO' : 'BDMV',
+                            tone: TechBadgeTone.cyan,
+                          ),
+                        ],
+                      ),
+                      subtitle: Text(
+                        item.path.isEmpty
+                            ? item.detail
+                            : '${item.detail} · ${item.path}',
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      trailing: canLaunchLocal
+                          ? FilledButton.tonalIcon(
+                              onPressed: _busy
+                                  ? null
+                                  : () => openLocalOpticalDisc(
+                                      context,
+                                      item.path,
+                                    ),
+                              icon: const Icon(
+                                Icons.play_arrow_rounded,
+                                size: 18,
+                              ),
+                              label: Text(isZh ? '原盘菜单' : 'Disc Menu'),
+                            )
+                          : null,
+                    );
+                  },
+                ),
+        ),
+      ],
     );
   }
 

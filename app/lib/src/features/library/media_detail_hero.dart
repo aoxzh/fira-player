@@ -284,17 +284,45 @@ class MediaDetailHeroBanner extends StatelessWidget {
     );
   }
 
+  String? _opticalDiscBadgeLabel(FiraMediaDetail detail) {
+    final c = detail.container.trim().toLowerCase();
+    if (c == 'bdmv') return 'BLU-RAY BDMV';
+    if (c == 'bdmv_iso' || c == 'iso') return 'BLU-RAY ISO';
+    if (c == 'dvd') return 'DVD-VIDEO';
+    for (final v in versions) {
+      final vc = v.container.trim().toLowerCase();
+      final vp = v.path.toLowerCase();
+      if (vc == 'bdmv' ||
+          vp.contains('/bdmv/') ||
+          vp.contains(r'\bdmv\') ||
+          vp.endsWith('.bdmv') ||
+          vp.endsWith('.mpls')) {
+        return 'BLU-RAY BDMV';
+      }
+      if (vc == 'bdmv_iso' || vc == 'iso' || vp.endsWith('.iso')) {
+        return 'BLU-RAY ISO';
+      }
+      if (vc == 'dvd' || vp.contains('/video_ts/') || vp.contains(r'\video_ts\')) {
+        return 'DVD-VIDEO';
+      }
+    }
+    return null;
+  }
+
   Widget _buildTechBadges(FiraMediaDetail detail) {
     final s = detail.summary;
     final container = detail.container.trim().toUpperCase();
+    final opticalLabel = _opticalDiscBadgeLabel(detail);
     return Wrap(
       spacing: FiraSpacing.xs + 2,
       runSpacing: FiraSpacing.xs + 2,
       children: [
+        if (opticalLabel != null)
+          TechBadge(label: opticalLabel, tone: TechBadgeTone.cyan),
         if (s.resolutionBadge?.isNotEmpty == true) TechBadge(label: s.resolutionBadge!, tone: TechBadgeTone.cyan),
         if (s.hdrBadge?.isNotEmpty == true) TechBadge(label: s.hdrBadge!, tone: TechBadgeTone.gold),
         if (s.videoCodec?.isNotEmpty == true) TechBadge(label: s.videoCodec!.toUpperCase()),
-        if (container.isNotEmpty) TechBadge(label: container),
+        if (container.isNotEmpty && opticalLabel == null) TechBadge(label: container),
         if (detail.fileSize > 0) TechBadge(label: formatMediaFileSize(detail.fileSize)),
       ],
     );
@@ -376,7 +404,12 @@ class MediaDetailHeroBanner extends StatelessWidget {
                         color: FiraPalette.cinemaWhiteInk,
                       ),
                     )
-                  : const Icon(Icons.play_arrow_rounded, size: 22),
+                  : Icon(
+                      _opticalDiscBadgeLabel(detail) != null
+                          ? Icons.album_rounded
+                          : Icons.play_arrow_rounded,
+                      size: 22,
+                    ),
               label: Text(
                 playLabel,
                 style: const TextStyle(fontWeight: FontWeight.w700),

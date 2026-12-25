@@ -2,11 +2,19 @@
 
 import 'dart:io';
 
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../bridge/fira_core_service.dart';
 import '../../theme/theme.dart';
 import '../../widgets/tech_badge.dart';
+
+bool _isCardActivateKey(LogicalKeyboardKey key) =>
+    key == LogicalKeyboardKey.enter ||
+    key == LogicalKeyboardKey.numpadEnter ||
+    key == LogicalKeyboardKey.select ||
+    key == LogicalKeyboardKey.space ||
+    key == LogicalKeyboardKey.gameButtonA;
 
 /// 2:3 无边框影院海报卡片（支持 1.04× 悬停微浮、右上角克制微标签与 2 行干净排版）。
 class PosterCard extends StatefulWidget {
@@ -21,6 +29,7 @@ class PosterCard extends StatefulWidget {
 
 class _PosterCardState extends State<PosterCard> {
   bool _hovered = false;
+  bool _focused = false;
 
   @override
   Widget build(BuildContext context) {
@@ -30,6 +39,7 @@ class _PosterCardState extends State<PosterCard> {
     final platform = Theme.of(context).platform;
     final isMobile =
         platform == TargetPlatform.android || platform == TargetPlatform.iOS;
+    final highlighted = (!isMobile && _hovered) || _focused;
     // Keep at most ONE subtle top-right micro-tag (no badge soup!)
     final cornerBadge = item.hdrBadge ?? item.resolutionBadge;
 
@@ -50,8 +60,8 @@ class _PosterCardState extends State<PosterCard> {
                     : TechBadgeTone.neutral,
               ),
             ),
-          // 仅桌面端悬停时挂载播放覆层，移动端滚动零多余透明度动画控制器分配
-          if (!isMobile && _hovered)
+          // 仅桌面端悬停或键盘/TV 聚焦时挂载播放覆层，移动端滚动零多余透明度动画控制器分配
+          if (highlighted)
             ColoredBox(
               color: FiraPalette.oledBackground.withValues(alpha: 0.28),
               child: Center(
@@ -76,8 +86,10 @@ class _PosterCardState extends State<PosterCard> {
               decoration: BoxDecoration(
                 borderRadius: BorderRadius.circular(FiraRadius.posterGrid),
                 border: Border.all(
-                  color: Colors.white.withValues(alpha: _hovered ? 0.22 : 0.08),
-                  width: 0.75,
+                  color: _focused
+                      ? colors.accent
+                      : Colors.white.withValues(alpha: highlighted ? 0.22 : 0.08),
+                  width: _focused ? 2.0 : 0.75,
                 ),
               ),
             ),
@@ -100,18 +112,18 @@ class _PosterCardState extends State<PosterCard> {
       ),
     );
 
-    if (!isMobile) {
+    if (!isMobile || _focused) {
       posterFrame = AnimatedScale(
-        scale: _hovered ? 1.03 : 1.0,
+        scale: highlighted ? 1.03 : 1.0,
         duration: FiraDurations.fast,
         curve: Curves.easeOutCubic,
         child: DecoratedBox(
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(FiraRadius.posterGrid),
-            border: _hovered
+            border: highlighted
                 ? Border.all(
-                    color: colors.accent.withValues(alpha: 0.45),
-                    width: 1.0,
+                    color: colors.accent.withValues(alpha: _focused ? 0.85 : 0.45),
+                    width: _focused ? 1.5 : 1.0,
                   )
                 : null,
           ),
@@ -120,30 +132,42 @@ class _PosterCardState extends State<PosterCard> {
       );
     }
 
-    final column = GestureDetector(
-      onTap: widget.onTap,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Expanded(child: posterFrame),
-          const SizedBox(height: FiraSpacing.sm),
-          Text(
-            item.title,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.w600),
-          ),
-          const SizedBox(height: 2),
-          Text(
-            _subtitleOf(item),
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: textTheme.bodySmall?.copyWith(
-              color: colors.onSurfaceVariant,
-              fontSize: 12,
+    final column = Focus(
+      onFocusChange: (hasFocus) {
+        if (_focused != hasFocus) setState(() => _focused = hasFocus);
+      },
+      onKeyEvent: (_, event) {
+        if (event is KeyDownEvent && _isCardActivateKey(event.logicalKey)) {
+          widget.onTap();
+          return KeyEventResult.handled;
+        }
+        return KeyEventResult.ignored;
+      },
+      child: GestureDetector(
+        onTap: widget.onTap,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Expanded(child: posterFrame),
+            const SizedBox(height: FiraSpacing.sm),
+            Text(
+              item.title,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.w600),
             ),
-          ),
-        ],
+            const SizedBox(height: 2),
+            Text(
+              _subtitleOf(item),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: textTheme.bodySmall?.copyWith(
+                color: colors.onSurfaceVariant,
+                fontSize: 12,
+              ),
+            ),
+          ],
+        ),
       ),
     );
 
@@ -194,6 +218,7 @@ class ContinueWatchingCard extends StatefulWidget {
 
 class _ContinueWatchingCardState extends State<ContinueWatchingCard> {
   bool _hovered = false;
+  bool _focused = false;
 
   @override
   Widget build(BuildContext context) {
@@ -203,6 +228,7 @@ class _ContinueWatchingCardState extends State<ContinueWatchingCard> {
     final platform = Theme.of(context).platform;
     final isMobile =
         platform == TargetPlatform.android || platform == TargetPlatform.iOS;
+    final highlighted = (!isMobile && _hovered) || _focused;
     final epTag =
         widget.badgeText ??
         (item.seasonNo != null && item.episodeNo != null
@@ -238,7 +264,7 @@ class _ContinueWatchingCardState extends State<ContinueWatchingCard> {
               width: 44,
               height: 44,
               decoration: BoxDecoration(
-                color: (!isMobile && _hovered)
+                color: highlighted
                     ? FiraPalette.cinemaWhiteButton
                     : FiraPalette.oledBackground.withValues(alpha: 0.65),
                 shape: BoxShape.circle,
@@ -249,7 +275,7 @@ class _ContinueWatchingCardState extends State<ContinueWatchingCard> {
               ),
               child: Icon(
                 Icons.play_arrow_rounded,
-                color: (!isMobile && _hovered)
+                color: highlighted
                     ? FiraPalette.cinemaWhiteInk
                     : FiraPalette.cinemaWhiteButton,
                 size: 26,
@@ -261,10 +287,10 @@ class _ContinueWatchingCardState extends State<ContinueWatchingCard> {
               decoration: BoxDecoration(
                 borderRadius: BorderRadius.circular(FiraRadius.stillCard),
                 border: Border.all(
-                  color: Colors.white.withValues(
-                    alpha: (!isMobile && _hovered) ? 0.24 : 0.08,
-                  ),
-                  width: 0.75,
+                  color: _focused
+                      ? colors.accent
+                      : Colors.white.withValues(alpha: highlighted ? 0.24 : 0.08),
+                  width: _focused ? 2.0 : 0.75,
                 ),
               ),
             ),
@@ -285,9 +311,9 @@ class _ContinueWatchingCardState extends State<ContinueWatchingCard> {
       ),
     );
 
-    if (!isMobile) {
+    if (!isMobile || _focused) {
       stillFrame = AnimatedScale(
-        scale: _hovered ? 1.03 : 1.0,
+        scale: highlighted ? 1.03 : 1.0,
         duration: FiraDurations.fast,
         curve: Curves.easeOutCubic,
         child: stillFrame,
@@ -296,34 +322,46 @@ class _ContinueWatchingCardState extends State<ContinueWatchingCard> {
 
     final body = SizedBox(
       width: FiraSizes.stillCardWidth,
-      child: GestureDetector(
-        onTap: widget.onTap,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            AspectRatio(aspectRatio: 16 / 9, child: stillFrame),
-            const SizedBox(height: FiraSpacing.sm),
-            Text(
-              item.title,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: textTheme.bodyMedium?.copyWith(
-                fontWeight: FontWeight.w600,
-              ),
-            ),
-            if (widget.subtitleOverride != null) ...[
-              const SizedBox(height: 2),
+      child: Focus(
+        onFocusChange: (hasFocus) {
+          if (_focused != hasFocus) setState(() => _focused = hasFocus);
+        },
+        onKeyEvent: (_, event) {
+          if (event is KeyDownEvent && _isCardActivateKey(event.logicalKey)) {
+            widget.onTap();
+            return KeyEventResult.handled;
+          }
+          return KeyEventResult.ignored;
+        },
+        child: GestureDetector(
+          onTap: widget.onTap,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              AspectRatio(aspectRatio: 16 / 9, child: stillFrame),
+              const SizedBox(height: FiraSpacing.sm),
               Text(
-                widget.subtitleOverride!,
+                item.title,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: textTheme.bodySmall?.copyWith(
-                  color: colors.onSurfaceVariant,
-                  fontSize: 12,
+                style: textTheme.bodyMedium?.copyWith(
+                  fontWeight: FontWeight.w600,
                 ),
               ),
+              if (widget.subtitleOverride != null) ...[
+                const SizedBox(height: 2),
+                Text(
+                  widget.subtitleOverride!,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: textTheme.bodySmall?.copyWith(
+                    color: colors.onSurfaceVariant,
+                    fontSize: 12,
+                  ),
+                ),
+              ],
             ],
-          ],
+          ),
         ),
       ),
     );

@@ -398,6 +398,29 @@ class _BlurayMenuSettingsCardState
 
             if (status != null) ...[
               _RuntimeStatusChipsRow(status: status, isZh: isZh),
+              if (status.isAndroid && status.canPlayBdjMenu) ...[
+                const SizedBox(height: FiraSpacing.xs),
+                Text(
+                  key: const Key('settings_bluray_android_ready_notice'),
+                  isZh
+                      ? 'Android 蓝光完整导航菜单 (HDMV & BD-J) 已就绪：已检测到 Android ARM64 JRE 与 libbluray-j2se。'
+                      : 'Android Full Blu-ray Menu (HDMV & BD-J) ready: Android ARM64 JRE and libbluray-j2se detected.',
+                  style: Theme.of(
+                    context,
+                  ).textTheme.bodySmall?.copyWith(color: colors.cinemaCyan),
+                ),
+              ] else if (status.isAndroid && !status.canPlayBdjMenu) ...[
+                const SizedBox(height: FiraSpacing.xs),
+                Text(
+                  key: const Key('settings_bluray_android_pending_notice'),
+                  isZh
+                      ? 'Android BD-J 运行时待安装：尚未检测到 Android ARM64 JRE (libjvm.so) 或含 libbluray 的 libmpv.so。可在下方指定本地 Android JRE / BD-J JAR 目录；未配置前打开原盘将自动使用原生 BDMV 标题 / 章节 / 花絮菜单播放。'
+                      : 'Android BD-J runtime pending: Android ARM64 JRE (libjvm.so) or libbluray-enabled libmpv.so not detected yet. Point to a local Android JRE / BD-J JAR directory below, or play with Fira\'s native BDMV Title, Chapter & Extras menu.',
+                  style: Theme.of(
+                    context,
+                  ).textTheme.bodySmall?.copyWith(color: colors.onSurfaceVariant),
+                ),
+              ],
               if (status.javaReadiness ==
                   BlurayJavaReadiness.incompatibleTooNew) ...[
                 const SizedBox(height: FiraSpacing.xs),
@@ -413,11 +436,14 @@ class _BlurayMenuSettingsCardState
               if (status.activeJava != null) ...[
                 const SizedBox(height: FiraSpacing.xs),
                 Text(
-                  'JVM: ${status.activeJava!.versionString ?? "Java"} · ${status.activeJava!.javaHome}',
+                  key: const Key('settings_bluray_java_source_line'),
+                  '${_javaSourcePrefix(status.activeJava!, isZh)} · ${status.activeJava!.versionString ?? "Java ${status.activeJava!.majorVersion ?? ""}"} · ${status.activeJava!.javaHome}',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                    color: colors.onSurfaceVariant,
+                    color: status.hasBundledJre
+                        ? colors.cinemaCyan
+                        : colors.onSurfaceVariant,
                   ),
                 ),
               ],
@@ -512,13 +538,19 @@ class _BlurayMenuSettingsCardState
               spacing: FiraSpacing.sm,
               runSpacing: FiraSpacing.xs,
               children: [
-                if (status == null || status.supportsDesktopBdjInstall)
+                if ((status == null && BlurayHostOs.current() != BlurayHostOs.android) ||
+                    (status != null && status.supportsDesktopBdjInstall))
                   FilledButton.tonalIcon(
                     key: const Key('settings_bluray_install_bdj_btn'),
                     onPressed: _installing
                         ? null
                         : () => unawaited(_runInstaller(isZh)),
-                    icon: const Icon(Icons.download_for_offline_outlined, size: 18),
+                    icon: Icon(
+                      (status?.canPlayBdjMenu ?? false)
+                          ? Icons.verified_outlined
+                          : Icons.download_for_offline_outlined,
+                      size: 18,
+                    ),
                     label: Text(
                       (status?.canPlayBdjMenu ?? false)
                           ? (isZh ? '重新校验 BD-J 运行环境' : 'Verify BD-J Runtime')
@@ -566,6 +598,20 @@ class _BlurayMenuSettingsCardState
   }
 }
 
+String _javaSourcePrefix(JavaRuntimeCandidate java, bool isZh) {
+  final major = java.majorVersion ?? 21;
+  return switch (java.javaSource) {
+    BlurayJavaSource.bundled =>
+      isZh ? '内置极简 JRE $major (免配置)' : 'Built-in JRE $major',
+    BlurayJavaSource.downloaded =>
+      isZh ? '已下载 JRE $major' : 'Downloaded JRE $major',
+    BlurayJavaSource.custom =>
+      isZh ? '自定义 JRE $major' : 'Custom JRE $major',
+    BlurayJavaSource.system =>
+      isZh ? '系统 JRE $major' : 'System JRE $major',
+  };
+}
+
 class _RuntimeStatusChipsRow extends StatelessWidget {
   const _RuntimeStatusChipsRow({required this.status, required this.isZh});
 
@@ -574,17 +620,27 @@ class _RuntimeStatusChipsRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final activeJava = status.activeJava;
     final javaLabel = switch (status.javaReadiness) {
-      BlurayJavaReadiness.ready =>
-        'JRE ${status.activeJava?.majorVersion ?? ""} OK',
+      BlurayJavaReadiness.ready when activeJava != null =>
+        _javaSourcePrefix(activeJava, isZh),
+      BlurayJavaReadiness.ready => 'JRE OK',
       BlurayJavaReadiness.incompatibleTooNew =>
         isZh
             ? 'Java ${status.incompatibleJava?.majorVersion ?? "24+"} 不兼容 BD-J'
             : 'Java ${status.incompatibleJava?.majorVersion ?? "24+"} Incompatible',
-      BlurayJavaReadiness.missing => isZh ? '未安装 JRE 8–21' : 'No JRE 8–21',
+      BlurayJavaReadiness.missing =>
+        status.isAndroid
+            ? (isZh ? 'Android ARM64 JRE 待安装' : 'Android ARM64 JRE Pending')
+            : (isZh ? '未安装 JRE 8–21' : 'No JRE 8–21'),
       BlurayJavaReadiness.unsupportedOs =>
-        isZh ? '移动端不支持 BD-J' : 'Mobile (No BD-J)',
+        isZh ? '当前平台不支持 BD-J' : 'BD-J Unsupported',
     };
+
+    final jarLabel = status.hasBdjJars
+        ? '${status.bdjJars!.isBundled ? (isZh ? "内置 BD-J JAR " : "Built-in BD-J JAR ") : "BD-J JAR "}${status.bdjJars!.version ?? "OK"}${status.bdjJars!.hasAwtJar ? " + AWT" : ""}'
+        : (isZh ? '缺少 libbluray-j2se.jar' : 'Missing BD-J JAR');
+
     return Wrap(
       spacing: FiraSpacing.xs,
       runSpacing: FiraSpacing.xs,
@@ -592,13 +648,15 @@ class _RuntimeStatusChipsRow extends StatelessWidget {
         TechBadge(
           label: status.hasLibbluray
               ? (isZh ? 'libbluray HDMV / ISO 就绪' : 'libbluray HDMV/ISO Ready')
-              : (isZh ? 'libmpv 未含 libbluray' : 'libmpv lacks libbluray'),
+              : (status.isAndroid
+                    ? (isZh
+                          ? '原生 BDMV 菜单回退 (待接入 Android libbluray)'
+                          : 'Native BDMV Fallback (Android libbluray pending)')
+                    : (isZh ? 'libmpv 未含 libbluray' : 'libmpv lacks libbluray')),
           tone: status.hasLibbluray ? TechBadgeTone.cyan : TechBadgeTone.flame,
         ),
         TechBadge(
-          label: status.hasBdjJars
-              ? 'BD-J JAR ${status.bdjJars!.version ?? "OK"}${status.bdjJars!.hasAwtJar ? " + AWT" : ""}'
-              : (isZh ? '缺少 libbluray-j2se.jar' : 'Missing BD-J JAR'),
+          label: jarLabel,
           tone: status.hasBdjJars ? TechBadgeTone.cyan : TechBadgeTone.gold,
         ),
         TechBadge(

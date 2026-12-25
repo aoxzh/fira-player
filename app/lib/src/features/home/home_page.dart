@@ -223,6 +223,12 @@ class HomePage extends ConsumerWidget {
               label: Text(l10n.actionOpenLocalFile),
             ),
             OutlinedButton.icon(
+              key: const Key('home_open_disc_btn'),
+              onPressed: () => showOpticalDiscPickerAndOpen(context),
+              icon: const Icon(Icons.album_outlined, size: 18),
+              label: Text(zh ? '打开光盘 (蓝光 / ISO)' : 'Open Disc (BD / ISO)'),
+            ),
+            OutlinedButton.icon(
               key: const Key('home_open_url_btn'),
               onPressed: () => showOpenUrlPlaybackDialog(context),
               icon: const Icon(Icons.link_rounded, size: 18),
@@ -267,6 +273,18 @@ class HomePage extends ConsumerWidget {
                   onPressed: () => showOpenUrlPlaybackDialog(context),
                   icon: const Icon(Icons.link_rounded, size: 16),
                   label: Text(zh ? '打开链接' : 'Open URL'),
+                ),
+                OutlinedButton.icon(
+                  key: const Key('home_hero_open_disc_btn'),
+                  style: OutlinedButton.styleFrom(
+                    backgroundColor: colors.glassSurface,
+                    foregroundColor: FiraPalette.cinemaWhiteButton,
+                    side: BorderSide(color: colors.hairlineBorder),
+                    visualDensity: VisualDensity.compact,
+                  ),
+                  onPressed: () => showOpticalDiscPickerAndOpen(context),
+                  icon: const Icon(Icons.album_outlined, size: 16),
+                  label: Text(zh ? '打开光盘' : 'Open Disc'),
                 ),
                 OutlinedButton.icon(
                   style: OutlinedButton.styleFrom(

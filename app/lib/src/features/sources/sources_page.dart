@@ -60,56 +60,7 @@ class _SourcesPageState extends ConsumerState<SourcesPage> {
     }
   }
 
-  Future<void> _openBlurayFolder() async {
-    final isZh = Localizations.localeOf(context).languageCode.startsWith('zh');
-    final mode = await showModalBottomSheet<String>(
-      context: context,
-      builder: (ctx) => SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            ListTile(
-              leading: const Icon(Icons.folder_special_rounded),
-              title: Text(
-                isZh ? '打开光盘文件夹（BDMV / VIDEO_TS）' : 'Open Disc Folder (BDMV / VIDEO_TS)',
-              ),
-              subtitle: Text(
-                isZh
-                    ? '支持蓝光与 DVD 交互式鼠标/键盘菜单导航'
-                    : 'Supports interactive Blu-ray & DVD mouse/keyboard menus',
-              ),
-              onTap: () => Navigator.of(ctx).pop('folder'),
-            ),
-            ListTile(
-              leading: const Icon(Icons.album_rounded),
-              title: Text(isZh ? '打开光盘镜像文件 (.iso)' : 'Open Disc Image (.iso)'),
-              subtitle: Text(
-                isZh
-                    ? '直接挂载 Blu-ray / DVD ISO 原盘菜单'
-                    : 'Launch Blu-ray / DVD ISO interactive menu directly',
-              ),
-              onTap: () => Navigator.of(ctx).pop('iso'),
-            ),
-          ],
-        ),
-      ),
-    );
-    if (mode == null || !mounted) return;
-    if (mode == 'folder') {
-      // ignore: deprecated_member_use
-      final folder = await FilePicker.getDirectoryPath();
-      if (folder == null || folder.trim().isEmpty || !mounted) return;
-      await openLocalOpticalDisc(context, folder);
-    } else if (mode == 'iso') {
-      final picked = await FilePicker.pickFiles(
-        type: FileType.custom,
-        allowedExtensions: const ['iso'],
-      );
-      final isoPath = picked.isEmpty ? null : picked.first.path;
-      if (isoPath == null || isoPath.trim().isEmpty || !mounted) return;
-      await openLocalOpticalDisc(context, isoPath);
-    }
-  }
+  Future<void> _openBlurayFolder() => showOpticalDiscPickerAndOpen(context);
 
   Future<void> _discoverLan() async {
     setState(() => _discovering = true);

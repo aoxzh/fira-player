@@ -78,7 +78,38 @@ class _HealthFakeCore extends FiraCoreService {
         ),
       ];
     }
+    if (kind == 'missing_poster') {
+      return const [
+        FiraHealthIssueItem(
+          kind: 'missing_poster',
+          itemId: 12,
+          title: 'Unmatched Indie',
+          year: 2023,
+          path: 'Movies/Unmatched.Indie.mkv',
+          detail: 'Missing poster artwork',
+        ),
+      ];
+    }
+    if (kind == 'optical_disc') {
+      return const [
+        FiraHealthIssueItem(
+          kind: 'optical_disc',
+          itemId: 21,
+          fileId: 77,
+          title: 'Interstellar 4K',
+          year: 2014,
+          path: 'Movies/Interstellar/BDMV/index.bdmv',
+          detail: 'Blu-ray BDMV folder (4K · HDR10)',
+        ),
+      ];
+    }
     return const [];
+  }
+
+  @override
+  Future<FiraEnrichStats> enrichLibrary({int limit = 200}) async {
+    calls.add('enrich_library');
+    return const FiraEnrichStats(processed: 1, autoApplied: 1);
   }
 
   @override
@@ -136,5 +167,22 @@ void main() {
     await tester.tap(find.text('Clean up missing'));
     await tester.pumpAndSettle();
     expect(fake.calls, contains('prune'));
+
+    // Metadata tab batch scrape action (LIB-10)
+    await tester.tap(find.text('Missing posters (0)'));
+    await tester.pumpAndSettle();
+    expect(find.text('Unmatched Indie (2023)'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('health_batch_enrich_btn')));
+    await tester.pumpAndSettle();
+    expect(fake.calls, contains('enrich_library'));
+
+    // Optical / BDMV tab (prd-core optical_disc healthIssues contract)
+    final opticalTab = find.byKey(const Key('health_tab_optical_disc'));
+    await tester.ensureVisible(opticalTab);
+    await tester.tap(opticalTab);
+    await tester.pumpAndSettle();
+    expect(find.text('Interstellar 4K (2014)'), findsOneWidget);
+    expect(find.text('BDMV'), findsOneWidget);
+    expect(find.textContaining('Blu-ray BDMV folder'), findsOneWidget);
   });
 }

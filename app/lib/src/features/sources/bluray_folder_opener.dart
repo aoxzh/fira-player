@@ -12,6 +12,7 @@
 
 import 'dart:io';
 
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -373,6 +374,16 @@ Future<bool> openLocalOpticalDisc(
     final fallbackUri = selectBlurayPlaybackUri(plan, discPath);
     var launchInteractive = wantMenu;
 
+    // On Android when Android ARM64 JRE / libbluray is not yet installed for a BD-J
+    // disc, gracefully fall back to Fira's native BDMV Title/Chapter/Extras menu.
+    if (launchInteractive &&
+        runtimeStatus.isAndroid &&
+        (!runtimeStatus.hasLibbluray ||
+            (dto.hasBdjMenu && !runtimeStatus.canPlayBdjMenu)) &&
+        fallbackUri.isNotEmpty) {
+      launchInteractive = false;
+    }
+
     // If this BDMV uses BD-J menus and Java 8-21 / libbluray-j2se isn't ready yet,
     // prompt the user with 1-click setup instead of silently skipping the menu!
     if (launchInteractive &&
@@ -545,3 +556,66 @@ Future<bool> openLocalBlurayFolder(
   BuildContext context,
   String selectedDir,
 ) => openLocalOpticalDisc(context, selectedDir);
+
+/// Shared picker sheet for launching a local Blu-ray (`BDMV`), DVD (`VIDEO_TS`),
+/// or `.iso` optical disc image from Home, Library, or Sources.
+Future<bool> showOpticalDiscPickerAndOpen(BuildContext context) async {
+  final isZh = Localizations.localeOf(context).languageCode.startsWith('zh');
+  final mode = await showModalBottomSheet<String>(
+    context: context,
+    builder: (ctx) => SafeArea(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          ListTile(
+            key: const Key('optical_disc_picker_folder'),
+            leading: const Icon(Icons.folder_special_rounded),
+            title: Text(
+              isZh
+                  ? '打开光盘文件夹（BDMV / VIDEO_TS）'
+                  : 'Open Disc Folder (BDMV / VIDEO_TS)',
+            ),
+            subtitle: Text(
+              isZh
+                  ? '支持蓝光 HDMV / BD-J 与 DVD 交互式鼠标/键盘菜单导航'
+                  : 'Supports interactive Blu-ray HDMV/BD-J & DVD menus',
+            ),
+            onTap: () => Navigator.of(ctx).pop('folder'),
+          ),
+          ListTile(
+            key: const Key('optical_disc_picker_iso'),
+            leading: const Icon(Icons.album_rounded),
+            title: Text(isZh ? '打开光盘镜像文件 (.iso)' : 'Open Disc Image (.iso)'),
+            subtitle: Text(
+              isZh
+                  ? '直接挂载 Blu-ray / DVD ISO 原盘菜单'
+                  : 'Launch Blu-ray / DVD ISO interactive menu directly',
+            ),
+            onTap: () => Navigator.of(ctx).pop('iso'),
+          ),
+        ],
+      ),
+    ),
+  );
+  if (mode == null || !context.mounted) return false;
+  if (mode == 'folder') {
+    // ignore: deprecated_member_use
+    final folder = await FilePicker.getDirectoryPath();
+    if (folder == null || folder.trim().isEmpty || !context.mounted) {
+      return false;
+    }
+    return openLocalOpticalDisc(context, folder);
+  }
+  if (mode == 'iso') {
+    final picked = await FilePicker.pickFiles(
+      type: FileType.custom,
+      allowedExtensions: const ['iso'],
+    );
+    final isoPath = picked.isEmpty ? null : picked.first.path;
+    if (isoPath == null || isoPath.trim().isEmpty || !context.mounted) {
+      return false;
+    }
+    return openLocalOpticalDisc(context, isoPath);
+  }
+  return false;
+}

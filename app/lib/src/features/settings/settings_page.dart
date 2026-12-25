@@ -14,6 +14,7 @@ import '../../widgets/tech_badge.dart';
 import '../cast/connect_settings_card.dart';
 import '../cast/dlna_receiver_card.dart';
 import '../library/enrich_review_sheet.dart';
+import '../library/library_health_page.dart';
 import '../plugins/plugins_page.dart';
 import 'app_update_dialog.dart';
 import 'app_updater.dart';
@@ -484,6 +485,29 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                     ],
                   ),
                   Divider(height: FiraSpacing.xl, color: colors.hairlineBorder),
+                  ListTile(
+                    key: const Key('settings_library_health_tile'),
+                    contentPadding: EdgeInsets.zero,
+                    leading: Icon(
+                      Icons.health_and_safety_outlined,
+                      color: colors.cinemaCyan,
+                    ),
+                    title: Text(l10n.healthTitle),
+                    subtitle: Text(
+                      isZh
+                          ? '检查重复版本、缺失海报、未匹配元数据、失效文件与蓝光原盘 BDMV 索引'
+                          : 'Inspect duplicate versions, missing posters, unmatched items, dead files & BDMV discs',
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    trailing: const Icon(Icons.chevron_right_rounded),
+                    onTap: () => Navigator.of(context).push(
+                      MaterialPageRoute<void>(
+                        builder: (_) => const LibraryHealthPage(),
+                      ),
+                    ),
+                  ),
+                  Divider(height: FiraSpacing.md, color: colors.hairlineBorder),
                   ListTile(
                     contentPadding: EdgeInsets.zero,
                     leading: Icon(

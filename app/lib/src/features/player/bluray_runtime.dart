@@ -104,6 +104,7 @@ class BlurayRuntimeManager {
         bdjJars: _lastStatus!.bdjJars,
         cacheDir: _lastStatus!.cacheDir,
         persistentDir: _lastStatus!.persistentDir,
+        hostOs: _lastStatus!.hostOs,
       );
     }
   }
@@ -112,10 +113,14 @@ class BlurayRuntimeManager {
   /// Injects `JAVA_HOME`, `LIBBLURAY_CP`, `LIBBLURAY_CACHE_ROOT`, and `LIBBLURAY_PERSISTENT_ROOT`
   /// so libbluray inherits a ready BD-J environment from the very first frame.
   String? bootstrapBeforeMediaKit() {
-    if (kIsWeb || Platform.isAndroid || Platform.isIOS) return null;
+    if (kIsWeb) return null;
     try {
-      final exeDir = File(Platform.resolvedExecutable).parent.path;
+      final hostOs = BlurayHostOs.current();
+      final exePath = Platform.resolvedExecutable;
       final appRuntimeDir = _resolveDefaultAppRuntimeDirSync();
+      final androidFilesDir = Platform.environment['FIRA_ANDROID_FILES_DIR'];
+      final androidNativeLibDir =
+          Platform.environment['FIRA_ANDROID_NATIVE_LIB_DIR'];
 
       // Prepare writable BD-J cache & persistent storage dirs.
       if (appRuntimeDir != null) {
@@ -129,28 +134,44 @@ class BlurayRuntimeManager {
         if (!persistDir.existsSync()) persistDir.createSync(recursive: true);
         ProcessEnvBridge.setEnv('LIBBLURAY_CACHE_ROOT', cacheDir.path);
         ProcessEnvBridge.setEnv('LIBBLURAY_PERSISTENT_ROOT', persistDir.path);
+        if (hostOs == BlurayHostOs.android) {
+          ProcessEnvBridge.setEnv('XDG_CACHE_HOME', cacheDir.path);
+        }
       }
 
-      // Discover BD-J JARs synchronously (side-by-side `bdj/` or app-managed dir).
+      // Discover built-in or app-managed BD-J JARs synchronously.
+      final bundledJarDirs = resolveBundledBdjJarDirs(
+        executablePath: exePath,
+        hostOs: hostOs,
+        androidAppFilesDir: androidFilesDir,
+        androidNativeLibDir: androidNativeLibDir,
+      );
       final jarBundle = discoverBdjJars(
-        extraSearchDirs: [
+        bundledSearchDirs: bundledJarDirs,
+        downloadedSearchDirs: [
           if (appRuntimeDir != null)
             '$appRuntimeDir${Platform.pathSeparator}bdj',
-          '$exeDir${Platform.pathSeparator}bdj',
-          exeDir,
         ],
+        hostOs: hostOs,
       );
       if (jarBundle != null) {
         ProcessEnvBridge.setEnv('LIBBLURAY_CP', jarBundle.j2seJarPath);
       }
 
-      // Discover a compatible Java 8-23 JVM synchronously.
+      // Discover a compatible Java 8-23 JVM synchronously (preferring built-in jlink JRE 21).
+      final bundledJreDirs = resolveBundledBdjJreDirs(
+        executablePath: exePath,
+        hostOs: hostOs,
+        androidAppFilesDir: androidFilesDir,
+        androidNativeLibDir: androidNativeLibDir,
+      );
       final candidates = discoverJavaCandidates(
-        extraRoots: [
+        bundledRoots: bundledJreDirs,
+        downloadedRoots: [
           if (appRuntimeDir != null)
             '$appRuntimeDir${Platform.pathSeparator}jre',
-          '$exeDir${Platform.pathSeparator}bdj${Platform.pathSeparator}jre',
         ],
+        hostOs: hostOs,
       );
       final (compatible, _) = selectBestBdjJavaCandidate(candidates);
       if (compatible != null) {
@@ -158,7 +179,7 @@ class BlurayRuntimeManager {
       }
 
       // Check optional drop-in Blu-ray libmpv override in app-managed runtime dir.
-      if (appRuntimeDir != null) {
+      if (appRuntimeDir != null && hostOs != BlurayHostOs.android) {
         final libName = Platform.isWindows
             ? 'libmpv-2.dll'
             : (Platform.isLinux ? 'libmpv.so.2' : 'libmpv.dylib');
@@ -179,8 +200,10 @@ class BlurayRuntimeManager {
   Future<BlurayRuntimeStatus> syncWithSettings(
     BlurayMenuSettings settings, {
     String? activeLibmpvPath,
+    String? androidAppFilesDir,
+    String? androidNativeLibDir,
   }) async {
-    if (kIsWeb || Platform.isAndroid || Platform.isIOS) {
+    if (kIsWeb) {
       final st = BlurayRuntimeStatus(
         hasLibbluray: _liveLibblurayProbeResult ?? false,
         libmpvPath: activeLibmpvPath,
@@ -190,6 +213,7 @@ class BlurayRuntimeManager {
       return st;
     }
 
+    final hostOs = BlurayHostOs.current();
     final runtimeBase = await getManagedRuntimeDir();
     final cacheDir = Directory(
       '${runtimeBase.path}${Platform.pathSeparator}cache',
@@ -202,27 +226,62 @@ class BlurayRuntimeManager {
       if (!persistDir.existsSync()) persistDir.createSync(recursive: true);
       ProcessEnvBridge.setEnv('LIBBLURAY_CACHE_ROOT', cacheDir.path);
       ProcessEnvBridge.setEnv('LIBBLURAY_PERSISTENT_ROOT', persistDir.path);
+      if (hostOs == BlurayHostOs.android) {
+        ProcessEnvBridge.setEnv('XDG_CACHE_HOME', cacheDir.path);
+        final existingTmp = Platform.environment['TMPDIR']?.trim() ?? '';
+        if (existingTmp.isEmpty) {
+          ProcessEnvBridge.setEnv('TMPDIR', cacheDir.path);
+        }
+      }
     } catch (_) {}
 
-    final exeDir = File(Platform.resolvedExecutable).parent.path;
+    final androidPaths = hostOs == BlurayHostOs.android
+        ? await AndroidBdjPlatformBridge.getRuntimePaths()
+        : null;
+    final resolvedAndroidFiles =
+        androidAppFilesDir ??
+        androidPaths?.filesDir ??
+        Platform.environment['FIRA_ANDROID_FILES_DIR'] ??
+        (hostOs == BlurayHostOs.android ? runtimeBase.parent.path : null);
+    final resolvedAndroidNativeLib =
+        androidNativeLibDir ??
+        androidPaths?.nativeLibraryDir ??
+        Platform.environment['FIRA_ANDROID_NATIVE_LIB_DIR'];
+    final exePath = Platform.resolvedExecutable;
+
+    final bundledJarDirs = resolveBundledBdjJarDirs(
+      executablePath: exePath,
+      hostOs: hostOs,
+      androidAppFilesDir: resolvedAndroidFiles,
+      androidNativeLibDir: resolvedAndroidNativeLib,
+    );
     final jarBundle = discoverBdjJars(
       customJarPath: settings.customLibblurayJar,
-      extraSearchDirs: [
+      bundledSearchDirs: bundledJarDirs,
+      downloadedSearchDirs: [
         '${runtimeBase.path}${Platform.pathSeparator}bdj',
-        '$exeDir${Platform.pathSeparator}bdj',
-        exeDir,
+        if (androidPaths?.bdjDir != null) androidPaths!.bdjDir!,
       ],
+      hostOs: hostOs,
     );
     if (jarBundle != null) {
       ProcessEnvBridge.setEnv('LIBBLURAY_CP', jarBundle.j2seJarPath);
     }
 
+    final bundledJreDirs = resolveBundledBdjJreDirs(
+      executablePath: exePath,
+      hostOs: hostOs,
+      androidAppFilesDir: resolvedAndroidFiles,
+      androidNativeLibDir: resolvedAndroidNativeLib,
+    );
     final javaCandidates = discoverJavaCandidates(
       customJavaHome: settings.customJavaHome,
-      extraRoots: [
+      bundledRoots: bundledJreDirs,
+      downloadedRoots: [
         '${runtimeBase.path}${Platform.pathSeparator}jre',
-        '$exeDir${Platform.pathSeparator}bdj${Platform.pathSeparator}jre',
+        if (androidPaths?.jreDir != null) androidPaths!.jreDir!,
       ],
+      hostOs: hostOs,
     );
     final (compatible, incompatibleTooNew) = selectBestBdjJavaCandidate(
       javaCandidates,
@@ -230,9 +289,23 @@ class BlurayRuntimeManager {
     if (compatible != null) {
       ProcessEnvBridge.setEnv('JAVA_HOME', compatible.javaHome);
     }
+    if (hostOs == BlurayHostOs.android) {
+      await AndroidBdjPlatformBridge.applyBdjEnv(
+        javaHome: compatible?.javaHome,
+        bdjClasspath: jarBundle?.j2seJarPath,
+        cacheDir: androidPaths?.bdjCacheDir ?? cacheDir.path,
+        persistentDir: androidPaths?.bdjPersistentDir ?? persistDir.path,
+      );
+    }
 
     final resolvedMpv =
-        activeLibmpvPath ?? _resolveActiveLibmpvPath(settings, runtimeBase);
+        activeLibmpvPath ??
+        androidPaths?.libmpvPath ??
+        _resolveActiveLibmpvPath(
+          settings,
+          runtimeBase,
+          androidNativeLibDir: resolvedAndroidNativeLib,
+        );
     final hasBluray =
         _liveLibblurayProbeResult ??
         (resolvedMpv != null && probeLibmpvBinaryForBluray(resolvedMpv));
@@ -252,6 +325,7 @@ class BlurayRuntimeManager {
       bdjJars: jarBundle,
       cacheDir: cacheDir.path,
       persistentDir: persistDir.path,
+      hostOs: hostOs,
     );
     _lastStatus = status;
     return status;
@@ -310,10 +384,10 @@ class BlurayRuntimeManager {
       // 1. Install LGPL libbluray-j2se + libbluray-awt-j2se JARs if missing.
       final existingJars = discoverBdjJars(
         customJarPath: settings.customLibblurayJar,
-        extraSearchDirs: [
-          bdjDir.path,
-          '${File(Platform.resolvedExecutable).parent.path}${Platform.pathSeparator}bdj',
-        ],
+        bundledSearchDirs: resolveBundledBdjJarDirs(
+          executablePath: Platform.resolvedExecutable,
+        ),
+        downloadedSearchDirs: [bdjDir.path],
       );
       if (existingJars == null || !existingJars.hasAwtJar) {
         onProgress?.call(
@@ -515,9 +589,15 @@ class BlurayRuntimeManager {
   /// Discovers all valid `libbluray-j2se-*.jar` + optional sibling `libbluray-awt-j2se-*.jar`.
   BdjJarBundle? discoverBdjJars({
     String customJarPath = '',
+    List<String> bundledSearchDirs = const [],
+    List<String> downloadedSearchDirs = const [],
     List<String> extraSearchDirs = const [],
+    BlurayHostOs? hostOs,
+    bool includeSystemPaths = true,
   }) {
-    BdjJarBundle? inspectJarFile(File j2seFile) {
+    final os = hostOs ?? BlurayHostOs.current();
+
+    BdjJarBundle? inspectJarFile(File j2seFile, String source) {
       if (!j2seFile.existsSync()) return null;
       final dir = j2seFile.parent;
       final name = j2seFile.path.split(RegExp(r'[/\\]')).last;
@@ -551,6 +631,7 @@ class BlurayRuntimeManager {
         j2seJarPath: j2seFile.path,
         awtJarPath: awtPath,
         version: ver,
+        source: source,
       );
     }
 
@@ -559,47 +640,61 @@ class BlurayRuntimeManager {
     if (customClean.isNotEmpty) {
       final f = File(customClean);
       if (f.existsSync()) {
-        final hit = inspectJarFile(f);
+        final hit = inspectJarFile(f, 'custom');
         if (hit != null) return hit;
       }
       final d = Directory(customClean);
       if (d.existsSync()) {
-        final hit = _findJ2seJarInDir(d, inspectJarFile);
+        final hit = _findJ2seJarInDir(d, (f) => inspectJarFile(f, 'custom'));
         if (hit != null) return hit;
       }
     }
 
-    // 2. Extra search dirs (app-managed & side-by-side exe/bdj)
-    for (final dirPath in extraSearchDirs) {
+    // 2. Built-in bundled dirs (`<exeDir>/bdj`, `Resources/bdj`, `share/bdj`, `lib/bdj`)
+    for (final dirPath in bundledSearchDirs) {
       final d = Directory(dirPath);
       if (d.existsSync()) {
-        final hit = _findJ2seJarInDir(d, inspectJarFile);
+        final hit = _findJ2seJarInDir(d, (f) => inspectJarFile(f, 'bundled'));
         if (hit != null) return hit;
       }
     }
 
-    // 3. Existing LIBBLURAY_CP environment variable
+    // 3. App-managed downloaded dirs & caller extra search dirs
+    for (final dirPath in [...downloadedSearchDirs, ...extraSearchDirs]) {
+      final d = Directory(dirPath);
+      if (d.existsSync()) {
+        final hit = _findJ2seJarInDir(
+          d,
+          (f) => inspectJarFile(f, 'downloaded'),
+        );
+        if (hit != null) return hit;
+      }
+    }
+
+    if (!includeSystemPaths) return null;
+
+    // 4. Existing LIBBLURAY_CP environment variable
     final envCp = Platform.environment['LIBBLURAY_CP']?.trim() ?? '';
     if (envCp.isNotEmpty) {
-      final sep = Platform.isWindows ? ';' : ':';
+      final sep = os == BlurayHostOs.windows ? ';' : ':';
       for (final token in envCp.split(sep)) {
         final clean = token.trim();
         if (clean.isEmpty) continue;
-        final hit = inspectJarFile(File(clean));
+        final hit = inspectJarFile(File(clean), 'env');
         if (hit != null) return hit;
       }
     }
 
-    // 4. OS standard Java share paths
-    final osDirs = Platform.isLinux
+    // 5. OS standard Java share paths
+    final osDirs = os == BlurayHostOs.linux
         ? const ['/usr/share/java', '/usr/local/share/java']
-        : (Platform.isMacOS
+        : (os == BlurayHostOs.macos
               ? const ['/opt/homebrew/share/java', '/usr/local/share/java']
               : const <String>[]);
     for (final p in osDirs) {
       final d = Directory(p);
       if (d.existsSync()) {
-        final hit = _findJ2seJarInDir(d, inspectJarFile);
+        final hit = _findJ2seJarInDir(d, (f) => inspectJarFile(f, 'system'));
         if (hit != null) return hit;
       }
     }
@@ -628,12 +723,17 @@ class BlurayRuntimeManager {
     return null;
   }
 
-  /// Discovers all local JRE/JDK candidates across custom path, app-managed dir,
-  /// `JAVA_HOME`, `PATH`, and OS standard JVM locations.
+  /// Discovers all local JRE/JDK candidates across custom path, built-in `bdj/jre`,
+  /// app-managed downloaded JRE, `JAVA_HOME`, `PATH`, and OS standard JVM locations.
   List<JavaRuntimeCandidate> discoverJavaCandidates({
     String customJavaHome = '',
+    List<String> bundledRoots = const [],
+    List<String> downloadedRoots = const [],
     List<String> extraRoots = const [],
+    BlurayHostOs? hostOs,
+    bool includeSystemPaths = true,
   }) {
+    final os = hostOs ?? BlurayHostOs.current();
     final seenHomes = <String>{};
     final out = <JavaRuntimeCandidate>[];
 
@@ -646,7 +746,7 @@ class BlurayRuntimeManager {
       final normalizedKey = dir.path.toLowerCase();
       if (!seenHomes.add(normalizedKey)) return;
 
-      final jvmLib = _findJvmLibraryInHome(dir.path);
+      final jvmLib = _findJvmLibraryInHome(dir.path, hostOs: os);
       if (jvmLib != null) {
         final releaseFile = File('${dir.path}${Platform.pathSeparator}release');
         String? ver;
@@ -670,17 +770,24 @@ class BlurayRuntimeManager {
         return;
       }
 
+      if (os == BlurayHostOs.macos) {
+        final selfMacHome = '${dir.path}/Contents/Home';
+        if (Directory(selfMacHome).existsSync()) {
+          inspectCandidateDir(selfMacHome, source);
+        }
+      }
+
       // Check 1 level deeper (e.g. `<jreDir>/jdk-21.0.13.1+2-jre` or macOS `Contents/Home`).
       try {
         for (final child in dir.listSync()) {
           if (child is! Directory) continue;
-          if (Platform.isMacOS) {
+          if (os == BlurayHostOs.macos) {
             final macHome = '${child.path}/Contents/Home';
             if (Directory(macHome).existsSync()) {
               inspectCandidateDir(macHome, source);
             }
           }
-          final childJvm = _findJvmLibraryInHome(child.path);
+          final childJvm = _findJvmLibraryInHome(child.path, hostOs: os);
           if (childJvm != null) {
             inspectCandidateDir(child.path, source);
           }
@@ -691,9 +798,15 @@ class BlurayRuntimeManager {
     if (customJavaHome.trim().isNotEmpty) {
       inspectCandidateDir(customJavaHome, 'custom');
     }
-    for (final root in extraRoots) {
-      inspectCandidateDir(root, 'managed');
+    for (final root in bundledRoots) {
+      inspectCandidateDir(root, 'bundled');
     }
+    for (final root in [...downloadedRoots, ...extraRoots]) {
+      inspectCandidateDir(root, 'downloaded');
+    }
+
+    if (!includeSystemPaths) return out;
+
     final envJavaHome = Platform.environment['JAVA_HOME']?.trim() ?? '';
     if (envJavaHome.isNotEmpty) {
       inspectCandidateDir(envJavaHome, 'env:JAVA_HOME');
@@ -701,8 +814,8 @@ class BlurayRuntimeManager {
 
     // Check PATH for `java.exe` / `java`
     final pathEnv = Platform.environment['PATH'] ?? '';
-    final pathSep = Platform.isWindows ? ';' : ':';
-    final javaExe = Platform.isWindows ? 'java.exe' : 'java';
+    final pathSep = os == BlurayHostOs.windows ? ';' : ':';
+    final javaExe = os == BlurayHostOs.windows ? 'java.exe' : 'java';
     for (final entry in pathEnv.split(pathSep)) {
       final clean = entry.trim();
       if (clean.isEmpty) continue;
@@ -719,7 +832,7 @@ class BlurayRuntimeManager {
     }
 
     // OS standard JVM install directories
-    if (Platform.isWindows) {
+    if (os == BlurayHostOs.windows) {
       final pf = Platform.environment['ProgramFiles'] ?? r'C:\Program Files';
       final localApp = Platform.environment['LOCALAPPDATA'] ?? '';
       for (final root in [
@@ -734,7 +847,7 @@ class BlurayRuntimeManager {
       ]) {
         inspectCandidateDir(root, 'system');
       }
-    } else if (Platform.isMacOS) {
+    } else if (os == BlurayHostOs.macos) {
       for (final root in const [
         '/Library/Java/JavaVirtualMachines',
         '/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home',
@@ -743,33 +856,42 @@ class BlurayRuntimeManager {
       ]) {
         inspectCandidateDir(root, 'system');
       }
-    } else if (Platform.isLinux) {
+    } else if (os == BlurayHostOs.linux) {
       inspectCandidateDir('/usr/lib/jvm', 'system');
     }
 
     return out;
   }
 
-  String? _findJvmLibraryInHome(String homePath) {
+  String? _findJvmLibraryInHome(String homePath, {BlurayHostOs? hostOs}) {
+    final os = hostOs ?? BlurayHostOs.current();
     final sep = Platform.pathSeparator;
-    final candidates = Platform.isWindows
-        ? [
-            '$homePath${sep}bin${sep}server${sep}jvm.dll',
-            '$homePath${sep}jre${sep}bin${sep}server${sep}jvm.dll',
-            '$homePath${sep}bin${sep}client${sep}jvm.dll',
-            '$homePath${sep}jre${sep}bin${sep}client${sep}jvm.dll',
-          ]
-        : (Platform.isMacOS
-              ? [
-                  '$homePath/lib/server/libjvm.dylib',
-                  '$homePath/lib/jli/libjli.dylib',
-                  '$homePath/jre/lib/server/libjvm.dylib',
-                ]
-              : [
-                  '$homePath/lib/server/libjvm.so',
-                  '$homePath/jre/lib/amd64/server/libjvm.so',
-                  '$homePath/jre/lib/aarch64/server/libjvm.so',
-                ]);
+    final candidates = switch (os) {
+      BlurayHostOs.windows => [
+        '$homePath${sep}bin${sep}server${sep}jvm.dll',
+        '$homePath${sep}jre${sep}bin${sep}server${sep}jvm.dll',
+        '$homePath${sep}bin${sep}client${sep}jvm.dll',
+        '$homePath${sep}jre${sep}bin${sep}client${sep}jvm.dll',
+      ],
+      BlurayHostOs.macos => [
+        '$homePath${sep}lib${sep}server${sep}libjvm.dylib',
+        '$homePath${sep}lib${sep}jli${sep}libjli.dylib',
+        '$homePath${sep}jre${sep}lib${sep}server${sep}libjvm.dylib',
+      ],
+      BlurayHostOs.linux => [
+        '$homePath${sep}lib${sep}server${sep}libjvm.so',
+        '$homePath${sep}jre${sep}lib${sep}amd64${sep}server${sep}libjvm.so',
+        '$homePath${sep}jre${sep}lib${sep}aarch64${sep}server${sep}libjvm.so',
+      ],
+      BlurayHostOs.android => [
+        '$homePath${sep}lib${sep}server${sep}libjvm.so',
+        '$homePath${sep}lib${sep}client${sep}libjvm.so',
+        '$homePath${sep}lib${sep}aarch64${sep}server${sep}libjvm.so',
+        '$homePath${sep}lib${sep}arm${sep}server${sep}libjvm.so',
+        '$homePath${sep}jre${sep}lib${sep}aarch64${sep}server${sep}libjvm.so',
+        '$homePath${sep}libjvm.so',
+      ],
+    };
     for (final p in candidates) {
       if (File(p).existsSync()) return p;
     }
@@ -778,8 +900,9 @@ class BlurayRuntimeManager {
 
   String? _resolveActiveLibmpvPath(
     BlurayMenuSettings settings,
-    Directory runtimeBase,
-  ) {
+    Directory runtimeBase, {
+    String? androidNativeLibDir,
+  }) {
     if (settings.customLibmpvPath.trim().isNotEmpty &&
         File(settings.customLibmpvPath.trim()).existsSync()) {
       return settings.customLibmpvPath.trim();
@@ -787,6 +910,15 @@ class BlurayRuntimeManager {
     if (_bootstrappedLibmpvOverride != null &&
         File(_bootstrappedLibmpvOverride!).existsSync()) {
       return _bootstrappedLibmpvOverride;
+    }
+    if (Platform.isAndroid) {
+      if (androidNativeLibDir != null && androidNativeLibDir.trim().isNotEmpty) {
+        final mpv = File(
+          '${androidNativeLibDir.trim()}${Platform.pathSeparator}libmpv.so',
+        );
+        if (mpv.existsSync()) return mpv.path;
+      }
+      return null;
     }
     final exeDir = File(Platform.resolvedExecutable).parent.path;
     final sep = Platform.pathSeparator;

@@ -39,6 +39,18 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
   List<FiraMediaItem> _cachedFiltered = const [];
   String _cachedKey = '';
 
+  bool get _hasActiveFilters =>
+      _only4k || _onlyHdr || _onlyUnwatched || _onlyFavorites;
+
+  void _clearFilters() {
+    setState(() {
+      _only4k = false;
+      _onlyHdr = false;
+      _onlyUnwatched = false;
+      _onlyFavorites = false;
+    });
+  }
+
   List<FiraMediaItem> _filterAndSort(List<FiraMediaItem> source) {
     final key =
         '${source.length}|$_only4k|$_onlyHdr|$_onlyUnwatched|$_onlyFavorites|${_sort.index}';
@@ -300,6 +312,23 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
             data: (rawItems) {
               final items = _filterAndSort(rawItems);
               if (items.isEmpty) {
+                if (rawItems.isNotEmpty && _hasActiveFilters) {
+                  return FiraEmptyState(
+                    pose: FiraMascotPose.thinking,
+                    title: isZh
+                        ? '没有符合当前筛选条件的影片'
+                        : 'No titles match active filters',
+                    body: isZh
+                        ? '尝试取消部分分辨率、HDR 或观看状态筛选条件'
+                        : 'Try clearing one or more resolution, HDR, or watched filters.',
+                    primaryAction: FilledButton.icon(
+                      key: const Key('library_clear_filters_btn'),
+                      onPressed: _clearFilters,
+                      icon: const Icon(Icons.filter_alt_off_rounded),
+                      label: Text(isZh ? '清除筛选' : 'Clear Filters'),
+                    ),
+                  );
+                }
                 return FiraEmptyState(
                   pose: FiraMascotPose.sad,
                   title: l10n.sourcesEmpty,

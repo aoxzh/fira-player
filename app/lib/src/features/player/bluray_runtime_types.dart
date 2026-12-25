@@ -5,6 +5,7 @@ import 'dart:ffi' as ffi;
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:media_kit/ffi/ffi.dart' as mk_ffi;
 
 /// Blu-ray region code passed to libmpv `bluray-region`.
@@ -129,6 +130,169 @@ class BlurayMenuSettings {
   );
 }
 
+/// Host OS family used to resolve bundled `bdj/jre` & `bdj/` layouts.
+enum BlurayHostOs {
+  windows,
+  macos,
+  linux,
+  android;
+
+  static BlurayHostOs current() {
+    if (Platform.isWindows) return BlurayHostOs.windows;
+    if (Platform.isMacOS) return BlurayHostOs.macos;
+    if (Platform.isAndroid) return BlurayHostOs.android;
+    return BlurayHostOs.linux;
+  }
+}
+
+/// Origin of the selected Java Runtime Environment for BD-J disc menus.
+enum BlurayJavaSource {
+  /// Zero-setup minimal `jlink` JRE 21 bundled inside the Fira package (`bdj/jre/`).
+  bundled,
+  /// App-managed Eclipse Temurin JRE 21 downloaded via 1-click setup.
+  downloaded,
+  /// User-configured local JRE path in settings.
+  custom,
+  /// Pre-installed system JVM (`JAVA_HOME`, `PATH`, `/usr/lib/jvm`, Program Files, etc.).
+  system,
+}
+
+String _joinSubpath(String base, List<String> segments) {
+  final sep = base.contains('\\') && !base.contains('/') ? '\\' : '/';
+  final trimmed = base.replaceAll(RegExp(r'[/\\]+$'), '');
+  return [trimmed, ...segments].join(sep);
+}
+
+String _parentDirPath(String path) {
+  final cleaned = path.replaceAll(RegExp(r'[/\\]+$'), '');
+  final lastSlash = cleaned.lastIndexOf(RegExp(r'[/\\]'));
+  if (lastSlash <= 0) return cleaned;
+  // Preserve Windows drive root like `C:`
+  if (lastSlash == 2 && cleaned.length >= 2 && cleaned[1] == ':') {
+    return cleaned.substring(0, 3);
+  }
+  return cleaned.substring(0, lastSlash);
+}
+
+/// Resolves built-in `jlink` JRE 21 candidate directories for a packaged executable
+/// across Windows, macOS `.app`, Linux AppImage/tarball, and Android layouts.
+List<String> resolveBundledBdjJreDirs({
+  required String executablePath,
+  BlurayHostOs? hostOs,
+  String? androidAppFilesDir,
+  String? androidNativeLibDir,
+}) {
+  final os = hostOs ?? BlurayHostOs.current();
+  final exeDir = executablePath.trim().isEmpty
+      ? ''
+      : _parentDirPath(executablePath.trim());
+  final exeParent = exeDir.isEmpty ? '' : _parentDirPath(exeDir);
+  final dirs = <String>[];
+
+  void addUnique(String? p) {
+    final clean = p?.trim() ?? '';
+    if (clean.isNotEmpty && !dirs.contains(clean)) {
+      dirs.add(clean);
+    }
+  }
+
+  switch (os) {
+    case BlurayHostOs.windows:
+      if (exeDir.isNotEmpty) {
+        addUnique(_joinSubpath(exeDir, const ['bdj', 'jre']));
+      }
+    case BlurayHostOs.macos:
+      if (exeParent.isNotEmpty) {
+        addUnique(_joinSubpath(exeParent, const ['Resources', 'bdj', 'jre']));
+      }
+      if (exeDir.isNotEmpty) {
+        addUnique(_joinSubpath(exeDir, const ['bdj', 'jre']));
+      }
+    case BlurayHostOs.linux:
+      if (exeDir.isNotEmpty) {
+        addUnique(_joinSubpath(exeDir, const ['bdj', 'jre']));
+      }
+      if (exeParent.isNotEmpty) {
+        addUnique(_joinSubpath(exeParent, const ['share', 'bdj', 'jre']));
+        addUnique(_joinSubpath(exeParent, const ['lib', 'bdj', 'jre']));
+      }
+    case BlurayHostOs.android:
+      if (androidAppFilesDir != null && androidAppFilesDir.trim().isNotEmpty) {
+        final f = androidAppFilesDir.trim();
+        addUnique(_joinSubpath(f, const ['bdj', 'jre']));
+        addUnique(_joinSubpath(f, const ['bluray_runtime', 'jre']));
+        addUnique(_joinSubpath(f, const ['j2re-image']));
+        addUnique(_joinSubpath(f, const ['jre']));
+      }
+      if (androidNativeLibDir != null &&
+          androidNativeLibDir.trim().isNotEmpty) {
+        addUnique(
+          _joinSubpath(androidNativeLibDir.trim(), const ['bdj', 'jre']),
+        );
+        addUnique(androidNativeLibDir.trim());
+      }
+  }
+  return dirs;
+}
+
+/// Resolves built-in `libbluray-j2se` + `libbluray-awt-j2se` JAR directories
+/// across Windows, macOS `.app`, Linux AppImage/tarball, and Android layouts.
+List<String> resolveBundledBdjJarDirs({
+  required String executablePath,
+  BlurayHostOs? hostOs,
+  String? androidAppFilesDir,
+  String? androidNativeLibDir,
+}) {
+  final os = hostOs ?? BlurayHostOs.current();
+  final exeDir = executablePath.trim().isEmpty
+      ? ''
+      : _parentDirPath(executablePath.trim());
+  final exeParent = exeDir.isEmpty ? '' : _parentDirPath(exeDir);
+  final dirs = <String>[];
+
+  void addUnique(String? p) {
+    final clean = p?.trim() ?? '';
+    if (clean.isNotEmpty && !dirs.contains(clean)) {
+      dirs.add(clean);
+    }
+  }
+
+  switch (os) {
+    case BlurayHostOs.windows:
+      if (exeDir.isNotEmpty) {
+        addUnique(_joinSubpath(exeDir, const ['bdj']));
+        addUnique(exeDir);
+      }
+    case BlurayHostOs.macos:
+      if (exeParent.isNotEmpty) {
+        addUnique(_joinSubpath(exeParent, const ['Resources', 'bdj']));
+      }
+      if (exeDir.isNotEmpty) {
+        addUnique(_joinSubpath(exeDir, const ['bdj']));
+      }
+    case BlurayHostOs.linux:
+      if (exeDir.isNotEmpty) {
+        addUnique(_joinSubpath(exeDir, const ['bdj']));
+      }
+      if (exeParent.isNotEmpty) {
+        addUnique(_joinSubpath(exeParent, const ['share', 'bdj']));
+        addUnique(_joinSubpath(exeParent, const ['lib', 'bdj']));
+      }
+    case BlurayHostOs.android:
+      if (androidAppFilesDir != null && androidAppFilesDir.trim().isNotEmpty) {
+        final f = androidAppFilesDir.trim();
+        addUnique(_joinSubpath(f, const ['bdj']));
+        addUnique(_joinSubpath(f, const ['bluray_runtime', 'bdj']));
+      }
+      if (androidNativeLibDir != null &&
+          androidNativeLibDir.trim().isNotEmpty) {
+        addUnique(_joinSubpath(androidNativeLibDir.trim(), const ['bdj']));
+        addUnique(androidNativeLibDir.trim());
+      }
+  }
+  return dirs;
+}
+
 /// Discovered Java Runtime Environment candidate for libbluray BD-J menus.
 @immutable
 class JavaRuntimeCandidate {
@@ -145,6 +309,28 @@ class JavaRuntimeCandidate {
   final String? versionString;
   final int? majorVersion;
   final String source;
+
+  BlurayJavaSource get javaSource {
+    final norm = source.trim().toLowerCase();
+    if (norm == 'bundled') return BlurayJavaSource.bundled;
+    if (norm == 'downloaded' || norm == 'managed') {
+      return BlurayJavaSource.downloaded;
+    }
+    if (norm == 'custom') return BlurayJavaSource.custom;
+    return BlurayJavaSource.system;
+  }
+
+  bool get isBundled => javaSource == BlurayJavaSource.bundled;
+  bool get isDownloaded => javaSource == BlurayJavaSource.downloaded;
+  bool get isSystem => javaSource == BlurayJavaSource.system;
+
+  /// Source preference tie-breaker: custom > bundled > downloaded > system.
+  int get sourcePriority => switch (javaSource) {
+    BlurayJavaSource.custom => 30,
+    BlurayJavaSource.bundled => 20,
+    BlurayJavaSource.downloaded => 10,
+    BlurayJavaSource.system => 0,
+  };
 
   /// libbluray BD-J requires Java 8-23 (Java 24+ removed SecurityManager via JEP 486).
   bool get isBdjCompatible =>
@@ -174,13 +360,20 @@ class BdjJarBundle {
     required this.j2seJarPath,
     this.awtJarPath,
     this.version,
+    this.source = 'system',
   });
 
   final String j2seJarPath;
   final String? awtJarPath;
   final String? version;
+  final String source;
 
   bool get hasAwtJar => awtJarPath != null && awtJarPath!.isNotEmpty;
+  bool get isBundled => source.trim().toLowerCase() == 'bundled';
+  bool get isDownloaded {
+    final s = source.trim().toLowerCase();
+    return s == 'downloaded' || s == 'managed';
+  }
 }
 
 enum BlurayJavaReadiness { ready, missing, incompatibleTooNew, unsupportedOs }
@@ -197,6 +390,7 @@ class BlurayRuntimeStatus {
     this.bdjJars,
     this.cacheDir,
     this.persistentDir,
+    this.hostOs,
   });
 
   final bool hasLibbluray;
@@ -207,8 +401,18 @@ class BlurayRuntimeStatus {
   final BdjJarBundle? bdjJars;
   final String? cacheDir;
   final String? persistentDir;
+  final BlurayHostOs? hostOs;
+
+  BlurayHostOs get effectiveHostOs => hostOs ?? BlurayHostOs.current();
+  bool get isAndroid => effectiveHostOs == BlurayHostOs.android;
 
   bool get hasBdjJars => bdjJars != null;
+  bool get hasBundledJre =>
+      javaReadiness == BlurayJavaReadiness.ready &&
+      (activeJava?.isBundled ?? false);
+  bool get hasBundledBdjRuntime =>
+      hasBundledJre && (bdjJars?.isBundled ?? false);
+  BlurayJavaSource? get activeJavaSource => activeJava?.javaSource;
 
   /// HDMV interactive menus and direct UDF `.iso` playback require only libbluray.
   bool get canPlayHdmvMenu => hasLibbluray;
@@ -227,8 +431,13 @@ class BlurayRuntimeStatus {
     return true;
   }
 
+  /// Whether the 1-click desktop Temurin JRE 21 installer applies on this host.
   bool get supportsDesktopBdjInstall =>
-      !kIsWeb && (Platform.isWindows || Platform.isLinux || Platform.isMacOS);
+      !kIsWeb &&
+      javaReadiness != BlurayJavaReadiness.unsupportedOs &&
+      (effectiveHostOs == BlurayHostOs.windows ||
+          effectiveHostOs == BlurayHostOs.linux ||
+          effectiveHostOs == BlurayHostOs.macos);
 }
 
 /// Parses a Java version string (e.g. `"21.0.13.1"`, `"1.8.0_402"`, `"25.0.5"`)
@@ -264,14 +473,28 @@ int? parseJavaMajorVersion(String? raw) {
 
 /// Selects the best BD-J compatible JVM (8..=23) and optionally records an
 /// incompatible newer JVM (24+) so the UI can explain JEP 486 clearly.
+///
+/// Priority: compatible user custom JRE > highest compatible LTS rank (21 > 17 > 11 > 8)
+/// with tie-break favoring `bundled` > `downloaded` > `system`.
 (JavaRuntimeCandidate? compatible, JavaRuntimeCandidate? incompatibleTooNew)
 selectBestBdjJavaCandidate(List<JavaRuntimeCandidate> candidates) {
   JavaRuntimeCandidate? best;
   JavaRuntimeCandidate? newestIncompatible;
   for (final c in candidates) {
     if (c.isBdjCompatible) {
-      if (best == null || c.compatibilityRank > best.compatibilityRank) {
+      if (best == null) {
         best = c;
+      } else {
+        final cCustom = c.javaSource == BlurayJavaSource.custom;
+        final bestCustom = best.javaSource == BlurayJavaSource.custom;
+        if (cCustom && !bestCustom) {
+          best = c;
+        } else if (cCustom == bestCustom &&
+            (c.compatibilityRank > best.compatibilityRank ||
+                (c.compatibilityRank == best.compatibilityRank &&
+                    c.sourcePriority > best.sourcePriority))) {
+          best = c;
+        }
       }
     } else if (c.isTooNewForBdj) {
       if (newestIncompatible == null ||
@@ -298,7 +521,7 @@ abstract final class ProcessEnvBridge {
       if (Platform.isWindows) {
         return _setEnvWindows(name, value);
       }
-      if (Platform.isLinux || Platform.isMacOS) {
+      if (Platform.isLinux || Platform.isMacOS || Platform.isAndroid) {
         return _setEnvPosix(name, value);
       }
     } catch (_) {}
@@ -370,5 +593,85 @@ abstract final class ProcessEnvBridge {
       mk_ffi.calloc.free(namePtr);
       mk_ffi.calloc.free(valuePtr);
     }
+  }
+}
+
+/// Snapshot returned by Android `MethodChannel('dev.fira.player/platform')`
+/// `getAndroidRuntimePaths` (`BlurayAndroidRuntime.kt`).
+@immutable
+class AndroidBdjRuntimePaths {
+  const AndroidBdjRuntimePaths({
+    this.filesDir,
+    this.nativeLibraryDir,
+    this.libmpvPath,
+    this.jreDir,
+    this.bdjDir,
+    this.bdjCacheDir,
+    this.bdjPersistentDir,
+  });
+
+  final String? filesDir;
+  final String? nativeLibraryDir;
+  final String? libmpvPath;
+  final String? jreDir;
+  final String? bdjDir;
+  final String? bdjCacheDir;
+  final String? bdjPersistentDir;
+
+  factory AndroidBdjRuntimePaths.fromMap(Map<Object?, Object?> map) {
+    String? str(String key) {
+      final v = map[key];
+      return v is String && v.trim().isNotEmpty ? v.trim() : null;
+    }
+
+    return AndroidBdjRuntimePaths(
+      filesDir: str('filesDir'),
+      nativeLibraryDir: str('nativeLibraryDir'),
+      libmpvPath: str('libmpvPath'),
+      jreDir: str('jreDir'),
+      bdjDir: str('bdjDir'),
+      bdjCacheDir: str('bdjCacheDir'),
+      bdjPersistentDir: str('bdjPersistentDir'),
+    );
+  }
+}
+
+/// Optional Android native bridge (`MainActivity.kt` + `BlurayAndroidRuntime.kt`).
+/// Fails gracefully with `null`/no-op on non-Android hosts and in widget tests.
+abstract final class AndroidBdjPlatformBridge {
+  static const MethodChannel _channel = MethodChannel(
+    'dev.fira.player/platform',
+  );
+
+  static Future<AndroidBdjRuntimePaths?> getRuntimePaths() async {
+    if (kIsWeb || !Platform.isAndroid) return null;
+    try {
+      final raw = await _channel.invokeMethod<Map<Object?, Object?>>(
+        'getAndroidRuntimePaths',
+      );
+      if (raw == null) return null;
+      return AndroidBdjRuntimePaths.fromMap(raw);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  static Future<void> applyBdjEnv({
+    String? javaHome,
+    String? bdjClasspath,
+    String? cacheDir,
+    String? persistentDir,
+  }) async {
+    if (kIsWeb || !Platform.isAndroid) return;
+    try {
+      await _channel.invokeMethod<Object?>('applyAndroidBdjEnv', {
+        if (javaHome != null && javaHome.isNotEmpty) 'javaHome': javaHome,
+        if (bdjClasspath != null && bdjClasspath.isNotEmpty)
+          'bdjClasspath': bdjClasspath,
+        if (cacheDir != null && cacheDir.isNotEmpty) 'cacheDir': cacheDir,
+        if (persistentDir != null && persistentDir.isNotEmpty)
+          'persistentDir': persistentDir,
+      });
+    } catch (_) {}
   }
 }

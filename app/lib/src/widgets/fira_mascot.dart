@@ -135,10 +135,10 @@ class FiraEmptyState extends StatelessWidget {
     final textTheme = Theme.of(context).textTheme;
     final colors = context.firaColors;
     return Center(
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 460),
-        child: Padding(
-          padding: const EdgeInsets.all(FiraSpacing.xl),
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.all(FiraSpacing.xl),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 460),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
