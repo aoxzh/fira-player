@@ -2,6 +2,7 @@
 
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
@@ -11,28 +12,198 @@ import 'package:path_provider/path_provider.dart';
 import '../../bridge/fira_core_service.dart';
 import 'bluray_menu_overlay.dart';
 import 'player_engine.dart';
+import 'player_hotkey_bindings.dart';
 
-/// 剧集/片单连播队列（支持上一集/下一集与片尾自动倒计时连播）。
+/// 播放队列循环模式（IINA 1.5 #6171 对标：关闭 / 单曲循环 / 列表循环）。
+enum FiraQueueLoopMode {
+  off,
+  one,
+  all;
+
+  FiraQueueLoopMode next() => switch (this) {
+    FiraQueueLoopMode.off => FiraQueueLoopMode.one,
+    FiraQueueLoopMode.one => FiraQueueLoopMode.all,
+    FiraQueueLoopMode.all => FiraQueueLoopMode.off,
+  };
+}
+
+/// 剧集/片单连播队列（支持上一集/下一集、片尾连播、随机/还原排序、循环模式与拖拽重排）。
 @immutable
 class FiraPlaybackQueue {
   const FiraPlaybackQueue({
     required this.items,
     required this.currentIndex,
+    this.loopMode = FiraQueueLoopMode.off,
+    this.isShuffled = false,
+    this.originalItems,
   });
 
   final List<FiraMediaItem> items;
   final int currentIndex;
+  final FiraQueueLoopMode loopMode;
+  final bool isShuffled;
 
-  bool get hasPrevious => currentIndex > 0 && currentIndex < items.length;
-  bool get hasNext => currentIndex >= 0 && currentIndex + 1 < items.length;
+  /// 开启随机播放前的精确原始顺序；关闭随机时恢复原序。
+  final List<FiraMediaItem>? originalItems;
 
-  FiraMediaItem? get previousItem => hasPrevious ? items[currentIndex - 1] : null;
-  FiraMediaItem? get nextItem => hasNext ? items[currentIndex + 1] : null;
+  FiraMediaItem? get currentItem =>
+      (currentIndex >= 0 && currentIndex < items.length)
+          ? items[currentIndex]
+          : null;
 
-  FiraPlaybackQueue withIndex(int nextIndex) => FiraPlaybackQueue(
+  int? get previousIndex {
+    if (items.isEmpty) return null;
+    if (currentIndex > 0 && currentIndex < items.length) {
+      return currentIndex - 1;
+    }
+    if (loopMode == FiraQueueLoopMode.all && items.length > 1) {
+      return items.length - 1;
+    }
+    return null;
+  }
+
+  int? get nextIndex {
+    if (items.isEmpty) return null;
+    if (currentIndex >= 0 && currentIndex + 1 < items.length) {
+      return currentIndex + 1;
+    }
+    if (loopMode == FiraQueueLoopMode.all && items.length > 1) {
+      return 0;
+    }
+    return null;
+  }
+
+  bool get hasPrevious => previousIndex != null;
+  bool get hasNext => nextIndex != null;
+
+  FiraMediaItem? get previousItem {
+    final idx = previousIndex;
+    return idx != null ? items[idx] : null;
+  }
+
+  FiraMediaItem? get nextItem {
+    final idx = nextIndex;
+    return idx != null ? items[idx] : null;
+  }
+
+  /// 当前条目播毕时决定自动播放目标索引（支持单曲循环、列表循环与顺序连播）。
+  int? resolveAutoNextIndex() {
+    if (items.isEmpty) return null;
+    if (loopMode == FiraQueueLoopMode.one) {
+      return currentIndex.clamp(0, items.length - 1);
+    }
+    return nextIndex;
+  }
+
+  FiraPlaybackQueue withIndex(int targetIndex) => jumpToIndex(targetIndex);
+
+  FiraPlaybackQueue jumpToIndex(int targetIndex) => FiraPlaybackQueue(
     items: items,
-    currentIndex: nextIndex.clamp(0, items.isEmpty ? 0 : items.length - 1),
+    currentIndex: targetIndex.clamp(0, items.isEmpty ? 0 : items.length - 1),
+    loopMode: loopMode,
+    isShuffled: isShuffled,
+    originalItems: originalItems,
   );
+
+  FiraPlaybackQueue withLoopMode(FiraQueueLoopMode mode) => FiraPlaybackQueue(
+    items: items,
+    currentIndex: currentIndex,
+    loopMode: mode,
+    isShuffled: isShuffled,
+    originalItems: originalItems,
+  );
+
+  FiraPlaybackQueue cycleLoopMode() => withLoopMode(loopMode.next());
+
+  /// 切换随机播放 / 还原原始顺序：
+  /// - 开启随机时保存精确原始列表，将当前播放项固定在首位并随机打乱其余条目；
+  /// - 再次调用（取消随机）时完整还原原始顺序，并保持当前播放项索引对齐。
+  FiraPlaybackQueue toggleShuffle({math.Random? random}) {
+    if (items.isEmpty) return this;
+    if (isShuffled) {
+      final restored = List<FiraMediaItem>.unmodifiable(originalItems ?? items);
+      final active = currentItem;
+      var restoredIdx = 0;
+      if (active != null) {
+        final byUid = restored.indexWhere((e) => e.uid == active.uid);
+        if (byUid >= 0) {
+          restoredIdx = byUid;
+        } else {
+          final byId = restored.indexWhere((e) => e.id == active.id);
+          if (byId >= 0) restoredIdx = byId;
+        }
+      }
+      return FiraPlaybackQueue(
+        items: restored,
+        currentIndex: restoredIdx,
+        loopMode: loopMode,
+        isShuffled: false,
+        originalItems: null,
+      );
+    }
+
+    final savedOriginal = List<FiraMediaItem>.unmodifiable(items);
+    if (items.length <= 1) {
+      return FiraPlaybackQueue(
+        items: savedOriginal,
+        currentIndex: 0,
+        loopMode: loopMode,
+        isShuffled: true,
+        originalItems: savedOriginal,
+      );
+    }
+
+    final safeCur = currentIndex.clamp(0, items.length - 1);
+    final active = items[safeCur];
+    final rest = <FiraMediaItem>[
+      for (var i = 0; i < items.length; i++)
+        if (i != safeCur) items[i],
+    ];
+    final rng = random ?? math.Random();
+    for (var i = rest.length - 1; i > 0; i--) {
+      final j = rng.nextInt(i + 1);
+      final tmp = rest[i];
+      rest[i] = rest[j];
+      rest[j] = tmp;
+    }
+    final shuffled = List<FiraMediaItem>.unmodifiable([active, ...rest]);
+    return FiraPlaybackQueue(
+      items: shuffled,
+      currentIndex: 0,
+      loopMode: loopMode,
+      isShuffled: true,
+      originalItems: savedOriginal,
+    );
+  }
+
+  /// 将队列中 [oldIndex] 处的条目移动到 [newIndex]，同时自动维护 [currentIndex] 指向同一播放项。
+  FiraPlaybackQueue moveItem(int oldIndex, int newIndex) {
+    if (items.length <= 1) return this;
+    if (oldIndex < 0 || oldIndex >= items.length) return this;
+    final clampedNew = newIndex.clamp(0, items.length - 1);
+    if (oldIndex == clampedNew) return this;
+
+    final mutable = List<FiraMediaItem>.from(items);
+    final moved = mutable.removeAt(oldIndex);
+    mutable.insert(clampedNew, moved);
+
+    var nextCur = currentIndex;
+    if (currentIndex == oldIndex) {
+      nextCur = clampedNew;
+    } else if (oldIndex < currentIndex && clampedNew >= currentIndex) {
+      nextCur = currentIndex - 1;
+    } else if (oldIndex > currentIndex && clampedNew <= currentIndex) {
+      nextCur = currentIndex + 1;
+    }
+
+    return FiraPlaybackQueue(
+      items: List<FiraMediaItem>.unmodifiable(mutable),
+      currentIndex: nextCur.clamp(0, mutable.length - 1),
+      loopMode: loopMode,
+      isShuffled: isShuffled,
+      originalItems: originalItems,
+    );
+  }
 }
 
 /// 章节识别出的片头（Intro/OP）或片尾（Outro/ED）区间。
@@ -305,7 +476,8 @@ FiraPlaybackTarget? resolveConnectQueueTarget(FiraLocalCommand cmd) {
   );
 }
 
-/// 统一处理桌面端键盘快捷键（含 DVD/蓝光交互菜单导航 `Ctrl+M` / `Ctrl+Shift+M` / 方向键），返回 [KeyEventResult]。
+/// 统一处理桌面端键盘快捷键（支持自定义热键绑定 GAP-07a、IINA `O` 键时间 HUD 快显、
+/// 队列抽屉以及 DVD/蓝光交互菜单导航），返回 [KeyEventResult]。
 KeyEventResult dispatchPlayerKeyShortcut(
   KeyEvent event, {
   required bool locked,
@@ -338,6 +510,10 @@ KeyEventResult dispatchPlayerKeyShortcut(
   ValueChanged<int>? onQuickShaderSlot,
   VoidCallback? onOpenShortcuts,
   VoidCallback? onOpenChapters,
+  VoidCallback? onFlashTimeHud,
+  VoidCallback? onOpenQueue,
+  PlayerHotkeyBindings? customBindings,
+  Duration seekStep = const Duration(seconds: 10),
   bool osdVisible = false,
   bool hasOsdButtonFocus = false,
   VoidCallback? onShowOsd,
@@ -351,16 +527,48 @@ KeyEventResult dispatchPlayerKeyShortcut(
   final shiftPressed = HardwareKeyboard.instance.isShiftPressed;
   final altPressed = HardwareKeyboard.instance.isAltPressed;
   final metaPressed = HardwareKeyboard.instance.isMetaPressed;
+  final bindings = customBindings ?? const PlayerHotkeyBindings();
 
-  // Never intercept OS/window shortcuts (e.g. Alt+Tab, Alt+F4, Win/Cmd combos).
-  if (altPressed || metaPressed) return KeyEventResult.ignored;
+  // Never intercept OS/window shortcuts (e.g. Win/Cmd combos or Alt+F4).
+  if (metaPressed || (altPressed && key == LogicalKeyboardKey.f4)) {
+    return KeyEventResult.ignored;
+  }
 
-  // Handle Ctrl-modified shortcuts explicitly without falling through to bare keys.
-  if (ctrlPressed) {
-    if (locked) {
-      onRevealLockHint();
-      return KeyEventResult.handled;
-    }
+  // Always allow Esc to exit fullscreen or player.
+  if (key == LogicalKeyboardKey.escape && !ctrlPressed && !altPressed) {
+    onExit();
+    return KeyEventResult.handled;
+  }
+
+  // Resolve bound action dynamically first for Lock & Stats HUD (which work even when locked).
+  final resolvedAction = bindings.resolveAction(
+    event,
+    ctrlPressed: ctrlPressed,
+    shiftPressed: shiftPressed,
+    altPressed: altPressed,
+  );
+  if (resolvedAction == PlayerHotkeyAction.toggleLock) {
+    onToggleLock();
+    return KeyEventResult.handled;
+  }
+  if (resolvedAction == PlayerHotkeyAction.toggleStatsHud ||
+      (!ctrlPressed &&
+          !altPressed &&
+          !shiftPressed &&
+          key == LogicalKeyboardKey.tab &&
+          !bindings.isCustomized(PlayerHotkeyAction.toggleStatsHud))) {
+    onToggleStatsHud();
+    return KeyEventResult.handled;
+  }
+
+  if (locked) {
+    if (altPressed) return KeyEventResult.ignored;
+    onRevealLockHint();
+    return KeyEventResult.handled;
+  }
+
+  // Handle built-in Ctrl-modified shortcuts (disc menu & shader slots) if not claimed by a custom binding.
+  if (ctrlPressed && resolvedAction == null) {
     if (key == LogicalKeyboardKey.keyM) {
       if (shiftPressed && onOpenDiscPopupMenu != null) {
         onOpenDiscPopupMenu();
@@ -393,29 +601,17 @@ KeyEventResult dispatchPlayerKeyShortcut(
     return KeyEventResult.ignored;
   }
 
-  if (key == LogicalKeyboardKey.keyI || key == LogicalKeyboardKey.tab) {
-    onToggleStatsHud();
-    return KeyEventResult.handled;
-  }
-  if (key == LogicalKeyboardKey.keyL) {
-    onToggleLock();
-    return KeyEventResult.handled;
-  }
-  if (key == LogicalKeyboardKey.escape) {
-    onExit();
-    return KeyEventResult.handled;
-  }
-  if (locked) {
-    onRevealLockHint();
-    return KeyEventResult.handled;
-  }
   // HC-Player & YaoPlayer optical disc shortcut: Home (Top Menu).
-  if (key == LogicalKeyboardKey.home && onOpenDiscTopMenu != null) {
+  if (!ctrlPressed &&
+      !altPressed &&
+      key == LogicalKeyboardKey.home &&
+      onOpenDiscTopMenu != null &&
+      resolvedAction == null) {
     onOpenDiscTopMenu();
     return KeyEventResult.handled;
   }
   // When interactive DVD/Blu-ray disc menu is active, route D-Pad & Enter directly to discnav.
-  if (discMenuInteractiveMode && onDiscNavKey != null) {
+  if (discMenuInteractiveMode && onDiscNavKey != null && !ctrlPressed && !altPressed) {
     switch (key) {
       case LogicalKeyboardKey.arrowUp:
         onDiscNavKey(BlurayDiscNavCommand.up);
@@ -451,16 +647,7 @@ KeyEventResult dispatchPlayerKeyShortcut(
         return KeyEventResult.handled;
     }
   }
-  // Keyboard Shortcuts Cheat Sheet (`?` or `F1`, after disc menu color buttons).
-  final isQuestionShortcut =
-      key == LogicalKeyboardKey.question ||
-      (key == LogicalKeyboardKey.slash && shiftPressed) ||
-      event.character == '?';
-  if ((isQuestionShortcut || key == LogicalKeyboardKey.f1) &&
-      onOpenShortcuts != null) {
-    onOpenShortcuts();
-    return KeyEventResult.handled;
-  }
+
   // Hardware / OS media keys (work regardless of OSD focus state)
   switch (key) {
     case LogicalKeyboardKey.mediaPlayPause:
@@ -489,95 +676,186 @@ KeyEventResult dispatchPlayerKeyShortcut(
   // TV D-Pad & keyboard navigation when OSD is visible (and not in optical disc menu):
   // Let Flutter Focus traversal move across OSD buttons instead of hijacking arrows,
   // and let Select/Enter activate the focused button (or play/pause if no button has focus).
-  if (osdVisible) {
-    if (key == LogicalKeyboardKey.arrowUp ||
-        key == LogicalKeyboardKey.arrowDown ||
-        key == LogicalKeyboardKey.arrowLeft ||
-        key == LogicalKeyboardKey.arrowRight) {
-      onOsdInteraction?.call();
-      return KeyEventResult.ignored;
-    }
-    if (key == LogicalKeyboardKey.select ||
-        key == LogicalKeyboardKey.enter ||
-        key == LogicalKeyboardKey.numpadEnter ||
-        key == LogicalKeyboardKey.gameButtonA) {
-      if (hasOsdButtonFocus) {
+  if (!ctrlPressed && !altPressed && !shiftPressed) {
+    if (osdVisible) {
+      if (key == LogicalKeyboardKey.arrowUp ||
+          key == LogicalKeyboardKey.arrowDown ||
+          key == LogicalKeyboardKey.arrowLeft ||
+          key == LogicalKeyboardKey.arrowRight) {
         onOsdInteraction?.call();
         return KeyEventResult.ignored;
       }
-      onPlayOrPause();
+      if (key == LogicalKeyboardKey.select ||
+          key == LogicalKeyboardKey.enter ||
+          key == LogicalKeyboardKey.numpadEnter ||
+          key == LogicalKeyboardKey.gameButtonA) {
+        if (hasOsdButtonFocus) {
+          onOsdInteraction?.call();
+          return KeyEventResult.ignored;
+        }
+        onPlayOrPause();
+        return KeyEventResult.handled;
+      }
+    } else if (key == LogicalKeyboardKey.select ||
+        key == LogicalKeyboardKey.enter ||
+        key == LogicalKeyboardKey.numpadEnter ||
+        key == LogicalKeyboardKey.gameButtonA) {
+      if (onShowOsd != null) {
+        onShowOsd();
+      } else {
+        onPlayOrPause();
+      }
       return KeyEventResult.handled;
     }
-  } else if (key == LogicalKeyboardKey.select ||
-      key == LogicalKeyboardKey.enter ||
-      key == LogicalKeyboardKey.numpadEnter ||
-      key == LogicalKeyboardKey.gameButtonA) {
-    if (onShowOsd != null) {
-      onShowOsd();
-    } else {
-      onPlayOrPause();
-    }
-    return KeyEventResult.handled;
   }
 
-  switch (key) {
-    case LogicalKeyboardKey.space:
-      onPlayOrPause();
-    case LogicalKeyboardKey.arrowRight:
-      onSeekRelative(const Duration(seconds: 10));
-    case LogicalKeyboardKey.arrowLeft:
-      onSeekRelative(const Duration(seconds: -10));
-    case LogicalKeyboardKey.arrowUp:
-      onVolumeDelta(5);
-    case LogicalKeyboardKey.arrowDown:
-      onVolumeDelta(-5);
-    case LogicalKeyboardKey.keyM:
-      onToggleMute();
-    case LogicalKeyboardKey.keyD:
-      onToggleDanmaku();
-    case LogicalKeyboardKey.keyS:
-      onSkipActiveSegment();
-    case LogicalKeyboardKey.keyN:
-      onNextEpisode();
-    case LogicalKeyboardKey.keyP:
-      onPreviousEpisode();
-    case LogicalKeyboardKey.pageUp:
+  // Dynamic dispatch via PlayerHotkeyBindings (GAP-07a).
+  if (resolvedAction != null) {
+    return _dispatchResolvedAction(
+      resolvedAction,
+      seekStep: seekStep,
+      onPlayOrPause: onPlayOrPause,
+      onSeekRelative: onSeekRelative,
+      onVolumeDelta: onVolumeDelta,
+      onToggleMute: onToggleMute,
+      onToggleDanmaku: onToggleDanmaku,
+      onSkipActiveSegment: onSkipActiveSegment,
+      onNextEpisode: onNextEpisode,
+      onPreviousEpisode: onPreviousEpisode,
+      onCaptureScreenshot: onCaptureScreenshot,
+      onStepSpeed: onStepSpeed,
+      onStepFrame: onStepFrame,
+      onToggleFullscreen: onToggleFullscreen,
+      onResetSpeed: onResetSpeed,
+      onSubDelayDelta: onSubDelayDelta,
+      onCycleAudioTrack: onCycleAudioTrack,
+      onCycleSubtitleTrack: onCycleSubtitleTrack,
+      onOpenShortcuts: onOpenShortcuts,
+      onOpenChapters: onOpenChapters,
+      onFlashTimeHud: onFlashTimeHud,
+      onOpenQueue: onOpenQueue,
+    );
+  }
+
+  if (altPressed) return KeyEventResult.ignored;
+
+  // Secondary non-overridden aliases (`?` for shortcuts, `F11` for fullscreen, `PgUp`/`PgDn` for channels).
+  final isQuestionShortcut =
+      key == LogicalKeyboardKey.question ||
+      (key == LogicalKeyboardKey.slash && shiftPressed) ||
+      event.character == '?';
+  if (isQuestionShortcut &&
+      !bindings.isCustomized(PlayerHotkeyAction.openShortcuts) &&
+      onOpenShortcuts != null) {
+    onOpenShortcuts();
+    return KeyEventResult.handled;
+  }
+  if (!ctrlPressed && !shiftPressed) {
+    if (key == LogicalKeyboardKey.f11 &&
+        !bindings.isCustomized(PlayerHotkeyAction.toggleFullscreen) &&
+        onToggleFullscreen != null) {
+      onToggleFullscreen();
+      return KeyEventResult.handled;
+    }
+    if (key == LogicalKeyboardKey.pageUp) {
       (onPreviousChannel ?? onPreviousEpisode)();
-    case LogicalKeyboardKey.pageDown:
+      return KeyEventResult.handled;
+    }
+    if (key == LogicalKeyboardKey.pageDown) {
       (onNextChannel ?? onNextEpisode)();
-    case LogicalKeyboardKey.keyF:
-    case LogicalKeyboardKey.f11:
+      return KeyEventResult.handled;
+    }
+  }
+  return KeyEventResult.ignored;
+}
+
+KeyEventResult _dispatchResolvedAction(
+  PlayerHotkeyAction action, {
+  required Duration seekStep,
+  required VoidCallback onPlayOrPause,
+  required ValueChanged<Duration> onSeekRelative,
+  required ValueChanged<double> onVolumeDelta,
+  required VoidCallback onToggleMute,
+  required VoidCallback onToggleDanmaku,
+  required VoidCallback onSkipActiveSegment,
+  required VoidCallback onNextEpisode,
+  required VoidCallback onPreviousEpisode,
+  required VoidCallback onCaptureScreenshot,
+  required ValueChanged<int> onStepSpeed,
+  required ValueChanged<bool> onStepFrame,
+  VoidCallback? onToggleFullscreen,
+  VoidCallback? onResetSpeed,
+  ValueChanged<double>? onSubDelayDelta,
+  VoidCallback? onCycleAudioTrack,
+  VoidCallback? onCycleSubtitleTrack,
+  VoidCallback? onOpenShortcuts,
+  VoidCallback? onOpenChapters,
+  VoidCallback? onFlashTimeHud,
+  VoidCallback? onOpenQueue,
+}) {
+  switch (action) {
+    case PlayerHotkeyAction.playPause:
+      onPlayOrPause();
+    case PlayerHotkeyAction.seekForward:
+      onSeekRelative(seekStep);
+    case PlayerHotkeyAction.seekBackward:
+      onSeekRelative(-seekStep);
+    case PlayerHotkeyAction.volumeUp:
+      onVolumeDelta(5);
+    case PlayerHotkeyAction.volumeDown:
+      onVolumeDelta(-5);
+    case PlayerHotkeyAction.toggleMute:
+      onToggleMute();
+    case PlayerHotkeyAction.toggleDanmaku:
+      onToggleDanmaku();
+    case PlayerHotkeyAction.skipSegment:
+      onSkipActiveSegment();
+    case PlayerHotkeyAction.nextEpisode:
+      onNextEpisode();
+    case PlayerHotkeyAction.previousEpisode:
+      onPreviousEpisode();
+    case PlayerHotkeyAction.toggleFullscreen:
       if (onToggleFullscreen == null) return KeyEventResult.ignored;
       onToggleFullscreen();
-    case LogicalKeyboardKey.f12:
+    case PlayerHotkeyAction.screenshot:
       onCaptureScreenshot();
-    case LogicalKeyboardKey.bracketLeft:
+    case PlayerHotkeyAction.speedDown:
       onStepSpeed(-1);
-    case LogicalKeyboardKey.bracketRight:
+    case PlayerHotkeyAction.speedUp:
       onStepSpeed(1);
-    case LogicalKeyboardKey.backspace:
+    case PlayerHotkeyAction.resetSpeed:
       if (onResetSpeed == null) return KeyEventResult.ignored;
       onResetSpeed();
-    case LogicalKeyboardKey.keyZ:
+    case PlayerHotkeyAction.subDelayMinus:
       if (onSubDelayDelta == null) return KeyEventResult.ignored;
       onSubDelayDelta(-0.1);
-    case LogicalKeyboardKey.keyX:
+    case PlayerHotkeyAction.subDelayPlus:
       if (onSubDelayDelta == null) return KeyEventResult.ignored;
       onSubDelayDelta(0.1);
-    case LogicalKeyboardKey.keyA:
+    case PlayerHotkeyAction.cycleAudio:
       if (onCycleAudioTrack == null) return KeyEventResult.ignored;
       onCycleAudioTrack();
-    case LogicalKeyboardKey.keyJ:
+    case PlayerHotkeyAction.cycleSubtitle:
       if (onCycleSubtitleTrack == null) return KeyEventResult.ignored;
       onCycleSubtitleTrack();
-    case LogicalKeyboardKey.keyC:
+    case PlayerHotkeyAction.openChapters:
       if (onOpenChapters == null) return KeyEventResult.ignored;
       onOpenChapters();
-    case LogicalKeyboardKey.period:
+    case PlayerHotkeyAction.openQueue:
+      if (onOpenQueue == null) return KeyEventResult.ignored;
+      onOpenQueue();
+    case PlayerHotkeyAction.flashTimeHud:
+      if (onFlashTimeHud == null) return KeyEventResult.ignored;
+      onFlashTimeHud();
+    case PlayerHotkeyAction.openShortcuts:
+      if (onOpenShortcuts == null) return KeyEventResult.ignored;
+      onOpenShortcuts();
+    case PlayerHotkeyAction.frameForward:
       onStepFrame(true);
-    case LogicalKeyboardKey.comma:
+    case PlayerHotkeyAction.frameBackward:
       onStepFrame(false);
-    default:
+    case PlayerHotkeyAction.toggleStatsHud:
+    case PlayerHotkeyAction.toggleLock:
       return KeyEventResult.ignored;
   }
   return KeyEventResult.handled;

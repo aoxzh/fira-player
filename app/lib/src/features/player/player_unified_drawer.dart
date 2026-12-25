@@ -16,6 +16,7 @@ import '../../widgets/fira_adaptive_sheet.dart';
 import 'anime4k_shaders.dart';
 import 'player_cinema_drawers.dart';
 import 'player_engine.dart';
+import 'player_gesture_prefs.dart';
 import 'player_pro_controls.dart';
 import 'player_unified_drawer_tabs.dart';
 import 'series_skip_preferences.dart';
@@ -54,6 +55,9 @@ class PlayerUnifiedDrawer extends StatefulWidget {
     this.qualityLabel,
     this.hasRouteSwitcher = false,
     this.hasChapters = false,
+    this.hasQueue = false,
+    this.gesturePrefs = const PlayerGesturePrefs(),
+    this.onGesturePrefsChanged,
     required this.onSettingsChanged,
     required this.onSelectSpeed,
     required this.onSetPointA,
@@ -73,6 +77,7 @@ class PlayerUnifiedDrawer extends StatefulWidget {
     this.onOpenQuality,
     this.onOpenRoutes,
     this.onOpenChapters,
+    this.onOpenQueue,
     this.onOpenAdvancedEngine,
     this.onSearchOnlineSubtitles,
     this.onAiTranslateBilingual,
@@ -103,6 +108,9 @@ class PlayerUnifiedDrawer extends StatefulWidget {
   final String? qualityLabel;
   final bool hasRouteSwitcher;
   final bool hasChapters;
+  final bool hasQueue;
+  final PlayerGesturePrefs gesturePrefs;
+  final ValueChanged<PlayerGesturePrefs>? onGesturePrefsChanged;
 
   final ValueChanged<PlayerEngineSettings> onSettingsChanged;
   final ValueChanged<double> onSelectSpeed;
@@ -123,6 +131,7 @@ class PlayerUnifiedDrawer extends StatefulWidget {
   final VoidCallback? onOpenQuality;
   final VoidCallback? onOpenRoutes;
   final VoidCallback? onOpenChapters;
+  final VoidCallback? onOpenQueue;
   final VoidCallback? onOpenAdvancedEngine;
   final VoidCallback? onSearchOnlineSubtitles;
   final VoidCallback? onAiTranslateBilingual;
@@ -241,6 +250,10 @@ class _PlayerUnifiedDrawerState extends State<PlayerUnifiedDrawer> {
                     onOpenRoutes: widget.onOpenRoutes,
                     hasChapters: widget.hasChapters,
                     onOpenChapters: widget.onOpenChapters,
+                    hasQueue: widget.hasQueue,
+                    onOpenQueue: widget.onOpenQueue,
+                    gesturePrefs: widget.gesturePrefs,
+                    onGesturePrefsChanged: widget.onGesturePrefsChanged,
                   ),
                   PlayerDrawerTab.video => VideoDrawerTab(
                     copy: copy,
@@ -385,6 +398,7 @@ Future<void> showPlayerUnifiedDrawer(
   String? qualityLabel,
   bool hasRouteSwitcher = false,
   bool hasChapters = false,
+  bool hasQueue = false,
   required ValueChanged<double> onSelectSpeed,
   required VoidCallback onSetPointA,
   required VoidCallback onSetPointB,
@@ -403,6 +417,7 @@ Future<void> showPlayerUnifiedDrawer(
   VoidCallback? onOpenQuality,
   VoidCallback? onOpenRoutes,
   VoidCallback? onOpenChapters,
+  VoidCallback? onOpenQueue,
   VoidCallback? onOpenAdvancedEngine,
   VoidCallback? onSearchOnlineSubtitles,
   VoidCallback? onAiTranslateBilingual,
@@ -416,6 +431,7 @@ Future<void> showPlayerUnifiedDrawer(
       builder: (ctx, sheetRef, _) {
         final settings = sheetRef.watch(playerEngineSettingsProvider);
         final subStyle = sheetRef.watch(subtitleStyleConfigProvider);
+        final gesturePrefs = sheetRef.watch(playerGesturePrefsProvider);
         return StatefulBuilder(
           builder: (ctx, setSheetState) {
             void popAndRun(VoidCallback? fn) {
@@ -454,6 +470,17 @@ Future<void> showPlayerUnifiedDrawer(
               qualityLabel: qualityLabel,
               hasRouteSwitcher: hasRouteSwitcher,
               hasChapters: hasChapters,
+              hasQueue: hasQueue,
+              gesturePrefs: gesturePrefs,
+              onGesturePrefsChanged: (next) {
+                unawaited(
+                  sheetRef
+                      .read(playerGesturePrefsProvider.notifier)
+                      .update(next),
+                );
+                unawaited(PlayerGesturePrefs.applyToPlayer(player, next));
+                setSheetState(() {});
+              },
               onSettingsChanged: (next) {
                 unawaited(
                   sheetRef
@@ -545,6 +572,8 @@ Future<void> showPlayerUnifiedDrawer(
               onOpenChapters: onOpenChapters == null
                   ? null
                   : () => popAndRun(onOpenChapters),
+              onOpenQueue:
+                  onOpenQueue == null ? null : () => popAndRun(onOpenQueue),
               onOpenAdvancedEngine: onOpenAdvancedEngine == null
                   ? null
                   : () => popAndRun(onOpenAdvancedEngine),

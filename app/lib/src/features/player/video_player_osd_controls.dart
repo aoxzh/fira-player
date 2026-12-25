@@ -12,6 +12,7 @@ import 'player_engine.dart';
 import 'player_features.dart';
 import 'player_platform_session.dart';
 import 'player_pro_controls.dart';
+import 'player_time_hud_pill.dart';
 import 'player_track_selection.dart';
 import 'up_next_overlay.dart';
 import 'video_player_hud.dart';
@@ -678,35 +679,55 @@ class OsdActiveSessionStatusPill extends StatelessWidget {
   }
 }
 
-/// 进度条右侧总时长 / 剩余时间点击切换标签（Infuse / IINA 经典交互）。
+/// 进度条右侧总时长 / 倍速缩放剩余时间 / 预计结束时刻三态切换标签（mpvKt #323 / IINA 经典交互）。
 class OsdDurationToggleLabel extends StatefulWidget {
   const OsdDurationToggleLabel({
     super.key,
     required this.position,
     required this.duration,
+    this.speed = 1.0,
+    this.clock,
   });
 
   final Duration position;
   final Duration duration;
+  final double speed;
+  final DateTime Function()? clock;
 
   @override
   State<OsdDurationToggleLabel> createState() => _OsdDurationToggleLabelState();
 }
 
 class _OsdDurationToggleLabelState extends State<OsdDurationToggleLabel> {
-  bool _showRemaining = false;
+  OsdDurationDisplayMode _mode = OsdDurationDisplayMode.total;
 
-  void _toggle() => setState(() => _showRemaining = !_showRemaining);
+  void _cycleMode() => setState(() => _mode = _mode.next());
 
   @override
   Widget build(BuildContext context) {
-    final zh = Localizations.localeOf(context).languageCode.startsWith('zh');
-    final text = _showRemaining
-        ? formatPlayerRemainingDuration(widget.position, widget.duration)
-        : formatPlayerDuration(widget.duration);
-    final tip = _showRemaining
-        ? (zh ? '点击切换为总时长' : 'Tap to show total duration')
-        : (zh ? '点击切换为剩余时间' : 'Tap to show remaining time');
+    final locale = Localizations.localeOf(context);
+    final text = switch (_mode) {
+      OsdDurationDisplayMode.total => formatPlayerDuration(widget.duration),
+      OsdDurationDisplayMode.remaining => formatSpeedScaledRemaining(
+        widget.position,
+        widget.duration,
+        speed: widget.speed,
+      ),
+      OsdDurationDisplayMode.endsAt => formatPlayerFinishClock(
+        widget.position,
+        widget.duration,
+        speed: widget.speed,
+        now: widget.clock?.call(),
+        locale: locale,
+      ),
+    };
+    final tip = osdDurationModeTooltip(_mode, locale);
+    final isHighlighted = _mode != OsdDurationDisplayMode.total;
+    final textColor = switch (_mode) {
+      OsdDurationDisplayMode.total => Colors.white70,
+      OsdDurationDisplayMode.remaining => Colors.white,
+      OsdDurationDisplayMode.endsAt => FiraPalette.darkFlameGold,
+    };
 
     return Tooltip(
       message: tip,
@@ -715,14 +736,14 @@ class _OsdDurationToggleLabelState extends State<OsdDurationToggleLabel> {
         child: GestureDetector(
           key: const Key('osd_duration_toggle_btn'),
           behavior: HitTestBehavior.opaque,
-          onTap: _toggle,
+          onTap: _cycleMode,
           child: AnimatedContainer(
             duration: MediaQuery.disableAnimationsOf(context)
                 ? Duration.zero
                 : FiraDurations.micro,
             padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
             decoration: BoxDecoration(
-              color: _showRemaining
+              color: isHighlighted
                   ? Colors.white.withValues(alpha: 0.12)
                   : Colors.transparent,
               borderRadius: BorderRadius.circular(FiraRadius.tag),
@@ -730,9 +751,9 @@ class _OsdDurationToggleLabelState extends State<OsdDurationToggleLabel> {
             child: Text(
               text,
               style: TextStyle(
-                color: _showRemaining ? Colors.white : Colors.white70,
+                color: textColor,
                 fontSize: 12,
-                fontWeight: _showRemaining ? FontWeight.w600 : FontWeight.w500,
+                fontWeight: isHighlighted ? FontWeight.w600 : FontWeight.w500,
                 fontFeatures: const [FontFeature.tabularFigures()],
               ),
             ),

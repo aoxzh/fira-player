@@ -28,6 +28,7 @@ import 'live_thumbnail_preview.dart';
 import 'player_engine.dart';
 import 'player_features.dart';
 import 'player_format_badges.dart';
+import 'player_gesture_prefs.dart';
 import 'player_online_subtitle_sheet.dart';
 import 'player_pro_controls.dart';
 import 'player_session_helpers.dart';
@@ -141,6 +142,8 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage> {
   final _telemetryVN = ValueNotifier<FiraLivePlaybackTelemetry>(const FiraLivePlaybackTelemetry());
   final _startupBadgesVN = ValueNotifier<List<FiraMediaFormatBadge>>(const []);
   final _startupBadgesVisibleVN = ValueNotifier<bool>(false);
+  final _timeHudFlashVN = ValueNotifier<bool>(false);
+  FiraPlaybackQueue? _queue;
   bool _locked = false, _showLockHint = false, _showStatsHud = false, _autoSkipIntro = false;
   bool _discMenuInteractive = false, _discFallbackAttempted = false, _startupBadgeShown = false;
   bool _handingOffToReplacement = false, _shortcutsDialogOpen = false;
@@ -150,7 +153,7 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage> {
   DateTime _lastHoverReset = DateTime.fromMillisecondsSinceEpoch(0);
   DateTime _lastAbSeekAt = DateTime.fromMillisecondsSinceEpoch(0);
   DateTime _lastPosUiAt = DateTime.fromMillisecondsSinceEpoch(0);
-  Timer? _hideTimer, _lockHintTimer, _feedbackTimer, _connectTimer, _telemetryTimer, _autoNextTimer, _badgeHideTimer;
+  Timer? _hideTimer, _lockHintTimer, _feedbackTimer, _connectTimer, _telemetryTimer, _autoNextTimer, _badgeHideTimer, _timeHudTimer;
   double _speed = 1.0, _volume = 100.0, _preMuteVolume = 100.0, _brightness = 1.0;
   double _audioDelaySec = 0.0, _subDelaySec = 0.0, _videoZoom = 1.0;
   FiraVideoFit _videoFit = FiraVideoFit.contain;
@@ -185,6 +188,7 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage> {
   @override
   void initState() {
     super.initState();
+    _queue = widget.queue;
     _core = ref.read(firaCoreProvider);
     _connectNotifier = ref.read(connectRuntimeProvider.notifier);
     _refreshTickNotifier = ref.read(libraryRefreshTickProvider.notifier);
@@ -291,7 +295,7 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage> {
     }));
     _subs.add(_player.stream.buffering.listen((v) { if (!_teardown.isDisposed) _bufferingVN.value = v; }));
     _subs.add(_player.stream.completed.listen((done) {
-      if (done && mounted && !_teardown.isDisposed && !_sleepTimer.handleEpisodeCompleted()) _triggerAutoNextCountdown();
+      if (done && mounted && !_teardown.isDisposed && !_sleepTimer.handleEpisodeCompleted()) _handlePlaybackCompleted();
     }));
 
     void onUi<T>(Stream<T> stream, void Function(T value) apply) =>
@@ -383,6 +387,9 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage> {
     }
     final subtitleStyle =
         await ref.read(subtitleStyleConfigProvider.notifier).ensureLoaded();
+    final gesturePrefs =
+        await ref.read(playerGesturePrefsProvider.notifier).ensureLoaded();
+    unawaited(ref.read(playerHotkeyBindingsProvider.notifier).ensureLoaded());
     final appLocale = mounted
         ? Localizations.maybeLocaleOf(context)?.toLanguageTag()
         : null;
@@ -405,6 +412,7 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage> {
       appLocale: appLocale,
     );
     if (mounted && !_teardown.isDisposed) {
+      unawaited(PlayerGesturePrefs.applyToPlayer(_player, gesturePrefs));
       if ((_speed - 1.0).abs() > 0.01) unawaited(_player.setRate(_speed));
       if (_shaderPreset != FiraShaderPreset.off) unawaited(_applyShaderPreset());
       if (_audioEnhance.hasFilters || _audioEnhance.clampedGain > 100.5) {
@@ -522,27 +530,6 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage> {
     videoWidth: _videoWidth, videoHeight: _videoHeight, customShaderPath: customPath,
   );
 
-  void _triggerAutoNextCountdown() {
-    final queue = widget.queue;
-    if (!_seriesSkipPref.autoNext || queue == null || !queue.hasNext || _autoNextDismissed || _autoNextTimer != null || _discMenuInteractive || _androidPip.isInPipMode.value) return;
-    setState(() => _autoNextSecondsLeft = 8);
-    _autoNextTimer = Timer.periodic(const Duration(seconds: 1), (t) {
-      if (!mounted) { t.cancel(); return; }
-      final left = (_autoNextSecondsLeft ?? 1) - 1;
-      if (left <= 0) {
-        t.cancel(); _autoNextTimer = null;
-        unawaited(_playQueuedEpisode(queue.currentIndex + 1));
-      } else {
-        setState(() => _autoNextSecondsLeft = left);
-      }
-    });
-  }
-
-  void _cancelAutoNext() {
-    _autoNextTimer?.cancel(); _autoNextTimer = null;
-    setState(() { _autoNextSecondsLeft = null; _autoNextDismissed = true; });
-  }
-
   void _scheduleHideOsd() {
     _hideTimer?.cancel();
     _hideTimer = Timer(FiraDurations.osdAutoHide, () {
@@ -611,7 +598,7 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage> {
     final unobserve = _unobserveDiscMenuActive;
     _unobserveDiscMenuActive = null;
     if (unobserve != null) unawaited(unobserve());
-    for (final t in [_hideTimer, _lockHintTimer, _feedbackTimer, _connectTimer, _telemetryTimer, _autoNextTimer, _badgeHideTimer]) {
+    for (final t in [_hideTimer, _lockHintTimer, _feedbackTimer, _connectTimer, _telemetryTimer, _autoNextTimer, _badgeHideTimer, _timeHudTimer]) {
       try { t?.cancel(); } catch (_) {}
     }
     for (final s in _subs) {
@@ -707,6 +694,10 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage> {
       onQuickShaderSlot: _applyQuickShaderSlot,
       onOpenShortcuts: _openShortcutsSheet,
       onOpenChapters: _chapters.isNotEmpty ? _openChaptersSheet : null,
+      onFlashTimeHud: _flashTimeHud,
+      onOpenQueue: (_queue?.items.isNotEmpty ?? false) ? _openQueueDrawer : null,
+      customBindings: ref.read(playerHotkeyBindingsProvider),
+      seekStep: ref.read(playerGesturePrefsProvider).doubleTapSeekDuration,
     );
   }
 
@@ -733,7 +724,7 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage> {
       _positionVN, _durationVN, _bufferVN, _bufferingVN, _osdVisibleVN,
       _playingVN, _volumeVN, _brightnessVN, _sliderDragMsVN, _scrubPreviewPosVN,
       _transientFeedbackVN, _playbackErrorVN, _telemetryVN, _startupBadgesVN,
-      _startupBadgesVisibleVN, _focusNode, _sleepTimer, _syncPlay,
+      _startupBadgesVisibleVN, _timeHudFlashVN, _focusNode, _sleepTimer, _syncPlay,
     ]) {
       try { n.dispose(); } catch (_) {}
     }
@@ -749,7 +740,9 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage> {
     }
     final isTabletopActive = _tabletopOverride ?? adaptive.isTabletop;
     final topPad = MediaQuery.paddingOf(context).top;
-    final queue = widget.queue;
+    final queue = _queue;
+    final gesturePrefs = ref.watch(playerGesturePrefsProvider);
+    final activeSpeed = _speedBoostActive ? _boostRate : _speed;
     final hasPrev = widget.onPreviousChannel != null || (queue?.hasPrevious ?? false);
     final hasNext = widget.onNextChannel != null || (queue?.hasNext ?? false);
     final proActive = _abRepeat.hasA || !_videoTransform.isIdentity ||
@@ -771,9 +764,13 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage> {
             children: [
               VideoPlayerGestureLayer(
                 locked: _locked, gesturesDisabled: _discMenuInteractive,
-                volume: _volume.clamp(0.0, 100.0), brightness: _brightness,
+                volume: _volume.clamp(0.0, gesturePrefs.swipeVolumeMax.toDouble()), brightness: _brightness,
                 volumeVN: _volumeVN, brightnessVN: _brightnessVN,
-                speed: _speed, zoomScale: _videoZoom, positionVN: _positionVN, durationVN: _durationVN,
+                speed: _speed, zoomScale: _videoZoom,
+                doubleTapSeekSec: gesturePrefs.doubleTapSeekSec,
+                holdBoostSpeed: gesturePrefs.holdBoostSpeed,
+                swipeVolumeMax: gesturePrefs.swipeVolumeMax.toDouble(),
+                positionVN: _positionVN, durationVN: _durationVN,
                 onHover: () { if (!_discMenuInteractive) _revealOsd(fromHover: true); },
                 onTapToggleOsd: () { _osdVisibleVN.value = !_osdVisibleVN.value; if (_osdVisibleVN.value) _scheduleHideOsd(); },
                 onRevealLockHint: _revealLockHint, onSeekRelative: _seekRelative,
@@ -813,7 +810,7 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage> {
                 onOpenTitleList: _openBlurayMenuSheet,
                 onExitInteractive: () => setState(() => _discMenuInteractive = false),
               ),
-              DanmakuOverlay(items: _danmakuItems, positionListenable: _positionVN, config: _danmakuConfig),
+              DanmakuOverlay(items: _danmakuItems, positionListenable: _positionVN, config: _danmakuConfig, playbackSpeed: activeSpeed),
               ValueListenableBuilder<double>(
                 valueListenable: _brightnessVN,
                 builder: (_, b, _) => (!_usesNativeBrightness && b < 0.999)
@@ -845,10 +842,12 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage> {
                             canToggleTabletop: adaptive.isTabletop || adaptive.hasHorizontalHinge,
                             isTabletopMode: isTabletopActive,
                             hasRouteSwitcher: widget.routes.isNotEmpty && widget.onResolveRouteEpisode != null,
+                            hasQueue: queue != null && queue.items.isNotEmpty,
                             qualityLabel: _qualityPreset == PlayerQualityPreset.original ? null : _qualityPreset.shortLabel,
                             onToggleTabletop: _toggleTabletopMode,
                             onOpenShortcuts: _openShortcutsSheet,
                             onOpenRoutes: widget.routes.isNotEmpty && widget.onResolveRouteEpisode != null ? _openRoutesSheet : null,
+                            onOpenQueue: queue != null && queue.items.isNotEmpty ? _openQueueDrawer : null,
                             onOpenQuality: _openQualitySheet,
                             onBack: () => unawaited(_exitPlayer()),
                             onOpenChapters: _openChaptersSheet,
@@ -946,10 +945,14 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage> {
                 isInPipModeListenable: _androidPip.isInPipMode, isDiscMenuActive: _discMenuInteractive,
                 autoNextDismissed: _autoNextDismissed,
                 onSkipTo: (pos) => unawaited(_player.seek(pos)),
-                onPlayNextEpisode: queue?.hasNext ?? false
-                    ? () => unawaited(_playQueuedEpisode(queue!.currentIndex + 1)) : null,
+                onPlayNextEpisode: queue?.nextIndex != null
+                    ? () => unawaited(_playQueuedEpisode(queue!.nextIndex!)) : null,
                 onCancelAutoNext: _cancelAutoNext, onToggleStatsHud: _toggleStatsHud,
                 onUnlockScreen: _toggleScreenLock,
+              ),
+              PlayerTimeHudFlashOverlay(
+                visibleListenable: _timeHudFlashVN, positionListenable: _positionVN,
+                durationListenable: _durationVN, topPad: topPad, speed: activeSpeed, chapters: _chapters,
               ),
               StartupFormatBadgeOverlay(
                 visibleListenable: _startupBadgesVisibleVN,

@@ -9,13 +9,16 @@ import '../../l10n/generated/app_localizations.dart';
 import '../../theme/theme.dart';
 import 'player_cinema_drawers.dart';
 import 'player_engine.dart';
+import 'player_queue_drawer.dart';
 import 'video_player_hud.dart';
 import 'video_player_osd_controls.dart';
 
 export 'intro_skip_overlay.dart';
 export 'player_cinema_drawers.dart';
+export 'player_queue_drawer.dart';
 export 'player_seek_preview.dart';
 export 'player_shortcuts_sheet.dart';
+export 'player_time_hud_pill.dart';
 export 'player_track_modals.dart';
 export 'up_next_overlay.dart';
 export 'video_player_osd_controls.dart';
@@ -39,6 +42,7 @@ class VideoPlayerTopBar extends StatelessWidget {
     this.canToggleTabletop = false,
     this.isTabletopMode = false,
     this.hasRouteSwitcher = false,
+    this.hasQueue = false,
     this.qualityLabel,
     required this.onBack,
     required this.onOpenChapters,
@@ -52,6 +56,7 @@ class VideoPlayerTopBar extends StatelessWidget {
     this.onOpenSyncPlay,
     this.onOpenQuickTracks,
     this.onOpenRoutes,
+    this.onOpenQueue,
     this.onOpenQuality,
     this.onToggleTabletop,
     this.onOpenShortcuts,
@@ -77,6 +82,7 @@ class VideoPlayerTopBar extends StatelessWidget {
   final bool canToggleTabletop;
   final bool isTabletopMode;
   final bool hasRouteSwitcher;
+  final bool hasQueue;
   final String? qualityLabel;
   final VoidCallback onBack;
   final VoidCallback onOpenChapters;
@@ -90,6 +96,7 @@ class VideoPlayerTopBar extends StatelessWidget {
   final VoidCallback? onOpenSyncPlay;
   final VoidCallback? onOpenQuickTracks;
   final VoidCallback? onOpenRoutes;
+  final VoidCallback? onOpenQueue;
   final VoidCallback? onOpenQuality;
   final VoidCallback? onToggleTabletop;
   final VoidCallback? onOpenShortcuts;
@@ -324,6 +331,8 @@ class VideoPlayerTopBar extends StatelessWidget {
                     ),
                     onSelected: (v) {
                       switch (v) {
+                        case 'queue':
+                          onOpenQueue?.call();
                         case 'routes':
                           onOpenRoutes?.call();
                         case 'quality':
@@ -353,6 +362,19 @@ class VideoPlayerTopBar extends StatelessWidget {
                       }
                     },
                     itemBuilder: (_) => [
+                      if (hasQueue && onOpenQueue != null)
+                        PopupMenuItem(
+                          key: const Key('osd_more_queue_item'),
+                          value: 'queue',
+                          child: Builder(
+                            builder: (ctx) => OsdOverflowMenuItem(
+                              icon: Icons.queue_music_rounded,
+                              label: playerQueueMenuLabel(
+                                Localizations.localeOf(ctx),
+                              ),
+                            ),
+                          ),
+                        ),
                       if (hasRouteSwitcher && onOpenRoutes != null)
                         PopupMenuItem(value: 'routes', child: OsdOverflowMenuItem(icon: Icons.playlist_play_rounded, label: l10n.playerRoutesTitle)),
                       if (onOpenQuality != null)
@@ -579,6 +601,7 @@ class VideoPlayerBottomBar extends StatelessWidget {
             OsdDurationToggleLabel(
               position: livePos,
               duration: dur,
+              speed: speed,
             ),
           ],
         );

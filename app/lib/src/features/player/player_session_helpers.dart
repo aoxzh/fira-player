@@ -517,16 +517,44 @@ Future<void> applyPlayerConnectCommand({
   }
 }
 
-/// 截取当前播放画面（含 libass 特效字幕）并保存到本地截图目录。
+/// 截取当前播放画面（可选含/不含 libass 特效字幕，Kazumi 2.5.0 对标）并保存到本地截图目录。
 Future<FiraTransientFeedback?> capturePlayerScreenshotFeedback({
   required Player player,
   required String title,
-  required bool zh,
+  bool? zh,
+  Locale? locale,
+  bool includeSubtitles = true,
 }) async {
+  final effectiveLocale =
+      locale ?? (zh == true ? const Locale('zh') : const Locale('en'));
+  final isHant =
+      effectiveLocale.scriptCode == 'Hant' ||
+      effectiveLocale.countryCode == 'TW' ||
+      effectiveLocale.countryCode == 'HK';
+  final (String savedLabel, String failedLabel, String subTag) =
+      switch (effectiveLocale.languageCode) {
+        'zh' when isHant => (
+          '截圖已儲存',
+          '截圖失敗',
+          includeSubtitles ? '含字幕' : '純畫面',
+        ),
+        'zh' => ('截图已保存', '截图失败', includeSubtitles ? '含字幕' : '纯画面'),
+        'ja' => (
+          'スクリーンショットを保存',
+          'スクリーンショット失敗',
+          includeSubtitles ? '字幕あり' : '字幕なし',
+        ),
+        _ => (
+          'Screenshot Saved',
+          'Screenshot Failed',
+          includeSubtitles ? 'With Subtitles' : 'Clean Frame',
+        ),
+      };
+
   try {
     final bytes = await player.screenshot(
       format: 'image/png',
-      includeLibassSubtitles: true,
+      includeLibassSubtitles: includeSubtitles,
     );
     if (bytes == null || bytes.isEmpty) return null;
     final saved = await savePlayerScreenshotBytes(bytes, title: title);
@@ -535,10 +563,8 @@ Future<FiraTransientFeedback?> capturePlayerScreenshotFeedback({
       icon: saved != null
           ? Icons.photo_camera_rounded
           : Icons.error_outline_rounded,
-      label: saved != null
-          ? (zh ? '截图已保存' : 'Screenshot Saved')
-          : (zh ? '截图失败' : 'Screenshot Failed'),
-      subtitle: saved != null ? (fileName ?? 'PNG') : null,
+      label: saved != null ? savedLabel : failedLabel,
+      subtitle: saved != null ? '${fileName ?? 'PNG'} · $subTag' : null,
       accentColor: saved != null
           ? FiraPalette.darkCinemaCyan
           : FiraPalette.darkAccent,

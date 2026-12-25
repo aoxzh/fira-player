@@ -98,7 +98,7 @@ extension _VideoPlayerSheets on _VideoPlayerPageState {
   }
 
   Future<void> _playQueuedEpisode(int nextIndex) async {
-    final queue = widget.queue;
+    final queue = _queue;
     if (queue == null || _switchingEpisode || _teardown.isDisposed || nextIndex < 0 || nextIndex >= queue.items.length) return;
     _switchingEpisode = true; _autoNextTimer?.cancel();
     try {
@@ -117,7 +117,7 @@ extension _VideoPlayerSheets on _VideoPlayerPageState {
       _stopAndSilenceSync();
       await Navigator.of(context).pushReplacement(MaterialPageRoute<void>(
         builder: (_) => VideoPlayerPage(
-          target: target!, queue: queue.withIndex(nextIndex), httpHeaders: nextHeaders,
+          target: target!, queue: queue.jumpToIndex(nextIndex), httpHeaders: nextHeaders,
           routes: widget.routes, initialRouteIndex: widget.initialRouteIndex,
           onResolveRouteEpisode: widget.onResolveRouteEpisode,
           onResolveQueueEpisode: widget.onResolveQueueEpisode,
@@ -132,9 +132,14 @@ extension _VideoPlayerSheets on _VideoPlayerPageState {
   }
 
   Future<void> _captureScreenshot() async {
-    final zh = Localizations.localeOf(context).languageCode.startsWith('zh');
+    final locale = Localizations.localeOf(context);
+    final includeSubs =
+        ref.read(playerGesturePrefsProvider).screenshotIncludeSubtitles;
     final feedback = await capturePlayerScreenshotFeedback(
-      player: _player, title: widget.target.title, zh: zh,
+      player: _player,
+      title: widget.target.title,
+      locale: locale,
+      includeSubtitles: includeSubs,
     );
     if (feedback != null && mounted) _showTransient(feedback);
   }
@@ -211,7 +216,7 @@ extension _VideoPlayerSheets on _VideoPlayerPageState {
     unawaited(reportPlayerConnectState(
       core: ref.read(firaCoreProvider), target: widget.target, playing: _playing,
       position: _positionVN.value, duration: _durationVN.value,
-      volume: _volume.clamp(0.0, 100.0), queue: widget.queue,
+      volume: _volume.clamp(0.0, 100.0), queue: _queue,
     ));
     unawaited(_pollConnectCommands());
   }
@@ -460,6 +465,22 @@ extension _VideoPlayerSheets on _VideoPlayerPageState {
     onSeek: (pos) => unawaited(_player.seek(pos)),
   ));
 
+  void _openQueueDrawer() {
+    if (_queue == null || _queue!.items.isEmpty) return;
+    _openModalWithOsdHold(showPlayerQueueDrawer(
+      context,
+      getQueue: () => _queue!,
+      onJumpToIndex: (index) {
+        if (index == _queue?.currentIndex) return;
+        unawaited(_playQueuedEpisode(index));
+      },
+      onToggleShuffle: () => _update(() => _queue = _queue?.toggleShuffle()),
+      onCycleLoopMode: () => _update(() => _queue = _queue?.cycleLoopMode()),
+      onMoveItem: (oldIdx, newIdx) =>
+          _update(() => _queue = _queue?.moveItem(oldIdx, newIdx)),
+    ));
+  }
+
   void _openShortcutsSheet() {
     if (_shortcutsDialogOpen || !mounted) return;
     _shortcutsDialogOpen = true;
@@ -547,6 +568,7 @@ extension _VideoPlayerSheets on _VideoPlayerPageState {
     hasRouteSwitcher:
         widget.routes.isNotEmpty && widget.onResolveRouteEpisode != null,
     hasChapters: _chapters.isNotEmpty,
+    hasQueue: _queue != null && _queue!.items.isNotEmpty,
     onSelectSpeed: (s) => _setPlaybackSpeed(s, showFeedback: true),
     onSetPointA: () =>
         _update(() => _abRepeat = _abRepeat.setA(_positionVN.value)),
@@ -631,6 +653,7 @@ extension _VideoPlayerSheets on _VideoPlayerPageState {
             ? _openRoutesSheet
             : null,
     onOpenChapters: _chapters.isNotEmpty ? _openChaptersSheet : null,
+    onOpenQueue: (_queue?.items.isNotEmpty ?? false) ? _openQueueDrawer : null,
     onOpenAdvancedEngine: _openEngineSettingsSheet,
     onSearchOnlineSubtitles: _openOnlineSubtitleSheet,
     onAiTranslateBilingual: () => unawaited(_openAiBilingualTranslateDialog()),

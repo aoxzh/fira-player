@@ -8,6 +8,7 @@ import '../../theme/theme.dart';
 import 'anime4k_shaders.dart';
 import 'player_cinema_drawers.dart';
 import 'player_engine.dart';
+import 'player_gesture_prefs.dart';
 import 'player_pro_controls.dart';
 import 'player_settings_sheet.dart';
 import 'player_unified_drawer_copy.dart';
@@ -39,6 +40,10 @@ class PlaybackDrawerTab extends StatelessWidget {
     this.onOpenRoutes,
     this.hasChapters = false,
     this.onOpenChapters,
+    this.hasQueue = false,
+    this.onOpenQueue,
+    this.gesturePrefs = const PlayerGesturePrefs(),
+    this.onGesturePrefsChanged,
   });
 
   final PlayerDrawerCopy copy;
@@ -60,6 +65,10 @@ class PlaybackDrawerTab extends StatelessWidget {
   final VoidCallback? onOpenRoutes;
   final bool hasChapters;
   final VoidCallback? onOpenChapters;
+  final bool hasQueue;
+  final VoidCallback? onOpenQueue;
+  final PlayerGesturePrefs gesturePrefs;
+  final ValueChanged<PlayerGesturePrefs>? onGesturePrefsChanged;
 
   @override
   Widget build(BuildContext context) {
@@ -328,7 +337,99 @@ class PlaybackDrawerTab extends StatelessWidget {
               onSeriesSkipChanged(seriesSkip.copyWith(autoNext: v)),
         ),
 
+        if (onGesturePrefsChanged != null) ...[
+          const SizedBox(height: FiraSpacing.md),
+          DrawerSectionTitle(copy.gesturesSection),
+          Text(
+            copy.doubleTapSeekLabel,
+            style: TextStyle(color: colors.onSurfaceVariant, fontSize: 12),
+          ),
+          const SizedBox(height: FiraSpacing.xs),
+          Wrap(
+            spacing: FiraSpacing.xs,
+            runSpacing: FiraSpacing.xs,
+            children: [
+              for (final sec in kDoubleTapSeekSteps)
+                ChoiceChip(
+                  key: Key('drawer_gesture_seek_${sec}s'),
+                  label: Text('${sec}s'),
+                  selected: gesturePrefs.doubleTapSeekSec == sec,
+                  onSelected: (_) => onGesturePrefsChanged!(
+                    gesturePrefs.copyWith(doubleTapSeekSec: sec),
+                  ),
+                ),
+            ],
+          ),
+          const SizedBox(height: FiraSpacing.sm),
+          Text(
+            copy.holdBoostSpeedLabel,
+            style: TextStyle(color: colors.onSurfaceVariant, fontSize: 12),
+          ),
+          const SizedBox(height: FiraSpacing.xs),
+          Wrap(
+            spacing: FiraSpacing.xs,
+            runSpacing: FiraSpacing.xs,
+            children: [
+              for (final rate in kHoldBoostSpeedSteps)
+                ChoiceChip(
+                  key: Key('drawer_gesture_boost_${rate}x'),
+                  label: Text('${rate == rate.roundToDouble() ? rate.round() : rate}×'),
+                  selected: (gesturePrefs.holdBoostSpeed - rate).abs() < 0.05,
+                  onSelected: (_) => onGesturePrefsChanged!(
+                    gesturePrefs.copyWith(holdBoostSpeed: rate),
+                  ),
+                ),
+            ],
+          ),
+          const SizedBox(height: FiraSpacing.sm),
+          Text(
+            copy.swipeVolumeMaxLabel,
+            style: TextStyle(color: colors.onSurfaceVariant, fontSize: 12),
+          ),
+          const SizedBox(height: FiraSpacing.xs),
+          Wrap(
+            spacing: FiraSpacing.xs,
+            runSpacing: FiraSpacing.xs,
+            children: [
+              for (final maxVol in kSwipeVolumeMaxSteps)
+                ChoiceChip(
+                  key: Key('drawer_gesture_volmax_$maxVol'),
+                  label: Text('$maxVol%'),
+                  selected: gesturePrefs.swipeVolumeMax == maxVol,
+                  onSelected: (_) => onGesturePrefsChanged!(
+                    gesturePrefs.copyWith(swipeVolumeMax: maxVol),
+                  ),
+                ),
+            ],
+          ),
+          SwitchListTile(
+            key: const Key('drawer_gesture_precise_seek_switch'),
+            dense: true,
+            contentPadding: EdgeInsets.zero,
+            title: Text(copy.preciseSeekTitle),
+            subtitle: Text(
+              copy.preciseSeekSubtitle,
+              style: TextStyle(color: colors.onSurfaceVariant, fontSize: 11.5),
+            ),
+            value: gesturePrefs.preciseSeek,
+            onChanged: (v) => onGesturePrefsChanged!(
+              gesturePrefs.copyWith(preciseSeek: v),
+            ),
+          ),
+          SwitchListTile(
+            key: const Key('drawer_gesture_shot_subs_switch'),
+            dense: true,
+            contentPadding: EdgeInsets.zero,
+            title: Text(copy.screenshotSubsTitle),
+            value: gesturePrefs.screenshotIncludeSubtitles,
+            onChanged: (v) => onGesturePrefsChanged!(
+              gesturePrefs.copyWith(screenshotIncludeSubtitles: v),
+            ),
+          ),
+        ],
+
         if (onOpenQuality != null ||
+            (hasQueue && onOpenQueue != null) ||
             (hasRouteSwitcher && onOpenRoutes != null) ||
             (hasChapters && onOpenChapters != null)) ...[
           const SizedBox(height: FiraSpacing.sm),
@@ -336,6 +437,13 @@ class PlaybackDrawerTab extends StatelessWidget {
             spacing: FiraSpacing.xs,
             runSpacing: FiraSpacing.xs,
             children: [
+              if (hasQueue && onOpenQueue != null)
+                ActionChip(
+                  key: const Key('drawer_open_queue_chip'),
+                  avatar: const Icon(Icons.queue_music_rounded, size: 16),
+                  label: Text(copy.queueQuickLabel),
+                  onPressed: onOpenQueue,
+                ),
               if (onOpenQuality != null)
                 ActionChip(
                   avatar: const Icon(Icons.high_quality_rounded, size: 16),

@@ -165,7 +165,12 @@ void main() {
       await tester.pump();
       expect(find.text('-48:00'), findsOneWidget);
 
-      // Second tap restores total duration.
+      // Second tap cycles to wall-clock finish time (Ends HH:MM) at current speed.
+      await tester.tap(find.byKey(const Key('osd_duration_toggle_btn')));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Ends '), findsOneWidget);
+
+      // Third tap restores total duration.
       await tester.tap(find.byKey(const Key('osd_duration_toggle_btn')));
       await tester.pumpAndSettle();
       expect(find.text('1:42:10'), findsOneWidget);

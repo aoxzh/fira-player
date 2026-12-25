@@ -55,6 +55,14 @@ class PlayerDrawerCopy {
     required this.subtitleStyleSheet,
     required this.noTracksAvailable,
     required this.offLabel,
+    required this.gesturesSection,
+    required this.doubleTapSeekLabel,
+    required this.holdBoostSpeedLabel,
+    required this.swipeVolumeMaxLabel,
+    required this.preciseSeekTitle,
+    required this.preciseSeekSubtitle,
+    required this.screenshotSubsTitle,
+    required this.queueQuickLabel,
   });
 
   final String drawerTitle;
@@ -102,6 +110,14 @@ class PlayerDrawerCopy {
   final String subtitleStyleSheet;
   final String noTracksAvailable;
   final String offLabel;
+  final String gesturesSection;
+  final String doubleTapSeekLabel;
+  final String holdBoostSpeedLabel;
+  final String swipeVolumeMaxLabel;
+  final String preciseSeekTitle;
+  final String preciseSeekSubtitle;
+  final String screenshotSubsTitle;
+  final String queueQuickLabel;
 
   static PlayerDrawerCopy of(BuildContext context) {
     final locale = Localizations.localeOf(context);
@@ -156,6 +172,14 @@ class PlayerDrawerCopy {
         subtitleStyleSheet: '字幕外觀與字體設定',
         noTracksAvailable: '目前媒體無可選軌道',
         offLabel: '關閉',
+        gesturesSection: '手勢、跳轉與截圖',
+        doubleTapSeekLabel: '雙擊快退 / 快進步進',
+        holdBoostSpeedLabel: '長按倍速播放',
+        swipeVolumeMaxLabel: '手勢音量增益上限',
+        preciseSeekTitle: '精確時間軸跳轉 (hr-seek)',
+        preciseSeekSubtitle: '關閉時依關鍵影格快速跳轉',
+        screenshotSubsTitle: '截圖包含字幕層',
+        queueQuickLabel: '播放佇列',
       ),
       'zh' => const PlayerDrawerCopy._(
         drawerTitle: '影院播放设置',
@@ -203,6 +227,14 @@ class PlayerDrawerCopy {
         subtitleStyleSheet: '字幕外观与字体设置',
         noTracksAvailable: '当前媒体无可选轨道',
         offLabel: '关闭',
+        gesturesSection: '手势、跳转与截图',
+        doubleTapSeekLabel: '双击快退 / 快进步进',
+        holdBoostSpeedLabel: '长按临时倍速',
+        swipeVolumeMaxLabel: '手势音量增益上限',
+        preciseSeekTitle: '精确时间轴跳转 (hr-seek)',
+        preciseSeekSubtitle: '关闭时按关键帧快速跳转',
+        screenshotSubsTitle: '截图包含字幕层',
+        queueQuickLabel: '播放队列',
       ),
       'ja' => const PlayerDrawerCopy._(
         drawerTitle: 'シネマ再生設定',
@@ -250,6 +282,14 @@ class PlayerDrawerCopy {
         subtitleStyleSheet: '字幕スタイル・フォント設定',
         noTracksAvailable: '利用可能なトラックがありません',
         offLabel: 'オフ',
+        gesturesSection: 'ジェスチャー・シーク・撮影',
+        doubleTapSeekLabel: 'ダブルタップのシーク幅',
+        holdBoostSpeedLabel: '長押しブースト速度',
+        swipeVolumeMaxLabel: 'スワイプ音量上限',
+        preciseSeekTitle: '高精度シーク (hr-seek)',
+        preciseSeekSubtitle: 'オフ時はキーフレーム単位で高速シーク',
+        screenshotSubsTitle: 'スクリーンショットに字幕を含める',
+        queueQuickLabel: '再生キュー',
       ),
       _ => const PlayerDrawerCopy._(
         drawerTitle: 'Cinema Controls',
@@ -297,6 +337,14 @@ class PlayerDrawerCopy {
         subtitleStyleSheet: 'Subtitle Style & Font',
         noTracksAvailable: 'No tracks available',
         offLabel: 'Off',
+        gesturesSection: 'Gestures, Seek & Capture',
+        doubleTapSeekLabel: 'Double-Tap Seek Step',
+        holdBoostSpeedLabel: 'Hold-Boost Speed',
+        swipeVolumeMaxLabel: 'Swipe Volume Ceiling',
+        preciseSeekTitle: 'Precise Seek (hr-seek)',
+        preciseSeekSubtitle: 'Off uses fast keyframe seeking',
+        screenshotSubsTitle: 'Include Subtitles in Screenshot',
+        queueQuickLabel: 'Queue',
       ),
     };
   }

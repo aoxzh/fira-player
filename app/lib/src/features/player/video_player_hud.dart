@@ -628,14 +628,15 @@ Widget? buildPlayerCenterFeedbackPill({
         : (volume < 50
             ? Icons.volume_down_rounded
             : Icons.volume_up_rounded);
+    final boosted = volume > 100.5;
     return GestureOverlayPill(
       key: const ValueKey('gesture_hud_volume'),
       icon: icon,
       label: '${volume.round()}%',
-      progress: (volume / 100.0).clamp(0.0, 1.0),
+      progress: (volume / (boosted ? 200.0 : 100.0)).clamp(0.0, 1.0),
       accentColor: volume <= 0
           ? FiraPalette.darkOnSurfaceVariant
-          : FiraPalette.darkCinemaCyan,
+          : (boosted ? FiraPalette.darkFlameGold : FiraPalette.darkCinemaCyan),
     );
   }
   if (dragMode == FiraDragGestureMode.seek && scrubPreviewPos != null) {
@@ -675,6 +676,9 @@ class VideoPlayerGestureLayer extends StatefulWidget {
     this.brightnessVN,
     required this.speed,
     this.zoomScale = 1.0,
+    this.doubleTapSeekSec = 10,
+    this.holdBoostSpeed = 2.0,
+    this.swipeVolumeMax = 150.0,
     required this.positionVN,
     required this.durationVN,
     required this.onHover,
@@ -702,6 +706,9 @@ class VideoPlayerGestureLayer extends StatefulWidget {
   final ValueNotifier<double>? brightnessVN;
   final double speed;
   final double zoomScale;
+  final int doubleTapSeekSec;
+  final double holdBoostSpeed;
+  final double swipeVolumeMax;
   final ValueNotifier<Duration> positionVN;
   final ValueNotifier<Duration> durationVN;
   final VoidCallback onHover;
@@ -800,10 +807,11 @@ class _VideoPlayerGestureLayerState extends State<VideoPlayerGestureLayer> {
             }
             final w = MediaQuery.sizeOf(context).width;
             final dx = _lastTapDownPos?.dx ?? (w / 2);
+            final stepSec = widget.doubleTapSeekSec.clamp(1, 120);
             if (dx < w * 0.30) {
-              widget.onSeekRelative(const Duration(seconds: -10));
+              widget.onSeekRelative(Duration(seconds: -stepSec));
             } else if (dx > w * 0.70) {
-              widget.onSeekRelative(const Duration(seconds: 10));
+              widget.onSeekRelative(Duration(seconds: stepSec));
             } else {
               widget.onDoubleTapPlayPause();
             }
@@ -815,7 +823,11 @@ class _VideoPlayerGestureLayerState extends State<VideoPlayerGestureLayer> {
           }
           _speedBeforeBoost = widget.speed;
           _boostActive = true;
-          widget.onSpeedBoostChanged(true, widget.speed >= 2.0 ? 3.0 : 2.0);
+          final targetBoost = widget.holdBoostSpeed.clamp(1.25, 4.0);
+          final effectiveBoost = widget.speed >= targetBoost
+              ? (widget.speed + 1.0).clamp(targetBoost, 4.0)
+              : targetBoost;
+          widget.onSpeedBoostChanged(true, effectiveBoost);
         },
         onLongPressEnd: (_) => _endSpeedBoost(),
         onLongPressCancel: _endSpeedBoost,
@@ -826,8 +838,9 @@ class _VideoPlayerGestureLayerState extends State<VideoPlayerGestureLayer> {
           }
           _scaleStartFocal = d.localFocalPoint;
           _dragBrightness = widget.brightnessVN?.value ?? widget.brightness;
+          final maxVol = widget.swipeVolumeMax.clamp(100.0, 200.0);
           _dragVolume =
-              (widget.volumeVN?.value ?? widget.volume).clamp(0.0, 100.0);
+              (widget.volumeVN?.value ?? widget.volume).clamp(0.0, maxVol);
           _pinchStartZoom = widget.zoomScale;
           _currentZoom = widget.zoomScale;
           if (d.pointerCount >= 2 && widget.onZoomChanged != null) {
@@ -877,8 +890,9 @@ class _VideoPlayerGestureLayerState extends State<VideoPlayerGestureLayer> {
             widget.onBrightnessChanged(_dragBrightness);
           } else if (_dragMode == FiraDragGestureMode.volume) {
             final h = MediaQuery.sizeOf(context).height.clamp(240.0, 2000.0);
+            final maxVol = widget.swipeVolumeMax.clamp(100.0, 200.0);
             final step = -delta.dy / (h * 0.65);
-            _dragVolume = (_dragVolume + step * 100.0).clamp(0.0, 100.0);
+            _dragVolume = (_dragVolume + step * maxVol).clamp(0.0, maxVol);
             widget.onVolumeChanged(_dragVolume);
           } else if (_dragMode == FiraDragGestureMode.seek) {
             final w = MediaQuery.sizeOf(context).width.clamp(300.0, 2000.0);

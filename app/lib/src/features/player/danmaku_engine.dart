@@ -269,6 +269,32 @@ class DandanplayClient {
   }
 }
 
+/// 计算倍速感知弹幕媒体时长（Kazumi 2.5.0 对标）：
+/// 媒体时间按 `playbackSpeed` 推进，将滚动/静止时长同步乘以倍速，
+/// 使 1.5× / 2.0× 倍速播放时弹幕在屏幕上的真实视觉飘速保持平稳清晰，不发虚模糊。
+double computeSpeedAwareDanmakuDurationSec(
+  double baseDurationSec,
+  double playbackSpeed,
+) {
+  final safeSpeed = playbackSpeed.clamp(0.25, 4.0);
+  return baseDurationSec * safeSpeed;
+}
+
+/// 计算指定媒体时刻下某条滚动弹幕的水平归一化进度 `[0, 1]`（供绘制器与单测复用）。
+double computeDanmakuRollingProgress({
+  required double nowSec,
+  required double itemTimeSec,
+  required double baseDurationSec,
+  double playbackSpeed = 1.0,
+}) {
+  final effectiveDur = computeSpeedAwareDanmakuDurationSec(
+    baseDurationSec.clamp(4.0, 14.0),
+    playbackSpeed,
+  );
+  if (effectiveDur <= 0) return 1.0;
+  return (nowSec - itemTimeSec) / effectiveDur;
+}
+
 /// 独立 Canvas 弹幕图层（直接监听 `positionVN`，不触发外层播放器 Widget rebuild）。
 class DanmakuOverlay extends StatelessWidget {
   const DanmakuOverlay({
@@ -276,11 +302,13 @@ class DanmakuOverlay extends StatelessWidget {
     required this.items,
     required this.positionListenable,
     required this.config,
+    this.playbackSpeed = 1.0,
   });
 
   final List<DanmakuItem> items;
   final ValueListenable<Duration> positionListenable;
   final DanmakuConfig config;
+  final double playbackSpeed;
 
   @override
   Widget build(BuildContext context) {
@@ -294,6 +322,7 @@ class DanmakuOverlay extends StatelessWidget {
             items: items,
             positionListenable: positionListenable,
             config: config,
+            playbackSpeed: playbackSpeed,
           ),
           size: Size.infinite,
         ),
@@ -307,20 +336,25 @@ class _DanmakuPainter extends CustomPainter {
     required this.items,
     required this.positionListenable,
     required this.config,
+    this.playbackSpeed = 1.0,
   }) : super(repaint: positionListenable);
 
   final List<DanmakuItem> items;
   final ValueListenable<Duration> positionListenable;
   final DanmakuConfig config;
+  final double playbackSpeed;
 
   @override
   void paint(Canvas canvas, Size size) {
     if (size.width <= 0 || size.height <= 0 || items.isEmpty) return;
 
     final nowSec = positionListenable.value.inMilliseconds / 1000.0;
-    final rollingDur = config.durationSec.clamp(4.0, 14.0);
-    const staticDur = 4.0;
-    final windowStart = nowSec - rollingDur;
+    final rollingDur = computeSpeedAwareDanmakuDurationSec(
+      config.durationSec.clamp(4.0, 14.0),
+      playbackSpeed,
+    );
+    final staticDur = computeSpeedAwareDanmakuDurationSec(4.0, playbackSpeed);
+    final windowStart = nowSec - (rollingDur > staticDur ? rollingDur : staticDur);
 
     // 二分查找当前时间窗口起点，10 万条弹幕也仅遍历可见的几十条。
     var lo = 0;
@@ -411,7 +445,9 @@ class _DanmakuPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant _DanmakuPainter oldDelegate) =>
-      oldDelegate.items != items || oldDelegate.config != config;
+      oldDelegate.items != items ||
+      oldDelegate.config != config ||
+      (oldDelegate.playbackSpeed - playbackSpeed).abs() > 0.001;
 }
 
 String _decodeXmlEntities(String s) => s

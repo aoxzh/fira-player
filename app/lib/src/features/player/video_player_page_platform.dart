@@ -5,19 +5,79 @@ part of 'video_player_page.dart';
 
 extension _VideoPlayerPlatformWiring on _VideoPlayerPageState {
   bool get _hasSkipPrev =>
-      widget.onPreviousChannel != null || (widget.queue?.hasPrevious ?? false);
+      widget.onPreviousChannel != null || (_queue?.hasPrevious ?? false);
 
   bool get _hasSkipNext =>
-      widget.onNextChannel != null || (widget.queue?.hasNext ?? false);
+      widget.onNextChannel != null || (_queue?.hasNext ?? false);
 
   void _zapPrevious() {
     if (widget.onPreviousChannel != null) { widget.onPreviousChannel!(); return; }
-    if (widget.queue?.hasPrevious ?? false) unawaited(_playQueuedEpisode(widget.queue!.currentIndex - 1));
+    final prevIdx = _queue?.previousIndex;
+    if (prevIdx != null) unawaited(_playQueuedEpisode(prevIdx));
   }
 
   void _zapNext() {
     if (widget.onNextChannel != null) { widget.onNextChannel!(); return; }
-    if (widget.queue?.hasNext ?? false) unawaited(_playQueuedEpisode(widget.queue!.currentIndex + 1));
+    final nextIdx = _queue?.nextIndex;
+    if (nextIdx != null) unawaited(_playQueuedEpisode(nextIdx));
+  }
+
+  void _handlePlaybackCompleted() {
+    final queue = _queue;
+    if (queue != null && queue.loopMode == FiraQueueLoopMode.one) {
+      unawaited(_player.seek(Duration.zero).then((_) => _player.play()));
+      return;
+    }
+    _triggerAutoNextCountdown();
+  }
+
+  void _triggerAutoNextCountdown() {
+    final queue = _queue;
+    final nextIdx = queue?.nextIndex;
+    if (!_seriesSkipPref.autoNext ||
+        queue == null ||
+        nextIdx == null ||
+        _autoNextDismissed ||
+        _autoNextTimer != null ||
+        _discMenuInteractive ||
+        _androidPip.isInPipMode.value) {
+      return;
+    }
+    _update(() => _autoNextSecondsLeft = 8);
+    _autoNextTimer = Timer.periodic(const Duration(seconds: 1), (t) {
+      if (!mounted) {
+        t.cancel();
+        return;
+      }
+      final left = (_autoNextSecondsLeft ?? 1) - 1;
+      if (left <= 0) {
+        t.cancel();
+        _autoNextTimer = null;
+        unawaited(_playQueuedEpisode(nextIdx));
+      } else {
+        _update(() => _autoNextSecondsLeft = left);
+      }
+    });
+  }
+
+  void _cancelAutoNext() {
+    _autoNextTimer?.cancel();
+    _autoNextTimer = null;
+    _update(() {
+      _autoNextSecondsLeft = null;
+      _autoNextDismissed = true;
+    });
+  }
+
+  void _flashTimeHud() {
+    if (_locked) return;
+    _timeHudTimer?.cancel();
+    _timeHudFlashVN.value = true;
+    _timeHudTimer = Timer(const Duration(milliseconds: 2600), () {
+      if (mounted && !_teardown.isDisposed) {
+        _timeHudFlashVN.value = false;
+      }
+    });
   }
 
   void _seekRelative(Duration delta) {
@@ -266,6 +326,7 @@ extension _VideoPlayerPlatformWiring on _VideoPlayerPageState {
           items: _danmakuItems,
           positionListenable: _positionVN,
           config: _danmakuConfig,
+          playbackSpeed: _speedBoostActive ? _boostRate : _speed,
         ),
         ValueListenableBuilder<double>(
           valueListenable: _brightnessVN,
@@ -343,7 +404,7 @@ extension _VideoPlayerPlatformWiring on _VideoPlayerPageState {
         activeTrack: _activeTrack,
         videoEq: _videoEq,
         chapters: _chapters,
-        queue: widget.queue,
+        queue: _queue,
         afrBadgeLabel: afrStatus.badgeLabel,
         sliderDragMsListenable: _sliderDragMsVN,
         onTapTopViewport: () {
@@ -392,7 +453,7 @@ extension _VideoPlayerPlatformWiring on _VideoPlayerPageState {
           _syncPlay.sendSeek(pos, playing: _playing);
           _syncPlatformMediaSession(force: true, overridePosition: pos);
         },
-        onSelectEpisode: widget.queue != null
+        onSelectEpisode: _queue != null
             ? (idx) => unawaited(_playQueuedEpisode(idx))
             : null,
         onPreviousEpisode: hasPrev ? _zapPrevious : null,
