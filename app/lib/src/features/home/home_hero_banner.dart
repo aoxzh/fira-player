@@ -9,6 +9,7 @@ import '../../bridge/fira_core_service.dart';
 import '../../l10n/generated/app_localizations.dart';
 import '../../layout/window_size.dart';
 import '../../theme/theme.dart';
+import '../../widgets/fira_motion.dart';
 import '../../widgets/tech_badge.dart';
 
 /// 首页顶部无边框全幅影院 Hero 轮播舞台。
@@ -62,10 +63,12 @@ class _HomeHeroBannerState extends State<HomeHeroBanner> {
     final canvasBg = Theme.of(context).scaffoldBackgroundColor;
     final artPath = item.backdropPath ?? item.posterPath;
     final wide = context.widthClass >= WindowWidthClass.expanded;
+    final screenW = MediaQuery.sizeOf(context).width;
     final screenH = MediaQuery.sizeOf(context).height;
+    final narrow = screenW < 480;
     final heroHeight = wide
         ? (screenH * 0.58).clamp(360.0, 540.0)
-        : (screenH * 0.44).clamp(300.0, 400.0);
+        : (screenH * 0.48).clamp(340.0, 420.0);
     final horizontalPad = wide
         ? FiraSpacing.pageGutterDesktop
         : FiraSpacing.pageGutter;
@@ -78,40 +81,57 @@ class _HomeHeroBannerState extends State<HomeHeroBanner> {
         zh ? '${item.childCount} 集' : '${item.childCount} Episodes',
     ];
 
+    final isResuming = item.positionMs > 0 && !item.isWatched;
+    final eyebrow = isResuming
+        ? (zh ? '继续观看' : 'CONTINUE WATCHING')
+        : (zh ? '精选影院' : 'FEATURED');
+    final backdropDuration = FiraMotion.resolveDuration(
+      context,
+      FiraDurations.slow,
+    );
+
     Widget stage = SizedBox(
       height: heroHeight,
       width: double.infinity,
       child: Stack(
         fit: StackFit.expand,
         children: [
-          _buildBackdrop(artPath, item.title),
+          AnimatedSwitcher(
+            duration: backdropDuration,
+            switchInCurve: FiraCurves.cinema,
+            switchOutCurve: FiraCurves.exit,
+            child: SizedBox.expand(
+              key: ValueKey('hero_bg_${item.id}_$currentIdx'),
+              child: _buildBackdrop(artPath, item.title),
+            ),
+          ),
           // Left theatrical reading vignette
           DecoratedBox(
             decoration: BoxDecoration(
               gradient: LinearGradient(
                 begin: Alignment.centerLeft,
                 end: Alignment.centerRight,
-                stops: const [0.0, 0.45, 0.82, 1.0],
+                stops: const [0.0, 0.42, 0.78, 1.0],
                 colors: [
-                  canvasBg.withValues(alpha: 0.92),
-                  canvasBg.withValues(alpha: 0.58),
-                  canvasBg.withValues(alpha: 0.14),
+                  canvasBg.withValues(alpha: 0.94),
+                  canvasBg.withValues(alpha: 0.62),
+                  canvasBg.withValues(alpha: 0.16),
                   Colors.transparent,
                 ],
               ),
             ),
           ),
-          // Seamless bottom vignette melting straight into #07070A canvas
+          // Seamless top-to-bottom theatrical vignette melting into obsidian canvas
           DecoratedBox(
             decoration: BoxDecoration(
               gradient: LinearGradient(
                 begin: Alignment.topCenter,
                 end: Alignment.bottomCenter,
-                stops: const [0.0, 0.38, 0.78, 1.0],
+                stops: const [0.0, 0.28, 0.74, 1.0],
                 colors: [
-                  canvasBg.withValues(alpha: 0.28),
+                  canvasBg.withValues(alpha: 0.36),
                   Colors.transparent,
-                  canvasBg.withValues(alpha: 0.78),
+                  canvasBg.withValues(alpha: 0.8),
                   canvasBg,
                 ],
               ),
@@ -121,148 +141,218 @@ class _HomeHeroBannerState extends State<HomeHeroBanner> {
             Positioned(
               top: FiraSpacing.md,
               right: horizontalPad,
-              child: widget.trailingTopAction!,
+              left: horizontalPad,
+              child: Align(
+                alignment: Alignment.topRight,
+                child: widget.trailingTopAction!,
+              ),
             ),
           Padding(
             padding: EdgeInsets.fromLTRB(
               horizontalPad,
-              FiraSpacing.xl,
+              wide ? FiraSpacing.xl : FiraSpacing.lg,
               horizontalPad,
-              FiraSpacing.xl,
+              wide ? FiraSpacing.xl : FiraSpacing.lg,
             ),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               mainAxisAlignment: MainAxisAlignment.end,
               children: [
-                Text(
-                  item.title,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style:
-                      (wide
-                              ? Theme.of(context).textTheme.displaySmall
-                              : Theme.of(context).textTheme.headlineMedium)
-                          ?.copyWith(
-                            color: FiraPalette.cinemaWhiteButton,
-                            fontWeight: FontWeight.w800,
-                            height: 1.08,
-                          ),
-                ),
-                const SizedBox(height: FiraSpacing.sm + 2),
-                // Clean single metadata line + monochrome spec micro-badges
-                Wrap(
-                  spacing: FiraSpacing.sm,
-                  runSpacing: FiraSpacing.xs,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  children: [
-                    if (metaParts.isNotEmpty)
-                      Text(
-                        metaParts.join(' · '),
-                        style: TextStyle(
-                          color: FiraPalette.cinemaWhiteButton.withValues(
-                            alpha: 0.82,
-                          ),
-                          fontSize: 13.5,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                    if (item.resolutionBadge != null)
-                      TechBadge(
-                        label: item.resolutionBadge!,
-                        tone: TechBadgeTone.cyan,
-                      ),
-                    if (item.hdrBadge != null)
-                      TechBadge(
-                        label: item.hdrBadge!,
-                        tone: TechBadgeTone.gold,
-                      ),
-                  ],
-                ),
-                if (item.overview != null &&
-                    item.overview!.trim().isNotEmpty) ...[
-                  const SizedBox(height: FiraSpacing.sm + 2),
-                  ConstrainedBox(
-                    constraints: const BoxConstraints(maxWidth: 540),
-                    child: Text(
-                      item.overview!.trim(),
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        color: FiraPalette.cinemaWhiteButton.withValues(
-                          alpha: 0.72,
-                        ),
-                        fontSize: 14,
-                        height: 1.5,
-                      ),
-                    ),
-                  ),
-                ],
-                const SizedBox(height: FiraSpacing.lg),
-                Row(
-                  children: [
-                    // High-contrast Apple TV / Infuse crisp white primary Play pill
-                    FilledButton.icon(
-                      key: const Key('hero_play_cta'),
-                      style: FilledButton.styleFrom(
-                        backgroundColor: FiraPalette.cinemaWhiteButton,
-                        foregroundColor: FiraPalette.cinemaWhiteInk,
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 24,
-                          vertical: 12,
-                        ),
-                      ),
-                      onPressed: () => widget.onPlay(item),
-                      icon: const Icon(Icons.play_arrow_rounded, size: 22),
-                      label: Text(
-                        item.positionMs > 0 && !item.isWatched
-                            ? l10n.actionResume
-                            : l10n.actionPlay,
-                        style: const TextStyle(fontWeight: FontWeight.w700),
-                      ),
-                    ),
-                    const SizedBox(width: FiraSpacing.sm + 2),
-                    // Translucent glass Details pill
-                    OutlinedButton.icon(
-                      key: const Key('hero_details_cta'),
-                      style: OutlinedButton.styleFrom(
-                        backgroundColor: colors.glassSurface,
-                        foregroundColor: FiraPalette.cinemaWhiteButton,
-                        side: BorderSide(color: colors.hairlineBorder),
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 20,
-                          vertical: 12,
-                        ),
-                      ),
-                      onPressed: () => widget.onOpenDetail(item),
-                      icon: const Icon(Icons.info_outline_rounded, size: 18),
-                      label: Text(zh ? '查看详情' : 'Details'),
-                    ),
-                    const Spacer(),
-                    if (featured.length > 1)
+                FiraAnimatedSwitch(
+                  alignment: Alignment.bottomLeft,
+                  duration: FiraDurations.normal,
+                  slideOffset: const Offset(0, 0.04),
+                  child: Column(
+                    key: ValueKey('hero_meta_${item.id}_$currentIdx'),
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      // Crisp cinema eyebrow micro-tag
                       Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          for (int i = 0; i < featured.length; i++)
-                            GestureDetector(
-                              onTap: () => setState(() => _index = i),
-                              child: AnimatedContainer(
-                                duration: FiraDurations.fast,
-                                width: i == currentIdx ? 22 : 6,
-                                height: 3.5,
-                                margin: const EdgeInsets.only(left: 5),
-                                decoration: BoxDecoration(
-                                  color: i == currentIdx
-                                      ? FiraPalette.cinemaWhiteButton
-                                      : FiraPalette.cinemaWhiteButton
-                                            .withValues(alpha: 0.28),
-                                  borderRadius: BorderRadius.circular(
-                                    FiraRadius.pill,
-                                  ),
+                          Container(
+                            width: 6,
+                            height: 6,
+                            decoration: BoxDecoration(
+                              color: colors.accent,
+                              shape: BoxShape.circle,
+                              boxShadow: [
+                                BoxShadow(
+                                  color: colors.accent.withValues(alpha: 0.6),
+                                  blurRadius: 8,
                                 ),
+                              ],
+                            ),
+                          ),
+                          const SizedBox(width: 7),
+                          Text(
+                            eyebrow,
+                            style: TextStyle(
+                              color: FiraPalette.cinemaWhiteButton.withValues(
+                                alpha: 0.78,
                               ),
+                              fontSize: 11,
+                              fontWeight: FontWeight.w700,
+                              letterSpacing: 1.3,
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: FiraSpacing.xs + 2),
+                      Text(
+                        item.title,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style:
+                            (wide
+                                    ? Theme.of(context).textTheme.displaySmall
+                                    : Theme.of(
+                                        context,
+                                      ).textTheme.headlineMedium)
+                                ?.copyWith(
+                                  color: FiraPalette.cinemaWhiteButton,
+                                  fontWeight: FontWeight.w800,
+                                  height: 1.08,
+                                  shadows: [
+                                    Shadow(
+                                      color: canvasBg.withValues(alpha: 0.5),
+                                      blurRadius: 18,
+                                      offset: const Offset(0, 2),
+                                    ),
+                                  ],
+                                ),
+                      ),
+                      const SizedBox(height: FiraSpacing.sm + 2),
+                      // Clean single metadata line + monochrome spec micro-badges
+                      Wrap(
+                        spacing: FiraSpacing.sm,
+                        runSpacing: FiraSpacing.xs,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: [
+                          if (metaParts.isNotEmpty)
+                            Text(
+                              metaParts.join(' · '),
+                              style: TextStyle(
+                                color: FiraPalette.cinemaWhiteButton.withValues(
+                                  alpha: 0.86,
+                                ),
+                                fontSize: 13.5,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          if (item.resolutionBadge != null)
+                            TechBadge(
+                              label: item.resolutionBadge!,
+                              tone: TechBadgeTone.cyan,
+                            ),
+                          if (item.hdrBadge != null)
+                            TechBadge(
+                              label: item.hdrBadge!,
+                              tone: TechBadgeTone.gold,
                             ),
                         ],
                       ),
+                      if (item.overview != null &&
+                          item.overview!.trim().isNotEmpty) ...[
+                        const SizedBox(height: FiraSpacing.sm + 2),
+                        ConstrainedBox(
+                          constraints: const BoxConstraints(maxWidth: 540),
+                          child: Text(
+                            item.overview!.trim(),
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              color: FiraPalette.cinemaWhiteButton.withValues(
+                                alpha: 0.74,
+                              ),
+                              fontSize: 14,
+                              height: 1.5,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+                SizedBox(height: narrow ? FiraSpacing.md : FiraSpacing.lg),
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.center,
+                  children: [
+                    Expanded(
+                      child: Wrap(
+                        spacing: FiraSpacing.sm,
+                        runSpacing: FiraSpacing.xs + 2,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: [
+                          // High-contrast Apple TV / Infuse crisp white primary Play pill
+                          FiraPressScale(
+                            pressedScale: 0.97,
+                            hoverScale: 1.02,
+                            borderRadius: BorderRadius.circular(
+                              FiraRadius.button,
+                            ),
+                            child: FilledButton.icon(
+                              key: const Key('hero_play_cta'),
+                              style: FilledButton.styleFrom(
+                                backgroundColor: FiraPalette.cinemaWhiteButton,
+                                foregroundColor: FiraPalette.cinemaWhiteInk,
+                                padding: EdgeInsets.symmetric(
+                                  horizontal: narrow ? 16 : 24,
+                                  vertical: narrow ? 10 : 12,
+                                ),
+                              ),
+                              onPressed: () => widget.onPlay(item),
+                              icon: const Icon(
+                                Icons.play_arrow_rounded,
+                                size: 22,
+                              ),
+                              label: Text(
+                                isResuming ? l10n.actionResume : l10n.actionPlay,
+                                style: const TextStyle(
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                            ),
+                          ),
+                          // Translucent glass Details pill
+                          FiraPressScale(
+                            pressedScale: 0.97,
+                            hoverScale: 1.02,
+                            borderRadius: BorderRadius.circular(
+                              FiraRadius.button,
+                            ),
+                            child: OutlinedButton.icon(
+                              key: const Key('hero_details_cta'),
+                              style: OutlinedButton.styleFrom(
+                                backgroundColor: colors.glassSurface,
+                                foregroundColor: FiraPalette.cinemaWhiteButton,
+                                side: BorderSide(color: colors.hairlineBorder),
+                                padding: EdgeInsets.symmetric(
+                                  horizontal: narrow ? 14 : 20,
+                                  vertical: narrow ? 10 : 12,
+                                ),
+                              ),
+                              onPressed: () => widget.onOpenDetail(item),
+                              icon: const Icon(
+                                Icons.info_outline_rounded,
+                                size: 18,
+                              ),
+                              label: Text(zh ? '查看详情' : 'Details'),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    if (featured.length > 1) ...[
+                      const SizedBox(width: FiraSpacing.sm),
+                      _HeroIndicatorBar(
+                        count: featured.length,
+                        currentIndex: currentIdx,
+                        showNavChevrons: wide,
+                        onSelect: (i) => setState(() => _index = i),
+                      ),
+                    ],
                   ],
                 ),
               ],
@@ -275,7 +365,14 @@ class _HomeHeroBannerState extends State<HomeHeroBanner> {
     if (!widget.fullBleed) {
       stage = ClipRRect(
         borderRadius: BorderRadius.circular(FiraRadius.xl),
-        child: stage,
+        child: DecoratedBox(
+          position: DecorationPosition.foreground,
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(FiraRadius.xl),
+            border: Border.all(color: colors.hairlineBorder, width: 0.75),
+          ),
+          child: stage,
+        ),
       );
     }
 
@@ -328,6 +425,115 @@ class _HomeHeroBannerState extends State<HomeHeroBanner> {
         return score(b).compareTo(score(a));
       });
     return ranked.take(5).toList();
+  }
+}
+
+class _HeroIndicatorBar extends StatelessWidget {
+  const _HeroIndicatorBar({
+    required this.count,
+    required this.currentIndex,
+    required this.showNavChevrons,
+    required this.onSelect,
+  });
+
+  final int count;
+  final int currentIndex;
+  final bool showNavChevrons;
+  final ValueChanged<int> onSelect;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.firaColors;
+    final dur = FiraMotion.resolveDuration(context, FiraDurations.normal);
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        if (showNavChevrons) ...[
+          _HeroNavButton(
+            key: const Key('hero_prev_btn'),
+            icon: Icons.chevron_left_rounded,
+            onTap: () => onSelect((currentIndex - 1 + count) % count),
+          ),
+          const SizedBox(width: 6),
+        ],
+        for (int i = 0; i < count; i++)
+          MouseRegion(
+            cursor: SystemMouseCursors.click,
+            child: GestureDetector(
+              key: Key('hero_indicator_$i'),
+              behavior: HitTestBehavior.opaque,
+              onTap: () => onSelect(i),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 3, vertical: 8),
+                child: AnimatedContainer(
+                  duration: dur,
+                  curve: FiraCurves.expressive,
+                  width: i == currentIndex ? 26 : 7,
+                  height: 4,
+                  decoration: BoxDecoration(
+                    color: i == currentIndex
+                        ? FiraPalette.cinemaWhiteButton
+                        : FiraPalette.cinemaWhiteButton.withValues(alpha: 0.3),
+                    borderRadius: BorderRadius.circular(FiraRadius.pill),
+                    boxShadow: i == currentIndex
+                        ? [
+                            BoxShadow(
+                              color: colors.accent.withValues(alpha: 0.35),
+                              blurRadius: 8,
+                            ),
+                          ]
+                        : const [],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        if (showNavChevrons) ...[
+          const SizedBox(width: 6),
+          _HeroNavButton(
+            key: const Key('hero_next_btn'),
+            icon: Icons.chevron_right_rounded,
+            onTap: () => onSelect((currentIndex + 1) % count),
+          ),
+        ],
+      ],
+    );
+  }
+}
+
+class _HeroNavButton extends StatelessWidget {
+  const _HeroNavButton({
+    super.key,
+    required this.icon,
+    required this.onTap,
+  });
+
+  final IconData icon;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.firaColors;
+    return FiraPressScale(
+      onTap: onTap,
+      pressedScale: 0.92,
+      hoverScale: 1.08,
+      borderRadius: BorderRadius.circular(FiraRadius.pill),
+      child: Container(
+        width: 30,
+        height: 30,
+        decoration: BoxDecoration(
+          color: colors.glassSurface,
+          shape: BoxShape.circle,
+          border: Border.all(color: colors.hairlineBorder, width: 0.75),
+        ),
+        child: Icon(
+          icon,
+          size: 18,
+          color: FiraPalette.cinemaWhiteButton,
+        ),
+      ),
+    );
   }
 }
 

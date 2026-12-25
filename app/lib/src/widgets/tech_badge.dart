@@ -3,6 +3,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../theme/theme.dart';
+import 'fira_motion.dart';
 
 enum TechBadgeTone { neutral, flame, gold, cyan }
 
@@ -11,10 +12,12 @@ class TechBadge extends StatelessWidget {
     super.key,
     required this.label,
     this.tone = TechBadgeTone.neutral,
+    this.icon,
   });
 
   final String label;
   final TechBadgeTone tone;
+  final IconData? icon;
 
   @override
   Widget build(BuildContext context) {
@@ -25,29 +28,52 @@ class TechBadge extends StatelessWidget {
         upper.contains('DV') ||
         upper.contains('DOLBY') ||
         upper.contains('HDR10+');
+    final isUhd = upper.contains('4K') || upper.contains('UHD');
 
     final Color bg;
     final Color border;
     final Color fg;
 
     if (isDark) {
-      bg = tone == TechBadgeTone.flame
-          ? colors.accent.withValues(alpha: 0.14)
-          : colors.glassSurface;
-      border = Colors.white.withValues(alpha: 0.14);
+      bg = switch (tone) {
+        TechBadgeTone.flame => colors.accent.withValues(alpha: 0.16),
+        TechBadgeTone.gold when isPremiumHdr =>
+          colors.flameGold.withValues(alpha: 0.14),
+        TechBadgeTone.cyan when isUhd =>
+          colors.cinemaCyan.withValues(alpha: 0.12),
+        _ => colors.glassSurface,
+      };
+      border = switch (tone) {
+        TechBadgeTone.flame => colors.accent.withValues(alpha: 0.34),
+        TechBadgeTone.gold when isPremiumHdr =>
+          colors.flameGold.withValues(alpha: 0.32),
+        TechBadgeTone.cyan when isUhd =>
+          colors.cinemaCyan.withValues(alpha: 0.28),
+        _ => colors.cinemaWhiteButton.withValues(alpha: 0.16),
+      };
       fg = switch (tone) {
         TechBadgeTone.flame => colors.accent,
         TechBadgeTone.gold =>
-          isPremiumHdr ? colors.flameGold : colors.cinemaWhiteButton.withValues(alpha: 0.88),
+          isPremiumHdr
+              ? colors.flameGold
+              : colors.cinemaWhiteButton.withValues(alpha: 0.9),
         TechBadgeTone.cyan =>
-          isPremiumHdr ? colors.cinemaCyan : colors.cinemaWhiteButton.withValues(alpha: 0.88),
-        TechBadgeTone.neutral => colors.cinemaWhiteButton.withValues(alpha: 0.82),
+          isPremiumHdr || isUhd
+              ? colors.cinemaCyan
+              : colors.cinemaWhiteButton.withValues(alpha: 0.9),
+        TechBadgeTone.neutral =>
+          colors.cinemaWhiteButton.withValues(alpha: 0.85),
       };
     } else {
       bg = tone == TechBadgeTone.flame
           ? colors.accentSoft
           : colors.surfaceVariant;
-      border = colors.hairlineBorder;
+      border = switch (tone) {
+        TechBadgeTone.flame => colors.accent.withValues(alpha: 0.28),
+        TechBadgeTone.gold => colors.flameGold.withValues(alpha: 0.26),
+        TechBadgeTone.cyan => colors.cinemaCyan.withValues(alpha: 0.26),
+        TechBadgeTone.neutral => colors.hairlineBorder,
+      };
       fg = switch (tone) {
         TechBadgeTone.flame => colors.accent,
         TechBadgeTone.gold => colors.flameGold,
@@ -56,22 +82,38 @@ class TechBadge extends StatelessWidget {
       };
     }
 
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2.5),
+    final labelWidget = Text(
+      label,
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      style: TextStyle(
+        fontSize: 10.5,
+        height: 1.15,
+        fontWeight: FontWeight.w700,
+        letterSpacing: 0.5,
+        color: fg,
+      ),
+    );
+
+    return AnimatedContainer(
+      duration: FiraMotion.resolveDuration(context, FiraDurations.fast),
+      curve: FiraCurves.standard,
+      padding: const EdgeInsets.symmetric(horizontal: 7.5, vertical: 3),
       decoration: BoxDecoration(
         color: bg,
         borderRadius: BorderRadius.circular(FiraRadius.xs),
-        border: Border.all(color: border, width: 0.65),
+        border: Border.all(color: border, width: 0.75),
       ),
-      child: Text(
-        label,
-        style: TextStyle(
-          fontSize: 10.5,
-          fontWeight: FontWeight.w600,
-          letterSpacing: 0.45,
-          color: fg,
-        ),
-      ),
+      child: icon == null
+          ? labelWidget
+          : Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(icon, size: 11, color: fg),
+                const SizedBox(width: 3.5),
+                Flexible(child: labelWidget),
+              ],
+            ),
     );
   }
 }

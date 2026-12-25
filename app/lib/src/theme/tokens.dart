@@ -47,10 +47,41 @@ abstract final class FiraSizes {
 
 /// 动效时长标尺。
 abstract final class FiraDurations {
+  static const Duration micro = Duration(milliseconds: 110);
   static const Duration fast = Duration(milliseconds: 160);
   static const Duration normal = Duration(milliseconds: 240);
   static const Duration slow = Duration(milliseconds: 380);
+  static const Duration cinema = Duration(milliseconds: 460);
+  static const Duration staggerStep = Duration(milliseconds: 42);
   static const Duration osdAutoHide = Duration(milliseconds: 3000);
+
+  /// 计算有界交错延迟，避免长列表排队过久或拖慢首屏响应。
+  static Duration stagger(
+    int index, {
+    Duration step = staggerStep,
+    int maxItems = 7,
+  }) {
+    final clamped = index.clamp(0, maxItems);
+    return Duration(milliseconds: clamped * step.inMilliseconds);
+  }
+}
+
+/// 2026 影院动效曲线标尺（Apple TV / Infuse 流体减速与轻弹触感）。
+abstract final class FiraCurves {
+  /// 标准界面响应曲线：迅速起势、柔和落位。
+  static const Curve standard = Curves.easeOutCubic;
+
+  /// 影院舞台与路由转场曲线：优雅的指数缓出。
+  static const Curve cinema = Cubic(0.22, 1.0, 0.36, 1.0);
+
+  /// 强调元素入场曲线：用于指示条、微标签、焦点高光。
+  static const Curve expressive = Cubic(0.16, 1.0, 0.3, 1.0);
+
+  /// 触感按压回弹曲线（0.97 -> 1.0）。
+  static const Curve spring = Curves.easeOutBack;
+
+  /// 柔和退出曲线。
+  static const Curve exit = Curves.easeInCubic;
 }
 
 /// 2026 影院色板（92% 纯黑曜石灰度层次 + 苹果影院高对比纯白主 CTA + 克制焰橙点缀）。
@@ -195,6 +226,7 @@ class FiraColors extends ThemeExtension<FiraColors> {
     Color? cinemaWhiteInk,
     Color? hairlineBorder,
     Color? glassSurface,
+    Color? onSurface,
   }) => FiraColors(
     surfaceVariant: surfaceVariant ?? this.surfaceVariant,
     surfaceElevated: surfaceElevated ?? this.surfaceElevated,
@@ -211,6 +243,7 @@ class FiraColors extends ThemeExtension<FiraColors> {
     cinemaWhiteInk: cinemaWhiteInk ?? this.cinemaWhiteInk,
     hairlineBorder: hairlineBorder ?? this.hairlineBorder,
     glassSurface: glassSurface ?? this.glassSurface,
+    onSurface: onSurface ?? this.onSurface,
   );
 
   @override
@@ -233,6 +266,7 @@ class FiraColors extends ThemeExtension<FiraColors> {
       cinemaWhiteInk: Color.lerp(cinemaWhiteInk, other.cinemaWhiteInk, t)!,
       hairlineBorder: Color.lerp(hairlineBorder, other.hairlineBorder, t)!,
       glassSurface: Color.lerp(glassSurface, other.glassSurface, t)!,
+      onSurface: Color.lerp(onSurface, other.onSurface, t)!,
     );
   }
 }

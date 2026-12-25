@@ -3,6 +3,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../theme/theme.dart';
+import 'fira_motion.dart';
 
 /// 烈焰小狮情绪姿势枚举（按语境而非页面选择）。
 enum FiraMascotPose {
@@ -142,33 +143,71 @@ class FiraEmptyState extends StatelessWidget {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              FiraMascot(pose: pose, size: mascotSize),
+              FiraEntrance(
+                staggerIndex: 0,
+                offset: const Offset(0, 12),
+                beginScale: 0.94,
+                child: Stack(
+                  alignment: Alignment.center,
+                  children: [
+                    IgnorePointer(
+                      child: Container(
+                        width: mascotSize * 1.15,
+                        height: mascotSize * 1.15,
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          gradient: RadialGradient(
+                            colors: [
+                              colors.accentSoft.withValues(alpha: 0.65),
+                              colors.accentSoft.withValues(alpha: 0.0),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                    FiraMascot(pose: pose, size: mascotSize),
+                  ],
+                ),
+              ),
               const SizedBox(height: FiraSpacing.lg),
-              Text(
-                title,
-                textAlign: TextAlign.center,
-                style: textTheme.headlineSmall?.copyWith(
-                  fontWeight: FontWeight.w700,
+              FiraEntrance(
+                staggerIndex: 1,
+                offset: const Offset(0, 10),
+                child: Text(
+                  title,
+                  textAlign: TextAlign.center,
+                  style: textTheme.headlineSmall?.copyWith(
+                    fontWeight: FontWeight.w700,
+                    letterSpacing: -0.3,
+                  ),
                 ),
               ),
               if (body != null) ...[
                 const SizedBox(height: FiraSpacing.sm),
-                Text(
-                  body!,
-                  textAlign: TextAlign.center,
-                  style: textTheme.bodyMedium?.copyWith(
-                    color: colors.onSurfaceVariant,
-                    height: 1.5,
+                FiraEntrance(
+                  staggerIndex: 2,
+                  offset: const Offset(0, 10),
+                  child: Text(
+                    body!,
+                    textAlign: TextAlign.center,
+                    style: textTheme.bodyMedium?.copyWith(
+                      color: colors.onSurfaceVariant,
+                      height: 1.55,
+                    ),
                   ),
                 ),
               ],
               if (primaryAction != null || secondaryAction != null) ...[
                 const SizedBox(height: FiraSpacing.xl),
-                Wrap(
-                  spacing: FiraSpacing.md,
-                  runSpacing: FiraSpacing.sm,
-                  alignment: WrapAlignment.center,
-                  children: [?primaryAction, ?secondaryAction],
+                FiraEntrance(
+                  staggerIndex: 3,
+                  offset: const Offset(0, 10),
+                  child: Wrap(
+                    spacing: FiraSpacing.md,
+                    runSpacing: FiraSpacing.sm,
+                    alignment: WrapAlignment.center,
+                    children: [?primaryAction, ?secondaryAction],
+                  ),
                 ),
               ],
             ],

@@ -9,6 +9,7 @@ import '../../l10n/generated/app_localizations.dart';
 import '../../layout/window_size.dart';
 import '../../theme/theme.dart';
 import '../../widgets/fira_mascot.dart';
+import '../../widgets/fira_motion.dart';
 import '../library/media_detail_page.dart';
 import '../library/poster_card.dart';
 import '../player/video_player_page.dart';
@@ -46,7 +47,7 @@ class HomePage extends ConsumerWidget {
       return;
     }
     await Navigator.of(context).push(
-      MaterialPageRoute<void>(
+      FiraCinemaPageRoute<void>(
         builder: (_) =>
             VideoPlayerPage(target: FiraPlaybackTarget.directFile(path)),
       ),
@@ -59,7 +60,7 @@ class HomePage extends ConsumerWidget {
     FiraMediaItem item,
   ) async {
     await Navigator.of(context).push(
-      MaterialPageRoute<void>(
+      FiraCinemaPageRoute<void>(
         builder: (_) => MediaDetailPage(
           initialItem: item,
           onEnrichTap: () => _enrichSingle(context, ref, item),
@@ -121,7 +122,9 @@ class HomePage extends ConsumerWidget {
       }
       if (!context.mounted) return;
       await Navigator.of(context).push(
-        MaterialPageRoute<void>(builder: (_) => VideoPlayerPage(target: target)),
+        FiraCinemaPageRoute<void>(
+          builder: (_) => VideoPlayerPage(target: target),
+        ),
       );
     } catch (e) {
       if (!context.mounted) return;
@@ -248,56 +251,49 @@ class HomePage extends ConsumerWidget {
     final heroItems = recent.isNotEmpty
         ? recent
         : (cw.isNotEmpty ? cw : nextUp);
+    final compactHeroActions = MediaQuery.sizeOf(context).width < 600;
 
     return CustomScrollView(
       scrollCacheExtent: const ScrollCacheExtent.pixels(640),
       slivers: [
         // Edge-to-edge full-bleed theatrical hero stage (no boxy card wrapper!)
         SliverToBoxAdapter(
-          child: HomeHeroBanner(
-            items: heroItems,
-            fullBleed: true,
-            onPlay: (item) => _playItem(context, ref, item),
-            onOpenDetail: (item) => _openDetail(context, ref, item),
-            trailingTopAction: Wrap(
-              spacing: FiraSpacing.xs,
-              children: [
-                OutlinedButton.icon(
-                  key: const Key('home_hero_open_url_btn'),
-                  style: OutlinedButton.styleFrom(
-                    backgroundColor: colors.glassSurface,
-                    foregroundColor: FiraPalette.cinemaWhiteButton,
-                    side: BorderSide(color: colors.hairlineBorder),
-                    visualDensity: VisualDensity.compact,
+          child: FiraEntrance(
+            duration: FiraDurations.normal,
+            offset: const Offset(0, 8),
+            beginScale: 0.992,
+            child: HomeHeroBanner(
+              items: heroItems,
+              fullBleed: true,
+              onPlay: (item) => _playItem(context, ref, item),
+              onOpenDetail: (item) => _openDetail(context, ref, item),
+              trailingTopAction: Wrap(
+                spacing: FiraSpacing.xs,
+                runSpacing: FiraSpacing.xs,
+                alignment: WrapAlignment.end,
+                children: [
+                  _HeroTopActionPill(
+                    buttonKey: const Key('home_hero_open_url_btn'),
+                    compact: compactHeroActions,
+                    icon: Icons.link_rounded,
+                    label: zh ? '打开链接' : 'Open URL',
+                    onPressed: () => showOpenUrlPlaybackDialog(context),
                   ),
-                  onPressed: () => showOpenUrlPlaybackDialog(context),
-                  icon: const Icon(Icons.link_rounded, size: 16),
-                  label: Text(zh ? '打开链接' : 'Open URL'),
-                ),
-                OutlinedButton.icon(
-                  key: const Key('home_hero_open_disc_btn'),
-                  style: OutlinedButton.styleFrom(
-                    backgroundColor: colors.glassSurface,
-                    foregroundColor: FiraPalette.cinemaWhiteButton,
-                    side: BorderSide(color: colors.hairlineBorder),
-                    visualDensity: VisualDensity.compact,
+                  _HeroTopActionPill(
+                    buttonKey: const Key('home_hero_open_disc_btn'),
+                    compact: compactHeroActions,
+                    icon: Icons.album_outlined,
+                    label: zh ? '打开光盘' : 'Open Disc',
+                    onPressed: () => showOpticalDiscPickerAndOpen(context),
                   ),
-                  onPressed: () => showOpticalDiscPickerAndOpen(context),
-                  icon: const Icon(Icons.album_outlined, size: 16),
-                  label: Text(zh ? '打开光盘' : 'Open Disc'),
-                ),
-                OutlinedButton.icon(
-                  style: OutlinedButton.styleFrom(
-                    backgroundColor: colors.glassSurface,
-                    foregroundColor: FiraPalette.cinemaWhiteButton,
-                    side: BorderSide(color: colors.hairlineBorder),
-                    visualDensity: VisualDensity.compact,
+                  _HeroTopActionPill(
+                    compact: compactHeroActions,
+                    icon: Icons.folder_open_rounded,
+                    label: l10n.actionOpenLocalFile,
+                    onPressed: () => _openLocalVideo(context),
                   ),
-                  onPressed: () => _openLocalVideo(context),
-                  icon: const Icon(Icons.folder_open_rounded, size: 16),
-                  label: Text(l10n.actionOpenLocalFile),
-                ),
-              ],
+                ],
+              ),
             ),
           ),
         ),
@@ -312,25 +308,26 @@ class HomePage extends ConsumerWidget {
               FiraSpacing.md,
             ),
             sliver: SliverToBoxAdapter(
-              child: Text(
-                l10n.homeContinueWatching,
-                style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                  fontWeight: FontWeight.w700,
-                ),
+              child: FiraSectionHeader(
+                title: l10n.homeContinueWatching,
+                count: cw.length,
               ),
             ),
           ),
           SliverToBoxAdapter(
-            child: RepaintBoundary(
-              child: SizedBox(
-                height: 236,
-                child: ListView.separated(
-                  padding: EdgeInsets.fromLTRB(gutter, 4, gutter, FiraSpacing.md),
-                  scrollDirection: Axis.horizontal,
-                  itemCount: cw.length,
-                  separatorBuilder: (_, _) =>
-                      const SizedBox(width: FiraSpacing.md + 4),
-                  itemBuilder: (context, idx) => ContinueWatchingCard(
+            child: FiraHorizontalShelf(
+              height: 236,
+              horizontalPadding: gutter,
+              chevronKeyPrefix: 'cw',
+              itemCount: cw.length,
+              itemBuilder: (context, idx) => FiraEntrance(
+                staggerIndex: idx,
+                offset: const Offset(0, 12),
+                child: FiraPressScale(
+                  pressedScale: 0.97,
+                  hoverScale: 1.0,
+                  borderRadius: BorderRadius.circular(FiraRadius.stillCard),
+                  child: ContinueWatchingCard(
                     item: cw[idx],
                     onTap: () => _playItem(context, ref, cw[idx]),
                   ),
@@ -350,27 +347,28 @@ class HomePage extends ConsumerWidget {
               FiraSpacing.md,
             ),
             sliver: SliverToBoxAdapter(
-              child: Text(
-                zh ? '接下来看 · Next Up' : 'Next Up',
-                style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                  fontWeight: FontWeight.w700,
-                ),
+              child: FiraSectionHeader(
+                title: zh ? '接下来看 · Next Up' : 'Next Up',
+                count: nextUp.length,
               ),
             ),
           ),
           SliverToBoxAdapter(
-            child: RepaintBoundary(
-              child: SizedBox(
-                height: 252,
-                child: ListView.separated(
-                  padding: EdgeInsets.fromLTRB(gutter, 4, gutter, FiraSpacing.md),
-                  scrollDirection: Axis.horizontal,
-                  itemCount: nextUp.length,
-                  separatorBuilder: (_, _) =>
-                      const SizedBox(width: FiraSpacing.md + 4),
-                  itemBuilder: (context, idx) {
-                    final item = nextUp[idx];
-                    return ContinueWatchingCard(
+            child: FiraHorizontalShelf(
+              height: 252,
+              horizontalPadding: gutter,
+              chevronKeyPrefix: 'next_up',
+              itemCount: nextUp.length,
+              itemBuilder: (context, idx) {
+                final item = nextUp[idx];
+                return FiraEntrance(
+                  staggerIndex: idx,
+                  offset: const Offset(0, 12),
+                  child: FiraPressScale(
+                    pressedScale: 0.97,
+                    hoverScale: 1.0,
+                    borderRadius: BorderRadius.circular(FiraRadius.stillCard),
+                    child: ContinueWatchingCard(
                       item: item,
                       badgeText: item.episodeNo != null
                           ? 'S${(item.seasonNo ?? 1).toString().padLeft(2, '0')}E${item.episodeNo.toString().padLeft(2, '0')}'
@@ -381,10 +379,10 @@ class HomePage extends ConsumerWidget {
                       onTap: () => item.kind == 'episode'
                           ? _playItem(context, ref, item)
                           : _openDetail(context, ref, item),
-                    );
-                  },
-                ),
-              ),
+                    ),
+                  ),
+                );
+              },
             ),
           ),
         ],
@@ -399,11 +397,9 @@ class HomePage extends ConsumerWidget {
               FiraSpacing.md,
             ),
             sliver: SliverToBoxAdapter(
-              child: Text(
-                l10n.homeRecentlyAdded,
-                style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                  fontWeight: FontWeight.w700,
-                ),
+              child: FiraSectionHeader(
+                title: l10n.homeRecentlyAdded,
+                count: recent.length,
               ),
             ),
           ),
@@ -417,9 +413,18 @@ class HomePage extends ConsumerWidget {
                 crossAxisSpacing: FiraSpacing.md + 4,
               ),
               delegate: SliverChildBuilderDelegate(
-                (context, idx) => PosterCard(
-                  item: recent[idx],
-                  onTap: () => _openDetail(context, ref, recent[idx]),
+                (context, idx) => FiraEntrance(
+                  staggerIndex: idx,
+                  offset: const Offset(0, 14),
+                  child: FiraPressScale(
+                    pressedScale: 0.97,
+                    hoverScale: 1.0,
+                    borderRadius: BorderRadius.circular(FiraRadius.posterGrid),
+                    child: PosterCard(
+                      item: recent[idx],
+                      onTap: () => _openDetail(context, ref, recent[idx]),
+                    ),
+                  ),
                 ),
                 childCount: recent.length,
               ),
@@ -427,6 +432,61 @@ class HomePage extends ConsumerWidget {
           ),
         ],
       ],
+    );
+  }
+}
+
+class _HeroTopActionPill extends StatelessWidget {
+  const _HeroTopActionPill({
+    this.buttonKey,
+    required this.compact,
+    required this.icon,
+    required this.label,
+    required this.onPressed,
+  });
+
+  final Key? buttonKey;
+  final bool compact;
+  final IconData icon;
+  final String label;
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.firaColors;
+    if (compact) {
+      return Tooltip(
+        message: label,
+        child: FiraPressScale(
+          borderRadius: BorderRadius.circular(FiraRadius.pill),
+          child: IconButton(
+            key: buttonKey,
+            onPressed: onPressed,
+            visualDensity: VisualDensity.compact,
+            style: IconButton.styleFrom(
+              backgroundColor: colors.glassSurface,
+              foregroundColor: FiraPalette.cinemaWhiteButton,
+              side: BorderSide(color: colors.hairlineBorder),
+            ),
+            icon: Icon(icon, size: 17),
+          ),
+        ),
+      );
+    }
+    return FiraPressScale(
+      borderRadius: BorderRadius.circular(FiraRadius.button),
+      child: OutlinedButton.icon(
+        key: buttonKey,
+        style: OutlinedButton.styleFrom(
+          backgroundColor: colors.glassSurface,
+          foregroundColor: FiraPalette.cinemaWhiteButton,
+          side: BorderSide(color: colors.hairlineBorder),
+          visualDensity: VisualDensity.compact,
+        ),
+        onPressed: onPressed,
+        icon: Icon(icon, size: 16),
+        label: Text(label),
+      ),
     );
   }
 }
