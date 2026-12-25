@@ -8,7 +8,7 @@ use crate::db::{DbResultExt, Library};
 use crate::normalize::{search_keys, sort_key};
 use crate::sync_store::enqueue_local_op;
 use fira_sync::EntityKind;
-use fira_types::{now_ms, FiraError, MediaItemId, MediaKind, Result};
+use fira_types::{now_ms, FiraError, MediaItemId, MediaKind, MediaUid, Result, SourceId};
 use rusqlite::{params, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value as JsonValue};
@@ -26,6 +26,64 @@ pub struct ItemForEnrich {
     pub original_title: Option<String>,
     /// 当前年份（可选）。
     pub year: Option<i32>,
+}
+
+/// 带源文件路径与已有外部 ID 的待刮削条目摘要（供 TMM/fnOS 智能重解析批量刮削使用）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ItemForEnrichWithPath {
+    /// 条目本机 ID。
+    pub id: MediaItemId,
+    /// 条目类型（`Movie` 或 `Series`）。
+    pub kind: MediaKind,
+    /// 当前标题。
+    pub title: String,
+    /// 当前原名（可选）。
+    pub original_title: Option<String>,
+    /// 当前年份（可选）。
+    pub year: Option<i32>,
+    /// 已绑定的 TMDB ID（如有）。
+    pub tmdb_id: Option<i64>,
+    /// 已绑定的 IMDb ID（如有）。
+    pub imdb_id: Option<String>,
+    /// 已绑定的 Bangumi ID（如有）。
+    pub bangumi_id: Option<i64>,
+    /// 所属媒体源 ID（如有）。
+    pub source_id: Option<SourceId>,
+    /// 代表文件路径（电影为自身文件，剧集为首集文件）。
+    pub file_path: Option<String>,
+}
+
+/// 影片识别工作台（Match Workbench）的单行资料库记录。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct MatchWorkbenchRow {
+    /// 条目本机 ID。
+    pub item_id: MediaItemId,
+    /// 条目类型（`Movie` / `Series`）。
+    pub kind: MediaKind,
+    /// 当前标题。
+    pub title: String,
+    /// 当前原名（可选）。
+    pub original_title: Option<String>,
+    /// 当前年份（可选）。
+    pub year: Option<i32>,
+    /// 本地海报路径（如有）。
+    pub poster_path: Option<String>,
+    /// 已绑定的 TMDB ID（如有）。
+    pub tmdb_id: Option<i64>,
+    /// 已绑定的 IMDb ID（如有）。
+    pub imdb_id: Option<String>,
+    /// 已绑定的 Bangumi ID（如有）。
+    pub bangumi_id: Option<i64>,
+    /// 所属媒体源 ID（如有）。
+    pub source_id: Option<SourceId>,
+    /// 所属媒体源名称（如有）。
+    pub source_name: Option<String>,
+    /// 代表文件路径（电影为自身文件，剧集为首集文件）。
+    pub file_path: Option<String>,
+    /// 状态标识：`"unmatched"` | `"pending_review"` | `"missing_poster"` | `"matched"`。
+    pub status: String,
+    /// 置信度最高的待确认候选（如有）。
+    pub top_candidate: Option<EnrichCandidateRecord>,
 }
 
 /// 写入待人工确认队列时的候选输入结构。
@@ -1032,6 +1090,554 @@ impl Library {
 
             tx.commit().db()?;
             Ok(updated_count)
+        })
+        .await
+    }
+
+    /// 按媒体源（可选）列出尚需在线刮削补全的顶层电影与剧集，附带代表文件路径以供 `smart_parser` 重解析。
+    pub async fn list_items_needing_enrich_for_source(
+        &self,
+        source_id: Option<SourceId>,
+        limit: u32,
+    ) -> Result<Vec<ItemForEnrichWithPath>> {
+        let sid_filter = source_id.map(|s| s.0);
+        let lim = i64::from(limit.clamp(1, 1000));
+        self.read(move |conn| {
+            let mut stmt = conn
+                .prepare(
+                    "SELECT m.id, m.kind, m.title, m.original_title, m.year,
+                            m.tmdb_id, m.imdb_id, m.bangumi_id,
+                            COALESCE(
+                                (SELECT mf.source_id FROM media_item_file mif
+                                 JOIN media_file mf ON mf.id = mif.file_id
+                                 WHERE mif.item_id = m.id
+                                 ORDER BY mif.file_id ASC LIMIT 1),
+                                (SELECT mf.source_id FROM media_item ep
+                                 JOIN media_item_file mif ON mif.item_id = ep.id
+                                 JOIN media_file mf ON mf.id = mif.file_id
+                                 WHERE ep.parent_id = m.id AND ep.kind = 'episode'
+                                 ORDER BY COALESCE(ep.season_no, 1) ASC, COALESCE(ep.episode_no, 0) ASC, ep.id ASC
+                                 LIMIT 1)
+                            ) AS rep_source_id,
+                            COALESCE(
+                                (SELECT mf.path FROM media_item_file mif
+                                 JOIN media_file mf ON mf.id = mif.file_id
+                                 WHERE mif.item_id = m.id
+                                 ORDER BY mif.file_id ASC LIMIT 1),
+                                (SELECT mf.path FROM media_item ep
+                                 JOIN media_item_file mif ON mif.item_id = ep.id
+                                 JOIN media_file mf ON mf.id = mif.file_id
+                                 WHERE ep.parent_id = m.id AND ep.kind = 'episode'
+                                 ORDER BY COALESCE(ep.season_no, 1) ASC, COALESCE(ep.episode_no, 0) ASC, ep.id ASC
+                                 LIMIT 1)
+                            ) AS rep_file_path
+                     FROM media_item m
+                     WHERE m.kind IN ('movie', 'series')
+                       AND ((m.tmdb_id IS NULL AND m.bangumi_id IS NULL AND (m.imdb_id IS NULL OR m.imdb_id = ''))
+                            OR m.poster_path IS NULL OR m.poster_path = ''
+                            OR m.overview IS NULL OR m.overview = ''
+                            OR (m.kind = 'series' AND EXISTS (
+                                SELECT 1 FROM media_item ep
+                                WHERE ep.parent_id = m.id AND ep.kind = 'episode'
+                                  AND (ep.overview IS NULL OR ep.overview = ''
+                                       OR ep.poster_path IS NULL OR ep.poster_path = ''
+                                       OR ep.backdrop_path IS NULL OR ep.backdrop_path = '')
+                            )))
+                       AND (?1 IS NULL OR COALESCE(
+                                (SELECT mf.source_id FROM media_item_file mif
+                                 JOIN media_file mf ON mf.id = mif.file_id
+                                 WHERE mif.item_id = m.id
+                                 ORDER BY mif.file_id ASC LIMIT 1),
+                                (SELECT mf.source_id FROM media_item ep
+                                 JOIN media_item_file mif ON mif.item_id = ep.id
+                                 JOIN media_file mf ON mf.id = mif.file_id
+                                 WHERE ep.parent_id = m.id AND ep.kind = 'episode'
+                                 ORDER BY COALESCE(ep.season_no, 1) ASC, COALESCE(ep.episode_no, 0) ASC, ep.id ASC
+                                 LIMIT 1)
+                            ) = ?1)
+                     ORDER BY m.added_at DESC, m.id ASC
+                     LIMIT ?2",
+                )
+                .db()?;
+            let rows = stmt
+                .query_map(params![sid_filter, lim], |r| {
+                    let kind_str: String = r.get(1)?;
+                    Ok(ItemForEnrichWithPath {
+                        id: MediaItemId(r.get(0)?),
+                        kind: MediaKind::parse(&kind_str).unwrap_or(MediaKind::Other),
+                        title: r.get(2)?,
+                        original_title: r.get(3)?,
+                        year: r.get(4)?,
+                        tmdb_id: r.get(5)?,
+                        imdb_id: r.get(6)?,
+                        bangumi_id: r.get(7)?,
+                        source_id: r.get::<_, Option<i64>>(8)?.map(SourceId),
+                        file_path: r.get(9)?,
+                    })
+                })
+                .db()?;
+            let mut out = Vec::new();
+            for row in rows {
+                out.push(row.db()?);
+            }
+            Ok(out)
+        })
+        .await
+    }
+
+    /// 列出指定媒体源（或全库）中所有顶层电影与剧集 ID（供批量 `.nfo` 导出使用）。
+    pub async fn list_top_level_item_ids_for_source(
+        &self,
+        source_id: Option<SourceId>,
+        limit: u32,
+    ) -> Result<Vec<MediaItemId>> {
+        let sid_filter = source_id.map(|s| s.0);
+        let lim = i64::from(limit.clamp(1, 5000));
+        self.read(move |conn| {
+            let mut stmt = conn
+                .prepare(
+                    "SELECT m.id
+                     FROM media_item m
+                     WHERE m.kind IN ('movie', 'series')
+                       AND (?1 IS NULL OR COALESCE(
+                                (SELECT mf.source_id FROM media_item_file mif
+                                 JOIN media_file mf ON mf.id = mif.file_id
+                                 WHERE mif.item_id = m.id
+                                 ORDER BY mif.file_id ASC LIMIT 1),
+                                (SELECT mf.source_id FROM media_item ep
+                                 JOIN media_item_file mif ON mif.item_id = ep.id
+                                 JOIN media_file mf ON mf.id = mif.file_id
+                                 WHERE ep.parent_id = m.id AND ep.kind = 'episode'
+                                 ORDER BY COALESCE(ep.season_no, 1) ASC, COALESCE(ep.episode_no, 0) ASC, ep.id ASC
+                                 LIMIT 1)
+                            ) = ?1)
+                     ORDER BY m.added_at DESC, m.id ASC
+                     LIMIT ?2",
+                )
+                .db()?;
+            let rows = stmt
+                .query_map(params![sid_filter, lim], |r| Ok(MediaItemId(r.get(0)?)))
+                .db()?;
+            let mut out = Vec::new();
+            for row in rows {
+                out.push(row.db()?);
+            }
+            Ok(out)
+        })
+        .await
+    }
+
+    /// 列出未识别、待确认或缺失海报的顶层影视条目（供 TMM/fnOS Match Workbench 使用）。
+    ///
+    /// `filter`: `"all"` | `"unmatched"` | `"pending_review"` | `"missing_poster"`。
+    pub async fn list_unmatched_or_low_confidence_items(
+        &self,
+        source_id: Option<SourceId>,
+        filter: &str,
+        limit: u32,
+        offset: u32,
+    ) -> Result<Vec<MatchWorkbenchRow>> {
+        let sid_filter = source_id.map(|s| s.0);
+        let filter_owned = filter.trim().to_ascii_lowercase();
+        let lim = i64::from(limit.clamp(1, 500));
+        let off = i64::from(offset);
+
+        self.read(move |conn| {
+            let filter_sql = match filter_owned.as_str() {
+                "unmatched" => {
+                    "m.tmdb_id IS NULL AND m.bangumi_id IS NULL AND (m.imdb_id IS NULL OR m.imdb_id = '')"
+                }
+                "pending_review" => {
+                    "EXISTS (SELECT 1 FROM enrich_candidate ec WHERE ec.media_item_id = m.id AND ec.status = 'pending')"
+                }
+                "missing_poster" => {
+                    "(m.poster_path IS NULL OR m.poster_path = '')"
+                }
+                _ => {
+                    "((m.tmdb_id IS NULL AND m.bangumi_id IS NULL AND (m.imdb_id IS NULL OR m.imdb_id = ''))
+                      OR (m.poster_path IS NULL OR m.poster_path = '')
+                      OR EXISTS (SELECT 1 FROM enrich_candidate ec WHERE ec.media_item_id = m.id AND ec.status = 'pending'))"
+                }
+            };
+
+            let sql = format!(
+                "SELECT m.id, m.kind, m.title, m.original_title, m.year, m.poster_path,
+                        m.tmdb_id, m.imdb_id, m.bangumi_id,
+                        COALESCE(
+                            (SELECT mf.source_id FROM media_item_file mif
+                             JOIN media_file mf ON mf.id = mif.file_id
+                             WHERE mif.item_id = m.id
+                             ORDER BY mif.file_id ASC LIMIT 1),
+                            (SELECT mf.source_id FROM media_item ep
+                             JOIN media_item_file mif ON mif.item_id = ep.id
+                             JOIN media_file mf ON mf.id = mif.file_id
+                             WHERE ep.parent_id = m.id AND ep.kind = 'episode'
+                             ORDER BY COALESCE(ep.season_no, 1) ASC, COALESCE(ep.episode_no, 0) ASC, ep.id ASC
+                             LIMIT 1)
+                        ) AS rep_source_id,
+                        COALESCE(
+                            (SELECT mf.path FROM media_item_file mif
+                             JOIN media_file mf ON mf.id = mif.file_id
+                             WHERE mif.item_id = m.id
+                             ORDER BY mif.file_id ASC LIMIT 1),
+                            (SELECT mf.path FROM media_item ep
+                             JOIN media_item_file mif ON mif.item_id = ep.id
+                             JOIN media_file mf ON mf.id = mif.file_id
+                             WHERE ep.parent_id = m.id AND ep.kind = 'episode'
+                             ORDER BY COALESCE(ep.season_no, 1) ASC, COALESCE(ep.episode_no, 0) ASC, ep.id ASC
+                             LIMIT 1)
+                        ) AS rep_file_path
+                 FROM media_item m
+                 WHERE m.kind IN ('movie', 'series')
+                   AND {filter_sql}
+                   AND (?1 IS NULL OR COALESCE(
+                            (SELECT mf.source_id FROM media_item_file mif
+                             JOIN media_file mf ON mf.id = mif.file_id
+                             WHERE mif.item_id = m.id
+                             ORDER BY mif.file_id ASC LIMIT 1),
+                            (SELECT mf.source_id FROM media_item ep
+                             JOIN media_item_file mif ON mif.item_id = ep.id
+                             JOIN media_file mf ON mf.id = mif.file_id
+                             WHERE ep.parent_id = m.id AND ep.kind = 'episode'
+                             ORDER BY COALESCE(ep.season_no, 1) ASC, COALESCE(ep.episode_no, 0) ASC, ep.id ASC
+                             LIMIT 1)
+                        ) = ?1)
+                 ORDER BY m.added_at DESC, m.id ASC
+                 LIMIT ?2 OFFSET ?3"
+            );
+
+            let mut stmt = conn.prepare(&sql).db()?;
+            let raw_rows: Vec<_> = stmt
+                .query_map(params![sid_filter, lim, off], |r| {
+                    let kind_str: String = r.get(1)?;
+                    Ok((
+                        MediaItemId(r.get(0)?),
+                        MediaKind::parse(&kind_str).unwrap_or(MediaKind::Other),
+                        r.get::<_, String>(2)?,
+                        r.get::<_, Option<String>>(3)?,
+                        r.get::<_, Option<i32>>(4)?,
+                        r.get::<_, Option<String>>(5)?,
+                        r.get::<_, Option<i64>>(6)?,
+                        r.get::<_, Option<String>>(7)?,
+                        r.get::<_, Option<i64>>(8)?,
+                        r.get::<_, Option<i64>>(9)?.map(SourceId),
+                        r.get::<_, Option<String>>(10)?,
+                    ))
+                })
+                .db()?
+                .collect::<rusqlite::Result<Vec<_>>>()
+                .db()?;
+
+            let mut out = Vec::with_capacity(raw_rows.len());
+            for (
+                item_id,
+                kind,
+                title,
+                original_title,
+                year,
+                poster_path,
+                tmdb_id,
+                imdb_id,
+                bangumi_id,
+                rep_source_id,
+                file_path,
+            ) in raw_rows
+            {
+                let source_name = if let Some(sid) = rep_source_id {
+                    conn.query_row(
+                        "SELECT name FROM source WHERE id = ?1",
+                        params![sid.0],
+                        |r| r.get::<_, String>(0),
+                    )
+                    .optional()
+                    .db()?
+                } else {
+                    None
+                };
+
+                let top_candidate = conn
+                    .query_row(
+                        "SELECT c.id, c.media_item_id, m.title, m.kind, c.provider, c.provider_id,
+                                c.title, c.original_title, c.year, c.overview, c.rating,
+                                c.poster_url, c.backdrop_url, c.confidence, c.status, c.created_at
+                         FROM enrich_candidate c
+                         INNER JOIN media_item m ON m.id = c.media_item_id
+                         WHERE c.media_item_id = ?1 AND c.status = 'pending'
+                         ORDER BY c.confidence DESC, c.created_at DESC, c.id ASC
+                         LIMIT 1",
+                        params![item_id.0],
+                        map_candidate_row,
+                    )
+                    .optional()
+                    .db()?;
+
+                let has_external_id = tmdb_id.is_some()
+                    || bangumi_id.is_some()
+                    || imdb_id.as_deref().is_some_and(|s| !s.trim().is_empty());
+                let has_poster = poster_path.as_deref().is_some_and(|s| !s.trim().is_empty());
+
+                let status = if top_candidate.is_some() {
+                    "pending_review".to_string()
+                } else if !has_external_id {
+                    "unmatched".to_string()
+                } else if !has_poster {
+                    "missing_poster".to_string()
+                } else {
+                    "matched".to_string()
+                };
+
+                out.push(MatchWorkbenchRow {
+                    item_id,
+                    kind,
+                    title,
+                    original_title,
+                    year,
+                    poster_path,
+                    tmdb_id,
+                    imdb_id,
+                    bangumi_id,
+                    source_id: rep_source_id,
+                    source_name,
+                    file_path,
+                    status,
+                    top_candidate,
+                });
+            }
+
+            Ok(out)
+        })
+        .await
+    }
+
+    /// 安全切换顶层媒体条目的类型（`Movie <-> Series`），不丢失已关联的 `media_file` 或 `watch_progress`。
+    ///
+    /// - `Movie -> Series`：将原条目转为 `series`，并把直挂的 `media_item_file` 迁移至新建的首个 `episode` 子条目；
+    /// - `Series -> Movie`：将首个子集的 `media_item_file` 回挂至主条目，移除空分集记录，并把主条目转为 `movie`。
+    pub async fn reclassify_media_item_kind(
+        &self,
+        item_id: MediaItemId,
+        target_kind: MediaKind,
+    ) -> Result<MediaItemId> {
+        if !matches!(target_kind, MediaKind::Movie | MediaKind::Series) {
+            return Err(FiraError::invalid(
+                "reclassify_media_item_kind only supports Movie or Series",
+            ));
+        }
+
+        self.write(move |conn| {
+            let tx = conn.transaction().db()?;
+            let existing: Option<(String, String, Option<i32>, i64)> = tx
+                .query_row(
+                    "SELECT kind, title, year, duration_ms FROM media_item WHERE id = ?1",
+                    params![item_id.0],
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+                )
+                .optional()
+                .db()?;
+
+            let Some((current_kind_str, title, year, duration_ms)) = existing else {
+                return Err(FiraError::not_found(format!(
+                    "media item {item_id} not found"
+                )));
+            };
+            let current_kind = MediaKind::parse(&current_kind_str).unwrap_or(MediaKind::Other);
+            if current_kind == target_kind {
+                return Ok(item_id);
+            }
+
+            let now = now_ms();
+            match (current_kind, target_kind) {
+                (MediaKind::Movie | MediaKind::Other, MediaKind::Series) => {
+                    tx.execute(
+                        "UPDATE media_item
+                         SET kind = 'series', parent_id = NULL, season_no = NULL, episode_no = NULL, updated_at = ?1
+                         WHERE id = ?2",
+                        params![now, item_id.0],
+                    )
+                    .db()?;
+
+                    let child_count: i64 = tx
+                        .query_row(
+                            "SELECT COUNT(*) FROM media_item WHERE parent_id = ?1 AND kind = 'episode'",
+                            params![item_id.0],
+                            |r| r.get(0),
+                        )
+                        .db()?;
+
+                    if child_count == 0 {
+                        // 查找原电影绑定的全部文件，迁移到子分集下
+                        let mut linked_files: Vec<(i64, String, String)> = Vec::new();
+                        {
+                            let mut stmt = tx
+                                .prepare(
+                                    "SELECT mif.file_id, COALESCE(mif.version_label, ''), mf.path
+                                     FROM media_item_file mif
+                                     JOIN media_file mf ON mf.id = mif.file_id
+                                     WHERE mif.item_id = ?1
+                                     ORDER BY mif.file_id ASC",
+                                )
+                                .db()?;
+                            let rows = stmt
+                                .query_map(params![item_id.0], |r| {
+                                    Ok((
+                                        r.get::<_, i64>(0)?,
+                                        r.get::<_, String>(1)?,
+                                        r.get::<_, String>(2)?,
+                                    ))
+                                })
+                                .db()?;
+                            for row in rows {
+                                linked_files.push(row.db()?);
+                            }
+                        }
+
+                        if !linked_files.is_empty() {
+                            let first_path = &linked_files[0].2;
+                            let path_parts: Vec<&str> = first_path
+                                .split(['/', '\\'])
+                                .filter(|s| !s.is_empty())
+                                .collect();
+                            let parsed_ep = path_parts.split_last().map(|(fname, parents)| {
+                                let ancestors: Vec<&str> =
+                                    parents.iter().rev().copied().take(4).collect();
+                                fira_scanner::smart_parser::parse_filename_with_ancestors(
+                                    fname,
+                                    &ancestors,
+                                    None,
+                                    None,
+                                )
+                            });
+                            let season_no = parsed_ep
+                                .as_ref()
+                                .and_then(|p| p.season)
+                                .unwrap_or(1);
+                            let episode_no = parsed_ep
+                                .as_ref()
+                                .and_then(|p| p.episode)
+                                .unwrap_or(1);
+                            let ep_title = format!("S{season_no:02}E{episode_no:02} · {title}");
+                            let ep_uid = MediaUid::from_metadata(
+                                "episode",
+                                &title,
+                                year,
+                                Some(season_no),
+                                Some(episode_no),
+                            );
+                            let ep_sort = sort_key(&ep_title);
+
+                            tx.execute(
+                                "INSERT INTO media_item (
+                                    uid, kind, parent_id, season_no, episode_no, title, sort_title,
+                                    year, duration_ms, added_at, updated_at
+                                 ) VALUES (?1, 'episode', ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?9)",
+                                params![
+                                    ep_uid.0,
+                                    item_id.0,
+                                    i64::from(season_no),
+                                    i64::from(episode_no),
+                                    ep_title,
+                                    ep_sort,
+                                    year,
+                                    duration_ms,
+                                    now,
+                                ],
+                            )
+                            .db()?;
+                            let ep_id = tx.last_insert_rowid();
+
+                            let ep_keys = search_keys(&[ep_title.as_str()]);
+                            tx.execute(
+                                "INSERT INTO search_index(item_id, title, keys) VALUES (?1, ?2, ?3)",
+                                params![ep_id, ep_title, ep_keys],
+                            )
+                            .db()?;
+
+                            tx.execute(
+                                "DELETE FROM media_item_file WHERE item_id = ?1",
+                                params![item_id.0],
+                            )
+                            .db()?;
+                            for (fid, vlabel, _) in linked_files {
+                                tx.execute(
+                                    "INSERT OR IGNORE INTO media_item_file (item_id, file_id, version_label)
+                                     VALUES (?1, ?2, ?3)",
+                                    params![ep_id, fid, vlabel],
+                                )
+                                .db()?;
+                            }
+                        }
+                    }
+                }
+                (MediaKind::Series, MediaKind::Movie) => {
+                    // 将子集的文件关联回挂到主条目，再清理空分集行
+                    let mut child_files: Vec<(i64, String)> = Vec::new();
+                    {
+                        let mut stmt = tx
+                            .prepare(
+                                "SELECT mif.file_id, COALESCE(mif.version_label, '')
+                                 FROM media_item ep
+                                 JOIN media_item_file mif ON mif.item_id = ep.id
+                                 WHERE ep.parent_id = ?1 AND ep.kind = 'episode'
+                                 ORDER BY COALESCE(ep.season_no, 1) ASC, COALESCE(ep.episode_no, 0) ASC, ep.id ASC",
+                            )
+                            .db()?;
+                        let rows = stmt
+                            .query_map(params![item_id.0], |r| {
+                                Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))
+                            })
+                            .db()?;
+                        for row in rows {
+                            child_files.push(row.db()?);
+                        }
+                    }
+
+                    for (fid, vlabel) in child_files {
+                        tx.execute(
+                            "INSERT OR IGNORE INTO media_item_file (item_id, file_id, version_label)
+                             VALUES (?1, ?2, ?3)",
+                            params![item_id.0, fid, vlabel],
+                        )
+                        .db()?;
+                    }
+
+                    tx.execute(
+                        "DELETE FROM search_index WHERE item_id IN (SELECT id FROM media_item WHERE parent_id = ?1)",
+                        params![item_id.0],
+                    )
+                    .db()?;
+                    tx.execute(
+                        "DELETE FROM media_item WHERE parent_id = ?1",
+                        params![item_id.0],
+                    )
+                    .db()?;
+                    tx.execute(
+                        "UPDATE media_item
+                         SET kind = 'movie', parent_id = NULL, season_no = NULL, episode_no = NULL, updated_at = ?1
+                         WHERE id = ?2",
+                        params![now, item_id.0],
+                    )
+                    .db()?;
+                }
+                (MediaKind::Episode, MediaKind::Movie) => {
+                    tx.execute(
+                        "UPDATE media_item
+                         SET kind = 'movie', parent_id = NULL, season_no = NULL, episode_no = NULL, updated_at = ?1
+                         WHERE id = ?2",
+                        params![now, item_id.0],
+                    )
+                    .db()?;
+                }
+                _ => {
+                    tx.execute(
+                        "UPDATE media_item SET kind = ?1, updated_at = ?2 WHERE id = ?3",
+                        params![target_kind.as_str(), now, item_id.0],
+                    )
+                    .db()?;
+                }
+            }
+
+            tx.commit().db()?;
+            Ok(item_id)
         })
         .await
     }

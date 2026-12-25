@@ -558,14 +558,28 @@ impl Library {
                     let series_orig = video
                         .series_nfo
                         .as_ref()
-                        .and_then(|n| n.original_title.clone());
+                        .and_then(|n| n.original_title.clone())
+                        .or_else(|| video.parsed.secondary_title.clone());
                     let mut series_year = video
                         .series_nfo
                         .as_ref()
                         .and_then(|n| n.year)
                         .or(video.parsed.year);
-                    let series_tmdb = video.series_nfo.as_ref().and_then(|n| n.tmdb_id);
-                    let series_bgm = video.series_nfo.as_ref().and_then(|n| n.bangumi_id);
+                    let series_tmdb = video
+                        .series_nfo
+                        .as_ref()
+                        .and_then(|n| n.tmdb_id)
+                        .or(video.parsed.embedded_tmdb_id);
+                    let series_imdb = video
+                        .series_nfo
+                        .as_ref()
+                        .and_then(|n| n.imdb_id.clone())
+                        .or_else(|| video.parsed.embedded_imdb_id.clone());
+                    let series_bgm = video
+                        .series_nfo
+                        .as_ref()
+                        .and_then(|n| n.bangumi_id)
+                        .or(video.parsed.embedded_bangumi_id);
                     let series_uid = if let Some(tid) = series_tmdb {
                         MediaUid::from_tmdb("tv", tid)
                     } else if let Some(bid) = series_bgm {
@@ -618,7 +632,7 @@ impl Library {
                         video.series_nfo.as_ref().and_then(|n| n.rating),
                         0,
                         series_tmdb,
-                        video.series_nfo.as_ref().and_then(|n| n.imdb_id.as_deref()),
+                        series_imdb.as_deref(),
                         series_bgm,
                         poster_path.as_deref(),
                         backdrop_path.as_deref(),
@@ -733,15 +747,31 @@ impl Library {
                         .as_ref()
                         .and_then(|n| n.title.clone())
                         .unwrap_or_else(|| video.parsed.title.clone());
-                    let orig = video.nfo.as_ref().and_then(|n| n.original_title.clone());
+                    let orig = video
+                        .nfo
+                        .as_ref()
+                        .and_then(|n| n.original_title.clone())
+                        .or_else(|| video.parsed.secondary_title.clone());
                     let year = video
                         .nfo
                         .as_ref()
                         .and_then(|n| n.year)
                         .or(video.parsed.year);
-                    let tmdb_id = video.nfo.as_ref().and_then(|n| n.tmdb_id);
-                    let imdb_id = video.nfo.as_ref().and_then(|n| n.imdb_id.clone());
-                    let bangumi_id = video.nfo.as_ref().and_then(|n| n.bangumi_id);
+                    let tmdb_id = video
+                        .nfo
+                        .as_ref()
+                        .and_then(|n| n.tmdb_id)
+                        .or(video.parsed.embedded_tmdb_id);
+                    let imdb_id = video
+                        .nfo
+                        .as_ref()
+                        .and_then(|n| n.imdb_id.clone())
+                        .or_else(|| video.parsed.embedded_imdb_id.clone());
+                    let bangumi_id = video
+                        .nfo
+                        .as_ref()
+                        .and_then(|n| n.bangumi_id)
+                        .or(video.parsed.embedded_bangumi_id);
                     let uid = if let Some(tid) = tmdb_id {
                         MediaUid::from_tmdb("movie", tid)
                     } else if let Some(bid) = bangumi_id {

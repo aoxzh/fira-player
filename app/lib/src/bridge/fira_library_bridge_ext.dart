@@ -8,6 +8,8 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart'
+    show Int64List;
 
 import '../rust/api.dart' as rust_api;
 import '../rust/frb_generated.dart';
@@ -479,6 +481,310 @@ mixin FiraLibraryBridgeHooks {
     String remoteId, {
     required bool favorite,
   }) => null;
+
+  // TMM / fnOS Smart Recognition, Live Candidate Scraper & NFO Bundle Export
+  Future<List<FiraSearchEnrichCandidate>>? onSearchEnrichCandidates(
+    String query, {
+    int? year,
+    required String kind,
+    String? provider,
+    int limit = 15,
+  }) => null;
+  Future<FiraApplyEnrichResult>? onApplyEnrichCandidate(
+    int itemId, {
+    required String provider,
+    required String externalId,
+    String? targetKind,
+    bool applyToSeries = true,
+    bool writeNfo = false,
+  }) => null;
+  Future<List<FiraMatchWorkbenchItem>>? onListUnmatchedOrLowConfidenceItems({
+    int? sourceId,
+    String filter = 'all',
+    int limit = 100,
+    int offset = 0,
+  }) => null;
+  Future<FiraBatchScrapeResult>? onBatchAutoScrapeUnmatched({
+    int? sourceId,
+    bool writeNfo = false,
+    int limit = 200,
+  }) => null;
+  Future<FiraNfoBundleReport>? onWriteNfoBundleForItem(
+    int itemId, {
+    bool overwrite = true,
+    bool includeEpisodes = true,
+    bool includeArtwork = true,
+  }) => null;
+  Future<FiraBatchNfoExportReport>? onBatchWriteNfo({
+    List<int> itemIds = const [],
+    int? sourceId,
+    bool overwrite = false,
+    bool includeEpisodes = true,
+    bool includeArtwork = true,
+  }) => null;
+}
+
+// -----------------------------------------------------------------------------
+// TMM / fnOS Smart Recognition & Match Workbench DTOs
+// -----------------------------------------------------------------------------
+
+/// Live read-only candidate returned by `searchEnrichCandidates`.
+@immutable
+class FiraSearchEnrichCandidate {
+  const FiraSearchEnrichCandidate({
+    required this.provider,
+    required this.providerId,
+    required this.mediaKind,
+    required this.title,
+    this.originalTitle,
+    this.year,
+    this.overview,
+    this.rating,
+    this.posterUrl,
+    this.backdropUrl,
+    required this.confidence,
+  });
+
+  final String provider;
+  final String providerId;
+  final String mediaKind;
+  final String title;
+  final String? originalTitle;
+  final int? year;
+  final String? overview;
+  final double? rating;
+  final String? posterUrl;
+  final String? backdropUrl;
+  final double confidence;
+
+  factory FiraSearchEnrichCandidate.fromDto(
+    rust_api.SearchEnrichCandidateDto dto,
+  ) => FiraSearchEnrichCandidate(
+    provider: dto.provider,
+    providerId: dto.providerId,
+    mediaKind: dto.mediaKind,
+    title: dto.title,
+    originalTitle: dto.originalTitle,
+    year: dto.year,
+    overview: dto.overview,
+    rating: dto.rating,
+    posterUrl: dto.posterUrl,
+    backdropUrl: dto.backdropUrl,
+    confidence: dto.confidence,
+  );
+}
+
+/// Result returned after manually applying a scraped candidate.
+@immutable
+class FiraApplyEnrichResult {
+  const FiraApplyEnrichResult({
+    required this.itemId,
+    required this.mediaKind,
+    required this.title,
+    this.originalTitle,
+    this.year,
+    this.episodesUpdated = 0,
+    this.nfoWritten = false,
+    this.nfoPath,
+  });
+
+  final int itemId;
+  final String mediaKind;
+  final String title;
+  final String? originalTitle;
+  final int? year;
+  final int episodesUpdated;
+  final bool nfoWritten;
+  final String? nfoPath;
+
+  factory FiraApplyEnrichResult.fromDto(rust_api.ApplyEnrichResultDto dto) =>
+      FiraApplyEnrichResult(
+        itemId: dto.itemId,
+        mediaKind: dto.mediaKind,
+        title: dto.title,
+        originalTitle: dto.originalTitle,
+        year: dto.year,
+        episodesUpdated: dto.episodesUpdated,
+        nfoWritten: dto.nfoWritten,
+        nfoPath: dto.nfoPath,
+      );
+}
+
+/// Row model for the TMM/fnOS Match Workbench with live `smart_parser` guess.
+@immutable
+class FiraMatchWorkbenchItem {
+  const FiraMatchWorkbenchItem({
+    required this.itemId,
+    required this.mediaKind,
+    required this.title,
+    this.originalTitle,
+    this.year,
+    this.posterPath,
+    this.sourceId,
+    this.sourceName,
+    this.filePath,
+    required this.status,
+    required this.parsedTitleGuess,
+    this.parsedSecondaryTitle,
+    this.parsedYearGuess,
+    this.parsedSeason,
+    this.parsedEpisode,
+    required this.parseConfidence,
+    this.topCandidate,
+  });
+
+  final int itemId;
+  final String mediaKind;
+  final String title;
+  final String? originalTitle;
+  final int? year;
+  final String? posterPath;
+  final int? sourceId;
+  final String? sourceName;
+  final String? filePath;
+
+  /// `"unmatched"` | `"pending_review"` | `"missing_poster"` | `"matched"`.
+  final String status;
+  final String parsedTitleGuess;
+  final String? parsedSecondaryTitle;
+  final int? parsedYearGuess;
+  final int? parsedSeason;
+  final int? parsedEpisode;
+  final double parseConfidence;
+  final FiraEnrichCandidate? topCandidate;
+
+  factory FiraMatchWorkbenchItem.fromDto(rust_api.MatchWorkbenchItemDto dto) {
+    final top = dto.topCandidate;
+    return FiraMatchWorkbenchItem(
+      itemId: dto.itemId,
+      mediaKind: dto.mediaKind,
+      title: dto.title,
+      originalTitle: dto.originalTitle,
+      year: dto.year,
+      posterPath: dto.posterPath,
+      sourceId: dto.sourceId,
+      sourceName: dto.sourceName,
+      filePath: dto.filePath,
+      status: dto.status,
+      parsedTitleGuess: dto.parsedTitleGuess,
+      parsedSecondaryTitle: dto.parsedSecondaryTitle,
+      parsedYearGuess: dto.parsedYearGuess,
+      parsedSeason: dto.parsedSeason,
+      parsedEpisode: dto.parsedEpisode,
+      parseConfidence: dto.parseConfidence,
+      topCandidate: top == null
+          ? null
+          : FiraEnrichCandidate(
+              id: top.id,
+              mediaItemId: top.mediaItemId,
+              mediaTitle: top.mediaTitle,
+              mediaKind: top.mediaKind,
+              provider: top.provider,
+              providerId: top.providerId,
+              title: top.title,
+              originalTitle: top.originalTitle,
+              year: top.year,
+              overview: top.overview,
+              rating: top.rating,
+              posterUrl: top.posterUrl,
+              backdropUrl: top.backdropUrl,
+              confidence: top.confidence,
+              status: top.status,
+            ),
+    );
+  }
+}
+
+/// Summary returned by `batchAutoScrapeUnmatched`.
+@immutable
+class FiraBatchScrapeResult {
+  const FiraBatchScrapeResult({
+    required this.processed,
+    required this.autoApplied,
+    required this.pendingReview,
+    required this.noMatch,
+    this.nfoWritten = 0,
+  });
+
+  final int processed;
+  final int autoApplied;
+  final int pendingReview;
+  final int noMatch;
+  final int nfoWritten;
+
+  factory FiraBatchScrapeResult.fromDto(rust_api.BatchScrapeResultDto dto) =>
+      FiraBatchScrapeResult(
+        processed: dto.processed,
+        autoApplied: dto.autoApplied,
+        pendingReview: dto.pendingReview,
+        noMatch: dto.noMatch,
+        nfoWritten: dto.nfoWritten,
+      );
+}
+
+/// Summary returned by `writeNfoBundleForItem`.
+@immutable
+class FiraNfoBundleReport {
+  const FiraNfoBundleReport({
+    required this.mainNfoPath,
+    required this.mainOutcome,
+    this.episodesWritten = 0,
+    this.episodesSkipped = 0,
+    this.artworkWritten = 0,
+    this.artworkSkipped = 0,
+  });
+
+  final String mainNfoPath;
+
+  /// `"written"` | `"skipped_existing"`.
+  final String mainOutcome;
+  final int episodesWritten;
+  final int episodesSkipped;
+  final int artworkWritten;
+  final int artworkSkipped;
+
+  bool get isWritten => mainOutcome == 'written';
+
+  factory FiraNfoBundleReport.fromDto(rust_api.NfoBundleReportDto dto) =>
+      FiraNfoBundleReport(
+        mainNfoPath: dto.mainNfoPath,
+        mainOutcome: dto.mainOutcome,
+        episodesWritten: dto.episodesWritten,
+        episodesSkipped: dto.episodesSkipped,
+        artworkWritten: dto.artworkWritten,
+        artworkSkipped: dto.artworkSkipped,
+      );
+}
+
+/// Summary returned by `batchWriteNfo`.
+@immutable
+class FiraBatchNfoExportReport {
+  const FiraBatchNfoExportReport({
+    required this.written,
+    required this.skipped,
+    required this.failed,
+    this.episodesWritten = 0,
+    this.artworkWritten = 0,
+    this.errors = const [],
+  });
+
+  final int written;
+  final int skipped;
+  final int failed;
+  final int episodesWritten;
+  final int artworkWritten;
+  final List<String> errors;
+
+  factory FiraBatchNfoExportReport.fromDto(
+    rust_api.BatchNfoExportReportDto dto,
+  ) => FiraBatchNfoExportReport(
+    written: dto.written,
+    skipped: dto.skipped,
+    failed: dto.failed,
+    episodesWritten: dto.episodesWritten,
+    artworkWritten: dto.artworkWritten,
+    errors: List<String>.unmodifiable(dto.errors),
+  );
 }
 
 // -----------------------------------------------------------------------------
@@ -1538,6 +1844,163 @@ extension FiraLibraryBridgeExt on FiraCoreService {
       remoteId: remoteId,
       favorite: favorite,
     );
+  }
+
+  // ---------------------------------------------------------------------------
+  // TMM / fnOS Smart Recognition, Live Candidate Search & NFO Bundle Export
+  // ---------------------------------------------------------------------------
+
+  /// Live read-only multi-provider candidate search (never mutates SQLite).
+  Future<List<FiraSearchEnrichCandidate>> searchEnrichCandidates(
+    String query, {
+    int? year,
+    String kind = 'movie',
+    String? provider,
+    int limit = 15,
+  }) async {
+    final hooked = _hooks?.onSearchEnrichCandidates(
+      query,
+      year: year,
+      kind: kind,
+      provider: provider,
+      limit: limit,
+    );
+    if (hooked != null) return hooked;
+    await _ensureRustBridge();
+    final list = await rust_api.searchEnrichCandidates(
+      query: query,
+      year: year,
+      kind: kind,
+      provider: provider,
+      limit: limit,
+    );
+    return list.map(FiraSearchEnrichCandidate.fromDto).toList(growable: false);
+  }
+
+  /// Manually binds a chosen scraped candidate (supports Movie<->Series reclassify & TMM `.nfo`).
+  Future<FiraApplyEnrichResult> applyEnrichCandidate(
+    int itemId, {
+    required String provider,
+    required String externalId,
+    String? targetKind,
+    bool applyToSeries = true,
+    bool writeNfo = false,
+  }) async {
+    final hooked = _hooks?.onApplyEnrichCandidate(
+      itemId,
+      provider: provider,
+      externalId: externalId,
+      targetKind: targetKind,
+      applyToSeries: applyToSeries,
+      writeNfo: writeNfo,
+    );
+    if (hooked != null) return hooked;
+    await _ensureRustBridge();
+    final dto = await rust_api.applyEnrichCandidate(
+      itemId: itemId,
+      provider: provider,
+      externalId: externalId,
+      targetKind: targetKind,
+      applyToSeries: applyToSeries,
+      writeNfo: writeNfo,
+    );
+    return FiraApplyEnrichResult.fromDto(dto);
+  }
+
+  /// Lists unmatched / pending-review / missing-poster items with live `smart_parser` preview.
+  Future<List<FiraMatchWorkbenchItem>> listUnmatchedOrLowConfidenceItems({
+    int? sourceId,
+    String filter = 'all',
+    int limit = 100,
+    int offset = 0,
+  }) async {
+    final hooked = _hooks?.onListUnmatchedOrLowConfidenceItems(
+      sourceId: sourceId,
+      filter: filter,
+      limit: limit,
+      offset: offset,
+    );
+    if (hooked != null) return hooked;
+    await _ensureRustBridge();
+    final list = await rust_api.listUnmatchedOrLowConfidenceItems(
+      sourceId: sourceId,
+      filter: filter,
+      limit: limit,
+      offset: offset,
+    );
+    return list.map(FiraMatchWorkbenchItem.fromDto).toList(growable: false);
+  }
+
+  /// Re-parses unmatched NAS/cloud paths via `smart_parser` and batch auto-scrapes metadata.
+  Future<FiraBatchScrapeResult> batchAutoScrapeUnmatched({
+    int? sourceId,
+    bool writeNfo = false,
+    int limit = 200,
+  }) async {
+    final hooked = _hooks?.onBatchAutoScrapeUnmatched(
+      sourceId: sourceId,
+      writeNfo: writeNfo,
+      limit: limit,
+    );
+    if (hooked != null) return hooked;
+    await _ensureRustBridge();
+    final dto = await rust_api.batchAutoScrapeUnmatched(
+      sourceId: sourceId,
+      writeNfo: writeNfo,
+      limit: limit,
+    );
+    return FiraBatchScrapeResult.fromDto(dto);
+  }
+
+  /// Exports a TMM/Kodi/fnOS `.nfo` bundle (main NFO + optional episode NFOs + sidecar artwork).
+  Future<FiraNfoBundleReport> writeNfoBundleForItem(
+    int itemId, {
+    bool overwrite = true,
+    bool includeEpisodes = true,
+    bool includeArtwork = true,
+  }) async {
+    final hooked = _hooks?.onWriteNfoBundleForItem(
+      itemId,
+      overwrite: overwrite,
+      includeEpisodes: includeEpisodes,
+      includeArtwork: includeArtwork,
+    );
+    if (hooked != null) return hooked;
+    await _ensureRustBridge();
+    final dto = await rust_api.writeNfoBundleForItem(
+      itemId: itemId,
+      overwrite: overwrite,
+      includeEpisodes: includeEpisodes,
+      includeArtwork: includeArtwork,
+    );
+    return FiraNfoBundleReport.fromDto(dto);
+  }
+
+  /// Batch exports TMM `.nfo` bundles for explicit `itemIds` or all items in `sourceId`.
+  Future<FiraBatchNfoExportReport> batchWriteNfo({
+    List<int> itemIds = const [],
+    int? sourceId,
+    bool overwrite = false,
+    bool includeEpisodes = true,
+    bool includeArtwork = true,
+  }) async {
+    final hooked = _hooks?.onBatchWriteNfo(
+      itemIds: itemIds,
+      sourceId: sourceId,
+      overwrite: overwrite,
+      includeEpisodes: includeEpisodes,
+      includeArtwork: includeArtwork,
+    );
+    if (hooked != null) return hooked;
+    await _ensureRustBridge();
+    final dto = await rust_api.batchWriteNfo(
+      itemIds: Int64List.fromList(itemIds),
+      sourceId: sourceId,
+      overwrite: overwrite,
+      includeEpisodes: includeEpisodes,
+      includeArtwork: includeArtwork,
+    );
+    return FiraBatchNfoExportReport.fromDto(dto);
   }
 }
 
