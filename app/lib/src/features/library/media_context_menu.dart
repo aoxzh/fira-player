@@ -1,18 +1,46 @@
 // Desktop right-click context menu & mobile/TV long-press quick action sheet
 // shared across PosterCard, ContinueWatchingCard, LibraryListTile, and EpisodeCard.
 
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../bridge/fira_core_service.dart';
+import '../../bridge/fira_library_bridge_ext.dart';
 import '../../l10n/generated/app_localizations.dart';
 import '../../theme/theme.dart';
 import '../../widgets/fira_motion.dart';
 import '../player/video_player_page.dart';
 import '../sources/bluray_folder_opener.dart';
 import 'collection_picker_sheet.dart';
+import 'edit_metadata_dialog.dart';
 import 'fix_match_dialog.dart';
 import 'media_info_sheet.dart';
+
+/// Fires `autoCleanWatchedDownloads` in the background when `offline.auto_clean_watched`
+/// is `'true'` or `'1'`, swallowing errors gracefully.
+Future<void> triggerAutoCleanWatchedIfEnabled(FiraCoreService core) async {
+  try {
+    final enabled = (await core.getSetting('offline.auto_clean_watched'))
+        ?.trim()
+        .toLowerCase();
+    if (enabled == 'true' || enabled == '1') {
+      await core.autoCleanWatchedDownloads();
+    }
+  } catch (_) {}
+}
+
+/// Parses `offline.auto_download_count` setting with fallback `3` (clamped 1..50).
+int parseAutoDownloadCount(String? raw, {int fallback = 3}) {
+  final parsed = int.tryParse((raw ?? '').trim());
+  if (parsed == null || parsed <= 0) return fallback;
+  return parsed.clamp(1, 50);
+}
+
+/// Returns true when an offline download error is caused by Wi-Fi-only metered enforcement.
+bool isWifiOnlyMeteredError(Object error) =>
+    '$error'.toLowerCase().contains('wifi_only_metered');
 
 /// Quick actions surfaced via desktop right-click or mobile/TV long-press.
 enum MediaQuickAction {
@@ -21,6 +49,7 @@ enum MediaQuickAction {
   toggleWatched,
   addToCollection,
   fixMatch,
+  editMetadata,
   mediaInfo,
 }
 
@@ -31,6 +60,7 @@ List<_QuickActionSpec> _buildQuickActionSpecs(
   required bool isZh,
   required bool showAddToCollection,
   required bool showFixMatch,
+  required bool showEditMetadata,
   required bool showMediaInfo,
 }) {
   final l10n = AppLocalizations.of(context);
@@ -71,6 +101,12 @@ List<_QuickActionSpec> _buildQuickActionSpecs(
         icon: Icons.auto_fix_high_rounded,
         label: isZh ? '手动匹配' : 'Fix Match',
       ),
+    if (showEditMetadata && item.id > 0)
+      _QuickActionSpec(
+        action: MediaQuickAction.editMetadata,
+        icon: Icons.edit_note_rounded,
+        label: isZh ? '编辑元数据' : 'Edit Metadata',
+      ),
     if (showMediaInfo)
       _QuickActionSpec(
         action: MediaQuickAction.mediaInfo,
@@ -99,6 +135,7 @@ Future<MediaQuickAction?> showMediaContextMenuAt(
   required FiraMediaItem item,
   bool showAddToCollection = true,
   bool showFixMatch = true,
+  bool showEditMetadata = true,
   bool showMediaInfo = true,
 }) {
   final isZh = Localizations.localeOf(context).languageCode.startsWith('zh');
@@ -111,6 +148,7 @@ Future<MediaQuickAction?> showMediaContextMenuAt(
     isZh: isZh,
     showAddToCollection: showAddToCollection,
     showFixMatch: showFixMatch,
+    showEditMetadata: showEditMetadata,
     showMediaInfo: showMediaInfo,
   );
   return showMenu<MediaQuickAction>(
@@ -129,7 +167,13 @@ Future<MediaQuickAction?> showMediaContextMenuAt(
             children: [
               Icon(spec.icon, size: 18),
               const SizedBox(width: FiraSpacing.sm),
-              Text(spec.label),
+              Flexible(
+                child: Text(
+                  spec.label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
             ],
           ),
         ),
@@ -143,6 +187,7 @@ Future<MediaQuickAction?> showMediaQuickActionsSheet(
   required FiraMediaItem item,
   bool showAddToCollection = true,
   bool showFixMatch = true,
+  bool showEditMetadata = true,
   bool showMediaInfo = true,
 }) {
   final isZh = Localizations.localeOf(context).languageCode.startsWith('zh');
@@ -153,6 +198,7 @@ Future<MediaQuickAction?> showMediaQuickActionsSheet(
     isZh: isZh,
     showAddToCollection: showAddToCollection,
     showFixMatch: showFixMatch,
+    showEditMetadata: showEditMetadata,
     showMediaInfo: showMediaInfo,
   );
   return showModalBottomSheet<MediaQuickAction>(
@@ -286,28 +332,9 @@ Future<void> executeMediaQuickAction({
         return;
       }
       final next = !item.isWatched;
-      final durMs = item.durationMs > 0 ? item.durationMs : 1000;
       try {
-        if (item.kind == 'series' && item.id > 0) {
-          final updated = await core.markSeriesOrSeasonWatched(
-            seriesId: item.id,
-            seasonNo: null,
-            watched: next,
-          );
-          if (updated == 0) {
-            await core.saveWatchProgress(
-              itemUid: item.uid,
-              positionMs: next ? durMs : 0,
-              durationMs: durMs,
-            );
-          }
-        } else {
-          await core.saveWatchProgress(
-            itemUid: item.uid,
-            positionMs: next ? durMs : 0,
-            durationMs: durMs,
-          );
-        }
+        await core.setItemWatched(item.id, watched: next);
+        if (next) unawaited(triggerAutoCleanWatchedIfEnabled(core));
         ref.read(libraryRefreshTickProvider.notifier).bump();
         ref.invalidate(mediaDetailProvider(item.id));
         if (context.mounted) {
@@ -348,6 +375,19 @@ Future<void> executeMediaQuickAction({
           );
         }
       }
+    case MediaQuickAction.editMetadata:
+      if (item.id > 0) {
+        final saved = await showEditMetadataDialog(context, item: item);
+        if (saved == true && context.mounted) {
+          ref.read(libraryRefreshTickProvider.notifier).bump();
+          ref.invalidate(mediaDetailProvider(item.id));
+          messenger?.showSnackBar(
+            SnackBar(
+              content: Text(isZh ? '已保存元数据更改' : 'Metadata changes saved'),
+            ),
+          );
+        }
+      }
     case MediaQuickAction.mediaInfo:
       if (onShowMediaInfo != null) {
         onShowMediaInfo();
@@ -384,6 +424,7 @@ Future<void> handleMediaCardSecondaryTap({
   VoidCallback? onShowMediaInfo,
   bool showAddToCollection = true,
   bool showFixMatch = true,
+  bool showEditMetadata = true,
   bool showMediaInfo = true,
 }) async {
   final action = await showMediaContextMenuAt(
@@ -392,6 +433,7 @@ Future<void> handleMediaCardSecondaryTap({
     item: item,
     showAddToCollection: showAddToCollection,
     showFixMatch: showFixMatch,
+    showEditMetadata: showEditMetadata,
     showMediaInfo: showMediaInfo,
   );
   if (action == null || !context.mounted) return;
@@ -416,6 +458,7 @@ Future<void> handleMediaCardLongPress({
   VoidCallback? onShowMediaInfo,
   bool showAddToCollection = true,
   bool showFixMatch = true,
+  bool showEditMetadata = true,
   bool showMediaInfo = true,
 }) async {
   final action = await showMediaQuickActionsSheet(
@@ -423,6 +466,7 @@ Future<void> handleMediaCardLongPress({
     item: item,
     showAddToCollection: showAddToCollection,
     showFixMatch: showFixMatch,
+    showEditMetadata: showEditMetadata,
     showMediaInfo: showMediaInfo,
   );
   if (action == null || !context.mounted) return;

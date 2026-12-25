@@ -139,6 +139,21 @@ class _V026FakeCore extends FiraCoreService with FiraLibraryBridgeHooks {
   }
 
   @override
+  Future<void>? onSetItemWatched(int itemId, {required bool watched}) async {
+    calls.add('setItemWatched:$itemId:$watched');
+  }
+
+  @override
+  Future<int>? onSetSeasonWatched(
+    int seriesId, {
+    required int seasonNumber,
+    required bool watched,
+  }) async {
+    calls.add('setSeasonWatched:$seriesId:$seasonNumber:$watched');
+    return 2;
+  }
+
+  @override
   Future<int> markSeriesOrSeasonWatched({
     required int seriesId,
     int? seasonNo,
@@ -654,13 +669,13 @@ void main() {
 
       await tester.tap(find.byKey(const Key('episode_toggle_watched_51')));
       await tester.pumpAndSettle();
-      expect(core.calls, contains('saveWatchProgress:ep:51:0/2400000'));
+      expect(core.calls, contains('setItemWatched:51:false'));
 
       await tester.tap(find.byKey(const Key('mark_season_watched_btn')));
       await tester.pumpAndSettle();
       expect(
         core.calls,
-        contains('markSeriesOrSeasonWatched:50:1:true'),
+        contains('setSeasonWatched:50:1:true'),
       );
     });
   });

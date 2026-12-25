@@ -37,6 +37,9 @@ class MediaDetailHeroBanner extends StatelessWidget {
     required this.onRevealFile,
     this.onEnrichTap,
     this.onFixMatch,
+    this.onEditMetadata,
+    this.onDownloadSeason,
+    this.downloadingSeason = false,
     this.onShowMediaInfo,
     this.onWriteNfo,
     this.writingNfo = false,
@@ -70,6 +73,9 @@ class MediaDetailHeroBanner extends StatelessWidget {
   final VoidCallback onRevealFile;
   final VoidCallback? onEnrichTap;
   final VoidCallback? onFixMatch;
+  final VoidCallback? onEditMetadata;
+  final VoidCallback? onDownloadSeason;
+  final bool downloadingSeason;
   final VoidCallback? onShowMediaInfo;
   final VoidCallback? onWriteNfo;
   final bool writingNfo;
@@ -455,103 +461,100 @@ class MediaDetailHeroBanner extends StatelessWidget {
         .where((s) => s.kind.toLowerCase() == 'subtitle')
         .toList(growable: false);
 
+    PopupMenuItem<String> menuItem(
+      Key key,
+      String value,
+      IconData icon,
+      String label, {
+      bool enabled = true,
+    }) => PopupMenuItem<String>(
+      key: key,
+      enabled: enabled,
+      value: value,
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, size: 18),
+          const SizedBox(width: FiraSpacing.sm),
+          Flexible(
+            child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis),
+          ),
+        ],
+      ),
+    );
+
     final moreEntries = <PopupMenuEntry<String>>[
       if (summary.id > 0)
-        PopupMenuItem<String>(
-          key: const Key('detail_menu_add_collection'),
-          value: 'collection',
-          child: Row(
-            children: [
-              const Icon(Icons.playlist_add_rounded, size: 18),
-              const SizedBox(width: FiraSpacing.sm),
-              Text(l10n.collectionsAddToList),
-            ],
-          ),
+        menuItem(
+          const Key('detail_menu_add_collection'),
+          'collection',
+          Icons.playlist_add_rounded,
+          l10n.collectionsAddToList,
         ),
       if (primaryPlayItem.id > 0)
-        PopupMenuItem<String>(
-          key: const Key('detail_menu_offline'),
-          value: 'offline',
-          child: Row(
-            children: [
-              const Icon(Icons.download_for_offline_outlined, size: 18),
-              const SizedBox(width: FiraSpacing.sm),
-              Text(l10n.offlineDownload),
-            ],
-          ),
+        menuItem(
+          const Key('detail_menu_offline'),
+          'offline',
+          Icons.download_for_offline_outlined,
+          l10n.offlineDownload,
+        ),
+      if (isSeries && onDownloadSeason != null)
+        menuItem(
+          const Key('detail_menu_download_season'),
+          'download_season',
+          Icons.downloading_rounded,
+          zh ? '下载整季' : 'Download Entire Season',
+          enabled: !downloadingSeason,
         ),
       if (primaryPlayItem.id > 0)
-        PopupMenuItem<String>(
-          key: const Key('detail_menu_cast'),
-          value: 'cast',
-          child: Row(
-            children: [
-              const Icon(Icons.cast_rounded, size: 18),
-              const SizedBox(width: FiraSpacing.sm),
-              Text(l10n.castActionLabel),
-            ],
-          ),
+        menuItem(
+          const Key('detail_menu_cast'),
+          'cast',
+          Icons.cast_rounded,
+          l10n.castActionLabel,
         ),
       if (canRevealFile && primaryPlayItem.id > 0)
-        PopupMenuItem<String>(
-          key: const Key('detail_menu_reveal_file'),
-          value: 'reveal',
-          child: Row(
-            children: [
-              const Icon(Icons.folder_open_rounded, size: 18),
-              const SizedBox(width: FiraSpacing.sm),
-              Text(l10n.revealInFolder),
-            ],
-          ),
+        menuItem(
+          const Key('detail_menu_reveal_file'),
+          'reveal',
+          Icons.folder_open_rounded,
+          l10n.revealInFolder,
         ),
       if (onEnrichTap != null)
-        PopupMenuItem<String>(
-          key: const Key('detail_menu_enrich'),
-          value: 'enrich',
-          child: Row(
-            children: [
-              const Icon(Icons.auto_awesome_rounded, size: 18),
-              const SizedBox(width: FiraSpacing.sm),
-              Text(zh ? '重新刮削' : 'Refresh Metadata'),
-            ],
-          ),
+        menuItem(
+          const Key('detail_menu_enrich'),
+          'enrich',
+          Icons.auto_awesome_rounded,
+          zh ? '重新刮削' : 'Refresh Metadata',
         ),
       if (onFixMatch != null)
-        PopupMenuItem<String>(
-          key: const Key('detail_fix_match_btn'),
-          value: 'fix_match',
-          child: Row(
-            children: [
-              const Icon(Icons.auto_fix_high_rounded, size: 18),
-              const SizedBox(width: FiraSpacing.sm),
-              Text(zh ? '手动匹配' : 'Fix Match'),
-            ],
-          ),
+        menuItem(
+          const Key('detail_fix_match_btn'),
+          'fix_match',
+          Icons.auto_fix_high_rounded,
+          zh ? '手动匹配' : 'Fix Match',
+        ),
+      if (summary.id > 0 && onEditMetadata != null)
+        menuItem(
+          const Key('detail_edit_metadata_btn'),
+          'edit_metadata',
+          Icons.edit_note_rounded,
+          zh ? '编辑元数据' : 'Edit Metadata',
         ),
       if (onShowMediaInfo != null)
-        PopupMenuItem<String>(
-          key: const Key('detail_media_info_btn'),
-          value: 'media_info',
-          child: Row(
-            children: [
-              const Icon(Icons.info_outline_rounded, size: 18),
-              const SizedBox(width: FiraSpacing.sm),
-              Text(zh ? '媒体规格' : 'Media Info'),
-            ],
-          ),
+        menuItem(
+          const Key('detail_media_info_btn'),
+          'media_info',
+          Icons.info_outline_rounded,
+          zh ? '媒体规格' : 'Media Info',
         ),
       if (summary.id > 0 && onWriteNfo != null)
-        PopupMenuItem<String>(
-          key: const Key('detail_write_nfo_btn'),
+        menuItem(
+          const Key('detail_write_nfo_btn'),
+          'write_nfo',
+          Icons.description_outlined,
+          zh ? '写回 NFO' : 'Write NFO',
           enabled: !writingNfo,
-          value: 'write_nfo',
-          child: Row(
-            children: [
-              const Icon(Icons.description_outlined, size: 18),
-              const SizedBox(width: FiraSpacing.sm),
-              Text(zh ? '写回 NFO' : 'Write NFO'),
-            ],
-          ),
         ),
     ];
 
@@ -640,6 +643,8 @@ class MediaDetailHeroBanner extends StatelessWidget {
                       onAddToCollection();
                     case 'offline':
                       onOfflineDownload();
+                    case 'download_season':
+                      onDownloadSeason?.call();
                     case 'cast':
                       onCast();
                     case 'reveal':
@@ -648,6 +653,8 @@ class MediaDetailHeroBanner extends StatelessWidget {
                       onEnrichTap?.call();
                     case 'fix_match':
                       onFixMatch?.call();
+                    case 'edit_metadata':
+                      onEditMetadata?.call();
                     case 'media_info':
                       onShowMediaInfo?.call();
                     case 'write_nfo':
@@ -668,7 +675,7 @@ class MediaDetailHeroBanner extends StatelessWidget {
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      if (writingNfo)
+                      if (writingNfo || downloadingSeason)
                         const SizedBox.square(
                           dimension: 15,
                           child: CircularProgressIndicator(
@@ -719,13 +726,25 @@ class MediaDetailHeroBanner extends StatelessWidget {
               if (subTracks.isNotEmpty && onSelectSubtitleIndex != null)
                 ActionChip(
                   key: const Key('preplay_sub_chip'),
-                  avatar: const Icon(Icons.subtitles_rounded, size: 15),
+                  avatar: Icon(
+                    selectedSubtitleIndex < 0
+                        ? Icons.subtitles_off_rounded
+                        : Icons.subtitles_rounded,
+                    size: 15,
+                  ),
                   label: Text(
-                    '${zh ? '字幕' : 'Sub'}: ${subTracks[selectedSubtitleIndex.clamp(0, subTracks.length - 1)].language?.toUpperCase() ?? subTracks[selectedSubtitleIndex.clamp(0, subTracks.length - 1)].codec.toUpperCase()}',
+                    selectedSubtitleIndex < 0
+                        ? '${zh ? '字幕' : 'Sub'}: ${zh ? '关闭' : 'Off'}'
+                        : '${zh ? '字幕' : 'Sub'}: ${subTracks[selectedSubtitleIndex.clamp(0, subTracks.length - 1)].language?.toUpperCase() ?? subTracks[selectedSubtitleIndex.clamp(0, subTracks.length - 1)].codec.toUpperCase()}',
                   ),
-                  onPressed: () => onSelectSubtitleIndex!(
-                    (selectedSubtitleIndex + 1) % subTracks.length,
-                  ),
+                  onPressed: () {
+                    final next = selectedSubtitleIndex < 0
+                        ? 0
+                        : (selectedSubtitleIndex + 1 < subTracks.length
+                              ? selectedSubtitleIndex + 1
+                              : -1);
+                    onSelectSubtitleIndex!(next);
+                  },
                 ),
             ],
           ),
