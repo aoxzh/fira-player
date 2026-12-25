@@ -1084,7 +1084,7 @@ checksum = "4bdf85a5bc8b49a7a104626cda0d7687a65acf630529b5486b88f92a0d1160c1"
 
 [[package]]
 name = "fira-bridge"
-version = "0.2.3"
+version = "0.2.4"
 dependencies = [
  "android_logger 0.14.1",
  "base64 0.22.1",
@@ -1107,7 +1107,7 @@ dependencies = [
 
 [[package]]
 name = "fira-core"
-version = "0.2.3"
+version = "0.2.4"
 dependencies = [
  "axum",
  "bytes",
@@ -1140,7 +1140,7 @@ dependencies = [
 
 [[package]]
 name = "fira-enrich"
-version = "0.2.3"
+version = "0.2.4"
 dependencies = [
  "async-trait",
  "axum",
@@ -1162,7 +1162,7 @@ dependencies = [
 
 [[package]]
 name = "fira-library"
-version = "0.2.3"
+version = "0.2.4"
 dependencies = [
  "ferrous-opencc",
  "fira-scanner",
@@ -1181,7 +1181,7 @@ dependencies = [
 
 [[package]]
 name = "fira-media-probe"
-version = "0.2.3"
+version = "0.2.4"
 dependencies = [
  "bytes",
  "fira-types",
@@ -1195,7 +1195,7 @@ dependencies = [
 
 [[package]]
 name = "fira-plugin-host"
-version = "0.2.3"
+version = "0.2.4"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -1217,7 +1217,7 @@ dependencies = [
 
 [[package]]
 name = "fira-scanner"
-version = "0.2.3"
+version = "0.2.4"
 dependencies = [
  "async-trait",
  "bytes",
@@ -1235,7 +1235,7 @@ dependencies = [
 
 [[package]]
 name = "fira-sync"
-version = "0.2.3"
+version = "0.2.4"
 dependencies = [
  "async-trait",
  "bytes",
@@ -1252,7 +1252,7 @@ dependencies = [
 
 [[package]]
 name = "fira-types"
-version = "0.2.3"
+version = "0.2.4"
 dependencies = [
  "serde",
  "thiserror",
@@ -1261,7 +1261,7 @@ dependencies = [
 
 [[package]]
 name = "fira-vfs"
-version = "0.2.3"
+version = "0.2.4"
 dependencies = [
  "async-trait",
  "bytes",
