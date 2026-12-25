@@ -1113,27 +1113,155 @@ impl FiraCore {
             device_id,
         };
         let scan_mode = record.config.scan_mode();
-        let (mut videos, had_dir_errors) = if scan_mode == SourceScanMode::Selected {
+        let started_at = std::time::Instant::now();
+        tracing::info!(
+            target: "fira_core::scanner",
+            source_id = source_id.0,
+            kind = %record.config.kind.as_str(),
+            root = %root.as_str(),
+            scan_mode = %scan_mode.as_str(),
+            probe_headers,
+            "starting source scan"
+        );
+
+        let mut seen_paths = std::collections::HashSet::new();
+        let mut stats = IngestStats::default();
+        let mut flushed_batches = 0usize;
+
+        let had_dir_errors = if scan_mode == SourceScanMode::Selected {
             let selected = record.config.selected_paths();
-            match scan_selected_paths(vfs.as_ref(), &root, &selected, &options).await {
-                Ok(v) => (v, false),
-                Err(err) => {
-                    let _ = self
-                        .library
-                        .mark_source_scanned(source_id, Some(err.to_string()))
-                        .await;
-                    let _ = self.events.send(CoreEvent::ScanFailed {
-                        source_id,
-                        code: err.code,
-                        detail: err.message.clone(),
-                    });
-                    return Err(err);
-                }
+            let mut videos =
+                match scan_selected_paths(vfs.as_ref(), &root, &selected, &options).await {
+                    Ok(v) => v,
+                    Err(err) => {
+                        tracing::warn!(
+                            target: "fira_core::scanner",
+                            source_id = source_id.0,
+                            error = %err,
+                            "selected-path source scan failed"
+                        );
+                        let _ = self
+                            .library
+                            .mark_source_scanned(source_id, Some(err.to_string()))
+                            .await;
+                        let _ = self.events.send(CoreEvent::ScanFailed {
+                            source_id,
+                            code: err.code,
+                            detail: err.message.clone(),
+                        });
+                        return Err(err);
+                    }
+                };
+            for v in &videos {
+                seen_paths.insert(v.path.as_str().to_string());
             }
+            let resolved_artwork = self
+                .prepare_sidecar_artwork(&record.config, vfs.as_ref(), &mut videos)
+                .await;
+            let total = videos.len() as u64;
+            let _ = self.events.send(CoreEvent::ScanProgress {
+                source_id,
+                phase: ScanPhase::Probing,
+                done: total,
+                total: Some(total),
+            });
+            stats = self
+                .library
+                .ingest_scanned_videos_with_artwork(source_id, videos, resolved_artwork)
+                .await?;
+            flushed_batches = 1;
+            false
         } else {
-            match fira_scanner::scan_directory_with_report(vfs.as_ref(), &root, &options).await {
-                Ok(report) => (report.videos, report.had_dir_errors),
+            // 流式分批入库：每批达到阈值（或首个非空目录）即刻写入 SQLite 并发送 LibraryChanged，
+            // 让大型 NAS 在几秒内就能在片库展示首批影片，不再卡住 60s+ 等待整盘扫描完毕。
+            const INCREMENTAL_INGEST_BATCH_SIZE: usize = 24;
+            let (tx, mut rx) = tokio::sync::mpsc::channel::<Vec<ScannedVideo>>(4);
+
+            let scan_fut = async {
+                let tx_batch = tx;
+                fira_scanner::scan_directory_streaming(
+                    vfs.as_ref(),
+                    &root,
+                    &options,
+                    move |batch| {
+                        let tx_batch = tx_batch.clone();
+                        async move {
+                            tx_batch.send(batch).await.map_err(|_| {
+                                FiraError::internal("incremental scan ingest channel closed")
+                            })
+                        }
+                    },
+                )
+                .await
+            };
+
+            let ingest_fut = async {
+                let mut pending = Vec::new();
+                let mut total_seen = 0u64;
+                while let Some(dir_batch) = rx.recv().await {
+                    for v in &dir_batch {
+                        seen_paths.insert(v.path.as_str().to_string());
+                    }
+                    total_seen += dir_batch.len() as u64;
+                    pending.extend(dir_batch);
+                    if flushed_batches == 0 || pending.len() >= INCREMENTAL_INGEST_BATCH_SIZE {
+                        let mut to_ingest = std::mem::take(&mut pending);
+                        let resolved_artwork = self
+                            .prepare_sidecar_artwork(&record.config, vfs.as_ref(), &mut to_ingest)
+                            .await;
+                        let batch_stats = self
+                            .library
+                            .ingest_scanned_videos_with_artwork(
+                                source_id,
+                                to_ingest,
+                                resolved_artwork,
+                            )
+                            .await?;
+                        stats.added += batch_stats.added;
+                        stats.updated += batch_stats.updated;
+                        flushed_batches += 1;
+                        let _ = self.events.send(CoreEvent::ScanProgress {
+                            source_id,
+                            phase: ScanPhase::Probing,
+                            done: total_seen,
+                            total: None,
+                        });
+                        let _ = self.events.send(CoreEvent::LibraryChanged {
+                            scope: LibraryScope::Catalog,
+                        });
+                    }
+                }
+                if !pending.is_empty() {
+                    let resolved_artwork = self
+                        .prepare_sidecar_artwork(&record.config, vfs.as_ref(), &mut pending)
+                        .await;
+                    let batch_stats = self
+                        .library
+                        .ingest_scanned_videos_with_artwork(source_id, pending, resolved_artwork)
+                        .await?;
+                    stats.added += batch_stats.added;
+                    stats.updated += batch_stats.updated;
+                    flushed_batches += 1;
+                }
+                let _ = self.events.send(CoreEvent::ScanProgress {
+                    source_id,
+                    phase: ScanPhase::Probing,
+                    done: total_seen,
+                    total: Some(total_seen),
+                });
+                Ok::<(), FiraError>(())
+            };
+
+            match tokio::try_join!(scan_fut, ingest_fut) {
+                Ok((report, ())) => report.had_dir_errors,
                 Err(err) => {
+                    tracing::warn!(
+                        target: "fira_core::scanner",
+                        source_id = source_id.0,
+                        error = %err,
+                        elapsed_ms = started_at.elapsed().as_millis() as u64,
+                        "source scan failed"
+                    );
                     let _ = self
                         .library
                         .mark_source_scanned(source_id, Some(err.to_string()))
@@ -1147,26 +1275,6 @@ impl FiraCore {
                 }
             }
         };
-
-        let seen_paths: std::collections::HashSet<String> =
-            videos.iter().map(|v| v.path.as_str().to_string()).collect();
-
-        let resolved_artwork = self
-            .prepare_sidecar_artwork(&record.config, vfs.as_ref(), &mut videos)
-            .await;
-
-        let total = videos.len() as u64;
-        let _ = self.events.send(CoreEvent::ScanProgress {
-            source_id,
-            phase: ScanPhase::Probing,
-            done: total,
-            total: Some(total),
-        });
-
-        let mut stats = self
-            .library
-            .ingest_scanned_videos_with_artwork(source_id, videos, resolved_artwork)
-            .await?;
 
         // BUG-NAS-3: 仅在干净的全量扫描（scan_mode == All 且无任何子目录列目录错误）后清理已删除/重命名的文件。
         // 内部额外带有空目录护栏：若原有库非空但本次扫描返回 0 文件，绝不清空库。
@@ -1179,6 +1287,19 @@ impl FiraCore {
         };
         stats.removed = removed;
         self.library.mark_source_scanned(source_id, None).await?;
+
+        tracing::info!(
+            target: "fira_core::scanner",
+            source_id = source_id.0,
+            kind = %record.config.kind.as_str(),
+            added = stats.added,
+            updated = stats.updated,
+            removed = stats.removed,
+            batches = flushed_batches,
+            had_dir_errors,
+            elapsed_ms = started_at.elapsed().as_millis() as u64,
+            "source scan completed"
+        );
 
         let _ = self.events.send(CoreEvent::ScanFinished {
             source_id,
@@ -3509,5 +3630,76 @@ mod tests {
         assert!(all_fail.is_err());
 
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[tokio::test]
+    async fn scan_source_ingests_batches_incrementally_before_scan_finished() {
+        let data_dir = std::env::temp_dir().join(format!(
+            "fira_core_incremental_data_{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        let media_dir = std::env::temp_dir().join(format!(
+            "fira_core_incremental_media_{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        std::fs::create_dir_all(&data_dir).unwrap();
+        std::fs::create_dir_all(&media_dir).unwrap();
+
+        // 30 movies across 30 folders -> must flush first batch immediately and then every 24 items
+        for i in 1..=30u32 {
+            let folder = media_dir.join(format!("Film {i:02} (2020)"));
+            std::fs::create_dir_all(&folder).unwrap();
+            std::fs::write(folder.join(format!("Film {i:02} (2020).mkv")), b"vid").unwrap();
+        }
+
+        let core = FiraCore::open(&data_dir, None).await.unwrap();
+        let mut rx = core.subscribe();
+        let sid = core
+            .add_source(SourceConfig {
+                id: None,
+                kind: SourceKind::Local,
+                name: "Incremental NAS".into(),
+                addresses: vec![media_dir.to_string_lossy().to_string()],
+                root_path: String::new(),
+                credential_ref: None,
+                options: std::collections::BTreeMap::new(),
+                enabled: true,
+            })
+            .await
+            .unwrap();
+
+        let stats = core.scan_source(sid, false).await.unwrap();
+        assert_eq!(stats.added, 30);
+        assert_eq!(stats.updated, 0);
+
+        let mut catalog_changes_before_finish = 0usize;
+        let mut saw_finished = false;
+        while let Ok(ev) = rx.try_recv() {
+            match ev {
+                CoreEvent::LibraryChanged {
+                    scope: LibraryScope::Catalog,
+                } if !saw_finished => {
+                    catalog_changes_before_finish += 1;
+                }
+                CoreEvent::ScanFinished {
+                    source_id, added, ..
+                } if source_id == sid => {
+                    assert_eq!(added, 30);
+                    saw_finished = true;
+                }
+                _ => {}
+            }
+        }
+        assert!(saw_finished);
+        assert!(
+            catalog_changes_before_finish >= 2,
+            "expected >=2 incremental LibraryChanged events before ScanFinished, got {catalog_changes_before_finish}"
+        );
+
+        let listed = core.library().list_media(None, 50, 0).await.unwrap();
+        assert_eq!(listed.len(), 30);
+
+        let _ = std::fs::remove_dir_all(&data_dir);
+        let _ = std::fs::remove_dir_all(&media_dir);
     }
 }

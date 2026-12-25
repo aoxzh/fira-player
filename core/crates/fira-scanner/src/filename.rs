@@ -374,13 +374,79 @@ fn clean_title(raw: &str) -> String {
     });
     let stripped = re.replace_all(raw, " ");
     let stripped = re_yr.replace_all(&stripped, " ");
-    let replaced = stripped
-        .replace(['.', '_'], " ")
-        .trim_matches(|c: char| {
-            c.is_whitespace() || matches!(c, '(' | ')' | '（' | '）' | '-' | '–' | '—' | '[' | ']')
-        })
-        .to_string();
-    replaced.split_whitespace().collect::<Vec<_>>().join(" ")
+    let replaced = stripped.replace(['.', '_'], " ");
+    let trimmed = replaced
+        .trim_matches(|c: char| c.is_whitespace() || matches!(c, '-' | '–' | '—' | '[' | ']'));
+    let balanced = strip_unbalanced_or_wrapping_parens(trimmed)
+        .trim_matches(|c: char| c.is_whitespace() || matches!(c, '-' | '–' | '—' | '[' | ']'));
+    balanced.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// 清理悬空未闭合圆括号（如截断年份后残留的 `Title (`）或整体包裹括号 `"(Title)"`，
+/// 同时保留如 `(500) Days of Summer` 这类成对出现的片名首括号。
+fn strip_unbalanced_or_wrapping_parens(input: &str) -> &str {
+    let mut s = input.trim();
+    loop {
+        let before = s;
+        s = s.trim_start_matches(|c: char| c.is_whitespace() || matches!(c, ')' | '）'));
+        s = s.trim_end_matches(|c: char| c.is_whitespace() || matches!(c, '(' | '（'));
+
+        if let Some(rest) = s.strip_suffix(')') {
+            let opens = s.chars().filter(|&c| c == '(').count();
+            let closes = s.chars().filter(|&c| c == ')').count();
+            if closes > opens {
+                s = rest.trim_end();
+            }
+        }
+        if let Some(rest) = s.strip_suffix('）') {
+            let opens = s.chars().filter(|&c| c == '（').count();
+            let closes = s.chars().filter(|&c| c == '）').count();
+            if closes > opens {
+                s = rest.trim_end();
+            }
+        }
+
+        if let Some(rest) = s.strip_prefix('(') {
+            let opens = s.chars().filter(|&c| c == '(').count();
+            let closes = s.chars().filter(|&c| c == ')').count();
+            if opens > closes {
+                s = rest.trim_start();
+            }
+        }
+        if let Some(rest) = s.strip_prefix('（') {
+            let opens = s.chars().filter(|&c| c == '（').count();
+            let closes = s.chars().filter(|&c| c == '）').count();
+            if opens > closes {
+                s = rest.trim_start();
+            }
+        }
+
+        for (open, close) in [('(', ')'), ('（', '）')] {
+            if s.starts_with(open) && s.ends_with(close) {
+                let mut depth = 0usize;
+                let mut wraps_whole = true;
+                for (idx, ch) in s.char_indices() {
+                    if ch == open {
+                        depth += 1;
+                    } else if ch == close {
+                        depth = depth.saturating_sub(1);
+                        if depth == 0 && idx + ch.len_utf8() < s.len() {
+                            wraps_whole = false;
+                            break;
+                        }
+                    }
+                }
+                if wraps_whole && depth == 0 {
+                    s = s[open.len_utf8()..s.len() - close.len_utf8()].trim();
+                }
+            }
+        }
+
+        if s == before {
+            break;
+        }
+    }
+    s
 }
 
 #[cfg(test)]
@@ -469,5 +535,45 @@ mod tests {
         assert_eq!(p5.kind, MediaKind::Episode);
         assert_eq!(p5.season, Some(0));
         assert_eq!(p5.episode, Some(2));
+    }
+
+    #[test]
+    fn preserves_balanced_leading_parens_and_strips_dangling_year_parens() {
+        let p_movie = parse_video_filename("(500) Days of Summer (2009).mkv", None);
+        assert_eq!(p_movie.kind, MediaKind::Movie);
+        assert_eq!(p_movie.title, "(500) Days of Summer");
+        assert_eq!(p_movie.year, Some(2009));
+
+        let p_rip = parse_video_filename("(500) Days of Summer_t00.mkv", None);
+        assert_eq!(p_rip.kind, MediaKind::Movie);
+        assert_eq!(p_rip.title, "(500) Days of Summer t00");
+
+        let p_series = parse_video_filename(
+            "Ultraman Leo (1974) - S01E01.mkv",
+            Some("Ultraman Leo (1974)"),
+        );
+        assert_eq!(p_series.kind, MediaKind::Episode);
+        assert_eq!(p_series.title, "Ultraman Leo");
+        assert_eq!(p_series.year, Some(1974));
+        assert_eq!(p_series.season, Some(1));
+        assert_eq!(p_series.episode, Some(1));
+
+        let p_dynazenon = parse_video_filename(
+            "SSSS.DYNAZENON (2021) - S01E01 - What Is a Kaiju User.mkv",
+            Some("SSSS.DYNAZENON (2021)"),
+        );
+        assert_eq!(p_dynazenon.title, "SSSS DYNAZENON");
+        assert_eq!(p_dynazenon.year, Some(2021));
+
+        let p_gridman = parse_video_filename_with_context(
+            "S01E01-E03.mkv",
+            Some("SSSS.GRIDMAN (2018)"),
+            Some(1),
+        );
+        assert_eq!(p_gridman.kind, MediaKind::Episode);
+        assert_eq!(p_gridman.title, "SSSS GRIDMAN");
+        assert_eq!(p_gridman.year, Some(2018));
+        assert_eq!(p_gridman.season, Some(1));
+        assert_eq!(p_gridman.episode, Some(1));
     }
 }
