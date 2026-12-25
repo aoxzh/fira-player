@@ -8,10 +8,10 @@ import 'package:material_ui/material_ui.dart';
 import '../../bridge/fira_core_service.dart';
 import '../../bridge/fira_library_bridge_ext.dart';
 import '../../l10n/generated/app_localizations.dart';
-import '../../layout/window_size.dart';
 import '../../platform/external_player.dart';
 import '../../platform/reveal_file.dart';
 import '../../theme/theme.dart';
+import '../../widgets/fira_adaptive_sheet.dart';
 import '../cast/cast_device_sheet.dart';
 import '../player/player_features.dart';
 import '../player/video_player_page.dart';
@@ -23,6 +23,7 @@ import 'fix_match_dialog.dart';
 import 'media_context_menu.dart';
 import 'media_detail_hero.dart';
 import 'media_detail_sections.dart';
+import 'media_detail_split_layout.dart';
 import 'media_info_sheet.dart';
 import 'person_detail_page.dart';
 
@@ -160,18 +161,15 @@ class _MediaDetailPageState extends ConsumerState<MediaDetailPage> {
   Future<void> _showVersionPickerSheet(List<FiraMediaVersion> versions) async {
     final l10n = AppLocalizations.of(context);
     final colors = context.firaColors;
-    final picked = await showModalBottomSheet<int>(
+    final picked = await showFiraAdaptiveSheet<int>(
       context: context,
-      builder: (ctx) => SafeArea(
+      title: l10n.mediaDetailSelectVersion,
+      builder: (ctx) => Material(
+        type: MaterialType.transparency,
         child: ListView(
           shrinkWrap: true,
+          padding: const EdgeInsets.symmetric(vertical: FiraSpacing.xs),
           children: [
-            ListTile(
-              title: Text(
-                l10n.mediaDetailSelectVersion,
-                style: const TextStyle(fontWeight: FontWeight.w700),
-              ),
-            ),
             for (var i = 0; i < versions.length; i++)
               ListTile(
                 key: Key('version_option_$i'),
@@ -712,9 +710,6 @@ class _MediaDetailPageState extends ConsumerState<MediaDetailPage> {
         : null;
     final credits = _resolveCredits(summary);
     final similarItems = _resolveSimilarItems(summary);
-    final gutter = context.widthClass >= WindowWidthClass.expanded
-        ? FiraSpacing.pageGutterDesktop
-        : FiraSpacing.pageGutter;
 
     final hasAudioStreams = detail.streams.any(
       (s) => s.kind.toLowerCase() == 'audio',
@@ -725,249 +720,172 @@ class _MediaDetailPageState extends ConsumerState<MediaDetailPage> {
     final activeSeasonEpisodes = activeSeason != null
         ? (groupedSeasons[activeSeason] ?? const <FiraMediaItem>[])
         : const <FiraMediaItem>[];
+    final downloadSeasonCallback =
+        isSeries && activeSeason != null && activeSeasonEpisodes.isNotEmpty
+        ? () => _downloadEntireSeason(activeSeason, activeSeasonEpisodes)
+        : null;
 
-    SliverToBoxAdapter section(Widget child, {double bottom = FiraSpacing.sm}) =>
-        SliverToBoxAdapter(
-          child: Padding(
-            padding: EdgeInsets.fromLTRB(gutter, FiraSpacing.xl, gutter, bottom),
-            child: child,
-          ),
+    final heroConfig = MediaDetailHeroConfig(
+      detail: detail,
+      primaryPlayItem: primaryPlayItem,
+      isFavorite: isFavorite,
+      isWatched: isWatched,
+      isSeries: isSeries,
+      resolvingPlayback: _resolvingPlayback,
+      canRevealFile: canRevealFiles,
+      onBack: () => Navigator.of(context).maybePop(),
+      onToggleFavorite: () => _toggleFavorite(summary, isFavorite),
+      onToggleWatched: () => _toggleWatched(summary, isWatched),
+      onPlayPrimary: () => _playItem(
+        primaryPlayItem,
+        orderedEpisodes: episodes,
+        selectedVersion: activeVersion,
+        initialAudioIndex: hasAudioStreams ? _selectedAudioIndex : null,
+        initialSubtitleIndex: hasSubStreams ? _selectedSubtitleIndex : null,
+      ),
+      onStartOver: () => _playItem(
+        primaryPlayItem,
+        orderedEpisodes: episodes,
+        selectedVersion: activeVersion,
+        startFromBeginning: true,
+        initialAudioIndex: hasAudioStreams ? _selectedAudioIndex : null,
+        initialSubtitleIndex: hasSubStreams ? _selectedSubtitleIndex : null,
+      ),
+      onAddToCollection: () =>
+          showCollectionPickerSheet(context, itemId: summary.id),
+      onOfflineDownload: () async {
+        try {
+          await ref.read(firaCoreProvider).offlineEnqueue(primaryPlayItem.id);
+          ref.read(libraryRefreshTickProvider.notifier).bump();
+          _showSnack(l10n.offlineDownloading);
+        } catch (e) {
+          _showSnack(
+            isWifiOnlyMeteredError(e) ? l10n.mediaDetailMeteredBlocked : '$e',
+          );
+        }
+      },
+      onDownloadSeason: downloadSeasonCallback,
+      downloadingSeason: _downloadingSeason,
+      onCast: () => showCastDeviceSheet(
+        context,
+        itemId: primaryPlayItem.id,
+        positionMs: primaryPlayItem.positionMs,
+      ),
+      onOpenExternalPlayer: () => _openInExternalPlayer(primaryPlayItem),
+      onRevealFile: () async {
+        final target = await ref
+            .read(firaCoreProvider)
+            .resolvePlayback(primaryPlayItem.id);
+        if (target != null && !target.viaProxy) {
+          await revealFile(target.uri);
+        }
+      },
+      onEnrichTap: widget.onEnrichTap,
+      onFixMatch: () => _openFixMatch(summary),
+      onEditMetadata: summary.id > 0 ? () => _openEditMetadata(summary) : null,
+      onShowMediaInfo: () => showMediaInfoSheet(
+        context,
+        detail: detail,
+        primaryPlayItem: primaryPlayItem,
+        versions: versions,
+        selectedVersionIndex: _selectedVersionIndex,
+      ),
+      onWriteNfo: () => _writeNfo(summary),
+      writingNfo: _writingNfo,
+      selectedAudioIndex: _selectedAudioIndex,
+      selectedSubtitleIndex: _selectedSubtitleIndex,
+      onSelectAudioIndex: (i) => setState(() {
+        _selectedAudioIndex = i;
+        _audioChipTouched = true;
+      }),
+      onSelectSubtitleIndex: (i) => setState(() {
+        _selectedSubtitleIndex = i;
+        _subChipTouched = true;
+      }),
+      versions: versions,
+      selectedVersionIndex: _selectedVersionIndex,
+      onPickVersion: versions.length > 1
+          ? () => _showVersionPickerSheet(versions)
+          : null,
+      heroTag: widget.heroTag,
+    );
+
+    void onPlayEpisode(FiraMediaItem ep, List<FiraMediaItem> list) => _playItem(
+      ep,
+      orderedEpisodes: list,
+      initialAudioIndex: _audioChipTouched ? _selectedAudioIndex : null,
+      initialSubtitleIndex: _subChipTouched ? _selectedSubtitleIndex : null,
+    );
+
+    void onEpisodeSecondaryTap(FiraMediaItem ep, Offset pos) =>
+        handleMediaCardSecondaryTap(
+          context: context,
+          ref: ref,
+          item: ep,
+          globalPosition: pos,
+          onPlay: () => _playItem(ep, orderedEpisodes: activeSeasonEpisodes),
+          onToggleWatched: () => _toggleEpisodeWatched(ep),
         );
 
+    void onEpisodeLongPress(FiraMediaItem ep) => handleMediaCardLongPress(
+      context: context,
+      ref: ref,
+      item: ep,
+      onPlay: () => _playItem(ep, orderedEpisodes: activeSeasonEpisodes),
+      onToggleWatched: () => _toggleEpisodeWatched(ep),
+    );
+
+    final markWatchedCb = activeSeason != null
+        ? () => _markSeasonWatchedState(
+            summary.id,
+            activeSeason,
+            activeSeasonEpisodes,
+            watched: true,
+          )
+        : null;
+    final markUnwatchedCb = activeSeason != null
+        ? () => _markSeasonWatchedState(
+            summary.id,
+            activeSeason,
+            activeSeasonEpisodes,
+            watched: false,
+          )
+        : null;
+    final preloadCb = summary.id > 0
+        ? () => _preloadNextUnwatched(summary, episodes)
+        : null;
+    void openSimilar(FiraMediaItem sim) => Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => MediaDetailPage(initialItem: sim),
+      ),
+    );
+
     return Scaffold(
-      body: CustomScrollView(
-        slivers: [
-          SliverToBoxAdapter(
-            child: MediaDetailHeroBanner(
-              detail: detail,
-              primaryPlayItem: primaryPlayItem,
-              isFavorite: isFavorite,
-              isWatched: isWatched,
-              isSeries: isSeries,
-              resolvingPlayback: _resolvingPlayback,
-              gutter: gutter,
-              canRevealFile: canRevealFiles,
-              onBack: () => Navigator.of(context).maybePop(),
-              onToggleFavorite: () => _toggleFavorite(summary, isFavorite),
-              onToggleWatched: () => _toggleWatched(summary, isWatched),
-              onPlayPrimary: () => _playItem(
-                primaryPlayItem,
-                orderedEpisodes: episodes,
-                selectedVersion: activeVersion,
-                initialAudioIndex: hasAudioStreams ? _selectedAudioIndex : null,
-                initialSubtitleIndex:
-                    hasSubStreams ? _selectedSubtitleIndex : null,
-              ),
-              onStartOver: () => _playItem(
-                primaryPlayItem,
-                orderedEpisodes: episodes,
-                selectedVersion: activeVersion,
-                startFromBeginning: true,
-                initialAudioIndex: hasAudioStreams ? _selectedAudioIndex : null,
-                initialSubtitleIndex:
-                    hasSubStreams ? _selectedSubtitleIndex : null,
-              ),
-              onAddToCollection: () =>
-                  showCollectionPickerSheet(context, itemId: summary.id),
-              onOfflineDownload: () async {
-                try {
-                  await ref
-                      .read(firaCoreProvider)
-                      .offlineEnqueue(primaryPlayItem.id);
-                  ref.read(libraryRefreshTickProvider.notifier).bump();
-                  _showSnack(l10n.offlineDownloading);
-                } catch (e) {
-                  _showSnack(
-                    isWifiOnlyMeteredError(e)
-                        ? l10n.mediaDetailMeteredBlocked
-                        : '$e',
-                  );
-                }
-              },
-              onDownloadSeason:
-                  isSeries &&
-                      activeSeason != null &&
-                      activeSeasonEpisodes.isNotEmpty
-                  ? () => _downloadEntireSeason(
-                      activeSeason,
-                      activeSeasonEpisodes,
-                    )
-                  : null,
-              downloadingSeason: _downloadingSeason,
-              onCast: () => showCastDeviceSheet(
-                context,
-                itemId: primaryPlayItem.id,
-                positionMs: primaryPlayItem.positionMs,
-              ),
-              onOpenExternalPlayer: () =>
-                  _openInExternalPlayer(primaryPlayItem),
-              onRevealFile: () async {
-                final target = await ref
-                    .read(firaCoreProvider)
-                    .resolvePlayback(primaryPlayItem.id);
-                if (target != null && !target.viaProxy) {
-                  await revealFile(target.uri);
-                }
-              },
-              onEnrichTap: widget.onEnrichTap,
-              onFixMatch: () => _openFixMatch(summary),
-              onEditMetadata: summary.id > 0
-                  ? () => _openEditMetadata(summary)
-                  : null,
-              onShowMediaInfo: () => showMediaInfoSheet(
-                context,
-                detail: detail,
-                primaryPlayItem: primaryPlayItem,
-                versions: versions,
-                selectedVersionIndex: _selectedVersionIndex,
-              ),
-              onWriteNfo: () => _writeNfo(summary),
-              writingNfo: _writingNfo,
-              selectedAudioIndex: _selectedAudioIndex,
-              selectedSubtitleIndex: _selectedSubtitleIndex,
-              onSelectAudioIndex: (i) => setState(() {
-                _selectedAudioIndex = i;
-                _audioChipTouched = true;
-              }),
-              onSelectSubtitleIndex: (i) => setState(() {
-                _selectedSubtitleIndex = i;
-                _subChipTouched = true;
-              }),
-              versions: versions,
-              selectedVersionIndex: _selectedVersionIndex,
-              onPickVersion: versions.length > 1
-                  ? () => _showVersionPickerSheet(versions)
-                  : null,
-              heroTag: widget.heroTag,
-            ),
-          ),
-          if (summary.overview != null && summary.overview!.trim().isNotEmpty)
-            section(
-              MediaDetailOverviewSection(
-                overview: summary.overview!.trim(),
-                expanded: _overviewExpanded,
-                onToggle: () =>
-                    setState(() => _overviewExpanded = !_overviewExpanded),
-              ),
-            ),
-          if (credits.isNotEmpty)
-            section(
-              MediaDetailCastSection(
-                credits: credits,
-                onPersonTap: (person) =>
-                    _openPersonDetail(context, person, summary),
-              ),
-            ),
-          if (isSeries)
-            section(
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  if (activeSeason != null && activeSeasonEpisodes.isNotEmpty)
-                    Padding(
-                      padding: const EdgeInsets.only(bottom: FiraSpacing.sm),
-                      child: OutlinedButton.icon(
-                        key: const Key('download_entire_season_btn'),
-                        onPressed: _downloadingSeason
-                            ? null
-                            : () => _downloadEntireSeason(
-                                activeSeason,
-                                activeSeasonEpisodes,
-                              ),
-                        icon: _downloadingSeason
-                            ? const SizedBox.square(
-                                dimension: 15,
-                                child: CircularProgressIndicator(strokeWidth: 2),
-                              )
-                            : const Icon(Icons.downloading_rounded, size: 17),
-                        label: Text(l10n.mediaActionDownloadSeason),
-                      ),
-                    ),
-                  MediaDetailEpisodesSection(
-                    seasonKeys: seasonKeys,
-                    groupedSeasons: groupedSeasons,
-                    activeSeason: activeSeason,
-                    seriesBackdropPath:
-                        summary.backdropPath ?? summary.posterPath,
-                    onSelectSeason: (s) => setState(() => _selectedSeason = s),
-                    onPlayEpisode: (ep, list) => _playItem(
-                      ep,
-                      orderedEpisodes: list,
-                      initialAudioIndex:
-                          _audioChipTouched ? _selectedAudioIndex : null,
-                      initialSubtitleIndex:
-                          _subChipTouched ? _selectedSubtitleIndex : null,
-                    ),
-                    onToggleEpisodeWatched: _toggleEpisodeWatched,
-                    onEpisodeSecondaryTapUp: (ep, pos) =>
-                        handleMediaCardSecondaryTap(
-                          context: context,
-                          ref: ref,
-                          item: ep,
-                          globalPosition: pos,
-                          onPlay: () => _playItem(
-                            ep,
-                            orderedEpisodes: activeSeasonEpisodes,
-                          ),
-                          onToggleWatched: () => _toggleEpisodeWatched(ep),
-                        ),
-                    onEpisodeLongPress: (ep) => handleMediaCardLongPress(
-                      context: context,
-                      ref: ref,
-                      item: ep,
-                      onPlay: () => _playItem(
-                        ep,
-                        orderedEpisodes: activeSeasonEpisodes,
-                      ),
-                      onToggleWatched: () => _toggleEpisodeWatched(ep),
-                    ),
-                    onMarkSeasonWatched: activeSeason != null
-                        ? () => _markSeasonWatchedState(
-                            summary.id,
-                            activeSeason,
-                            activeSeasonEpisodes,
-                            watched: true,
-                          )
-                        : null,
-                    onMarkSeasonUnwatched: activeSeason != null
-                        ? () => _markSeasonWatchedState(
-                            summary.id,
-                            activeSeason,
-                            activeSeasonEpisodes,
-                            watched: false,
-                          )
-                        : null,
-                    onPreloadNextUnwatched: summary.id > 0
-                        ? () => _preloadNextUnwatched(summary, episodes)
-                        : null,
-                    preloadingEpisodes: _preloadingEpisodes,
-                  ),
-                ],
-              ),
-            ),
-          if (similarItems.isNotEmpty)
-            section(
-              MediaDetailSimilarSection(
-                items: similarItems,
-                onTapItem: (sim) => Navigator.of(context).push(
-                  MaterialPageRoute<void>(
-                    builder: (_) => MediaDetailPage(initialItem: sim),
-                  ),
-                ),
-              ),
-            ),
-          if (detail.streams.isNotEmpty ||
-              detail.container.isNotEmpty ||
-              detail.fileSize > 0)
-            section(
-              MediaDetailStreamsSection(detail: detail),
-              bottom: FiraSpacing.xxxl,
-            )
-          else
-            const SliverToBoxAdapter(
-              child: SizedBox(height: FiraSpacing.xxxl),
-            ),
-        ],
+      body: MediaDetailAdaptiveBody(
+        heroConfig: heroConfig,
+        sections: MediaDetailSectionsConfig(
+          overviewExpanded: _overviewExpanded,
+          onToggleOverview: () =>
+              setState(() => _overviewExpanded = !_overviewExpanded),
+          credits: credits,
+          onPersonTap: (person) => _openPersonDetail(context, person, summary),
+          seasonKeys: seasonKeys,
+          groupedSeasons: groupedSeasons,
+          activeSeason: activeSeason,
+          activeSeasonEpisodes: activeSeasonEpisodes,
+          onSelectSeason: (s) => setState(() => _selectedSeason = s),
+          onPlayEpisode: onPlayEpisode,
+          onToggleEpisodeWatched: _toggleEpisodeWatched,
+          onEpisodeSecondaryTapUp: onEpisodeSecondaryTap,
+          onEpisodeLongPress: onEpisodeLongPress,
+          onDownloadSeason: downloadSeasonCallback,
+          onMarkSeasonWatched: markWatchedCb,
+          onMarkSeasonUnwatched: markUnwatchedCb,
+          onPreloadNextUnwatched: preloadCb,
+          preloadingEpisodes: _preloadingEpisodes,
+          similarItems: similarItems,
+          onTapSimilarItem: openSimilar,
+        ),
       ),
     );
   }

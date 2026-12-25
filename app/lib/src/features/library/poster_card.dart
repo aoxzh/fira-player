@@ -88,6 +88,12 @@ class _PosterCardState extends State<PosterCard> {
       artwork = Hero(tag: widget.heroTag!, child: artwork);
     }
 
+    final badgeInset = FiraSpacing.xs + 2;
+    final concentricBadgeRadius = FiraRadius.concentricBorderRadius(
+      FiraRadius.posterGrid,
+      badgeInset,
+    );
+
     Widget posterFrame = ClipRRect(
       borderRadius: BorderRadius.circular(FiraRadius.posterGrid),
       child: Stack(
@@ -96,19 +102,16 @@ class _PosterCardState extends State<PosterCard> {
           artwork,
           if (item.isWatched)
             Positioned(
-              top: FiraSpacing.sm,
-              left: FiraSpacing.sm,
-              child: Container(
+              top: badgeInset,
+              left: badgeInset,
+              child: FiraGlassSurface(
                 key: Key('poster_watched_badge_${item.id}'),
-                padding: const EdgeInsets.all(3),
-                decoration: BoxDecoration(
-                  color: FiraPalette.oledBackground.withValues(alpha: 0.78),
-                  shape: BoxShape.circle,
-                  border: Border.all(
-                    color: FiraPalette.darkFlameGold.withValues(alpha: 0.65),
-                    width: 0.9,
-                  ),
-                ),
+                tier: FiraGlassTier.pill,
+                enableDesktopBlur: false,
+                tintColor: FiraPalette.oledBackground,
+                opacity: 0.80,
+                borderRadius: concentricBadgeRadius,
+                padding: const EdgeInsets.all(3.5),
                 child: const Icon(
                   Icons.check_rounded,
                   size: 13,
@@ -118,21 +121,18 @@ class _PosterCardState extends State<PosterCard> {
             )
           else if (isEpisodic && effectiveUnwatchedCount > 0)
             Positioned(
-              top: FiraSpacing.sm,
-              left: FiraSpacing.sm,
-              child: Container(
+              top: badgeInset,
+              left: badgeInset,
+              child: FiraGlassSurface(
                 key: Key('poster_unwatched_pill_${item.id}'),
+                tier: FiraGlassTier.pill,
+                enableDesktopBlur: false,
+                tintColor: FiraPalette.oledBackground,
+                opacity: 0.82,
+                borderRadius: concentricBadgeRadius,
                 padding: const EdgeInsets.symmetric(
                   horizontal: FiraSpacing.xs + 3,
-                  vertical: 2,
-                ),
-                decoration: BoxDecoration(
-                  color: FiraPalette.oledBackground.withValues(alpha: 0.80),
-                  borderRadius: BorderRadius.circular(FiraRadius.pill),
-                  border: Border.all(
-                    color: colors.accent.withValues(alpha: 0.55),
-                    width: 0.85,
-                  ),
+                  vertical: 2.5,
                 ),
                 child: Text(
                   '$effectiveUnwatchedCount',
@@ -147,13 +147,21 @@ class _PosterCardState extends State<PosterCard> {
             ),
           if (cornerBadge != null)
             Positioned(
-              top: FiraSpacing.sm,
-              right: FiraSpacing.sm,
-              child: TechBadge(
-                label: cornerBadge,
-                tone: item.hdrBadge != null
-                    ? TechBadgeTone.gold
-                    : TechBadgeTone.neutral,
+              top: badgeInset,
+              right: badgeInset,
+              child: FiraGlassSurface(
+                tier: FiraGlassTier.pill,
+                enableDesktopBlur: false,
+                tintColor: FiraPalette.oledBackground,
+                opacity: 0.76,
+                borderRadius: concentricBadgeRadius,
+                padding: const EdgeInsets.all(1.5),
+                child: TechBadge(
+                  label: cornerBadge,
+                  tone: item.hdrBadge != null
+                      ? TechBadgeTone.gold
+                      : TechBadgeTone.neutral,
+                ),
               ),
             ),
           // 桌面悬停或键盘/TV 聚焦时平滑渐显播放徽标；移动端常规滚动保持零额外动画负担
@@ -162,14 +170,14 @@ class _PosterCardState extends State<PosterCard> {
               child: AnimatedOpacity(
                 opacity: highlighted ? 1.0 : 0.0,
                 duration: animDuration,
-                curve: Curves.easeOutCubic,
+                curve: FiraSprings.fastEffectsCurve,
                 child: ColoredBox(
                   color: FiraPalette.oledBackground.withValues(alpha: 0.30),
                   child: Center(
                     child: AnimatedScale(
                       scale: highlighted ? (_pressed ? 0.92 : 1.0) : 0.84,
                       duration: animDuration,
-                      curve: Curves.easeOutCubic,
+                      curve: FiraSprings.fastSpatialCurve,
                       child: Container(
                         width: 44,
                         height: 44,
@@ -201,7 +209,7 @@ class _PosterCardState extends State<PosterCard> {
           IgnorePointer(
             child: AnimatedContainer(
               duration: animDuration,
-              curve: Curves.easeOutCubic,
+              curve: FiraSprings.fastEffectsCurve,
               decoration: BoxDecoration(
                 borderRadius: BorderRadius.circular(FiraRadius.posterGrid),
                 border: Border.all(
@@ -237,10 +245,10 @@ class _PosterCardState extends State<PosterCard> {
       posterFrame = AnimatedScale(
         scale: disableAnimations ? 1.0 : targetScale,
         duration: animDuration,
-        curve: Curves.easeOutCubic,
+        curve: FiraSprings.fastSpatialCurve,
         child: AnimatedContainer(
           duration: animDuration,
-          curve: Curves.easeOutCubic,
+          curve: FiraSprings.fastEffectsCurve,
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(FiraRadius.posterGrid),
             boxShadow: highlighted
@@ -401,6 +409,12 @@ class _ContinueWatchingCardState extends State<ContinueWatchingCard> {
             ? 'S${item.seasonNo.toString().padLeft(2, '0')}E${item.episodeNo.toString().padLeft(2, '0')}'
             : null);
 
+    final stillBadgeInset = FiraSpacing.xs + 2;
+    final stillBadgeRadius = FiraRadius.concentricBorderRadius(
+      FiraRadius.stillCard,
+      stillBadgeInset,
+    );
+
     Widget stillFrame = ClipRRect(
       borderRadius: BorderRadius.circular(FiraRadius.stillCard),
       child: Stack(
@@ -421,9 +435,17 @@ class _ContinueWatchingCardState extends State<ContinueWatchingCard> {
           ),
           if (epTag != null)
             Positioned(
-              top: FiraSpacing.sm,
-              left: FiraSpacing.sm,
-              child: TechBadge(label: epTag),
+              top: stillBadgeInset,
+              left: stillBadgeInset,
+              child: FiraGlassSurface(
+                tier: FiraGlassTier.pill,
+                enableDesktopBlur: false,
+                tintColor: FiraPalette.oledBackground,
+                opacity: 0.76,
+                borderRadius: stillBadgeRadius,
+                padding: const EdgeInsets.all(1.5),
+                child: TechBadge(label: epTag),
+              ),
             ),
           Center(
             child: AnimatedScale(
@@ -431,10 +453,10 @@ class _ContinueWatchingCardState extends State<ContinueWatchingCard> {
                   ? 1.0
                   : (_pressed ? 0.92 : (highlighted ? 1.08 : 1.0)),
               duration: animDuration,
-              curve: Curves.easeOutCubic,
+              curve: FiraSprings.fastSpatialCurve,
               child: AnimatedContainer(
                 duration: animDuration,
-                curve: Curves.easeOutCubic,
+                curve: FiraSprings.fastEffectsCurve,
                 width: 44,
                 height: 44,
                 decoration: BoxDecoration(
@@ -460,7 +482,7 @@ class _ContinueWatchingCardState extends State<ContinueWatchingCard> {
           IgnorePointer(
             child: AnimatedContainer(
               duration: animDuration,
-              curve: Curves.easeOutCubic,
+              curve: FiraSprings.fastEffectsCurve,
               decoration: BoxDecoration(
                 borderRadius: BorderRadius.circular(FiraRadius.stillCard),
                 border: Border.all(
@@ -494,10 +516,10 @@ class _ContinueWatchingCardState extends State<ContinueWatchingCard> {
       stillFrame = AnimatedScale(
         scale: disableAnimations ? 1.0 : targetScale,
         duration: animDuration,
-        curve: Curves.easeOutCubic,
+        curve: FiraSprings.fastSpatialCurve,
         child: AnimatedContainer(
           duration: animDuration,
-          curve: Curves.easeOutCubic,
+          curve: FiraSprings.fastEffectsCurve,
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(FiraRadius.stillCard),
             boxShadow: highlighted
