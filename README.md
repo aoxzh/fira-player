@@ -6,7 +6,7 @@
 
 **Open-Source, Cross-Platform Local & NAS Cinema Player — Zero Server Required**
 
-[![Release](https://img.shields.io/badge/Release-v0.2.1-FF6B1A.svg)](https://github.com/aoxzh/fira-player/releases)
+[![Release](https://img.shields.io/badge/Release-v0.2.2-FF6B1A.svg)](https://github.com/aoxzh/fira-player/releases)
 [![CI](https://img.shields.io/github/actions/workflow/status/aoxzh/fira-player/ci.yml?branch=main&label=CI&color=5CE1FF)](https://github.com/aoxzh/fira-player/actions/workflows/ci.yml)
 [![License: MPL-2.0](https://img.shields.io/badge/License-MPL--2.0-FFB838.svg)](LICENSE)
 [![Core: Rust](https://img.shields.io/badge/Core-Rust-FF6B1A.svg)](core/)
@@ -34,7 +34,7 @@ Connect straight to **local folders, SMB 2/3, OpenList / Alist native REST API v
 <td width="50%" valign="top">
 
 ### LGPL `libmpv` 4K HDR / DV, Blu-ray Disc Menu & Anime4K
-Dynamically linked **LGPL `libmpv`** fed through an in-process **`127.0.0.1`-only one-time-token Rust Range proxy** (zero NAS credentials ever leave the core). Hardware decoding, **4K HDR / Dolby Vision** tone-mapping (`libplacebo`), **Kodi-grade Blu-ray BDMV Disc Menus** (HDMV / BD-J + interactive Titles/Chapters/Extras/PGS menu & native `bd://` `discnav` remote), full **`libass`** subtitles, and real-time **Anime4K** shaders.
+Dynamically linked **LGPL `libmpv`** fed through an in-process **`127.0.0.1`-only one-time-token Rust Range proxy** (zero NAS credentials ever leave the core). Hardware decoding, **4K HDR / Dolby Vision** tone-mapping (`libplacebo`), **Kodi-grade Blu-ray BDMV Disc Menus** (HDMV / BD-J with built-in minimal **JRE 21** runtime + interactive Titles/Chapters/Extras/PGS menu & native `bd://` `discnav` remote), full **`libass`** subtitles, and real-time **Anime4K** shaders.
 
 </td>
 </tr>
@@ -115,17 +115,17 @@ Full **English, 简体中文, 繁體中文, and 日本語** localization crafted
 
 <a id="installation"></a>
 
-## Installation (v0.2.1)
+## Installation (v0.2.2)
 
 All release binaries and installers are built automatically by GitHub Actions and published with a verifiable [`SHA256SUMS.txt`](https://github.com/aoxzh/fira-player/releases).
 
 | Platform | Status | Download / Package |
 |---|---|---|
-| **Windows** (10/11 x64) | **v0.2.1** | [`fira-player-0.2.1-windows-x64-setup.exe`](https://github.com/aoxzh/fira-player/releases) *(Per-User Installer)* · [`fira-player-0.2.1-windows-x64.zip`](https://github.com/aoxzh/fira-player/releases) *(Portable ZIP)* |
-| **Android** (8.0+, arm64 · Phone / Tablet / TV) | **v0.2.1** | [`fira-player-0.2.1-android-arm64.apk`](https://github.com/aoxzh/fira-player/releases) *(Signed APK with in-app SHA-256 auto-updater; zero Google Play Services)* |
-| **Linux** (x86_64) | **v0.2.1** | [`fira-player-0.2.1-linux-x64.AppImage`](https://github.com/aoxzh/fira-player/releases) *(AppImage)* · [`fira-player-0.2.1-linux-x64.tar.gz`](https://github.com/aoxzh/fira-player/releases) *(Portable Tarball)* |
-| **macOS** (Apple Silicon) | **v0.2.1** | [`fira-player-0.2.1-macos-arm64.dmg`](https://github.com/aoxzh/fira-player/releases) *(DMG Installer)* · [`fira-player-0.2.1-macos-arm64.tar.gz`](https://github.com/aoxzh/fira-player/releases) *(Archive)* |
-| **`fira-node`** (Optional Headless NAS Hub) | **v0.2.1** | [Linux / Windows / macOS binaries](https://github.com/aoxzh/fira-player/releases) · `ghcr.io/aoxzh/fira-node:latest` (`amd64` / `arm64`) |
+| **Windows** (10/11 x64) | **v0.2.2** | [`fira-player-0.2.2-windows-x64-setup.exe`](https://github.com/aoxzh/fira-player/releases) *(Per-User Installer)* · [`fira-player-0.2.2-windows-x64.zip`](https://github.com/aoxzh/fira-player/releases) *(Portable ZIP)* |
+| **Android** (8.0+, arm64 · Phone / Tablet / TV) | **v0.2.2** | [`fira-player-0.2.2-android-arm64.apk`](https://github.com/aoxzh/fira-player/releases) *(Signed APK with in-app SHA-256 auto-updater; zero Google Play Services)* |
+| **Linux** (x86_64) | **v0.2.2** | [`fira-player-0.2.2-linux-x64.AppImage`](https://github.com/aoxzh/fira-player/releases) *(AppImage)* · [`fira-player-0.2.2-linux-x64.tar.gz`](https://github.com/aoxzh/fira-player/releases) *(Portable Tarball)* |
+| **macOS** (Apple Silicon) | **v0.2.2** | [`fira-player-0.2.2-macos-arm64.dmg`](https://github.com/aoxzh/fira-player/releases) *(DMG Installer)* · [`fira-player-0.2.2-macos-arm64.tar.gz`](https://github.com/aoxzh/fira-player/releases) *(Archive)* |
+| **`fira-node`** (Optional Headless NAS Hub) | **v0.2.2** | [Linux / Windows / macOS binaries](https://github.com/aoxzh/fira-player/releases) · `ghcr.io/aoxzh/fira-node:latest` (`amd64` / `arm64`) |
 
 ### Optional: Deploy `fira-node` on Your NAS (Docker 1-Liner)
 
@@ -149,7 +149,7 @@ See the full **[`fira-node` Docker Deployment Guide](docker/README.md)** and **[
 | **Media Servers & Scrobble** | Jellyfin & Emby (`PlaybackInfo` + `MediaSegments`), Plex (progress writeback), **Trakt.tv (OAuth2 Device Code) / Bangumi.tv / Simkl** watch-progress scrobbling (OS keychain) |
 | **Playback & Pro Controls** | Dynamically linked LGPL `libmpv` + `127.0.0.1` one-time-token Rust Range proxy, hardware acceleration, Anime4K shaders, A-B loop, rotation & mirror flip, software audio boost & Night DRC, chapter seekbar ticks, BIF / WebVTT trickplay, Intro/Outro auto-skip & season propagation, desktop always-on-top mini window, external player launcher (`mpv`, `IINA`, `PotPlayer`, `VLC`, `MX Player`) |
 | **Subtitles, AI & Danmaku** | Full `libass` ASS/SSA, SRT, WebVTT, PGS/SUP; OpenSubtitles hash search (64 KiB head+tail); lossless **AI bilingual subtitle translation** (SRT/VTT/ASS via OpenAI / DeepSeek / Ollama / HY-MT with playback-priority scheduling & SQLite cache); Bilibili XML/JSON & Dandanplay danmaku (16 MiB VFS range MD5) |
-| **Library, Sync & Offline** | Kodi/Jellyfin/TMM NFO parse & atomic writeback, TMDB & Bangumi scraping, cast & crew filmography (`PersonDetailPage`), multi-version smart picker, HLC + LWW serverless sync (`.fira/sync/` & `fira-node`), `.part` Range resumable offline downloads with sidecar subtitles |
+| **Library, Sync & Offline** | Kodi/Jellyfin/TMM NFO parse & atomic writeback, TMDB & Bangumi scraping, **Library Health Report** (optical disc / unmatched / missing metadata diagnostics), cast & crew filmography (`PersonDetailPage`), network-aware multi-version smart picker, HLC + LWW serverless sync (`.fira/sync/` & `fira-node`), `.part` Range resumable offline downloads with sidecar subtitles |
 | **Plugins, i18n & Privacy** | Zero-source Kazumi JSON/XPath anime rules + Fira Plugin API 1.0 (QuickJS + `wasmi` WASM + Ed25519 verification + domain allowlist); **4 languages** (English, 简体中文, 繁體中文, 日本語); **10-Foot TV Mode**; 100% local SQLite + OS keystore; zero accounts, zero telemetry, zero ads |
 
 ---

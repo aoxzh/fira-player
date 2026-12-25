@@ -6,7 +6,7 @@
 
 **开源跨平台本地 / NAS 全能影音播放器与个人海报墙 · 无需部署服务端，开箱即看**
 
-[![最新版本](https://img.shields.io/badge/Release-v0.2.1-FF6B1A.svg)](https://github.com/aoxzh/fira-player/releases)
+[![最新版本](https://img.shields.io/badge/Release-v0.2.2-FF6B1A.svg)](https://github.com/aoxzh/fira-player/releases)
 [![CI 状态](https://img.shields.io/github/actions/workflow/status/aoxzh/fira-player/ci.yml?branch=main&label=CI&color=5CE1FF)](https://github.com/aoxzh/fira-player/actions/workflows/ci.yml)
 [![开源协议: MPL-2.0](https://img.shields.io/badge/License-MPL--2.0-FFB838.svg)](LICENSE)
 [![核心: Rust](https://img.shields.io/badge/Core-Rust-FF6B1A.svg)](core/)
@@ -34,7 +34,7 @@
 <td width="50%" valign="top">
 
 ### LGPL `libmpv` 4K HDR / 杜比视界、蓝光原盘菜单与 Anime4K
-严格遵循 LGPL 动态链接 **`libmpv`**，通过仅监听 **`127.0.0.1` 的一次性 Token Rust 回环 Range 代理**预读串流，零 NAS 凭据泄露。全面支持硬件解码、**4K HDR / Dolby Vision** 色调映射（`libplacebo`）、**Kodi 级蓝光 BDMV 原盘菜单**（HDMV / BD-J + 交互式正片/章节/花絮/PGS 选单与原生 `bd://` `discnav` 遥控）、完整 **`libass`** 特效字幕与实时 **Anime4K** 超分。
+严格遵循 LGPL 动态链接 **`libmpv`**，通过仅监听 **`127.0.0.1` 的一次性 Token Rust 回环 Range 代理**预读串流，零 NAS 凭据泄露。全面支持硬件解码、**4K HDR / Dolby Vision** 色调映射（`libplacebo`）、**Kodi 级蓝光 BDMV 原盘菜单**（HDMV / BD-J，内置精简 **JRE 21** 运行时 + 交互式正片/章节/花絮/PGS 选单与原生 `bd://` `discnav` 遥控）、完整 **`libass`** 特效字幕与实时 **Anime4K** 超分。
 
 </td>
 </tr>
@@ -115,17 +115,17 @@
 
 <a id="安装与下载"></a>
 
-## 安装与下载（v0.2.1）
+## 安装与下载（v0.2.2）
 
 所有安装包与便携包均由 GitHub Actions 自动构建，并附带可供校验的 [`SHA256SUMS.txt`](https://github.com/aoxzh/fira-player/releases)。
 
 | 平台 | 当前版本 | 下载包与说明 |
 |---|---|---|
-| **Windows**（10/11 x64） | **v0.2.1** | [`fira-player-0.2.1-windows-x64-setup.exe`](https://github.com/aoxzh/fira-player/releases) *（免管理员安装器）* · [`fira-player-0.2.1-windows-x64.zip`](https://github.com/aoxzh/fira-player/releases) *（绿色便携 ZIP）* |
-| **Android**（8.0+ arm64 · 手机 / 平板 / 电视） | **v0.2.1** | [`fira-player-0.2.1-android-arm64.apk`](https://github.com/aoxzh/fira-player/releases) *（正式签名 APK，内置 SHA-256 校验自动更新；无需 Google 服务）* |
-| **Linux**（x86_64） | **v0.2.1** | [`fira-player-0.2.1-linux-x64.AppImage`](https://github.com/aoxzh/fira-player/releases) *（AppImage 单文件）* · [`fira-player-0.2.1-linux-x64.tar.gz`](https://github.com/aoxzh/fira-player/releases) *（便携压缩包）* |
-| **macOS**（Apple Silicon） | **v0.2.1** | [`fira-player-0.2.1-macos-arm64.dmg`](https://github.com/aoxzh/fira-player/releases) *（DMG 安装镜像）* · [`fira-player-0.2.1-macos-arm64.tar.gz`](https://github.com/aoxzh/fira-player/releases) *（压缩归档）* |
-| **`fira-node`**（可选无头 NAS 节点） | **v0.2.1** | [Linux / Windows / macOS 单二进制](https://github.com/aoxzh/fira-player/releases) · `ghcr.io/aoxzh/fira-node:latest`（`amd64` / `arm64`） |
+| **Windows**（10/11 x64） | **v0.2.2** | [`fira-player-0.2.2-windows-x64-setup.exe`](https://github.com/aoxzh/fira-player/releases) *（免管理员安装器）* · [`fira-player-0.2.2-windows-x64.zip`](https://github.com/aoxzh/fira-player/releases) *（绿色便携 ZIP）* |
+| **Android**（8.0+ arm64 · 手机 / 平板 / 电视） | **v0.2.2** | [`fira-player-0.2.2-android-arm64.apk`](https://github.com/aoxzh/fira-player/releases) *（正式签名 APK，内置 SHA-256 校验自动更新；无需 Google 服务）* |
+| **Linux**（x86_64） | **v0.2.2** | [`fira-player-0.2.2-linux-x64.AppImage`](https://github.com/aoxzh/fira-player/releases) *（AppImage 单文件）* · [`fira-player-0.2.2-linux-x64.tar.gz`](https://github.com/aoxzh/fira-player/releases) *（便携压缩包）* |
+| **macOS**（Apple Silicon） | **v0.2.2** | [`fira-player-0.2.2-macos-arm64.dmg`](https://github.com/aoxzh/fira-player/releases) *（DMG 安装镜像）* · [`fira-player-0.2.2-macos-arm64.tar.gz`](https://github.com/aoxzh/fira-player/releases) *（压缩归档）* |
+| **`fira-node`**（可选无头 NAS 节点） | **v0.2.2** | [Linux / Windows / macOS 单二进制](https://github.com/aoxzh/fira-player/releases) · `ghcr.io/aoxzh/fira-node:latest`（`amd64` / `arm64`） |
 
 ### 可选：在 NAS 上一行部署 `fira-node`（Docker）
 
@@ -149,7 +149,7 @@ docker compose -f docker/docker-compose.yml up -d
 | **媒体服务器与进度同步** | Jellyfin / Emby（`PlaybackInfo` + `MediaSegments`）、Plex（完播回写）、**Trakt.tv（OAuth2 设备码）/ Bangumi.tv / Simkl** 观影记录同步（系统钥匙串加密） |
 | **播放内核与专业播控** | LGPL 动态链接 `libmpv` + `127.0.0.1` 一次性 Token Rust 回环 Range 代理、硬件解码、Anime4K 超分、A-B 循环、画面旋转/翻转、软件音频增益与夜间 DRC、章节刻度条、BIF / WebVTT Trickplay、片头片尾自动跳过与整季传播、桌面置顶迷你小窗、外部播放器启动器（`mpv` / `IINA` / `PotPlayer` / `VLC` / `MX Player`） |
 | **字幕、AI 翻译与弹幕** | 完整 `libass` ASS/SSA、SRT、WebVTT、PGS/SUP；OpenSubtitles 头尾 64 KiB 哈希搜刮；无损保留特效标签的 **AI 双语字幕翻译**（OpenAI / DeepSeek / Ollama / HY-MT，播放焦点优先调度 + SQLite 缓存）；B 站 XML/JSON 与弹弹 play 弹幕（16 MiB VFS 分段 MD5） |
-| **海报墙、同步与离线** | Kodi/Jellyfin/TMM NFO 解析与原子回写、TMDB / Bangumi 刮削、演职员作品墙（`PersonDetailPage`）、多版本智能选择、HLC + LWW 无服务器同步（`.fira/sync/` 与 `fira-node`）、`.part` Range 真断点续传离线下载与外挂字幕打包 |
+| **海报墙、同步与离线** | Kodi/Jellyfin/TMM NFO 解析与原子回写、TMDB / Bangumi 刮削、**媒体库体检报告**（光盘镜像/未匹配/缺元数据诊断）、演职员作品墙（`PersonDetailPage`）、网络感知多版本智能选择、HLC + LWW 无服务器同步（`.fira/sync/` 与 `fira-node`）、`.part` Range 真断点续传离线下载与外挂字幕打包 |
 | **插件、多语与隐私** | 零内置片源 Kazumi JSON/XPath 规则引擎 + Fira Plugin API 1.0（QuickJS + `wasmi` WASM + Ed25519 验签 + 域名白名单）；**四语界面**（简体中文 / 繁體中文 / English / 日本語）；**10-Foot TV 模式**；100% 本地 SQLite 与系统钥匙串加密；零账号、零遥测、零广告 |
 
 ---
