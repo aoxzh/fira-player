@@ -1,7 +1,7 @@
 name: fira_player
 description: "Fira Player (焰狮影院) — Cross-platform local & NAS video player and personal poster wall."
 publish_to: 'none'
-version: 0.2.6+15
+version: 0.3.0+16
 
 environment:
   sdk: ^3.14.0

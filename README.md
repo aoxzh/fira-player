@@ -6,7 +6,7 @@
 
 **Open-Source, Cross-Platform Local & NAS Cinema Player — Zero Server Required**
 
-[![Release](https://img.shields.io/badge/Release-v0.2.6-FF6B1A.svg)](https://github.com/aoxzh/fira-player/releases)
+[![Release](https://img.shields.io/badge/Release-v0.3.0-FF6B1A.svg)](https://github.com/aoxzh/fira-player/releases)
 [![CI](https://img.shields.io/github/actions/workflow/status/aoxzh/fira-player/ci.yml?branch=main&label=CI&color=5CE1FF)](https://github.com/aoxzh/fira-player/actions/workflows/ci.yml)
 [![License: MPL-2.0](https://img.shields.io/badge/License-MPL--2.0-FFB838.svg)](LICENSE)
 [![Core: Rust](https://img.shields.io/badge/Core-Rust-FF6B1A.svg)](core/)
@@ -27,8 +27,8 @@
 <tr>
 <td width="50%" valign="top">
 
-### Zero-Server NAS, Speed Test, `.strm` & Customizable Poster Wall
-Connect straight to **local folders, SMB 2/3, OpenList / Alist native REST API v3, WebDAV, NFSv3, SFTP, `.strm` shortcuts, and DLNA/UPnP `ContentDirectory:1`** with automatic **Home / Away** failover and a built-in **Network Share Speed Test**. Pure-Rust header/tail container probing (MKV/MP4/TS), Kodi/Jellyfin/TMM **NFO parsing & atomic writeback**, **TMDB / Bangumi** scraping, customizable **Home shelves**, and a rich **Library** (grid/list view, A-Z index, pagination, context menus) work with zero server software.
+### Zero-Server NAS, Streaming Scanner & TMM/fnOS Smart Recognition
+Connect straight to **local folders, SMB 2/3, OpenList / Alist native REST API v3, WebDAV, NFSv3, SFTP, `.strm` shortcuts, and DLNA/UPnP `ContentDirectory:1`** with a **Streaming Incremental NAS Scanner**, automatic **Home / Away** failover, and **Network Share Speed Test**. Includes **TinyMediaManager + fnOS-style Smart Recognition** (messy NAS/PT/Chinese filename parser, live multi-candidate **Fix Match**, **Match Workbench**, and Kodi/TMM `.nfo` + artwork bundle export) plus customizable **Home shelves** and **Library** views.
 
 </td>
 <td width="50%" valign="top">
@@ -41,28 +41,28 @@ Dynamically linked **LGPL `libmpv`** fed through an in-process **`127.0.0.1`-onl
 <tr>
 <td width="50%" valign="top">
 
-### Pro Player Suite, Video EQ, AI Bilingual Subtitles & Danmaku
-**A-B loop**, **Video EQ** (brightness/contrast/saturation/gamma/hue), **pinch-zoom**, rotation & mirror flip, audio gain & Night Mode (DRC), **chapter seekbar ticks**, **BIF / WebVTT trickplay** thumbnails, **Intro / Outro auto-skip**, desktop always-on-top mini window, and an **external player launcher** (`mpv`, `IINA`, `PotPlayer`, `VLC`, `MX Player`). Includes **unified subtitle styling & audio/subtitle language rules**, **OpenSubtitles** hash search, lossless **AI bilingual subtitle translation** (SRT/VTT/ASS via OpenAI / DeepSeek / Ollama / HY-MT), and **Bilibili / Dandanplay danmaku**.
+### Pro Player Suite, Background Audio, 24p AFR & Multi-Provider Subtitles
+**Android Background Audio + `MediaSession` + 24p Auto Frame Rate (AFR)** and **Windows SMTC**, alongside **A-B loop**, **Video EQ**, **pinch-zoom**, rotation & mirror flip, audio gain & Night DRC, **chapter seekbar ticks**, **BIF / WebVTT trickplay**, **Intro / Outro auto-skip**, desktop always-on-top mini window, and an **external player launcher**. Features **Multi-Provider Online Subtitles** (**SubtitleCat / Thunder CID hash / Shooter MD5 hash / optional OpenSubtitles**, `.zip`/`.gz` + CJK encoding), lossless **AI bilingual subtitle translation** (SRT/VTT/ASS via OpenAI / DeepSeek / Ollama / HY-MT), and **Bilibili / Dandanplay danmaku**.
 
 </td>
 <td width="50%" valign="top">
 
-### Zero-Source IPTV Live TV, Kazumi Rules & Sandboxed Plugins
-Built-in **IPTV Live TV hub** (Extended M3U/M3U8 + XMLTV EPG timelines & Now/Next bars), clean-room pure-Dart **Kazumi JSON/XPath online anime rule engine**, and **Fira Plugin API 1.0** (QuickJS + `wasmi` WASM + Ed25519 signing + domain allowlists + store-channel filtering). **Zero third-party IPTV channels, streaming sources, or copyrighted rules are bundled** — only a public-domain `archive.org` sample is included.
+### Pure Local & NAS Core + Default-OFF Official Modular Plugins
+Pure Local & NAS Cinema Core out of the box, with all 3 **Official Modular Plugins strictly OFF by default**: **Online Anime (Kazumi JSON rules)**, **IPTV Live TV (M3U/M3U8 + XMLTV EPG)**, and **Peach-Mitao / MHTI NSFW Online Metadata & Private Vault** (PIN-locked, auto-locking, discreet blur, mandatory 18+ legal disclaimer, and hidden on App Store builds), plus **Fira Plugin API 1.0** (QuickJS + `wasmi` WASM + Ed25519 signing). **Zero third-party streaming sources, IPTV channels, or adult media are ever bundled.**
 
 </td>
 </tr>
 <tr>
 <td width="50%" valign="top">
 
-### 2-Way Media Server / Trakt Sync, Auto HLC & Offline Downloads
-First-class **2-way Jellyfin / Emby** (`PlaybackInfo` + `MediaSegments`) and **Plex** sync alongside your NAS, plus **2-way Trakt.tv / Bangumi.tv / Simkl** watch-history sync (OS keychain encrypted). **Automatic HLC + LWW** cross-device sync over shared NAS folders (`.fira/sync/`) or the optional **`fira-node`** Docker hub, plus **pause/resume** `.part` **offline downloads**.
+### Jellyfin/Emby/Plex Zero-Index Direct Mode, HLC Sync & Offline Cache
+Browse massive **Jellyfin / Emby / Plex** libraries instantly with **Zero-Index Direct Mode** alongside full **2-way** watched/progress/segment sync and **Trakt.tv / Bangumi.tv / Simkl** scrobbling (OS keychain encrypted). **Automatic HLC + LWW** cross-device sync over shared NAS folders (`.fira/sync/`) or the optional **`fira-node`** Docker hub, plus **pause/resume** `.part` **offline downloads**.
 
 </td>
 <td width="50%" valign="top">
 
-### 4-Language Cinema UI, 10-Foot TV Mode & Phone-as-Remote
-Full **English, 简体中文, 繁體中文, and 日本語** localization crafted in the **Flame Cinema** design system. Responsive **Mobile / Tablet / Desktop** layouts plus a dedicated **10-Foot TV Mode** with D-Pad focus traversal (`TvNavRail`), **Fira Connect Phone-as-Remote** (dual-mode Touchpad & D-Pad), and a built-in **SHA-256 verified GitHub Release updater** with native Android APK installation.
+### Obsidian Cinema UI Kit, Liquid Glass, Foldable Tabletop & TV Mode
+Unified **Obsidian Cinema UI Kit** with **2026 Liquid Glass / Material 3 Expressive** polish across **English, 简体中文, 繁體中文, and 日本語**. Deep **Tablet & Foldable Optimization** with hinge-aware **Two-Pane** Detail/Settings/Sources and half-opened **Tabletop / Flex Mode** cinema playback, dedicated **10-Foot TV Mode**, **Fira Connect Phone-as-Remote**, and a **SHA-256 verified GitHub Release updater**.
 
 </td>
 </tr>
@@ -115,17 +115,17 @@ Full **English, 简体中文, 繁體中文, and 日本語** localization crafted
 
 <a id="installation"></a>
 
-## Installation (v0.2.6)
+## Installation (v0.3.0)
 
 All release binaries and installers are built automatically by GitHub Actions and published with a verifiable [`SHA256SUMS.txt`](https://github.com/aoxzh/fira-player/releases).
 
 | Platform | Status | Download / Package |
 |---|---|---|
-| **Windows** (10/11 x64) | **v0.2.6** | [`fira-player-0.2.6-windows-x64-setup.exe`](https://github.com/aoxzh/fira-player/releases) *(Per-User Installer)* · [`fira-player-0.2.6-windows-x64.zip`](https://github.com/aoxzh/fira-player/releases) *(Portable ZIP)* |
-| **Android** (8.0+, arm64 · Phone / Tablet / TV) | **v0.2.6** | [`fira-player-0.2.6-android-arm64.apk`](https://github.com/aoxzh/fira-player/releases) *(Signed APK with in-app SHA-256 auto-updater; zero Google Play Services)* |
-| **Linux** (x86_64) | **v0.2.6** | [`fira-player-0.2.6-linux-x64.AppImage`](https://github.com/aoxzh/fira-player/releases) *(AppImage)* · [`fira-player-0.2.6-linux-x64.tar.gz`](https://github.com/aoxzh/fira-player/releases) *(Portable Tarball)* |
-| **macOS** (Apple Silicon) | **v0.2.6** | [`fira-player-0.2.6-macos-arm64.dmg`](https://github.com/aoxzh/fira-player/releases) *(DMG Installer)* · [`fira-player-0.2.6-macos-arm64.tar.gz`](https://github.com/aoxzh/fira-player/releases) *(Archive)* |
-| **`fira-node`** (Optional Headless NAS Hub) | **v0.2.6** | [Linux / Windows / macOS binaries](https://github.com/aoxzh/fira-player/releases) · `ghcr.io/aoxzh/fira-node:latest` (`amd64` / `arm64`) |
+| **Windows** (10/11 x64) | **v0.3.0** | [`fira-player-0.3.0-windows-x64-setup.exe`](https://github.com/aoxzh/fira-player/releases) *(Per-User Installer)* · [`fira-player-0.3.0-windows-x64.zip`](https://github.com/aoxzh/fira-player/releases) *(Portable ZIP)* |
+| **Android** (8.0+, arm64 · Phone / Tablet / TV) | **v0.3.0** | [`fira-player-0.3.0-android-arm64.apk`](https://github.com/aoxzh/fira-player/releases) *(Signed APK with in-app SHA-256 auto-updater; zero Google Play Services)* |
+| **Linux** (x86_64) | **v0.3.0** | [`fira-player-0.3.0-linux-x64.AppImage`](https://github.com/aoxzh/fira-player/releases) *(AppImage)* · [`fira-player-0.3.0-linux-x64.tar.gz`](https://github.com/aoxzh/fira-player/releases) *(Portable Tarball)* |
+| **macOS** (Apple Silicon) | **v0.3.0** | [`fira-player-0.3.0-macos-arm64.dmg`](https://github.com/aoxzh/fira-player/releases) *(DMG Installer)* · [`fira-player-0.3.0-macos-arm64.tar.gz`](https://github.com/aoxzh/fira-player/releases) *(Archive)* |
+| **`fira-node`** (Optional Headless NAS Hub) | **v0.3.0** | [Linux / Windows / macOS binaries](https://github.com/aoxzh/fira-player/releases) · `ghcr.io/aoxzh/fira-node:latest` (`amd64` / `arm64`) |
 
 ### Optional: Deploy `fira-node` on Your NAS (Docker 1-Liner)
 
