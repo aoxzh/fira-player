@@ -1,6 +1,9 @@
-// Fira Player（焰狮影院）2026 Cinema 设计 Token（Obsidian / Apple TV / Infuse 风格）。
+// Fira Player（焰狮影院）2026 Liquid Glass + Material 3 Expressive 设计 Token。
 // 唯一来源：design/tokens.json；保留全部公开标识符向后兼容。
 
+import 'dart:math' as math;
+
+import 'package:flutter/physics.dart' show SpringDescription, SpringSimulation;
 import 'package:material_ui/material_ui.dart';
 
 /// 间距标尺（逻辑像素）。
@@ -17,6 +20,13 @@ abstract final class FiraSpacing {
   static const double pageGutterDesktop = 36;
 }
 
+/// 同心圆角计算辅助函数：`max(minRadius, outer - padding)`（Apple Liquid Glass 规范）。
+double concentricRadius(
+  double outer,
+  double padding, {
+  double minRadius = FiraRadius.concentricMin,
+}) => FiraRadius.concentric(outer, padding, minRadius: minRadius);
+
 /// 圆角标尺（逻辑像素）。
 abstract final class FiraRadius {
   static const double xs = 5;
@@ -31,6 +41,21 @@ abstract final class FiraRadius {
   static const double pill = 999;
   static const double button = 999;
   static const double panel = 24;
+  static const double concentricMin = 4;
+
+  /// 计算嵌套容器的同心圆角半径，确保内外视觉曲率一致。
+  static double concentric(
+    double outer,
+    double inset, {
+    double minRadius = concentricMin,
+  }) => math.max(minRadius, outer - inset);
+
+  /// 生成同心圆角 [BorderRadius]。
+  static BorderRadius concentricBorderRadius(
+    double outer,
+    double inset, {
+    double minRadius = concentricMin,
+  }) => BorderRadius.circular(concentric(outer, inset, minRadius: minRadius));
 }
 
 /// 固定组件尺寸（逻辑像素）。
@@ -39,10 +64,34 @@ abstract final class FiraSizes {
   static const double stillCardWidth = 304;
   static const double desktopSidebarWidth = 212;
   static const double desktopSidebarCompactWidth = 68;
+  static const double mediumRailWidth = 72;
+  static const double floatingNavHeight = 58;
+  static const double floatingNavCollapsedHeight = 46;
+  static const double floatingNavMargin = 12;
+  static const double sidebarInsetMargin = 10;
+  static const double adaptiveSideSheetWidth = 400;
   static const double playerDrawerWidth = 340;
   static const double touchTargetMin = 48;
   static const double buttonHeight = 42;
   static const double segmentedHeight = 36;
+}
+
+/// 2026 Liquid Glass 光学参数标尺（镜面顶缘、模糊半径、阴影与透明度）。
+abstract final class FiraGlassTokens {
+  static const double pillBlurSigma = 18.0;
+  static const double barBlurSigma = 20.0;
+  static const double panelBlurSigma = 22.0;
+
+  static const double darkOpacity = 0.86;
+  static const double oledOpacity = 0.90;
+  static const double lightOpacity = 0.88;
+
+  static const double darkRimTopAlpha = 0.22;
+  static const double darkRimBottomAlpha = 0.04;
+  static const double lightRimTopAlpha = 0.65;
+  static const double lightRimBottomAlpha = 0.14;
+
+  static const double floatingElevation = 16.0;
 }
 
 /// 动效时长标尺。
@@ -66,7 +115,95 @@ abstract final class FiraDurations {
   }
 }
 
-/// 2026 影院动效曲线标尺（Apple TV / Infuse 流体减速与轻弹触感）。
+/// 有限时长弹簧曲线适配器，供隐式动画组件复用 M3 Expressive 物理参数并保证收敛。
+class FiraSpringCurve extends Curve {
+  FiraSpringCurve(
+    this.spring, {
+    this.durationSeconds = 0.65,
+  }) : _simulation = SpringSimulation(spring, 0.0, 1.0, 0.0);
+
+  final SpringDescription spring;
+  final double durationSeconds;
+  final SpringSimulation _simulation;
+
+  @override
+  double transformInternal(double t) {
+    final raw = _simulation.x(t * durationSeconds);
+    if (t >= 0.94) {
+      final tail = (t - 0.94) / 0.06;
+      return raw + (1.0 - raw) * tail;
+    }
+    return raw;
+  }
+}
+
+/// Material 3 Expressive 弹簧物理方案：
+/// - Spatial 系列带克制回弹（`ζ < 1.0`），用于布局展开、胶囊形变、按压回弹；
+/// - Effects 系列临界阻尼（`ζ = 1.0`，零过冲），用于透明度与色彩过渡。
+abstract final class FiraSprings {
+  /// 快速空间弹簧：微交互、胶囊指示器、按压回弹。
+  static final SpringDescription fastSpatial =
+      SpringDescription.withDampingRatio(
+        mass: 1.0,
+        stiffness: 800,
+        ratio: 0.68,
+      );
+
+  /// 标准空间弹簧：悬浮导航栏形变、自适应侧边抽屉、双栏切换。
+  static final SpringDescription defaultSpatial =
+      SpringDescription.withDampingRatio(
+        mass: 1.0,
+        stiffness: 380,
+        ratio: 0.80,
+      );
+
+  /// 舒缓空间弹簧：影院 Hero 与页面级舞台过渡。
+  static final SpringDescription slowSpatial =
+      SpringDescription.withDampingRatio(
+        mass: 1.0,
+        stiffness: 200,
+        ratio: 0.86,
+      );
+
+  /// 快速效果弹簧（临界阻尼，零过冲）：图标着色与焦点淡入。
+  static final SpringDescription fastEffects =
+      SpringDescription.withDampingRatio(
+        mass: 1.0,
+        stiffness: 3800,
+        ratio: 1.0,
+      );
+
+  /// 标准效果弹簧（临界阻尼，零过冲）：遮罩与表面透明度过渡。
+  static final SpringDescription defaultEffects =
+      SpringDescription.withDampingRatio(
+        mass: 1.0,
+        stiffness: 1600,
+        ratio: 1.0,
+      );
+
+  static final Curve fastSpatialCurve = FiraSpringCurve(
+    fastSpatial,
+    durationSeconds: 0.50,
+  );
+  static final Curve defaultSpatialCurve = FiraSpringCurve(
+    defaultSpatial,
+    durationSeconds: 0.65,
+  );
+  static final Curve slowSpatialCurve = FiraSpringCurve(
+    slowSpatial,
+    durationSeconds: 0.85,
+  );
+  static final Curve fastEffectsCurve = FiraSpringCurve(
+    fastEffects,
+    durationSeconds: 0.22,
+  );
+  static final Curve defaultEffectsCurve = FiraSpringCurve(
+    defaultEffects,
+    durationSeconds: 0.32,
+  );
+}
+
+/// 2026 影院动效曲线标尺（保留历史常量并扩展 M3E 弹簧曲线别名）。
 abstract final class FiraCurves {
   /// 标准界面响应曲线：迅速起势、柔和落位。
   static const Curve standard = Curves.easeOutCubic;
@@ -82,6 +219,15 @@ abstract final class FiraCurves {
 
   /// 柔和退出曲线。
   static const Curve exit = Curves.easeInCubic;
+
+  /// M3E 快速空间弹簧曲线。
+  static Curve get spatialFast => FiraSprings.fastSpatialCurve;
+
+  /// M3E 标准空间弹簧曲线。
+  static Curve get spatial => FiraSprings.defaultSpatialCurve;
+
+  /// M3E 临界阻尼效果曲线（零过冲）。
+  static Curve get effects => FiraSprings.defaultEffectsCurve;
 }
 
 /// 2026 影院色板（92% 纯黑曜石灰度层次 + 苹果影院高对比纯白主 CTA + 克制焰橙点缀）。
@@ -101,6 +247,10 @@ abstract final class FiraPalette {
   static const Color lightCinemaCyan = Color(0xFF0E7490);
   static const Color lightDanger = Color(0xFFC41E3A);
   static const Color lightScrim = Color(0x66000000);
+  static const Color lightGlassSpecularTop = Color(0xA6FFFFFF);
+  static const Color lightGlassSpecularBottom = Color(0x24FFFFFF);
+  static const Color lightGlassSheen = Color(0x52FFFFFF);
+  static const Color lightGlassShadow = Color(0x1A141418);
 
   // Dark（2026 影院黑曜石：#07070A / #101015 / #181820）
   static const Color darkBackground = Color(0xFF07070A);
@@ -124,6 +274,10 @@ abstract final class FiraPalette {
   static const Color hairlineBorder = Color(0x12FFFFFF);
   static const Color glassSurface = Color(0x1AFFFFFF);
   static const Color glassSurfaceStrong = Color(0x26FFFFFF);
+  static const Color darkGlassSpecularTop = Color(0x38FFFFFF);
+  static const Color darkGlassSpecularBottom = Color(0x0AFFFFFF);
+  static const Color darkGlassSheen = Color(0x14FFFFFF);
+  static const Color darkGlassShadow = Color(0x66000000);
 
   // Pure Black OLED
   static const Color oledBackground = Color(0xFF000000);
@@ -152,6 +306,10 @@ class FiraColors extends ThemeExtension<FiraColors> {
     this.hairlineBorder = FiraPalette.hairlineBorder,
     this.glassSurface = FiraPalette.glassSurface,
     this.onSurface = FiraPalette.darkOnSurface,
+    this.glassSpecularTop = FiraPalette.darkGlassSpecularTop,
+    this.glassSpecularBottom = FiraPalette.darkGlassSpecularBottom,
+    this.glassSheen = FiraPalette.darkGlassSheen,
+    this.glassShadow = FiraPalette.darkGlassShadow,
   });
 
   final Color surfaceVariant;
@@ -170,6 +328,10 @@ class FiraColors extends ThemeExtension<FiraColors> {
   final Color hairlineBorder;
   final Color glassSurface;
   final Color onSurface;
+  final Color glassSpecularTop;
+  final Color glassSpecularBottom;
+  final Color glassSheen;
+  final Color glassShadow;
 
   static const FiraColors light = FiraColors(
     surfaceVariant: FiraPalette.lightSurfaceVariant,
@@ -188,6 +350,10 @@ class FiraColors extends ThemeExtension<FiraColors> {
     hairlineBorder: FiraPalette.lightOutline,
     glassSurface: FiraPalette.lightSurfaceVariant,
     onSurface: FiraPalette.lightOnSurface,
+    glassSpecularTop: FiraPalette.lightGlassSpecularTop,
+    glassSpecularBottom: FiraPalette.lightGlassSpecularBottom,
+    glassSheen: FiraPalette.lightGlassSheen,
+    glassShadow: FiraPalette.lightGlassShadow,
   );
 
   static const FiraColors dark = FiraColors(
@@ -207,6 +373,10 @@ class FiraColors extends ThemeExtension<FiraColors> {
     hairlineBorder: FiraPalette.hairlineBorder,
     glassSurface: FiraPalette.glassSurface,
     onSurface: FiraPalette.darkOnSurface,
+    glassSpecularTop: FiraPalette.darkGlassSpecularTop,
+    glassSpecularBottom: FiraPalette.darkGlassSpecularBottom,
+    glassSheen: FiraPalette.darkGlassSheen,
+    glassShadow: FiraPalette.darkGlassShadow,
   );
 
   @override
@@ -227,6 +397,10 @@ class FiraColors extends ThemeExtension<FiraColors> {
     Color? hairlineBorder,
     Color? glassSurface,
     Color? onSurface,
+    Color? glassSpecularTop,
+    Color? glassSpecularBottom,
+    Color? glassSheen,
+    Color? glassShadow,
   }) => FiraColors(
     surfaceVariant: surfaceVariant ?? this.surfaceVariant,
     surfaceElevated: surfaceElevated ?? this.surfaceElevated,
@@ -244,6 +418,10 @@ class FiraColors extends ThemeExtension<FiraColors> {
     hairlineBorder: hairlineBorder ?? this.hairlineBorder,
     glassSurface: glassSurface ?? this.glassSurface,
     onSurface: onSurface ?? this.onSurface,
+    glassSpecularTop: glassSpecularTop ?? this.glassSpecularTop,
+    glassSpecularBottom: glassSpecularBottom ?? this.glassSpecularBottom,
+    glassSheen: glassSheen ?? this.glassSheen,
+    glassShadow: glassShadow ?? this.glassShadow,
   );
 
   @override
@@ -267,6 +445,12 @@ class FiraColors extends ThemeExtension<FiraColors> {
       hairlineBorder: Color.lerp(hairlineBorder, other.hairlineBorder, t)!,
       glassSurface: Color.lerp(glassSurface, other.glassSurface, t)!,
       onSurface: Color.lerp(onSurface, other.onSurface, t)!,
+      glassSpecularTop:
+          Color.lerp(glassSpecularTop, other.glassSpecularTop, t)!,
+      glassSpecularBottom:
+          Color.lerp(glassSpecularBottom, other.glassSpecularBottom, t)!,
+      glassSheen: Color.lerp(glassSheen, other.glassSheen, t)!,
+      glassShadow: Color.lerp(glassShadow, other.glassShadow, t)!,
     );
   }
 }

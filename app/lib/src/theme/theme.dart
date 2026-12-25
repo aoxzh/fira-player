@@ -1,71 +1,12 @@
 // Fira Player（焰狮影院）浅色 / 深色 / OLED 纯黑主题构建。
 
-import 'dart:ui' show ImageFilter;
-
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'tokens.dart';
 
+export '../widgets/fira_glass.dart';
 export 'tokens.dart';
-
-/// 平台感知轻量影院玻璃态容器：
-/// - Android / 移动端 / 滚动列表内禁用 `BackdropFilter`（避免 Mali/Adreno 全屏离屏 Blit 掉帧），
-///   改用轻量化半透明黑曜石底色 + 1px 细描边；
-/// - 仅在桌面端静态非滚动弹层按需启用克制高斯模糊。
-class FiraGlassSurface extends StatelessWidget {
-  const FiraGlassSurface({
-    super.key,
-    required this.child,
-    this.borderRadius,
-    this.padding,
-    this.enableDesktopBlur = false,
-    this.blurSigma = 12.0,
-    this.opacity = 0.86,
-  });
-
-  final Widget child;
-  final BorderRadius? borderRadius;
-  final EdgeInsetsGeometry? padding;
-  final bool enableDesktopBlur;
-  final double blurSigma;
-  final double opacity;
-
-  static bool shouldUseBlur({
-    required bool enableDesktopBlur,
-    required TargetPlatform platform,
-  }) =>
-      enableDesktopBlur &&
-      platform != TargetPlatform.android &&
-      platform != TargetPlatform.iOS;
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = context.firaColors;
-    final radius = borderRadius ?? BorderRadius.circular(FiraRadius.md);
-    final useBlur = shouldUseBlur(
-      enableDesktopBlur: enableDesktopBlur,
-      platform: Theme.of(context).platform,
-    );
-    final surface = Container(
-      padding: padding,
-      decoration: BoxDecoration(
-        color: colors.surfaceElevated.withValues(alpha: opacity),
-        borderRadius: radius,
-        border: Border.all(color: colors.hairlineBorder, width: 0.75),
-      ),
-      child: child,
-    );
-    if (!useBlur) return surface;
-    return ClipRRect(
-      borderRadius: radius,
-      child: BackdropFilter(
-        filter: ImageFilter.blur(sigmaX: blurSigma, sigmaY: blurSigma),
-        child: surface,
-      ),
-    );
-  }
-}
 
 ThemeData firaLightTheme() => _buildTheme(
   brightness: Brightness.light,

@@ -8,6 +8,8 @@ import 'package:material_ui/material_ui.dart';
 
 import '../theme/theme.dart';
 
+export '../theme/tokens.dart' show FiraSpringCurve, FiraSprings;
+
 /// 影院动效全局辅助方法。
 abstract final class FiraMotion {
   /// 是否应遵循系统“减弱动态效果”设置。
@@ -24,6 +26,70 @@ abstract final class FiraMotion {
     return platform == TargetPlatform.windows ||
         platform == TargetPlatform.macOS ||
         platform == TargetPlatform.linux;
+  }
+}
+
+/// 滚动驱动悬浮导航栏紧凑化控制器（iOS 26 / M3E Scroll-Edge Morphing）：
+/// - 仅响应垂直滚动（忽略横向海报货架滑动）；
+/// - 向下滚动超过 [collapseThreshold] 时优雅收起，向上滚动超过 [expandThreshold] 或回到顶部时展开。
+class FiraScrollCollapseController extends ChangeNotifier {
+  FiraScrollCollapseController({
+    this.collapseThreshold = 28.0,
+    this.expandThreshold = 14.0,
+    this.topExpandPixels = 16.0,
+  });
+
+  final double collapseThreshold;
+  final double expandThreshold;
+  final double topExpandPixels;
+
+  bool _collapsed = false;
+  double _accumulatedDelta = 0.0;
+
+  bool get isCollapsed => _collapsed;
+
+  void expand() => _setCollapsed(false);
+
+  void collapse() => _setCollapsed(true);
+
+  void reset() {
+    _accumulatedDelta = 0.0;
+    _setCollapsed(false);
+  }
+
+  /// 供 `NotificationListener<ScrollNotification>` 直接调用；始终返回 `false` 不吞噬事件。
+  bool handleScrollNotification(ScrollNotification notification) {
+    if (notification.metrics.axis != Axis.vertical) return false;
+
+    if (notification.metrics.pixels <= topExpandPixels) {
+      _accumulatedDelta = 0.0;
+      _setCollapsed(false);
+      return false;
+    }
+
+    if (notification is ScrollUpdateNotification) {
+      final delta = notification.scrollDelta ?? 0.0;
+      if (delta == 0.0) return false;
+      if ((delta > 0 && _accumulatedDelta < 0) ||
+          (delta < 0 && _accumulatedDelta > 0)) {
+        _accumulatedDelta = 0.0;
+      }
+      _accumulatedDelta += delta;
+      if (!_collapsed && _accumulatedDelta >= collapseThreshold) {
+        _accumulatedDelta = 0.0;
+        _setCollapsed(true);
+      } else if (_collapsed && _accumulatedDelta <= -expandThreshold) {
+        _accumulatedDelta = 0.0;
+        _setCollapsed(false);
+      }
+    }
+    return false;
+  }
+
+  void _setCollapsed(bool value) {
+    if (_collapsed == value) return;
+    _collapsed = value;
+    notifyListeners();
   }
 }
 
@@ -242,8 +308,8 @@ class _FiraPressScaleState extends State<FiraPressScale> {
       scale: targetScale,
       duration: reduce
           ? Duration.zero
-          : (_pressed ? FiraDurations.micro : FiraDurations.fast),
-      curve: _pressed ? FiraCurves.standard : FiraCurves.spring,
+          : (_pressed ? FiraDurations.micro : FiraDurations.normal),
+      curve: _pressed ? FiraSprings.fastEffectsCurve : FiraSprings.fastSpatialCurve,
       child: content,
     );
 
@@ -689,6 +755,79 @@ class _ShelfChevronButton extends StatelessWidget {
           child: Icon(icon, size: 24, color: colors.onSurface),
         ),
       ),
+    );
+  }
+}
+
+/// 保留 `IndexedStack` 页面状态的同时，为目的地切换提供柔和淡入与方向微滑过渡。
+class FiraDestinationStage extends StatefulWidget {
+  const FiraDestinationStage({
+    super.key,
+    required this.index,
+    required this.horizontal,
+    required this.child,
+  });
+
+  final int index;
+  final bool horizontal;
+  final Widget child;
+
+  @override
+  State<FiraDestinationStage> createState() => _FiraDestinationStageState();
+}
+
+class _FiraDestinationStageState extends State<FiraDestinationStage>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _controller = AnimationController(
+    vsync: this,
+    duration: FiraDurations.fast,
+    value: 1.0,
+  );
+  late final Animation<double> _curved = CurvedAnimation(
+    parent: _controller,
+    curve: FiraCurves.cinema,
+  );
+  int _direction = 1;
+
+  @override
+  void didUpdateWidget(covariant FiraDestinationStage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.index != widget.index) {
+      _direction = widget.index >= oldWidget.index ? 1 : -1;
+      if (FiraMotion.reduceMotionOf(context)) {
+        _controller.value = 1.0;
+      } else {
+        _controller.forward(from: 0.0);
+      }
+    }
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (FiraMotion.reduceMotionOf(context)) {
+      return widget.child;
+    }
+    return AnimatedBuilder(
+      animation: _curved,
+      child: widget.child,
+      builder: (context, child) {
+        final t = _curved.value.clamp(0.0, 1.0);
+        final inv = 1.0 - t;
+        final shift = 10.0 * _direction * inv;
+        return Opacity(
+          opacity: 0.25 + 0.75 * t,
+          child: Transform.translate(
+            offset: widget.horizontal ? Offset(shift, 0) : Offset(0, shift),
+            child: child,
+          ),
+        );
+      },
     );
   }
 }
