@@ -9,25 +9,35 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../bridge/fira_core_service.dart';
+import '../../bridge/fira_library_bridge_ext.dart';
 import '../../l10n/generated/app_localizations.dart';
 import '../../theme/theme.dart';
+import '../../widgets/tech_badge.dart';
 import 'plex_pin_dialog.dart';
 
 /// 打开媒体服务器添加/编辑对话框；保存成功返回源 ID。
 Future<int?> showServerSourceDialog(
   BuildContext context, {
   FiraSource? existing,
+  ValueChanged<bool>? onDirectModeChanged,
 }) {
   return showDialog<int>(
     context: context,
-    builder: (_) => _ServerSourceDialog(existing: existing),
+    builder: (_) => _ServerSourceDialog(
+      existing: existing,
+      onDirectModeChanged: onDirectModeChanged,
+    ),
   );
 }
 
 class _ServerSourceDialog extends ConsumerStatefulWidget {
-  const _ServerSourceDialog({this.existing});
+  const _ServerSourceDialog({
+    this.existing,
+    this.onDirectModeChanged,
+  });
 
   final FiraSource? existing;
+  final ValueChanged<bool>? onDirectModeChanged;
 
   @override
   ConsumerState<_ServerSourceDialog> createState() =>
@@ -46,6 +56,7 @@ class _ServerSourceDialogState extends ConsumerState<_ServerSourceDialog> {
   String? _credRef;
   bool _credSaved = false;
   bool _needFreshLogin = false;
+  bool _directMode = false;
   bool _testing = false;
   bool _saving = false;
   bool _signingIn = false;
@@ -77,12 +88,14 @@ class _ServerSourceDialogState extends ConsumerState<_ServerSourceDialog> {
       _userCtrl = TextEditingController(text: existing.username ?? '');
       _credRef = existing.credentialRef;
       _credSaved = existing.hasSavedCredential;
+      _directMode = existing.scanMode == 'direct';
     } else {
       _kind = 'jellyfin';
       _nameCtrl = TextEditingController();
       _addrCtrl = TextEditingController();
       _extraAddrCtrls.add(TextEditingController());
       _userCtrl = TextEditingController();
+      _directMode = false;
     }
     _passCtrl = TextEditingController();
     _tokenCtrl = TextEditingController();
@@ -356,6 +369,14 @@ class _ServerSourceDialogState extends ConsumerState<_ServerSourceDialog> {
           credentialRef: credRef,
         );
       }
+      if (resultId != null) {
+        if (_directMode) {
+          await core.setSourceScanMode(resultId, 'direct');
+        } else if (_isEdit && widget.existing!.scanMode == 'direct') {
+          await core.setSourceScanMode(resultId, 'all');
+        }
+      }
+      widget.onDirectModeChanged?.call(_directMode);
       if (mounted) Navigator.of(context).pop(resultId);
     } catch (e) {
       if (!mounted) return;
@@ -565,6 +586,51 @@ class _ServerSourceDialogState extends ConsumerState<_ServerSourceDialog> {
                 enabled: !_busy,
                 decoration: InputDecoration(labelText: l10n.serverName),
               ),
+              const SizedBox(height: FiraSpacing.md),
+              FiraGlassSurface(
+                tier: FiraGlassTier.panel,
+                borderRadius: BorderRadius.circular(FiraRadius.md),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: FiraSpacing.md,
+                  vertical: FiraSpacing.xs,
+                ),
+                tintColor: _directMode
+                    ? colors.cinemaCyan.withValues(alpha: 0.10)
+                    : null,
+                child: Material(
+                  type: MaterialType.transparency,
+                  child: SwitchListTile(
+                    key: const Key('server_direct_mode_switch'),
+                    contentPadding: EdgeInsets.zero,
+                    value: _directMode,
+                    onChanged: _busy
+                        ? null
+                        : (v) => setState(() => _directMode = v),
+                    title: Wrap(
+                      spacing: FiraSpacing.xs + 2,
+                      runSpacing: FiraSpacing.xs,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        const Text(
+                          'Direct Mode (Zero-Index)',
+                          style: TextStyle(fontWeight: FontWeight.w700),
+                        ),
+                        const TechBadge(
+                          label: 'ZERO-INDEX',
+                          tone: TechBadgeTone.cyan,
+                          icon: Icons.bolt_rounded,
+                        ),
+                      ],
+                    ),
+                    subtitle: Text(
+                      'Instant live browsing & search for large Jellyfin/Emby/Plex libraries without local scanning',
+                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                        color: colors.onSurfaceVariant,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
               if (_isJellyfin) ...[
                 const SizedBox(height: FiraSpacing.sm),
                 Align(
@@ -615,7 +681,11 @@ class _ServerSourceDialogState extends ConsumerState<_ServerSourceDialog> {
         ),
         FilledButton(
           onPressed: _busy ? null : () => unawaited(_save(l10n)),
-          child: Text(_isEdit ? l10n.serverSave : l10n.serverAddScan),
+          child: Text(
+            _isEdit
+                ? l10n.serverSave
+                : (_directMode ? 'Add & Browse' : l10n.serverAddScan),
+          ),
         ),
       ],
     );
