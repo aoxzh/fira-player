@@ -8,7 +8,7 @@ import 'frb_generated.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
 // These functions are ignored because they are not marked as `pub`: `build_temp_source_config`, `cast_kind_str`, `from_cast_device_dto`, `from_library_filter_dto`, `from_media_ref_dto`, `from_online_subtitle_dto`, `parse_bilingual_mode`, `parse_cast_kind`, `parse_control`, `parse_distribution_channel`, `parse_player_state`, `parse_subtitle_format`, `player_state_str`, `to_bluray_chapter_dto`, `to_bluray_disc_menu_dto`, `to_bluray_playback_plan_dto`, `to_bluray_playlist_dto`, `to_cast_device_dto`, `to_cast_state_dto`, `to_connect_device_dto`, `to_connect_event_dto`, `to_connect_settings_dto`, `to_direct_chapter_dto`, `to_direct_media_item_dto`, `to_direct_segment_dto`, `to_epg_program_dto`, `to_intro_segment_dto`, `to_iptv_channel_dto`, `to_iptv_playlist_dto`, `to_kazumi_rule_dto`, `to_local_command_dto`, `to_media_dto`, `to_media_ref_dto`, `to_media_version_dto`, `to_offline_dto`, `to_online_subtitle_dto`, `to_playback_target_dto`, `to_plugin_dto`, `to_remote_state_dto`, `to_scrobbler_config_dto`, `to_source_listing_dto`, `to_sync_config_dto`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 /// 初始化核心（幂等）：打开 SQLite、初始化持久化轮转文件日志器、启动本机 `127.0.0.1` 回环 Range 代理。
 Future<int> initCore({required String dataDir}) =>
@@ -612,6 +612,90 @@ Future<void> resolveEnrichCandidate({
 }) => RustLib.instance.api.crateApiResolveEnrichCandidate(
   candidateId: candidateId,
   accept: accept,
+);
+
+/// 实时只读多提供方刮削候选搜索（不修改数据库，供 Fix Match 界面实时挑选）。
+Future<List<SearchEnrichCandidateDto>> searchEnrichCandidates({
+  required String query,
+  int? year,
+  required String kind,
+  String? provider,
+  required int limit,
+}) => RustLib.instance.api.crateApiSearchEnrichCandidates(
+  query: query,
+  year: year,
+  kind: kind,
+  provider: provider,
+  limit: limit,
+);
+
+/// 手动将用户选中的外部提供方候选绑定至影视条目（支持 Movie <-> Series 重分类、全季分集匹配与 `.nfo` 导出）。
+Future<ApplyEnrichResultDto> applyEnrichCandidate({
+  required PlatformInt64 itemId,
+  required String provider,
+  required String externalId,
+  String? targetKind,
+  required bool applyToSeries,
+  required bool writeNfo,
+}) => RustLib.instance.api.crateApiApplyEnrichCandidate(
+  itemId: itemId,
+  provider: provider,
+  externalId: externalId,
+  targetKind: targetKind,
+  applyToSeries: applyToSeries,
+  writeNfo: writeNfo,
+);
+
+/// 列出未识别、待确认或缺失海报的影视条目，并附带 `smart_parser` 实时预测（供 Match Workbench 使用）。
+Future<List<MatchWorkbenchItemDto>> listUnmatchedOrLowConfidenceItems({
+  PlatformInt64? sourceId,
+  required String filter,
+  required int limit,
+  required int offset,
+}) => RustLib.instance.api.crateApiListUnmatchedOrLowConfidenceItems(
+  sourceId: sourceId,
+  filter: filter,
+  limit: limit,
+  offset: offset,
+);
+
+/// 一键批量智能刮削未识别条目（自动重解析原始 NAS/网盘路径，可选同步写出 TMM `.nfo`）。
+Future<BatchScrapeResultDto> batchAutoScrapeUnmatched({
+  PlatformInt64? sourceId,
+  required bool writeNfo,
+  required int limit,
+}) => RustLib.instance.api.crateApiBatchAutoScrapeUnmatched(
+  sourceId: sourceId,
+  writeNfo: writeNfo,
+  limit: limit,
+);
+
+/// 导出单个条目的 TMM/Kodi/fnOS 兼容 `.nfo` 完整包（主 NFO + 可选全集 NFO + 可选侧车 `poster.jpg`/`fanart.jpg`）。
+Future<NfoBundleReportDto> writeNfoBundleForItem({
+  required PlatformInt64 itemId,
+  required bool overwrite,
+  required bool includeEpisodes,
+  required bool includeArtwork,
+}) => RustLib.instance.api.crateApiWriteNfoBundleForItem(
+  itemId: itemId,
+  overwrite: overwrite,
+  includeEpisodes: includeEpisodes,
+  includeArtwork: includeArtwork,
+);
+
+/// 批量导出 TMM `.nfo` 与侧车艺术图（`item_ids` 为空时按 `source_id` 或全库导出）。
+Future<BatchNfoExportReportDto> batchWriteNfo({
+  required Int64List itemIds,
+  PlatformInt64? sourceId,
+  required bool overwrite,
+  required bool includeEpisodes,
+  required bool includeArtwork,
+}) => RustLib.instance.api.crateApiBatchWriteNfo(
+  itemIds: itemIds,
+  sourceId: sourceId,
+  overwrite: overwrite,
+  includeEpisodes: includeEpisodes,
+  includeArtwork: includeArtwork,
 );
 
 /// 扫描局域网里的 Chromecast 与 DLNA 设备。
@@ -1270,6 +1354,130 @@ Future<void> directSetFavorite({
   remoteId: remoteId,
   favorite: favorite,
 );
+
+/// 手动应用选中刮削候选的回写结果 DTO。
+class ApplyEnrichResultDto {
+  final PlatformInt64 itemId;
+  final String mediaKind;
+  final String title;
+  final String? originalTitle;
+  final int? year;
+  final int episodesUpdated;
+  final bool nfoWritten;
+  final String? nfoPath;
+
+  const ApplyEnrichResultDto({
+    required this.itemId,
+    required this.mediaKind,
+    required this.title,
+    this.originalTitle,
+    this.year,
+    required this.episodesUpdated,
+    required this.nfoWritten,
+    this.nfoPath,
+  });
+
+  @override
+  int get hashCode =>
+      itemId.hashCode ^
+      mediaKind.hashCode ^
+      title.hashCode ^
+      originalTitle.hashCode ^
+      year.hashCode ^
+      episodesUpdated.hashCode ^
+      nfoWritten.hashCode ^
+      nfoPath.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ApplyEnrichResultDto &&
+          runtimeType == other.runtimeType &&
+          itemId == other.itemId &&
+          mediaKind == other.mediaKind &&
+          title == other.title &&
+          originalTitle == other.originalTitle &&
+          year == other.year &&
+          episodesUpdated == other.episodesUpdated &&
+          nfoWritten == other.nfoWritten &&
+          nfoPath == other.nfoPath;
+}
+
+/// 批量 TMM `.nfo` 导出报告 DTO。
+class BatchNfoExportReportDto {
+  final int written;
+  final int skipped;
+  final int failed;
+  final int episodesWritten;
+  final int artworkWritten;
+  final List<String> errors;
+
+  const BatchNfoExportReportDto({
+    required this.written,
+    required this.skipped,
+    required this.failed,
+    required this.episodesWritten,
+    required this.artworkWritten,
+    required this.errors,
+  });
+
+  @override
+  int get hashCode =>
+      written.hashCode ^
+      skipped.hashCode ^
+      failed.hashCode ^
+      episodesWritten.hashCode ^
+      artworkWritten.hashCode ^
+      errors.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is BatchNfoExportReportDto &&
+          runtimeType == other.runtimeType &&
+          written == other.written &&
+          skipped == other.skipped &&
+          failed == other.failed &&
+          episodesWritten == other.episodesWritten &&
+          artworkWritten == other.artworkWritten &&
+          errors == other.errors;
+}
+
+/// 批量一键智能刮削未识别条目的汇总结果 DTO。
+class BatchScrapeResultDto {
+  final int processed;
+  final int autoApplied;
+  final int pendingReview;
+  final int noMatch;
+  final int nfoWritten;
+
+  const BatchScrapeResultDto({
+    required this.processed,
+    required this.autoApplied,
+    required this.pendingReview,
+    required this.noMatch,
+    required this.nfoWritten,
+  });
+
+  @override
+  int get hashCode =>
+      processed.hashCode ^
+      autoApplied.hashCode ^
+      pendingReview.hashCode ^
+      noMatch.hashCode ^
+      nfoWritten.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is BatchScrapeResultDto &&
+          runtimeType == other.runtimeType &&
+          processed == other.processed &&
+          autoApplied == other.autoApplied &&
+          pendingReview == other.pendingReview &&
+          noMatch == other.noMatch &&
+          nfoWritten == other.nfoWritten;
+}
 
 /// AI 双语字幕翻译请求 DTO（ENR-06）。
 class BilingualTranslationRequestDto {
@@ -3916,6 +4124,90 @@ class ManualMetadataOverrideDto {
           overlayJson == other.overlayJson;
 }
 
+/// 影片识别工作台（Match Workbench）条目 DTO。
+class MatchWorkbenchItemDto {
+  final PlatformInt64 itemId;
+  final String mediaKind;
+  final String title;
+  final String? originalTitle;
+  final int? year;
+  final String? posterPath;
+  final PlatformInt64? sourceId;
+  final String? sourceName;
+  final String? filePath;
+  final String status;
+  final String parsedTitleGuess;
+  final String? parsedSecondaryTitle;
+  final int? parsedYearGuess;
+  final int? parsedSeason;
+  final int? parsedEpisode;
+  final double parseConfidence;
+  final EnrichCandidateDto? topCandidate;
+
+  const MatchWorkbenchItemDto({
+    required this.itemId,
+    required this.mediaKind,
+    required this.title,
+    this.originalTitle,
+    this.year,
+    this.posterPath,
+    this.sourceId,
+    this.sourceName,
+    this.filePath,
+    required this.status,
+    required this.parsedTitleGuess,
+    this.parsedSecondaryTitle,
+    this.parsedYearGuess,
+    this.parsedSeason,
+    this.parsedEpisode,
+    required this.parseConfidence,
+    this.topCandidate,
+  });
+
+  @override
+  int get hashCode =>
+      itemId.hashCode ^
+      mediaKind.hashCode ^
+      title.hashCode ^
+      originalTitle.hashCode ^
+      year.hashCode ^
+      posterPath.hashCode ^
+      sourceId.hashCode ^
+      sourceName.hashCode ^
+      filePath.hashCode ^
+      status.hashCode ^
+      parsedTitleGuess.hashCode ^
+      parsedSecondaryTitle.hashCode ^
+      parsedYearGuess.hashCode ^
+      parsedSeason.hashCode ^
+      parsedEpisode.hashCode ^
+      parseConfidence.hashCode ^
+      topCandidate.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is MatchWorkbenchItemDto &&
+          runtimeType == other.runtimeType &&
+          itemId == other.itemId &&
+          mediaKind == other.mediaKind &&
+          title == other.title &&
+          originalTitle == other.originalTitle &&
+          year == other.year &&
+          posterPath == other.posterPath &&
+          sourceId == other.sourceId &&
+          sourceName == other.sourceName &&
+          filePath == other.filePath &&
+          status == other.status &&
+          parsedTitleGuess == other.parsedTitleGuess &&
+          parsedSecondaryTitle == other.parsedSecondaryTitle &&
+          parsedYearGuess == other.parsedYearGuess &&
+          parsedSeason == other.parsedSeason &&
+          parsedEpisode == other.parsedEpisode &&
+          parseConfidence == other.parseConfidence &&
+          topCandidate == other.topCandidate;
+}
+
 /// 条目详情 DTO。
 class MediaDetailDto {
   final MediaItemDto summary;
@@ -4278,6 +4570,46 @@ class NetworkStatusDto {
           manualAway == other.manualAway &&
           currentSsid == other.currentSsid &&
           homeSsids == other.homeSsids;
+}
+
+/// 单个条目 TMM `.nfo` + 侧车艺术图导出报告 DTO。
+class NfoBundleReportDto {
+  final String mainNfoPath;
+  final String mainOutcome;
+  final int episodesWritten;
+  final int episodesSkipped;
+  final int artworkWritten;
+  final int artworkSkipped;
+
+  const NfoBundleReportDto({
+    required this.mainNfoPath,
+    required this.mainOutcome,
+    required this.episodesWritten,
+    required this.episodesSkipped,
+    required this.artworkWritten,
+    required this.artworkSkipped,
+  });
+
+  @override
+  int get hashCode =>
+      mainNfoPath.hashCode ^
+      mainOutcome.hashCode ^
+      episodesWritten.hashCode ^
+      episodesSkipped.hashCode ^
+      artworkWritten.hashCode ^
+      artworkSkipped.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is NfoBundleReportDto &&
+          runtimeType == other.runtimeType &&
+          mainNfoPath == other.mainNfoPath &&
+          mainOutcome == other.mainOutcome &&
+          episodesWritten == other.episodesWritten &&
+          episodesSkipped == other.episodesSkipped &&
+          artworkWritten == other.artworkWritten &&
+          artworkSkipped == other.artworkSkipped;
 }
 
 /// NFO 侧车写回报告 DTO（ENR-03）。
@@ -5145,6 +5477,66 @@ class ScrobblerCredentialStatusDto {
           hasBangumiAccessToken == other.hasBangumiAccessToken &&
           hasSimklClientId == other.hasSimklClientId &&
           hasSimklAccessToken == other.hasSimklAccessToken;
+}
+
+/// 实时只读检索返回的单个刮削候选 DTO（TMM/fnOS Fix Match）。
+class SearchEnrichCandidateDto {
+  final String provider;
+  final String providerId;
+  final String mediaKind;
+  final String title;
+  final String? originalTitle;
+  final int? year;
+  final String? overview;
+  final double? rating;
+  final String? posterUrl;
+  final String? backdropUrl;
+  final double confidence;
+
+  const SearchEnrichCandidateDto({
+    required this.provider,
+    required this.providerId,
+    required this.mediaKind,
+    required this.title,
+    this.originalTitle,
+    this.year,
+    this.overview,
+    this.rating,
+    this.posterUrl,
+    this.backdropUrl,
+    required this.confidence,
+  });
+
+  @override
+  int get hashCode =>
+      provider.hashCode ^
+      providerId.hashCode ^
+      mediaKind.hashCode ^
+      title.hashCode ^
+      originalTitle.hashCode ^
+      year.hashCode ^
+      overview.hashCode ^
+      rating.hashCode ^
+      posterUrl.hashCode ^
+      backdropUrl.hashCode ^
+      confidence.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is SearchEnrichCandidateDto &&
+          runtimeType == other.runtimeType &&
+          provider == other.provider &&
+          providerId == other.providerId &&
+          mediaKind == other.mediaKind &&
+          title == other.title &&
+          originalTitle == other.originalTitle &&
+          year == other.year &&
+          overview == other.overview &&
+          rating == other.rating &&
+          posterUrl == other.posterUrl &&
+          backdropUrl == other.backdropUrl &&
+          confidence == other.confidence;
 }
 
 /// 媒体源 DTO。

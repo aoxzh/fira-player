@@ -512,6 +512,89 @@ pub struct EnrichCandidateDto {
     pub status: String,
 }
 
+/// 实时只读检索返回的单个刮削候选 DTO（TMM/fnOS Fix Match）。
+#[derive(Debug, Clone)]
+pub struct SearchEnrichCandidateDto {
+    pub provider: String,
+    pub provider_id: String,
+    pub media_kind: String,
+    pub title: String,
+    pub original_title: Option<String>,
+    pub year: Option<i32>,
+    pub overview: Option<String>,
+    pub rating: Option<f32>,
+    pub poster_url: Option<String>,
+    pub backdrop_url: Option<String>,
+    pub confidence: f32,
+}
+
+/// 手动应用选中刮削候选的回写结果 DTO。
+#[derive(Debug, Clone)]
+pub struct ApplyEnrichResultDto {
+    pub item_id: i64,
+    pub media_kind: String,
+    pub title: String,
+    pub original_title: Option<String>,
+    pub year: Option<i32>,
+    pub episodes_updated: u32,
+    pub nfo_written: bool,
+    pub nfo_path: Option<String>,
+}
+
+/// 影片识别工作台（Match Workbench）条目 DTO。
+#[derive(Debug, Clone)]
+pub struct MatchWorkbenchItemDto {
+    pub item_id: i64,
+    pub media_kind: String,
+    pub title: String,
+    pub original_title: Option<String>,
+    pub year: Option<i32>,
+    pub poster_path: Option<String>,
+    pub source_id: Option<i64>,
+    pub source_name: Option<String>,
+    pub file_path: Option<String>,
+    pub status: String,
+    pub parsed_title_guess: String,
+    pub parsed_secondary_title: Option<String>,
+    pub parsed_year_guess: Option<i32>,
+    pub parsed_season: Option<u32>,
+    pub parsed_episode: Option<u32>,
+    pub parse_confidence: f32,
+    pub top_candidate: Option<EnrichCandidateDto>,
+}
+
+/// 批量一键智能刮削未识别条目的汇总结果 DTO。
+#[derive(Debug, Clone)]
+pub struct BatchScrapeResultDto {
+    pub processed: u32,
+    pub auto_applied: u32,
+    pub pending_review: u32,
+    pub no_match: u32,
+    pub nfo_written: u32,
+}
+
+/// 单个条目 TMM `.nfo` + 侧车艺术图导出报告 DTO。
+#[derive(Debug, Clone)]
+pub struct NfoBundleReportDto {
+    pub main_nfo_path: String,
+    pub main_outcome: String,
+    pub episodes_written: u32,
+    pub episodes_skipped: u32,
+    pub artwork_written: u32,
+    pub artwork_skipped: u32,
+}
+
+/// 批量 TMM `.nfo` 导出报告 DTO。
+#[derive(Debug, Clone)]
+pub struct BatchNfoExportReportDto {
+    pub written: u32,
+    pub skipped: u32,
+    pub failed: u32,
+    pub episodes_written: u32,
+    pub artwork_written: u32,
+    pub errors: Vec<String>,
+}
+
 /// 跨设备同步配置 DTO（HTTP 令牌只返回保存状态，不回传明文）。
 #[derive(Debug, Clone)]
 pub struct SyncConfigDto {
@@ -2132,6 +2215,228 @@ pub fn resolve_enrich_candidate(
     st.runtime
         .block_on(st.core.resolve_enrich_candidate(candidate_id, accept))
         .map_err(|e| e.to_string())
+}
+
+/// 实时只读多提供方刮削候选搜索（不修改数据库，供 Fix Match 界面实时挑选）。
+#[frb]
+pub fn search_enrich_candidates(
+    query: String,
+    year: Option<i32>,
+    kind: String,
+    provider: Option<String>,
+    limit: u32,
+) -> std::result::Result<Vec<SearchEnrichCandidateDto>, String> {
+    let st = state().map_err(|e| e.to_string())?;
+    let parsed_kind = MediaKind::parse(&kind).unwrap_or(MediaKind::Movie);
+    let hits = st
+        .runtime
+        .block_on(st.core.search_enrich_candidates(
+            &query,
+            year,
+            parsed_kind,
+            provider.as_deref(),
+            limit,
+        ))
+        .map_err(|e| e.to_string())?;
+    Ok(hits
+        .into_iter()
+        .map(|c| SearchEnrichCandidateDto {
+            provider: c.provider,
+            provider_id: c.provider_id,
+            media_kind: c.media_kind.as_str().to_string(),
+            title: c.title,
+            original_title: c.original_title,
+            year: c.year,
+            overview: c.overview,
+            rating: c.rating,
+            poster_url: c.poster_url,
+            backdrop_url: c.backdrop_url,
+            confidence: c.confidence,
+        })
+        .collect())
+}
+
+/// 手动将用户选中的外部提供方候选绑定至影视条目（支持 Movie <-> Series 重分类、全季分集匹配与 `.nfo` 导出）。
+#[frb]
+pub fn apply_enrich_candidate(
+    item_id: i64,
+    provider: String,
+    external_id: String,
+    target_kind: Option<String>,
+    apply_to_series: bool,
+    write_nfo: bool,
+) -> std::result::Result<ApplyEnrichResultDto, String> {
+    let st = state().map_err(|e| e.to_string())?;
+    let parsed_target_kind = target_kind
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .and_then(MediaKind::parse);
+    let res = st
+        .runtime
+        .block_on(st.core.apply_enrich_candidate(
+            MediaItemId(item_id),
+            &provider,
+            &external_id,
+            parsed_target_kind,
+            apply_to_series,
+            write_nfo,
+        ))
+        .map_err(|e| e.to_string())?;
+    Ok(ApplyEnrichResultDto {
+        item_id: res.item_id.0,
+        media_kind: res.media_kind.as_str().to_string(),
+        title: res.title,
+        original_title: res.original_title,
+        year: res.year,
+        episodes_updated: res.episodes_updated,
+        nfo_written: res.nfo_written,
+        nfo_path: res.nfo_path,
+    })
+}
+
+/// 列出未识别、待确认或缺失海报的影视条目，并附带 `smart_parser` 实时预测（供 Match Workbench 使用）。
+#[frb]
+pub fn list_unmatched_or_low_confidence_items(
+    source_id: Option<i64>,
+    filter: String,
+    limit: u32,
+    offset: u32,
+) -> std::result::Result<Vec<MatchWorkbenchItemDto>, String> {
+    let st = state().map_err(|e| e.to_string())?;
+    let list = st
+        .runtime
+        .block_on(st.core.list_unmatched_or_low_confidence_items(
+            source_id.map(SourceId),
+            &filter,
+            limit,
+            offset,
+        ))
+        .map_err(|e| e.to_string())?;
+    Ok(list
+        .into_iter()
+        .map(|item| MatchWorkbenchItemDto {
+            item_id: item.item_id.0,
+            media_kind: item.media_kind.as_str().to_string(),
+            title: item.title,
+            original_title: item.original_title,
+            year: item.year,
+            poster_path: item.poster_path,
+            source_id: item.source_id.map(|s| s.0),
+            source_name: item.source_name,
+            file_path: item.file_path,
+            status: item.status,
+            parsed_title_guess: item.parsed_title_guess,
+            parsed_secondary_title: item.parsed_secondary_title,
+            parsed_year_guess: item.parsed_year_guess,
+            parsed_season: item.parsed_season,
+            parsed_episode: item.parsed_episode,
+            parse_confidence: item.parse_confidence,
+            top_candidate: item.top_candidate.map(|c| EnrichCandidateDto {
+                id: c.id,
+                media_item_id: c.media_item_id.0,
+                media_title: c.media_title,
+                media_kind: c.media_kind.as_str().to_string(),
+                provider: c.provider,
+                provider_id: c.provider_id,
+                title: c.title,
+                original_title: c.original_title,
+                year: c.year,
+                overview: c.overview,
+                rating: c.rating,
+                poster_url: c.poster_url,
+                backdrop_url: c.backdrop_url,
+                confidence: c.confidence,
+                status: c.status,
+            }),
+        })
+        .collect())
+}
+
+/// 一键批量智能刮削未识别条目（自动重解析原始 NAS/网盘路径，可选同步写出 TMM `.nfo`）。
+#[frb]
+pub fn batch_auto_scrape_unmatched(
+    source_id: Option<i64>,
+    write_nfo: bool,
+    limit: u32,
+) -> std::result::Result<BatchScrapeResultDto, String> {
+    let st = state().map_err(|e| e.to_string())?;
+    let res = st
+        .runtime
+        .block_on(
+            st.core
+                .batch_auto_scrape_unmatched(source_id.map(SourceId), write_nfo, limit),
+        )
+        .map_err(|e| e.to_string())?;
+    Ok(BatchScrapeResultDto {
+        processed: res.processed,
+        auto_applied: res.auto_applied,
+        pending_review: res.pending_review,
+        no_match: res.no_match,
+        nfo_written: res.nfo_written,
+    })
+}
+
+/// 导出单个条目的 TMM/Kodi/fnOS 兼容 `.nfo` 完整包（主 NFO + 可选全集 NFO + 可选侧车 `poster.jpg`/`fanart.jpg`）。
+#[frb]
+pub fn write_nfo_bundle_for_item(
+    item_id: i64,
+    overwrite: bool,
+    include_episodes: bool,
+    include_artwork: bool,
+) -> std::result::Result<NfoBundleReportDto, String> {
+    let st = state().map_err(|e| e.to_string())?;
+    let rep = st
+        .runtime
+        .block_on(st.core.write_nfo_bundle_for_item(
+            MediaItemId(item_id),
+            overwrite,
+            include_episodes,
+            include_artwork,
+        ))
+        .map_err(|e| e.to_string())?;
+    Ok(NfoBundleReportDto {
+        main_nfo_path: rep.main_nfo_path,
+        main_outcome: match rep.main_outcome {
+            fira_scanner::NfoWriteOutcome::Written => "written".to_string(),
+            fira_scanner::NfoWriteOutcome::SkippedExisting => "skipped_existing".to_string(),
+        },
+        episodes_written: rep.episodes_written,
+        episodes_skipped: rep.episodes_skipped,
+        artwork_written: rep.artwork_written,
+        artwork_skipped: rep.artwork_skipped,
+    })
+}
+
+/// 批量导出 TMM `.nfo` 与侧车艺术图（`item_ids` 为空时按 `source_id` 或全库导出）。
+#[frb]
+pub fn batch_write_nfo(
+    item_ids: Vec<i64>,
+    source_id: Option<i64>,
+    overwrite: bool,
+    include_episodes: bool,
+    include_artwork: bool,
+) -> std::result::Result<BatchNfoExportReportDto, String> {
+    let st = state().map_err(|e| e.to_string())?;
+    let ids = item_ids.into_iter().map(MediaItemId).collect();
+    let rep = st
+        .runtime
+        .block_on(st.core.batch_write_nfo(
+            ids,
+            source_id.map(SourceId),
+            overwrite,
+            include_episodes,
+            include_artwork,
+        ))
+        .map_err(|e| e.to_string())?;
+    Ok(BatchNfoExportReportDto {
+        written: rep.written,
+        skipped: rep.skipped,
+        failed: rep.failed,
+        episodes_written: rep.episodes_written,
+        artwork_written: rep.artwork_written,
+        errors: rep.errors,
+    })
 }
 
 /// 扫描局域网里的 Chromecast 与 DLNA 设备。

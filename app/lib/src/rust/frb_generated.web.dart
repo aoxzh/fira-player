@@ -27,6 +27,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   String dco_decode_String(dynamic raw);
 
   @protected
+  ApplyEnrichResultDto dco_decode_apply_enrich_result_dto(dynamic raw);
+
+  @protected
+  BatchNfoExportReportDto dco_decode_batch_nfo_export_report_dto(dynamic raw);
+
+  @protected
+  BatchScrapeResultDto dco_decode_batch_scrape_result_dto(dynamic raw);
+
+  @protected
   BilingualTranslationRequestDto dco_decode_bilingual_translation_request_dto(
     dynamic raw,
   );
@@ -76,6 +85,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ConnectPlaybackReportDto dco_decode_box_autoadd_connect_playback_report_dto(
     dynamic raw,
   );
+
+  @protected
+  EnrichCandidateDto dco_decode_box_autoadd_enrich_candidate_dto(dynamic raw);
 
   @protected
   EpgProgramDto dco_decode_box_autoadd_epg_program_dto(dynamic raw);
@@ -415,6 +427,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<LocalMediaFolderDto> dco_decode_list_local_media_folder_dto(dynamic raw);
 
   @protected
+  List<MatchWorkbenchItemDto> dco_decode_list_match_workbench_item_dto(
+    dynamic raw,
+  );
+
+  @protected
   List<MediaItemDto> dco_decode_list_media_item_dto(dynamic raw);
 
   @protected
@@ -456,6 +473,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<ScrobbleReportDto> dco_decode_list_scrobble_report_dto(dynamic raw);
 
   @protected
+  List<SearchEnrichCandidateDto> dco_decode_list_search_enrich_candidate_dto(
+    dynamic raw,
+  );
+
+  @protected
   List<SourceDto> dco_decode_list_source_dto(dynamic raw);
 
   @protected
@@ -471,6 +493,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ManualMetadataOverrideDto dco_decode_manual_metadata_override_dto(
     dynamic raw,
   );
+
+  @protected
+  MatchWorkbenchItemDto dco_decode_match_workbench_item_dto(dynamic raw);
 
   @protected
   MediaDetailDto dco_decode_media_detail_dto(dynamic raw);
@@ -489,6 +514,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   NetworkStatusDto dco_decode_network_status_dto(dynamic raw);
+
+  @protected
+  NfoBundleReportDto dco_decode_nfo_bundle_report_dto(dynamic raw);
 
   @protected
   NfoWriteReportDto dco_decode_nfo_write_report_dto(dynamic raw);
@@ -520,6 +548,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   CastPlaybackStateDto? dco_decode_opt_box_autoadd_cast_playback_state_dto(
+    dynamic raw,
+  );
+
+  @protected
+  EnrichCandidateDto? dco_decode_opt_box_autoadd_enrich_candidate_dto(
     dynamic raw,
   );
 
@@ -614,6 +647,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  SearchEnrichCandidateDto dco_decode_search_enrich_candidate_dto(dynamic raw);
+
+  @protected
   SourceDto dco_decode_source_dto(dynamic raw);
 
   @protected
@@ -663,6 +699,21 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   String sse_decode_String(SseDeserializer deserializer);
+
+  @protected
+  ApplyEnrichResultDto sse_decode_apply_enrich_result_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  BatchNfoExportReportDto sse_decode_batch_nfo_export_report_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  BatchScrapeResultDto sse_decode_batch_scrape_result_dto(
+    SseDeserializer deserializer,
+  );
 
   @protected
   BilingualTranslationRequestDto sse_decode_bilingual_translation_request_dto(
@@ -726,6 +777,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ConnectPlaybackReportDto sse_decode_box_autoadd_connect_playback_report_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  EnrichCandidateDto sse_decode_box_autoadd_enrich_candidate_dto(
     SseDeserializer deserializer,
   );
 
@@ -1187,6 +1243,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  List<MatchWorkbenchItemDto> sse_decode_list_match_workbench_item_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   List<MediaItemDto> sse_decode_list_media_item_dto(
     SseDeserializer deserializer,
   );
@@ -1246,6 +1307,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  List<SearchEnrichCandidateDto> sse_decode_list_search_enrich_candidate_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   List<SourceDto> sse_decode_list_source_dto(SseDeserializer deserializer);
 
   @protected
@@ -1267,6 +1333,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  MatchWorkbenchItemDto sse_decode_match_workbench_item_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   MediaDetailDto sse_decode_media_detail_dto(SseDeserializer deserializer);
 
   @protected
@@ -1283,6 +1354,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   NetworkStatusDto sse_decode_network_status_dto(SseDeserializer deserializer);
+
+  @protected
+  NfoBundleReportDto sse_decode_nfo_bundle_report_dto(
+    SseDeserializer deserializer,
+  );
 
   @protected
   NfoWriteReportDto sse_decode_nfo_write_report_dto(
@@ -1322,6 +1398,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   CastPlaybackStateDto? sse_decode_opt_box_autoadd_cast_playback_state_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  EnrichCandidateDto? sse_decode_opt_box_autoadd_enrich_candidate_dto(
     SseDeserializer deserializer,
   );
 
@@ -1438,6 +1519,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  SearchEnrichCandidateDto sse_decode_search_enrich_candidate_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   SourceDto sse_decode_source_dto(SseDeserializer deserializer);
 
   @protected
@@ -1497,6 +1583,24 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_String(String self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_apply_enrich_result_dto(
+    ApplyEnrichResultDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_batch_nfo_export_report_dto(
+    BatchNfoExportReportDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_batch_scrape_result_dto(
+    BatchScrapeResultDto self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_bilingual_translation_request_dto(
@@ -1573,6 +1677,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_box_autoadd_connect_playback_report_dto(
     ConnectPlaybackReportDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_enrich_candidate_dto(
+    EnrichCandidateDto self,
     SseSerializer serializer,
   );
 
@@ -2153,6 +2263,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_match_workbench_item_dto(
+    List<MatchWorkbenchItemDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_media_item_dto(
     List<MediaItemDto> self,
     SseSerializer serializer,
@@ -2231,6 +2347,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_search_enrich_candidate_dto(
+    List<SearchEnrichCandidateDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_source_dto(
     List<SourceDto> self,
     SseSerializer serializer,
@@ -2261,6 +2383,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_match_workbench_item_dto(
+    MatchWorkbenchItemDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_media_detail_dto(
     MediaDetailDto self,
     SseSerializer serializer,
@@ -2287,6 +2415,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_network_status_dto(
     NetworkStatusDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_nfo_bundle_report_dto(
+    NfoBundleReportDto self,
     SseSerializer serializer,
   );
 
@@ -2335,6 +2469,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_opt_box_autoadd_cast_playback_state_dto(
     CastPlaybackStateDto? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_box_autoadd_enrich_candidate_dto(
+    EnrichCandidateDto? self,
     SseSerializer serializer,
   );
 
@@ -2479,6 +2619,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_scrobbler_credential_status_dto(
     ScrobblerCredentialStatusDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_search_enrich_candidate_dto(
+    SearchEnrichCandidateDto self,
     SseSerializer serializer,
   );
 

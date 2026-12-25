@@ -23,6 +23,7 @@ pub mod speed_test;
 pub mod stream_proxy;
 pub mod subtitles_danmaku;
 pub mod sync_engine;
+pub mod tmm_nfo;
 
 pub use bluray::{BlurayPlaybackPlan, ResolvedStrmPlayback};
 pub use direct_mode::{
@@ -33,7 +34,8 @@ pub use direct_mode::{
 pub use discovery::{DiscoveredKind, DiscoveredService, DiscoveryProtocol};
 pub use enrich::{
     parse_bangumi_subject_genres_and_credits, parse_tmdb_detail_genres_and_credits,
-    EnrichConfigStatus, EnrichRunStats, CRED_BANGUMI_TOKEN, CRED_TMDB_API_KEY,
+    ApplyEnrichResult, BatchScrapeResult, EnrichConfigStatus, EnrichRunStats, MatchWorkbenchItem,
+    SearchEnrichCandidate, CRED_BANGUMI_TOKEN, CRED_TMDB_API_KEY,
 };
 pub use fira_enrich::{
     decode_subtitle_bytes, BangumiWatchingAnime, ScrobbleAction, ScrobbleMediaIds, ScrobbleOutcome,
@@ -96,6 +98,7 @@ pub use subtitles_danmaku::{
     CRED_DANDANPLAY_APP_ID, CRED_DANDANPLAY_APP_SECRET, CRED_OPENSUBTITLES_API_KEY,
 };
 pub use sync_engine::{SyncConfig, SyncConfigureInput, SyncReport};
+pub use tmm_nfo::{BatchNfoExportReport, NfoBundleReport};
 
 use fira_enrich::{ArtworkCache, ArtworkKind};
 use fira_scanner::{ScanOptions, ScannedVideo};
@@ -159,6 +162,8 @@ pub struct FiraCore {
     pub(crate) direct_cache: Arc<direct_mode::DirectModeCache>,
     pub(crate) trickplay_cache: Arc<RwLock<HashMap<MediaItemId, Option<Arc<LoadedTrickplay>>>>>,
     pub(crate) trickplay_sprite_urls: Arc<RwLock<HashMap<(MediaItemId, String), String>>>,
+    pub(crate) search_candidate_cache:
+        Arc<RwLock<HashMap<(String, String), fira_enrich::EnrichMatch>>>,
 }
 
 impl FiraCore {
@@ -213,6 +218,7 @@ impl FiraCore {
             direct_cache: Arc::new(direct_mode::DirectModeCache::default()),
             trickplay_cache: Arc::new(RwLock::new(HashMap::new())),
             trickplay_sprite_urls: Arc::new(RwLock::new(HashMap::new())),
+            search_candidate_cache: Arc::new(RwLock::new(HashMap::new())),
         })
     }
 

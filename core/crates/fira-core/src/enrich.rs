@@ -6,13 +6,15 @@
 
 use crate::FiraCore;
 use fira_enrich::{
-    ArtworkCache, BangumiClient, EnrichCandidate, EnrichOutcome, EnrichQuery, EnrichService,
-    TmdbClient, DEFAULT_BANGUMI_API_BASE, DEFAULT_TMDB_API_BASE,
+    ArtworkCache, BangumiClient, EnrichCandidate, EnrichMatch, EnrichOutcome, EnrichQuery,
+    EnrichService, TmdbClient, DEFAULT_BANGUMI_API_BASE, DEFAULT_TMDB_API_BASE,
 };
 use fira_library::{
-    CreditInput, CreditRole, EnrichApplyPayload, EnrichCandidateInput, EpisodeEnrichPayload,
+    CreditInput, CreditRole, EnrichApplyPayload, EnrichCandidateInput, EnrichCandidateRecord,
+    EpisodeEnrichPayload, ManualMetadataOverride,
 };
 use fira_types::*;
+use serde_json::json;
 use std::time::Duration;
 
 /// TMDB API Key / v4 Read Access Token 在系统钥匙串中的引用键名（永不回传 Dart）。
@@ -41,6 +43,108 @@ pub struct EnrichConfigStatus {
     pub has_tmdb_key: bool,
     /// 是否已配置 Bangumi Access Token。
     pub has_bangumi_token: bool,
+}
+
+/// 实时只读检索返回的单个刮削候选（供 Fix Match 对话框可视化挑选）。
+#[derive(Debug, Clone, PartialEq)]
+pub struct SearchEnrichCandidate {
+    /// 提供方标识（`tmdb` / `bangumi` / `itunes` / `tvmaze` / `anilist` / `imdb`）。
+    pub provider: String,
+    /// 提供方条目 ID。
+    pub provider_id: String,
+    /// 候选媒体类型（`Movie` / `Series`）。
+    pub media_kind: MediaKind,
+    /// 主标题。
+    pub title: String,
+    /// 原名。
+    pub original_title: Option<String>,
+    /// 年份。
+    pub year: Option<i32>,
+    /// 简介。
+    pub overview: Option<String>,
+    /// 评分（0.0–10.0）。
+    pub rating: Option<f32>,
+    /// 远端海报 URL。
+    pub poster_url: Option<String>,
+    /// 远端横幅剧照 URL。
+    pub backdrop_url: Option<String>,
+    /// 匹配置信度（`0.0..=1.0`）。
+    pub confidence: f32,
+}
+
+/// 手动应用选中候选后的回写汇总结果。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ApplyEnrichResult {
+    /// 更新后的本机媒体条目 ID。
+    pub item_id: MediaItemId,
+    /// 生效后的媒体类型（支持 `Movie <-> Series` 重分类）。
+    pub media_kind: MediaKind,
+    /// 生效后的主标题。
+    pub title: String,
+    /// 生效后的原名。
+    pub original_title: Option<String>,
+    /// 生效后的年份。
+    pub year: Option<i32>,
+    /// 若开启剧集同步分集刮削，本次更新的分集数。
+    pub episodes_updated: u32,
+    /// 是否成功写出了 TMM `.nfo` 包。
+    pub nfo_written: bool,
+    /// 写出的主 `.nfo` 路径（如有）。
+    pub nfo_path: Option<String>,
+}
+
+/// 影片识别工作台（Match Workbench）单行展示模型，包含原始路径与实时 `smart_parser` 预测。
+#[derive(Debug, Clone, PartialEq)]
+pub struct MatchWorkbenchItem {
+    /// 条目本机 ID。
+    pub item_id: MediaItemId,
+    /// 当前条目类型（`Movie` / `Series`）。
+    pub media_kind: MediaKind,
+    /// 当前标题。
+    pub title: String,
+    /// 当前原名。
+    pub original_title: Option<String>,
+    /// 当前年份。
+    pub year: Option<i32>,
+    /// 本地海报路径（如有）。
+    pub poster_path: Option<String>,
+    /// 所属媒体源 ID（如有）。
+    pub source_id: Option<SourceId>,
+    /// 所属媒体源名称（如有）。
+    pub source_name: Option<String>,
+    /// 原始文件路径（电影为自身文件，剧集为首集文件）。
+    pub file_path: Option<String>,
+    /// 识别状态：`"unmatched"` | `"pending_review"` | `"missing_poster"` | `"matched"`。
+    pub status: String,
+    /// `smart_parser` 实时预测主标题。
+    pub parsed_title_guess: String,
+    /// `smart_parser` 实时预测副标题 / 英文原名。
+    pub parsed_secondary_title: Option<String>,
+    /// `smart_parser` 实时预测年份。
+    pub parsed_year_guess: Option<i32>,
+    /// `smart_parser` 实时预测季号。
+    pub parsed_season: Option<u32>,
+    /// `smart_parser` 实时预测集号。
+    pub parsed_episode: Option<u32>,
+    /// `smart_parser` 解析置信度（`0.0..=1.0`）。
+    pub parse_confidence: f32,
+    /// 置信度最高的待确认候选（如有）。
+    pub top_candidate: Option<EnrichCandidateRecord>,
+}
+
+/// 批量一键智能刮削未识别条目的统计结果。
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct BatchScrapeResult {
+    /// 处理条目总数。
+    pub processed: u32,
+    /// 高置信度自动落库数。
+    pub auto_applied: u32,
+    /// 进入待人工确认队列数。
+    pub pending_review: u32,
+    /// 未命中数。
+    pub no_match: u32,
+    /// 同步写入 TMM `.nfo` 成功的条目数。
+    pub nfo_written: u32,
 }
 
 impl FiraCore {
@@ -194,16 +298,26 @@ impl FiraCore {
         }
 
         // 2. 响应自定义片名/年份查询（enrich.manual_query.{id}）或常规自动刮削
+        let smart_hint = detail
+            .file_path
+            .as_deref()
+            .and_then(parse_smart_from_rel_path);
         let query = if let Some(raw_query) = manual_query_raw {
             let _ = self.library.delete_setting(manual_query_key).await;
             if let Some(manual_q) = parse_manual_query_setting(&raw_query, detail.summary.kind) {
                 EnrichQuery {
                     item_id,
                     kind: manual_q.kind,
-                    prefer_anime: should_prefer_anime(manual_q.kind, &manual_q.title, None),
+                    prefer_anime: should_prefer_anime(
+                        manual_q.kind,
+                        &manual_q.title,
+                        None,
+                        detail.file_path.as_deref(),
+                    ),
                     title: manual_q.title,
                     original_title: None,
                     year: manual_q.year,
+                    ..Default::default()
                 }
             } else {
                 EnrichQuery {
@@ -216,7 +330,15 @@ impl FiraCore {
                         detail.summary.kind,
                         &detail.summary.title,
                         detail.summary.original_title.as_deref(),
+                        detail.file_path.as_deref(),
                     ),
+                    embedded_tmdb_id: smart_hint.as_ref().and_then(|p| p.embedded_tmdb_id),
+                    embedded_imdb_id: smart_hint.as_ref().and_then(|p| p.embedded_imdb_id.clone()),
+                    embedded_bangumi_id: smart_hint.as_ref().and_then(|p| p.embedded_bangumi_id),
+                    folder_title_hint: smart_hint
+                        .as_ref()
+                        .and_then(|p| p.folder_title_hint.clone()),
+                    season_hint: smart_hint.as_ref().and_then(|p| p.season),
                 }
             }
         } else {
@@ -230,7 +352,15 @@ impl FiraCore {
                     detail.summary.kind,
                     &detail.summary.title,
                     detail.summary.original_title.as_deref(),
+                    detail.file_path.as_deref(),
                 ),
+                embedded_tmdb_id: smart_hint.as_ref().and_then(|p| p.embedded_tmdb_id),
+                embedded_imdb_id: smart_hint.as_ref().and_then(|p| p.embedded_imdb_id.clone()),
+                embedded_bangumi_id: smart_hint.as_ref().and_then(|p| p.embedded_bangumi_id),
+                folder_title_hint: smart_hint
+                    .as_ref()
+                    .and_then(|p| p.folder_title_hint.clone()),
+                season_hint: smart_hint.as_ref().and_then(|p| p.season),
             }
         };
 
@@ -254,7 +384,10 @@ impl FiraCore {
 
     /// 批量刮削片库中尚未补全元数据、海报或单集剧情简介的顶层电影/剧集条目。
     pub async fn enrich_library(&self, limit: u32) -> Result<EnrichRunStats> {
-        let items = self.library.list_items_needing_enrich(limit).await?;
+        let items = self
+            .library
+            .list_items_needing_enrich_for_source(None, limit)
+            .await?;
         if items.is_empty() {
             return Ok(EnrichRunStats::default());
         }
@@ -266,18 +399,7 @@ impl FiraCore {
         let service = self.build_enrich_service()?;
         let queries: Vec<EnrichQuery> = items
             .into_iter()
-            .map(|item| EnrichQuery {
-                item_id: item.id,
-                kind: item.kind,
-                prefer_anime: should_prefer_anime(
-                    item.kind,
-                    &item.title,
-                    item.original_title.as_deref(),
-                ),
-                title: item.title,
-                original_title: item.original_title,
-                year: item.year,
-            })
+            .map(|item| build_smart_enrich_query_from_row(&item))
             .collect();
 
         let results = service.enrich_batch(queries).await;
@@ -407,6 +529,7 @@ impl FiraCore {
             MediaKind::Series,
             &detail.summary.title,
             detail.summary.original_title.as_deref(),
+            detail.file_path.as_deref(),
         );
 
         let remote_eps = service
@@ -560,6 +683,387 @@ impl FiraCore {
             }
         }
         Ok(())
+    }
+
+    /// 实时只读多提供方候选检索（不修改 SQLite，不丢弃低置信度候选，供 Fix Match 交互式挑选）。
+    pub async fn search_enrich_candidates(
+        &self,
+        query: &str,
+        year: Option<i32>,
+        kind: MediaKind,
+        provider: Option<&str>,
+        limit: u32,
+    ) -> Result<Vec<SearchEnrichCandidate>> {
+        let service = self.build_enrich_service()?;
+        self.search_enrich_candidates_with_service(&service, query, year, kind, provider, limit)
+            .await
+    }
+
+    /// 使用指定 [`EnrichService`] 执行实时只读多提供方候选检索（便于离线测试）。
+    pub async fn search_enrich_candidates_with_service(
+        &self,
+        service: &EnrichService,
+        query: &str,
+        year: Option<i32>,
+        kind: MediaKind,
+        provider: Option<&str>,
+        limit: u32,
+    ) -> Result<Vec<SearchEnrichCandidate>> {
+        let max_items = if limit == 0 { 15 } else { limit.min(50) } as usize;
+        let hits = service
+            .search_candidates(query, year, kind, provider, max_items)
+            .await?;
+
+        // 将最近检索结果缓存至内存，确保点击任意提供方（含 iTunes/TVMaze/AniList/IMDb）都能秒级绑定
+        if let Ok(mut cache) = self.search_candidate_cache.write() {
+            if cache.len() > 256 {
+                cache.clear();
+            }
+            for c in &hits {
+                cache.insert(
+                    (c.provider.to_ascii_lowercase(), c.provider_id.clone()),
+                    EnrichMatch {
+                        provider: c.provider.clone(),
+                        provider_id: c.provider_id.clone(),
+                        title: c.title.clone(),
+                        original_title: c.original_title.clone(),
+                        year: c.year,
+                        overview: c.overview.clone(),
+                        rating: c.rating,
+                        poster_url: c.poster_url.clone(),
+                        backdrop_url: c.backdrop_url.clone(),
+                    },
+                );
+            }
+        }
+
+        Ok(hits
+            .into_iter()
+            .map(|c| SearchEnrichCandidate {
+                provider: c.provider,
+                provider_id: c.provider_id,
+                media_kind: kind,
+                title: c.title,
+                original_title: c.original_title,
+                year: c.year,
+                overview: c.overview,
+                rating: c.rating,
+                poster_url: c.poster_url,
+                backdrop_url: c.backdrop_url,
+                confidence: c.confidence,
+            })
+            .collect())
+    }
+
+    /// 将用户选中的外部提供方候选精确绑定至指定媒体条目。
+    ///
+    /// 支持 `Movie <-> Series` 安全重分类、下载 WebP 海报/剧照、同步类型/演职员、
+    /// 可选全季分集元数据匹配，以及可选写出 TMM `.nfo` + 侧车艺术图包。
+    pub async fn apply_enrich_candidate(
+        &self,
+        item_id: MediaItemId,
+        provider: &str,
+        external_id: &str,
+        target_kind: Option<MediaKind>,
+        apply_to_series: bool,
+        write_nfo: bool,
+    ) -> Result<ApplyEnrichResult> {
+        let service = self.build_enrich_service()?;
+        self.apply_enrich_candidate_with_service(
+            &service,
+            item_id,
+            provider,
+            external_id,
+            target_kind,
+            apply_to_series,
+            write_nfo,
+        )
+        .await
+    }
+
+    /// 使用指定 [`EnrichService`] 执行候选精确绑定（便于离线测试）。
+    #[allow(clippy::too_many_arguments)]
+    pub async fn apply_enrich_candidate_with_service(
+        &self,
+        service: &EnrichService,
+        item_id: MediaItemId,
+        provider: &str,
+        external_id: &str,
+        target_kind: Option<MediaKind>,
+        apply_to_series: bool,
+        write_nfo: bool,
+    ) -> Result<ApplyEnrichResult> {
+        let prov = provider.trim().to_ascii_lowercase();
+        let pid = external_id.trim();
+        if prov.is_empty() || pid.is_empty() {
+            return Err(FiraError::invalid(
+                "provider and external_id must be non-empty",
+            ));
+        }
+
+        let detail = self.library.get_media_detail(item_id).await?;
+        let effective_kind = target_kind.unwrap_or(detail.summary.kind);
+
+        let cached_hit = self
+            .search_candidate_cache
+            .read()
+            .ok()
+            .and_then(|c| c.get(&(prov.clone(), pid.to_string())).cloned());
+
+        // 对 TMDB / Bangumi / IMDb 优先拉取最完整的精确详情，失败时回退到内存检索缓存；
+        // 对 iTunes / TVMaze / AniList 优先使用检索缓存，未命中时再发起直连查询。
+        let matched = if matches!(prov.as_str(), "tmdb" | "bangumi" | "bgm" | "imdb") {
+            match service
+                .lookup_by_provider_id(effective_kind, &prov, pid)
+                .await
+            {
+                Ok(Some(m)) => m,
+                Ok(None) | Err(_) => cached_hit.ok_or_else(|| {
+                    FiraError::not_found(format!("candidate {prov}:{pid} could not be resolved"))
+                })?,
+            }
+        } else if let Some(hit) = cached_hit {
+            hit
+        } else {
+            service
+                .lookup_by_provider_id(effective_kind, &prov, pid)
+                .await?
+                .ok_or_else(|| FiraError::not_found(format!("candidate {prov}:{pid} not found")))?
+        };
+
+        // 1. 如需 Movie <-> Series 重分类，安全迁移而不丢失文件与观影进度
+        let effective_item_id = if let Some(tk) = target_kind {
+            if tk != detail.summary.kind {
+                self.library.reclassify_media_item_kind(item_id, tk).await?
+            } else {
+                item_id
+            }
+        } else {
+            item_id
+        };
+
+        // 2. 下载 WebP 海报与横幅剧照
+        let art = service
+            .download_artwork(
+                matched.poster_url.as_deref(),
+                matched.backdrop_url.as_deref(),
+            )
+            .await;
+
+        let final_title = matched.title.clone();
+        let final_orig = matched.original_title.clone();
+        let final_year = matched.year;
+        let tmdb_id = (matched.provider == "tmdb")
+            .then(|| matched.provider_id.parse::<i64>().ok())
+            .flatten();
+        let bangumi_id = (matched.provider == "bangumi")
+            .then(|| matched.provider_id.parse::<i64>().ok())
+            .flatten();
+        let imdb_id = (matched.provider == "imdb" || prov == "imdb")
+            .then(|| {
+                if matched.provider == "imdb" {
+                    matched.provider_id.clone()
+                } else {
+                    pid.to_ascii_lowercase()
+                }
+            })
+            .filter(|s| s.starts_with("tt"));
+
+        let payload = EnrichApplyPayload {
+            title: Some(matched.title),
+            original_title: matched.original_title,
+            year: matched.year,
+            overview: matched.overview,
+            rating: matched.rating,
+            poster_path: art.poster_path.map(|p| p.to_string_lossy().to_string()),
+            backdrop_path: art.backdrop_path.map(|p| p.to_string_lossy().to_string()),
+            tmdb_id,
+            bangumi_id,
+            accepted_candidate_id: None,
+        };
+        self.library
+            .apply_enrich_metadata(effective_item_id, payload)
+            .await?;
+
+        // 3. 记录人工匹配来源与 IMDb ID（如适用）到 overlay_json
+        let _ = self
+            .library
+            .set_manual_metadata_override(
+                effective_item_id,
+                ManualMetadataOverride {
+                    imdb_id: imdb_id.map(Some),
+                    overlay_json: Some(json!({
+                        "match_source": "manual",
+                        "manual_match": true,
+                        "manual_provider": prov,
+                        "manual_external_id": pid,
+                    })),
+                    ..Default::default()
+                },
+            )
+            .await;
+
+        // 4. 同步类型标签与演职员
+        let _ = self
+            .sync_provider_genres_and_credits(effective_item_id, effective_kind, &prov, pid)
+            .await;
+
+        // 5. 若为剧集且开启同步分集刮削，补齐各季分集标题/简介/剧照
+        let episodes_updated = if apply_to_series && effective_kind == MediaKind::Series {
+            self.enrich_series_episodes(service, effective_item_id, Some(&prov), Some(pid))
+                .await
+                .unwrap_or(0)
+        } else {
+            0
+        };
+
+        // 6. 可选写出 TMM `.nfo` + 侧车艺术图包
+        let mut nfo_written = false;
+        let mut nfo_path = None;
+        if write_nfo {
+            if let Ok(rep) = self
+                .write_nfo_bundle_for_item(effective_item_id, true, apply_to_series, true)
+                .await
+            {
+                nfo_written = true;
+                nfo_path = Some(rep.main_nfo_path);
+            }
+        }
+
+        let _ = self.events.send(CoreEvent::LibraryChanged {
+            scope: LibraryScope::Catalog,
+        });
+
+        Ok(ApplyEnrichResult {
+            item_id: effective_item_id,
+            media_kind: effective_kind,
+            title: final_title,
+            original_title: final_orig,
+            year: final_year,
+            episodes_updated,
+            nfo_written,
+            nfo_path,
+        })
+    }
+
+    /// 列出未识别、待确认或缺失海报的影视条目，并附加 `smart_parser` 实时预测结果（供 Match Workbench 渲染）。
+    pub async fn list_unmatched_or_low_confidence_items(
+        &self,
+        source_id: Option<SourceId>,
+        filter: &str,
+        limit: u32,
+        offset: u32,
+    ) -> Result<Vec<MatchWorkbenchItem>> {
+        let rows = self
+            .library
+            .list_unmatched_or_low_confidence_items(source_id, filter, limit, offset)
+            .await?;
+
+        Ok(rows
+            .into_iter()
+            .map(|row| {
+                let parsed = row
+                    .file_path
+                    .as_deref()
+                    .and_then(parse_smart_from_rel_path)
+                    .unwrap_or_else(|| {
+                        fira_scanner::filename::parse_video_filename(&row.title, None)
+                    });
+                MatchWorkbenchItem {
+                    item_id: row.item_id,
+                    media_kind: row.kind,
+                    title: row.title,
+                    original_title: row.original_title,
+                    year: row.year,
+                    poster_path: row.poster_path,
+                    source_id: row.source_id,
+                    source_name: row.source_name,
+                    file_path: row.file_path,
+                    status: row.status,
+                    parsed_title_guess: parsed.title,
+                    parsed_secondary_title: parsed.secondary_title,
+                    parsed_year_guess: parsed.year,
+                    parsed_season: parsed.season,
+                    parsed_episode: parsed.episode,
+                    parse_confidence: parsed.parse_confidence,
+                    top_candidate: row.top_candidate,
+                }
+            })
+            .collect())
+    }
+
+    /// 一键批量智能刮削未识别条目：对原始 NAS/网盘路径重新运行 `smart_parser` 提取清洗片名与嵌入式 ID，
+    /// 并发执行多阶段刮削回退链，并可选自动导出 TMM `.nfo` 包。
+    pub async fn batch_auto_scrape_unmatched(
+        &self,
+        source_id: Option<SourceId>,
+        write_nfo: bool,
+        limit: u32,
+    ) -> Result<BatchScrapeResult> {
+        let service = self.build_enrich_service()?;
+        self.batch_auto_scrape_unmatched_with_service(&service, source_id, write_nfo, limit)
+            .await
+    }
+
+    /// 使用指定 [`EnrichService`] 执行批量一键智能刮削（便于离线测试）。
+    pub async fn batch_auto_scrape_unmatched_with_service(
+        &self,
+        service: &EnrichService,
+        source_id: Option<SourceId>,
+        write_nfo: bool,
+        limit: u32,
+    ) -> Result<BatchScrapeResult> {
+        let effective_limit = if limit == 0 { 200 } else { limit.min(1000) };
+        let items = self
+            .library
+            .list_items_needing_enrich_for_source(source_id, effective_limit)
+            .await?;
+        if items.is_empty() {
+            return Ok(BatchScrapeResult::default());
+        }
+
+        let queries: Vec<EnrichQuery> = items
+            .iter()
+            .map(build_smart_enrich_query_from_row)
+            .collect();
+        let results = service.enrich_batch(queries).await;
+
+        let mut summary = BatchScrapeResult::default();
+        for batch_item in results {
+            summary.processed += 1;
+            let was_auto = matches!(batch_item.outcome, EnrichOutcome::AutoApplied(_));
+            let mut inner_stats = EnrichRunStats::default();
+            if self
+                .apply_outcome(
+                    service,
+                    batch_item.item_id,
+                    batch_item.outcome,
+                    &mut inner_stats,
+                )
+                .await
+                .is_ok()
+            {
+                summary.auto_applied += inner_stats.auto_applied;
+                summary.pending_review += inner_stats.pending_review;
+                summary.no_match += inner_stats.no_match;
+                if was_auto
+                    && write_nfo
+                    && self
+                        .write_nfo_bundle_for_item(batch_item.item_id, true, true, true)
+                        .await
+                        .is_ok()
+                {
+                    summary.nfo_written += 1;
+                }
+            } else {
+                summary.no_match += 1;
+            }
+        }
+
+        let _ = self.events.send(CoreEvent::LibraryChanged {
+            scope: LibraryScope::Catalog,
+        });
+        Ok(summary)
     }
 
     /// 将刮削解析出的类型标签与演职员列表持久化到资料库（仅在列表非空时覆盖，不破坏既有有效数据）。
@@ -945,11 +1449,119 @@ fn payload_from_candidate(
     }
 }
 
-fn should_prefer_anime(kind: MediaKind, title: &str, original: Option<&str>) -> bool {
-    if kind == MediaKind::Movie {
-        return contains_kana(title) || original.is_some_and(contains_kana);
+fn should_prefer_anime(
+    _kind: MediaKind,
+    title: &str,
+    original: Option<&str>,
+    file_path: Option<&str>,
+) -> bool {
+    if contains_kana(title) || original.is_some_and(contains_kana) {
+        return true;
     }
-    true
+    if let Some(path) = file_path {
+        let lower = path.to_ascii_lowercase();
+        let anime_dir_markers = [
+            "动漫",
+            "番剧",
+            "动画",
+            "国漫",
+            "日漫",
+            "/anime/",
+            "\\anime\\",
+            "bangumi",
+        ];
+        if anime_dir_markers.iter().any(|m| lower.contains(m))
+            || lower.starts_with("anime/")
+            || lower.starts_with("anime\\")
+        {
+            return true;
+        }
+        // 含真实字幕组方括号前缀（如 `[ANi]`、`[LoliHouse]`）通常为番剧压制源
+        let file_name = path.rsplit(['/', '\\']).next().unwrap_or(path);
+        let stem = file_name
+            .rsplit_once('.')
+            .map(|(s, _)| s)
+            .unwrap_or(file_name);
+        if fira_scanner::smart_parser::extract_true_leading_group(stem).is_some() {
+            return true;
+        }
+    }
+    false
+}
+
+fn parse_smart_from_rel_path(rel_path: &str) -> Option<fira_scanner::filename::ParsedFilename> {
+    let parts: Vec<&str> = rel_path
+        .split(['/', '\\'])
+        .filter(|s| !s.is_empty())
+        .collect();
+    let (file_name, parents) = parts.split_last()?;
+    let ancestors: Vec<&str> = parents.iter().rev().copied().take(4).collect();
+    Some(fira_scanner::smart_parser::parse_filename_with_ancestors(
+        file_name, &ancestors, None, None,
+    ))
+}
+
+fn build_smart_enrich_query_from_row(item: &fira_library::ItemForEnrichWithPath) -> EnrichQuery {
+    let smart = item
+        .file_path
+        .as_deref()
+        .and_then(parse_smart_from_rel_path);
+
+    // 若数据库中仍是未匹配条目且 smart_parser 能解析出更干净的标题（拯救旧扫描遗留脏标题），优先采用
+    let has_external_id = item.tmdb_id.is_some()
+        || item.bangumi_id.is_some()
+        || item
+            .imdb_id
+            .as_deref()
+            .is_some_and(|s| !s.trim().is_empty());
+
+    let (title, original_title, year) = if !has_external_id {
+        if let Some(ref p) = smart {
+            let best_title = if !p.title.trim().is_empty() && p.parse_confidence >= 0.60 {
+                p.title.clone()
+            } else {
+                item.title.clone()
+            };
+            let best_orig = item
+                .original_title
+                .clone()
+                .or_else(|| p.secondary_title.clone());
+            let best_year = item.year.or(p.year);
+            (best_title, best_orig, best_year)
+        } else {
+            (item.title.clone(), item.original_title.clone(), item.year)
+        }
+    } else {
+        (item.title.clone(), item.original_title.clone(), item.year)
+    };
+
+    let prefer_anime = should_prefer_anime(
+        item.kind,
+        &title,
+        original_title.as_deref(),
+        item.file_path.as_deref(),
+    );
+
+    EnrichQuery {
+        item_id: item.id,
+        kind: item.kind,
+        title,
+        original_title,
+        year,
+        prefer_anime,
+        embedded_tmdb_id: item
+            .tmdb_id
+            .or_else(|| smart.as_ref().and_then(|p| p.embedded_tmdb_id)),
+        embedded_imdb_id: item
+            .imdb_id
+            .clone()
+            .or_else(|| smart.as_ref().and_then(|p| p.embedded_imdb_id.clone())),
+        embedded_bangumi_id: item
+            .bangumi_id
+            .or_else(|| smart.as_ref().and_then(|p| p.embedded_bangumi_id)),
+        folder_title_hint: smart.as_ref().and_then(|p| p.folder_title_hint.clone()),
+        season_hint: smart.as_ref().and_then(|p| p.season),
+    }
 }
 
 fn contains_kana(s: &str) -> bool {
@@ -1553,6 +2165,217 @@ mod tests {
         let after4 = core.library().get_media_detail(item_id).await.unwrap();
         assert_eq!(after4.summary.title, "葬送的芙莉莲");
         assert_eq!(after4.summary.year, Some(2023));
+
+        server.abort();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn should_prefer_anime_only_triggers_for_anime_signals_not_generic_series() {
+        // Western & Chinese live-action dramas must NOT prefer Bangumi over TMDB!
+        assert!(!should_prefer_anime(
+            MediaKind::Series,
+            "Breaking Bad",
+            None,
+            Some("TV/Breaking Bad/S01E01.mkv")
+        ));
+        assert!(!should_prefer_anime(
+            MediaKind::Series,
+            "繁花",
+            Some("Blossoms Shanghai"),
+            Some("剧集/繁花 (2023)/01.mkv")
+        ));
+        assert!(!should_prefer_anime(
+            MediaKind::Series,
+            "庆余年",
+            None,
+            Some("剧集/庆余年第二季/第05集.mp4")
+        ));
+
+        // Kana / anime folder / fansub group SHOULD prefer anime
+        assert!(should_prefer_anime(
+            MediaKind::Series,
+            "葬送的芙莉莲",
+            Some("葬送のフリーレン"),
+            None
+        ));
+        assert!(should_prefer_anime(
+            MediaKind::Series,
+            "Frieren",
+            None,
+            Some("番剧/Frieren/01.mkv")
+        ));
+        assert!(should_prefer_anime(
+            MediaKind::Series,
+            "葬送的芙莉莲",
+            None,
+            Some("Downloads/[ANi] 葬送的芙莉莲 - 12 [1080P].mp4")
+        ));
+    }
+
+    #[tokio::test]
+    async fn live_search_apply_reclassify_and_workbench_flow_works_end_to_end() {
+        use axum::{routing::get, Json, Router};
+        use std::collections::BTreeMap;
+
+        let dir = std::env::temp_dir().join(format!(
+            "fira_tmm_workbench_test_{}_{}",
+            std::process::id(),
+            now_ms()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        let media_dir = dir.join("media");
+        let messy_dir = media_dir.join("网盘").join("电影");
+        std::fs::create_dir_all(&messy_dir).unwrap();
+        std::fs::write(
+            messy_dir.join("【4K高码】流浪地球2.The.Wandering.Earth.II.2023.国粤双语.HDR.mkv"),
+            b"movie",
+        )
+        .unwrap();
+
+        let core = FiraCore::open(dir.join("data"), None).await.unwrap();
+        let sid = core
+            .add_source(SourceConfig {
+                id: None,
+                kind: SourceKind::Local,
+                name: "MessyNAS".into(),
+                addresses: vec![media_dir.to_string_lossy().to_string()],
+                root_path: String::new(),
+                credential_ref: None,
+                options: BTreeMap::new(),
+                enabled: true,
+            })
+            .await
+            .unwrap();
+        core.scan_source(sid, false).await.unwrap();
+
+        // 1. Match Workbench lists unmatched item with smart_parser preview
+        let wb = core
+            .list_unmatched_or_low_confidence_items(Some(sid), "unmatched", 20, 0)
+            .await
+            .unwrap();
+        assert_eq!(wb.len(), 1);
+        assert_eq!(wb[0].status, "unmatched");
+        assert_eq!(wb[0].parsed_title_guess, "流浪地球2");
+        assert_eq!(
+            wb[0].parsed_secondary_title.as_deref(),
+            Some("The Wandering Earth II")
+        );
+        assert_eq!(wb[0].parsed_year_guess, Some(2023));
+        let item_id = wb[0].item_id;
+
+        // 2. Mock TMDB server for read-only live search & apply
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let app = Router::new()
+            .route(
+                "/3/search/movie",
+                get(|| async {
+                    Json(serde_json::json!({
+                        "results": [{
+                            "id": 842675,
+                            "title": "流浪地球2",
+                            "original_title": "The Wandering Earth II",
+                            "release_date": "2023-01-22",
+                            "overview": "太阳即将毁灭，人类在地球表面建造出巨大的推进器。",
+                            "vote_average": 8.1
+                        }]
+                    }))
+                }),
+            )
+            .route(
+                "/3/movie/842675",
+                get(|| async {
+                    Json(serde_json::json!({
+                        "id": 842675,
+                        "title": "流浪地球2",
+                        "original_title": "The Wandering Earth II",
+                        "release_date": "2023-01-22",
+                        "overview": "太阳即将毁灭，人类在地球表面建造出巨大的推进器。",
+                        "vote_average": 8.1
+                    }))
+                }),
+            )
+            .route(
+                "/3/tv/209523",
+                get(|| async {
+                    Json(serde_json::json!({
+                        "id": 209523,
+                        "name": "繁花",
+                        "original_name": "Blossoms Shanghai",
+                        "first_air_date": "2023-12-27",
+                        "overview": "九十年代上海滩商战。",
+                        "vote_average": 8.7
+                    }))
+                }),
+            );
+        let server = tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+
+        let http = reqwest::Client::new();
+        let tmdb = TmdbClient::with_endpoints(
+            format!("http://{addr}/3"),
+            format!("http://{addr}/t/p"),
+            Some("mock-key".into()),
+            http,
+        )
+        .unwrap();
+        let artwork = ArtworkCache::new(dir.join("data").join("artwork")).unwrap();
+        let service = EnrichService::new(tmdb, fira_enrich::BangumiClient::disabled(), artwork)
+            .without_keyless_providers();
+
+        // Read-only live search does NOT mutate SQLite
+        let hits = core
+            .search_enrich_candidates_with_service(
+                &service,
+                "流浪地球2",
+                Some(2023),
+                MediaKind::Movie,
+                Some("tmdb"),
+                10,
+            )
+            .await
+            .unwrap();
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].provider_id, "842675");
+        let wb_still_unmatched = core
+            .list_unmatched_or_low_confidence_items(Some(sid), "unmatched", 20, 0)
+            .await
+            .unwrap();
+        assert_eq!(wb_still_unmatched.len(), 1);
+
+        // Apply candidate + write TMM .nfo
+        let applied = core
+            .apply_enrich_candidate_with_service(
+                &service, item_id, "tmdb", "842675", None, false, true,
+            )
+            .await
+            .unwrap();
+        assert_eq!(applied.title, "流浪地球2");
+        assert!(applied.nfo_written);
+        assert!(applied
+            .nfo_path
+            .as_deref()
+            .is_some_and(|p| std::path::Path::new(p).exists()));
+
+        // Reclassify Movie -> Series safely without losing media_file
+        let reclassified = core
+            .apply_enrich_candidate_with_service(
+                &service,
+                item_id,
+                "tmdb",
+                "209523",
+                Some(MediaKind::Series),
+                false,
+                false,
+            )
+            .await
+            .unwrap();
+        assert_eq!(reclassified.media_kind, MediaKind::Series);
+        let after_reclass = core.library().get_media_detail(item_id).await.unwrap();
+        assert_eq!(after_reclass.summary.kind, MediaKind::Series);
+        assert_eq!(after_reclass.episodes.len(), 1);
 
         server.abort();
         let _ = std::fs::remove_dir_all(&dir);

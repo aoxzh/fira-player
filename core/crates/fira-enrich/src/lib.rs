@@ -87,6 +87,20 @@ pub const MAX_REVIEW_CANDIDATES: usize = 5;
 /// 批量刮削默认并发度上限。
 pub const DEFAULT_CONCURRENCY: usize = 4;
 
+/// 将本地已缓存图片（WebP / PNG / JPEG）转码为标准 JPEG 字节（供 TMM 侧车 `poster.jpg` / `fanart.jpg` 导出）。
+pub fn transcode_to_jpeg(raw: &[u8]) -> Result<Vec<u8>> {
+    if raw.len() >= 3 && raw[0] == 0xFF && raw[1] == 0xD8 && raw[2] == 0xFF {
+        return Ok(raw.to_vec());
+    }
+    let img = image::load_from_memory(raw)
+        .map_err(|e| FiraError::new(ErrorCode::Decode, format!("decode artwork for jpeg: {e}")))?;
+    let rgb = img.to_rgb8();
+    let mut out = std::io::Cursor::new(Vec::with_capacity(64 * 1024));
+    rgb.write_to(&mut out, image::ImageFormat::Jpeg)
+        .map_err(|e| FiraError::internal(format!("encode jpeg sidecar: {e}")))?;
+    Ok(out.into_inner())
+}
+
 /// 发起元数据刮削时的本地条目查询参数。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EnrichQuery {
@@ -102,6 +116,39 @@ pub struct EnrichQuery {
     pub year: Option<i32>,
     /// 是否优先检索 Bangumi（番剧库或含动漫特征时置为 `true`）。
     pub prefer_anime: bool,
+    /// 嵌入式 TMDB ID（来自文件名/父目录 `{tmdb-...}` 或 NFO）。
+    #[serde(default)]
+    pub embedded_tmdb_id: Option<i64>,
+    /// 嵌入式 IMDb ID（来自文件名/父目录 `[tt...]` 或 NFO）。
+    #[serde(default)]
+    pub embedded_imdb_id: Option<String>,
+    /// 嵌入式 Bangumi ID（来自文件名/父目录 `{bgm-...}` 或 NFO）。
+    #[serde(default)]
+    pub embedded_bangumi_id: Option<i64>,
+    /// 祖先目录融合出的备选片名提示。
+    #[serde(default)]
+    pub folder_title_hint: Option<String>,
+    /// 季号提示（如有）。
+    #[serde(default)]
+    pub season_hint: Option<u32>,
+}
+
+impl Default for EnrichQuery {
+    fn default() -> Self {
+        Self {
+            item_id: MediaItemId(0),
+            kind: MediaKind::Movie,
+            title: String::new(),
+            original_title: None,
+            year: None,
+            prefer_anime: false,
+            embedded_tmdb_id: None,
+            embedded_imdb_id: None,
+            embedded_bangumi_id: None,
+            folder_title_hint: None,
+            season_hint: None,
+        }
+    }
 }
 
 /// 单个提供方返回的未打分标准化候选。
@@ -489,7 +536,7 @@ impl EnrichService {
         &self.inner.imdb
     }
 
-    /// 按显式指定的外部提供方与 ID（`tmdb` / `bangumi` / `imdb`）直接精确拉取元数据（用于 Fix Match）。
+    /// 按显式指定的外部提供方与 ID（`tmdb` / `bangumi` / `imdb` / `tvmaze` / `itunes` / `anilist`）直接精确拉取元数据。
     pub async fn lookup_by_provider_id(
         &self,
         kind: MediaKind,
@@ -502,7 +549,16 @@ impl EnrichService {
             .acquire()
             .await
             .map_err(|_| FiraError::internal("enrich concurrency semaphore closed"))?;
+        self.lookup_by_provider_id_inner(kind, provider, provider_id)
+            .await
+    }
 
+    async fn lookup_by_provider_id_inner(
+        &self,
+        kind: MediaKind,
+        provider: &str,
+        provider_id: &str,
+    ) -> Result<Option<EnrichMatch>> {
         let prov = provider.trim().to_ascii_lowercase();
         let pid = provider_id.trim();
         if pid.is_empty() {
@@ -567,13 +623,164 @@ impl EnrichService {
                 }
                 Ok(None)
             }
+            "tvmaze" => {
+                let id = pid.parse::<i64>().map_err(|_| {
+                    FiraError::invalid(format!("invalid TVMaze ID '{pid}': expected numeric ID"))
+                })?;
+                lookup_tvmaze_by_id(id).await
+            }
+            "itunes" => {
+                let id = pid.parse::<i64>().map_err(|_| {
+                    FiraError::invalid(format!("invalid iTunes ID '{pid}': expected numeric ID"))
+                })?;
+                lookup_itunes_by_id(id).await
+            }
+            "anilist" => {
+                let id = pid.parse::<i64>().map_err(|_| {
+                    FiraError::invalid(format!("invalid AniList ID '{pid}': expected numeric ID"))
+                })?;
+                lookup_anilist_by_id(id).await
+            }
             other => Err(FiraError::invalid(format!(
-                "unsupported manual match provider '{other}' (expected tmdb|imdb|bangumi)"
+                "unsupported manual match provider '{other}' (expected tmdb|imdb|bangumi|tvmaze|itunes|anilist)"
             ))),
         }
     }
 
-    /// 对单个影视条目执行多提供方并发刮削、置信度决策与跨提供方字段补全。
+    /// 实时只读多提供方候选检索（供 Fix Match / Match Workbench 使用，绝不写入数据库且保留低置信度候选）。
+    ///
+    /// `provider`: `None` / `Some("all")` 并发检索当前类型全部已启用提供方；
+    /// 指定 `"tmdb"` / `"bangumi"` / `"itunes"` / `"tvmaze"` / `"anilist"` / `"imdb"` 时仅查询该提供方。
+    pub async fn search_candidates(
+        &self,
+        query: &str,
+        year: Option<i32>,
+        kind: MediaKind,
+        provider: Option<&str>,
+        limit: usize,
+    ) -> Result<Vec<EnrichCandidate>> {
+        let _permit = self
+            .inner
+            .semaphore
+            .acquire()
+            .await
+            .map_err(|_| FiraError::internal("enrich concurrency semaphore closed"))?;
+
+        let trimmed = query.trim();
+        if trimmed.is_empty() {
+            return Ok(Vec::new());
+        }
+
+        let (primary_title, secondary_title) = split_bilingual_query(trimmed);
+        let is_series = matches!(
+            kind,
+            MediaKind::Series | MediaKind::Season | MediaKind::Episode
+        );
+        let enrich_query = EnrichQuery {
+            item_id: MediaItemId(0),
+            kind,
+            title: primary_title,
+            original_title: secondary_title,
+            year,
+            prefer_anime: contains_kana(trimmed),
+            ..Default::default()
+        };
+
+        let prov = provider
+            .map(|p| p.trim().to_ascii_lowercase())
+            .filter(|p| !p.is_empty() && p != "all");
+
+        let mut raw_matches: Vec<EnrichMatch> = Vec::new();
+        match prov.as_deref() {
+            Some("tmdb") => {
+                if self.inner.tmdb.is_configured() {
+                    raw_matches.extend(self.fetch_tmdb(&enrich_query).await);
+                }
+            }
+            Some("bangumi") | Some("bgm") => {
+                raw_matches.extend(self.fetch_bangumi(&enrich_query, &[2, 6]).await);
+            }
+            Some("itunes") => {
+                raw_matches.extend(self.fetch_itunes(&enrich_query).await);
+            }
+            Some("tvmaze") => {
+                raw_matches.extend(self.fetch_tvmaze(&enrich_query).await);
+            }
+            Some("anilist") => {
+                raw_matches.extend(self.fetch_anilist(&enrich_query).await);
+            }
+            Some("imdb") => {
+                raw_matches.extend(self.fetch_imdb(&enrich_query).await);
+            }
+            Some(other) => {
+                return Err(FiraError::invalid(format!(
+                    "unsupported search provider '{other}' (expected all|tmdb|bangumi|itunes|tvmaze|anilist|imdb)"
+                )));
+            }
+            None => {
+                let has_cjk = contains_cjk(&enrich_query.title)
+                    || enrich_query
+                        .original_title
+                        .as_deref()
+                        .is_some_and(contains_cjk);
+                let (tmdb_hits, bgm_hits, itunes_hits, tvmaze_hits, ani_hits, imdb_hits) = tokio::join!(
+                    async {
+                        if self.inner.tmdb.is_configured() {
+                            self.fetch_tmdb(&enrich_query).await
+                        } else {
+                            Vec::new()
+                        }
+                    },
+                    self.fetch_bangumi(&enrich_query, &[2, 6]),
+                    self.fetch_itunes(&enrich_query),
+                    async {
+                        if is_series {
+                            self.fetch_tvmaze(&enrich_query).await
+                        } else {
+                            Vec::new()
+                        }
+                    },
+                    async {
+                        if is_series || has_cjk {
+                            self.fetch_anilist(&enrich_query).await
+                        } else {
+                            Vec::new()
+                        }
+                    },
+                    self.fetch_imdb(&enrich_query)
+                );
+                raw_matches.extend(tmdb_hits);
+                raw_matches.extend(bgm_hits);
+                raw_matches.extend(itunes_hits);
+                raw_matches.extend(tvmaze_hits);
+                raw_matches.extend(ani_hits);
+                raw_matches.extend(imdb_hits);
+            }
+        }
+
+        let max_items = limit.clamp(1, 50);
+        let mut seen: HashSet<(String, String)> = HashSet::new();
+        let mut scored: Vec<EnrichCandidate> = Vec::new();
+        for m in raw_matches {
+            if !seen.insert((m.provider.clone(), m.provider_id.clone())) {
+                continue;
+            }
+            let conf = score_candidate(&enrich_query, &m);
+            scored.push(EnrichCandidate::from_match(m, conf));
+        }
+
+        sort_scored_candidates(&enrich_query, &mut scored);
+        scored.truncate(max_items);
+        Ok(scored)
+    }
+
+    /// 对单个影视条目执行多阶段多提供方并发刮削、置信度决策与跨提供方字段补全。
+    ///
+    /// 多阶段回退链：
+    /// 1. 嵌入式精确外部 ID（TMDB / Bangumi / IMDb）；
+    /// 2. 主标题 + 次标题并发检索（TMDB 电影未命中时自动回退零密钥 iTunes / IMDb / Bangumi）；
+    /// 3. 祖先目录名 `folder_title_hint` 回退检索；
+    /// 4. 去副标题（截断 `：` / `:` 后缀）模糊回退检索。
     pub async fn enrich_one(&self, query: &EnrichQuery) -> Result<EnrichOutcome> {
         let _permit = self
             .inner
@@ -582,11 +789,112 @@ impl EnrichService {
             .await
             .map_err(|_| FiraError::internal("enrich concurrency semaphore closed"))?;
 
+        // Stage 1: 嵌入式外部 ID 精确命中（confidence = 1.0）
+        if let Some(tid) = query.embedded_tmdb_id.filter(|&id| id > 0) {
+            if self.inner.tmdb.is_configured() {
+                if let Ok(Some(matched)) = self.inner.tmdb.fetch_by_id(query.kind, tid).await {
+                    return Ok(EnrichOutcome::AutoApplied(EnrichCandidate::from_match(
+                        matched, 1.0,
+                    )));
+                }
+            }
+        }
+        if let Some(bid) = query.embedded_bangumi_id.filter(|&id| id > 0) {
+            if self.inner.bangumi.is_enabled() {
+                if let Ok(Some(matched)) = self.inner.bangumi.fetch_subject(bid).await {
+                    return Ok(EnrichOutcome::AutoApplied(EnrichCandidate::from_match(
+                        matched, 1.0,
+                    )));
+                }
+            }
+        }
+        if let Some(ref iid) = query.embedded_imdb_id {
+            if !iid.trim().is_empty() {
+                if let Ok(Some(matched)) = self
+                    .lookup_by_provider_id_inner(query.kind, "imdb", iid)
+                    .await
+                {
+                    return Ok(EnrichOutcome::AutoApplied(EnrichCandidate::from_match(
+                        matched, 1.0,
+                    )));
+                }
+            }
+        }
+
         let search_title = query.title.trim();
         if search_title.is_empty() {
             return Ok(EnrichOutcome::NoMatch);
         }
 
+        // Stage 2: 主标题 + 次标题并发检索
+        let mut raw_matches = self.query_providers_for(query).await;
+
+        // Stage 3: 若未达到自动应用阈值且存在不同的目录名提示，用目录名补查一轮
+        if best_score(query, &raw_matches) < AUTO_APPLY_THRESHOLD {
+            if let Some(folder_hint) =
+                query
+                    .folder_title_hint
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| {
+                        !s.is_empty()
+                            && !s.eq_ignore_ascii_case(search_title)
+                            && !query
+                                .original_title
+                                .as_deref()
+                                .is_some_and(|o| o.trim().eq_ignore_ascii_case(s))
+                    })
+            {
+                let mut folder_query = query.clone();
+                folder_query.title = folder_hint.to_string();
+                raw_matches.extend(self.query_providers_for(&folder_query).await);
+            }
+        }
+
+        // Stage 4: 若仍未达到自动应用阈值且片名含副标题分隔符（`：`/`:`/` - `），截断副标题补查
+        if best_score(query, &raw_matches) < AUTO_APPLY_THRESHOLD {
+            if let Some(base_title) = strip_colon_subtitle(search_title) {
+                let mut stripped_query = query.clone();
+                stripped_query.title = base_title;
+                raw_matches.extend(self.query_providers_for(&stripped_query).await);
+            }
+        }
+
+        let outcome = classify_matches(query, raw_matches.clone());
+
+        // 若中文番剧已由 Bangumi 命中但尚缺 16:9 横幅剧照，用发现的原名（如日文名）补查一次 AniList。
+        if let EnrichOutcome::AutoApplied(ref winner) = outcome {
+            if winner.backdrop_url.is_none()
+                && self.inner.anilist.is_enabled()
+                && (query.prefer_anime || winner.provider == "bangumi")
+            {
+                if let Some(orig) = winner
+                    .original_title
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                {
+                    let already_searched_orig = orig.eq_ignore_ascii_case(search_title)
+                        || query
+                            .original_title
+                            .as_deref()
+                            .is_some_and(|q_orig| q_orig.trim().eq_ignore_ascii_case(orig));
+                    if !already_searched_orig {
+                        let extra = self.fetch_anilist_keyword(orig).await;
+                        if !extra.is_empty() {
+                            raw_matches.extend(extra);
+                            return Ok(classify_matches(query, raw_matches));
+                        }
+                    }
+                }
+            }
+        }
+
+        Ok(outcome)
+    }
+
+    async fn query_providers_for(&self, query: &EnrichQuery) -> Vec<EnrichMatch> {
+        let search_title = query.title.trim();
         let is_series = matches!(
             query.kind,
             MediaKind::Series | MediaKind::Season | MediaKind::Episode
@@ -626,9 +934,27 @@ impl EnrichService {
                 }
             } else {
                 raw_matches.extend(self.fetch_tmdb(query).await);
+                // 修复：电影在已配置 TMDB 但未达自动匹配阈值（或空结果）时，自动回退至零密钥提供方
+                if best_score(query, &raw_matches) < AUTO_APPLY_THRESHOLD {
+                    let (itunes_hits, imdb_hits, bgm_hits, ani_hits) = tokio::join!(
+                        self.fetch_itunes(query),
+                        self.fetch_imdb(query),
+                        self.fetch_bangumi(query, &[2, 6]),
+                        async {
+                            if has_cjk_or_anime_signal {
+                                self.fetch_anilist(query).await
+                            } else {
+                                Vec::new()
+                            }
+                        }
+                    );
+                    raw_matches.extend(itunes_hits);
+                    raw_matches.extend(imdb_hits);
+                    raw_matches.extend(bgm_hits);
+                    raw_matches.extend(ani_hits);
+                }
             }
         } else if is_series {
-            // 零密钥剧集/番剧瀑布流：TVMaze + iTunes + Bangumi([2, 6]) + AniList + IMDb 并发检索
             let (tvmaze_hits, itunes_hits, bgm_hits, ani_hits, imdb_hits) = tokio::join!(
                 self.fetch_tvmaze(query),
                 self.fetch_itunes(query),
@@ -642,7 +968,6 @@ impl EnrichService {
             raw_matches.extend(ani_hits);
             raw_matches.extend(imdb_hits);
         } else {
-            // 零密钥电影瀑布流：iTunes + IMDb + Bangumi([2, 6]) + (有动漫/CJK 信号时补充 AniList)
             let (itunes_hits, imdb_hits, bgm_hits, ani_hits) = tokio::join!(
                 self.fetch_itunes(query),
                 self.fetch_imdb(query),
@@ -661,37 +986,7 @@ impl EnrichService {
             raw_matches.extend(ani_hits);
         }
 
-        let outcome = classify_matches(query, raw_matches.clone());
-
-        // 若中文番剧已由 Bangumi 命中但尚缺 16:9 横幅剧照，用发现的原名（如日文名）补查一次 AniList。
-        if let EnrichOutcome::AutoApplied(ref winner) = outcome {
-            if winner.backdrop_url.is_none()
-                && self.inner.anilist.is_enabled()
-                && (query.prefer_anime || winner.provider == "bangumi")
-            {
-                if let Some(orig) = winner
-                    .original_title
-                    .as_deref()
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty())
-                {
-                    let already_searched_orig = orig.eq_ignore_ascii_case(search_title)
-                        || query
-                            .original_title
-                            .as_deref()
-                            .is_some_and(|q_orig| q_orig.trim().eq_ignore_ascii_case(orig));
-                    if !already_searched_orig {
-                        let extra = self.fetch_anilist_keyword(orig).await;
-                        if !extra.is_empty() {
-                            raw_matches.extend(extra);
-                            return Ok(classify_matches(query, raw_matches));
-                        }
-                    }
-                }
-            }
-        }
-
-        Ok(outcome)
+        raw_matches
     }
 
     /// 批量并发刮削（受内部 `Semaphore` 并发度控制，返回顺序与输入一致）。
@@ -946,20 +1241,38 @@ impl EnrichService {
             );
             return Vec::new();
         }
+        let primary = query.title.trim();
         match self
             .inner
             .tmdb
-            .search(query.kind, &query.title, query.year)
+            .search(query.kind, primary, query.year)
             .await
         {
             Ok(mut hits) => {
                 self.inner.tmdb_breaker.record_success();
-                // 若带年份未命中，再做一次不带年份的宽泛检索（避免本地文件名年份误差导致漏刮）。
+                // 1. 若带年份未命中，再做一次不带年份的宽泛检索（覆盖 ±1 年上映/流媒体误差）。
                 if hits.is_empty() && query.year.is_some() {
                     if let Ok(fallback_hits) =
-                        self.inner.tmdb.search(query.kind, &query.title, None).await
+                        self.inner.tmdb.search(query.kind, primary, None).await
                     {
                         hits = fallback_hits;
+                    }
+                }
+                // 2. 若主标题仍未命中，用 original_title / secondary_title（含年份与无年份）补查。
+                if hits.is_empty() {
+                    if let Some(alt) = fallback_title(query, primary) {
+                        if let Ok(alt_hits) =
+                            self.inner.tmdb.search(query.kind, alt, query.year).await
+                        {
+                            hits = alt_hits;
+                        }
+                        if hits.is_empty() && query.year.is_some() {
+                            if let Ok(alt_no_year) =
+                                self.inner.tmdb.search(query.kind, alt, None).await
+                            {
+                                hits = alt_no_year;
+                            }
+                        }
                     }
                 }
                 hits
@@ -1193,36 +1506,7 @@ pub fn classify_matches(query: &EnrichQuery, matches: Vec<EnrichMatch>) -> Enric
         scored.push(EnrichCandidate::from_match(m, confidence));
     }
 
-    scored.sort_by(|a, b| {
-        // 同属高确定性精确命中区间（>= 0.90，即标题与年份均精确吻合）时，
-        // 优先选择元数据更完整（有简介、海报、评分与匹配语言标题）及优先级更高的提供方，
-        // 避免仅有标题的精简提供方（如 IMDb）压过中文简介完备的 iTunes / Bangumi / TMDB。
-        let a_high = a.confidence >= 0.90;
-        let b_high = b.confidence >= 0.90;
-        b_high
-            .cmp(&a_high)
-            .then_with(|| {
-                if a_high && b_high {
-                    metadata_richness(query, b)
-                        .cmp(&metadata_richness(query, a))
-                        .then_with(|| {
-                            provider_priority(query, &a.provider)
-                                .cmp(&provider_priority(query, &b.provider))
-                        })
-                        .then_with(|| b.confidence.total_cmp(&a.confidence))
-                } else {
-                    b.confidence
-                        .total_cmp(&a.confidence)
-                        .then_with(|| metadata_richness(query, b).cmp(&metadata_richness(query, a)))
-                        .then_with(|| {
-                            provider_priority(query, &a.provider)
-                                .cmp(&provider_priority(query, &b.provider))
-                        })
-                }
-            })
-            .then_with(|| a.provider.cmp(&b.provider))
-            .then_with(|| a.provider_id.cmp(&b.provider_id))
-    });
+    sort_scored_candidates(query, &mut scored);
 
     let Some(best) = scored.first() else {
         return EnrichOutcome::NoMatch;
@@ -1381,6 +1665,7 @@ fn candidate_title_match_score(a: &EnrichCandidate, b: &EnrichCandidate) -> f32 
         original_title: a.original_title.clone(),
         year: a.year,
         prefer_anime: false,
+        ..Default::default()
     };
     let synthetic_match = EnrichMatch {
         provider: b.provider.clone(),
@@ -1405,8 +1690,13 @@ fn candidate_title_match_score(a: &EnrichCandidate, b: &EnrichCandidate) -> f32 
 /// - 子串包含 / 模糊拼写：`~0.60..0.84`（进入待确认队列，不会误自动应用）；
 /// - 年份偏差 `>= 2` 年给予显著惩罚，防止同名翻拍误自动套用。
 pub fn score_candidate(query: &EnrichQuery, candidate: &EnrichMatch) -> f32 {
-    let query_forms = collect_title_forms(&query.title, query.original_title.as_deref());
-    let cand_forms = collect_title_forms(&candidate.title, candidate.original_title.as_deref());
+    let query_forms = collect_title_forms(
+        &query.title,
+        query.original_title.as_deref(),
+        query.folder_title_hint.as_deref(),
+    );
+    let cand_forms =
+        collect_title_forms(&candidate.title, candidate.original_title.as_deref(), None);
 
     if query_forms.is_empty() || cand_forms.is_empty() {
         return 0.0;
@@ -1480,21 +1770,21 @@ struct TitleForm {
     canonical: String,
 }
 
-fn collect_title_forms(title: &str, original_title: Option<&str>) -> Vec<TitleForm> {
-    let mut forms = Vec::with_capacity(2);
-    let norm = normalize_title(title);
-    if !norm.is_empty() {
-        forms.push(TitleForm {
-            canonical: canonicalize_sequel_title(title),
-            normalized: norm,
-        });
-    }
-    if let Some(orig) = original_title {
-        let orig_norm = normalize_title(orig);
-        if !orig_norm.is_empty() && !forms.iter().any(|f| f.normalized == orig_norm) {
+fn collect_title_forms(
+    title: &str,
+    original_title: Option<&str>,
+    folder_hint: Option<&str>,
+) -> Vec<TitleForm> {
+    let mut forms = Vec::with_capacity(3);
+    for candidate_str in [Some(title), original_title, folder_hint]
+        .into_iter()
+        .flatten()
+    {
+        let norm = normalize_title(candidate_str);
+        if !norm.is_empty() && !forms.iter().any(|f: &TitleForm| f.normalized == norm) {
             forms.push(TitleForm {
-                canonical: canonicalize_sequel_title(orig),
-                normalized: orig_norm,
+                canonical: canonicalize_sequel_title(candidate_str),
+                normalized: norm,
             });
         }
     }
@@ -1543,9 +1833,9 @@ pub(crate) fn normalize_title(raw: &str) -> String {
     out
 }
 
-/// 将续作编号表达（如 `第二部` / `第2季` / `Part Two` / `Part II` / 尾部罗马数字）统一为阿拉伯数字形式。
+/// 将续作编号表达（如 `第二部` / `第2季` / `Part Two` / `Part II` / 尾部罗马数字 / Unicode `Ⅱ` `Ⅲ`）统一为阿拉伯数字形式。
 fn canonicalize_sequel_title(raw: &str) -> String {
-    let folded = to_simplified_halfwidth(raw).to_lowercase();
+    let folded = normalize_unicode_roman_numerals(&to_simplified_halfwidth(raw)).to_lowercase();
 
     // 1. 统一中文续作标记（如 `第二部` -> `2`、`第2季` -> `2`）
     let cn_replaced = replace_cn_sequel_markers(&folded);
@@ -1669,6 +1959,343 @@ pub(crate) fn contains_cjk(s: &str) -> bool {
             || ('\u{4E00}'..='\u{9FFF}').contains(&c)
             || ('\u{AC00}'..='\u{D7AF}').contains(&c)
     })
+}
+
+fn contains_kana(s: &str) -> bool {
+    s.chars()
+        .any(|c| ('\u{3040}'..='\u{309F}').contains(&c) || ('\u{30A0}'..='\u{30FF}').contains(&c))
+}
+
+fn normalize_unicode_roman_numerals(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for ch in s.chars() {
+        match ch {
+            '\u{2160}' | '\u{2170}' => out.push_str(" 1 "),
+            '\u{2161}' | '\u{2171}' => out.push_str(" 2 "),
+            '\u{2162}' | '\u{2172}' => out.push_str(" 3 "),
+            '\u{2163}' | '\u{2173}' => out.push_str(" 4 "),
+            '\u{2164}' | '\u{2174}' => out.push_str(" 5 "),
+            '\u{2165}' | '\u{2175}' => out.push_str(" 6 "),
+            '\u{2166}' | '\u{2176}' => out.push_str(" 7 "),
+            '\u{2167}' | '\u{2177}' => out.push_str(" 8 "),
+            '\u{2168}' | '\u{2178}' => out.push_str(" 9 "),
+            '\u{2169}' | '\u{2179}' => out.push_str(" 10 "),
+            _ => out.push(ch),
+        }
+    }
+    out
+}
+
+fn sort_scored_candidates(query: &EnrichQuery, scored: &mut [EnrichCandidate]) {
+    scored.sort_by(|a, b| {
+        let a_high = a.confidence >= 0.90;
+        let b_high = b.confidence >= 0.90;
+        b_high
+            .cmp(&a_high)
+            .then_with(|| {
+                if a_high && b_high {
+                    metadata_richness(query, b)
+                        .cmp(&metadata_richness(query, a))
+                        .then_with(|| {
+                            provider_priority(query, &a.provider)
+                                .cmp(&provider_priority(query, &b.provider))
+                        })
+                        .then_with(|| b.confidence.total_cmp(&a.confidence))
+                } else {
+                    b.confidence
+                        .total_cmp(&a.confidence)
+                        .then_with(|| metadata_richness(query, b).cmp(&metadata_richness(query, a)))
+                        .then_with(|| {
+                            provider_priority(query, &a.provider)
+                                .cmp(&provider_priority(query, &b.provider))
+                        })
+                }
+            })
+            .then_with(|| a.provider.cmp(&b.provider))
+            .then_with(|| a.provider_id.cmp(&b.provider_id))
+    });
+}
+
+fn strip_colon_subtitle(title: &str) -> Option<String> {
+    for sep in ['：', ':'] {
+        if let Some((head, _)) = title.split_once(sep) {
+            let trimmed = head.trim();
+            if trimmed.chars().count() >= 2 && trimmed.len() < title.len() {
+                return Some(trimmed.to_string());
+            }
+        }
+    }
+    None
+}
+
+fn split_bilingual_query(query: &str) -> (String, Option<String>) {
+    let trimmed = query.trim();
+    if trimmed.is_empty() {
+        return (String::new(), None);
+    }
+    let has_cjk = contains_cjk(trimmed);
+    let has_ascii = trimmed.chars().any(|c| c.is_ascii_alphabetic());
+    if !has_cjk || !has_ascii {
+        return (trimmed.to_string(), None);
+    }
+    let tokens: Vec<&str> = trimmed.split_whitespace().collect();
+    if tokens.len() < 2 {
+        return (trimmed.to_string(), None);
+    }
+    let first_cjk = contains_cjk(tokens[0]);
+    let last_cjk = contains_cjk(tokens[tokens.len() - 1]);
+    if first_cjk && !last_cjk {
+        if let Some(idx) = tokens
+            .iter()
+            .position(|t| !contains_cjk(t) && t.chars().any(|c| c.is_ascii_alphabetic()))
+        {
+            if idx > 0 && tokens[idx..].iter().all(|t| !contains_cjk(t)) {
+                let cjk = tokens[..idx].join(" ");
+                let latin = tokens[idx..].join(" ");
+                if latin.chars().filter(|c| c.is_ascii_alphabetic()).count() >= 3 {
+                    return (cjk, Some(latin));
+                }
+            }
+        }
+    } else if !first_cjk && last_cjk {
+        if let Some(idx) = tokens.iter().position(|t| contains_cjk(t)) {
+            if idx > 0 && tokens[..idx].iter().all(|t| !contains_cjk(t)) {
+                let latin = tokens[..idx].join(" ");
+                let cjk = tokens[idx..].join(" ");
+                if latin.chars().filter(|c| c.is_ascii_alphabetic()).count() >= 3 {
+                    return (cjk, Some(latin));
+                }
+            }
+        }
+    }
+    (trimmed.to_string(), None)
+}
+
+async fn lookup_tvmaze_by_id(show_id: i64) -> Result<Option<EnrichMatch>> {
+    let client = reqwest::Client::builder()
+        .user_agent(BANGUMI_USER_AGENT)
+        .timeout(std::time::Duration::from_secs(8))
+        .build()
+        .map_err(|e| FiraError::internal(format!("tvmaze lookup client: {e}")))?;
+    let url = format!("{DEFAULT_TVMAZE_API_BASE}/shows/{show_id}");
+    let resp = client
+        .get(&url)
+        .send()
+        .await
+        .map_err(|e| FiraError::new(ErrorCode::Network, e.without_url().to_string()))?;
+    if resp.status().as_u16() == 404 {
+        return Ok(None);
+    }
+    if !resp.status().is_success() {
+        return Err(FiraError::new(
+            ErrorCode::Network,
+            format!("tvmaze lookup HTTP {}", resp.status().as_u16()),
+        ));
+    }
+    let val: serde_json::Value = resp
+        .json()
+        .await
+        .map_err(|e| FiraError::new(ErrorCode::Decode, e.without_url().to_string()))?;
+    let title = val
+        .get("name")
+        .and_then(|v| v.as_str())
+        .unwrap_or_default()
+        .trim()
+        .to_string();
+    if title.is_empty() {
+        return Ok(None);
+    }
+    let year = val
+        .get("premiered")
+        .and_then(|v| v.as_str())
+        .and_then(|s| s.get(..4))
+        .and_then(|y| y.parse::<i32>().ok());
+    let rating = val
+        .get("rating")
+        .and_then(|r| r.get("average"))
+        .and_then(|v| v.as_f64())
+        .map(|v| v as f32);
+    let poster_url = val
+        .get("image")
+        .and_then(|i| i.get("original").or_else(|| i.get("medium")))
+        .and_then(|v| v.as_str())
+        .map(str::to_string);
+    let overview = val
+        .get("summary")
+        .and_then(|v| v.as_str())
+        .map(strip_simple_html_tags)
+        .filter(|s| !s.is_empty());
+
+    Ok(Some(EnrichMatch {
+        provider: "tvmaze".to_string(),
+        provider_id: show_id.to_string(),
+        title,
+        original_title: None,
+        year,
+        overview,
+        rating,
+        poster_url,
+        backdrop_url: None,
+    }))
+}
+
+async fn lookup_itunes_by_id(track_id: i64) -> Result<Option<EnrichMatch>> {
+    let client = reqwest::Client::builder()
+        .user_agent(BANGUMI_USER_AGENT)
+        .timeout(std::time::Duration::from_secs(8))
+        .build()
+        .map_err(|e| FiraError::internal(format!("itunes lookup client: {e}")))?;
+    for country in ["cn", "us"] {
+        let url = format!("https://itunes.apple.com/lookup?id={track_id}&country={country}");
+        let resp = match client.get(&url).send().await {
+            Ok(r) if r.status().is_success() => r,
+            _ => continue,
+        };
+        let Ok(val) = resp.json::<serde_json::Value>().await else {
+            continue;
+        };
+        let Some(first) = val
+            .get("results")
+            .and_then(|v| v.as_array())
+            .and_then(|arr| arr.first())
+        else {
+            continue;
+        };
+        let title = first
+            .get("trackName")
+            .or_else(|| first.get("collectionName"))
+            .and_then(|v| v.as_str())
+            .unwrap_or_default()
+            .trim()
+            .to_string();
+        if title.is_empty() {
+            continue;
+        }
+        let year = first
+            .get("releaseDate")
+            .and_then(|v| v.as_str())
+            .and_then(|s| s.get(..4))
+            .and_then(|y| y.parse::<i32>().ok());
+        let overview = first
+            .get("longDescription")
+            .or_else(|| first.get("shortDescription"))
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string);
+        let poster_url = first
+            .get("artworkUrl100")
+            .and_then(|v| v.as_str())
+            .map(|u| u.replace("100x100bb", "600x900bb"));
+        return Ok(Some(EnrichMatch {
+            provider: "itunes".to_string(),
+            provider_id: track_id.to_string(),
+            title,
+            original_title: None,
+            year,
+            overview,
+            rating: None,
+            poster_url,
+            backdrop_url: None,
+        }));
+    }
+    Ok(None)
+}
+
+async fn lookup_anilist_by_id(media_id: i64) -> Result<Option<EnrichMatch>> {
+    let client = reqwest::Client::builder()
+        .user_agent(BANGUMI_USER_AGENT)
+        .timeout(std::time::Duration::from_secs(8))
+        .build()
+        .map_err(|e| FiraError::internal(format!("anilist lookup client: {e}")))?;
+    let body = serde_json::json!({
+        "query": "query ($id: Int) { Media(id: $id, type: ANIME) { id title { romaji english native } seasonYear description averageScore coverImage { extraLarge large } bannerImage } }",
+        "variables": { "id": media_id }
+    });
+    let resp = client
+        .post(DEFAULT_ANILIST_API_BASE)
+        .json(&body)
+        .send()
+        .await
+        .map_err(|e| FiraError::new(ErrorCode::Network, e.without_url().to_string()))?;
+    if !resp.status().is_success() {
+        return Ok(None);
+    }
+    let val: serde_json::Value = resp
+        .json()
+        .await
+        .map_err(|e| FiraError::new(ErrorCode::Decode, e.without_url().to_string()))?;
+    let Some(media) = val.get("data").and_then(|d| d.get("Media")) else {
+        return Ok(None);
+    };
+    let title_obj = media.get("title");
+    let title = title_obj
+        .and_then(|t| {
+            t.get("english")
+                .or_else(|| t.get("romaji"))
+                .or_else(|| t.get("native"))
+        })
+        .and_then(|v| v.as_str())
+        .unwrap_or_default()
+        .trim()
+        .to_string();
+    if title.is_empty() {
+        return Ok(None);
+    }
+    let original_title = title_obj
+        .and_then(|t| t.get("native"))
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    let year = media
+        .get("seasonYear")
+        .and_then(|v| v.as_i64())
+        .map(|y| y as i32);
+    let overview = media
+        .get("description")
+        .and_then(|v| v.as_str())
+        .map(strip_simple_html_tags)
+        .filter(|s| !s.is_empty());
+    let rating = media
+        .get("averageScore")
+        .and_then(|v| v.as_f64())
+        .map(|v| (v as f32) / 10.0);
+    let poster_url = media
+        .get("coverImage")
+        .and_then(|c| c.get("extraLarge").or_else(|| c.get("large")))
+        .and_then(|v| v.as_str())
+        .map(str::to_string);
+    let backdrop_url = media
+        .get("bannerImage")
+        .and_then(|v| v.as_str())
+        .map(str::to_string);
+
+    Ok(Some(EnrichMatch {
+        provider: "anilist".to_string(),
+        provider_id: media_id.to_string(),
+        title,
+        original_title,
+        year,
+        overview,
+        rating,
+        poster_url,
+        backdrop_url,
+    }))
+}
+
+fn strip_simple_html_tags(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    let mut in_tag = false;
+    for ch in raw.chars() {
+        match ch {
+            '<' => in_tag = true,
+            '>' => in_tag = false,
+            _ if !in_tag => out.push(ch),
+            _ => {}
+        }
+    }
+    out.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 /// 清洗简介文本中的 HTML 标签（如 `<p>`、`<b>`、`<br/>`）及常见 HTML 实体，无正则依赖、永不 panic。
@@ -2158,6 +2785,7 @@ mod tests {
             original_title: None,
             year: Some(2010),
             prefer_anime: false,
+            ..Default::default()
         };
         let outcome = service
             .enrich_one(&exact_query)
@@ -2183,6 +2811,7 @@ mod tests {
             original_title: None,
             year: None,
             prefer_anime: false,
+            ..Default::default()
         };
         let outcome2 = service
             .enrich_one(&fuzzy_query)
@@ -2230,6 +2859,7 @@ mod tests {
             original_title: None,
             year: Some(2023),
             prefer_anime: true,
+            ..Default::default()
         };
         let outcome = service.enrich_one(&query).await.expect("enrich anime");
         assert!(state.saw_bangumi_ua.load(Ordering::SeqCst));
@@ -2281,6 +2911,7 @@ mod tests {
             original_title: None,
             year: Some(2010),
             prefer_anime: false,
+            ..Default::default()
         };
 
         for _ in 0..3 {
@@ -2331,6 +2962,7 @@ mod tests {
             original_title: Some("Dune: Part Two".into()),
             year: Some(2024),
             prefer_anime: false,
+            ..Default::default()
         };
 
         let outcome = service.enrich_one(&query).await.expect("zero-key movie");
@@ -2386,6 +3018,7 @@ mod tests {
             original_title: None,
             year: Some(2008),
             prefer_anime: false,
+            ..Default::default()
         };
 
         let outcome = service.enrich_one(&query).await.expect("zero-key series");
@@ -2438,6 +3071,7 @@ mod tests {
             original_title: None,
             year: Some(2023),
             prefer_anime: true,
+            ..Default::default()
         };
 
         let outcome = service.enrich_one(&query).await.expect("zero-key anime");
@@ -2529,6 +3163,7 @@ mod tests {
             original_title: None,
             year: Some(2010),
             prefer_anime: false,
+            ..Default::default()
         };
         let exact_match = EnrichMatch {
             provider: "tmdb".into(),
@@ -2580,6 +3215,7 @@ mod tests {
             original_title: None,
             year: Some(2024),
             prefer_anime: false,
+            ..Default::default()
         };
         let dune_cn_match = EnrichMatch {
             provider: "itunes".into(),
@@ -2605,8 +3241,30 @@ mod tests {
             original_title: None,
             year: Some(2024),
             prefer_anime: false,
+            ..Default::default()
         };
         assert!(score_candidate(&dune_en_query, &dune_cn_match) >= AUTO_APPLY_THRESHOLD);
+
+        // Unicode 罗马数字 `Ⅱ` / `Ⅲ` 续作归一
+        let roman_query = EnrichQuery {
+            item_id: MediaItemId(4),
+            kind: MediaKind::Movie,
+            title: "流浪地球Ⅱ".into(),
+            year: Some(2023),
+            ..Default::default()
+        };
+        let roman_match = EnrichMatch {
+            provider: "tmdb".into(),
+            provider_id: "842675".into(),
+            title: "流浪地球2".into(),
+            original_title: Some("The Wandering Earth II".into()),
+            year: Some(2023),
+            overview: None,
+            rating: None,
+            poster_url: None,
+            backdrop_url: None,
+        };
+        assert!(score_candidate(&roman_query, &roman_match) >= AUTO_APPLY_THRESHOLD);
 
         // 第一部（2021）不可误匹配到第二部（2024）
         let dune1_match = EnrichMatch {
@@ -2635,6 +3293,103 @@ mod tests {
         assert!(service.tvmaze().is_enabled());
         assert!(service.anilist().is_enabled());
         assert!(service.imdb().is_enabled());
+        let _ = std::fs::remove_dir_all(&cache_dir);
+    }
+
+    #[tokio::test]
+    async fn search_candidates_is_read_only_and_returns_low_confidence_hits() {
+        let state = MockState::default();
+        let base = spawn_mock_server(state.clone()).await;
+        let cache_dir = temp_cache_dir("search_candidates");
+        let client = reqwest::Client::new();
+
+        let tmdb = TmdbClient::with_endpoints(
+            format!("{base}/3"),
+            format!("{base}/t/p"),
+            Some("eyJhbGciOiJIUzI1NiJ9.mock_bearer_token_for_search_candidates".into()),
+            client.clone(),
+        )
+        .expect("tmdb");
+        let service = EnrichService::with_all_clients(
+            tmdb,
+            BangumiClient::with_endpoint(&base, None, client.clone()).expect("bgm"),
+            ItunesClient::with_endpoint(format!("{base}/itunes"), client.clone()).expect("itunes"),
+            TvMazeClient::with_endpoint(format!("{base}/tvmaze"), client.clone()).expect("tvmaze"),
+            AniListClient::with_endpoint(format!("{base}/anilist"), client.clone())
+                .expect("anilist"),
+            ImdbSuggestClient::with_endpoint(format!("{base}/imdb"), client.clone()).expect("imdb"),
+            ArtworkCache::with_client(&cache_dir, client),
+        );
+
+        let hits = service
+            .search_candidates("Dune", None, MediaKind::Movie, Some("tmdb"), 10)
+            .await
+            .expect("search tmdb");
+        assert!(!hits.is_empty());
+        assert_eq!(hits[0].provider, "tmdb");
+        assert_eq!(hits[0].provider_id, "693134");
+
+        // All providers combined search on bilingual query
+        let all_hits = service
+            .search_candidates(
+                "沙丘2 Dune: Part Two",
+                Some(2024),
+                MediaKind::Movie,
+                None,
+                10,
+            )
+            .await
+            .expect("search all");
+        assert!(all_hits.iter().any(|c| c.provider == "itunes"));
+        assert!(all_hits.iter().any(|c| c.provider == "tmdb"));
+
+        let _ = std::fs::remove_dir_all(&cache_dir);
+    }
+
+    #[tokio::test]
+    async fn movie_with_tmdb_configured_falls_back_to_keyless_when_tmdb_empty() {
+        let state = MockState::default();
+        let base = spawn_mock_server(state.clone()).await;
+        let cache_dir = temp_cache_dir("tmdb_fallback_keyless");
+        let client = reqwest::Client::new();
+
+        let tmdb = TmdbClient::with_endpoints(
+            format!("{base}/3"),
+            format!("{base}/t/p"),
+            Some("eyJhbGciOiJIUzI1NiJ9.mock_bearer_token_for_fallback_test".into()),
+            client.clone(),
+        )
+        .expect("tmdb");
+        let service = EnrichService::with_all_clients(
+            tmdb,
+            BangumiClient::with_endpoint(&base, None, client.clone()).expect("bgm"),
+            ItunesClient::with_endpoint(format!("{base}/itunes"), client.clone()).expect("itunes"),
+            TvMazeClient::with_endpoint(format!("{base}/tvmaze"), client.clone()).expect("tvmaze"),
+            AniListClient::with_endpoint(format!("{base}/anilist"), client.clone())
+                .expect("anilist"),
+            ImdbSuggestClient::with_endpoint(format!("{base}/imdb"), client.clone()).expect("imdb"),
+            ArtworkCache::with_client(&cache_dir, client),
+        );
+
+        // Mock TMDB doesn't have "沙丘2" (only Inception / Dune), so it returns empty and must fall back to iTunes!
+        let query = EnrichQuery {
+            item_id: MediaItemId(301),
+            kind: MediaKind::Movie,
+            title: "沙丘2".into(),
+            original_title: None,
+            year: Some(2024),
+            prefer_anime: false,
+            ..Default::default()
+        };
+        let outcome = service.enrich_one(&query).await.expect("fallback enrich");
+        match outcome {
+            EnrichOutcome::AutoApplied(cand) => {
+                assert_eq!(cand.provider, "itunes");
+                assert_eq!(cand.title, "沙丘：第二部");
+            }
+            other => panic!("expected keyless AutoApplied fallback, got {other:?}"),
+        }
+
         let _ = std::fs::remove_dir_all(&cache_dir);
     }
 }
