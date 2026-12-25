@@ -159,7 +159,10 @@ void main() {
 
       final stack = tester.widget<IndexedStack>(find.byType(IndexedStack));
       // Only Home tab (index 0) mounted on boot; unvisited tabs are SizedBox.shrink
-      expect(stack.children.whereType<SizedBox>().length, 6);
+      expect(
+        stack.children.whereType<SizedBox>().length,
+        stack.children.length - 1,
+      );
     });
   });
 
