@@ -11,6 +11,7 @@ import 'intro_skip_overlay.dart';
 import 'player_engine.dart';
 import 'player_features.dart';
 import 'player_pro_controls.dart';
+import 'up_next_overlay.dart';
 import 'video_player_hud.dart';
 
 /// 播放器顶部/底部控制栏的平滑淡入淡出与滑动进出场容器。
@@ -187,6 +188,13 @@ class VideoPlayerAuxOverlays extends StatelessWidget {
     this.onMarkIntroHere,
     this.abRepeat = const PlayerAbRepeatState(),
     this.onClearAbRepeat,
+    this.playingListenable,
+    this.playing = true,
+    this.chapters = const [],
+    this.isInPipMode = false,
+    this.isInPipModeListenable,
+    this.isDiscMenuActive = false,
+    this.autoNextDismissed = false,
   });
 
   final double topPad;
@@ -231,6 +239,13 @@ class VideoPlayerAuxOverlays extends StatelessWidget {
   final VoidCallback? onMarkIntroHere;
   final PlayerAbRepeatState abRepeat;
   final VoidCallback? onClearAbRepeat;
+  final ValueListenable<bool>? playingListenable;
+  final bool playing;
+  final List<FiraPlayerChapter> chapters;
+  final bool isInPipMode;
+  final ValueListenable<bool>? isInPipModeListenable;
+  final bool isDiscMenuActive;
+  final bool autoNextDismissed;
 
   @override
   Widget build(BuildContext context) {
@@ -256,25 +271,45 @@ class VideoPlayerAuxOverlays extends StatelessWidget {
       ?brightnessListenable,
     ]);
 
+    final upNextGateListenable = Listenable.merge([
+      positionVN,
+      durationVN,
+      ?isInPipModeListenable,
+    ]);
+
     Widget buildIntroSkip(bool osdVisible) {
       if (locked ||
           autoNextSecondsLeft != null ||
           (skipSegments.isEmpty && !(osdVisible && onMarkIntroHere != null))) {
         return const SizedBox.shrink();
       }
-      return Positioned(
-        right: FiraSpacing.xl,
-        bottom: 112,
-        child: IntroSkipOverlay(
-          positionListenable: positionVN,
-          skipSegments: skipSegments,
-          hasNextEpisode: queue?.hasNext ?? false,
-          autoSkipEnabled: autoSkipIntro,
-          showMarkIntroAction: osdVisible,
-          onSkipTo: onSkipTo,
-          onNextEpisode: onPlayNextEpisode,
-          onMarkIntroHere: onMarkIntroHere,
-        ),
+      return AnimatedBuilder(
+        animation: upNextGateListenable,
+        builder: (_, _) {
+          final upNextActive = evaluateUpNextTrigger(
+            nextItem: queue?.nextItem,
+            position: positionVN.value,
+            duration: durationVN.value,
+            skipSegments: skipSegments,
+            chapters: chapters,
+            externalSecondsLeft: autoNextSecondsLeft,
+            dismissed: autoNextDismissed,
+            isInPipMode: isInPipMode || (isInPipModeListenable?.value ?? false),
+            isDiscMenuActive: isDiscMenuActive,
+            isLocked: locked,
+          ).shouldShow;
+          if (upNextActive) return const SizedBox.shrink();
+          return IntroSkipOverlay(
+            positionListenable: positionVN,
+            skipSegments: skipSegments,
+            hasNextEpisode: queue?.hasNext ?? false,
+            autoSkipEnabled: autoSkipIntro,
+            showMarkIntroAction: osdVisible,
+            onSkipTo: onSkipTo,
+            onNextEpisode: onPlayNextEpisode,
+            onMarkIntroHere: onMarkIntroHere,
+          );
+        },
       );
     }
 
@@ -303,22 +338,36 @@ class VideoPlayerAuxOverlays extends StatelessWidget {
               onClear: onClearAbRepeat!,
             ),
           ),
-        if (osdVisibleListenable != null)
-          ValueListenableBuilder<bool>(
-            valueListenable: osdVisibleListenable!,
-            builder: (_, osdVis, _) => buildIntroSkip(osdVis),
-          )
-        else
-          buildIntroSkip(showOsd),
-        if (autoNextSecondsLeft != null && queue?.nextItem != null)
+        Positioned(
+          right: FiraSpacing.xl,
+          bottom: 112,
+          child: osdVisibleListenable != null
+              ? ValueListenableBuilder<bool>(
+                  valueListenable: osdVisibleListenable!,
+                  builder: (_, osdVis, _) => buildIntroSkip(osdVis),
+                )
+              : buildIntroSkip(showOsd),
+        ),
+        if (queue?.nextItem != null)
           Positioned(
             right: FiraSpacing.xl,
             bottom: 112,
-            child: NextEpisodeCountdownCard(
-              nextTitle: queue!.nextItem!.title,
-              secondsLeft: autoNextSecondsLeft!,
+            child: UpNextOverlay(
+              positionListenable: positionVN,
+              durationListenable: durationVN,
+              playingListenable: playingListenable,
+              playing: playing,
+              nextItem: queue!.nextItem,
+              skipSegments: skipSegments,
+              chapters: chapters,
+              externalSecondsLeft: autoNextSecondsLeft,
+              dismissed: autoNextDismissed,
+              isInPipMode: isInPipMode,
+              isInPipModeListenable: isInPipModeListenable,
+              isDiscMenuActive: isDiscMenuActive,
+              isLocked: locked,
               onPlayNow: onPlayNextEpisode ?? () {},
-              onCancel: onCancelAutoNext,
+              onDismiss: onCancelAutoNext,
             ),
           ),
         if (showStatsHud)

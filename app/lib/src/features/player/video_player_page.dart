@@ -396,7 +396,7 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage> {
 
   void _triggerAutoNextCountdown() {
     final queue = widget.queue;
-    if (queue == null || !queue.hasNext || _autoNextDismissed || _autoNextTimer != null) return;
+    if (queue == null || !queue.hasNext || _autoNextDismissed || _autoNextTimer != null || _discMenuInteractive || _androidPip.isInPipMode.value) return;
     setState(() => _autoNextSecondsLeft = 8);
     _autoNextTimer = Timer.periodic(const Duration(seconds: 1), (t) {
       if (!mounted) { t.cancel(); return; }
@@ -962,6 +962,9 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage> {
                 transientFeedbackListenable: _transientFeedbackVN, showOsd: _osdVisibleVN.value,
                 autoSkipIntro: _autoSkipIntro, onMarkIntroHere: _markCurrentAsIntro,
                 abRepeat: _abRepeat, onClearAbRepeat: () => setState(() => _abRepeat = _abRepeat.clear()),
+                playingListenable: _playingVN, playing: _playing, chapters: _chapters,
+                isInPipModeListenable: _androidPip.isInPipMode, isDiscMenuActive: _discMenuInteractive,
+                autoNextDismissed: _autoNextDismissed,
                 onSkipTo: (pos) => unawaited(_player.seek(pos)),
                 onPlayNextEpisode: queue?.hasNext ?? false
                     ? () => unawaited(_playQueuedEpisode(queue!.currentIndex + 1)) : null,

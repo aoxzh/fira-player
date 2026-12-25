@@ -14,7 +14,9 @@ import 'video_player_osd_controls.dart';
 
 export 'intro_skip_overlay.dart';
 export 'player_cinema_drawers.dart';
+export 'player_seek_preview.dart';
 export 'player_track_modals.dart';
+export 'up_next_overlay.dart';
 export 'video_player_osd_controls.dart';
 
 class VideoPlayerTopBar extends StatelessWidget {
