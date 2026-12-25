@@ -178,20 +178,23 @@ class SettingsGroupContainer extends StatelessWidget {
       ),
       child: ClipRRect(
         borderRadius: BorderRadius.circular(FiraRadius.control),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            for (var i = 0; i < visible.length; i++) ...[
-              if (i > 0)
-                Divider(
-                  height: 0.75,
-                  thickness: 0.75,
-                  indent: 46,
-                  color: colors.hairlineBorder,
-                ),
-              visible[i],
+        child: Material(
+          type: MaterialType.transparency,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              for (var i = 0; i < visible.length; i++) ...[
+                if (i > 0)
+                  Divider(
+                    height: 0.75,
+                    thickness: 0.75,
+                    indent: 46,
+                    color: colors.hairlineBorder,
+                  ),
+                visible[i],
+              ],
             ],
-          ],
+          ),
         ),
       ),
     );
@@ -348,6 +351,113 @@ class SettingsSubLabel extends StatelessWidget {
           color: colors.onSurfaceVariant,
           fontWeight: FontWeight.w600,
           letterSpacing: 0.2,
+        ),
+      ),
+    );
+  }
+}
+
+/// Left Liquid Glass navigation rail item for the two-pane Settings layout.
+class SettingsNavRailItem extends StatefulWidget {
+  const SettingsNavRailItem({
+    super.key,
+    required this.icon,
+    required this.label,
+    required this.selected,
+    required this.disableAnim,
+    required this.onTap,
+  });
+
+  final IconData icon;
+  final String label;
+  final bool selected;
+  final bool disableAnim;
+  final VoidCallback onTap;
+
+  @override
+  State<SettingsNavRailItem> createState() => _SettingsNavRailItemState();
+}
+
+class _SettingsNavRailItemState extends State<SettingsNavRailItem> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.firaColors;
+    final duration = widget.disableAnim ? Duration.zero : FiraDurations.fast;
+    final innerRadius = FiraRadius.concentricBorderRadius(
+      FiraRadius.panel,
+      FiraSpacing.md,
+    );
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 4),
+      child: MouseRegion(
+        cursor: SystemMouseCursors.click,
+        onEnter: (_) => setState(() => _hovered = true),
+        onExit: (_) => setState(() => _hovered = false),
+        child: InkWell(
+          onTap: widget.onTap,
+          borderRadius: innerRadius,
+          child: AnimatedContainer(
+            duration: duration,
+            curve: FiraSprings.fastEffectsCurve,
+            padding: const EdgeInsets.symmetric(
+              horizontal: FiraSpacing.md,
+              vertical: 10,
+            ),
+            decoration: BoxDecoration(
+              color: widget.selected
+                  ? colors.accentSoft
+                  : _hovered
+                  ? colors.surfaceVariant.withValues(alpha: 0.45)
+                  : Colors.transparent,
+              borderRadius: innerRadius,
+              border: Border.all(
+                color: widget.selected
+                    ? colors.accent.withValues(alpha: 0.42)
+                    : Colors.transparent,
+                width: 0.85,
+              ),
+            ),
+            child: Row(
+              children: [
+                AnimatedContainer(
+                  duration: duration,
+                  curve: FiraSprings.fastSpatialCurve,
+                  width: 3,
+                  height: widget.selected ? 16 : 0,
+                  margin: const EdgeInsets.only(right: FiraSpacing.sm),
+                  decoration: BoxDecoration(
+                    color: colors.accent,
+                    borderRadius: BorderRadius.circular(FiraRadius.pill),
+                  ),
+                ),
+                Icon(
+                  widget.icon,
+                  size: 18,
+                  color: widget.selected
+                      ? colors.accent
+                      : colors.onSurfaceVariant,
+                ),
+                const SizedBox(width: FiraSpacing.sm + 2),
+                Expanded(
+                  child: Text(
+                    widget.label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                      fontWeight: widget.selected
+                          ? FontWeight.w600
+                          : FontWeight.w500,
+                      color: widget.selected
+                          ? colors.onSurface
+                          : colors.onSurfaceVariant,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
         ),
       ),
     );

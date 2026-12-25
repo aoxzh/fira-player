@@ -140,12 +140,79 @@ Future<void> clearLocalDartAppData({Directory? supportDir}) async {
   } catch (_) {}
 }
 
+/// Snapshot of local GPU Shader / Anime4K GLSL cache usage (Kazumi 2.5.1 parity).
+@immutable
+class FiraShaderCacheStats {
+  const FiraShaderCacheStats({
+    this.bytes = 0,
+    this.fileCount = 0,
+  });
+
+  final int bytes;
+  final int fileCount;
+}
+
+/// Temp directory names storing materialized Anime4K / libplacebo GPU shaders.
+const List<String> kGpuShaderCacheDirNames = <String>[
+  'fira_shaders_v2',
+  'fira_shaders',
+  'gpu_shader_cache',
+  'shader_cache',
+];
+
+/// Inspects GPU Shader / Anime4K cache folders inside [baseDirOverride]
+/// (defaults to `getTemporaryDirectory()`).
+Future<FiraShaderCacheStats> defaultLoadGpuShaderCacheStats({
+  Directory? baseDirOverride,
+}) async {
+  var totalBytes = 0;
+  var totalFiles = 0;
+  try {
+    final base = baseDirOverride ?? await getTemporaryDirectory();
+    for (final name in kGpuShaderCacheDirNames) {
+      final dir = Directory('${base.path}${Platform.pathSeparator}$name');
+      if (!dir.existsSync()) continue;
+      await for (final entity in dir.list(recursive: true, followLinks: false)) {
+        if (entity is File) {
+          try {
+            totalBytes += await entity.length();
+            totalFiles++;
+          } catch (_) {}
+        }
+      }
+    }
+  } catch (_) {}
+  return FiraShaderCacheStats(bytes: totalBytes, fileCount: totalFiles);
+}
+
+/// Clears materialized GPU Shader / Anime4K cache folders and returns bytes freed.
+/// Shaders are automatically re-extracted on demand on the next playback.
+Future<int> defaultClearGpuShaderCache({Directory? baseDirOverride}) async {
+  final before = await defaultLoadGpuShaderCacheStats(
+    baseDirOverride: baseDirOverride,
+  );
+  try {
+    final base = baseDirOverride ?? await getTemporaryDirectory();
+    for (final name in kGpuShaderCacheDirNames) {
+      final dir = Directory('${base.path}${Platform.pathSeparator}$name');
+      if (dir.existsSync()) {
+        try {
+          await dir.delete(recursive: true);
+        } catch (_) {}
+      }
+    }
+  } catch (_) {}
+  return before.bytes;
+}
+
 /// Settings card for Storage, Cache & App Data Management (`GAP-06` + #60).
 class StorageCacheSettingsCard extends ConsumerStatefulWidget {
   const StorageCacheSettingsCard({
     super.key,
     this.loadCacheStats,
     this.clearCache,
+    this.loadShaderCacheStats,
+    this.clearShaderCache,
     this.onPurgeOrphans,
     this.onResetAllAppData,
     this.appSupportDirOverride,
@@ -156,6 +223,12 @@ class StorageCacheSettingsCard extends ConsumerStatefulWidget {
 
   /// Optional test hook for deterministic cache clearing (returns bytes freed).
   final Future<int> Function()? clearCache;
+
+  /// Optional test hook for deterministic GPU shader / Anime4K cache inspection.
+  final Future<FiraShaderCacheStats> Function()? loadShaderCacheStats;
+
+  /// Optional test hook for deterministic GPU shader cache clearing (returns bytes freed).
+  final Future<int> Function()? clearShaderCache;
 
   /// Optional callback for purging orphaned library entries (returns count purged).
   final Future<int> Function()? onPurgeOrphans;
@@ -174,8 +247,10 @@ class StorageCacheSettingsCard extends ConsumerStatefulWidget {
 class _StorageCacheSettingsCardState
     extends ConsumerState<StorageCacheSettingsCard> {
   FiraCacheStats _stats = const FiraCacheStats();
+  FiraShaderCacheStats _shaderStats = const FiraShaderCacheStats();
   bool _loading = true;
   bool _clearing = false;
+  bool _clearingShaders = false;
   bool _purgingOrphans = false;
   bool _resettingData = false;
   bool _playbackCacheEnabled = true;
@@ -193,6 +268,9 @@ class _StorageCacheSettingsCardState
       final enabledRaw = await core.getSetting(kPlaybackCacheEnabledKey);
       final maxGbRaw = await core.getSetting(kPlaybackCacheMaxGbKey);
       final stats = await (widget.loadCacheStats ?? defaultLoadFiraCacheStats)();
+      final shaderStats = widget.loadShaderCacheStats != null
+          ? await widget.loadShaderCacheStats!()
+          : null;
       if (!mounted) return;
       setState(() {
         if (enabledRaw != null) {
@@ -203,11 +281,25 @@ class _StorageCacheSettingsCardState
           _playbackCacheMaxGb = parsedGb;
         }
         _stats = stats;
+        if (shaderStats != null) {
+          _shaderStats = shaderStats;
+        }
         _loading = false;
       });
+      if (widget.loadShaderCacheStats == null) {
+        unawaited(_hydrateShaderStats());
+      }
     } catch (_) {
       if (mounted) setState(() => _loading = false);
     }
+  }
+
+  Future<void> _hydrateShaderStats() async {
+    try {
+      final shaderStats = await defaultLoadGpuShaderCacheStats();
+      if (!mounted) return;
+      setState(() => _shaderStats = shaderStats);
+    } catch (_) {}
   }
 
   Future<void> _setPlaybackCacheEnabled(bool enabled) async {
@@ -297,6 +389,35 @@ class _StorageCacheSettingsCardState
       );
     } finally {
       if (mounted) setState(() => _clearing = false);
+    }
+  }
+
+  Future<void> _clearShaderCache() async {
+    if (_clearingShaders) return;
+    final locale = Localizations.localeOf(context);
+    setState(() => _clearingShaders = true);
+    try {
+      final freed = await (widget.clearShaderCache ??
+          defaultClearGpuShaderCache)();
+      final nextStats = widget.loadShaderCacheStats != null
+          ? const FiraShaderCacheStats()
+          : await defaultLoadGpuShaderCacheStats();
+      if (!mounted) return;
+      setState(() => _shaderStats = nextStats);
+      final freedText = formatCacheSize(freed);
+      _snack(
+        _t(
+          locale,
+          en: 'Cleared GPU Shader / Anime4K cache ($freedText freed)',
+          zhHans: '已清空 GPU 着色器 / Anime4K 缓存（释放 $freedText）',
+          zhHant: '已清除 GPU 著色器 / Anime4K 快取（釋放 $freedText）',
+          ja: 'GPU シェーダー / Anime4K キャッシュを削除しました（$freedText 解放）',
+        ),
+      );
+    } catch (e) {
+      _snack('$e');
+    } finally {
+      if (mounted) setState(() => _clearingShaders = false);
     }
   }
 
@@ -500,7 +621,10 @@ class _StorageCacheSettingsCardState
     final locale = Localizations.localeOf(context);
     final colors = context.firaColors;
     final sizeLabel = _loading ? '…' : formatCacheSize(_stats.totalBytes);
-    final anyBusy = _clearing || _purgingOrphans || _resettingData;
+    final shaderSizeLabel =
+        _loading ? '…' : formatCacheSize(_shaderStats.bytes);
+    final anyBusy =
+        _clearing || _clearingShaders || _purgingOrphans || _resettingData;
 
     return SettingsCardSurface(
       key: const Key('settings_storage_cache_card'),
@@ -605,6 +729,42 @@ class _StorageCacheSettingsCardState
                     ? const SizedBox.square(dimension: 16, child: CircularProgressIndicator(strokeWidth: 2))
                     : null,
                 onTap: _confirmAndClearCache,
+              ),
+              SettingsInteractiveRow(
+                key: const Key('settings_clear_shader_cache_btn'),
+                icon: Icons.auto_awesome_outlined,
+                title: _t(
+                  locale,
+                  en: 'Clear GPU Shader / Anime4K Cache',
+                  zhHans: '清空 GPU 着色器 / Anime4K 缓存',
+                  zhHant: '清除 GPU 著色器 / Anime4K 快取',
+                  ja: 'GPU シェーダー / Anime4K キャッシュを削除',
+                ),
+                subtitle: _loading
+                    ? _t(
+                        locale,
+                        en: 'Scanning shader cache directory…',
+                        zhHans: '正在统计着色器缓存目录…',
+                        zhHant: '正在計算著色器快取目錄…',
+                        ja: 'シェーダーキャッシュを確認中…',
+                      )
+                    : _t(
+                        locale,
+                        en: '$shaderSizeLabel (${_shaderStats.fileCount} files) · Auto-rebuilt on next playback',
+                        zhHans: '$shaderSizeLabel（${_shaderStats.fileCount} 个文件）· 下次播放按需自动重建',
+                        zhHant: '$shaderSizeLabel（${_shaderStats.fileCount} 個檔案）· 下次播放按需自動重建',
+                        ja: '$shaderSizeLabel（${_shaderStats.fileCount} ファイル）· 次回再生時に自動再生成',
+                      ),
+                badge: FiraMetaTag(
+                  key: const Key('settings_shader_cache_size_badge'),
+                  label: shaderSizeLabel,
+                  tone: FiraMetaTagTone.neutral,
+                ),
+                enabled: !anyBusy,
+                trailing: _clearingShaders
+                    ? const SizedBox.square(dimension: 16, child: CircularProgressIndicator(strokeWidth: 2))
+                    : null,
+                onTap: _clearShaderCache,
               ),
               SettingsInteractiveRow(
                 key: const Key('settings_purge_orphans_btn'),

@@ -14,6 +14,7 @@ import '../cast/connect_settings_card.dart';
 import '../cast/dlna_receiver_card.dart';
 import '../library/enrich_review_sheet.dart';
 import '../library/library_health_page.dart';
+import '../player/player_shortcuts_sheet.dart';
 import '../plugins/plugins_page.dart';
 import 'about_section_card.dart';
 import 'bluray_menu_settings_card.dart';
@@ -21,6 +22,7 @@ import 'desktop_tray_card.dart';
 import 'media_integrations_card.dart';
 import 'playback_engine_card.dart';
 import 'scrobbler_settings_card.dart';
+import 'settings_backup_card.dart';
 import 'settings_card_primitives.dart';
 import 'settings_search_index.dart';
 import 'storage_cache_card.dart';
@@ -158,12 +160,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     final adaptive = FiraAdaptiveInfo.of(context);
     final disableAnim = MediaQuery.disableAnimationsOf(context);
     final gutter = adaptive.horizontalGutter;
-    final compactBottomClearance = (adaptive.isCompact
-            ? FiraSizes.floatingNavHeight +
-                FiraSizes.floatingNavMargin * 2 +
-                FiraSpacing.lg
-            : FiraSpacing.xxxl) +
-        MediaQuery.paddingOf(context).bottom;
+    final bottomClearance = adaptive.shellBottomClearanceFor(context);
 
     final categories = [
       (
@@ -225,7 +222,15 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
       SettingsFilterSection.playbackEngine,
       '${l10n.engineCardTitle} ${l10n.settingsCatPlayback}',
     );
+    final showKeyboardShortcuts = showSection(
+      SettingsFilterSection.keyboardShortcuts,
+      'Keyboard Shortcuts Hotkeys 快捷键',
+    );
     final showStorageCache = showSection(SettingsFilterSection.storageCache);
+    final showBackupRestore = showSection(
+      SettingsFilterSection.backupRestore,
+      'Settings Backup Restore Export Import JSON 设置备份 恢复',
+    );
     final showBluray = showSection(SettingsFilterSection.bluray);
     final showDesktopTray =
         isDesktopTraySupported &&
@@ -249,7 +254,9 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
       showConnect,
       showDlna,
       showPlaybackEngine,
+      showKeyboardShortcuts,
       showStorageCache,
+      showBackupRestore,
       showBluray,
       showDesktopTray,
       showEngineInfo,
@@ -259,7 +266,9 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     final showSyncGroup = showSync || showScrobbler || showConnect || showDlna;
     final showPlaybackGroup =
         showPlaybackEngine ||
+        showKeyboardShortcuts ||
         showStorageCache ||
+        showBackupRestore ||
         showBluray ||
         showDesktopTray ||
         showEngineInfo;
@@ -324,7 +333,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
         twoPane ? FiraSpacing.lg : gutter,
         FiraSpacing.xl,
         twoPane ? gutter : gutter,
-        twoPane ? FiraSpacing.xxxl : compactBottomClearance,
+        twoPane ? FiraSpacing.xxxl : bottomClearance,
       ),
       child: Align(
         alignment: Alignment.topLeft,
@@ -402,72 +411,75 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
 
               // 1. Appearance, Language & TV Mode
               if (showAppearance) ...[
-                _SettingsSectionBlock(
+                KeyedSubtree(
                   key: _sectionKeys[_SettingsCategory.appearance],
-                  title: l10n.settingsAppearance,
-                  icon: Icons.palette_outlined,
-                  highlighted:
-                      twoPane &&
-                      _selectedCategory == _SettingsCategory.appearance,
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      SegmentedButton<ThemeMode>(
-                        segments: [
-                          ButtonSegment(
-                            value: ThemeMode.dark,
-                            label: Text(l10n.settingsThemeDark),
-                          ),
-                          ButtonSegment(
-                            value: ThemeMode.light,
-                            label: Text(l10n.settingsThemeLight),
-                          ),
-                          ButtonSegment(
-                            value: ThemeMode.system,
-                            label: Text(l10n.settingsThemeSystem),
-                          ),
-                        ],
-                        selected: {themeMode},
-                        onSelectionChanged: (set) =>
-                            ref.read(themeModeProvider.notifier).set(set.first),
-                      ),
-                      const SizedBox(height: FiraSpacing.sm),
-                      SwitchListTile(
-                        contentPadding: EdgeInsets.zero,
-                        title: Text(l10n.settingsThemeOled),
-                        value: oled,
-                        onChanged: (v) =>
-                            ref.read(oledBlackProvider.notifier).set(v),
-                      ),
-                      Divider(
-                        height: FiraSpacing.lg,
-                        color: colors.hairlineBorder,
-                      ),
-                      SettingsSubLabel(l10n.settingsLanguage),
-                      Wrap(
-                        spacing: FiraSpacing.sm,
-                        runSpacing: FiraSpacing.sm,
-                        children: [
-                          for (final entry in const [
-                            (Locale('zh'), '简体中文'),
-                            (kTraditionalChineseLocale, '繁體中文'),
-                            (Locale('en'), 'English'),
-                            (Locale('ja'), '日本語'),
-                          ])
-                            ChoiceChip(
-                              label: Text(entry.$2),
-                              selected:
-                                  locale.languageCode == entry.$1.languageCode &&
-                                  (locale.scriptCode == entry.$1.scriptCode ||
-                                      (entry.$1.scriptCode == 'Hant' &&
-                                          locale.countryCode == 'TW')),
-                              onSelected: (_) => ref
-                                  .read(localeProvider.notifier)
-                                  .set(entry.$1),
+                  child: SettingsCardSurface(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        SettingsCardHeader(
+                          icon: Icons.palette_outlined,
+                          title: l10n.settingsAppearance,
+                        ),
+                        const SizedBox(height: FiraSpacing.md),
+                        SegmentedButton<ThemeMode>(
+                          segments: [
+                            ButtonSegment(
+                              value: ThemeMode.dark,
+                              label: Text(l10n.settingsThemeDark),
                             ),
-                        ],
-                      ),
-                    ],
+                            ButtonSegment(
+                              value: ThemeMode.light,
+                              label: Text(l10n.settingsThemeLight),
+                            ),
+                            ButtonSegment(
+                              value: ThemeMode.system,
+                              label: Text(l10n.settingsThemeSystem),
+                            ),
+                          ],
+                          selected: {themeMode},
+                          onSelectionChanged: (set) =>
+                              ref.read(themeModeProvider.notifier).set(set.first),
+                        ),
+                        const SizedBox(height: FiraSpacing.sm),
+                        SwitchListTile(
+                          contentPadding: EdgeInsets.zero,
+                          title: Text(l10n.settingsThemeOled),
+                          value: oled,
+                          onChanged: (v) =>
+                              ref.read(oledBlackProvider.notifier).set(v),
+                        ),
+                        Divider(
+                          height: FiraSpacing.lg,
+                          color: colors.hairlineBorder,
+                        ),
+                        SettingsSubLabel(l10n.settingsLanguage),
+                        Wrap(
+                          spacing: FiraSpacing.sm,
+                          runSpacing: FiraSpacing.sm,
+                          children: [
+                            for (final entry in const [
+                              (Locale('zh'), '简体中文'),
+                              (kTraditionalChineseLocale, '繁體中文'),
+                              (Locale('en'), 'English'),
+                              (Locale('ja'), '日本語'),
+                            ])
+                              ChoiceChip(
+                                label: Text(entry.$2),
+                                selected:
+                                    locale.languageCode ==
+                                        entry.$1.languageCode &&
+                                    (locale.scriptCode == entry.$1.scriptCode ||
+                                        (entry.$1.scriptCode == 'Hant' &&
+                                            locale.countryCode == 'TW')),
+                                onSelected: (_) => ref
+                                    .read(localeProvider.notifier)
+                                    .set(entry.$1),
+                              ),
+                          ],
+                        ),
+                      ],
+                    ),
                   ),
                 ),
                 const SizedBox(height: FiraSpacing.md),
@@ -479,117 +491,113 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
 
               // 2. Library & Sources (Metadata, Plugins, Integrations)
               if (showMetadata) ...[
-                _SettingsSectionBlock(
+                KeyedSubtree(
                   key: _sectionKeys[_SettingsCategory.library],
-                  title: l10n.settingsMetadataTitle,
-                  icon: Icons.auto_fix_high_rounded,
-                  highlighted:
-                      twoPane && _selectedCategory == _SettingsCategory.library,
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        l10n.settingsMetadataDesc,
-                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                          color: colors.onSurfaceVariant,
-                          height: 1.45,
+                  child: SettingsCardSurface(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        SettingsCardHeader(
+                          icon: Icons.auto_fix_high_rounded,
+                          title: l10n.settingsMetadataTitle,
+                          subtitle: l10n.settingsMetadataDesc,
                         ),
-                      ),
-                      const SizedBox(height: FiraSpacing.sm),
-                      SwitchListTile(
-                        contentPadding: EdgeInsets.zero,
-                        title: Text(l10n.settingsAutoEnrichToggle),
-                        value: autoEnrich,
-                        onChanged: (v) => ref
-                            .read(autoEnrichAfterScanProvider.notifier)
-                            .set(v),
-                      ),
-                      SwitchListTile(
-                        contentPadding: EdgeInsets.zero,
-                        title: Text(l10n.settingsSharedScanIndexToggle),
-                        value: ref.watch(sharedScanIndexProvider),
-                        onChanged: (v) =>
-                            ref.read(sharedScanIndexProvider.notifier).set(v),
-                      ),
-                      const SizedBox(height: FiraSpacing.sm),
-                      Wrap(
-                        spacing: FiraSpacing.sm,
-                        runSpacing: FiraSpacing.sm,
-                        children: [
-                          OutlinedButton.icon(
-                            onPressed: () => _promptSecretDialog(
-                              context,
-                              title: l10n.settingsTmdbDialogTitle,
-                              hint: 'v3 API Key / v4 Bearer Token',
-                              hasExisting: enrichStatus.hasTmdbKey,
-                              onSave: (s) => core.setTmdbApiKey(s),
-                            ),
-                            icon: Icon(
-                              enrichStatus.hasTmdbKey
-                                  ? Icons.verified_user_rounded
-                                  : Icons.key_rounded,
-                              size: 17,
-                            ),
-                            label: Text(
-                              enrichStatus.hasTmdbKey
-                                  ? l10n.settingsTmdbConfigured
-                                  : l10n.settingsTmdbKeyBtn,
-                            ),
-                          ),
-                          OutlinedButton.icon(
-                            onPressed: () => _promptSecretDialog(
-                              context,
-                              title: l10n.settingsBangumiDialogTitle,
-                              hint: 'Access Token',
-                              hasExisting: enrichStatus.hasBangumiToken,
-                              onSave: (s) => core.setBangumiToken(s),
-                            ),
-                            icon: const Icon(Icons.vpn_key_outlined, size: 17),
-                            label: Text(
-                              enrichStatus.hasBangumiToken
-                                  ? l10n.settingsBangumiConfigured
-                                  : l10n.settingsBangumiTokenBtn,
-                            ),
-                          ),
-                          FilledButton.tonalIcon(
-                            onPressed: () => showEnrichReviewSheet(context),
-                            icon: const Icon(
-                              Icons.fact_check_outlined,
-                              size: 17,
-                            ),
-                            label: Text(
-                              l10n.settingsReviewQueueBtn(pendingCount),
-                            ),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: FiraSpacing.lg),
-                      SettingsGroupContainer(
-                        children: [
-                          SettingsInteractiveRow(
-                            key: const Key('settings_library_health_tile'),
-                            icon: Icons.health_and_safety_outlined,
-                            title: l10n.healthTitle,
-                            subtitle: l10n.settingsLibraryHealthSubtitle,
-                            onTap: () => Navigator.of(context).push(
-                              MaterialPageRoute<void>(
-                                builder: (_) => const LibraryHealthPage(),
+                        const SizedBox(height: FiraSpacing.sm),
+                        SwitchListTile(
+                          contentPadding: EdgeInsets.zero,
+                          title: Text(l10n.settingsAutoEnrichToggle),
+                          value: autoEnrich,
+                          onChanged: (v) => ref
+                              .read(autoEnrichAfterScanProvider.notifier)
+                              .set(v),
+                        ),
+                        SwitchListTile(
+                          contentPadding: EdgeInsets.zero,
+                          title: Text(l10n.settingsSharedScanIndexToggle),
+                          value: ref.watch(sharedScanIndexProvider),
+                          onChanged: (v) =>
+                              ref.read(sharedScanIndexProvider.notifier).set(v),
+                        ),
+                        const SizedBox(height: FiraSpacing.sm),
+                        Wrap(
+                          spacing: FiraSpacing.sm,
+                          runSpacing: FiraSpacing.sm,
+                          children: [
+                            OutlinedButton.icon(
+                              onPressed: () => _promptSecretDialog(
+                                context,
+                                title: l10n.settingsTmdbDialogTitle,
+                                hint: 'v3 API Key / v4 Bearer Token',
+                                hasExisting: enrichStatus.hasTmdbKey,
+                                onSave: (s) => core.setTmdbApiKey(s),
+                              ),
+                              icon: Icon(
+                                enrichStatus.hasTmdbKey
+                                    ? Icons.verified_user_rounded
+                                    : Icons.key_rounded,
+                                size: 17,
+                              ),
+                              label: Text(
+                                enrichStatus.hasTmdbKey
+                                    ? l10n.settingsTmdbConfigured
+                                    : l10n.settingsTmdbKeyBtn,
                               ),
                             ),
-                          ),
-                          SettingsInteractiveRow(
-                            icon: Icons.extension_rounded,
-                            title: l10n.pluginsTitle,
-                            subtitle: l10n.pluginsNote,
-                            onTap: () => Navigator.of(context).push(
-                              MaterialPageRoute<void>(
-                                builder: (_) => const PluginsPage(),
+                            OutlinedButton.icon(
+                              onPressed: () => _promptSecretDialog(
+                                context,
+                                title: l10n.settingsBangumiDialogTitle,
+                                hint: 'Access Token',
+                                hasExisting: enrichStatus.hasBangumiToken,
+                                onSave: (s) => core.setBangumiToken(s),
+                              ),
+                              icon: const Icon(Icons.vpn_key_outlined, size: 17),
+                              label: Text(
+                                enrichStatus.hasBangumiToken
+                                    ? l10n.settingsBangumiConfigured
+                                    : l10n.settingsBangumiTokenBtn,
                               ),
                             ),
-                          ),
-                        ],
-                      ),
-                    ],
+                            FilledButton.tonalIcon(
+                              onPressed: () => showEnrichReviewSheet(context),
+                              icon: const Icon(
+                                Icons.fact_check_outlined,
+                                size: 17,
+                              ),
+                              label: Text(
+                                l10n.settingsReviewQueueBtn(pendingCount),
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: FiraSpacing.lg),
+                        SettingsGroupContainer(
+                          children: [
+                            SettingsInteractiveRow(
+                              key: const Key('settings_library_health_tile'),
+                              icon: Icons.health_and_safety_outlined,
+                              title: l10n.healthTitle,
+                              subtitle: l10n.settingsLibraryHealthSubtitle,
+                              onTap: () => Navigator.of(context).push(
+                                MaterialPageRoute<void>(
+                                  builder: (_) => const LibraryHealthPage(),
+                                ),
+                              ),
+                            ),
+                            SettingsInteractiveRow(
+                              icon: Icons.extension_rounded,
+                              title: l10n.pluginsTitle,
+                              subtitle: l10n.pluginsNote,
+                              onTap: () => Navigator.of(context).push(
+                                MaterialPageRoute<void>(
+                                  builder: (_) => const PluginsPage(),
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
                   ),
                 ),
                 const SizedBox(height: FiraSpacing.md),
@@ -636,8 +644,42 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                         const PlaybackEngineSettingsCard(),
                         const SizedBox(height: FiraSpacing.md),
                       ],
+                      if (showKeyboardShortcuts) ...[
+                        SettingsCardSurface(
+                          key: const Key('settings_keyboard_shortcuts_card'),
+                          padding: EdgeInsets.zero,
+                          child: SettingsInteractiveRow(
+                            key: const Key('settings_keyboard_shortcuts_row'),
+                            icon: Icons.keyboard_rounded,
+                            title: _settingsLocaleText(
+                              Localizations.localeOf(context),
+                              en: 'Keyboard Shortcuts',
+                              zhHans: '键盘快捷键',
+                              zhHant: '鍵盤快捷鍵',
+                              ja: 'キーボードショートカット',
+                            ),
+                            subtitle: _settingsLocaleText(
+                              Localizations.localeOf(context),
+                              en: 'View desktop playback, track switching, Anime4K shader, and disc menu hotkeys (? / F1).',
+                              zhHans: '查看桌面播放控制、音轨/字幕切换、Anime4K 着色器与蓝光菜单快捷键（? / F1）。',
+                              zhHant: '檢視桌面播放控制、音軌/字幕切換、Anime4K 著色器與藍光選單快捷鍵（? / F1）。',
+                              ja: 'デスクトップ再生・トラック切替・Anime4K・ディスクメニューのショートカット一覧を表示（? / F1）。',
+                            ),
+                            badge: const FiraMetaTag(
+                              label: '? / F1',
+                              tone: FiraMetaTagTone.neutral,
+                            ),
+                            onTap: () => showPlayerShortcutsDialog(context),
+                          ),
+                        ),
+                        const SizedBox(height: FiraSpacing.md),
+                      ],
                       if (showStorageCache) ...[
                         const StorageCacheSettingsCard(),
+                        const SizedBox(height: FiraSpacing.md),
+                      ],
+                      if (showBackupRestore) ...[
+                        const SettingsBackupCard(),
                         const SizedBox(height: FiraSpacing.md),
                       ],
                       if (showBluray) ...[
@@ -702,19 +744,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
               if (showAbout)
                 KeyedSubtree(
                   key: _sectionKeys[_SettingsCategory.about],
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      _SettingsGroupHeading(
-                        icon: Icons.info_outline_rounded,
-                        title: l10n.settingsAboutSectionHeading,
-                        highlighted:
-                            twoPane &&
-                            _selectedCategory == _SettingsCategory.about,
-                      ),
-                      const AboutSectionCard(),
-                    ],
-                  ),
+                  child: const AboutSectionCard(),
                 ),
             ],
           ),
@@ -763,7 +793,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
               ),
             ),
             for (final c in categories)
-              _SettingsNavRailItem(
+              SettingsNavRailItem(
                 key: Key('settings_nav_${c.$1.name}'),
                 icon: c.$2,
                 label: c.$3,
@@ -788,180 +818,19 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
   }
 }
 
-class _SettingsNavRailItem extends StatefulWidget {
-  const _SettingsNavRailItem({
-    super.key,
-    required this.icon,
-    required this.label,
-    required this.selected,
-    required this.disableAnim,
-    required this.onTap,
-  });
-
-  final IconData icon;
-  final String label;
-  final bool selected;
-  final bool disableAnim;
-  final VoidCallback onTap;
-
-  @override
-  State<_SettingsNavRailItem> createState() => _SettingsNavRailItemState();
-}
-
-class _SettingsNavRailItemState extends State<_SettingsNavRailItem> {
-  bool _hovered = false;
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = context.firaColors;
-    final duration = widget.disableAnim ? Duration.zero : FiraDurations.fast;
-    final innerRadius = FiraRadius.concentricBorderRadius(
-      FiraRadius.panel,
-      FiraSpacing.md,
-    );
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 4),
-      child: MouseRegion(
-        cursor: SystemMouseCursors.click,
-        onEnter: (_) => setState(() => _hovered = true),
-        onExit: (_) => setState(() => _hovered = false),
-        child: InkWell(
-          onTap: widget.onTap,
-          borderRadius: innerRadius,
-          child: AnimatedContainer(
-            duration: duration,
-            curve: FiraSprings.fastEffectsCurve,
-            padding: const EdgeInsets.symmetric(
-              horizontal: FiraSpacing.md,
-              vertical: 10,
-            ),
-            decoration: BoxDecoration(
-              color: widget.selected
-                  ? colors.accentSoft
-                  : _hovered
-                  ? colors.surfaceVariant.withValues(alpha: 0.45)
-                  : Colors.transparent,
-              borderRadius: innerRadius,
-              border: Border.all(
-                color: widget.selected
-                    ? colors.accent.withValues(alpha: 0.42)
-                    : Colors.transparent,
-                width: 0.85,
-              ),
-            ),
-            child: Row(
-              children: [
-                AnimatedContainer(
-                  duration: duration,
-                  curve: FiraSprings.fastSpatialCurve,
-                  width: 3,
-                  height: widget.selected ? 16 : 0,
-                  margin: const EdgeInsets.only(right: FiraSpacing.sm),
-                  decoration: BoxDecoration(
-                    color: colors.accent,
-                    borderRadius: BorderRadius.circular(FiraRadius.pill),
-                  ),
-                ),
-                Icon(
-                  widget.icon,
-                  size: 18,
-                  color: widget.selected
-                      ? colors.accent
-                      : colors.onSurfaceVariant,
-                ),
-                const SizedBox(width: FiraSpacing.sm + 2),
-                Expanded(
-                  child: Text(
-                    widget.label,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                      fontWeight: widget.selected
-                          ? FontWeight.w600
-                          : FontWeight.w500,
-                      color: widget.selected
-                          ? colors.onSurface
-                          : colors.onSurfaceVariant,
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _SettingsGroupHeading extends StatelessWidget {
-  const _SettingsGroupHeading({
-    required this.title,
-    this.icon,
-    this.highlighted = false,
-  });
-
-  final String title;
-  final IconData? icon;
-  final bool highlighted;
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = context.firaColors;
-    return Padding(
-      padding: const EdgeInsets.only(bottom: FiraSpacing.sm + 2),
-      child: Row(
-        children: [
-          if (icon != null) ...[
-            Icon(
-              icon!,
-              size: 18,
-              color: highlighted ? colors.accent : colors.onSurfaceVariant,
-            ),
-            const SizedBox(width: FiraSpacing.sm),
-          ],
-          Expanded(
-            child: Text(
-              title,
-              style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                fontWeight: FontWeight.w600,
-                letterSpacing: -0.15,
-                color: highlighted ? colors.onSurface : null,
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _SettingsSectionBlock extends StatelessWidget {
-  const _SettingsSectionBlock({
-    super.key,
-    required this.title,
-    required this.child,
-    this.icon,
-    this.highlighted = false,
-  });
-
-  final String title;
-  final Widget child;
-  final IconData? icon;
-  final bool highlighted;
-
-  @override
-  Widget build(BuildContext context) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        _SettingsGroupHeading(
-          title: title,
-          icon: icon,
-          highlighted: highlighted,
-        ),
-        SettingsCardSurface(child: child),
-      ],
-    );
-  }
-}
+String _settingsLocaleText(
+  Locale locale, {
+  required String en,
+  required String zhHans,
+  required String zhHant,
+  required String ja,
+}) => switch (locale.languageCode.toLowerCase()) {
+  'ja' => ja,
+  'zh' =>
+    (locale.scriptCode == 'Hant' ||
+            locale.countryCode == 'TW' ||
+            locale.countryCode == 'HK')
+        ? zhHant
+        : zhHans,
+  _ => en,
+};
