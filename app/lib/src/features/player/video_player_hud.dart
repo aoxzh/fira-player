@@ -495,28 +495,17 @@ class GestureOverlayPill extends StatelessWidget {
               height: 5.5,
               child: ClipRRect(
                 borderRadius: BorderRadius.circular(FiraRadius.pill),
-                child: ColoredBox(
-                  color: Colors.white.withValues(alpha: 0.18),
-                  child: Align(
-                    alignment: Alignment.centerLeft,
-                    child: AnimatedFractionallySizedBox(
-                      duration: disableAnimations
-                          ? Duration.zero
-                          : FiraDurations.micro,
-                      curve: FiraCurves.standard,
-                      widthFactor: progress!.clamp(0.0, 1.0),
-                      child: DecoratedBox(
-                        decoration: BoxDecoration(
-                          borderRadius: BorderRadius.circular(FiraRadius.pill),
-                          gradient: LinearGradient(
-                            colors: [
-                              accent.withValues(alpha: 0.85),
-                              accent,
-                            ],
-                          ),
-                        ),
-                      ),
-                    ),
+                child: TweenAnimationBuilder<double>(
+                  tween: Tween<double>(end: progress!.clamp(0.0, 1.0)),
+                  duration: disableAnimations
+                      ? Duration.zero
+                      : FiraDurations.micro,
+                  curve: FiraCurves.standard,
+                  builder: (_, animatedValue, _) => LinearProgressIndicator(
+                    value: animatedValue,
+                    minHeight: 5.5,
+                    backgroundColor: Colors.white.withValues(alpha: 0.18),
+                    valueColor: AlwaysStoppedAnimation<Color>(accent),
                   ),
                 ),
               ),

@@ -19,6 +19,7 @@ import 'player_danmaku_sheet.dart';
 import 'player_engine.dart';
 import 'player_features.dart';
 import 'player_track_selection.dart';
+import 'series_skip_preferences.dart';
 import 'subtitle_style_sheet.dart';
 import 'subtitle_tools.dart';
 import 'video_player_hud.dart';
@@ -213,23 +214,34 @@ Future<void> openPlayerMediaTarget({
   }
 }
 
-/// 恢复单影片音轨、字幕轨与音画同步偏移偏好（支持详情页预选轨道优先与语言自动选轨规则）。
+/// 恢复单影片/单剧集音轨、字幕轨与音画同步偏移偏好（支持详情页预选轨道 > 单片/单剧记忆 GAP-05 > 语言自动选轨规则）。
 Future<(double audioDelay, double subDelay)?> restorePlayerTrackPref({
   required FiraCoreService core,
   required Player player,
   required String itemUid,
   required Tracks tracks,
+  String? seriesOrItemKey,
   int? initialAudioIndex,
   int? initialSubtitleIndex,
   PlayerEngineSettings? engineSettings,
   String? appLocale,
 }) async {
-  final pref = await FiraMediaTrackPreference.load(core, itemUid);
-  if (pref != null && (pref.audioDelaySec != 0 || pref.subDelaySec != 0)) {
+  final legacyPref = await FiraMediaTrackPreference.load(core, itemUid);
+  final seriesMem = await PlayerTrackMemory.load(
+    core,
+    seriesOrItemKey ?? itemUid,
+  );
+  final audioDelaySec = (legacyPref != null && legacyPref.audioDelaySec != 0)
+      ? legacyPref.audioDelaySec
+      : (seriesMem?.audioDelaySec ?? 0.0);
+  final subDelaySec = (legacyPref != null && legacyPref.subDelaySec != 0)
+      ? legacyPref.subDelaySec
+      : (seriesMem?.subDelaySec ?? 0.0);
+  if (audioDelaySec != 0 || subDelaySec != 0) {
     await MpvEngineConfigurator.setDelays(
       player,
-      audioDelaySec: pref.audioDelaySec,
-      subDelaySec: pref.subDelaySec,
+      audioDelaySec: audioDelaySec,
+      subDelaySec: subDelaySec,
     );
   }
 
@@ -239,18 +251,30 @@ Future<(double audioDelay, double subDelay)?> restorePlayerTrackPref({
     initialSubtitleIndex: initialSubtitleIndex,
   );
 
-  // 1. Audio track: preselected > saved item preference > configurable auto language rule
+  // 1. Audio track: preselected > per-item pref > per-series memory (GAP-05) > auto language rule
   AudioTrack? chosenAudio = preselected.audio;
   if (chosenAudio != null) {
     try {
       await player.setAudioTrack(chosenAudio);
     } catch (_) {}
-  } else if (pref?.audioId != null) {
+  } else if (legacyPref?.audioId != null) {
     final hit =
-        tracks.audio.where((t) => t.id == pref!.audioId).firstOrNull ??
+        tracks.audio.where((t) => t.id == legacyPref!.audioId).firstOrNull ??
         tracks.audio
-            .where((t) => pref!.audioLang != null && t.language == pref.audioLang)
+            .where(
+              (t) =>
+                  legacyPref!.audioLang != null &&
+                  t.language == legacyPref.audioLang,
+            )
             .firstOrNull;
+    if (hit != null) {
+      chosenAudio = hit;
+      try {
+        await player.setAudioTrack(hit);
+      } catch (_) {}
+    }
+  } else if (seriesMem != null && seriesMem.hasAudioPref) {
+    final hit = matchRememberedAudioTrack(tracks.audio, seriesMem);
     if (hit != null) {
       chosenAudio = hit;
       try {
@@ -271,23 +295,26 @@ Future<(double audioDelay, double subDelay)?> restorePlayerTrackPref({
     }
   }
 
-  // 2. Subtitle track: preselected > saved item preference > configurable auto language rule
+  // 2. Subtitle track: preselected > per-item pref > per-series memory (GAP-05) > auto language rule
   if (preselected.subtitle != null) {
     try {
       await player.setSubtitleTrack(preselected.subtitle!);
     } catch (_) {}
-  } else if (pref?.subtitleId != null) {
-    if (pref!.subtitleId == 'no') {
+  } else if (legacyPref?.subtitleId != null) {
+    if (legacyPref!.subtitleId == 'no') {
       try {
         await player.setSubtitleTrack(SubtitleTrack.no());
       } catch (_) {}
     } else {
       final hit =
-          tracks.subtitle.where((t) => t.id == pref.subtitleId).firstOrNull ??
+          tracks.subtitle
+              .where((t) => t.id == legacyPref.subtitleId)
+              .firstOrNull ??
           tracks.subtitle
               .where(
                 (t) =>
-                    pref.subtitleLang != null && t.language == pref.subtitleLang,
+                    legacyPref.subtitleLang != null &&
+                    t.language == legacyPref.subtitleLang,
               )
               .firstOrNull;
       if (hit != null) {
@@ -295,6 +322,13 @@ Future<(double audioDelay, double subDelay)?> restorePlayerTrackPref({
           await player.setSubtitleTrack(hit);
         } catch (_) {}
       }
+    }
+  } else if (seriesMem != null && seriesMem.hasSubtitlePref) {
+    final hit = matchRememberedSubtitleTrack(tracks.subtitle, seriesMem);
+    if (hit != null) {
+      try {
+        await player.setSubtitleTrack(hit);
+      } catch (_) {}
     }
   } else if (engineSettings != null) {
     final autoSub = selectAutoSubtitleTrack(
@@ -310,14 +344,15 @@ Future<(double audioDelay, double subDelay)?> restorePlayerTrackPref({
     }
   }
 
-  if (pref == null) return null;
-  return (pref.audioDelaySec, pref.subDelaySec);
+  if (legacyPref == null && seriesMem == null) return null;
+  return (audioDelaySec, subDelaySec);
 }
 
-/// 持久化单影片音轨、字幕轨与同步偏移偏好。
+/// 持久化单影片与单剧集音轨、字幕轨及同步偏移偏好（GAP-05：`track_pref.<seriesOrItemKey>` + 兼容旧 key）。
 void persistPlayerTrackPref({
   required FiraCoreService core,
   required String itemUid,
+  String? seriesOrItemKey,
   required Track activeTrack,
   required double audioDelaySec,
   required double subDelaySec,
@@ -331,6 +366,23 @@ void persistPlayerTrackPref({
     subDelaySec: subDelaySec,
   );
   unawaited(pref.save(core, itemUid));
+
+  final memKey = (seriesOrItemKey ?? '').trim().isNotEmpty
+      ? seriesOrItemKey!.trim()
+      : itemUid.trim();
+  if (memKey.isNotEmpty) {
+    final mem = PlayerTrackMemory(
+      audioId: activeTrack.audio.id,
+      audioLang: activeTrack.audio.language,
+      audioTitle: activeTrack.audio.title,
+      subtitleId: activeTrack.subtitle.id,
+      subtitleLang: activeTrack.subtitle.language,
+      subtitleTitle: activeTrack.subtitle.title,
+      audioDelaySec: audioDelaySec,
+      subDelaySec: subDelaySec,
+    );
+    unawaited(mem.save(core, memKey));
+  }
 }
 
 /// 解析手机遥控器键盘输入的跳转时间（支持 `HH:MM:SS`、`MM:SS`、`90s`、`12m`）。

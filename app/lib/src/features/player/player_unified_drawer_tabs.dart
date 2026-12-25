@@ -1,0 +1,592 @@
+// Playback & Video tab bodies for the Unified 4-Tab Cinema Player Drawer (GAP-02).
+// Re-exports copy helpers and Audio/Subtitles tabs so every file stays well under 1000 lines.
+
+import 'package:material_ui/material_ui.dart';
+
+import '../../l10n/generated/app_localizations.dart';
+import '../../theme/theme.dart';
+import 'anime4k_shaders.dart';
+import 'player_cinema_drawers.dart';
+import 'player_engine.dart';
+import 'player_pro_controls.dart';
+import 'player_settings_sheet.dart';
+import 'player_unified_drawer_copy.dart';
+import 'series_skip_preferences.dart';
+
+export 'player_unified_drawer_audio_sub.dart';
+export 'player_unified_drawer_copy.dart';
+
+/// Tab 1: Playback (Speed, A-B loop, Sleep timer, Per-series Intro/Outro skip, Engine Status Strip).
+class PlaybackDrawerTab extends StatelessWidget {
+  const PlaybackDrawerTab({
+    super.key,
+    required this.copy,
+    required this.settings,
+    required this.speed,
+    required this.speedSteps,
+    required this.abRepeat,
+    required this.sleepTimer,
+    required this.seriesSkip,
+    required this.onSettingsChanged,
+    required this.onSelectSpeed,
+    required this.onSetPointA,
+    required this.onSetPointB,
+    required this.onClearAb,
+    required this.onSeriesSkipChanged,
+    this.qualityLabel,
+    this.onOpenQuality,
+    this.hasRouteSwitcher = false,
+    this.onOpenRoutes,
+    this.hasChapters = false,
+    this.onOpenChapters,
+  });
+
+  final PlayerDrawerCopy copy;
+  final PlayerEngineSettings settings;
+  final double speed;
+  final List<double> speedSteps;
+  final PlayerAbRepeatState abRepeat;
+  final PlayerSleepTimerController? sleepTimer;
+  final SeriesSkipPreference seriesSkip;
+  final ValueChanged<PlayerEngineSettings> onSettingsChanged;
+  final ValueChanged<double> onSelectSpeed;
+  final VoidCallback onSetPointA;
+  final VoidCallback onSetPointB;
+  final VoidCallback onClearAb;
+  final ValueChanged<SeriesSkipPreference> onSeriesSkipChanged;
+  final String? qualityLabel;
+  final VoidCallback? onOpenQuality;
+  final bool hasRouteSwitcher;
+  final VoidCallback? onOpenRoutes;
+  final bool hasChapters;
+  final VoidCallback? onOpenChapters;
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context);
+    final colors = context.firaColors;
+    final isMax = isMaxQualityEnginePreset(settings);
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Container(
+          key: const Key('drawer_engine_status_strip'),
+          width: double.infinity,
+          padding: const EdgeInsets.all(FiraSpacing.md),
+          decoration: BoxDecoration(
+            color: colors.surfaceVariant.withValues(alpha: 0.72),
+            borderRadius: BorderRadius.circular(FiraRadius.card),
+            border: Border.all(color: colors.hairlineBorder),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Icon(
+                    isMax ? Icons.verified_rounded : Icons.memory_rounded,
+                    size: 15,
+                    color: isMax ? colors.cinemaCyan : colors.flameGold,
+                  ),
+                  const SizedBox(width: FiraSpacing.xs + 2),
+                  Expanded(
+                    child: Text(
+                      copy.engineStatusTitle,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
+                  if (isMax)
+                    PlayerTrackBadgePill(
+                      label: copy.maxQualityBadge,
+                      tone: PlayerTrackBadgeTone.cyan,
+                    ),
+                ],
+              ),
+              const SizedBox(height: FiraSpacing.sm),
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: [
+                  PlayerTrackBadgePill(
+                    label: switch (settings.hwdecMode) {
+                      FiraHwdecMode.auto => 'HW Auto',
+                      FiraHwdecMode.gpuCopy => 'HW Copy',
+                      FiraHwdecMode.gpuDirect => 'HW Direct',
+                      FiraHwdecMode.software => 'SW CPU',
+                    },
+                    tone: settings.hwdecMode == FiraHwdecMode.software
+                        ? PlayerTrackBadgeTone.neutral
+                        : PlayerTrackBadgeTone.cyan,
+                  ),
+                  PlayerTrackBadgePill(
+                    label: switch (settings.renderProfile) {
+                      FiraRenderProfile.cinema => 'Cinema',
+                      FiraRenderProfile.balanced => 'Balanced',
+                      FiraRenderProfile.smooth => 'Smooth',
+                    },
+                    tone: settings.renderProfile == FiraRenderProfile.cinema
+                        ? PlayerTrackBadgeTone.gold
+                        : PlayerTrackBadgeTone.neutral,
+                  ),
+                  PlayerTrackBadgePill(
+                    label: switch (settings.hdrToneMapping) {
+                      FiraHdrToneMapping.bt2446a => 'HDR BT.2446a',
+                      FiraHdrToneMapping.spline => 'HDR Spline',
+                      FiraHdrToneMapping.hable => 'HDR Hable',
+                      FiraHdrToneMapping.reinhard => 'HDR Reinhard',
+                      FiraHdrToneMapping.mobius => 'HDR Mobius',
+                      FiraHdrToneMapping.passthrough => 'HDR Direct',
+                    },
+                    tone: settings.hdrToneMapping == FiraHdrToneMapping.bt2446a
+                        ? PlayerTrackBadgeTone.gold
+                        : PlayerTrackBadgeTone.neutral,
+                  ),
+                  PlayerTrackBadgePill(
+                    label: '${settings.bufferSizeMb} MiB',
+                    tone: settings.bufferSizeMb >= 256
+                        ? PlayerTrackBadgeTone.accent
+                        : PlayerTrackBadgeTone.neutral,
+                  ),
+                  PlayerTrackBadgePill(
+                    label: settings.autoFrameRateMatching ? 'AFR' : 'AFR Off',
+                    tone: settings.autoFrameRateMatching
+                        ? PlayerTrackBadgeTone.cyan
+                        : PlayerTrackBadgeTone.neutral,
+                  ),
+                ],
+              ),
+              if (!isMax) ...[
+                const SizedBox(height: FiraSpacing.sm),
+                SizedBox(
+                  width: double.infinity,
+                  child: FilledButton.tonalIcon(
+                    key: const Key('drawer_restore_max_quality_btn'),
+                    onPressed: () =>
+                        onSettingsChanged(buildMaxQualityEnginePreset(settings)),
+                    icon: const Icon(Icons.auto_awesome_rounded, size: 16),
+                    label: Text(copy.restoreMaxQuality),
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+        const SizedBox(height: FiraSpacing.md),
+
+        DrawerSectionTitle(
+          copy.speedSection,
+          trailing: PlayerTrackBadgePill(
+            label: '${speed}x',
+            tone: (speed - 1.0).abs() > 0.01
+                ? PlayerTrackBadgeTone.accent
+                : PlayerTrackBadgeTone.neutral,
+          ),
+        ),
+        Wrap(
+          spacing: FiraSpacing.xs,
+          runSpacing: FiraSpacing.xs,
+          children: [
+            for (final s in speedSteps)
+              ChoiceChip(
+                key: Key('drawer_speed_${s}x'),
+                label: Text('${s}x'),
+                selected: (speed - s).abs() < 0.01,
+                onSelected: (_) => onSelectSpeed(s),
+              ),
+          ],
+        ),
+        SwitchListTile(
+          dense: true,
+          contentPadding: EdgeInsets.zero,
+          title: Text(copy.rememberSpeed),
+          value: settings.rememberSpeed,
+          onChanged: (v) =>
+              onSettingsChanged(settings.copyWith(rememberSpeed: v)),
+        ),
+        const SizedBox(height: FiraSpacing.sm),
+
+        DrawerSectionTitle(
+          copy.abLoopSection,
+          trailing: abRepeat.hasA
+              ? PlayerTrackBadgePill(
+                  label: abRepeat.formatLabel(),
+                  tone: PlayerTrackBadgeTone.gold,
+                )
+              : null,
+        ),
+        Wrap(
+          spacing: FiraSpacing.xs,
+          runSpacing: FiraSpacing.xs,
+          children: [
+            OutlinedButton.icon(
+              key: const Key('drawer_ab_set_a'),
+              onPressed: onSetPointA,
+              icon: const Icon(Icons.looks_one_outlined, size: 16),
+              label: Text(copy.setA),
+            ),
+            OutlinedButton.icon(
+              key: const Key('drawer_ab_set_b'),
+              onPressed: onSetPointB,
+              icon: const Icon(Icons.looks_two_outlined, size: 16),
+              label: Text(copy.setB),
+            ),
+            if (abRepeat.hasA)
+              TextButton.icon(
+                key: const Key('drawer_ab_clear'),
+                onPressed: onClearAb,
+                icon: const Icon(Icons.clear_rounded, size: 16),
+                label: Text(copy.clearAb),
+              ),
+          ],
+        ),
+        const SizedBox(height: FiraSpacing.md),
+
+        if (sleepTimer != null) ...[
+          ListenableBuilder(
+            listenable: sleepTimer!,
+            builder: (_, _) => Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                DrawerSectionTitle(
+                  copy.sleepTimerSection,
+                  trailing: sleepTimer!.isActive
+                      ? PlayerTrackBadgePill(
+                          label: sleepTimer!.formattedRemaining,
+                          tone: PlayerTrackBadgeTone.gold,
+                        )
+                      : null,
+                ),
+                Wrap(
+                  spacing: FiraSpacing.xs,
+                  runSpacing: FiraSpacing.xs,
+                  children: [
+                    for (final p in PlayerSleepTimerPreset.values)
+                      ChoiceChip(
+                        key: Key('drawer_sleep_${p.name}'),
+                        label: Text(p.localizedLabel(l10n)),
+                        selected: sleepTimer!.preset == p,
+                        onSelected: (_) => sleepTimer!.setPreset(p),
+                      ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: FiraSpacing.md),
+        ],
+
+        DrawerSectionTitle(
+          copy.seriesSkipSection,
+          trailing: seriesSkip.hasCustomWindow
+              ? TextButton(
+                  key: const Key('drawer_series_skip_reset'),
+                  onPressed: () => onSeriesSkipChanged(
+                    seriesSkip.copyWith(introSec: 0, outroSec: 0),
+                  ),
+                  child: Text(copy.resetLabel),
+                )
+              : null,
+        ),
+        _SecondsAdjustRow(
+          sliderKey: const Key('drawer_series_intro_slider'),
+          label: copy.introDurationLabel,
+          seconds: seriesSkip.introSec,
+          maxSeconds: 180,
+          onChanged: (sec) =>
+              onSeriesSkipChanged(seriesSkip.copyWith(introSec: sec)),
+        ),
+        _SecondsAdjustRow(
+          sliderKey: const Key('drawer_series_outro_slider'),
+          label: copy.outroDurationLabel,
+          seconds: seriesSkip.outroSec,
+          maxSeconds: 240,
+          onChanged: (sec) =>
+              onSeriesSkipChanged(seriesSkip.copyWith(outroSec: sec)),
+        ),
+        SwitchListTile(
+          key: const Key('drawer_series_auto_skip_switch'),
+          dense: true,
+          contentPadding: EdgeInsets.zero,
+          title: Text(copy.autoSkipLabel),
+          value: seriesSkip.autoSkip,
+          onChanged: (v) =>
+              onSeriesSkipChanged(seriesSkip.copyWith(autoSkip: v)),
+        ),
+        SwitchListTile(
+          key: const Key('drawer_series_auto_next_switch'),
+          dense: true,
+          contentPadding: EdgeInsets.zero,
+          title: Text(copy.autoNextLabel),
+          value: seriesSkip.autoNext,
+          onChanged: (v) =>
+              onSeriesSkipChanged(seriesSkip.copyWith(autoNext: v)),
+        ),
+
+        if (onOpenQuality != null ||
+            (hasRouteSwitcher && onOpenRoutes != null) ||
+            (hasChapters && onOpenChapters != null)) ...[
+          const SizedBox(height: FiraSpacing.sm),
+          Wrap(
+            spacing: FiraSpacing.xs,
+            runSpacing: FiraSpacing.xs,
+            children: [
+              if (onOpenQuality != null)
+                ActionChip(
+                  avatar: const Icon(Icons.high_quality_rounded, size: 16),
+                  label: Text(qualityLabel ?? l10n.playerQualityOriginal),
+                  onPressed: onOpenQuality,
+                ),
+              if (hasRouteSwitcher && onOpenRoutes != null)
+                ActionChip(
+                  avatar: const Icon(Icons.playlist_play_rounded, size: 16),
+                  label: Text(l10n.playerRoutesTitle),
+                  onPressed: onOpenRoutes,
+                ),
+              if (hasChapters && onOpenChapters != null)
+                ActionChip(
+                  avatar: const Icon(Icons.bookmarks_outlined, size: 16),
+                  label: Text(l10n.playerOsdChapters),
+                  onPressed: onOpenChapters,
+                ),
+            ],
+          ),
+        ],
+      ],
+    );
+  }
+}
+
+/// Tab 2: Video (Live 50%–200% Zoom, Fit/Aspect Ratio, Anime4K Shaders, HDR Tone Mapping & Video EQ).
+class VideoDrawerTab extends StatelessWidget {
+  const VideoDrawerTab({
+    super.key,
+    required this.copy,
+    required this.settings,
+    required this.videoZoom,
+    required this.videoFit,
+    required this.shaderPreset,
+    required this.shaderOnlySub4k,
+    required this.videoEq,
+    required this.onVideoZoomChanged,
+    required this.onVideoFitChanged,
+    required this.onSettingsChanged,
+    required this.onShaderPresetChanged,
+    required this.onShaderOnlySub4kChanged,
+    this.onOpenAdvancedEngine,
+  });
+
+  final PlayerDrawerCopy copy;
+  final PlayerEngineSettings settings;
+  final double videoZoom;
+  final FiraVideoFit videoFit;
+  final FiraShaderPreset shaderPreset;
+  final bool shaderOnlySub4k;
+  final FiraVideoEqState videoEq;
+  final ValueChanged<double> onVideoZoomChanged;
+  final ValueChanged<FiraVideoFit> onVideoFitChanged;
+  final ValueChanged<PlayerEngineSettings> onSettingsChanged;
+  final ValueChanged<FiraShaderPreset> onShaderPresetChanged;
+  final ValueChanged<bool> onShaderOnlySub4kChanged;
+  final VoidCallback? onOpenAdvancedEngine;
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context);
+    final clampedZoom = videoZoom.clamp(0.5, 2.0);
+    final zoomPct = (clampedZoom * 100).round();
+    final isZhLocale = Localizations.localeOf(context).languageCode == 'zh';
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        DrawerSectionTitle(
+          copy.zoomSection,
+          trailing: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              PlayerTrackBadgePill(
+                label: '$zoomPct%',
+                tone: zoomPct == 100
+                    ? PlayerTrackBadgeTone.neutral
+                    : PlayerTrackBadgeTone.accent,
+              ),
+              if (zoomPct != 100) ...[
+                const SizedBox(width: FiraSpacing.xs),
+                TextButton(
+                  key: const Key('drawer_video_zoom_reset_btn'),
+                  onPressed: () => onVideoZoomChanged(1.0),
+                  child: const Text('100%'),
+                ),
+              ],
+            ],
+          ),
+        ),
+        Row(
+          children: [
+            const Text('50%', style: TextStyle(fontSize: 11.5)),
+            Expanded(
+              child: Slider(
+                key: const Key('drawer_video_zoom_slider'),
+                value: clampedZoom,
+                min: 0.5,
+                max: 2.0,
+                divisions: 30,
+                label: '$zoomPct%',
+                onChanged: onVideoZoomChanged,
+              ),
+            ),
+            const Text('200%', style: TextStyle(fontSize: 11.5)),
+          ],
+        ),
+        const SizedBox(height: FiraSpacing.sm),
+
+        DrawerSectionTitle(l10n.playerSettingsAspectFit),
+        Wrap(
+          spacing: FiraSpacing.xs,
+          runSpacing: FiraSpacing.xs,
+          children: [
+            for (final fit in FiraVideoFit.values)
+              ChoiceChip(
+                key: Key('drawer_fit_${fit.name}'),
+                label: Text(videoFitLabel(fit, l10n)),
+                selected: videoFit == fit,
+                onSelected: (_) => onVideoFitChanged(fit),
+              ),
+          ],
+        ),
+        const SizedBox(height: FiraSpacing.md),
+
+        DrawerSectionTitle(l10n.playerSettingsAspectRatio),
+        Wrap(
+          spacing: FiraSpacing.xs,
+          runSpacing: FiraSpacing.xs,
+          children: [
+            for (final ratio in FiraAspectRatioPreset.values)
+              ChoiceChip(
+                key: Key('drawer_aspect_${ratio.name}'),
+                label: Text(aspectRatioLabel(ratio, l10n)),
+                selected: settings.aspectRatio == ratio,
+                onSelected: (_) {
+                  onSettingsChanged(settings.copyWith(aspectRatio: ratio));
+                  if (ratio == FiraAspectRatioPreset.fill) {
+                    onVideoFitChanged(FiraVideoFit.fill);
+                  } else if (videoFit == FiraVideoFit.fill) {
+                    onVideoFitChanged(FiraVideoFit.contain);
+                  }
+                },
+              ),
+          ],
+        ),
+        const SizedBox(height: FiraSpacing.md),
+
+        DrawerSectionTitle(l10n.playerSettingsShadersLabel),
+        Wrap(
+          spacing: FiraSpacing.xs,
+          runSpacing: FiraSpacing.xs,
+          children: [
+            for (final preset in FiraShaderPreset.values)
+              ChoiceChip(
+                key: Key('drawer_shader_${preset.name}'),
+                label: Text(shaderPresetLabel(preset, isZhLocale)),
+                selected: shaderPreset == preset,
+                onSelected: (_) => onShaderPresetChanged(preset),
+              ),
+          ],
+        ),
+        SwitchListTile(
+          dense: true,
+          contentPadding: EdgeInsets.zero,
+          title: Text(l10n.playerSettingsShaderBypass4k),
+          value: shaderOnlySub4k,
+          onChanged: onShaderOnlySub4kChanged,
+        ),
+        const SizedBox(height: FiraSpacing.sm),
+
+        DrawerSectionTitle(l10n.engineHdrToneMappingLabel),
+        Wrap(
+          spacing: FiraSpacing.xs,
+          runSpacing: FiraSpacing.xs,
+          children: [
+            for (final tm in FiraHdrToneMapping.values)
+              ChoiceChip(
+                key: Key('drawer_hdr_${tm.name}'),
+                label: Text(hdrToneMappingLabel(tm, l10n)),
+                selected: settings.hdrToneMapping == tm,
+                onSelected: (_) =>
+                    onSettingsChanged(settings.copyWith(hdrToneMapping: tm)),
+              ),
+          ],
+        ),
+        if (onOpenAdvancedEngine != null) ...[
+          const SizedBox(height: FiraSpacing.md),
+          SizedBox(
+            width: double.infinity,
+            child: FilledButton.tonalIcon(
+              key: const Key('drawer_open_video_eq_btn'),
+              onPressed: onOpenAdvancedEngine,
+              icon: const Icon(Icons.tune_rounded, size: 18),
+              label: Text(
+                videoEq.isDefault
+                    ? copy.videoEqQuickEntry
+                    : '${copy.videoEqQuickEntry} · EQ',
+              ),
+            ),
+          ),
+        ],
+      ],
+    );
+  }
+}
+
+class _SecondsAdjustRow extends StatelessWidget {
+  const _SecondsAdjustRow({
+    required this.sliderKey,
+    required this.label,
+    required this.seconds,
+    required this.maxSeconds,
+    required this.onChanged,
+  });
+
+  final Key sliderKey;
+  final String label;
+  final int seconds;
+  final int maxSeconds;
+  final ValueChanged<int> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final clamped = seconds.clamp(0, maxSeconds);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            Expanded(
+              child: Text(label, style: const TextStyle(fontSize: 13)),
+            ),
+            PlayerTrackBadgePill(
+              label: clamped == 0 ? 'Off' : '${clamped}s',
+              tone: clamped == 0
+                  ? PlayerTrackBadgeTone.neutral
+                  : PlayerTrackBadgeTone.accent,
+            ),
+          ],
+        ),
+        Slider(
+          key: sliderKey,
+          value: clamped.toDouble(),
+          min: 0,
+          max: maxSeconds.toDouble(),
+          divisions: maxSeconds ~/ 5,
+          onChanged: (v) => onChanged((v / 5).round() * 5),
+        ),
+      ],
+    );
+  }
+}

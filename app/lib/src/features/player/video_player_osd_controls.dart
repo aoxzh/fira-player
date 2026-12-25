@@ -220,6 +220,7 @@ class VideoPlayerAuxOverlays extends StatelessWidget {
     this.isInPipModeListenable,
     this.isDiscMenuActive = false,
     this.autoNextDismissed = false,
+    this.autoAdvanceOnOutro = false,
   });
 
   final double topPad;
@@ -273,6 +274,7 @@ class VideoPlayerAuxOverlays extends StatelessWidget {
   final ValueListenable<bool>? isInPipModeListenable;
   final bool isDiscMenuActive;
   final bool autoNextDismissed;
+  final bool autoAdvanceOnOutro;
 
   @override
   Widget build(BuildContext context) {
@@ -423,6 +425,7 @@ class VideoPlayerAuxOverlays extends StatelessWidget {
                   isInPipModeListenable: isInPipModeListenable,
                   isDiscMenuActive: isDiscMenuActive,
                   isLocked: locked,
+                  autoAdvanceOnCountdown: autoAdvanceOnOutro,
                   onPlayNow: onPlayNextEpisode ?? () {},
                   onDismiss: onCancelAutoNext,
                 ),
@@ -445,6 +448,7 @@ class VideoPlayerAuxOverlays extends StatelessWidget {
                 isInPipModeListenable: isInPipModeListenable,
                 isDiscMenuActive: isDiscMenuActive,
                 isLocked: locked,
+                autoAdvanceOnCountdown: autoAdvanceOnOutro,
                 onPlayNow: onPlayNextEpisode ?? () {},
                 onDismiss: onCancelAutoNext,
               ),

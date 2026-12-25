@@ -349,45 +349,6 @@ extension _VideoPlayerSheets on _VideoPlayerPageState {
     ));
   }
 
-  void _openAudioTracksModal() => _openModalWithOsdHold(showPlayerAudioTracksModal(
-    context, tracks: _tracks, activeTrack: _activeTrack,
-    onSelect: (t) {
-      _activeTrack = _activeTrack.copyWith(audio: t); _saveTrackPreferences();
-      unawaited(
-        _player.setAudioTrack(t).then(
-          (_) => Future<void>.delayed(
-            const Duration(milliseconds: 250),
-            _refreshStartupFormatBadges,
-          ),
-        ),
-      );
-    },
-  ));
-
-  void _openSubtitleTracksModal() => _openModalWithOsdHold(showPlayerSubtitleTracksModal(
-    context,
-    tracks: _tracks,
-    activeTrack: _activeTrack,
-    externalSubtitles: widget.target.externalSubtitles,
-    subtitleStyle: ref.read(subtitleStyleConfigProvider),
-    onStyleChanged: (cfg) {
-      unawaited(ref.read(subtitleStyleConfigProvider.notifier).update(cfg));
-      unawaited(cfg.applyToPlayer(_player));
-    },
-    secondarySubId: _secondarySubId,
-    onSecondarySubChanged: (id) {
-      _update(() => _secondarySubId = id);
-      unawaited(MpvProControls.setSecondarySubtitle(_player, id));
-    },
-    onOpenSubtitleStyleSheet: _openSubtitleStyleSheet,
-    onSearchOnlineSubtitles: _openOnlineSubtitleSheet,
-    onAiTranslateBilingual: () => unawaited(_openAiBilingualTranslateDialog()),
-    onSelect: (t) {
-      unawaited(_player.setSubtitleTrack(t));
-      _activeTrack = _activeTrack.copyWith(subtitle: t); _saveTrackPreferences();
-    },
-  ));
-
   void _openOnlineSubtitleSheet() => _openModalWithOsdHold(showPlayerOnlineSubtitleSheet(
     context,
     core: _core,
@@ -542,6 +503,138 @@ extension _VideoPlayerSheets on _VideoPlayerPageState {
 
   void _openSubtitleStyleSheet() => _openModalWithOsdHold(showSubtitleStyleSheet(
     context, player: _player,
+  ));
+
+  void _onSeriesSkipPrefChanged(SeriesSkipPreference next) {
+    _update(() {
+      _seriesSkipPref = next;
+      _skipSegments = _computeSkipSegments();
+    });
+    final key = resolveSeriesSkipKey(target: widget.target, queue: widget.queue);
+    unawaited(next.save(_core, key));
+  }
+
+  void _openUnifiedCinemaDrawer([
+    PlayerDrawerTab initialTab = PlayerDrawerTab.playback,
+  ]) => _openModalWithOsdHold(showPlayerUnifiedDrawer(
+    context,
+    player: _player,
+    initialTab: initialTab,
+    getSpeed: () => _speed,
+    speedSteps: _VideoPlayerPageState._speedSteps,
+    getAbRepeat: () => _abRepeat,
+    sleepTimer: _sleepTimer,
+    getSeriesSkip: () => _seriesSkipPref,
+    getVideoZoom: () => _videoZoom,
+    getVideoFit: () => _videoFit,
+    getShaderPreset: () => _shaderPreset,
+    getShaderOnlySub4k: () => _shaderOnlySub4k,
+    getVideoEq: () => _videoEq,
+    getTracks: () => _tracks,
+    getActiveTrack: () => _activeTrack,
+    externalSubtitles: widget.target.externalSubtitles,
+    getAudioDelaySec: () => _audioDelaySec,
+    getSubDelaySec: () => _subDelaySec,
+    getAudioEnhance: () => _audioEnhance,
+    getSecondarySubId: () => _secondarySubId,
+    onSecondarySubChanged: (id) {
+      _update(() => _secondarySubId = id);
+      unawaited(MpvProControls.setSecondarySubtitle(_player, id));
+    },
+    qualityLabel: _qualityPreset == PlayerQualityPreset.original
+        ? null
+        : _qualityPreset.shortLabel,
+    hasRouteSwitcher:
+        widget.routes.isNotEmpty && widget.onResolveRouteEpisode != null,
+    hasChapters: _chapters.isNotEmpty,
+    onSelectSpeed: (s) => _setPlaybackSpeed(s, showFeedback: true),
+    onSetPointA: () =>
+        _update(() => _abRepeat = _abRepeat.setA(_positionVN.value)),
+    onSetPointB: () =>
+        _update(() => _abRepeat = _abRepeat.setB(_positionVN.value)),
+    onClearAb: () => _update(() => _abRepeat = _abRepeat.clear()),
+    onSeriesSkipChanged: _onSeriesSkipPrefChanged,
+    onVideoZoomChanged: _onPinchZoomChanged,
+    onVideoFitChanged: (fit) {
+      _update(() => _videoFit = fit);
+      _persistEngineSettings((s) => s.copyWith(defaultVideoFit: fit));
+    },
+    onShaderPresetChanged: (preset) {
+      _customShaderPath = null;
+      _update(() => _shaderPreset = preset);
+      _persistEngineSettings((s) => s.copyWith(shaderPreset: preset));
+      unawaited(_applyShaderPreset());
+    },
+    onShaderOnlySub4kChanged: (v) {
+      _update(() => _shaderOnlySub4k = v);
+      _persistEngineSettings((s) => s.copyWith(shaderOnlySub4k: v));
+      unawaited(_applyShaderPreset(customPath: _customShaderPath));
+    },
+    onSelectAudioTrack: (t) {
+      _update(() => _activeTrack = _activeTrack.copyWith(audio: t));
+      _saveTrackPreferences();
+      unawaited(
+        _player.setAudioTrack(t).then(
+          (_) => Future<void>.delayed(
+            const Duration(milliseconds: 250),
+            _refreshStartupFormatBadges,
+          ),
+        ),
+      );
+    },
+    onAudioDelayChanged: (sec) {
+      _update(() => _audioDelaySec = sec);
+      unawaited(MpvEngineConfigurator.setDelays(_player, audioDelaySec: sec));
+      _saveTrackPreferences();
+    },
+    onAudioEnhanceChanged: (next) {
+      _update(() {
+        _audioEnhance = next;
+        _volume = next.clampedGain;
+        _volumeVN.value = _volume;
+      });
+      _persistEngineSettings((s) => s.copyWith(
+        audioGainPercent: next.clampedGain,
+        audioNightModeDrc: next.nightModeDrc,
+        audioVoiceBoost: next.voiceBoost,
+      ));
+      final engine = ref.read(playerEngineSettingsProvider);
+      unawaited(MpvEngineConfigurator.applyAudioOutput(
+        _player,
+        passthroughMode: engine.effectiveAudioPassthroughMode,
+        channelMode: engine.audioChannelMode,
+        enhance: next,
+        loudnorm: engine.audioLoudnorm,
+      ));
+    },
+    onSelectSubtitleTrack: (t) {
+      unawaited(_player.setSubtitleTrack(t));
+      _update(() => _activeTrack = _activeTrack.copyWith(subtitle: t));
+      _saveTrackPreferences();
+    },
+    onSubDelayChanged: (sec) {
+      _update(() => _subDelaySec = sec);
+      unawaited(MpvEngineConfigurator.setDelays(_player, subDelaySec: sec));
+      _saveTrackPreferences();
+    },
+    onEngineApplied: () {
+      if (_shaderPreset != FiraShaderPreset.off ||
+          (_customShaderPath?.isNotEmpty ?? false)) {
+        unawaited(_applyShaderPreset(customPath: _customShaderPath));
+      }
+      unawaited(_refreshLiveTelemetryOnce());
+      _onEngineSettingsSyncedInPlayer();
+    },
+    onOpenQuality: _openQualitySheet,
+    onOpenRoutes:
+        widget.routes.isNotEmpty && widget.onResolveRouteEpisode != null
+            ? _openRoutesSheet
+            : null,
+    onOpenChapters: _chapters.isNotEmpty ? _openChaptersSheet : null,
+    onOpenAdvancedEngine: _openEngineSettingsSheet,
+    onSearchOnlineSubtitles: _openOnlineSubtitleSheet,
+    onAiTranslateBilingual: () => unawaited(_openAiBilingualTranslateDialog()),
+    onOpenSubtitleStyleSheet: _openSubtitleStyleSheet,
   ));
 
   void _openEngineSettingsSheet() => _openModalWithOsdHold(showPlayerEngineSettingsModal(
@@ -807,178 +900,5 @@ extension _VideoPlayerSheets on _VideoPlayerPageState {
       await _attachDiscMenuActiveObserver();
       await _player.open(Media(menuCfg.mpvUri), play: true);
     }
-  }
-
-  Future<void> _refreshLiveTelemetryOnce() async {
-    if (_teardown.isDisposed || !mounted) return;
-    final snapshot = await MpvEngineConfigurator.queryTelemetry(_player);
-    if (_teardown.isDisposed || !mounted) return;
-    _telemetryVN.value = snapshot;
-  }
-
-  /// YaoPlayer (`mpv-Yaozhi`) startup & track-switch format badge refresher.
-  Future<void> _refreshStartupFormatBadges() async {
-    if (_teardown.isDisposed || !mounted) return;
-    final snapshot = await MpvEngineConfigurator.queryTelemetry(_player);
-    if (_teardown.isDisposed || !mounted) return;
-    _telemetryVN.value = snapshot;
-    final badges = detectPlayerMediaFormatBadges(
-      telemetry: snapshot,
-      videoParams: _videoParams,
-      activeTrack: _activeTrack,
-      videoWidth: _videoWidth,
-      videoHeight: _videoHeight,
-    );
-    if (badges.isEmpty) return;
-    _startupBadgesVN.value = badges;
-    _startupBadgesVisibleVN.value = true;
-    _badgeHideTimer?.cancel();
-    _badgeHideTimer = Timer(const Duration(milliseconds: 3600), () {
-      if (mounted && !_teardown.isDisposed) {
-        _startupBadgesVisibleVN.value = false;
-      }
-    });
-  }
-
-  /// YaoPlayer shortcut (`Backspace`): reset playback speed back to 1.0x.
-  void _resetPlaybackSpeed() => _setPlaybackSpeed(1.0, showFeedback: true);
-
-  /// YaoPlayer shortcut (`Z` / `X`): fine-tune subtitle sync offset by delta seconds.
-  void _adjustSubDelayBy(double deltaSec) {
-    final next = ((_subDelaySec + deltaSec) * 100).round() / 100.0;
-    _update(() => _subDelaySec = next);
-    unawaited(MpvEngineConfigurator.setDelays(_player, subDelaySec: next));
-    _saveTrackPreferences();
-    final ms = (next * 1000).round();
-    _showTransient(FiraTransientFeedback(
-      icon: Icons.subtitles_rounded,
-      label: 'Sub ${ms >= 0 ? '+' : ''}${ms}ms',
-      accentColor: FiraPalette.darkCinemaCyan,
-    ));
-  }
-
-  /// YaoPlayer shortcut (`A`): cycle audio track cleanly & refresh format badges.
-  void _cycleAudioTrack() {
-    final list = _tracks.audio.where((t) => t.id != 'auto' && t.id != 'no').toList();
-    if (list.isEmpty) return;
-    final curIdx = list.indexWhere((t) => t.id == _activeTrack.audio.id);
-    final next = list[(curIdx + 1) % list.length];
-    _activeTrack = _activeTrack.copyWith(audio: next);
-    _saveTrackPreferences();
-    unawaited(
-      _player.setAudioTrack(next).then(
-        (_) => Future<void>.delayed(
-          const Duration(milliseconds: 250),
-          _refreshStartupFormatBadges,
-        ),
-      ),
-    );
-    _showTransient(FiraTransientFeedback(
-      icon: Icons.audiotrack_rounded,
-      label: next.title ?? next.language ?? 'Audio #${next.id}',
-      accentColor: FiraPalette.darkCinemaCyan,
-    ));
-  }
-
-  /// YaoPlayer shortcut (`J`): cycle subtitle track (including off).
-  void _cycleSubtitleTrack() {
-    final list = <SubtitleTrack>[
-      ..._tracks.subtitle.where((t) => t.id != 'auto' && t.id != 'no'),
-      SubtitleTrack.no(),
-    ];
-    if (list.isEmpty) return;
-    final curIdx = list.indexWhere((t) => t.id == _activeTrack.subtitle.id);
-    final next = list[(curIdx + 1) % list.length];
-    unawaited(_player.setSubtitleTrack(next));
-    _activeTrack = _activeTrack.copyWith(subtitle: next);
-    _saveTrackPreferences();
-    _showTransient(FiraTransientFeedback(
-      icon: Icons.subtitles_rounded,
-      label: next.id == 'no' ? 'Sub Off' : (next.title ?? next.language ?? 'Sub #${next.id}'),
-      accentColor: FiraPalette.darkFlameGold,
-    ));
-  }
-
-  /// YaoPlayer shortcut (`Ctrl+0/1/2/3`): quick GLSL shader slot switcher.
-  void _applyQuickShaderSlot(int slot) {
-    final target = switch (slot) {
-      1 => FiraShaderPreset.anime4kFast,
-      2 => FiraShaderPreset.anime4kBalanced,
-      3 => FiraShaderPreset.cinemaSharpen,
-      _ => FiraShaderPreset.off,
-    };
-    final next = (slot > 0 && _shaderPreset == target) ? FiraShaderPreset.off : target;
-    _update(() => _shaderPreset = next);
-    _persistEngineSettings((s) => s.copyWith(shaderPreset: next));
-    unawaited(_applyShaderPreset());
-    final zh = Localizations.localeOf(context).languageCode.startsWith('zh');
-    _showTransient(FiraTransientFeedback(
-      icon: Icons.auto_awesome_rounded,
-      label: shaderPresetLabel(next, zh),
-      accentColor: FiraPalette.darkFlameGold,
-    ));
-  }
-}
-
-/// 播放失败浮层：libmpv / media_kit 错误事件不再静默黑屏，而是清晰提示原因并提供关闭/退出操作。
-class _PlaybackErrorBanner extends StatelessWidget {
-  const _PlaybackErrorBanner({
-    required this.errorListenable,
-    required this.topPad,
-    required this.onDismiss,
-    required this.onExit,
-  });
-
-  final ValueListenable<String?> errorListenable;
-  final double topPad;
-  final VoidCallback onDismiss;
-  final VoidCallback onExit;
-
-  @override
-  Widget build(BuildContext context) {
-    final l10n = AppLocalizations.of(context);
-    return ValueListenableBuilder<String?>(
-      valueListenable: errorListenable,
-      builder: (_, error, _) {
-        if (error == null) return const SizedBox.shrink();
-        return Positioned(
-          left: FiraSpacing.lg,
-          right: FiraSpacing.lg,
-          top: topPad + 72,
-          child: Center(
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 560),
-              child: Material(
-                key: const Key('player_error_banner'),
-                color: FiraPalette.darkSurfaceElevated.withValues(alpha: 0.95),
-                borderRadius: BorderRadius.circular(FiraRadius.md),
-                child: Padding(
-                  padding: const EdgeInsets.all(FiraSpacing.md),
-                  child: Row(
-                    children: [
-                      const Icon(Icons.error_outline_rounded, color: FiraPalette.darkAccent),
-                      const SizedBox(width: FiraSpacing.sm),
-                      Expanded(
-                        child: Text(
-                          l10n.playerPlaybackError(error),
-                          maxLines: 3,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(color: Colors.white, fontSize: 13),
-                        ),
-                      ),
-                      TextButton(onPressed: onExit, child: Text(l10n.playerErrorExit)),
-                      IconButton(
-                        onPressed: onDismiss,
-                        icon: const Icon(Icons.close_rounded, color: Colors.white70, size: 18),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ),
-          ),
-        );
-      },
-    );
   }
 }

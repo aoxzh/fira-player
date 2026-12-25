@@ -83,6 +83,7 @@ class SubtitleStyleConfig {
   const SubtitleStyleConfig({
     this.fontFamily = '',
     this.fontSize = 48.0,
+    this.subScale = 1.0,
     this.bold = false,
     this.colorPreset = SubtitleColorPreset.white,
     this.outlineWidth = 2.5,
@@ -106,6 +107,9 @@ class SubtitleStyleConfig {
 
   /// Font size (`24`–`72`).
   final double fontSize;
+
+  /// Live libmpv subtitle scale multiplier (`0.5`–`2.0`, mapped to `sub-scale`).
+  final double subScale;
   final bool bold;
   final SubtitleColorPreset colorPreset;
 
@@ -127,6 +131,7 @@ class SubtitleStyleConfig {
   SubtitleStyleConfig copyWith({
     String? fontFamily,
     double? fontSize,
+    double? subScale,
     bool? bold,
     SubtitleColorPreset? colorPreset,
     double? outlineWidth,
@@ -137,6 +142,7 @@ class SubtitleStyleConfig {
   }) => SubtitleStyleConfig(
     fontFamily: fontFamily ?? this.fontFamily,
     fontSize: (fontSize ?? this.fontSize).clamp(24.0, 72.0),
+    subScale: (subScale ?? this.subScale).clamp(0.5, 2.0),
     bold: bold ?? this.bold,
     colorPreset: colorPreset ?? this.colorPreset,
     outlineWidth: (outlineWidth ?? this.outlineWidth).clamp(0.0, 5.0),
@@ -151,6 +157,7 @@ class SubtitleStyleConfig {
   Map<String, String> toMpvProperties() => {
     if (fontFamily.trim().isNotEmpty) 'sub-font': fontFamily.trim(),
     'sub-font-size': fontSize.round().clamp(24, 72).toString(),
+    'sub-scale': subScale.clamp(0.5, 2.0).toStringAsFixed(2),
     'sub-bold': bold ? 'yes' : 'no',
     'sub-color': formatMpvColor(colorPreset.color),
     'sub-border-size': outlineWidth.clamp(0.0, 5.0).toStringAsFixed(1),
@@ -170,6 +177,7 @@ class SubtitleStyleConfig {
   Map<String, dynamic> toJson() => {
     'fontFamily': fontFamily,
     'fontSize': fontSize,
+    'subScale': subScale,
     'bold': bold,
     'colorPreset': colorPreset.name,
     'outlineWidth': outlineWidth,
@@ -197,6 +205,10 @@ class SubtitleStyleConfig {
       fontSize: ((json['fontSize'] as num?)?.toDouble() ?? 48.0).clamp(
         24.0,
         72.0,
+      ),
+      subScale: ((json['subScale'] as num?)?.toDouble() ?? 1.0).clamp(
+        0.5,
+        2.0,
       ),
       bold: json['bold'] == true,
       colorPreset: preset,

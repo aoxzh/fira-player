@@ -38,6 +38,8 @@ class VideoPlayerTopBar extends StatelessWidget {
     this.hdrBadgeLabel,
     this.canToggleTabletop = false,
     this.isTabletopMode = false,
+    this.hasRouteSwitcher = false,
+    this.qualityLabel,
     required this.onBack,
     required this.onOpenChapters,
     required this.onOpenDanmaku,
@@ -49,6 +51,8 @@ class VideoPlayerTopBar extends StatelessWidget {
     this.onOpenSleepTimer,
     this.onOpenSyncPlay,
     this.onOpenQuickTracks,
+    this.onOpenRoutes,
+    this.onOpenQuality,
     this.onToggleTabletop,
     this.onOpenShortcuts,
     required this.onOpenEngineSettings,
@@ -72,6 +76,8 @@ class VideoPlayerTopBar extends StatelessWidget {
   final String? hdrBadgeLabel;
   final bool canToggleTabletop;
   final bool isTabletopMode;
+  final bool hasRouteSwitcher;
+  final String? qualityLabel;
   final VoidCallback onBack;
   final VoidCallback onOpenChapters;
   final VoidCallback onOpenDanmaku;
@@ -83,6 +89,8 @@ class VideoPlayerTopBar extends StatelessWidget {
   final VoidCallback? onOpenSleepTimer;
   final VoidCallback? onOpenSyncPlay;
   final VoidCallback? onOpenQuickTracks;
+  final VoidCallback? onOpenRoutes;
+  final VoidCallback? onOpenQuality;
   final VoidCallback? onToggleTabletop;
   final VoidCallback? onOpenShortcuts;
   final VoidCallback onOpenEngineSettings;
@@ -233,7 +241,8 @@ class VideoPlayerTopBar extends StatelessWidget {
             const SizedBox(width: FiraSpacing.xs),
           ],
 
-          // Right Liquid Glass Floating Pill: max 4 primary icons + More (•••) overflow
+          // Right Liquid Glass Floating Pill: strictly max 3 icons + More (•••) overflow
+          // (QuickTracks removed per UI_DESIGN_SPEC §5.4 — audio/subtitles live in bottom bar).
           FiraGlassSurface(
             key: const Key('osd_top_right_pill'),
             tier: FiraGlassTier.pill,
@@ -260,8 +269,8 @@ class VideoPlayerTopBar extends StatelessWidget {
                         color: Colors.white,
                         size: 20,
                       ),
-                    ),
-                  if (showAndroidPipButton && onEnterAndroidPip != null)
+                    )
+                  else if (showAndroidPipButton && onEnterAndroidPip != null)
                     IconButton(
                       key: const Key('osd_android_pip_btn'),
                       tooltip: l10n.playerOsdPip,
@@ -272,13 +281,13 @@ class VideoPlayerTopBar extends StatelessWidget {
                         size: 20,
                       ),
                     )
-                  else if (!hasBlurayMenu && onOpenQuickTracks != null)
+                  else
                     IconButton(
-                      key: const Key('osd_top_quick_tracks_btn'),
-                      tooltip: '${l10n.playerAudio} / ${l10n.playerSubtitles}',
-                      onPressed: onOpenQuickTracks,
+                      key: const Key('osd_top_cast_btn'),
+                      tooltip: l10n.castTitle,
+                      onPressed: onOpenCast,
                       icon: const Icon(
-                        Icons.subtitles_outlined,
+                        Icons.cast_rounded,
                         color: Colors.white,
                         size: 20,
                       ),
@@ -315,6 +324,10 @@ class VideoPlayerTopBar extends StatelessWidget {
                     ),
                     onSelected: (v) {
                       switch (v) {
+                        case 'routes':
+                          onOpenRoutes?.call();
+                        case 'quality':
+                          onOpenQuality?.call();
                         case 'chapters':
                           onOpenChapters();
                         case 'danmaku':
@@ -340,55 +353,31 @@ class VideoPlayerTopBar extends StatelessWidget {
                       }
                     },
                     itemBuilder: (_) => [
+                      if (hasRouteSwitcher && onOpenRoutes != null)
+                        PopupMenuItem(value: 'routes', child: OsdOverflowMenuItem(icon: Icons.playlist_play_rounded, label: l10n.playerRoutesTitle)),
+                      if (onOpenQuality != null)
+                        PopupMenuItem(
+                          value: 'quality',
+                          child: OsdOverflowMenuItem(
+                            icon: Icons.high_quality_rounded,
+                            label: qualityLabel != null ? '${l10n.playerQualityTitle} ($qualityLabel)' : l10n.playerQualityTitle,
+                            active: qualityLabel != null,
+                          ),
+                        ),
                       if (hasChapters)
-                        PopupMenuItem(
-                          value: 'chapters',
-                          child: OsdOverflowMenuItem(
-                            icon: Icons.bookmarks_outlined,
-                            label: l10n.playerOsdChapters,
-                          ),
-                        ),
-                      PopupMenuItem(
-                        value: 'danmaku',
-                        child: OsdOverflowMenuItem(
-                          icon: Icons.comment_outlined,
-                          label: l10n.playerOsdDanmaku,
-                          active: danmakuEnabled,
-                        ),
-                      ),
-                      PopupMenuItem(
-                        value: 'shot',
-                        child: OsdOverflowMenuItem(
-                          icon: Icons.photo_camera_outlined,
-                          label: l10n.playerOsdScreenshot,
-                        ),
-                      ),
+                        PopupMenuItem(value: 'chapters', child: OsdOverflowMenuItem(icon: Icons.bookmarks_outlined, label: l10n.playerOsdChapters)),
+                      PopupMenuItem(value: 'danmaku', child: OsdOverflowMenuItem(icon: Icons.comment_outlined, label: l10n.playerOsdDanmaku, active: danmakuEnabled)),
+                      PopupMenuItem(value: 'shot', child: OsdOverflowMenuItem(icon: Icons.photo_camera_outlined, label: l10n.playerOsdScreenshot)),
                       if (onOpenProControls != null)
-                        PopupMenuItem(
-                          value: 'pro',
-                          child: OsdOverflowMenuItem(
-                            icon: Icons.auto_fix_high_rounded,
-                            label: l10n.playerOsdProControls,
-                            active: proControlsActive,
-                          ),
-                        ),
+                        PopupMenuItem(value: 'pro', child: OsdOverflowMenuItem(icon: Icons.auto_fix_high_rounded, label: l10n.playerOsdProControls, active: proControlsActive)),
                       if (showMiniWindowToggle && onToggleMiniWindow != null)
-                        PopupMenuItem(
-                          value: 'mini',
-                          child: OsdOverflowMenuItem(
-                            icon: Icons.picture_in_picture_alt_rounded,
-                            label: l10n.playerOsdMiniWindow,
-                            active: isMiniWindow,
-                          ),
-                        ),
+                        PopupMenuItem(value: 'mini', child: OsdOverflowMenuItem(icon: Icons.picture_in_picture_alt_rounded, label: l10n.playerOsdMiniWindow, active: isMiniWindow)),
                       if (onOpenSleepTimer != null)
                         PopupMenuItem(
                           value: 'sleep',
                           child: OsdOverflowMenuItem(
                             icon: Icons.bedtime_outlined,
-                            label: sleepTimerLabel != null
-                                ? '${l10n.playerSleepTimerTitle} ($sleepTimerLabel)'
-                                : l10n.playerSleepTimerTitle,
+                            label: sleepTimerLabel != null ? '${l10n.playerSleepTimerTitle} ($sleepTimerLabel)' : l10n.playerSleepTimerTitle,
                             active: sleepTimerLabel != null,
                           ),
                         ),
@@ -397,42 +386,28 @@ class VideoPlayerTopBar extends StatelessWidget {
                           value: 'sync',
                           child: OsdOverflowMenuItem(
                             icon: Icons.groups_outlined,
-                            label: syncPlayParticipants > 0
-                                ? '${l10n.syncPlayTitle} ($syncPlayParticipants)'
-                                : l10n.syncPlayTitle,
+                            label: syncPlayParticipants > 0 ? '${l10n.syncPlayTitle} ($syncPlayParticipants)' : l10n.syncPlayTitle,
                             active: syncPlayParticipants > 0,
                           ),
                         ),
-                      PopupMenuItem(
-                        value: 'cast',
-                        child: OsdOverflowMenuItem(
-                          icon: Icons.cast_rounded,
-                          label: l10n.castTitle,
-                        ),
-                      ),
-                      PopupMenuItem(
-                        value: 'stats',
-                        child: OsdOverflowMenuItem(
-                          icon: Icons.query_stats_rounded,
-                          label: l10n.playerOsdStatsHud,
-                          active: showStatsHud,
-                        ),
-                      ),
+                      if ((hasBlurayMenu && onOpenBlurayMenu != null) || (showAndroidPipButton && onEnterAndroidPip != null))
+                        PopupMenuItem(value: 'cast', child: OsdOverflowMenuItem(icon: Icons.cast_rounded, label: l10n.castTitle)),
+                      PopupMenuItem(value: 'stats', child: OsdOverflowMenuItem(icon: Icons.query_stats_rounded, label: l10n.playerOsdStatsHud, active: showStatsHud)),
                       if (onOpenShortcuts != null)
                         PopupMenuItem(
                           key: const Key('osd_more_shortcuts_item'),
                           value: 'shortcuts',
                           child: Builder(
                             builder: (ctx) {
-                              final zh = Localizations.localeOf(ctx)
-                                  .languageCode
-                                  .startsWith('zh');
-                              return OsdOverflowMenuItem(
-                                icon: Icons.keyboard_rounded,
-                                label: zh
-                                    ? '快捷键一览 (?)'
-                                    : 'Keyboard Shortcuts (?)',
-                              );
+                              final locale = Localizations.localeOf(ctx);
+                              final isHant = locale.scriptCode == 'Hant' || locale.countryCode == 'TW' || locale.countryCode == 'HK';
+                              final label = switch (locale.languageCode) {
+                                'zh' when isHant => '快捷鍵一覽 (?)',
+                                'zh' => '快捷键一览 (?)',
+                                'ja' => 'キーボードショートカット (?)',
+                                _ => 'Keyboard Shortcuts (?)',
+                              };
+                              return OsdOverflowMenuItem(icon: Icons.keyboard_rounded, label: label);
                             },
                           ),
                         ),
@@ -441,9 +416,7 @@ class VideoPlayerTopBar extends StatelessWidget {
                           value: 'tabletop',
                           child: OsdOverflowMenuItem(
                             icon: Icons.splitscreen_rounded,
-                            label: isTabletopMode
-                                ? l10n.playerExitTabletopMode
-                                : l10n.playerTabletopMode,
+                            label: isTabletopMode ? l10n.playerExitTabletopMode : l10n.playerTabletopMode,
                             active: isTabletopMode,
                           ),
                         ),
@@ -505,6 +478,7 @@ class VideoPlayerBottomBar extends StatelessWidget {
     required this.onSelectSpeed,
     required this.onOpenAudioTracks,
     required this.onOpenSubtitleTracks,
+    this.onOpenUnifiedTracks,
   });
 
   final Listenable timelineListenable;
@@ -550,6 +524,7 @@ class VideoPlayerBottomBar extends StatelessWidget {
   final ValueChanged<double> onSelectSpeed;
   final VoidCallback onOpenAudioTracks;
   final VoidCallback onOpenSubtitleTracks;
+  final VoidCallback? onOpenUnifiedTracks;
 
   @override
   Widget build(BuildContext context) {
@@ -837,68 +812,57 @@ class VideoPlayerBottomBar extends StatelessWidget {
               Expanded(
                 child: Align(
                   alignment: Alignment.centerRight,
-                  child: SingleChildScrollView(
-                    scrollDirection: Axis.horizontal,
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        if (hasRouteSwitcher && onOpenRoutes != null)
-                          IconButton(
-                            key: const Key('osd_routes_btn'),
-                            tooltip: l10n.playerRoutesTitle,
-                            visualDensity: compact ? VisualDensity.compact : null,
-                            onPressed: onOpenRoutes,
-                            icon: const Icon(
-                              Icons.playlist_play_rounded,
+                  child: Row(
+                    key: const Key('osd_bottom_right_actions'),
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      // Strictly capped at 4 high-frequency actions per UI_DESIGN_SPEC §5.4:
+                      // 1. Speed
+                      PopupMenuButton<double>(
+                        key: const Key('osd_speed_btn'),
+                        tooltip: l10n.playerSpeed,
+                        onSelected: onSelectSpeed,
+                        itemBuilder: (_) => speedSteps
+                            .map(
+                              (s) => PopupMenuItem<double>(
+                                value: s,
+                                child: Text('${s}x'),
+                              ),
+                            )
+                            .toList(),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: FiraSpacing.sm,
+                            vertical: FiraSpacing.xs,
+                          ),
+                          child: Text(
+                            '${speed}x',
+                            style: const TextStyle(
                               color: Colors.white,
-                            ),
-                          ),
-                        if (onOpenQuality != null && !compact)
-                          TextButton(
-                            key: const Key('osd_quality_btn'),
-                            onPressed: onOpenQuality,
-                            style: TextButton.styleFrom(
-                              foregroundColor: Colors.white,
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: FiraSpacing.sm,
-                              ),
-                              minimumSize: const Size(0, 36),
-                            ),
-                            child: Text(
-                              qualityLabel ?? l10n.playerQualityOriginal,
-                              style: const TextStyle(
-                                color: Colors.white,
-                                fontSize: 12,
-                                fontWeight: FontWeight.w600,
-                              ),
-                            ),
-                          ),
-                        PopupMenuButton<double>(
-                          tooltip: l10n.playerSpeed,
-                          onSelected: onSelectSpeed,
-                          itemBuilder: (_) => speedSteps
-                              .map(
-                                (s) => PopupMenuItem<double>(
-                                  value: s,
-                                  child: Text('${s}x'),
-                                ),
-                              )
-                              .toList(),
-                          child: Padding(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: FiraSpacing.sm,
-                              vertical: FiraSpacing.xs,
-                            ),
-                            child: Text(
-                              '${speed}x',
-                              style: const TextStyle(
-                                color: Colors.white,
-                                fontWeight: FontWeight.w600,
-                              ),
+                              fontWeight: FontWeight.w600,
                             ),
                           ),
                         ),
+                      ),
+                      // 2 & 3. When both Fit/Crop & Fullscreen are shown on desktop, unify Audio &
+                      // Subtitles into 1 Tracks button so right-side controls stay strictly <= 4.
+                      if (onToggleFitCrop != null &&
+                          showFullscreenButton &&
+                          onToggleFullscreen != null &&
+                          !compact)
                         IconButton(
+                          key: const Key('osd_tracks_btn'),
+                          tooltip: '${l10n.playerAudio} / ${l10n.playerSubtitles}',
+                          onPressed:
+                              onOpenUnifiedTracks ?? onOpenSubtitleTracks,
+                          icon: const Icon(
+                            Icons.subtitles_rounded,
+                            color: Colors.white,
+                          ),
+                        )
+                      else ...[
+                        IconButton(
+                          key: const Key('osd_audio_btn'),
                           tooltip: l10n.playerAudio,
                           visualDensity: compact ? VisualDensity.compact : null,
                           onPressed: onOpenAudioTracks,
@@ -908,6 +872,7 @@ class VideoPlayerBottomBar extends StatelessWidget {
                           ),
                         ),
                         IconButton(
+                          key: const Key('osd_subtitles_btn'),
                           tooltip: l10n.playerSubtitles,
                           visualDensity: compact ? VisualDensity.compact : null,
                           onPressed: onOpenSubtitleTracks,
@@ -916,41 +881,43 @@ class VideoPlayerBottomBar extends StatelessWidget {
                             color: Colors.white,
                           ),
                         ),
-                        if (onToggleFitCrop != null)
-                          IconButton(
-                            key: const Key('osd_fit_crop_btn'),
-                            tooltip: videoFit == FiraVideoFit.cover
-                                ? l10n.playerOsdFitToScreen
-                                : l10n.playerOsdCropToFill,
-                            visualDensity: compact ? VisualDensity.compact : null,
-                            onPressed: onToggleFitCrop,
-                            icon: Icon(
-                              videoFit == FiraVideoFit.cover
-                                  ? Icons.fit_screen_rounded
-                                  : Icons.crop_free_rounded,
-                              color: videoFit == FiraVideoFit.cover
-                                  ? FiraPalette.darkAccent
-                                  : Colors.white,
-                            ),
-                          ),
-                        if (showFullscreenButton &&
-                            onToggleFullscreen != null &&
-                            !compact)
-                          IconButton(
-                            key: const Key('osd_fullscreen_btn'),
-                            tooltip: isFullScreen
-                                ? l10n.playerOsdExitFullscreenShortcut
-                                : l10n.playerOsdFullscreenShortcut,
-                            onPressed: onToggleFullscreen,
-                            icon: Icon(
-                              isFullScreen
-                                  ? Icons.fullscreen_exit_rounded
-                                  : Icons.fullscreen_rounded,
-                              color: Colors.white,
-                            ),
-                          ),
                       ],
-                    ),
+                      // 4. Fit/Crop and/or Fullscreen (secondary tools like Quality & Routes
+                      // live cleanly in the Unified Cinema Drawer and Top Bar ••• overflow).
+                      if (onToggleFitCrop != null)
+                        IconButton(
+                          key: const Key('osd_fit_crop_btn'),
+                          tooltip: videoFit == FiraVideoFit.cover
+                              ? l10n.playerOsdFitToScreen
+                              : l10n.playerOsdCropToFill,
+                          visualDensity: compact ? VisualDensity.compact : null,
+                          onPressed: onToggleFitCrop,
+                          icon: Icon(
+                            videoFit == FiraVideoFit.cover
+                                ? Icons.fit_screen_rounded
+                                : Icons.crop_free_rounded,
+                            color: videoFit == FiraVideoFit.cover
+                                ? FiraPalette.darkAccent
+                                : Colors.white,
+                          ),
+                        ),
+                      if (showFullscreenButton &&
+                          onToggleFullscreen != null &&
+                          !compact)
+                        IconButton(
+                          key: const Key('osd_fullscreen_btn'),
+                          tooltip: isFullScreen
+                              ? l10n.playerOsdExitFullscreenShortcut
+                              : l10n.playerOsdFullscreenShortcut,
+                          onPressed: onToggleFullscreen,
+                          icon: Icon(
+                            isFullScreen
+                                ? Icons.fullscreen_exit_rounded
+                                : Icons.fullscreen_rounded,
+                            color: Colors.white,
+                          ),
+                        ),
+                    ],
                   ),
                 ),
               ),

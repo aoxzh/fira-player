@@ -34,6 +34,8 @@ import 'player_session_helpers.dart';
 import 'player_settings_sheet.dart';
 import 'player_tabletop_deck.dart';
 import 'player_track_selection.dart';
+import 'player_unified_drawer.dart';
+import 'series_skip_preferences.dart';
 import 'subtitle_style_sheet.dart';
 import 'syncplay_sheet.dart';
 import 'video_player_hud.dart';
@@ -169,6 +171,7 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage> {
   List<FiraPlayerChapter> _chapters = const [];
   List<FiraSkipSegment> _skipSegments = const [];
   List<FiraIntroSegment> _persistedIntros = const [];
+  SeriesSkipPreference _seriesSkipPref = const SeriesSkipPreference();
   FiraDragGestureMode _dragMode = FiraDragGestureMode.none;
   Duration _seekOrigin = Duration.zero;
   bool _speedBoostActive = false;
@@ -247,8 +250,15 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage> {
       if (_teardown.isDisposed) return;
       _durationVN.value = v;
       _syncPlatformMediaSession(force: true, duration: v);
-      if (_chapters.isNotEmpty || _persistedIntros.isNotEmpty) {
-        _skipSegments = mergeIntroSegments(persisted: _persistedIntros, chapters: _chapters, totalDuration: v);
+      if (_chapters.isNotEmpty ||
+          _persistedIntros.isNotEmpty ||
+          _seriesSkipPref.hasCustomWindow) {
+        final nextSegs = _computeSkipSegments(v);
+        if (mounted) {
+          setState(() => _skipSegments = nextSegs);
+        } else {
+          _skipSegments = nextSegs;
+        }
       }
     }));
     _subs.add(_player.stream.buffer.listen((v) { if (!_teardown.isDisposed) _bufferVN.value = v; }));
@@ -406,9 +416,41 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage> {
       }
       if (isOptical) unawaited(_attachDiscMenuActiveObserver());
       _startPlatformMediaSession(engineSettings);
+      unawaited(_loadSeriesSkipPreferences());
       unawaited(_loadPersistedIntros());
       unawaited(_loadChaptersDelayed());
     }
+  }
+
+  List<FiraSkipSegment> _computeSkipSegments([Duration? durationOverride]) {
+    final dur = durationOverride ??
+        (_durationVN.value > Duration.zero
+            ? _durationVN.value
+            : Duration(milliseconds: widget.target.durationMs));
+    final base = mergeIntroSegments(
+      persisted: _persistedIntros,
+      chapters: _chapters,
+      totalDuration: dur,
+    );
+    return synthesizeSeriesSkipSegments(
+      pref: _seriesSkipPref,
+      totalDuration: dur,
+      existing: base,
+    );
+  }
+
+  Future<void> _loadSeriesSkipPreferences() async {
+    final seriesKey = resolveSeriesSkipKey(
+      target: widget.target,
+      queue: widget.queue,
+    );
+    if (seriesKey == null || _teardown.isDisposed) return;
+    final pref = await SeriesSkipPreference.load(_core, seriesKey);
+    if (!mounted || _teardown.isDisposed) return;
+    setState(() {
+      _seriesSkipPref = pref;
+      _skipSegments = _computeSkipSegments();
+    });
   }
 
   Future<void> _loadPersistedIntros() async {
@@ -418,9 +460,7 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage> {
       if (!mounted || _teardown.isDisposed || list.isEmpty) return;
       setState(() {
         _persistedIntros = list;
-        _skipSegments = mergeIntroSegments(
-          persisted: list, chapters: _chapters, totalDuration: _durationVN.value,
-        );
+        _skipSegments = _computeSkipSegments();
       });
     } catch (_) {}
   }
@@ -430,10 +470,15 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage> {
     final appLocale = mounted
         ? Localizations.maybeLocaleOf(context)?.toLanguageTag()
         : null;
+    final memKey = resolveTrackMemoryKey(
+      target: widget.target,
+      queue: widget.queue,
+    );
     final delays = await restorePlayerTrackPref(
       core: _core,
       player: _player,
       itemUid: widget.target.itemUid,
+      seriesOrItemKey: memKey,
       tracks: tracks,
       initialAudioIndex: widget.initialAudioIndex,
       initialSubtitleIndex: widget.initialSubtitleIndex,
@@ -448,8 +493,15 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage> {
   void _saveTrackPreferences() {
     if (_teardown.isDisposed) return;
     persistPlayerTrackPref(
-      core: _core, itemUid: widget.target.itemUid,
-      activeTrack: _activeTrack, audioDelaySec: _audioDelaySec, subDelaySec: _subDelaySec,
+      core: _core,
+      itemUid: widget.target.itemUid,
+      seriesOrItemKey: resolveTrackMemoryKey(
+        target: widget.target,
+        queue: widget.queue,
+      ),
+      activeTrack: _activeTrack,
+      audioDelaySec: _audioDelaySec,
+      subDelaySec: _subDelaySec,
     );
   }
 
@@ -460,9 +512,7 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage> {
     if (mounted && !_teardown.isDisposed && list.isNotEmpty) {
       setState(() {
         _chapters = list;
-        _skipSegments = mergeIntroSegments(
-          persisted: _persistedIntros, chapters: list, totalDuration: _durationVN.value,
-        );
+        _skipSegments = _computeSkipSegments();
       });
     }
   }
@@ -474,7 +524,7 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage> {
 
   void _triggerAutoNextCountdown() {
     final queue = widget.queue;
-    if (queue == null || !queue.hasNext || _autoNextDismissed || _autoNextTimer != null || _discMenuInteractive || _androidPip.isInPipMode.value) return;
+    if (!_seriesSkipPref.autoNext || queue == null || !queue.hasNext || _autoNextDismissed || _autoNextTimer != null || _discMenuInteractive || _androidPip.isInPipMode.value) return;
     setState(() => _autoNextSecondsLeft = 8);
     _autoNextTimer = Timer.periodic(const Duration(seconds: 1), (t) {
       if (!mounted) { t.cancel(); return; }
@@ -794,9 +844,12 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage> {
                             afrBadgeLabel: _platformSession.afrStatusVN.value.badgeLabel,
                             canToggleTabletop: adaptive.isTabletop || adaptive.hasHorizontalHinge,
                             isTabletopMode: isTabletopActive,
+                            hasRouteSwitcher: widget.routes.isNotEmpty && widget.onResolveRouteEpisode != null,
+                            qualityLabel: _qualityPreset == PlayerQualityPreset.original ? null : _qualityPreset.shortLabel,
                             onToggleTabletop: _toggleTabletopMode,
                             onOpenShortcuts: _openShortcutsSheet,
-                            onOpenQuickTracks: _openSubtitleTracksModal,
+                            onOpenRoutes: widget.routes.isNotEmpty && widget.onResolveRouteEpisode != null ? _openRoutesSheet : null,
+                            onOpenQuality: _openQualitySheet,
                             onBack: () => unawaited(_exitPlayer()),
                             onOpenChapters: _openChaptersSheet,
                             onOpenBlurayMenu: _openBlurayMenuSheet,
@@ -806,7 +859,7 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage> {
                             )),
                             onOpenDanmaku: _openDanmakuSheet, onCaptureScreenshot: () => unawaited(_captureScreenshot()),
                             onOpenProControls: _openProControlsSheet, onToggleMiniWindow: () => unawaited(_toggleMiniWindow()),
-                            onOpenEngineSettings: _openEngineSettingsSheet,
+                            onOpenEngineSettings: () => _openUnifiedCinemaDrawer(PlayerDrawerTab.playback),
                             onOpenCast: () => openPlayerCastSheet(context, itemId: widget.target.itemId, positionMs: _positionVN.value.inMilliseconds),
                             onToggleStatsHud: () { _toggleStatsHud(); _scheduleHideOsd(); }, onToggleLock: _toggleScreenLock,
                           ),
@@ -858,7 +911,9 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage> {
                             if (willPlay) { _syncPlay.sendPlay(_positionVN.value); } else { _syncPlay.sendPause(_positionVN.value); }
                           },
                           onToggleMute: _toggleMute, onSelectSpeed: (v) => _setPlaybackSpeed(v),
-                          onOpenAudioTracks: _openAudioTracksModal, onOpenSubtitleTracks: _openSubtitleTracksModal,
+                          onOpenAudioTracks: () => _openUnifiedCinemaDrawer(PlayerDrawerTab.audio),
+                          onOpenSubtitleTracks: () => _openUnifiedCinemaDrawer(PlayerDrawerTab.subtitles),
+                          onOpenUnifiedTracks: () => _openUnifiedCinemaDrawer(PlayerDrawerTab.subtitles),
                         )),
                       ),
                     ],
@@ -883,7 +938,9 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage> {
                 osdVisibleListenable: _osdVisibleVN,
                 transientFeedback: null,
                 transientFeedbackListenable: _transientFeedbackVN, showOsd: _osdVisibleVN.value,
-                autoSkipIntro: _autoSkipIntro, onMarkIntroHere: _markCurrentAsIntro,
+                autoSkipIntro: _autoSkipIntro || _seriesSkipPref.autoSkip,
+                autoAdvanceOnOutro: _seriesSkipPref.autoSkip && _seriesSkipPref.autoNext,
+                onMarkIntroHere: _markCurrentAsIntro,
                 abRepeat: _abRepeat, onClearAbRepeat: () => setState(() => _abRepeat = _abRepeat.clear()),
                 playingListenable: _playingVN, playing: _playing, chapters: _chapters,
                 isInPipModeListenable: _androidPip.isInPipMode, isDiscMenuActive: _discMenuInteractive,

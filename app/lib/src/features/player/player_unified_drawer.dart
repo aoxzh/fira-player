@@ -1,0 +1,566 @@
+// GAP-02 Unified 4-Tab Liquid Glass Cinema Player Drawer (`Playback` · `Video` · `Audio` · `Subtitles`).
+// Consolidates speed, A-B loop, sleep timer, per-series intro/outro skip (GAP-01),
+// live 50%–200% zoom, aspect/fit, Anime4K shaders, HDR tone mapping,
+// GAP-08 advanced audio output (sync offset, passthrough, 5.1->stereo downmix, voice boost, DRC, loudnorm),
+// and live subtitle timing/position/scale controls into one cohesive cinema drawer.
+
+import 'dart:async';
+
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:media_kit/media_kit.dart';
+
+import '../../bridge/fira_core_service.dart';
+import '../../theme/theme.dart';
+import '../../widgets/fira_adaptive_sheet.dart';
+import 'anime4k_shaders.dart';
+import 'player_cinema_drawers.dart';
+import 'player_engine.dart';
+import 'player_pro_controls.dart';
+import 'player_unified_drawer_tabs.dart';
+import 'series_skip_preferences.dart';
+import 'subtitle_style_sheet.dart';
+
+export 'player_unified_drawer_tabs.dart';
+
+/// The 4 unified tabs of the Cinema Player Drawer.
+enum PlayerDrawerTab { playback, video, audio, subtitles }
+
+/// Sleek 4-Tab Liquid Glass Cinema Player Drawer widget.
+class PlayerUnifiedDrawer extends StatefulWidget {
+  const PlayerUnifiedDrawer({
+    super.key,
+    this.initialTab = PlayerDrawerTab.playback,
+    required this.settings,
+    required this.speed,
+    this.speedSteps = const [0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 3.0],
+    this.abRepeat = const PlayerAbRepeatState(),
+    this.sleepTimer,
+    this.seriesSkip = const SeriesSkipPreference(),
+    this.videoZoom = 1.0,
+    this.videoFit = FiraVideoFit.contain,
+    this.shaderPreset = FiraShaderPreset.off,
+    this.shaderOnlySub4k = true,
+    this.videoEq = const FiraVideoEqState(),
+    this.tracks = const Tracks(),
+    this.activeTrack = const Track(),
+    this.externalSubtitles = const [],
+    this.audioDelaySec = 0.0,
+    this.subDelaySec = 0.0,
+    this.audioEnhance = const PlayerAudioEnhanceState(),
+    this.subtitleStyle = const SubtitleStyleConfig(),
+    this.secondarySubId,
+    this.onSecondarySubChanged,
+    this.qualityLabel,
+    this.hasRouteSwitcher = false,
+    this.hasChapters = false,
+    required this.onSettingsChanged,
+    required this.onSelectSpeed,
+    required this.onSetPointA,
+    required this.onSetPointB,
+    required this.onClearAb,
+    required this.onSeriesSkipChanged,
+    required this.onVideoZoomChanged,
+    required this.onVideoFitChanged,
+    required this.onShaderPresetChanged,
+    required this.onShaderOnlySub4kChanged,
+    required this.onSelectAudioTrack,
+    required this.onAudioDelayChanged,
+    required this.onAudioEnhanceChanged,
+    required this.onSelectSubtitleTrack,
+    required this.onSubDelayChanged,
+    required this.onSubtitleStyleChanged,
+    this.onOpenQuality,
+    this.onOpenRoutes,
+    this.onOpenChapters,
+    this.onOpenAdvancedEngine,
+    this.onSearchOnlineSubtitles,
+    this.onAiTranslateBilingual,
+    this.onOpenSubtitleStyleSheet,
+  });
+
+  final PlayerDrawerTab initialTab;
+  final PlayerEngineSettings settings;
+  final double speed;
+  final List<double> speedSteps;
+  final PlayerAbRepeatState abRepeat;
+  final PlayerSleepTimerController? sleepTimer;
+  final SeriesSkipPreference seriesSkip;
+  final double videoZoom;
+  final FiraVideoFit videoFit;
+  final FiraShaderPreset shaderPreset;
+  final bool shaderOnlySub4k;
+  final FiraVideoEqState videoEq;
+  final Tracks tracks;
+  final Track activeTrack;
+  final List<FiraExternalSubtitle> externalSubtitles;
+  final double audioDelaySec;
+  final double subDelaySec;
+  final PlayerAudioEnhanceState audioEnhance;
+  final SubtitleStyleConfig subtitleStyle;
+  final String? secondarySubId;
+  final ValueChanged<String?>? onSecondarySubChanged;
+  final String? qualityLabel;
+  final bool hasRouteSwitcher;
+  final bool hasChapters;
+
+  final ValueChanged<PlayerEngineSettings> onSettingsChanged;
+  final ValueChanged<double> onSelectSpeed;
+  final VoidCallback onSetPointA;
+  final VoidCallback onSetPointB;
+  final VoidCallback onClearAb;
+  final ValueChanged<SeriesSkipPreference> onSeriesSkipChanged;
+  final ValueChanged<double> onVideoZoomChanged;
+  final ValueChanged<FiraVideoFit> onVideoFitChanged;
+  final ValueChanged<FiraShaderPreset> onShaderPresetChanged;
+  final ValueChanged<bool> onShaderOnlySub4kChanged;
+  final ValueChanged<AudioTrack> onSelectAudioTrack;
+  final ValueChanged<double> onAudioDelayChanged;
+  final ValueChanged<PlayerAudioEnhanceState> onAudioEnhanceChanged;
+  final ValueChanged<SubtitleTrack> onSelectSubtitleTrack;
+  final ValueChanged<double> onSubDelayChanged;
+  final ValueChanged<SubtitleStyleConfig> onSubtitleStyleChanged;
+  final VoidCallback? onOpenQuality;
+  final VoidCallback? onOpenRoutes;
+  final VoidCallback? onOpenChapters;
+  final VoidCallback? onOpenAdvancedEngine;
+  final VoidCallback? onSearchOnlineSubtitles;
+  final VoidCallback? onAiTranslateBilingual;
+  final VoidCallback? onOpenSubtitleStyleSheet;
+
+  @override
+  State<PlayerUnifiedDrawer> createState() => _PlayerUnifiedDrawerState();
+}
+
+class _PlayerUnifiedDrawerState extends State<PlayerUnifiedDrawer> {
+  late PlayerDrawerTab _activeTab;
+
+  @override
+  void initState() {
+    super.initState();
+    _activeTab = widget.initialTab;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final copy = PlayerDrawerCopy.of(context);
+    final colors = context.firaColors;
+    final disableAnimations = MediaQuery.disableAnimationsOf(context);
+
+    final (IconData headerIcon, Color headerAccent) = switch (_activeTab) {
+      PlayerDrawerTab.playback => (Icons.play_circle_outline_rounded, colors.accent),
+      PlayerDrawerTab.video => (Icons.display_settings_rounded, colors.cinemaCyan),
+      PlayerDrawerTab.audio => (Icons.graphic_eq_rounded, colors.flameGold),
+      PlayerDrawerTab.subtitles => (Icons.subtitles_rounded, colors.cinemaCyan),
+    };
+
+    return Material(
+      key: const Key('player_unified_drawer'),
+      type: MaterialType.transparency,
+      child: SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            PlayerDrawerHeader(
+              icon: headerIcon,
+              title: copy.drawerTitle,
+              accentColor: headerAccent,
+              onClose: Navigator.of(context).canPop()
+                  ? () => Navigator.of(context).pop()
+                  : null,
+            ),
+            // 4-Tab Pill Strip (flat surface, zero nested FiraGlassSurface)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(
+                FiraSpacing.lg,
+                0,
+                FiraSpacing.lg,
+                FiraSpacing.sm,
+              ),
+              child: Container(
+                padding: const EdgeInsets.all(3),
+                decoration: BoxDecoration(
+                  color: colors.surfaceVariant.withValues(alpha: 0.78),
+                  borderRadius: BorderRadius.circular(FiraRadius.control),
+                  border: Border.all(color: colors.hairlineBorder),
+                ),
+                child: Row(
+                  children: [
+                    for (final tab in PlayerDrawerTab.values)
+                      Expanded(
+                        child: _DrawerTabSegment(
+                          tabKey: Key('drawer_tab_${tab.name}'),
+                          icon: switch (tab) {
+                            PlayerDrawerTab.playback => Icons.speed_rounded,
+                            PlayerDrawerTab.video => Icons.aspect_ratio_rounded,
+                            PlayerDrawerTab.audio => Icons.audiotrack_rounded,
+                            PlayerDrawerTab.subtitles => Icons.subtitles_outlined,
+                          },
+                          label: switch (tab) {
+                            PlayerDrawerTab.playback => copy.tabPlayback,
+                            PlayerDrawerTab.video => copy.tabVideo,
+                            PlayerDrawerTab.audio => copy.tabAudio,
+                            PlayerDrawerTab.subtitles => copy.tabSubtitles,
+                          },
+                          selected: _activeTab == tab,
+                          disableAnimations: disableAnimations,
+                          onTap: () => setState(() => _activeTab = tab),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            ),
+            const Divider(height: 1),
+            Flexible(
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.fromLTRB(
+                  FiraSpacing.lg,
+                  FiraSpacing.md,
+                  FiraSpacing.lg,
+                  FiraSpacing.xl,
+                ),
+                child: switch (_activeTab) {
+                  PlayerDrawerTab.playback => PlaybackDrawerTab(
+                    copy: copy,
+                    settings: widget.settings,
+                    speed: widget.speed,
+                    speedSteps: widget.speedSteps,
+                    abRepeat: widget.abRepeat,
+                    sleepTimer: widget.sleepTimer,
+                    seriesSkip: widget.seriesSkip,
+                    onSettingsChanged: widget.onSettingsChanged,
+                    onSelectSpeed: widget.onSelectSpeed,
+                    onSetPointA: widget.onSetPointA,
+                    onSetPointB: widget.onSetPointB,
+                    onClearAb: widget.onClearAb,
+                    onSeriesSkipChanged: widget.onSeriesSkipChanged,
+                    qualityLabel: widget.qualityLabel,
+                    onOpenQuality: widget.onOpenQuality,
+                    hasRouteSwitcher: widget.hasRouteSwitcher,
+                    onOpenRoutes: widget.onOpenRoutes,
+                    hasChapters: widget.hasChapters,
+                    onOpenChapters: widget.onOpenChapters,
+                  ),
+                  PlayerDrawerTab.video => VideoDrawerTab(
+                    copy: copy,
+                    settings: widget.settings,
+                    videoZoom: widget.videoZoom,
+                    videoFit: widget.videoFit,
+                    shaderPreset: widget.shaderPreset,
+                    shaderOnlySub4k: widget.shaderOnlySub4k,
+                    videoEq: widget.videoEq,
+                    onVideoZoomChanged: widget.onVideoZoomChanged,
+                    onVideoFitChanged: widget.onVideoFitChanged,
+                    onSettingsChanged: widget.onSettingsChanged,
+                    onShaderPresetChanged: widget.onShaderPresetChanged,
+                    onShaderOnlySub4kChanged: widget.onShaderOnlySub4kChanged,
+                    onOpenAdvancedEngine: widget.onOpenAdvancedEngine,
+                  ),
+                  PlayerDrawerTab.audio => AudioDrawerTab(
+                    copy: copy,
+                    tracks: widget.tracks,
+                    activeTrack: widget.activeTrack,
+                    settings: widget.settings,
+                    audioDelaySec: widget.audioDelaySec,
+                    audioEnhance: widget.audioEnhance,
+                    onSelectAudioTrack: widget.onSelectAudioTrack,
+                    onAudioDelayChanged: widget.onAudioDelayChanged,
+                    onSettingsChanged: widget.onSettingsChanged,
+                    onAudioEnhanceChanged: widget.onAudioEnhanceChanged,
+                  ),
+                  PlayerDrawerTab.subtitles => SubtitlesDrawerTab(
+                    copy: copy,
+                    tracks: widget.tracks,
+                    activeTrack: widget.activeTrack,
+                    externalSubtitles: widget.externalSubtitles,
+                    subDelaySec: widget.subDelaySec,
+                    subtitleStyle: widget.subtitleStyle,
+                    onSelectSubtitleTrack: widget.onSelectSubtitleTrack,
+                    onSubDelayChanged: widget.onSubDelayChanged,
+                    onSubtitleStyleChanged: widget.onSubtitleStyleChanged,
+                    secondarySubId: widget.secondarySubId,
+                    onSecondarySubChanged: widget.onSecondarySubChanged,
+                    onSearchOnlineSubtitles: widget.onSearchOnlineSubtitles,
+                    onAiTranslateBilingual: widget.onAiTranslateBilingual,
+                    onOpenSubtitleStyleSheet: widget.onOpenSubtitleStyleSheet,
+                  ),
+                },
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _DrawerTabSegment extends StatelessWidget {
+  const _DrawerTabSegment({
+    required this.tabKey,
+    required this.icon,
+    required this.label,
+    required this.selected,
+    required this.disableAnimations,
+    required this.onTap,
+  });
+
+  final Key tabKey;
+  final IconData icon;
+  final String label;
+  final bool selected;
+  final bool disableAnimations;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.firaColors;
+    final fg = selected ? colors.onAccent : colors.onSurfaceVariant;
+    return Material(
+      key: tabKey,
+      color: Colors.transparent,
+      child: InkWell(
+        borderRadius: BorderRadius.circular(
+          FiraRadius.concentric(FiraRadius.control, 3),
+        ),
+        onTap: onTap,
+        child: AnimatedContainer(
+          duration: disableAnimations ? Duration.zero : FiraDurations.fast,
+          curve: FiraCurves.standard,
+          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 7),
+          decoration: BoxDecoration(
+            color: selected ? colors.accent : Colors.transparent,
+            borderRadius: BorderRadius.circular(
+              FiraRadius.concentric(FiraRadius.control, 3),
+            ),
+          ),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Icon(icon, size: 15, color: fg),
+              const SizedBox(width: 4),
+              Flexible(
+                child: Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: fg,
+                    fontSize: 12,
+                    fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Presents the Unified 4-Tab Cinema Player Drawer inside an adaptive Liquid Glass sheet.
+Future<void> showPlayerUnifiedDrawer(
+  BuildContext context, {
+  required Player player,
+  PlayerDrawerTab initialTab = PlayerDrawerTab.playback,
+  required double Function() getSpeed,
+  required List<double> speedSteps,
+  required PlayerAbRepeatState Function() getAbRepeat,
+  required PlayerSleepTimerController sleepTimer,
+  required SeriesSkipPreference Function() getSeriesSkip,
+  required double Function() getVideoZoom,
+  required FiraVideoFit Function() getVideoFit,
+  required FiraShaderPreset Function() getShaderPreset,
+  required bool Function() getShaderOnlySub4k,
+  required FiraVideoEqState Function() getVideoEq,
+  required Tracks Function() getTracks,
+  required Track Function() getActiveTrack,
+  required List<FiraExternalSubtitle> externalSubtitles,
+  required double Function() getAudioDelaySec,
+  required double Function() getSubDelaySec,
+  required PlayerAudioEnhanceState Function() getAudioEnhance,
+  String? Function()? getSecondarySubId,
+  ValueChanged<String?>? onSecondarySubChanged,
+  String? qualityLabel,
+  bool hasRouteSwitcher = false,
+  bool hasChapters = false,
+  required ValueChanged<double> onSelectSpeed,
+  required VoidCallback onSetPointA,
+  required VoidCallback onSetPointB,
+  required VoidCallback onClearAb,
+  required ValueChanged<SeriesSkipPreference> onSeriesSkipChanged,
+  required ValueChanged<double> onVideoZoomChanged,
+  required ValueChanged<FiraVideoFit> onVideoFitChanged,
+  required ValueChanged<FiraShaderPreset> onShaderPresetChanged,
+  required ValueChanged<bool> onShaderOnlySub4kChanged,
+  required ValueChanged<AudioTrack> onSelectAudioTrack,
+  required ValueChanged<double> onAudioDelayChanged,
+  required ValueChanged<PlayerAudioEnhanceState> onAudioEnhanceChanged,
+  required ValueChanged<SubtitleTrack> onSelectSubtitleTrack,
+  required ValueChanged<double> onSubDelayChanged,
+  required VoidCallback onEngineApplied,
+  VoidCallback? onOpenQuality,
+  VoidCallback? onOpenRoutes,
+  VoidCallback? onOpenChapters,
+  VoidCallback? onOpenAdvancedEngine,
+  VoidCallback? onSearchOnlineSubtitles,
+  VoidCallback? onAiTranslateBilingual,
+  VoidCallback? onOpenSubtitleStyleSheet,
+}) {
+  return showFiraAdaptiveSheet<void>(
+    context: context,
+    preferSideSheetOnWide: true,
+    isScrollControlled: true,
+    builder: (sheetCtx) => Consumer(
+      builder: (ctx, sheetRef, _) {
+        final settings = sheetRef.watch(playerEngineSettingsProvider);
+        final subStyle = sheetRef.watch(subtitleStyleConfigProvider);
+        return StatefulBuilder(
+          builder: (ctx, setSheetState) {
+            void popAndRun(VoidCallback? fn) {
+              if (fn == null) return;
+              Navigator.of(sheetCtx).pop();
+              fn();
+            }
+
+            return PlayerUnifiedDrawer(
+              initialTab: initialTab,
+              settings: settings,
+              speed: getSpeed(),
+              speedSteps: speedSteps,
+              abRepeat: getAbRepeat(),
+              sleepTimer: sleepTimer,
+              seriesSkip: getSeriesSkip(),
+              videoZoom: getVideoZoom(),
+              videoFit: getVideoFit(),
+              shaderPreset: getShaderPreset(),
+              shaderOnlySub4k: getShaderOnlySub4k(),
+              videoEq: getVideoEq(),
+              tracks: getTracks(),
+              activeTrack: getActiveTrack(),
+              externalSubtitles: externalSubtitles,
+              audioDelaySec: getAudioDelaySec(),
+              subDelaySec: getSubDelaySec(),
+              audioEnhance: getAudioEnhance(),
+              subtitleStyle: subStyle,
+              secondarySubId: getSecondarySubId?.call(),
+              onSecondarySubChanged: onSecondarySubChanged == null
+                  ? null
+                  : (id) {
+                      onSecondarySubChanged(id);
+                      setSheetState(() {});
+                    },
+              qualityLabel: qualityLabel,
+              hasRouteSwitcher: hasRouteSwitcher,
+              hasChapters: hasChapters,
+              onSettingsChanged: (next) {
+                unawaited(
+                  sheetRef
+                      .read(playerEngineSettingsProvider.notifier)
+                      .update(next),
+                );
+                unawaited(MpvEngineConfigurator.applySettings(player, next));
+                unawaited(
+                  MpvEngineConfigurator.applyAudioOutput(
+                    player,
+                    passthroughMode: next.effectiveAudioPassthroughMode,
+                    channelMode: next.audioChannelMode,
+                    enhance: getAudioEnhance(),
+                    loudnorm: next.audioLoudnorm,
+                  ),
+                );
+                onEngineApplied();
+                setSheetState(() {});
+              },
+              onSelectSpeed: (s) {
+                onSelectSpeed(s);
+                setSheetState(() {});
+              },
+              onSetPointA: () {
+                onSetPointA();
+                setSheetState(() {});
+              },
+              onSetPointB: () {
+                onSetPointB();
+                setSheetState(() {});
+              },
+              onClearAb: () {
+                onClearAb();
+                setSheetState(() {});
+              },
+              onSeriesSkipChanged: (pref) {
+                onSeriesSkipChanged(pref);
+                setSheetState(() {});
+              },
+              onVideoZoomChanged: (z) {
+                onVideoZoomChanged(z);
+                setSheetState(() {});
+              },
+              onVideoFitChanged: (fit) {
+                onVideoFitChanged(fit);
+                setSheetState(() {});
+              },
+              onShaderPresetChanged: (preset) {
+                onShaderPresetChanged(preset);
+                setSheetState(() {});
+              },
+              onShaderOnlySub4kChanged: (v) {
+                onShaderOnlySub4kChanged(v);
+                setSheetState(() {});
+              },
+              onSelectAudioTrack: (t) {
+                onSelectAudioTrack(t);
+                setSheetState(() {});
+              },
+              onAudioDelayChanged: (d) {
+                onAudioDelayChanged(d);
+                setSheetState(() {});
+              },
+              onAudioEnhanceChanged: (enh) {
+                onAudioEnhanceChanged(enh);
+                setSheetState(() {});
+              },
+              onSelectSubtitleTrack: (t) {
+                onSelectSubtitleTrack(t);
+                setSheetState(() {});
+              },
+              onSubDelayChanged: (d) {
+                onSubDelayChanged(d);
+                setSheetState(() {});
+              },
+              onSubtitleStyleChanged: (cfg) {
+                unawaited(
+                  sheetRef
+                      .read(subtitleStyleConfigProvider.notifier)
+                      .update(cfg),
+                );
+                unawaited(cfg.applyToPlayer(player));
+                setSheetState(() {});
+              },
+              onOpenQuality:
+                  onOpenQuality == null ? null : () => popAndRun(onOpenQuality),
+              onOpenRoutes:
+                  onOpenRoutes == null ? null : () => popAndRun(onOpenRoutes),
+              onOpenChapters: onOpenChapters == null
+                  ? null
+                  : () => popAndRun(onOpenChapters),
+              onOpenAdvancedEngine: onOpenAdvancedEngine == null
+                  ? null
+                  : () => popAndRun(onOpenAdvancedEngine),
+              onSearchOnlineSubtitles: onSearchOnlineSubtitles == null
+                  ? null
+                  : () => popAndRun(onSearchOnlineSubtitles),
+              onAiTranslateBilingual: onAiTranslateBilingual == null
+                  ? null
+                  : () => popAndRun(onAiTranslateBilingual),
+              onOpenSubtitleStyleSheet: onOpenSubtitleStyleSheet == null
+                  ? null
+                  : () => popAndRun(onOpenSubtitleStyleSheet),
+            );
+          },
+        );
+      },
+    ),
+  );
+}

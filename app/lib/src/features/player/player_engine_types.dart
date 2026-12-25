@@ -72,6 +72,24 @@ extension FiraAudioPassthroughModeX on FiraAudioPassthroughMode {
       };
 }
 
+/// 音频输出声道策略（GAP-08：自动 / 5.1→2.0 立体声下混 / 5.1 环绕直出）。
+enum FiraAudioChannelMode {
+  auto,
+  stereoDownmix,
+  surround51,
+}
+
+extension FiraAudioChannelModeX on FiraAudioChannelMode {
+  String get mpvAudioChannelsValue => switch (this) {
+        FiraAudioChannelMode.auto => 'auto-safe',
+        FiraAudioChannelMode.stereoDownmix => 'stereo',
+        FiraAudioChannelMode.surround51 => '5.1',
+      };
+
+  String get mpvNormalizeDownmixValue =>
+      this == FiraAudioChannelMode.stereoDownmix ? 'yes' : 'no';
+}
+
 /// 视频画面填充模式。
 enum FiraVideoFit {
   contain,

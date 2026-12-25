@@ -398,10 +398,191 @@ extension _VideoPlayerPlatformWiring on _VideoPlayerPageState {
         onPreviousEpisode: hasPrev ? _zapPrevious : null,
         onNextEpisode: hasNext ? _zapNext : null,
         onVideoEqChanged: _onVideoEqChanged,
-        onOpenEngineSettings: _openEngineSettingsSheet,
+        onOpenEngineSettings: () =>
+            _openUnifiedCinemaDrawer(PlayerDrawerTab.playback),
         onToggleStatsHud: _toggleStatsHud,
         onRequestTrickplayFrame: _trickplayLoader,
       ),
+    );
+  }
+
+  Future<void> _refreshLiveTelemetryOnce() async {
+    if (_teardown.isDisposed || !mounted) return;
+    final snapshot = await MpvEngineConfigurator.queryTelemetry(_player);
+    if (_teardown.isDisposed || !mounted) return;
+    _telemetryVN.value = snapshot;
+  }
+
+  Future<void> _refreshStartupFormatBadges() async {
+    if (_teardown.isDisposed || !mounted) return;
+    final snapshot = await MpvEngineConfigurator.queryTelemetry(_player);
+    if (_teardown.isDisposed || !mounted) return;
+    _telemetryVN.value = snapshot;
+    final badges = detectPlayerMediaFormatBadges(
+      telemetry: snapshot,
+      videoParams: _videoParams,
+      activeTrack: _activeTrack,
+      videoWidth: _videoWidth,
+      videoHeight: _videoHeight,
+    );
+    if (badges.isEmpty) return;
+    _startupBadgesVN.value = badges;
+    _startupBadgesVisibleVN.value = true;
+    _badgeHideTimer?.cancel();
+    _badgeHideTimer = Timer(const Duration(milliseconds: 3600), () {
+      if (mounted && !_teardown.isDisposed) {
+        _startupBadgesVisibleVN.value = false;
+      }
+    });
+  }
+
+  void _resetPlaybackSpeed() => _setPlaybackSpeed(1.0, showFeedback: true);
+
+  void _adjustSubDelayBy(double deltaSec) {
+    final next = ((_subDelaySec + deltaSec) * 100).round() / 100.0;
+    _update(() => _subDelaySec = next);
+    unawaited(MpvEngineConfigurator.setDelays(_player, subDelaySec: next));
+    _saveTrackPreferences();
+    final ms = (next * 1000).round();
+    _showTransient(FiraTransientFeedback(
+      icon: Icons.subtitles_rounded,
+      label: 'Sub ${ms >= 0 ? '+' : ''}${ms}ms',
+      accentColor: FiraPalette.darkCinemaCyan,
+    ));
+  }
+
+  void _cycleAudioTrack() {
+    final list = _tracks.audio.where((t) => t.id != 'auto' && t.id != 'no').toList();
+    if (list.isEmpty) return;
+    final curIdx = list.indexWhere((t) => t.id == _activeTrack.audio.id);
+    final next = list[(curIdx + 1) % list.length];
+    _activeTrack = _activeTrack.copyWith(audio: next);
+    _saveTrackPreferences();
+    unawaited(
+      _player.setAudioTrack(next).then(
+        (_) => Future<void>.delayed(
+          const Duration(milliseconds: 250),
+          _refreshStartupFormatBadges,
+        ),
+      ),
+    );
+    _showTransient(FiraTransientFeedback(
+      icon: Icons.audiotrack_rounded,
+      label: next.title ?? next.language ?? 'Audio #${next.id}',
+      accentColor: FiraPalette.darkCinemaCyan,
+    ));
+  }
+
+  void _cycleSubtitleTrack() {
+    final list = <SubtitleTrack>[
+      ..._tracks.subtitle.where((t) => t.id != 'auto' && t.id != 'no'),
+      SubtitleTrack.no(),
+    ];
+    if (list.isEmpty) return;
+    final curIdx = list.indexWhere((t) => t.id == _activeTrack.subtitle.id);
+    final next = list[(curIdx + 1) % list.length];
+    unawaited(_player.setSubtitleTrack(next));
+    _activeTrack = _activeTrack.copyWith(subtitle: next);
+    _saveTrackPreferences();
+    _showTransient(FiraTransientFeedback(
+      icon: Icons.subtitles_rounded,
+      label: next.id == 'no' ? 'Sub Off' : (next.title ?? next.language ?? 'Sub #${next.id}'),
+      accentColor: FiraPalette.darkFlameGold,
+    ));
+  }
+
+  void _applyQuickShaderSlot(int slot) {
+    final target = switch (slot) {
+      1 => FiraShaderPreset.anime4kFast,
+      2 => FiraShaderPreset.anime4kBalanced,
+      3 => FiraShaderPreset.cinemaSharpen,
+      _ => FiraShaderPreset.off,
+    };
+    final next = (slot > 0 && _shaderPreset == target) ? FiraShaderPreset.off : target;
+    _update(() => _shaderPreset = next);
+    _persistEngineSettings((s) => s.copyWith(shaderPreset: next));
+    unawaited(_applyShaderPreset());
+    final isZhLocale = Localizations.localeOf(context).languageCode == 'zh';
+    _showTransient(FiraTransientFeedback(
+      icon: Icons.auto_awesome_rounded,
+      label: shaderPresetLabel(next, isZhLocale),
+      accentColor: FiraPalette.darkFlameGold,
+    ));
+  }
+}
+
+/// 播放失败浮层：libmpv / media_kit 错误事件不再静默黑屏，而是清晰提示原因并提供关闭/退出操作。
+class _PlaybackErrorBanner extends StatelessWidget {
+  const _PlaybackErrorBanner({
+    required this.errorListenable,
+    required this.topPad,
+    required this.onDismiss,
+    required this.onExit,
+  });
+
+  final ValueListenable<String?> errorListenable;
+  final double topPad;
+  final VoidCallback onDismiss;
+  final VoidCallback onExit;
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context);
+    return ValueListenableBuilder<String?>(
+      valueListenable: errorListenable,
+      builder: (_, error, _) {
+        if (error == null) return const SizedBox.shrink();
+        return Positioned(
+          left: FiraSpacing.lg,
+          right: FiraSpacing.lg,
+          top: topPad + 72,
+          child: Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 560),
+              child: Material(
+                key: const Key('player_error_banner'),
+                color: FiraPalette.darkSurfaceElevated.withValues(alpha: 0.95),
+                borderRadius: BorderRadius.circular(FiraRadius.md),
+                child: Padding(
+                  padding: const EdgeInsets.all(FiraSpacing.md),
+                  child: Row(
+                    children: [
+                      const Icon(
+                        Icons.error_outline_rounded,
+                        color: FiraPalette.darkAccent,
+                      ),
+                      const SizedBox(width: FiraSpacing.sm),
+                      Expanded(
+                        child: Text(
+                          l10n.playerPlaybackError(error),
+                          maxLines: 3,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 13,
+                          ),
+                        ),
+                      ),
+                      TextButton(
+                        onPressed: onExit,
+                        child: Text(l10n.playerErrorExit),
+                      ),
+                      IconButton(
+                        onPressed: onDismiss,
+                        icon: const Icon(
+                          Icons.close_rounded,
+                          color: Colors.white70,
+                          size: 18,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+      },
     );
   }
 }

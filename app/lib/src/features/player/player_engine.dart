@@ -6,19 +6,16 @@
 
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io';
-import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:media_kit/media_kit.dart';
-import 'package:media_kit_video/media_kit_video.dart';
-import 'package:path_provider/path_provider.dart';
 
 import '../../bridge/fira_core_service.dart';
 import 'anime4k_shaders.dart';
 import 'player_engine_types.dart';
+import 'player_pro_controls.dart';
 
+export 'player_engine_mpv.dart';
 export 'player_engine_types.dart';
 
 /// 持久化播放引擎配置（全新安装默认最大化硬件解码、GPU 影院级渲染与高保真音画规格）。
@@ -33,6 +30,7 @@ class PlayerEngineSettings {
     this.enableLibass = true,
     this.audioPassthrough = false,
     this.audioPassthroughMode,
+    this.audioChannelMode = FiraAudioChannelMode.auto,
     this.defaultVideoFit = FiraVideoFit.contain,
     this.deinterlaceMode = FiraDeinterlaceMode.no,
     this.deband = true,
@@ -65,6 +63,7 @@ class PlayerEngineSettings {
   final bool enableLibass;
   final bool audioPassthrough;
   final FiraAudioPassthroughMode? audioPassthroughMode;
+  final FiraAudioChannelMode audioChannelMode;
   final FiraVideoFit defaultVideoFit;
   final FiraDeinterlaceMode deinterlaceMode;
   final bool deband;
@@ -120,6 +119,7 @@ class PlayerEngineSettings {
     bool? enableLibass,
     bool? audioPassthrough,
     FiraAudioPassthroughMode? audioPassthroughMode,
+    FiraAudioChannelMode? audioChannelMode,
     FiraVideoFit? defaultVideoFit,
     FiraDeinterlaceMode? deinterlaceMode,
     bool? deband,
@@ -164,6 +164,7 @@ class PlayerEngineSettings {
       enableLibass: enableLibass ?? this.enableLibass,
       audioPassthrough: nextBool,
       audioPassthroughMode: nextMode,
+      audioChannelMode: audioChannelMode ?? this.audioChannelMode,
       defaultVideoFit: defaultVideoFit ?? this.defaultVideoFit,
       deinterlaceMode: deinterlaceMode ?? this.deinterlaceMode,
       deband: deband ?? this.deband,
@@ -205,6 +206,7 @@ class PlayerEngineSettings {
         'enableLibass': enableLibass,
         'audioPassthrough': effectiveAudioPassthroughMode != FiraAudioPassthroughMode.off,
         'audioPassthroughMode': effectiveAudioPassthroughMode.name,
+        'audioChannelMode': audioChannelMode.name,
         'defaultVideoFit': defaultVideoFit.name,
         'deinterlaceMode': deinterlaceMode.name,
         'deband': deband,
@@ -283,6 +285,11 @@ class PlayerEngineSettings {
           ? parsedPassthroughMode != FiraAudioPassthroughMode.off
           : legacyPassthrough,
       audioPassthroughMode: parsedPassthroughMode,
+      audioChannelMode: parseEnum(
+        FiraAudioChannelMode.values,
+        json['audioChannelMode'],
+        FiraAudioChannelMode.auto,
+      ),
       defaultVideoFit: parseEnum(
         FiraVideoFit.values,
         json['defaultVideoFit'],
@@ -551,12 +558,17 @@ class PlayerEngineSettings {
 
       // 5. 高保真音频重采样、无损声道保留、高倍速音高保护（默认不加载重型第三方 GLSL）
       'glsl-shaders': '',
-      'af': audioLoudnorm
-          ? 'lavfi=[loudnorm],scaletempo2=max-speed=8'
-          : 'scaletempo2=max-speed=8',
+      'af': MpvProControls.composeMpvAudioFilter(
+        PlayerAudioEnhanceState(
+          gainPercent: audioGainPercent,
+          nightModeDrc: audioNightModeDrc,
+          voiceBoost: audioVoiceBoost,
+        ),
+        includeLoudnorm: audioLoudnorm,
+      ),
       'audio-pitch-correction': 'yes',
-      'audio-channels': 'auto-safe',
-      'audio-normalize-downmix': 'no',
+      'audio-channels': audioChannelMode.mpvAudioChannelsValue,
+      'audio-normalize-downmix': audioChannelMode.mpvNormalizeDownmixValue,
       'audio-resample-filter-size': '32',
       'audio-resample-cutoff': '0.97',
       'volume-max': '200',
@@ -613,6 +625,7 @@ class PlayerEngineSettings {
       other.bufferSizeMb == bufferSizeMb &&
       other.enableLibass == enableLibass &&
       other.effectiveAudioPassthroughMode == effectiveAudioPassthroughMode &&
+      other.audioChannelMode == audioChannelMode &&
       other.defaultVideoFit == defaultVideoFit &&
       other.deinterlaceMode == deinterlaceMode &&
       other.deband == deband &&
@@ -645,6 +658,7 @@ class PlayerEngineSettings {
         bufferSizeMb,
         enableLibass,
         effectiveAudioPassthroughMode,
+        audioChannelMode,
         defaultVideoFit,
         deinterlaceMode,
         deband,
@@ -707,271 +721,5 @@ class PlayerEngineSettingsNotifier extends Notifier<PlayerEngineSettings> {
           .read(firaCoreProvider)
           .setSetting(_key, jsonEncode(next.toJson()));
     } catch (_) {}
-  }
-}
-
-/// 底层 libmpv 引擎桥接工具（安全封装 `NativePlayer.setProperty` / `getProperty` / `command`）。
-class MpvEngineConfigurator {
-  const MpvEngineConfigurator._();
-
-  static bool get _isWindows => !kIsWeb && Platform.isWindows;
-  static bool get _isAndroid => !kIsWeb && Platform.isAndroid;
-  static bool get _isMacOS => !kIsWeb && Platform.isMacOS;
-  static bool get _isIOS => !kIsWeb && Platform.isIOS;
-  static bool get _isLinux => !kIsWeb && Platform.isLinux;
-
-  static PlayerConfiguration createPlayerConfiguration(
-    PlayerEngineSettings settings, {
-    bool? isAndroidOverride,
-  }) {
-    final android = isAndroidOverride ?? _isAndroid;
-    // Honor enableLibass on both Desktop and Android: Predidit/media-kit compiles
-    // libass into Android libmpv, and buildMpvProperties pairs it with
-    // `sub-fonts-dir=/system/fonts`, `embeddedfonts=yes`, and `sub-font` fallback.
-    // Turning enableLibass off cleanly falls back to Flutter SubtitleView.
-    final useLibass = settings.enableLibass;
-    final bufMb = android ? settings.bufferSizeMb.clamp(32, 128) : settings.bufferSizeMb;
-    return PlayerConfiguration(
-      title: 'Fira Player',
-      osc: false,
-      bufferSize: bufMb * 1024 * 1024,
-      libass: useLibass,
-      protocolWhitelist: PlayerEngineSettings.defaultProtocolWhitelist,
-    );
-  }
-
-  static VideoControllerConfiguration createVideoControllerConfiguration(
-    PlayerEngineSettings settings, {
-    bool? isAndroidOverride,
-    int? androidSdkVersionOverride,
-  }) {
-    final android = isAndroidOverride ?? _isAndroid;
-    final androidVo = android
-        ? settings.resolveAndroidVo(
-            androidSdkVersion: androidSdkVersionOverride,
-          )
-        : null;
-    final hwdec = settings.resolveHwdecValue(
-      isWindows: android ? false : _isWindows,
-      isAndroid: android,
-      isMacOS: android ? false : _isMacOS,
-      isIOS: android ? false : _isIOS,
-      isLinux: android ? false : _isLinux,
-      androidSdkVersion: androidSdkVersionOverride,
-    );
-    final enableHw =
-        settings.hwdecMode != FiraHwdecMode.software ||
-        androidVo == 'mediacodec_embed';
-    return VideoControllerConfiguration(
-      enableHardwareAcceleration: enableHw,
-      enableAndroidSurfaceProducer: false,
-      hwdec: hwdec,
-      vo: androidVo,
-      androidAttachSurfaceAfterVideoParameters: android ? false : null,
-    );
-  }
-
-  /// 解析并确保磁盘缓冲与着色器缓存目录存在（修复 media_kit 默认 Linux 路径在 Windows/Android 失效导致重编着色器与卡顿的问题）。
-  static Future<(String?, String?)> _resolveCacheDirs() async {
-    String? demuxerDir;
-    String? shaderDir;
-    try {
-      final tmp = await getTemporaryDirectory();
-      final d = Directory('${tmp.path}${Platform.pathSeparator}fira_mpv_cache');
-      if (!await d.exists()) {
-        await d.create(recursive: true);
-      }
-      demuxerDir = d.path;
-    } catch (_) {}
-    try {
-      final cache = await getApplicationCacheDirectory();
-      final s = Directory(
-        '${cache.path}${Platform.pathSeparator}fira_mpv_shaders',
-      );
-      if (!await s.exists()) {
-        await s.create(recursive: true);
-      }
-      shaderDir = s.path;
-    } catch (_) {}
-    return (demuxerDir, shaderDir);
-  }
-
-  /// 将整套 4K/HDR/硬解/缓冲参数下发至运行中的 `Player`（对不支持的属性自动容错忽略）。
-  static Future<void> applySettings(
-    Player player,
-    PlayerEngineSettings settings, {
-    String? appLocale,
-  }) async {
-    final platform = player.platform;
-    if (platform is! NativePlayer) return;
-
-    final (demuxerCacheDir, gpuShaderCacheDir) = await _resolveCacheDirs();
-    final props = settings.buildMpvProperties(
-      isWindows: _isWindows,
-      isAndroid: _isAndroid,
-      isMacOS: _isMacOS,
-      isIOS: _isIOS,
-      isLinux: _isLinux,
-      demuxerCacheDir: demuxerCacheDir,
-      gpuShaderCacheDir: gpuShaderCacheDir,
-      appLocale: appLocale,
-    );
-    for (final entry in props.entries) {
-      try {
-        await platform.setProperty(entry.key, entry.value);
-      } catch (_) {
-        // 个别平台/旧版 libmpv 不支持某属性时静默跳过，绝不影响播放。
-      }
-    }
-  }
-
-  /// Sets real-time libmpv `video-zoom` from a linear zoom scale (`0.5`–`3.0`, where `1.0` = `0`).
-  static Future<void> setVideoZoom(Player player, double scale) async {
-    final platform = player.platform;
-    if (platform is! NativePlayer) return;
-    final clamped = scale.clamp(0.5, 3.0);
-    final log2Zoom = math.log(clamped) / math.ln2;
-    try {
-      await platform.setProperty('video-zoom', log2Zoom.toStringAsFixed(4));
-    } catch (_) {}
-  }
-
-  /// Applies real-time libmpv Video Picture EQ (`brightness`/`contrast`/`saturation`/`gamma`/`hue`).
-  static Future<void> applyVideoEq(Player player, FiraVideoEqState eq) async {
-    final platform = player.platform;
-    if (platform is! NativePlayer) return;
-    for (final entry in eq.toMpvProperties().entries) {
-      try {
-        await platform.setProperty(entry.key, entry.value);
-      } catch (_) {}
-    }
-  }
-
-  /// 调整音画同步 / 字幕同步偏移（单位秒）。
-  static Future<void> setDelays(
-    Player player, {
-    double? audioDelaySec,
-    double? subDelaySec,
-  }) async {
-    final platform = player.platform;
-    if (platform is! NativePlayer) return;
-    if (audioDelaySec != null) {
-      try {
-        await platform.setProperty(
-          'audio-delay',
-          audioDelaySec.toStringAsFixed(3),
-        );
-      } catch (_) {}
-    }
-    if (subDelaySec != null) {
-      try {
-        await platform.setProperty(
-          'sub-delay',
-          subDelaySec.toStringAsFixed(3),
-        );
-      } catch (_) {}
-    }
-  }
-
-  /// 逐帧步进（`.` 下一帧 / `,` 上一帧）。
-  static Future<void> stepFrame(Player player, {bool forward = true}) async {
-    final platform = player.platform;
-    if (platform is! NativePlayer) return;
-    try {
-      await platform.command([forward ? 'frame-step' : 'frame-back-step']);
-    } catch (_) {}
-  }
-
-  /// 采集实时 libmpv 解码状态（硬件解码器、真实帧率、丢帧数、码率、缓冲速度、HDR 峰值）。
-  static Future<FiraLivePlaybackTelemetry> queryTelemetry(Player player) async {
-    final platform = player.platform;
-    if (platform is! NativePlayer) {
-      return const FiraLivePlaybackTelemetry();
-    }
-
-    Future<String?> prop(String name) async {
-      try {
-        final v = await platform.getProperty(name);
-        return v.trim().isEmpty ? null : v.trim();
-      } catch (_) {
-        return null;
-      }
-    }
-
-    final values = await Future.wait<String?>([
-      prop('hwdec-current'),
-      prop('current-vo'),
-      prop('video-codec'),
-      prop('estimated-vf-fps'),
-      prop('frame-drop-count'),
-      prop('decoder-frame-drop-count'),
-      prop('video-bitrate'),
-      prop('cache-speed'),
-      prop('demuxer-cache-duration'),
-      prop('video-params/colormatrix'),
-      prop('video-params/sig-peak'),
-      prop('audio-codec-name'),
-      prop('video-params/w'),
-      prop('video-params/h'),
-      prop('video-params/primaries'),
-      prop('video-params/gamma'),
-      prop('audio-codec'),
-      prop('audio-params/channel-count'),
-    ]);
-
-    final voDrop = int.tryParse(values[4] ?? '') ?? 0;
-    final decDrop = int.tryParse(values[5] ?? '') ?? 0;
-
-    return FiraLivePlaybackTelemetry(
-      hwdecCurrent: values[0],
-      voCurrent: values[1],
-      videoCodec: values[2],
-      actualFps: double.tryParse(values[3] ?? ''),
-      droppedFrames: voDrop + decDrop,
-      videoBitrateBps: double.tryParse(values[6] ?? ''),
-      cacheSpeedBps: double.tryParse(values[7] ?? ''),
-      cacheDurationSec: double.tryParse(values[8] ?? ''),
-      colorMatrix: values[9],
-      hdrPeak: double.tryParse(values[10] ?? ''),
-      audioCodec: values[11],
-      videoWidth: int.tryParse(values[12] ?? ''),
-      videoHeight: int.tryParse(values[13] ?? ''),
-      videoPrimaries: values[14],
-      videoGamma: values[15],
-      audioCodecDesc: values[16],
-      audioChannels: int.tryParse(values[17] ?? ''),
-    );
-  }
-
-  /// 从 libmpv 读取当前媒体的内封章节列表。
-  static Future<List<FiraPlayerChapter>> queryChapters(Player player) async {
-    final platform = player.platform;
-    if (platform is! NativePlayer) return const [];
-    try {
-      final raw = await platform.getProperty('chapter-list');
-      if (raw.trim().isEmpty) return const [];
-      final decoded = jsonDecode(raw);
-      if (decoded is! List) return const [];
-      final out = <FiraPlayerChapter>[];
-      for (int i = 0; i < decoded.length; i++) {
-        final item = decoded[i];
-        if (item is! Map) continue;
-        final timeSec = item['time'];
-        if (timeSec is! num) continue;
-        final rawTitle = item['title']?.toString().trim();
-        out.add(
-          FiraPlayerChapter(
-            index: i,
-            title: (rawTitle != null && rawTitle.isNotEmpty)
-                ? rawTitle
-                : 'Chapter ${i + 1}',
-            start: Duration(milliseconds: (timeSec * 1000).round().clamp(0, 1 << 40)),
-          ),
-        );
-      }
-      return out;
-    } catch (_) {
-      return const [];
-    }
   }
 }
