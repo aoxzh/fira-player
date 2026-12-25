@@ -398,9 +398,10 @@ void main() {
         await tester.pump();
         expect(find.byIcon(Icons.close_rounded), findsOneWidget);
 
-        // Tap Refresh EPG (no EPG URL configured -> shows informative snackbar)
-        await tester.ensureVisible(find.text('Refresh EPG'));
-        await tester.tap(find.text('Refresh EPG'));
+        // Open ••• overflow menu and tap Refresh EPG (no EPG URL configured -> informative snackbar)
+        await tester.tap(find.byKey(const Key('iptv_header_overflow_btn')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('iptv_overflow_refresh_epg')));
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 200));
         expect(find.byType(SnackBar), findsOneWidget);

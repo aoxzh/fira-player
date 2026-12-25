@@ -62,6 +62,67 @@ bool isValidIptvHttpUrl(String raw) {
       uri.host.isNotEmpty;
 }
 
+final RegExp _iptvBracketTagPattern = RegExp(
+  r'[\[\(\{【（][^\]\)\}】）]*[\]\)\}】）]',
+);
+
+final RegExp _iptvQualitySuffixPattern = RegExp(
+  r'(?:^|\s)(?:4k|uhd|fhd|hd|sd|1080p|720p|2160p|hevc|h\.?265|h\.?264|ipv6|ipv4|backup|main|line\s*\d+|超清|高清|标清|流畅|蓝光|备用\d*|主线|线路\s*\d+)(?=$|\s)',
+  caseSensitive: false,
+);
+
+/// Normalizes an IPTV channel name so multi-line entries across playlists
+/// (e.g. `CCTV-1 4K`, `CCTV-1 [HD]`, `cctv-1 (Backup)`) group together cleanly.
+String normalizeIptvChannelName(String raw) {
+  var text = raw.trim().toLowerCase();
+  if (text.isEmpty) return '';
+  text = text.replaceAll(_iptvBracketTagPattern, ' ');
+  text = text.replaceAll(RegExp(r'[\u3000_\s]+'), ' ');
+  var prev = '';
+  while (prev != text) {
+    prev = text;
+    text = text.replaceAll(_iptvQualitySuffixPattern, ' ').trim();
+  }
+  text = text.replaceAll(RegExp(r'\s+'), ' ').trim();
+  return text.isEmpty ? raw.trim().toLowerCase() : text;
+}
+
+/// Groups IPTV channels sharing the same normalized channel name across
+/// M3U lines/playlists into single logical [IptvGroupedChannel] entries
+/// (GAP-09), deduplicating identical stream URLs while preserving order.
+List<IptvGroupedChannel> groupIptvChannelsByLine(List<IptvChannel> channels) {
+  if (channels.isEmpty) return const [];
+  final order = <String>[];
+  final linesByKey = <String, List<IptvChannel>>{};
+  final seenUrlsByKey = <String, Set<String>>{};
+
+  for (final ch in channels) {
+    final normName = normalizeIptvChannelName(ch.name);
+    final key = normName.isNotEmpty
+        ? 'name:$normName'
+        : (ch.tvgId.trim().isNotEmpty
+              ? 'tvg:${ch.tvgId.trim().toLowerCase()}'
+              : 'id:${ch.id}');
+    final normalizedUrl = ch.streamUrl.trim();
+    if (!linesByKey.containsKey(key)) {
+      order.add(key);
+      linesByKey[key] = <IptvChannel>[ch];
+      seenUrlsByKey[key] = <String>{normalizedUrl};
+    } else if (seenUrlsByKey[key]!.add(normalizedUrl)) {
+      linesByKey[key]!.add(ch);
+    }
+  }
+
+  return [
+    for (final key in order)
+      IptvGroupedChannel(
+        normalizedKey: key,
+        primary: linesByKey[key]!.first,
+        lines: List<IptvChannel>.unmodifiable(linesByKey[key]!),
+      ),
+  ];
+}
+
 final _attrPattern = RegExp(
   r'''([a-zA-Z0-9_-]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"',]+))''',
 );
@@ -542,6 +603,38 @@ class IptvController extends Notifier<IptvState> {
     }
     state = state.copyWith(favoriteChannelIds: next);
     await ref.read(iptvStoreProvider).save(state.playlists, next);
+  }
+
+  /// Toggles favorite status across all lines belonging to a grouped channel.
+  Future<void> toggleFavoriteGroup(IptvGroupedChannel grouped) async {
+    final next = {...state.favoriteChannelIds};
+    final anyFav = grouped.lines.any((l) => next.contains(l.id));
+    if (anyFav) {
+      for (final line in grouped.lines) {
+        next.remove(line.id);
+      }
+    } else {
+      next.add(grouped.primary.id);
+    }
+    state = state.copyWith(favoriteChannelIds: next);
+    await ref.read(iptvStoreProvider).save(state.playlists, next);
+  }
+
+  /// Refreshes a single URL-backed playlist in place.
+  Future<IptvPlaylistRecord?> refreshPlaylist(String playlistId) async {
+    final record = state.playlists
+        .where((p) => p.id == playlistId)
+        .firstOrNull;
+    if (record == null ||
+        record.sourceUrl == null ||
+        !isValidIptvHttpUrl(record.sourceUrl!)) {
+      return null;
+    }
+    return importM3uUrl(
+      name: record.name,
+      url: record.sourceUrl!,
+      epgUrl: record.epgUrl,
+    );
   }
 
   void loadEpgXml(String xml) {

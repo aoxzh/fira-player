@@ -8,6 +8,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../l10n/generated/app_localizations.dart';
 import '../../theme/theme.dart';
 import 'iptv_models.dart';
+import 'iptv_playlists_sheet.dart';
 
 /// Formats a UTC [DateTime] into local `HH:mm` clock text for EPG cards.
 String formatIptvEpgClock(DateTime dt) {
@@ -27,6 +28,8 @@ class IptvChannelCard extends StatefulWidget {
     required this.now,
     required this.onTap,
     required this.onToggleFavorite,
+    this.lineCount = 1,
+    this.onPickLine,
   });
 
   final IptvChannel channel;
@@ -36,6 +39,12 @@ class IptvChannelCard extends StatefulWidget {
   final DateTime now;
   final VoidCallback onTap;
   final VoidCallback onToggleFavorite;
+
+  /// Number of grouped stream lines for this logical channel (GAP-09).
+  final int lineCount;
+
+  /// Optional callback invoked when tapping the subtle `N lines` badge or long-pressing.
+  final VoidCallback? onPickLine;
 
   @override
   State<IptvChannelCard> createState() => _IptvChannelCardState();
@@ -136,13 +145,35 @@ class _IptvChannelCardState extends State<IptvChannelCard> {
                             fontWeight: FontWeight.w700,
                           ),
                         ),
-                        Text(
-                          channel.group,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: textTheme.labelSmall?.copyWith(
-                            color: colors.onSurfaceVariant,
-                          ),
+                        Row(
+                          children: [
+                            Flexible(
+                              child: Text(
+                                channel.group,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: textTheme.labelSmall?.copyWith(
+                                  color: colors.onSurfaceVariant,
+                                ),
+                              ),
+                            ),
+                            if (widget.lineCount > 1) ...[
+                              const SizedBox(width: FiraSpacing.xs + 2),
+                              InkWell(
+                                key: Key('iptv_lines_badge_${channel.id}'),
+                                borderRadius: BorderRadius.circular(
+                                  FiraRadius.tag,
+                                ),
+                                onTap: widget.onPickLine ?? widget.onTap,
+                                child: FiraMetaTag(
+                                  label: formatIptvLinesBadge(
+                                    Localizations.localeOf(context),
+                                    widget.lineCount,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ],
                         ),
                       ],
                     ),

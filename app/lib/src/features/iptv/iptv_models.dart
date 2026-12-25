@@ -134,6 +134,29 @@ class ParsedIptvM3u {
   final String? discoveredEpgUrl;
 }
 
+/// Logical IPTV channel grouping multiple stream lines that share the same
+/// normalized channel name across one or more M3U playlists (GAP-09).
+@immutable
+class IptvGroupedChannel {
+  const IptvGroupedChannel({
+    required this.normalizedKey,
+    required this.primary,
+    required this.lines,
+  });
+
+  /// Canonical normalized grouping key for this logical channel.
+  final String normalizedKey;
+
+  /// Primary representative channel (first encountered line).
+  final IptvChannel primary;
+
+  /// All distinct stream lines for this logical channel (`lines.first == primary`).
+  final List<IptvChannel> lines;
+
+  int get lineCount => lines.length;
+  bool get hasMultipleLines => lines.length > 1;
+}
+
 /// Single XMLTV programme schedule slot.
 @immutable
 class IptvEpgProgram {

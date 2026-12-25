@@ -22,6 +22,25 @@ import 'online_anime_detail_page.dart';
 
 enum _AnimeDiscoveryTab { schedule, trending, watchlist, history }
 
+String _animeLocalizedText(
+  Locale locale, {
+  required String en,
+  required String zhHans,
+  required String zhHant,
+  required String ja,
+}) {
+  return switch (locale.languageCode) {
+    'ja' => ja,
+    'zh' =>
+      (locale.scriptCode == 'Hant' ||
+              locale.countryCode == 'TW' ||
+              locale.countryCode == 'HK')
+          ? zhHant
+          : zhHans,
+    _ => en,
+  };
+}
+
 class OnlineAnimePage extends ConsumerStatefulWidget {
   const OnlineAnimePage({super.key, this.autoPromptCommunitySources});
 
@@ -217,14 +236,21 @@ class _OnlineAnimePageState extends ConsumerState<OnlineAnimePage> {
   }
 
   Future<void> _editRuleKeyword(KazumiRuleModel rule) async {
-    final zh = Localizations.localeOf(context).languageCode.startsWith('zh');
+    final locale = Localizations.localeOf(context);
+    final l10n = AppLocalizations.of(context);
     final next = await showDialog<String>(
       context: context,
       builder: (_) => _OnlineAnimeKeywordDialog(
-        title: zh ? '修改「${rule.name}」检索词' : 'Edit Keyword for ${rule.name}',
+        title: _animeLocalizedText(
+          locale,
+          en: 'Edit Keyword for ${rule.name}',
+          zhHans: '修改「${rule.name}」检索词',
+          zhHant: '修改「${rule.name}」檢索詞',
+          ja: '「${rule.name}」の検索語を編集',
+        ),
         initialValue: _lastQuery,
-        cancelLabel: zh ? '取消' : 'Cancel',
-        confirmLabel: zh ? '检索' : 'Search',
+        cancelLabel: l10n.serverCancel,
+        confirmLabel: l10n.navSearch,
       ),
     );
     if (next != null && next.isNotEmpty && mounted) {
@@ -331,12 +357,23 @@ class _OnlineAnimePageState extends ConsumerState<OnlineAnimePage> {
 
     final adaptive = FiraAdaptiveInfo.of(context);
     final gutter = adaptive.horizontalGutter;
-    final bottomClearance = (adaptive.isCompact
-            ? FiraSizes.floatingNavHeight +
-                FiraSizes.floatingNavMargin * 2 +
-                FiraSpacing.lg
-            : FiraSpacing.xxxl) +
-        MediaQuery.paddingOf(context).bottom;
+    final bottomClearance = adaptive.shellBottomClearanceFor(context);
+    final locale = Localizations.localeOf(context);
+    final colors = context.firaColors;
+    final overflowTooltip = _animeLocalizedText(
+      locale,
+      en: 'More options',
+      zhHans: '更多操作',
+      zhHant: '更多操作',
+      ja: 'その他',
+    );
+    final shortRulesLabel = _animeLocalizedText(
+      locale,
+      en: 'Rules ($enabledCount)',
+      zhHans: '规则 ($enabledCount)',
+      zhHant: '規則 ($enabledCount)',
+      ja: 'ルール ($enabledCount)',
+    );
 
     return CustomScrollView(
       slivers: [
@@ -351,131 +388,148 @@ class _OnlineAnimePageState extends ConsumerState<OnlineAnimePage> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
+                // Unified single-row FiraPageHeader (max 2 actions on all breakpoints)
                 LayoutBuilder(
                   builder: (context, constraints) {
-                    final compactActions = constraints.maxWidth < 600;
-                    final actionButtons = <Widget>[
-                      if (!isAppStore)
-                        OutlinedButton.icon(
-                          style: compactActions
-                              ? OutlinedButton.styleFrom(
-                                  visualDensity: VisualDensity.compact,
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 10,
-                                    vertical: 8,
-                                  ),
-                                )
-                              : null,
-                          onPressed: community.syncing
-                              ? null
-                              : () => showCommunitySourcesConsentDialog(
-                                  context,
-                                  ref,
-                                  domain: CommunitySourceDomain.anime,
-                                ),
-                          icon: const Icon(Icons.public_rounded, size: 17),
-                          label: Text(l10n.communitySourcesSyncNow),
-                        ),
-                      FilledButton.tonalIcon(
-                        style: compactActions
-                            ? FilledButton.styleFrom(
-                                visualDensity: VisualDensity.compact,
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 12,
-                                  vertical: 8,
-                                ),
-                              )
-                            : null,
-                        onPressed: () => showKazumiRulesSheet(context),
-                        icon: const Icon(Icons.rule_folder_rounded, size: 17),
-                        label: Text(
-                          '${l10n.animeManageRules} ($enabledCount)',
-                        ),
+                    final compactHeader = constraints.maxWidth < 600;
+                    final rulesBtn = OutlinedButton.icon(
+                      key: const Key('anime_manage_rules_btn'),
+                      style: compactHeader
+                          ? OutlinedButton.styleFrom(
+                              visualDensity: VisualDensity.compact,
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 10,
+                                vertical: 8,
+                              ),
+                            )
+                          : null,
+                      onPressed: () => showKazumiRulesSheet(context),
+                      icon: const Icon(Icons.rule_folder_rounded, size: 17),
+                      label: Text(
+                        compactHeader
+                            ? shortRulesLabel
+                            : '${l10n.animeManageRules} ($enabledCount)',
                       ),
-                    ];
-                    if (constraints.maxWidth >= 740) {
-                      return FiraPageHeader(
-                        title: l10n.animeHubTitle,
-                        subtitle: l10n.animeHubSubtitle,
-                        actions: actionButtons,
-                      );
-                    }
-                    return Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        FiraPageHeader(
-                          title: l10n.animeHubTitle,
-                          subtitle: l10n.animeHubSubtitle,
-                        ),
-                        const SizedBox(height: FiraSpacing.sm),
-                        SingleChildScrollView(
-                          scrollDirection: Axis.horizontal,
+                    );
+                    final overflowBtn = PopupMenuButton<String>(
+                      key: const Key('anime_header_overflow_btn'),
+                      tooltip: overflowTooltip,
+                      icon: const Icon(Icons.more_horiz_rounded),
+                      onSelected: (action) {
+                        switch (action) {
+                          case 'sync_community':
+                            unawaited(
+                              showCommunitySourcesConsentDialog(
+                                context,
+                                ref,
+                                domain: CommunitySourceDomain.anime,
+                              ),
+                            );
+                          case 'manage_rules':
+                            unawaited(showKazumiRulesSheet(context));
+                        }
+                      },
+                      itemBuilder: (_) => [
+                        if (!isAppStore)
+                          PopupMenuItem<String>(
+                            key: const Key('anime_overflow_sync_community'),
+                            value: 'sync_community',
+                            enabled: !community.syncing,
+                            child: Row(
+                              children: [
+                                const Icon(Icons.public_rounded, size: 18),
+                                const SizedBox(width: FiraSpacing.sm),
+                                Flexible(
+                                  child: Text(
+                                    l10n.communitySourcesSyncNow,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        PopupMenuItem<String>(
+                          value: 'manage_rules',
                           child: Row(
                             children: [
-                              for (var i = 0; i < actionButtons.length; i++) ...[
-                                if (i > 0)
-                                  const SizedBox(width: FiraSpacing.xs),
-                                actionButtons[i],
-                              ],
+                              const Icon(Icons.rule_folder_rounded, size: 18),
+                              const SizedBox(width: FiraSpacing.sm),
+                              Flexible(
+                                child: Text(
+                                  '${l10n.animeManageRules} ($enabledCount)',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ),
                             ],
                           ),
                         ),
                       ],
                     );
+                    return FiraPageHeader(
+                      title: l10n.animeHubTitle,
+                      subtitle: l10n.animeHubSubtitle,
+                      actions: [rulesBtn, overflowBtn],
+                    );
                   },
                 ),
                 const SizedBox(height: FiraSpacing.md),
-                Row(
-                  crossAxisAlignment: CrossAxisAlignment.center,
-                  children: [
-                    Expanded(
-                      child: TextField(
-                        controller: _searchCtrl,
-                        textInputAction: TextInputAction.search,
-                        onChanged: (_) => setState(() {}),
-                        onSubmitted: (q) => unawaited(_runSearch(q)),
-                        decoration: InputDecoration(
-                          isDense: true,
-                          contentPadding: const EdgeInsets.symmetric(
-                            horizontal: FiraSpacing.md,
-                            vertical: 12,
-                          ),
-                          border: const OutlineInputBorder(),
-                          prefixIcon: const Icon(Icons.search_rounded),
-                          hintText: l10n.animeSearchHint,
-                          suffixIcon: _searchCtrl.text.isNotEmpty
-                              ? IconButton(
-                                  onPressed: () {
-                                    _searchGeneration++;
-                                    unawaited(_searchSub?.cancel());
-                                    _searchSub = null;
-                                    _searchCtrl.clear();
-                                    setState(() {
-                                      _searching = false;
-                                      _lastQuery = '';
-                                      _totalSearchSources = 0;
-                                      _groupsByName.clear();
-                                      _hintSubjectId = null;
-                                      _hintTitle = null;
-                                      _hintCoverUrl = null;
-                                    });
-                                  },
-                                  icon: const Icon(Icons.clear_rounded),
-                                )
-                              : null,
-                        ),
-                      ),
+                // Single clean search field (submit & clear integrated inside TextField)
+                TextField(
+                  key: const Key('anime_search_input'),
+                  controller: _searchCtrl,
+                  textInputAction: TextInputAction.search,
+                  onChanged: (_) => setState(() {}),
+                  onSubmitted: (q) => unawaited(_runSearch(q)),
+                  decoration: InputDecoration(
+                    isDense: true,
+                    contentPadding: const EdgeInsets.symmetric(
+                      horizontal: FiraSpacing.md,
+                      vertical: 12,
                     ),
-                    const SizedBox(width: FiraSpacing.sm),
-                    SizedBox(
-                      height: 44,
-                      child: FilledButton(
-                        onPressed: () =>
-                            unawaited(_runSearch(_searchCtrl.text)),
-                        child: Text(l10n.navSearch),
-                      ),
-                    ),
-                  ],
+                    border: const OutlineInputBorder(),
+                    prefixIcon: const Icon(Icons.search_rounded),
+                    hintText: l10n.animeSearchHint,
+                    suffixIcon: _searchCtrl.text.isNotEmpty
+                        ? Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              IconButton(
+                                key: const Key('anime_search_clear_btn'),
+                                tooltip: l10n.commonClear,
+                                onPressed: () {
+                                  _searchGeneration++;
+                                  unawaited(_searchSub?.cancel());
+                                  _searchSub = null;
+                                  _searchCtrl.clear();
+                                  setState(() {
+                                    _searching = false;
+                                    _lastQuery = '';
+                                    _totalSearchSources = 0;
+                                    _groupsByName.clear();
+                                    _hintSubjectId = null;
+                                    _hintTitle = null;
+                                    _hintCoverUrl = null;
+                                  });
+                                },
+                                icon: const Icon(Icons.close_rounded, size: 18),
+                              ),
+                              IconButton(
+                                key: const Key('anime_search_submit_btn'),
+                                tooltip: l10n.navSearch,
+                                onPressed: () =>
+                                    unawaited(_runSearch(_searchCtrl.text)),
+                                icon: Icon(
+                                  Icons.arrow_forward_rounded,
+                                  size: 18,
+                                  color: colors.accent,
+                                ),
+                              ),
+                            ],
+                          )
+                        : null,
+                  ),
                 ),
                 if (_searching || community.syncing)
                   const Padding(
@@ -696,87 +750,54 @@ class _DiscoveryTabBar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
-    final zh = Localizations.localeOf(context).languageCode.startsWith('zh');
-    final colors = context.firaColors;
+    final locale = Localizations.localeOf(context);
+    final historyLabel = _animeLocalizedText(
+      locale,
+      en: 'History',
+      zhHans: '观看历史',
+      zhHant: '觀看歷史',
+      ja: '履歴',
+    );
 
-    final tabs = [
-      (_AnimeDiscoveryTab.schedule, Icons.calendar_month_rounded, l10n.animeTabSchedule),
-      (_AnimeDiscoveryTab.trending, Icons.local_fire_department_rounded, l10n.animeTabTrending),
-      (
-        _AnimeDiscoveryTab.watchlist,
-        Icons.bookmark_border_rounded,
-        watchlistCount > 0
-            ? '${l10n.animeTabWatchlist} ($watchlistCount)'
-            : l10n.animeTabWatchlist,
-      ),
-      (
-        _AnimeDiscoveryTab.history,
-        Icons.history_rounded,
-        zh ? '观看历史' : 'History',
-      ),
-    ];
-
-    return Container(
-      decoration: BoxDecoration(
-        border: Border(
-          bottom: BorderSide(color: colors.outline.withValues(alpha: 0.4)),
+    return SingleChildScrollView(
+      scrollDirection: Axis.horizontal,
+      child: SegmentedButton<_AnimeDiscoveryTab>(
+        key: const Key('anime_discovery_segmented'),
+        showSelectedIcon: false,
+        style: SegmentedButton.styleFrom(
+          visualDensity: VisualDensity.compact,
+          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
         ),
-      ),
-      child: SingleChildScrollView(
-        scrollDirection: Axis.horizontal,
-        child: Row(
-          children: [
-            for (final (tab, icon, label) in tabs)
-              InkWell(
-                onTap: () => onSelect(tab),
-                borderRadius: BorderRadius.circular(FiraRadius.sm),
-                child: AnimatedContainer(
-                  duration: MediaQuery.disableAnimationsOf(context)
-                      ? Duration.zero
-                      : FiraDurations.fast,
-                  curve: Curves.easeOutCubic,
-                  padding: const EdgeInsets.fromLTRB(
-                    FiraSpacing.sm,
-                    FiraSpacing.sm,
-                    FiraSpacing.md,
-                    FiraSpacing.sm + 2,
-                  ),
-                  decoration: BoxDecoration(
-                    border: Border(
-                      bottom: BorderSide(
-                        color: active == tab ? colors.accent : Colors.transparent,
-                        width: 2.5,
-                      ),
-                    ),
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(
-                        icon,
-                        size: 18,
-                        color: active == tab
-                            ? Theme.of(context).colorScheme.onSurface
-                            : colors.onSurfaceVariant,
-                      ),
-                      const SizedBox(width: FiraSpacing.xs),
-                      Text(
-                        label,
-                        style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                          color: active == tab
-                              ? Theme.of(context).colorScheme.onSurface
-                              : colors.onSurfaceVariant,
-                          fontWeight: active == tab
-                              ? FontWeight.w700
-                              : FontWeight.w500,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-          ],
-        ),
+        segments: [
+          ButtonSegment<_AnimeDiscoveryTab>(
+            value: _AnimeDiscoveryTab.schedule,
+            icon: const Icon(Icons.calendar_month_rounded, size: 17),
+            label: Text(l10n.animeTabSchedule),
+          ),
+          ButtonSegment<_AnimeDiscoveryTab>(
+            value: _AnimeDiscoveryTab.trending,
+            icon: const Icon(Icons.local_fire_department_rounded, size: 17),
+            label: Text(l10n.animeTabTrending),
+          ),
+          ButtonSegment<_AnimeDiscoveryTab>(
+            value: _AnimeDiscoveryTab.watchlist,
+            icon: const Icon(Icons.bookmark_border_rounded, size: 17),
+            label: Text(
+              watchlistCount > 0
+                  ? '${l10n.animeTabWatchlist} ($watchlistCount)'
+                  : l10n.animeTabWatchlist,
+            ),
+          ),
+          ButtonSegment<_AnimeDiscoveryTab>(
+            value: _AnimeDiscoveryTab.history,
+            icon: const Icon(Icons.history_rounded, size: 17),
+            label: Text(historyLabel),
+          ),
+        ],
+        selected: {active},
+        onSelectionChanged: (sel) {
+          if (sel.isNotEmpty) onSelect(sel.first);
+        },
       ),
     );
   }

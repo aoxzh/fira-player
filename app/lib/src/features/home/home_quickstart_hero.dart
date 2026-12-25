@@ -32,63 +32,121 @@ class HomeQuickStartHero extends StatelessWidget {
   final VoidCallback? onOpenAnime;
   final VoidCallback? onOpenIptv;
 
+  String _qsL10n(
+    Locale locale, {
+    required String en,
+    required String zhHans,
+    required String zhHant,
+    required String ja,
+  }) {
+    return switch (locale.languageCode) {
+      'ja' => ja,
+      'zh' =>
+        (locale.scriptCode == 'Hant' ||
+                locale.countryCode == 'TW' ||
+                locale.countryCode == 'HK')
+            ? zhHant
+            : zhHans,
+      _ => en,
+    };
+  }
+
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
-    final zh = Localizations.localeOf(context).languageCode.startsWith('zh');
+    final locale = Localizations.localeOf(context);
     final colors = context.firaColors;
     final textTheme = Theme.of(context).textTheme;
     final adaptive = FiraAdaptiveInfo.of(context);
     final wide = adaptive.isExpandedOrLarger;
     final gutter = adaptive.horizontalGutter;
-    final bottomClearance = (adaptive.isCompact
-            ? FiraSizes.floatingNavHeight +
-                FiraSizes.floatingNavMargin * 2 +
-                FiraSpacing.lg
-            : FiraSpacing.xl) +
-        MediaQuery.paddingOf(context).bottom;
+    final bottomClearance = adaptive.shellBottomClearanceFor(context);
 
     final cards = <_QuickStartSpec>[
       _QuickStartSpec(
         cardKey: const Key('home_quickstart_lan_nas'),
         icon: Icons.dns_rounded,
         badge: 'SMB · WebDAV · DLNA',
-        title: zh ? '扫描局域网 NAS' : 'Scan LAN NAS (SMB / WebDAV / DLNA)',
-        subtitle: zh
-            ? '自动发现群晖、威联通、SMB 共享与 WebDAV 网盘'
-            : 'Auto-discover SMB shares, WebDAV drives & DLNA servers',
+        title: _qsL10n(
+          locale,
+          en: 'Scan LAN NAS (SMB / WebDAV / DLNA)',
+          zhHans: '扫描局域网 NAS',
+          zhHant: '掃描區域網路 NAS',
+          ja: 'LAN NAS をスキャン',
+        ),
+        subtitle: _qsL10n(
+          locale,
+          en: 'Auto-discover SMB shares, WebDAV drives & DLNA servers',
+          zhHans: '自动发现群晖、威联通、SMB 共享与 WebDAV 网盘',
+          zhHant: '自動探索 Synology、QNAP、SMB 共享與 WebDAV 雲碟',
+          ja: 'SMB 共有・WebDAV・DLNA サーバーを自動検出',
+        ),
         onTap: onOpenSources,
       ),
       _QuickStartSpec(
         cardKey: const Key('home_quickstart_media_server'),
         icon: Icons.cloud_sync_rounded,
         badge: 'Jellyfin · Emby · Plex',
-        title: zh
-            ? '连接 Jellyfin / Emby / Plex'
-            : 'Connect Jellyfin / Emby / Plex',
-        subtitle: zh
-            ? '直连媒体服务器，实时同步海报墙与观影进度'
-            : 'Direct-play poster wall, collections & watch history',
+        title: _qsL10n(
+          locale,
+          en: 'Connect Jellyfin / Emby / Plex',
+          zhHans: '连接 Jellyfin / Emby / Plex',
+          zhHant: '連線 Jellyfin / Emby / Plex',
+          ja: 'Jellyfin / Emby / Plex に接続',
+        ),
+        subtitle: _qsL10n(
+          locale,
+          en: 'Direct-play poster wall, collections & watch history',
+          zhHans: '直连媒体服务器，实时同步海报墙与观影进度',
+          zhHant: '直連媒體伺服器，即時同步海報牆與觀影進度',
+          ja: 'ポスターウォールと視聴履歴をリアルタイム同期',
+        ),
         onTap: onOpenSources,
       ),
       _QuickStartSpec(
         cardKey: const Key('home_quickstart_local_folder'),
         icon: Icons.create_new_folder_outlined,
-        badge: zh ? '本地片库' : 'LOCAL',
-        title: zh ? '添加本地文件夹' : 'Add Local Folder',
-        subtitle: zh
-            ? '一键扫描本机视频目录、外置硬盘与离线影片'
-            : 'Scan local Movies, Videos & external drives in 1 tap',
+        badge: _qsL10n(
+          locale,
+          en: 'LOCAL',
+          zhHans: '本地片库',
+          zhHant: '本機片庫',
+          ja: 'ローカル',
+        ),
+        title: _qsL10n(
+          locale,
+          en: 'Add Local Folder',
+          zhHans: '添加本地文件夹',
+          zhHant: '新增本機資料夾',
+          ja: 'ローカルフォルダーを追加',
+        ),
+        subtitle: _qsL10n(
+          locale,
+          en: 'Scan local Movies, Videos & external drives in 1 tap',
+          zhHans: '一键扫描本机视频目录、外置硬盘与离线影片',
+          zhHant: '一鍵掃描本機影片目錄、外接硬碟與離線影片',
+          ja: '動画フォルダーや外付けドライブをワンタップでスキャン',
+        ),
         onTap: onAutoScanLocal,
       ),
       _QuickStartSpec(
         cardKey: const Key('home_quickstart_bluray_file'),
         icon: Icons.album_outlined,
         badge: 'BDMV · ISO · MKV',
-        title: zh ? '打开蓝光原盘 / 文件' : 'Open Blu-ray Disc / File',
-        subtitle: zh
-            ? '原盘蓝光导航菜单、ISO 镜像或任意本地视频即点即播'
-            : 'Play full Blu-ray BDMV/ISO disc menus or any video file',
+        title: _qsL10n(
+          locale,
+          en: 'Open Blu-ray Disc / File',
+          zhHans: '打开蓝光原盘 / 文件',
+          zhHant: '開啟藍光原盤 / 檔案',
+          ja: 'Blu-ray ディスク / ファイルを開く',
+        ),
+        subtitle: _qsL10n(
+          locale,
+          en: 'Play full Blu-ray BDMV/ISO disc menus or any video file',
+          zhHans: '原盘蓝光导航菜单、ISO 镜像或任意本地视频即点即播',
+          zhHant: '原盤藍光導覽選單、ISO 映像檔或任意本機影片即點即播',
+          ja: 'Blu-ray BDMV/ISO メニューやローカル動画を直接再生',
+        ),
         onTap: onOpenDisc,
       ),
     ];
@@ -223,19 +281,27 @@ class HomeQuickStartHero extends StatelessWidget {
                     key: const Key('home_open_disc_btn'),
                     onPressed: onOpenDisc,
                     icon: const Icon(Icons.album_outlined, size: 16),
-                    label: Text(zh ? '打开光盘' : 'Open Disc'),
+                    label: Text(l10n.homeOpenDiscShort),
                   ),
                   TextButton.icon(
                     key: const Key('home_open_url_btn'),
                     onPressed: onOpenUrl,
                     icon: const Icon(Icons.link_rounded, size: 16),
-                    label: Text(zh ? '打开链接' : 'Open URL'),
+                    label: Text(l10n.homeOpenUrlShort),
                   ),
                   TextButton.icon(
                     key: const Key('home_auto_scan_btn'),
                     onPressed: onAutoScanLocal,
                     icon: const Icon(Icons.radar_rounded, size: 16),
-                    label: Text(zh ? '扫描本机视频' : 'Auto-Scan Videos'),
+                    label: Text(
+                      _qsL10n(
+                        locale,
+                        en: 'Auto-Scan Videos',
+                        zhHans: '扫描本机视频',
+                        zhHant: '掃描本機影片',
+                        ja: '動画を自動スキャン',
+                      ),
+                    ),
                   ),
                 ],
               ),

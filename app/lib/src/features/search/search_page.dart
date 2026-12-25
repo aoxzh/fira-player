@@ -618,12 +618,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
     final gutter = adaptive.horizontalGutter;
     final maxGridExtent = resolveSearchGridMaxExtent(adaptive);
     final dur = FiraMotion.resolveDuration(context, FiraDurations.fast);
-    final bottomClearance = (adaptive.isCompact
-            ? FiraSizes.floatingNavHeight +
-                FiraSizes.floatingNavMargin * 2 +
-                FiraSpacing.lg
-            : FiraSpacing.xxl) +
-        MediaQuery.paddingOf(context).bottom;
+    final bottomClearance = adaptive.shellBottomClearanceFor(context);
 
     // Automatically re-run active search whenever a NAS/local scan completes.
     ref.listen<int>(libraryRefreshTickProvider, (prev, next) {
@@ -723,12 +718,25 @@ class _SearchPageState extends ConsumerState<SearchPage> {
       _SearchKindFilter.people => _matchedPeople.length,
       _ => filtered.length,
     };
-    final isZh = Localizations.localeOf(context).languageCode.startsWith('zh');
+    final locale = Localizations.localeOf(context);
+    final isTraditionalZh =
+        locale.scriptCode == 'Hant' ||
+        locale.countryCode == 'TW' ||
+        locale.countryCode == 'HK';
     final resultSummaryLabel = _filter == _SearchKindFilter.all
-        ? (isZh ? '共找到 $totalCount 条结果' : '$totalCount results')
-        : (isZh
-              ? '显示 $activeFilteredCount / $totalCount 条'
-              : 'Showing $activeFilteredCount of $totalCount');
+        ? switch (locale.languageCode) {
+            'ja' => '$totalCount 件の結果',
+            'zh' => isTraditionalZh ? '共找到 $totalCount 筆結果' : '共找到 $totalCount 条结果',
+            _ => '$totalCount results',
+          }
+        : switch (locale.languageCode) {
+            'ja' => '$activeFilteredCount / $totalCount 件を表示',
+            'zh' =>
+              isTraditionalZh
+                  ? '顯示 $activeFilteredCount / $totalCount 筆'
+                  : '显示 $activeFilteredCount / $totalCount 条',
+            _ => 'Showing $activeFilteredCount of $totalCount',
+          };
     final constrainSearchBar = !adaptive.isCompact;
 
     return Column(
@@ -749,70 +757,61 @@ class _SearchPageState extends ConsumerState<SearchPage> {
                     ? kSearchBarMaxWidth
                     : double.infinity,
               ),
-              child: AnimatedContainer(
-                duration: dur,
-                curve: FiraSprings.fastEffectsCurve,
-                decoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(FiraRadius.pill),
-                  border: Border.all(
-                    color: _focused
-                        ? colors.accent.withValues(alpha: 0.7)
-                        : Colors.transparent,
-                    width: 1,
-                  ),
+              child: FiraGlassSurface(
+                key: const Key('search_glass_bar'),
+                tier: FiraGlassTier.pill,
+                enableDesktopBlur: true,
+                showShadow: true,
+                tintColor: _focused
+                    ? colors.accent.withValues(alpha: 0.08)
+                    : null,
+                rimWidth: _focused ? 1.25 : 0.75,
+                borderRadius: BorderRadius.circular(FiraRadius.pill),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: FiraSpacing.xs,
+                  vertical: 2,
                 ),
-                child: FiraGlassSurface(
-                  key: const Key('search_glass_bar'),
-                  tier: FiraGlassTier.pill,
-                  enableDesktopBlur: true,
-                  showShadow: true,
-                  borderRadius: BorderRadius.circular(FiraRadius.pill),
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: FiraSpacing.xs,
-                    vertical: 2,
-                  ),
-                  child: TextField(
-                    key: const Key('search_input_field'),
-                    controller: _controller,
-                    focusNode: _focusNode,
-                    textInputAction: TextInputAction.search,
-                    onChanged: _onQueryChanged,
-                    onSubmitted: _onSubmitted,
-                    decoration: InputDecoration(
-                      filled: false,
-                      border: InputBorder.none,
-                      enabledBorder: InputBorder.none,
-                      focusedBorder: InputBorder.none,
-                      contentPadding: const EdgeInsets.symmetric(
-                        horizontal: FiraSpacing.sm,
-                        vertical: FiraSpacing.md,
+                child: TextField(
+                  key: const Key('search_input_field'),
+                  controller: _controller,
+                  focusNode: _focusNode,
+                  textInputAction: TextInputAction.search,
+                  onChanged: _onQueryChanged,
+                  onSubmitted: _onSubmitted,
+                  decoration: InputDecoration(
+                    filled: false,
+                    border: InputBorder.none,
+                    enabledBorder: InputBorder.none,
+                    focusedBorder: InputBorder.none,
+                    contentPadding: const EdgeInsets.symmetric(
+                      horizontal: FiraSpacing.sm,
+                      vertical: FiraSpacing.md,
+                    ),
+                    prefixIcon: Icon(
+                      Icons.search_rounded,
+                      color: _focused
+                          ? colors.accent
+                          : colors.onSurfaceVariant,
+                    ),
+                    hintText: l10n.searchHint,
+                    suffixIcon: AnimatedSwitcher(
+                      duration: dur,
+                      transitionBuilder: (child, anim) => FadeTransition(
+                        opacity: anim,
+                        child: ScaleTransition(scale: anim, child: child),
                       ),
-                      prefixIcon: Icon(
-                        Icons.search_rounded,
-                        color: _focused
-                            ? colors.accent
-                            : colors.onSurfaceVariant,
-                      ),
-                      hintText: l10n.searchHint,
-                      suffixIcon: AnimatedSwitcher(
-                        duration: dur,
-                        transitionBuilder: (child, anim) => FadeTransition(
-                          opacity: anim,
-                          child: ScaleTransition(scale: anim, child: child),
-                        ),
-                        child: _controller.text.isEmpty
-                            ? const SizedBox.shrink(
-                                key: ValueKey('clear_empty'),
-                              )
-                            : IconButton(
-                                key: const Key('search_clear_btn'),
-                                onPressed: () {
-                                  _controller.clear();
-                                  _onQueryChanged('');
-                                },
-                                icon: const Icon(Icons.close_rounded),
-                              ),
-                      ),
+                      child: _controller.text.isEmpty
+                          ? const SizedBox.shrink(
+                              key: ValueKey('clear_empty'),
+                            )
+                          : IconButton(
+                              key: const Key('search_clear_btn'),
+                              onPressed: () {
+                                _controller.clear();
+                                _onQueryChanged('');
+                              },
+                              icon: const Icon(Icons.close_rounded),
+                            ),
                     ),
                   ),
                 ),
@@ -835,17 +834,10 @@ class _SearchPageState extends ConsumerState<SearchPage> {
                     gutter,
                     FiraSpacing.sm,
                   ),
-                  child: Align(
-                    alignment: constrainSearchBar
-                        ? Alignment.center
-                        : Alignment.centerLeft,
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      crossAxisAlignment: constrainSearchBar
-                          ? CrossAxisAlignment.center
-                          : CrossAxisAlignment.start,
-                      children: [
-                        SingleChildScrollView(
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: SingleChildScrollView(
                           scrollDirection: Axis.horizontal,
                           child: Row(
                             children: [
@@ -867,17 +859,17 @@ class _SearchPageState extends ConsumerState<SearchPage> {
                             ],
                           ),
                         ),
-                        const SizedBox(height: FiraSpacing.xs + 2),
-                        Text(
-                          resultSummaryLabel,
-                          key: const Key('search_result_summary'),
-                          style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                            color: colors.onSurfaceVariant,
-                            fontFeatures: const [FontFeature.tabularFigures()],
-                          ),
+                      ),
+                      const SizedBox(width: FiraSpacing.md),
+                      Text(
+                        resultSummaryLabel,
+                        key: const Key('search_result_summary'),
+                        style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                          color: colors.onSurfaceVariant,
+                          fontFeatures: const [FontFeature.tabularFigures()],
                         ),
-                      ],
-                    ),
+                      ),
+                    ],
                   ),
                 )
               : const SizedBox.shrink(key: ValueKey('search_chips_hidden')),

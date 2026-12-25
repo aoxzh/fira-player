@@ -19,11 +19,13 @@ import '../player/video_player_page.dart';
 import '../sources/bluray_folder_opener.dart';
 import '../sources/local_media_scanner.dart';
 import '../sources/open_url_dialog.dart';
+import 'home_continue_watching_dedup.dart';
 import 'home_hero_banner.dart';
 import 'home_horizontal_shelf.dart';
 import 'home_quickstart_hero.dart';
 import 'home_shelves_sheet.dart';
 
+export 'home_continue_watching_dedup.dart';
 export 'home_shelves_sheet.dart';
 
 /// 根据自适应窗口分级计算首页横向海报栏卡片宽度（手机 144 / 折叠屏 160 / 平板桌面 172dp）。
@@ -172,6 +174,25 @@ class HomePage extends ConsumerWidget {
     );
   }
 
+  String _homeLocalized(
+    Locale locale, {
+    required String en,
+    required String zhHans,
+    required String zhHant,
+    required String ja,
+  }) {
+    return switch (locale.languageCode) {
+      'ja' => ja,
+      'zh' =>
+        (locale.scriptCode == 'Hant' ||
+                locale.countryCode == 'TW' ||
+                locale.countryCode == 'HK')
+            ? zhHant
+            : zhHans,
+      _ => en,
+    };
+  }
+
   Widget _buildTopActions(
     BuildContext context,
     AppLocalizations l10n,
@@ -179,7 +200,15 @@ class HomePage extends ConsumerWidget {
     bool overBackdrop = true,
   }) {
     final colors = context.firaColors;
+    final locale = Localizations.localeOf(context);
     final actionForeground = colors.onSurface;
+    final quickPlayLabel = _homeLocalized(
+      locale,
+      en: 'Quick Play',
+      zhHans: '快速播放',
+      zhHant: '快速播放',
+      ja: 'クイック再生',
+    );
     return LayoutBuilder(
       builder: (context, constraints) {
         final collapsed = forceCollapsed || constraints.maxWidth < 740;
@@ -196,28 +225,107 @@ class HomePage extends ConsumerWidget {
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              _HeroTopActionPill(
-                buttonKey: const Key('home_hero_open_url_btn'),
-                compact: collapsed,
-                icon: Icons.link_rounded,
-                label: l10n.homeOpenUrlShort,
-                foregroundColor: actionForeground,
-                onPressed: () => showOpenUrlPlaybackDialog(context),
-              ),
-              _HeroTopActionPill(
-                buttonKey: const Key('home_hero_open_disc_btn'),
-                compact: collapsed,
-                icon: Icons.album_outlined,
-                label: l10n.homeOpenDiscShort,
-                foregroundColor: actionForeground,
-                onPressed: () => showOpticalDiscPickerAndOpen(context),
-              ),
-              _HeroTopActionPill(
-                compact: collapsed,
-                icon: Icons.folder_open_rounded,
-                label: l10n.actionOpenLocalFile,
-                foregroundColor: actionForeground,
-                onPressed: () => _openLocalVideo(context),
+              PopupMenuButton<String>(
+                key: const Key('home_quick_play_btn'),
+                tooltip: quickPlayLabel,
+                onSelected: (action) {
+                  switch (action) {
+                    case 'open_url':
+                      showOpenUrlPlaybackDialog(context);
+                    case 'open_disc':
+                      showOpticalDiscPickerAndOpen(context);
+                    case 'open_file':
+                      _openLocalVideo(context);
+                  }
+                },
+                itemBuilder: (_) => [
+                  PopupMenuItem<String>(
+                    key: const Key('home_hero_open_url_btn'),
+                    value: 'open_url',
+                    child: Row(
+                      children: [
+                        const Icon(Icons.link_rounded, size: 18),
+                        const SizedBox(width: FiraSpacing.sm),
+                        Flexible(
+                          child: Text(
+                            l10n.homeOpenUrlShort,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  PopupMenuItem<String>(
+                    key: const Key('home_hero_open_disc_btn'),
+                    value: 'open_disc',
+                    child: Row(
+                      children: [
+                        const Icon(Icons.album_outlined, size: 18),
+                        const SizedBox(width: FiraSpacing.sm),
+                        Flexible(
+                          child: Text(
+                            l10n.homeOpenDiscShort,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  PopupMenuItem<String>(
+                    key: const Key('home_hero_open_file_btn'),
+                    value: 'open_file',
+                    child: Row(
+                      children: [
+                        const Icon(Icons.folder_open_rounded, size: 18),
+                        const SizedBox(width: FiraSpacing.sm),
+                        Flexible(
+                          child: Text(
+                            l10n.actionOpenLocalFile,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+                child: collapsed
+                    ? SizedBox(
+                        width: 34,
+                        height: 34,
+                        child: Icon(
+                          Icons.add_circle_outline_rounded,
+                          size: 18,
+                          color: actionForeground,
+                        ),
+                      )
+                    : Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 6,
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              Icons.add_circle_outline_rounded,
+                              size: 16,
+                              color: actionForeground,
+                            ),
+                            const SizedBox(width: 6),
+                            Text(
+                              quickPlayLabel,
+                              style: TextStyle(
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w600,
+                                color: actionForeground,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
               ),
               Container(
                 width: 1,
@@ -263,7 +371,7 @@ class HomePage extends ConsumerWidget {
           child: FiraSectionHeader(
             title: title,
             count: items.length,
-            trailing: items.length > 4
+            trailing: items.length > 6
                 ? HomeShelfSeeAllButton(
                     key: Key('${chevronKeyPrefix}_see_all_btn'),
                     onPressed: () => showHomeShelfSeeAllSheet(
@@ -345,9 +453,11 @@ class HomePage extends ConsumerWidget {
     final shelves = ref.watch(homeShelvesConfigProvider);
 
     final cw = cwAsync.value ?? const <FiraMediaItem>[];
+    final dedupedCw = deduplicateContinueWatching(cw);
+    final dedupedCwItems = [for (final e in dedupedCw) e.primary];
     final liveNextUp = nextUpAsync.value ?? const <FiraMediaItem>[];
     final recent = recentAsync.value ?? const <FiraMediaItem>[];
-    final nextUp = _deriveNextUp(cw, recent, liveNextUp);
+    final nextUp = _deriveNextUp(dedupedCwItems, recent, liveNextUp);
     final isLoading = cwAsync.isLoading && recentAsync.isLoading;
 
     if (isLoading) {
@@ -428,7 +538,8 @@ class HomePage extends ConsumerWidget {
             ),
           );
         case HomeShelfKind.continueWatching:
-          if (cw.isEmpty) break;
+          if (dedupedCw.isEmpty) break;
+          final locale = Localizations.localeOf(context);
           slivers.addAll([
             SliverPadding(
               padding: EdgeInsets.fromLTRB(
@@ -440,14 +551,14 @@ class HomePage extends ConsumerWidget {
               sliver: SliverToBoxAdapter(
                 child: FiraSectionHeader(
                   title: l10n.homeContinueWatching,
-                  count: cw.length,
-                  trailing: cw.length > 4
+                  count: dedupedCw.length,
+                  trailing: dedupedCw.length > 6
                       ? HomeShelfSeeAllButton(
                           key: const Key('cw_see_all_btn'),
                           onPressed: () => showHomeShelfSeeAllSheet(
                             context: context,
                             title: l10n.homeContinueWatching,
-                            items: cw,
+                            items: dedupedCwItems,
                             onSelectItem: (item) => _playItem(context, ref, item),
                           ),
                         )
@@ -460,9 +571,37 @@ class HomePage extends ConsumerWidget {
                 height: 236,
                 horizontalPadding: gutter,
                 chevronKeyPrefix: 'cw',
-                itemCount: cw.length,
+                itemCount: dedupedCw.length,
                 itemBuilder: (context, idx) {
-                  final item = cw[idx];
+                  final entry = dedupedCw[idx];
+                  final item = entry.primary;
+                  void openCopiesSheet() {
+                    showContinueWatchingCopiesSheet(
+                      context: context,
+                      entry: entry,
+                      onPlayCopy: (copy) => _playItem(context, ref, copy),
+                      onOpenDetail: (copy) => _openDetail(context, ref, copy),
+                    );
+                  }
+                  final card = ContinueWatchingCard(
+                    item: item,
+                    onTap: () => _playItem(context, ref, item),
+                    onSecondaryTapUp: (pos) => handleMediaCardSecondaryTap(
+                      context: context,
+                      ref: ref,
+                      item: item,
+                      globalPosition: pos,
+                      onPlay: () => _playItem(context, ref, item),
+                    ),
+                    onLongPress: entry.hasMultipleCopies
+                        ? openCopiesSheet
+                        : () => handleMediaCardLongPress(
+                            context: context,
+                            ref: ref,
+                            item: item,
+                            onPlay: () => _playItem(context, ref, item),
+                          ),
+                  );
                   return FiraEntrance(
                     staggerIndex: idx,
                     offset: const Offset(0, 12),
@@ -470,23 +609,43 @@ class HomePage extends ConsumerWidget {
                       pressedScale: 0.97,
                       hoverScale: 1.0,
                       borderRadius: BorderRadius.circular(FiraRadius.stillCard),
-                      child: ContinueWatchingCard(
-                        item: item,
-                        onTap: () => _playItem(context, ref, item),
-                        onSecondaryTapUp: (pos) => handleMediaCardSecondaryTap(
-                          context: context,
-                          ref: ref,
-                          item: item,
-                          globalPosition: pos,
-                          onPlay: () => _playItem(context, ref, item),
-                        ),
-                        onLongPress: () => handleMediaCardLongPress(
-                          context: context,
-                          ref: ref,
-                          item: item,
-                          onPlay: () => _playItem(context, ref, item),
-                        ),
-                      ),
+                      child: entry.hasMultipleCopies
+                          ? Stack(
+                              children: [
+                                card,
+                                Positioned(
+                                  top: FiraSpacing.xs + 2,
+                                  right: FiraSpacing.xs + 2,
+                                  child: Material(
+                                    color: Colors.transparent,
+                                    child: InkWell(
+                                      key: Key('cw_copies_pill_${item.id}'),
+                                      borderRadius: BorderRadius.circular(
+                                        FiraRadius.tag,
+                                      ),
+                                      onTap: openCopiesSheet,
+                                      child: DecoratedBox(
+                                        decoration: BoxDecoration(
+                                          color: FiraPalette.oledBackground
+                                              .withValues(alpha: 0.80),
+                                          borderRadius: BorderRadius.circular(
+                                            FiraRadius.tag,
+                                          ),
+                                        ),
+                                        child: FiraMetaTag(
+                                          label:
+                                              formatContinueWatchingCopiesLabel(
+                                                locale,
+                                                entry.copyCount,
+                                              ),
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            )
+                          : card,
                     ),
                   );
                 },
@@ -507,7 +666,7 @@ class HomePage extends ConsumerWidget {
                 child: FiraSectionHeader(
                   title: l10n.homeShelfNextUp,
                   count: nextUp.length,
-                  trailing: nextUp.length > 4
+                  trailing: nextUp.length > 6
                       ? HomeShelfSeeAllButton(
                           key: const Key('next_up_see_all_btn'),
                           onPressed: () => showHomeShelfSeeAllSheet(
@@ -728,12 +887,7 @@ class HomePage extends ConsumerWidget {
       }
     }
 
-    final bottomClearance = (adaptive.isCompact
-            ? FiraSizes.floatingNavHeight +
-                FiraSizes.floatingNavMargin * 2 +
-                FiraSpacing.lg
-            : FiraSpacing.xxl) +
-        MediaQuery.paddingOf(context).bottom;
+    final bottomClearance = adaptive.shellBottomClearanceFor(context);
     slivers.add(
       SliverToBoxAdapter(
         key: const Key('home_bottom_nav_clearance'),

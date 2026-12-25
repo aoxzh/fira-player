@@ -13,6 +13,23 @@ import '../../theme/theme.dart';
 import 'anime_hover_card.dart';
 import 'bangumi_anime_enricher.dart';
 import 'kazumi_rule_service.dart';
+import 'online_anime_watchlist.dart';
+
+export 'online_anime_watchlist.dart';
+
+String _animeCardL10n(
+  Locale locale, {
+  required String en,
+  required String zhHans,
+  required String zhHant,
+  required String ja,
+}) => animeCardLocalizedText(
+  locale,
+  en: en,
+  zhHans: zhHans,
+  zhHant: zhHant,
+  ja: ja,
+);
 
 class AnimeSearchPosterCard extends ConsumerWidget {
   const AnimeSearchPosterCard({
@@ -203,16 +220,28 @@ class BangumiScheduleSection extends StatelessWidget {
   final ValueChanged<int> onSelectWeekday;
   final ValueChanged<BangumiAiringItem> onTapAnime;
 
-  static const _dayLabelsZh = ['周一', '周二', '周三', '周四', '周五', '周六', '周日'];
+  static const _dayLabelsZhHans = ['周一', '周二', '周三', '周四', '周五', '周六', '周日'];
+  static const _dayLabelsZhHant = ['週一', '週二', '週三', '週四', '週五', '週六', '週日'];
+  static const _dayLabelsJa = ['月', '火', '水', '木', '金', '土', '日'];
   static const _dayLabelsEn = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 
   @override
   Widget build(BuildContext context) {
-    final zh = Localizations.localeOf(context).languageCode.startsWith('zh');
+    final locale = Localizations.localeOf(context);
     final colors = context.firaColors;
     final items = (calendarAsync.asData?.value ?? const <BangumiAiringItem>[])
         .where((e) => e.weekday == selectedWeekday)
         .toList(growable: false);
+    final dayLabels = switch (locale.languageCode) {
+      'ja' => _dayLabelsJa,
+      'zh' =>
+        (locale.scriptCode == 'Hant' ||
+                locale.countryCode == 'TW' ||
+                locale.countryCode == 'HK')
+            ? _dayLabelsZhHant
+            : _dayLabelsZhHans,
+      _ => _dayLabelsEn,
+    };
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -224,7 +253,8 @@ class BangumiScheduleSection extends StatelessWidget {
               for (var d = 1; d <= 7; d++) ...[
                 if (d > 1) const SizedBox(width: FiraSpacing.xs),
                 ChoiceChip(
-                  label: Text(zh ? _dayLabelsZh[d - 1] : _dayLabelsEn[d - 1]),
+                  visualDensity: VisualDensity.compact,
+                  label: Text(dayLabels[d - 1]),
                   selected: selectedWeekday == d,
                   onSelected: (_) => onSelectWeekday(d),
                 ),
@@ -260,7 +290,13 @@ class BangumiScheduleSection extends StatelessWidget {
                       const SizedBox(width: FiraSpacing.sm),
                       Flexible(
                         child: Text(
-                          zh ? '正在加载每日放送...' : 'Loading airing schedule...',
+                          _animeCardL10n(
+                            locale,
+                            en: 'Loading airing schedule...',
+                            zhHans: '正在加载每日放送...',
+                            zhHant: '正在載入每日放送...',
+                            ja: '放送スケジュールを読み込み中...',
+                          ),
                           style: Theme.of(context).textTheme.bodySmall
                               ?.copyWith(color: colors.onSurfaceVariant),
                         ),
@@ -283,7 +319,13 @@ class BangumiScheduleSection extends StatelessWidget {
                       const SizedBox(width: FiraSpacing.xs),
                       Flexible(
                         child: Text(
-                          zh ? '离线模式或暂无今日放送数据' : 'Schedule unavailable offline',
+                          _animeCardL10n(
+                            locale,
+                            en: 'Schedule unavailable offline',
+                            zhHans: '离线模式或暂无今日放送数据',
+                            zhHant: '離線模式或暫無今日放送資料',
+                            ja: 'オフラインまたは放送データなし',
+                          ),
                           style: Theme.of(context).textTheme.bodySmall
                               ?.copyWith(color: colors.onSurfaceVariant),
                         ),
@@ -312,9 +354,13 @@ class BangumiScheduleSection extends StatelessWidget {
                             subtitle:
                                 (item.episodeCount != null &&
                                     item.episodeCount! > 0)
-                                ? (zh
-                                      ? '共 ${item.episodeCount} 话'
-                                      : '${item.episodeCount} eps')
+                                ? _animeCardL10n(
+                                    locale,
+                                    en: '${item.episodeCount} eps',
+                                    zhHans: '共 ${item.episodeCount} 话',
+                                    zhHant: '共 ${item.episodeCount} 話',
+                                    ja: '全 ${item.episodeCount} 話',
+                                  )
                                 : null,
                             coverUrl: item.coverUrl,
                             rating: item.score,
@@ -348,7 +394,7 @@ class BangumiTrendingSection extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
-    final zh = Localizations.localeOf(context).languageCode.startsWith('zh');
+    final locale = Localizations.localeOf(context);
     final colors = context.firaColors;
     final items = trendingAsync.asData?.value ?? const <BangumiSubjectDetail>[];
 
@@ -360,6 +406,7 @@ class BangumiTrendingSection extends StatelessWidget {
           child: Row(
             children: [
               ChoiceChip(
+                visualDensity: VisualDensity.compact,
                 label: Text(l10n.animeTagAll),
                 selected: selectedTag == null,
                 onSelected: (_) => onSelectTag(null),
@@ -367,6 +414,7 @@ class BangumiTrendingSection extends StatelessWidget {
               for (final tag in BangumiAnimeEnricher.discoveryTags) ...[
                 const SizedBox(width: FiraSpacing.xs),
                 ChoiceChip(
+                  visualDensity: VisualDensity.compact,
                   label: Text(tag),
                   selected: selectedTag == tag,
                   onSelected: (_) => onSelectTag(tag),
@@ -403,7 +451,13 @@ class BangumiTrendingSection extends StatelessWidget {
                       const SizedBox(width: FiraSpacing.sm),
                       Flexible(
                         child: Text(
-                          zh ? '正在加载热门番剧...' : 'Loading trending anime...',
+                          _animeCardL10n(
+                            locale,
+                            en: 'Loading trending anime...',
+                            zhHans: '正在加载热门番剧...',
+                            zhHant: '正在載入熱門番劇...',
+                            ja: '人気アニメを読み込み中...',
+                          ),
                           style: Theme.of(context).textTheme.bodySmall
                               ?.copyWith(color: colors.onSurfaceVariant),
                         ),
@@ -426,7 +480,13 @@ class BangumiTrendingSection extends StatelessWidget {
                       const SizedBox(width: FiraSpacing.xs),
                       Flexible(
                         child: Text(
-                          zh ? '离线模式或暂无热门番剧数据' : 'Trending unavailable offline',
+                          _animeCardL10n(
+                            locale,
+                            en: 'Trending unavailable offline',
+                            zhHans: '离线模式或暂无热门番剧数据',
+                            zhHant: '離線模式或暫無熱門番劇資料',
+                            ja: 'オフラインまたは人気データなし',
+                          ),
                           style: Theme.of(context).textTheme.bodySmall
                               ?.copyWith(color: colors.onSurfaceVariant),
                         ),
@@ -463,212 +523,6 @@ class BangumiTrendingSection extends StatelessWidget {
                 ),
         ),
       ],
-    );
-  }
-}
-
-/// Localized label helper for all 4 Kazumi watchlist statuses.
-String kazumiWatchStatusLabel(
-  KazumiWatchStatus status,
-  AppLocalizations l10n,
-  bool isZh,
-) => switch (status) {
-  KazumiWatchStatus.watching => l10n.animeStatusWatching,
-  KazumiWatchStatus.planToWatch => l10n.animeStatusPlan,
-  KazumiWatchStatus.completed => l10n.animeStatusCompleted,
-  KazumiWatchStatus.onHold => isZh ? '搁置' : 'On Hold',
-};
-
-/// Tab 3: Watchlist ("我的追番") with status filters (`全部 / 在看 / 想看 / 看过 / 搁置`).
-class AnimeWatchlistSection extends StatelessWidget {
-  const AnimeWatchlistSection({
-    super.key,
-    required this.records,
-    required this.rules,
-    required this.selectedStatus,
-    required this.onSelectStatus,
-    required this.onChangeStatus,
-    required this.onOpenRecord,
-    this.onFallbackSearch,
-  });
-
-  final List<KazumiWatchRecord> records;
-  final List<KazumiRuleModel> rules;
-  final KazumiWatchStatus? selectedStatus;
-  final ValueChanged<KazumiWatchStatus?> onSelectStatus;
-  final void Function(KazumiWatchRecord record, KazumiWatchStatus next)
-  onChangeStatus;
-  final void Function(KazumiRuleModel rule, KazumiWatchRecord record)
-  onOpenRecord;
-  final ValueChanged<KazumiWatchRecord>? onFallbackSearch;
-
-  @override
-  Widget build(BuildContext context) {
-    final l10n = AppLocalizations.of(context);
-    final zh = Localizations.localeOf(context).languageCode.startsWith('zh');
-    final colors = context.firaColors;
-    final filtered = selectedStatus == null
-        ? records
-        : records
-              .where((r) => r.watchStatus == selectedStatus)
-              .toList(growable: false);
-
-    String statusLabel(KazumiWatchStatus status) =>
-        kazumiWatchStatusLabel(status, l10n, zh);
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        SingleChildScrollView(
-          scrollDirection: Axis.horizontal,
-          child: Row(
-            children: [
-              ChoiceChip(
-                label: Text(l10n.animeStatusAll),
-                selected: selectedStatus == null,
-                onSelected: (_) => onSelectStatus(null),
-              ),
-              for (final st in KazumiWatchStatus.values) ...[
-                const SizedBox(width: FiraSpacing.xs),
-                ChoiceChip(
-                  label: Text(statusLabel(st)),
-                  selected: selectedStatus == st,
-                  onSelected: (_) => onSelectStatus(st),
-                ),
-              ],
-            ],
-          ),
-        ),
-        const SizedBox(height: FiraSpacing.md),
-        if (filtered.isEmpty)
-          Padding(
-            padding: const EdgeInsets.symmetric(vertical: FiraSpacing.xl),
-            child: Text(
-              l10n.animeWatchlistEmpty,
-              style: Theme.of(
-                context,
-              ).textTheme.bodyMedium?.copyWith(color: colors.onSurfaceVariant),
-            ),
-          )
-        else
-          LayoutBuilder(
-            builder: (context, constraints) {
-              const spacing = FiraSpacing.md;
-              final maxW = constraints.maxWidth;
-              final cols = ((maxW + spacing) / (288 + spacing))
-                  .floor()
-                  .clamp(1, 4);
-              final cardW = (maxW - spacing * (cols - 1)) / cols;
-              return Wrap(
-                spacing: spacing,
-                runSpacing: spacing,
-                children: [
-                  for (final rec in filtered)
-                    _WatchlistTile(
-                      width: cardW,
-                      record: rec,
-                      rule: rules
-                          .where((r) => r.name == rec.ruleName)
-                          .firstOrNull,
-                      statusLabel: statusLabel(rec.watchStatus),
-                      allStatusLabel: statusLabel,
-                      onOpen: (rule) => onOpenRecord(rule, rec),
-                      onFallbackSearch: onFallbackSearch == null
-                          ? null
-                          : () => onFallbackSearch!(rec),
-                      onChangeStatus: (st) => onChangeStatus(rec, st),
-                    ),
-                ],
-              );
-            },
-          ),
-      ],
-    );
-  }
-}
-
-class _WatchlistTile extends StatelessWidget {
-  const _WatchlistTile({
-    required this.width,
-    required this.record,
-    required this.rule,
-    required this.statusLabel,
-    required this.allStatusLabel,
-    required this.onOpen,
-    this.onFallbackSearch,
-    required this.onChangeStatus,
-  });
-
-  final double width;
-  final KazumiWatchRecord record;
-  final KazumiRuleModel? rule;
-  final String statusLabel;
-  final String Function(KazumiWatchStatus) allStatusLabel;
-  final ValueChanged<KazumiRuleModel> onOpen;
-  final VoidCallback? onFallbackSearch;
-  final ValueChanged<KazumiWatchStatus> onChangeStatus;
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = context.firaColors;
-    final textTheme = Theme.of(context).textTheme;
-    return SizedBox(
-      width: width,
-      child: AnimeHoverSurfaceCard(
-        padding: const EdgeInsets.all(FiraSpacing.sm),
-        onTap: rule != null ? () => onOpen(rule!) : onFallbackSearch,
-        child: Row(
-          children: [
-            AnimeSmallPosterThumb(
-              url: record.coverUrl,
-              width: 56,
-              height: 84,
-            ),
-            const SizedBox(width: FiraSpacing.sm),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    record.title,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: textTheme.bodyMedium?.copyWith(
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                  const SizedBox(height: 4),
-                  Text(
-                    [
-                      record.ruleName,
-                      if (record.lastEpisodeName.isNotEmpty)
-                        record.lastEpisodeName,
-                    ].join(' · '),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: textTheme.bodySmall?.copyWith(
-                      color: colors.onSurfaceVariant,
-                    ),
-                  ),
-                  const SizedBox(height: FiraSpacing.xs),
-                  PopupMenuButton<KazumiWatchStatus>(
-                    initialValue: record.watchStatus,
-                    onSelected: onChangeStatus,
-                    itemBuilder: (_) => [
-                      for (final st in KazumiWatchStatus.values)
-                        PopupMenuItem(
-                          value: st,
-                          child: Text(allStatusLabel(st)),
-                        ),
-                    ],
-                    child: FiraMetaTag(label: statusLabel),
-                  ),
-                ],
-              ),
-            ),
-          ],
-        ),
-      ),
     );
   }
 }
@@ -846,127 +700,6 @@ class _FramelessAnimePosterTileState extends State<_FramelessAnimePosterTile> {
               }),
               child: tile,
             ),
-    );
-  }
-}
-
-/// Tab 4: Watch History ("观看历史") sorted by most recently watched with resume info.
-class AnimeHistorySection extends StatelessWidget {
-  const AnimeHistorySection({
-    super.key,
-    required this.records,
-    required this.rules,
-    required this.onOpenRecord,
-    this.onFallbackSearch,
-  });
-
-  final List<KazumiWatchRecord> records;
-  final List<KazumiRuleModel> rules;
-  final void Function(KazumiRuleModel rule, KazumiWatchRecord record)
-  onOpenRecord;
-  final ValueChanged<KazumiWatchRecord>? onFallbackSearch;
-
-  static String _formatPos(int ms) {
-    if (ms <= 0) return '';
-    final totalSec = ms ~/ 1000;
-    final mins = totalSec ~/ 60;
-    final secs = totalSec % 60;
-    return '${mins.toString().padLeft(2, '0')}:${secs.toString().padLeft(2, '0')}';
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final zh = Localizations.localeOf(context).languageCode.startsWith('zh');
-    final colors = context.firaColors;
-    final textTheme = Theme.of(context).textTheme;
-    final sorted = [...records]
-      ..sort((a, b) => b.updatedAtMs.compareTo(a.updatedAtMs));
-
-    if (sorted.isEmpty) {
-      return Padding(
-        padding: const EdgeInsets.symmetric(vertical: FiraSpacing.xl),
-        child: Text(
-          zh ? '暂无观看历史' : 'No watch history yet',
-          style: textTheme.bodyMedium?.copyWith(color: colors.onSurfaceVariant),
-        ),
-      );
-    }
-
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        const spacing = FiraSpacing.md;
-        final maxW = constraints.maxWidth;
-        final cols = ((maxW + spacing) / (288 + spacing)).floor().clamp(1, 4);
-        final cardW = (maxW - spacing * (cols - 1)) / cols;
-        return Wrap(
-          spacing: spacing,
-          runSpacing: spacing,
-          children: [
-            for (final rec in sorted)
-              SizedBox(
-                width: cardW,
-                child: AnimeHoverSurfaceCard(
-                  padding: const EdgeInsets.all(FiraSpacing.sm),
-                  onTap: () {
-                    final rule = rules
-                        .where((r) => r.name == rec.ruleName)
-                        .firstOrNull;
-                    if (rule != null) {
-                      onOpenRecord(rule, rec);
-                    } else {
-                      onFallbackSearch?.call(rec);
-                    }
-                  },
-                  child: Row(
-                      children: [
-                        AnimeSmallPosterThumb(
-                          url: rec.coverUrl,
-                          width: 56,
-                          height: 84,
-                        ),
-                        const SizedBox(width: FiraSpacing.sm),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                rec.title,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: textTheme.bodyMedium?.copyWith(
-                                  fontWeight: FontWeight.w700,
-                                ),
-                              ),
-                              const SizedBox(height: 4),
-                              Text(
-                                [
-                                  rec.ruleName,
-                                  if (rec.lastEpisodeName.isNotEmpty)
-                                    rec.lastEpisodeName,
-                                  if (_formatPos(rec.lastPositionMs).isNotEmpty)
-                                    _formatPos(rec.lastPositionMs),
-                                ].join(' · '),
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: textTheme.bodySmall?.copyWith(
-                                  color: colors.onSurfaceVariant,
-                                ),
-                              ),
-                              const SizedBox(height: FiraSpacing.xs),
-                              FiraMetaTag(
-                                label: zh ? '继续观看' : 'Resume',
-                                tone: FiraMetaTagTone.accent,
-                              ),
-                            ],
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-            ],
-        );
-      },
     );
   }
 }

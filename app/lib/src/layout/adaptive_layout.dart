@@ -173,6 +173,17 @@ class FiraAdaptiveInfo {
     WindowWidthClass.extraLarge => FiraSpacing.pageGutterDesktop,
   };
 
+  /// 顶层 Shell 页面底部统一留白（不含系统底部安全区）：
+  /// - Compact 手机模式预留悬浮底栏高度 + 呼吸留白；
+  /// - Medium / Desktop 模式使用标准 `FiraSpacing.xxl`。
+  double get shellBottomClearance => isCompact
+      ? FiraSizes.floatingNavHeight + FiraSpacing.xl + FiraSpacing.md
+      : FiraSpacing.xxl;
+
+  /// 顶层 Shell 页面底部统一清障距离（含 `MediaQuery.paddingOf(context).bottom`）。
+  double shellBottomClearanceFor(BuildContext context) =>
+      shellBottomClearance + MediaQuery.paddingOf(context).bottom;
+
   /// 计算铰链安全的水平双栏宽度分布 `(leftWidth, gapWidth, rightWidth)`。
   ///
   /// - 当存在垂直铰链且铰链落在当前容器有效区间内时，精准对齐物理铰链并保证至少 [minGap] 间距；
@@ -269,6 +280,10 @@ class FiraAdaptiveInfo {
 extension FiraAdaptiveContext on BuildContext {
   FiraAdaptiveInfo get adaptiveInfo => FiraAdaptiveInfo.of(this);
 }
+
+/// 顶层 Shell 页面底部清障便捷函数（等价于 `FiraAdaptiveInfo.of(context).shellBottomClearanceFor(context)`）。
+double shellBottomClearance(BuildContext context) =>
+    FiraAdaptiveInfo.of(context).shellBottomClearanceFor(context);
 
 /// 当 [FiraTwoPane] 折叠为单栏且未提供 `compactBuilder` 时的默认展示策略。
 enum FiraTwoPaneCompactMode {

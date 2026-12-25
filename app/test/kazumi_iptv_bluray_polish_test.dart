@@ -182,9 +182,10 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      // Trigger slow first query 'stale'.
+      // Trigger slow first query 'stale' via integrated search submit icon.
       await tester.enterText(find.byType(TextField).first, 'stale');
-      await tester.tap(find.text('Search'));
+      await tester.pump();
+      await tester.tap(find.byKey(const Key('anime_search_submit_btn')));
       await tester.pump();
 
       // Immediately submit faster second query 'fresh' while 'stale' is in flight.

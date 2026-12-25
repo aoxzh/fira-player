@@ -136,6 +136,25 @@ class _HomeHeroBannerState extends State<HomeHeroBanner> {
     super.dispose();
   }
 
+  String _heroL10n(
+    Locale locale, {
+    required String en,
+    required String zhHans,
+    required String zhHant,
+    required String ja,
+  }) {
+    return switch (locale.languageCode) {
+      'ja' => ja,
+      'zh' =>
+        (locale.scriptCode == 'Hant' ||
+                locale.countryCode == 'TW' ||
+                locale.countryCode == 'HK')
+            ? zhHant
+            : zhHans,
+      _ => en,
+    };
+  }
+
   @override
   Widget build(BuildContext context) {
     final featured = _featured;
@@ -143,7 +162,7 @@ class _HomeHeroBannerState extends State<HomeHeroBanner> {
     final currentIdx = _index % featured.length;
     final item = featured[currentIdx];
     final l10n = AppLocalizations.of(context);
-    final zh = Localizations.localeOf(context).languageCode.startsWith('zh');
+    final locale = Localizations.localeOf(context);
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final isDesktop = FiraMotion.isDesktopPlatform(context);
     final colors = context.firaColors;
@@ -162,13 +181,25 @@ class _HomeHeroBannerState extends State<HomeHeroBanner> {
       if (item.rating != null && item.rating! > 0)
         '★ ${item.rating!.toStringAsFixed(1)}',
       if (item.kind == 'series' && item.childCount > 0)
-        zh ? '${item.childCount} 集' : '${item.childCount} Episodes',
+        _heroL10n(
+          locale,
+          en: '${item.childCount} Episodes',
+          zhHans: '${item.childCount} 集',
+          zhHant: '${item.childCount} 集',
+          ja: '全 ${item.childCount} 話',
+        ),
     ];
 
     final isResuming = item.positionMs > 0 && !item.isWatched;
     final caption = isResuming
-        ? (zh ? '继续观看' : 'Continue watching')
-        : (zh ? '精选推荐' : 'Featured');
+        ? l10n.homeContinueWatching
+        : _heroL10n(
+            locale,
+            en: 'Featured',
+            zhHans: '精选推荐',
+            zhHant: '精選推薦',
+            ja: 'おすすめ',
+          );
     final backdropDuration = FiraMotion.resolveDuration(
       context,
       FiraDurations.slow,
@@ -431,7 +462,15 @@ class _HomeHeroBannerState extends State<HomeHeroBanner> {
                                 Icons.info_outline_rounded,
                                 size: 18,
                               ),
-                              label: Text(zh ? '查看详情' : 'Details'),
+                              label: Text(
+                                _heroL10n(
+                                  locale,
+                                  en: 'Details',
+                                  zhHans: '查看详情',
+                                  zhHant: '查看詳情',
+                                  ja: '詳細',
+                                ),
+                              ),
                             ),
                           ),
                         ],
@@ -468,7 +507,13 @@ class _HomeHeroBannerState extends State<HomeHeroBanner> {
                       icon: Icons.chevron_left_rounded,
                       size: 38,
                       iconSize: 22,
-                      tooltip: zh ? '上一个精选' : 'Previous featured',
+                      tooltip: _heroL10n(
+                        locale,
+                        en: 'Previous featured',
+                        zhHans: '上一个精选',
+                        zhHant: '上一個精選',
+                        ja: '前のおすすめ',
+                      ),
                       onTap: () => _selectIndex(currentIdx - 1),
                     ),
                   ),
@@ -490,7 +535,13 @@ class _HomeHeroBannerState extends State<HomeHeroBanner> {
                       icon: Icons.chevron_right_rounded,
                       size: 38,
                       iconSize: 22,
-                      tooltip: zh ? '下一个精选' : 'Next featured',
+                      tooltip: _heroL10n(
+                        locale,
+                        en: 'Next featured',
+                        zhHans: '下一个精选',
+                        zhHant: '下一個精選',
+                        ja: '次のおすすめ',
+                      ),
                       onTap: () => _selectIndex(currentIdx + 1),
                     ),
                   ),

@@ -17,9 +17,11 @@ import '../../layout/adaptive_layout.dart';
 import '../../theme/theme.dart';
 import '../../widgets/fira_mascot.dart';
 import '../anime/community_sources_consent.dart';
+import '../player/player_cinema_drawers.dart';
 import '../player/player_features.dart';
 import '../player/video_player_page.dart';
 import 'iptv_channel_card.dart';
+import 'iptv_playlists_sheet.dart';
 import 'iptv_service.dart';
 
 /// Builds a [FiraPlaybackQueue] over the active filtered Live TV channel list
@@ -61,6 +63,29 @@ FiraPlaybackTarget buildIptvPlaybackTarget(IptvChannel channel) =>
       resumePositionMs: 0,
       durationMs: 0,
     );
+
+/// Builds in-player [PlayerRouteOption] entries for a multi-line IPTV channel
+/// so users can hot-switch lines directly inside [VideoPlayerPage] (GAP-09).
+List<PlayerRouteOption> buildIptvLineRoutes(
+  IptvGroupedChannel grouped, {
+  required Locale locale,
+  Map<String, String> playlistNamesById = const {},
+}) => [
+  for (var i = 0; i < grouped.lines.length; i++)
+    PlayerRouteOption(
+      name: formatIptvLineRouteLabel(
+        locale,
+        i,
+        playlistNamesById[grouped.lines[i].playlistId],
+      ),
+      episodes: [
+        PlayerRouteEpisode(
+          name: grouped.lines[i].name,
+          url: grouped.lines[i].streamUrl,
+        ),
+      ],
+    ),
+];
 
 class IptvPage extends ConsumerStatefulWidget {
   const IptvPage({
@@ -141,37 +166,84 @@ class _IptvPageState extends ConsumerState<IptvPage> {
 
   DateTime get _now => widget.clock?.call() ?? DateTime.now().toUtc();
 
-  Future<void> _launchChannel(
-    IptvChannel channel,
-    List<IptvChannel> filteredChannels,
-  ) async {
+  Future<void> _launchChannelGroup(
+    IptvGroupedChannel grouped,
+    List<IptvGroupedChannel> filteredGroups,
+    Map<String, String> playlistNamesById, {
+    int initialLineIndex = 0,
+  }) async {
+    final safeLineIndex = initialLineIndex.clamp(0, grouped.lines.length - 1);
+    final selectedChannel = grouped.lines[safeLineIndex];
     if (widget.onPlayChannel != null) {
-      widget.onPlayChannel!(channel);
+      widget.onPlayChannel!(selectedChannel);
       return;
     }
-    final target = buildIptvPlaybackTarget(channel);
-    final idx = filteredChannels.indexWhere((c) => c.id == channel.id);
-    final queue = filteredChannels.length > 1 && idx >= 0
-        ? buildIptvChannelQueue(filteredChannels, idx)
+    final locale = Localizations.localeOf(context);
+    final target = buildIptvPlaybackTarget(selectedChannel);
+    final flatChannels = [for (final g in filteredGroups) g.primary];
+    final idx = filteredGroups.indexWhere(
+      (g) => g.normalizedKey == grouped.normalizedKey,
+    );
+    final queue = flatChannels.length > 1 && idx >= 0
+        ? buildIptvChannelQueue(flatChannels, idx)
         : null;
+    final routes = grouped.hasMultipleLines
+        ? buildIptvLineRoutes(
+            grouped,
+            locale: locale,
+            playlistNamesById: playlistNamesById,
+          )
+        : const <PlayerRouteOption>[];
     await Navigator.of(context).push(
       MaterialPageRoute<void>(
         builder: (_) => VideoPlayerPage(
           target: target,
-          httpHeaders: channel.httpHeaders.isEmpty ? null : channel.httpHeaders,
+          httpHeaders: selectedChannel.httpHeaders.isEmpty
+              ? null
+              : selectedChannel.httpHeaders,
           queue: queue,
           onResolveQueueEpisode: queue == null
               ? null
               : (nextIdx) async {
-                  if (nextIdx < 0 || nextIdx >= filteredChannels.length) {
+                  if (nextIdx < 0 || nextIdx >= flatChannels.length) {
                     return null;
                   }
-                  final nextCh = filteredChannels[nextIdx];
+                  final nextCh = flatChannels[nextIdx];
                   return (
                     buildIptvPlaybackTarget(nextCh),
                     nextCh.httpHeaders.isEmpty ? null : nextCh.httpHeaders,
                   );
                 },
+          routes: routes,
+          initialRouteIndex: safeLineIndex,
+          onResolveRouteEpisode: routes.isEmpty
+              ? null
+              : (routeIdx, _) async {
+                  if (routeIdx < 0 || routeIdx >= grouped.lines.length) {
+                    return null;
+                  }
+                  final line = grouped.lines[routeIdx];
+                  return (
+                    buildIptvPlaybackTarget(line),
+                    line.httpHeaders.isEmpty ? null : line.httpHeaders,
+                  );
+                },
+        ),
+      ),
+    );
+  }
+
+  Future<void> _refreshEpgWithFeedback() async {
+    final l10n = AppLocalizations.of(context);
+    final count = await ref.read(iptvStateProvider.notifier).refreshEpg();
+    if (!mounted) return;
+    final err = ref.read(iptvStateProvider).epgError;
+    ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+      SnackBar(
+        content: Text(
+          err.isNotEmpty
+              ? err
+              : (count > 0 ? '${l10n.iptvRefreshEpg}: $count' : l10n.iptvNoEpg),
         ),
       ),
     );
@@ -337,23 +409,33 @@ class _IptvPageState extends ConsumerState<IptvPage> {
     epgCtrl.dispose();
   }
 
-  List<IptvChannel> _filterChannels(
+  bool _isGroupFavorited(IptvGroupedChannel grouped, Set<String> favIds) =>
+      grouped.lines.any((line) => favIds.contains(line.id));
+
+  List<IptvGroupedChannel> _filterGroupedChannels(
+    List<IptvGroupedChannel> allGrouped,
     IptvState state,
     DateTime now,
     String? effectiveGroup,
   ) {
     final q = _query.trim().toLowerCase();
-    return state.allChannels.where((ch) {
-      if (_favoritesOnly && !state.favoriteChannelIds.contains(ch.id)) {
+    return allGrouped.where((grouped) {
+      final ch = grouped.primary;
+      if (_favoritesOnly &&
+          !_isGroupFavorited(grouped, state.favoriteChannelIds)) {
         return false;
       }
-      if (effectiveGroup != null && ch.group != effectiveGroup) {
+      if (effectiveGroup != null &&
+          !grouped.lines.any((l) => l.group == effectiveGroup)) {
         return false;
       }
       if (q.isEmpty) return true;
-      if (ch.name.toLowerCase().contains(q) ||
-          ch.group.toLowerCase().contains(q) ||
-          ch.tvgChno.toLowerCase().contains(q)) {
+      if (grouped.lines.any(
+        (l) =>
+            l.name.toLowerCase().contains(q) ||
+            l.group.toLowerCase().contains(q) ||
+            l.tvgChno.toLowerCase().contains(q),
+      )) {
         return true;
       }
       final (nowProg, nextProg) = state.epg.nowAndNextForChannel(ch, now);
@@ -365,6 +447,7 @@ class _IptvPageState extends ConsumerState<IptvPage> {
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
+    final locale = Localizations.localeOf(context);
     final colors = context.firaColors;
     final state = ref.watch(iptvStateProvider);
     final community = ref.watch(communitySourcesProvider);
@@ -373,12 +456,7 @@ class _IptvPageState extends ConsumerState<IptvPage> {
     final now = _now;
     final adaptive = FiraAdaptiveInfo.of(context);
     final gutter = adaptive.horizontalGutter;
-    final bottomClearance = (adaptive.isCompact
-            ? FiraSizes.floatingNavHeight +
-                FiraSizes.floatingNavMargin * 2 +
-                FiraSpacing.lg
-            : FiraSpacing.xxxl) +
-        MediaQuery.paddingOf(context).bottom;
+    final bottomClearance = adaptive.shellBottomClearanceFor(context);
 
     if (state.playlists.isEmpty) {
       return CustomScrollView(
@@ -430,12 +508,49 @@ class _IptvPageState extends ConsumerState<IptvPage> {
       );
     }
 
+    final playlistNamesById = {
+      for (final p in state.playlists) p.id: p.name,
+    };
+    final groupedAll = groupIptvChannelsByLine(state.allChannels);
+    final favGroupCount = groupedAll
+        .where((g) => _isGroupFavorited(g, state.favoriteChannelIds))
+        .length;
     final groups = state.groups;
     final effectiveGroup =
         (_selectedGroup != null && groups.contains(_selectedGroup))
         ? _selectedGroup
         : null;
-    final filtered = _filterChannels(state, now, effectiveGroup);
+    final filtered = _filterGroupedChannels(
+      groupedAll,
+      state,
+      now,
+      effectiveGroup,
+    );
+
+    final managePlaylistsLabel = iptvLocalizedText(
+      locale,
+      en: 'Manage Playlists',
+      zhHans: '管理订阅',
+      zhHant: '管理訂閱',
+      ja: 'プレイリスト',
+    );
+    final overflowTooltip = iptvLocalizedText(
+      locale,
+      en: 'More options',
+      zhHans: '更多操作',
+      zhHant: '更多操作',
+      ja: 'その他',
+    );
+
+    void openPlaylistsSheet() {
+      unawaited(
+        showIptvPlaylistsSheet(
+          context: context,
+          onImportPlaylist: () => unawaited(_showImportDialog()),
+          onRefreshEpg: _refreshEpgWithFeedback,
+        ),
+      );
+    }
 
     return CustomScrollView(
       slivers: [
@@ -450,150 +565,154 @@ class _IptvPageState extends ConsumerState<IptvPage> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
+                // Row 1: Unified FiraPageHeader (1 Primary + 1 Secondary + ••• Overflow)
                 LayoutBuilder(
                   builder: (context, constraints) {
-                    final compactActions = constraints.maxWidth < 600;
+                    final compactHeader = constraints.maxWidth < 600;
                     final headerSubtitle =
-                        '${l10n.iptvChannelsCount(state.allChannels.length)} · ${l10n.iptvSubtitle}';
-                    final importBtn = FilledButton.icon(
-                      style: compactActions
-                          ? FilledButton.styleFrom(
-                              visualDensity: VisualDensity.compact,
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 12,
-                                vertical: 8,
+                        '${l10n.iptvChannelsCount(groupedAll.length)} · ${l10n.iptvSubtitle}';
+                    final manageBtn = compactHeader
+                        ? IconButton(
+                            key: const Key('iptv_manage_playlists_btn'),
+                            tooltip:
+                                '$managePlaylistsLabel (${state.playlists.length})',
+                            onPressed: openPlaylistsSheet,
+                            style: IconButton.styleFrom(
+                              side: BorderSide(color: colors.hairlineBorder),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(
+                                  FiraRadius.control,
+                                ),
                               ),
-                            )
-                          : null,
-                      onPressed: _showImportDialog,
-                      icon: const Icon(Icons.add_rounded, size: 17),
-                      label: Text(l10n.iptvImportCta),
-                    );
-                    final refreshEpgBtn = OutlinedButton.icon(
-                      style: compactActions
-                          ? OutlinedButton.styleFrom(
-                              visualDensity: VisualDensity.compact,
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 10,
-                                vertical: 8,
-                              ),
-                            )
-                          : null,
-                      onPressed: state.isRefreshingEpg
-                          ? null
-                          : () async {
-                              final count = await ref
-                                  .read(iptvStateProvider.notifier)
-                                  .refreshEpg();
-                              if (!context.mounted) return;
-                              final err = ref.read(iptvStateProvider).epgError;
-                              if (err.isNotEmpty) {
-                                ScaffoldMessenger.maybeOf(
-                                  context,
-                                )?.showSnackBar(SnackBar(content: Text(err)));
-                              } else {
-                                ScaffoldMessenger.maybeOf(
-                                  context,
-                                )?.showSnackBar(
-                                  SnackBar(
-                                    content: Text(
-                                      count > 0
-                                          ? '${l10n.iptvRefreshEpg}: $count'
-                                          : l10n.iptvNoEpg,
-                                    ),
-                                  ),
-                                );
-                              }
-                            },
-                      icon: const Icon(Icons.schedule_rounded, size: 17),
-                      label: Text(l10n.iptvRefreshEpg),
-                    );
-                    final syncBtn = !isAppStore
-                        ? OutlinedButton.icon(
-                            style: compactActions
-                                ? OutlinedButton.styleFrom(
-                                    visualDensity: VisualDensity.compact,
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 10,
-                                      vertical: 8,
-                                    ),
-                                  )
-                                : null,
-                            onPressed: community.syncing
-                                ? null
-                                : () => showCommunitySourcesConsentDialog(
-                                    context,
-                                    ref,
-                                    domain: CommunitySourceDomain.iptv,
-                                  ),
-                            icon: const Icon(Icons.public_rounded, size: 17),
-                            label: Text(l10n.communitySourcesSyncNow),
+                              minimumSize: const Size(38, 38),
+                              maximumSize: const Size(38, 38),
+                              padding: EdgeInsets.zero,
+                            ),
+                            icon: const Icon(
+                              Icons.playlist_play_rounded,
+                              size: 19,
+                            ),
                           )
-                        : null;
-                    final actionButtons = compactActions
-                        ? <Widget>[importBtn, refreshEpgBtn, ?syncBtn]
-                        : <Widget>[?syncBtn, refreshEpgBtn, importBtn];
-                    if (constraints.maxWidth >= 860) {
-                      return FiraPageHeader(
-                        title: l10n.iptvTitle,
-                        subtitle: headerSubtitle,
-                        actions: actionButtons,
-                      );
-                    }
-                    return Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        FiraPageHeader(
-                          title: l10n.iptvTitle,
-                          subtitle: headerSubtitle,
-                        ),
-                        const SizedBox(height: FiraSpacing.sm),
-                        SingleChildScrollView(
-                          scrollDirection: Axis.horizontal,
+                        : OutlinedButton.icon(
+                            key: const Key('iptv_manage_playlists_btn'),
+                            onPressed: openPlaylistsSheet,
+                            icon: const Icon(
+                              Icons.playlist_play_rounded,
+                              size: 17,
+                            ),
+                            label: Text(
+                              '$managePlaylistsLabel (${state.playlists.length})',
+                            ),
+                          );
+                    final importBtn = compactHeader
+                        ? IconButton.filled(
+                            key: const Key('iptv_import_btn'),
+                            tooltip: l10n.iptvImportCta,
+                            onPressed: _showImportDialog,
+                            style: IconButton.styleFrom(
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(
+                                  FiraRadius.control,
+                                ),
+                              ),
+                              minimumSize: const Size(38, 38),
+                              maximumSize: const Size(38, 38),
+                              padding: EdgeInsets.zero,
+                            ),
+                            icon: const Icon(Icons.add_rounded, size: 19),
+                          )
+                        : FilledButton.icon(
+                            key: const Key('iptv_import_btn'),
+                            onPressed: _showImportDialog,
+                            icon: const Icon(Icons.add_rounded, size: 17),
+                            label: Text(l10n.iptvImportCta),
+                          );
+                    final overflowBtn = PopupMenuButton<String>(
+                      key: const Key('iptv_header_overflow_btn'),
+                      tooltip: overflowTooltip,
+                      icon: const Icon(Icons.more_horiz_rounded),
+                      onSelected: (action) {
+                        switch (action) {
+                          case 'refresh_epg':
+                            unawaited(_refreshEpgWithFeedback());
+                          case 'manage_playlists':
+                            openPlaylistsSheet();
+                          case 'sync_community':
+                            unawaited(
+                              showCommunitySourcesConsentDialog(
+                                context,
+                                ref,
+                                domain: CommunitySourceDomain.iptv,
+                              ),
+                            );
+                        }
+                      },
+                      itemBuilder: (_) => [
+                        PopupMenuItem<String>(
+                          key: const Key('iptv_overflow_refresh_epg'),
+                          value: 'refresh_epg',
+                          enabled: !state.isRefreshingEpg,
                           child: Row(
                             children: [
-                              for (var i = 0; i < actionButtons.length; i++) ...[
-                                if (i > 0)
-                                  const SizedBox(width: FiraSpacing.xs),
-                                actionButtons[i],
-                              ],
+                              const Icon(Icons.schedule_rounded, size: 18),
+                              const SizedBox(width: FiraSpacing.sm),
+                              Flexible(
+                                child: Text(
+                                  l10n.iptvRefreshEpg,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ),
                             ],
                           ),
                         ),
+                        PopupMenuItem<String>(
+                          value: 'manage_playlists',
+                          child: Row(
+                            children: [
+                              const Icon(Icons.playlist_play_rounded, size: 18),
+                              const SizedBox(width: FiraSpacing.sm),
+                              Flexible(
+                                child: Text(
+                                  '$managePlaylistsLabel (${state.playlists.length})',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        if (!isAppStore)
+                          PopupMenuItem<String>(
+                            value: 'sync_community',
+                            enabled: !community.syncing,
+                            child: Row(
+                              children: [
+                                const Icon(Icons.public_rounded, size: 18),
+                                const SizedBox(width: FiraSpacing.sm),
+                                Flexible(
+                                  child: Text(
+                                    l10n.communitySourcesSyncNow,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
                       ],
+                    );
+
+                    return FiraPageHeader(
+                      title: l10n.iptvTitle,
+                      subtitle: headerSubtitle,
+                      actions: [manageBtn, importBtn, overflowBtn],
                     );
                   },
                 ),
                 const SizedBox(height: FiraSpacing.md),
 
-                // Playlists summary bar with delete action
-                SingleChildScrollView(
-                  scrollDirection: Axis.horizontal,
-                  child: Row(
-                    children: [
-                      for (var i = 0; i < state.playlists.length; i++) ...[
-                        if (i > 0) const SizedBox(width: FiraSpacing.xs),
-                        InputChip(
-                          visualDensity: VisualDensity.compact,
-                          avatar: const Icon(
-                            Icons.playlist_play_rounded,
-                            size: 16,
-                          ),
-                          label: Text(
-                            '${state.playlists[i].name} (${state.playlists[i].channels.length})',
-                          ),
-                          deleteButtonTooltipMessage: l10n.iptvDeletePlaylist,
-                          onDeleted: () => ref
-                              .read(iptvStateProvider.notifier)
-                              .deletePlaylist(state.playlists[i].id),
-                        ),
-                      ],
-                    ],
-                  ),
-                ),
-                const SizedBox(height: FiraSpacing.sm + 2),
-
-                // Search bar
+                // Row 2: Clean search bar with immediate clear button
                 TextField(
                   controller: _searchCtrl,
                   onChanged: _onSearchChanged,
@@ -616,7 +735,7 @@ class _IptvPageState extends ConsumerState<IptvPage> {
                 ),
                 const SizedBox(height: FiraSpacing.sm + 2),
 
-                // Group filter pills + Favorites filter chip
+                // Row 3: Single horizontal group strip (All | Favorites (N) | Groups...)
                 SingleChildScrollView(
                   key: const Key('iptv_group_filter_bar'),
                   scrollDirection: Axis.horizontal,
@@ -646,8 +765,8 @@ class _IptvPageState extends ConsumerState<IptvPage> {
                               : colors.onSurfaceVariant,
                         ),
                         label: Text(
-                          state.favoriteChannelIds.isNotEmpty
-                              ? '${l10n.iptvFavoritesOnly} (${state.favoriteChannelIds.length})'
+                          favGroupCount > 0
+                              ? '${l10n.iptvFavoritesOnly} ($favGroupCount)'
                               : l10n.iptvFavoritesOnly,
                         ),
                         selected: _favoritesOnly,
@@ -690,8 +809,12 @@ class _IptvPageState extends ConsumerState<IptvPage> {
             ),
             sliver: SliverGrid(
               delegate: SliverChildBuilderDelegate((context, idx) {
-                final ch = filtered[idx];
-                final isFav = state.favoriteChannelIds.contains(ch.id);
+                final grouped = filtered[idx];
+                final ch = grouped.primary;
+                final isFav = _isGroupFavorited(
+                  grouped,
+                  state.favoriteChannelIds,
+                );
                 final (nowProg, nextProg) = state.epg.nowAndNextForChannel(
                   ch,
                   now,
@@ -702,10 +825,30 @@ class _IptvPageState extends ConsumerState<IptvPage> {
                   nowProgram: nowProg,
                   nextProgram: nextProg,
                   now: now,
-                  onTap: () => unawaited(_launchChannel(ch, filtered)),
+                  lineCount: grouped.lineCount,
+                  onPickLine: grouped.hasMultipleLines
+                      ? () => unawaited(
+                          showIptvChannelLinesSheet(
+                            context: context,
+                            grouped: grouped,
+                            playlistNamesById: playlistNamesById,
+                            onSelectLineIndex: (lineIdx) => unawaited(
+                              _launchChannelGroup(
+                                grouped,
+                                filtered,
+                                playlistNamesById,
+                                initialLineIndex: lineIdx,
+                              ),
+                            ),
+                          ),
+                        )
+                      : null,
+                  onTap: () => unawaited(
+                    _launchChannelGroup(grouped, filtered, playlistNamesById),
+                  ),
                   onToggleFavorite: () => ref
                       .read(iptvStateProvider.notifier)
-                      .toggleFavorite(ch.id),
+                      .toggleFavoriteGroup(grouped),
                 );
               }, childCount: filtered.length),
               gridDelegate: SliverGridDelegateWithMaxCrossAxisExtent(

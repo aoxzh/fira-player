@@ -300,18 +300,26 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      // BUG-HOM-1: All top-right hero buttons stay strictly within [0, 360]
-      final urlRect = tester.getRect(
-        find.byKey(const Key('home_hero_open_url_btn')),
+      // BUG-HOM-1 + UI Spec 5.1: 2-button top-right glass capsule stays strictly within [0, 360]
+      final quickPlayRect = tester.getRect(
+        find.byKey(const Key('home_quick_play_btn')),
       );
-      final discRect = tester.getRect(
-        find.byKey(const Key('home_hero_open_disc_btn')),
+      final customizeRect = tester.getRect(
+        find.byKey(const Key('home_customize_shelves_btn')),
       );
-      expect(urlRect.left, greaterThanOrEqualTo(0));
-      expect(urlRect.right, lessThanOrEqualTo(360));
-      expect(discRect.left, greaterThanOrEqualTo(0));
-      expect(discRect.right, lessThanOrEqualTo(360));
+      expect(quickPlayRect.left, greaterThanOrEqualTo(0));
+      expect(quickPlayRect.right, lessThanOrEqualTo(360));
+      expect(customizeRect.left, greaterThanOrEqualTo(0));
+      expect(customizeRect.right, lessThanOrEqualTo(360));
       expect(tester.takeException(), isNull);
+
+      // Opening Quick Play menu exposes Open URL and Open Disc actions cleanly
+      await tester.tap(find.byKey(const Key('home_quick_play_btn')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('home_hero_open_url_btn')), findsOneWidget);
+      expect(find.byKey(const Key('home_hero_open_disc_btn')), findsOneWidget);
+      Navigator.of(tester.element(find.byKey(const Key('home_hero_open_url_btn')))).pop();
+      await tester.pumpAndSettle();
 
       // Tap second hero indicator pill to cross-fade to next featured item
       await tester.tap(find.byKey(const Key('hero_indicator_1')));
