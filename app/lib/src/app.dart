@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'bridge/fira_core_service.dart';
+import 'bridge/fira_official_plugins_provider.dart';
 import 'features/settings/auto_sync_controller.dart';
 import 'l10n/generated/app_localizations.dart';
 import 'layout/tv_focus.dart';
@@ -47,6 +48,9 @@ class _FiraAppState extends ConsumerState<FiraApp> with WidgetsBindingObserver {
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
       ref.read(autoSyncControllerProvider.notifier).onAppResumed();
+    } else if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.hidden) {
+      ref.read(nsfwVaultUnlockedProvider.notifier).lock();
     }
   }
 

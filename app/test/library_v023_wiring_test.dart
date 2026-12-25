@@ -814,9 +814,9 @@ void main() {
       expect(find.text('Community Sample v1.0.0'), findsOneWidget);
 
       // Install 1-click Internet Archive Public Domain example
-      await tester.tap(
-        find.byKey(const Key('plugins_install_pd_example_btn')),
-      );
+      final pdBtn = find.byKey(const Key('plugins_install_pd_example_btn'));
+      await tester.ensureVisible(pdBtn);
+      await tester.tap(pdBtn);
       await tester.pumpAndSettle();
       expect(core.calls, contains('builtinPublicDomainRuleJson'));
       expect(
@@ -825,6 +825,7 @@ void main() {
       );
 
       // Switch to App Store channel -> third-party plugins hidden
+      await tester.ensureVisible(find.text('App Store'));
       await tester.tap(find.text('App Store'));
       await tester.pumpAndSettle();
       expect(core.calls, contains('listPluginsForChannel:app_store'));

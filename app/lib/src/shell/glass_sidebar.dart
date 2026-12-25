@@ -19,12 +19,42 @@ class FiraNavDestination {
     required this.icon,
     required this.selectedIcon,
     required this.label,
+    this.itemKey,
   });
+
+  static const int homeIndex = 0;
+  static const int libraryIndex = 1;
+  static const int onlineAnimeIndex = 2;
+  static const int iptvIndex = 3;
+  static const int searchIndex = 4;
+  static const int sourcesIndex = 5;
+  static const int settingsIndex = 6;
+
+  /// Optional Official Online Anime (Kazumi) plugin destination.
+  factory FiraNavDestination.onlineAnime({required String label}) =>
+      FiraNavDestination(
+        index: onlineAnimeIndex,
+        icon: Icons.live_tv_outlined,
+        selectedIcon: Icons.live_tv_rounded,
+        label: label,
+        itemKey: const Key('nav_dest_online_anime'),
+      );
+
+  /// Optional Official IPTV Live TV plugin destination.
+  factory FiraNavDestination.iptv({required String label}) =>
+      FiraNavDestination(
+        index: iptvIndex,
+        icon: Icons.tv_outlined,
+        selectedIcon: Icons.tv_rounded,
+        label: label,
+        itemKey: const Key('nav_dest_iptv'),
+      );
 
   final int index;
   final IconData icon;
   final IconData selectedIcon;
   final String label;
+  final Key? itemKey;
 }
 
 /// Expanded+（>= 840dp）内嵌悬浮 Liquid Glass 侧边栏。
@@ -154,7 +184,7 @@ class FiraGlassSidebar extends StatelessWidget {
                       ),
                     const SizedBox(height: FiraSpacing.xs),
 
-                    // 5 项核心观影目的地（短窗口下自动可滚动不溢出）
+                    // 核心观影目的地（含已启用的官方扩展插件，短窗口下自动可滚动不溢出）
                     Expanded(
                       child: SingleChildScrollView(
                         padding: EdgeInsets.zero,
@@ -163,6 +193,7 @@ class FiraGlassSidebar extends StatelessWidget {
                           children: [
                             for (final d in primaryDestinations)
                               _GlassSidebarItem(
+                                key: d.itemKey,
                                 icon: d.icon,
                                 selectedIcon: d.selectedIcon,
                                 label: d.label,
@@ -341,6 +372,7 @@ class FiraMediumGlassRail extends StatelessWidget {
                       children: [
                         for (final d in primaryDestinations)
                           _MediumRailTile(
+                            key: d.itemKey,
                             icon: d.icon,
                             selectedIcon: d.selectedIcon,
                             label: d.label,
@@ -432,6 +464,7 @@ class FiraMediumGlassRail extends StatelessWidget {
 
 class _MediumRailTile extends StatelessWidget {
   const _MediumRailTile({
+    super.key,
     required this.icon,
     required this.selectedIcon,
     required this.label,
@@ -517,6 +550,7 @@ class _MediumRailTile extends StatelessWidget {
 
 class _GlassSidebarItem extends StatefulWidget {
   const _GlassSidebarItem({
+    super.key,
     required this.icon,
     required this.selectedIcon,
     required this.label,

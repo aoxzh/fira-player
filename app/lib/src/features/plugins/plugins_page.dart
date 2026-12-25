@@ -12,6 +12,7 @@ import '../../theme/theme.dart';
 import '../../widgets/fira_mascot.dart';
 import '../anime/kazumi_rules_sheet.dart';
 import '../settings/settings_card_primitives.dart';
+import 'official_plugins_hub_card.dart';
 
 class PluginsPage extends ConsumerStatefulWidget {
   const PluginsPage({super.key});
@@ -187,153 +188,158 @@ class _PluginsPageState extends ConsumerState<PluginsPage> {
                 ),
               ],
       ),
-      body: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(
-              FiraSpacing.lg,
-              FiraSpacing.md,
-              FiraSpacing.lg,
-              FiraSpacing.sm,
-            ),
-            child: SettingsCardSurface(
-              padding: const EdgeInsets.all(FiraSpacing.md),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    l10n.pluginsNote,
-                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                      color: colors.onSurfaceVariant,
-                      height: 1.4,
-                    ),
+      body: SingleChildScrollView(
+        padding: const EdgeInsets.fromLTRB(
+          FiraSpacing.lg,
+          FiraSpacing.md,
+          FiraSpacing.lg,
+          FiraSpacing.xl,
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+          OfficialPluginsHubCard(channel: _channel, busy: _busy),
+          const SizedBox(height: FiraSpacing.lg),
+          FiraSectionHeader(
+            title: zh ? '社区规则与第三方插件' : 'Community Rules & Extensions',
+          ),
+          const SizedBox(height: FiraSpacing.sm),
+          SettingsCardSurface(
+            padding: const EdgeInsets.all(FiraSpacing.md),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  l10n.pluginsNote,
+                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                    color: colors.onSurfaceVariant,
+                    height: 1.4,
                   ),
-                  const SizedBox(height: FiraSpacing.sm),
-                  Wrap(
-                    spacing: FiraSpacing.md,
-                    runSpacing: FiraSpacing.sm,
-                    crossAxisAlignment: WrapCrossAlignment.center,
-                    children: [
-                      SegmentedButton<String>(
-                        key: const Key('plugins_channel_selector'),
-                        segments: [
-                          ButtonSegment(
-                            value: 'open_source',
-                            label: Text(zh ? '开源渠道' : 'Open Source'),
-                          ),
-                          ButtonSegment(
-                            value: 'app_store',
-                            label: Text(zh ? '商店渠道' : 'App Store'),
-                          ),
-                        ],
-                        selected: {_channel},
-                        onSelectionChanged: (set) =>
-                            setState(() => _channel = set.first),
-                      ),
-                      if (_channel == 'open_source')
-                        FilledButton.tonalIcon(
-                          key: const Key('plugins_install_pd_example_btn'),
-                          onPressed: _busy ? null : _installPublicDomainExample,
-                          icon: const Icon(Icons.public_rounded, size: 18),
-                          label: Text(
-                            zh
-                                ? '一键安装 Internet Archive 公版电影示例'
-                                : 'Install Internet Archive Public Domain Example',
-                          ),
+                ),
+                const SizedBox(height: FiraSpacing.sm),
+                Wrap(
+                  spacing: FiraSpacing.md,
+                  runSpacing: FiraSpacing.sm,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    SegmentedButton<String>(
+                      key: const Key('plugins_channel_selector'),
+                      segments: [
+                        ButtonSegment(
+                          value: 'open_source',
+                          label: Text(zh ? '开源渠道' : 'Open Source'),
                         ),
-                    ],
-                  ),
-                  AnimatedSize(
-                    duration: disableAnim
-                        ? Duration.zero
-                        : FiraDurations.fast,
-                    curve: Curves.easeOutCubic,
-                    child: _channel == 'app_store'
-                        ? Padding(
-                            padding: const EdgeInsets.only(top: FiraSpacing.sm),
-                            child: Text(
-                              zh
-                                  ? '商店渠道策略：按 PRD 4.8 仅展示合规内置扩展，自动隐藏第三方解析源插件。'
-                                  : 'App Store channel policy (PRD 4.8): third-party scraping plugins are hidden.',
-                              style: Theme.of(context).textTheme.bodySmall
-                                  ?.copyWith(color: colors.onSurfaceVariant),
-                            ),
-                          )
-                        : const SizedBox.shrink(),
-                  ),
-                ],
-              ),
+                        ButtonSegment(
+                          value: 'app_store',
+                          label: Text(zh ? '商店渠道' : 'App Store'),
+                        ),
+                      ],
+                      selected: {_channel},
+                      onSelectionChanged: (set) =>
+                          setState(() => _channel = set.first),
+                    ),
+                    if (_channel == 'open_source')
+                      FilledButton.tonalIcon(
+                        key: const Key('plugins_install_pd_example_btn'),
+                        onPressed: _busy ? null : _installPublicDomainExample,
+                        icon: const Icon(Icons.public_rounded, size: 18),
+                        label: Text(
+                          zh
+                              ? '一键安装 Internet Archive 公版电影示例'
+                              : 'Install Internet Archive Public Domain Example',
+                        ),
+                      ),
+                  ],
+                ),
+                AnimatedSize(
+                  duration: disableAnim ? Duration.zero : FiraDurations.fast,
+                  curve: Curves.easeOutCubic,
+                  child: _channel == 'app_store'
+                      ? Padding(
+                          padding: const EdgeInsets.only(top: FiraSpacing.sm),
+                          child: Text(
+                            zh
+                                ? '商店渠道策略：按 PRD 4.8 仅展示合规内置扩展，自动隐藏第三方解析源与 18+ 插件。'
+                                : 'App Store channel policy (PRD 4.8): third-party scraping and 18+ plugins are hidden.',
+                            style: Theme.of(context).textTheme.bodySmall
+                                ?.copyWith(color: colors.onSurfaceVariant),
+                          ),
+                        )
+                      : const SizedBox.shrink(),
+                ),
+              ],
             ),
           ),
-          Expanded(
-            child: pluginsAsync.when(
-              loading: () => const Center(child: CircularProgressIndicator()),
-              error: (e, _) => FiraEmptyState(
-                pose: FiraMascotPose.shocked,
-                title: l10n.pluginsTitle,
-                body: '$e',
-                mascotSize: 112,
-              ),
-              data: (plugins) {
-                if (plugins.isEmpty) {
-                  return FiraEmptyState(
-                    pose: FiraMascotPose.thinking,
-                    title: l10n.pluginsEmpty,
-                    body: l10n.pluginsNote,
-                    mascotSize: 116,
-                    primaryAction: FilledButton.icon(
-                      onPressed: _busy ? null : _importRule,
-                      icon: const Icon(Icons.code_rounded),
-                      label: Text(l10n.pluginsImportRule),
-                    ),
-                    secondaryAction: OutlinedButton.icon(
-                      onPressed: _busy ? null : _installFromFolder,
-                      icon: const Icon(Icons.folder_open_rounded),
-                      label: Text(l10n.pluginsInstallFolder),
-                    ),
-                  );
-                }
-                return ListView.separated(
-                  padding: const EdgeInsets.all(FiraSpacing.lg),
-                  itemCount: plugins.length,
-                  separatorBuilder: (_, _) =>
-                      const SizedBox(height: FiraSpacing.sm),
-                  itemBuilder: (context, index) {
-                    final p = plugins[index];
-                    return _PluginItemCard(
-                      plugin: p,
+          const SizedBox(height: FiraSpacing.md),
+          pluginsAsync.when(
+            loading: () => const Padding(
+              padding: EdgeInsets.symmetric(vertical: FiraSpacing.xl),
+              child: Center(child: CircularProgressIndicator()),
+            ),
+            error: (e, _) => FiraEmptyState(
+              pose: FiraMascotPose.shocked,
+              title: l10n.pluginsTitle,
+              body: '$e',
+              mascotSize: 112,
+            ),
+            data: (plugins) {
+              if (plugins.isEmpty) {
+                return FiraEmptyState(
+                  pose: FiraMascotPose.thinking,
+                  title: l10n.pluginsEmpty,
+                  body: l10n.pluginsNote,
+                  mascotSize: 116,
+                  primaryAction: FilledButton.icon(
+                    onPressed: _busy ? null : _importRule,
+                    icon: const Icon(Icons.code_rounded),
+                    label: Text(l10n.pluginsImportRule),
+                  ),
+                  secondaryAction: OutlinedButton.icon(
+                    onPressed: _busy ? null : _installFromFolder,
+                    icon: const Icon(Icons.folder_open_rounded),
+                    label: Text(l10n.pluginsInstallFolder),
+                  ),
+                );
+              }
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  for (var i = 0; i < plugins.length; i++) ...[
+                    if (i > 0) const SizedBox(height: FiraSpacing.sm),
+                    _PluginItemCard(
+                      plugin: plugins[i],
                       l10n: l10n,
                       busy: _busy,
                       onToggle: (v) async {
                         try {
                           await ref
                               .read(firaCoreProvider)
-                              .pluginSetEnabled(p.id, v);
+                              .pluginSetEnabled(plugins[i].id, v);
                           _refresh();
                         } catch (e) {
                           _snack('$e');
                         }
                       },
-                      onTest: () => _testInvoke(p),
-                      onExport: () => _exportRuleCode(p),
+                      onTest: () => _testInvoke(plugins[i]),
+                      onExport: () => _exportRuleCode(plugins[i]),
                       onUninstall: () async {
                         try {
                           await ref
                               .read(firaCoreProvider)
-                              .pluginUninstall(p.id);
+                              .pluginUninstall(plugins[i].id);
                           _refresh();
                         } catch (e) {
                           _snack('$e');
                         }
                       },
-                    );
-                  },
-                );
-              },
-            ),
+                    ),
+                  ],
+                ],
+              );
+            },
           ),
-        ],
+          ],
+        ),
       ),
     );
   }
@@ -422,6 +428,7 @@ class _PluginItemCard extends StatelessWidget {
                 ),
               ),
               Switch(
+                key: Key('plugin_item_switch_${p.id}'),
                 value: p.enabled,
                 onChanged: busy ? null : onToggle,
               ),

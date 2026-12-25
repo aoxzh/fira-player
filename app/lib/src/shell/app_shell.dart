@@ -13,6 +13,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../bridge/app_diagnostic_log.dart';
 import '../bridge/fira_core_service.dart';
+import '../bridge/fira_official_plugins_provider.dart';
 import '../features/anime/online_anime_page.dart';
 import '../features/cast/connect_pairing_host.dart';
 import '../features/cast/connect_runtime.dart';
@@ -61,15 +62,24 @@ class FiraAppShell extends ConsumerStatefulWidget {
 }
 
 class _FiraAppShellState extends ConsumerState<FiraAppShell> {
-  static const List<int> _mobileBarIndices = [0, 1, 2, 3, 6];
-
-  int _index = 0;
-  int _lastMobileBarIndex = 0;
+  int _index = FiraNavDestination.homeIndex;
+  int _lastMobileBarIndex = FiraNavDestination.homeIndex;
   bool _compactRail = false;
-  final Set<int> _mountedTabs = <int>{0};
+  final Set<int> _mountedTabs = <int>{FiraNavDestination.homeIndex};
   final FiraScrollCollapseController _scrollCollapse =
       FiraScrollCollapseController();
   StreamSubscription<FiraDroppedPayload>? _dropSub;
+
+  List<int> _activeMobileBarIndices({
+    required bool onlineAnimeEnabled,
+    required bool iptvEnabled,
+  }) => <int>[
+    FiraNavDestination.homeIndex,
+    FiraNavDestination.libraryIndex,
+    if (onlineAnimeEnabled) FiraNavDestination.onlineAnimeIndex,
+    if (iptvEnabled) FiraNavDestination.iptvIndex,
+    FiraNavDestination.settingsIndex,
+  ];
 
   @override
   void initState() {
@@ -201,12 +211,22 @@ class _FiraAppShellState extends ConsumerState<FiraAppShell> {
   }
 
   void _goTo(int idx) {
+    final onlineAnimeEnabled = ref.read(officialOnlineAnimePluginProvider);
+    final iptvEnabled = ref.read(officialIptvPluginProvider);
+    final isDisabledPluginTab =
+        (idx == FiraNavDestination.onlineAnimeIndex && !onlineAnimeEnabled) ||
+        (idx == FiraNavDestination.iptvIndex && !iptvEnabled);
+    final targetIdx = isDisabledPluginTab ? FiraNavDestination.homeIndex : idx;
+    final mobileBarIndices = _activeMobileBarIndices(
+      onlineAnimeEnabled: onlineAnimeEnabled,
+      iptvEnabled: iptvEnabled,
+    );
     _scrollCollapse.expand();
     setState(() {
-      _index = idx;
-      _mountedTabs.add(idx);
-      if (_mobileBarIndices.contains(idx)) {
-        _lastMobileBarIndex = idx;
+      _index = targetIdx;
+      _mountedTabs.add(targetIdx);
+      if (mobileBarIndices.contains(targetIdx)) {
+        _lastMobileBarIndex = targetIdx;
       }
     });
   }
@@ -249,34 +269,57 @@ class _FiraAppShellState extends ConsumerState<FiraAppShell> {
     final l10n = AppLocalizations.of(context);
     final adaptive = FiraAdaptiveInfo.of(context);
     final widthClass = adaptive.widthClass;
+    final onlineAnimeEnabled = ref.watch(officialOnlineAnimePluginProvider);
+    final iptvEnabled = ref.watch(officialIptvPluginProvider);
+
+    ref.listen<bool>(officialOnlineAnimePluginProvider, (_, enabled) {
+      if (!enabled && _index == FiraNavDestination.onlineAnimeIndex) {
+        _goTo(FiraNavDestination.homeIndex);
+      }
+    });
+    ref.listen<bool>(officialIptvPluginProvider, (_, enabled) {
+      if (!enabled && _index == FiraNavDestination.iptvIndex) {
+        _goTo(FiraNavDestination.homeIndex);
+      }
+    });
+
+    final isCurrentTabDisabled =
+        (_index == FiraNavDestination.onlineAnimeIndex &&
+            !onlineAnimeEnabled) ||
+        (_index == FiraNavDestination.iptvIndex && !iptvEnabled);
+    if (isCurrentTabDisabled) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        final animeOn = ref.read(officialOnlineAnimePluginProvider);
+        final iptvOn = ref.read(officialIptvPluginProvider);
+        if ((_index == FiraNavDestination.onlineAnimeIndex && !animeOn) ||
+            (_index == FiraNavDestination.iptvIndex && !iptvOn)) {
+          _goTo(FiraNavDestination.homeIndex);
+        }
+      });
+    }
+    final activeIndex = isCurrentTabDisabled
+        ? FiraNavDestination.homeIndex
+        : _index;
 
     final primaryDestinations = [
       FiraNavDestination(
-        index: 0,
+        index: FiraNavDestination.homeIndex,
         icon: Icons.explore_outlined,
         selectedIcon: Icons.explore_rounded,
         label: l10n.navHome,
       ),
       FiraNavDestination(
-        index: 1,
+        index: FiraNavDestination.libraryIndex,
         icon: Icons.video_library_outlined,
         selectedIcon: Icons.video_library_rounded,
         label: l10n.navLibrary,
       ),
+      if (onlineAnimeEnabled)
+        FiraNavDestination.onlineAnime(label: l10n.navAnime),
+      if (iptvEnabled) FiraNavDestination.iptv(label: l10n.navIptv),
       FiraNavDestination(
-        index: 2,
-        icon: Icons.live_tv_outlined,
-        selectedIcon: Icons.live_tv_rounded,
-        label: l10n.navAnime,
-      ),
-      FiraNavDestination(
-        index: 3,
-        icon: Icons.tv_outlined,
-        selectedIcon: Icons.tv_rounded,
-        label: l10n.navIptv,
-      ),
-      FiraNavDestination(
-        index: 4,
+        index: FiraNavDestination.searchIndex,
         icon: Icons.search_rounded,
         selectedIcon: Icons.search_rounded,
         label: l10n.navSearch,
@@ -286,13 +329,13 @@ class _FiraAppShellState extends ConsumerState<FiraAppShell> {
     final allTvDestinations = [
       ...primaryDestinations,
       FiraNavDestination(
-        index: 5,
+        index: FiraNavDestination.sourcesIndex,
         icon: Icons.dns_outlined,
         selectedIcon: Icons.dns_rounded,
         label: l10n.navSources,
       ),
       FiraNavDestination(
-        index: 6,
+        index: FiraNavDestination.settingsIndex,
         icon: Icons.settings_outlined,
         selectedIcon: Icons.settings_rounded,
         label: l10n.navSettings,
@@ -303,36 +346,43 @@ class _FiraAppShellState extends ConsumerState<FiraAppShell> {
         !context.uiProfile.isTv && widthClass < WindowWidthClass.medium;
 
     final body = FiraDestinationStage(
-      index: _index,
+      index: activeIndex,
       horizontal: isCompactMobile,
       child: IndexedStack(
-        index: _index,
+        index: activeIndex,
         children: [
           RepaintBoundary(
             child: HomePage(
-              onOpenSources: () => _goTo(5),
-              onOpenAnime: () => _goTo(2),
-              onOpenIptv: () => _goTo(3),
+              onOpenSources: () => _goTo(FiraNavDestination.sourcesIndex),
+              onOpenAnime: onlineAnimeEnabled
+                  ? () => _goTo(FiraNavDestination.onlineAnimeIndex)
+                  : null,
+              onOpenIptv: iptvEnabled
+                  ? () => _goTo(FiraNavDestination.iptvIndex)
+                  : null,
             ),
           ),
-          _mountedTabs.contains(1)
+          _mountedTabs.contains(FiraNavDestination.libraryIndex)
               ? RepaintBoundary(
-                  child: LibraryPage(onOpenSources: () => _goTo(5)),
+                  child: LibraryPage(
+                    onOpenSources: () => _goTo(FiraNavDestination.sourcesIndex),
+                  ),
                 )
               : const SizedBox.shrink(),
-          _mountedTabs.contains(2)
+          (onlineAnimeEnabled &&
+                  _mountedTabs.contains(FiraNavDestination.onlineAnimeIndex))
               ? const RepaintBoundary(child: OnlineAnimePage())
               : const SizedBox.shrink(),
-          _mountedTabs.contains(3)
+          (iptvEnabled && _mountedTabs.contains(FiraNavDestination.iptvIndex))
               ? const RepaintBoundary(child: IptvPage())
               : const SizedBox.shrink(),
-          _mountedTabs.contains(4)
+          _mountedTabs.contains(FiraNavDestination.searchIndex)
               ? const RepaintBoundary(child: SearchPage())
               : const SizedBox.shrink(),
-          _mountedTabs.contains(5)
+          _mountedTabs.contains(FiraNavDestination.sourcesIndex)
               ? const RepaintBoundary(child: SourcesPage())
               : const SizedBox.shrink(),
-          _mountedTabs.contains(6)
+          _mountedTabs.contains(FiraNavDestination.settingsIndex)
               ? const RepaintBoundary(child: SettingsPage())
               : const SizedBox.shrink(),
         ],
@@ -340,10 +390,13 @@ class _FiraAppShellState extends ConsumerState<FiraAppShell> {
     );
 
     if (context.uiProfile.isTv) {
+      final tvSelectedPos = allTvDestinations
+          .indexWhere((d) => d.index == activeIndex)
+          .clamp(0, allTvDestinations.length - 1);
       return Scaffold(
         body: TvNavRail(
-          selectedIndex: _index,
-          onDestinationSelected: _goTo,
+          selectedIndex: tvSelectedPos,
+          onDestinationSelected: (pos) => _goTo(allTvDestinations[pos].index),
           header: const FiraBrandMark(size: 38),
           destinations: [
             for (final d in allTvDestinations)
@@ -365,7 +418,7 @@ class _FiraAppShellState extends ConsumerState<FiraAppShell> {
             FiraGlassSidebar(
               appTitle: l10n.appTitle,
               primaryDestinations: primaryDestinations,
-              selectedIndex: _index,
+              selectedIndex: activeIndex,
               compact: _compactRail,
               onToggleCompact: () =>
                   setState(() => _compactRail = !_compactRail),
@@ -390,7 +443,7 @@ class _FiraAppShellState extends ConsumerState<FiraAppShell> {
           children: [
             FiraMediumGlassRail(
               primaryDestinations: primaryDestinations,
-              selectedIndex: _index,
+              selectedIndex: activeIndex,
               onSelectDestination: _goTo,
               onOpenUrl: () => unawaited(showOpenUrlPlaybackDialog(context)),
               onOpenDownloads: () => _openRoute(const DownloadsPage()),
@@ -407,11 +460,16 @@ class _FiraAppShellState extends ConsumerState<FiraAppShell> {
     }
 
     // Compact mobile (<600dp): edge-to-edge body + floating Liquid Glass capsule bar + detached Search orb
-    final mobileBarPos = _mobileBarIndices.indexOf(_index);
+    final mobileBarIndices = _activeMobileBarIndices(
+      onlineAnimeEnabled: onlineAnimeEnabled,
+      iptvEnabled: iptvEnabled,
+    );
+    final mobileBarPos = mobileBarIndices.indexOf(activeIndex);
     final isMobileBarTab = mobileBarPos >= 0;
+    final lastMobileBarPos = mobileBarIndices.indexOf(_lastMobileBarIndex);
     final mobileSelected = isMobileBarTab
         ? mobileBarPos
-        : _mobileBarIndices.indexOf(_lastMobileBarIndex).clamp(0, 4);
+        : (lastMobileBarPos >= 0 ? lastMobileBarPos : 0);
     final mobileDestinations = [
       FiraFloatingNavDestination(
         icon: Icons.explore_outlined,
@@ -423,16 +481,18 @@ class _FiraAppShellState extends ConsumerState<FiraAppShell> {
         selectedIcon: Icons.video_library_rounded,
         label: l10n.navLibrary,
       ),
-      FiraFloatingNavDestination(
-        icon: Icons.live_tv_outlined,
-        selectedIcon: Icons.live_tv_rounded,
-        label: l10n.navAnime,
-      ),
-      FiraFloatingNavDestination(
-        icon: Icons.tv_outlined,
-        selectedIcon: Icons.tv_rounded,
-        label: l10n.navIptv,
-      ),
+      if (onlineAnimeEnabled)
+        FiraFloatingNavDestination(
+          icon: Icons.live_tv_outlined,
+          selectedIcon: Icons.live_tv_rounded,
+          label: l10n.navAnime,
+        ),
+      if (iptvEnabled)
+        FiraFloatingNavDestination(
+          icon: Icons.tv_outlined,
+          selectedIcon: Icons.tv_rounded,
+          label: l10n.navIptv,
+        ),
       FiraFloatingNavDestination(
         icon: Icons.settings_outlined,
         selectedIcon: Icons.settings_rounded,
@@ -450,11 +510,17 @@ class _FiraAppShellState extends ConsumerState<FiraAppShell> {
             children: [
               if (!isMobileBarTab)
                 FiraMobileSubDestBar(
-                  activeIndex: _index,
-                  title: _index == 4 ? l10n.navSearch : l10n.navSources,
+                  activeIndex: activeIndex,
+                  title: activeIndex == FiraNavDestination.searchIndex
+                      ? l10n.navSearch
+                      : l10n.navSources,
                   sourcesLabel: l10n.navSources,
-                  onBack: () => _goTo(_lastMobileBarIndex),
-                  onOpenSources: () => _goTo(5),
+                  onBack: () => _goTo(
+                    mobileBarIndices.contains(_lastMobileBarIndex)
+                        ? _lastMobileBarIndex
+                        : FiraNavDestination.homeIndex,
+                  ),
+                  onOpenSources: () => _goTo(FiraNavDestination.sourcesIndex),
                 ),
               Expanded(child: body),
             ],
@@ -467,10 +533,10 @@ class _FiraAppShellState extends ConsumerState<FiraAppShell> {
           destinations: mobileDestinations,
           selectedIndex: mobileSelected,
           isBarDestinationActive: isMobileBarTab,
-          onDestinationSelected: (i) => _goTo(_mobileBarIndices[i]),
-          onOpenSearch: () => _goTo(4),
+          onDestinationSelected: (i) => _goTo(mobileBarIndices[i]),
+          onOpenSearch: () => _goTo(FiraNavDestination.searchIndex),
           searchLabel: l10n.navSearch,
-          isSearchActive: _index == 4,
+          isSearchActive: activeIndex == FiraNavDestination.searchIndex,
           collapsed: _scrollCollapse.isCollapsed,
         ),
       ),

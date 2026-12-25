@@ -349,7 +349,11 @@ void main() {
       expect(find.text('Broken Manifest Plugin v0.0.1'), findsOneWidget);
       expect(find.text('Invalid JSON manifest at line 3'), findsOneWidget);
 
-      await tester.tap(find.byType(Switch));
+      final brokenSwitch = find.byKey(
+        const Key('plugin_item_switch_broken.plugin'),
+      );
+      await tester.ensureVisible(brokenSwitch);
+      await tester.tap(brokenSwitch);
       await tester.pumpAndSettle();
 
       // Exception caught cleanly and surfaced via SnackBar instead of crashing.

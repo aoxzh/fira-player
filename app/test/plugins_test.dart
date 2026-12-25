@@ -89,6 +89,7 @@ void main() {
     expect(find.text('RULE'), findsOneWidget);
     expect(find.text('Verified'), findsOneWidget);
 
+    await tester.ensureVisible(find.text('Test'));
     await tester.tap(find.text('Test'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Run'));

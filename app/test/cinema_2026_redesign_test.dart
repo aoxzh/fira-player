@@ -85,11 +85,12 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      // Primary 5 cinema items visible
+      // Pure Local & NAS Cinema default: Home, Library, Search, Settings visible;
+      // optional Official Plugins (Online Anime & Live TV) hidden until enabled.
       expect(find.text('Home'), findsOneWidget);
       expect(find.text('Library'), findsOneWidget);
-      expect(find.text('Anime'), findsOneWidget);
-      expect(find.text('Live TV'), findsOneWidget);
+      expect(find.text('Anime'), findsNothing);
+      expect(find.text('Live TV'), findsNothing);
       expect(find.text('Search'), findsOneWidget);
       expect(find.text('Settings'), findsOneWidget);
 

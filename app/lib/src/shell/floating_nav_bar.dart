@@ -49,6 +49,9 @@ class FiraFloatingNavBar extends StatelessWidget {
   Widget build(BuildContext context) {
     final colors = context.firaColors;
     final dur = FiraMotion.resolveDuration(context, FiraDurations.normal);
+    final safeSelectedIndex = destinations.isEmpty
+        ? 0
+        : selectedIndex.clamp(0, destinations.length - 1);
     final barHeight = collapsed
         ? FiraSizes.floatingNavCollapsedHeight
         : FiraSizes.floatingNavHeight;
@@ -140,7 +143,7 @@ class FiraFloatingNavBar extends StatelessWidget {
                               ? NavigationDestinationLabelBehavior.alwaysHide
                               : NavigationDestinationLabelBehavior.alwaysShow,
                           animationDuration: dur,
-                          selectedIndex: selectedIndex,
+                          selectedIndex: safeSelectedIndex,
                           onDestinationSelected: onDestinationSelected,
                           destinations: [
                             for (final d in destinations)
