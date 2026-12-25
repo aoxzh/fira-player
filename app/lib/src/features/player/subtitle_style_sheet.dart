@@ -82,8 +82,8 @@ extension SubtitleAssOverrideModeX on SubtitleAssOverrideMode {
 class SubtitleStyleConfig {
   const SubtitleStyleConfig({
     this.fontFamily = '',
-    this.fontSize = 48.0,
-    this.subScale = 1.0,
+    this.fontSize = defaultFontSize,
+    this.subScale = defaultSubScale,
     this.bold = false,
     this.colorPreset = SubtitleColorPreset.white,
     this.outlineWidth = 2.5,
@@ -92,6 +92,20 @@ class SubtitleStyleConfig {
     this.verticalPos = 95,
     this.assOverride = SubtitleAssOverrideMode.no,
   });
+
+  /// Calibrated libmpv 720p virtual base font size (prevents oversized screen-filling subtitles).
+  static const double defaultFontSize = 38.0;
+  static const double minFontSize = 20.0;
+  static const double maxFontSize = 64.0;
+
+  /// Safe libmpv `sub-scale` bounds (prevents runaway magnification).
+  static const double defaultSubScale = 1.0;
+  static const double minSubScale = 0.5;
+  static const double maxSubScale = 1.8;
+
+  /// Ceiling on `sub-font-size * sub-scale` so font size and scale never compound
+  /// into giant text that occupies the entire viewport.
+  static const double maxEffectiveFontSize = 68.0;
 
   static const List<String> fontFamilyPresets = [
     '',
@@ -105,10 +119,10 @@ class SubtitleStyleConfig {
   /// Optional subtitle font family (`''` uses system/mpv default).
   final String fontFamily;
 
-  /// Font size (`24`–`72`).
+  /// Font size (`20`–`64`, calibrated in libmpv's 720p virtual coordinate space).
   final double fontSize;
 
-  /// Live libmpv subtitle scale multiplier (`0.5`–`2.0`, mapped to `sub-scale`).
+  /// Live libmpv subtitle scale multiplier (`0.5`–`1.8`, mapped to `sub-scale`).
   final double subScale;
   final bool bold;
   final SubtitleColorPreset colorPreset;
@@ -128,6 +142,39 @@ class SubtitleStyleConfig {
   /// ASS/SSA style override policy (`sub-ass-override`: `no` / `scale` / `force`).
   final SubtitleAssOverrideMode assOverride;
 
+  static double _sanitizeDouble(
+    Object? raw,
+    double fallback,
+    double min,
+    double max,
+  ) {
+    if (raw is! num) return fallback;
+    final value = raw.toDouble();
+    if (!value.isFinite) return fallback;
+    return value.clamp(min, max).toDouble();
+  }
+
+  static int _sanitizeInt(Object? raw, int fallback, int min, int max) {
+    if (raw is! num) return fallback;
+    final value = raw.toDouble();
+    if (!value.isFinite) return fallback;
+    return value.round().clamp(min, max);
+  }
+
+  /// Returns a sanitized copy with every numeric field clamped to safe visible bounds.
+  SubtitleStyleConfig sanitized() => SubtitleStyleConfig(
+    fontFamily: fontFamily.trim(),
+    fontSize: _sanitizeDouble(fontSize, defaultFontSize, minFontSize, maxFontSize),
+    subScale: _sanitizeDouble(subScale, defaultSubScale, minSubScale, maxSubScale),
+    bold: bold,
+    colorPreset: colorPreset,
+    outlineWidth: _sanitizeDouble(outlineWidth, 2.5, 0.0, 5.0),
+    shadowOffset: _sanitizeDouble(shadowOffset, 0.0, 0.0, 5.0),
+    bgOpacity: _sanitizeDouble(bgOpacity, 0.0, 0.0, 0.8),
+    verticalPos: verticalPos.clamp(75, 100),
+    assOverride: assOverride,
+  );
+
   SubtitleStyleConfig copyWith({
     String? fontFamily,
     double? fontSize,
@@ -140,39 +187,89 @@ class SubtitleStyleConfig {
     int? verticalPos,
     SubtitleAssOverrideMode? assOverride,
   }) => SubtitleStyleConfig(
-    fontFamily: fontFamily ?? this.fontFamily,
-    fontSize: (fontSize ?? this.fontSize).clamp(24.0, 72.0),
-    subScale: (subScale ?? this.subScale).clamp(0.5, 2.0),
+    fontFamily: (fontFamily ?? this.fontFamily).trim(),
+    fontSize: _sanitizeDouble(
+      fontSize ?? this.fontSize,
+      defaultFontSize,
+      minFontSize,
+      maxFontSize,
+    ),
+    subScale: _sanitizeDouble(
+      subScale ?? this.subScale,
+      defaultSubScale,
+      minSubScale,
+      maxSubScale,
+    ),
     bold: bold ?? this.bold,
     colorPreset: colorPreset ?? this.colorPreset,
-    outlineWidth: (outlineWidth ?? this.outlineWidth).clamp(0.0, 5.0),
-    shadowOffset: (shadowOffset ?? this.shadowOffset).clamp(0.0, 5.0),
-    bgOpacity: (bgOpacity ?? this.bgOpacity).clamp(0.0, 0.8),
+    outlineWidth: _sanitizeDouble(outlineWidth ?? this.outlineWidth, 2.5, 0.0, 5.0),
+    shadowOffset: _sanitizeDouble(shadowOffset ?? this.shadowOffset, 0.0, 0.0, 5.0),
+    bgOpacity: _sanitizeDouble(bgOpacity ?? this.bgOpacity, 0.0, 0.0, 0.8),
     verticalPos: (verticalPos ?? this.verticalPos).clamp(75, 100),
     assOverride: assOverride ?? this.assOverride,
   );
 
   /// Maps configuration to exact libmpv property key/values.
-  /// Omits `sub-font` when [fontFamily] is empty so platform fallbacks (e.g. Android) stay intact.
-  Map<String, String> toMpvProperties() => {
-    if (fontFamily.trim().isNotEmpty) 'sub-font': fontFamily.trim(),
-    'sub-font-size': fontSize.round().clamp(24, 72).toString(),
-    'sub-scale': subScale.clamp(0.5, 2.0).toStringAsFixed(2),
-    'sub-bold': bold ? 'yes' : 'no',
-    'sub-color': formatMpvColor(colorPreset.color),
-    'sub-border-size': outlineWidth.clamp(0.0, 5.0).toStringAsFixed(1),
-    'sub-shadow-offset': shadowOffset.clamp(0.0, 5.0).toStringAsFixed(1),
-    'sub-back-color': formatMpvColor(
-      FiraPalette.oledBackground,
-      opacityOverride: bgOpacity.clamp(0.0, 0.8),
-    ),
-    'sub-pos': verticalPos.clamp(75, 100).toString(),
-    'sub-ass-override': assOverride.mpvValue,
-  };
+  ///
+  /// - Omits `sub-font` when [fontFamily] is empty so platform fallbacks stay intact.
+  /// - Decouples `sub-font-size` and `sub-scale` via [maxEffectiveFontSize] so combined
+  ///   scaling NEVER blows up plain-text subtitles to fill the screen.
+  /// - Sets `sub-scale-by-window=yes`, `sub-ass-scale-with-window=no`, `sub-scale-signs=no`,
+  ///   `sub-use-margins=yes`, and (optionally) `sub-visibility=yes`.
+  Map<String, String> toMpvProperties({bool includeVisibility = true}) {
+    final safeFontSize = _sanitizeDouble(
+      fontSize,
+      defaultFontSize,
+      minFontSize,
+      maxFontSize,
+    );
+    final safeScale = _sanitizeDouble(
+      subScale,
+      defaultSubScale,
+      minSubScale,
+      maxSubScale,
+    );
+    final effectiveSize = (safeFontSize * safeScale).clamp(
+      16.0,
+      maxEffectiveFontSize,
+    );
+    final calibratedFontSize = (effectiveSize / safeScale).round().clamp(
+      16,
+      maxFontSize.round(),
+    );
+    final safeOutline = _sanitizeDouble(outlineWidth, 2.5, 0.0, 5.0);
+    final safeShadow = _sanitizeDouble(shadowOffset, 0.0, 0.0, 5.0);
+    final safeBg = _sanitizeDouble(bgOpacity, 0.0, 0.0, 0.8);
+    final safePos = verticalPos.clamp(75, 100);
+
+    return {
+      if (fontFamily.trim().isNotEmpty) 'sub-font': fontFamily.trim(),
+      'sub-font-size': calibratedFontSize.toString(),
+      'sub-scale': safeScale.toStringAsFixed(2),
+      'sub-scale-by-window': 'yes',
+      'sub-ass-scale-with-window': 'no',
+      'sub-scale-signs': 'no',
+      'sub-use-margins': 'yes',
+      'sub-bold': bold ? 'yes' : 'no',
+      'sub-color': formatMpvColor(colorPreset.color),
+      'sub-border-size': safeOutline.toStringAsFixed(1),
+      'sub-shadow-offset': safeShadow.toStringAsFixed(1),
+      'sub-back-color': formatMpvColor(
+        FiraPalette.oledBackground,
+        opacityOverride: safeBg,
+      ),
+      'sub-pos': safePos.toString(),
+      'sub-ass-override': assOverride.mpvValue,
+      if (includeVisibility) 'sub-visibility': 'yes',
+    };
+  }
 
   /// Applies this configuration live to libmpv via [MpvProControls].
-  Future<void> applyToPlayer(Player player) =>
-      MpvProControls.applySubtitleProperties(player, toMpvProperties());
+  Future<void> applyToPlayer(Player player, {bool ensureVisible = true}) =>
+      MpvProControls.applySubtitleProperties(
+        player,
+        toMpvProperties(includeVisibility: ensureVisible),
+      );
 
   Map<String, dynamic> toJson() => {
     'fontFamily': fontFamily,
@@ -202,32 +299,24 @@ class SubtitleStyleConfig {
       fontFamily: (json['fontFamily'] is String)
           ? (json['fontFamily'] as String).trim()
           : '',
-      fontSize: ((json['fontSize'] as num?)?.toDouble() ?? 48.0).clamp(
-        24.0,
-        72.0,
+      fontSize: _sanitizeDouble(
+        json['fontSize'],
+        defaultFontSize,
+        minFontSize,
+        maxFontSize,
       ),
-      subScale: ((json['subScale'] as num?)?.toDouble() ?? 1.0).clamp(
-        0.5,
-        2.0,
+      subScale: _sanitizeDouble(
+        json['subScale'],
+        defaultSubScale,
+        minSubScale,
+        maxSubScale,
       ),
       bold: json['bold'] == true,
       colorPreset: preset,
-      outlineWidth: ((json['outlineWidth'] as num?)?.toDouble() ?? 2.5).clamp(
-        0.0,
-        5.0,
-      ),
-      shadowOffset: ((json['shadowOffset'] as num?)?.toDouble() ?? 0.0).clamp(
-        0.0,
-        5.0,
-      ),
-      bgOpacity: ((json['bgOpacity'] as num?)?.toDouble() ?? 0.0).clamp(
-        0.0,
-        0.8,
-      ),
-      verticalPos: ((json['verticalPos'] as num?)?.toInt() ?? 95).clamp(
-        75,
-        100,
-      ),
+      outlineWidth: _sanitizeDouble(json['outlineWidth'], 2.5, 0.0, 5.0),
+      shadowOffset: _sanitizeDouble(json['shadowOffset'], 0.0, 0.0, 5.0),
+      bgOpacity: _sanitizeDouble(json['bgOpacity'], 0.0, 0.0, 0.8),
+      verticalPos: _sanitizeInt(json['verticalPos'], 95, 75, 100),
       assOverride: assMode,
     );
   }
@@ -502,10 +591,13 @@ class SubtitleStyleSheet extends StatelessWidget {
             _SliderControlRow(
               label: l10n.subtitleFontSize,
               valueText: '${config.fontSize.round()}',
-              value: config.fontSize,
-              min: 24,
-              max: 72,
-              divisions: 48,
+              value: config.fontSize.clamp(
+                SubtitleStyleConfig.minFontSize,
+                SubtitleStyleConfig.maxFontSize,
+              ),
+              min: SubtitleStyleConfig.minFontSize,
+              max: SubtitleStyleConfig.maxFontSize,
+              divisions: 44,
               onChanged: (v) => onChanged(config.copyWith(fontSize: v)),
             ),
 

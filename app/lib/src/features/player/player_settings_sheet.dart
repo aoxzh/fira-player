@@ -15,6 +15,7 @@ import '../../widgets/fira_adaptive_sheet.dart';
 import 'anime4k_shaders.dart';
 import 'player_cinema_drawers.dart';
 import 'player_engine.dart';
+import 'subtitle_style_sheet.dart';
 
 /// 判断当前引擎配置是否处于最高硬件画质预设（HW Auto + Cinema + HDR BT.2446a + Bright + >=256MiB + Deband + AFR）。
 bool isMaxQualityEnginePreset(PlayerEngineSettings s) =>
@@ -869,6 +870,7 @@ Future<void> showPlayerEngineSettingsModal(
       child: Consumer(
       builder: (ctx, sheetRef, _) {
         final settings = sheetRef.watch(playerEngineSettingsProvider);
+        final subStyle = sheetRef.watch(subtitleStyleConfigProvider);
         return StatefulBuilder(
           builder: (ctx, setSheetState) => PlayerSettingsSheet(
             settings: settings,
@@ -885,7 +887,13 @@ Future<void> showPlayerEngineSettingsModal(
                     .read(playerEngineSettingsProvider.notifier)
                     .update(next),
               );
-              unawaited(MpvEngineConfigurator.applySettings(player, next));
+              unawaited(
+                MpvEngineConfigurator.applySettings(
+                  player,
+                  next,
+                  subtitleStyle: subStyle,
+                ),
+              );
               onEngineApplied();
             },
             onVideoFitChanged: (fit) {

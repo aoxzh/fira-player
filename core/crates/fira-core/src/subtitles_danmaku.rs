@@ -538,8 +538,15 @@ impl FiraCore {
         } else {
             subtitle.format.trim()
         };
-        // 将 GB18030/GBK/UTF-16LE/BE 等非 UTF-8 字幕统一转码为干净 UTF-8 落盘，防止播放器乱码
-        let normalized_utf8 = decode_subtitle_bytes(&subtitle.content);
+        // 将 GB18030/GBK/UTF-16LE/BE 等非 UTF-8 字幕统一转码为干净 UTF-8 落盘，防止播放器乱码；
+        // 对缺失 PlayResY 的畸形 ASS/SSA 补充合理分辨率，避免 libass 按 288p 默认画布放大占满整屏。
+        let decoded_utf8 = decode_subtitle_bytes(&subtitle.content);
+        let normalized_utf8 = if ext.eq_ignore_ascii_case("ass") || ext.eq_ignore_ascii_case("ssa")
+        {
+            sanitize_ass_missing_play_res(&decoded_utf8)
+        } else {
+            decoded_utf8
+        };
         let normalized_bytes = normalized_utf8.as_bytes();
 
         if let Ok(detail) = self.library.get_media_detail(item_id).await {
@@ -559,17 +566,16 @@ impl FiraCore {
                             }
                         }
                     } else if source.config.kind.is_filesystem() {
+                        // 可写远端 VFS（SMB/WebDAV 等）：尽力写回侧车的同时，仍继续落盘到本地缓存，
+                        // 确保返回给播放器的 `saved_path` 始终是 libmpv 可直接挂载的本机绝对路径。
                         if let (Ok(vfs), Some(vpath)) = (
                             self.vfs_for_source(&source.config),
                             VfsPath::parse(&sidecar_rel),
                         ) {
-                            if vfs.capabilities().writable
-                                && vfs
+                            if vfs.capabilities().writable {
+                                let _ = vfs
                                     .write_atomic(&vpath, Bytes::copy_from_slice(normalized_bytes))
-                                    .await
-                                    .is_ok()
-                            {
-                                return Ok(sidecar_rel);
+                                    .await;
                             }
                         }
                     }
@@ -577,7 +583,7 @@ impl FiraCore {
             }
         }
 
-        // 只读远端源或媒体服务器：安全回落到本机应用字幕缓存目录
+        // 本机应用字幕缓存目录（同时服务只读源、媒体服务器与可写远端 VFS 的即时挂载）
         let sub_dir = self.data_dir.join("subtitles");
         std::fs::create_dir_all(&sub_dir)?;
         let file_name = if lang_suffix.is_empty() {
@@ -1448,6 +1454,68 @@ fn sanitize_lang_suffix(lang: &str) -> String {
     } else {
         cleaned
     }
+}
+
+/// 为缺失 `PlayResY` 却使用大字号（>=24）的 ASS/SSA 字幕注入合理画布分辨率，
+/// 防止 `libass` 回落到 384×288 默认画布导致字幕占满整屏。
+fn sanitize_ass_missing_play_res(content: &str) -> String {
+    let mut script_info_line_idx = None;
+    let mut has_play_res_x = false;
+    let mut has_play_res_y = false;
+    let mut max_font_size: f32 = 0.0;
+
+    let lines: Vec<&str> = content.split('\n').collect();
+    for (idx, raw_line) in lines.iter().enumerate() {
+        let trimmed = raw_line
+            .trim_end_matches('\r')
+            .trim_start_matches('\u{FEFF}')
+            .trim();
+        if script_info_line_idx.is_none() && trimmed.eq_ignore_ascii_case("[Script Info]") {
+            script_info_line_idx = Some(idx);
+        }
+        if let Some((key, val)) = trimmed.split_once(':') {
+            let k = key.trim();
+            let v = val.trim();
+            if k.eq_ignore_ascii_case("PlayResY") && v.parse::<u32>().unwrap_or(0) > 0 {
+                has_play_res_y = true;
+            } else if k.eq_ignore_ascii_case("PlayResX") && v.parse::<u32>().unwrap_or(0) > 0 {
+                has_play_res_x = true;
+            } else if k.eq_ignore_ascii_case("Style") {
+                if let Some(size_str) = v.split(',').nth(2) {
+                    if let Ok(sz) = size_str.trim().parse::<f32>() {
+                        if sz > max_font_size {
+                            max_font_size = sz;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    let Some(header_idx) = script_info_line_idx else {
+        return content.to_string();
+    };
+    if has_play_res_y || max_font_size < 24.0 {
+        return content.to_string();
+    }
+
+    let (res_x, res_y) = if max_font_size >= 44.0 {
+        (1920, 1080)
+    } else {
+        (1280, 720)
+    };
+    let cr = if content.contains("\r\n") { "\r" } else { "" };
+    let mut out = Vec::with_capacity(lines.len() + 2);
+    for (idx, line) in lines.iter().enumerate() {
+        out.push((*line).to_string());
+        if idx == header_idx {
+            if !has_play_res_x {
+                out.push(format!("PlayResX: {res_x}{cr}"));
+            }
+            out.push(format!("PlayResY: {res_y}{cr}"));
+        }
+    }
+    out.join("\n")
 }
 
 #[cfg(test)]
@@ -2664,5 +2732,18 @@ mod tests {
         assert!(target_fallback.uri.contains("1080p"));
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn sanitize_ass_missing_play_res_guards_oversized_default_canvas() {
+        let missing =
+            "[Script Info]\nTitle: Broken\n[V4+ Styles]\nStyle: Default,Arial,54,&H00FFFFFF\n";
+        let fixed = sanitize_ass_missing_play_res(missing);
+        assert!(fixed.contains("PlayResX: 1920"));
+        assert!(fixed.contains("PlayResY: 1080"));
+
+        let already_valid =
+            "[Script Info]\nPlayResX: 1280\nPlayResY: 720\n[V4+ Styles]\nStyle: Default,Arial,48,&H00FFFFFF\n";
+        assert_eq!(sanitize_ass_missing_play_res(already_valid), already_valid);
     }
 }

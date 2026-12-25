@@ -330,9 +330,12 @@ Future<void> showPlayerSubtitleTracksModal(
                           Text(zh ? '字幕字号' : 'Size'),
                           Expanded(
                             child: Slider(
-                              value: style.fontSize.clamp(24.0, 72.0),
-                              min: 24,
-                              max: 72,
+                              value: style.fontSize.clamp(
+                                SubtitleStyleConfig.minFontSize,
+                                SubtitleStyleConfig.maxFontSize,
+                              ),
+                              min: SubtitleStyleConfig.minFontSize,
+                              max: SubtitleStyleConfig.maxFontSize,
                               onChanged: (v) {
                                 style = style.copyWith(fontSize: v);
                                 setModalState(() {});

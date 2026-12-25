@@ -13,6 +13,7 @@ import 'package:path_provider/path_provider.dart';
 
 import 'player_engine.dart';
 import 'player_pro_controls.dart';
+import 'subtitle_style_sheet.dart';
 
 /// 底层 libmpv 引擎桥接工具（安全封装 `NativePlayer.setProperty` / `getProperty` / `command`）。
 class MpvEngineConfigurator {
@@ -98,10 +99,12 @@ class MpvEngineConfigurator {
   }
 
   /// 将整套 4K/HDR/硬解/缓冲参数下发至运行中的 `Player`（对不支持的属性自动容错忽略）。
+  /// 若传入 [subtitleStyle]，则在引擎属性后立即重放用户字幕样式，避免 `sub-font-size`/`sub-ass-override` 被覆盖。
   static Future<void> applySettings(
     Player player,
     PlayerEngineSettings settings, {
     String? appLocale,
+    SubtitleStyleConfig? subtitleStyle,
   }) async {
     final platform = player.platform;
     if (platform is! NativePlayer) return;
@@ -121,6 +124,9 @@ class MpvEngineConfigurator {
       try {
         await platform.setProperty(entry.key, entry.value);
       } catch (_) {}
+    }
+    if (subtitleStyle != null) {
+      await subtitleStyle.applyToPlayer(player, ensureVisible: false);
     }
   }
 

@@ -487,7 +487,13 @@ Future<void> showPlayerUnifiedDrawer(
                       .read(playerEngineSettingsProvider.notifier)
                       .update(next),
                 );
-                unawaited(MpvEngineConfigurator.applySettings(player, next));
+                unawaited(
+                  MpvEngineConfigurator.applySettings(
+                    player,
+                    next,
+                    subtitleStyle: subStyle,
+                  ),
+                );
                 unawaited(
                   MpvEngineConfigurator.applyAudioOutput(
                     player,

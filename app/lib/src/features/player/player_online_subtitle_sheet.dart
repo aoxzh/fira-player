@@ -6,21 +6,28 @@ import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:media_kit/media_kit.dart';
-import 'package:path_provider/path_provider.dart';
 
 import '../../bridge/fira_core_service.dart';
 import '../../bridge/fira_player_bridge_ext.dart';
 import '../../l10n/generated/app_localizations.dart';
 import '../../theme/theme.dart';
 import '../../widgets/fira_adaptive_sheet.dart';
+import 'player_subtitle_lifecycle.dart';
 
-/// 弹出在线字幕检索与下载面板，下载成功后立即回传 [SubtitleTrack] 挂载到当前播放器。
+/// 弹出在线字幕检索与下载面板，下载成功后立即挂载到当前播放器。
 Future<void> showPlayerOnlineSubtitleSheet(
   BuildContext context, {
   required FiraCoreService core,
   required int itemId,
   required String initialTitle,
   required ValueChanged<SubtitleTrack> onSubtitleReady,
+  Future<void> Function(
+    SubtitleTrack track,
+    String? savedPath,
+    FiraOnlineSubtitleResult source,
+    FiraOnlineSubtitleDownload download,
+  )?
+  onSubtitleMount,
   bool autoSearch = true,
 }) {
   return showFiraAdaptiveSheet<void>(
@@ -34,6 +41,12 @@ Future<void> showPlayerOnlineSubtitleSheet(
         itemId: itemId,
         initialTitle: initialTitle,
         autoSearch: autoSearch,
+        onSubtitleMount: onSubtitleMount == null
+            ? null
+            : (track, savedPath, source, download) async {
+                await onSubtitleMount(track, savedPath, source, download);
+                if (ctx.mounted) Navigator.of(ctx).pop();
+              },
         onSubtitleReady: (track, savedPath) {
           onSubtitleReady(track);
           if (ctx.mounted) Navigator.of(ctx).pop();
@@ -43,64 +56,76 @@ Future<void> showPlayerOnlineSubtitleSheet(
   );
 }
 
-/// 将已下载的在线字幕解析为可直接交给 `media_kit` 挂载的 [SubtitleTrack]。
+/// 将已下载的在线字幕解析并持久化为可直接交给 `media_kit` / `libmpv` 挂载的 [SubtitleTrack]。
+///
+/// 校验本地文件存在且非空、清理 Windows 路径与缺失 `PlayResY` 的畸形 ASS 头，
+/// 并在 `savedPath` 不可本地读取（如远端 VFS 或 `itemId <= 0`）时落盘到持久化字幕目录。
 Future<SubtitleTrack> materializeOnlineSubtitleTrack(
   FiraOnlineSubtitleDownload download, {
   String? language,
+  int? itemId,
   Directory? cacheDirOverride,
 }) async {
+  final ext = download.format.trim().isEmpty
+      ? 'srt'
+      : download.format
+          .trim()
+          .toLowerCase()
+          .replaceAll(RegExp(r'[^a-z0-9]'), '');
+  final safeExt = ext.isEmpty ? 'srt' : ext;
+  final displayTitle = download.fileName.trim().isNotEmpty
+      ? download.fileName.trim()
+      : 'online.$safeExt';
+
   final saved = download.savedPath?.trim();
-  if (saved != null && saved.isNotEmpty) {
-    final file = File(saved);
-    if (file.existsSync()) {
+  if (saved != null && saved.isNotEmpty && !isRemoteSubtitleUri(saved)) {
+    final normalizedSaved = normalizeSubtitleLocalPath(saved);
+    final file = File(normalizedSaved);
+    if (file.existsSync() && file.lengthSync() > 0) {
+      sanitizeLocalAssFileIfNeeded(file);
       return SubtitleTrack.uri(
-        file.path,
-        title: download.fileName,
+        file.absolute.path,
+        title: displayTitle,
         language: language,
       );
     }
   }
 
-  final ext = download.format.trim().isEmpty
-      ? 'srt'
-      : download.format.trim().toLowerCase().replaceAll(RegExp(r'[^a-z0-9]'), '');
-  final safeExt = ext.isEmpty ? 'srt' : ext;
-  try {
-    Directory baseDir;
-    if (cacheDirOverride != null) {
-      baseDir = cacheDirOverride;
-    } else {
-      try {
-        baseDir = await getTemporaryDirectory().timeout(
-          const Duration(milliseconds: 500),
-        );
-      } catch (_) {
-        baseDir = Directory.systemTemp;
-      }
-    }
-    final dir = Directory(
-      '${baseDir.path}${Platform.pathSeparator}fira_online_subs',
-    );
-    if (!dir.existsSync()) {
-      dir.createSync(recursive: true);
-    }
-    final safeId = download.fileId.replaceAll(RegExp(r'[^a-zA-Z0-9_-]'), '_');
-    final outFile = File(
-      '${dir.path}${Platform.pathSeparator}sub_${safeId}_${download.fileName.hashCode.abs().toRadixString(16)}.$safeExt',
-    );
-    outFile.writeAsStringSync(download.contentUtf8, flush: true);
-    return SubtitleTrack.uri(
+  final rawContent = download.contentUtf8;
+  if (rawContent.trim().isEmpty) {
+    throw StateError('Downloaded subtitle content is empty');
+  }
+  final finalContent = (safeExt == 'ass' || safeExt == 'ssa')
+      ? sanitizeAssSubtitleContent(rawContent)
+      : rawContent;
+
+  final dir = await DownloadedSubtitleStore.resolvePersistentSubtitlesDir(
+    baseDirOverride: cacheDirOverride,
+  );
+  final safeId = download.fileId.replaceAll(RegExp(r'[^a-zA-Z0-9_-]'), '_');
+  final cappedId = safeId.length > 40 ? safeId.substring(0, 40) : safeId;
+  final hashHex = displayTitle.hashCode.abs().toRadixString(16);
+  final langTag = (language ?? '')
+      .trim()
+      .toLowerCase()
+      .replaceAll(RegExp(r'[^a-z0-9_-]'), '');
+  final itemPrefix = (itemId != null && itemId > 0) ? 'item_${itemId}_' : 'sub_';
+  final langSuffix = langTag.isEmpty ? '' : '.$langTag';
+  final outFile = File(
+    '${dir.path}${Platform.pathSeparator}$itemPrefix${cappedId}_$hashHex$langSuffix.$safeExt',
+  );
+  outFile.writeAsStringSync(finalContent, flush: true);
+  if (!outFile.existsSync() || outFile.lengthSync() <= 0) {
+    throw FileSystemException(
+      'Failed to persist downloaded subtitle file',
       outFile.path,
-      title: download.fileName,
-      language: language,
-    );
-  } catch (_) {
-    return SubtitleTrack.data(
-      download.contentUtf8,
-      title: download.fileName,
-      language: language,
     );
   }
+  return SubtitleTrack.uri(
+    outFile.absolute.path,
+    title: displayTitle,
+    language: language,
+  );
 }
 
 class PlayerOnlineSubtitleSheet extends StatefulWidget {
@@ -110,6 +135,7 @@ class PlayerOnlineSubtitleSheet extends StatefulWidget {
     required this.itemId,
     required this.initialTitle,
     required this.onSubtitleReady,
+    this.onSubtitleMount,
     this.autoSearch = true,
   });
 
@@ -117,6 +143,13 @@ class PlayerOnlineSubtitleSheet extends StatefulWidget {
   final int itemId;
   final String initialTitle;
   final void Function(SubtitleTrack track, String? savedPath) onSubtitleReady;
+  final Future<void> Function(
+    SubtitleTrack track,
+    String? savedPath,
+    FiraOnlineSubtitleResult source,
+    FiraOnlineSubtitleDownload download,
+  )?
+  onSubtitleMount;
   final bool autoSearch;
 
   @override
@@ -235,16 +268,23 @@ class _PlayerOnlineSubtitleSheetState extends State<PlayerOnlineSubtitleSheet> {
       final track = await materializeOnlineSubtitleTrack(
         dl,
         language: item.language,
+        itemId: widget.itemId > 0 ? widget.itemId : null,
       );
       if (!mounted) return;
+      final resolvedPath = track.uri ? track.id : dl.savedPath;
+      if (widget.onSubtitleMount != null) {
+        await widget.onSubtitleMount!(track, resolvedPath, item, dl);
+      } else {
+        widget.onSubtitleReady(track, resolvedPath);
+      }
+      if (!mounted) return;
       setState(() => _downloadingFileId = null);
-      widget.onSubtitleReady(track, dl.savedPath);
     } catch (e) {
       if (!mounted) return;
       setState(() {
         _downloadingFileId = null;
         _isError = true;
-        _statusMessage = '$e';
+        _statusMessage = '$e'.replaceFirst(RegExp(r'^Exception:\s*'), '');
       });
     }
   }

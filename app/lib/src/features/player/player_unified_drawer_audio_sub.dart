@@ -446,10 +446,13 @@ class SubtitlesDrawerTab extends StatelessWidget {
         ),
         Slider(
           key: const Key('drawer_sub_scale_slider'),
-          value: subtitleStyle.subScale.clamp(0.5, 2.0),
-          min: 0.5,
-          max: 2.0,
-          divisions: 30,
+          value: subtitleStyle.subScale.clamp(
+            SubtitleStyleConfig.minSubScale,
+            SubtitleStyleConfig.maxSubScale,
+          ),
+          min: SubtitleStyleConfig.minSubScale,
+          max: SubtitleStyleConfig.maxSubScale,
+          divisions: 26,
           onChanged: (v) => onSubtitleStyleChanged(
             subtitleStyle.copyWith(subScale: (v * 20).round() / 20.0),
           ),

@@ -577,8 +577,15 @@ class PlayerEngineSettings {
       // 6. 高清 HiDPI 字幕渲染（libass）、自动轨选、Android 系统字体回退与高色深截图
       'embeddedfonts': 'yes',
       'sub-ass': enableLibass ? 'yes' : 'no',
+      'sub-visibility': 'yes',
+      'secondary-sub-visibility': 'yes',
       'blend-subtitles': 'no',
+      'sub-font-size': '38',
+      'sub-scale': '1.00',
       'sub-scale-by-window': 'yes',
+      'sub-ass-scale-with-window': 'no',
+      'sub-scale-signs': 'no',
+      'sub-use-margins': 'yes',
       'sub-fix-timing': 'yes',
       if (isAndroid && enableLibass) ...{
         'sub-fonts-dir': '/system/fonts',

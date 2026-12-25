@@ -11,6 +11,7 @@ import 'package:media_kit_video/media_kit_video.dart';
 
 import '../../bridge/app_diagnostic_log.dart';
 import '../../bridge/fira_core_service.dart';
+import '../../bridge/fira_player_bridge_ext.dart';
 import '../../l10n/generated/app_localizations.dart';
 import '../../layout/adaptive_layout.dart';
 import '../../platform/android_pip.dart';
@@ -33,6 +34,7 @@ import 'player_online_subtitle_sheet.dart';
 import 'player_pro_controls.dart';
 import 'player_session_helpers.dart';
 import 'player_settings_sheet.dart';
+import 'player_subtitle_lifecycle.dart';
 import 'player_tabletop_deck.dart';
 import 'player_track_selection.dart';
 import 'player_unified_drawer.dart';
@@ -174,6 +176,8 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage> {
   List<FiraPlayerChapter> _chapters = const [];
   List<FiraSkipSegment> _skipSegments = const [];
   List<FiraIntroSegment> _persistedIntros = const [];
+  List<FiraExternalSubtitle> _downloadedSubs = const [];
+  List<FiraExternalSubtitle> _sidecarSubs = const [];
   SeriesSkipPreference _seriesSkipPref = const SeriesSkipPreference();
   FiraDragGestureMode _dragMode = FiraDragGestureMode.none;
   Duration _seekOrigin = Duration.zero;
@@ -315,8 +319,7 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage> {
     }));
     onUi(_player.stream.tracks, (v) {
       _tracks = v;
-      if (!_trackPrefApplied &&
-          (v.video.isNotEmpty || v.audio.isNotEmpty || v.subtitle.isNotEmpty)) {
+      if (!_trackPrefApplied && hasRealMediaTracks(v)) {
         _trackPrefApplied = true;
         unawaited(_restoreTrackPreferences(v));
       }
@@ -330,6 +333,12 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage> {
         _startupBadgeShown = true;
         unawaited(Future<void>.delayed(const Duration(milliseconds: 650), _refreshStartupFormatBadges));
         unawaited(Future<void>.delayed(const Duration(milliseconds: 500), _maybeApplyAutoFrameRate));
+        unawaited(Future<void>.delayed(const Duration(milliseconds: 1200), () {
+          if (mounted && !_teardown.isDisposed && !_trackPrefApplied) {
+            _trackPrefApplied = true;
+            unawaited(_restoreTrackPreferences(_tracks));
+          }
+        }));
       }
     });
     onUi(_player.stream.height, (v) {
@@ -396,6 +405,14 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage> {
     final isOptical = widget.opticalDisc != null ||
         widget.target.uri.toLowerCase().startsWith('bd://') ||
         widget.target.uri.toLowerCase().startsWith('dvd://');
+    final discoveredSubs = await DownloadedSubtitleStore.discoverAllForTarget(
+      core: _core,
+      target: widget.target,
+    );
+    if (mounted && !_teardown.isDisposed) {
+      _downloadedSubs = discoveredSubs.downloaded;
+      _sidecarSubs = discoveredSubs.sidecarsAndTarget;
+    }
     await openPlayerMediaTarget(
       player: _player,
       target: widget.target,
@@ -410,6 +427,7 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage> {
       subtitleStyle: subtitleStyle,
       startFromBeginning: widget.startFromBeginning,
       appLocale: appLocale,
+      deferExternalSubtitleMount: true,
     );
     if (mounted && !_teardown.isDisposed) {
       unawaited(PlayerGesturePrefs.applyToPlayer(_player, gesturePrefs));
@@ -471,46 +489,6 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage> {
         _skipSegments = _computeSkipSegments();
       });
     } catch (_) {}
-  }
-
-  Future<void> _restoreTrackPreferences(Tracks tracks) async {
-    if (_teardown.isDisposed) return;
-    final appLocale = mounted
-        ? Localizations.maybeLocaleOf(context)?.toLanguageTag()
-        : null;
-    final memKey = resolveTrackMemoryKey(
-      target: widget.target,
-      queue: widget.queue,
-    );
-    final delays = await restorePlayerTrackPref(
-      core: _core,
-      player: _player,
-      itemUid: widget.target.itemUid,
-      seriesOrItemKey: memKey,
-      tracks: tracks,
-      initialAudioIndex: widget.initialAudioIndex,
-      initialSubtitleIndex: widget.initialSubtitleIndex,
-      engineSettings: ref.read(playerEngineSettingsProvider),
-      appLocale: appLocale,
-    );
-    if (delays != null && mounted && !_teardown.isDisposed && (delays.$1 != 0 || delays.$2 != 0)) {
-      setState(() { _audioDelaySec = delays.$1; _subDelaySec = delays.$2; });
-    }
-  }
-
-  void _saveTrackPreferences() {
-    if (_teardown.isDisposed) return;
-    persistPlayerTrackPref(
-      core: _core,
-      itemUid: widget.target.itemUid,
-      seriesOrItemKey: resolveTrackMemoryKey(
-        target: widget.target,
-        queue: widget.queue,
-      ),
-      activeTrack: _activeTrack,
-      audioDelaySec: _audioDelaySec,
-      subDelaySec: _subDelaySec,
-    );
   }
 
   Future<void> _loadChaptersDelayed() async {

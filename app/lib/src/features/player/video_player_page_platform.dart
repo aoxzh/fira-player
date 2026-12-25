@@ -308,6 +308,11 @@ extension _VideoPlayerPlatformWiring on _VideoPlayerPageState {
           controller: _controller,
           controls: NoVideoControls,
           fit: _videoFit.boxFit,
+          // Single authoritative subtitle renderer: native libmpv/libass.
+          // Prevents conflicting/oversized Flutter SubtitleView overlay.
+          subtitleViewConfiguration: const SubtitleViewConfiguration(
+            visible: false,
+          ),
         ),
       ),
     ),
@@ -444,9 +449,7 @@ extension _VideoPlayerPlatformWiring on _VideoPlayerPageState {
           unawaited(_player.setAudioTrack(t));
         },
         onSelectSubtitleTrack: (t) {
-          _update(() => _activeTrack = _activeTrack.copyWith(subtitle: t));
-          _saveTrackPreferences();
-          unawaited(_player.setSubtitleTrack(t));
+          unawaited(_selectSubtitleTrack(t));
         },
         onSeekChapter: (pos) {
           unawaited(_player.seek(pos));
@@ -534,6 +537,161 @@ extension _VideoPlayerPlatformWiring on _VideoPlayerPageState {
     ));
   }
 
+  List<FiraExternalSubtitle> get _mergedExternalSubtitles {
+    final seen = <String>{};
+    final out = <FiraExternalSubtitle>[];
+    for (final s in [
+      ..._downloadedSubs,
+      ..._sidecarSubs,
+      ...widget.target.externalSubtitles,
+    ]) {
+      final k = s.uri.trim().toLowerCase();
+      if (k.isNotEmpty && seen.add(k)) out.add(s);
+    }
+    return out;
+  }
+
+  Future<void> _restoreTrackPreferences(Tracks tracks) async {
+    if (_teardown.isDisposed) return;
+    final appLocale = mounted
+        ? Localizations.maybeLocaleOf(context)?.toLanguageTag()
+        : null;
+    final memKey = resolveTrackMemoryKey(
+      target: widget.target,
+      queue: widget.queue,
+    );
+    final subtitleStyle =
+        await ref.read(subtitleStyleConfigProvider.notifier).ensureLoaded();
+    if (_downloadedSubs.isEmpty && _sidecarSubs.isEmpty) {
+      final discovered = await DownloadedSubtitleStore.discoverAllForTarget(
+        core: _core,
+        target: widget.target,
+      );
+      _downloadedSubs = discovered.downloaded;
+      _sidecarSubs = discovered.sidecarsAndTarget;
+    }
+    final delays = await restorePlayerTrackPref(
+      core: _core,
+      player: _player,
+      itemUid: widget.target.itemUid,
+      seriesOrItemKey: memKey,
+      tracks: tracks,
+      initialAudioIndex: widget.initialAudioIndex,
+      initialSubtitleIndex: widget.initialSubtitleIndex,
+      engineSettings: ref.read(playerEngineSettingsProvider),
+      appLocale: appLocale,
+      downloadedSubtitles: _downloadedSubs,
+      sidecarsAndTargetSubtitles: _sidecarSubs,
+      subtitleStyle: subtitleStyle,
+      onSubtitleApplied: (applied) {
+        if (mounted && !_teardown.isDisposed) {
+          _update(() => _activeTrack = _activeTrack.copyWith(subtitle: applied));
+        }
+      },
+    );
+    if (delays != null && mounted && !_teardown.isDisposed && (delays.$1 != 0 || delays.$2 != 0)) {
+      _update(() {
+        _audioDelaySec = delays.$1;
+        _subDelaySec = delays.$2;
+      });
+    }
+  }
+
+  void _saveTrackPreferences() {
+    if (_teardown.isDisposed) return;
+    persistPlayerTrackPref(
+      core: _core,
+      itemUid: widget.target.itemUid,
+      seriesOrItemKey: resolveTrackMemoryKey(
+        target: widget.target,
+        queue: widget.queue,
+      ),
+      activeTrack: _activeTrack,
+      audioDelaySec: _audioDelaySec,
+      subDelaySec: _subDelaySec,
+    );
+  }
+
+  Future<void> _selectSubtitleTrack(
+    SubtitleTrack track, {
+    bool persistPref = true,
+  }) async {
+    if (_teardown.isDisposed) return;
+    try {
+      final mountedTrack = await mountSubtitleTrackOnPlayer(
+        player: _player,
+        track: track,
+        subtitleStyle: ref.read(subtitleStyleConfigProvider),
+      );
+      if (!mounted || _teardown.isDisposed) return;
+      _update(() => _activeTrack = _activeTrack.copyWith(subtitle: mountedTrack));
+      if (persistPref) _saveTrackPreferences();
+    } catch (e) {
+      unawaited(AppDiagnosticLog.instance.error('Subtitle', 'Failed to mount subtitle', e));
+      if (mounted) {
+        ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+          SnackBar(content: Text('$e')),
+        );
+      }
+    }
+  }
+
+  Future<void> _mountDownloadedOnlineSubtitle(
+    SubtitleTrack track,
+    String? savedPath,
+    FiraOnlineSubtitleResult source,
+    FiraOnlineSubtitleDownload download,
+  ) async {
+    final style = ref.read(subtitleStyleConfigProvider);
+    final mountedTrack = await mountSubtitleTrackOnPlayer(
+      player: _player,
+      track: track,
+      subtitleStyle: style,
+    );
+    final resolvedPath = mountedTrack.uri ? mountedTrack.id : (savedPath ?? '');
+    if (resolvedPath.isNotEmpty) {
+      final rec = FiraDownloadedSubtitleRecord(
+        path: resolvedPath,
+        title: mountedTrack.title ?? download.fileName,
+        language: mountedTrack.language ?? source.language,
+        format: download.format,
+        provider: download.provider,
+        downloadedAtMs: DateTime.now().millisecondsSinceEpoch,
+      );
+      await DownloadedSubtitleStore.recordDownloaded(
+        _core,
+        itemId: widget.target.itemId,
+        itemUid: widget.target.itemUid,
+        record: rec,
+      );
+      final extSub = rec.toExternalSubtitle();
+      _downloadedSubs = [
+        extSub,
+        for (final existing in _downloadedSubs)
+          if (existing.uri.toLowerCase() != extSub.uri.toLowerCase()) existing,
+      ];
+    }
+    if (!mounted || _teardown.isDisposed) return;
+    _update(() => _activeTrack = _activeTrack.copyWith(subtitle: mountedTrack));
+    _saveTrackPreferences();
+    final l10n = AppLocalizations.of(context);
+    _showTransient(FiraTransientFeedback(
+      icon: Icons.subtitles_rounded,
+      label: l10n.playerOnlineSubtitleLoaded,
+      subtitle: mountedTrack.title,
+      accentColor: FiraPalette.darkCinemaCyan,
+    ));
+    ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+      SnackBar(
+        content: Text(
+          mountedTrack.title != null && mountedTrack.title!.isNotEmpty
+              ? '${l10n.playerOnlineSubtitleLoaded}: ${mountedTrack.title}'
+              : l10n.playerOnlineSubtitleLoaded,
+        ),
+      ),
+    );
+  }
+
   void _cycleSubtitleTrack() {
     final list = <SubtitleTrack>[
       ..._tracks.subtitle.where((t) => t.id != 'auto' && t.id != 'no'),
@@ -542,12 +700,13 @@ extension _VideoPlayerPlatformWiring on _VideoPlayerPageState {
     if (list.isEmpty) return;
     final curIdx = list.indexWhere((t) => t.id == _activeTrack.subtitle.id);
     final next = list[(curIdx + 1) % list.length];
-    unawaited(_player.setSubtitleTrack(next));
-    _activeTrack = _activeTrack.copyWith(subtitle: next);
-    _saveTrackPreferences();
+    unawaited(_selectSubtitleTrack(next));
+    final l10n = AppLocalizations.of(context);
     _showTransient(FiraTransientFeedback(
       icon: Icons.subtitles_rounded,
-      label: next.id == 'no' ? 'Sub Off' : (next.title ?? next.language ?? 'Sub #${next.id}'),
+      label: next.id == 'no'
+          ? l10n.playerSubtitlesOff
+          : (next.title ?? next.language ?? 'Sub #${next.id}'),
       accentColor: FiraPalette.darkFlameGold,
     ));
   }

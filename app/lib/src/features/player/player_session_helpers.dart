@@ -18,6 +18,7 @@ import 'player_cinema_drawers.dart';
 import 'player_danmaku_sheet.dart';
 import 'player_engine.dart';
 import 'player_features.dart';
+import 'player_subtitle_lifecycle.dart';
 import 'player_track_selection.dart';
 import 'series_skip_preferences.dart';
 import 'subtitle_style_sheet.dart';
@@ -127,6 +128,7 @@ Future<void> openPlayerMediaTarget({
   SubtitleStyleConfig? subtitleStyle,
   bool startFromBeginning = false,
   String? appLocale,
+  bool deferExternalSubtitleMount = false,
 }) async {
   bool aborted() => (isDisposed?.call() ?? false) || !isMounted();
   if (aborted()) return;
@@ -135,6 +137,7 @@ Future<void> openPlayerMediaTarget({
       player,
       engineSettings,
       appLocale: appLocale,
+      subtitleStyle: subtitleStyle,
     );
   } catch (_) {}
   if (subtitleStyle != null) {
@@ -194,7 +197,12 @@ Future<void> openPlayerMediaTarget({
     }
     return;
   }
-  if (target.externalSubtitles.isNotEmpty) {
+  if (subtitleStyle != null) {
+    try {
+      await subtitleStyle.applyToPlayer(player);
+    } catch (_) {}
+  }
+  if (!deferExternalSubtitleMount && target.externalSubtitles.isNotEmpty) {
     final preferred = selectPreferredExternalSubtitle(
       target.externalSubtitles,
       engineSettings,
@@ -202,19 +210,23 @@ Future<void> openPlayerMediaTarget({
     );
     if (preferred != null) {
       try {
-        await player.setSubtitleTrack(
-          SubtitleTrack.uri(
+        await mountSubtitleTrackOnPlayer(
+          player: player,
+          track: SubtitleTrack.uri(
             preferred.uri,
             title: preferred.title,
             language: preferred.language,
           ),
+          subtitleStyle: subtitleStyle,
         );
       } catch (_) {}
     }
   }
 }
 
-/// 恢复单影片/单剧集音轨、字幕轨与音画同步偏移偏好（支持详情页预选轨道 > 单片/单剧记忆 GAP-05 > 语言自动选轨规则）。
+/// 恢复单影片/单剧集音轨、字幕轨与音画同步偏移偏好（支持详情页预选轨道 > 在线已下载字幕自动挂载 >
+/// 本地侧车/外部字幕 > 单片/单剧记忆 GAP-05 > 语言自动选轨规则），并统一经 [mountSubtitleTrackOnPlayer]
+/// 确保 `sub-visibility` 与 [SubtitleStyleConfig] 实时生效。
 Future<(double audioDelay, double subDelay)?> restorePlayerTrackPref({
   required FiraCoreService core,
   required Player player,
@@ -225,6 +237,11 @@ Future<(double audioDelay, double subDelay)?> restorePlayerTrackPref({
   int? initialSubtitleIndex,
   PlayerEngineSettings? engineSettings,
   String? appLocale,
+  List<FiraExternalSubtitle> downloadedSubtitles = const [],
+  List<FiraExternalSubtitle> sidecarsAndTargetSubtitles = const [],
+  SubtitleStyleConfig? subtitleStyle,
+  ValueChanged<SubtitleTrack>? onSubtitleApplied,
+  Future<void> Function(String key, String value)? propertySetterOverride,
 }) async {
   final legacyPref = await FiraMediaTrackPreference.load(core, itemUid);
   final seriesMem = await PlayerTrackMemory.load(
@@ -295,53 +312,100 @@ Future<(double audioDelay, double subDelay)?> restorePlayerTrackPref({
     }
   }
 
-  // 2. Subtitle track: preselected > per-item pref > per-series memory (GAP-05) > auto language rule
-  if (preselected.subtitle != null) {
+  Future<void> applySub(SubtitleTrack sub) async {
     try {
-      await player.setSubtitleTrack(preselected.subtitle!);
+      final mounted = await mountSubtitleTrackOnPlayer(
+        player: player,
+        track: sub,
+        subtitleStyle: subtitleStyle,
+        propertySetterOverride: propertySetterOverride,
+      );
+      onSubtitleApplied?.call(mounted);
     } catch (_) {}
-  } else if (legacyPref?.subtitleId != null) {
-    if (legacyPref!.subtitleId == 'no') {
-      try {
-        await player.setSubtitleTrack(SubtitleTrack.no());
-      } catch (_) {}
-    } else {
-      final hit =
-          tracks.subtitle
-              .where((t) => t.id == legacyPref.subtitleId)
-              .firstOrNull ??
-          tracks.subtitle
-              .where(
-                (t) =>
-                    legacyPref.subtitleLang != null &&
-                    t.language == legacyPref.subtitleLang,
-              )
-              .firstOrNull;
-      if (hit != null) {
-        try {
-          await player.setSubtitleTrack(hit);
-        } catch (_) {}
-      }
-    }
-  } else if (seriesMem != null && seriesMem.hasSubtitlePref) {
-    final hit = matchRememberedSubtitleTrack(tracks.subtitle, seriesMem);
-    if (hit != null) {
-      try {
-        await player.setSubtitleTrack(hit);
-      } catch (_) {}
-    }
-  } else if (engineSettings != null) {
-    final autoSub = selectAutoSubtitleTrack(
-      tracks.subtitle,
-      engineSettings,
-      activeAudio: chosenAudio,
+  }
+
+  // 2. Subtitle track:
+  //    a) Explicit preselected track from Detail Page (including -1 = Off)
+  //    b) Auto-mount cached/downloaded online subtitle or local sidecar (respecting explicit Off)
+  //    c) Per-item pref > per-series memory (GAP-05) > auto language rule
+  var subtitleHandled = false;
+  if (preselected.subtitle != null) {
+    await applySub(preselected.subtitle!);
+    subtitleHandled = true;
+  }
+
+  if (!subtitleHandled &&
+      (downloadedSubtitles.isNotEmpty || sidecarsAndTargetSubtitles.isNotEmpty)) {
+    final candidate = selectAutoMountSubtitleCandidate(
+      downloadedSubtitles: downloadedSubtitles,
+      sidecarsAndTargetSubtitles: sidecarsAndTargetSubtitles,
+      engineSettings: engineSettings ?? const PlayerEngineSettings(),
+      initialSubtitleIndex: initialSubtitleIndex,
+      legacyPref: legacyPref,
+      seriesMemory: seriesMem,
       appLocale: appLocale,
     );
-    if (autoSub != null) {
-      try {
-        await player.setSubtitleTrack(autoSub);
-      } catch (_) {}
+    if (candidate != null) {
+      await applySub(candidate);
+      subtitleHandled = true;
     }
+  }
+
+  if (!subtitleHandled) {
+    if (legacyPref?.subtitleId != null) {
+      if (legacyPref!.subtitleId == 'no') {
+        await applySub(SubtitleTrack.no());
+        subtitleHandled = true;
+      } else {
+        final hit =
+            tracks.subtitle
+                .where((t) => t.id == legacyPref.subtitleId)
+                .firstOrNull ??
+            tracks.subtitle
+                .where(
+                  (t) =>
+                      legacyPref.subtitleLang != null &&
+                      t.language == legacyPref.subtitleLang,
+                )
+                .firstOrNull;
+        if (hit != null) {
+          await applySub(hit);
+          subtitleHandled = true;
+        }
+      }
+    } else if (seriesMem != null && seriesMem.hasSubtitlePref) {
+      final hit = matchRememberedSubtitleTrack(tracks.subtitle, seriesMem);
+      if (hit != null) {
+        await applySub(hit);
+        subtitleHandled = true;
+      }
+    } else if (engineSettings != null) {
+      final autoSub = selectAutoSubtitleTrack(
+        tracks.subtitle,
+        engineSettings,
+        activeAudio: chosenAudio,
+        appLocale: appLocale,
+      );
+      if (autoSub != null) {
+        await applySub(autoSub);
+        subtitleHandled = true;
+      }
+    }
+  }
+
+  // Always re-apply subtitle style after track restoration so mpv's active subtitle
+  // renderer picks up the user's calibrated font size/scale/color/position immediately.
+  if (!subtitleHandled && subtitleStyle != null) {
+    try {
+      if (propertySetterOverride != null) {
+        for (final e
+            in subtitleStyle.toMpvProperties(includeVisibility: true).entries) {
+          await propertySetterOverride(e.key, e.value);
+        }
+      } else {
+        await subtitleStyle.applyToPlayer(player, ensureVisible: true);
+      }
+    } catch (_) {}
   }
 
   if (legacyPref == null && seriesMem == null) return null;
@@ -645,8 +709,9 @@ Future<FiraTransientFeedback?> runAiBilingualSubtitleAction({
       focusPosition: focusPosition,
     );
     if (outcome == null) return null;
-    await player.setSubtitleTrack(
-      SubtitleTrack.uri(
+    await mountSubtitleTrackOnPlayer(
+      player: player,
+      track: SubtitleTrack.uri(
         outcome.outputPath,
         title: zh ? 'AI 双语字幕' : 'AI Bilingual',
       ),

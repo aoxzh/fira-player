@@ -280,9 +280,7 @@ extension _VideoPlayerSheets on _VideoPlayerPageState {
     final options = <SubtitleTrack>[...realTracks, SubtitleTrack.no()];
     final currentIdx = options.indexWhere((t) => t.id == _activeTrack.subtitle.id);
     final next = options[(currentIdx + 1) % options.length];
-    _activeTrack = _activeTrack.copyWith(subtitle: next);
-    _saveTrackPreferences();
-    unawaited(_player.setSubtitleTrack(next));
+    unawaited(_selectSubtitleTrack(next));
     final l10n = AppLocalizations.of(context);
     _showTransient(FiraTransientFeedback(
       icon: Icons.subtitles_rounded,
@@ -359,20 +357,8 @@ extension _VideoPlayerSheets on _VideoPlayerPageState {
     core: _core,
     itemId: widget.target.itemId,
     initialTitle: widget.target.title,
-    onSubtitleReady: (track) {
-      unawaited(_player.setSubtitleTrack(track));
-      _activeTrack = _activeTrack.copyWith(subtitle: track);
-      _saveTrackPreferences();
-      if (mounted) {
-        final l10n = AppLocalizations.of(context);
-        _showTransient(FiraTransientFeedback(
-          icon: Icons.subtitles_rounded,
-          label: l10n.playerOnlineSubtitleLoaded,
-          subtitle: track.title,
-          accentColor: FiraPalette.darkCinemaCyan,
-        ));
-      }
-    },
+    onSubtitleReady: (track) => unawaited(_selectSubtitleTrack(track)),
+    onSubtitleMount: _mountDownloadedOnlineSubtitle,
   ));
 
   Future<void> _openAiBilingualTranslateDialog() async {
@@ -553,7 +539,7 @@ extension _VideoPlayerSheets on _VideoPlayerPageState {
     getVideoEq: () => _videoEq,
     getTracks: () => _tracks,
     getActiveTrack: () => _activeTrack,
-    externalSubtitles: widget.target.externalSubtitles,
+    externalSubtitles: _mergedExternalSubtitles,
     getAudioDelaySec: () => _audioDelaySec,
     getSubDelaySec: () => _subDelaySec,
     getAudioEnhance: () => _audioEnhance,
@@ -630,9 +616,7 @@ extension _VideoPlayerSheets on _VideoPlayerPageState {
       ));
     },
     onSelectSubtitleTrack: (t) {
-      unawaited(_player.setSubtitleTrack(t));
-      _update(() => _activeTrack = _activeTrack.copyWith(subtitle: t));
-      _saveTrackPreferences();
+      unawaited(_selectSubtitleTrack(t));
     },
     onSubDelayChanged: (sec) {
       _update(() => _subDelaySec = sec);
