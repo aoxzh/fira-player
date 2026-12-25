@@ -81,7 +81,13 @@ impl SourceKind {
     }
 }
 
-/// 媒体源扫描范围模式（复用 Lekis 1.3 的按需扫库策略）。
+/// 媒体源 `options` 中存储扫描模式的键名。
+pub const SCAN_MODE_OPTION_KEY: &str = "scan_mode";
+
+/// 媒体源 `options` 中存储选定扫描路径列表的键名（JSON 字符串数组或换行分隔路径）。
+pub const SELECTED_PATHS_OPTION_KEY: &str = "selected_paths";
+
+/// 媒体源扫描范围模式（复用 Lekis 1.3 的按需扫库策略，`SRC-08`）。
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SourceScanMode {
@@ -91,7 +97,34 @@ pub enum SourceScanMode {
     /// 仅扫描选定的子目录与视频文件。
     Selected,
     /// 不自动扫描，按需远程浏览并直连播放（适合大容量网盘/OpenList）。
+    #[serde(alias = "on_demand")]
     BrowseOnly,
+}
+
+impl SourceScanMode {
+    /// 持久化与 API 使用的稳定字符串标识（`all` / `selected` / `on_demand`）。
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::All => "all",
+            Self::Selected => "selected",
+            Self::BrowseOnly => "on_demand",
+        }
+    }
+
+    /// 从字符串解析扫描模式（兼容 `on_demand` 与旧名 `browse_only`）。
+    pub fn parse(raw: &str) -> Option<Self> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "all" => Some(Self::All),
+            "selected" => Some(Self::Selected),
+            "on_demand" | "ondemand" | "browse_only" | "browseonly" => Some(Self::BrowseOnly),
+            _ => None,
+        }
+    }
+
+    /// 是否为按需浏览模式（自动全库扫描时跳过，仅显式指定或按需浏览时访问）。
+    pub fn is_on_demand(self) -> bool {
+        matches!(self, Self::BrowseOnly)
+    }
 }
 
 /// 媒体源配置。
@@ -113,6 +146,70 @@ pub struct SourceConfig {
     pub options: BTreeMap<String, String>,
     /// 是否启用。
     pub enabled: bool,
+}
+
+impl SourceConfig {
+    /// 读取当前媒体源的扫描模式（未配置或为空时默认为 [`SourceScanMode::All`]）。
+    pub fn scan_mode(&self) -> SourceScanMode {
+        self.options
+            .get(SCAN_MODE_OPTION_KEY)
+            .and_then(|raw| SourceScanMode::parse(raw))
+            .unwrap_or(SourceScanMode::All)
+    }
+
+    /// 更新当前媒体源配置中的扫描模式选项。
+    pub fn set_scan_mode(&mut self, mode: SourceScanMode) {
+        self.options
+            .insert(SCAN_MODE_OPTION_KEY.to_string(), mode.as_str().to_string());
+    }
+
+    /// 读取 `selected` 模式下配置的待扫描相对路径列表（支持换行/分号分隔与 JSON 字符串数组格式）。
+    pub fn selected_paths(&self) -> Vec<String> {
+        let Some(raw) = self
+            .options
+            .get(SELECTED_PATHS_OPTION_KEY)
+            .map(|s| s.trim())
+            .filter(|s| !s.is_empty())
+        else {
+            return Vec::new();
+        };
+        if let Some(inner) = raw.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
+            let mut out = Vec::new();
+            for part in inner.split(',') {
+                let item = part.trim();
+                let unquoted = item
+                    .strip_prefix('"')
+                    .and_then(|s| s.strip_suffix('"'))
+                    .unwrap_or(item)
+                    .replace("\\\"", "\"")
+                    .replace("\\\\", "\\");
+                let cleaned = unquoted.trim();
+                if !cleaned.is_empty() {
+                    out.push(cleaned.to_string());
+                }
+            }
+            return out;
+        }
+        raw.split(['\n', ';'])
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .collect()
+    }
+
+    /// 设置 `selected` 模式下的待扫描相对路径列表。
+    pub fn set_selected_paths(&mut self, paths: Vec<String>) {
+        let cleaned: Vec<String> = paths
+            .into_iter()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .collect();
+        if cleaned.is_empty() {
+            self.options.remove(SELECTED_PATHS_OPTION_KEY);
+        } else {
+            self.options
+                .insert(SELECTED_PATHS_OPTION_KEY.to_string(), cleaned.join("\n"));
+        }
+    }
 }
 
 /// 影视条目类型。

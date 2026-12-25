@@ -37,12 +37,13 @@ pub use fira_library::{
     CreditRole, DuplicateVideoEntry, DuplicateVideoGroup, EnrichApplyPayload, EnrichCandidateInput,
     EnrichCandidateRecord, GenreCount, HealthIssueItem, HealthIssueKind, HealthSummary,
     IngestStats, IntroSegmentInput, IntroSegmentKind, IntroSegmentRecord, ItemCredit, Library,
-    LibraryFilter, LibraryHealthReport, LibraryKindFilter, LibrarySortBy, MediaItemDetail,
-    MediaVersionEntry, OfflineDownloadRecord, OfflineStatus, PersonCreditItem, PersonDetail,
-    SmartCollectionRules, SourceRecord, ViewingStats, WatchedStateFilter,
+    LibraryFilter, LibraryHealthReport, LibraryKindFilter, LibrarySortBy, ManualMetadataOverride,
+    MediaItemDetail, MediaVersionEntry, OfflineDownloadRecord, OfflineStatus, PersonCreditItem,
+    PersonDetail, SmartCollectionRules, SourceRecord, ViewingStats, WatchedStateFilter,
 };
 pub use fira_media_probe::trickplay::{
-    BifFrameEntry, BifHeader, BifIndex, TrickplaySheet, TrickplaySpriteCue,
+    encode_bif, encode_bif_from_frames, BifFrameEntry, BifHeader, BifIndex, TrickplaySheet,
+    TrickplaySpriteCue,
 };
 pub use fira_plugin_host::{
     internet_archive_public_domain_rule_json, DistributionChannel, KazumiEpisode, KazumiRoad,
@@ -91,6 +92,21 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, RwLock};
 use std::time::Duration;
 use tokio::sync::broadcast;
+
+/// 全库自动/手动批量扫库统计（遵循每个源的 [`SourceScanMode`] 策略，`SRC-08`）。
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct FullScanStats {
+    /// 实际执行扫描的媒体源数量。
+    pub sources_scanned: usize,
+    /// 因配置为 `on_demand`（按需浏览）而在全库扫描中跳过的媒体源数量。
+    pub sources_skipped_on_demand: usize,
+    /// 合计新增入库文件数。
+    pub added: u64,
+    /// 合计更新入库文件数。
+    pub updated: u64,
+    /// 非致命单源错误列表。
+    pub errors: Vec<String>,
+}
 
 /// 远端试连 / 共享枚举 / 目录浏览统一超时（20 秒）。
 pub(crate) const REMOTE_OP_TIMEOUT: Duration = Duration::from_secs(20);
@@ -431,6 +447,30 @@ impl FiraCore {
         }
         let _ = self.events.send(CoreEvent::LibraryChanged {
             scope: LibraryScope::Sources,
+        });
+        Ok(())
+    }
+
+    /// 持久化更新单个媒体源的扫描模式（`all` / `selected` / `on_demand`，`SRC-08`）。
+    pub async fn set_source_scan_mode(&self, id: SourceId, mode: SourceScanMode) -> Result<()> {
+        self.library.set_source_scan_mode(id, mode).await?;
+        let _ = self.events.send(CoreEvent::LibraryChanged {
+            scope: LibraryScope::Sources,
+        });
+        Ok(())
+    }
+
+    /// 手动覆盖单部影视条目的元数据 / `overlay_json` / 外部数据库 ID 绑定，并入队跨设备同步。
+    pub async fn set_manual_metadata_override(
+        &self,
+        item_id: MediaItemId,
+        override_data: ManualMetadataOverride,
+    ) -> Result<()> {
+        self.library
+            .set_manual_metadata_override(item_id, override_data)
+            .await?;
+        let _ = self.events.send(CoreEvent::LibraryChanged {
+            scope: LibraryScope::Catalog,
         });
         Ok(())
     }
@@ -867,7 +907,43 @@ impl FiraCore {
         Ok(())
     }
 
+    /// 按各媒体源配置的 [`SourceScanMode`] 执行全库扫描（`SRC-08`）：
+    /// - `all`：扫描源根路径下的全部目录；
+    /// - `selected`：仅扫描该源 `selected_paths` 指定的子目录或文件；
+    /// - `on_demand`（[`SourceScanMode::BrowseOnly`]）：自动/全库扫描期间跳过，仍可通过
+    ///   [`Self::browse_saved_source`] 按需浏览，或通过 [`Self::scan_source`] 显式定向扫描。
+    pub async fn scan_all_sources(&self, probe_headers: bool) -> Result<FullScanStats> {
+        let sources = self.library.list_sources().await?;
+        let mut out = FullScanStats::default();
+        for source in sources {
+            if !source.config.enabled {
+                continue;
+            }
+            let Some(source_id) = source.config.id else {
+                continue;
+            };
+            if source.config.scan_mode().is_on_demand() {
+                out.sources_skipped_on_demand += 1;
+                continue;
+            }
+            out.sources_scanned += 1;
+            match self.scan_source(source_id, probe_headers).await {
+                Ok(stats) => {
+                    out.added += stats.added;
+                    out.updated += stats.updated;
+                }
+                Err(err) => {
+                    out.errors.push(format!("source {}: {}", source_id.0, err.message));
+                }
+            }
+        }
+        Ok(out)
+    }
+
     /// 扫描指定文件系统媒体源（本地 / SMB / WebDAV / NFS / SFTP）并入库。
+    ///
+    /// - 若源配置为 `selected` 模式，仅扫描其 `selected_paths` 列表内的子目录或视频文件；
+    /// - 若源配置为 `on_demand` 模式，显式调用本方法定向扫描该源时仍会执行扫描。
     pub async fn scan_source(
         &self,
         source_id: SourceId,
@@ -907,19 +983,38 @@ impl FiraCore {
             write_shared_index: shared_index_enabled && record.config.kind != SourceKind::Local,
             device_id,
         };
-        let mut videos = match fira_scanner::scan_directory(vfs.as_ref(), &root, &options).await {
-            Ok(v) => v,
-            Err(err) => {
-                let _ = self
-                    .library
-                    .mark_source_scanned(source_id, Some(err.to_string()))
-                    .await;
-                let _ = self.events.send(CoreEvent::ScanFailed {
-                    source_id,
-                    code: err.code,
-                    detail: err.message.clone(),
-                });
-                return Err(err);
+        let mut videos = if record.config.scan_mode() == SourceScanMode::Selected {
+            let selected = record.config.selected_paths();
+            match scan_selected_paths(vfs.as_ref(), &root, &selected, &options).await {
+                Ok(v) => v,
+                Err(err) => {
+                    let _ = self
+                        .library
+                        .mark_source_scanned(source_id, Some(err.to_string()))
+                        .await;
+                    let _ = self.events.send(CoreEvent::ScanFailed {
+                        source_id,
+                        code: err.code,
+                        detail: err.message.clone(),
+                    });
+                    return Err(err);
+                }
+            }
+        } else {
+            match fira_scanner::scan_directory(vfs.as_ref(), &root, &options).await {
+                Ok(v) => v,
+                Err(err) => {
+                    let _ = self
+                        .library
+                        .mark_source_scanned(source_id, Some(err.to_string()))
+                        .await;
+                    let _ = self.events.send(CoreEvent::ScanFailed {
+                        source_id,
+                        code: err.code,
+                        detail: err.message.clone(),
+                    });
+                    return Err(err);
+                }
             }
         };
 
@@ -1771,6 +1866,19 @@ fn strm_proxy_filename(rel_path: &str) -> String {
 
 fn validate_source_config(config: &SourceConfig) -> Result<()> {
     validate_source_addresses(config)?;
+    if let Some(raw_mode) = config
+        .options
+        .get(SCAN_MODE_OPTION_KEY)
+        .map(String::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        if SourceScanMode::parse(raw_mode).is_none() {
+            return Err(FiraError::invalid(format!(
+                "unsupported scan_mode '{raw_mode}' (expected all|selected|on_demand)"
+            )));
+        }
+    }
     for addr in &config.addresses {
         if fira_vfs::address_has_secret(addr) {
             return Err(FiraError::invalid(
@@ -1786,6 +1894,96 @@ fn validate_source_config(config: &SourceConfig) -> Result<()> {
         let _ = fira_vfs::open(config, None)?;
     }
     Ok(())
+}
+
+/// 在 `SourceScanMode::Selected` 下仅扫描选定的子目录与视频文件，并按路径去重。
+async fn scan_selected_paths(
+    vfs: &dyn Vfs,
+    root: &VfsPath,
+    selected_paths: &[String],
+    options: &ScanOptions,
+) -> Result<Vec<ScannedVideo>> {
+    if selected_paths.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut seen = std::collections::HashSet::new();
+    let mut collected = Vec::new();
+    let root_str = root.as_str();
+
+    for raw in selected_paths {
+        let Some(parsed) = VfsPath::parse(raw) else {
+            continue;
+        };
+        let target = if root.is_root() {
+            parsed
+        } else if parsed.is_root() {
+            root.clone()
+        } else if parsed.as_str() == root_str
+            || parsed
+                .as_str()
+                .strip_prefix(root_str)
+                .is_some_and(|rest| rest.starts_with('/'))
+        {
+            parsed
+        } else {
+            root.join(parsed.as_str())
+        };
+
+        let meta = match vfs.stat(&target).await {
+            Ok(m) => m,
+            Err(err) if err.code == ErrorCode::NotFound => continue,
+            Err(err) => return Err(err),
+        };
+        match meta.kind {
+            fira_vfs::EntryKind::Dir => {
+                let batch = fira_scanner::scan_directory(vfs, &target, options).await?;
+                for video in batch {
+                    if seen.insert(video.path.as_str().to_string()) {
+                        collected.push(video);
+                    }
+                }
+            }
+            fira_vfs::EntryKind::File => {
+                let Some(file_name) = target.file_name() else {
+                    continue;
+                };
+                if !fira_scanner::is_video_file(file_name) {
+                    continue;
+                }
+                if !seen.insert(target.as_str().to_string()) {
+                    continue;
+                }
+                let parent_name = target
+                    .parent()
+                    .and_then(|p| p.file_name().map(str::to_string));
+                let parsed_name =
+                    fira_scanner::filename::parse_video_filename(file_name, parent_name.as_deref());
+                let probe = if options.probe_headers {
+                    fira_media_probe::probe_vfs(vfs, &target, Some(meta.size))
+                        .await
+                        .ok()
+                } else {
+                    None
+                };
+                collected.push(ScannedVideo {
+                    path: target,
+                    size: meta.size,
+                    mtime_ms: meta.mtime_ms,
+                    parsed: parsed_name,
+                    nfo: None,
+                    series_nfo: None,
+                    probe,
+                    external_subtitles: Vec::new(),
+                    sidecar_poster: None,
+                    sidecar_backdrop: None,
+                    sidecar_episode_thumb: None,
+                });
+            }
+            fira_vfs::EntryKind::Other => {}
+        }
+    }
+
+    Ok(collected)
 }
 
 async fn cache_remote_sidecar(
@@ -2602,5 +2800,167 @@ mod tests {
 
         server.abort();
         let _ = std::fs::remove_dir_all(&base_tmp);
+    }
+
+    #[tokio::test]
+    async fn per_source_scan_mode_persists_and_honors_all_selected_and_on_demand() {
+        let base = std::env::temp_dir().join(format!(
+            "fira_scan_mode_test_{}_{}",
+            std::process::id(),
+            now_ms()
+        ));
+        let _ = std::fs::remove_dir_all(&base);
+        let data_dir = base.join("data");
+        let dir_all = base.join("src_all");
+        let dir_selected = base.join("src_selected");
+        let dir_on_demand = base.join("src_on_demand");
+        std::fs::create_dir_all(&data_dir).unwrap();
+        std::fs::create_dir_all(&dir_all).unwrap();
+        std::fs::create_dir_all(dir_selected.join("Picked")).unwrap();
+        std::fs::create_dir_all(dir_selected.join("Ignored")).unwrap();
+        std::fs::create_dir_all(&dir_on_demand).unwrap();
+
+        std::fs::write(dir_all.join("AllMovie (2021).mkv"), b"dummy").unwrap();
+        std::fs::write(
+            dir_selected.join("Picked").join("PickedMovie (2022).mkv"),
+            b"dummy",
+        )
+        .unwrap();
+        std::fs::write(
+            dir_selected.join("Ignored").join("IgnoredMovie (2023).mkv"),
+            b"dummy",
+        )
+        .unwrap();
+        std::fs::write(dir_on_demand.join("CloudMovie (2024).mkv"), b"dummy").unwrap();
+
+        let core = FiraCore::open(&data_dir, None).await.unwrap();
+
+        // 1. 默认 scan_mode = all
+        let sid_all = core
+            .add_source(SourceConfig {
+                id: None,
+                kind: SourceKind::Local,
+                name: "All Source".into(),
+                addresses: vec![dir_all.to_string_lossy().into_owned()],
+                root_path: String::new(),
+                credential_ref: None,
+                options: BTreeMap::new(),
+                enabled: true,
+            })
+            .await
+            .unwrap();
+
+        // 2. selected 模式仅扫描 Picked 子目录
+        let mut sel_cfg = SourceConfig {
+            id: None,
+            kind: SourceKind::Local,
+            name: "Selected Source".into(),
+            addresses: vec![dir_selected.to_string_lossy().into_owned()],
+            root_path: String::new(),
+            credential_ref: None,
+            options: BTreeMap::new(),
+            enabled: true,
+        };
+        sel_cfg.set_scan_mode(SourceScanMode::Selected);
+        sel_cfg.set_selected_paths(vec!["Picked".into()]);
+        let sid_selected = core.add_source(sel_cfg).await.unwrap();
+
+        // 3. on_demand 模式
+        let mut od_cfg = SourceConfig {
+            id: None,
+            kind: SourceKind::Local,
+            name: "OnDemand Source".into(),
+            addresses: vec![dir_on_demand.to_string_lossy().into_owned()],
+            root_path: String::new(),
+            credential_ref: None,
+            options: BTreeMap::new(),
+            enabled: true,
+        };
+        od_cfg.set_scan_mode(SourceScanMode::BrowseOnly);
+        let sid_od = core.add_source(od_cfg).await.unwrap();
+
+        // 验证非法 scan_mode 在 add_source 时被拒绝
+        let mut bad_cfg = SourceConfig {
+            id: None,
+            kind: SourceKind::Local,
+            name: "Invalid Mode".into(),
+            addresses: vec![dir_all.to_string_lossy().into_owned()],
+            root_path: String::new(),
+            credential_ref: None,
+            options: BTreeMap::new(),
+            enabled: true,
+        };
+        bad_cfg
+            .options
+            .insert(SCAN_MODE_OPTION_KEY.into(), "bogus_mode".into());
+        assert!(core.add_source(bad_cfg).await.is_err());
+
+        // 重新打开 Core 验证 SQLite source.scan_mode 持久化
+        drop(core);
+        let core = FiraCore::open(&data_dir, None).await.unwrap();
+        assert_eq!(
+            core.library()
+                .get_source(sid_all)
+                .await
+                .unwrap()
+                .config
+                .scan_mode(),
+            SourceScanMode::All
+        );
+        assert_eq!(
+            core.library()
+                .get_source(sid_selected)
+                .await
+                .unwrap()
+                .config
+                .scan_mode(),
+            SourceScanMode::Selected
+        );
+        assert_eq!(
+            core.library()
+                .get_source(sid_od)
+                .await
+                .unwrap()
+                .config
+                .scan_mode(),
+            SourceScanMode::BrowseOnly
+        );
+
+        // 全库自动扫描：扫描 all + selected（仅 Picked），跳过 on_demand
+        let full = core.scan_all_sources(false).await.unwrap();
+        assert_eq!(full.sources_scanned, 2);
+        assert_eq!(full.sources_skipped_on_demand, 1);
+        assert_eq!(full.added, 2);
+        let items = core.library().list_media(None, 20, 0).await.unwrap();
+        let titles: Vec<&str> = items.iter().map(|i| i.title.as_str()).collect();
+        assert!(titles.contains(&"AllMovie"));
+        assert!(titles.contains(&"PickedMovie"));
+        assert!(!titles.contains(&"IgnoredMovie"));
+        assert!(!titles.contains(&"CloudMovie"));
+
+        // on_demand 源无需扫库即可按需浏览
+        let listing = core.browse_saved_source(sid_od, "").await.unwrap();
+        assert_eq!(listing.files.len(), 1);
+        assert_eq!(listing.files[0].name, "CloudMovie (2024).mkv");
+
+        // 显式定向扫描 on_demand 源时可执行入库
+        let targeted = core.scan_source(sid_od, false).await.unwrap();
+        assert_eq!(targeted.added, 1);
+
+        // set_source_scan_mode 动态切换持久化
+        core.set_source_scan_mode(sid_od, SourceScanMode::All)
+            .await
+            .unwrap();
+        assert_eq!(
+            core.library()
+                .get_source(sid_od)
+                .await
+                .unwrap()
+                .config
+                .scan_mode(),
+            SourceScanMode::All
+        );
+
+        let _ = std::fs::remove_dir_all(&base);
     }
 }

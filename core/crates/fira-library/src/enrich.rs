@@ -6,9 +6,12 @@
 
 use crate::db::{DbResultExt, Library};
 use crate::normalize::{search_keys, sort_key};
+use crate::sync_store::enqueue_local_op;
+use fira_sync::EntityKind;
 use fira_types::{now_ms, FiraError, MediaItemId, MediaKind, Result};
 use rusqlite::{params, OptionalExtension};
 use serde::{Deserialize, Serialize};
+use serde_json::{json, Value as JsonValue};
 
 /// 需要元数据补全的顶层影视条目摘要。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -118,6 +121,29 @@ pub struct SeriesProviderIds {
     pub tmdb_id: Option<i64>,
     /// Bangumi Subject ID。
     pub bangumi_id: Option<i64>,
+}
+
+/// 手动元数据覆盖与外部数据库 ID 绑定载荷（用于用户手动修正片名/简介/TMDB/Bangumi/IMDb 与 `overlay_json`，并参与跨设备同步）。
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct ManualMetadataOverride {
+    /// 手动覆盖的主标题（`None` 表示保持不变）。
+    pub title: Option<String>,
+    /// 手动覆盖的原名（`None` 表示保持不变）。
+    pub original_title: Option<String>,
+    /// 手动覆盖的年份（`None` 表示保持不变）。
+    pub year: Option<i32>,
+    /// 手动覆盖的剧情简介（`None` 表示保持不变）。
+    pub overview: Option<String>,
+    /// 手动覆盖的评分（`None` 表示保持不变）。
+    pub rating: Option<f32>,
+    /// 手动绑定的 TMDB ID（`Some(Some(id))` 绑定，`Some(None)` 清除，`None` 保持不变）。
+    pub tmdb_id: Option<Option<i64>>,
+    /// 手动绑定的 Bangumi ID（`Some(Some(id))` 绑定，`Some(None)` 清除，`None` 保持不变）。
+    pub bangumi_id: Option<Option<i64>>,
+    /// 手动绑定的 IMDb ID（`Some(Some(id))` 绑定，`Some(None)` 清除，`None` 保持不变）。
+    pub imdb_id: Option<Option<String>>,
+    /// 额外写入 `media_item.overlay_json` 的 JSON 键值对（若为 JSON 对象则合并进已有 `overlay_json`）。
+    pub overlay_json: Option<JsonValue>,
 }
 
 /// 将刮削元数据应用到 `media_item` 时的更新载荷。
@@ -328,16 +354,18 @@ impl Library {
     ) -> Result<()> {
         self.write(move |conn| {
             let tx = conn.transaction().db()?;
-            let existing: Option<(String, Option<String>)> = tx
+            let existing: Option<(String, String, Option<String>, String)> = tx
                 .query_row(
-                    "SELECT title, original_title FROM media_item WHERE id = ?1",
+                    "SELECT uid, title, original_title, overlay_json FROM media_item WHERE id = ?1",
                     params![item_id.0],
-                    |r| Ok((r.get(0)?, r.get(1)?)),
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
                 )
                 .optional()
                 .db()?;
 
-            let Some((existing_title, existing_original)) = existing else {
+            let Some((item_uid, existing_title, existing_original, existing_overlay_raw)) =
+                existing
+            else {
                 return Err(FiraError::not_found(format!(
                     "media item {item_id} not found"
                 )));
@@ -422,6 +450,98 @@ impl Library {
                     params![item_id.0, cid],
                 )
                 .db()?;
+
+                // 用户手动采纳候选匹配属于人工绑定：记录到 overlay_json 并入队跨设备同步。
+                let mut overlay_obj = serde_json::from_str::<JsonValue>(&existing_overlay_raw)
+                    .ok()
+                    .and_then(|v| v.as_object().cloned())
+                    .unwrap_or_default();
+                overlay_obj.insert("manual_match".to_string(), json!(true));
+                if let Some(tid) = payload.tmdb_id {
+                    overlay_obj.insert("tmdb_id".to_string(), json!(tid));
+                }
+                if let Some(bid) = payload.bangumi_id {
+                    overlay_obj.insert("bangumi_id".to_string(), json!(bid));
+                }
+                let overlay_val = JsonValue::Object(overlay_obj);
+                let overlay_str = serde_json::to_string(&overlay_val)
+                    .map_err(|e| FiraError::internal(format!("encode overlay_json: {e}")))?;
+                tx.execute(
+                    "UPDATE media_item SET overlay_json = ?1, updated_at = ?2 WHERE id = ?3",
+                    params![overlay_str, now, item_id.0],
+                )
+                .db()?;
+
+                enqueue_local_op(
+                    &tx,
+                    EntityKind::MediaOverlay,
+                    &item_uid,
+                    "overlay_json",
+                    Some(overlay_val),
+                )?;
+                if let Some(t) = cleaned_title {
+                    enqueue_local_op(
+                        &tx,
+                        EntityKind::MediaOverlay,
+                        &item_uid,
+                        "title",
+                        Some(json!(t)),
+                    )?;
+                }
+                if let Some(o) = cleaned_original {
+                    enqueue_local_op(
+                        &tx,
+                        EntityKind::MediaOverlay,
+                        &item_uid,
+                        "original_title",
+                        Some(json!(o)),
+                    )?;
+                }
+                if let Some(y) = payload.year {
+                    enqueue_local_op(
+                        &tx,
+                        EntityKind::MediaOverlay,
+                        &item_uid,
+                        "year",
+                        Some(json!(y)),
+                    )?;
+                }
+                if let Some(ref ov) = payload.overview {
+                    enqueue_local_op(
+                        &tx,
+                        EntityKind::MediaOverlay,
+                        &item_uid,
+                        "overview",
+                        Some(json!(ov)),
+                    )?;
+                }
+                if let Some(r) = payload.rating {
+                    enqueue_local_op(
+                        &tx,
+                        EntityKind::MediaOverlay,
+                        &item_uid,
+                        "rating",
+                        Some(json!(f64::from(r))),
+                    )?;
+                }
+                if let Some(tid) = payload.tmdb_id {
+                    enqueue_local_op(
+                        &tx,
+                        EntityKind::MediaOverlay,
+                        &item_uid,
+                        "tmdb_id",
+                        Some(json!(tid)),
+                    )?;
+                }
+                if let Some(bid) = payload.bangumi_id {
+                    enqueue_local_op(
+                        &tx,
+                        EntityKind::MediaOverlay,
+                        &item_uid,
+                        "bangumi_id",
+                        Some(json!(bid)),
+                    )?;
+                }
             } else {
                 if let Some(tid) = payload.tmdb_id {
                     tx.execute(
@@ -445,6 +565,273 @@ impl Library {
                     params![item_id.0],
                 )
                 .db()?;
+            }
+
+            tx.commit().db()?;
+            Ok(())
+        })
+        .await
+    }
+
+    /// 读取指定条目的 `overlay_json` 手动元数据覆盖对象。
+    pub async fn get_item_overlay_json(&self, item_id: MediaItemId) -> Result<JsonValue> {
+        self.read(move |conn| {
+            let raw: Option<String> = conn
+                .query_row(
+                    "SELECT overlay_json FROM media_item WHERE id = ?1",
+                    params![item_id.0],
+                    |r| r.get(0),
+                )
+                .optional()
+                .db()?;
+            let Some(raw) = raw else {
+                return Err(FiraError::not_found(format!(
+                    "media item {item_id} not found"
+                )));
+            };
+            Ok(serde_json::from_str(&raw).unwrap_or_else(|_| json!({})))
+        })
+        .await
+    }
+
+    /// 写入手动元数据覆盖与外部数据库 ID 绑定（`overlay_json` / `tmdb_id` / `bangumi_id` / `imdb_id`），
+    /// 刷新 FTS5 搜索索引，并追加 [`EntityKind::MediaOverlay`] 跨设备同步操作。
+    pub async fn set_manual_metadata_override(
+        &self,
+        item_id: MediaItemId,
+        override_data: ManualMetadataOverride,
+    ) -> Result<()> {
+        self.write(move |conn| {
+            let tx = conn.transaction().db()?;
+            struct ExistingOverlayRow {
+                uid: String,
+                title: String,
+                original_title: Option<String>,
+                year: Option<i32>,
+                overview: Option<String>,
+                rating: Option<f64>,
+                tmdb_id: Option<i64>,
+                imdb_id: Option<String>,
+                bangumi_id: Option<i64>,
+                overlay_json: String,
+            }
+            let existing: Option<ExistingOverlayRow> = tx
+                .query_row(
+                    "SELECT uid, title, original_title, year, overview, rating,
+                            tmdb_id, imdb_id, bangumi_id, overlay_json
+                     FROM media_item WHERE id = ?1",
+                    params![item_id.0],
+                    |r| {
+                        Ok(ExistingOverlayRow {
+                            uid: r.get(0)?,
+                            title: r.get(1)?,
+                            original_title: r.get(2)?,
+                            year: r.get(3)?,
+                            overview: r.get(4)?,
+                            rating: r.get(5)?,
+                            tmdb_id: r.get(6)?,
+                            imdb_id: r.get(7)?,
+                            bangumi_id: r.get(8)?,
+                            overlay_json: r.get(9)?,
+                        })
+                    },
+                )
+                .optional()
+                .db()?;
+
+            let Some(ExistingOverlayRow {
+                uid: item_uid,
+                title: existing_title,
+                original_title: existing_original,
+                year: existing_year,
+                overview: existing_overview,
+                rating: existing_rating,
+                tmdb_id: existing_tmdb,
+                imdb_id: existing_imdb,
+                bangumi_id: existing_bangumi,
+                overlay_json: existing_overlay_raw,
+            }) = existing
+            else {
+                return Err(FiraError::not_found(format!(
+                    "media item {item_id} not found"
+                )));
+            };
+
+            let new_title = override_data
+                .title
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string);
+            let final_title = new_title.as_deref().unwrap_or(&existing_title);
+
+            let new_original = override_data
+                .original_title
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string);
+            let final_original = new_original.as_deref().or(existing_original.as_deref());
+
+            let final_year = override_data.year.or(existing_year);
+            let final_overview = override_data.overview.as_deref().or(existing_overview.as_deref());
+            let final_rating = override_data.rating.map(f64::from).or(existing_rating);
+
+            let final_tmdb = match override_data.tmdb_id {
+                Some(v) => v,
+                None => existing_tmdb,
+            };
+            let final_bangumi = match override_data.bangumi_id {
+                Some(v) => v,
+                None => existing_bangumi,
+            };
+            let normalized_imdb_override = override_data.imdb_id.as_ref().map(|opt| {
+                opt.as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_string)
+            });
+            let final_imdb = match &normalized_imdb_override {
+                Some(v) => v.as_deref(),
+                None => existing_imdb.as_deref(),
+            };
+
+            let mut overlay_val = serde_json::from_str::<JsonValue>(&existing_overlay_raw)
+                .unwrap_or_else(|_| json!({}));
+            if let Some(ref patch) = override_data.overlay_json {
+                match (&mut overlay_val, patch) {
+                    (JsonValue::Object(dst), JsonValue::Object(src)) => {
+                        for (k, v) in src {
+                            dst.insert(k.clone(), v.clone());
+                        }
+                    }
+                    (_, other) => {
+                        overlay_val = other.clone();
+                    }
+                }
+            }
+            let overlay_str = serde_json::to_string(&overlay_val)
+                .map_err(|e| FiraError::internal(format!("encode overlay_json: {e}")))?;
+
+            let sort = sort_key(final_title);
+            let now = now_ms();
+            tx.execute(
+                "UPDATE media_item SET
+                    title = ?1,
+                    original_title = ?2,
+                    sort_title = ?3,
+                    year = ?4,
+                    overview = ?5,
+                    rating = ?6,
+                    tmdb_id = ?7,
+                    imdb_id = ?8,
+                    bangumi_id = ?9,
+                    overlay_json = ?10,
+                    updated_at = ?11
+                 WHERE id = ?12",
+                params![
+                    final_title,
+                    final_original,
+                    sort,
+                    final_year,
+                    final_overview,
+                    final_rating,
+                    final_tmdb,
+                    final_imdb,
+                    final_bangumi,
+                    overlay_str,
+                    now,
+                    item_id.0,
+                ],
+            )
+            .db()?;
+
+            if new_title.is_some() || new_original.is_some() {
+                tx.execute(
+                    "DELETE FROM search_index WHERE item_id = ?1",
+                    params![item_id.0],
+                )
+                .db()?;
+                let mut parts: Vec<&str> = vec![final_title];
+                if let Some(orig) = final_original {
+                    parts.push(orig);
+                }
+                let keys = search_keys(&parts);
+                tx.execute(
+                    "INSERT INTO search_index(item_id, title, keys) VALUES (?1, ?2, ?3)",
+                    params![item_id.0, final_title, keys],
+                )
+                .db()?;
+            }
+
+            if let Some(ref t) = new_title {
+                enqueue_local_op(&tx, EntityKind::MediaOverlay, &item_uid, "title", Some(json!(t)))?;
+            }
+            if let Some(ref o) = new_original {
+                enqueue_local_op(
+                    &tx,
+                    EntityKind::MediaOverlay,
+                    &item_uid,
+                    "original_title",
+                    Some(json!(o)),
+                )?;
+            }
+            if let Some(y) = override_data.year {
+                enqueue_local_op(&tx, EntityKind::MediaOverlay, &item_uid, "year", Some(json!(y)))?;
+            }
+            if let Some(ref ov) = override_data.overview {
+                enqueue_local_op(
+                    &tx,
+                    EntityKind::MediaOverlay,
+                    &item_uid,
+                    "overview",
+                    Some(json!(ov)),
+                )?;
+            }
+            if let Some(r) = override_data.rating {
+                enqueue_local_op(
+                    &tx,
+                    EntityKind::MediaOverlay,
+                    &item_uid,
+                    "rating",
+                    Some(json!(f64::from(r))),
+                )?;
+            }
+            if let Some(tid) = override_data.tmdb_id {
+                enqueue_local_op(
+                    &tx,
+                    EntityKind::MediaOverlay,
+                    &item_uid,
+                    "tmdb_id",
+                    Some(json!(tid)),
+                )?;
+            }
+            if let Some(bid) = override_data.bangumi_id {
+                enqueue_local_op(
+                    &tx,
+                    EntityKind::MediaOverlay,
+                    &item_uid,
+                    "bangumi_id",
+                    Some(json!(bid)),
+                )?;
+            }
+            if let Some(ref iid) = normalized_imdb_override {
+                enqueue_local_op(
+                    &tx,
+                    EntityKind::MediaOverlay,
+                    &item_uid,
+                    "imdb_id",
+                    Some(json!(iid)),
+                )?;
+            }
+            if override_data.overlay_json.is_some() {
+                enqueue_local_op(
+                    &tx,
+                    EntityKind::MediaOverlay,
+                    &item_uid,
+                    "overlay_json",
+                    Some(overlay_val),
+                )?;
             }
 
             tx.commit().db()?;

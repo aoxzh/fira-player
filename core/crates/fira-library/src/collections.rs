@@ -5,10 +5,13 @@
 //! 自定义片单与规则驱动智能片单（复用自 Lekis playlists + smart playlists）。
 
 use crate::db::DbResultExt;
+use crate::sync_store::enqueue_local_op;
 use crate::Library;
+use fira_sync::EntityKind;
 use fira_types::{now_ms, FiraError, MediaItemId, MediaItemSummary, MediaKind, MediaUid, Result};
 use rusqlite::{params, types::Value, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
+use serde_json::json;
 use uuid::Uuid;
 
 /// 智能片单筛选规则（序列化为 JSON 存在 `collection.smart_rules_json`）。
@@ -305,6 +308,7 @@ impl Library {
         };
         let uid = Uuid::now_v7().to_string();
         let now = now_ms();
+        let desc = description.trim().to_string();
         self.write(move |conn| {
             conn.execute(
                 "INSERT INTO collection(uid, name, description, is_smart, smart_rules_json, created_at, updated_at)
@@ -312,7 +316,7 @@ impl Library {
                 params![
                     uid,
                     trimmed,
-                    description.trim(),
+                    desc,
                     if is_smart { 1i64 } else { 0i64 },
                     normalized_rules,
                     now,
@@ -320,7 +324,37 @@ impl Library {
                 ],
             )
             .db()?;
-            Ok(conn.last_insert_rowid())
+            let id = conn.last_insert_rowid();
+            enqueue_local_op(conn, EntityKind::Collection, &uid, "name", Some(json!(trimmed)))?;
+            enqueue_local_op(
+                conn,
+                EntityKind::Collection,
+                &uid,
+                "description",
+                Some(json!(desc)),
+            )?;
+            enqueue_local_op(
+                conn,
+                EntityKind::Collection,
+                &uid,
+                "is_smart",
+                Some(json!(is_smart)),
+            )?;
+            enqueue_local_op(
+                conn,
+                EntityKind::Collection,
+                &uid,
+                "smart_rules_json",
+                Some(json!(normalized_rules)),
+            )?;
+            enqueue_local_op(
+                conn,
+                EntityKind::Collection,
+                &uid,
+                "deleted",
+                Some(json!(false)),
+            )?;
+            Ok(id)
         })
         .await
     }
@@ -342,14 +376,58 @@ impl Library {
                 .map_err(|e| FiraError::invalid(format!("invalid smart rules json: {e}")))?;
         }
         let now = now_ms();
+        let desc = description.trim().to_string();
         self.write(move |conn| {
-            conn.execute(
-                "UPDATE collection SET name = ?1, description = ?2,
-                 smart_rules_json = COALESCE(?3, smart_rules_json), updated_at = ?4
-                 WHERE id = ?5",
-                params![trimmed, description.trim(), smart_rules_json, now, id],
-            )
-            .db()?;
+            let uid: Option<String> = conn
+                .query_row(
+                    "SELECT uid FROM collection WHERE id = ?1",
+                    params![id],
+                    |r| r.get(0),
+                )
+                .optional()
+                .db()?;
+            let affected = conn
+                .execute(
+                    "UPDATE collection SET name = ?1, description = ?2,
+                     smart_rules_json = COALESCE(?3, smart_rules_json), updated_at = ?4
+                     WHERE id = ?5",
+                    params![trimmed, desc, smart_rules_json, now, id],
+                )
+                .db()?;
+            if affected > 0 {
+                if let Some(uid) = uid {
+                    enqueue_local_op(
+                        conn,
+                        EntityKind::Collection,
+                        &uid,
+                        "name",
+                        Some(json!(trimmed)),
+                    )?;
+                    enqueue_local_op(
+                        conn,
+                        EntityKind::Collection,
+                        &uid,
+                        "description",
+                        Some(json!(desc)),
+                    )?;
+                    if let Some(ref rules) = smart_rules_json {
+                        enqueue_local_op(
+                            conn,
+                            EntityKind::Collection,
+                            &uid,
+                            "smart_rules_json",
+                            Some(json!(rules)),
+                        )?;
+                    }
+                    enqueue_local_op(
+                        conn,
+                        EntityKind::Collection,
+                        &uid,
+                        "deleted",
+                        Some(json!(false)),
+                    )?;
+                }
+            }
             Ok(())
         })
         .await
@@ -358,8 +436,28 @@ impl Library {
     /// 删除片单（不影响资料库中的影片本身）。
     pub async fn delete_collection(&self, id: i64) -> Result<()> {
         self.write(move |conn| {
-            conn.execute("DELETE FROM collection WHERE id = ?1", params![id])
+            let uid: Option<String> = conn
+                .query_row(
+                    "SELECT uid FROM collection WHERE id = ?1",
+                    params![id],
+                    |r| r.get(0),
+                )
+                .optional()
                 .db()?;
+            let affected = conn
+                .execute("DELETE FROM collection WHERE id = ?1", params![id])
+                .db()?;
+            if affected > 0 {
+                if let Some(uid) = uid {
+                    enqueue_local_op(
+                        conn,
+                        EntityKind::Collection,
+                        &uid,
+                        "deleted",
+                        Some(json!(true)),
+                    )?;
+                }
+            }
             Ok(())
         })
         .await
@@ -369,23 +467,31 @@ impl Library {
     pub async fn add_to_collection(&self, collection_id: i64, item_id: MediaItemId) -> Result<()> {
         let now = now_ms();
         self.write(move |conn| {
-            let is_smart: Option<i64> = conn
+            let col_row: Option<(String, i64)> = conn
                 .query_row(
-                    "SELECT is_smart FROM collection WHERE id = ?1",
+                    "SELECT uid, is_smart FROM collection WHERE id = ?1",
                     params![collection_id],
-                    |r| r.get(0),
+                    |r| Ok((r.get(0)?, r.get(1)?)),
                 )
                 .optional()
                 .db()?;
-            match is_smart {
+            let collection_uid = match col_row {
                 None => return Err(FiraError::not_found("collection not found")),
-                Some(1) => {
+                Some((_, 1)) => {
                     return Err(FiraError::invalid(
                         "cannot manually add items to a smart collection",
                     ));
                 }
-                _ => {}
-            }
+                Some((uid, _)) => uid,
+            };
+            let item_uid: Option<String> = conn
+                .query_row(
+                    "SELECT uid FROM media_item WHERE id = ?1",
+                    params![item_id.0],
+                    |r| r.get(0),
+                )
+                .optional()
+                .db()?;
             let next_pos: i64 = conn
                 .query_row(
                     "SELECT COALESCE(MAX(position), -1) + 1 FROM collection_item WHERE collection_id = ?1",
@@ -393,17 +499,44 @@ impl Library {
                     |r| r.get(0),
                 )
                 .db()?;
-            conn.execute(
-                "INSERT OR IGNORE INTO collection_item(collection_id, item_id, position, added_at)
-                 VALUES (?1, ?2, ?3, ?4)",
-                params![collection_id, item_id.0, next_pos, now],
-            )
-            .db()?;
+            let inserted = conn
+                .execute(
+                    "INSERT OR IGNORE INTO collection_item(collection_id, item_id, position, added_at)
+                     VALUES (?1, ?2, ?3, ?4)",
+                    params![collection_id, item_id.0, next_pos, now],
+                )
+                .db()?;
             conn.execute(
                 "UPDATE collection SET updated_at = ?1 WHERE id = ?2",
                 params![now, collection_id],
             )
             .db()?;
+            if inserted > 0 {
+                if let Some(item_uid) = item_uid {
+                    let entity_id = format!("{collection_uid}/{item_uid}");
+                    enqueue_local_op(
+                        conn,
+                        EntityKind::CollectionItem,
+                        &entity_id,
+                        "present",
+                        Some(json!(true)),
+                    )?;
+                    enqueue_local_op(
+                        conn,
+                        EntityKind::CollectionItem,
+                        &entity_id,
+                        "position",
+                        Some(json!(next_pos)),
+                    )?;
+                    enqueue_local_op(
+                        conn,
+                        EntityKind::CollectionItem,
+                        &entity_id,
+                        "added_at",
+                        Some(json!(now)),
+                    )?;
+                }
+            }
             Ok(())
         })
         .await
@@ -417,16 +550,45 @@ impl Library {
     ) -> Result<()> {
         let now = now_ms();
         self.write(move |conn| {
-            conn.execute(
-                "DELETE FROM collection_item WHERE collection_id = ?1 AND item_id = ?2",
-                params![collection_id, item_id.0],
-            )
-            .db()?;
+            let collection_uid: Option<String> = conn
+                .query_row(
+                    "SELECT uid FROM collection WHERE id = ?1",
+                    params![collection_id],
+                    |r| r.get(0),
+                )
+                .optional()
+                .db()?;
+            let item_uid: Option<String> = conn
+                .query_row(
+                    "SELECT uid FROM media_item WHERE id = ?1",
+                    params![item_id.0],
+                    |r| r.get(0),
+                )
+                .optional()
+                .db()?;
+            let deleted = conn
+                .execute(
+                    "DELETE FROM collection_item WHERE collection_id = ?1 AND item_id = ?2",
+                    params![collection_id, item_id.0],
+                )
+                .db()?;
             conn.execute(
                 "UPDATE collection SET updated_at = ?1 WHERE id = ?2",
                 params![now, collection_id],
             )
             .db()?;
+            if deleted > 0 {
+                if let (Some(collection_uid), Some(item_uid)) = (collection_uid, item_uid) {
+                    let entity_id = format!("{collection_uid}/{item_uid}");
+                    enqueue_local_op(
+                        conn,
+                        EntityKind::CollectionItem,
+                        &entity_id,
+                        "present",
+                        Some(json!(false)),
+                    )?;
+                }
+            }
             Ok(())
         })
         .await

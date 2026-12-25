@@ -1051,6 +1051,7 @@ dependencies = [
  "ciborium",
  "fira-core",
  "fira-library",
+ "fira-media-probe",
  "fira-scanner",
  "fira-sync",
  "fira-types",

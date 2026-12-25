@@ -45,6 +45,13 @@ fn test_config(data_dir: PathBuf, media_dirs: Vec<PathBuf>, token: Option<&str>)
         hwaccel: HwAccelKind::None,
         scan_interval_secs: 0,
         transcode_idle_secs: 300,
+        auto_enrich: false,
+        enrich_batch_limit: 10,
+        auto_trickplay: false,
+        trickplay_interval_secs: 10,
+        trickplay_width: 320,
+        tmdb_api_key: None,
+        bangumi_token: None,
     }
 }
 
@@ -1028,5 +1035,87 @@ async fn syncplay_two_client_room_play_seek_host_handoff_and_cleanup() {
     assert_eq!(after_reap.status(), StatusCode::NOT_FOUND);
 
     server.abort();
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[tokio::test]
+async fn scan_endpoint_honors_on_demand_scan_mode_and_degrades_trickplay_without_ffmpeg() {
+    let root = temp_workspace("nod02_src08");
+    let media_dir = root.join("media");
+    let on_demand_dir = root.join("on_demand");
+    std::fs::create_dir_all(&media_dir).unwrap();
+    std::fs::create_dir_all(&on_demand_dir).unwrap();
+
+    std::fs::write(media_dir.join("Arrival (2016).mkv"), b"dummy").unwrap();
+    std::fs::write(on_demand_dir.join("CloudOnly (2025).mkv"), b"dummy").unwrap();
+
+    let mut cfg = test_config(
+        root.join("data"),
+        vec![media_dir.clone()],
+        Some("nod02-token"),
+    );
+    cfg.ffmpeg_path = "/nonexistent/ffmpeg-binary".to_string();
+    cfg.auto_trickplay = true;
+    cfg.auto_enrich = false;
+
+    let (state, router) = init_app_with_mode(cfg, true).await.unwrap();
+    let auth_header = "Bearer nod02-token";
+
+    // Register a second local source with scan_mode = on_demand.
+    let mut od_source = fira_types::SourceConfig {
+        id: None,
+        kind: fira_types::SourceKind::Local,
+        name: "OnDemand Archive".into(),
+        addresses: vec![on_demand_dir.to_string_lossy().into_owned()],
+        root_path: String::new(),
+        credential_ref: None,
+        options: Default::default(),
+        enabled: true,
+    };
+    od_source.set_scan_mode(fira_types::SourceScanMode::BrowseOnly);
+    state.core.add_source(od_source).await.unwrap();
+
+    // Trigger scan via HTTP with trickplay explicitly requested; missing FFmpeg must degrade gracefully.
+    let scan_resp = router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/v1/scan")
+                .header(header::AUTHORIZATION, auth_header)
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    r#"{"probe_headers":false,"enrich":false,"trickplay":true}"#,
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(scan_resp.status(), StatusCode::OK);
+    let body = read_json(scan_resp).await;
+    assert_eq!(body["executed"], true);
+    assert_eq!(body["sources_scanned"], 1);
+    assert_eq!(body["sources_skipped_on_demand"], 1);
+    assert_eq!(body["added"], 1);
+    assert_eq!(body["trickplay_generated"], 0);
+    assert!(body["errors"].as_array().unwrap().is_empty());
+
+    // Only the normal source movie was ingested; the on_demand source was skipped.
+    let items_resp = router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::GET)
+                .uri("/api/v1/items?limit=10")
+                .header(header::AUTHORIZATION, auth_header)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let items_json = read_json(items_resp).await;
+    assert_eq!(items_json["count"], 1);
+    assert_eq!(items_json["items"][0]["title"], "Arrival");
+
     let _ = std::fs::remove_dir_all(&root);
 }

@@ -20,18 +20,65 @@ pub mod transcode;
 
 use crate::config::NodeConfig;
 use crate::routes::{build_router, AppState};
-use crate::scanner::ScanManager;
+use crate::scanner::{ScanManager, ScannerOptions};
 use crate::sync_hub::SyncHub;
 use crate::syncplay::SyncPlayHub;
 use crate::transcode::{detect_hwaccel, TranscodeManager};
 use axum::Router;
-use fira_core::FiraCore;
+use fira_core::{CredentialStore, FiraCore, CRED_BANGUMI_TOKEN, CRED_TMDB_API_KEY};
 use fira_types::Result;
+use std::collections::HashMap;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
-use std::sync::Arc;
+use std::sync::{Arc, RwLock};
 use std::time::{Duration, Instant};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
+
+/// In-memory credential store seeded from headless environment variables (never written to disk or logged).
+struct EnvCredentialStore {
+    secrets: RwLock<HashMap<String, String>>,
+}
+
+impl EnvCredentialStore {
+    fn from_config(config: &NodeConfig) -> Option<Arc<dyn CredentialStore>> {
+        let mut map = HashMap::new();
+        if let Some(ref key) = config.tmdb_api_key {
+            map.insert(CRED_TMDB_API_KEY.to_string(), key.clone());
+        }
+        if let Some(ref token) = config.bangumi_token {
+            map.insert(CRED_BANGUMI_TOKEN.to_string(), token.clone());
+        }
+        if map.is_empty() {
+            return None;
+        }
+        Some(Arc::new(Self {
+            secrets: RwLock::new(map),
+        }))
+    }
+}
+
+impl CredentialStore for EnvCredentialStore {
+    fn get(&self, key: &str) -> Option<String> {
+        self.secrets
+            .read()
+            .ok()
+            .and_then(|map| map.get(key).cloned())
+    }
+
+    fn set(&self, key: &str, secret: &str) -> Result<()> {
+        if let Ok(mut map) = self.secrets.write() {
+            map.insert(key.to_string(), secret.to_string());
+        }
+        Ok(())
+    }
+
+    fn delete(&self, key: &str) -> Result<()> {
+        if let Ok(mut map) = self.secrets.write() {
+            map.remove(key);
+        }
+        Ok(())
+    }
+}
 
 /// Assemble application state and Axum router from a [`NodeConfig`].
 pub async fn init_app(config: NodeConfig) -> Result<(AppState, Router)> {
@@ -45,14 +92,27 @@ pub async fn init_app_with_mode(
 ) -> Result<(AppState, Router)> {
     std::fs::create_dir_all(&config.data_dir)?;
 
-    let core = FiraCore::open(&config.data_dir, None).await?;
+    let creds = EnvCredentialStore::from_config(&config);
+    let core = FiraCore::open(&config.data_dir, creds).await?;
     let sync_hub = Arc::new(SyncHub::open(&config.data_dir)?);
-    let scanner = Arc::new(ScanManager::new(core.clone()));
+    let hwaccel_caps = detect_hwaccel(&config.ffmpeg_path, config.hwaccel);
+
+    let scanner_opts = ScannerOptions {
+        auto_enrich: config.auto_enrich,
+        enrich_batch_limit: config.enrich_batch_limit,
+        auto_trickplay: config.auto_trickplay,
+        trickplay_interval_secs: config.trickplay_interval_secs,
+        trickplay_width: config.trickplay_width,
+        ffmpeg_path: config.ffmpeg_path.clone(),
+        ffmpeg_available: !dry_run_transcoder && hwaccel_caps.ffmpeg_available,
+        scratch_dir: config.data_dir.join("trickplay_tmp"),
+        ..ScannerOptions::default()
+    };
+    let scanner = Arc::new(ScanManager::with_options(core.clone(), scanner_opts));
     scanner
         .ensure_media_dirs_registered(&config.media_dirs)
         .await?;
 
-    let hwaccel_caps = detect_hwaccel(&config.ffmpeg_path, config.hwaccel);
     let transcoder = if dry_run_transcoder {
         Arc::new(TranscodeManager::new_dry_run(
             &config.data_dir,

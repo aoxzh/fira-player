@@ -62,10 +62,21 @@
 //!
 //! 这里**没有**实现加密，只是把命名/后缀/文档接口先定下来，避免以后改文件布局。
 //!
-//! TODO(SYN-05)：超过阈值（比如 30 天或 2 MB）后生成快照（物化后的全部字段状态），旧日志归档删除。
+//! ## 日志快照与压缩归档（`SYN-01`）
+//!
+//! 当本机同步日志目录中的文件数超过 [`CompactionPolicy::max_log_files`]（默认 30 个）
+//! 或总字节数超过 [`CompactionPolicy::max_total_bytes`]（默认 2 MiB）时，通道可自动或显式
+//! 执行压缩：读取全部本机日志，按字段级 LWW（[`crate::merge`]）折叠为最小获胜操作集合，
+//! 保留每条获胜操作原本的 [`Hlc`]，先原子写入 `00000000.snapshot.log.zst`，
+//! 确认落盘后再删除被折叠的旧日切日志文件。
+//!
+//! 由于快照沿用完全相同的 `[SyncLogHeader] [SyncOp]...` zstd+CBOR 格式且文件名以 `.log.zst`
+//! 结尾并按字典序排在所有日期日志之前，旧版本读取方无需升级即可兼容，且中途崩溃时
+//! 重复读到快照与旧日志也会经 LWW 幂等收敛，绝不丢失数据。
+//!
 //! TODO(SYN-07)：可选端到端加密（见上）。
 
-use crate::{Hlc, SyncOp};
+use crate::{merge, Hlc, SyncOp};
 use async_trait::async_trait;
 use bytes::Bytes;
 use fira_types::{ErrorCode, FiraError, Result};
@@ -74,7 +85,7 @@ use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-/// `.lekis` 共享目录名（和共享索引用的是同一个，见 `lekis_scanner::shared_index`）。
+/// `.fira` 共享目录名（和共享索引用的是同一个，见 `fira_scanner::shared_index`）。
 pub const SHARED_DIR: &str = ".fira";
 /// 同步日志子目录。
 pub const SYNC_DIR: &str = "sync";
@@ -82,10 +93,54 @@ pub const SYNC_DIR: &str = "sync";
 pub const FORMAT_VERSION: u16 = 1;
 /// 明文日志文件的后缀。
 pub const LOG_SUFFIX: &str = ".log.zst";
+/// 压缩快照文件名（字典序排在任意 `YYYYMMDD.log.zst` 之前，且兼容普通 `.log.zst` 读取方）。
+pub const SNAPSHOT_FILE_NAME: &str = "00000000.snapshot.log.zst";
 /// 加密日志文件的后缀（尚未实现，见模块文档）。
 pub const ENCRYPTED_LOG_SUFFIX: &str = ".log.enc.zst";
 /// zstd 压缩级别。日志是文本型 CBOR，级别 3 已经能压到很小，再高不值得多花 CPU。
 pub const COMPRESSION_LEVEL: i32 = 3;
+/// 自动触发日志快照压缩的默认文件数阈值（30 天）。
+pub const DEFAULT_COMPACT_MAX_FILES: usize = 30;
+/// 自动触发日志快照压缩的默认总大小阈值（2 MiB）。
+pub const DEFAULT_COMPACT_MAX_BYTES: u64 = 2 * 1024 * 1024;
+
+/// NAS 同步日志压缩策略。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CompactionPolicy {
+    /// 是否在 `push()` 之后自动检查并执行压缩。
+    pub auto_compact: bool,
+    /// 本机同步目录中 `.log.zst` 文件总数超过该阈值时触发压缩。
+    pub max_log_files: usize,
+    /// 本机同步目录中 `.log.zst` 总字节数超过该阈值时触发压缩。
+    pub max_total_bytes: u64,
+}
+
+impl Default for CompactionPolicy {
+    fn default() -> Self {
+        Self {
+            auto_compact: true,
+            max_log_files: DEFAULT_COMPACT_MAX_FILES,
+            max_total_bytes: DEFAULT_COMPACT_MAX_BYTES,
+        }
+    }
+}
+
+/// 一次同步日志快照压缩的结果统计。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct CompactionReport {
+    /// 参与合并的日志文件总数（含旧快照与日切日志）。
+    pub files_compacted: usize,
+    /// 已归档删除的旧日切日志文件数。
+    pub files_deleted: usize,
+    /// 压缩前的操作总条数。
+    pub ops_before: usize,
+    /// 压缩后（LWW 折叠后）保留的操作条数。
+    pub ops_after: usize,
+    /// 压缩前的总字节数。
+    pub bytes_before: u64,
+    /// 压缩后快照文件的字节数。
+    pub bytes_after: u64,
+}
 
 /// 同步通道。
 #[async_trait]
@@ -157,6 +212,8 @@ pub struct NasFolderChannel {
     root: Arc<dyn Vfs>,
     /// 本机设备 ID，同时也是本机日志目录名。
     device_id: String,
+    /// 本机日志快照压缩策略。
+    compaction: CompactionPolicy,
 }
 
 impl NasFolderChannel {
@@ -165,7 +222,19 @@ impl NasFolderChannel {
         Self {
             root,
             device_id: device_id.into(),
+            compaction: CompactionPolicy::default(),
         }
+    }
+
+    /// 指定自定义日志快照压缩策略。
+    pub fn with_compaction_policy(mut self, policy: CompactionPolicy) -> Self {
+        self.compaction = policy;
+        self
+    }
+
+    /// 当前日志快照压缩策略。
+    pub fn compaction_policy(&self) -> CompactionPolicy {
+        self.compaction
     }
 
     /// 本机设备 ID。
@@ -177,6 +246,180 @@ impl NasFolderChannel {
     fn own_dir(&self) -> Result<VfsPath> {
         device_log_dir(&self.device_id).ok_or_else(|| {
             FiraError::invalid(format!("invalid sync device id: {:?}", self.device_id))
+        })
+    }
+
+    /// 列出本机目录中的所有明文 `.log.zst` 文件（按文件名升序）。
+    async fn list_own_logs(&self, dir: &VfsPath) -> Result<Vec<fira_vfs::DirEntry>> {
+        let entries = match self.root.list_dir(dir).await {
+            Ok(entries) => entries,
+            Err(e) if e.code == ErrorCode::NotFound => return Ok(Vec::new()),
+            Err(e) => return Err(e),
+        };
+        let mut logs: Vec<_> = entries
+            .into_iter()
+            .filter(|f| {
+                f.meta.kind == EntryKind::File
+                    && f.path.file_name().is_some_and(|n| n.ends_with(LOG_SUFFIX))
+            })
+            .collect();
+        logs.sort_by(|a, b| a.path.as_str().cmp(b.path.as_str()));
+        Ok(logs)
+    }
+
+    /// 当本机同步日志目录超过 [`CompactionPolicy`] 阈值时自动生成快照并清理旧日志。
+    pub async fn compact_if_needed(&self) -> Result<Option<CompactionReport>> {
+        if !self.root.capabilities().writable {
+            return Ok(None);
+        }
+        let dir = self.own_dir()?;
+        let logs = self.list_own_logs(&dir).await?;
+        if logs.is_empty() {
+            return Ok(None);
+        }
+        let total_bytes: u64 = logs.iter().map(|e| e.meta.size).sum();
+        if logs.len() <= self.compaction.max_log_files
+            && total_bytes <= self.compaction.max_total_bytes
+        {
+            return Ok(None);
+        }
+        let report = self.compact().await?;
+        Ok(Some(report))
+    }
+
+    /// 将本机同步目录中的全部 `.log.zst` 文件按字段级 LWW 折叠为单个快照文件
+    /// `00000000.snapshot.log.zst`，随后安全删除已被折叠的旧日切日志。
+    ///
+    /// 写入顺序为「先原子写快照、再删旧日切文件」，保证任意时刻崩溃都不会丢失数据，
+    /// 且重复执行完全幂等。
+    pub async fn compact(&self) -> Result<CompactionReport> {
+        if !self.root.capabilities().writable {
+            return Err(FiraError::new(
+                ErrorCode::PermissionDenied,
+                format!(
+                    "sync channel is read-only (device {}): 无法压缩同步日志",
+                    self.device_id
+                ),
+            ));
+        }
+
+        let dir = self.own_dir()?;
+        let logs = self.list_own_logs(&dir).await?;
+        if logs.is_empty() {
+            return Ok(CompactionReport::default());
+        }
+
+        let bytes_before: u64 = logs.iter().map(|e| e.meta.size).sum();
+        let mut all_ops = Vec::new();
+        let mut oldest_created_at: Option<i64> = None;
+        let mut compacted_paths: Vec<VfsPath> = Vec::new();
+
+        for log in &logs {
+            let loaded = match load_log(self.root.as_ref(), &log.path).await {
+                Ok(Some(loaded)) => loaded,
+                Ok(None) => continue,
+                Err(e) => {
+                    tracing::warn!(
+                        path = %log.path,
+                        error = %e,
+                        "压缩本机同步日志时遇到损坏文件，跳过",
+                    );
+                    continue;
+                }
+            };
+            if loaded.header.format_version > FORMAT_VERSION {
+                return Err(FiraError::new(
+                    ErrorCode::Unsupported,
+                    format!(
+                        "sync log {} uses format version {} (this build supports {}); \
+                         拒绝压缩更高格式版本的同步日志",
+                        log.path, loaded.header.format_version, FORMAT_VERSION
+                    ),
+                ));
+            }
+            oldest_created_at = Some(match oldest_created_at {
+                Some(prev) => prev.min(loaded.header.created_at_ms),
+                None => loaded.header.created_at_ms,
+            });
+            all_ops.extend(loaded.ops);
+            compacted_paths.push(log.path.clone());
+        }
+
+        if compacted_paths.is_empty() {
+            return Ok(CompactionReport {
+                bytes_before,
+                ..Default::default()
+            });
+        }
+
+        let ops_before = all_ops.len();
+        let merged = merge(all_ops.iter());
+        let mut surviving_ops: Vec<SyncOp> = merged
+            .into_iter()
+            .map(|((entity, entity_id, field), state)| SyncOp {
+                hlc: state.hlc,
+                entity,
+                entity_id,
+                field,
+                value: state.value,
+            })
+            .collect();
+        surviving_ops.sort_by(|a, b| {
+            a.hlc
+                .cmp(&b.hlc)
+                .then_with(|| a.entity.cmp(&b.entity))
+                .then_with(|| a.entity_id.cmp(&b.entity_id))
+                .then_with(|| a.field.cmp(&b.field))
+        });
+        let ops_after = surviving_ops.len();
+
+        let snapshot_path = dir.join(SNAPSHOT_FILE_NAME);
+        let header = new_header(&self.device_id, oldest_created_at.unwrap_or_else(now_ms));
+        let encoded = encode_log(&header, &surviving_ops)?;
+        let bytes_after = encoded.len() as u64;
+
+        // 1. 先原子写入快照文件，保证中途崩溃时旧日志依然完整。
+        self.root
+            .write_atomic(&snapshot_path, Bytes::from(encoded))
+            .await?;
+
+        // 2. 快照落盘后再删除已被折叠的旧日切日志文件。
+        let mut files_deleted = 0usize;
+        for old_path in &compacted_paths {
+            if old_path.file_name() == Some(SNAPSHOT_FILE_NAME) {
+                continue;
+            }
+            match self.root.delete_file(old_path).await {
+                Ok(()) => files_deleted += 1,
+                Err(e) if e.code == ErrorCode::NotFound => {}
+                Err(e) => {
+                    tracing::warn!(
+                        path = %old_path,
+                        error = %e,
+                        "同步日志快照已写入，但删除旧日志文件失败（不影响幂等重放）",
+                    );
+                }
+            }
+        }
+
+        tracing::info!(
+            device = %self.device_id,
+            files_compacted = compacted_paths.len(),
+            files_deleted,
+            ops_before,
+            ops_after,
+            bytes_before,
+            bytes_after,
+            "同步日志快照压缩完成",
+        );
+
+        Ok(CompactionReport {
+            files_compacted: compacted_paths.len(),
+            files_deleted,
+            ops_before,
+            ops_after,
+            bytes_before,
+            bytes_after,
         })
     }
 }
@@ -258,6 +501,16 @@ impl SyncChannel for NasFolderChannel {
             total = accumulated.len(),
             "同步日志已更新",
         );
+
+        if self.compaction.auto_compact {
+            if let Err(e) = self.compact_if_needed().await {
+                tracing::warn!(
+                    device = %self.device_id,
+                    error = %e,
+                    "自动压缩同步日志失败（已忽略，不影响本次推送）",
+                );
+            }
+        }
         Ok(())
     }
 
@@ -357,8 +610,20 @@ impl SyncChannel for NasFolderChannel {
             }
         }
 
-        // 调用方按顺序应用到数据库；这里给出全文一致的 HLC 顺序。
-        out.sort_by(|a, b| a.hlc.cmp(&b.hlc));
+        // 调用方按顺序应用到数据库；这里给出全文一致的 HLC 顺序，并去重（防止压缩中途崩溃产生重复条目）。
+        out.sort_by(|a, b| {
+            a.hlc
+                .cmp(&b.hlc)
+                .then_with(|| a.entity.cmp(&b.entity))
+                .then_with(|| a.entity_id.cmp(&b.entity_id))
+                .then_with(|| a.field.cmp(&b.field))
+        });
+        out.dedup_by(|a, b| {
+            a.hlc == b.hlc
+                && a.entity == b.entity
+                && a.entity_id == b.entity_id
+                && a.field == b.field
+        });
         Ok(out)
     }
 }
@@ -750,6 +1015,194 @@ mod tests {
         let channel = NasFolderChannel::new(vfs, "dev-a");
         channel.push(&[]).await?;
         assert!(!dir.path().join(".fira").exists());
+        Ok(())
+    }
+
+    /// 手动快照压缩：合并多天日志与重复字段写入，缩小体积、删除旧文件，且重放状态与游标增量完全等价。
+    #[tokio::test]
+    async fn compact_reduces_log_size_and_preserves_idempotent_replay() -> Result<()> {
+        let dir = TempDir::new("compact-basic")?;
+        let vfs = dir.local_vfs()?;
+        let a_dir = VfsPath::root().join(".fira").join("sync").join("dev-a");
+        vfs.create_dir_all(&a_dir).await?;
+
+        // 构造跨 3 天的冗余日志：同一个 item 的 position_ms 被高频改写 120 次，外加收藏/片单/覆盖层操作。
+        let mut day1_ops = Vec::new();
+        for i in 0..40_i64 {
+            day1_ops.push(SyncOp {
+                hlc: Hlc {
+                    wall_ms: 10_000 + i * 100,
+                    counter: 0,
+                    device: "dev-a".into(),
+                },
+                entity: EntityKind::WatchProgress,
+                entity_id: "tmdb:movie:438631".into(),
+                field: "position_ms".into(),
+                value: Some(serde_json::json!(i * 5_000)),
+            });
+        }
+        day1_ops.push(SyncOp {
+            hlc: Hlc {
+                wall_ms: 15_000,
+                counter: 0,
+                device: "dev-a".into(),
+            },
+            entity: EntityKind::Collection,
+            entity_id: "col-01".into(),
+            field: "name".into(),
+            value: Some(serde_json::json!("Draft Watchlist")),
+        });
+
+        let mut day2_ops = Vec::new();
+        for i in 40..80_i64 {
+            day2_ops.push(SyncOp {
+                hlc: Hlc {
+                    wall_ms: 20_000 + i * 100,
+                    counter: 0,
+                    device: "dev-a".into(),
+                },
+                entity: EntityKind::WatchProgress,
+                entity_id: "tmdb:movie:438631".into(),
+                field: "position_ms".into(),
+                value: Some(serde_json::json!(i * 5_000)),
+            });
+        }
+        day2_ops.push(SyncOp {
+            hlc: Hlc {
+                wall_ms: 30_000,
+                counter: 0,
+                device: "dev-a".into(),
+            },
+            entity: EntityKind::Collection,
+            entity_id: "col-01".into(),
+            field: "name".into(),
+            value: Some(serde_json::json!("Weekend Watchlist")),
+        });
+
+        let mut day3_ops = Vec::new();
+        for i in 80..120_i64 {
+            day3_ops.push(SyncOp {
+                hlc: Hlc {
+                    wall_ms: 40_000 + i * 100,
+                    counter: 0,
+                    device: "dev-a".into(),
+                },
+                entity: EntityKind::WatchProgress,
+                entity_id: "tmdb:movie:438631".into(),
+                field: "position_ms".into(),
+                value: Some(serde_json::json!(i * 5_000)),
+            });
+        }
+        day3_ops.push(SyncOp {
+            hlc: Hlc {
+                wall_ms: 60_000,
+                counter: 0,
+                device: "dev-a".into(),
+            },
+            entity: EntityKind::MediaOverlay,
+            entity_id: "tmdb:movie:438631".into(),
+            field: "tmdb_id".into(),
+            value: Some(serde_json::json!(438631)),
+        });
+
+        for (name, created, ops) in [
+            ("20260101.log.zst", 10_000_i64, &day1_ops),
+            ("20260102.log.zst", 20_000_i64, &day2_ops),
+            ("20260103.log.zst", 40_000_i64, &day3_ops),
+        ] {
+            let encoded = encode_log(&new_header("dev-a", created), ops)?;
+            vfs.write_atomic(&a_dir.join(name), Bytes::from(encoded))
+                .await?;
+        }
+
+        let reader = NasFolderChannel::new(vfs.clone(), "dev-b");
+        let before_ops = reader.pull(&[]).await?;
+        let state_before = merge(before_ops.iter());
+        assert_eq!(before_ops.len(), 123);
+
+        // 压缩 dev-a 的日志
+        let writer = NasFolderChannel::new(vfs.clone(), "dev-a");
+        let report = writer.compact().await?;
+        assert_eq!(report.files_compacted, 3);
+        assert_eq!(report.files_deleted, 3);
+        assert_eq!(report.ops_before, 123);
+        assert_eq!(report.ops_after, 3);
+        assert!(
+            report.bytes_after < report.bytes_before,
+            "expected compacted bytes {} < before {}",
+            report.bytes_after,
+            report.bytes_before
+        );
+
+        // 目录下只剩单个快照文件
+        let remaining = vfs.list_dir(&a_dir).await?;
+        assert_eq!(remaining.len(), 1);
+        assert_eq!(remaining[0].path.file_name(), Some(SNAPSHOT_FILE_NAME));
+
+        // 压缩后全量重放，合并后的最终状态与压缩前完全一致
+        let after_ops = reader.pull(&[]).await?;
+        assert_eq!(after_ops.len(), 3);
+        let state_after = merge(after_ops.iter());
+        assert_eq!(state_after, state_before);
+
+        // 带旧游标（位于第 2 天之后）的增量拉取依然能拿到后续更新的获胜操作
+        let mid_cursor = Hlc {
+            wall_ms: 35_000,
+            counter: 0,
+            device: "dev-a".into(),
+        };
+        let delta = reader.pull(&[("dev-a".into(), mid_cursor)]).await?;
+        assert_eq!(delta.len(), 2);
+        assert!(delta.iter().any(|o| o.field == "position_ms"));
+        assert!(delta.iter().any(|o| o.field == "tmdb_id"));
+
+        // 二次压缩完全幂等（无旧日切文件可删，操作数和最终状态不变）
+        let report2 = writer.compact().await?;
+        assert_eq!(report2.files_compacted, 1);
+        assert_eq!(report2.files_deleted, 0);
+        assert_eq!(report2.ops_before, 3);
+        assert_eq!(report2.ops_after, 3);
+        assert_eq!(merge(reader.pull(&[]).await?.iter()), state_before);
+        Ok(())
+    }
+
+    /// 超过策略阈值（文件数或总字节数）时，`push` 自动触发快照压缩；未超阈值时不触发。
+    #[tokio::test]
+    async fn auto_compact_triggers_when_policy_threshold_exceeded() -> Result<()> {
+        let dir = TempDir::new("compact-auto")?;
+        let vfs = dir.local_vfs()?;
+        let a_dir = VfsPath::root().join(".fira").join("sync").join("dev-a");
+        vfs.create_dir_all(&a_dir).await?;
+
+        // 先放 2 个历史日切日志（未超过 max_log_files = 2）
+        for (name, wall) in [("20260101.log.zst", 1_000_i64), ("20260102.log.zst", 2_000)] {
+            let encoded = encode_log(
+                &new_header("dev-a", wall),
+                &[op(wall, 0, "dev-a", "loved")],
+            )?;
+            vfs.write_atomic(&a_dir.join(name), Bytes::from(encoded))
+                .await?;
+        }
+
+        let policy = CompactionPolicy {
+            auto_compact: true,
+            max_log_files: 2,
+            max_total_bytes: 1024 * 1024,
+        };
+        let writer = NasFolderChannel::new(vfs.clone(), "dev-a").with_compaction_policy(policy);
+        // 当前只有 2 个文件，不应触发压缩
+        assert!(writer.compact_if_needed().await?.is_none());
+
+        // 再 push 今天的新操作 -> 目录变成 3 个文件 (> max_log_files=2)，push 自动触发压缩
+        writer.push(&[op(9_000, 0, "dev-a", "loved")]).await?;
+        let remaining = vfs.list_dir(&a_dir).await?;
+        assert_eq!(remaining.len(), 1);
+        assert_eq!(remaining[0].path.file_name(), Some(SNAPSHOT_FILE_NAME));
+
+        let reader = NasFolderChannel::new(vfs, "dev-b");
+        let ops = reader.pull(&[]).await?;
+        assert_eq!(ops.len(), 1);
+        assert_eq!(ops[0].hlc.wall_ms, 9_000);
         Ok(())
     }
 

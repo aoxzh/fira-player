@@ -13,7 +13,10 @@ pub mod http_channel;
 pub mod merge;
 pub mod position;
 
-pub use channel::{NasFolderChannel, SyncChannel};
+pub use channel::{
+    CompactionPolicy, CompactionReport, NasFolderChannel, SyncChannel, DEFAULT_COMPACT_MAX_BYTES,
+    DEFAULT_COMPACT_MAX_FILES, SNAPSHOT_FILE_NAME,
+};
 pub use hlc::{Hlc, HlcClock};
 pub use http_channel::{
     HttpPullRequest, HttpPullResponse, HttpPushRequest, HttpPushResponse, HttpSyncChannel,
@@ -40,6 +43,12 @@ pub enum EntityKind {
     Setting,
     /// 观影进度与单片偏好，ID 是影视条目稳定 uid。
     WatchProgress,
+    /// 自定义片单与智能片单属性（名称、描述、规则、删除墓碑），ID 是片单稳定 uid。
+    Collection,
+    /// 手动片单条目成员关系，ID 是 `<collection_uid>/<item_uid>`。
+    CollectionItem,
+    /// 影视条目的手动元数据覆盖与外部 ID 绑定（`overlay_json` / TMDB / Bangumi / IMDb），ID 是条目稳定 uid。
+    MediaOverlay,
 }
 
 /// 一条同步操作。
@@ -68,6 +77,9 @@ impl EntityKind {
             Self::PlayEvent => "play_event",
             Self::Setting => "setting",
             Self::WatchProgress => "watch_progress",
+            Self::Collection => "collection",
+            Self::CollectionItem => "collection_item",
+            Self::MediaOverlay => "media_overlay",
         }
     }
 
@@ -81,6 +93,9 @@ impl EntityKind {
             "play_event" => Some(Self::PlayEvent),
             "setting" => Some(Self::Setting),
             "watch_progress" => Some(Self::WatchProgress),
+            "collection" => Some(Self::Collection),
+            "collection_item" => Some(Self::CollectionItem),
+            "media_overlay" => Some(Self::MediaOverlay),
             _ => None,
         }
     }

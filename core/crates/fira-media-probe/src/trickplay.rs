@@ -273,6 +273,82 @@ impl<'a> BifArchive<'a> {
     }
 }
 
+/// 将 `(时间戳刻度, JPEG 字节)` 列表编码为标准 Roku/Jellyfin BIF 二进制字节流。
+///
+/// - `timestamp_multiplier_ms`：每个时间刻度对应的毫秒数（如 `10_000` 表示每 10 秒一帧；传 `0` 按规范视为 `1000`）；
+/// - `frames`：按时间戳升序排列的 `(timestamp_unit, jpeg_bytes)` 切片。
+pub fn encode_bif(timestamp_multiplier_ms: u32, frames: &[(u32, &[u8])]) -> Result<Vec<u8>> {
+    if frames.len() > MAX_BIF_IMAGES as usize {
+        return Err(FiraError::invalid(format!(
+            "bif: frame count {} exceeds safety limit {MAX_BIF_IMAGES}",
+            frames.len()
+        )));
+    }
+    let multiplier = if timestamp_multiplier_ms == 0 {
+        1000
+    } else {
+        timestamp_multiplier_ms
+    };
+    let count = u32::try_from(frames.len())
+        .map_err(|_| FiraError::invalid("bif: frame count overflows u32"))?;
+
+    let index_bytes = (frames.len() + 1)
+        .checked_mul(BIF_INDEX_ENTRY_SIZE)
+        .ok_or_else(|| FiraError::invalid("bif: index table size overflow"))?;
+    let data_start = BIF_HEADER_SIZE
+        .checked_add(index_bytes)
+        .ok_or_else(|| FiraError::invalid("bif: header + index size overflow"))?;
+    let total_payload: usize = frames
+        .iter()
+        .try_fold(0usize, |acc, (_, jpg)| acc.checked_add(jpg.len()))
+        .ok_or_else(|| FiraError::invalid("bif: total JPEG payload overflows usize"))?;
+    let total_len = data_start
+        .checked_add(total_payload)
+        .ok_or_else(|| FiraError::invalid("bif: total file size overflows usize"))?;
+    if total_len > u32::MAX as usize {
+        return Err(FiraError::invalid(
+            "bif: total archive size exceeds 4 GiB BIF u32 offset limit",
+        ));
+    }
+
+    let mut out = Vec::with_capacity(total_len);
+    // 64-byte header
+    out.extend_from_slice(&BIF_MAGIC);
+    out.extend_from_slice(&0u32.to_le_bytes()); // version = 0
+    out.extend_from_slice(&count.to_le_bytes());
+    out.extend_from_slice(&multiplier.to_le_bytes());
+    out.resize(BIF_HEADER_SIZE, 0);
+
+    // Index table: N entries + 0xFFFFFFFF end sentinel
+    let mut offset = data_start as u32;
+    for &(ts_unit, jpg) in frames {
+        out.extend_from_slice(&ts_unit.to_le_bytes());
+        out.extend_from_slice(&offset.to_le_bytes());
+        offset = offset
+            .checked_add(jpg.len() as u32)
+            .ok_or_else(|| FiraError::invalid("bif: frame offset overflow"))?;
+    }
+    out.extend_from_slice(&BIF_END_OF_TABLE_TIMESTAMP.to_le_bytes());
+    out.extend_from_slice(&offset.to_le_bytes());
+
+    // Concatenated JPEG payloads
+    for &(_, jpg) in frames {
+        out.extend_from_slice(jpg);
+    }
+    Ok(out)
+}
+
+/// 将等间隔采样的 JPEG 帧序列编码为标准 BIF 二进制字节流（第 `i` 帧时间戳为 `i * interval_ms`）。
+pub fn encode_bif_from_frames(interval_ms: u32, jpeg_frames: &[Vec<u8>]) -> Result<Vec<u8>> {
+    let multiplier = interval_ms.max(1);
+    let pairs: Vec<(u32, &[u8])> = jpeg_frames
+        .iter()
+        .enumerate()
+        .map(|(idx, bytes)| (idx as u32, bytes.as_slice()))
+        .collect();
+    encode_bif(multiplier, &pairs)
+}
+
 /// 通过 [`Vfs::read_range`] 仅读取远端 `.bif` 的头部与索引表（不拉取 JPEG 载荷）。
 pub async fn read_bif_index_vfs(vfs: &dyn Vfs, path: &VfsPath) -> Result<BifIndex> {
     let header_bytes = vfs.read_range(path, 0..BIF_HEADER_SIZE as u64).await?;
@@ -621,5 +697,22 @@ tiles_0.jpg#xywh=320,0,320,180\r\n\r\n\
         let c2 = sheet.lookup_sprite_at(25_000).expect("c2");
         assert_eq!(c2.image_path, "320/tiles_1.jpg");
         assert_eq!((c2.x, c2.y, c2.width, c2.height), (320, 180, 320, 180));
+    }
+
+    #[test]
+    fn encode_bif_roundtrips_through_archive_parser() {
+        let frames = vec![
+            vec![0xFF, 0xD8, 0xFF, 0xE0, 0x01, 0xFF, 0xD9],
+            vec![0xFF, 0xD8, 0xFF, 0xE0, 0x02, 0x03, 0xFF, 0xD9],
+            vec![0xFF, 0xD8, 0xFF, 0xE0, 0x04, 0x05, 0x06, 0xFF, 0xD9],
+        ];
+        let encoded = encode_bif_from_frames(10_000, &frames).expect("encode bif");
+        let archive = BifArchive::parse(&encoded).expect("parse encoded bif");
+        assert_eq!(archive.header().version, 0);
+        assert_eq!(archive.header().image_count, 3);
+        assert_eq!(archive.header().timestamp_multiplier_ms, 10_000);
+        assert_eq!(archive.lookup_jpeg_at(0), Some(frames[0].as_slice()));
+        assert_eq!(archive.lookup_jpeg_at(14_500), Some(frames[1].as_slice()));
+        assert_eq!(archive.lookup_jpeg_at(99_000), Some(frames[2].as_slice()));
     }
 }

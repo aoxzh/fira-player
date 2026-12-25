@@ -57,6 +57,10 @@ pub struct SyncReport {
     pub favorites: u64,
     /// 更新的设置项条数。
     pub settings: u64,
+    /// 物化的自定义片单与片单条目变更数。
+    pub collections: u64,
+    /// 物化的手动元数据覆盖与外部 ID 绑定变更数。
+    pub metadata_overrides: u64,
 }
 
 /// 当前同步配置视图（敏感 token 仅以布尔值暴露）。
@@ -149,10 +153,17 @@ pub async fn pull_and_apply(
     Ok(SyncReport {
         pushed: 0,
         pulled: summary.received,
-        applied: summary.applied + summary.watch_progress + summary.favorites + summary.settings,
+        applied: summary.applied
+            + summary.watch_progress
+            + summary.favorites
+            + summary.settings
+            + summary.collections
+            + summary.metadata_overrides,
         watch_progress: summary.watch_progress,
         favorites: summary.favorites,
         settings: summary.settings,
+        collections: summary.collections,
+        metadata_overrides: summary.metadata_overrides,
     })
 }
 
@@ -399,6 +410,11 @@ impl FiraCore {
                         scope: LibraryScope::WatchState,
                     });
                 }
+                if report.collections > 0 || report.metadata_overrides > 0 {
+                    let _ = self.events.send(CoreEvent::LibraryChanged {
+                        scope: LibraryScope::Catalog,
+                    });
+                }
                 Ok(report)
             }
             Err(err) => {
@@ -575,5 +591,177 @@ mod tests {
                 .as_deref(),
             Some("light")
         );
+    }
+
+    async fn seed_movie(lib: &Library, filename: &str) -> fira_types::MediaItemId {
+        let src_id = lib
+            .add_source(SourceConfig {
+                id: None,
+                kind: fira_types::SourceKind::Local,
+                name: "Local".into(),
+                addresses: vec!["/tmp".into()],
+                root_path: String::new(),
+                credential_ref: None,
+                options: Default::default(),
+                enabled: true,
+            })
+            .await
+            .unwrap();
+        let video = fira_scanner::ScannedVideo {
+            path: fira_vfs::VfsPath::parse(filename).unwrap(),
+            size: 1024,
+            mtime_ms: 1000,
+            parsed: fira_scanner::filename::parse_video_filename(filename, None),
+            nfo: None,
+            series_nfo: None,
+            probe: None,
+            external_subtitles: vec![],
+            sidecar_poster: None,
+            sidecar_backdrop: None,
+            sidecar_episode_thumb: None,
+        };
+        lib.ingest_scanned_videos(src_id, vec![video])
+            .await
+            .unwrap();
+        let all = lib.list_media(None, 20, 0).await.unwrap();
+        all[0].id
+    }
+
+    #[tokio::test]
+    async fn collections_and_watchlist_sync_between_two_devices() {
+        let share = temp_dir("share-collections");
+        let dir_a = temp_dir("a-collections");
+        let dir_b = temp_dir("b-collections");
+        let lib_a = open_lib(&dir_a);
+        let lib_b = open_lib(&dir_b);
+        let share_vfs = local_vfs(&share);
+        let ch_a = NasFolderChannel::new(share_vfs.clone(), "dev-a");
+        let ch_b = NasFolderChannel::new(share_vfs, "dev-b");
+
+        let movie_a = seed_movie(&lib_a, "Dune (2021) 2160p HDR10.mkv").await;
+        let _movie_b = seed_movie(&lib_b, "Dune (2021) 2160p HDR10.mkv").await;
+
+        // 1. 设备 A 创建手动片单并加入影片，同时创建一个智能片单
+        let col_a = lib_a
+            .create_collection("Watchlist".into(), "Tonight".into(), false, None)
+            .await
+            .unwrap();
+        lib_a.add_to_collection(col_a, movie_a).await.unwrap();
+        let rules = serde_json::to_string(&fira_library::SmartCollectionRules {
+            unwatched_only: true,
+            ..Default::default()
+        })
+        .unwrap();
+        let _smart_a = lib_a
+            .create_collection("Unwatched Smart".into(), String::new(), true, Some(rules))
+            .await
+            .unwrap();
+
+        let pushed = sync_once(&ch_a, &lib_a).await.unwrap();
+        assert!(pushed.pushed > 0);
+
+        let pulled = sync_once(&ch_b, &lib_b).await.unwrap();
+        assert!(pulled.collections >= 3);
+        let cols_b = lib_b.list_collections().await.unwrap();
+        assert_eq!(cols_b.len(), 2);
+        let manual_b = cols_b.iter().find(|c| !c.is_smart).unwrap();
+        assert_eq!(manual_b.name, "Watchlist");
+        assert_eq!(manual_b.description, "Tonight");
+        assert_eq!(manual_b.item_count, 1);
+        let smart_b = cols_b.iter().find(|c| c.is_smart).unwrap();
+        assert_eq!(smart_b.name, "Unwatched Smart");
+        assert_eq!(smart_b.item_count, 1);
+
+        // 2. 设备 A 重命名片单并移除影片，设备 B 增量同步应收敛
+        lib_a
+            .update_collection(col_a, "Weekend Watchlist".into(), "Updated".into(), None)
+            .await
+            .unwrap();
+        lib_a.remove_from_collection(col_a, movie_a).await.unwrap();
+
+        sync_once(&ch_a, &lib_a).await.unwrap();
+        sync_once(&ch_b, &lib_b).await.unwrap();
+        let cols_b2 = lib_b.list_collections().await.unwrap();
+        let manual_b2 = cols_b2.iter().find(|c| !c.is_smart).unwrap();
+        assert_eq!(manual_b2.name, "Weekend Watchlist");
+        assert_eq!(manual_b2.description, "Updated");
+        assert_eq!(manual_b2.item_count, 0);
+
+        // 3. 设备 A 删除手动片单，设备 B 同步后也删除
+        lib_a.delete_collection(col_a).await.unwrap();
+        sync_once(&ch_a, &lib_a).await.unwrap();
+        sync_once(&ch_b, &lib_b).await.unwrap();
+        let cols_b3 = lib_b.list_collections().await.unwrap();
+        assert_eq!(cols_b3.len(), 1);
+        assert!(cols_b3[0].is_smart);
+    }
+
+    #[tokio::test]
+    async fn manual_metadata_overrides_sync_between_two_devices() {
+        let share = temp_dir("share-overlay");
+        let dir_a = temp_dir("a-overlay");
+        let dir_b = temp_dir("b-overlay");
+        let lib_a = open_lib(&dir_a);
+        let lib_b = open_lib(&dir_b);
+        let share_vfs = local_vfs(&share);
+        let ch_a = NasFolderChannel::new(share_vfs.clone(), "dev-a");
+        let ch_b = NasFolderChannel::new(share_vfs, "dev-b");
+
+        let movie_a = seed_movie(&lib_a, "Frieren Movie (2024).mkv").await;
+        let movie_b = seed_movie(&lib_b, "Frieren Movie (2024).mkv").await;
+
+        lib_a
+            .set_manual_metadata_override(
+                movie_a,
+                fira_library::ManualMetadataOverride {
+                    title: Some("葬送的芙莉莲 剧场版".into()),
+                    original_title: Some("Sousou no Frieren".into()),
+                    year: Some(2024),
+                    overview: Some("手动修正后的简介".into()),
+                    rating: Some(9.2),
+                    tmdb_id: Some(Some(123456)),
+                    bangumi_id: Some(Some(400602)),
+                    imdb_id: Some(Some("tt9876543".into())),
+                    overlay_json: Some(serde_json::json!({
+                        "custom_tag": "anime_collection",
+                        "manual_lock": true
+                    })),
+                },
+            )
+            .await
+            .unwrap();
+
+        let r1 = sync_once(&ch_a, &lib_a).await.unwrap();
+        assert!(r1.pushed >= 9);
+
+        let r2 = sync_once(&ch_b, &lib_b).await.unwrap();
+        assert_eq!(r2.metadata_overrides, 1);
+
+        let detail_b = lib_b.get_media_detail(movie_b).await.unwrap();
+        assert_eq!(detail_b.summary.title, "葬送的芙莉莲 剧场版");
+        assert_eq!(
+            detail_b.summary.original_title.as_deref(),
+            Some("Sousou no Frieren")
+        );
+        assert_eq!(detail_b.summary.year, Some(2024));
+        assert_eq!(
+            detail_b.summary.overview.as_deref(),
+            Some("手动修正后的简介")
+        );
+        let (tmdb_id, imdb_id, bangumi_id) = lib_b.get_item_external_ids(movie_b).await.unwrap();
+        assert_eq!(tmdb_id, Some(123456));
+        assert_eq!(imdb_id.as_deref(), Some("tt9876543"));
+        assert_eq!(bangumi_id, Some(400602));
+        let overlay_b = lib_b.get_item_overlay_json(movie_b).await.unwrap();
+        assert_eq!(overlay_b["custom_tag"], "anime_collection");
+        assert_eq!(overlay_b["manual_lock"], true);
+
+        // FTS5 搜索索引也已同步刷新，可按新中文标题前缀与原名直接检出
+        let search_hits = lib_b.search_media("葬送", 10).await.unwrap();
+        assert_eq!(search_hits.len(), 1);
+        assert_eq!(search_hits[0].id, movie_b);
+        let orig_hits = lib_b.search_media("Sousou", 10).await.unwrap();
+        assert_eq!(orig_hits.len(), 1);
+        assert_eq!(orig_hits[0].id, movie_b);
     }
 }

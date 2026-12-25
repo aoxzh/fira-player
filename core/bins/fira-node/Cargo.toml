@@ -19,6 +19,7 @@ path = "src/main.rs"
 fira-types = { path = "../../crates/fira-types" }
 fira-vfs = { path = "../../crates/fira-vfs" }
 fira-sync = { path = "../../crates/fira-sync" }
+fira-media-probe = { path = "../../crates/fira-media-probe" }
 fira-scanner = { path = "../../crates/fira-scanner" }
 fira-library = { path = "../../crates/fira-library" }
 fira-core = { path = "../../crates/fira-core" }

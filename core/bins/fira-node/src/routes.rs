@@ -399,6 +399,10 @@ async fn list_item_intro_segments(
 struct TriggerScanRequest {
     #[serde(default = "default_true")]
     probe_headers: bool,
+    #[serde(default)]
+    enrich: Option<bool>,
+    #[serde(default)]
+    trickplay: Option<bool>,
 }
 
 fn default_true() -> bool {
@@ -409,8 +413,19 @@ async fn trigger_scan(
     State(state): State<AppState>,
     body: Option<Json<TriggerScanRequest>>,
 ) -> Result<Json<ScanRunResult>, ApiError> {
-    let probe_headers = body.map(|b| b.0.probe_headers).unwrap_or(true);
-    let result = state.scanner.scan_all(probe_headers).await?;
+    let req = body.map(|b| b.0).unwrap_or(TriggerScanRequest {
+        probe_headers: true,
+        enrich: None,
+        trickplay: None,
+    });
+    let result = state
+        .scanner
+        .scan_all_with_options(crate::scanner::ScanRunOptions {
+            probe_headers: req.probe_headers,
+            enrich: req.enrich,
+            trickplay: req.trickplay,
+        })
+        .await?;
     Ok(Json(result))
 }
 

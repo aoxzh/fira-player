@@ -109,15 +109,17 @@ pub struct IngestStats {
 
 impl Library {
     /// 新增媒体源并返回自增 [`SourceId`]。
-    pub async fn add_source(&self, config: SourceConfig) -> Result<SourceId> {
+    pub async fn add_source(&self, mut config: SourceConfig) -> Result<SourceId> {
+        let scan_mode = config.scan_mode();
+        config.set_scan_mode(scan_mode);
         self.write(move |conn| {
             let addresses = serde_json::to_string(&config.addresses)
                 .map_err(|e| FiraError::invalid(e.to_string()))?;
             let options = serde_json::to_string(&config.options)
                 .map_err(|e| FiraError::invalid(e.to_string()))?;
             conn.execute(
-                "INSERT INTO source (kind, name, addresses_json, root_path, credential_ref, options_json, enabled, created_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+                "INSERT INTO source (kind, name, addresses_json, root_path, credential_ref, options_json, enabled, scan_mode, created_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
                 params![
                     config.kind.as_str(),
                     config.name,
@@ -126,6 +128,7 @@ impl Library {
                     config.credential_ref,
                     options,
                     i32::from(config.enabled),
+                    scan_mode.as_str(),
                     now_ms(),
                 ],
             )
@@ -140,7 +143,7 @@ impl Library {
         self.read(|conn| {
             let mut stmt = conn
                 .prepare(
-                    "SELECT id, kind, name, addresses_json, root_path, credential_ref, options_json, enabled, last_scanned_at, last_scan_error
+                    "SELECT id, kind, name, addresses_json, root_path, credential_ref, options_json, enabled, scan_mode, last_scanned_at, last_scan_error
                      FROM source ORDER BY id ASC",
                 )
                 .db()?;
@@ -154,8 +157,9 @@ impl Library {
                     let credential_ref: Option<String> = row.get(5)?;
                     let options_json: String = row.get(6)?;
                     let enabled: i32 = row.get(7)?;
-                    let last_scanned_at: Option<i64> = row.get(8)?;
-                    let last_scan_error: Option<String> = row.get(9)?;
+                    let scan_mode_raw: Option<String> = row.get(8)?;
+                    let last_scanned_at: Option<i64> = row.get(9)?;
+                    let last_scan_error: Option<String> = row.get(10)?;
                     Ok((
                         id,
                         kind_str,
@@ -165,6 +169,7 @@ impl Library {
                         credential_ref,
                         options_json,
                         enabled != 0,
+                        scan_mode_raw,
                         last_scanned_at,
                         last_scan_error,
                     ))
@@ -181,14 +186,25 @@ impl Library {
                     credential_ref,
                     options_json,
                     enabled,
+                    scan_mode_raw,
                     last_scanned_at,
                     last_scan_error,
                 ) = row.db()?;
                 let kind = SourceKind::parse(&kind_str).unwrap_or(SourceKind::Local);
                 let addresses: Vec<String> =
                     serde_json::from_str(&addresses_json).unwrap_or_default();
-                let options: BTreeMap<String, String> =
+                let mut options: BTreeMap<String, String> =
                     serde_json::from_str(&options_json).unwrap_or_default();
+                let mode = scan_mode_raw
+                    .as_deref()
+                    .and_then(SourceScanMode::parse)
+                    .or_else(|| {
+                        options
+                            .get(SCAN_MODE_OPTION_KEY)
+                            .and_then(|raw| SourceScanMode::parse(raw))
+                    })
+                    .unwrap_or(SourceScanMode::All);
+                options.insert(SCAN_MODE_OPTION_KEY.to_string(), mode.as_str().to_string());
                 out.push(SourceRecord {
                     config: SourceConfig {
                         id: Some(id),
@@ -217,11 +233,13 @@ impl Library {
             .ok_or_else(|| FiraError::not_found(format!("source {id} not found")))
     }
 
-    /// 更新已保存媒体源的名称、地址、根路径、凭据引用、选项与启用状态。
-    pub async fn update_source(&self, config: SourceConfig) -> Result<()> {
+    /// 更新已保存媒体源的名称、地址、根路径、凭据引用、选项、扫描模式与启用状态。
+    pub async fn update_source(&self, mut config: SourceConfig) -> Result<()> {
         let id = config
             .id
             .ok_or_else(|| FiraError::invalid("update_source requires a source id"))?;
+        let scan_mode = config.scan_mode();
+        config.set_scan_mode(scan_mode);
         self.write(move |conn| {
             let addresses = serde_json::to_string(&config.addresses)
                 .map_err(|e| FiraError::invalid(e.to_string()))?;
@@ -231,8 +249,8 @@ impl Library {
                 .execute(
                     "UPDATE source
                      SET kind = ?1, name = ?2, addresses_json = ?3, root_path = ?4,
-                         credential_ref = ?5, options_json = ?6, enabled = ?7
-                     WHERE id = ?8",
+                         credential_ref = ?5, options_json = ?6, enabled = ?7, scan_mode = ?8
+                     WHERE id = ?9",
                     params![
                         config.kind.as_str(),
                         config.name,
@@ -241,6 +259,7 @@ impl Library {
                         config.credential_ref,
                         options,
                         i32::from(config.enabled),
+                        scan_mode.as_str(),
                         id.0,
                     ],
                 )
@@ -248,6 +267,35 @@ impl Library {
             if changed == 0 {
                 return Err(FiraError::not_found(format!("source {id} not found")));
             }
+            Ok(())
+        })
+        .await
+    }
+
+    /// 持久化更新单个媒体源的扫描模式（`all` / `selected` / `on_demand`，`SRC-08`）。
+    pub async fn set_source_scan_mode(&self, id: SourceId, mode: SourceScanMode) -> Result<()> {
+        self.write(move |conn| {
+            let options_json: Option<String> = conn
+                .query_row(
+                    "SELECT options_json FROM source WHERE id = ?1",
+                    params![id.0],
+                    |r| r.get(0),
+                )
+                .optional()
+                .db()?;
+            let Some(options_json) = options_json else {
+                return Err(FiraError::not_found(format!("source {id} not found")));
+            };
+            let mut options: BTreeMap<String, String> =
+                serde_json::from_str(&options_json).unwrap_or_default();
+            options.insert(SCAN_MODE_OPTION_KEY.to_string(), mode.as_str().to_string());
+            let updated_options = serde_json::to_string(&options)
+                .map_err(|e| FiraError::invalid(e.to_string()))?;
+            conn.execute(
+                "UPDATE source SET scan_mode = ?1, options_json = ?2 WHERE id = ?3",
+                params![mode.as_str(), updated_options, id.0],
+            )
+            .db()?;
             Ok(())
         })
         .await

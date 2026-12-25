@@ -142,6 +142,12 @@ CREATE INDEX IF NOT EXISTS idx_watch_progress_watched
     ON watch_progress(is_watched, last_played_at DESC);
 "#;
 
+const MIGRATION_0009_SOURCE_SCAN_MODE: &str = r#"
+-- Fira Player（焰狮影院）媒体源独立扫描模式持久化（Migration 0009，SRC-08）
+
+ALTER TABLE source ADD COLUMN scan_mode TEXT NOT NULL DEFAULT 'all';
+"#;
+
 const MIGRATIONS: &[(i64, &str)] = &[
     (1, include_str!("../migrations/0001_initial.sql")),
     (2, include_str!("../migrations/0002_enrich.sql")),
@@ -151,6 +157,7 @@ const MIGRATIONS: &[(i64, &str)] = &[
     (6, MIGRATION_0006_INTRO_AND_SUBTITLE_CACHE),
     (7, MIGRATION_0007_CREDITS_AND_GENRES),
     (8, MIGRATION_0008_PERF_INDEXES),
+    (9, MIGRATION_0009_SOURCE_SCAN_MODE),
 ];
 
 /// 执行所有未应用的 SQL 迁移，返回是否发生了结构变更。
@@ -327,5 +334,21 @@ mod tests {
                 .expect("check index");
             assert_eq!(exists, 1, "missing index {idx}");
         }
+
+        // 验证 Migration 9 的 source.scan_mode 列已创建且默认值为 'all'
+        conn.execute(
+            "INSERT INTO source(kind, name, addresses_json, root_path, options_json, enabled, created_at)
+             VALUES ('local', 'legacy-src', '[\"/tmp\"]', '', '{}', 1, 100)",
+            [],
+        )
+        .expect("insert source with default scan_mode");
+        let mode: String = conn
+            .query_row(
+                "SELECT scan_mode FROM source WHERE name = 'legacy-src'",
+                [],
+                |r| r.get(0),
+            )
+            .expect("query scan_mode");
+        assert_eq!(mode, "all");
     }
 }

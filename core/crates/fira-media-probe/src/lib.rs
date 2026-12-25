@@ -18,9 +18,9 @@ pub mod trickplay;
 pub mod ts;
 
 pub use trickplay::{
-    lookup_sprite_at, parse_trickplay_vtt, read_bif_index_vfs, read_bif_jpeg_at_vfs, BifArchive,
-    BifFrameEntry, BifHeader, BifIndex, TrickplaySheet, TrickplaySpriteCue, BIF_HEADER_SIZE,
-    BIF_MAGIC,
+    encode_bif, encode_bif_from_frames, lookup_sprite_at, parse_trickplay_vtt, read_bif_index_vfs,
+    read_bif_jpeg_at_vfs, BifArchive, BifFrameEntry, BifHeader, BifIndex, TrickplaySheet,
+    TrickplaySpriteCue, BIF_HEADER_SIZE, BIF_MAGIC,
 };
 
 use fira_types::{MediaStreamInfo, Result, VideoProbeInfo};
