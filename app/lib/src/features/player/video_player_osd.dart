@@ -405,6 +405,10 @@ class VideoPlayerBottomBar extends StatelessWidget {
     this.hasPreviousEpisode = false,
     this.hasNextEpisode = false,
     this.hasRouteSwitcher = false,
+    this.showQuickSkipOp = true,
+    this.videoFit = FiraVideoFit.contain,
+    this.showFullscreenButton = false,
+    this.isFullScreen = false,
     this.qualityLabel,
     this.liveSpecStrip,
     this.onRequestTrickplayFrame,
@@ -412,6 +416,9 @@ class VideoPlayerBottomBar extends StatelessWidget {
     this.onNextEpisode,
     this.onOpenRoutes,
     this.onOpenQuality,
+    this.onVolumeChanged,
+    this.onToggleFitCrop,
+    this.onToggleFullscreen,
     required this.onSliderStart,
     required this.onSliderChange,
     required this.onSliderEnd,
@@ -442,6 +449,10 @@ class VideoPlayerBottomBar extends StatelessWidget {
   final bool hasPreviousEpisode;
   final bool hasNextEpisode;
   final bool hasRouteSwitcher;
+  final bool showQuickSkipOp;
+  final FiraVideoFit videoFit;
+  final bool showFullscreenButton;
+  final bool isFullScreen;
   final String? qualityLabel;
   final Widget? liveSpecStrip;
   final TrickplayFrameLoader? onRequestTrickplayFrame;
@@ -449,6 +460,9 @@ class VideoPlayerBottomBar extends StatelessWidget {
   final VoidCallback? onNextEpisode;
   final VoidCallback? onOpenRoutes;
   final VoidCallback? onOpenQuality;
+  final ValueChanged<double>? onVolumeChanged;
+  final VoidCallback? onToggleFitCrop;
+  final VoidCallback? onToggleFullscreen;
   final VoidCallback onSliderStart;
   final ValueChanged<double> onSliderChange;
   final ValueChanged<double> onSliderEnd;
@@ -607,23 +621,24 @@ class VideoPlayerBottomBar extends StatelessWidget {
                     icon: const Icon(Icons.forward_10_rounded, color: Colors.white),
                   ),
                 ),
-              OsdTactileButton(
-                child: TextButton(
-                  key: const Key('osd_quick_skip_op_btn'),
-                  onPressed: () => onSeekRelative(const Duration(seconds: 85)),
-                  style: TextButton.styleFrom(
-                    foregroundColor: FiraPalette.darkFlameGold,
-                    padding: EdgeInsets.symmetric(
-                      horizontal: compact ? FiraSpacing.xs : FiraSpacing.sm,
+              if (showQuickSkipOp)
+                OsdTactileButton(
+                  child: TextButton(
+                    key: const Key('osd_quick_skip_op_btn'),
+                    onPressed: () => onSeekRelative(const Duration(seconds: 85)),
+                    style: TextButton.styleFrom(
+                      foregroundColor: FiraPalette.darkFlameGold,
+                      padding: EdgeInsets.symmetric(
+                        horizontal: compact ? FiraSpacing.xs : FiraSpacing.sm,
+                      ),
+                      minimumSize: const Size(0, 34),
                     ),
-                    minimumSize: const Size(0, 34),
-                  ),
-                  child: Text(
-                    compact ? '+85s' : (zh ? '+85s 跳过片头' : '+85s OP'),
-                    style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+                    child: Text(
+                      compact ? '+85s' : (zh ? '+85s 跳过片头' : '+85s OP'),
+                      style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+                    ),
                   ),
                 ),
-              ),
               if (hasNextEpisode && onNextEpisode != null)
                 OsdTactileButton(
                   child: IconButton(
@@ -633,30 +648,89 @@ class VideoPlayerBottomBar extends StatelessWidget {
                     icon: const Icon(Icons.skip_next_rounded, color: Colors.white),
                   ),
                 ),
-              if (!compact)
+              if (!compact) ...[
                 if (volumeListenable != null)
                   ValueListenableBuilder<double>(
                     valueListenable: volumeListenable!,
-                    builder: (_, vol, _) => IconButton(
-                      onPressed: onToggleMute,
-                      icon: Icon(
-                        vol <= 0
-                            ? Icons.volume_off_rounded
-                            : Icons.volume_up_rounded,
-                        color: Colors.white,
-                      ),
+                    builder: (_, vol, _) => Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        IconButton(
+                          onPressed: onToggleMute,
+                          icon: Icon(
+                            vol <= 0
+                                ? Icons.volume_off_rounded
+                                : Icons.volume_up_rounded,
+                            color: Colors.white,
+                          ),
+                        ),
+                        if (onVolumeChanged != null)
+                          SizedBox(
+                            width: 84,
+                            child: SliderTheme(
+                              data: SliderTheme.of(context).copyWith(
+                                trackHeight: 3,
+                                thumbShape: const RoundSliderThumbShape(
+                                  enabledThumbRadius: 6,
+                                ),
+                                overlayShape: const RoundSliderOverlayShape(
+                                  overlayRadius: 12,
+                                ),
+                              ),
+                              child: Slider(
+                                key: const Key('osd_desktop_volume_slider'),
+                                value: vol.clamp(0.0, 100.0),
+                                min: 0,
+                                max: 100,
+                                activeColor: colors.cinemaCyan,
+                                inactiveColor: Colors.white24,
+                                onChanged: onVolumeChanged,
+                              ),
+                            ),
+                          ),
+                      ],
                     ),
                   )
                 else
-                  IconButton(
-                    onPressed: onToggleMute,
-                    icon: Icon(
-                      volume <= 0
-                          ? Icons.volume_off_rounded
-                          : Icons.volume_up_rounded,
-                      color: Colors.white,
-                    ),
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      IconButton(
+                        onPressed: onToggleMute,
+                        icon: Icon(
+                          volume <= 0
+                              ? Icons.volume_off_rounded
+                              : Icons.volume_up_rounded,
+                          color: Colors.white,
+                        ),
+                      ),
+                      if (onVolumeChanged != null)
+                        SizedBox(
+                          width: 84,
+                          child: SliderTheme(
+                            data: SliderTheme.of(context).copyWith(
+                              trackHeight: 3,
+                              thumbShape: const RoundSliderThumbShape(
+                                enabledThumbRadius: 6,
+                              ),
+                              overlayShape: const RoundSliderOverlayShape(
+                                overlayRadius: 12,
+                              ),
+                            ),
+                            child: Slider(
+                              key: const Key('osd_desktop_volume_slider'),
+                              value: volume.clamp(0.0, 100.0),
+                              min: 0,
+                              max: 100,
+                              activeColor: colors.cinemaCyan,
+                              inactiveColor: Colors.white24,
+                              onChanged: onVolumeChanged,
+                            ),
+                          ),
+                        ),
+                    ],
                   ),
+              ],
               Expanded(
                 child: Align(
                   alignment: Alignment.centerRight,
@@ -739,6 +813,39 @@ class VideoPlayerBottomBar extends StatelessWidget {
                             color: Colors.white,
                           ),
                         ),
+                        if (onToggleFitCrop != null)
+                          IconButton(
+                            key: const Key('osd_fit_crop_btn'),
+                            tooltip: videoFit == FiraVideoFit.cover
+                                ? (zh ? '切换原始比例' : 'Fit to Screen')
+                                : (zh ? '铺满裁剪' : 'Crop to Fill'),
+                            visualDensity: compact ? VisualDensity.compact : null,
+                            onPressed: onToggleFitCrop,
+                            icon: Icon(
+                              videoFit == FiraVideoFit.cover
+                                  ? Icons.fit_screen_rounded
+                                  : Icons.crop_free_rounded,
+                              color: videoFit == FiraVideoFit.cover
+                                  ? FiraPalette.darkCinemaCyan
+                                  : Colors.white,
+                            ),
+                          ),
+                        if (showFullscreenButton &&
+                            onToggleFullscreen != null &&
+                            !compact)
+                          IconButton(
+                            key: const Key('osd_fullscreen_btn'),
+                            tooltip: isFullScreen
+                                ? (zh ? '退出全屏 (F)' : 'Exit Fullscreen (F)')
+                                : (zh ? '全屏 (F)' : 'Fullscreen (F)'),
+                            onPressed: onToggleFullscreen,
+                            icon: Icon(
+                              isFullScreen
+                                  ? Icons.fullscreen_exit_rounded
+                                  : Icons.fullscreen_rounded,
+                              color: Colors.white,
+                            ),
+                          ),
                       ],
                     ),
                   ),

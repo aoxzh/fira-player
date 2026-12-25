@@ -8,17 +8,19 @@ import '../../bridge/fira_core_service.dart';
 import '../../l10n/generated/app_localizations.dart';
 import '../../theme/theme.dart';
 import 'player_engine.dart';
-import 'subtitle_tools.dart';
+import 'player_track_selection.dart';
+import 'subtitle_style_sheet.dart';
 import 'video_player_hud.dart';
-
-export 'subtitle_tools.dart' show FiraSubtitleStyle;
 
 Future<void> showPlayerChaptersModal(
   BuildContext context, {
   required List<FiraPlayerChapter> chapters,
   required ValueChanged<Duration> onSeek,
+  Duration? currentPosition,
 }) {
   final zh = Localizations.localeOf(context).languageCode.startsWith('zh');
+  final activeIndex = resolveActiveChapterIndex(chapters, currentPosition);
+  final colors = context.firaColors;
   return showModalBottomSheet<void>(
     context: context,
     builder: (ctx) => SafeArea(
@@ -31,19 +33,44 @@ Future<void> showPlayerChaptersModal(
               style: const TextStyle(fontWeight: FontWeight.w700),
             ),
           ),
-          for (final ch in chapters)
-            ListTile(
-              leading: const Icon(Icons.bookmark_rounded, size: 18),
-              title: Text(ch.title),
-              trailing: Text(
-                formatPlayerDuration(ch.start),
-                style: const TextStyle(
-                  fontFeatures: [FontFeature.tabularFigures()],
-                ),
-              ),
-              onTap: () {
-                onSeek(ch.start);
-                Navigator.of(ctx).pop();
+          for (int i = 0; i < chapters.length; i++)
+            Builder(
+              builder: (_) {
+                final ch = chapters[i];
+                final isActive = i == activeIndex;
+                return ListTile(
+                  key: Key(isActive ? 'chapter_tile_active_$i' : 'chapter_tile_$i'),
+                  selected: isActive,
+                  selectedTileColor: colors.cinemaCyan.withValues(alpha: 0.14),
+                  leading: Icon(
+                    isActive
+                        ? Icons.play_arrow_rounded
+                        : Icons.bookmark_rounded,
+                    size: 18,
+                    color: isActive ? colors.cinemaCyan : null,
+                  ),
+                  title: Text(
+                    ch.title,
+                    style: isActive
+                        ? TextStyle(
+                            fontWeight: FontWeight.w700,
+                            color: colors.cinemaCyan,
+                          )
+                        : null,
+                  ),
+                  trailing: Text(
+                    formatPlayerDuration(ch.start),
+                    style: TextStyle(
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                      fontWeight: isActive ? FontWeight.w700 : null,
+                      color: isActive ? colors.cinemaCyan : null,
+                    ),
+                  ),
+                  onTap: () {
+                    onSeek(ch.start);
+                    Navigator.of(ctx).pop();
+                  },
+                );
               },
             ),
         ],
@@ -59,6 +86,7 @@ Future<void> showPlayerAudioTracksModal(
   required ValueChanged<AudioTrack> onSelect,
 }) {
   final l10n = AppLocalizations.of(context);
+  final zh = Localizations.localeOf(context).languageCode.startsWith('zh');
   return showModalBottomSheet<void>(
     context: context,
     builder: (ctx) => SafeArea(
@@ -73,15 +101,22 @@ Future<void> showPlayerAudioTracksModal(
           ),
           for (final t in tracks.audio)
             if (t.id != 'auto' && t.id != 'no')
-              ListTile(
-                title: Text(t.title ?? t.language ?? 'Track ${t.id}'),
-                subtitle: t.language != null ? Text(t.language!) : null,
-                trailing: activeTrack.audio.id == t.id
-                    ? const Icon(Icons.check_rounded)
-                    : null,
-                onTap: () {
-                  onSelect(t);
-                  Navigator.of(ctx).pop();
+              Builder(
+                builder: (_) {
+                  final info = describeAudioTrackForPicker(t, zh: zh);
+                  return ListTile(
+                    title: Text(info.title),
+                    subtitle: info.tags.isNotEmpty
+                        ? Text(info.tags.join(' · '))
+                        : null,
+                    trailing: activeTrack.audio.id == t.id
+                        ? const Icon(Icons.check_rounded)
+                        : null,
+                    onTap: () {
+                      onSelect(t);
+                      Navigator.of(ctx).pop();
+                    },
+                  );
                 },
               ),
         ],
@@ -96,15 +131,18 @@ Future<void> showPlayerSubtitleTracksModal(
   required Track activeTrack,
   required List<FiraExternalSubtitle> externalSubtitles,
   required ValueChanged<SubtitleTrack> onSelect,
-  FiraSubtitleStyle? subtitleStyle,
-  ValueChanged<FiraSubtitleStyle>? onStyleChanged,
+  SubtitleStyleConfig? subtitleStyle,
+  ValueChanged<SubtitleStyleConfig>? onStyleChanged,
+  String? secondarySubId,
+  ValueChanged<String?>? onSecondarySubChanged,
   VoidCallback? onOpenSubtitleStyleSheet,
   VoidCallback? onSearchOnlineSubtitles,
   VoidCallback? onAiTranslateBilingual,
 }) {
   final l10n = AppLocalizations.of(context);
   final zh = Localizations.localeOf(context).languageCode.startsWith('zh');
-  var style = subtitleStyle ?? const FiraSubtitleStyle();
+  var style = subtitleStyle ?? const SubtitleStyleConfig();
+  var activeSecondaryId = secondarySubId;
   return showModalBottomSheet<void>(
     context: context,
     isScrollControlled: true,
@@ -187,9 +225,9 @@ Future<void> showPlayerSubtitleTracksModal(
                           Text(zh ? '字幕字号' : 'Size'),
                           Expanded(
                             child: Slider(
-                              value: style.fontSize.clamp(28.0, 84.0),
-                              min: 28,
-                              max: 84,
+                              value: style.fontSize.clamp(24.0, 72.0),
+                              min: 24,
+                              max: 72,
                               onChanged: (v) {
                                 style = style.copyWith(fontSize: v);
                                 setModalState(() {});
@@ -205,8 +243,8 @@ Future<void> showPlayerSubtitleTracksModal(
                           Text(zh ? '垂直位置' : 'Pos'),
                           Expanded(
                             child: Slider(
-                              value: style.verticalPos.toDouble().clamp(60, 100),
-                              min: 60,
+                              value: style.verticalPos.toDouble().clamp(75, 100),
+                              min: 75,
                               max: 100,
                               onChanged: (v) {
                                 style = style.copyWith(verticalPos: v.round());
@@ -237,7 +275,13 @@ Future<void> showPlayerSubtitleTracksModal(
                   leading: const Icon(Icons.description_outlined),
                   title: Text(ext.title),
                   subtitle: Text(
-                    '${ext.format.toUpperCase()} ${ext.language ?? ""}'.trim(),
+                    [
+                      ext.format.toUpperCase(),
+                      if (ext.language != null && ext.language!.isNotEmpty)
+                        ext.language!.toUpperCase(),
+                      if (isForcedTrackHint(ext.title)) zh ? '强制' : 'Forced',
+                      if (isSdhTrackHint(ext.title)) 'SDH',
+                    ].join(' · '),
                   ),
                   onTap: () {
                     onSelect(
@@ -252,37 +296,41 @@ Future<void> showPlayerSubtitleTracksModal(
                 ),
               for (final t in tracks.subtitle)
                 if (t.id != 'auto' && t.id != 'no')
-                  ListTile(
-                    title: Text(t.title ?? t.language ?? 'Subtitle ${t.id}'),
-                    subtitle: t.language != null ? Text(t.language!) : null,
-                    trailing: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        if (onStyleChanged != null &&
-                            activeTrack.subtitle.id != t.id)
-                          TextButton(
-                            onPressed: () {
-                              final isSec = style.secondarySubId == t.id;
-                              style = style.copyWith(
-                                secondarySubId: isSec ? null : t.id,
-                                clearSecondary: isSec,
-                              );
-                              setModalState(() {});
-                              onStyleChanged(style);
-                            },
-                            child: Text(
-                              style.secondarySubId == t.id
-                                  ? (zh ? '副字幕✓' : '2nd ✓')
-                                  : (zh ? '设为副字幕' : 'Set 2nd'),
-                            ),
-                          ),
-                        if (activeTrack.subtitle.id == t.id)
-                          const Icon(Icons.check_rounded),
-                      ],
-                    ),
-                    onTap: () {
-                      onSelect(t);
-                      Navigator.of(ctx).pop();
+                  Builder(
+                    builder: (_) {
+                      final info = describeSubtitleTrackForPicker(t, zh: zh);
+                      return ListTile(
+                        title: Text(info.title),
+                        subtitle: info.tags.isNotEmpty
+                            ? Text(info.tags.join(' · '))
+                            : null,
+                        trailing: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            if (onSecondarySubChanged != null &&
+                                activeTrack.subtitle.id != t.id)
+                              TextButton(
+                                onPressed: () {
+                                  final isSec = activeSecondaryId == t.id;
+                                  activeSecondaryId = isSec ? null : t.id;
+                                  setModalState(() {});
+                                  onSecondarySubChanged(activeSecondaryId);
+                                },
+                                child: Text(
+                                  activeSecondaryId == t.id
+                                      ? (zh ? '副字幕✓' : '2nd ✓')
+                                      : (zh ? '设为副字幕' : 'Set 2nd'),
+                                ),
+                              ),
+                            if (activeTrack.subtitle.id == t.id)
+                              const Icon(Icons.check_rounded),
+                          ],
+                        ),
+                        onTap: () {
+                          onSelect(t);
+                          Navigator.of(ctx).pop();
+                        },
+                      );
                     },
                   ),
             ],

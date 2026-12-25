@@ -7,69 +7,19 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 import 'package:path_provider/path_provider.dart';
 
 import '../../bridge/fira_core_service.dart';
+import 'anime4k_shaders.dart';
 import 'player_engine_types.dart';
 
 export 'player_engine_types.dart';
-
-/// 轻量级平台环境探测（缓存 Android SDK 版本以同步选择 `gpu-next` vs `gpu` 渲染后端）。
-class FiraPlatformEnv {
-  const FiraPlatformEnv._();
-
-  static const MethodChannel _channel = MethodChannel('dev.fira.player/platform');
-  static int _androidSdkVersion = 34;
-  static bool _initialized = false;
-
-  /// Android API Level（初始化前默认 34，初始化后返回真实 `Build.VERSION.SDK_INT`）。
-  static int get androidSdkVersion => _androidSdkVersion;
-
-  static Future<void> init() async {
-    if (_initialized || kIsWeb || !Platform.isAndroid) return;
-    _initialized = true;
-    try {
-      final sdk = await _channel.invokeMethod<int>('getAndroidSdkVersion');
-      if (sdk != null && sdk > 0) {
-        _androidSdkVersion = sdk;
-      }
-    } catch (_) {}
-  }
-
-  /// 测试辅助：覆盖 Android SDK 版本缓存。
-  @visibleForTesting
-  static void setAndroidSdkVersionForTest(int sdk) {
-    _androidSdkVersion = sdk;
-  }
-}
-
-/// 安全解析用户自定义 `mpv.conf` 原始 `key=value` 文本（跳过空行、注释 `#` 与非法键名）。
-Map<String, String> parseCustomMpvConf(String raw) {
-  if (raw.trim().isEmpty) return const {};
-  final out = <String, String>{};
-  final keyRe = RegExp(r'^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$');
-  for (final rawLine in raw.split(RegExp(r'\r?\n'))) {
-    final trimmed = rawLine.trim();
-    if (trimmed.isEmpty || trimmed.startsWith('#')) continue;
-    final eq = trimmed.indexOf('=');
-    if (eq <= 0) continue;
-    final key = trimmed.substring(0, eq).trim();
-    var value = trimmed.substring(eq + 1).trim();
-    final inlineHash = value.indexOf(' #');
-    if (inlineHash >= 0) {
-      value = value.substring(0, inlineHash).trim();
-    }
-    if (!keyRe.hasMatch(key)) continue;
-    out[key] = value;
-  }
-  return out;
-}
 
 /// 持久化播放引擎配置。
 @immutable
@@ -90,6 +40,18 @@ class PlayerEngineSettings {
     this.audioLoudnorm = false,
     this.androidVideoRenderer = FiraAndroidVideoRenderer.auto,
     this.customMpvConf = '',
+    this.preferredAudioLanguage = FiraAudioLanguagePref.auto,
+    this.preferredSubtitleLanguage = FiraSubtitleLanguagePref.auto,
+    this.autoSelectForcedSubtitles = true,
+    this.preferSdhSubtitles = false,
+    this.autoSkipIntro = false,
+    this.rememberSpeed = false,
+    this.lastPlaybackSpeed = 1.0,
+    this.shaderPreset = FiraShaderPreset.off,
+    this.shaderOnlySub4k = true,
+    this.audioGainPercent = 100.0,
+    this.audioNightModeDrc = false,
+    this.audioVoiceBoost = false,
   });
 
   final FiraHwdecMode hwdecMode;
@@ -107,6 +69,18 @@ class PlayerEngineSettings {
   final bool audioLoudnorm;
   final FiraAndroidVideoRenderer androidVideoRenderer;
   final String customMpvConf;
+  final FiraAudioLanguagePref preferredAudioLanguage;
+  final FiraSubtitleLanguagePref preferredSubtitleLanguage;
+  final bool autoSelectForcedSubtitles;
+  final bool preferSdhSubtitles;
+  final bool autoSkipIntro;
+  final bool rememberSpeed;
+  final double lastPlaybackSpeed;
+  final FiraShaderPreset shaderPreset;
+  final bool shaderOnlySub4k;
+  final double audioGainPercent;
+  final bool audioNightModeDrc;
+  final bool audioVoiceBoost;
 
   /// 生效的音频源码直通模式（兼容旧版 `audioPassthrough` 布尔配置）。
   FiraAudioPassthroughMode get effectiveAudioPassthroughMode =>
@@ -147,6 +121,18 @@ class PlayerEngineSettings {
     bool? audioLoudnorm,
     FiraAndroidVideoRenderer? androidVideoRenderer,
     String? customMpvConf,
+    FiraAudioLanguagePref? preferredAudioLanguage,
+    FiraSubtitleLanguagePref? preferredSubtitleLanguage,
+    bool? autoSelectForcedSubtitles,
+    bool? preferSdhSubtitles,
+    bool? autoSkipIntro,
+    bool? rememberSpeed,
+    double? lastPlaybackSpeed,
+    FiraShaderPreset? shaderPreset,
+    bool? shaderOnlySub4k,
+    double? audioGainPercent,
+    bool? audioNightModeDrc,
+    bool? audioVoiceBoost,
   }) {
     final nextMode =
         audioPassthroughMode ??
@@ -176,6 +162,23 @@ class PlayerEngineSettings {
       audioLoudnorm: audioLoudnorm ?? this.audioLoudnorm,
       androidVideoRenderer: androidVideoRenderer ?? this.androidVideoRenderer,
       customMpvConf: customMpvConf ?? this.customMpvConf,
+      preferredAudioLanguage:
+          preferredAudioLanguage ?? this.preferredAudioLanguage,
+      preferredSubtitleLanguage:
+          preferredSubtitleLanguage ?? this.preferredSubtitleLanguage,
+      autoSelectForcedSubtitles:
+          autoSelectForcedSubtitles ?? this.autoSelectForcedSubtitles,
+      preferSdhSubtitles: preferSdhSubtitles ?? this.preferSdhSubtitles,
+      autoSkipIntro: autoSkipIntro ?? this.autoSkipIntro,
+      rememberSpeed: rememberSpeed ?? this.rememberSpeed,
+      lastPlaybackSpeed:
+          (lastPlaybackSpeed ?? this.lastPlaybackSpeed).clamp(0.25, 4.0),
+      shaderPreset: shaderPreset ?? this.shaderPreset,
+      shaderOnlySub4k: shaderOnlySub4k ?? this.shaderOnlySub4k,
+      audioGainPercent:
+          (audioGainPercent ?? this.audioGainPercent).clamp(100.0, 200.0),
+      audioNightModeDrc: audioNightModeDrc ?? this.audioNightModeDrc,
+      audioVoiceBoost: audioVoiceBoost ?? this.audioVoiceBoost,
     );
   }
 
@@ -195,6 +198,18 @@ class PlayerEngineSettings {
         'audioLoudnorm': audioLoudnorm,
         'androidVideoRenderer': androidVideoRenderer.name,
         'customMpvConf': customMpvConf,
+        'preferredAudioLanguage': preferredAudioLanguage.name,
+        'preferredSubtitleLanguage': preferredSubtitleLanguage.name,
+        'autoSelectForcedSubtitles': autoSelectForcedSubtitles,
+        'preferSdhSubtitles': preferSdhSubtitles,
+        'autoSkipIntro': autoSkipIntro,
+        'rememberSpeed': rememberSpeed,
+        'lastPlaybackSpeed': lastPlaybackSpeed,
+        'shaderPreset': shaderPreset.name,
+        'shaderOnlySub4k': shaderOnlySub4k,
+        'audioGainPercent': audioGainPercent,
+        'audioNightModeDrc': audioNightModeDrc,
+        'audioVoiceBoost': audioVoiceBoost,
       };
 
   factory PlayerEngineSettings.fromJson(Map<String, dynamic> json) {
@@ -278,6 +293,48 @@ class PlayerEngineSettings {
       customMpvConf: json['customMpvConf'] is String
           ? json['customMpvConf'] as String
           : '',
+      preferredAudioLanguage: parseEnum(
+        FiraAudioLanguagePref.values,
+        json['preferredAudioLanguage'],
+        FiraAudioLanguagePref.auto,
+      ),
+      preferredSubtitleLanguage: parseEnum(
+        FiraSubtitleLanguagePref.values,
+        json['preferredSubtitleLanguage'],
+        FiraSubtitleLanguagePref.auto,
+      ),
+      autoSelectForcedSubtitles: json['autoSelectForcedSubtitles'] is bool
+          ? json['autoSelectForcedSubtitles'] as bool
+          : true,
+      preferSdhSubtitles: json['preferSdhSubtitles'] is bool
+          ? json['preferSdhSubtitles'] as bool
+          : false,
+      autoSkipIntro: json['autoSkipIntro'] is bool
+          ? json['autoSkipIntro'] as bool
+          : false,
+      rememberSpeed: json['rememberSpeed'] is bool
+          ? json['rememberSpeed'] as bool
+          : false,
+      lastPlaybackSpeed: (json['lastPlaybackSpeed'] is num)
+          ? (json['lastPlaybackSpeed'] as num).toDouble().clamp(0.25, 4.0)
+          : 1.0,
+      shaderPreset: parseEnum(
+        FiraShaderPreset.values,
+        json['shaderPreset'],
+        FiraShaderPreset.off,
+      ),
+      shaderOnlySub4k: json['shaderOnlySub4k'] is bool
+          ? json['shaderOnlySub4k'] as bool
+          : true,
+      audioGainPercent: (json['audioGainPercent'] is num)
+          ? (json['audioGainPercent'] as num).toDouble().clamp(100.0, 200.0)
+          : 100.0,
+      audioNightModeDrc: json['audioNightModeDrc'] is bool
+          ? json['audioNightModeDrc'] as bool
+          : false,
+      audioVoiceBoost: json['audioVoiceBoost'] is bool
+          ? json['audioVoiceBoost'] as bool
+          : false,
     );
   }
 
@@ -345,6 +402,7 @@ class PlayerEngineSettings {
     int? androidSdkVersion,
     String? demuxerCacheDir,
     String? gpuShaderCacheDir,
+    String? appLocale,
   }) {
     final hwdec = resolveHwdecValue(
       isWindows: isWindows,
@@ -452,13 +510,25 @@ class PlayerEngineSettings {
           ? 'lavfi=[loudnorm],scaletempo2=max-speed=8'
           : 'scaletempo2=max-speed=8',
 
-      // 6. 字幕/音轨智能中英偏好（移植自 mpv-Yaozhi）与四档音频直通
+      // 6. Configurable audio/subtitle auto-selection, Android libass system font fallback & passthrough
       'embeddedfonts': 'yes',
+      'sub-ass': enableLibass ? 'yes' : 'no',
+      if (isAndroid && enableLibass) ...{
+        'sub-fonts-dir': '/system/fonts',
+        'sub-font': 'Noto Sans CJK SC',
+      },
       'sub-ass-override': 'no',
       'sub-auto': 'fuzzy',
       'sub-file-paths': isWindows ? 'subs;subtitles;字幕' : 'subs:subtitles:字幕',
-      'slang': 'chi,zh,zh-CN,zh-Hans,chs,sc,eng,en',
-      'alang': 'chi,zh,zh-CN,zh-Hans,chs,sc,jpn,ja,eng,en',
+      'slang': preferredSubtitleLanguage.resolveMpvSlang(appLocale: appLocale),
+      'alang': preferredAudioLanguage.resolveMpvAlang(appLocale: appLocale),
+      if (preferredSubtitleLanguage == FiraSubtitleLanguagePref.off &&
+          !autoSelectForcedSubtitles)
+        'sid': 'no',
+      'subs-with-matching-audio':
+          preferredSubtitleLanguage == FiraSubtitleLanguagePref.off
+              ? (autoSelectForcedSubtitles ? 'forced' : 'no')
+              : (autoSelectForcedSubtitles ? 'forced' : 'yes'),
       'screenshot-high-bit-depth': 'yes',
       'audio-pitch-correction': 'yes',
       'audio-spdif': effectiveAudioPassthroughMode.mpvSpdifValue,
@@ -493,10 +563,22 @@ class PlayerEngineSettings {
       other.aspectRatio == aspectRatio &&
       other.audioLoudnorm == audioLoudnorm &&
       other.androidVideoRenderer == androidVideoRenderer &&
-      other.customMpvConf == customMpvConf;
+      other.customMpvConf == customMpvConf &&
+      other.preferredAudioLanguage == preferredAudioLanguage &&
+      other.preferredSubtitleLanguage == preferredSubtitleLanguage &&
+      other.autoSelectForcedSubtitles == autoSelectForcedSubtitles &&
+      other.preferSdhSubtitles == preferSdhSubtitles &&
+      other.autoSkipIntro == autoSkipIntro &&
+      other.rememberSpeed == rememberSpeed &&
+      other.lastPlaybackSpeed == lastPlaybackSpeed &&
+      other.shaderPreset == shaderPreset &&
+      other.shaderOnlySub4k == shaderOnlySub4k &&
+      other.audioGainPercent == audioGainPercent &&
+      other.audioNightModeDrc == audioNightModeDrc &&
+      other.audioVoiceBoost == audioVoiceBoost;
 
   @override
-  int get hashCode => Object.hash(
+  int get hashCode => Object.hashAll([
         hwdecMode,
         renderProfile,
         hdrToneMapping,
@@ -511,7 +593,19 @@ class PlayerEngineSettings {
         audioLoudnorm,
         androidVideoRenderer,
         customMpvConf,
-      );
+        preferredAudioLanguage,
+        preferredSubtitleLanguage,
+        autoSelectForcedSubtitles,
+        preferSdhSubtitles,
+        autoSkipIntro,
+        rememberSpeed,
+        lastPlaybackSpeed,
+        shaderPreset,
+        shaderOnlySub4k,
+        audioGainPercent,
+        audioNightModeDrc,
+        audioVoiceBoost,
+      ]);
 }
 
 /// 持久化播放引擎配置 Provider（存入 SQLite `setting` 表）。
@@ -522,26 +616,26 @@ final playerEngineSettingsProvider =
 
 class PlayerEngineSettingsNotifier extends Notifier<PlayerEngineSettings> {
   static const String _key = 'player.engine_settings';
-  bool _loaded = false;
+  Future<PlayerEngineSettings>? _hydrateFuture;
 
   @override
   PlayerEngineSettings build() {
-    if (!_loaded) {
-      _loaded = true;
-      unawaited(_hydrate());
-    }
+    _hydrateFuture ??= _hydrate();
     return const PlayerEngineSettings();
   }
 
-  Future<void> _hydrate() async {
+  Future<PlayerEngineSettings> ensureLoaded() => _hydrateFuture ??= _hydrate();
+
+  Future<PlayerEngineSettings> _hydrate() async {
     try {
       final raw = await ref.read(firaCoreProvider).getSetting(_key);
-      if (raw == null || raw.trim().isEmpty) return;
+      if (raw == null || raw.trim().isEmpty) return state;
       final decoded = jsonDecode(raw);
       if (decoded is Map<String, dynamic>) {
         state = PlayerEngineSettings.fromJson(decoded);
       }
     } catch (_) {}
+    return state;
   }
 
   Future<void> update(PlayerEngineSettings next) async {
@@ -552,67 +646,6 @@ class PlayerEngineSettingsNotifier extends Notifier<PlayerEngineSettings> {
           .setSetting(_key, jsonEncode(next.toJson()));
     } catch (_) {}
   }
-}
-
-/// 实时 libmpv 解码与性能遥测快照（支撑 Stats HUD、起播格式标签与底栏实时规格条）。
-@immutable
-class FiraLivePlaybackTelemetry {
-  const FiraLivePlaybackTelemetry({
-    this.hwdecCurrent,
-    this.voCurrent,
-    this.videoCodec,
-    this.audioCodec,
-    this.audioCodecDesc,
-    this.audioChannels,
-    this.videoWidth,
-    this.videoHeight,
-    this.actualFps,
-    this.droppedFrames = 0,
-    this.videoBitrateBps,
-    this.cacheSpeedBps,
-    this.cacheDurationSec,
-    this.colorMatrix,
-    this.videoPrimaries,
-    this.videoGamma,
-    this.hdrPeak,
-  });
-
-  final String? hwdecCurrent;
-  final String? voCurrent;
-  final String? videoCodec;
-  final String? audioCodec;
-  final String? audioCodecDesc;
-  final int? audioChannels;
-  final int? videoWidth;
-  final int? videoHeight;
-  final double? actualFps;
-  final int droppedFrames;
-  final double? videoBitrateBps;
-  final double? cacheSpeedBps;
-  final double? cacheDurationSec;
-  final String? colorMatrix;
-  final String? videoPrimaries;
-  final String? videoGamma;
-  final double? hdrPeak;
-
-  bool get isHardwareDecoding =>
-      hwdecCurrent != null &&
-      hwdecCurrent!.isNotEmpty &&
-      hwdecCurrent != 'no';
-}
-
-/// 媒体内封章节条目（由 libmpv `chapter-list` 解析）。
-@immutable
-class FiraPlayerChapter {
-  const FiraPlayerChapter({
-    required this.index,
-    required this.title,
-    required this.start,
-  });
-
-  final int index;
-  final String title;
-  final Duration start;
 }
 
 /// 底层 libmpv 引擎桥接工具（安全封装 `NativePlayer.setProperty` / `getProperty` / `command`）。
@@ -630,9 +663,11 @@ class MpvEngineConfigurator {
     bool? isAndroidOverride,
   }) {
     final android = isAndroidOverride ?? _isAndroid;
-    // 桌面端启用原生 libass 渲染完整 ASS/SSA 特效与 MKV 内嵌字体；
-    // Android 若未提供字体资产则保持稳定渲染，并将内存缓冲上限锁定 64 MiB 防止 GC 卡顿。
-    final useLibass = settings.enableLibass && !android;
+    // Honor enableLibass on both Desktop and Android: Predidit/media-kit compiles
+    // libass into Android libmpv, and buildMpvProperties pairs it with
+    // `sub-fonts-dir=/system/fonts`, `embeddedfonts=yes`, and `sub-font` fallback.
+    // Turning enableLibass off cleanly falls back to Flutter SubtitleView.
+    final useLibass = settings.enableLibass;
     final bufMb = android ? settings.bufferSizeMb.clamp(32, 64) : settings.bufferSizeMb;
     return PlayerConfiguration(
       title: 'Fira Player',
@@ -702,8 +737,9 @@ class MpvEngineConfigurator {
   /// 将整套 4K/HDR/硬解/缓冲参数下发至运行中的 `Player`（对不支持的属性自动容错忽略）。
   static Future<void> applySettings(
     Player player,
-    PlayerEngineSettings settings,
-  ) async {
+    PlayerEngineSettings settings, {
+    String? appLocale,
+  }) async {
     final platform = player.platform;
     if (platform is! NativePlayer) return;
 
@@ -716,6 +752,7 @@ class MpvEngineConfigurator {
       isLinux: _isLinux,
       demuxerCacheDir: demuxerCacheDir,
       gpuShaderCacheDir: gpuShaderCacheDir,
+      appLocale: appLocale,
     );
     for (final entry in props.entries) {
       try {
@@ -723,6 +760,28 @@ class MpvEngineConfigurator {
       } catch (_) {
         // 个别平台/旧版 libmpv 不支持某属性时静默跳过，绝不影响播放。
       }
+    }
+  }
+
+  /// Sets real-time libmpv `video-zoom` from a linear zoom scale (`0.5`–`3.0`, where `1.0` = `0`).
+  static Future<void> setVideoZoom(Player player, double scale) async {
+    final platform = player.platform;
+    if (platform is! NativePlayer) return;
+    final clamped = scale.clamp(0.5, 3.0);
+    final log2Zoom = math.log(clamped) / math.ln2;
+    try {
+      await platform.setProperty('video-zoom', log2Zoom.toStringAsFixed(4));
+    } catch (_) {}
+  }
+
+  /// Applies real-time libmpv Video Picture EQ (`brightness`/`contrast`/`saturation`/`gamma`/`hue`).
+  static Future<void> applyVideoEq(Player player, FiraVideoEqState eq) async {
+    final platform = player.platform;
+    if (platform is! NativePlayer) return;
+    for (final entry in eq.toMpvProperties().entries) {
+      try {
+        await platform.setProperty(entry.key, entry.value);
+      } catch (_) {}
     }
   }
 

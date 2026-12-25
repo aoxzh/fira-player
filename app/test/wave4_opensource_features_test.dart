@@ -207,37 +207,45 @@ https://stream.example.invalid/2.m3u8
   });
 
   group('SubtitleStyleConfig & SubtitleStyleSheet', () {
-    test('maps all 7 libmpv properties accurately and persists to JSON', () async {
+    test('maps all unified libmpv properties accurately and persists to JSON without timeOffsetSec', () async {
       final cfg = const SubtitleStyleConfig().copyWith(
+        fontFamily: 'Noto Sans CJK SC',
         fontSize: 60,
         bold: true,
         colorPreset: SubtitleColorPreset.warmYellow,
         outlineWidth: 3.5,
+        shadowOffset: 2.0,
         bgOpacity: 0.5,
         verticalPos: 88,
-        timeOffsetSec: -0.4,
+        assOverride: SubtitleAssOverrideMode.scale,
       );
       final props = cfg.toMpvProperties();
+      expect(props['sub-font'], 'Noto Sans CJK SC');
       expect(props['sub-font-size'], '60');
       expect(props['sub-bold'], 'yes');
       expect(props['sub-color'], formatMpvColor(FiraPalette.darkFlameGold));
       expect(props['sub-border-size'], '3.5');
+      expect(props['sub-shadow-offset'], '2.0');
       expect(props['sub-back-color'], '#80000000');
       expect(props['sub-pos'], '88');
-      expect(props['sub-delay'], '-0.40');
+      expect(props['sub-ass-override'], 'scale');
+      expect(props.containsKey('sub-delay'), isFalse);
+      expect(cfg.toJson().containsKey('timeOffsetSec'), isFalse);
 
       final tmpDir = await Directory.systemTemp.createTemp('fira_sub_test_');
       addTearDown(() => tmpDir.delete(recursive: true));
       final store = SubtitleStyleStore(directoryProvider: () async => tmpDir);
       await store.save(cfg);
       final restored = await store.load();
+      expect(restored.fontFamily, 'Noto Sans CJK SC');
       expect(restored.fontSize, 60);
       expect(restored.bold, isTrue);
       expect(restored.colorPreset, SubtitleColorPreset.warmYellow);
       expect(restored.outlineWidth, 3.5);
+      expect(restored.shadowOffset, closeTo(2.0, 0.001));
       expect(restored.bgOpacity, closeTo(0.5, 0.001));
       expect(restored.verticalPos, 88);
-      expect(restored.timeOffsetSec, closeTo(-0.4, 0.001));
+      expect(restored.assOverride, SubtitleAssOverrideMode.scale);
     });
 
     testWidgets('SubtitleStyleSheet renders live preview & updates config', (

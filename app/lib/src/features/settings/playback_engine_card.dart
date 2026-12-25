@@ -35,6 +35,7 @@ class _PlaybackEngineSettingsCardState
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
+    final isAndroid = !kIsWeb && Platform.isAndroid;
     final colors = context.firaColors;
     final settings = ref.watch(playerEngineSettingsProvider);
     final notifier = ref.read(playerEngineSettingsProvider.notifier);
@@ -201,11 +202,115 @@ class _PlaybackEngineSettingsCardState
             SwitchListTile(
               contentPadding: EdgeInsets.zero,
               title: Text(l10n.engineLibassTitle),
-              subtitle: Text(l10n.engineLibassSubtitle),
+              subtitle: Text(
+                isAndroid
+                    ? '${l10n.engineLibassSubtitle} (Android: /system/fonts + embedded fonts)'
+                    : l10n.engineLibassSubtitle,
+              ),
               value: settings.enableLibass,
               onChanged: (v) =>
                   notifier.update(settings.copyWith(enableLibass: v)),
             ),
+            const SizedBox(height: FiraSpacing.sm),
+            Row(
+              children: [
+                Expanded(
+                  child: DropdownButtonFormField<FiraAudioLanguagePref>(
+                    key: const Key('settings_audio_lang_dropdown'),
+                    initialValue: settings.preferredAudioLanguage,
+                    isExpanded: true,
+                    decoration: const InputDecoration(
+                      labelText: 'Preferred Audio Language',
+                      border: OutlineInputBorder(),
+                      isDense: true,
+                    ),
+                    items: [
+                      for (final pref in FiraAudioLanguagePref.values)
+                        DropdownMenuItem(
+                          value: pref,
+                          child: Text(
+                            pref.label(false),
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                    ],
+                    onChanged: (pref) {
+                      if (pref != null) {
+                        notifier.update(
+                          settings.copyWith(preferredAudioLanguage: pref),
+                        );
+                      }
+                    },
+                  ),
+                ),
+                const SizedBox(width: FiraSpacing.sm),
+                Expanded(
+                  child: DropdownButtonFormField<FiraSubtitleLanguagePref>(
+                    key: const Key('settings_sub_lang_dropdown'),
+                    initialValue: settings.preferredSubtitleLanguage,
+                    isExpanded: true,
+                    decoration: const InputDecoration(
+                      labelText: 'Preferred Subtitle Language',
+                      border: OutlineInputBorder(),
+                      isDense: true,
+                    ),
+                    items: [
+                      for (final pref in FiraSubtitleLanguagePref.values)
+                        DropdownMenuItem(
+                          value: pref,
+                          child: Text(
+                            pref.label(false),
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                    ],
+                    onChanged: (pref) {
+                      if (pref != null) {
+                        notifier.update(
+                          settings.copyWith(preferredSubtitleLanguage: pref),
+                        );
+                      }
+                    },
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: FiraSpacing.xs),
+            SwitchListTile(
+              key: const Key('settings_auto_forced_sub_switch'),
+              contentPadding: EdgeInsets.zero,
+              title: const Text('Auto-select Forced Subtitles'),
+              subtitle: const Text(
+                'Enable forced/signs tracks when audio matches preferred language',
+              ),
+              value: settings.autoSelectForcedSubtitles,
+              onChanged: (v) => notifier.update(
+                settings.copyWith(autoSelectForcedSubtitles: v),
+              ),
+            ),
+            SwitchListTile(
+              key: const Key('settings_prefer_sdh_sub_switch'),
+              contentPadding: EdgeInsets.zero,
+              title: const Text('Prefer SDH / Closed Captions'),
+              subtitle: const Text(
+                'Prefer hearing-impaired (SDH/CC) subtitle tracks when available',
+              ),
+              value: settings.preferSdhSubtitles,
+              onChanged: (v) =>
+                  notifier.update(settings.copyWith(preferSdhSubtitles: v)),
+            ),
+            SwitchListTile(
+              key: const Key('settings_remember_speed_switch'),
+              contentPadding: EdgeInsets.zero,
+              title: const Text('Remember Playback Speed'),
+              subtitle: const Text(
+                'Restore last playback speed across videos and episodes',
+              ),
+              value: settings.rememberSpeed,
+              onChanged: (v) =>
+                  notifier.update(settings.copyWith(rememberSpeed: v)),
+            ),
+            const SizedBox(height: FiraSpacing.sm),
             Text(
               l10n.enginePassthroughLabel,
               style: Theme.of(context).textTheme.labelMedium?.copyWith(

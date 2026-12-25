@@ -177,13 +177,22 @@ void main() {
       expect(props['video-sync'], 'audio');
       expect(props['scale'], 'bilinear');
       expect(props['demuxer-max-bytes'], '${64 * 1024 * 1024}');
+      expect(props['sub-ass'], 'yes');
+      expect(props['sub-fonts-dir'], '/system/fonts');
+      expect(props['sub-font'], 'Noto Sans CJK SC');
 
       final playerCfg = MpvEngineConfigurator.createPlayerConfiguration(
         settings,
         isAndroidOverride: true,
       );
       expect(playerCfg.bufferSize, 64 * 1024 * 1024);
-      expect(playerCfg.libass, isFalse);
+      expect(playerCfg.libass, isTrue);
+
+      final playerCfgNoAss = MpvEngineConfigurator.createPlayerConfiguration(
+        settings.copyWith(enableLibass: false),
+        isAndroidOverride: true,
+      );
+      expect(playerCfgNoAss.libass, isFalse);
 
       final vcCfg = MpvEngineConfigurator.createVideoControllerConfiguration(
         settings,

@@ -17,6 +17,8 @@ import 'player_cinema_drawers.dart';
 import 'player_danmaku_sheet.dart';
 import 'player_engine.dart';
 import 'player_features.dart';
+import 'player_track_selection.dart';
+import 'subtitle_style_sheet.dart';
 import 'subtitle_tools.dart';
 import 'video_player_hud.dart';
 
@@ -105,7 +107,7 @@ class PlayerTeardownCoordinator {
   }
 }
 
-/// 应用 libmpv 引擎配置、配置 DVD/蓝光光盘设备（如有）、打开媒体并挂载首选外挂字幕。
+/// 应用 libmpv 引擎配置、持久化字幕样式、DVD/蓝光光盘设备（如有）、打开媒体并挂载首选外挂字幕。
 /// 全程检查 [isDisposed] / [isMounted]，若在 `await player.open()` 期间页面退出则立即静音并停播。
 Future<void> openPlayerMediaTarget({
   required Player player,
@@ -118,12 +120,24 @@ Future<void> openPlayerMediaTarget({
   Map<String, String>? httpHeaders,
   OpticalDiscLaunchConfig? opticalDisc,
   BlurayMenuSettings? bluraySettings,
+  SubtitleStyleConfig? subtitleStyle,
+  bool startFromBeginning = false,
+  String? appLocale,
 }) async {
   bool aborted() => (isDisposed?.call() ?? false) || !isMounted();
   if (aborted()) return;
   try {
-    await MpvEngineConfigurator.applySettings(player, engineSettings);
+    await MpvEngineConfigurator.applySettings(
+      player,
+      engineSettings,
+      appLocale: appLocale,
+    );
   } catch (_) {}
+  if (subtitleStyle != null) {
+    try {
+      await subtitleStyle.applyToPlayer(player);
+    } catch (_) {}
+  }
   if (aborted()) {
     await teardown?.abortIfDisposed();
     return;
@@ -148,15 +162,18 @@ Future<void> openPlayerMediaTarget({
         (opticalDisc != null && opticalDisc.interactiveMenu)
             ? opticalDisc.mpvUri
             : target.uri;
+    final resumeStart =
+        startFromBeginning
+            ? Duration.zero
+            : ((opticalDisc == null || !opticalDisc.interactiveMenu) &&
+                    target.resumePositionMs > 0
+                ? Duration(milliseconds: target.resumePositionMs)
+                : null);
     await player.open(
       Media(
         openUri,
         httpHeaders: httpHeaders,
-        start:
-            (opticalDisc == null || !opticalDisc.interactiveMenu) &&
-                    target.resumePositionMs > 0
-                ? Duration(milliseconds: target.resumePositionMs)
-                : null,
+        start: resumeStart,
       ),
       play: autoPlay,
     );
@@ -174,39 +191,123 @@ Future<void> openPlayerMediaTarget({
     return;
   }
   if (target.externalSubtitles.isNotEmpty) {
-    final preferred = target.externalSubtitles.firstWhere(
-      (s) => (s.language ?? '').startsWith('zh'),
-      orElse: () => target.externalSubtitles.first,
+    final preferred = selectPreferredExternalSubtitle(
+      target.externalSubtitles,
+      engineSettings,
+      appLocale: appLocale,
     );
-    try {
-      await player.setSubtitleTrack(
-        SubtitleTrack.uri(
-          preferred.uri,
-          title: preferred.title,
-          language: preferred.language,
-        ),
-      );
-    } catch (_) {}
+    if (preferred != null) {
+      try {
+        await player.setSubtitleTrack(
+          SubtitleTrack.uri(
+            preferred.uri,
+            title: preferred.title,
+            language: preferred.language,
+          ),
+        );
+      } catch (_) {}
+    }
   }
 }
 
-/// 恢复单影片音轨、字幕轨与音画同步偏移偏好。
+/// 恢复单影片音轨、字幕轨与音画同步偏移偏好（支持详情页预选轨道优先与语言自动选轨规则）。
 Future<(double audioDelay, double subDelay)?> restorePlayerTrackPref({
   required FiraCoreService core,
   required Player player,
   required String itemUid,
   required Tracks tracks,
+  int? initialAudioIndex,
+  int? initialSubtitleIndex,
+  PlayerEngineSettings? engineSettings,
+  String? appLocale,
 }) async {
   final pref = await FiraMediaTrackPreference.load(core, itemUid);
-  if (pref == null) return null;
-  if (pref.audioDelaySec != 0 || pref.subDelaySec != 0) {
+  if (pref != null && (pref.audioDelaySec != 0 || pref.subDelaySec != 0)) {
     await MpvEngineConfigurator.setDelays(
       player,
       audioDelaySec: pref.audioDelaySec,
       subDelaySec: pref.subDelaySec,
     );
   }
-  await pref.applyTracksToPlayer(player, tracks);
+
+  final preselected = resolveInitialTrackSelection(
+    tracks: tracks,
+    initialAudioIndex: initialAudioIndex,
+    initialSubtitleIndex: initialSubtitleIndex,
+  );
+
+  // 1. Audio track: preselected > saved item preference > configurable auto language rule
+  AudioTrack? chosenAudio = preselected.audio;
+  if (chosenAudio != null) {
+    try {
+      await player.setAudioTrack(chosenAudio);
+    } catch (_) {}
+  } else if (pref?.audioId != null) {
+    final hit =
+        tracks.audio.where((t) => t.id == pref!.audioId).firstOrNull ??
+        tracks.audio
+            .where((t) => pref!.audioLang != null && t.language == pref.audioLang)
+            .firstOrNull;
+    if (hit != null) {
+      chosenAudio = hit;
+      try {
+        await player.setAudioTrack(hit);
+      } catch (_) {}
+    }
+  } else if (engineSettings != null) {
+    final autoAudio = selectAutoAudioTrack(
+      tracks.audio,
+      engineSettings,
+      appLocale: appLocale,
+    );
+    if (autoAudio != null) {
+      chosenAudio = autoAudio;
+      try {
+        await player.setAudioTrack(autoAudio);
+      } catch (_) {}
+    }
+  }
+
+  // 2. Subtitle track: preselected > saved item preference > configurable auto language rule
+  if (preselected.subtitle != null) {
+    try {
+      await player.setSubtitleTrack(preselected.subtitle!);
+    } catch (_) {}
+  } else if (pref?.subtitleId != null) {
+    if (pref!.subtitleId == 'no') {
+      try {
+        await player.setSubtitleTrack(SubtitleTrack.no());
+      } catch (_) {}
+    } else {
+      final hit =
+          tracks.subtitle.where((t) => t.id == pref.subtitleId).firstOrNull ??
+          tracks.subtitle
+              .where(
+                (t) =>
+                    pref.subtitleLang != null && t.language == pref.subtitleLang,
+              )
+              .firstOrNull;
+      if (hit != null) {
+        try {
+          await player.setSubtitleTrack(hit);
+        } catch (_) {}
+      }
+    }
+  } else if (engineSettings != null) {
+    final autoSub = selectAutoSubtitleTrack(
+      tracks.subtitle,
+      engineSettings,
+      activeAudio: chosenAudio,
+      appLocale: appLocale,
+    );
+    if (autoSub != null) {
+      try {
+        await player.setSubtitleTrack(autoSub);
+      } catch (_) {}
+    }
+  }
+
+  if (pref == null) return null;
   return (pref.audioDelaySec, pref.subDelaySec);
 }
 

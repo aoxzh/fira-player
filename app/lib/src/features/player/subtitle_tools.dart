@@ -1,65 +1,16 @@
-// 字幕增强工具集：libmpv 样式定制、双字幕切换、SRT/VTT/ASS 解析与 AI 双语字幕翻译（ENR-06）。
+// 字幕增强工具集：SRT/VTT/ASS 解析与 AI 双语字幕翻译（ENR-06）。
+// 全局字幕样式已统一至 `SubtitleStyleConfig` (`subtitle_style_sheet.dart`)。
 
 import 'dart:convert';
 import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:media_kit/media_kit.dart';
 import 'package:path_provider/path_provider.dart';
 
 import '../../bridge/fira_core_service.dart';
 import '../../bridge/fira_player_bridge_ext.dart';
 import '../../theme/theme.dart';
-
-/// 字幕样式与双字幕配置（下发至 libmpv）。
-@immutable
-class FiraSubtitleStyle {
-  const FiraSubtitleStyle({
-    this.fontSize = 48.0,
-    this.verticalPos = 95,
-    this.borderSize = 2.5,
-    this.secondarySubId,
-  });
-
-  final double fontSize;
-  final int verticalPos;
-  final double borderSize;
-  final String? secondarySubId;
-
-  FiraSubtitleStyle copyWith({
-    double? fontSize,
-    int? verticalPos,
-    double? borderSize,
-    String? secondarySubId,
-    bool clearSecondary = false,
-  }) => FiraSubtitleStyle(
-    fontSize: fontSize ?? this.fontSize,
-    verticalPos: verticalPos ?? this.verticalPos,
-    borderSize: borderSize ?? this.borderSize,
-    secondarySubId: clearSecondary
-        ? null
-        : (secondarySubId ?? this.secondarySubId),
-  );
-
-  Future<void> applyToPlayer(Player player) async {
-    final platform = player.platform;
-    if (platform is! NativePlayer) return;
-    final props = <String, String>{
-      'sub-font-size': fontSize.round().clamp(24, 96).toString(),
-      'sub-pos': verticalPos.clamp(50, 100).toString(),
-      'sub-border-size': borderSize.toStringAsFixed(1),
-      'secondary-sid': (secondarySubId == null || secondarySubId!.isEmpty)
-          ? 'no'
-          : secondarySubId!,
-    };
-    for (final e in props.entries) {
-      try {
-        await platform.setProperty(e.key, e.value);
-      } catch (_) {}
-    }
-  }
-}
 
 /// 单条 SRT/VTT 字幕块。
 @immutable

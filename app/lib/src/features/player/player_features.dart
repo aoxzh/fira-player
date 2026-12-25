@@ -336,6 +336,12 @@ KeyEventResult dispatchPlayerKeyShortcut(
   VoidCallback? onCycleAudioTrack,
   VoidCallback? onCycleSubtitleTrack,
   ValueChanged<int>? onQuickShaderSlot,
+  bool osdVisible = false,
+  bool hasOsdButtonFocus = false,
+  VoidCallback? onShowOsd,
+  VoidCallback? onOsdInteraction,
+  VoidCallback? onMediaPlay,
+  VoidCallback? onMediaPause,
 }) {
   if (event is! KeyDownEvent) return KeyEventResult.ignored;
   final key = event.logicalKey;
@@ -443,6 +449,65 @@ KeyEventResult dispatchPlayerKeyShortcut(
         return KeyEventResult.handled;
     }
   }
+  // Hardware / OS media keys (work regardless of OSD focus state)
+  switch (key) {
+    case LogicalKeyboardKey.mediaPlayPause:
+      onPlayOrPause();
+      return KeyEventResult.handled;
+    case LogicalKeyboardKey.mediaPlay:
+      (onMediaPlay ?? onPlayOrPause)();
+      return KeyEventResult.handled;
+    case LogicalKeyboardKey.mediaPause:
+      (onMediaPause ?? onPlayOrPause)();
+      return KeyEventResult.handled;
+    case LogicalKeyboardKey.mediaFastForward:
+      onSeekRelative(const Duration(seconds: 30));
+      return KeyEventResult.handled;
+    case LogicalKeyboardKey.mediaRewind:
+      onSeekRelative(const Duration(seconds: -10));
+      return KeyEventResult.handled;
+    case LogicalKeyboardKey.mediaTrackNext:
+      onNextEpisode();
+      return KeyEventResult.handled;
+    case LogicalKeyboardKey.mediaTrackPrevious:
+      onPreviousEpisode();
+      return KeyEventResult.handled;
+  }
+
+  // TV D-Pad & keyboard navigation when OSD is visible (and not in optical disc menu):
+  // Let Flutter Focus traversal move across OSD buttons instead of hijacking arrows,
+  // and let Select/Enter activate the focused button (or play/pause if no button has focus).
+  if (osdVisible) {
+    if (key == LogicalKeyboardKey.arrowUp ||
+        key == LogicalKeyboardKey.arrowDown ||
+        key == LogicalKeyboardKey.arrowLeft ||
+        key == LogicalKeyboardKey.arrowRight) {
+      onOsdInteraction?.call();
+      return KeyEventResult.ignored;
+    }
+    if (key == LogicalKeyboardKey.select ||
+        key == LogicalKeyboardKey.enter ||
+        key == LogicalKeyboardKey.numpadEnter ||
+        key == LogicalKeyboardKey.gameButtonA) {
+      if (hasOsdButtonFocus) {
+        onOsdInteraction?.call();
+        return KeyEventResult.ignored;
+      }
+      onPlayOrPause();
+      return KeyEventResult.handled;
+    }
+  } else if (key == LogicalKeyboardKey.select ||
+      key == LogicalKeyboardKey.enter ||
+      key == LogicalKeyboardKey.numpadEnter ||
+      key == LogicalKeyboardKey.gameButtonA) {
+    if (onShowOsd != null) {
+      onShowOsd();
+    } else {
+      onPlayOrPause();
+    }
+    return KeyEventResult.handled;
+  }
+
   switch (key) {
     case LogicalKeyboardKey.space:
       onPlayOrPause();

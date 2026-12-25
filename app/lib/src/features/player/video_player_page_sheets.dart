@@ -3,6 +3,244 @@
 part of 'video_player_page.dart';
 
 extension _VideoPlayerSheets on _VideoPlayerPageState {
+  bool get _hasOpticalDiscSupport =>
+      widget.opticalDisc != null ||
+      widget.target.uri.toLowerCase().startsWith('bd://') ||
+      widget.target.uri.toLowerCase().startsWith('dvd://');
+
+  void _hydrateLocalPrefsFromEngine(PlayerEngineSettings s) {
+    _videoFit = s.aspectRatio == FiraAspectRatioPreset.fill
+        ? FiraVideoFit.fill
+        : s.defaultVideoFit;
+    _autoSkipIntro = s.autoSkipIntro;
+    _speed = s.rememberSpeed ? s.lastPlaybackSpeed : 1.0;
+    _shaderPreset = s.shaderPreset;
+    _shaderOnlySub4k = s.shaderOnlySub4k;
+    _audioEnhance = PlayerAudioEnhanceState(
+      gainPercent: s.audioGainPercent,
+      nightModeDrc: s.audioNightModeDrc,
+      voiceBoost: s.audioVoiceBoost,
+    );
+    if (_audioEnhance.clampedGain > 100.5) {
+      _volume = _audioEnhance.clampedGain;
+      _volumeVN.value = _volume;
+    }
+  }
+
+  void _persistEngineSettings(
+    PlayerEngineSettings Function(PlayerEngineSettings current) transform,
+  ) {
+    final current = ref.read(playerEngineSettingsProvider);
+    unawaited(
+      ref.read(playerEngineSettingsProvider.notifier).update(transform(current)),
+    );
+  }
+
+  void _initAndroidBrightness() {
+    if (!_androidBrightness.isAndroid) return;
+    unawaited(_androidBrightness.initialize().then((initial) {
+      if (!mounted || _teardown.isDisposed || initial == null) return;
+      _update(() {
+        _usesNativeBrightness = true;
+        _brightness = initial;
+        _brightnessVN.value = initial;
+      });
+    }));
+  }
+
+  void _onBrightnessGestureChanged(double b) {
+    _brightness = b;
+    _brightnessVN.value = b;
+    if (_usesNativeBrightness) {
+      unawaited(_androidBrightness.setBrightness(b));
+    }
+  }
+
+  void _onPinchZoomChanged(double nextZoom) {
+    _update(() => _videoZoom = nextZoom);
+    unawaited(MpvEngineConfigurator.setVideoZoom(_player, nextZoom));
+  }
+
+  void _onPinchZoomEnd(double finalZoom) {
+    if ((finalZoom - 1.0).abs() < 0.06) {
+      _resetVideoZoom();
+    }
+  }
+
+  void _resetVideoZoom() {
+    _update(() => _videoZoom = 1.0);
+    unawaited(MpvEngineConfigurator.setVideoZoom(_player, 1.0));
+  }
+
+  void _toggleFitCrop() {
+    final nextFit = _videoFit == FiraVideoFit.cover
+        ? FiraVideoFit.contain
+        : FiraVideoFit.cover;
+    _update(() {
+      _videoFit = nextFit;
+      _videoZoom = 1.0;
+    });
+    unawaited(MpvEngineConfigurator.setVideoZoom(_player, 1.0));
+    _persistEngineSettings((s) => s.copyWith(defaultVideoFit: nextFit));
+    final zh = Localizations.localeOf(context).languageCode.startsWith('zh');
+    _showTransient(FiraTransientFeedback(
+      icon: nextFit == FiraVideoFit.cover
+          ? Icons.crop_free_rounded
+          : Icons.fit_screen_rounded,
+      label: videoFitLabel(nextFit, zh),
+      accentColor: FiraPalette.darkCinemaCyan,
+    ));
+  }
+
+  void _onVideoEqChanged(FiraVideoEqState eq) {
+    _update(() => _videoEq = eq);
+    unawaited(MpvEngineConfigurator.applyVideoEq(_player, eq));
+  }
+
+  Future<void> _playQueuedEpisode(int nextIndex) async {
+    final queue = widget.queue;
+    if (queue == null || _switchingEpisode || _teardown.isDisposed || nextIndex < 0 || nextIndex >= queue.items.length) return;
+    _switchingEpisode = true; _autoNextTimer?.cancel();
+    try {
+      await _persistProgress();
+      if (_teardown.isDisposed || !mounted) return;
+      FiraPlaybackTarget? target;
+      Map<String, String>? nextHeaders = widget.httpHeaders;
+      if (widget.onResolveQueueEpisode != null) {
+        final resolved = await widget.onResolveQueueEpisode!(nextIndex);
+        target = resolved?.$1; nextHeaders = resolved?.$2;
+      } else {
+        target = await _core.resolvePlayback(queue.items[nextIndex].id);
+      }
+      if (target == null || !mounted || _teardown.isDisposed) { _switchingEpisode = false; return; }
+      _handingOffToReplacement = true;
+      _stopAndSilenceSync();
+      await Navigator.of(context).pushReplacement(MaterialPageRoute<void>(
+        builder: (_) => VideoPlayerPage(
+          target: target!, queue: queue.withIndex(nextIndex), httpHeaders: nextHeaders,
+          routes: widget.routes, initialRouteIndex: widget.initialRouteIndex,
+          onResolveRouteEpisode: widget.onResolveRouteEpisode,
+          onResolveQueueEpisode: widget.onResolveQueueEpisode,
+          onRequestTrickplayFrame: widget.onRequestTrickplayFrame,
+          onPreviousChannel: widget.onPreviousChannel, onNextChannel: widget.onNextChannel,
+          fullscreenController: _fullscreen, androidPipController: _androidPip,
+        ),
+      ));
+    } catch (_) {
+      _switchingEpisode = false;
+    }
+  }
+
+  Future<void> _captureScreenshot() async {
+    final zh = Localizations.localeOf(context).languageCode.startsWith('zh');
+    final feedback = await capturePlayerScreenshotFeedback(
+      player: _player, title: widget.target.title, zh: zh,
+    );
+    if (feedback != null && mounted) _showTransient(feedback);
+  }
+
+  void _markCurrentAsIntro() {
+    final seg = createManualIntroSegment(_positionVN.value, _durationVN.value);
+    _update(() {
+      _skipSegments = [..._skipSegments.where((s) => s.kind != FiraSkipSegmentKind.intro), seg];
+    });
+    if (widget.target.itemId > 0) {
+      unawaited(persistManualIntroSegment(
+        core: ref.read(firaCoreProvider), itemId: widget.target.itemId, segment: seg,
+      ));
+    }
+    _showTransient(FiraTransientFeedback(
+      icon: Icons.flag_rounded, label: AppLocalizations.of(context).skipIntroButton,
+      subtitle: '${formatPlayerDuration(seg.start)}–${formatPlayerDuration(seg.end)}',
+      accentColor: FiraPalette.darkFlameGold,
+    ));
+  }
+
+  Future<void> _toggleMiniWindow() async {
+    await _miniWindow.toggleMiniMode();
+    if (mounted) _update(() {});
+  }
+
+  void _openProControlsSheet() => _openModalWithOsdHold(showPlayerProControlsModal(
+    context,
+    getAbRepeat: () => _abRepeat, getVideoTransform: () => _videoTransform,
+    getAudioEnhance: () => _audioEnhance, getIsMiniWindow: () => _miniWindow.isMiniMode,
+    canMiniWindow: _miniWindow.isSupported, getAutoSkipIntro: () => _autoSkipIntro,
+    onAutoSkipIntroChanged: (v) {
+      _update(() => _autoSkipIntro = v);
+      _persistEngineSettings((s) => s.copyWith(autoSkipIntro: v));
+    },
+    onSetPointA: () => _update(() => _abRepeat = _abRepeat.setA(_positionVN.value)),
+    onSetPointB: () => _update(() => _abRepeat = _abRepeat.setB(_positionVN.value)),
+    onClearAb: () => _update(() => _abRepeat = _abRepeat.clear()),
+    onTransformChanged: (next) => _update(() => _videoTransform = next),
+    onAudioEnhanceChanged: (next) {
+      _update(() { _audioEnhance = next; _volume = next.clampedGain; _volumeVN.value = _volume; });
+      _persistEngineSettings((s) => s.copyWith(
+        audioGainPercent: next.clampedGain,
+        audioNightModeDrc: next.nightModeDrc,
+        audioVoiceBoost: next.voiceBoost,
+      ));
+      unawaited(MpvProControls.applyAudioEnhance(
+        _player, next, includeLoudnorm: ref.read(playerEngineSettingsProvider).audioLoudnorm,
+      ));
+    },
+    onToggleMiniWindow: () => unawaited(_toggleMiniWindow()),
+  ));
+
+  void _toggleStatsHud() {
+    final next = !_showStatsHud;
+    _update(() => _showStatsHud = next);
+    _telemetryTimer?.cancel();
+    if (next) {
+      unawaited(_refreshTelemetry());
+      _telemetryTimer = Timer.periodic(const Duration(milliseconds: 1200), (_) => unawaited(_refreshTelemetry()));
+    }
+  }
+
+  Future<void> _refreshTelemetry() async {
+    if (!mounted || !_showStatsHud) return;
+    final snapshot = await MpvEngineConfigurator.queryTelemetry(_player);
+    if (mounted && _showStatsHud) _telemetryVN.value = snapshot;
+  }
+
+  void _onConnectTick() {
+    if (!mounted) return;
+    final cs = ref.read(connectRuntimeProvider);
+    if (!cs.started || !cs.settings.allowControl || (cs.devices.isEmpty && cs.controllers.isEmpty)) return;
+    unawaited(reportPlayerConnectState(
+      core: ref.read(firaCoreProvider), target: widget.target, playing: _playing,
+      position: _positionVN.value, duration: _durationVN.value,
+      volume: _volume.clamp(0.0, 100.0), queue: widget.queue,
+    ));
+    unawaited(_pollConnectCommands());
+  }
+
+  Future<void> _pollConnectCommands() async {
+    if (!mounted) return;
+    try {
+      for (final cmd in await ref.read(firaCoreProvider).connectPollCommands()) {
+        if (!mounted) return;
+        await applyPlayerConnectCommand(
+          cmd: cmd, player: _player,
+          onStop: () { if (mounted) Navigator.of(context).maybePop(); },
+          onSetVolume: _setVolumeLevel,
+          onOpenQueueTarget: (next, autoPlay) async {
+            if (!mounted) return;
+            _handingOffToReplacement = true;
+            _stopAndSilenceSync();
+            await Navigator.of(context).pushReplacement(
+              MaterialPageRoute<void>(builder: (_) => VideoPlayerPage(
+                target: next, autoPlay: autoPlay,
+                fullscreenController: _fullscreen, androidPipController: _androidPip,
+              )),
+            );
+          },
+        );
+      }
+    } catch (_) {}
+  }
+
   void _openAudioTracksModal() => _openModalWithOsdHold(showPlayerAudioTracksModal(
     context, tracks: _tracks, activeTrack: _activeTrack,
     onSelect: (t) {
@@ -19,9 +257,20 @@ extension _VideoPlayerSheets on _VideoPlayerPageState {
   ));
 
   void _openSubtitleTracksModal() => _openModalWithOsdHold(showPlayerSubtitleTracksModal(
-    context, tracks: _tracks, activeTrack: _activeTrack,
-    externalSubtitles: widget.target.externalSubtitles, subtitleStyle: _subtitleStyle,
-    onStyleChanged: (st) { _update(() => _subtitleStyle = st); unawaited(st.applyToPlayer(_player)); },
+    context,
+    tracks: _tracks,
+    activeTrack: _activeTrack,
+    externalSubtitles: widget.target.externalSubtitles,
+    subtitleStyle: ref.read(subtitleStyleConfigProvider),
+    onStyleChanged: (cfg) {
+      unawaited(ref.read(subtitleStyleConfigProvider.notifier).update(cfg));
+      unawaited(cfg.applyToPlayer(_player));
+    },
+    secondarySubId: _secondarySubId,
+    onSecondarySubChanged: (id) {
+      _update(() => _secondarySubId = id);
+      unawaited(MpvProControls.setSecondarySubtitle(_player, id));
+    },
     onOpenSubtitleStyleSheet: _openSubtitleStyleSheet,
     onSearchOnlineSubtitles: _openOnlineSubtitleSheet,
     onAiTranslateBilingual: () => unawaited(_openAiBilingualTranslateDialog()),
@@ -65,6 +314,7 @@ extension _VideoPlayerSheets on _VideoPlayerPageState {
 
   void _initAndroidPip() {
     _androidPip.isInPipMode.addListener(_onAndroidPipModeChanged);
+    _androidPip.onPipAction = _handleAndroidPipAction;
     if (!_androidPip.isAndroid) return;
     unawaited(_androidPip.initialize().then((supported) {
       if (mounted && !_teardown.isDisposed && supported != _androidPipSupported) {
@@ -72,6 +322,18 @@ extension _VideoPlayerSheets on _VideoPlayerPageState {
       }
       if (supported) _syncAndroidAutoPip();
     }));
+  }
+
+  void _handleAndroidPipAction(String action) {
+    if (_teardown.isDisposed) return;
+    switch (action) {
+      case 'play_pause':
+        unawaited(_player.playOrPause());
+      case 'rewind':
+        _seekRelative(const Duration(seconds: -10));
+      case 'forward':
+        _seekRelative(const Duration(seconds: 10));
+    }
   }
 
   void _onAndroidPipModeChanged() {
@@ -87,6 +349,7 @@ extension _VideoPlayerSheets on _VideoPlayerPageState {
       enabled: _playing && !_discMenuInteractive,
       aspectWidth: _videoWidth,
       aspectHeight: _videoHeight,
+      playing: _playing,
     ));
   }
 
@@ -96,6 +359,7 @@ extension _VideoPlayerSheets on _VideoPlayerPageState {
     await _androidPip.enterPip(
       aspectWidth: _videoWidth,
       aspectHeight: _videoHeight,
+      playing: _playing,
     );
   }
 
@@ -156,7 +420,7 @@ extension _VideoPlayerSheets on _VideoPlayerPageState {
   ));
 
   void _openSubtitleStyleSheet() => _openModalWithOsdHold(showSubtitleStyleSheet(
-    context, player: _player, onConfigChanged: (cfg) { if (mounted) _update(() => _subDelaySec = cfg.timeOffsetSec); },
+    context, player: _player,
   ));
 
   void _openEngineSettingsSheet() => _openModalWithOsdHold(showPlayerEngineSettingsModal(
@@ -164,7 +428,12 @@ extension _VideoPlayerSheets on _VideoPlayerPageState {
     getVideoFit: () => _videoFit, getAudioDelaySec: () => _audioDelaySec,
     getSubDelaySec: () => _subDelaySec, getShaderPreset: () => _shaderPreset,
     getShaderOnlySub4k: () => _shaderOnlySub4k,
-    onVideoFitChanged: (fit) => _update(() => _videoFit = fit),
+    getVideoEq: () => _videoEq,
+    getVideoZoom: () => _videoZoom,
+    onVideoFitChanged: (fit) {
+      _update(() => _videoFit = fit);
+      _persistEngineSettings((s) => s.copyWith(defaultVideoFit: fit));
+    },
     onAudioDelayChanged: (sec) {
       _update(() => _audioDelaySec = sec);
       unawaited(MpvEngineConfigurator.setDelays(_player, audioDelaySec: sec)); _saveTrackPreferences();
@@ -176,16 +445,20 @@ extension _VideoPlayerSheets on _VideoPlayerPageState {
     onShaderPresetChanged: (preset) {
       _customShaderPath = null;
       _update(() => _shaderPreset = preset);
+      _persistEngineSettings((s) => s.copyWith(shaderPreset: preset));
       unawaited(_applyShaderPreset());
     },
     onShaderOnlySub4kChanged: (v) {
       _update(() => _shaderOnlySub4k = v);
+      _persistEngineSettings((s) => s.copyWith(shaderOnlySub4k: v));
       unawaited(_applyShaderPreset(customPath: _customShaderPath));
     },
     onImportCustomShader: (p) {
       _customShaderPath = p;
       unawaited(_applyShaderPreset(customPath: p));
     },
+    onVideoEqChanged: _onVideoEqChanged,
+    onResetZoom: _resetVideoZoom,
     onEngineApplied: () {
       if (_shaderPreset != FiraShaderPreset.off || (_customShaderPath?.isNotEmpty ?? false)) {
         unawaited(_applyShaderPreset(customPath: _customShaderPath));
@@ -449,11 +722,7 @@ extension _VideoPlayerSheets on _VideoPlayerPageState {
   }
 
   /// YaoPlayer shortcut (`Backspace`): reset playback speed back to 1.0x.
-  void _resetPlaybackSpeed() {
-    _update(() => _speed = 1.0);
-    unawaited(_player.setRate(1.0));
-    _showTransient(buildSpeedFeedback(1.0));
-  }
+  void _resetPlaybackSpeed() => _setPlaybackSpeed(1.0, showFeedback: true);
 
   /// YaoPlayer shortcut (`Z` / `X`): fine-tune subtitle sync offset by delta seconds.
   void _adjustSubDelayBy(double deltaSec) {
@@ -521,6 +790,7 @@ extension _VideoPlayerSheets on _VideoPlayerPageState {
     };
     final next = (slot > 0 && _shaderPreset == target) ? FiraShaderPreset.off : target;
     _update(() => _shaderPreset = next);
+    _persistEngineSettings((s) => s.copyWith(shaderPreset: next));
     unawaited(_applyShaderPreset());
     final zh = Localizations.localeOf(context).languageCode.startsWith('zh');
     _showTransient(FiraTransientFeedback(

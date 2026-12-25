@@ -1,7 +1,10 @@
 // IINA / PotPlayer-grade live subtitle appearance customizer with local JSON
-// persistence and libmpv property mapping (`sub-font-size`, `sub-bold`,
-// `sub-color`, `sub-border-size`, `sub-back-color`, `sub-pos`, `sub-delay`).
+// persistence and libmpv property mapping (`sub-font`, `sub-font-size`, `sub-bold`,
+// `sub-color`, `sub-border-size`, `sub-shadow-offset`, `sub-back-color`,
+// `sub-pos`, `sub-ass-override`).
 //
+// Per-file subtitle delay (`sub-delay`) is intentionally NOT stored in global
+// subtitle style JSON — it belongs strictly to per-item track preferences.
 // All colors come strictly from tokens.dart (zero hardcoded hex colors).
 
 import 'dart:async';
@@ -56,18 +59,49 @@ String formatMpvColor(Color color, {double? opacityOverride}) {
   return '#$a$r$g$b';
 }
 
-/// Immutable subtitle appearance & timing configuration.
+/// ASS/SSA subtitle style override mode (`sub-ass-override`).
+enum SubtitleAssOverrideMode {
+  no,
+  scale,
+  force,
+}
+
+extension SubtitleAssOverrideModeX on SubtitleAssOverrideMode {
+  String get mpvValue => name;
+
+  String label(bool zh) => switch (this) {
+    SubtitleAssOverrideMode.no => zh ? '保持原样式' : 'No',
+    SubtitleAssOverrideMode.scale => zh ? '仅缩放字号' : 'Scale',
+    SubtitleAssOverrideMode.force => zh ? '强制覆盖' : 'Force',
+  };
+}
+
+/// Immutable subtitle appearance configuration (unified across all player entry points).
 @immutable
 class SubtitleStyleConfig {
   const SubtitleStyleConfig({
+    this.fontFamily = '',
     this.fontSize = 48.0,
     this.bold = false,
     this.colorPreset = SubtitleColorPreset.white,
     this.outlineWidth = 2.5,
+    this.shadowOffset = 0.0,
     this.bgOpacity = 0.0,
     this.verticalPos = 95,
-    this.timeOffsetSec = 0.0,
+    this.assOverride = SubtitleAssOverrideMode.no,
   });
+
+  static const List<String> fontFamilyPresets = [
+    '',
+    'Noto Sans CJK SC',
+    'Microsoft YaHei',
+    'PingFang SC',
+    'Roboto',
+    'sans-serif',
+  ];
+
+  /// Optional subtitle font family (`''` uses system/mpv default).
+  final String fontFamily;
 
   /// Font size (`24`–`72`).
   final double fontSize;
@@ -77,47 +111,55 @@ class SubtitleStyleConfig {
   /// Outline width (`0`–`5`).
   final double outlineWidth;
 
+  /// Drop shadow offset (`0`–`5`, mapped to `sub-shadow-offset`).
+  final double shadowOffset;
+
   /// Background box opacity (`0.0`–`0.8`).
   final double bgOpacity;
 
   /// Vertical position percent (`75`–`100`).
   final int verticalPos;
 
-  /// Subtitle time offset in seconds (`±0.1s` steps).
-  final double timeOffsetSec;
+  /// ASS/SSA style override policy (`sub-ass-override`: `no` / `scale` / `force`).
+  final SubtitleAssOverrideMode assOverride;
 
   SubtitleStyleConfig copyWith({
+    String? fontFamily,
     double? fontSize,
     bool? bold,
     SubtitleColorPreset? colorPreset,
     double? outlineWidth,
+    double? shadowOffset,
     double? bgOpacity,
     int? verticalPos,
-    double? timeOffsetSec,
+    SubtitleAssOverrideMode? assOverride,
   }) => SubtitleStyleConfig(
+    fontFamily: fontFamily ?? this.fontFamily,
     fontSize: (fontSize ?? this.fontSize).clamp(24.0, 72.0),
     bold: bold ?? this.bold,
     colorPreset: colorPreset ?? this.colorPreset,
     outlineWidth: (outlineWidth ?? this.outlineWidth).clamp(0.0, 5.0),
+    shadowOffset: (shadowOffset ?? this.shadowOffset).clamp(0.0, 5.0),
     bgOpacity: (bgOpacity ?? this.bgOpacity).clamp(0.0, 0.8),
     verticalPos: (verticalPos ?? this.verticalPos).clamp(75, 100),
-    timeOffsetSec: double.parse(
-      (timeOffsetSec ?? this.timeOffsetSec).toStringAsFixed(2),
-    ),
+    assOverride: assOverride ?? this.assOverride,
   );
 
   /// Maps configuration to exact libmpv property key/values.
+  /// Omits `sub-font` when [fontFamily] is empty so platform fallbacks (e.g. Android) stay intact.
   Map<String, String> toMpvProperties() => {
+    if (fontFamily.trim().isNotEmpty) 'sub-font': fontFamily.trim(),
     'sub-font-size': fontSize.round().clamp(24, 72).toString(),
     'sub-bold': bold ? 'yes' : 'no',
     'sub-color': formatMpvColor(colorPreset.color),
     'sub-border-size': outlineWidth.clamp(0.0, 5.0).toStringAsFixed(1),
+    'sub-shadow-offset': shadowOffset.clamp(0.0, 5.0).toStringAsFixed(1),
     'sub-back-color': formatMpvColor(
       FiraPalette.oledBackground,
       opacityOverride: bgOpacity.clamp(0.0, 0.8),
     ),
     'sub-pos': verticalPos.clamp(75, 100).toString(),
-    'sub-delay': timeOffsetSec.toStringAsFixed(2),
+    'sub-ass-override': assOverride.mpvValue,
   };
 
   /// Applies this configuration live to libmpv via [MpvProControls].
@@ -125,13 +167,15 @@ class SubtitleStyleConfig {
       MpvProControls.applySubtitleProperties(player, toMpvProperties());
 
   Map<String, dynamic> toJson() => {
+    'fontFamily': fontFamily,
     'fontSize': fontSize,
     'bold': bold,
     'colorPreset': colorPreset.name,
     'outlineWidth': outlineWidth,
+    'shadowOffset': shadowOffset,
     'bgOpacity': bgOpacity,
     'verticalPos': verticalPos,
-    'timeOffsetSec': timeOffsetSec,
+    'assOverride': assOverride.name,
   };
 
   factory SubtitleStyleConfig.fromJson(Map<String, dynamic> json) {
@@ -140,7 +184,15 @@ class SubtitleStyleConfig {
             .where((p) => p.name == presetName)
             .firstOrNull ??
         SubtitleColorPreset.white;
+    final assName = (json['assOverride'] ?? '').toString();
+    final assMode = SubtitleAssOverrideMode.values
+            .where((m) => m.name == assName)
+            .firstOrNull ??
+        SubtitleAssOverrideMode.no;
     return SubtitleStyleConfig(
+      fontFamily: (json['fontFamily'] is String)
+          ? (json['fontFamily'] as String).trim()
+          : '',
       fontSize: ((json['fontSize'] as num?)?.toDouble() ?? 48.0).clamp(
         24.0,
         72.0,
@@ -148,6 +200,10 @@ class SubtitleStyleConfig {
       bold: json['bold'] == true,
       colorPreset: preset,
       outlineWidth: ((json['outlineWidth'] as num?)?.toDouble() ?? 2.5).clamp(
+        0.0,
+        5.0,
+      ),
+      shadowOffset: ((json['shadowOffset'] as num?)?.toDouble() ?? 0.0).clamp(
         0.0,
         5.0,
       ),
@@ -159,7 +215,7 @@ class SubtitleStyleConfig {
         75,
         100,
       ),
-      timeOffsetSec: (json['timeOffsetSec'] as num?)?.toDouble() ?? 0.0,
+      assOverride: assMode,
     );
   }
 }
@@ -214,15 +270,21 @@ final subtitleStyleConfigProvider =
     );
 
 class SubtitleStyleConfigNotifier extends Notifier<SubtitleStyleConfig> {
+  Future<SubtitleStyleConfig>? _hydrateFuture;
+
   @override
   SubtitleStyleConfig build() {
-    unawaited(_hydrate());
+    _hydrateFuture ??= _hydrate();
     return const SubtitleStyleConfig();
   }
 
-  Future<void> _hydrate() async {
+  /// Ensures persisted subtitle style JSON is loaded before applying on video open.
+  Future<SubtitleStyleConfig> ensureLoaded() => _hydrateFuture ??= _hydrate();
+
+  Future<SubtitleStyleConfig> _hydrate() async {
     final loaded = await ref.read(subtitleStyleStoreProvider).load();
     state = loaded;
+    return loaded;
   }
 
   Future<void> update(SubtitleStyleConfig next) async {
@@ -287,9 +349,6 @@ class SubtitleStyleSheet extends StatelessWidget {
     final textTheme = Theme.of(context).textTheme;
     final previewFontSize = (config.fontSize * 0.42).clamp(11.0, 30.0);
     final verticalAlignY = ((config.verticalPos - 75) / 25.0) * 1.4 - 0.5;
-    final offsetMs = (config.timeOffsetSec * 1000).round();
-    final offsetLabel =
-        offsetMs == 0 ? '0.0s' : '${offsetMs > 0 ? '+' : ''}${config.timeOffsetSec.toStringAsFixed(1)}s';
 
     return SafeArea(
       child: SingleChildScrollView(
@@ -361,23 +420,35 @@ class SubtitleStyleSheet extends StatelessWidget {
                     maxLines: 2,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(
+                      fontFamily: config.fontFamily.isEmpty ? null : config.fontFamily,
                       fontSize: previewFontSize,
                       fontWeight:
                           config.bold ? FontWeight.w800 : FontWeight.w500,
                       color: config.colorPreset.color,
-                      shadows: config.outlineWidth <= 0
+                      shadows: (config.outlineWidth <= 0 && config.shadowOffset <= 0)
                           ? null
                           : [
-                              Shadow(
-                                blurRadius: config.outlineWidth * 1.4,
-                                color: FiraPalette.oledBackground,
-                                offset: const Offset(0, 1),
-                              ),
-                              Shadow(
-                                blurRadius: config.outlineWidth,
-                                color: FiraPalette.oledBackground,
-                                offset: const Offset(1, 0),
-                              ),
+                              if (config.outlineWidth > 0) ...[
+                                Shadow(
+                                  blurRadius: config.outlineWidth * 1.4,
+                                  color: FiraPalette.oledBackground,
+                                  offset: const Offset(0, 1),
+                                ),
+                                Shadow(
+                                  blurRadius: config.outlineWidth,
+                                  color: FiraPalette.oledBackground,
+                                  offset: const Offset(1, 0),
+                                ),
+                              ],
+                              if (config.shadowOffset > 0)
+                                Shadow(
+                                  blurRadius: config.shadowOffset * 1.2,
+                                  color: FiraPalette.oledBackground.withValues(alpha: 0.9),
+                                  offset: Offset(
+                                    config.shadowOffset,
+                                    config.shadowOffset,
+                                  ),
+                                ),
                             ],
                     ),
                   ),
@@ -385,6 +456,31 @@ class SubtitleStyleSheet extends StatelessWidget {
               ),
             ),
             const SizedBox(height: FiraSpacing.md),
+
+            // Font family selector (`sub-font`)
+            Text(
+              zh ? '字幕字体 (sub-font)' : 'Font Family',
+              style: textTheme.labelMedium?.copyWith(
+                color: colors.onSurfaceVariant,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+            const SizedBox(height: FiraSpacing.xs),
+            Wrap(
+              spacing: FiraSpacing.xs,
+              runSpacing: FiraSpacing.xs,
+              children: [
+                for (final font in SubtitleStyleConfig.fontFamilyPresets)
+                  ChoiceChip(
+                    key: Key('subtitle_font_${font.isEmpty ? "default" : font}'),
+                    label: Text(font.isEmpty ? (zh ? '系统默认' : 'Default') : font),
+                    selected: config.fontFamily == font,
+                    onSelected: (_) =>
+                        onChanged(config.copyWith(fontFamily: font)),
+                  ),
+              ],
+            ),
+            const SizedBox(height: FiraSpacing.sm),
 
             // Font size
             _SliderControlRow(
@@ -445,6 +541,17 @@ class SubtitleStyleSheet extends StatelessWidget {
               onChanged: (v) => onChanged(config.copyWith(outlineWidth: v)),
             ),
 
+            // Shadow offset (`sub-shadow-offset`)
+            _SliderControlRow(
+              label: zh ? '阴影偏移' : 'Shadow Offset',
+              valueText: config.shadowOffset.toStringAsFixed(1),
+              value: config.shadowOffset,
+              min: 0,
+              max: 5,
+              divisions: 10,
+              onChanged: (v) => onChanged(config.copyWith(shadowOffset: v)),
+            ),
+
             // Background box opacity
             _SliderControlRow(
               label: l10n.subtitleBgOpacity,
@@ -467,41 +574,28 @@ class SubtitleStyleSheet extends StatelessWidget {
               onChanged: (v) =>
                   onChanged(config.copyWith(verticalPos: v.round())),
             ),
+            const SizedBox(height: FiraSpacing.xs),
 
-            // Time offset (+/-0.1s)
-            Row(
+            // ASS style override (`sub-ass-override`)
+            Text(
+              zh ? 'ASS 特效样式覆盖 (sub-ass-override)' : 'ASS Style Override',
+              style: textTheme.labelMedium?.copyWith(
+                color: colors.onSurfaceVariant,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+            const SizedBox(height: FiraSpacing.xs),
+            Wrap(
+              spacing: FiraSpacing.xs,
+              runSpacing: FiraSpacing.xs,
               children: [
-                Expanded(child: Text(l10n.subtitleTimeOffset)),
-                IconButton(
-                  visualDensity: VisualDensity.compact,
-                  onPressed: () => onChanged(
-                    config.copyWith(timeOffsetSec: config.timeOffsetSec - 0.1),
-                  ),
-                  icon: const Icon(Icons.remove_circle_outline_rounded, size: 20),
-                ),
-                SizedBox(
-                  width: 64,
-                  child: Text(
-                    offsetLabel,
-                    textAlign: TextAlign.center,
-                    style: const TextStyle(
-                      fontWeight: FontWeight.w700,
-                      fontFeatures: [FontFeature.tabularFigures()],
-                    ),
-                  ),
-                ),
-                IconButton(
-                  visualDensity: VisualDensity.compact,
-                  onPressed: () => onChanged(
-                    config.copyWith(timeOffsetSec: config.timeOffsetSec + 0.1),
-                  ),
-                  icon: const Icon(Icons.add_circle_outline_rounded, size: 20),
-                ),
-                if (offsetMs != 0)
-                  TextButton(
-                    onPressed: () =>
-                        onChanged(config.copyWith(timeOffsetSec: 0.0)),
-                    child: const Text('0.0s'),
+                for (final mode in SubtitleAssOverrideMode.values)
+                  ChoiceChip(
+                    key: Key('subtitle_ass_override_${mode.name}'),
+                    label: Text(mode.label(zh)),
+                    selected: config.assOverride == mode,
+                    onSelected: (_) =>
+                        onChanged(config.copyWith(assOverride: mode)),
                   ),
               ],
             ),
