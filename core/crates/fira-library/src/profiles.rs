@@ -811,7 +811,7 @@ impl Library {
                              INNER JOIN media_item m ON m.id = s.item_id
                              LEFT JOIN profile_watch_progress p
                                ON p.media_uid = m.uid AND p.profile_id = ?1
-                             WHERE search_index MATCH ?2 AND m.kind = ?3
+                             WHERE search_index MATCH ?2 AND m.kind = ?3 AND COALESCE(m.is_nsfw, 0) = 0
                              ORDER BY bm25(search_index) ASC",
                         )
                         .db()?;
@@ -829,7 +829,7 @@ impl Library {
                              INNER JOIN media_item m ON m.id = s.item_id
                              LEFT JOIN profile_watch_progress p
                                ON p.media_uid = m.uid AND p.profile_id = ?1
-                             WHERE search_index MATCH ?2
+                             WHERE search_index MATCH ?2 AND COALESCE(m.is_nsfw, 0) = 0
                              ORDER BY bm25(search_index) ASC",
                         )
                         .db()?;
@@ -847,7 +847,7 @@ impl Library {
                          FROM media_item m
                          LEFT JOIN profile_watch_progress p
                            ON p.media_uid = m.uid AND p.profile_id = ?1
-                         WHERE m.kind = ?2
+                         WHERE m.kind = ?2 AND COALESCE(m.is_nsfw, 0) = 0
                          ORDER BY m.added_at DESC, m.sort_title ASC",
                     )
                     .db()?;
@@ -864,7 +864,7 @@ impl Library {
                          FROM media_item m
                          LEFT JOIN profile_watch_progress p
                            ON p.media_uid = m.uid AND p.profile_id = ?1
-                         WHERE m.kind IN ('movie', 'series', 'other')
+                         WHERE m.kind IN ('movie', 'series', 'other') AND COALESCE(m.is_nsfw, 0) = 0
                          ORDER BY m.added_at DESC, m.sort_title ASC",
                     )
                     .db()?;
@@ -919,7 +919,7 @@ impl Library {
                      FROM media_item m
                      INNER JOIN profile_watch_progress p
                        ON p.media_uid = m.uid AND p.profile_id = ?1
-                     WHERE p.position_ms > 0 AND p.is_watched = 0
+                     WHERE p.position_ms > 0 AND p.is_watched = 0 AND COALESCE(m.is_nsfw, 0) = 0
                      ORDER BY p.last_played_at DESC",
                 )
                 .db()?;

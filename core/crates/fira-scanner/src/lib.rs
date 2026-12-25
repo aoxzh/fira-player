@@ -9,6 +9,7 @@ pub mod filename;
 pub mod intro_detect;
 pub mod nfo;
 pub mod nfo_writer;
+pub mod nsfw_parser;
 pub mod shared_index;
 pub mod smart_parser;
 pub mod strm;
@@ -29,12 +30,16 @@ pub use intro_detect::{
     MediaSegmentPayload, MediaSegmentsResponse, PropagatedIntroSegment, SeasonEpisodeSpec,
     SOURCE_CHAPTER, SOURCE_EMBY, SOURCE_JELLYFIN, SOURCE_MANUAL, SOURCE_SEASON_PROPAGATED,
 };
-pub use nfo::{parse_nfo, NfoKind, ParsedNfo};
+pub use nfo::{parse_nfo, NfoKind, ParsedNfo, ParsedNfoActor};
 pub use nfo_writer::{
     escape_xml_attr, escape_xml_text, nfo_filename_for_video, render_episode_nfo, render_movie_nfo,
     render_nfo, render_season_nfo, render_tvshow_nfo, write_nfo_atomic, write_nfo_vfs, NfoActor,
     NfoArtwork, NfoDocument, NfoRating, NfoWriteOutcome, MOVIE_NFO_FILENAME, SEASON_NFO_FILENAME,
     TVSHOW_NFO_FILENAME, XML_DECLARATION,
+};
+pub use nsfw_parser::{
+    parse_mhti_anime_filename, parse_nsfw_filename, parse_nsfw_filename_if_enabled,
+    parse_peach_filename, parse_peach_release_code, ParsedNsfwFilename,
 };
 pub use smart_parser::{
     analyze_dir_siblings, parse_disc_dir_smart, parse_path_smart, DirSeriesHint, EmbeddedIds,

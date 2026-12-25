@@ -296,7 +296,7 @@ impl FiraCore {
 
     /// 按分发渠道（开源直装 / 应用商店合规渠道）过滤列出可见的已安装插件（PRD 4.8）。
     ///
-    /// 在 [`DistributionChannel::AppStore`] 模式下自动隐藏 `source`/`rule` 类插件及
+    /// 在 [`DistributionChannel::AppStore`] 模式下自动隐藏 `nsfw: true`、`source`/`rule` 类插件及
     /// `runtime == "rule"` 条目，保留 `metadata`/`subtitle`/`danmaku`/`scrobbler`/`theme`/`shader`。
     pub fn list_plugins_for_channel(
         &self,
@@ -329,6 +329,23 @@ impl FiraCore {
             })
             .unwrap_or_default();
         list.sort_by_key(|p| p.name.to_lowercase());
+        list
+    }
+
+    /// 列出指定渠道下可见的全部插件（包含默认关闭的官方 NSFW 元数据插件，应用商店渠道始终排除）。
+    pub async fn list_plugins_for_channel_with_official(
+        &self,
+        channel: DistributionChannel,
+    ) -> Vec<InstalledPluginInfo> {
+        let mut list = self.list_plugins_for_channel(channel);
+        let official_manifest = crate::nsfw_plugin::official_nsfw_plugin_manifest();
+        if is_manifest_allowed_in_channel(&official_manifest, channel)
+            && !list.iter().any(|p| p.id == official_manifest.id)
+        {
+            let enabled = self.is_official_nsfw_enabled().await;
+            list.push(crate::nsfw_plugin::official_nsfw_plugin_info(enabled));
+            list.sort_by_key(|p| p.name.to_lowercase());
+        }
         list
     }
 
@@ -483,6 +500,28 @@ impl FiraCore {
         capability: &str,
         params_json: &str,
     ) -> Result<String> {
+        if plugin_id == crate::nsfw_plugin::OFFICIAL_NSFW_PLUGIN_ID
+            && !self.is_official_nsfw_enabled().await
+        {
+            return Err(FiraError::new(
+                fira_types::ErrorCode::PermissionDenied,
+                "official NSFW plugin is disabled",
+            ));
+        }
+        let is_nsfw_plugin = self
+            .plugins
+            .plugins
+            .read()
+            .ok()
+            .and_then(|m| m.get(plugin_id).map(|p| p.raw_manifest_json.clone()))
+            .and_then(|raw| PluginManifest::parse(&raw).ok())
+            .is_some_and(|manifest| manifest.nsfw);
+        if is_nsfw_plugin && !self.is_official_nsfw_enabled().await {
+            return Err(FiraError::new(
+                fira_types::ErrorCode::PermissionDenied,
+                "NSFW plugin invocation blocked while official NSFW plugin is disabled",
+            ));
+        }
         let cap = parse_capability(capability)?;
         let params: serde_json::Value = if params_json.trim().is_empty() {
             serde_json::json!({})

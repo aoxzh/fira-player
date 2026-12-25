@@ -191,6 +191,24 @@ INSERT OR IGNORE INTO user_profile (
 );
 "#;
 
+const MIGRATION_0011_NSFW_VAULT_ISOLATION: &str = r#"
+-- Fira Player（焰狮影院）官方 NSFW 私有库隔离与元数据扩展字段（Migration 0011）
+
+ALTER TABLE source ADD COLUMN is_nsfw INTEGER NOT NULL DEFAULT 0;
+
+ALTER TABLE media_item ADD COLUMN is_nsfw INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE media_item ADD COLUMN release_code TEXT;
+ALTER TABLE media_item ADD COLUMN studio_name TEXT;
+ALTER TABLE media_item ADD COLUMN series_name TEXT;
+ALTER TABLE media_item ADD COLUMN nsfw_tags_json TEXT;
+
+CREATE INDEX IF NOT EXISTS idx_media_item_nsfw_kind
+    ON media_item(is_nsfw, kind);
+
+CREATE INDEX IF NOT EXISTS idx_media_item_release_code
+    ON media_item(release_code) WHERE release_code IS NOT NULL;
+"#;
+
 const MIGRATIONS: &[(i64, &str)] = &[
     (1, include_str!("../migrations/0001_initial.sql")),
     (2, include_str!("../migrations/0002_enrich.sql")),
@@ -202,6 +220,7 @@ const MIGRATIONS: &[(i64, &str)] = &[
     (8, MIGRATION_0008_PERF_INDEXES),
     (9, MIGRATION_0009_SOURCE_SCAN_MODE),
     (10, MIGRATION_0010_PROFILES_AND_PARENTAL),
+    (11, MIGRATION_0011_NSFW_VAULT_ISOLATION),
 ];
 
 /// 执行所有未应用的 SQL 迁移，返回是否发生了结构变更。
@@ -416,5 +435,25 @@ mod tests {
         assert_eq!(owner_name, "Owner");
         assert_eq!(owner_color, "#FF6B1A");
         assert_eq!(owner_kids, 0);
+
+        // 验证 Migration 11 的 NSFW 私有库隔离列与索引已创建
+        for idx in ["idx_media_item_nsfw_kind", "idx_media_item_release_code"] {
+            let exists: i64 = conn
+                .query_row(
+                    "SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND name = ?1",
+                    rusqlite::params![idx],
+                    |r| r.get(0),
+                )
+                .expect("check nsfw index");
+            assert_eq!(exists, 1, "missing index {idx}");
+        }
+        let src_is_nsfw: i32 = conn
+            .query_row(
+                "SELECT is_nsfw FROM source WHERE name = 'legacy-src'",
+                [],
+                |r| r.get(0),
+            )
+            .expect("query source.is_nsfw");
+        assert_eq!(src_is_nsfw, 0);
     }
 }

@@ -374,6 +374,7 @@ pub fn kazumi_rule_to_fira_manifest(rule: &KazumiRule) -> Result<PluginManifest>
             serde_json::to_value(rule)
                 .map_err(|e| FiraError::internal(format!("serialize kazumi rule: {e}")))?,
         ),
+        nsfw: false,
     };
 
     manifest.validate()?;

@@ -82,6 +82,8 @@ impl Library {
                      WHERE m.kind = 'episode'
                        AND m.parent_id IS NOT NULL
                        AND COALESCE(m.season_no, 0) > 0
+                       AND COALESCE(m.is_nsfw, 0) = 0
+                       AND COALESCE(p.is_nsfw, 0) = 0
                      ORDER BY m.parent_id ASC,
                               COALESCE(m.season_no, 0) ASC,
                               COALESCE(m.episode_no, 0) ASC,
@@ -323,6 +325,7 @@ impl Library {
                      FROM media_item m
                      LEFT JOIN watch_progress w ON w.item_uid = m.uid
                      WHERE m.kind IN ('movie', 'series', 'other')
+                       AND COALESCE(m.is_nsfw, 0) = 0
                        AND m.id != ?1
                        AND m.id != ?2",
                 )

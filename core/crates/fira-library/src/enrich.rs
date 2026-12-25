@@ -241,6 +241,7 @@ impl Library {
                     "SELECT m.id, m.kind, m.title, m.original_title, m.year
                      FROM media_item m
                      WHERE m.kind IN ('movie', 'series')
+                       AND COALESCE(m.is_nsfw, 0) = 0
                        AND ((m.tmdb_id IS NULL AND m.bangumi_id IS NULL)
                             OR m.poster_path IS NULL OR m.poster_path = ''
                             OR m.overview IS NULL OR m.overview = ''
@@ -347,6 +348,7 @@ impl Library {
                      FROM enrich_candidate c
                      INNER JOIN media_item m ON m.id = c.media_item_id
                      WHERE c.status = ?1
+                       AND COALESCE(m.is_nsfw, 0) = 0
                      ORDER BY c.confidence DESC, c.created_at DESC, c.id ASC
                      LIMIT ?2",
                 )
@@ -1133,6 +1135,7 @@ impl Library {
                             ) AS rep_file_path
                      FROM media_item m
                      WHERE m.kind IN ('movie', 'series')
+                       AND COALESCE(m.is_nsfw, 0) = 0
                        AND ((m.tmdb_id IS NULL AND m.bangumi_id IS NULL AND (m.imdb_id IS NULL OR m.imdb_id = ''))
                             OR m.poster_path IS NULL OR m.poster_path = ''
                             OR m.overview IS NULL OR m.overview = ''
@@ -1289,6 +1292,7 @@ impl Library {
                         ) AS rep_file_path
                  FROM media_item m
                  WHERE m.kind IN ('movie', 'series')
+                   AND COALESCE(m.is_nsfw, 0) = 0
                    AND {filter_sql}
                    AND (?1 IS NULL OR COALESCE(
                             (SELECT mf.source_id FROM media_item_file mif

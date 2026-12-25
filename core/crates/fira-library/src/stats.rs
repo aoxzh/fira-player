@@ -41,35 +41,37 @@ impl Library {
         self.read(move |conn| {
             let total_movies: i64 = conn
                 .query_row(
-                    "SELECT COUNT(*) FROM media_item WHERE kind = 'movie'",
+                    "SELECT COUNT(*) FROM media_item WHERE kind = 'movie' AND COALESCE(is_nsfw, 0) = 0",
                     [],
                     |r| r.get(0),
                 )
                 .db()?;
             let total_series: i64 = conn
                 .query_row(
-                    "SELECT COUNT(*) FROM media_item WHERE kind = 'series'",
+                    "SELECT COUNT(*) FROM media_item WHERE kind = 'series' AND COALESCE(is_nsfw, 0) = 0",
                     [],
                     |r| r.get(0),
                 )
                 .db()?;
             let total_episodes: i64 = conn
                 .query_row(
-                    "SELECT COUNT(*) FROM media_item WHERE kind = 'episode'",
+                    "SELECT COUNT(*) FROM media_item WHERE kind = 'episode' AND COALESCE(is_nsfw, 0) = 0",
                     [],
                     |r| r.get(0),
                 )
                 .db()?;
             let watched_count: i64 = conn
                 .query_row(
-                    "SELECT COUNT(*) FROM watch_progress WHERE is_watched = 1",
+                    "SELECT COUNT(*) FROM watch_progress wp
+                     LEFT JOIN media_item mi ON mi.uid = wp.item_uid
+                     WHERE wp.is_watched = 1 AND COALESCE(mi.is_nsfw, 0) = 0",
                     [],
                     |r| r.get(0),
                 )
                 .db()?;
             let favorite_count: i64 = conn
                 .query_row(
-                    "SELECT COUNT(*) FROM media_item WHERE is_favorite = 1",
+                    "SELECT COUNT(*) FROM media_item WHERE is_favorite = 1 AND COALESCE(is_nsfw, 0) = 0",
                     [],
                     |r| r.get(0),
                 )
@@ -78,24 +80,38 @@ impl Library {
                 .query_row(
                     "SELECT COALESCE(SUM(
                         CASE
-                            WHEN is_watched = 1 AND duration_ms > 0
-                                THEN duration_ms * MAX(play_count, 1)
-                            ELSE position_ms
+                            WHEN wp.is_watched = 1 AND wp.duration_ms > 0
+                                THEN wp.duration_ms * MAX(wp.play_count, 1)
+                            ELSE wp.position_ms
                         END
-                     ), 0) FROM watch_progress",
+                     ), 0)
+                     FROM watch_progress wp
+                     LEFT JOIN media_item mi ON mi.uid = wp.item_uid
+                     WHERE COALESCE(mi.is_nsfw, 0) = 0",
                     [],
                     |r| r.get(0),
                 )
                 .db()?;
             let total_library_bytes: i64 = conn
-                .query_row("SELECT COALESCE(SUM(size), 0) FROM media_file", [], |r| {
-                    r.get(0)
-                })
+                .query_row(
+                    "SELECT COALESCE(SUM(mf.size), 0)
+                     FROM media_file mf
+                     LEFT JOIN source s ON s.id = mf.source_id
+                     WHERE COALESCE(s.is_nsfw, 0) = 0
+                       AND NOT EXISTS (
+                           SELECT 1 FROM media_item_file mif
+                           INNER JOIN media_item mi ON mi.id = mif.item_id
+                           WHERE mif.file_id = mf.id AND COALESCE(mi.is_nsfw, 0) != 0
+                       )",
+                    [],
+                    |r| r.get(0),
+                )
                 .db()?;
             let uhd_4k_count: i64 = conn
                 .query_row(
                     "SELECT COUNT(*) FROM media_item
                      WHERE kind IN ('movie', 'series')
+                       AND COALESCE(is_nsfw, 0) = 0
                        AND UPPER(COALESCE(resolution_badge, '')) IN ('4K', '8K')",
                     [],
                     |r| r.get(0),
@@ -105,6 +121,7 @@ impl Library {
                 .query_row(
                     "SELECT COUNT(*) FROM media_item
                      WHERE kind IN ('movie', 'series')
+                       AND COALESCE(is_nsfw, 0) = 0
                        AND hdr_badge IS NOT NULL
                        AND TRIM(hdr_badge) != ''
                        AND LOWER(hdr_badge) != 'sdr'",
@@ -123,7 +140,7 @@ impl Library {
                             (SELECT COUNT(*) FROM media_item ch WHERE ch.parent_id = mi.id)
                      FROM watch_progress wp
                      JOIN media_item mi ON mi.uid = wp.item_uid
-                     WHERE wp.last_played_at > 0
+                     WHERE wp.last_played_at > 0 AND COALESCE(mi.is_nsfw, 0) = 0
                      ORDER BY wp.last_played_at DESC
                      LIMIT ?1",
                 )

@@ -15,6 +15,7 @@ pub mod kazumi;
 pub mod local_discovery;
 pub mod media_server;
 pub mod network;
+pub mod nsfw_plugin;
 pub mod offline;
 pub mod plugins;
 pub mod scrobbler;
@@ -39,7 +40,8 @@ pub use enrich::{
 };
 pub use fira_enrich::{
     decode_subtitle_bytes, BangumiWatchingAnime, ScrobbleAction, ScrobbleMediaIds, ScrobbleOutcome,
-    TraktDeviceCode, TraktDevicePollResult, TraktTokenResponse, WatchedHistoryEntry,
+    TmdbR18ProbeResult, TraktDeviceCode, TraktDevicePollResult, TraktTokenResponse,
+    WatchedHistoryEntry,
 };
 pub use fira_library::{
     pick_best_version_for_network, CachedSubtitleTranslation, CollectionSummary, CreditInput,
@@ -47,9 +49,11 @@ pub use fira_library::{
     EnrichCandidateRecord, GenreCount, HealthIssueItem, HealthIssueKind, HealthSummary,
     IngestStats, IntroSegmentInput, IntroSegmentKind, IntroSegmentRecord, ItemCredit, Library,
     LibraryFilter, LibraryHealthReport, LibraryKindFilter, LibrarySortBy, ManualMetadataOverride,
-    MediaItemDetail, MediaVersionEntry, OfflineDownloadRecord, OfflineStatus, PersonCreditItem,
-    PersonDetail, ProfileWatchProgress, SaveProfileProgressInput, SmartCollectionRules,
-    SourceRecord, UpdateProfileInput, UserProfile, ViewingStats, WatchedStateFilter,
+    MediaItemDetail, MediaVersionEntry, NsfwFacetCount, NsfwFacets, NsfwItemMetadata,
+    NsfwLibraryFilter, NsfwMediaItem, NsfwMetadataUpdate, NsfwSortBy, OfflineDownloadRecord,
+    OfflineStatus, PersonCreditItem, PersonDetail, ProfileWatchProgress, SaveProfileProgressInput,
+    SmartCollectionRules, SourceRecord, UpdateProfileInput, UserProfile, ViewingStats,
+    WatchedStateFilter,
 };
 pub use fira_media_probe::trickplay::{
     encode_bif, encode_bif_from_frames, BifFrameEntry, BifHeader, BifIndex, TrickplaySheet,
@@ -75,6 +79,13 @@ pub use media_server::{NegotiatedPlaybackStream, StreamDeliveryMode};
 pub use network::{
     evaluate_network_away, has_remote_address, order_addresses_for_network, NetworkEnvironment,
     NetworkStatus, SETTING_HOME_SSIDS, SETTING_MANUAL_AWAY,
+};
+pub use nsfw_plugin::{
+    official_nsfw_plugin_info, official_nsfw_plugin_manifest, validate_custom_nsfw_endpoint_url,
+    CustomNsfwMetadataMatch, NsfwPluginConfig, CRED_NSFW_ENDPOINT_TOKEN, OFFICIAL_NSFW_PLUGIN_ID,
+    SETTING_NSFW_AUTO_CROP_POSTER, SETTING_NSFW_BLUR_THUMBNAILS, SETTING_NSFW_CUSTOM_ENDPOINT,
+    SETTING_NSFW_DISCLAIMER_ACCEPTED_AT, SETTING_NSFW_DISCLAIMER_VERSION, SETTING_NSFW_ENABLED,
+    SETTING_NSFW_PIN_HASH, SETTING_NSFW_TMDB_R18,
 };
 pub use offline::{
     OfflineStorageSummary, DEFAULT_OFFLINE_QUOTA_MB, OFFLINE_WIFI_ONLY_BLOCKED_ERR,
@@ -1292,6 +1303,8 @@ impl FiraCore {
             0
         };
         stats.removed = removed;
+        // 仅当官方 NSFW 插件已显式启用且该源为私有 NSFW 源时，执行 Peach/MHTI 文件名解析补全。
+        self.apply_nsfw_filename_parsing_for_source(source_id).await;
         self.library.mark_source_scanned(source_id, None).await?;
 
         tracing::info!(

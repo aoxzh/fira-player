@@ -107,6 +107,9 @@ pub struct CatalogPluginEntry {
     /// 可选更新说明。
     #[serde(default)]
     pub changelog: Option<String>,
+    /// 是否为成人（18+ / NSFW）插件；应用商店渠道始终隐藏。
+    #[serde(default)]
+    pub nsfw: bool,
 }
 
 /// 匹配到的可用更新。
@@ -248,6 +251,7 @@ mod tests {
                 sha256: None,
                 signature: None,
                 changelog: Some("fixes".into()),
+                nsfw: false,
             },
             CatalogPluginEntry {
                 id: "dev.lekis.b".into(),
@@ -258,6 +262,7 @@ mod tests {
                 sha256: None,
                 signature: None,
                 changelog: None,
+                nsfw: false,
             },
         ];
         let updates = find_available_updates(&installed, &catalog);
