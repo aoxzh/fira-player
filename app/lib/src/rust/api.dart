@@ -7,8 +7,8 @@ import 'frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `build_temp_source_config`, `cast_kind_str`, `from_cast_device_dto`, `from_library_filter_dto`, `from_media_ref_dto`, `from_online_subtitle_dto`, `parse_bilingual_mode`, `parse_cast_kind`, `parse_control`, `parse_distribution_channel`, `parse_player_state`, `parse_subtitle_format`, `player_state_str`, `to_bluray_chapter_dto`, `to_bluray_disc_menu_dto`, `to_bluray_playback_plan_dto`, `to_bluray_playlist_dto`, `to_cast_device_dto`, `to_cast_state_dto`, `to_connect_device_dto`, `to_connect_event_dto`, `to_connect_settings_dto`, `to_epg_program_dto`, `to_intro_segment_dto`, `to_iptv_channel_dto`, `to_iptv_playlist_dto`, `to_kazumi_rule_dto`, `to_local_command_dto`, `to_media_dto`, `to_media_ref_dto`, `to_media_version_dto`, `to_offline_dto`, `to_online_subtitle_dto`, `to_playback_target_dto`, `to_plugin_dto`, `to_remote_state_dto`, `to_scrobbler_config_dto`, `to_source_listing_dto`, `to_sync_config_dto`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These functions are ignored because they are not marked as `pub`: `build_temp_source_config`, `cast_kind_str`, `from_cast_device_dto`, `from_library_filter_dto`, `from_media_ref_dto`, `from_online_subtitle_dto`, `parse_bilingual_mode`, `parse_cast_kind`, `parse_control`, `parse_distribution_channel`, `parse_player_state`, `parse_subtitle_format`, `player_state_str`, `to_bluray_chapter_dto`, `to_bluray_disc_menu_dto`, `to_bluray_playback_plan_dto`, `to_bluray_playlist_dto`, `to_cast_device_dto`, `to_cast_state_dto`, `to_connect_device_dto`, `to_connect_event_dto`, `to_connect_settings_dto`, `to_direct_chapter_dto`, `to_direct_media_item_dto`, `to_direct_segment_dto`, `to_epg_program_dto`, `to_intro_segment_dto`, `to_iptv_channel_dto`, `to_iptv_playlist_dto`, `to_kazumi_rule_dto`, `to_local_command_dto`, `to_media_dto`, `to_media_ref_dto`, `to_media_version_dto`, `to_offline_dto`, `to_online_subtitle_dto`, `to_playback_target_dto`, `to_plugin_dto`, `to_remote_state_dto`, `to_scrobbler_config_dto`, `to_source_listing_dto`, `to_sync_config_dto`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 /// 初始化核心（幂等）：打开 SQLite、初始化持久化轮转文件日志器、启动本机 `127.0.0.1` 回环 Range 代理。
 Future<int> initCore({required String dataDir}) =>
@@ -249,7 +249,7 @@ Future<List<DiscoveredServiceDto>> discoverLan({required BigInt timeoutMs}) =>
 Future<List<SourceDto>> listSources() =>
     RustLib.instance.api.crateApiListSources();
 
-/// 设置指定媒体源的扫描模式（`all` / `selected` / `on_demand`）。
+/// 设置指定媒体源的扫描模式（`all` / `selected` / `on_demand` / `direct`）。
 Future<void> setSourceScanMode({
   required PlatformInt64 sourceId,
   required String scanMode,
@@ -258,7 +258,7 @@ Future<void> setSourceScanMode({
   scanMode: scanMode,
 );
 
-/// 读取指定媒体源的扫描模式（`all` / `selected` / `on_demand`）。
+/// 读取指定媒体源的扫描模式（`all` / `selected` / `on_demand` / `direct`）。
 Future<String> getSourceScanMode({required PlatformInt64 sourceId}) =>
     RustLib.instance.api.crateApiGetSourceScanMode(sourceId: sourceId);
 
@@ -1179,6 +1179,98 @@ Future<List<ScrobbleReportDto>> scrobbleItemPlayback({
   progressPercent: progressPercent,
 );
 
+/// 列出 Jellyfin / Emby / Plex 媒体服务器上的实时媒体库 / 分区视图。
+Future<List<DirectLibraryViewDto>> directListLibraries({
+  required PlatformInt64 sourceId,
+}) => RustLib.instance.api.crateApiDirectListLibraries(sourceId: sourceId);
+
+/// 获取媒体服务器首页实时聚合中心（Continue Watching / Next Up / Recently Added）。
+Future<DirectHomeSectionsDto> directGetHomeSections({
+  required PlatformInt64 sourceId,
+  int? limit,
+}) => RustLib.instance.api.crateApiDirectGetHomeSections(
+  sourceId: sourceId,
+  limit: limit,
+);
+
+/// 实时分页浏览媒体库 / 合集 / 播放列表 / 季，或执行服务端搜索、排序与筛选。
+Future<DirectBrowsePageDto> directBrowseItems({
+  required PlatformInt64 sourceId,
+  String? libraryId,
+  String? parentId,
+  String? searchTerm,
+  String? sortBy,
+  String? filter,
+  int? limit,
+  int? offset,
+}) => RustLib.instance.api.crateApiDirectBrowseItems(
+  sourceId: sourceId,
+  libraryId: libraryId,
+  parentId: parentId,
+  searchTerm: searchTerm,
+  sortBy: sortBy,
+  filter: filter,
+  limit: limit,
+  offset: offset,
+);
+
+/// 实时获取远端条目的完整元数据、演职员、季/集、媒体流、章节与跳过区间。
+Future<DirectItemDetailDto> directGetItemDetail({
+  required PlatformInt64 sourceId,
+  required String remoteId,
+}) => RustLib.instance.api.crateApiDirectGetItemDetail(
+  sourceId: sourceId,
+  remoteId: remoteId,
+);
+
+/// 零入库即时解析远端条目的本机回环播放会话（Range 直连或 Jellyfin HLS 协商）。
+Future<PlaybackSessionDto> directResolvePlayback({
+  required PlatformInt64 sourceId,
+  required String remoteId,
+}) => RustLib.instance.api.crateApiDirectResolvePlayback(
+  sourceId: sourceId,
+  remoteId: remoteId,
+);
+
+/// 实时回写 Direct Mode 播放进度（播放中 / 暂停 / 停止）。
+Future<void> directReportProgress({
+  required PlatformInt64 sourceId,
+  required String remoteId,
+  required PlatformInt64 positionMs,
+  required PlatformInt64 durationMs,
+  required bool isPaused,
+  required bool isStopped,
+}) => RustLib.instance.api.crateApiDirectReportProgress(
+  sourceId: sourceId,
+  remoteId: remoteId,
+  positionMs: positionMs,
+  durationMs: durationMs,
+  isPaused: isPaused,
+  isStopped: isStopped,
+);
+
+/// 实时切换远端条目的已看 / 未看状态。
+Future<void> directSetWatched({
+  required PlatformInt64 sourceId,
+  required String remoteId,
+  required bool watched,
+}) => RustLib.instance.api.crateApiDirectSetWatched(
+  sourceId: sourceId,
+  remoteId: remoteId,
+  watched: watched,
+);
+
+/// 实时切换远端条目的收藏状态。
+Future<void> directSetFavorite({
+  required PlatformInt64 sourceId,
+  required String remoteId,
+  required bool favorite,
+}) => RustLib.instance.api.crateApiDirectSetFavorite(
+  sourceId: sourceId,
+  remoteId: remoteId,
+  favorite: favorite,
+);
+
 /// AI 双语字幕翻译请求 DTO（ENR-06）。
 class BilingualTranslationRequestDto {
   final String sourceContent;
@@ -1918,6 +2010,475 @@ class DanmakuFetchResultDto {
           source == other.source &&
           matchedEpisodeId == other.matchedEpisodeId &&
           shiftSec == other.shiftSec;
+}
+
+/// Direct Mode 分页浏览 / 搜索结果 DTO。
+class DirectBrowsePageDto {
+  final List<DirectMediaItemDto> items;
+  final int totalCount;
+  final int offset;
+  final int limit;
+  final bool hasMore;
+
+  const DirectBrowsePageDto({
+    required this.items,
+    required this.totalCount,
+    required this.offset,
+    required this.limit,
+    required this.hasMore,
+  });
+
+  @override
+  int get hashCode =>
+      items.hashCode ^
+      totalCount.hashCode ^
+      offset.hashCode ^
+      limit.hashCode ^
+      hasMore.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is DirectBrowsePageDto &&
+          runtimeType == other.runtimeType &&
+          items == other.items &&
+          totalCount == other.totalCount &&
+          offset == other.offset &&
+          limit == other.limit &&
+          hasMore == other.hasMore;
+}
+
+/// Direct Mode 章节标记 DTO。
+class DirectChapterDto {
+  final String title;
+  final BigInt startMs;
+  final BigInt? endMs;
+
+  const DirectChapterDto({
+    required this.title,
+    required this.startMs,
+    this.endMs,
+  });
+
+  @override
+  int get hashCode => title.hashCode ^ startMs.hashCode ^ endMs.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is DirectChapterDto &&
+          runtimeType == other.runtimeType &&
+          title == other.title &&
+          startMs == other.startMs &&
+          endMs == other.endMs;
+}
+
+/// Direct Mode 首页三大聚合中心 DTO（Continue Watching / Next Up / Recently Added）。
+class DirectHomeSectionsDto {
+  final List<DirectMediaItemDto> continueWatching;
+  final List<DirectMediaItemDto> nextUp;
+  final List<DirectMediaItemDto> recentlyAdded;
+
+  const DirectHomeSectionsDto({
+    required this.continueWatching,
+    required this.nextUp,
+    required this.recentlyAdded,
+  });
+
+  @override
+  int get hashCode =>
+      continueWatching.hashCode ^ nextUp.hashCode ^ recentlyAdded.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is DirectHomeSectionsDto &&
+          runtimeType == other.runtimeType &&
+          continueWatching == other.continueWatching &&
+          nextUp == other.nextUp &&
+          recentlyAdded == other.recentlyAdded;
+}
+
+/// Direct Mode 片头 / 片尾跳过区间 DTO。
+class DirectIntroSegmentDto {
+  final String kind;
+  final BigInt startMs;
+  final BigInt endMs;
+  final String source;
+
+  const DirectIntroSegmentDto({
+    required this.kind,
+    required this.startMs,
+    required this.endMs,
+    required this.source,
+  });
+
+  @override
+  int get hashCode =>
+      kind.hashCode ^ startMs.hashCode ^ endMs.hashCode ^ source.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is DirectIntroSegmentDto &&
+          runtimeType == other.runtimeType &&
+          kind == other.kind &&
+          startMs == other.startMs &&
+          endMs == other.endMs &&
+          source == other.source;
+}
+
+/// Direct Mode 条目完整详情 DTO。
+class DirectItemDetailDto {
+  final PlatformInt64 sourceId;
+  final String remoteId;
+  final String kind;
+  final String title;
+  final String? originalTitle;
+  final int? year;
+  final String? overview;
+  final double? rating;
+  final List<String> genres;
+  final BigInt runtimeMs;
+  final BigInt positionMs;
+  final bool isWatched;
+  final bool isFavorite;
+  final String? seriesId;
+  final String? seriesName;
+  final int? seasonNo;
+  final int? episodeNo;
+  final String container;
+  final BigInt fileSize;
+  final String? resolutionBadge;
+  final String? hdrBadge;
+  final String? videoCodec;
+  final String? posterUrl;
+  final String? backdropUrl;
+  final String? clearlogoUrl;
+  final List<MediaStreamDto> streams;
+  final List<DirectPersonDto> castAndCrew;
+  final List<DirectSeasonDto> seasons;
+  final List<DirectChapterDto> chapters;
+  final List<DirectIntroSegmentDto> segments;
+
+  const DirectItemDetailDto({
+    required this.sourceId,
+    required this.remoteId,
+    required this.kind,
+    required this.title,
+    this.originalTitle,
+    this.year,
+    this.overview,
+    this.rating,
+    required this.genres,
+    required this.runtimeMs,
+    required this.positionMs,
+    required this.isWatched,
+    required this.isFavorite,
+    this.seriesId,
+    this.seriesName,
+    this.seasonNo,
+    this.episodeNo,
+    required this.container,
+    required this.fileSize,
+    this.resolutionBadge,
+    this.hdrBadge,
+    this.videoCodec,
+    this.posterUrl,
+    this.backdropUrl,
+    this.clearlogoUrl,
+    required this.streams,
+    required this.castAndCrew,
+    required this.seasons,
+    required this.chapters,
+    required this.segments,
+  });
+
+  @override
+  int get hashCode =>
+      sourceId.hashCode ^
+      remoteId.hashCode ^
+      kind.hashCode ^
+      title.hashCode ^
+      originalTitle.hashCode ^
+      year.hashCode ^
+      overview.hashCode ^
+      rating.hashCode ^
+      genres.hashCode ^
+      runtimeMs.hashCode ^
+      positionMs.hashCode ^
+      isWatched.hashCode ^
+      isFavorite.hashCode ^
+      seriesId.hashCode ^
+      seriesName.hashCode ^
+      seasonNo.hashCode ^
+      episodeNo.hashCode ^
+      container.hashCode ^
+      fileSize.hashCode ^
+      resolutionBadge.hashCode ^
+      hdrBadge.hashCode ^
+      videoCodec.hashCode ^
+      posterUrl.hashCode ^
+      backdropUrl.hashCode ^
+      clearlogoUrl.hashCode ^
+      streams.hashCode ^
+      castAndCrew.hashCode ^
+      seasons.hashCode ^
+      chapters.hashCode ^
+      segments.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is DirectItemDetailDto &&
+          runtimeType == other.runtimeType &&
+          sourceId == other.sourceId &&
+          remoteId == other.remoteId &&
+          kind == other.kind &&
+          title == other.title &&
+          originalTitle == other.originalTitle &&
+          year == other.year &&
+          overview == other.overview &&
+          rating == other.rating &&
+          genres == other.genres &&
+          runtimeMs == other.runtimeMs &&
+          positionMs == other.positionMs &&
+          isWatched == other.isWatched &&
+          isFavorite == other.isFavorite &&
+          seriesId == other.seriesId &&
+          seriesName == other.seriesName &&
+          seasonNo == other.seasonNo &&
+          episodeNo == other.episodeNo &&
+          container == other.container &&
+          fileSize == other.fileSize &&
+          resolutionBadge == other.resolutionBadge &&
+          hdrBadge == other.hdrBadge &&
+          videoCodec == other.videoCodec &&
+          posterUrl == other.posterUrl &&
+          backdropUrl == other.backdropUrl &&
+          clearlogoUrl == other.clearlogoUrl &&
+          streams == other.streams &&
+          castAndCrew == other.castAndCrew &&
+          seasons == other.seasons &&
+          chapters == other.chapters &&
+          segments == other.segments;
+}
+
+/// Direct Mode 媒体库 / 分区视图 DTO。
+class DirectLibraryViewDto {
+  final PlatformInt64 sourceId;
+  final String libraryId;
+  final String name;
+  final String collectionType;
+  final int? itemCount;
+  final String? imageUrl;
+
+  const DirectLibraryViewDto({
+    required this.sourceId,
+    required this.libraryId,
+    required this.name,
+    required this.collectionType,
+    this.itemCount,
+    this.imageUrl,
+  });
+
+  @override
+  int get hashCode =>
+      sourceId.hashCode ^
+      libraryId.hashCode ^
+      name.hashCode ^
+      collectionType.hashCode ^
+      itemCount.hashCode ^
+      imageUrl.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is DirectLibraryViewDto &&
+          runtimeType == other.runtimeType &&
+          sourceId == other.sourceId &&
+          libraryId == other.libraryId &&
+          name == other.name &&
+          collectionType == other.collectionType &&
+          itemCount == other.itemCount &&
+          imageUrl == other.imageUrl;
+}
+
+/// Direct Mode 列表卡片条目摘要 DTO。
+class DirectMediaItemDto {
+  final PlatformInt64 sourceId;
+  final String remoteId;
+  final String kind;
+  final String title;
+  final String? originalTitle;
+  final String? subtitle;
+  final int? year;
+  final String? overview;
+  final double? rating;
+  final BigInt runtimeMs;
+  final BigInt positionMs;
+  final bool isWatched;
+  final bool isFavorite;
+  final String? seriesId;
+  final String? seriesName;
+  final int? seasonNo;
+  final int? episodeNo;
+  final int? childCount;
+  final String? resolutionBadge;
+  final String? hdrBadge;
+  final String? videoCodec;
+  final String? posterUrl;
+  final String? backdropUrl;
+
+  const DirectMediaItemDto({
+    required this.sourceId,
+    required this.remoteId,
+    required this.kind,
+    required this.title,
+    this.originalTitle,
+    this.subtitle,
+    this.year,
+    this.overview,
+    this.rating,
+    required this.runtimeMs,
+    required this.positionMs,
+    required this.isWatched,
+    required this.isFavorite,
+    this.seriesId,
+    this.seriesName,
+    this.seasonNo,
+    this.episodeNo,
+    this.childCount,
+    this.resolutionBadge,
+    this.hdrBadge,
+    this.videoCodec,
+    this.posterUrl,
+    this.backdropUrl,
+  });
+
+  @override
+  int get hashCode =>
+      sourceId.hashCode ^
+      remoteId.hashCode ^
+      kind.hashCode ^
+      title.hashCode ^
+      originalTitle.hashCode ^
+      subtitle.hashCode ^
+      year.hashCode ^
+      overview.hashCode ^
+      rating.hashCode ^
+      runtimeMs.hashCode ^
+      positionMs.hashCode ^
+      isWatched.hashCode ^
+      isFavorite.hashCode ^
+      seriesId.hashCode ^
+      seriesName.hashCode ^
+      seasonNo.hashCode ^
+      episodeNo.hashCode ^
+      childCount.hashCode ^
+      resolutionBadge.hashCode ^
+      hdrBadge.hashCode ^
+      videoCodec.hashCode ^
+      posterUrl.hashCode ^
+      backdropUrl.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is DirectMediaItemDto &&
+          runtimeType == other.runtimeType &&
+          sourceId == other.sourceId &&
+          remoteId == other.remoteId &&
+          kind == other.kind &&
+          title == other.title &&
+          originalTitle == other.originalTitle &&
+          subtitle == other.subtitle &&
+          year == other.year &&
+          overview == other.overview &&
+          rating == other.rating &&
+          runtimeMs == other.runtimeMs &&
+          positionMs == other.positionMs &&
+          isWatched == other.isWatched &&
+          isFavorite == other.isFavorite &&
+          seriesId == other.seriesId &&
+          seriesName == other.seriesName &&
+          seasonNo == other.seasonNo &&
+          episodeNo == other.episodeNo &&
+          childCount == other.childCount &&
+          resolutionBadge == other.resolutionBadge &&
+          hdrBadge == other.hdrBadge &&
+          videoCodec == other.videoCodec &&
+          posterUrl == other.posterUrl &&
+          backdropUrl == other.backdropUrl;
+}
+
+/// Direct Mode 演职员 DTO。
+class DirectPersonDto {
+  final String name;
+  final String? role;
+  final String kind;
+  final String? imageUrl;
+
+  const DirectPersonDto({
+    required this.name,
+    this.role,
+    required this.kind,
+    this.imageUrl,
+  });
+
+  @override
+  int get hashCode =>
+      name.hashCode ^ role.hashCode ^ kind.hashCode ^ imageUrl.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is DirectPersonDto &&
+          runtimeType == other.runtimeType &&
+          name == other.name &&
+          role == other.role &&
+          kind == other.kind &&
+          imageUrl == other.imageUrl;
+}
+
+/// Direct Mode 剧集季度与分集列表 DTO。
+class DirectSeasonDto {
+  final String remoteId;
+  final String title;
+  final int seasonNo;
+  final int? episodeCount;
+  final String? posterUrl;
+  final List<DirectMediaItemDto> episodes;
+
+  const DirectSeasonDto({
+    required this.remoteId,
+    required this.title,
+    required this.seasonNo,
+    this.episodeCount,
+    this.posterUrl,
+    required this.episodes,
+  });
+
+  @override
+  int get hashCode =>
+      remoteId.hashCode ^
+      title.hashCode ^
+      seasonNo.hashCode ^
+      episodeCount.hashCode ^
+      posterUrl.hashCode ^
+      episodes.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is DirectSeasonDto &&
+          runtimeType == other.runtimeType &&
+          remoteId == other.remoteId &&
+          title == other.title &&
+          seasonNo == other.seasonNo &&
+          episodeCount == other.episodeCount &&
+          posterUrl == other.posterUrl &&
+          episodes == other.episodes;
 }
 
 /// 局域网发现结果 DTO。
@@ -4019,6 +4580,90 @@ class PersonDetailDto {
           profileImagePath == other.profileImagePath &&
           roles == other.roles &&
           credits == other.credits;
+}
+
+/// Direct Mode 零入库即时播放会话 DTO（经本机回环 Range/HLS 代理，不含原始凭据）。
+class PlaybackSessionDto {
+  final PlatformInt64 sourceId;
+  final String remoteId;
+  final String itemUid;
+  final String title;
+  final String? subtitle;
+  final String uri;
+  final bool viaProxy;
+  final String container;
+  final BigInt sizeBytes;
+  final BigInt resumePositionMs;
+  final BigInt durationMs;
+  final String deliveryMode;
+  final String? playSessionId;
+  final String? mediaSourceId;
+  final List<ExternalSubtitleDto> externalSubtitles;
+  final List<DirectChapterDto> chapters;
+  final List<DirectIntroSegmentDto> segments;
+
+  const PlaybackSessionDto({
+    required this.sourceId,
+    required this.remoteId,
+    required this.itemUid,
+    required this.title,
+    this.subtitle,
+    required this.uri,
+    required this.viaProxy,
+    required this.container,
+    required this.sizeBytes,
+    required this.resumePositionMs,
+    required this.durationMs,
+    required this.deliveryMode,
+    this.playSessionId,
+    this.mediaSourceId,
+    required this.externalSubtitles,
+    required this.chapters,
+    required this.segments,
+  });
+
+  @override
+  int get hashCode =>
+      sourceId.hashCode ^
+      remoteId.hashCode ^
+      itemUid.hashCode ^
+      title.hashCode ^
+      subtitle.hashCode ^
+      uri.hashCode ^
+      viaProxy.hashCode ^
+      container.hashCode ^
+      sizeBytes.hashCode ^
+      resumePositionMs.hashCode ^
+      durationMs.hashCode ^
+      deliveryMode.hashCode ^
+      playSessionId.hashCode ^
+      mediaSourceId.hashCode ^
+      externalSubtitles.hashCode ^
+      chapters.hashCode ^
+      segments.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is PlaybackSessionDto &&
+          runtimeType == other.runtimeType &&
+          sourceId == other.sourceId &&
+          remoteId == other.remoteId &&
+          itemUid == other.itemUid &&
+          title == other.title &&
+          subtitle == other.subtitle &&
+          uri == other.uri &&
+          viaProxy == other.viaProxy &&
+          container == other.container &&
+          sizeBytes == other.sizeBytes &&
+          resumePositionMs == other.resumePositionMs &&
+          durationMs == other.durationMs &&
+          deliveryMode == other.deliveryMode &&
+          playSessionId == other.playSessionId &&
+          mediaSourceId == other.mediaSourceId &&
+          externalSubtitles == other.externalSubtitles &&
+          chapters == other.chapters &&
+          segments == other.segments;
 }
 
 /// 最终播放目标 DTO（本机路径或 `127.0.0.1` 回环 Range 代理 URL）。

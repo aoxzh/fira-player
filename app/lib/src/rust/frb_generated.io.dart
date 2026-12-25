@@ -152,6 +152,33 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   DanmakuFetchResultDto dco_decode_danmaku_fetch_result_dto(dynamic raw);
 
   @protected
+  DirectBrowsePageDto dco_decode_direct_browse_page_dto(dynamic raw);
+
+  @protected
+  DirectChapterDto dco_decode_direct_chapter_dto(dynamic raw);
+
+  @protected
+  DirectHomeSectionsDto dco_decode_direct_home_sections_dto(dynamic raw);
+
+  @protected
+  DirectIntroSegmentDto dco_decode_direct_intro_segment_dto(dynamic raw);
+
+  @protected
+  DirectItemDetailDto dco_decode_direct_item_detail_dto(dynamic raw);
+
+  @protected
+  DirectLibraryViewDto dco_decode_direct_library_view_dto(dynamic raw);
+
+  @protected
+  DirectMediaItemDto dco_decode_direct_media_item_dto(dynamic raw);
+
+  @protected
+  DirectPersonDto dco_decode_direct_person_dto(dynamic raw);
+
+  @protected
+  DirectSeasonDto dco_decode_direct_season_dto(dynamic raw);
+
+  @protected
   DiscoveredServiceDto dco_decode_discovered_service_dto(dynamic raw);
 
   @protected
@@ -288,6 +315,28 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<DanmakuCommentDto> dco_decode_list_danmaku_comment_dto(dynamic raw);
+
+  @protected
+  List<DirectChapterDto> dco_decode_list_direct_chapter_dto(dynamic raw);
+
+  @protected
+  List<DirectIntroSegmentDto> dco_decode_list_direct_intro_segment_dto(
+    dynamic raw,
+  );
+
+  @protected
+  List<DirectLibraryViewDto> dco_decode_list_direct_library_view_dto(
+    dynamic raw,
+  );
+
+  @protected
+  List<DirectMediaItemDto> dco_decode_list_direct_media_item_dto(dynamic raw);
+
+  @protected
+  List<DirectPersonDto> dco_decode_list_direct_person_dto(dynamic raw);
+
+  @protected
+  List<DirectSeasonDto> dco_decode_list_direct_season_dto(dynamic raw);
 
   @protected
   List<DiscoveredServiceDto> dco_decode_list_discovered_service_dto(
@@ -517,6 +566,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   PersonDetailDto dco_decode_person_detail_dto(dynamic raw);
+
+  @protected
+  PlaybackSessionDto dco_decode_playback_session_dto(dynamic raw);
 
   @protected
   PlaybackTargetDto dco_decode_playback_target_dto(dynamic raw);
@@ -778,6 +830,45 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  DirectBrowsePageDto sse_decode_direct_browse_page_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  DirectChapterDto sse_decode_direct_chapter_dto(SseDeserializer deserializer);
+
+  @protected
+  DirectHomeSectionsDto sse_decode_direct_home_sections_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  DirectIntroSegmentDto sse_decode_direct_intro_segment_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  DirectItemDetailDto sse_decode_direct_item_detail_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  DirectLibraryViewDto sse_decode_direct_library_view_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  DirectMediaItemDto sse_decode_direct_media_item_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  DirectPersonDto sse_decode_direct_person_dto(SseDeserializer deserializer);
+
+  @protected
+  DirectSeasonDto sse_decode_direct_season_dto(SseDeserializer deserializer);
+
+  @protected
   DiscoveredServiceDto sse_decode_discovered_service_dto(
     SseDeserializer deserializer,
   );
@@ -954,6 +1045,36 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<DanmakuCommentDto> sse_decode_list_danmaku_comment_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<DirectChapterDto> sse_decode_list_direct_chapter_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<DirectIntroSegmentDto> sse_decode_list_direct_intro_segment_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<DirectLibraryViewDto> sse_decode_list_direct_library_view_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<DirectMediaItemDto> sse_decode_list_direct_media_item_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<DirectPersonDto> sse_decode_list_direct_person_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<DirectSeasonDto> sse_decode_list_direct_season_dto(
     SseDeserializer deserializer,
   );
 
@@ -1255,6 +1376,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   PersonDetailDto sse_decode_person_detail_dto(SseDeserializer deserializer);
+
+  @protected
+  PlaybackSessionDto sse_decode_playback_session_dto(
+    SseDeserializer deserializer,
+  );
 
   @protected
   PlaybackTargetDto sse_decode_playback_target_dto(
@@ -1575,6 +1701,60 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_direct_browse_page_dto(
+    DirectBrowsePageDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_direct_chapter_dto(
+    DirectChapterDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_direct_home_sections_dto(
+    DirectHomeSectionsDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_direct_intro_segment_dto(
+    DirectIntroSegmentDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_direct_item_detail_dto(
+    DirectItemDetailDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_direct_library_view_dto(
+    DirectLibraryViewDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_direct_media_item_dto(
+    DirectMediaItemDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_direct_person_dto(
+    DirectPersonDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_direct_season_dto(
+    DirectSeasonDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_discovered_service_dto(
     DiscoveredServiceDto self,
     SseSerializer serializer,
@@ -1799,6 +1979,42 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_list_danmaku_comment_dto(
     List<DanmakuCommentDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_direct_chapter_dto(
+    List<DirectChapterDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_direct_intro_segment_dto(
+    List<DirectIntroSegmentDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_direct_library_view_dto(
+    List<DirectLibraryViewDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_direct_media_item_dto(
+    List<DirectMediaItemDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_direct_person_dto(
+    List<DirectPersonDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_direct_season_dto(
+    List<DirectSeasonDto> self,
     SseSerializer serializer,
   );
 
@@ -2186,6 +2402,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_person_detail_dto(
     PersonDetailDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_playback_session_dto(
+    PlaybackSessionDto self,
     SseSerializer serializer,
   );
 
