@@ -18,6 +18,7 @@ import 'enrich_review_sheet.dart';
 import 'library_health_page.dart';
 import 'library_list_and_scrubber.dart';
 import 'library_state.dart';
+import 'match_workbench_page.dart';
 import 'media_context_menu.dart';
 import 'media_detail_page.dart';
 import 'poster_card.dart';
@@ -307,6 +308,10 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
         Navigator.of(context).push(
           MaterialPageRoute<void>(builder: (_) => const LibraryHealthPage()),
         );
+      case 'workbench':
+        Navigator.of(context).push(
+          MaterialPageRoute<void>(builder: (_) => const MatchWorkbenchPage()),
+        );
       case 'stats':
         Navigator.of(context).push(
           MaterialPageRoute<void>(builder: (_) => const ViewingStatsPage()),
@@ -325,10 +330,14 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
     int pendingCount, {
     required bool compactLabel,
   }) {
+    final workbenchLabel = Localizations.localeOf(context).languageCode.startsWith('zh')
+        ? '影片识别工作台'
+        : 'Match Workbench';
     final specs = <(String, IconData, String, bool)>[
       ('collections', Icons.video_collection_outlined, l10n.collectionsTitle, true),
       ('downloads', Icons.download_for_offline_outlined, l10n.offlineTitle, true),
       ('health', Icons.health_and_safety_outlined, l10n.healthTitle, true),
+      ('workbench', Icons.auto_fix_high_outlined, workbenchLabel, true),
       ('stats', Icons.bar_chart_rounded, l10n.statsTitle, true),
       ('scrape', Icons.auto_awesome_rounded, l10n.libraryScrapeMetadata, !_enriching),
       if (pendingCount > 0)
@@ -536,10 +545,14 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
                 );
               }
 
+              final workbenchLabel = Localizations.localeOf(context).languageCode.startsWith('zh')
+                  ? '影片识别工作台'
+                  : 'Match Workbench';
               final wideTools = <(String, IconData, String)>[
                 ('collections', Icons.video_collection_outlined, l10n.collectionsTitle),
                 ('downloads', Icons.download_for_offline_outlined, l10n.offlineTitle),
                 ('health', Icons.health_and_safety_outlined, l10n.healthTitle),
+                ('workbench', Icons.auto_fix_high_outlined, workbenchLabel),
                 ('stats', Icons.bar_chart_rounded, l10n.statsTitle),
               ];
 
@@ -555,6 +568,7 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
                     children: [
                       for (final t in wideTools)
                         TextButton.icon(
+                          key: Key('library_wide_tool_${t.$1}'),
                           onPressed: () => _handleToolAction(t.$1),
                           icon: Icon(t.$2, size: 17),
                           label: Text(t.$3),

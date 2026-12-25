@@ -11,6 +11,8 @@ import '../../theme/theme.dart';
 import '../player/bluray_runtime.dart';
 import '../sources/bluray_folder_opener.dart';
 import 'enrich_review_sheet.dart';
+import 'fix_match_dialog.dart';
+import 'match_workbench_page.dart';
 
 class LibraryHealthPage extends ConsumerStatefulWidget {
   const LibraryHealthPage({super.key});
@@ -120,6 +122,35 @@ class _LibraryHealthPageState extends ConsumerState<LibraryHealthPage> {
     } finally {
       if (mounted) setState(() => _busy = false);
     }
+  }
+
+  Future<void> _openMatchWorkbench() async {
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(builder: (_) => const MatchWorkbenchPage()),
+    );
+    if (mounted) _refreshAll();
+  }
+
+  Future<void> _pickMatchForIssue(FiraHealthIssueItem item) async {
+    final synthetic = FiraMediaItem(
+      id: item.itemId,
+      uid: 'health-${item.itemId}',
+      kind: 'movie',
+      title: item.title,
+      year: item.year,
+      durationMs: 0,
+      positionMs: 0,
+      isWatched: false,
+      isFavorite: false,
+      childCount: 0,
+    );
+    final res = await showFixMatchDialog(
+      context,
+      item: synthetic,
+      rawFilePath: item.path,
+      autoSearchOnOpen: true,
+    );
+    if (res != null && mounted) _refreshAll();
   }
 
   Future<void> _enrichAllPending() async {
@@ -374,11 +405,25 @@ class _LibraryHealthPageState extends ConsumerState<LibraryHealthPage> {
     final list = combined.values.toList();
     if (list.isEmpty) {
       return Center(
-        child: Text(
-          l10n.healthAllGood,
-          style: Theme.of(
-            context,
-          ).textTheme.bodyLarge?.copyWith(color: colors.onSurfaceVariant),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              l10n.healthAllGood,
+              style: Theme.of(
+                context,
+              ).textTheme.bodyLarge?.copyWith(color: colors.onSurfaceVariant),
+            ),
+            const SizedBox(height: FiraSpacing.md),
+            OutlinedButton.icon(
+              key: const Key('health_open_match_workbench_btn'),
+              onPressed: _busy ? null : _openMatchWorkbench,
+              icon: const Icon(Icons.auto_fix_high_outlined, size: 18),
+              label: Text(
+                isZh ? '打开识别工作台' : 'Open Match Workbench',
+              ),
+            ),
+          ],
         ),
       );
     }
@@ -401,6 +446,14 @@ class _LibraryHealthPageState extends ConsumerState<LibraryHealthPage> {
                 onPressed: _busy ? null : _enrichAllPending,
                 icon: const Icon(Icons.auto_awesome_rounded, size: 18),
                 label: Text(isZh ? '一键批量刮削' : 'Batch Scrape All'),
+              ),
+              OutlinedButton.icon(
+                key: const Key('health_open_match_workbench_btn'),
+                onPressed: _busy ? null : _openMatchWorkbench,
+                icon: const Icon(Icons.auto_fix_high_outlined, size: 18),
+                label: Text(
+                  isZh ? '打开识别工作台' : 'Open Match Workbench',
+                ),
               ),
               if (pendingCount > 0)
                 OutlinedButton.icon(
@@ -440,9 +493,19 @@ class _LibraryHealthPageState extends ConsumerState<LibraryHealthPage> {
                   maxLines: 2,
                   overflow: TextOverflow.ellipsis,
                 ),
-                trailing: FilledButton.tonal(
-                  onPressed: _busy ? null : () => _enrichItem(item.itemId),
-                  child: Text(l10n.healthEnrichItem),
+                trailing: Wrap(
+                  spacing: FiraSpacing.xs,
+                  children: [
+                    OutlinedButton(
+                      key: Key('health_pick_match_${item.itemId}'),
+                      onPressed: _busy ? null : () => _pickMatchForIssue(item),
+                      child: Text(isZh ? '手动识别' : 'Pick Match'),
+                    ),
+                    FilledButton.tonal(
+                      onPressed: _busy ? null : () => _enrichItem(item.itemId),
+                      child: Text(l10n.healthEnrichItem),
+                    ),
+                  ],
                 ),
               );
             },
