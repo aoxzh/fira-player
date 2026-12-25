@@ -10,7 +10,6 @@ import '../../l10n/generated/app_localizations.dart';
 import '../../theme/theme.dart';
 import '../player/player_engine.dart';
 import 'settings_card_primitives.dart';
-import 'settings_search_index.dart';
 
 /// 判断当前播放引擎是否处于“最高硬件画质”默认基准配置。
 bool isAtMaxHardwareQuality(PlayerEngineSettings s) =>
@@ -91,9 +90,7 @@ class _PlaybackEngineSettingsCardState
       _lastSyncedConf = settings.customMpvConf;
     }
 
-    final isZh = isChineseLanguageCode(
-      Localizations.localeOf(context).languageCode,
-    );
+    final locale = Localizations.localeOf(context);
     final atMaxQuality = isAtMaxHardwareQuality(settings);
     final summaryText = formatPlaybackQualitySummaryParts(
       settings,
@@ -111,8 +108,20 @@ class _PlaybackEngineSettingsCardState
             subtitle: l10n.engineCardSubtitle,
             trailing: FiraMetaTag(
               label: atMaxQuality
-                  ? (isZh ? '最高画质' : 'MAX QUALITY')
-                  : (isZh ? '自定义' : 'CUSTOM'),
+                  ? _pickQualityLocale(
+                      locale,
+                      en: 'MAX QUALITY',
+                      zhHans: '最高画质',
+                      zhHant: '最高畫質',
+                      ja: '最高画質',
+                    )
+                  : _pickQualityLocale(
+                      locale,
+                      en: 'CUSTOM',
+                      zhHans: '自定义',
+                      zhHant: '自訂',
+                      ja: 'カスタム',
+                    ),
               tone: atMaxQuality
                   ? FiraMetaTagTone.success
                   : FiraMetaTagTone.accent,
@@ -201,18 +210,26 @@ class _PlaybackEngineSettingsCardState
                       ScaffoldMessenger.maybeOf(context)?.showSnackBar(
                         SnackBar(
                           content: Text(
-                            isZh
-                                ? '已恢复最高硬件画质默认配置'
-                                : 'Restored Max Hardware Quality defaults',
+                            _pickQualityLocale(
+                              locale,
+                              en: 'Restored Max Hardware Quality defaults',
+                              zhHans: '已恢复最高硬件画质默认配置',
+                              zhHant: '已還原最高硬體畫質預設組態',
+                              ja: '最高ハードウェア画質の既定値に戻しました',
+                            ),
                           ),
                         ),
                       );
                     },
                     icon: const Icon(Icons.auto_awesome_rounded, size: 15),
                     label: Text(
-                      isZh
-                          ? '恢复最高硬件画质'
-                          : 'Restore Max Hardware Quality',
+                      _pickQualityLocale(
+                        locale,
+                        en: 'Restore Max Hardware Quality',
+                        zhHans: '恢复最高硬件画质',
+                        zhHant: '還原最高硬體畫質',
+                        ja: '最高ハードウェア画質に戻す',
+                      ),
                     ),
                   ),
               ],
@@ -673,6 +690,23 @@ class _PlaybackEngineSettingsCardState
     FiraAudioPassthroughMode.all => l10n.enginePassthroughAll,
     FiraAudioPassthroughMode.dolbyOnly => l10n.enginePassthroughDolby,
     FiraAudioPassthroughMode.dtsOnly => l10n.enginePassthroughDts,
+  };
+
+  static String _pickQualityLocale(
+    Locale locale, {
+    required String en,
+    required String zhHans,
+    required String zhHant,
+    required String ja,
+  }) => switch (locale.languageCode.toLowerCase()) {
+    'ja' => ja,
+    'zh' =>
+      (locale.scriptCode == 'Hant' ||
+              locale.countryCode == 'TW' ||
+              locale.countryCode == 'HK')
+          ? zhHant
+          : zhHans,
+    _ => en,
   };
 
   static String _deinterlaceLabel(

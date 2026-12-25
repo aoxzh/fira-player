@@ -131,17 +131,7 @@ class _OfficialPluginsHubCardState
               icon: Icons.live_tv_outlined,
               title: l10n.officialPluginOnlineAnimeTitle,
               subtitle: l10n.officialPluginOnlineAnimeDesc,
-              tags: [
-                FiraMetaTag(label: l10n.officialPluginTagOfficial),
-                FiraMetaTag(
-                  label: onlineAnimeEnabled
-                      ? l10n.officialPluginStatusOn
-                      : l10n.officialPluginStatusOff,
-                  tone: onlineAnimeEnabled
-                      ? FiraMetaTagTone.success
-                      : FiraMetaTagTone.neutral,
-                ),
-              ],
+              tags: const [],
               trailing: Switch(
                 key: const Key('official_plugin_online_anime_switch'),
                 value: onlineAnimeEnabled,
@@ -156,17 +146,7 @@ class _OfficialPluginsHubCardState
               icon: Icons.tv_outlined,
               title: l10n.officialPluginIptvTitle,
               subtitle: l10n.officialPluginIptvDesc,
-              tags: [
-                FiraMetaTag(label: l10n.officialPluginTagOfficial),
-                FiraMetaTag(
-                  label: iptvEnabled
-                      ? l10n.officialPluginStatusOn
-                      : l10n.officialPluginStatusOff,
-                  tone: iptvEnabled
-                      ? FiraMetaTagTone.success
-                      : FiraMetaTagTone.neutral,
-                ),
-              ],
+              tags: const [],
               trailing: Switch(
                 key: const Key('official_plugin_iptv_switch'),
                 value: iptvEnabled,
@@ -183,18 +163,7 @@ class _OfficialPluginsHubCardState
                 icon: Icons.lock_outline_rounded,
                 title: l10n.officialPluginNsfwTitle,
                 subtitle: l10n.officialPluginNsfwDesc,
-                tags: [
-                  const FiraMetaTag(label: '18+'),
-                  FiraMetaTag(label: l10n.officialPluginTagOfficial),
-                  FiraMetaTag(
-                    label: nsfwConfig.enabled
-                        ? l10n.officialPluginStatusOn
-                        : l10n.officialPluginStatusOff,
-                    tone: nsfwConfig.enabled
-                        ? FiraMetaTagTone.success
-                        : FiraMetaTagTone.neutral,
-                  ),
-                ],
+                tags: const [FiraMetaTag(label: '18+')],
                 trailing: Switch(
                   key: const Key('official_plugin_nsfw_switch'),
                   value: nsfwConfig.enabled,
@@ -228,14 +197,6 @@ class _OfficialPluginsHubCardState
                             icon: const Icon(Icons.lock_open_rounded, size: 16),
                             label: Text(l10n.officialPluginOpenVault),
                           ),
-                          FiraMetaTag(
-                            label: l10n.officialPluginNsfwTabActiveTag,
-                            tone: FiraMetaTagTone.success,
-                          ),
-                          if (nsfwConfig.tmdbR18Enabled)
-                            const FiraMetaTag(label: 'TMDB R18'),
-                          if (nsfwConfig.blurThumbnails)
-                            FiraMetaTag(label: l10n.officialPluginTagBlur),
                           if (nsfwConfig.hasVaultPin)
                             FiraMetaTag(label: l10n.officialPluginTagPin),
                         ],
@@ -741,9 +702,7 @@ class _NsfwPluginConfigSheetBodyState
                       onPressed: _saving
                           ? null
                           : () async {
-                              final zh = Localizations.localeOf(
-                                context,
-                              ).languageCode.startsWith('zh');
+                              final locale = Localizations.localeOf(context);
                               await ref
                                   .read(
                                     nsfwOnlineSearchHistoryProvider.notifier,
@@ -754,18 +713,24 @@ class _NsfwPluginConfigSheetBodyState
                                   .clearHistory(includeFavorites: false);
                               if (!mounted) return;
                               setState(
-                                () => _statusMessage = zh
-                                    ? '已清除隔离的私密搜索与观看历史'
-                                    : 'Cleared isolated search & watch history',
+                                () => _statusMessage = _pick4Locale(
+                                  locale,
+                                  en: 'Cleared isolated search & watch history',
+                                  zhHans: '已清除隔离的私密搜索与观看历史',
+                                  zhHant: '已清除隔離的私密搜尋與觀看歷史',
+                                  ja: '隔離された検索・視聴履歴を消去しました',
+                                ),
                               );
                             },
                       icon: const Icon(Icons.delete_sweep_outlined, size: 16),
                       label: Text(
-                        Localizations.localeOf(
-                              context,
-                            ).languageCode.startsWith('zh')
-                            ? '清空私密历史'
-                            : 'Clear Private History',
+                        _pick4Locale(
+                          Localizations.localeOf(context),
+                          en: 'Clear Private History',
+                          zhHans: '清空私密历史',
+                          zhHant: '清除私密歷史',
+                          ja: 'プライベート履歴を削除',
+                        ),
                       ),
                     ),
                   ],
@@ -795,4 +760,21 @@ class _NsfwPluginConfigSheetBodyState
       ),
     );
   }
+
+  static String _pick4Locale(
+    Locale locale, {
+    required String en,
+    required String zhHans,
+    required String zhHant,
+    required String ja,
+  }) => switch (locale.languageCode.toLowerCase()) {
+    'ja' => ja,
+    'zh' =>
+      (locale.scriptCode == 'Hant' ||
+              locale.countryCode == 'TW' ||
+              locale.countryCode == 'HK')
+          ? zhHant
+          : zhHans,
+    _ => en,
+  };
 }

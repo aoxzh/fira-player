@@ -23,6 +23,7 @@ import 'playback_engine_card.dart';
 import 'scrobbler_settings_card.dart';
 import 'settings_card_primitives.dart';
 import 'settings_search_index.dart';
+import 'storage_cache_card.dart';
 import 'sync_settings_card.dart';
 import 'tv_external_player_card.dart';
 
@@ -224,6 +225,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
       SettingsFilterSection.playbackEngine,
       '${l10n.engineCardTitle} ${l10n.settingsCatPlayback}',
     );
+    final showStorageCache = showSection(SettingsFilterSection.storageCache);
     final showBluray = showSection(SettingsFilterSection.bluray);
     final showDesktopTray =
         isDesktopTraySupported &&
@@ -247,6 +249,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
       showConnect,
       showDlna,
       showPlaybackEngine,
+      showStorageCache,
       showBluray,
       showDesktopTray,
       showEngineInfo,
@@ -255,7 +258,11 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
 
     final showSyncGroup = showSync || showScrobbler || showConnect || showDlna;
     final showPlaybackGroup =
-        showPlaybackEngine || showBluray || showDesktopTray || showEngineInfo;
+        showPlaybackEngine ||
+        showStorageCache ||
+        showBluray ||
+        showDesktopTray ||
+        showEngineInfo;
 
     Widget buildQuickSearchBar() => Padding(
       padding: const EdgeInsets.only(bottom: FiraSpacing.lg),
@@ -627,6 +634,10 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                     children: [
                       if (showPlaybackEngine) ...[
                         const PlaybackEngineSettingsCard(),
+                        const SizedBox(height: FiraSpacing.md),
+                      ],
+                      if (showStorageCache) ...[
+                        const StorageCacheSettingsCard(),
                         const SizedBox(height: FiraSpacing.md),
                       ],
                       if (showBluray) ...[

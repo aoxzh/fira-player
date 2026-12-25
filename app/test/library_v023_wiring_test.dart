@@ -415,27 +415,25 @@ void main() {
       expect(find.text('Frieren: Beyond Journey End'), findsWidgets);
       expect(find.text('Dune: Part Two'), findsNothing);
 
-      // Switch back to All, filter by Genre = Sci-Fi
+      // Switch back to All, open Filters sheet and filter by Genre = Sci-Fi
       await tester.tap(find.text('All'));
       await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const Key('library_genre_filter_btn')));
+      await tester.tap(find.byKey(const Key('library_filters_sheet_btn')));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Sci-Fi (4)'));
       await tester.pumpAndSettle();
       expect(core.recordedFilters.last.genre, 'Sci-Fi');
-      expect(find.text('Dune: Part Two'), findsWidgets);
-      expect(find.text('Blade Runner'), findsWidgets);
-      expect(find.text('Frieren: Beyond Journey End'), findsNothing);
 
-      // Filter by Year = 2024
-      await tester.tap(find.byKey(const Key('library_year_filter_btn')));
-      await tester.pumpAndSettle();
+      // Filter by Year = 2024 inside Filters sheet, then close sheet
       await tester.tap(find.text('2024'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Done'));
       await tester.pumpAndSettle();
       expect(core.recordedFilters.last.yearMin, 2024);
       expect(core.recordedFilters.last.yearMax, 2024);
       expect(find.text('Dune: Part Two'), findsWidgets);
       expect(find.text('Blade Runner'), findsNothing);
+      expect(find.text('Frieren: Beyond Journey End'), findsNothing);
     });
   });
 
@@ -600,7 +598,11 @@ void main() {
       );
       await tester.pumpAndSettle();
 
+      await tester.tap(find.byKey(const Key('sources_more_menu_btn')));
+      await tester.pumpAndSettle();
       expect(find.byKey(const Key('sources_dlna_browse_btn')), findsOneWidget);
+      Navigator.of(tester.element(find.byKey(const Key('sources_dlna_browse_btn')))).pop();
+      await tester.pumpAndSettle();
 
       FiraDlnaBrowseItem? played;
       await tester.pumpWidget(

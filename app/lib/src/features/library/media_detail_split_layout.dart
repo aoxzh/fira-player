@@ -41,6 +41,7 @@ class MediaDetailHeroConfig {
     this.onShowMediaInfo,
     this.onWriteNfo,
     this.writingNfo = false,
+    this.onConfigureSeriesSkip,
     this.selectedAudioIndex = 0,
     this.selectedSubtitleIndex = 0,
     this.onSelectAudioIndex,
@@ -76,6 +77,7 @@ class MediaDetailHeroConfig {
   final VoidCallback? onShowMediaInfo;
   final VoidCallback? onWriteNfo;
   final bool writingNfo;
+  final VoidCallback? onConfigureSeriesSkip;
   final int selectedAudioIndex;
   final int selectedSubtitleIndex;
   final ValueChanged<int>? onSelectAudioIndex;
@@ -188,7 +190,6 @@ class _StickyHeroLeftPane extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
-    final colors = context.firaColors;
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final scaffoldBg = Theme.of(context).scaffoldBackgroundColor;
     final summary = config.detail.summary;
@@ -273,17 +274,6 @@ class _StickyHeroLeftPane extends StatelessWidget {
                       icon: Icons.arrow_back_rounded,
                       tooltip: l10n.playerBack,
                       onPressed: config.onBack,
-                    ),
-                    const Spacer(),
-                    MediaDetailCircleGlassButton(
-                      icon: config.isFavorite
-                          ? Icons.favorite_rounded
-                          : Icons.favorite_border_rounded,
-                      tooltip: config.isFavorite
-                          ? l10n.mediaActionUnfavorite
-                          : l10n.mediaActionFavorite,
-                      color: config.isFavorite ? colors.danger : null,
-                      onPressed: config.onToggleFavorite,
                     ),
                   ],
                 ),
@@ -587,6 +577,13 @@ class MediaDetailActionBar extends StatelessWidget {
               : '${l10n.actionResume} · $ts')
         : (epTag != null ? '${l10n.actionPlay} · $epTag' : l10n.actionPlay);
 
+    final buttonShape = RoundedRectangleBorder(
+      borderRadius: BorderRadius.circular(FiraRadius.control),
+    );
+    final secondarySurface = isDark
+        ? colors.glassSurface
+        : colors.surfaceElevated.withValues(alpha: 0.90);
+
     Widget secondaryBtn(
       IconData icon,
       Color iconColor,
@@ -597,19 +594,30 @@ class MediaDetailActionBar extends StatelessWidget {
       key: buttonKey,
       style: OutlinedButton.styleFrom(
         foregroundColor: colors.onSurface,
-        backgroundColor: isDark
-            ? colors.glassSurface
-            : colors.surfaceElevated.withValues(alpha: 0.90),
+        backgroundColor: secondarySurface,
         side: BorderSide(color: colors.hairlineBorder),
-        padding: const EdgeInsets.symmetric(
-          horizontal: FiraSpacing.md + 2,
-          vertical: FiraSpacing.sm,
-        ),
+        shape: buttonShape,
+        minimumSize: const Size(0, FiraSizes.buttonHeight),
+        maximumSize: const Size(double.infinity, FiraSizes.buttonHeight),
+        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+        padding: const EdgeInsets.symmetric(horizontal: FiraSpacing.md + 2),
       ),
       onPressed: onPressed,
       icon: Icon(icon, size: 17, color: iconColor),
       label: Text(label),
     );
+
+    final locale = Localizations.localeOf(context);
+    final seriesSkipLabel = switch (locale.languageCode.toLowerCase()) {
+      'ja' => 'OP/ED スキップ設定',
+      'zh' =>
+        (locale.scriptCode == 'Hant' ||
+                locale.countryCode == 'TW' ||
+                locale.countryCode == 'HK')
+            ? '片頭 / 片尾跳過設定'
+            : '片头 / 片尾跳过设置',
+      _ => 'Intro & Outro Skip',
+    };
 
     final audioTracks = detail.streams
         .where((s) => s.kind.toLowerCase() == 'audio')
@@ -641,6 +649,27 @@ class MediaDetailActionBar extends StatelessWidget {
     );
 
     final moreEntries = <PopupMenuEntry<String>>[
+      if (canResume && config.onStartOver != null)
+        menuItem(
+          const Key('detail_start_over_btn'),
+          'start_over',
+          Icons.replay_rounded,
+          l10n.mediaActionStartOver,
+        ),
+      if (config.isSeries && config.onConfigureSeriesSkip != null)
+        menuItem(
+          const Key('detail_menu_series_skip'),
+          'series_skip',
+          Icons.fast_forward_rounded,
+          seriesSkipLabel,
+        ),
+      if (primaryPlayItem.id > 0)
+        menuItem(
+          const Key('detail_menu_external_player'),
+          'external_player',
+          Icons.open_in_new_rounded,
+          l10n.externalPlayerOpenWith,
+        ),
       if (summary.id > 0)
         menuItem(
           const Key('detail_menu_add_collection'),
@@ -728,10 +757,11 @@ class MediaDetailActionBar extends StatelessWidget {
               style: FilledButton.styleFrom(
                 backgroundColor: colors.cinemaWhiteButton,
                 foregroundColor: colors.cinemaWhiteInk,
-                padding: const EdgeInsets.symmetric(
-                  horizontal: FiraSpacing.xl,
-                  vertical: FiraSpacing.md,
-                ),
+                shape: buttonShape,
+                minimumSize: const Size(0, FiraSizes.buttonHeight),
+                maximumSize: const Size(double.infinity, FiraSizes.buttonHeight),
+                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                padding: const EdgeInsets.symmetric(horizontal: FiraSpacing.xl),
               ),
               onPressed: config.resolvingPlayback ? null : config.onPlayPrimary,
               icon: config.resolvingPlayback
@@ -746,21 +776,13 @@ class MediaDetailActionBar extends StatelessWidget {
                       opticalDiscBadgeLabel(detail, config.versions) != null
                           ? Icons.album_rounded
                           : Icons.play_arrow_rounded,
-                      size: 22,
+                      size: 20,
                     ),
               label: Text(
                 playLabel,
                 style: const TextStyle(fontWeight: FontWeight.w700),
               ),
             ),
-            if (canResume && config.onStartOver != null)
-              secondaryBtn(
-                Icons.replay_rounded,
-                colors.onSurface,
-                l10n.mediaActionStartOver,
-                config.onStartOver!,
-                buttonKey: const Key('detail_start_over_btn'),
-              ),
             secondaryBtn(
               config.isFavorite
                   ? Icons.favorite_rounded
@@ -770,6 +792,7 @@ class MediaDetailActionBar extends StatelessWidget {
                   ? l10n.mediaActionFavorited
                   : l10n.mediaActionFavorite,
               config.onToggleFavorite,
+              buttonKey: const Key('detail_favorite_btn'),
             ),
             secondaryBtn(
               config.isWatched
@@ -780,20 +803,20 @@ class MediaDetailActionBar extends StatelessWidget {
                   ? l10n.personWatchedBadge
                   : l10n.mediaActionMarkWatched,
               config.onToggleWatched,
+              buttonKey: const Key('detail_watched_btn'),
             ),
-            if (primaryPlayItem.id > 0)
-              secondaryBtn(
-                Icons.open_in_new_rounded,
-                colors.onSurface,
-                l10n.externalPlayerOpenWith,
-                config.onOpenExternalPlayer,
-              ),
             if (moreEntries.isNotEmpty)
               PopupMenuButton<String>(
                 key: const Key('detail_more_actions_btn'),
                 tooltip: l10n.mediaActionMore,
                 onSelected: (value) {
                   switch (value) {
+                    case 'start_over':
+                      config.onStartOver?.call();
+                    case 'series_skip':
+                      config.onConfigureSeriesSkip?.call();
+                    case 'external_player':
+                      config.onOpenExternalPlayer();
                     case 'collection':
                       config.onAddToCollection();
                     case 'offline':
@@ -817,14 +840,15 @@ class MediaDetailActionBar extends StatelessWidget {
                   }
                 },
                 itemBuilder: (_) => moreEntries,
-                child: FiraGlassSurface(
-                  tier: FiraGlassTier.pill,
-                  enableDesktopBlur: true,
-                  borderRadius: BorderRadius.circular(FiraRadius.pill),
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: FiraSpacing.md,
-                    vertical: FiraSpacing.sm + 1,
+                child: Container(
+                  width: FiraSizes.buttonHeight,
+                  height: FiraSizes.buttonHeight,
+                  decoration: BoxDecoration(
+                    color: secondarySurface,
+                    borderRadius: BorderRadius.circular(FiraRadius.control),
+                    border: Border.all(color: colors.hairlineBorder),
                   ),
+                  alignment: Alignment.center,
                   child: config.writingNfo || config.downloadingSeason
                       ? SizedBox.square(
                           dimension: 15,
@@ -845,77 +869,88 @@ class MediaDetailActionBar extends StatelessWidget {
         if ((config.versions.length > 1 && config.onPickVersion != null) ||
             (audioTracks.isNotEmpty && config.onSelectAudioIndex != null) ||
             (subTracks.isNotEmpty && config.onSelectSubtitleIndex != null)) ...[
-          const SizedBox(height: FiraSpacing.sm + 2),
-          Wrap(
-            spacing: FiraSpacing.xs + 2,
-            runSpacing: FiraSpacing.xs,
-            children: [
-              if (config.versions.length > 1 && config.onPickVersion != null)
-                ActionChip(
-                  key: const Key('preplay_version_chip'),
-                  avatar: const Icon(Icons.layers_rounded, size: 15),
-                  label: Text(
-                    l10n.mediaDetailVersionChip(
-                      config.versions[config.selectedVersionIndex
-                              .clamp(0, config.versions.length - 1)]
-                          .versionLabel,
+          const SizedBox(height: FiraSpacing.md),
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              children: [
+                if (config.versions.length > 1 && config.onPickVersion != null) ...[
+                  ActionChip(
+                    key: const Key('preplay_version_chip'),
+                    visualDensity: VisualDensity.compact,
+                    materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    avatar: const Icon(Icons.layers_rounded, size: 15),
+                    label: Text(
+                      l10n.mediaDetailVersionChip(
+                        config.versions[config.selectedVersionIndex
+                                .clamp(0, config.versions.length - 1)]
+                            .versionLabel,
+                      ),
+                    ),
+                    onPressed: config.onPickVersion,
+                  ),
+                  const SizedBox(width: FiraSpacing.xs + 2),
+                ],
+                if (audioTracks.isNotEmpty && config.onSelectAudioIndex != null) ...[
+                  ActionChip(
+                    key: const Key('preplay_audio_chip'),
+                    visualDensity: VisualDensity.compact,
+                    materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    avatar: const Icon(Icons.audiotrack_rounded, size: 15),
+                    label: Text(
+                      l10n.mediaDetailAudioChip(
+                        audioTracks[config.selectedAudioIndex
+                                .clamp(0, audioTracks.length - 1)]
+                            .language
+                            ?.toUpperCase() ??
+                            audioTracks[config.selectedAudioIndex
+                                    .clamp(0, audioTracks.length - 1)]
+                                .codec
+                                .toUpperCase(),
+                      ),
+                    ),
+                    onPressed: () => config.onSelectAudioIndex!(
+                      (config.selectedAudioIndex + 1) % audioTracks.length,
                     ),
                   ),
-                  onPressed: config.onPickVersion,
-                ),
-              if (audioTracks.isNotEmpty && config.onSelectAudioIndex != null)
-                ActionChip(
-                  key: const Key('preplay_audio_chip'),
-                  avatar: const Icon(Icons.audiotrack_rounded, size: 15),
-                  label: Text(
-                    l10n.mediaDetailAudioChip(
-                      audioTracks[config.selectedAudioIndex
-                              .clamp(0, audioTracks.length - 1)]
-                          .language
-                          ?.toUpperCase() ??
-                          audioTracks[config.selectedAudioIndex
-                                  .clamp(0, audioTracks.length - 1)]
-                              .codec
-                              .toUpperCase(),
-                    ),
-                  ),
-                  onPressed: () => config.onSelectAudioIndex!(
-                    (config.selectedAudioIndex + 1) % audioTracks.length,
-                  ),
-                ),
-              if (subTracks.isNotEmpty && config.onSelectSubtitleIndex != null)
-                ActionChip(
-                  key: const Key('preplay_sub_chip'),
-                  avatar: Icon(
-                    config.selectedSubtitleIndex < 0
-                        ? Icons.subtitles_off_rounded
-                        : Icons.subtitles_rounded,
-                    size: 15,
-                  ),
-                  label: Text(
-                    l10n.mediaDetailSubChip(
+                  const SizedBox(width: FiraSpacing.xs + 2),
+                ],
+                if (subTracks.isNotEmpty && config.onSelectSubtitleIndex != null)
+                  ActionChip(
+                    key: const Key('preplay_sub_chip'),
+                    visualDensity: VisualDensity.compact,
+                    materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    avatar: Icon(
                       config.selectedSubtitleIndex < 0
-                          ? l10n.playerNoSubtitles
-                          : (subTracks[config.selectedSubtitleIndex
-                                    .clamp(0, subTracks.length - 1)]
-                                .language
-                                ?.toUpperCase() ??
-                                subTracks[config.selectedSubtitleIndex
-                                        .clamp(0, subTracks.length - 1)]
-                                    .codec
-                                    .toUpperCase()),
+                          ? Icons.subtitles_off_rounded
+                          : Icons.subtitles_rounded,
+                      size: 15,
                     ),
+                    label: Text(
+                      l10n.mediaDetailSubChip(
+                        config.selectedSubtitleIndex < 0
+                            ? l10n.playerNoSubtitles
+                            : (subTracks[config.selectedSubtitleIndex
+                                      .clamp(0, subTracks.length - 1)]
+                                  .language
+                                  ?.toUpperCase() ??
+                                  subTracks[config.selectedSubtitleIndex
+                                          .clamp(0, subTracks.length - 1)]
+                                      .codec
+                                      .toUpperCase()),
+                      ),
+                    ),
+                    onPressed: () {
+                      final next = config.selectedSubtitleIndex < 0
+                          ? 0
+                          : (config.selectedSubtitleIndex + 1 < subTracks.length
+                                ? config.selectedSubtitleIndex + 1
+                                : -1);
+                      config.onSelectSubtitleIndex!(next);
+                    },
                   ),
-                  onPressed: () {
-                    final next = config.selectedSubtitleIndex < 0
-                        ? 0
-                        : (config.selectedSubtitleIndex + 1 < subTracks.length
-                              ? config.selectedSubtitleIndex + 1
-                              : -1);
-                    config.onSelectSubtitleIndex!(next);
-                  },
-                ),
-            ],
+              ],
+            ),
           ),
         ],
       ],

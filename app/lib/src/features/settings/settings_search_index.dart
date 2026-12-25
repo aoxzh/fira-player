@@ -11,6 +11,7 @@ enum SettingsFilterSection {
   connect,
   dlna,
   playbackEngine,
+  storageCache,
   bluray,
   desktopTray,
   engineInfo,
@@ -66,6 +67,14 @@ const Map<SettingsFilterSection, List<String>> _kSectionKeywords = {
     '缓存', '缓冲', '字幕', '直通', '源码', '去色带', '响度', '反交错',
     '倍速', '后台', '超分', '着色器', '影院', '最高画质',
   ],
+  SettingsFilterSection.storageCache: [
+    'storage', 'cache', 'clear', 'clean', 'artwork', 'image', 'poster',
+    'preview', 'trickplay', 'thumbnail', 'disk', 'quota', 'memory',
+    'orphan', 'reset', 'wipe', 'app data', 'data',
+    '存储', '缓存', '清空', '清理', '空间', '封面', '海报', '预览', '缩略图',
+    '清除', '应用数据', '数据', '重置', '孤立', '残留',
+    '儲存', '快取', '清除資料', '重設', 'ストレージ', 'キャッシュ', 'リセット',
+  ],
   SettingsFilterSection.bluray: [
     'blu-ray', 'bluray', 'bdmv', 'iso', 'disc', 'dvd', 'menu', 'libbluray',
     'java', 'bd-j', 'bdj', 'optical', '蓝光', '原盘', '光盘', '导航菜单', '菜单',
@@ -109,24 +118,39 @@ bool isChineseLanguageCode(String languageCode) =>
     languageCode.toLowerCase().startsWith('zh');
 
 String settingsQuickSearchHint(String languageCode) =>
-    isChineseLanguageCode(languageCode)
-    ? '筛选设置（HDR、Anime4K、硬解、OLED、同步、代理、蓝光…）'
-    : 'Filter settings (HDR, Anime4K, hwdec, OLED, sync, proxy, Blu-ray...)';
+    switch (languageCode.toLowerCase()) {
+      'ja' => '設定を検索（HDR、Anime4K、キャッシュ、OLED、同期、プロキシ…）',
+      final c when c.startsWith('zh') =>
+        '筛选设置（HDR、Anime4K、硬解、缓存、存储、OLED、同步、代理…）',
+      _ => 'Filter settings (HDR, Anime4K, hwdec, cache, storage, OLED, sync...)',
+    };
 
 String settingsQuickSearchCountLabel(String languageCode, int count) =>
-    isChineseLanguageCode(languageCode)
-    ? '匹配 $count 项设置'
-    : '$count matching ${count == 1 ? 'section' : 'sections'}';
+    switch (languageCode.toLowerCase()) {
+      'ja' => '$count 件の設定が一致',
+      final c when c.startsWith('zh') => '匹配 $count 项设置',
+      _ => '$count matching ${count == 1 ? 'section' : 'sections'}',
+    };
 
 String settingsQuickSearchEmptyTitle(String languageCode, String query) =>
-    isChineseLanguageCode(languageCode)
-    ? '未找到与“$query”相关的设置'
-    : 'No settings match "$query"';
+    switch (languageCode.toLowerCase()) {
+      'ja' => '「$query」に一致する設定が見つかりません',
+      final c when c.startsWith('zh') => '未找到与“$query”相关的设置',
+      _ => 'No settings match "$query"',
+    };
 
 String settingsQuickSearchEmptyBody(String languageCode) =>
-    isChineseLanguageCode(languageCode)
-    ? '试试搜索 HDR、Anime4K、硬解、AFR、OLED、同步、代理、蓝光或托盘。'
-    : 'Try searching for HDR, Anime4K, hwdec, AFR, OLED, sync, proxy, Blu-ray, or tray.';
+    switch (languageCode.toLowerCase()) {
+      'ja' => 'HDR、Anime4K、キャッシュ、OLED、同期、プロキシなどで検索してみてください。',
+      final c when c.startsWith('zh') =>
+        '试试搜索 HDR、Anime4K、硬解、缓存、存储、AFR、OLED、同步、代理或蓝光。',
+      _ =>
+        'Try searching for HDR, Anime4K, hwdec, cache, storage, AFR, OLED, sync, or Blu-ray.',
+    };
 
 String settingsQuickSearchResetLabel(String languageCode) =>
-    isChineseLanguageCode(languageCode) ? '清除筛选' : 'Clear filter';
+    switch (languageCode.toLowerCase()) {
+      'ja' => 'フィルターをクリア',
+      final c when c.startsWith('zh') => '清除筛选',
+      _ => 'Clear filter',
+    };

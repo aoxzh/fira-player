@@ -465,10 +465,12 @@ void main() {
         expect(tester.takeException(), isNull);
         expect(find.byKey(const Key('source_last_scanned_11')), findsOneWidget);
 
-        // Desktop viewport: clicking Delete opens confirmation dialog first
+        // Desktop viewport: clicking Delete (via card ••• menu) opens confirmation dialog first
         tester.view.physicalSize = const Size(1000, 800);
         await tester.pumpAndSettle();
-        await tester.tap(find.byIcon(Icons.delete_outline_rounded));
+        await tester.tap(find.byKey(const Key('source_more_menu_11')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('source_delete_11')));
         await tester.pumpAndSettle();
 
         expect(
@@ -483,7 +485,9 @@ void main() {
         expect(fake.deletedSourceIds, isEmpty);
 
         // Confirm actually deletes the source
-        await tester.tap(find.byIcon(Icons.delete_outline_rounded));
+        await tester.tap(find.byKey(const Key('source_more_menu_11')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('source_delete_11')));
         await tester.pumpAndSettle();
         await tester.tap(find.byKey(const Key('sources_delete_confirm_btn')));
         await tester.pumpAndSettle();

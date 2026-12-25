@@ -28,7 +28,6 @@ class MediaDetailHeroBanner extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
-    final colors = context.firaColors;
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final scaffoldBg = Theme.of(context).scaffoldBackgroundColor;
     final detail = config.detail;
@@ -113,17 +112,6 @@ class MediaDetailHeroBanner extends StatelessWidget {
                     icon: Icons.arrow_back_rounded,
                     tooltip: l10n.playerBack,
                     onPressed: config.onBack,
-                  ),
-                  const Spacer(),
-                  MediaDetailCircleGlassButton(
-                    icon: config.isFavorite
-                        ? Icons.favorite_rounded
-                        : Icons.favorite_border_rounded,
-                    tooltip: config.isFavorite
-                        ? l10n.mediaActionUnfavorite
-                        : l10n.mediaActionFavorite,
-                    onPressed: config.onToggleFavorite,
-                    color: config.isFavorite ? colors.danger : null,
                   ),
                 ],
               ),
@@ -384,6 +372,11 @@ class MediaDetailHeaderMeta extends StatelessWidget {
                 l10n.mediaDetailEpisodesCount(detail.episodes.length),
                 style: metaStyle,
               ),
+            if (detail.container.trim().isNotEmpty &&
+                opticalDiscBadgeLabel(detail, const []) == null)
+              Text(detail.container.trim().toUpperCase(), style: metaStyle),
+            if (detail.fileSize > 0)
+              Text(formatMediaFileSize(detail.fileSize), style: metaStyle),
           ],
         ),
       ],
@@ -421,7 +414,7 @@ String? opticalDiscBadgeLabel(
   return null;
 }
 
-/// 详情页视频/HDR/音频/字幕/光盘技术规格徽章组。
+/// 详情页视频/HDR/音频/字幕/光盘技术规格徽章组（严格遵循设计规范，最多 5 个精选徽章）。
 class MediaDetailTechBadges extends StatelessWidget {
   const MediaDetailTechBadges({
     super.key,
@@ -429,31 +422,47 @@ class MediaDetailTechBadges extends StatelessWidget {
     this.versions = const [],
   });
 
+  static const int maxCuratedBadges = 5;
+
   final FiraMediaDetail detail;
   final List<FiraMediaVersion> versions;
 
-  @override
-  Widget build(BuildContext context) {
+  /// Returns up to [maxCuratedBadges] (5) prioritized technical badge labels.
+  static List<String> curateBadgeLabels(
+    FiraMediaDetail detail, [
+    List<FiraMediaVersion> versions = const [],
+  ]) {
     final s = detail.summary;
-    final container = detail.container.trim().toUpperCase();
     final opticalLabel = opticalDiscBadgeLabel(detail, versions);
     final extraBadges = extractAudioSubtitleBadges(detail.streams);
+    final labels = <String>[];
+    final seen = <String>{};
+    void add(String? raw) {
+      if (raw == null || labels.length >= maxCuratedBadges) return;
+      final clean = raw.trim();
+      if (clean.isEmpty || !seen.add(clean.toUpperCase())) return;
+      labels.add(clean);
+    }
+
+    add(opticalLabel);
+    add(s.resolutionBadge);
+    add(s.hdrBadge);
+    add(s.videoCodec?.toUpperCase());
+    for (final b in extraBadges) {
+      add(b.label);
+    }
+    return labels;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final labels = curateBadgeLabels(detail, versions);
+    if (labels.isEmpty) return const SizedBox.shrink();
     return Wrap(
+      key: const Key('detail_tech_badges'),
       spacing: FiraSpacing.xs + 2,
       runSpacing: FiraSpacing.xs + 2,
-      children: [
-        if (opticalLabel != null) FiraMetaTag(label: opticalLabel),
-        if (s.resolutionBadge?.isNotEmpty == true)
-          FiraMetaTag(label: s.resolutionBadge!),
-        if (s.hdrBadge?.isNotEmpty == true) FiraMetaTag(label: s.hdrBadge!),
-        if (s.videoCodec?.isNotEmpty == true)
-          FiraMetaTag(label: s.videoCodec!.toUpperCase()),
-        if (container.isNotEmpty && opticalLabel == null)
-          FiraMetaTag(label: container),
-        if (detail.fileSize > 0)
-          FiraMetaTag(label: formatMediaFileSize(detail.fileSize)),
-        for (final b in extraBadges) FiraMetaTag(label: b.label),
-      ],
+      children: [for (final label in labels) FiraMetaTag(label: label)],
     );
   }
 }
@@ -573,15 +582,26 @@ String formatMediaRuntime(
   bool zh = false,
 }) {
   final mins = (durationMs / 60000).round();
-  if (mins <= 0) return l10n?.mediaRuntimeLessThanMin ?? (zh ? '< 1 分钟' : '< 1m');
+  if (mins <= 0) {
+    if (l10n != null) return l10n.mediaRuntimeLessThanMin;
+    if (zh) return '< 1 分钟';
+    return '< 1m';
+  }
   final h = mins ~/ 60;
   final m = mins % 60;
   if (h > 0 && m > 0) {
-    return l10n?.mediaRuntimeHoursMins(h, m) ?? (zh ? '$h 小时 $m 分钟' : '${h}h ${m}m');
+    if (l10n != null) return l10n.mediaRuntimeHoursMins(h, m);
+    if (zh) return '$h 小时 $m 分钟';
+    return '${h}h ${m}m';
   }
-  return h > 0
-      ? (l10n?.mediaRuntimeHours(h) ?? (zh ? '$h 小时' : '${h}h'))
-      : (l10n?.mediaRuntimeMins(m) ?? (zh ? '$m 分钟' : '${m}m'));
+  if (h > 0) {
+    if (l10n != null) return l10n.mediaRuntimeHours(h);
+    if (zh) return '$h 小时';
+    return '${h}h';
+  }
+  if (l10n != null) return l10n.mediaRuntimeMins(m);
+  if (zh) return '$m 分钟';
+  return '${m}m';
 }
 
 String formatMediaTimestamp(Duration d) {

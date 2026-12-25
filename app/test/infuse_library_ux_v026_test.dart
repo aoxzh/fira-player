@@ -506,8 +506,8 @@ void main() {
       await tester.tap(find.byKey(const Key('library_az_A')));
       await tester.pumpAndSettle();
 
-      // Toggle back to Grid View -> persisted.
-      await tester.tap(find.byKey(const Key('library_view_mode_toggle')));
+      // Switch back to Grid View via view-mode segmented control -> persisted.
+      await tester.tap(find.byKey(const Key('library_view_mode_grid')));
       await tester.pumpAndSettle();
       expect(core.settings[libraryViewModeSettingKey], 'grid');
       expect(find.byType(PosterCard), findsWidgets);
@@ -654,9 +654,13 @@ void main() {
       expect(find.text('5.1'), findsWidgets);
       expect(find.text('ASS'), findsWidgets);
 
-      // Start Over button shown when primary episode has positionMs > 0.
-      expect(find.byKey(const Key('detail_start_over_btn')), findsOneWidget);
+      // Start Over lives inside ••• overflow menu when primary episode has positionMs > 0.
       expect(find.byKey(const Key('detail_more_actions_btn')), findsOneWidget);
+      await tester.tap(find.byKey(const Key('detail_more_actions_btn')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('detail_start_over_btn')), findsOneWidget);
+      Navigator.of(tester.element(find.byKey(const Key('detail_start_over_btn')))).pop();
+      await tester.pumpAndSettle();
 
       // Scroll to episodes section -> Mark Season Unwatched & per-episode toggle present.
       await tester.scrollUntilVisible(

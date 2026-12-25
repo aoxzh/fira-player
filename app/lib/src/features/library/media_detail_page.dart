@@ -23,6 +23,7 @@ import 'fix_match_dialog.dart';
 import 'media_context_menu.dart';
 import 'media_detail_hero.dart';
 import 'media_detail_sections.dart';
+import 'media_detail_series_skip_sheet.dart';
 import 'media_detail_split_layout.dart';
 import 'media_info_sheet.dart';
 import 'person_detail_page.dart';
@@ -652,6 +653,30 @@ class _MediaDetailPageState extends ConsumerState<MediaDetailPage> {
     _showSnack(l10n.mediaSnackMetadataSaved);
   }
 
+  Future<void> _openSeriesSkipConfig(FiraMediaItem summary) async {
+    final saved = await showSeriesSkipConfigSheet(
+      context,
+      ref: ref,
+      seriesId: summary.id,
+      seriesTitle: summary.title,
+    );
+    if (saved == null || !mounted) return;
+    final locale = Localizations.localeOf(context);
+    final introStr = formatSkipSeconds(saved.introSec, locale);
+    final outroStr = formatSkipSeconds(saved.outroSec, locale);
+    final msg = switch (locale.languageCode.toLowerCase()) {
+      'ja' => 'スキップ設定を保存しました（OP: $introStr · ED: $outroStr）',
+      'zh' =>
+        (locale.scriptCode == 'Hant' ||
+                locale.countryCode == 'TW' ||
+                locale.countryCode == 'HK')
+            ? '已儲存片頭/片尾跳過設定（片頭: $introStr · 片尾: $outroStr）'
+            : '已保存片头/片尾跳过设置（片头: $introStr · 片尾: $outroStr）',
+      _ => 'Saved skip settings (Intro: $introStr · Outro: $outroStr)',
+    };
+    _showSnack(msg);
+  }
+
   List<FiraMediaItem> _resolveSimilarItems(FiraMediaItem summary) {
     if (widget.initialSimilarItems != null) return widget.initialSimilarItems!;
     final live =
@@ -792,6 +817,9 @@ class _MediaDetailPageState extends ConsumerState<MediaDetailPage> {
       ),
       onWriteNfo: () => _writeNfo(summary),
       writingNfo: _writingNfo,
+      onConfigureSeriesSkip: isSeries && summary.id > 0
+          ? () => _openSeriesSkipConfig(summary)
+          : null,
       selectedAudioIndex: _selectedAudioIndex,
       selectedSubtitleIndex: _selectedSubtitleIndex,
       onSelectAudioIndex: (i) => setState(() {

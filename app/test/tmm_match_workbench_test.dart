@@ -656,7 +656,9 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      final btn = find.byKey(const Key('library_wide_tool_workbench'));
+      await tester.tap(find.byKey(const Key('library_tools_overflow_btn')));
+      await tester.pumpAndSettle();
+      final btn = find.byKey(const Key('library_tool_workbench'));
       expect(btn, findsOneWidget);
       await tester.tap(btn);
       await tester.pumpAndSettle();

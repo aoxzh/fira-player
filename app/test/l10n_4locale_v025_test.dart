@@ -245,12 +245,18 @@ void main() {
       );
       await tester.pumpAndSettle();
 
+      expect(find.text('すべてスキャン'), findsOneWidget);
+      expect(find.text('未スキャン'), findsWidgets);
+
+      // Verify grouped Add Media Source sheet renders Japanese labels
+      await tester.tap(find.byKey(const Key('sources_add_source_btn')));
+      await tester.pumpAndSettle();
       expect(find.text('ローカル自動スキャン'), findsOneWidget);
       expect(find.text('URL を開く'), findsOneWidget);
       expect(find.text('ディスクを開く（BD / DVD / ISO）'), findsOneWidget);
       expect(find.text('DLNA を参照'), findsOneWidget);
-      expect(find.text('すべてスキャン'), findsOneWidget);
-      expect(find.text('未スキャン'), findsOneWidget);
+      Navigator.of(tester.element(find.byKey(const Key('sources_add_sheet')))).pop();
+      await tester.pumpAndSettle();
 
       await tester.pumpWidget(
         _wrapLocale(const DlnaBrowserDialog(), locale: ja, core: core),
@@ -309,6 +315,8 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('一鍵掃描本機影片'), findsOneWidget);
+      await tester.tap(find.byKey(const Key('sources_more_menu_btn')));
+      await tester.pumpAndSettle();
       expect(find.text('開啟連結播放'), findsOneWidget);
       expect(find.text('開啟光碟（藍光 / DVD / ISO）'), findsOneWidget);
       expect(find.text('瀏覽 DLNA'), findsOneWidget);

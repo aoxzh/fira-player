@@ -20,16 +20,20 @@ const String libraryQuickFiltersSettingKey = 'library.quick_filters';
 /// Page size for incremental Library pagination (removes 200-item hard cap).
 const int kLibraryPageSize = 200;
 
-/// Grid vs List presentation mode in LibraryPage.
+/// Grid vs List vs Folder presentation mode in LibraryPage (`GAP-04`).
 enum LibraryViewMode {
   grid('grid'),
-  list('list');
+  list('list'),
+  folder('folder');
 
   const LibraryViewMode(this.settingValue);
   final String settingValue;
 
-  static LibraryViewMode fromSetting(String? raw) =>
-      raw?.trim() == 'list' ? LibraryViewMode.list : LibraryViewMode.grid;
+  static LibraryViewMode fromSetting(String? raw) => switch (raw?.trim()) {
+    'list' => LibraryViewMode.list,
+    'folder' => LibraryViewMode.folder,
+    _ => LibraryViewMode.grid,
+  };
 }
 
 /// Sort fields supported in LibraryPage, paired with Asc/Desc direction.

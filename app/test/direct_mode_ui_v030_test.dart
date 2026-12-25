@@ -670,20 +670,26 @@ void main() {
         expect(find.byKey(const Key('sources_left_pane')), findsOneWidget);
         expect(find.byKey(const Key('sources_right_pane')), findsOneWidget);
 
-        // Direct Mode badge + Browse Direct on BOTH Jellyfin (direct) & Plex (library), but NOT SMB
-        expect(find.text('Direct Mode'), findsOneWidget);
+        // Direct Mode status + Browse Direct on BOTH Jellyfin (direct) & Plex (library), but NOT SMB
+        expect(find.textContaining('Direct'), findsWidgets);
         expect(find.byKey(const Key('source_browse_direct_1')), findsOneWidget);
         expect(find.byKey(const Key('source_browse_direct_2')), findsOneWidget);
         expect(find.byKey(const Key('source_browse_direct_3')), findsNothing);
 
-        // Existing speed test & scan mode keys preserved
+        // Speed test & scan mode live cleanly inside each source's ••• overflow menu
+        await tester.tap(find.byKey(const Key('source_more_menu_1')));
+        await tester.pumpAndSettle();
         expect(find.byKey(const Key('source_speed_test_1')), findsOneWidget);
         expect(find.byKey(const Key('source_scan_mode_1')), findsOneWidget);
+        Navigator.of(tester.element(find.byKey(const Key('source_scan_mode_1')))).pop();
+        await tester.pumpAndSettle();
 
-        // Switching Plex scan mode to 'direct'
+        // Switching Plex scan mode to 'direct' via overflow -> scan mode dialog
+        await tester.tap(find.byKey(const Key('source_more_menu_2')));
+        await tester.pumpAndSettle();
         await tester.tap(find.byKey(const Key('source_scan_mode_2')));
         await tester.pumpAndSettle();
-        await tester.tap(find.text('Direct Mode').last);
+        await tester.tap(find.byKey(const Key('source_scan_mode_opt_2_direct')));
         await tester.pumpAndSettle();
         expect(core.calls, contains('setSourceScanMode:2:direct'));
 

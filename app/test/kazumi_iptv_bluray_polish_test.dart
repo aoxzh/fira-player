@@ -349,6 +349,8 @@ https://live.example.invalid/omega.m3u8
     ) async {
       await tester.pumpWidget(_wrapApp(const SourcesPage()));
       await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('sources_more_menu_btn')));
+      await tester.pumpAndSettle();
       expect(find.byKey(const Key('sources_open_bluray_btn')), findsOneWidget);
     });
 

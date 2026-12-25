@@ -420,7 +420,7 @@ void main() {
         Navigator.of(tester.element(find.byKey(const Key('library_tool_stats')))).pop();
         await tester.pumpAndSettle();
 
-        // Large desktop (1280x900): direct action buttons, no overflow menu
+        // Large desktop (1280x900): unified 2-row header with overflow tools menu (no 8-button wrap)
         tester.view.physicalSize = const Size(1280, 900);
         await tester.pumpWidget(
           _wrapAdaptiveApp(
@@ -432,9 +432,8 @@ void main() {
         await tester.pumpAndSettle();
         expect(
           find.byKey(const Key('library_tools_overflow_btn')),
-          findsNothing,
+          findsOneWidget,
         );
-        expect(find.text('Lists & Collections'), findsOneWidget);
         expect(tester.takeException(), isNull);
       },
     );

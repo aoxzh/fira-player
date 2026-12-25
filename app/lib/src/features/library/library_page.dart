@@ -16,6 +16,7 @@ import 'collections_page.dart';
 import 'downloads_page.dart';
 import 'enrich_review_sheet.dart';
 import 'library_filter_bar.dart';
+import 'library_folder_view.dart';
 import 'library_health_page.dart';
 import 'library_list_and_scrubber.dart';
 import 'library_state.dart';
@@ -70,6 +71,7 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
   String? _selectedGenre;
   LibraryYearRange _yearRange = LibraryYearRange.all;
   bool _enriching = false;
+  bool _rescanningAll = false;
 
   // Incremental pagination state (for pages beyond page 0).
   String _activeQuerySignature = '';
@@ -296,6 +298,47 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
     _scrollController.jumpTo(targetOffset.clamp(0.0, maxExtent));
   }
 
+  Future<void> _rescanAllSources() async {
+    if (_rescanningAll) return;
+    setState(() => _rescanningAll = true);
+    final l10n = AppLocalizations.of(context);
+    var totalAdded = 0;
+    var totalUpdated = 0;
+    var failed = 0;
+    try {
+      final core = ref.read(firaCoreProvider);
+      final sources = await core.listSources();
+      for (final src in sources.where(
+        (s) => s.enabled && s.scanMode != 'direct',
+      )) {
+        if (!mounted) break;
+        try {
+          final (added, updated) = await core.scanSource(src.id);
+          totalAdded += added;
+          totalUpdated += updated;
+        } catch (_) {
+          failed++;
+        }
+      }
+      if (!mounted) return;
+      invalidateAllLibraryProviders(ref);
+      final msg = failed > 0
+          ? l10n.sourcesScanAllWithErrors(totalAdded, totalUpdated, failed)
+          : l10n.sourcesScanAllSummary(totalAdded, totalUpdated);
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+        SnackBar(content: Text(msg)),
+      );
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+          SnackBar(content: Text('$e')),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _rescanningAll = false);
+    }
+  }
+
   void _handleToolAction(String value) {
     final nav = Navigator.of(context);
     void push(Widget page) => nav.push(MaterialPageRoute<void>(builder: (_) => page));
@@ -306,6 +349,7 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
       case 'workbench': push(const MatchWorkbenchPage());
       case 'stats': push(const ViewingStatsPage());
       case 'nsfw_vault': push(const NsfwVaultPage());
+      case 'rescan_all': unawaited(_rescanAllSources());
       case 'scrape': unawaited(_runBatchEnrich());
       case 'pending': showEnrichReviewSheet(context);
     }
@@ -316,16 +360,27 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
     AppLocalizations l10n,
     FiraColors colors,
     int pendingCount, {
-    required bool compactLabel,
     required bool showNsfwVault,
   }) {
     final workbenchLabel = l10n.workbenchTitle;
     final vaultLabel = l10n.nsfwVaultTitle;
+    final locale = Localizations.localeOf(context);
+    final rescanAllLabel = switch (locale.languageCode.toLowerCase()) {
+      'ja' => 'すべてのソースを再スキャン',
+      'zh' =>
+        (locale.scriptCode == 'Hant' ||
+                locale.countryCode == 'TW' ||
+                locale.countryCode == 'HK')
+            ? '重新掃描全部媒體來源'
+            : '重新扫描全部媒体源',
+      _ => 'Re-scan All Sources',
+    };
     final specs = <(String, IconData, String, bool)>[
+      ('rescan_all', Icons.sync_rounded, rescanAllLabel, !_rescanningAll),
       ('collections', Icons.video_collection_outlined, l10n.collectionsTitle, true),
       ('downloads', Icons.download_for_offline_outlined, l10n.offlineTitle, true),
-      ('health', Icons.health_and_safety_outlined, l10n.healthTitle, true),
       ('workbench', Icons.auto_fix_high_outlined, workbenchLabel, true),
+      ('health', Icons.health_and_safety_outlined, l10n.healthTitle, true),
       ('stats', Icons.bar_chart_rounded, l10n.statsTitle, true),
       if (showNsfwVault)
         ('nsfw_vault', Icons.lock_outline_rounded, vaultLabel, true),
@@ -338,6 +393,12 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
       key: const Key('library_tools_overflow_btn'),
       tooltip: l10n.mediaActionMore,
       onSelected: _handleToolAction,
+      icon: (_enriching || _rescanningAll)
+          ? const SizedBox.square(
+              dimension: 16,
+              child: CircularProgressIndicator(strokeWidth: 2),
+            )
+          : Icon(Icons.more_horiz_rounded, color: colors.onSurfaceVariant),
       itemBuilder: (_) => [
         for (final s in specs)
           PopupMenuItem<String>(
@@ -356,57 +417,6 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
             ),
           ),
       ],
-      child: Container(
-        padding: EdgeInsets.symmetric(
-          horizontal: compactLabel ? FiraSpacing.sm + 2 : FiraSpacing.md,
-          vertical: FiraSpacing.xs + 3,
-        ),
-        decoration: BoxDecoration(
-          color: colors.surfaceVariant,
-          borderRadius: BorderRadius.circular(FiraRadius.control),
-          border: Border.all(color: colors.hairlineBorder),
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            if (_enriching)
-              const SizedBox.square(
-                dimension: 14,
-                child: CircularProgressIndicator(strokeWidth: 2),
-              )
-            else
-              Icon(Icons.widgets_outlined, size: 17, color: colors.onSurfaceVariant),
-            if (!compactLabel) ...[
-              const SizedBox(width: FiraSpacing.xs + 2),
-              Text(
-                l10n.mediaActionMore,
-                style: Theme.of(context).textTheme.labelLarge?.copyWith(fontWeight: FontWeight.w600),
-              ),
-            ],
-            if (pendingCount > 0) ...[
-              const SizedBox(width: FiraSpacing.xs),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
-                decoration: BoxDecoration(
-                  color: colors.accent,
-                  borderRadius: BorderRadius.circular(FiraRadius.pill),
-                ),
-                child: Text(
-                  '$pendingCount',
-                  style: TextStyle(
-                    color: colors.onAccent,
-                    fontSize: 10.5,
-                    fontWeight: FontWeight.w700,
-                    fontFeatures: const [FontFeature.tabularFigures()],
-                  ),
-                ),
-              ),
-            ],
-            const SizedBox(width: 2),
-            Icon(Icons.keyboard_arrow_down_rounded, size: 16, color: colors.onSurfaceVariant),
-          ],
-        ),
-      ),
     );
   }
 
@@ -450,15 +460,17 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
           child: LayoutBuilder(
             builder: (context, constraints) {
               final compactHeader = constraints.maxWidth < 600;
-              final collapseSecondaryTools = constraints.maxWidth < 960;
+              final narrowSegmented = constraints.maxWidth < 960;
               final segmented = SegmentedButton<String?>(
                 key: const Key('library_kind_segmented'),
-                showSelectedIcon: !collapseSecondaryTools,
-                style: collapseSecondaryTools
+                showSelectedIcon: !narrowSegmented,
+                style: narrowSegmented
                     ? const ButtonStyle(
                         visualDensity: VisualDensity.compact,
                         tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                        padding: WidgetStatePropertyAll(EdgeInsets.symmetric(horizontal: FiraSpacing.sm)),
+                        padding: WidgetStatePropertyAll(
+                          EdgeInsets.symmetric(horizontal: FiraSpacing.sm),
+                        ),
                       )
                     : null,
                 segments: [
@@ -468,7 +480,16 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
                   ButtonSegment(value: 'anime', label: Text(l10n.libraryAnime)),
                 ],
                 selected: {prefs.kind},
-                onSelectionChanged: (set) => unawaited(prefsNotifier.setKind(set.first)),
+                onSelectionChanged: (set) =>
+                    unawaited(prefsNotifier.setKind(set.first)),
+              );
+
+              final overflowMenu = _buildToolsOverflowMenu(
+                context,
+                l10n,
+                colors,
+                pendingCount,
+                showNsfwVault: nsfwEnabled,
               );
 
               if (compactHeader) {
@@ -478,95 +499,46 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
                     FiraPageHeader(
                       title: l10n.navLibrary,
                       actions: [
-                        _buildToolsOverflowMenu(context, l10n, colors, pendingCount, compactLabel: true, showNsfwVault: nsfwEnabled),
+                        if (pendingCount > 0)
+                          FilledButton.tonal(
+                            onPressed: () => _handleToolAction('pending'),
+                            child: Text('$pendingCount'),
+                          ),
+                        overflowMenu,
                       ],
                     ),
                     const SizedBox(height: FiraSpacing.sm),
-                    SingleChildScrollView(scrollDirection: Axis.horizontal, child: segmented),
+                    SingleChildScrollView(
+                      scrollDirection: Axis.horizontal,
+                      child: segmented,
+                    ),
                   ],
                 );
               }
 
-              if (collapseSecondaryTools) {
-                return Row(
-                  key: const Key('library_medium_single_row_header'),
-                  children: [
-                    Text(
-                      l10n.navLibrary,
-                      style: Theme.of(context).textTheme.headlineMedium?.copyWith(fontWeight: FontWeight.w700, letterSpacing: -0.3),
+              // Unified single-row FiraPageHeader on medium & desktop (>= 600dp):
+              // strict 2-row ceiling (Header + FilterBar), zero 8-button desktop Wrap.
+              return FiraPageHeader(
+                key: const Key('library_medium_single_row_header'),
+                title: l10n.navLibrary,
+                actions: [
+                  ConstrainedBox(
+                    constraints: BoxConstraints(
+                      maxWidth: narrowSegmented ? 360 : 480,
                     ),
-                    const SizedBox(width: FiraSpacing.md),
-                    Expanded(
-                      child: Align(
-                        alignment: Alignment.centerLeft,
-                        child: FittedBox(
-                          fit: BoxFit.scaleDown,
-                          alignment: Alignment.centerLeft,
-                          child: ConstrainedBox(
-                            constraints: const BoxConstraints(maxWidth: 480),
-                            child: segmented,
-                          ),
-                        ),
-                      ),
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      alignment: Alignment.centerRight,
+                      child: segmented,
                     ),
-                    const SizedBox(width: FiraSpacing.sm),
-                    _buildToolsOverflowMenu(context, l10n, colors, pendingCount, compactLabel: constraints.maxWidth < 740, showNsfwVault: nsfwEnabled),
-                  ],
-                );
-              }
-
-              final workbenchLabel = l10n.workbenchTitle;
-              final vaultLabel = l10n.nsfwVaultTitle;
-              final wideTools = <(String, IconData, String)>[
-                ('collections', Icons.video_collection_outlined, l10n.collectionsTitle),
-                ('downloads', Icons.download_for_offline_outlined, l10n.offlineTitle),
-                ('health', Icons.health_and_safety_outlined, l10n.healthTitle),
-                ('workbench', Icons.auto_fix_high_outlined, workbenchLabel),
-                ('stats', Icons.bar_chart_rounded, l10n.statsTitle),
-              ];
-
-              return Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  FiraPageHeader(title: l10n.navLibrary, actions: [segmented]),
-                  const SizedBox(height: FiraSpacing.xs),
-                  Wrap(
-                    spacing: FiraSpacing.xs,
-                    runSpacing: FiraSpacing.xs,
-                    crossAxisAlignment: WrapCrossAlignment.center,
-                    children: [
-                      for (final t in wideTools)
-                        TextButton.icon(
-                          key: Key('library_wide_tool_${t.$1}'),
-                          onPressed: () => _handleToolAction(t.$1),
-                          icon: Icon(t.$2, size: 17),
-                          label: Text(t.$3),
-                        ),
-                      if (nsfwEnabled)
-                        TextButton.icon(
-                          key: const Key('library_tool_nsfw_vault'),
-                          onPressed: () => _handleToolAction('nsfw_vault'),
-                          icon: const Icon(Icons.lock_outline_rounded, size: 17),
-                          label: Text(vaultLabel),
-                        ),
-                      TextButton.icon(
-                        onPressed: _enriching ? null : _runBatchEnrich,
-                        icon: _enriching
-                            ? const SizedBox.square(
-                                dimension: 14,
-                                child: CircularProgressIndicator(strokeWidth: 2),
-                              )
-                            : const Icon(Icons.auto_awesome_rounded, size: 17),
-                        label: Text(l10n.libraryScrapeMetadata),
-                      ),
-                      if (pendingCount > 0)
-                        FilledButton.tonalIcon(
-                          onPressed: () => _handleToolAction('pending'),
-                          icon: const Icon(Icons.fact_check_outlined, size: 17),
-                          label: Text(l10n.libraryPendingCount(pendingCount)),
-                        ),
-                    ],
                   ),
+                  if (pendingCount > 0)
+                    FilledButton.tonalIcon(
+                      onPressed: () => _handleToolAction('pending'),
+                      icon: const Icon(Icons.fact_check_outlined, size: 17),
+                      label: Text(l10n.libraryPendingCount(pendingCount)),
+                    ),
+                  overflowMenu,
                 ],
               );
             },
@@ -595,13 +567,8 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
             onSelectSortField: (s) => unawaited(prefsNotifier.setSortField(s)),
             onToggleSortDirection: () =>
                 unawaited(prefsNotifier.toggleSortDirection()),
-            onToggleViewMode: () => unawaited(
-              prefsNotifier.setViewMode(
-                prefs.viewMode == LibraryViewMode.grid
-                    ? LibraryViewMode.list
-                    : LibraryViewMode.grid,
-              ),
-            ),
+            onSelectViewMode: (mode) =>
+                unawaited(prefsNotifier.setViewMode(mode)),
             onSelectDensity: (next) =>
                 ref.read(libraryGridDensityProvider.notifier).set(next),
           ),
@@ -627,7 +594,29 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
                   !_exhausted && page0.length >= kLibraryPageSize;
 
               Widget content;
-              if (items.isEmpty) {
+              if (prefs.viewMode == LibraryViewMode.folder) {
+                content = LibraryFolderView(
+                  key: ValueKey('lib_folder_${filterTransitionKey}_${items.length}'),
+                  items: items,
+                  gutter: gutter,
+                  bottomClearance: bottomClearance,
+                  density: density,
+                  adaptiveMaxExtent: adaptiveMaxExtent,
+                  onOpenItem: _openDetail,
+                  onSecondaryTapItem: (item, pos) =>
+                      handleMediaCardSecondaryTap(
+                        context: context,
+                        ref: ref,
+                        item: item,
+                        globalPosition: pos,
+                      ),
+                  onLongPressItem: (item) => handleMediaCardLongPress(
+                    context: context,
+                    ref: ref,
+                    item: item,
+                  ),
+                );
+              } else if (items.isEmpty) {
                 if (hasFilters) {
                   content = FiraEmptyState(
                     key: ValueKey('lib_empty_filtered_$filterTransitionKey'),

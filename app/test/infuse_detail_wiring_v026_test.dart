@@ -507,7 +507,9 @@ void main() {
         await tester.pumpAndSettle();
         expect(find.text('Sub: Off'), findsOneWidget);
 
-        // Start Over forwards audio=1, sub=-1, startFromBeginning=true, resumePositionMs=0
+        // Start Over (in ••• overflow menu) forwards audio=1, sub=-1, startFromBeginning=true, resumePositionMs=0
+        await tester.tap(find.byKey(const Key('detail_more_actions_btn')));
+        await tester.pumpAndSettle();
         await tester.tap(find.byKey(const Key('detail_start_over_btn')));
         await tester.pumpAndSettle();
         expect(launched, hasLength(2));

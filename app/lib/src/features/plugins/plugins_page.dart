@@ -12,7 +12,6 @@ import '../../layout/adaptive_layout.dart';
 import '../../theme/theme.dart';
 import '../../widgets/fira_mascot.dart';
 import '../anime/kazumi_rules_sheet.dart';
-import '../settings/settings_card_primitives.dart';
 import 'official_plugins_hub_card.dart';
 
 class PluginsPage extends ConsumerStatefulWidget {
@@ -156,162 +155,180 @@ class _PluginsPageState extends ConsumerState<PluginsPage> {
     final gutter = adaptive.horizontalGutter;
     final pluginsAsync = ref.watch(channelPluginsProvider(_channel));
 
-    final isCompactBar = MediaQuery.sizeOf(context).width < 840;
+    final isCompactBar = MediaQuery.sizeOf(context).width < 600;
+    final canPop = Navigator.of(context).canPop();
     final disableAnim = MediaQuery.disableAnimationsOf(context);
     final bottomPad = MediaQuery.paddingOf(context).bottom + FiraSpacing.xxl;
 
-    return Scaffold(
-      appBar: AppBar(
-        title: Text(l10n.pluginsTitle),
-        bottom: _busy
-            ? const PreferredSize(
-                preferredSize: Size.fromHeight(2),
-                child: LinearProgressIndicator(minHeight: 2),
-              )
-            : null,
-        actions: isCompactBar
-            ? [
-                IconButton(
-                  key: const Key('plugins_compact_import_btn'),
-                  tooltip: l10n.pluginsImportRule,
-                  onPressed: _busy ? null : _importRule,
-                  icon: const Icon(Icons.code_rounded),
-                ),
-                PopupMenuButton<String>(
-                  key: const Key('plugins_compact_actions_menu'),
-                  enabled: !_busy,
-                  onSelected: (action) {
-                    if (action == 'kazumi') {
-                      showKazumiRulesSheet(context);
-                    } else if (action == 'folder') {
-                      _installFromFolder();
-                    }
-                  },
-                  itemBuilder: (_) => [
-                    PopupMenuItem(
-                      value: 'kazumi',
-                      child: Row(
-                        children: [
-                          const Icon(Icons.live_tv_rounded, size: 18),
-                          const SizedBox(width: FiraSpacing.sm),
-                          Text(l10n.animeManageRules),
-                        ],
-                      ),
-                    ),
-                    PopupMenuItem(
-                      value: 'folder',
-                      child: Row(
-                        children: [
-                          const Icon(Icons.folder_open_rounded, size: 18),
-                          const SizedBox(width: FiraSpacing.sm),
-                          Text(l10n.pluginsInstallFolder),
-                        ],
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(width: FiraSpacing.xs),
-              ]
-            : [
-                TextButton.icon(
-                  onPressed: _busy ? null : () => showKazumiRulesSheet(context),
-                  icon: const Icon(Icons.live_tv_rounded, size: 18),
-                  label: Text(l10n.animeManageRules),
-                ),
-                TextButton.icon(
-                  onPressed: _busy ? null : _importRule,
-                  icon: const Icon(Icons.code_rounded, size: 18),
-                  label: Text(l10n.pluginsImportRule),
-                ),
-                TextButton.icon(
-                  onPressed: _busy ? null : _installFromFolder,
-                  icon: const Icon(Icons.folder_open_rounded, size: 18),
-                  label: Text(l10n.pluginsInstallFolder),
-                ),
-                const SizedBox(width: FiraSpacing.md),
-              ],
-      ),
-      body: SingleChildScrollView(
-        padding: EdgeInsets.fromLTRB(
-          gutter,
-          FiraSpacing.md,
-          gutter,
-          bottomPad,
-        ),
-        child: Center(
-          child: ConstrainedBox(
-            key: const Key('plugins_page_content_constraint'),
-            constraints: const BoxConstraints(maxWidth: 920),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-          OfficialPluginsHubCard(channel: _channel, busy: _busy),
-          const SizedBox(height: FiraSpacing.lg),
-          FiraSectionHeader(
-            title: l10n.pluginsCommunityHeader,
+    final overflowMenu = PopupMenuButton<String>(
+      key: const Key('plugins_compact_actions_menu'),
+      tooltip: l10n.mediaActionMore,
+      enabled: !_busy,
+      icon: Icon(Icons.more_horiz_rounded, color: colors.onSurfaceVariant),
+      onSelected: (action) {
+        if (action == 'kazumi') {
+          showKazumiRulesSheet(context);
+        } else if (action == 'folder') {
+          _installFromFolder();
+        } else if (action == 'pd_example') {
+          _installPublicDomainExample();
+        }
+      },
+      itemBuilder: (_) => [
+        PopupMenuItem(
+          value: 'folder',
+          child: Row(
+            children: [
+              const Icon(Icons.folder_open_rounded, size: 18),
+              const SizedBox(width: FiraSpacing.sm),
+              Text(l10n.pluginsInstallFolder),
+            ],
           ),
-          const SizedBox(height: FiraSpacing.sm),
-          SettingsCardSurface(
-            padding: const EdgeInsets.all(FiraSpacing.md),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
+        ),
+        PopupMenuItem(
+          value: 'kazumi',
+          child: Row(
+            children: [
+              const Icon(Icons.live_tv_rounded, size: 18),
+              const SizedBox(width: FiraSpacing.sm),
+              Text(l10n.animeManageRules),
+            ],
+          ),
+        ),
+        if (_channel == 'open_source')
+          PopupMenuItem(
+            value: 'pd_example',
+            child: Row(
               children: [
-                Text(
-                  l10n.pluginsNote,
-                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                    color: colors.onSurfaceVariant,
-                    height: 1.4,
-                  ),
-                ),
-                const SizedBox(height: FiraSpacing.sm),
-                Wrap(
-                  spacing: FiraSpacing.md,
-                  runSpacing: FiraSpacing.sm,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  children: [
-                    SegmentedButton<String>(
-                      key: const Key('plugins_channel_selector'),
-                      segments: [
-                        ButtonSegment(
-                          value: 'open_source',
-                          label: Text(l10n.pluginsChannelOpenSource),
-                        ),
-                        ButtonSegment(
-                          value: 'app_store',
-                          label: Text(l10n.pluginsChannelAppStore),
-                        ),
-                      ],
-                      selected: {_channel},
-                      onSelectionChanged: (set) =>
-                          setState(() => _channel = set.first),
-                    ),
-                    if (_channel == 'open_source')
-                      FilledButton.tonalIcon(
-                        key: const Key('plugins_install_pd_example_btn'),
-                        onPressed: _busy ? null : _installPublicDomainExample,
-                        icon: const Icon(Icons.public_rounded, size: 18),
-                        label: Text(l10n.pluginsInstallPdExampleBtn),
-                      ),
-                  ],
-                ),
-                AnimatedSize(
-                  duration: disableAnim ? Duration.zero : FiraDurations.fast,
-                  curve: Curves.easeOutCubic,
-                  child: _channel == 'app_store'
-                      ? Padding(
-                          padding: const EdgeInsets.only(top: FiraSpacing.sm),
-                          child: Text(
-                            l10n.pluginsAppStorePolicyNote,
-                            style: Theme.of(context).textTheme.bodySmall
-                                ?.copyWith(color: colors.onSurfaceVariant),
-                          ),
-                        )
-                      : const SizedBox.shrink(),
-                ),
+                const Icon(Icons.public_rounded, size: 18),
+                const SizedBox(width: FiraSpacing.sm),
+                Text(l10n.pluginsInstallPdExampleBtn),
               ],
             ),
           ),
-          const SizedBox(height: FiraSpacing.md),
+      ],
+    );
+
+    return Scaffold(
+      body: SafeArea(
+        bottom: false,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Padding(
+              padding: EdgeInsets.fromLTRB(
+                gutter,
+                FiraSpacing.lg,
+                gutter,
+                FiraSpacing.sm,
+              ),
+              child: Center(
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 920),
+                  child: FiraPageHeader(
+                    leading: canPop
+                        ? IconButton(
+                            key: const Key('plugins_back_btn'),
+                            tooltip: l10n.playerBack,
+                            onPressed: () => Navigator.of(context).maybePop(),
+                            icon: const Icon(Icons.arrow_back_rounded),
+                          )
+                        : null,
+                    title: l10n.pluginsTitle,
+                    actions: [
+                      if (isCompactBar)
+                        IconButton(
+                          key: const Key('plugins_compact_import_btn'),
+                          tooltip: l10n.pluginsImportRule,
+                          onPressed: _busy ? null : _importRule,
+                          icon: const Icon(Icons.code_rounded),
+                        )
+                      else
+                        FilledButton.icon(
+                          key: const Key('plugins_compact_import_btn'),
+                          onPressed: _busy ? null : _importRule,
+                          icon: const Icon(Icons.code_rounded, size: 17),
+                          label: Text(l10n.pluginsImportRule),
+                        ),
+                      overflowMenu,
+                    ],
+                  ),
+                ),
+              ),
+            ),
+            if (_busy) const LinearProgressIndicator(minHeight: 2),
+            Expanded(
+              child: SingleChildScrollView(
+                padding: EdgeInsets.fromLTRB(
+                  gutter,
+                  FiraSpacing.md,
+                  gutter,
+                  bottomPad,
+                ),
+                child: Center(
+                  child: ConstrainedBox(
+                    key: const Key('plugins_page_content_constraint'),
+                    constraints: const BoxConstraints(maxWidth: 920),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        OfficialPluginsHubCard(channel: _channel, busy: _busy),
+                        const SizedBox(height: FiraSpacing.lg),
+                        FiraSectionHeader(
+                          title: l10n.pluginsCommunityHeader,
+                        ),
+                        const SizedBox(height: FiraSpacing.sm),
+                        Wrap(
+                          spacing: FiraSpacing.md,
+                          runSpacing: FiraSpacing.sm,
+                          alignment: WrapAlignment.spaceBetween,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          children: [
+                            SegmentedButton<String>(
+                              key: const Key('plugins_channel_selector'),
+                              segments: [
+                                ButtonSegment(
+                                  value: 'open_source',
+                                  label: Text(l10n.pluginsChannelOpenSource),
+                                ),
+                                ButtonSegment(
+                                  value: 'app_store',
+                                  label: Text(l10n.pluginsChannelAppStore),
+                                ),
+                              ],
+                              selected: {_channel},
+                              onSelectionChanged: (set) =>
+                                  setState(() => _channel = set.first),
+                            ),
+                            if (_channel == 'open_source')
+                              OutlinedButton.icon(
+                                key: const Key('plugins_install_pd_example_btn'),
+                                onPressed: _busy
+                                    ? null
+                                    : _installPublicDomainExample,
+                                icon: const Icon(Icons.public_rounded, size: 17),
+                                label: Text(l10n.pluginsInstallPdExampleBtn),
+                              ),
+                          ],
+                        ),
+                        const SizedBox(height: FiraSpacing.sm),
+                        Text(
+                          _channel == 'app_store'
+                              ? l10n.pluginsAppStorePolicyNote
+                              : l10n.pluginsNote,
+                          style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                            color: colors.onSurfaceVariant,
+                            height: 1.4,
+                          ),
+                        ),
+                        const SizedBox(height: FiraSpacing.md),
+                        AnimatedSize(
+                          duration: disableAnim
+                              ? Duration.zero
+                              : FiraDurations.fast,
+                          curve: Curves.easeOutCubic,
+                          child: const SizedBox.shrink(),
+                        ),
           pluginsAsync.when(
             loading: () => const Padding(
               padding: EdgeInsets.symmetric(vertical: FiraSpacing.xl),
@@ -370,9 +387,13 @@ class _PluginsPageState extends ConsumerState<PluginsPage> {
               );
             },
           ),
-              ],
+                      ],
+                    ),
+                  ),
+                ),
+              ),
             ),
-          ),
+          ],
         ),
       ),
     );

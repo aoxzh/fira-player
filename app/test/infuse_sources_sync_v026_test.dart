@@ -665,9 +665,17 @@ void main() {
         );
         await tester.pumpAndSettle();
 
-        expect(find.byKey(const Key('source_speed_test_10')), findsOneWidget);
+        // Verify local source overflow omits Speed Test
+        await tester.tap(find.byKey(const Key('source_more_menu_11')));
+        await tester.pumpAndSettle();
         expect(find.byKey(const Key('source_speed_test_11')), findsNothing);
+        Navigator.of(tester.element(find.byKey(const Key('source_delete_11')))).pop();
+        await tester.pumpAndSettle();
 
+        // Network source overflow exposes Speed Test
+        await tester.tap(find.byKey(const Key('source_more_menu_10')));
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('source_speed_test_10')), findsOneWidget);
         await tester.tap(find.byKey(const Key('source_speed_test_10')));
         await tester.pumpAndSettle();
 
@@ -810,16 +818,18 @@ void main() {
         );
         await tester.pumpAndSettle();
 
-        expect(find.byKey(const Key('source_scan_mode_21')), findsOneWidget);
-        expect(find.text('Scan All'), findsOneWidget);
+        expect(find.textContaining('Scan All'), findsWidgets);
 
+        await tester.tap(find.byKey(const Key('source_more_menu_21')));
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('source_scan_mode_21')), findsOneWidget);
         await tester.tap(find.byKey(const Key('source_scan_mode_21')));
         await tester.pumpAndSettle();
         await tester.tap(find.text('Browse Only'));
         await tester.pumpAndSettle();
 
         expect(core.calls, contains('setSourceScanMode:21:on_demand'));
-        expect(find.text('Browse Only'), findsOneWidget);
+        expect(find.textContaining('Browse Only'), findsWidgets);
 
         // NetworkSourceDialog exposes scan mode dropdown & saves mode
         bool? scanImmediately;

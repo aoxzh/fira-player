@@ -186,7 +186,9 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      // Tap delete on Living Room NAS (id=1)
+      // Open overflow menu and tap Delete on Living Room NAS (id=1)
+      await tester.tap(find.byKey(const Key('source_more_menu_1')));
+      await tester.pumpAndSettle();
       await tester.tap(find.byKey(const Key('source_delete_1')));
       await tester.pumpAndSettle();
 
@@ -201,9 +203,8 @@ void main() {
       await tester.pump();
 
       expect(find.byKey(const Key('source_deleting_indicator_1')), findsOneWidget);
-      // Tapping delete again while deleting must be ignored (disabled)
-      await tester.tap(find.byKey(const Key('source_delete_1')), warnIfMissed: false);
-      await tester.pump();
+      // Overflow menu is replaced by progress indicator so double-delete is impossible
+      expect(find.byKey(const Key('source_more_menu_1')), findsNothing);
       expect(core.deletedSourceIds, [1]);
 
       // Complete deletion
@@ -279,6 +280,8 @@ void main() {
       );
       await tester.pumpAndSettle();
 
+      await tester.tap(find.byKey(const Key('source_more_menu_7')));
+      await tester.pumpAndSettle();
       await tester.tap(find.byKey(const Key('source_delete_7')));
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const Key('sources_delete_confirm_btn')));
@@ -287,7 +290,7 @@ void main() {
       expect(find.textContaining('SQLite database busy'), findsOneWidget);
       expect(find.text('Faulty NAS'), findsOneWidget);
       expect(find.byKey(const Key('source_deleting_indicator_7')), findsNothing);
-      expect(find.byKey(const Key('source_delete_7')), findsOneWidget);
+      expect(find.byKey(const Key('source_more_menu_7')), findsOneWidget);
     },
   );
 }
