@@ -49,8 +49,8 @@ class _FakeAndroidInstaller extends AndroidApkInstaller {
 
 void main() {
   group('SemVer & GitHub Releases Parsing', () {
-    test('compareSemVer handles v0.2.4 stable & pre-release ordering accurately', () {
-      expect(kFiraAppVersion, '0.2.4');
+    test('compareSemVer handles v0.2.5 stable & pre-release ordering accurately', () {
+      expect(kFiraAppVersion, '0.2.5');
       expect(
         kFiraReleasesApiUrl,
         'https://api.github.com/repos/aoxzh/fira-player/releases?per_page=10',
