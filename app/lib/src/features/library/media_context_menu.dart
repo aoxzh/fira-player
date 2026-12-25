@@ -57,7 +57,6 @@ enum MediaQuickAction {
 List<_QuickActionSpec> _buildQuickActionSpecs(
   BuildContext context, {
   required FiraMediaItem item,
-  required bool isZh,
   required bool showAddToCollection,
   required bool showFixMatch,
   required bool showEditMetadata,
@@ -77,8 +76,8 @@ List<_QuickActionSpec> _buildQuickActionSpecs(
           ? Icons.favorite_rounded
           : Icons.favorite_border_rounded,
       label: item.isFavorite
-          ? (isZh ? '取消收藏' : 'Remove from Favorites')
-          : (isZh ? '加入收藏' : 'Add to Favorites'),
+          ? l10n.mediaActionRemoveFromFavorites
+          : l10n.mediaActionAddToFavorites,
     ),
     _QuickActionSpec(
       action: MediaQuickAction.toggleWatched,
@@ -86,8 +85,8 @@ List<_QuickActionSpec> _buildQuickActionSpecs(
           ? Icons.visibility_off_outlined
           : Icons.check_circle_outline_rounded,
       label: item.isWatched
-          ? (isZh ? '标记为未看' : 'Mark Unwatched')
-          : (isZh ? '标记为已看' : 'Mark Watched'),
+          ? l10n.mediaActionMarkUnwatched
+          : l10n.mediaActionMarkWatched,
     ),
     if (showAddToCollection && item.id > 0)
       _QuickActionSpec(
@@ -99,19 +98,19 @@ List<_QuickActionSpec> _buildQuickActionSpecs(
       _QuickActionSpec(
         action: MediaQuickAction.fixMatch,
         icon: Icons.auto_fix_high_rounded,
-        label: isZh ? '手动匹配' : 'Fix Match',
+        label: l10n.mediaActionFixMatch,
       ),
     if (showEditMetadata && item.id > 0)
       _QuickActionSpec(
         action: MediaQuickAction.editMetadata,
         icon: Icons.edit_note_rounded,
-        label: isZh ? '编辑元数据' : 'Edit Metadata',
+        label: l10n.mediaActionEditMetadata,
       ),
     if (showMediaInfo)
       _QuickActionSpec(
         action: MediaQuickAction.mediaInfo,
         icon: Icons.info_outline_rounded,
-        label: isZh ? '媒体规格' : 'Media Info',
+        label: l10n.mediaActionMediaInfo,
       ),
   ];
 }
@@ -138,14 +137,12 @@ Future<MediaQuickAction?> showMediaContextMenuAt(
   bool showEditMetadata = true,
   bool showMediaInfo = true,
 }) {
-  final isZh = Localizations.localeOf(context).languageCode.startsWith('zh');
   final overlay =
       Overlay.of(context).context.findRenderObject() as RenderBox?;
   final overlaySize = overlay?.size ?? MediaQuery.sizeOf(context);
   final specs = _buildQuickActionSpecs(
     context,
     item: item,
-    isZh: isZh,
     showAddToCollection: showAddToCollection,
     showFixMatch: showFixMatch,
     showEditMetadata: showEditMetadata,
@@ -190,12 +187,10 @@ Future<MediaQuickAction?> showMediaQuickActionsSheet(
   bool showEditMetadata = true,
   bool showMediaInfo = true,
 }) {
-  final isZh = Localizations.localeOf(context).languageCode.startsWith('zh');
   final colors = context.firaColors;
   final specs = _buildQuickActionSpecs(
     context,
     item: item,
-    isZh: isZh,
     showAddToCollection: showAddToCollection,
     showFixMatch: showFixMatch,
     showEditMetadata: showEditMetadata,
@@ -262,7 +257,7 @@ Future<void> executeMediaQuickAction({
   Future<void> Function()? onToggleWatched,
   VoidCallback? onShowMediaInfo,
 }) async {
-  final isZh = Localizations.localeOf(context).languageCode.startsWith('zh');
+  final l10n = AppLocalizations.of(context);
   final core = ref.read(firaCoreProvider);
   final messenger = ScaffoldMessenger.maybeOf(context);
 
@@ -277,11 +272,7 @@ Future<void> executeMediaQuickAction({
         if (!context.mounted) return;
         if (target == null) {
           messenger?.showSnackBar(
-            SnackBar(
-              content: Text(
-                isZh ? '当前媒体暂无可用播放源' : 'Playback source unavailable',
-              ),
-            ),
+            SnackBar(content: Text(l10n.mediaPlaybackUnavailable)),
           );
           return;
         }
@@ -315,8 +306,8 @@ Future<void> executeMediaQuickAction({
             SnackBar(
               content: Text(
                 next
-                    ? (isZh ? '已加入收藏' : 'Added to Favorites')
-                    : (isZh ? '已取消收藏' : 'Removed from Favorites'),
+                    ? l10n.mediaSnackAddedFavorites
+                    : l10n.mediaSnackRemovedFavorites,
               ),
             ),
           );
@@ -342,8 +333,8 @@ Future<void> executeMediaQuickAction({
             SnackBar(
               content: Text(
                 next
-                    ? (isZh ? '已标记为已看' : 'Marked as watched')
-                    : (isZh ? '已标记为未看' : 'Marked as unwatched'),
+                    ? l10n.mediaSnackMarkedWatched
+                    : l10n.mediaSnackMarkedUnwatched,
               ),
             ),
           );
@@ -367,9 +358,11 @@ Future<void> executeMediaQuickAction({
           messenger?.showSnackBar(
             SnackBar(
               content: Text(
-                isZh
-                    ? '已绑定匹配：${result.title} (${result.provider.toUpperCase()} ${result.providerId})'
-                    : 'Matched: ${result.title} (${result.provider.toUpperCase()} ${result.providerId})',
+                l10n.mediaSnackMatched(
+                  result.title,
+                  result.provider.toUpperCase(),
+                  result.providerId,
+                ),
               ),
             ),
           );
@@ -382,9 +375,7 @@ Future<void> executeMediaQuickAction({
           ref.read(libraryRefreshTickProvider.notifier).bump();
           ref.invalidate(mediaDetailProvider(item.id));
           messenger?.showSnackBar(
-            SnackBar(
-              content: Text(isZh ? '已保存元数据更改' : 'Metadata changes saved'),
-            ),
+            SnackBar(content: Text(l10n.mediaSnackMetadataSaved)),
           );
         }
       }

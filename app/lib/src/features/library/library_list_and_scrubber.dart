@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../bridge/fira_core_service.dart';
+import '../../l10n/generated/app_localizations.dart';
 import '../../theme/theme.dart';
 import '../../widgets/tech_badge.dart';
 import 'library_state.dart';
@@ -94,14 +95,12 @@ class LibraryListTile extends StatefulWidget {
   const LibraryListTile({
     super.key,
     required this.item,
-    required this.isZh,
     required this.onTap,
     this.onSecondaryTapUp,
     this.onLongPress,
   });
 
   final FiraMediaItem item;
-  final bool isZh;
   final VoidCallback onTap;
   final ValueChanged<Offset>? onSecondaryTapUp;
   final VoidCallback? onLongPress;
@@ -259,7 +258,7 @@ class _LibraryListTileState extends State<LibraryListTile> {
                                   Text(
                                     formatMediaRuntime(
                                       item.durationMs,
-                                      zh: widget.isZh,
+                                      l10n: AppLocalizations.of(context),
                                     ),
                                     style: textTheme.bodySmall?.copyWith(
                                       color: colors.onSurfaceVariant,
@@ -533,17 +532,16 @@ class LibraryDensitySwitcher extends StatelessWidget {
     super.key,
     required this.density,
     required this.compact,
-    required this.isZh,
     required this.onChanged,
   });
 
   final LibraryGridDensity density;
   final bool compact;
-  final bool isZh;
   final ValueChanged<LibraryGridDensity> onChanged;
 
   @override
   Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context);
     final colors = context.firaColors;
     final textTheme = Theme.of(context).textTheme;
     return DecoratedBox(
@@ -560,7 +558,7 @@ class LibraryDensitySwitcher extends StatelessWidget {
           children: [
             for (final preset in LibraryGridDensity.values)
               Tooltip(
-                message: preset.label(isZh),
+                message: preset.localizedLabel(l10n),
                 child: Material(
                   color: preset == density
                       ? colors.accentSoft
@@ -590,7 +588,7 @@ class LibraryDensitySwitcher extends StatelessWidget {
                           if (!compact) ...[
                             const SizedBox(width: FiraSpacing.xs),
                             Text(
-                              preset.label(isZh),
+                              preset.localizedLabel(l10n),
                               style: textTheme.labelSmall?.copyWith(
                                 fontWeight: preset == density
                                     ? FontWeight.w700

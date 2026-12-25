@@ -1073,5 +1073,684 @@
   "sourcesActionBrowsePlay": "Browse & Play",
   "sourcesActionEdit": "Edit Source",
   "sourcesActionDelete": "Delete Source",
-  "localScanPermissionRequired": "Storage video permission is required to auto-scan local folders"
+  "localScanPermissionRequired": "Storage video permission is required to auto-scan local folders",
+  "homeOpenUrlShort": "Open URL",
+  "homeOpenDiscShort": "Open Disc",
+  "homeCustomize": "Customize Home",
+  "homeCustomizeTitle": "Customize Home",
+  "homeCustomizeSubtitle": "Drag to reorder, toggle visibility, or pin collections",
+  "homeCustomizeReset": "Reset",
+  "homeShelfHeroBanner": "Hero Banner",
+  "homeShelfNextUp": "Next Up",
+  "homeNextUpBadge": "NEXT UP",
+  "homeShelfFavorites": "Favorites",
+  "homeShelfUnwatched": "Unwatched",
+  "homeShelfTopRated": "Top Rated",
+  "homeShelfPinnedCollection": "Pinned Collection",
+  "homeShelfUnpin": "Unpin",
+  "homePinCollectionsHeading": "Pin Collections to Home",
+  "mediaMetadataUpdated": "Metadata & artwork updated",
+  "mediaMatchesFoundReview": "Matches found — check pending review queue",
+  "mediaAddedToPendingReview": "Added to pending review queue",
+  "mediaNoMatchingMetadata": "No matching metadata found",
+  "mediaPlaybackUnavailable": "Playback source unavailable",
+  "mediaPlaybackOpenFailed": "Failed to open playback: {error}",
+  "@mediaPlaybackOpenFailed": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "libraryAnime": "Anime",
+  "libraryScrapeMetadata": "Scrape Metadata",
+  "libraryPendingCount": "Pending ({count})",
+  "@libraryPendingCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "libraryEnrichBatchSummary": "Enriched: {applied} applied, {pending} pending, {unmatched} unmatched",
+  "@libraryEnrichBatchSummary": {
+    "placeholders": {
+      "applied": {
+        "type": "int"
+      },
+      "pending": {
+        "type": "int"
+      },
+      "unmatched": {
+        "type": "int"
+      }
+    }
+  },
+  "libraryHideWatched": "Hide Watched",
+  "libraryFavoritesOnly": "Favorites",
+  "libraryAllGenres": "All Genres",
+  "libraryGenre": "Genre",
+  "libraryYear": "Year",
+  "libraryAllYears": "All Years",
+  "libraryYearClassic": "Classic (≤1999)",
+  "librarySortRecentMenu": "Recently Added",
+  "librarySortRatingMenu": "Highest Rated",
+  "librarySortYearMenu": "Year",
+  "librarySortTitleMenu": "Title",
+  "librarySortRecent": "Recent",
+  "librarySortRating": "Rating",
+  "librarySortTitle": "Title",
+  "librarySortAscTooltip": "Ascending (tap for Descending)",
+  "librarySortDescTooltip": "Descending (tap for Ascending)",
+  "librarySwitchToListTooltip": "Switch to List View",
+  "librarySwitchToGridTooltip": "Switch to Grid View",
+  "libraryViewList": "List",
+  "libraryViewGrid": "Grid",
+  "libraryDensityCompact": "Compact",
+  "libraryDensityStandard": "Standard",
+  "libraryDensityLarge": "Large",
+  "libraryNoFilteredTitle": "No titles match active filters",
+  "libraryNoFilteredBody": "Try clearing one or more genre, year, resolution, HDR, or watched filters.",
+  "libraryClearFilters": "Clear Filters",
+  "libraryLoadMore": "Load More",
+  "mediaActionAddToFavorites": "Add to Favorites",
+  "mediaActionRemoveFromFavorites": "Remove from Favorites",
+  "mediaActionFavorite": "Favorite",
+  "mediaActionFavorited": "Favorited",
+  "mediaActionUnfavorite": "Unfavorite",
+  "mediaActionMarkWatched": "Mark Watched",
+  "mediaActionMarkUnwatched": "Mark Unwatched",
+  "mediaActionFixMatch": "Fix Match",
+  "mediaActionEditMetadata": "Edit Metadata",
+  "mediaActionMediaInfo": "Media Info",
+  "mediaActionRefreshMetadata": "Refresh Metadata",
+  "mediaActionWriteNfo": "Write NFO",
+  "mediaActionStartOver": "Start Over",
+  "mediaActionMore": "More Actions",
+  "mediaActionDownloadSeason": "Download Entire Season",
+  "mediaSnackAddedFavorites": "Added to Favorites",
+  "mediaSnackRemovedFavorites": "Removed from Favorites",
+  "mediaSnackMarkedWatched": "Marked as watched",
+  "mediaSnackMarkedUnwatched": "Marked as unwatched",
+  "mediaSnackMatched": "Matched: {title} ({provider} {id})",
+  "@mediaSnackMatched": {
+    "placeholders": {
+      "title": {
+        "type": "String"
+      },
+      "provider": {
+        "type": "String"
+      },
+      "id": {
+        "type": "String"
+      }
+    }
+  },
+  "mediaSnackMetadataSaved": "Metadata changes saved",
+  "mediaDetailEpisodesCount": "{count} Episodes",
+  "@mediaDetailEpisodesCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "mediaDetailVersionChip": "Version: {label}",
+  "@mediaDetailVersionChip": {
+    "placeholders": {
+      "label": {
+        "type": "String"
+      }
+    }
+  },
+  "mediaDetailAudioChip": "Audio: {label}",
+  "@mediaDetailAudioChip": {
+    "placeholders": {
+      "label": {
+        "type": "String"
+      }
+    }
+  },
+  "mediaDetailSubChip": "Sub: {label}",
+  "@mediaDetailSubChip": {
+    "placeholders": {
+      "label": {
+        "type": "String"
+      }
+    }
+  },
+  "mediaRuntimeLessThanMin": "< 1m",
+  "mediaRuntimeHoursMins": "{hours}h {mins}m",
+  "@mediaRuntimeHoursMins": {
+    "placeholders": {
+      "hours": {
+        "type": "int"
+      },
+      "mins": {
+        "type": "int"
+      }
+    }
+  },
+  "mediaRuntimeHours": "{hours}h",
+  "@mediaRuntimeHours": {
+    "placeholders": {
+      "hours": {
+        "type": "int"
+      }
+    }
+  },
+  "mediaRuntimeMins": "{mins}m",
+  "@mediaRuntimeMins": {
+    "placeholders": {
+      "mins": {
+        "type": "int"
+      }
+    }
+  },
+  "mediaDetailSelectVersion": "Select Version",
+  "mediaDetailOfflinePreviewUnavailable": "Playback source unavailable in offline preview",
+  "mediaDetailResolveFailed": "Failed to resolve playback: {error}",
+  "@mediaDetailResolveFailed": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "mediaDetailMarkedSeasonWatched": "Marked {count} episodes as watched",
+  "@mediaDetailMarkedSeasonWatched": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "mediaDetailMarkedSeasonUnwatched": "Marked {count} episodes as unwatched",
+  "@mediaDetailMarkedSeasonUnwatched": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "mediaDetailNfoExists": "NFO already exists: {path}",
+  "@mediaDetailNfoExists": {
+    "placeholders": {
+      "path": {
+        "type": "String"
+      }
+    }
+  },
+  "mediaDetailNfoOverwrite": "Overwrite",
+  "mediaDetailNfoWritten": "NFO written: {path}",
+  "@mediaDetailNfoWritten": {
+    "placeholders": {
+      "path": {
+        "type": "String"
+      }
+    }
+  },
+  "mediaDetailNfoFailed": "Failed to write NFO: {error}",
+  "@mediaDetailNfoFailed": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "mediaDetailSpecials": "Specials",
+  "mediaDetailSeasonNumber": "Season {season}",
+  "@mediaDetailSeasonNumber": {
+    "placeholders": {
+      "season": {
+        "type": "int"
+      }
+    }
+  },
+  "mediaDetailSeasonMeteredBlocked": "Wi-Fi-only download blocked on metered network ({queued} queued)",
+  "@mediaDetailSeasonMeteredBlocked": {
+    "placeholders": {
+      "queued": {
+        "type": "int"
+      }
+    }
+  },
+  "mediaDetailSeasonDownloadFailed": "Season download failed: {error}",
+  "@mediaDetailSeasonDownloadFailed": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "mediaDetailSeasonDownloadQueued": "Queued {queued} episodes from {seasonTag} for offline download",
+  "@mediaDetailSeasonDownloadQueued": {
+    "placeholders": {
+      "queued": {
+        "type": "int"
+      },
+      "seasonTag": {
+        "type": "String"
+      }
+    }
+  },
+  "mediaDetailNoUnwatchedPreload": "No unwatched episodes to preload",
+  "mediaDetailPreloadQueued": "Queued {queued} unwatched episodes for offline download",
+  "@mediaDetailPreloadQueued": {
+    "placeholders": {
+      "queued": {
+        "type": "int"
+      }
+    }
+  },
+  "mediaDetailMeteredBlocked": "Wi-Fi-only download blocked on metered network",
+  "mediaDetailPreloadFailed": "Failed to preload episodes: {error}",
+  "@mediaDetailPreloadFailed": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "mediaDetailOverview": "Overview",
+  "mediaDetailShowLess": "Show less",
+  "mediaDetailShowMore": "Show more",
+  "mediaDetailEpisodesHeading": "Episodes",
+  "mediaDetailPreloadNext3": "Preload Next 3 Unwatched",
+  "mediaDetailMarkSeasonWatched": "Mark Season Watched",
+  "mediaDetailMarkSeasonUnwatched": "Mark Season Unwatched",
+  "mediaDetailNoEpisodes": "No episodes found yet",
+  "mediaDetailMoreLikeThis": "More Like This",
+  "mediaDetailStreamsHeading": "Media Streams & Subtitles",
+  "mediaDetailVideoStreams": "Video",
+  "mediaDetailAudioStreams": "Audio",
+  "mediaDetailContainerSize": "Container: {container} · {size}",
+  "@mediaDetailContainerSize": {
+    "placeholders": {
+      "container": {
+        "type": "String"
+      },
+      "size": {
+        "type": "String"
+      }
+    }
+  },
+  "editMetaTitleEmptyError": "Title cannot be empty",
+  "editMetaInvalidYearError": "Enter a valid year (1888–2100)",
+  "editMetaInvalidRatingError": "Rating must be between 0.0 and 10.0",
+  "editMetaInvalidTmdbError": "TMDB ID must be a positive integer",
+  "editMetaInvalidImdbError": "Invalid IMDb ID format (e.g. tt1375666)",
+  "editMetaInvalidBangumiError": "Bangumi ID must be a positive integer",
+  "editMetaWillBeCleared": "Will be cleared",
+  "editMetaOriginalTitle": "Original Title",
+  "editMetaRatingLabel": "Rating (0.0–10.0)",
+  "editMetaExternalIds": "External IDs",
+  "editMetaExternalIdsHint": "Leave blank to keep current ID; toggle Clear to remove it.",
+  "editMetaSaveChanges": "Save Changes",
+  "fixMatchInvalidYearError": "Enter a valid 4-digit year (e.g. 2024)",
+  "fixMatchInvalidIdError": "Invalid ID format: enter a TMDB/Bangumi numeric ID or IMDb tt-ID",
+  "fixMatchDialogTitle": "Fix Match",
+  "fixMatchSearchTitleTab": "Search Title",
+  "fixMatchDirectIdTab": "Direct ID",
+  "fixMatchTitleField": "Title",
+  "fixMatchNoCandidates": "No candidates matched. Switch to \"Direct ID\" to bind via TMDB, Bangumi, or IMDb ID.",
+  "fixMatchSearchPrompt": "Search by custom title & year, or switch to Direct ID to bind directly.",
+  "fixMatchBindMatch": "Bind Match",
+  "fixMatchMetadataSource": "Metadata Source",
+  "fixMatchPasteIdLabel": "Paste TMDB, Bangumi, or IMDb ID",
+  "fixMatchIdHelperText": "Supports numeric IDs, tt1375666, or full TMDB / Bangumi / IMDb URLs.",
+  "fixMatchBindAndRefresh": "Bind & Refresh",
+  "mediaInfoPathCopied": "File path copied",
+  "mediaInfoTitle": "Media Info",
+  "mediaInfoVideoCount": "Video ({count})",
+  "@mediaInfoVideoCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "mediaInfoAudioCount": "Audio ({count})",
+  "@mediaInfoAudioCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "mediaInfoVersionsCount": "Files & Versions ({count})",
+  "@mediaInfoVersionsCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "mediaInfoFileSpec": "File Specification",
+  "mediaInfoActiveBadge": "ACTIVE",
+  "mediaInfoCopied": "Copied",
+  "mediaInfoCopyPath": "Copy Path",
+  "mediaInfoSubtitlesCount": "Subtitles ({count})",
+  "@mediaInfoSubtitlesCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "mediaInfoNoSubtitles": "No embedded or external subtitles detected",
+  "mediaInfoExternalBadge": "EXTERNAL",
+  "mediaInfoEmbeddedBadge": "EMBEDDED",
+  "downloadsNoWatchedToClean": "No watched downloads to clean",
+  "downloadsCleanedCount": "Cleaned {count} watched downloads",
+  "@downloadsCleanedCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "downloadsMeteredResumeBlocked": "Download blocked on metered network while Wi-Fi-only is enabled. Connect to Wi-Fi or turn off Wi-Fi-only to resume.",
+  "downloadsMeteredPausedNotice": "Paused on metered network while Wi-Fi-only is enabled. Connect to Wi-Fi or turn off Wi-Fi-only to resume.",
+  "downloadsWifiOnlyToggle": "Download on Wi-Fi only",
+  "downloadsCleanWatchedBtn": "Auto-clean watched",
+  "downloadsAutoCleanWatchedToggle": "Auto-clean watched downloads",
+  "downloadsAutoDownloadLabel": "Auto-download next unwatched",
+  "downloadsAutoDownloadNextCount": "Next {count}",
+  "@downloadsAutoDownloadNextCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "downloadsFilterActive": "Active",
+  "downloadsFilterCompleted": "Completed",
+  "searchCollectionsSection": "Collections",
+  "searchPersonCreditsCount": "{count} titles",
+  "@searchPersonCreditsCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "searchRecentTitle": "Recent Searches",
+  "searchAllCount": "All ({count})",
+  "@searchAllCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "subtitleColorWhite": "White",
+  "subtitleColorWarmYellow": "Warm Yellow",
+  "subtitleColorCyan": "Cyan",
+  "subtitleColorAmber": "Amber",
+  "subtitleAssOverrideNo": "No",
+  "subtitleAssOverrideScale": "Scale",
+  "subtitleAssOverrideForce": "Force",
+  "subtitleFontFamilyLabel": "Font Family",
+  "subtitleFontDefault": "Default",
+  "subtitleShadowOffset": "Shadow Offset",
+  "subtitleAssOverrideLabel": "ASS Style Override",
+  "playerSettingsTitle": "Video, 4K HDR & Decoder",
+  "playerSettingsAndroidRendererReopen": "Android Video Renderer (reopen video)",
+  "playerSettingsAspectFit": "Aspect Fit",
+  "playerSettingsResetZoom": "Reset Zoom ({pct}%)",
+  "@playerSettingsResetZoom": {
+    "placeholders": {
+      "pct": {
+        "type": "int"
+      }
+    }
+  },
+  "playerSettingsAspectRatio": "Aspect Ratio",
+  "playerSettingsPrevFrame": "Prev Frame (,)",
+  "playerSettingsNextFrame": "Next Frame (.)",
+  "playerSettingsShadersLabel": "Anime4K / GLSL Shaders",
+  "playerSettingsCustomGlsl": "Custom .glsl",
+  "playerSettingsShaderBypass4k": "Auto-bypass on 4K (apply to ≤1080p only)",
+  "playerSettingsPictureEq": "Video Picture EQ",
+  "playerSettingsBrightness": "Brightness",
+  "playerSettingsContrast": "Contrast",
+  "playerSettingsSaturation": "Saturation",
+  "playerSettingsGamma": "Gamma",
+  "playerSettingsHue": "Hue",
+  "playerSettingsAudioSync": "Audio Sync",
+  "playerSettingsSubtitleSync": "Subtitle Sync",
+  "playerSettingsCustomizeSubtitle": "Customize Subtitle Appearance",
+  "playerVideoFitContain": "Fit",
+  "playerVideoFitCover": "Fill Crop",
+  "playerVideoFitFill": "Stretch",
+  "playerAspectFill": "Fill",
+  "playerOsdDiscMenu": "Disc Menu (Ctrl+M)",
+  "playerOsdChapters": "Chapters",
+  "playerOsdDanmakuShortcut": "Danmaku (D)",
+  "playerOsdDanmaku": "Danmaku",
+  "playerOsdScreenshotShortcut": "Screenshot (F12)",
+  "playerOsdScreenshot": "Screenshot",
+  "playerOsdProControlsFull": "Pro Controls (A-B / Rotate / DRC)",
+  "playerOsdProControls": "Pro Controls",
+  "playerOsdMiniWindow": "Always-on-Top Mini Window",
+  "playerOsdPip": "Picture-in-Picture",
+  "playerOsdVideoShaders": "Video, HDR & Shaders",
+  "playerOsdVideoDecoder": "Video & Decoder",
+  "playerOsdStatsHudShortcut": "Media Stats HUD (I / Tab)",
+  "playerOsdStatsHud": "Media Stats HUD",
+  "playerOsdLockScreenShortcut": "Lock Screen (L)",
+  "playerOsdLockScreen": "Lock Screen",
+  "playerOsdMore": "More",
+  "playerOsdSkipOp": "+85s OP",
+  "playerOsdFitToScreen": "Fit to Screen",
+  "playerOsdCropToFill": "Crop to Fill",
+  "playerOsdFullscreenShortcut": "Fullscreen (F)",
+  "playerOsdExitFullscreenShortcut": "Exit Fullscreen (F)",
+  "playerTrackDefault": "Default",
+  "playerTrackForced": "Forced",
+  "playerLangAutoLocale": "Auto (App Locale)",
+  "playerLangOriginal": "Original",
+  "playerSubtitlesOff": "Subtitles Off",
+  "playerRemoteJump": "Jump {text}",
+  "@playerRemoteJump": {
+    "placeholders": {
+      "text": {
+        "type": "String"
+      }
+    }
+  },
+  "playerOnlineSubtitleLoaded": "Online Subtitle Loaded",
+  "playerDiscFallbackTitle": "Disc menu unavailable — playing main title",
+  "playerDiscFallbackSubtitle": "Check Blu-ray runtime in Settings or use disc icon for titles & chapters",
+  "playerPlaybackError": "Playback error: {error}",
+  "@playerPlaybackError": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "playerErrorExit": "Exit",
+  "engineLibassAndroidHint": "Android: /system/fonts + embedded fonts",
+  "enginePreferredAudioLang": "Preferred Audio Language",
+  "enginePreferredSubLang": "Preferred Subtitle Language",
+  "engineAutoForcedSubTitle": "Auto-select Forced Subtitles",
+  "engineAutoForcedSubSubtitle": "Enable forced/signs tracks when audio matches preferred language",
+  "enginePreferSdhTitle": "Prefer SDH / Closed Captions",
+  "enginePreferSdhSubtitle": "Prefer hearing-impaired (SDH/CC) subtitle tracks when available",
+  "engineRememberSpeedTitle": "Remember Playback Speed",
+  "engineRememberSpeedSubtitle": "Restore last playback speed across videos and episodes",
+  "scrobblerTraktClientSecret": "Trakt Client Secret",
+  "scrobblerSimklClientId": "Simkl Client ID",
+  "scrobblerSimklAccessToken": "Simkl Access Token",
+  "scrobblerTraktSyncHistoryBtn": "Sync Trakt Watched History",
+  "scrobblerTraktSyncSummary": "Trakt sync complete: {pulled} pulled, {matched} matched, {updated} updated",
+  "@scrobblerTraktSyncSummary": {
+    "placeholders": {
+      "pulled": {
+        "type": "int"
+      },
+      "matched": {
+        "type": "int"
+      },
+      "updated": {
+        "type": "int"
+      }
+    }
+  },
+  "syncAutoSyncTitle": "Auto-sync on launch, resume & playback stop",
+  "syncAutoSyncSubtitle": "Runs silently when sync is enabled (30s cooldown)",
+  "syncAutoSyncRunning": "Auto-syncing in background…",
+  "syncAutoSyncError": "Auto-sync error: {error}",
+  "@syncAutoSyncError": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "syncAutoSyncLast": "Last auto-sync: {time}",
+  "@syncAutoSyncLast": {
+    "placeholders": {
+      "time": {
+        "type": "String"
+      }
+    }
+  },
+  "sourcesSpeedTest": "Speed Test",
+  "sourcesScanModeLabel": "Scan Mode",
+  "sourcesChangeScanModeTooltip": "Change Scan Mode",
+  "sourcesScanModeAll": "Scan All",
+  "sourcesScanModeSelected": "Selected Folders",
+  "sourcesScanModeBrowseOnly": "Browse Only",
+  "sourcesScanModeBrowseOnlyLong": "Browse Only / On-Demand",
+  "sourcesScanModeChanged": "{name} scan mode set to: {mode}",
+  "@sourcesScanModeChanged": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      },
+      "mode": {
+        "type": "String"
+      }
+    }
+  },
+  "speedTestDialogTitle": "Speed Test · {name}",
+  "@speedTestDialogTitle": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "speedTestBenchmarking": "Benchmarking sequential read throughput…",
+  "speedTestReadinessRemux4k": "4K HDR Remux Ready (>= 100 Mbps)",
+  "speedTestReadinessStream4k": "4K Stream Ready (>= 35 Mbps)",
+  "speedTestReadinessHd1080p": "1080p HD Ready (>= 12 Mbps)",
+  "speedTestReadinessLow": "Low Bandwidth (< 12 Mbps)",
+  "speedTestFirstByteLatency": "First-byte Latency",
+  "speedTestSampleSize": "Sample Size",
+  "speedTestElapsedTime": "Elapsed Time",
+  "speedTestTestedPath": "Tested Path",
+  "speedTestRunAgain": "Run Again",
+  "serverRemoteUrlLabel": "Remote / Tailscale URL (optional)",
+  "serverBackupUrlLabel": "Backup URL #{index}",
+  "@serverBackupUrlLabel": {
+    "placeholders": {
+      "index": {
+        "type": "int"
+      }
+    }
+  },
+  "serverRemoveUrlTooltip": "Remove URL",
+  "serverAddUrlBtn": "Add another Home/Away URL",
+  "connectRoleDesktop": "Desktop",
+  "connectRoleTablet": "Tablet",
+  "connectRoleTv": "TV",
+  "connectRoleMobile": "Mobile",
+  "connectRemoteTouchpad": "Touchpad",
+  "connectRemoteDpad": "D-Pad",
+  "connectRemoteTouchpadHint": "Tap: Play/Pause · Swipe: Seek / Volume · 2x Tap: Fullscreen",
+  "connectRemoteFullscreen": "Fullscreen",
+  "connectRemoteVolUpShort": "Vol +",
+  "connectRemoteVolDownShort": "Vol -",
+  "connectRemoteDpadUp": "Up",
+  "connectRemoteDpadDown": "Down",
+  "connectRemoteDpadLeft": "Left",
+  "connectRemoteDpadRight": "Right",
+  "connectRemoteMenuInfo": "Menu / Info",
+  "connectRemoteNextTrack": "Next Track",
+  "connectRemoteSubtitle": "Subtitle",
+  "connectRemoteCycle": "Cycle",
+  "connectRemoteToggle": "Toggle",
+  "connectRemoteKeyboard": "Keyboard",
+  "connectRemoteJumpText": "Jump / Text",
+  "connectRemoteSwitchDevice": "Switch Device",
+  "connectRemotePrevEpisode": "Previous Episode",
+  "connectRemoteNextEpisode": "Next Episode",
+  "connectRemotePrevious": "Previous",
+  "connectRemoteNext": "Next",
+  "connectRemoteRewind10": "Rewind 10s",
+  "connectRemoteForward30": "Forward 30s",
+  "connectRemoteMute": "Mute",
+  "connectRemoteVolDown": "Volume Down",
+  "connectRemoteVolUp": "Volume Up",
+  "connectRemoteKeyboardTitle": "Remote Keyboard & Jump",
+  "connectRemoteKeyboardLabel": "Timestamp (e.g. 12:30) or text",
+  "connectRemoteKeyboardHint": "12:30, 1:05:00, or search text",
+  "connectRemoteSend": "Send",
+  "connectRemoteAudioTrack": "Audio Track",
+  "connectRemoteVolumeHint": "Volume {pct}%",
+  "@connectRemoteVolumeHint": {
+    "placeholders": {
+      "pct": {
+        "type": "int"
+      }
+    }
+  },
+  "connectRemoteSpeedHint": "Speed {speed}",
+  "@connectRemoteSpeedHint": {
+    "placeholders": {
+      "speed": {
+        "type": "String"
+      }
+    }
+  },
+  "connectRemoteSeekHint": "Seek {time}",
+  "@connectRemoteSeekHint": {
+    "placeholders": {
+      "time": {
+        "type": "String"
+      }
+    }
+  },
+  "connectRemoteSentHint": "Sent: {text}",
+  "@connectRemoteSentHint": {
+    "placeholders": {
+      "text": {
+        "type": "String"
+      }
+    }
+  },
+  "connectRemotePhoneRemote": "Phone Remote",
+  "connectRemoteFullScreenPad": "Full-Screen Pad",
+  "connectRemoteOnScreen": "On Screen · {title}",
+  "@connectRemoteOnScreen": {
+    "placeholders": {
+      "title": {
+        "type": "String"
+      }
+    }
+  },
+  "connectRemotePanelSubtitle": "Touchpad · D-Pad · Cinema Controls",
+  "connectRemoteQuickPlayPause": "Quick Play / Pause",
+  "connectRemoteInputReceived": "Remote input: {text}",
+  "@connectRemoteInputReceived": {
+    "placeholders": {
+      "text": {
+        "type": "String"
+      }
+    }
+  }
 }

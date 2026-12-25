@@ -241,12 +241,8 @@ class _SyncSettingsCardState extends ConsumerState<SyncSettingsCard> {
               key: const Key('sync_auto_sync_switch'),
               contentPadding: EdgeInsets.zero,
               dense: true,
-              title: const Text(
-                'Auto-sync on launch, resume & playback stop',
-              ),
-              subtitle: const Text(
-                'Runs silently when sync is enabled (30s cooldown)',
-              ),
+              title: Text(l10n.syncAutoSyncTitle),
+              subtitle: Text(l10n.syncAutoSyncSubtitle),
               value: autoSync.autoSyncEnabled,
               onChanged: _saving
                   ? null
@@ -442,10 +438,14 @@ class _SyncSettingsCardState extends ConsumerState<SyncSettingsCard> {
               const SizedBox(height: 2),
               Text(
                 autoSync.syncing
-                    ? 'Auto-syncing in background…'
+                    ? l10n.syncAutoSyncRunning
                     : autoSync.lastError != null
-                    ? 'Auto-sync error: ${autoSync.lastError}'
-                    : 'Last auto-sync: ${_formatTime(autoSync.lastAutoSyncAt!.millisecondsSinceEpoch)}',
+                    ? l10n.syncAutoSyncError(autoSync.lastError!)
+                    : l10n.syncAutoSyncLast(
+                        _formatTime(
+                          autoSync.lastAutoSyncAt!.millisecondsSinceEpoch,
+                        ),
+                      ),
                 key: const Key('sync_auto_sync_status'),
                 style: Theme.of(context).textTheme.bodySmall?.copyWith(
                   color: autoSync.lastError != null

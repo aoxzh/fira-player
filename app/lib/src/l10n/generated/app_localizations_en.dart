@@ -2428,4 +2428,1087 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get localScanPermissionRequired =>
       'Storage video permission is required to auto-scan local folders';
+
+  @override
+  String get homeOpenUrlShort => 'Open URL';
+
+  @override
+  String get homeOpenDiscShort => 'Open Disc';
+
+  @override
+  String get homeCustomize => 'Customize Home';
+
+  @override
+  String get homeCustomizeTitle => 'Customize Home';
+
+  @override
+  String get homeCustomizeSubtitle =>
+      'Drag to reorder, toggle visibility, or pin collections';
+
+  @override
+  String get homeCustomizeReset => 'Reset';
+
+  @override
+  String get homeShelfHeroBanner => 'Hero Banner';
+
+  @override
+  String get homeShelfNextUp => 'Next Up';
+
+  @override
+  String get homeNextUpBadge => 'NEXT UP';
+
+  @override
+  String get homeShelfFavorites => 'Favorites';
+
+  @override
+  String get homeShelfUnwatched => 'Unwatched';
+
+  @override
+  String get homeShelfTopRated => 'Top Rated';
+
+  @override
+  String get homeShelfPinnedCollection => 'Pinned Collection';
+
+  @override
+  String get homeShelfUnpin => 'Unpin';
+
+  @override
+  String get homePinCollectionsHeading => 'Pin Collections to Home';
+
+  @override
+  String get mediaMetadataUpdated => 'Metadata & artwork updated';
+
+  @override
+  String get mediaMatchesFoundReview =>
+      'Matches found — check pending review queue';
+
+  @override
+  String get mediaAddedToPendingReview => 'Added to pending review queue';
+
+  @override
+  String get mediaNoMatchingMetadata => 'No matching metadata found';
+
+  @override
+  String get mediaPlaybackUnavailable => 'Playback source unavailable';
+
+  @override
+  String mediaPlaybackOpenFailed(String error) {
+    return 'Failed to open playback: $error';
+  }
+
+  @override
+  String get libraryAnime => 'Anime';
+
+  @override
+  String get libraryScrapeMetadata => 'Scrape Metadata';
+
+  @override
+  String libraryPendingCount(int count) {
+    return 'Pending ($count)';
+  }
+
+  @override
+  String libraryEnrichBatchSummary(int applied, int pending, int unmatched) {
+    return 'Enriched: $applied applied, $pending pending, $unmatched unmatched';
+  }
+
+  @override
+  String get libraryHideWatched => 'Hide Watched';
+
+  @override
+  String get libraryFavoritesOnly => 'Favorites';
+
+  @override
+  String get libraryAllGenres => 'All Genres';
+
+  @override
+  String get libraryGenre => 'Genre';
+
+  @override
+  String get libraryYear => 'Year';
+
+  @override
+  String get libraryAllYears => 'All Years';
+
+  @override
+  String get libraryYearClassic => 'Classic (≤1999)';
+
+  @override
+  String get librarySortRecentMenu => 'Recently Added';
+
+  @override
+  String get librarySortRatingMenu => 'Highest Rated';
+
+  @override
+  String get librarySortYearMenu => 'Year';
+
+  @override
+  String get librarySortTitleMenu => 'Title';
+
+  @override
+  String get librarySortRecent => 'Recent';
+
+  @override
+  String get librarySortRating => 'Rating';
+
+  @override
+  String get librarySortTitle => 'Title';
+
+  @override
+  String get librarySortAscTooltip => 'Ascending (tap for Descending)';
+
+  @override
+  String get librarySortDescTooltip => 'Descending (tap for Ascending)';
+
+  @override
+  String get librarySwitchToListTooltip => 'Switch to List View';
+
+  @override
+  String get librarySwitchToGridTooltip => 'Switch to Grid View';
+
+  @override
+  String get libraryViewList => 'List';
+
+  @override
+  String get libraryViewGrid => 'Grid';
+
+  @override
+  String get libraryDensityCompact => 'Compact';
+
+  @override
+  String get libraryDensityStandard => 'Standard';
+
+  @override
+  String get libraryDensityLarge => 'Large';
+
+  @override
+  String get libraryNoFilteredTitle => 'No titles match active filters';
+
+  @override
+  String get libraryNoFilteredBody =>
+      'Try clearing one or more genre, year, resolution, HDR, or watched filters.';
+
+  @override
+  String get libraryClearFilters => 'Clear Filters';
+
+  @override
+  String get libraryLoadMore => 'Load More';
+
+  @override
+  String get mediaActionAddToFavorites => 'Add to Favorites';
+
+  @override
+  String get mediaActionRemoveFromFavorites => 'Remove from Favorites';
+
+  @override
+  String get mediaActionFavorite => 'Favorite';
+
+  @override
+  String get mediaActionFavorited => 'Favorited';
+
+  @override
+  String get mediaActionUnfavorite => 'Unfavorite';
+
+  @override
+  String get mediaActionMarkWatched => 'Mark Watched';
+
+  @override
+  String get mediaActionMarkUnwatched => 'Mark Unwatched';
+
+  @override
+  String get mediaActionFixMatch => 'Fix Match';
+
+  @override
+  String get mediaActionEditMetadata => 'Edit Metadata';
+
+  @override
+  String get mediaActionMediaInfo => 'Media Info';
+
+  @override
+  String get mediaActionRefreshMetadata => 'Refresh Metadata';
+
+  @override
+  String get mediaActionWriteNfo => 'Write NFO';
+
+  @override
+  String get mediaActionStartOver => 'Start Over';
+
+  @override
+  String get mediaActionMore => 'More Actions';
+
+  @override
+  String get mediaActionDownloadSeason => 'Download Entire Season';
+
+  @override
+  String get mediaSnackAddedFavorites => 'Added to Favorites';
+
+  @override
+  String get mediaSnackRemovedFavorites => 'Removed from Favorites';
+
+  @override
+  String get mediaSnackMarkedWatched => 'Marked as watched';
+
+  @override
+  String get mediaSnackMarkedUnwatched => 'Marked as unwatched';
+
+  @override
+  String mediaSnackMatched(String title, String provider, String id) {
+    return 'Matched: $title ($provider $id)';
+  }
+
+  @override
+  String get mediaSnackMetadataSaved => 'Metadata changes saved';
+
+  @override
+  String mediaDetailEpisodesCount(int count) {
+    return '$count Episodes';
+  }
+
+  @override
+  String mediaDetailVersionChip(String label) {
+    return 'Version: $label';
+  }
+
+  @override
+  String mediaDetailAudioChip(String label) {
+    return 'Audio: $label';
+  }
+
+  @override
+  String mediaDetailSubChip(String label) {
+    return 'Sub: $label';
+  }
+
+  @override
+  String get mediaRuntimeLessThanMin => '< 1m';
+
+  @override
+  String mediaRuntimeHoursMins(int hours, int mins) {
+    return '${hours}h ${mins}m';
+  }
+
+  @override
+  String mediaRuntimeHours(int hours) {
+    return '${hours}h';
+  }
+
+  @override
+  String mediaRuntimeMins(int mins) {
+    return '${mins}m';
+  }
+
+  @override
+  String get mediaDetailSelectVersion => 'Select Version';
+
+  @override
+  String get mediaDetailOfflinePreviewUnavailable =>
+      'Playback source unavailable in offline preview';
+
+  @override
+  String mediaDetailResolveFailed(String error) {
+    return 'Failed to resolve playback: $error';
+  }
+
+  @override
+  String mediaDetailMarkedSeasonWatched(int count) {
+    return 'Marked $count episodes as watched';
+  }
+
+  @override
+  String mediaDetailMarkedSeasonUnwatched(int count) {
+    return 'Marked $count episodes as unwatched';
+  }
+
+  @override
+  String mediaDetailNfoExists(String path) {
+    return 'NFO already exists: $path';
+  }
+
+  @override
+  String get mediaDetailNfoOverwrite => 'Overwrite';
+
+  @override
+  String mediaDetailNfoWritten(String path) {
+    return 'NFO written: $path';
+  }
+
+  @override
+  String mediaDetailNfoFailed(String error) {
+    return 'Failed to write NFO: $error';
+  }
+
+  @override
+  String get mediaDetailSpecials => 'Specials';
+
+  @override
+  String mediaDetailSeasonNumber(int season) {
+    return 'Season $season';
+  }
+
+  @override
+  String mediaDetailSeasonMeteredBlocked(int queued) {
+    return 'Wi-Fi-only download blocked on metered network ($queued queued)';
+  }
+
+  @override
+  String mediaDetailSeasonDownloadFailed(String error) {
+    return 'Season download failed: $error';
+  }
+
+  @override
+  String mediaDetailSeasonDownloadQueued(int queued, String seasonTag) {
+    return 'Queued $queued episodes from $seasonTag for offline download';
+  }
+
+  @override
+  String get mediaDetailNoUnwatchedPreload =>
+      'No unwatched episodes to preload';
+
+  @override
+  String mediaDetailPreloadQueued(int queued) {
+    return 'Queued $queued unwatched episodes for offline download';
+  }
+
+  @override
+  String get mediaDetailMeteredBlocked =>
+      'Wi-Fi-only download blocked on metered network';
+
+  @override
+  String mediaDetailPreloadFailed(String error) {
+    return 'Failed to preload episodes: $error';
+  }
+
+  @override
+  String get mediaDetailOverview => 'Overview';
+
+  @override
+  String get mediaDetailShowLess => 'Show less';
+
+  @override
+  String get mediaDetailShowMore => 'Show more';
+
+  @override
+  String get mediaDetailEpisodesHeading => 'Episodes';
+
+  @override
+  String get mediaDetailPreloadNext3 => 'Preload Next 3 Unwatched';
+
+  @override
+  String get mediaDetailMarkSeasonWatched => 'Mark Season Watched';
+
+  @override
+  String get mediaDetailMarkSeasonUnwatched => 'Mark Season Unwatched';
+
+  @override
+  String get mediaDetailNoEpisodes => 'No episodes found yet';
+
+  @override
+  String get mediaDetailMoreLikeThis => 'More Like This';
+
+  @override
+  String get mediaDetailStreamsHeading => 'Media Streams & Subtitles';
+
+  @override
+  String get mediaDetailVideoStreams => 'Video';
+
+  @override
+  String get mediaDetailAudioStreams => 'Audio';
+
+  @override
+  String mediaDetailContainerSize(String container, String size) {
+    return 'Container: $container · $size';
+  }
+
+  @override
+  String get editMetaTitleEmptyError => 'Title cannot be empty';
+
+  @override
+  String get editMetaInvalidYearError => 'Enter a valid year (1888–2100)';
+
+  @override
+  String get editMetaInvalidRatingError =>
+      'Rating must be between 0.0 and 10.0';
+
+  @override
+  String get editMetaInvalidTmdbError => 'TMDB ID must be a positive integer';
+
+  @override
+  String get editMetaInvalidImdbError =>
+      'Invalid IMDb ID format (e.g. tt1375666)';
+
+  @override
+  String get editMetaInvalidBangumiError =>
+      'Bangumi ID must be a positive integer';
+
+  @override
+  String get editMetaWillBeCleared => 'Will be cleared';
+
+  @override
+  String get editMetaOriginalTitle => 'Original Title';
+
+  @override
+  String get editMetaRatingLabel => 'Rating (0.0–10.0)';
+
+  @override
+  String get editMetaExternalIds => 'External IDs';
+
+  @override
+  String get editMetaExternalIdsHint =>
+      'Leave blank to keep current ID; toggle Clear to remove it.';
+
+  @override
+  String get editMetaSaveChanges => 'Save Changes';
+
+  @override
+  String get fixMatchInvalidYearError =>
+      'Enter a valid 4-digit year (e.g. 2024)';
+
+  @override
+  String get fixMatchInvalidIdError =>
+      'Invalid ID format: enter a TMDB/Bangumi numeric ID or IMDb tt-ID';
+
+  @override
+  String get fixMatchDialogTitle => 'Fix Match';
+
+  @override
+  String get fixMatchSearchTitleTab => 'Search Title';
+
+  @override
+  String get fixMatchDirectIdTab => 'Direct ID';
+
+  @override
+  String get fixMatchTitleField => 'Title';
+
+  @override
+  String get fixMatchNoCandidates =>
+      'No candidates matched. Switch to \"Direct ID\" to bind via TMDB, Bangumi, or IMDb ID.';
+
+  @override
+  String get fixMatchSearchPrompt =>
+      'Search by custom title & year, or switch to Direct ID to bind directly.';
+
+  @override
+  String get fixMatchBindMatch => 'Bind Match';
+
+  @override
+  String get fixMatchMetadataSource => 'Metadata Source';
+
+  @override
+  String get fixMatchPasteIdLabel => 'Paste TMDB, Bangumi, or IMDb ID';
+
+  @override
+  String get fixMatchIdHelperText =>
+      'Supports numeric IDs, tt1375666, or full TMDB / Bangumi / IMDb URLs.';
+
+  @override
+  String get fixMatchBindAndRefresh => 'Bind & Refresh';
+
+  @override
+  String get mediaInfoPathCopied => 'File path copied';
+
+  @override
+  String get mediaInfoTitle => 'Media Info';
+
+  @override
+  String mediaInfoVideoCount(int count) {
+    return 'Video ($count)';
+  }
+
+  @override
+  String mediaInfoAudioCount(int count) {
+    return 'Audio ($count)';
+  }
+
+  @override
+  String mediaInfoVersionsCount(int count) {
+    return 'Files & Versions ($count)';
+  }
+
+  @override
+  String get mediaInfoFileSpec => 'File Specification';
+
+  @override
+  String get mediaInfoActiveBadge => 'ACTIVE';
+
+  @override
+  String get mediaInfoCopied => 'Copied';
+
+  @override
+  String get mediaInfoCopyPath => 'Copy Path';
+
+  @override
+  String mediaInfoSubtitlesCount(int count) {
+    return 'Subtitles ($count)';
+  }
+
+  @override
+  String get mediaInfoNoSubtitles =>
+      'No embedded or external subtitles detected';
+
+  @override
+  String get mediaInfoExternalBadge => 'EXTERNAL';
+
+  @override
+  String get mediaInfoEmbeddedBadge => 'EMBEDDED';
+
+  @override
+  String get downloadsNoWatchedToClean => 'No watched downloads to clean';
+
+  @override
+  String downloadsCleanedCount(int count) {
+    return 'Cleaned $count watched downloads';
+  }
+
+  @override
+  String get downloadsMeteredResumeBlocked =>
+      'Download blocked on metered network while Wi-Fi-only is enabled. Connect to Wi-Fi or turn off Wi-Fi-only to resume.';
+
+  @override
+  String get downloadsMeteredPausedNotice =>
+      'Paused on metered network while Wi-Fi-only is enabled. Connect to Wi-Fi or turn off Wi-Fi-only to resume.';
+
+  @override
+  String get downloadsWifiOnlyToggle => 'Download on Wi-Fi only';
+
+  @override
+  String get downloadsCleanWatchedBtn => 'Auto-clean watched';
+
+  @override
+  String get downloadsAutoCleanWatchedToggle => 'Auto-clean watched downloads';
+
+  @override
+  String get downloadsAutoDownloadLabel => 'Auto-download next unwatched';
+
+  @override
+  String downloadsAutoDownloadNextCount(int count) {
+    return 'Next $count';
+  }
+
+  @override
+  String get downloadsFilterActive => 'Active';
+
+  @override
+  String get downloadsFilterCompleted => 'Completed';
+
+  @override
+  String get searchCollectionsSection => 'Collections';
+
+  @override
+  String searchPersonCreditsCount(int count) {
+    return '$count titles';
+  }
+
+  @override
+  String get searchRecentTitle => 'Recent Searches';
+
+  @override
+  String searchAllCount(int count) {
+    return 'All ($count)';
+  }
+
+  @override
+  String get subtitleColorWhite => 'White';
+
+  @override
+  String get subtitleColorWarmYellow => 'Warm Yellow';
+
+  @override
+  String get subtitleColorCyan => 'Cyan';
+
+  @override
+  String get subtitleColorAmber => 'Amber';
+
+  @override
+  String get subtitleAssOverrideNo => 'No';
+
+  @override
+  String get subtitleAssOverrideScale => 'Scale';
+
+  @override
+  String get subtitleAssOverrideForce => 'Force';
+
+  @override
+  String get subtitleFontFamilyLabel => 'Font Family';
+
+  @override
+  String get subtitleFontDefault => 'Default';
+
+  @override
+  String get subtitleShadowOffset => 'Shadow Offset';
+
+  @override
+  String get subtitleAssOverrideLabel => 'ASS Style Override';
+
+  @override
+  String get playerSettingsTitle => 'Video, 4K HDR & Decoder';
+
+  @override
+  String get playerSettingsAndroidRendererReopen =>
+      'Android Video Renderer (reopen video)';
+
+  @override
+  String get playerSettingsAspectFit => 'Aspect Fit';
+
+  @override
+  String playerSettingsResetZoom(int pct) {
+    return 'Reset Zoom ($pct%)';
+  }
+
+  @override
+  String get playerSettingsAspectRatio => 'Aspect Ratio';
+
+  @override
+  String get playerSettingsPrevFrame => 'Prev Frame (,)';
+
+  @override
+  String get playerSettingsNextFrame => 'Next Frame (.)';
+
+  @override
+  String get playerSettingsShadersLabel => 'Anime4K / GLSL Shaders';
+
+  @override
+  String get playerSettingsCustomGlsl => 'Custom .glsl';
+
+  @override
+  String get playerSettingsShaderBypass4k =>
+      'Auto-bypass on 4K (apply to ≤1080p only)';
+
+  @override
+  String get playerSettingsPictureEq => 'Video Picture EQ';
+
+  @override
+  String get playerSettingsBrightness => 'Brightness';
+
+  @override
+  String get playerSettingsContrast => 'Contrast';
+
+  @override
+  String get playerSettingsSaturation => 'Saturation';
+
+  @override
+  String get playerSettingsGamma => 'Gamma';
+
+  @override
+  String get playerSettingsHue => 'Hue';
+
+  @override
+  String get playerSettingsAudioSync => 'Audio Sync';
+
+  @override
+  String get playerSettingsSubtitleSync => 'Subtitle Sync';
+
+  @override
+  String get playerSettingsCustomizeSubtitle => 'Customize Subtitle Appearance';
+
+  @override
+  String get playerVideoFitContain => 'Fit';
+
+  @override
+  String get playerVideoFitCover => 'Fill Crop';
+
+  @override
+  String get playerVideoFitFill => 'Stretch';
+
+  @override
+  String get playerAspectFill => 'Fill';
+
+  @override
+  String get playerOsdDiscMenu => 'Disc Menu (Ctrl+M)';
+
+  @override
+  String get playerOsdChapters => 'Chapters';
+
+  @override
+  String get playerOsdDanmakuShortcut => 'Danmaku (D)';
+
+  @override
+  String get playerOsdDanmaku => 'Danmaku';
+
+  @override
+  String get playerOsdScreenshotShortcut => 'Screenshot (F12)';
+
+  @override
+  String get playerOsdScreenshot => 'Screenshot';
+
+  @override
+  String get playerOsdProControlsFull => 'Pro Controls (A-B / Rotate / DRC)';
+
+  @override
+  String get playerOsdProControls => 'Pro Controls';
+
+  @override
+  String get playerOsdMiniWindow => 'Always-on-Top Mini Window';
+
+  @override
+  String get playerOsdPip => 'Picture-in-Picture';
+
+  @override
+  String get playerOsdVideoShaders => 'Video, HDR & Shaders';
+
+  @override
+  String get playerOsdVideoDecoder => 'Video & Decoder';
+
+  @override
+  String get playerOsdStatsHudShortcut => 'Media Stats HUD (I / Tab)';
+
+  @override
+  String get playerOsdStatsHud => 'Media Stats HUD';
+
+  @override
+  String get playerOsdLockScreenShortcut => 'Lock Screen (L)';
+
+  @override
+  String get playerOsdLockScreen => 'Lock Screen';
+
+  @override
+  String get playerOsdMore => 'More';
+
+  @override
+  String get playerOsdSkipOp => '+85s OP';
+
+  @override
+  String get playerOsdFitToScreen => 'Fit to Screen';
+
+  @override
+  String get playerOsdCropToFill => 'Crop to Fill';
+
+  @override
+  String get playerOsdFullscreenShortcut => 'Fullscreen (F)';
+
+  @override
+  String get playerOsdExitFullscreenShortcut => 'Exit Fullscreen (F)';
+
+  @override
+  String get playerTrackDefault => 'Default';
+
+  @override
+  String get playerTrackForced => 'Forced';
+
+  @override
+  String get playerLangAutoLocale => 'Auto (App Locale)';
+
+  @override
+  String get playerLangOriginal => 'Original';
+
+  @override
+  String get playerSubtitlesOff => 'Subtitles Off';
+
+  @override
+  String playerRemoteJump(String text) {
+    return 'Jump $text';
+  }
+
+  @override
+  String get playerOnlineSubtitleLoaded => 'Online Subtitle Loaded';
+
+  @override
+  String get playerDiscFallbackTitle =>
+      'Disc menu unavailable — playing main title';
+
+  @override
+  String get playerDiscFallbackSubtitle =>
+      'Check Blu-ray runtime in Settings or use disc icon for titles & chapters';
+
+  @override
+  String playerPlaybackError(String error) {
+    return 'Playback error: $error';
+  }
+
+  @override
+  String get playerErrorExit => 'Exit';
+
+  @override
+  String get engineLibassAndroidHint =>
+      'Android: /system/fonts + embedded fonts';
+
+  @override
+  String get enginePreferredAudioLang => 'Preferred Audio Language';
+
+  @override
+  String get enginePreferredSubLang => 'Preferred Subtitle Language';
+
+  @override
+  String get engineAutoForcedSubTitle => 'Auto-select Forced Subtitles';
+
+  @override
+  String get engineAutoForcedSubSubtitle =>
+      'Enable forced/signs tracks when audio matches preferred language';
+
+  @override
+  String get enginePreferSdhTitle => 'Prefer SDH / Closed Captions';
+
+  @override
+  String get enginePreferSdhSubtitle =>
+      'Prefer hearing-impaired (SDH/CC) subtitle tracks when available';
+
+  @override
+  String get engineRememberSpeedTitle => 'Remember Playback Speed';
+
+  @override
+  String get engineRememberSpeedSubtitle =>
+      'Restore last playback speed across videos and episodes';
+
+  @override
+  String get scrobblerTraktClientSecret => 'Trakt Client Secret';
+
+  @override
+  String get scrobblerSimklClientId => 'Simkl Client ID';
+
+  @override
+  String get scrobblerSimklAccessToken => 'Simkl Access Token';
+
+  @override
+  String get scrobblerTraktSyncHistoryBtn => 'Sync Trakt Watched History';
+
+  @override
+  String scrobblerTraktSyncSummary(int pulled, int matched, int updated) {
+    return 'Trakt sync complete: $pulled pulled, $matched matched, $updated updated';
+  }
+
+  @override
+  String get syncAutoSyncTitle => 'Auto-sync on launch, resume & playback stop';
+
+  @override
+  String get syncAutoSyncSubtitle =>
+      'Runs silently when sync is enabled (30s cooldown)';
+
+  @override
+  String get syncAutoSyncRunning => 'Auto-syncing in background…';
+
+  @override
+  String syncAutoSyncError(String error) {
+    return 'Auto-sync error: $error';
+  }
+
+  @override
+  String syncAutoSyncLast(String time) {
+    return 'Last auto-sync: $time';
+  }
+
+  @override
+  String get sourcesSpeedTest => 'Speed Test';
+
+  @override
+  String get sourcesScanModeLabel => 'Scan Mode';
+
+  @override
+  String get sourcesChangeScanModeTooltip => 'Change Scan Mode';
+
+  @override
+  String get sourcesScanModeAll => 'Scan All';
+
+  @override
+  String get sourcesScanModeSelected => 'Selected Folders';
+
+  @override
+  String get sourcesScanModeBrowseOnly => 'Browse Only';
+
+  @override
+  String get sourcesScanModeBrowseOnlyLong => 'Browse Only / On-Demand';
+
+  @override
+  String sourcesScanModeChanged(String name, String mode) {
+    return '$name scan mode set to: $mode';
+  }
+
+  @override
+  String speedTestDialogTitle(String name) {
+    return 'Speed Test · $name';
+  }
+
+  @override
+  String get speedTestBenchmarking =>
+      'Benchmarking sequential read throughput…';
+
+  @override
+  String get speedTestReadinessRemux4k => '4K HDR Remux Ready (>= 100 Mbps)';
+
+  @override
+  String get speedTestReadinessStream4k => '4K Stream Ready (>= 35 Mbps)';
+
+  @override
+  String get speedTestReadinessHd1080p => '1080p HD Ready (>= 12 Mbps)';
+
+  @override
+  String get speedTestReadinessLow => 'Low Bandwidth (< 12 Mbps)';
+
+  @override
+  String get speedTestFirstByteLatency => 'First-byte Latency';
+
+  @override
+  String get speedTestSampleSize => 'Sample Size';
+
+  @override
+  String get speedTestElapsedTime => 'Elapsed Time';
+
+  @override
+  String get speedTestTestedPath => 'Tested Path';
+
+  @override
+  String get speedTestRunAgain => 'Run Again';
+
+  @override
+  String get serverRemoteUrlLabel => 'Remote / Tailscale URL (optional)';
+
+  @override
+  String serverBackupUrlLabel(int index) {
+    return 'Backup URL #$index';
+  }
+
+  @override
+  String get serverRemoveUrlTooltip => 'Remove URL';
+
+  @override
+  String get serverAddUrlBtn => 'Add another Home/Away URL';
+
+  @override
+  String get connectRoleDesktop => 'Desktop';
+
+  @override
+  String get connectRoleTablet => 'Tablet';
+
+  @override
+  String get connectRoleTv => 'TV';
+
+  @override
+  String get connectRoleMobile => 'Mobile';
+
+  @override
+  String get connectRemoteTouchpad => 'Touchpad';
+
+  @override
+  String get connectRemoteDpad => 'D-Pad';
+
+  @override
+  String get connectRemoteTouchpadHint =>
+      'Tap: Play/Pause · Swipe: Seek / Volume · 2x Tap: Fullscreen';
+
+  @override
+  String get connectRemoteFullscreen => 'Fullscreen';
+
+  @override
+  String get connectRemoteVolUpShort => 'Vol +';
+
+  @override
+  String get connectRemoteVolDownShort => 'Vol -';
+
+  @override
+  String get connectRemoteDpadUp => 'Up';
+
+  @override
+  String get connectRemoteDpadDown => 'Down';
+
+  @override
+  String get connectRemoteDpadLeft => 'Left';
+
+  @override
+  String get connectRemoteDpadRight => 'Right';
+
+  @override
+  String get connectRemoteMenuInfo => 'Menu / Info';
+
+  @override
+  String get connectRemoteNextTrack => 'Next Track';
+
+  @override
+  String get connectRemoteSubtitle => 'Subtitle';
+
+  @override
+  String get connectRemoteCycle => 'Cycle';
+
+  @override
+  String get connectRemoteToggle => 'Toggle';
+
+  @override
+  String get connectRemoteKeyboard => 'Keyboard';
+
+  @override
+  String get connectRemoteJumpText => 'Jump / Text';
+
+  @override
+  String get connectRemoteSwitchDevice => 'Switch Device';
+
+  @override
+  String get connectRemotePrevEpisode => 'Previous Episode';
+
+  @override
+  String get connectRemoteNextEpisode => 'Next Episode';
+
+  @override
+  String get connectRemotePrevious => 'Previous';
+
+  @override
+  String get connectRemoteNext => 'Next';
+
+  @override
+  String get connectRemoteRewind10 => 'Rewind 10s';
+
+  @override
+  String get connectRemoteForward30 => 'Forward 30s';
+
+  @override
+  String get connectRemoteMute => 'Mute';
+
+  @override
+  String get connectRemoteVolDown => 'Volume Down';
+
+  @override
+  String get connectRemoteVolUp => 'Volume Up';
+
+  @override
+  String get connectRemoteKeyboardTitle => 'Remote Keyboard & Jump';
+
+  @override
+  String get connectRemoteKeyboardLabel => 'Timestamp (e.g. 12:30) or text';
+
+  @override
+  String get connectRemoteKeyboardHint => '12:30, 1:05:00, or search text';
+
+  @override
+  String get connectRemoteSend => 'Send';
+
+  @override
+  String get connectRemoteAudioTrack => 'Audio Track';
+
+  @override
+  String connectRemoteVolumeHint(int pct) {
+    return 'Volume $pct%';
+  }
+
+  @override
+  String connectRemoteSpeedHint(String speed) {
+    return 'Speed $speed';
+  }
+
+  @override
+  String connectRemoteSeekHint(String time) {
+    return 'Seek $time';
+  }
+
+  @override
+  String connectRemoteSentHint(String text) {
+    return 'Sent: $text';
+  }
+
+  @override
+  String get connectRemotePhoneRemote => 'Phone Remote';
+
+  @override
+  String get connectRemoteFullScreenPad => 'Full-Screen Pad';
+
+  @override
+  String connectRemoteOnScreen(String title) {
+    return 'On Screen · $title';
+  }
+
+  @override
+  String get connectRemotePanelSubtitle => 'Touchpad · D-Pad · Cinema Controls';
+
+  @override
+  String get connectRemoteQuickPlayPause => 'Quick Play / Pause';
+
+  @override
+  String connectRemoteInputReceived(String text) {
+    return 'Remote input: $text';
+  }
 }

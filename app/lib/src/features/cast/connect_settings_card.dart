@@ -384,7 +384,7 @@ class _ConnectSettingsCardState extends ConsumerState<ConnectSettingsCard> {
                       if (device.connected) ...[
                         IconButton(
                           key: Key('connect_pad_btn_${device.deviceId}'),
-                          tooltip: 'Phone Remote',
+                          tooltip: l10n.connectRemotePhoneRemote,
                           onPressed: () =>
                               openConnectRemotePage(context, device: device),
                           icon: Icon(

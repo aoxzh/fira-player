@@ -394,7 +394,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
 
   Widget _buildGroupedResults(
     BuildContext context, {
-    required bool zh,
+    required AppLocalizations l10n,
     required double gutter,
   }) {
     final colors = context.firaColors;
@@ -418,7 +418,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
             sliver: SliverToBoxAdapter(
               child: FiraSectionHeader(
                 key: const Key('search_section_movies'),
-                title: zh ? '电影' : 'Movies',
+                title: l10n.libraryMovies,
                 count: movies.length,
               ),
             ),
@@ -436,7 +436,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
             sliver: SliverToBoxAdapter(
               child: FiraSectionHeader(
                 key: const Key('search_section_series'),
-                title: zh ? '剧集与番剧' : 'Series & Anime',
+                title: l10n.librarySeries,
                 count: series.length,
               ),
             ),
@@ -454,7 +454,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
             sliver: SliverToBoxAdapter(
               child: FiraSectionHeader(
                 key: const Key('search_section_collections'),
-                title: zh ? '片单' : 'Collections',
+                title: l10n.searchCollectionsSection,
                 count: _matchedCollections.length,
               ),
             ),
@@ -495,7 +495,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
             sliver: SliverToBoxAdapter(
               child: FiraSectionHeader(
                 key: const Key('search_section_people'),
-                title: zh ? '演职员' : 'Cast & Crew',
+                title: l10n.personTitle,
                 count: _matchedPeople.length,
               ),
             ),
@@ -541,9 +541,9 @@ class _SearchPageState extends ConsumerState<SearchPage> {
                                 ),
                                 if (person.credits.isNotEmpty)
                                   Text(
-                                    zh
-                                        ? '${person.credits.length} 部作品'
-                                        : '${person.credits.length} titles',
+                                    l10n.searchPersonCreditsCount(
+                                      person.credits.length,
+                                    ),
                                     style: textTheme.labelSmall?.copyWith(
                                       color: colors.onSurfaceVariant,
                                     ),
@@ -566,7 +566,6 @@ class _SearchPageState extends ConsumerState<SearchPage> {
   Widget _buildEmptyWithRecents(
     BuildContext context, {
     required AppLocalizations l10n,
-    required bool zh,
     required double gutter,
   }) {
     if (_recentQueries.isEmpty) {
@@ -591,7 +590,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
           Row(
             children: [
               Text(
-                zh ? '最近搜索' : 'Recent Searches',
+                l10n.searchRecentTitle,
                 style: Theme.of(context).textTheme.titleMedium?.copyWith(
                   fontWeight: FontWeight.w700,
                 ),
@@ -601,7 +600,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
                 key: const Key('search_clear_recent_btn'),
                 onPressed: () => unawaited(_clearRecentQueries()),
                 icon: const Icon(Icons.delete_sweep_outlined, size: 17),
-                label: Text(zh ? '清空' : 'Clear'),
+                label: Text(l10n.commonClear),
               ),
             ],
           ),
@@ -635,7 +634,6 @@ class _SearchPageState extends ConsumerState<SearchPage> {
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
-    final zh = Localizations.localeOf(context).languageCode.startsWith('zh');
     final colors = context.firaColors;
     final gutter = context.widthClass >= WindowWidthClass.expanded
         ? FiraSpacing.pageGutterDesktop
@@ -671,7 +669,6 @@ class _SearchPageState extends ConsumerState<SearchPage> {
       body = _buildEmptyWithRecents(
         context,
         l10n: l10n,
-        zh: zh,
         gutter: gutter,
       );
     } else if (_error != null) {
@@ -682,7 +679,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
         body: _error,
       );
     } else if (_filter == _SearchKindFilter.all && hasAnyHits) {
-      body = _buildGroupedResults(context, zh: zh, gutter: gutter);
+      body = _buildGroupedResults(context, l10n: l10n, gutter: gutter);
     } else if (filtered.isEmpty) {
       body = FiraEmptyState(
         key: ValueKey('search_no_results_${_filter.name}'),
@@ -816,9 +813,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
                       children: [
                         _SearchFilterChip(
                           key: const Key('search_chip_all'),
-                          label: zh
-                              ? '全部 ($totalCount)'
-                              : 'All ($totalCount)',
+                          label: l10n.searchAllCount(totalCount),
                           selected: _filter == _SearchKindFilter.all,
                           onTap: () =>
                               setState(() => _filter = _SearchKindFilter.all),
@@ -826,7 +821,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
                         const SizedBox(width: FiraSpacing.sm),
                         _SearchFilterChip(
                           key: const Key('search_chip_movie'),
-                          label: zh ? '电影' : 'Movies',
+                          label: l10n.libraryMovies,
                           selected: _filter == _SearchKindFilter.movie,
                           onTap: () =>
                               setState(() => _filter = _SearchKindFilter.movie),
@@ -834,7 +829,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
                         const SizedBox(width: FiraSpacing.sm),
                         _SearchFilterChip(
                           key: const Key('search_chip_series'),
-                          label: zh ? '剧集' : 'Series',
+                          label: l10n.personFilterSeries,
                           selected: _filter == _SearchKindFilter.series,
                           onTap: () => setState(
                             () => _filter = _SearchKindFilter.series,

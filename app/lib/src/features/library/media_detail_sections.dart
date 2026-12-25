@@ -67,7 +67,7 @@ class MediaDetailOverviewSection extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final zh = Localizations.localeOf(context).languageCode.startsWith('zh');
+    final l10n = AppLocalizations.of(context);
     final textTheme = Theme.of(context).textTheme;
     final colors = context.firaColors;
     final disableAnimations = MediaQuery.disableAnimationsOf(context);
@@ -76,7 +76,7 @@ class MediaDetailOverviewSection extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Text(
-          zh ? '剧情简介' : 'Overview',
+          l10n.mediaDetailOverview,
           style: textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700),
         ),
         const SizedBox(height: FiraSpacing.sm),
@@ -105,8 +105,8 @@ class MediaDetailOverviewSection extends StatelessWidget {
               onPressed: onToggle,
               child: Text(
                 expanded
-                    ? (zh ? '收起简介' : 'Show less')
-                    : (zh ? '展开全部' : 'Show more'),
+                    ? l10n.mediaDetailShowLess
+                    : l10n.mediaDetailShowMore,
               ),
             ),
           ),
@@ -264,6 +264,7 @@ class MediaDetailEpisodesSection extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context);
     final zh = Localizations.localeOf(context).languageCode.startsWith('zh');
     final textTheme = Theme.of(context).textTheme;
     final colors = context.firaColors;
@@ -271,7 +272,7 @@ class MediaDetailEpisodesSection extends StatelessWidget {
         ? (groupedSeasons[activeSeason] ?? const <FiraMediaItem>[])
         : const <FiraMediaItem>[];
     String seasonLabel(int s) =>
-        s == 0 ? (zh ? '特别篇' : 'Specials') : (zh ? '第 $s 季' : 'Season $s');
+        s == 0 ? l10n.mediaDetailSpecials : l10n.mediaDetailSeasonNumber(s);
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -286,7 +287,7 @@ class MediaDetailEpisodesSection extends StatelessWidget {
               mainAxisSize: MainAxisSize.min,
               children: [
                 Text(
-                  zh ? '分集列表' : 'Episodes',
+                  l10n.mediaDetailEpisodesHeading,
                   style: textTheme.titleMedium?.copyWith(
                     fontWeight: FontWeight.w700,
                   ),
@@ -319,16 +320,14 @@ class MediaDetailEpisodesSection extends StatelessWidget {
                             Icons.download_for_offline_outlined,
                             size: 17,
                           ),
-                    label: Text(
-                      zh ? '预缓存未看下 3 集' : 'Preload Next 3 Unwatched',
-                    ),
+                    label: Text(l10n.mediaDetailPreloadNext3),
                   ),
                 if (onMarkSeasonWatched != null && episodes.isNotEmpty)
                   TextButton.icon(
                     key: const Key('mark_season_watched_btn'),
                     onPressed: onMarkSeasonWatched,
                     icon: const Icon(Icons.done_all_rounded, size: 17),
-                    label: Text(zh ? '标记整季已看' : 'Mark Season Watched'),
+                    label: Text(l10n.mediaDetailMarkSeasonWatched),
                   ),
                 if (onMarkSeasonUnwatched != null &&
                     episodes.any((e) => e.isWatched))
@@ -336,7 +335,7 @@ class MediaDetailEpisodesSection extends StatelessWidget {
                     key: const Key('mark_season_unwatched_btn'),
                     onPressed: onMarkSeasonUnwatched,
                     icon: const Icon(Icons.remove_done_rounded, size: 17),
-                    label: Text(zh ? '标记整季未看' : 'Mark Season Unwatched'),
+                    label: Text(l10n.mediaDetailMarkSeasonUnwatched),
                   ),
               ],
             ),
@@ -378,7 +377,7 @@ class MediaDetailEpisodesSection extends StatelessWidget {
                   key: ValueKey('season_empty_$activeSeason'),
                   alignment: Alignment.centerLeft,
                   child: Text(
-                    zh ? '暂未扫描到分集文件' : 'No episodes found yet',
+                    l10n.mediaDetailNoEpisodes,
                     style: textTheme.bodyMedium?.copyWith(
                       color: colors.onSurfaceVariant,
                     ),
@@ -444,12 +443,12 @@ class MediaDetailSimilarSection extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     if (items.isEmpty) return const SizedBox.shrink();
-    final zh = Localizations.localeOf(context).languageCode.startsWith('zh');
+    final l10n = AppLocalizations.of(context);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Text(
-          zh ? '相似推荐 · More Like This' : 'More Like This',
+          l10n.mediaDetailMoreLikeThis,
           style: Theme.of(
             context,
           ).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700),
@@ -484,7 +483,7 @@ class MediaDetailStreamsSection extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final zh = Localizations.localeOf(context).languageCode.startsWith('zh');
+    final l10n = AppLocalizations.of(context);
     final colors = context.firaColors;
     final textTheme = Theme.of(context).textTheme;
     final videos = detail.streams
@@ -525,7 +524,7 @@ class MediaDetailStreamsSection extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Text(
-          zh ? '媒体轨道与字幕' : 'Media Streams & Subtitles',
+          l10n.mediaDetailStreamsHeading,
           style: textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700),
         ),
         const SizedBox(height: FiraSpacing.md),
@@ -541,26 +540,35 @@ class MediaDetailStreamsSection extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 if (videos.isNotEmpty)
-                  group(Icons.videocam_rounded, zh ? '视频轨' : 'Video', videos),
+                  group(
+                    Icons.videocam_rounded,
+                    l10n.mediaDetailVideoStreams,
+                    videos,
+                  ),
                 if (audios.isNotEmpty) ...[
                   if (videos.isNotEmpty)
                     Divider(height: FiraSpacing.xl, color: colors.outline),
-                  group(Icons.audiotrack_rounded, zh ? '音轨' : 'Audio', audios),
+                  group(
+                    Icons.audiotrack_rounded,
+                    l10n.mediaDetailAudioStreams,
+                    audios,
+                  ),
                 ],
                 if (subs.isNotEmpty) ...[
                   if (videos.isNotEmpty || audios.isNotEmpty)
                     Divider(height: FiraSpacing.xl, color: colors.outline),
                   group(
                     Icons.subtitles_rounded,
-                    zh ? '字幕轨' : 'Subtitles',
+                    l10n.playerSubtitles,
                     subs,
                   ),
                 ],
                 if (videos.isEmpty && audios.isEmpty && subs.isEmpty)
                   Text(
-                    zh
-                        ? '容器：${detail.container.toUpperCase()} · ${formatMediaFileSize(detail.fileSize)}'
-                        : 'Container: ${detail.container.toUpperCase()} · ${formatMediaFileSize(detail.fileSize)}',
+                    l10n.mediaDetailContainerSize(
+                      detail.container.toUpperCase(),
+                      formatMediaFileSize(detail.fileSize),
+                    ),
                     style: textTheme.bodyMedium?.copyWith(
                       color: colors.onSurfaceVariant,
                     ),

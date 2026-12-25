@@ -138,21 +138,23 @@ class _ConnectRemotePageState extends ConsumerState<ConnectRemotePage> {
   }
 
   Future<void> _adjustVolume(double delta, double currentVolume) async {
+    final l10n = AppLocalizations.of(context);
     final next = (currentVolume + delta).clamp(0.0, 1.0);
     await _control(
       'volume',
       volume: next,
-      hint: 'Volume ${(next * 100).round()}%',
+      hint: l10n.connectRemoteVolumeHint((next * 100).round()),
     );
   }
 
   Future<void> _cycleSpeed() async {
+    final l10n = AppLocalizations.of(context);
     final next = nextRemotePlaybackSpeed(_speed);
     setState(() => _speed = next);
     await _control(
       'set_speed',
       volume: next,
-      hint: 'Speed ${formatRemoteSpeed(next)}',
+      hint: l10n.connectRemoteSpeedHint(formatRemoteSpeed(next)),
     );
   }
 
@@ -162,7 +164,11 @@ class _ConnectRemotePageState extends ConsumerState<ConnectRemotePage> {
       builder: (_) => const _RemoteKeyboardDialog(),
     );
     if (submitted == null || submitted.isEmpty || !mounted) return;
-    await _control('text:$submitted', hint: 'Sent: $submitted');
+    final l10n = AppLocalizations.of(context);
+    await _control(
+      'text:$submitted',
+      hint: l10n.connectRemoteSentHint(submitted),
+    );
   }
 
   String _stateLabel(AppLocalizations l10n, String state) => switch (state) {
@@ -265,7 +271,7 @@ class _ConnectRemotePageState extends ConsumerState<ConnectRemotePage> {
           if (switchableDevices.length > 1)
             PopupMenuButton<FiraConnectDevice>(
               key: const Key('remote_device_switcher_btn'),
-              tooltip: 'Switch Device',
+              tooltip: l10n.connectRemoteSwitchDevice,
               icon: const Icon(Icons.devices_rounded),
               onSelected: (next) {
                 setState(() {
@@ -339,7 +345,7 @@ class _ConnectRemotePageState extends ConsumerState<ConnectRemotePage> {
                   const SizedBox(height: FiraSpacing.md),
 
                   // 2. 触控板 / 方向盘 一键模式切换
-                  _buildModeToggle(context),
+                  _buildModeToggle(context, l10n),
                   const SizedBox(height: FiraSpacing.md),
 
                   // 3. 主控触控面（手势触控板 or 圆形方向盘）
@@ -352,10 +358,19 @@ class _ConnectRemotePageState extends ConsumerState<ConnectRemotePage> {
                             key: const ValueKey('mode_touchpad'),
                             isPlaying: isPlaying,
                             enabled: !_busy,
-                            onTogglePlay: () =>
-                                unawaited(_control('toggle', hint: isPlaying ? 'Paused' : 'Playing')),
+                            onTogglePlay: () => unawaited(
+                              _control(
+                                'toggle',
+                                hint: isPlaying
+                                    ? l10n.connectPaused
+                                    : l10n.connectPlaying,
+                              ),
+                            ),
                             onDoubleTapAction: () => unawaited(
-                              _control('toggle_fullscreen', hint: 'Fullscreen'),
+                              _control(
+                                'toggle_fullscreen',
+                                hint: l10n.connectRemoteFullscreen,
+                              ),
                             ),
                             onSeekRelativeMs: (deltaMs) => unawaited(
                               _control(
@@ -384,7 +399,7 @@ class _ConnectRemotePageState extends ConsumerState<ConnectRemotePage> {
                   const SizedBox(height: FiraSpacing.md),
 
                   // 5. 音量与静音控制条
-                  _buildVolumeBar(context, volume: volume),
+                  _buildVolumeBar(context, l10n: l10n, volume: volume),
                   const SizedBox(height: FiraSpacing.md),
 
                   // 6. 影院快捷功能网格（倍速 / 音轨 / 字幕 / 全屏 / 键盘）
@@ -393,13 +408,16 @@ class _ConnectRemotePageState extends ConsumerState<ConnectRemotePage> {
                     speed: _speed,
                     onCycleSpeed: () => unawaited(_cycleSpeed()),
                     onCycleAudio: () => unawaited(
-                      _control('cycle_audio', hint: 'Audio Track'),
+                      _control('cycle_audio', hint: l10n.connectRemoteAudioTrack),
                     ),
                     onCycleSubtitle: () => unawaited(
-                      _control('cycle_subtitle', hint: 'Subtitle'),
+                      _control('cycle_subtitle', hint: l10n.connectRemoteSubtitle),
                     ),
                     onToggleFullscreen: () => unawaited(
-                      _control('toggle_fullscreen', hint: 'Fullscreen'),
+                      _control(
+                        'toggle_fullscreen',
+                        hint: l10n.connectRemoteFullscreen,
+                      ),
                     ),
                     onOpenKeyboard: () => unawaited(_openKeyboardInput()),
                   ),
@@ -407,7 +425,7 @@ class _ConnectRemotePageState extends ConsumerState<ConnectRemotePage> {
                   // 7. 底部瞬时反馈或错误提示
                   if (_error != null && _error!.trim().isNotEmpty) ...[
                     const SizedBox(height: FiraSpacing.md),
-                    _buildErrorBanner(context, _error!),
+                    _buildErrorBanner(context, l10n, _error!),
                   ] else if (_lastActionHint != null) ...[
                     const SizedBox(height: FiraSpacing.md),
                     Center(
@@ -514,7 +532,7 @@ class _ConnectRemotePageState extends ConsumerState<ConnectRemotePage> {
                             _control(
                               'seek',
                               positionMs: target,
-                              hint: 'Seek ${_fmt(target)}',
+                              hint: l10n.connectRemoteSeekHint(_fmt(target)),
                             ),
                           );
                         },
@@ -533,20 +551,20 @@ class _ConnectRemotePageState extends ConsumerState<ConnectRemotePage> {
     );
   }
 
-  Widget _buildModeToggle(BuildContext context) {
+  Widget _buildModeToggle(BuildContext context, AppLocalizations l10n) {
     return Center(
       child: SegmentedButton<RemotePadMode>(
         key: const Key('remote_mode_toggle'),
-        segments: const [
+        segments: [
           ButtonSegment<RemotePadMode>(
             value: RemotePadMode.touchpad,
-            icon: Icon(Icons.touch_app_rounded, size: 17),
-            label: Text('Touchpad'),
+            icon: const Icon(Icons.touch_app_rounded, size: 17),
+            label: Text(l10n.connectRemoteTouchpad),
           ),
           ButtonSegment<RemotePadMode>(
             value: RemotePadMode.dpad,
-            icon: Icon(Icons.gamepad_rounded, size: 17),
-            label: Text('D-Pad'),
+            icon: const Icon(Icons.gamepad_rounded, size: 17),
+            label: Text(l10n.connectRemoteDpad),
           ),
         ],
         selected: {_mode},
@@ -570,18 +588,20 @@ class _ConnectRemotePageState extends ConsumerState<ConnectRemotePage> {
       children: [
         IconButton(
           key: const Key('remote_btn_previous'),
-          tooltip: 'Previous Episode',
+          tooltip: l10n.connectRemotePrevEpisode,
           onPressed: _busy
               ? null
               : () {
                   unawaited(HapticFeedback.selectionClick());
-                  unawaited(_control('previous', hint: 'Previous'));
+                  unawaited(
+                    _control('previous', hint: l10n.connectRemotePrevious),
+                  );
                 },
           icon: const Icon(Icons.skip_previous_rounded),
         ),
         IconButton(
           key: const Key('remote_btn_seek_back'),
-          tooltip: 'Rewind 10s',
+          tooltip: l10n.connectRemoteRewind10,
           iconSize: 28,
           onPressed: _busy
               ? null
@@ -615,7 +635,9 @@ class _ConnectRemotePageState extends ConsumerState<ConnectRemotePage> {
                     unawaited(
                       _control(
                         'toggle',
-                        hint: isPlaying ? 'Paused' : 'Playing',
+                        hint: isPlaying
+                            ? l10n.connectPaused
+                            : l10n.connectPlaying,
                       ),
                     );
                   },
@@ -626,7 +648,7 @@ class _ConnectRemotePageState extends ConsumerState<ConnectRemotePage> {
         ),
         IconButton(
           key: const Key('remote_btn_seek_forward'),
-          tooltip: 'Forward 30s',
+          tooltip: l10n.connectRemoteForward30,
           iconSize: 28,
           onPressed: _busy
               ? null
@@ -644,12 +666,12 @@ class _ConnectRemotePageState extends ConsumerState<ConnectRemotePage> {
         ),
         IconButton(
           key: const Key('remote_btn_next'),
-          tooltip: 'Next Episode',
+          tooltip: l10n.connectRemoteNextEpisode,
           onPressed: _busy
               ? null
               : () {
                   unawaited(HapticFeedback.selectionClick());
-                  unawaited(_control('next', hint: 'Next'));
+                  unawaited(_control('next', hint: l10n.connectRemoteNext));
                 },
           icon: const Icon(Icons.skip_next_rounded),
         ),
@@ -657,7 +679,11 @@ class _ConnectRemotePageState extends ConsumerState<ConnectRemotePage> {
     );
   }
 
-  Widget _buildVolumeBar(BuildContext context, {required double volume}) {
+  Widget _buildVolumeBar(
+    BuildContext context, {
+    required AppLocalizations l10n,
+    required double volume,
+  }) {
     final colors = context.firaColors;
     return SettingsCardSurface(
       padding: const EdgeInsets.symmetric(
@@ -668,12 +694,14 @@ class _ConnectRemotePageState extends ConsumerState<ConnectRemotePage> {
         children: [
           IconButton(
             key: const Key('remote_btn_mute'),
-            tooltip: 'Mute',
+            tooltip: l10n.connectRemoteMute,
             onPressed: _busy
                 ? null
                 : () {
                     unawaited(HapticFeedback.selectionClick());
-                    unawaited(_control('toggle_mute', hint: 'Mute'));
+                    unawaited(
+                      _control('toggle_mute', hint: l10n.connectRemoteMute),
+                    );
                   },
             icon: Icon(
               volume <= 0.001
@@ -685,7 +713,7 @@ class _ConnectRemotePageState extends ConsumerState<ConnectRemotePage> {
           ),
           IconButton(
             key: const Key('remote_btn_vol_down'),
-            tooltip: 'Volume Down',
+            tooltip: l10n.connectRemoteVolDown,
             onPressed: _busy
                 ? null
                 : () {
@@ -708,7 +736,7 @@ class _ConnectRemotePageState extends ConsumerState<ConnectRemotePage> {
                   _control(
                     'volume',
                     volume: v,
-                    hint: 'Volume ${(v * 100).round()}%',
+                    hint: l10n.connectRemoteVolumeHint((v * 100).round()),
                   ),
                 );
               },
@@ -716,7 +744,7 @@ class _ConnectRemotePageState extends ConsumerState<ConnectRemotePage> {
           ),
           IconButton(
             key: const Key('remote_btn_vol_up'),
-            tooltip: 'Volume Up',
+            tooltip: l10n.connectRemoteVolUp,
             onPressed: _busy
                 ? null
                 : () {
@@ -741,7 +769,11 @@ class _ConnectRemotePageState extends ConsumerState<ConnectRemotePage> {
     );
   }
 
-  Widget _buildErrorBanner(BuildContext context, String message) {
+  Widget _buildErrorBanner(
+    BuildContext context,
+    AppLocalizations l10n,
+    String message,
+  ) {
     final colors = context.firaColors;
     return Container(
       padding: const EdgeInsets.symmetric(
@@ -769,7 +801,7 @@ class _ConnectRemotePageState extends ConsumerState<ConnectRemotePage> {
           TextButton(
             key: const Key('connect_remote_page_retry_btn'),
             onPressed: _pinging ? null : () => unawaited(_ping()),
-            child: const Text('Retry'),
+            child: Text(l10n.updaterRetry),
           ),
         ],
       ),
@@ -799,28 +831,29 @@ class _RemoteKeyboardDialogState extends State<_RemoteKeyboardDialog> {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context);
     return AlertDialog(
-      title: const Text('Remote Keyboard & Jump'),
+      title: Text(l10n.connectRemoteKeyboardTitle),
       content: TextField(
         key: const Key('remote_keyboard_input_field'),
         controller: _controller,
         autofocus: true,
-        decoration: const InputDecoration(
-          labelText: 'Timestamp (e.g. 12:30) or text',
-          hintText: '12:30, 1:05:00, or search text',
-          border: OutlineInputBorder(),
+        decoration: InputDecoration(
+          labelText: l10n.connectRemoteKeyboardLabel,
+          hintText: l10n.connectRemoteKeyboardHint,
+          border: const OutlineInputBorder(),
         ),
         onSubmitted: (_) => _submit(),
       ),
       actions: [
         TextButton(
           onPressed: () => Navigator.of(context).pop(),
-          child: Text(AppLocalizations.of(context).connectCancel),
+          child: Text(l10n.connectCancel),
         ),
         FilledButton(
           key: const Key('remote_keyboard_send_btn'),
           onPressed: _submit,
-          child: const Text('Send'),
+          child: Text(l10n.connectRemoteSend),
         ),
       ],
     );

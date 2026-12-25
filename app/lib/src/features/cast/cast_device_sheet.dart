@@ -339,7 +339,10 @@ class _CastDeviceSheetState extends ConsumerState<CastDeviceSheet> {
                         tint: colors.flameGold,
                         title: d.name,
                         subtitle: [
-                          connectDeviceRoleLabel(inferConnectDeviceRole(d)),
+                          connectDeviceRoleLabel(
+                            inferConnectDeviceRole(d),
+                            l10n,
+                          ),
                           if (d.platform.isNotEmpty)
                             connectPlatformDisplayName(d.platform),
                           '${d.host}:${d.port}',
@@ -365,7 +368,7 @@ class _CastDeviceSheetState extends ConsumerState<CastDeviceSheet> {
                                 mainAxisSize: MainAxisSize.min,
                                 children: [
                                   IconButton(
-                                    tooltip: 'Phone Remote',
+                                    tooltip: l10n.connectRemotePhoneRemote,
                                     visualDensity: VisualDensity.compact,
                                     onPressed: () => openConnectRemotePage(
                                       context,

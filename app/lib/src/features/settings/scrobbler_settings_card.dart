@@ -601,9 +601,12 @@ class _ScrobblerSettingsCardState extends ConsumerState<ScrobblerSettingsCard> {
         ref.read(libraryRefreshTickProvider.notifier).bump();
       }
       if (!mounted) return;
-      final msg =
-          'Trakt sync complete: ${report.pulled} pulled, '
-          '${report.matched} matched, ${report.updated} updated';
+      final l10n = AppLocalizations.of(context);
+      final msg = l10n.scrobblerTraktSyncSummary(
+        report.pulled,
+        report.matched,
+        report.updated,
+      );
       ScaffoldMessenger.maybeOf(context)?.showSnackBar(
         SnackBar(content: Text(msg)),
       );
@@ -771,7 +774,7 @@ class _ScrobblerSettingsCardState extends ConsumerState<ScrobblerSettingsCard> {
                 controller: _traktSecretCtrl,
                 obscureText: _obscureTokens,
                 decoration: InputDecoration(
-                  labelText: 'Trakt Client Secret',
+                  labelText: l10n.scrobblerTraktClientSecret,
                   hintText: _maskedHint(
                     settings.hasTraktClientSecret,
                     settings.traktClientSecretMask,
@@ -918,7 +921,7 @@ class _ScrobblerSettingsCardState extends ConsumerState<ScrobblerSettingsCard> {
                 controller: _simklIdCtrl,
                 obscureText: _obscureTokens,
                 decoration: InputDecoration(
-                  labelText: 'Simkl Client ID',
+                  labelText: l10n.scrobblerSimklClientId,
                   hintText: _maskedHint(
                     settings.hasSimklClientId,
                     settings.simklClientIdMask,
@@ -932,7 +935,7 @@ class _ScrobblerSettingsCardState extends ConsumerState<ScrobblerSettingsCard> {
                 controller: _simklTokenCtrl,
                 obscureText: _obscureTokens,
                 decoration: InputDecoration(
-                  labelText: 'Simkl Access Token',
+                  labelText: l10n.scrobblerSimklAccessToken,
                   hintText: _maskedHint(
                     settings.hasSimklAccessToken,
                     settings.simklTokenMask,
@@ -974,7 +977,7 @@ class _ScrobblerSettingsCardState extends ConsumerState<ScrobblerSettingsCard> {
                           child: CircularProgressIndicator(strokeWidth: 2),
                         )
                       : const Icon(Icons.history_rounded, size: 17),
-                  label: const Text('Sync Trakt Watched History'),
+                  label: Text(l10n.scrobblerTraktSyncHistoryBtn),
                 ),
                 FilledButton.icon(
                   key: const Key('scrobbler_save_btn'),

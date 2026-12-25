@@ -204,7 +204,7 @@ class _PlaybackEngineSettingsCardState
               title: Text(l10n.engineLibassTitle),
               subtitle: Text(
                 isAndroid
-                    ? '${l10n.engineLibassSubtitle} (Android: /system/fonts + embedded fonts)'
+                    ? '${l10n.engineLibassSubtitle} (${l10n.engineLibassAndroidHint})'
                     : l10n.engineLibassSubtitle,
               ),
               value: settings.enableLibass,
@@ -219,9 +219,9 @@ class _PlaybackEngineSettingsCardState
                     key: const Key('settings_audio_lang_dropdown'),
                     initialValue: settings.preferredAudioLanguage,
                     isExpanded: true,
-                    decoration: const InputDecoration(
-                      labelText: 'Preferred Audio Language',
-                      border: OutlineInputBorder(),
+                    decoration: InputDecoration(
+                      labelText: l10n.enginePreferredAudioLang,
+                      border: const OutlineInputBorder(),
                       isDense: true,
                     ),
                     items: [
@@ -229,7 +229,7 @@ class _PlaybackEngineSettingsCardState
                         DropdownMenuItem(
                           value: pref,
                           child: Text(
-                            pref.label(false),
+                            pref.localizedLabel(l10n),
                             overflow: TextOverflow.ellipsis,
                           ),
                         ),
@@ -249,9 +249,9 @@ class _PlaybackEngineSettingsCardState
                     key: const Key('settings_sub_lang_dropdown'),
                     initialValue: settings.preferredSubtitleLanguage,
                     isExpanded: true,
-                    decoration: const InputDecoration(
-                      labelText: 'Preferred Subtitle Language',
-                      border: OutlineInputBorder(),
+                    decoration: InputDecoration(
+                      labelText: l10n.enginePreferredSubLang,
+                      border: const OutlineInputBorder(),
                       isDense: true,
                     ),
                     items: [
@@ -259,7 +259,7 @@ class _PlaybackEngineSettingsCardState
                         DropdownMenuItem(
                           value: pref,
                           child: Text(
-                            pref.label(false),
+                            pref.localizedLabel(l10n),
                             overflow: TextOverflow.ellipsis,
                           ),
                         ),
@@ -279,10 +279,8 @@ class _PlaybackEngineSettingsCardState
             SwitchListTile(
               key: const Key('settings_auto_forced_sub_switch'),
               contentPadding: EdgeInsets.zero,
-              title: const Text('Auto-select Forced Subtitles'),
-              subtitle: const Text(
-                'Enable forced/signs tracks when audio matches preferred language',
-              ),
+              title: Text(l10n.engineAutoForcedSubTitle),
+              subtitle: Text(l10n.engineAutoForcedSubSubtitle),
               value: settings.autoSelectForcedSubtitles,
               onChanged: (v) => notifier.update(
                 settings.copyWith(autoSelectForcedSubtitles: v),
@@ -291,10 +289,8 @@ class _PlaybackEngineSettingsCardState
             SwitchListTile(
               key: const Key('settings_prefer_sdh_sub_switch'),
               contentPadding: EdgeInsets.zero,
-              title: const Text('Prefer SDH / Closed Captions'),
-              subtitle: const Text(
-                'Prefer hearing-impaired (SDH/CC) subtitle tracks when available',
-              ),
+              title: Text(l10n.enginePreferSdhTitle),
+              subtitle: Text(l10n.enginePreferSdhSubtitle),
               value: settings.preferSdhSubtitles,
               onChanged: (v) =>
                   notifier.update(settings.copyWith(preferSdhSubtitles: v)),
@@ -302,10 +298,8 @@ class _PlaybackEngineSettingsCardState
             SwitchListTile(
               key: const Key('settings_remember_speed_switch'),
               contentPadding: EdgeInsets.zero,
-              title: const Text('Remember Playback Speed'),
-              subtitle: const Text(
-                'Restore last playback speed across videos and episodes',
-              ),
+              title: Text(l10n.engineRememberSpeedTitle),
+              subtitle: Text(l10n.engineRememberSpeedSubtitle),
               value: settings.rememberSpeed,
               onChanged: (v) =>
                   notifier.update(settings.copyWith(rememberSpeed: v)),

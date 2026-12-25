@@ -78,7 +78,6 @@ class VideoPlayerTopBar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
-    final zh = Localizations.localeOf(context).languageCode.startsWith('zh');
     final compact = MediaQuery.sizeOf(context).width < 780;
     return Container(
       padding: EdgeInsets.fromLTRB(
@@ -159,7 +158,7 @@ class VideoPlayerTopBar extends StatelessWidget {
           if (hasBlurayMenu && onOpenBlurayMenu != null)
             IconButton(
               key: const Key('osd_bluray_menu_btn'),
-              tooltip: zh ? '光盘菜单 (Ctrl+M)' : 'Disc Menu (Ctrl+M)',
+              tooltip: l10n.playerOsdDiscMenu,
               onPressed: onOpenBlurayMenu,
               icon: const Icon(
                 Icons.album_rounded,
@@ -176,7 +175,7 @@ class VideoPlayerTopBar extends StatelessWidget {
                 children: [
                   if (hasChapters)
                     IconButton(
-                      tooltip: zh ? '章节导航' : 'Chapters',
+                      tooltip: l10n.playerOsdChapters,
                       onPressed: onOpenChapters,
                       icon: const Icon(Icons.bookmarks_outlined, color: Colors.white),
                     ),
@@ -221,7 +220,7 @@ class VideoPlayerTopBar extends StatelessWidget {
                       ),
                     ),
                   IconButton(
-                    tooltip: zh ? '弹幕 (D)' : 'Danmaku (D)',
+                    tooltip: l10n.playerOsdDanmakuShortcut,
                     onPressed: onOpenDanmaku,
                     icon: Icon(
                       Icons.comment_outlined,
@@ -231,7 +230,7 @@ class VideoPlayerTopBar extends StatelessWidget {
                     ),
                   ),
                   IconButton(
-                    tooltip: zh ? '截图 (F12)' : 'Screenshot (F12)',
+                    tooltip: l10n.playerOsdScreenshotShortcut,
                     onPressed: onCaptureScreenshot,
                     icon: const Icon(
                       Icons.photo_camera_outlined,
@@ -240,9 +239,7 @@ class VideoPlayerTopBar extends StatelessWidget {
                   ),
                   if (onOpenProControls != null)
                     IconButton(
-                      tooltip: zh
-                          ? 'A-B 复读 / 旋转 / 音频增益'
-                          : 'Pro Controls (A-B / Rotate / DRC)',
+                      tooltip: l10n.playerOsdProControlsFull,
                       onPressed: onOpenProControls,
                       icon: Icon(
                         Icons.auto_fix_high_rounded,
@@ -253,7 +250,7 @@ class VideoPlayerTopBar extends StatelessWidget {
                     ),
                   if (showMiniWindowToggle && onToggleMiniWindow != null)
                     IconButton(
-                      tooltip: zh ? '置顶小窗' : 'Always-on-Top Mini Window',
+                      tooltip: l10n.playerOsdMiniWindow,
                       onPressed: onToggleMiniWindow,
                       icon: Icon(
                         Icons.picture_in_picture_alt_rounded,
@@ -265,7 +262,7 @@ class VideoPlayerTopBar extends StatelessWidget {
                   if (showAndroidPipButton && onEnterAndroidPip != null)
                     IconButton(
                       key: const Key('osd_android_pip_btn'),
-                      tooltip: zh ? '画中画 (PiP)' : 'Picture-in-Picture',
+                      tooltip: l10n.playerOsdPip,
                       onPressed: onEnterAndroidPip,
                       icon: const Icon(
                         Icons.picture_in_picture_alt_rounded,
@@ -273,7 +270,7 @@ class VideoPlayerTopBar extends StatelessWidget {
                       ),
                     ),
                   IconButton(
-                    tooltip: zh ? '4K HDR / Anime4K 与解码设置' : 'Video, HDR & Shaders',
+                    tooltip: l10n.playerOsdVideoShaders,
                     onPressed: onOpenEngineSettings,
                     icon: const Icon(Icons.tune_rounded, color: Colors.white),
                   ),
@@ -283,7 +280,7 @@ class VideoPlayerTopBar extends StatelessWidget {
                     icon: const Icon(Icons.cast_rounded, color: Colors.white),
                   ),
                   IconButton(
-                    tooltip: zh ? '媒体信息 HUD (I / Tab)' : 'Media Stats HUD (I / Tab)',
+                    tooltip: l10n.playerOsdStatsHudShortcut,
                     onPressed: onToggleStatsHud,
                     icon: Icon(
                       Icons.query_stats_rounded,
@@ -291,7 +288,7 @@ class VideoPlayerTopBar extends StatelessWidget {
                     ),
                   ),
                   IconButton(
-                    tooltip: zh ? '锁定屏幕 (L)' : 'Lock Screen (L)',
+                    tooltip: l10n.playerOsdLockScreenShortcut,
                     onPressed: onToggleLock,
                     icon: const Icon(Icons.lock_outline_rounded, color: Colors.white),
                   ),
@@ -302,23 +299,23 @@ class VideoPlayerTopBar extends StatelessWidget {
             if (showAndroidPipButton && onEnterAndroidPip != null)
               IconButton(
                 key: const Key('osd_android_pip_btn'),
-                tooltip: zh ? '画中画 (PiP)' : 'Picture-in-Picture',
+                tooltip: l10n.playerOsdPip,
                 onPressed: onEnterAndroidPip,
                 icon: const Icon(Icons.picture_in_picture_alt_rounded, color: Colors.white),
               ),
             IconButton(
-              tooltip: zh ? '画质与解码' : 'Video & Decoder',
+              tooltip: l10n.playerOsdVideoDecoder,
               onPressed: onOpenEngineSettings,
               icon: const Icon(Icons.tune_rounded, color: Colors.white),
             ),
             IconButton(
-              tooltip: zh ? '锁定屏幕' : 'Lock Screen',
+              tooltip: l10n.playerOsdLockScreen,
               onPressed: onToggleLock,
               icon: const Icon(Icons.lock_outline_rounded, color: Colors.white),
             ),
             PopupMenuButton<String>(
               key: const Key('osd_top_more_menu_btn'),
-              tooltip: zh ? '更多功能' : 'More',
+              tooltip: l10n.playerOsdMore,
               icon: const Icon(Icons.more_vert_rounded, color: Colors.white),
               onSelected: (v) {
                 switch (v) {
@@ -344,20 +341,20 @@ class VideoPlayerTopBar extends StatelessWidget {
                 if (hasChapters)
                   PopupMenuItem(
                     value: 'chapters',
-                    child: Text(zh ? '章节导航' : 'Chapters'),
+                    child: Text(l10n.playerOsdChapters),
                   ),
                 PopupMenuItem(
                   value: 'danmaku',
-                  child: Text(zh ? '弹幕设置' : 'Danmaku'),
+                  child: Text(l10n.playerOsdDanmaku),
                 ),
                 PopupMenuItem(
                   value: 'shot',
-                  child: Text(zh ? '画面截图' : 'Screenshot'),
+                  child: Text(l10n.playerOsdScreenshot),
                 ),
                 if (onOpenProControls != null)
                   PopupMenuItem(
                     value: 'pro',
-                    child: Text(zh ? 'A-B 复读 / 旋转 / 增益' : 'Pro Controls'),
+                    child: Text(l10n.playerOsdProControls),
                   ),
                 if (onOpenSleepTimer != null)
                   PopupMenuItem(
@@ -372,7 +369,7 @@ class VideoPlayerTopBar extends StatelessWidget {
                 PopupMenuItem(value: 'cast', child: Text(l10n.castTitle)),
                 PopupMenuItem(
                   value: 'stats',
-                  child: Text(zh ? '媒体信息 HUD' : 'Media Stats HUD'),
+                  child: Text(l10n.playerOsdStatsHud),
                 ),
               ],
             ),
@@ -476,7 +473,6 @@ class VideoPlayerBottomBar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
-    final zh = Localizations.localeOf(context).languageCode.startsWith('zh');
     final colors = context.firaColors;
 
     final seekAnimation = Listenable.merge([
@@ -634,7 +630,7 @@ class VideoPlayerBottomBar extends StatelessWidget {
                       minimumSize: const Size(0, 34),
                     ),
                     child: Text(
-                      compact ? '+85s' : (zh ? '+85s 跳过片头' : '+85s OP'),
+                      compact ? '+85s' : l10n.playerOsdSkipOp,
                       style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
                     ),
                   ),
@@ -817,8 +813,8 @@ class VideoPlayerBottomBar extends StatelessWidget {
                           IconButton(
                             key: const Key('osd_fit_crop_btn'),
                             tooltip: videoFit == FiraVideoFit.cover
-                                ? (zh ? '切换原始比例' : 'Fit to Screen')
-                                : (zh ? '铺满裁剪' : 'Crop to Fill'),
+                                ? l10n.playerOsdFitToScreen
+                                : l10n.playerOsdCropToFill,
                             visualDensity: compact ? VisualDensity.compact : null,
                             onPressed: onToggleFitCrop,
                             icon: Icon(
@@ -836,8 +832,8 @@ class VideoPlayerBottomBar extends StatelessWidget {
                           IconButton(
                             key: const Key('osd_fullscreen_btn'),
                             tooltip: isFullScreen
-                                ? (zh ? '退出全屏 (F)' : 'Exit Fullscreen (F)')
-                                : (zh ? '全屏 (F)' : 'Fullscreen (F)'),
+                                ? l10n.playerOsdExitFullscreenShortcut
+                                : l10n.playerOsdFullscreenShortcut,
                             onPressed: onToggleFullscreen,
                             icon: Icon(
                               isFullScreen

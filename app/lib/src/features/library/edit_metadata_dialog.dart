@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../bridge/fira_core_service.dart';
 import '../../bridge/fira_library_bridge_ext.dart';
+import '../../l10n/generated/app_localizations.dart';
 import '../../theme/theme.dart';
 
 /// Opens the inline Edit Metadata modal for [item].
@@ -83,18 +84,13 @@ class _EditMetadataDialogState extends ConsumerState<EditMetadataDialog> {
     super.dispose();
   }
 
-  bool _isZh(BuildContext context) =>
-      Localizations.localeOf(context).languageCode.startsWith('zh');
-
   Future<void> _save() async {
     if (_saving) return;
-    final zh = _isZh(context);
+    final l10n = AppLocalizations.of(context);
 
     final title = _titleCtrl.text.trim();
     if (title.isEmpty) {
-      setState(() {
-        _errorMessage = zh ? '标题不能为空' : 'Title cannot be empty';
-      });
+      setState(() => _errorMessage = l10n.editMetaTitleEmptyError);
       return;
     }
 
@@ -103,11 +99,7 @@ class _EditMetadataDialogState extends ConsumerState<EditMetadataDialog> {
     if (yearText.isNotEmpty) {
       parsedYear = int.tryParse(yearText);
       if (parsedYear == null || parsedYear < 1888 || parsedYear > 2100) {
-        setState(() {
-          _errorMessage = zh
-              ? '请输入有效年份（1888–2100）'
-              : 'Enter a valid year (1888–2100)';
-        });
+        setState(() => _errorMessage = l10n.editMetaInvalidYearError);
         return;
       }
     }
@@ -117,11 +109,7 @@ class _EditMetadataDialogState extends ConsumerState<EditMetadataDialog> {
     if (ratingText.isNotEmpty) {
       parsedRating = double.tryParse(ratingText);
       if (parsedRating == null || parsedRating < 0.0 || parsedRating > 10.0) {
-        setState(() {
-          _errorMessage = zh
-              ? '评分需在 0.0 至 10.0 之间'
-              : 'Rating must be between 0.0 and 10.0';
-        });
+        setState(() => _errorMessage = l10n.editMetaInvalidRatingError);
         return;
       }
     }
@@ -131,11 +119,7 @@ class _EditMetadataDialogState extends ConsumerState<EditMetadataDialog> {
     if (!_clearTmdb && tmdbText.isNotEmpty) {
       parsedTmdbId = int.tryParse(tmdbText);
       if (parsedTmdbId == null || parsedTmdbId <= 0) {
-        setState(() {
-          _errorMessage = zh
-              ? 'TMDB ID 必须为正整数'
-              : 'TMDB ID must be a positive integer';
-        });
+        setState(() => _errorMessage = l10n.editMetaInvalidTmdbError);
         return;
       }
     }
@@ -144,11 +128,7 @@ class _EditMetadataDialogState extends ConsumerState<EditMetadataDialog> {
     final imdbText = _imdbCtrl.text.trim();
     if (!_clearImdb && imdbText.isNotEmpty) {
       if (!RegExp(r'^tt\d{5,12}$', caseSensitive: false).hasMatch(imdbText)) {
-        setState(() {
-          _errorMessage = zh
-              ? 'IMDb ID 格式无效（例如 tt1375666）'
-              : 'Invalid IMDb ID format (e.g. tt1375666)';
-        });
+        setState(() => _errorMessage = l10n.editMetaInvalidImdbError);
         return;
       }
       normalizedImdbId = imdbText.toLowerCase();
@@ -159,11 +139,7 @@ class _EditMetadataDialogState extends ConsumerState<EditMetadataDialog> {
     if (!_clearBangumi && bgmText.isNotEmpty) {
       parsedBangumiId = int.tryParse(bgmText);
       if (parsedBangumiId == null || parsedBangumiId <= 0) {
-        setState(() {
-          _errorMessage = zh
-              ? 'Bangumi ID 必须为正整数'
-              : 'Bangumi ID must be a positive integer';
-        });
+        setState(() => _errorMessage = l10n.editMetaInvalidBangumiError);
         return;
       }
     }
@@ -222,7 +198,7 @@ class _EditMetadataDialogState extends ConsumerState<EditMetadataDialog> {
     required ValueChanged<String> onChanged,
     required ValueChanged<bool> onClearToggled,
   }) {
-    final zh = _isZh(context);
+    final l10n = AppLocalizations.of(context);
     final colors = context.firaColors;
     return Row(
       crossAxisAlignment: CrossAxisAlignment.center,
@@ -236,7 +212,7 @@ class _EditMetadataDialogState extends ConsumerState<EditMetadataDialog> {
             onChanged: onChanged,
             decoration: InputDecoration(
               labelText: label,
-              hintText: cleared ? (zh ? '保存时将清除' : 'Will be cleared') : hint,
+              hintText: cleared ? l10n.editMetaWillBeCleared : hint,
               isDense: true,
               border: const OutlineInputBorder(),
             ),
@@ -248,7 +224,7 @@ class _EditMetadataDialogState extends ConsumerState<EditMetadataDialog> {
           selected: cleared,
           selectedColor: colors.danger.withValues(alpha: 0.20),
           checkmarkColor: colors.danger,
-          label: Text(zh ? '清除' : 'Clear'),
+          label: Text(l10n.commonClear),
           onSelected: _saving ? null : onClearToggled,
         ),
       ],
@@ -257,7 +233,7 @@ class _EditMetadataDialogState extends ConsumerState<EditMetadataDialog> {
 
   @override
   Widget build(BuildContext context) {
-    final zh = _isZh(context);
+    final l10n = AppLocalizations.of(context);
     final colors = context.firaColors;
     final textTheme = Theme.of(context).textTheme;
     final size = MediaQuery.sizeOf(context);
@@ -291,7 +267,7 @@ class _EditMetadataDialogState extends ConsumerState<EditMetadataDialog> {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          zh ? '编辑元数据' : 'Edit Metadata',
+                          l10n.mediaActionEditMetadata,
                           style: textTheme.titleLarge?.copyWith(
                             fontWeight: FontWeight.w700,
                           ),
@@ -308,7 +284,7 @@ class _EditMetadataDialogState extends ConsumerState<EditMetadataDialog> {
                     ),
                   ),
                   IconButton(
-                    tooltip: zh ? '关闭' : 'Close',
+                    tooltip: l10n.connectClose,
                     onPressed: _saving
                         ? null
                         : () => Navigator.of(context).maybePop(false),
@@ -349,7 +325,7 @@ class _EditMetadataDialogState extends ConsumerState<EditMetadataDialog> {
                         controller: _titleCtrl,
                         enabled: !_saving,
                         decoration: InputDecoration(
-                          labelText: zh ? '标题' : 'Title',
+                          labelText: l10n.librarySortTitle,
                           isDense: true,
                           border: const OutlineInputBorder(),
                         ),
@@ -360,7 +336,7 @@ class _EditMetadataDialogState extends ConsumerState<EditMetadataDialog> {
                         controller: _originalTitleCtrl,
                         enabled: !_saving,
                         decoration: InputDecoration(
-                          labelText: zh ? '原始标题' : 'Original Title',
+                          labelText: l10n.editMetaOriginalTitle,
                           isDense: true,
                           border: const OutlineInputBorder(),
                         ),
@@ -375,7 +351,7 @@ class _EditMetadataDialogState extends ConsumerState<EditMetadataDialog> {
                               enabled: !_saving,
                               keyboardType: TextInputType.number,
                               decoration: InputDecoration(
-                                labelText: zh ? '年份' : 'Year',
+                                labelText: l10n.libraryYear,
                                 hintText: '2024',
                                 isDense: true,
                                 border: const OutlineInputBorder(),
@@ -393,7 +369,7 @@ class _EditMetadataDialogState extends ConsumerState<EditMetadataDialog> {
                                     decimal: true,
                                   ),
                               decoration: InputDecoration(
-                                labelText: zh ? '评分 (0.0–10.0)' : 'Rating (0.0–10.0)',
+                                labelText: l10n.editMetaRatingLabel,
                                 hintText: '8.5',
                                 isDense: true,
                                 border: const OutlineInputBorder(),
@@ -410,23 +386,21 @@ class _EditMetadataDialogState extends ConsumerState<EditMetadataDialog> {
                         minLines: 3,
                         maxLines: 5,
                         decoration: InputDecoration(
-                          labelText: zh ? '剧情简介' : 'Overview',
+                          labelText: l10n.mediaDetailOverview,
                           alignLabelWithHint: true,
                           border: const OutlineInputBorder(),
                         ),
                       ),
                       const SizedBox(height: FiraSpacing.lg),
                       Text(
-                        zh ? '外部数据库 ID' : 'External IDs',
+                        l10n.editMetaExternalIds,
                         style: textTheme.titleSmall?.copyWith(
                           fontWeight: FontWeight.w700,
                         ),
                       ),
                       const SizedBox(height: FiraSpacing.xs),
                       Text(
-                        zh
-                            ? '留空将保留现有 ID；勾选“清除”可解绑对应 ID。'
-                            : 'Leave blank to keep current ID; toggle Clear to remove it.',
+                        l10n.editMetaExternalIdsHint,
                         style: textTheme.bodySmall?.copyWith(
                           color: colors.onSurfaceVariant,
                         ),
@@ -522,7 +496,7 @@ class _EditMetadataDialogState extends ConsumerState<EditMetadataDialog> {
                     onPressed: _saving
                         ? null
                         : () => Navigator.of(context).maybePop(false),
-                    child: Text(zh ? '取消' : 'Cancel'),
+                    child: Text(l10n.connectCancel),
                   ),
                   const SizedBox(width: FiraSpacing.sm),
                   FilledButton.icon(
@@ -534,7 +508,7 @@ class _EditMetadataDialogState extends ConsumerState<EditMetadataDialog> {
                             child: CircularProgressIndicator(strokeWidth: 2),
                           )
                         : const Icon(Icons.save_rounded, size: 18),
-                    label: Text(zh ? '保存更改' : 'Save Changes'),
+                    label: Text(l10n.editMetaSaveChanges),
                   ),
                 ],
               ),

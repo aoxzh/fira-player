@@ -2361,6 +2361,1065 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get localScanPermissionRequired => '需要本机视频读取权限才能自动发现文件夹';
+
+  @override
+  String get homeOpenUrlShort => '打开链接';
+
+  @override
+  String get homeOpenDiscShort => '打开光盘';
+
+  @override
+  String get homeCustomize => '自定义首页';
+
+  @override
+  String get homeCustomizeTitle => '自定义首页栏目';
+
+  @override
+  String get homeCustomizeSubtitle => '拖动调整顺序，开关控制显示或固定自定义片单';
+
+  @override
+  String get homeCustomizeReset => '恢复默认';
+
+  @override
+  String get homeShelfHeroBanner => '顶部推荐横幅';
+
+  @override
+  String get homeShelfNextUp => '接下来看';
+
+  @override
+  String get homeNextUpBadge => '待播剧集';
+
+  @override
+  String get homeShelfFavorites => '我的收藏';
+
+  @override
+  String get homeShelfUnwatched => '未观看';
+
+  @override
+  String get homeShelfTopRated => '高分精选';
+
+  @override
+  String get homeShelfPinnedCollection => '固定片单';
+
+  @override
+  String get homeShelfUnpin => '取消固定';
+
+  @override
+  String get homePinCollectionsHeading => '固定片单到首页';
+
+  @override
+  String get mediaMetadataUpdated => '已自动更新海报与元数据';
+
+  @override
+  String get mediaMatchesFoundReview => '已找到候选匹配，请前往待确认队列查看';
+
+  @override
+  String get mediaAddedToPendingReview => '已写入待确认候选队列';
+
+  @override
+  String get mediaNoMatchingMetadata => '未找到更高置信度的匹配';
+
+  @override
+  String get mediaPlaybackUnavailable => '当前媒体暂无可用播放源';
+
+  @override
+  String mediaPlaybackOpenFailed(String error) {
+    return '无法打开播放源：$error';
+  }
+
+  @override
+  String get libraryAnime => '番剧';
+
+  @override
+  String get libraryScrapeMetadata => '刮削元数据';
+
+  @override
+  String libraryPendingCount(int count) {
+    return '待确认 ($count)';
+  }
+
+  @override
+  String libraryEnrichBatchSummary(int applied, int pending, int unmatched) {
+    return '刮削完成：自动匹配 $applied，待确认 $pending，未命中 $unmatched';
+  }
+
+  @override
+  String get libraryHideWatched => '隐藏已看';
+
+  @override
+  String get libraryFavoritesOnly => '仅收藏';
+
+  @override
+  String get libraryAllGenres => '全部类型';
+
+  @override
+  String get libraryGenre => '类型';
+
+  @override
+  String get libraryYear => '年份';
+
+  @override
+  String get libraryAllYears => '全部年份';
+
+  @override
+  String get libraryYearClassic => '1999 及以前';
+
+  @override
+  String get librarySortRecentMenu => '按最近添加';
+
+  @override
+  String get librarySortRatingMenu => '按评分最高';
+
+  @override
+  String get librarySortYearMenu => '按年份排序';
+
+  @override
+  String get librarySortTitleMenu => '按标题排序';
+
+  @override
+  String get librarySortRecent => '最近添加';
+
+  @override
+  String get librarySortRating => '评分';
+
+  @override
+  String get librarySortTitle => '标题';
+
+  @override
+  String get librarySortAscTooltip => '升序（点击切换降序）';
+
+  @override
+  String get librarySortDescTooltip => '降序（点击切换升序）';
+
+  @override
+  String get librarySwitchToListTooltip => '切换列表视图';
+
+  @override
+  String get librarySwitchToGridTooltip => '切换海报网格';
+
+  @override
+  String get libraryViewList => '列表';
+
+  @override
+  String get libraryViewGrid => '网格';
+
+  @override
+  String get libraryDensityCompact => '紧凑';
+
+  @override
+  String get libraryDensityStandard => '标准';
+
+  @override
+  String get libraryDensityLarge => '大图';
+
+  @override
+  String get libraryNoFilteredTitle => '没有符合当前筛选条件的影片';
+
+  @override
+  String get libraryNoFilteredBody => '尝试取消部分类型、年份、分辨率、HDR 或观看状态筛选条件';
+
+  @override
+  String get libraryClearFilters => '清除筛选';
+
+  @override
+  String get libraryLoadMore => '加载更多';
+
+  @override
+  String get mediaActionAddToFavorites => '加入收藏';
+
+  @override
+  String get mediaActionRemoveFromFavorites => '取消收藏';
+
+  @override
+  String get mediaActionFavorite => '收藏';
+
+  @override
+  String get mediaActionFavorited => '已收藏';
+
+  @override
+  String get mediaActionUnfavorite => '取消收藏';
+
+  @override
+  String get mediaActionMarkWatched => '标记为已看';
+
+  @override
+  String get mediaActionMarkUnwatched => '标记为未看';
+
+  @override
+  String get mediaActionFixMatch => '手动匹配';
+
+  @override
+  String get mediaActionEditMetadata => '编辑元数据';
+
+  @override
+  String get mediaActionMediaInfo => '媒体规格';
+
+  @override
+  String get mediaActionRefreshMetadata => '重新刮削';
+
+  @override
+  String get mediaActionWriteNfo => '写回 NFO';
+
+  @override
+  String get mediaActionStartOver => '从头播放';
+
+  @override
+  String get mediaActionMore => '更多操作';
+
+  @override
+  String get mediaActionDownloadSeason => '下载整季';
+
+  @override
+  String get mediaSnackAddedFavorites => '已加入收藏';
+
+  @override
+  String get mediaSnackRemovedFavorites => '已取消收藏';
+
+  @override
+  String get mediaSnackMarkedWatched => '已标记为已看';
+
+  @override
+  String get mediaSnackMarkedUnwatched => '已标记为未看';
+
+  @override
+  String mediaSnackMatched(String title, String provider, String id) {
+    return '已绑定匹配：$title ($provider $id)';
+  }
+
+  @override
+  String get mediaSnackMetadataSaved => '已保存元数据更改';
+
+  @override
+  String mediaDetailEpisodesCount(int count) {
+    return '共 $count 集';
+  }
+
+  @override
+  String mediaDetailVersionChip(String label) {
+    return '版本: $label';
+  }
+
+  @override
+  String mediaDetailAudioChip(String label) {
+    return '音轨: $label';
+  }
+
+  @override
+  String mediaDetailSubChip(String label) {
+    return '字幕: $label';
+  }
+
+  @override
+  String get mediaRuntimeLessThanMin => '< 1 分钟';
+
+  @override
+  String mediaRuntimeHoursMins(int hours, int mins) {
+    return '$hours 小时 $mins 分钟';
+  }
+
+  @override
+  String mediaRuntimeHours(int hours) {
+    return '$hours 小时';
+  }
+
+  @override
+  String mediaRuntimeMins(int mins) {
+    return '$mins 分钟';
+  }
+
+  @override
+  String get mediaDetailSelectVersion => '选择播放版本';
+
+  @override
+  String get mediaDetailOfflinePreviewUnavailable => '当前未检测到可用播放源（离线/预览模式）';
+
+  @override
+  String mediaDetailResolveFailed(String error) {
+    return '无法解析播放地址：$error';
+  }
+
+  @override
+  String mediaDetailMarkedSeasonWatched(int count) {
+    return '已标记本季 $count 集为已观看';
+  }
+
+  @override
+  String mediaDetailMarkedSeasonUnwatched(int count) {
+    return '已标记本季 $count 集为未观看';
+  }
+
+  @override
+  String mediaDetailNfoExists(String path) {
+    return 'NFO 已存在，已跳过：$path';
+  }
+
+  @override
+  String get mediaDetailNfoOverwrite => '覆盖写入';
+
+  @override
+  String mediaDetailNfoWritten(String path) {
+    return '已写回 NFO：$path';
+  }
+
+  @override
+  String mediaDetailNfoFailed(String error) {
+    return '写回 NFO 失败：$error';
+  }
+
+  @override
+  String get mediaDetailSpecials => '特别篇';
+
+  @override
+  String mediaDetailSeasonNumber(int season) {
+    return '第 $season 季';
+  }
+
+  @override
+  String mediaDetailSeasonMeteredBlocked(int queued) {
+    return '当前为移动网络，仅 Wi-Fi 下载已阻止整季缓存（已入队 $queued 集）';
+  }
+
+  @override
+  String mediaDetailSeasonDownloadFailed(String error) {
+    return '整季下载失败：$error';
+  }
+
+  @override
+  String mediaDetailSeasonDownloadQueued(int queued, String seasonTag) {
+    return '已将$seasonTag共 $queued 集加入离线下载队列';
+  }
+
+  @override
+  String get mediaDetailNoUnwatchedPreload => '没有待缓存的未观看剧集';
+
+  @override
+  String mediaDetailPreloadQueued(int queued) {
+    return '已加入 $queued 集到离线缓存队列';
+  }
+
+  @override
+  String get mediaDetailMeteredBlocked => '当前为移动网络，仅 Wi-Fi 下载已阻止缓存';
+
+  @override
+  String mediaDetailPreloadFailed(String error) {
+    return '预缓存剧集失败：$error';
+  }
+
+  @override
+  String get mediaDetailOverview => '剧情简介';
+
+  @override
+  String get mediaDetailShowLess => '收起简介';
+
+  @override
+  String get mediaDetailShowMore => '展开全部';
+
+  @override
+  String get mediaDetailEpisodesHeading => '分集列表';
+
+  @override
+  String get mediaDetailPreloadNext3 => '预缓存未看下 3 集';
+
+  @override
+  String get mediaDetailMarkSeasonWatched => '标记整季已看';
+
+  @override
+  String get mediaDetailMarkSeasonUnwatched => '标记整季未看';
+
+  @override
+  String get mediaDetailNoEpisodes => '暂未扫描到分集文件';
+
+  @override
+  String get mediaDetailMoreLikeThis => '相似推荐';
+
+  @override
+  String get mediaDetailStreamsHeading => '媒体轨道与字幕';
+
+  @override
+  String get mediaDetailVideoStreams => '视频轨';
+
+  @override
+  String get mediaDetailAudioStreams => '音轨';
+
+  @override
+  String mediaDetailContainerSize(String container, String size) {
+    return '容器：$container · $size';
+  }
+
+  @override
+  String get editMetaTitleEmptyError => '标题不能为空';
+
+  @override
+  String get editMetaInvalidYearError => '请输入有效年份（1888–2100）';
+
+  @override
+  String get editMetaInvalidRatingError => '评分需在 0.0 至 10.0 之间';
+
+  @override
+  String get editMetaInvalidTmdbError => 'TMDB ID 必须为正整数';
+
+  @override
+  String get editMetaInvalidImdbError => 'IMDb ID 格式无效（例如 tt1375666）';
+
+  @override
+  String get editMetaInvalidBangumiError => 'Bangumi ID 必须为正整数';
+
+  @override
+  String get editMetaWillBeCleared => '保存时将清除';
+
+  @override
+  String get editMetaOriginalTitle => '原始标题';
+
+  @override
+  String get editMetaRatingLabel => '评分 (0.0–10.0)';
+
+  @override
+  String get editMetaExternalIds => '外部数据库 ID';
+
+  @override
+  String get editMetaExternalIdsHint => '留空将保留现有 ID；勾选“清除”可解绑对应 ID。';
+
+  @override
+  String get editMetaSaveChanges => '保存更改';
+
+  @override
+  String get fixMatchInvalidYearError => '请输入 4 位有效年份（例如 2024）';
+
+  @override
+  String get fixMatchInvalidIdError =>
+      '无效的 ID 格式：请输入 TMDB / Bangumi 数字 ID 或 IMDb tt 编号';
+
+  @override
+  String get fixMatchDialogTitle => '手动修正匹配';
+
+  @override
+  String get fixMatchSearchTitleTab => '搜索片名';
+
+  @override
+  String get fixMatchDirectIdTab => '指定 ID';
+
+  @override
+  String get fixMatchTitleField => '影片或剧集名称';
+
+  @override
+  String get fixMatchNoCandidates =>
+      '未找到匹配候选，可切换到「指定 ID」直接输入 TMDB / Bangumi / IMDb 编号';
+
+  @override
+  String get fixMatchSearchPrompt => '输入更准确的片名和年份后点击「搜索」，或切换到「指定 ID」直接绑定';
+
+  @override
+  String get fixMatchBindMatch => '绑定匹配';
+
+  @override
+  String get fixMatchMetadataSource => '选择数据源';
+
+  @override
+  String get fixMatchPasteIdLabel => '输入或粘贴 TMDB / Bangumi / IMDb ID';
+
+  @override
+  String get fixMatchIdHelperText =>
+      '支持直接粘贴数字 ID、tt1375666 或 TMDB / Bangumi / IMDb 详情页链接。';
+
+  @override
+  String get fixMatchBindAndRefresh => '绑定并刷新元数据';
+
+  @override
+  String get mediaInfoPathCopied => '已复制文件路径';
+
+  @override
+  String get mediaInfoTitle => '媒体技术规格';
+
+  @override
+  String mediaInfoVideoCount(int count) {
+    return '视频轨 ($count)';
+  }
+
+  @override
+  String mediaInfoAudioCount(int count) {
+    return '音轨 ($count)';
+  }
+
+  @override
+  String mediaInfoVersionsCount(int count) {
+    return '文件与版本 ($count)';
+  }
+
+  @override
+  String get mediaInfoFileSpec => '文件信息';
+
+  @override
+  String get mediaInfoActiveBadge => '当前版本';
+
+  @override
+  String get mediaInfoCopied => '已复制';
+
+  @override
+  String get mediaInfoCopyPath => '复制路径';
+
+  @override
+  String mediaInfoSubtitlesCount(int count) {
+    return '字幕轨 ($count)';
+  }
+
+  @override
+  String get mediaInfoNoSubtitles => '暂未检测到内嵌或外挂字幕';
+
+  @override
+  String get mediaInfoExternalBadge => '外挂';
+
+  @override
+  String get mediaInfoEmbeddedBadge => '内嵌';
+
+  @override
+  String get downloadsNoWatchedToClean => '没有可清理的已观看离线缓存';
+
+  @override
+  String downloadsCleanedCount(int count) {
+    return '已清理 $count 个已观看离线缓存';
+  }
+
+  @override
+  String get downloadsMeteredResumeBlocked =>
+      '当前为计量/蜂窝网络且已开启「仅 Wi-Fi 下载」，无法继续。请连接 Wi-Fi 或关闭该开关。';
+
+  @override
+  String get downloadsMeteredPausedNotice =>
+      '当前为计量/蜂窝网络，已因「仅 Wi-Fi 下载」暂停。连接 Wi-Fi 或关闭该开关后可继续。';
+
+  @override
+  String get downloadsWifiOnlyToggle => '仅在 Wi-Fi 下离线下载';
+
+  @override
+  String get downloadsCleanWatchedBtn => '清理已看缓存';
+
+  @override
+  String get downloadsAutoCleanWatchedToggle => '看完后自动清理缓存';
+
+  @override
+  String get downloadsAutoDownloadLabel => '自动缓存未看集数';
+
+  @override
+  String downloadsAutoDownloadNextCount(int count) {
+    return '后续 $count 集';
+  }
+
+  @override
+  String get downloadsFilterActive => '下载中';
+
+  @override
+  String get downloadsFilterCompleted => '已完成';
+
+  @override
+  String get searchCollectionsSection => '片单';
+
+  @override
+  String searchPersonCreditsCount(int count) {
+    return '$count 部作品';
+  }
+
+  @override
+  String get searchRecentTitle => '最近搜索';
+
+  @override
+  String searchAllCount(int count) {
+    return '全部 ($count)';
+  }
+
+  @override
+  String get subtitleColorWhite => '纯白';
+
+  @override
+  String get subtitleColorWarmYellow => '暖黄';
+
+  @override
+  String get subtitleColorCyan => '影院青';
+
+  @override
+  String get subtitleColorAmber => '琥珀焰';
+
+  @override
+  String get subtitleAssOverrideNo => '保持原样式';
+
+  @override
+  String get subtitleAssOverrideScale => '仅缩放字号';
+
+  @override
+  String get subtitleAssOverrideForce => '强制覆盖';
+
+  @override
+  String get subtitleFontFamilyLabel => '字幕字体 (sub-font)';
+
+  @override
+  String get subtitleFontDefault => '系统默认';
+
+  @override
+  String get subtitleShadowOffset => '阴影偏移';
+
+  @override
+  String get subtitleAssOverrideLabel => 'ASS 特效样式覆盖 (sub-ass-override)';
+
+  @override
+  String get playerSettingsTitle => '画质 · 4K HDR 与解码设置';
+
+  @override
+  String get playerSettingsAndroidRendererReopen => 'Android 渲染后端（重新打开视频生效）';
+
+  @override
+  String get playerSettingsAspectFit => '画面比例填充';
+
+  @override
+  String playerSettingsResetZoom(int pct) {
+    return '重置缩放 ($pct%)';
+  }
+
+  @override
+  String get playerSettingsAspectRatio => '画面纵横比 (mpv aspect)';
+
+  @override
+  String get playerSettingsPrevFrame => '上一帧 (,)';
+
+  @override
+  String get playerSettingsNextFrame => '下一帧 (.)';
+
+  @override
+  String get playerSettingsShadersLabel => 'Anime4K / GLSL 超分着色器';
+
+  @override
+  String get playerSettingsCustomGlsl => '导入 .glsl';
+
+  @override
+  String get playerSettingsShaderBypass4k => '仅对 ≤1080p 视频自动开启（4K 自动旁路）';
+
+  @override
+  String get playerSettingsPictureEq => '画面色彩均衡器 (Picture EQ)';
+
+  @override
+  String get playerSettingsBrightness => '亮度';
+
+  @override
+  String get playerSettingsContrast => '对比度';
+
+  @override
+  String get playerSettingsSaturation => '饱和度';
+
+  @override
+  String get playerSettingsGamma => '伽马';
+
+  @override
+  String get playerSettingsHue => '色调';
+
+  @override
+  String get playerSettingsAudioSync => '音画同步偏移';
+
+  @override
+  String get playerSettingsSubtitleSync => '字幕时间微调';
+
+  @override
+  String get playerSettingsCustomizeSubtitle => '字幕外观定制（字号 / 描边 / 背景 / 预览）';
+
+  @override
+  String get playerVideoFitContain => '原始比例';
+
+  @override
+  String get playerVideoFitCover => '铺满裁剪';
+
+  @override
+  String get playerVideoFitFill => '拉伸全屏';
+
+  @override
+  String get playerAspectFill => '拉伸填充';
+
+  @override
+  String get playerOsdDiscMenu => '光盘菜单 (Ctrl+M)';
+
+  @override
+  String get playerOsdChapters => '章节导航';
+
+  @override
+  String get playerOsdDanmakuShortcut => '弹幕 (D)';
+
+  @override
+  String get playerOsdDanmaku => '弹幕设置';
+
+  @override
+  String get playerOsdScreenshotShortcut => '截图 (F12)';
+
+  @override
+  String get playerOsdScreenshot => '画面截图';
+
+  @override
+  String get playerOsdProControlsFull => 'A-B 复读 / 旋转 / 音频增益';
+
+  @override
+  String get playerOsdProControls => 'A-B 复读 / 旋转 / 增益';
+
+  @override
+  String get playerOsdMiniWindow => '置顶小窗';
+
+  @override
+  String get playerOsdPip => '画中画 (PiP)';
+
+  @override
+  String get playerOsdVideoShaders => '4K HDR / Anime4K 与解码设置';
+
+  @override
+  String get playerOsdVideoDecoder => '画质与解码';
+
+  @override
+  String get playerOsdStatsHudShortcut => '媒体信息 HUD (I / Tab)';
+
+  @override
+  String get playerOsdStatsHud => '媒体信息 HUD';
+
+  @override
+  String get playerOsdLockScreenShortcut => '锁定屏幕 (L)';
+
+  @override
+  String get playerOsdLockScreen => '锁定屏幕';
+
+  @override
+  String get playerOsdMore => '更多功能';
+
+  @override
+  String get playerOsdSkipOp => '+85s 跳过片头';
+
+  @override
+  String get playerOsdFitToScreen => '切换原始比例';
+
+  @override
+  String get playerOsdCropToFill => '铺满裁剪';
+
+  @override
+  String get playerOsdFullscreenShortcut => '全屏 (F)';
+
+  @override
+  String get playerOsdExitFullscreenShortcut => '退出全屏 (F)';
+
+  @override
+  String get playerTrackDefault => '默认';
+
+  @override
+  String get playerTrackForced => '强制';
+
+  @override
+  String get playerLangAutoLocale => '自动（跟随应用）';
+
+  @override
+  String get playerLangOriginal => '原声默认';
+
+  @override
+  String get playerSubtitlesOff => '字幕已关闭';
+
+  @override
+  String playerRemoteJump(String text) {
+    return '跳转 $text';
+  }
+
+  @override
+  String get playerOnlineSubtitleLoaded => '在线字幕已挂载';
+
+  @override
+  String get playerDiscFallbackTitle => '原盘交互菜单启动失败，已回退正片播放';
+
+  @override
+  String get playerDiscFallbackSubtitle => '可在设置检查蓝光菜单环境，或点右上角光盘图标切换标题与章节';
+
+  @override
+  String playerPlaybackError(String error) {
+    return '播放出错: $error';
+  }
+
+  @override
+  String get playerErrorExit => '退出';
+
+  @override
+  String get engineLibassAndroidHint => 'Android：/system/fonts 与内嵌字体';
+
+  @override
+  String get enginePreferredAudioLang => '首选音轨语言';
+
+  @override
+  String get enginePreferredSubLang => '首选字幕语言';
+
+  @override
+  String get engineAutoForcedSubTitle => '自动选择强制字幕';
+
+  @override
+  String get engineAutoForcedSubSubtitle => '音轨与首选语言一致时自动启用强制/屏幕字字幕';
+
+  @override
+  String get enginePreferSdhTitle => '优先选择听障字幕 (SDH / CC)';
+
+  @override
+  String get enginePreferSdhSubtitle => '有可用轨道时优先选择带音效描述的听障字幕 (SDH/CC)';
+
+  @override
+  String get engineRememberSpeedTitle => '记住播放倍速';
+
+  @override
+  String get engineRememberSpeedSubtitle => '在不同视频与剧集间自动恢复上次使用的播放倍速';
+
+  @override
+  String get scrobblerTraktClientSecret => 'Trakt Client Secret';
+
+  @override
+  String get scrobblerSimklClientId => 'Simkl Client ID';
+
+  @override
+  String get scrobblerSimklAccessToken => 'Simkl Access Token';
+
+  @override
+  String get scrobblerTraktSyncHistoryBtn => '同步 Trakt 观看记录';
+
+  @override
+  String scrobblerTraktSyncSummary(int pulled, int matched, int updated) {
+    return 'Trakt 同步完成：拉取 $pulled 条，匹配 $matched 条，更新 $updated 条';
+  }
+
+  @override
+  String get syncAutoSyncTitle => '启动、切回前台与停止播放时自动同步';
+
+  @override
+  String get syncAutoSyncSubtitle => '开启同步后静默运行（30 秒冷却防抖）';
+
+  @override
+  String get syncAutoSyncRunning => '正在后台自动同步…';
+
+  @override
+  String syncAutoSyncError(String error) {
+    return '自动同步出错：$error';
+  }
+
+  @override
+  String syncAutoSyncLast(String time) {
+    return '上次自动同步：$time';
+  }
+
+  @override
+  String get sourcesSpeedTest => '网络测速';
+
+  @override
+  String get sourcesScanModeLabel => '扫描模式';
+
+  @override
+  String get sourcesChangeScanModeTooltip => '切换扫描模式';
+
+  @override
+  String get sourcesScanModeAll => '扫描全部';
+
+  @override
+  String get sourcesScanModeSelected => '指定目录';
+
+  @override
+  String get sourcesScanModeBrowseOnly => '仅浏览';
+
+  @override
+  String get sourcesScanModeBrowseOnlyLong => '仅按需浏览（不自动扫库）';
+
+  @override
+  String sourcesScanModeChanged(String name, String mode) {
+    return '「$name」扫描模式已设为：$mode';
+  }
+
+  @override
+  String speedTestDialogTitle(String name) {
+    return '网络测速 · $name';
+  }
+
+  @override
+  String get speedTestBenchmarking => '正在测试连续读取吞吐速率…';
+
+  @override
+  String get speedTestReadinessRemux4k => '畅享 4K HDR 原盘 (>= 100 Mbps)';
+
+  @override
+  String get speedTestReadinessStream4k => '流畅 4K 串流 (>= 35 Mbps)';
+
+  @override
+  String get speedTestReadinessHd1080p => '流畅 1080p 高清 (>= 12 Mbps)';
+
+  @override
+  String get speedTestReadinessLow => '带宽偏低 (< 12 Mbps)';
+
+  @override
+  String get speedTestFirstByteLatency => '首字节延迟';
+
+  @override
+  String get speedTestSampleSize => '测试样本大小';
+
+  @override
+  String get speedTestElapsedTime => '总耗时';
+
+  @override
+  String get speedTestTestedPath => '测试文件';
+
+  @override
+  String get speedTestRunAgain => '重新测速';
+
+  @override
+  String get serverRemoteUrlLabel => '外网 / Tailscale 地址（可选）';
+
+  @override
+  String serverBackupUrlLabel(int index) {
+    return '备用地址 #$index';
+  }
+
+  @override
+  String get serverRemoveUrlTooltip => '移除地址';
+
+  @override
+  String get serverAddUrlBtn => '添加更多内外网切换地址';
+
+  @override
+  String get connectRoleDesktop => '桌面端';
+
+  @override
+  String get connectRoleTablet => '平板';
+
+  @override
+  String get connectRoleTv => '电视';
+
+  @override
+  String get connectRoleMobile => '手机';
+
+  @override
+  String get connectRemoteTouchpad => '触控板';
+
+  @override
+  String get connectRemoteDpad => '方向盘';
+
+  @override
+  String get connectRemoteTouchpadHint => '单击：播放/暂停 · 滑动：进度/音量 · 双击：全屏';
+
+  @override
+  String get connectRemoteFullscreen => '全屏';
+
+  @override
+  String get connectRemoteVolUpShort => '音量 +';
+
+  @override
+  String get connectRemoteVolDownShort => '音量 -';
+
+  @override
+  String get connectRemoteDpadUp => '上';
+
+  @override
+  String get connectRemoteDpadDown => '下';
+
+  @override
+  String get connectRemoteDpadLeft => '左';
+
+  @override
+  String get connectRemoteDpadRight => '右';
+
+  @override
+  String get connectRemoteMenuInfo => '菜单 / 信息';
+
+  @override
+  String get connectRemoteNextTrack => '切换音轨';
+
+  @override
+  String get connectRemoteSubtitle => '字幕';
+
+  @override
+  String get connectRemoteCycle => '轮换';
+
+  @override
+  String get connectRemoteToggle => '切换';
+
+  @override
+  String get connectRemoteKeyboard => '键盘';
+
+  @override
+  String get connectRemoteJumpText => '跳转 / 输入';
+
+  @override
+  String get connectRemoteSwitchDevice => '切换目标设备';
+
+  @override
+  String get connectRemotePrevEpisode => '上一集';
+
+  @override
+  String get connectRemoteNextEpisode => '下一集';
+
+  @override
+  String get connectRemotePrevious => '上一个';
+
+  @override
+  String get connectRemoteNext => '下一个';
+
+  @override
+  String get connectRemoteRewind10 => '快退 10 秒';
+
+  @override
+  String get connectRemoteForward30 => '快进 30 秒';
+
+  @override
+  String get connectRemoteMute => '静音';
+
+  @override
+  String get connectRemoteVolDown => '降低音量';
+
+  @override
+  String get connectRemoteVolUp => '提高音量';
+
+  @override
+  String get connectRemoteKeyboardTitle => '远程键盘与时间跳转';
+
+  @override
+  String get connectRemoteKeyboardLabel => '时间戳（如 12:30）或文本';
+
+  @override
+  String get connectRemoteKeyboardHint => '12:30、1:05:00 或搜索关键词';
+
+  @override
+  String get connectRemoteSend => '发送';
+
+  @override
+  String get connectRemoteAudioTrack => '音轨';
+
+  @override
+  String connectRemoteVolumeHint(int pct) {
+    return '音量 $pct%';
+  }
+
+  @override
+  String connectRemoteSpeedHint(String speed) {
+    return '倍速 $speed';
+  }
+
+  @override
+  String connectRemoteSeekHint(String time) {
+    return '跳转 $time';
+  }
+
+  @override
+  String connectRemoteSentHint(String text) {
+    return '已发送：$text';
+  }
+
+  @override
+  String get connectRemotePhoneRemote => '手机遥控器';
+
+  @override
+  String get connectRemoteFullScreenPad => '全屏遥控器';
+
+  @override
+  String connectRemoteOnScreen(String title) {
+    return '正在播放 · $title';
+  }
+
+  @override
+  String get connectRemotePanelSubtitle => '触控板 · 方向盘 · 影院播控';
+
+  @override
+  String get connectRemoteQuickPlayPause => '快速播放 / 暂停';
+
+  @override
+  String connectRemoteInputReceived(String text) {
+    return '收到遥控输入：$text';
+  }
 }
 
 /// The translations for Chinese, using the Han script (`zh_Hant`).
@@ -4721,6 +5780,1065 @@ class AppLocalizationsZhHant extends AppLocalizationsZh {
 
   @override
   String get localScanPermissionRequired => '需要本機影片讀取權限才能自動探索資料夾';
+
+  @override
+  String get homeOpenUrlShort => '開啟連結';
+
+  @override
+  String get homeOpenDiscShort => '開啟光碟';
+
+  @override
+  String get homeCustomize => '自訂首頁';
+
+  @override
+  String get homeCustomizeTitle => '自訂首頁欄目';
+
+  @override
+  String get homeCustomizeSubtitle => '拖動調整順序，開關控制顯示或釘選自訂片單';
+
+  @override
+  String get homeCustomizeReset => '恢復預設';
+
+  @override
+  String get homeShelfHeroBanner => '頂部推薦橫幅';
+
+  @override
+  String get homeShelfNextUp => '接下來看';
+
+  @override
+  String get homeNextUpBadge => '待播劇集';
+
+  @override
+  String get homeShelfFavorites => '我的收藏';
+
+  @override
+  String get homeShelfUnwatched => '未觀看';
+
+  @override
+  String get homeShelfTopRated => '高分精選';
+
+  @override
+  String get homeShelfPinnedCollection => '釘選片單';
+
+  @override
+  String get homeShelfUnpin => '取消釘選';
+
+  @override
+  String get homePinCollectionsHeading => '釘選片單到首頁';
+
+  @override
+  String get mediaMetadataUpdated => '已自動更新海報與中繼資料';
+
+  @override
+  String get mediaMatchesFoundReview => '已找到候選匹配，請前往待確認佇列查看';
+
+  @override
+  String get mediaAddedToPendingReview => '已寫入待確認候選佇列';
+
+  @override
+  String get mediaNoMatchingMetadata => '未找到更高置信度的匹配';
+
+  @override
+  String get mediaPlaybackUnavailable => '目前媒體暫無可用播放來源';
+
+  @override
+  String mediaPlaybackOpenFailed(String error) {
+    return '無法開啟播放來源：$error';
+  }
+
+  @override
+  String get libraryAnime => '番劇';
+
+  @override
+  String get libraryScrapeMetadata => '刮削中繼資料';
+
+  @override
+  String libraryPendingCount(int count) {
+    return '待確認 ($count)';
+  }
+
+  @override
+  String libraryEnrichBatchSummary(int applied, int pending, int unmatched) {
+    return '刮削完成：自動匹配 $applied，待確認 $pending，未命中 $unmatched';
+  }
+
+  @override
+  String get libraryHideWatched => '隱藏已看';
+
+  @override
+  String get libraryFavoritesOnly => '僅收藏';
+
+  @override
+  String get libraryAllGenres => '全部類型';
+
+  @override
+  String get libraryGenre => '類型';
+
+  @override
+  String get libraryYear => '年份';
+
+  @override
+  String get libraryAllYears => '全部年份';
+
+  @override
+  String get libraryYearClassic => '1999 及以前';
+
+  @override
+  String get librarySortRecentMenu => '按最近新增';
+
+  @override
+  String get librarySortRatingMenu => '按評分最高';
+
+  @override
+  String get librarySortYearMenu => '按年份排序';
+
+  @override
+  String get librarySortTitleMenu => '按標題排序';
+
+  @override
+  String get librarySortRecent => '最近新增';
+
+  @override
+  String get librarySortRating => '評分';
+
+  @override
+  String get librarySortTitle => '標題';
+
+  @override
+  String get librarySortAscTooltip => '升序（點擊切換降序）';
+
+  @override
+  String get librarySortDescTooltip => '降序（點擊切換升序）';
+
+  @override
+  String get librarySwitchToListTooltip => '切換列表檢視';
+
+  @override
+  String get librarySwitchToGridTooltip => '切換海報網格';
+
+  @override
+  String get libraryViewList => '列表';
+
+  @override
+  String get libraryViewGrid => '網格';
+
+  @override
+  String get libraryDensityCompact => '緊湊';
+
+  @override
+  String get libraryDensityStandard => '標準';
+
+  @override
+  String get libraryDensityLarge => '大圖';
+
+  @override
+  String get libraryNoFilteredTitle => '沒有符合目前篩選條件的影片';
+
+  @override
+  String get libraryNoFilteredBody => '嘗試取消部分類型、年份、解像度、HDR 或觀看狀態篩選條件';
+
+  @override
+  String get libraryClearFilters => '清除篩選';
+
+  @override
+  String get libraryLoadMore => '載入更多';
+
+  @override
+  String get mediaActionAddToFavorites => '加入收藏';
+
+  @override
+  String get mediaActionRemoveFromFavorites => '取消收藏';
+
+  @override
+  String get mediaActionFavorite => '收藏';
+
+  @override
+  String get mediaActionFavorited => '已收藏';
+
+  @override
+  String get mediaActionUnfavorite => '取消收藏';
+
+  @override
+  String get mediaActionMarkWatched => '標記為已看';
+
+  @override
+  String get mediaActionMarkUnwatched => '標記為未看';
+
+  @override
+  String get mediaActionFixMatch => '手動匹配';
+
+  @override
+  String get mediaActionEditMetadata => '編輯中繼資料';
+
+  @override
+  String get mediaActionMediaInfo => '媒體規格';
+
+  @override
+  String get mediaActionRefreshMetadata => '重新刮削';
+
+  @override
+  String get mediaActionWriteNfo => '寫回 NFO';
+
+  @override
+  String get mediaActionStartOver => '從頭播放';
+
+  @override
+  String get mediaActionMore => '更多操作';
+
+  @override
+  String get mediaActionDownloadSeason => '下載整季';
+
+  @override
+  String get mediaSnackAddedFavorites => '已加入收藏';
+
+  @override
+  String get mediaSnackRemovedFavorites => '已取消收藏';
+
+  @override
+  String get mediaSnackMarkedWatched => '已標記為已看';
+
+  @override
+  String get mediaSnackMarkedUnwatched => '已標記為未看';
+
+  @override
+  String mediaSnackMatched(String title, String provider, String id) {
+    return '已綁定匹配：$title ($provider $id)';
+  }
+
+  @override
+  String get mediaSnackMetadataSaved => '已儲存中繼資料變更';
+
+  @override
+  String mediaDetailEpisodesCount(int count) {
+    return '共 $count 集';
+  }
+
+  @override
+  String mediaDetailVersionChip(String label) {
+    return '版本: $label';
+  }
+
+  @override
+  String mediaDetailAudioChip(String label) {
+    return '音軌: $label';
+  }
+
+  @override
+  String mediaDetailSubChip(String label) {
+    return '字幕: $label';
+  }
+
+  @override
+  String get mediaRuntimeLessThanMin => '< 1 分鐘';
+
+  @override
+  String mediaRuntimeHoursMins(int hours, int mins) {
+    return '$hours 小時 $mins 分鐘';
+  }
+
+  @override
+  String mediaRuntimeHours(int hours) {
+    return '$hours 小時';
+  }
+
+  @override
+  String mediaRuntimeMins(int mins) {
+    return '$mins 分鐘';
+  }
+
+  @override
+  String get mediaDetailSelectVersion => '選擇播放版本';
+
+  @override
+  String get mediaDetailOfflinePreviewUnavailable => '目前未偵測到可用播放來源（離線／預覽模式）';
+
+  @override
+  String mediaDetailResolveFailed(String error) {
+    return '無法解析播放地址：$error';
+  }
+
+  @override
+  String mediaDetailMarkedSeasonWatched(int count) {
+    return '已標記本季 $count 集為已觀看';
+  }
+
+  @override
+  String mediaDetailMarkedSeasonUnwatched(int count) {
+    return '已標記本季 $count 集為未觀看';
+  }
+
+  @override
+  String mediaDetailNfoExists(String path) {
+    return 'NFO 已存在，已略過：$path';
+  }
+
+  @override
+  String get mediaDetailNfoOverwrite => '覆蓋寫入';
+
+  @override
+  String mediaDetailNfoWritten(String path) {
+    return '已寫回 NFO：$path';
+  }
+
+  @override
+  String mediaDetailNfoFailed(String error) {
+    return '寫回 NFO 失敗：$error';
+  }
+
+  @override
+  String get mediaDetailSpecials => '特別篇';
+
+  @override
+  String mediaDetailSeasonNumber(int season) {
+    return '第 $season 季';
+  }
+
+  @override
+  String mediaDetailSeasonMeteredBlocked(int queued) {
+    return '目前為流動網絡，僅 Wi-Fi 下載已阻止整季快取（已加入佇列 $queued 集）';
+  }
+
+  @override
+  String mediaDetailSeasonDownloadFailed(String error) {
+    return '整季下載失敗：$error';
+  }
+
+  @override
+  String mediaDetailSeasonDownloadQueued(int queued, String seasonTag) {
+    return '已將$seasonTag共 $queued 集加入離線下載佇列';
+  }
+
+  @override
+  String get mediaDetailNoUnwatchedPreload => '沒有待快取的未觀看劇集';
+
+  @override
+  String mediaDetailPreloadQueued(int queued) {
+    return '已加入 $queued 集到離線快取佇列';
+  }
+
+  @override
+  String get mediaDetailMeteredBlocked => '目前為流動網絡，僅 Wi-Fi 下載已阻止快取';
+
+  @override
+  String mediaDetailPreloadFailed(String error) {
+    return '預快取劇集失敗：$error';
+  }
+
+  @override
+  String get mediaDetailOverview => '劇情簡介';
+
+  @override
+  String get mediaDetailShowLess => '收起簡介';
+
+  @override
+  String get mediaDetailShowMore => '展開全部';
+
+  @override
+  String get mediaDetailEpisodesHeading => '分集列表';
+
+  @override
+  String get mediaDetailPreloadNext3 => '預快取未看下 3 集';
+
+  @override
+  String get mediaDetailMarkSeasonWatched => '標記整季已看';
+
+  @override
+  String get mediaDetailMarkSeasonUnwatched => '標記整季未看';
+
+  @override
+  String get mediaDetailNoEpisodes => '暫未掃描到分集檔案';
+
+  @override
+  String get mediaDetailMoreLikeThis => '相似推薦';
+
+  @override
+  String get mediaDetailStreamsHeading => '媒體軌道與字幕';
+
+  @override
+  String get mediaDetailVideoStreams => '視訊軌';
+
+  @override
+  String get mediaDetailAudioStreams => '音軌';
+
+  @override
+  String mediaDetailContainerSize(String container, String size) {
+    return '容器：$container · $size';
+  }
+
+  @override
+  String get editMetaTitleEmptyError => '標題不能為空';
+
+  @override
+  String get editMetaInvalidYearError => '請輸入有效年份（1888–2100）';
+
+  @override
+  String get editMetaInvalidRatingError => '評分需在 0.0 至 10.0 之間';
+
+  @override
+  String get editMetaInvalidTmdbError => 'TMDB ID 必須為正整數';
+
+  @override
+  String get editMetaInvalidImdbError => 'IMDb ID 格式無效（例如 tt1375666）';
+
+  @override
+  String get editMetaInvalidBangumiError => 'Bangumi ID 必須為正整數';
+
+  @override
+  String get editMetaWillBeCleared => '儲存時將清除';
+
+  @override
+  String get editMetaOriginalTitle => '原始標題';
+
+  @override
+  String get editMetaRatingLabel => '評分 (0.0–10.0)';
+
+  @override
+  String get editMetaExternalIds => '外部資料庫 ID';
+
+  @override
+  String get editMetaExternalIdsHint => '留空將保留現有 ID；勾選「清除」可解除綁定對應 ID。';
+
+  @override
+  String get editMetaSaveChanges => '儲存變更';
+
+  @override
+  String get fixMatchInvalidYearError => '請輸入 4 位有效年份（例如 2024）';
+
+  @override
+  String get fixMatchInvalidIdError =>
+      '無效的 ID 格式：請輸入 TMDB / Bangumi 數字 ID 或 IMDb tt 編號';
+
+  @override
+  String get fixMatchDialogTitle => '手動修正匹配';
+
+  @override
+  String get fixMatchSearchTitleTab => '搜尋片名';
+
+  @override
+  String get fixMatchDirectIdTab => '指定 ID';
+
+  @override
+  String get fixMatchTitleField => '影片或劇集名稱';
+
+  @override
+  String get fixMatchNoCandidates =>
+      '未找到匹配候選，可切換到「指定 ID」直接輸入 TMDB / Bangumi / IMDb 編號';
+
+  @override
+  String get fixMatchSearchPrompt => '輸入更準確的片名和年份後點擊「搜尋」，或切換到「指定 ID」直接綁定';
+
+  @override
+  String get fixMatchBindMatch => '綁定匹配';
+
+  @override
+  String get fixMatchMetadataSource => '選擇資料來源';
+
+  @override
+  String get fixMatchPasteIdLabel => '輸入或貼上 TMDB / Bangumi / IMDb ID';
+
+  @override
+  String get fixMatchIdHelperText =>
+      '支援直接貼上數字 ID、tt1375666 或 TMDB / Bangumi / IMDb 詳情頁連結。';
+
+  @override
+  String get fixMatchBindAndRefresh => '綁定並重新整理中繼資料';
+
+  @override
+  String get mediaInfoPathCopied => '已複製檔案路徑';
+
+  @override
+  String get mediaInfoTitle => '媒體技術規格';
+
+  @override
+  String mediaInfoVideoCount(int count) {
+    return '視訊軌 ($count)';
+  }
+
+  @override
+  String mediaInfoAudioCount(int count) {
+    return '音軌 ($count)';
+  }
+
+  @override
+  String mediaInfoVersionsCount(int count) {
+    return '檔案與版本 ($count)';
+  }
+
+  @override
+  String get mediaInfoFileSpec => '檔案資訊';
+
+  @override
+  String get mediaInfoActiveBadge => '目前版本';
+
+  @override
+  String get mediaInfoCopied => '已複製';
+
+  @override
+  String get mediaInfoCopyPath => '複製路徑';
+
+  @override
+  String mediaInfoSubtitlesCount(int count) {
+    return '字幕軌 ($count)';
+  }
+
+  @override
+  String get mediaInfoNoSubtitles => '暫未偵測到內嵌或外掛字幕';
+
+  @override
+  String get mediaInfoExternalBadge => '外掛';
+
+  @override
+  String get mediaInfoEmbeddedBadge => '內嵌';
+
+  @override
+  String get downloadsNoWatchedToClean => '沒有可清理的已觀看離線快取';
+
+  @override
+  String downloadsCleanedCount(int count) {
+    return '已清理 $count 個已觀看離線快取';
+  }
+
+  @override
+  String get downloadsMeteredResumeBlocked =>
+      '目前為計量／流動網絡且已開啟「僅 Wi-Fi 下載」，無法繼續。請連接 Wi-Fi 或關閉該開關。';
+
+  @override
+  String get downloadsMeteredPausedNotice =>
+      '目前為計量／流動網絡，已因「僅 Wi-Fi 下載」暫停。連接 Wi-Fi 或關閉該開關後可繼續。';
+
+  @override
+  String get downloadsWifiOnlyToggle => '僅在 Wi-Fi 下離線下載';
+
+  @override
+  String get downloadsCleanWatchedBtn => '清理已看快取';
+
+  @override
+  String get downloadsAutoCleanWatchedToggle => '看完後自動清理快取';
+
+  @override
+  String get downloadsAutoDownloadLabel => '自動快取未看集數';
+
+  @override
+  String downloadsAutoDownloadNextCount(int count) {
+    return '後續 $count 集';
+  }
+
+  @override
+  String get downloadsFilterActive => '下載中';
+
+  @override
+  String get downloadsFilterCompleted => '已完成';
+
+  @override
+  String get searchCollectionsSection => '片單';
+
+  @override
+  String searchPersonCreditsCount(int count) {
+    return '$count 部作品';
+  }
+
+  @override
+  String get searchRecentTitle => '最近搜尋';
+
+  @override
+  String searchAllCount(int count) {
+    return '全部 ($count)';
+  }
+
+  @override
+  String get subtitleColorWhite => '純白';
+
+  @override
+  String get subtitleColorWarmYellow => '暖黃';
+
+  @override
+  String get subtitleColorCyan => '影院青';
+
+  @override
+  String get subtitleColorAmber => '琥珀焰';
+
+  @override
+  String get subtitleAssOverrideNo => '保持原樣式';
+
+  @override
+  String get subtitleAssOverrideScale => '僅縮放字號';
+
+  @override
+  String get subtitleAssOverrideForce => '強制覆蓋';
+
+  @override
+  String get subtitleFontFamilyLabel => '字幕字體 (sub-font)';
+
+  @override
+  String get subtitleFontDefault => '系統預設';
+
+  @override
+  String get subtitleShadowOffset => '陰影偏移';
+
+  @override
+  String get subtitleAssOverrideLabel => 'ASS 特效樣式覆蓋 (sub-ass-override)';
+
+  @override
+  String get playerSettingsTitle => '畫質 · 4K HDR 與解碼設定';
+
+  @override
+  String get playerSettingsAndroidRendererReopen => 'Android 渲染後端（重新開啟影片生效）';
+
+  @override
+  String get playerSettingsAspectFit => '畫面比例填滿';
+
+  @override
+  String playerSettingsResetZoom(int pct) {
+    return '重設縮放 ($pct%)';
+  }
+
+  @override
+  String get playerSettingsAspectRatio => '畫面長寬比 (mpv aspect)';
+
+  @override
+  String get playerSettingsPrevFrame => '上一影格 (,)';
+
+  @override
+  String get playerSettingsNextFrame => '下一影格 (.)';
+
+  @override
+  String get playerSettingsShadersLabel => 'Anime4K / GLSL 超分著色器';
+
+  @override
+  String get playerSettingsCustomGlsl => '匯入 .glsl';
+
+  @override
+  String get playerSettingsShaderBypass4k => '僅對 ≤1080p 影片自動開啟（4K 自動旁路）';
+
+  @override
+  String get playerSettingsPictureEq => '畫面色彩均衡器 (Picture EQ)';
+
+  @override
+  String get playerSettingsBrightness => '亮度';
+
+  @override
+  String get playerSettingsContrast => '對比度';
+
+  @override
+  String get playerSettingsSaturation => '飽和度';
+
+  @override
+  String get playerSettingsGamma => '伽瑪';
+
+  @override
+  String get playerSettingsHue => '色調';
+
+  @override
+  String get playerSettingsAudioSync => '音畫同步偏移';
+
+  @override
+  String get playerSettingsSubtitleSync => '字幕時間微調';
+
+  @override
+  String get playerSettingsCustomizeSubtitle => '字幕外觀自訂（字號 / 描邊 / 背景 / 預覽）';
+
+  @override
+  String get playerVideoFitContain => '原始比例';
+
+  @override
+  String get playerVideoFitCover => '填滿裁剪';
+
+  @override
+  String get playerVideoFitFill => '拉伸全螢幕';
+
+  @override
+  String get playerAspectFill => '拉伸填滿';
+
+  @override
+  String get playerOsdDiscMenu => '光碟選單 (Ctrl+M)';
+
+  @override
+  String get playerOsdChapters => '章節導覽';
+
+  @override
+  String get playerOsdDanmakuShortcut => '彈幕 (D)';
+
+  @override
+  String get playerOsdDanmaku => '彈幕設定';
+
+  @override
+  String get playerOsdScreenshotShortcut => '截圖 (F12)';
+
+  @override
+  String get playerOsdScreenshot => '畫面截圖';
+
+  @override
+  String get playerOsdProControlsFull => 'A-B 複讀 / 旋轉 / 音訊增益';
+
+  @override
+  String get playerOsdProControls => 'A-B 複讀 / 旋轉 / 增益';
+
+  @override
+  String get playerOsdMiniWindow => '置頂小窗';
+
+  @override
+  String get playerOsdPip => '畫中畫 (PiP)';
+
+  @override
+  String get playerOsdVideoShaders => '4K HDR / Anime4K 與解碼設定';
+
+  @override
+  String get playerOsdVideoDecoder => '畫質與解碼';
+
+  @override
+  String get playerOsdStatsHudShortcut => '媒體資訊 HUD (I / Tab)';
+
+  @override
+  String get playerOsdStatsHud => '媒體資訊 HUD';
+
+  @override
+  String get playerOsdLockScreenShortcut => '鎖定螢幕 (L)';
+
+  @override
+  String get playerOsdLockScreen => '鎖定螢幕';
+
+  @override
+  String get playerOsdMore => '更多功能';
+
+  @override
+  String get playerOsdSkipOp => '+85s 略過片頭';
+
+  @override
+  String get playerOsdFitToScreen => '切換原始比例';
+
+  @override
+  String get playerOsdCropToFill => '填滿裁剪';
+
+  @override
+  String get playerOsdFullscreenShortcut => '全螢幕 (F)';
+
+  @override
+  String get playerOsdExitFullscreenShortcut => '退出全螢幕 (F)';
+
+  @override
+  String get playerTrackDefault => '預設';
+
+  @override
+  String get playerTrackForced => '強制';
+
+  @override
+  String get playerLangAutoLocale => '自動（跟隨應用）';
+
+  @override
+  String get playerLangOriginal => '原聲預設';
+
+  @override
+  String get playerSubtitlesOff => '字幕已關閉';
+
+  @override
+  String playerRemoteJump(String text) {
+    return '跳轉 $text';
+  }
+
+  @override
+  String get playerOnlineSubtitleLoaded => '線上字幕已掛載';
+
+  @override
+  String get playerDiscFallbackTitle => '原碟互動選單啟動失敗，已退回正片播放';
+
+  @override
+  String get playerDiscFallbackSubtitle => '可在設定檢查藍光選單環境，或點右上角光碟圖示切換標題與章節';
+
+  @override
+  String playerPlaybackError(String error) {
+    return '播放出錯: $error';
+  }
+
+  @override
+  String get playerErrorExit => '退出';
+
+  @override
+  String get engineLibassAndroidHint => 'Android：/system/fonts 與內嵌字體';
+
+  @override
+  String get enginePreferredAudioLang => '首選音軌語言';
+
+  @override
+  String get enginePreferredSubLang => '首選字幕語言';
+
+  @override
+  String get engineAutoForcedSubTitle => '自動選擇強制字幕';
+
+  @override
+  String get engineAutoForcedSubSubtitle => '音軌與首選語言一致時自動啟用強制／螢幕字字幕';
+
+  @override
+  String get enginePreferSdhTitle => '優先選擇聽障字幕 (SDH / CC)';
+
+  @override
+  String get enginePreferSdhSubtitle => '有可用軌道時優先選擇帶音效描述的聽障字幕 (SDH/CC)';
+
+  @override
+  String get engineRememberSpeedTitle => '記住播放倍速';
+
+  @override
+  String get engineRememberSpeedSubtitle => '在不同影片與劇集間自動恢復上次使用的播放倍速';
+
+  @override
+  String get scrobblerTraktClientSecret => 'Trakt Client Secret';
+
+  @override
+  String get scrobblerSimklClientId => 'Simkl Client ID';
+
+  @override
+  String get scrobblerSimklAccessToken => 'Simkl Access Token';
+
+  @override
+  String get scrobblerTraktSyncHistoryBtn => '同步 Trakt 觀看記錄';
+
+  @override
+  String scrobblerTraktSyncSummary(int pulled, int matched, int updated) {
+    return 'Trakt 同步完成：拉取 $pulled 條，匹配 $matched 條，更新 $updated 條';
+  }
+
+  @override
+  String get syncAutoSyncTitle => '啟動、切回前景與停止播放時自動同步';
+
+  @override
+  String get syncAutoSyncSubtitle => '開啟同步後靜默執行（30 秒冷卻）';
+
+  @override
+  String get syncAutoSyncRunning => '正在背景自動同步…';
+
+  @override
+  String syncAutoSyncError(String error) {
+    return '自動同步出錯：$error';
+  }
+
+  @override
+  String syncAutoSyncLast(String time) {
+    return '上次自動同步：$time';
+  }
+
+  @override
+  String get sourcesSpeedTest => '網絡測速';
+
+  @override
+  String get sourcesScanModeLabel => '掃描模式';
+
+  @override
+  String get sourcesChangeScanModeTooltip => '切換掃描模式';
+
+  @override
+  String get sourcesScanModeAll => '掃描全部';
+
+  @override
+  String get sourcesScanModeSelected => '指定目錄';
+
+  @override
+  String get sourcesScanModeBrowseOnly => '僅瀏覽';
+
+  @override
+  String get sourcesScanModeBrowseOnlyLong => '僅按需瀏覽（不自動掃庫）';
+
+  @override
+  String sourcesScanModeChanged(String name, String mode) {
+    return '「$name」掃描模式已設為：$mode';
+  }
+
+  @override
+  String speedTestDialogTitle(String name) {
+    return '網絡測速 · $name';
+  }
+
+  @override
+  String get speedTestBenchmarking => '正在測試連續讀取吞吐速率…';
+
+  @override
+  String get speedTestReadinessRemux4k => '暢享 4K HDR 原碟 (>= 100 Mbps)';
+
+  @override
+  String get speedTestReadinessStream4k => '流暢 4K 串流 (>= 35 Mbps)';
+
+  @override
+  String get speedTestReadinessHd1080p => '流暢 1080p 高清 (>= 12 Mbps)';
+
+  @override
+  String get speedTestReadinessLow => '頻寬偏低 (< 12 Mbps)';
+
+  @override
+  String get speedTestFirstByteLatency => '首字節延遲';
+
+  @override
+  String get speedTestSampleSize => '測試樣本大小';
+
+  @override
+  String get speedTestElapsedTime => '總耗時';
+
+  @override
+  String get speedTestTestedPath => '測試檔案';
+
+  @override
+  String get speedTestRunAgain => '重新測速';
+
+  @override
+  String get serverRemoteUrlLabel => '外網 / Tailscale 位址（選填）';
+
+  @override
+  String serverBackupUrlLabel(int index) {
+    return '備用位址 #$index';
+  }
+
+  @override
+  String get serverRemoveUrlTooltip => '移除位址';
+
+  @override
+  String get serverAddUrlBtn => '新增更多內外網切換位址';
+
+  @override
+  String get connectRoleDesktop => '桌面端';
+
+  @override
+  String get connectRoleTablet => '平板';
+
+  @override
+  String get connectRoleTv => '電視';
+
+  @override
+  String get connectRoleMobile => '手機';
+
+  @override
+  String get connectRemoteTouchpad => '觸控板';
+
+  @override
+  String get connectRemoteDpad => '方向盤';
+
+  @override
+  String get connectRemoteTouchpadHint => '單擊：播放/暫停 · 滑動：進度/音量 · 雙擊：全螢幕';
+
+  @override
+  String get connectRemoteFullscreen => '全螢幕';
+
+  @override
+  String get connectRemoteVolUpShort => '音量 +';
+
+  @override
+  String get connectRemoteVolDownShort => '音量 -';
+
+  @override
+  String get connectRemoteDpadUp => '上';
+
+  @override
+  String get connectRemoteDpadDown => '下';
+
+  @override
+  String get connectRemoteDpadLeft => '左';
+
+  @override
+  String get connectRemoteDpadRight => '右';
+
+  @override
+  String get connectRemoteMenuInfo => '選單 / 資訊';
+
+  @override
+  String get connectRemoteNextTrack => '切換音軌';
+
+  @override
+  String get connectRemoteSubtitle => '字幕';
+
+  @override
+  String get connectRemoteCycle => '輪換';
+
+  @override
+  String get connectRemoteToggle => '切換';
+
+  @override
+  String get connectRemoteKeyboard => '鍵盤';
+
+  @override
+  String get connectRemoteJumpText => '跳轉 / 輸入';
+
+  @override
+  String get connectRemoteSwitchDevice => '切換目標裝置';
+
+  @override
+  String get connectRemotePrevEpisode => '上一集';
+
+  @override
+  String get connectRemoteNextEpisode => '下一集';
+
+  @override
+  String get connectRemotePrevious => '上一個';
+
+  @override
+  String get connectRemoteNext => '下一個';
+
+  @override
+  String get connectRemoteRewind10 => '倒退 10 秒';
+
+  @override
+  String get connectRemoteForward30 => '快進 30 秒';
+
+  @override
+  String get connectRemoteMute => '靜音';
+
+  @override
+  String get connectRemoteVolDown => '降低音量';
+
+  @override
+  String get connectRemoteVolUp => '提高音量';
+
+  @override
+  String get connectRemoteKeyboardTitle => '遠端鍵盤與時間跳轉';
+
+  @override
+  String get connectRemoteKeyboardLabel => '時間戳（如 12:30）或文字';
+
+  @override
+  String get connectRemoteKeyboardHint => '12:30、1:05:00 或搜尋關鍵字';
+
+  @override
+  String get connectRemoteSend => '傳送';
+
+  @override
+  String get connectRemoteAudioTrack => '音軌';
+
+  @override
+  String connectRemoteVolumeHint(int pct) {
+    return '音量 $pct%';
+  }
+
+  @override
+  String connectRemoteSpeedHint(String speed) {
+    return '倍速 $speed';
+  }
+
+  @override
+  String connectRemoteSeekHint(String time) {
+    return '跳轉 $time';
+  }
+
+  @override
+  String connectRemoteSentHint(String text) {
+    return '已傳送：$text';
+  }
+
+  @override
+  String get connectRemotePhoneRemote => '手機遙控器';
+
+  @override
+  String get connectRemoteFullScreenPad => '全螢幕遙控器';
+
+  @override
+  String connectRemoteOnScreen(String title) {
+    return '正在播放 · $title';
+  }
+
+  @override
+  String get connectRemotePanelSubtitle => '觸控板 · 方向盤 · 影院播控';
+
+  @override
+  String get connectRemoteQuickPlayPause => '快速播放 / 暫停';
+
+  @override
+  String connectRemoteInputReceived(String text) {
+    return '收到遙控輸入：$text';
+  }
 }
 
 /// The translations for Chinese, as used in Taiwan (`zh_TW`).
@@ -7081,4 +9199,1063 @@ class AppLocalizationsZhTw extends AppLocalizationsZh {
 
   @override
   String get localScanPermissionRequired => '需要本機影片讀取權限才能自動探索資料夾';
+
+  @override
+  String get homeOpenUrlShort => '開啟連結';
+
+  @override
+  String get homeOpenDiscShort => '開啟光碟';
+
+  @override
+  String get homeCustomize => '自訂首頁';
+
+  @override
+  String get homeCustomizeTitle => '自訂首頁欄目';
+
+  @override
+  String get homeCustomizeSubtitle => '拖曳調整順序，開關控制顯示或釘選自訂片單';
+
+  @override
+  String get homeCustomizeReset => '重設為預設';
+
+  @override
+  String get homeShelfHeroBanner => '頂部推薦橫幅';
+
+  @override
+  String get homeShelfNextUp => '接下來看';
+
+  @override
+  String get homeNextUpBadge => '待播劇集';
+
+  @override
+  String get homeShelfFavorites => '我的收藏';
+
+  @override
+  String get homeShelfUnwatched => '未觀看';
+
+  @override
+  String get homeShelfTopRated => '高分精選';
+
+  @override
+  String get homeShelfPinnedCollection => '釘選片單';
+
+  @override
+  String get homeShelfUnpin => '取消釘選';
+
+  @override
+  String get homePinCollectionsHeading => '釘選片單至首頁';
+
+  @override
+  String get mediaMetadataUpdated => '已自動更新海報與中繼資料';
+
+  @override
+  String get mediaMatchesFoundReview => '已找到候選配對，請前往待確認佇列查看';
+
+  @override
+  String get mediaAddedToPendingReview => '已加入待確認候選佇列';
+
+  @override
+  String get mediaNoMatchingMetadata => '找不到符合的中繼資料';
+
+  @override
+  String get mediaPlaybackUnavailable => '目前媒體暫無可用播放來源';
+
+  @override
+  String mediaPlaybackOpenFailed(String error) {
+    return '無法開啟播放來源：$error';
+  }
+
+  @override
+  String get libraryAnime => '動畫';
+
+  @override
+  String get libraryScrapeMetadata => '取得中繼資料';
+
+  @override
+  String libraryPendingCount(int count) {
+    return '待確認 ($count)';
+  }
+
+  @override
+  String libraryEnrichBatchSummary(int applied, int pending, int unmatched) {
+    return '取得完成：自動配對 $applied，待確認 $pending，未命中 $unmatched';
+  }
+
+  @override
+  String get libraryHideWatched => '隱藏已觀看';
+
+  @override
+  String get libraryFavoritesOnly => '僅收藏';
+
+  @override
+  String get libraryAllGenres => '全部類型';
+
+  @override
+  String get libraryGenre => '類型';
+
+  @override
+  String get libraryYear => '年份';
+
+  @override
+  String get libraryAllYears => '全部年份';
+
+  @override
+  String get libraryYearClassic => '1999 及以前';
+
+  @override
+  String get librarySortRecentMenu => '依最近新增';
+
+  @override
+  String get librarySortRatingMenu => '依評分最高';
+
+  @override
+  String get librarySortYearMenu => '依年份排序';
+
+  @override
+  String get librarySortTitleMenu => '依標題排序';
+
+  @override
+  String get librarySortRecent => '最近新增';
+
+  @override
+  String get librarySortRating => '評分';
+
+  @override
+  String get librarySortTitle => '標題';
+
+  @override
+  String get librarySortAscTooltip => '遞增（點擊切換遞減）';
+
+  @override
+  String get librarySortDescTooltip => '遞減（點擊切換遞增）';
+
+  @override
+  String get librarySwitchToListTooltip => '切換清單檢視';
+
+  @override
+  String get librarySwitchToGridTooltip => '切換海報格狀檢視';
+
+  @override
+  String get libraryViewList => '清單';
+
+  @override
+  String get libraryViewGrid => '格狀';
+
+  @override
+  String get libraryDensityCompact => '精簡';
+
+  @override
+  String get libraryDensityStandard => '標準';
+
+  @override
+  String get libraryDensityLarge => '大圖';
+
+  @override
+  String get libraryNoFilteredTitle => '沒有符合目前篩選條件的影片';
+
+  @override
+  String get libraryNoFilteredBody => '請嘗試取消部分類型、年份、解析度、HDR 或觀看狀態篩選條件';
+
+  @override
+  String get libraryClearFilters => '清除篩選';
+
+  @override
+  String get libraryLoadMore => '載入更多';
+
+  @override
+  String get mediaActionAddToFavorites => '加入收藏';
+
+  @override
+  String get mediaActionRemoveFromFavorites => '取消收藏';
+
+  @override
+  String get mediaActionFavorite => '收藏';
+
+  @override
+  String get mediaActionFavorited => '已收藏';
+
+  @override
+  String get mediaActionUnfavorite => '取消收藏';
+
+  @override
+  String get mediaActionMarkWatched => '標記為已觀看';
+
+  @override
+  String get mediaActionMarkUnwatched => '標記為未觀看';
+
+  @override
+  String get mediaActionFixMatch => '手動修正配對';
+
+  @override
+  String get mediaActionEditMetadata => '編輯中繼資料';
+
+  @override
+  String get mediaActionMediaInfo => '媒體資訊';
+
+  @override
+  String get mediaActionRefreshMetadata => '重新取得中繼資料';
+
+  @override
+  String get mediaActionWriteNfo => '寫入 NFO';
+
+  @override
+  String get mediaActionStartOver => '從頭播放';
+
+  @override
+  String get mediaActionMore => '更多動作';
+
+  @override
+  String get mediaActionDownloadSeason => '下載整季';
+
+  @override
+  String get mediaSnackAddedFavorites => '已加入收藏';
+
+  @override
+  String get mediaSnackRemovedFavorites => '已取消收藏';
+
+  @override
+  String get mediaSnackMarkedWatched => '已標記為已觀看';
+
+  @override
+  String get mediaSnackMarkedUnwatched => '已標記為未觀看';
+
+  @override
+  String mediaSnackMatched(String title, String provider, String id) {
+    return '已綁定配對：$title ($provider $id)';
+  }
+
+  @override
+  String get mediaSnackMetadataSaved => '已儲存中繼資料變更';
+
+  @override
+  String mediaDetailEpisodesCount(int count) {
+    return '共 $count 集';
+  }
+
+  @override
+  String mediaDetailVersionChip(String label) {
+    return '版本: $label';
+  }
+
+  @override
+  String mediaDetailAudioChip(String label) {
+    return '音軌: $label';
+  }
+
+  @override
+  String mediaDetailSubChip(String label) {
+    return '字幕: $label';
+  }
+
+  @override
+  String get mediaRuntimeLessThanMin => '< 1 分鐘';
+
+  @override
+  String mediaRuntimeHoursMins(int hours, int mins) {
+    return '$hours 小時 $mins 分鐘';
+  }
+
+  @override
+  String mediaRuntimeHours(int hours) {
+    return '$hours 小時';
+  }
+
+  @override
+  String mediaRuntimeMins(int mins) {
+    return '$mins 分鐘';
+  }
+
+  @override
+  String get mediaDetailSelectVersion => '選擇播放版本';
+
+  @override
+  String get mediaDetailOfflinePreviewUnavailable => '目前未偵測到可用播放來源（離線／預覽模式）';
+
+  @override
+  String mediaDetailResolveFailed(String error) {
+    return '無法解析播放位址：$error';
+  }
+
+  @override
+  String mediaDetailMarkedSeasonWatched(int count) {
+    return '已標記本季 $count 集為已觀看';
+  }
+
+  @override
+  String mediaDetailMarkedSeasonUnwatched(int count) {
+    return '已標記本季 $count 集為未觀看';
+  }
+
+  @override
+  String mediaDetailNfoExists(String path) {
+    return 'NFO 已存在，已略過：$path';
+  }
+
+  @override
+  String get mediaDetailNfoOverwrite => '覆寫';
+
+  @override
+  String mediaDetailNfoWritten(String path) {
+    return '已寫入 NFO：$path';
+  }
+
+  @override
+  String mediaDetailNfoFailed(String error) {
+    return '寫入 NFO 失敗：$error';
+  }
+
+  @override
+  String get mediaDetailSpecials => '特別篇';
+
+  @override
+  String mediaDetailSeasonNumber(int season) {
+    return '第 $season 季';
+  }
+
+  @override
+  String mediaDetailSeasonMeteredBlocked(int queued) {
+    return '目前為行動網路，僅 Wi-Fi 下載已阻止整季快取（已加入佇列 $queued 集）';
+  }
+
+  @override
+  String mediaDetailSeasonDownloadFailed(String error) {
+    return '整季下載失敗：$error';
+  }
+
+  @override
+  String mediaDetailSeasonDownloadQueued(int queued, String seasonTag) {
+    return '已將$seasonTag共 $queued 集加入離線下載佇列';
+  }
+
+  @override
+  String get mediaDetailNoUnwatchedPreload => '沒有待快取的未觀看劇集';
+
+  @override
+  String mediaDetailPreloadQueued(int queued) {
+    return '已將 $queued 集加入離線快取佇列';
+  }
+
+  @override
+  String get mediaDetailMeteredBlocked => '目前為行動網路，僅 Wi-Fi 下載已阻止快取';
+
+  @override
+  String mediaDetailPreloadFailed(String error) {
+    return '預先快取劇集失敗：$error';
+  }
+
+  @override
+  String get mediaDetailOverview => '劇情簡介';
+
+  @override
+  String get mediaDetailShowLess => '收合簡介';
+
+  @override
+  String get mediaDetailShowMore => '展開全部';
+
+  @override
+  String get mediaDetailEpisodesHeading => '集數列表';
+
+  @override
+  String get mediaDetailPreloadNext3 => '預先快取後續 3 集';
+
+  @override
+  String get mediaDetailMarkSeasonWatched => '標記整季已觀看';
+
+  @override
+  String get mediaDetailMarkSeasonUnwatched => '標記整季未觀看';
+
+  @override
+  String get mediaDetailNoEpisodes => '尚未掃描到分集檔案';
+
+  @override
+  String get mediaDetailMoreLikeThis => '相似推薦';
+
+  @override
+  String get mediaDetailStreamsHeading => '媒體軌與字幕';
+
+  @override
+  String get mediaDetailVideoStreams => '視訊軌';
+
+  @override
+  String get mediaDetailAudioStreams => '音軌';
+
+  @override
+  String mediaDetailContainerSize(String container, String size) {
+    return '容器：$container · $size';
+  }
+
+  @override
+  String get editMetaTitleEmptyError => '標題不可為空';
+
+  @override
+  String get editMetaInvalidYearError => '請輸入有效年份（1888–2100）';
+
+  @override
+  String get editMetaInvalidRatingError => '評分必須介於 0.0 至 10.0 之間';
+
+  @override
+  String get editMetaInvalidTmdbError => 'TMDB ID 必須為正整數';
+
+  @override
+  String get editMetaInvalidImdbError => 'IMDb ID 格式無效（例如 tt1375666）';
+
+  @override
+  String get editMetaInvalidBangumiError => 'Bangumi ID 必須為正整數';
+
+  @override
+  String get editMetaWillBeCleared => '儲存時將清除';
+
+  @override
+  String get editMetaOriginalTitle => '原始標題';
+
+  @override
+  String get editMetaRatingLabel => '評分 (0.0–10.0)';
+
+  @override
+  String get editMetaExternalIds => '外部資料庫 ID';
+
+  @override
+  String get editMetaExternalIdsHint => '留空將保留現有 ID；勾選「清除」即可解除綁定。';
+
+  @override
+  String get editMetaSaveChanges => '儲存變更';
+
+  @override
+  String get fixMatchInvalidYearError => '請輸入 4 位有效年份（例如 2024）';
+
+  @override
+  String get fixMatchInvalidIdError =>
+      '無效的 ID 格式：請輸入 TMDB / Bangumi 數字 ID 或 IMDb tt 編號';
+
+  @override
+  String get fixMatchDialogTitle => '手動修正配對';
+
+  @override
+  String get fixMatchSearchTitleTab => '搜尋片名';
+
+  @override
+  String get fixMatchDirectIdTab => '指定 ID';
+
+  @override
+  String get fixMatchTitleField => '影片或劇集名稱';
+
+  @override
+  String get fixMatchNoCandidates =>
+      '找不到配對候選，可切換至「指定 ID」直接輸入 TMDB / Bangumi / IMDb 編號';
+
+  @override
+  String get fixMatchSearchPrompt => '輸入更準確的片名與年份後點擊「搜尋」，或切換至「指定 ID」直接綁定';
+
+  @override
+  String get fixMatchBindMatch => '綁定配對';
+
+  @override
+  String get fixMatchMetadataSource => '選擇資料來源';
+
+  @override
+  String get fixMatchPasteIdLabel => '輸入或貼上 TMDB / Bangumi / IMDb ID';
+
+  @override
+  String get fixMatchIdHelperText =>
+      '支援直接貼上數字 ID、tt1375666 或 TMDB / Bangumi / IMDb 頁面網址。';
+
+  @override
+  String get fixMatchBindAndRefresh => '綁定並重新整理中繼資料';
+
+  @override
+  String get mediaInfoPathCopied => '已複製檔案路徑';
+
+  @override
+  String get mediaInfoTitle => '媒體技術規格';
+
+  @override
+  String mediaInfoVideoCount(int count) {
+    return '視訊軌 ($count)';
+  }
+
+  @override
+  String mediaInfoAudioCount(int count) {
+    return '音軌 ($count)';
+  }
+
+  @override
+  String mediaInfoVersionsCount(int count) {
+    return '檔案與版本 ($count)';
+  }
+
+  @override
+  String get mediaInfoFileSpec => '檔案資訊';
+
+  @override
+  String get mediaInfoActiveBadge => '目前版本';
+
+  @override
+  String get mediaInfoCopied => '已複製';
+
+  @override
+  String get mediaInfoCopyPath => '複製路徑';
+
+  @override
+  String mediaInfoSubtitlesCount(int count) {
+    return '字幕軌 ($count)';
+  }
+
+  @override
+  String get mediaInfoNoSubtitles => '尚未偵測到內嵌或外掛字幕';
+
+  @override
+  String get mediaInfoExternalBadge => '外掛';
+
+  @override
+  String get mediaInfoEmbeddedBadge => '內嵌';
+
+  @override
+  String get downloadsNoWatchedToClean => '沒有可清理的已觀看離線快取';
+
+  @override
+  String downloadsCleanedCount(int count) {
+    return '已清理 $count 個已觀看離線快取';
+  }
+
+  @override
+  String get downloadsMeteredResumeBlocked =>
+      '目前為計量／行動網路且已開啟「僅 Wi-Fi 下載」，無法繼續。請連接 Wi-Fi 或關閉此開關。';
+
+  @override
+  String get downloadsMeteredPausedNotice =>
+      '目前為計量／行動網路，已因「僅 Wi-Fi 下載」暫停。連接 Wi-Fi 或關閉此開關後即可繼續。';
+
+  @override
+  String get downloadsWifiOnlyToggle => '僅在 Wi-Fi 下離線下載';
+
+  @override
+  String get downloadsCleanWatchedBtn => '清理已看快取';
+
+  @override
+  String get downloadsAutoCleanWatchedToggle => '看完後自動清理快取';
+
+  @override
+  String get downloadsAutoDownloadLabel => '自動快取未看集數';
+
+  @override
+  String downloadsAutoDownloadNextCount(int count) {
+    return '後續 $count 集';
+  }
+
+  @override
+  String get downloadsFilterActive => '下載中';
+
+  @override
+  String get downloadsFilterCompleted => '已完成';
+
+  @override
+  String get searchCollectionsSection => '片單';
+
+  @override
+  String searchPersonCreditsCount(int count) {
+    return '$count 部作品';
+  }
+
+  @override
+  String get searchRecentTitle => '最近搜尋';
+
+  @override
+  String searchAllCount(int count) {
+    return '全部 ($count)';
+  }
+
+  @override
+  String get subtitleColorWhite => '純白';
+
+  @override
+  String get subtitleColorWarmYellow => '暖黃';
+
+  @override
+  String get subtitleColorCyan => '影院青';
+
+  @override
+  String get subtitleColorAmber => '琥珀焰';
+
+  @override
+  String get subtitleAssOverrideNo => '保留原樣式';
+
+  @override
+  String get subtitleAssOverrideScale => '僅縮放字級';
+
+  @override
+  String get subtitleAssOverrideForce => '強制覆寫';
+
+  @override
+  String get subtitleFontFamilyLabel => '字幕字型 (sub-font)';
+
+  @override
+  String get subtitleFontDefault => '系統預設';
+
+  @override
+  String get subtitleShadowOffset => '陰影偏移';
+
+  @override
+  String get subtitleAssOverrideLabel => 'ASS 特效樣式覆寫 (sub-ass-override)';
+
+  @override
+  String get playerSettingsTitle => '畫質 · 4K HDR 與解碼設定';
+
+  @override
+  String get playerSettingsAndroidRendererReopen => 'Android 算繪後端（重新開啟影片生效）';
+
+  @override
+  String get playerSettingsAspectFit => '畫面比例填滿';
+
+  @override
+  String playerSettingsResetZoom(int pct) {
+    return '重設縮放 ($pct%)';
+  }
+
+  @override
+  String get playerSettingsAspectRatio => '畫面長寬比 (mpv aspect)';
+
+  @override
+  String get playerSettingsPrevFrame => '上一影格 (,)';
+
+  @override
+  String get playerSettingsNextFrame => '下一影格 (.)';
+
+  @override
+  String get playerSettingsShadersLabel => 'Anime4K / GLSL 超解析著色器';
+
+  @override
+  String get playerSettingsCustomGlsl => '匯入 .glsl';
+
+  @override
+  String get playerSettingsShaderBypass4k => '僅對 ≤1080p 影片自動啟用（4K 自動略過）';
+
+  @override
+  String get playerSettingsPictureEq => '畫面色彩等化器 (Picture EQ)';
+
+  @override
+  String get playerSettingsBrightness => '亮度';
+
+  @override
+  String get playerSettingsContrast => '對比度';
+
+  @override
+  String get playerSettingsSaturation => '飽和度';
+
+  @override
+  String get playerSettingsGamma => '伽瑪';
+
+  @override
+  String get playerSettingsHue => '色調';
+
+  @override
+  String get playerSettingsAudioSync => '影音同步偏移';
+
+  @override
+  String get playerSettingsSubtitleSync => '字幕時間微調';
+
+  @override
+  String get playerSettingsCustomizeSubtitle => '字幕外觀自訂（字級 / 外框 / 背景 / 預覽）';
+
+  @override
+  String get playerVideoFitContain => '原始比例';
+
+  @override
+  String get playerVideoFitCover => '填滿裁切';
+
+  @override
+  String get playerVideoFitFill => '延展全螢幕';
+
+  @override
+  String get playerAspectFill => '延展填滿';
+
+  @override
+  String get playerOsdDiscMenu => '光碟選單 (Ctrl+M)';
+
+  @override
+  String get playerOsdChapters => '章節導覽';
+
+  @override
+  String get playerOsdDanmakuShortcut => '彈幕 (D)';
+
+  @override
+  String get playerOsdDanmaku => '彈幕設定';
+
+  @override
+  String get playerOsdScreenshotShortcut => '截圖 (F12)';
+
+  @override
+  String get playerOsdScreenshot => '畫面截圖';
+
+  @override
+  String get playerOsdProControlsFull => 'A-B 區段循環 / 旋轉 / 音訊增益';
+
+  @override
+  String get playerOsdProControls => 'A-B 循環 / 旋轉 / 增益';
+
+  @override
+  String get playerOsdMiniWindow => '置頂小視窗';
+
+  @override
+  String get playerOsdPip => '子母畫面 (PiP)';
+
+  @override
+  String get playerOsdVideoShaders => '4K HDR / Anime4K 與解碼設定';
+
+  @override
+  String get playerOsdVideoDecoder => '畫質與解碼';
+
+  @override
+  String get playerOsdStatsHudShortcut => '媒體資訊 HUD (I / Tab)';
+
+  @override
+  String get playerOsdStatsHud => '媒體資訊 HUD';
+
+  @override
+  String get playerOsdLockScreenShortcut => '鎖定螢幕 (L)';
+
+  @override
+  String get playerOsdLockScreen => '鎖定螢幕';
+
+  @override
+  String get playerOsdMore => '更多功能';
+
+  @override
+  String get playerOsdSkipOp => '+85s 略過片頭';
+
+  @override
+  String get playerOsdFitToScreen => '切換原始比例';
+
+  @override
+  String get playerOsdCropToFill => '填滿裁切';
+
+  @override
+  String get playerOsdFullscreenShortcut => '全螢幕 (F)';
+
+  @override
+  String get playerOsdExitFullscreenShortcut => '離開全螢幕 (F)';
+
+  @override
+  String get playerTrackDefault => '預設';
+
+  @override
+  String get playerTrackForced => '強制';
+
+  @override
+  String get playerLangAutoLocale => '自動（跟隨應用程式）';
+
+  @override
+  String get playerLangOriginal => '原聲預設';
+
+  @override
+  String get playerSubtitlesOff => '已關閉字幕';
+
+  @override
+  String playerRemoteJump(String text) {
+    return '跳轉 $text';
+  }
+
+  @override
+  String get playerOnlineSubtitleLoaded => '已載入線上字幕';
+
+  @override
+  String get playerDiscFallbackTitle => '光碟互動選單啟動失敗，已改播正片';
+
+  @override
+  String get playerDiscFallbackSubtitle => '可在設定檢查藍光選單環境，或點擊右上角光碟圖示切換標題與章節';
+
+  @override
+  String playerPlaybackError(String error) {
+    return '播放錯誤：$error';
+  }
+
+  @override
+  String get playerErrorExit => '離開';
+
+  @override
+  String get engineLibassAndroidHint => 'Android：/system/fonts 與內嵌字型';
+
+  @override
+  String get enginePreferredAudioLang => '偏好音軌語言';
+
+  @override
+  String get enginePreferredSubLang => '偏好字幕語言';
+
+  @override
+  String get engineAutoForcedSubTitle => '自動選擇強制字幕';
+
+  @override
+  String get engineAutoForcedSubSubtitle => '音軌與偏好語言相符時自動啟用強制／螢幕字字幕';
+
+  @override
+  String get enginePreferSdhTitle => '優先選擇聽障字幕 (SDH / CC)';
+
+  @override
+  String get enginePreferSdhSubtitle => '有可用軌道時優先選擇含音效描述的聽障字幕 (SDH/CC)';
+
+  @override
+  String get engineRememberSpeedTitle => '記住播放倍速';
+
+  @override
+  String get engineRememberSpeedSubtitle => '在不同影片與劇集間自動恢復上次使用的播放倍速';
+
+  @override
+  String get scrobblerTraktClientSecret => 'Trakt Client Secret';
+
+  @override
+  String get scrobblerSimklClientId => 'Simkl Client ID';
+
+  @override
+  String get scrobblerSimklAccessToken => 'Simkl Access Token';
+
+  @override
+  String get scrobblerTraktSyncHistoryBtn => '同步 Trakt 觀看紀錄';
+
+  @override
+  String scrobblerTraktSyncSummary(int pulled, int matched, int updated) {
+    return 'Trakt 同步完成：拉取 $pulled 筆，配對 $matched 筆，更新 $updated 筆';
+  }
+
+  @override
+  String get syncAutoSyncTitle => '啟動、返回前景與停止播放時自動同步';
+
+  @override
+  String get syncAutoSyncSubtitle => '啟用同步後靜默執行（30 秒冷卻）';
+
+  @override
+  String get syncAutoSyncRunning => '正在背景自動同步…';
+
+  @override
+  String syncAutoSyncError(String error) {
+    return '自動同步錯誤：$error';
+  }
+
+  @override
+  String syncAutoSyncLast(String time) {
+    return '上次自動同步：$time';
+  }
+
+  @override
+  String get sourcesSpeedTest => '網路測速';
+
+  @override
+  String get sourcesScanModeLabel => '掃描模式';
+
+  @override
+  String get sourcesChangeScanModeTooltip => '切換掃描模式';
+
+  @override
+  String get sourcesScanModeAll => '掃描全部';
+
+  @override
+  String get sourcesScanModeSelected => '指定資料夾';
+
+  @override
+  String get sourcesScanModeBrowseOnly => '僅瀏覽';
+
+  @override
+  String get sourcesScanModeBrowseOnlyLong => '僅按需瀏覽（不自動掃庫）';
+
+  @override
+  String sourcesScanModeChanged(String name, String mode) {
+    return '「$name」掃描模式已設為：$mode';
+  }
+
+  @override
+  String speedTestDialogTitle(String name) {
+    return '網路測速 · $name';
+  }
+
+  @override
+  String get speedTestBenchmarking => '正在測試連續讀取傳輸速率…';
+
+  @override
+  String get speedTestReadinessRemux4k => '暢享 4K HDR 原盤 (>= 100 Mbps)';
+
+  @override
+  String get speedTestReadinessStream4k => '流暢 4K 串流 (>= 35 Mbps)';
+
+  @override
+  String get speedTestReadinessHd1080p => '流暢 1080p 高畫質 (>= 12 Mbps)';
+
+  @override
+  String get speedTestReadinessLow => '頻寬偏低 (< 12 Mbps)';
+
+  @override
+  String get speedTestFirstByteLatency => '首位元組延遲';
+
+  @override
+  String get speedTestSampleSize => '測試樣本大小';
+
+  @override
+  String get speedTestElapsedTime => '總耗時';
+
+  @override
+  String get speedTestTestedPath => '測試檔案';
+
+  @override
+  String get speedTestRunAgain => '重新測速';
+
+  @override
+  String get serverRemoteUrlLabel => '外網 / Tailscale 位址（選填）';
+
+  @override
+  String serverBackupUrlLabel(int index) {
+    return '備用位址 #$index';
+  }
+
+  @override
+  String get serverRemoveUrlTooltip => '移除位址';
+
+  @override
+  String get serverAddUrlBtn => '新增更多內外網切換位址';
+
+  @override
+  String get connectRoleDesktop => '電腦';
+
+  @override
+  String get connectRoleTablet => '平板';
+
+  @override
+  String get connectRoleTv => '電視';
+
+  @override
+  String get connectRoleMobile => '手機';
+
+  @override
+  String get connectRemoteTouchpad => '觸控板';
+
+  @override
+  String get connectRemoteDpad => '方向鍵';
+
+  @override
+  String get connectRemoteTouchpadHint => '點擊：播放/暫停 · 滑動：進度/音量 · 連點兩下：全螢幕';
+
+  @override
+  String get connectRemoteFullscreen => '全螢幕';
+
+  @override
+  String get connectRemoteVolUpShort => '音量 +';
+
+  @override
+  String get connectRemoteVolDownShort => '音量 -';
+
+  @override
+  String get connectRemoteDpadUp => '上';
+
+  @override
+  String get connectRemoteDpadDown => '下';
+
+  @override
+  String get connectRemoteDpadLeft => '左';
+
+  @override
+  String get connectRemoteDpadRight => '右';
+
+  @override
+  String get connectRemoteMenuInfo => '選單 / 資訊';
+
+  @override
+  String get connectRemoteNextTrack => '切換音軌';
+
+  @override
+  String get connectRemoteSubtitle => '字幕';
+
+  @override
+  String get connectRemoteCycle => '輪替';
+
+  @override
+  String get connectRemoteToggle => '切換';
+
+  @override
+  String get connectRemoteKeyboard => '鍵盤';
+
+  @override
+  String get connectRemoteJumpText => '跳轉 / 輸入';
+
+  @override
+  String get connectRemoteSwitchDevice => '切換目標裝置';
+
+  @override
+  String get connectRemotePrevEpisode => '上一集';
+
+  @override
+  String get connectRemoteNextEpisode => '下一集';
+
+  @override
+  String get connectRemotePrevious => '上一個';
+
+  @override
+  String get connectRemoteNext => '下一個';
+
+  @override
+  String get connectRemoteRewind10 => '倒轉 10 秒';
+
+  @override
+  String get connectRemoteForward30 => '快轉 30 秒';
+
+  @override
+  String get connectRemoteMute => '靜音';
+
+  @override
+  String get connectRemoteVolDown => '調低音量';
+
+  @override
+  String get connectRemoteVolUp => '調高音量';
+
+  @override
+  String get connectRemoteKeyboardTitle => '遠端鍵盤與時間跳轉';
+
+  @override
+  String get connectRemoteKeyboardLabel => '時間戳記（如 12:30）或文字';
+
+  @override
+  String get connectRemoteKeyboardHint => '12:30、1:05:00 或搜尋關鍵字';
+
+  @override
+  String get connectRemoteSend => '傳送';
+
+  @override
+  String get connectRemoteAudioTrack => '音軌';
+
+  @override
+  String connectRemoteVolumeHint(int pct) {
+    return '音量 $pct%';
+  }
+
+  @override
+  String connectRemoteSpeedHint(String speed) {
+    return '倍速 $speed';
+  }
+
+  @override
+  String connectRemoteSeekHint(String time) {
+    return '跳轉 $time';
+  }
+
+  @override
+  String connectRemoteSentHint(String text) {
+    return '已傳送：$text';
+  }
+
+  @override
+  String get connectRemotePhoneRemote => '手機遙控器';
+
+  @override
+  String get connectRemoteFullScreenPad => '全螢幕遙控器';
+
+  @override
+  String connectRemoteOnScreen(String title) {
+    return '正在播放 · $title';
+  }
+
+  @override
+  String get connectRemotePanelSubtitle => '觸控板 · 方向鍵 · 劇院播控';
+
+  @override
+  String get connectRemoteQuickPlayPause => '快速播放 / 暫停';
+
+  @override
+  String connectRemoteInputReceived(String text) {
+    return '收到遙控輸入：$text';
+  }
 }

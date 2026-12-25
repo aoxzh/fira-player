@@ -254,9 +254,10 @@ class _SourcesPageState extends ConsumerState<SourcesPage> {
       await ref.read(firaCoreProvider).setSourceScanMode(src.id, mode);
       ref.read(libraryRefreshTickProvider.notifier).bump();
       if (!mounted) return;
-      final label = sourceScanModeLabel(mode);
+      final l10n = AppLocalizations.of(context);
+      final label = sourceScanModeLabel(mode, l10n);
       ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-        SnackBar(content: Text('${src.name} scan mode set to: $label')),
+        SnackBar(content: Text(l10n.sourcesScanModeChanged(src.name, label))),
       );
     } catch (e) {
       if (!mounted) return;
@@ -550,11 +551,12 @@ class _SourcesPageState extends ConsumerState<SourcesPage> {
 }
 
 /// Human-readable label for a source scan mode (`'all'`, `'selected'`, `'on_demand'`).
-String sourceScanModeLabel(String mode) => switch (mode) {
-  'selected' => 'Selected Folders',
-  'on_demand' => 'Browse Only',
-  _ => 'Scan All',
-};
+String sourceScanModeLabel(String mode, [AppLocalizations? l10n]) =>
+    switch (mode) {
+      'selected' => l10n?.sourcesScanModeSelected ?? 'Selected Folders',
+      'on_demand' => l10n?.sourcesScanModeBrowseOnly ?? 'Browse Only',
+      _ => l10n?.sourcesScanModeAll ?? 'Scan All',
+    };
 
 /// Whether a source kind supports built-in network throughput speed testing.
 bool supportsSourceSpeedTest(String kind) => kind != 'local';
@@ -675,7 +677,7 @@ class _SourceItemCardState extends State<_SourceItemCard> {
                 ),
                 PopupMenuButton<String>(
                   key: Key('source_scan_mode_${src.id}'),
-                  tooltip: 'Change Scan Mode',
+                  tooltip: l10n.sourcesChangeScanModeTooltip,
                   onSelected: widget.onChangeScanMode,
                   itemBuilder: (_) => [
                     for (final mode in const ['all', 'selected', 'on_demand'])
@@ -691,13 +693,13 @@ class _SourceItemCardState extends State<_SourceItemCard> {
                               size: 16,
                             ),
                             const SizedBox(width: 8),
-                            Text(sourceScanModeLabel(mode)),
+                            Text(sourceScanModeLabel(mode, l10n)),
                           ],
                         ),
                       ),
                   ],
                   child: TechBadge(
-                    label: sourceScanModeLabel(src.scanMode),
+                    label: sourceScanModeLabel(src.scanMode, l10n),
                     tone: src.scanMode == 'on_demand'
                         ? TechBadgeTone.neutral
                         : src.scanMode == 'selected'
@@ -789,9 +791,9 @@ class _SourceItemCardState extends State<_SourceItemCard> {
                               child: Text(l10n.sourcesActionBrowsePlay),
                             ),
                           if (supportsSourceSpeedTest(src.kind))
-                            const PopupMenuItem(
+                            PopupMenuItem(
                               value: 'speed_test',
-                              child: Text('Speed Test'),
+                              child: Text(l10n.sourcesSpeedTest),
                             ),
                           if (src.kind != 'local')
                             PopupMenuItem(
@@ -818,7 +820,7 @@ class _SourceItemCardState extends State<_SourceItemCard> {
                       if (supportsSourceSpeedTest(src.kind))
                         IconButton(
                           key: Key('source_speed_test_${src.id}'),
-                          tooltip: 'Speed Test',
+                          tooltip: l10n.sourcesSpeedTest,
                           onPressed: widget.onSpeedTest,
                           icon: const Icon(Icons.speed_rounded),
                         ),

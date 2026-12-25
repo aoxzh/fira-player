@@ -100,20 +100,19 @@ class HomeShelfEntry {
     );
   }
 
-  String displayTitle(AppLocalizations l10n, {required bool isZh}) =>
-      switch (kind) {
-        HomeShelfKind.heroBanner => isZh ? '顶部推荐横幅' : 'Hero Banner',
-        HomeShelfKind.continueWatching => l10n.homeContinueWatching,
-        HomeShelfKind.nextUp => isZh ? '接下来看 · Next Up' : 'Next Up',
-        HomeShelfKind.recentlyAdded => l10n.homeRecentlyAdded,
-        HomeShelfKind.favorites => isZh ? '我的收藏' : 'Favorites',
-        HomeShelfKind.unwatched => isZh ? '未观看' : 'Unwatched',
-        HomeShelfKind.topRated => isZh ? '高分精选' : 'Top Rated',
-        HomeShelfKind.pinnedCollection =>
-          collectionName?.trim().isNotEmpty == true
-              ? collectionName!.trim()
-              : (isZh ? '固定片单' : 'Pinned Collection'),
-      };
+  String displayTitle(AppLocalizations l10n) => switch (kind) {
+    HomeShelfKind.heroBanner => l10n.homeShelfHeroBanner,
+    HomeShelfKind.continueWatching => l10n.homeContinueWatching,
+    HomeShelfKind.nextUp => l10n.homeShelfNextUp,
+    HomeShelfKind.recentlyAdded => l10n.homeRecentlyAdded,
+    HomeShelfKind.favorites => l10n.homeShelfFavorites,
+    HomeShelfKind.unwatched => l10n.homeShelfUnwatched,
+    HomeShelfKind.topRated => l10n.homeShelfTopRated,
+    HomeShelfKind.pinnedCollection =>
+      collectionName?.trim().isNotEmpty == true
+          ? collectionName!.trim()
+          : l10n.homeShelfPinnedCollection,
+  };
 
   IconData get icon => switch (kind) {
     HomeShelfKind.heroBanner => Icons.view_carousel_rounded,
@@ -305,7 +304,6 @@ class HomeShelvesSheet extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final l10n = AppLocalizations.of(context);
-    final isZh = Localizations.localeOf(context).languageCode.startsWith('zh');
     final colors = context.firaColors;
     final textTheme = Theme.of(context).textTheme;
     final shelves = ref.watch(homeShelvesConfigProvider);
@@ -341,16 +339,14 @@ class HomeShelvesSheet extends ConsumerWidget {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          isZh ? '自定义首页栏目' : 'Customize Home',
+                          l10n.homeCustomizeTitle,
                           style: textTheme.titleLarge?.copyWith(
                             fontWeight: FontWeight.w700,
                           ),
                         ),
                         const SizedBox(height: 2),
                         Text(
-                          isZh
-                              ? '拖动调整顺序，开关控制显示或固定自定义片单'
-                              : 'Drag to reorder, toggle visibility, or pin collections',
+                          l10n.homeCustomizeSubtitle,
                           style: textTheme.bodySmall?.copyWith(
                             color: colors.onSurfaceVariant,
                           ),
@@ -362,7 +358,7 @@ class HomeShelvesSheet extends ConsumerWidget {
                     key: const Key('home_shelves_reset_btn'),
                     onPressed: () => unawaited(notifier.resetDefaults()),
                     icon: const Icon(Icons.restart_alt_rounded, size: 17),
-                    label: Text(isZh ? '恢复默认' : 'Reset'),
+                    label: Text(l10n.homeCustomizeReset),
                   ),
                 ],
               ),
@@ -404,7 +400,7 @@ class HomeShelvesSheet extends ConsumerWidget {
                             const SizedBox(width: FiraSpacing.sm),
                             Expanded(
                               child: Text(
-                                shelf.displayTitle(l10n, isZh: isZh),
+                                shelf.displayTitle(l10n),
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                                 style: textTheme.bodyMedium?.copyWith(
@@ -422,7 +418,7 @@ class HomeShelvesSheet extends ConsumerWidget {
                                 key: Key(
                                   'home_unpin_collection_${shelf.collectionId}',
                                 ),
-                                tooltip: isZh ? '取消固定' : 'Unpin',
+                                tooltip: l10n.homeShelfUnpin,
                                 visualDensity: VisualDensity.compact,
                                 icon: Icon(
                                   Icons.close_rounded,
@@ -450,7 +446,7 @@ class HomeShelvesSheet extends ConsumerWidget {
               if (collections.isNotEmpty) ...[
                 const SizedBox(height: FiraSpacing.md),
                 Text(
-                  isZh ? '固定片单到首页' : 'Pin Collections to Home',
+                  l10n.homePinCollectionsHeading,
                   style: textTheme.titleSmall?.copyWith(
                     fontWeight: FontWeight.w700,
                   ),

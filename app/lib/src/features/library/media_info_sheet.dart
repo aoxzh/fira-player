@@ -8,6 +8,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../bridge/fira_core_service.dart';
+import '../../l10n/generated/app_localizations.dart';
 import '../../theme/theme.dart';
 import '../../widgets/tech_badge.dart';
 import 'media_detail_hero.dart';
@@ -96,14 +97,12 @@ class _MediaInfoSheetState extends ConsumerState<MediaInfoSheet> {
     } catch (_) {}
   }
 
-  Future<void> _copyPath(String path, bool zh) async {
+  Future<void> _copyPath(String path, AppLocalizations l10n) async {
     await Clipboard.setData(ClipboardData(text: path));
     if (!mounted) return;
     setState(() => _copiedPath = path);
     ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-      SnackBar(
-        content: Text(zh ? '已复制文件路径' : 'File path copied'),
-      ),
+      SnackBar(content: Text(l10n.mediaInfoPathCopied)),
     );
   }
 
@@ -119,7 +118,7 @@ class _MediaInfoSheetState extends ConsumerState<MediaInfoSheet> {
 
   @override
   Widget build(BuildContext context) {
-    final zh = Localizations.localeOf(context).languageCode.startsWith('zh');
+    final l10n = AppLocalizations.of(context);
     final colors = context.firaColors;
     final textTheme = Theme.of(context).textTheme;
     final summary = widget.detail.summary;
@@ -165,7 +164,7 @@ class _MediaInfoSheetState extends ConsumerState<MediaInfoSheet> {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          zh ? '媒体技术规格' : 'Media Info',
+                          l10n.mediaInfoTitle,
                           style: textTheme.titleLarge?.copyWith(
                             fontWeight: FontWeight.w700,
                           ),
@@ -186,7 +185,7 @@ class _MediaInfoSheetState extends ConsumerState<MediaInfoSheet> {
                   ),
                   IconButton(
                     key: const Key('media_info_close_btn'),
-                    tooltip: zh ? '关闭' : 'Close',
+                    tooltip: l10n.connectClose,
                     onPressed: () => Navigator.of(context).maybePop(),
                     icon: const Icon(Icons.close_rounded),
                   ),
@@ -201,16 +200,14 @@ class _MediaInfoSheetState extends ConsumerState<MediaInfoSheet> {
                 children: [
                   _buildOverviewBadges(context, summary),
                   const SizedBox(height: FiraSpacing.lg),
-                  _buildFilesAndVersionsSection(context, zh),
+                  _buildFilesAndVersionsSection(context, l10n),
                   if (videoStreams.isNotEmpty) ...[
                     const SizedBox(height: FiraSpacing.lg),
                     _buildSectionCard(
                       context,
                       key: const Key('media_info_video_section'),
                       icon: Icons.videocam_rounded,
-                      title: zh
-                          ? '视频轨 (${videoStreams.length})'
-                          : 'Video (${videoStreams.length})',
+                      title: l10n.mediaInfoVideoCount(videoStreams.length),
                       children: [
                         for (var i = 0; i < videoStreams.length; i++) ...[
                           if (i > 0) Divider(color: colors.outline),
@@ -225,9 +222,7 @@ class _MediaInfoSheetState extends ConsumerState<MediaInfoSheet> {
                       context,
                       key: const Key('media_info_audio_section'),
                       icon: Icons.audiotrack_rounded,
-                      title: zh
-                          ? '音轨 (${audioStreams.length})'
-                          : 'Audio (${audioStreams.length})',
+                      title: l10n.mediaInfoAudioCount(audioStreams.length),
                       children: [
                         for (var i = 0; i < audioStreams.length; i++) ...[
                           if (i > 0) Divider(color: colors.outline),
@@ -239,7 +234,7 @@ class _MediaInfoSheetState extends ConsumerState<MediaInfoSheet> {
                   const SizedBox(height: FiraSpacing.lg),
                   _buildSubtitlesSection(
                     context,
-                    zh,
+                    l10n,
                     embeddedSubs,
                     streamExternalSubs,
                   ),
@@ -274,7 +269,10 @@ class _MediaInfoSheetState extends ConsumerState<MediaInfoSheet> {
     );
   }
 
-  Widget _buildFilesAndVersionsSection(BuildContext context, bool zh) {
+  Widget _buildFilesAndVersionsSection(
+    BuildContext context,
+    AppLocalizations l10n,
+  ) {
     final colors = context.firaColors;
     final versions = widget.versions;
 
@@ -283,15 +281,13 @@ class _MediaInfoSheetState extends ConsumerState<MediaInfoSheet> {
         context,
         key: const Key('media_info_versions_section'),
         icon: Icons.layers_rounded,
-        title: zh
-            ? '文件与版本 (${versions.length})'
-            : 'Files & Versions (${versions.length})',
+        title: l10n.mediaInfoVersionsCount(versions.length),
         children: [
           for (var i = 0; i < versions.length; i++) ...[
             if (i > 0) Divider(height: FiraSpacing.xl, color: colors.outline),
             _buildVersionEntry(
               context,
-              zh,
+              l10n,
               versions[i],
               index: i,
               isSelected:
@@ -309,7 +305,7 @@ class _MediaInfoSheetState extends ConsumerState<MediaInfoSheet> {
       context,
       key: const Key('media_info_versions_section'),
       icon: Icons.insert_drive_file_outlined,
-      title: zh ? '文件信息' : 'File Specification',
+      title: l10n.mediaInfoFileSpec,
       children: [
         Wrap(
           spacing: FiraSpacing.xs + 2,
@@ -321,13 +317,13 @@ class _MediaInfoSheetState extends ConsumerState<MediaInfoSheet> {
               TechBadge(label: formatMediaFileSize(widget.detail.fileSize)),
             if (summary.durationMs > 0)
               TechBadge(
-                label: formatMediaRuntime(summary.durationMs, zh: zh),
+                label: formatMediaRuntime(summary.durationMs, l10n: l10n),
               ),
           ],
         ),
         if (fallbackPath.isNotEmpty) ...[
           const SizedBox(height: FiraSpacing.sm),
-          _buildPathRow(context, zh, fallbackPath, index: 0),
+          _buildPathRow(context, l10n, fallbackPath, index: 0),
         ],
       ],
     );
@@ -335,7 +331,7 @@ class _MediaInfoSheetState extends ConsumerState<MediaInfoSheet> {
 
   Widget _buildVersionEntry(
     BuildContext context,
-    bool zh,
+    AppLocalizations l10n,
     FiraMediaVersion v, {
     required int index,
     required bool isSelected,
@@ -360,7 +356,7 @@ class _MediaInfoSheetState extends ConsumerState<MediaInfoSheet> {
             ),
             if (isSelected)
               TechBadge(
-                label: zh ? '当前版本' : 'ACTIVE',
+                label: l10n.mediaInfoActiveBadge,
                 tone: TechBadgeTone.flame,
               ),
             TechBadge(
@@ -399,12 +395,12 @@ class _MediaInfoSheetState extends ConsumerState<MediaInfoSheet> {
             if (v.bitrateBps != null && v.bitrateBps! > 0)
               TechBadge(label: _formatBitrate(v.bitrateBps!)),
             if (v.durationMs > 0)
-              TechBadge(label: formatMediaRuntime(v.durationMs, zh: zh)),
+              TechBadge(label: formatMediaRuntime(v.durationMs, l10n: l10n)),
           ],
         ),
         if (v.path.trim().isNotEmpty) ...[
           const SizedBox(height: FiraSpacing.sm),
-          _buildPathRow(context, zh, v.path.trim(), index: index),
+          _buildPathRow(context, l10n, v.path.trim(), index: index),
         ],
       ],
     );
@@ -412,7 +408,7 @@ class _MediaInfoSheetState extends ConsumerState<MediaInfoSheet> {
 
   Widget _buildPathRow(
     BuildContext context,
-    bool zh,
+    AppLocalizations l10n,
     String path, {
     required int index,
   }) {
@@ -452,16 +448,14 @@ class _MediaInfoSheetState extends ConsumerState<MediaInfoSheet> {
                 vertical: FiraSpacing.xs,
               ),
             ),
-            onPressed: () => _copyPath(path, zh),
+            onPressed: () => _copyPath(path, l10n),
             icon: Icon(
               copied ? Icons.check_rounded : Icons.copy_rounded,
               size: 15,
               color: copied ? colors.cinemaCyan : null,
             ),
             label: Text(
-              copied
-                  ? (zh ? '已复制' : 'Copied')
-                  : (zh ? '复制路径' : 'Copy Path'),
+              copied ? l10n.mediaInfoCopied : l10n.mediaInfoCopyPath,
             ),
           ),
         ],
@@ -539,7 +533,7 @@ class _MediaInfoSheetState extends ConsumerState<MediaInfoSheet> {
 
   Widget _buildSubtitlesSection(
     BuildContext context,
-    bool zh,
+    AppLocalizations l10n,
     List<FiraMediaStream> embeddedSubs,
     List<FiraMediaStream> streamExternalSubs,
   ) {
@@ -554,11 +548,11 @@ class _MediaInfoSheetState extends ConsumerState<MediaInfoSheet> {
       context,
       key: const Key('media_info_subtitle_section'),
       icon: Icons.subtitles_rounded,
-      title: zh ? '字幕轨 ($totalCount)' : 'Subtitles ($totalCount)',
+      title: l10n.mediaInfoSubtitlesCount(totalCount),
       children: [
         if (totalCount == 0)
           Text(
-            zh ? '暂未检测到内嵌或外挂字幕' : 'No embedded or external subtitles detected',
+            l10n.mediaInfoNoSubtitles,
             style: textTheme.bodySmall?.copyWith(
               color: colors.onSurfaceVariant,
             ),
@@ -566,13 +560,13 @@ class _MediaInfoSheetState extends ConsumerState<MediaInfoSheet> {
         else ...[
           for (var i = 0; i < embeddedSubs.length; i++) ...[
             if (i > 0) Divider(color: colors.outline),
-            _buildSubtitleStreamRow(context, zh, embeddedSubs[i], external: false),
+            _buildSubtitleStreamRow(context, l10n, embeddedSubs[i], external: false),
           ],
           for (var i = 0; i < streamExternalSubs.length; i++) ...[
             if (embeddedSubs.isNotEmpty || i > 0) Divider(color: colors.outline),
             _buildSubtitleStreamRow(
               context,
-              zh,
+              l10n,
               streamExternalSubs[i],
               external: true,
             ),
@@ -582,7 +576,7 @@ class _MediaInfoSheetState extends ConsumerState<MediaInfoSheet> {
                 streamExternalSubs.isNotEmpty ||
                 i > 0)
               Divider(color: colors.outline),
-            _buildExternalSubtitleRow(context, zh, _resolvedExternalSubs[i]),
+            _buildExternalSubtitleRow(context, l10n, _resolvedExternalSubs[i]),
           ],
         ],
       ],
@@ -591,7 +585,7 @@ class _MediaInfoSheetState extends ConsumerState<MediaInfoSheet> {
 
   Widget _buildSubtitleStreamRow(
     BuildContext context,
-    bool zh,
+    AppLocalizations l10n,
     FiraMediaStream s, {
     required bool external,
   }) {
@@ -604,8 +598,8 @@ class _MediaInfoSheetState extends ConsumerState<MediaInfoSheet> {
       children: [
         TechBadge(
           label: external
-              ? (zh ? '外挂' : 'EXTERNAL')
-              : (zh ? '内嵌' : 'EMBEDDED'),
+              ? l10n.mediaInfoExternalBadge
+              : l10n.mediaInfoEmbeddedBadge,
           tone: external ? TechBadgeTone.gold : TechBadgeTone.cyan,
         ),
         TechBadge(label: s.codec.isEmpty ? 'SUB' : s.codec.toUpperCase()),
@@ -628,7 +622,7 @@ class _MediaInfoSheetState extends ConsumerState<MediaInfoSheet> {
 
   Widget _buildExternalSubtitleRow(
     BuildContext context,
-    bool zh,
+    AppLocalizations l10n,
     FiraExternalSubtitle sub,
   ) {
     final colors = context.firaColors;
@@ -639,7 +633,7 @@ class _MediaInfoSheetState extends ConsumerState<MediaInfoSheet> {
       crossAxisAlignment: WrapCrossAlignment.center,
       children: [
         TechBadge(
-          label: zh ? '外挂' : 'EXTERNAL',
+          label: l10n.mediaInfoExternalBadge,
           tone: TechBadgeTone.gold,
         ),
         if (sub.format.trim().isNotEmpty)

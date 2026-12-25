@@ -3,6 +3,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../bridge/fira_core_service.dart';
+import '../../l10n/generated/app_localizations.dart';
 import '../../widgets/tech_badge.dart';
 
 /// 局域网互联设备的角色分类。
@@ -69,11 +70,14 @@ IconData connectDeviceRoleIcon(
 }
 
 /// 面向界面的设备角色短标签。
-String connectDeviceRoleLabel(ConnectDeviceRole role) => switch (role) {
-  ConnectDeviceRole.desktop => 'Desktop',
-  ConnectDeviceRole.tablet => 'Tablet',
-  ConnectDeviceRole.tv => 'TV',
-  ConnectDeviceRole.mobile => 'Mobile',
+String connectDeviceRoleLabel(
+  ConnectDeviceRole role, [
+  AppLocalizations? l10n,
+]) => switch (role) {
+  ConnectDeviceRole.desktop => l10n?.connectRoleDesktop ?? 'Desktop',
+  ConnectDeviceRole.tablet => l10n?.connectRoleTablet ?? 'Tablet',
+  ConnectDeviceRole.tv => l10n?.connectRoleTv ?? 'TV',
+  ConnectDeviceRole.mobile => l10n?.connectRoleMobile ?? 'Mobile',
 };
 
 /// 面向界面的系统平台显示名。
@@ -98,6 +102,7 @@ class ConnectDeviceRoleBadge extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context);
     final role = inferConnectDeviceRole(device);
     final tone = switch (role) {
       ConnectDeviceRole.desktop => TechBadgeTone.cyan,
@@ -106,7 +111,7 @@ class ConnectDeviceRoleBadge extends StatelessWidget {
       ConnectDeviceRole.mobile => TechBadgeTone.neutral,
     };
     return TechBadge(
-      label: connectDeviceRoleLabel(role),
+      label: connectDeviceRoleLabel(role, l10n),
       tone: tone,
     );
   }

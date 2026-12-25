@@ -83,9 +83,6 @@ class _MediaDetailPageState extends ConsumerState<MediaDetailPage> {
   bool _preloadingEpisodes = false;
   bool _downloadingSeason = false;
 
-  bool _isZh(BuildContext context) =>
-      Localizations.localeOf(context).languageCode.startsWith('zh');
-
   void _showSnack(String message, {SnackBarAction? action}) {
     if (!mounted) return;
     final messenger = ScaffoldMessenger.maybeOf(context);
@@ -161,7 +158,7 @@ class _MediaDetailPageState extends ConsumerState<MediaDetailPage> {
   }
 
   Future<void> _showVersionPickerSheet(List<FiraMediaVersion> versions) async {
-    final zh = _isZh(context);
+    final l10n = AppLocalizations.of(context);
     final colors = context.firaColors;
     final picked = await showModalBottomSheet<int>(
       context: context,
@@ -171,7 +168,7 @@ class _MediaDetailPageState extends ConsumerState<MediaDetailPage> {
           children: [
             ListTile(
               title: Text(
-                zh ? '选择播放版本' : 'Select Version',
+                l10n.mediaDetailSelectVersion,
                 style: const TextStyle(fontWeight: FontWeight.w700),
               ),
             ),
@@ -228,9 +225,7 @@ class _MediaDetailPageState extends ConsumerState<MediaDetailPage> {
       if (!mounted) return;
       if (resolved == null) {
         _showSnack(
-          _isZh(context)
-              ? '当前未检测到可用播放源（离线/预览模式）'
-              : 'Playback source unavailable in offline preview',
+          AppLocalizations.of(context).mediaDetailOfflinePreviewUnavailable,
         );
         return;
       }
@@ -282,7 +277,7 @@ class _MediaDetailPageState extends ConsumerState<MediaDetailPage> {
     } catch (e) {
       if (mounted) {
         _showSnack(
-          _isZh(context) ? '无法解析播放地址：$e' : 'Failed to resolve playback: $e',
+          AppLocalizations.of(context).mediaDetailResolveFailed('$e'),
         );
       }
     } finally {
@@ -455,7 +450,7 @@ class _MediaDetailPageState extends ConsumerState<MediaDetailPage> {
     List<FiraMediaItem> seasonEpisodes, {
     required bool watched,
   }) async {
-    final zh = _isZh(context);
+    final l10n = AppLocalizations.of(context);
     final core = ref.read(firaCoreProvider);
     var updatedCount = 0;
     if (seriesId > 0 && seasonNo != null) {
@@ -489,8 +484,8 @@ class _MediaDetailPageState extends ConsumerState<MediaDetailPage> {
     final count = updatedCount > 0 ? updatedCount : seasonEpisodes.length;
     _showSnack(
       watched
-          ? (zh ? '已标记本季 $count 集为已观看' : 'Marked $count episodes as watched')
-          : (zh ? '已标记本季 $count 集为未观看' : 'Marked $count episodes as unwatched'),
+          ? l10n.mediaDetailMarkedSeasonWatched(count)
+          : l10n.mediaDetailMarkedSeasonUnwatched(count),
     );
   }
 
@@ -513,7 +508,7 @@ class _MediaDetailPageState extends ConsumerState<MediaDetailPage> {
   Future<void> _writeNfo(FiraMediaItem summary, {bool overwrite = false}) async {
     if (_writingNfo || summary.id <= 0) return;
     setState(() => _writingNfo = true);
-    final zh = _isZh(context);
+    final l10n = AppLocalizations.of(context);
     try {
       final report = await ref
           .read(firaCoreProvider)
@@ -521,19 +516,17 @@ class _MediaDetailPageState extends ConsumerState<MediaDetailPage> {
       if (!mounted) return;
       if (report.isSkippedExisting && !overwrite) {
         _showSnack(
-          zh ? 'NFO 已存在，已跳过：${report.path}' : 'NFO already exists: ${report.path}',
+          l10n.mediaDetailNfoExists(report.path),
           action: SnackBarAction(
-            label: zh ? '覆盖写入' : 'Overwrite',
+            label: l10n.mediaDetailNfoOverwrite,
             onPressed: () => _writeNfo(summary, overwrite: true),
           ),
         );
       } else {
-        _showSnack(
-          zh ? '已写回 NFO：${report.path}' : 'NFO written: ${report.path}',
-        );
+        _showSnack(l10n.mediaDetailNfoWritten(report.path));
       }
     } catch (e) {
-      _showSnack(zh ? '写回 NFO 失败：$e' : 'Failed to write NFO: $e');
+      _showSnack(l10n.mediaDetailNfoFailed('$e'));
     } finally {
       if (mounted) setState(() => _writingNfo = false);
     }
@@ -547,7 +540,7 @@ class _MediaDetailPageState extends ConsumerState<MediaDetailPage> {
     final eligible = seasonEpisodes.where((e) => e.id > 0).toList(growable: false);
     if (eligible.isEmpty) return;
     setState(() => _downloadingSeason = true);
-    final zh = _isZh(context);
+    final l10n = AppLocalizations.of(context);
     final core = ref.read(firaCoreProvider);
     var queued = 0;
     var hitMetered = false;
@@ -571,22 +564,14 @@ class _MediaDetailPageState extends ConsumerState<MediaDetailPage> {
         ref.invalidate(offlineStorageProvider);
       }
       final seasonTag = seasonNo == 0
-          ? (zh ? '特别篇' : 'Specials')
-          : (zh ? '第 $seasonNo 季' : 'Season $seasonNo');
+          ? l10n.mediaDetailSpecials
+          : l10n.mediaDetailSeasonNumber(seasonNo);
       if (hitMetered) {
-        _showSnack(
-          zh
-              ? '当前为移动网络，仅 Wi-Fi 下载已阻止整季缓存（已入队 $queued 集）'
-              : 'Wi-Fi-only download blocked on metered network ($queued queued)',
-        );
+        _showSnack(l10n.mediaDetailSeasonMeteredBlocked(queued));
       } else if (queued == 0 && lastErr != null) {
-        _showSnack(zh ? '整季下载失败：$lastErr' : 'Season download failed: $lastErr');
+        _showSnack(l10n.mediaDetailSeasonDownloadFailed('$lastErr'));
       } else {
-        _showSnack(
-          zh
-              ? '已将$seasonTag共 $queued 集加入离线下载队列'
-              : 'Queued $queued episodes from $seasonTag for offline download',
-        );
+        _showSnack(l10n.mediaDetailSeasonDownloadQueued(queued, seasonTag));
       }
     } finally {
       if (mounted) setState(() => _downloadingSeason = false);
@@ -599,7 +584,7 @@ class _MediaDetailPageState extends ConsumerState<MediaDetailPage> {
   ) async {
     if (_preloadingEpisodes) return;
     setState(() => _preloadingEpisodes = true);
-    final zh = _isZh(context);
+    final l10n = AppLocalizations.of(context);
     try {
       final core = ref.read(firaCoreProvider);
       String? rawCount;
@@ -630,18 +615,14 @@ class _MediaDetailPageState extends ConsumerState<MediaDetailPage> {
       ref.invalidate(offlineStorageProvider);
       _showSnack(
         queued == 0
-            ? (zh ? '没有待缓存的未观看剧集' : 'No unwatched episodes to preload')
-            : (zh
-                  ? '已加入 $queued 集到离线缓存队列'
-                  : 'Queued $queued unwatched episodes for offline download'),
+            ? l10n.mediaDetailNoUnwatchedPreload
+            : l10n.mediaDetailPreloadQueued(queued),
       );
     } catch (e) {
       _showSnack(
         isWifiOnlyMeteredError(e)
-            ? (zh
-                  ? '当前为移动网络，仅 Wi-Fi 下载已阻止缓存'
-                  : 'Wi-Fi-only download blocked on metered network')
-            : (zh ? '预缓存剧集失败：$e' : 'Failed to preload episodes: $e'),
+            ? l10n.mediaDetailMeteredBlocked
+            : l10n.mediaDetailPreloadFailed('$e'),
       );
     } finally {
       if (mounted) setState(() => _preloadingEpisodes = false);
@@ -649,26 +630,28 @@ class _MediaDetailPageState extends ConsumerState<MediaDetailPage> {
   }
 
   Future<void> _openFixMatch(FiraMediaItem summary) async {
-    final zh = _isZh(context);
+    final l10n = AppLocalizations.of(context);
     final result = await showFixMatchDialog(context, item: summary);
     if (result == null || !mounted) return;
     ref.read(libraryRefreshTickProvider.notifier).bump();
     ref.invalidate(mediaDetailProvider(widget.initialItem.id));
     ref.invalidate(enrichCandidatesProvider);
     _showSnack(
-      zh
-          ? '已绑定匹配：${result.title} (${result.provider.toUpperCase()} ${result.providerId})'
-          : 'Matched: ${result.title} (${result.provider.toUpperCase()} ${result.providerId})',
+      l10n.mediaSnackMatched(
+        result.title,
+        result.provider.toUpperCase(),
+        result.providerId,
+      ),
     );
   }
 
   Future<void> _openEditMetadata(FiraMediaItem summary) async {
-    final zh = _isZh(context);
+    final l10n = AppLocalizations.of(context);
     final saved = await showEditMetadataDialog(context, item: summary);
     if (saved != true || !mounted) return;
     ref.read(libraryRefreshTickProvider.notifier).bump();
     ref.invalidate(mediaDetailProvider(widget.initialItem.id));
-    _showSnack(zh ? '已保存元数据更改' : 'Metadata changes saved');
+    _showSnack(l10n.mediaSnackMetadataSaved);
   }
 
   List<FiraMediaItem> _resolveSimilarItems(FiraMediaItem summary) {
@@ -742,7 +725,6 @@ class _MediaDetailPageState extends ConsumerState<MediaDetailPage> {
     final activeSeasonEpisodes = activeSeason != null
         ? (groupedSeasons[activeSeason] ?? const <FiraMediaItem>[])
         : const <FiraMediaItem>[];
-    final zh = _isZh(context);
 
     SliverToBoxAdapter section(Widget child, {double bottom = FiraSpacing.sm}) =>
         SliverToBoxAdapter(
@@ -797,9 +779,7 @@ class _MediaDetailPageState extends ConsumerState<MediaDetailPage> {
                 } catch (e) {
                   _showSnack(
                     isWifiOnlyMeteredError(e)
-                        ? (zh
-                              ? '当前为移动网络，仅 Wi-Fi 下载已阻止缓存'
-                              : 'Wi-Fi-only download blocked on metered network')
+                        ? l10n.mediaDetailMeteredBlocked
                         : '$e',
                   );
                 }
@@ -900,7 +880,7 @@ class _MediaDetailPageState extends ConsumerState<MediaDetailPage> {
                                 child: CircularProgressIndicator(strokeWidth: 2),
                               )
                             : const Icon(Icons.downloading_rounded, size: 17),
-                        label: Text(zh ? '下载整季' : 'Download Entire Season'),
+                        label: Text(l10n.mediaActionDownloadSeason),
                       ),
                     ),
                   MediaDetailEpisodesSection(

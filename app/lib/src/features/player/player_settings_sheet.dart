@@ -9,6 +9,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:media_kit/media_kit.dart';
 
+import '../../l10n/generated/app_localizations.dart';
 import '../../theme/theme.dart';
 import 'anime4k_shaders.dart';
 import 'player_engine.dart';
@@ -60,6 +61,7 @@ class PlayerSettingsSheet extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context);
     final zh = Localizations.localeOf(context).languageCode.startsWith('zh');
     final colors = context.firaColors;
 
@@ -80,7 +82,7 @@ class PlayerSettingsSheet extends StatelessWidget {
                 Icon(Icons.tune_rounded, color: colors.cinemaCyan, size: 20),
                 const SizedBox(width: FiraSpacing.sm),
                 Text(
-                  zh ? '画质 · 4K HDR 与解码设置' : 'Video, 4K HDR & Decoder',
+                  l10n.playerSettingsTitle,
                   style: Theme.of(context).textTheme.titleMedium?.copyWith(
                     fontWeight: FontWeight.w700,
                   ),
@@ -89,14 +91,14 @@ class PlayerSettingsSheet extends StatelessWidget {
             ),
             const SizedBox(height: FiraSpacing.md),
 
-            _SectionLabel(zh ? '硬件解码 (libmpv / FFmpeg)' : 'Hardware Decoding'),
+            _SectionLabel(l10n.engineHwdecLabel),
             Wrap(
               spacing: FiraSpacing.xs,
               runSpacing: FiraSpacing.xs,
               children: [
                 for (final mode in FiraHwdecMode.values)
                   ChoiceChip(
-                    label: Text(hwdecLabel(mode, zh)),
+                    label: Text(hwdecLabel(mode, l10n)),
                     selected: settings.hwdecMode == mode,
                     onSelected: (_) =>
                         onSettingsChanged(settings.copyWith(hwdecMode: mode)),
@@ -105,14 +107,14 @@ class PlayerSettingsSheet extends StatelessWidget {
             ),
             const SizedBox(height: FiraSpacing.md),
 
-            _SectionLabel(zh ? '流畅度与渲染档位' : 'Performance & Render Profile'),
+            _SectionLabel(l10n.engineRenderProfileLabel),
             Wrap(
               spacing: FiraSpacing.xs,
               runSpacing: FiraSpacing.xs,
               children: [
                 for (final profile in FiraRenderProfile.values)
                   ChoiceChip(
-                    label: Text(renderProfileLabel(profile, zh)),
+                    label: Text(renderProfileLabel(profile, l10n)),
                     selected: settings.renderProfile == profile,
                     onSelected: (_) => onSettingsChanged(
                       settings.copyWith(renderProfile: profile),
@@ -122,18 +124,14 @@ class PlayerSettingsSheet extends StatelessWidget {
             ),
             if (!kIsWeb && Platform.isAndroid) ...[
               const SizedBox(height: FiraSpacing.md),
-              _SectionLabel(
-                zh
-                    ? 'Android 渲染后端（重新打开视频生效）'
-                    : 'Android Video Renderer (reopen video)',
-              ),
+              _SectionLabel(l10n.playerSettingsAndroidRendererReopen),
               Wrap(
                 spacing: FiraSpacing.xs,
                 runSpacing: FiraSpacing.xs,
                 children: [
                   for (final renderer in FiraAndroidVideoRenderer.values)
                     ChoiceChip(
-                      label: Text(androidRendererLabel(renderer, zh)),
+                      label: Text(androidRendererLabel(renderer, l10n)),
                       selected: settings.androidVideoRenderer == renderer,
                       onSelected: (_) => onSettingsChanged(
                         settings.copyWith(androidVideoRenderer: renderer),
@@ -144,16 +142,14 @@ class PlayerSettingsSheet extends StatelessWidget {
             ],
             const SizedBox(height: FiraSpacing.md),
 
-            _SectionLabel(
-              zh ? 'HDR10 / 杜比视界 色调映射 (libplacebo)' : 'HDR Tone Mapping',
-            ),
+            _SectionLabel(l10n.engineHdrToneMappingLabel),
             Wrap(
               spacing: FiraSpacing.xs,
               runSpacing: FiraSpacing.xs,
               children: [
                 for (final tm in FiraHdrToneMapping.values)
                   ChoiceChip(
-                    label: Text(hdrToneMappingLabel(tm, zh)),
+                    label: Text(hdrToneMappingLabel(tm, l10n)),
                     selected: settings.hdrToneMapping == tm,
                     onSelected: (_) => onSettingsChanged(
                       settings.copyWith(hdrToneMapping: tm),
@@ -163,18 +159,14 @@ class PlayerSettingsSheet extends StatelessWidget {
             ),
             const SizedBox(height: FiraSpacing.md),
 
-            _SectionLabel(
-              zh
-                  ? 'HDR→SDR 亮度预设（自然 / 明亮 / 更亮 / 原始）'
-                  : 'HDR→SDR Brightness Preset',
-            ),
+            _SectionLabel(l10n.engineHdrBrightnessLabel),
             Wrap(
               spacing: FiraSpacing.xs,
               runSpacing: FiraSpacing.xs,
               children: [
                 for (final preset in FiraHdrBrightnessPreset.values)
                   ChoiceChip(
-                    label: Text(hdrBrightnessLabel(preset, zh)),
+                    label: Text(hdrBrightnessLabel(preset, l10n)),
                     selected: settings.hdrBrightnessPreset == preset,
                     onSelected: (_) => onSettingsChanged(
                       settings.copyWith(hdrBrightnessPreset: preset),
@@ -184,16 +176,14 @@ class PlayerSettingsSheet extends StatelessWidget {
             ),
             const SizedBox(height: FiraSpacing.md),
 
-            _SectionLabel(
-              zh ? '音频源码直通 (Atmos / DTS:X / TrueHD)' : 'Audio Passthrough',
-            ),
+            _SectionLabel(l10n.enginePassthroughLabel),
             Wrap(
               spacing: FiraSpacing.xs,
               runSpacing: FiraSpacing.xs,
               children: [
                 for (final mode in FiraAudioPassthroughMode.values)
                   ChoiceChip(
-                    label: Text(audioPassthroughLabel(mode, zh)),
+                    label: Text(audioPassthroughLabel(mode, l10n)),
                     selected: settings.effectiveAudioPassthroughMode == mode,
                     onSelected: (_) => onSettingsChanged(
                       settings.copyWith(audioPassthroughMode: mode),
@@ -203,14 +193,14 @@ class PlayerSettingsSheet extends StatelessWidget {
             ),
             const SizedBox(height: FiraSpacing.md),
 
-            _SectionLabel(zh ? '画面比例填充' : 'Aspect Fit'),
+            _SectionLabel(l10n.playerSettingsAspectFit),
             Wrap(
               spacing: FiraSpacing.xs,
               runSpacing: FiraSpacing.xs,
               children: [
                 for (final fit in FiraVideoFit.values)
                   ChoiceChip(
-                    label: Text(videoFitLabel(fit, zh)),
+                    label: Text(videoFitLabel(fit, l10n)),
                     selected: videoFit == fit,
                     onSelected: (_) => onVideoFitChanged(fit),
                   ),
@@ -219,9 +209,7 @@ class PlayerSettingsSheet extends StatelessWidget {
                     key: const Key('settings_reset_zoom_chip'),
                     avatar: const Icon(Icons.zoom_out_map_rounded, size: 16),
                     label: Text(
-                      zh
-                          ? '重置缩放 (${(videoZoom * 100).round()}%)'
-                          : 'Reset Zoom (${(videoZoom * 100).round()}%)',
+                      l10n.playerSettingsResetZoom((videoZoom * 100).round()),
                     ),
                     onPressed: onResetZoom,
                   ),
@@ -229,14 +217,14 @@ class PlayerSettingsSheet extends StatelessWidget {
             ),
             const SizedBox(height: FiraSpacing.md),
 
-            _SectionLabel(zh ? '画面纵横比 (mpv aspect)' : 'Aspect Ratio'),
+            _SectionLabel(l10n.playerSettingsAspectRatio),
             Wrap(
               spacing: FiraSpacing.xs,
               runSpacing: FiraSpacing.xs,
               children: [
                 for (final ratio in FiraAspectRatioPreset.values)
                   ChoiceChip(
-                    label: Text(aspectRatioLabel(ratio, zh)),
+                    label: Text(aspectRatioLabel(ratio, l10n)),
                     selected: settings.aspectRatio == ratio,
                     onSelected: (_) {
                       onSettingsChanged(settings.copyWith(aspectRatio: ratio));
@@ -251,14 +239,14 @@ class PlayerSettingsSheet extends StatelessWidget {
             ),
             const SizedBox(height: FiraSpacing.md),
 
-            _SectionLabel(zh ? '去隔行 (Deinterlace)' : 'Deinterlace'),
+            _SectionLabel(l10n.engineDeinterlaceLabel),
             Wrap(
               spacing: FiraSpacing.xs,
               runSpacing: FiraSpacing.xs,
               children: [
                 for (final mode in FiraDeinterlaceMode.values)
                   ChoiceChip(
-                    label: Text(deinterlaceLabel(mode, zh)),
+                    label: Text(deinterlaceLabel(mode, l10n)),
                     selected: settings.deinterlaceMode == mode,
                     onSelected: (_) => onSettingsChanged(
                       settings.copyWith(deinterlaceMode: mode),
@@ -270,7 +258,7 @@ class PlayerSettingsSheet extends StatelessWidget {
             SwitchListTile(
               dense: true,
               contentPadding: EdgeInsets.zero,
-              title: Text(zh ? '去色带滤镜 (Deband)' : 'Deband Filter'),
+              title: Text(l10n.engineDebandTitle),
               value: settings.deband,
               onChanged: (v) =>
                   onSettingsChanged(settings.copyWith(deband: v)),
@@ -278,9 +266,7 @@ class PlayerSettingsSheet extends StatelessWidget {
             SwitchListTile(
               dense: true,
               contentPadding: EdgeInsets.zero,
-              title: Text(
-                zh ? '音频响度均衡 (Loudnorm)' : 'Audio Loudnorm (EBU R128)',
-              ),
+              title: Text(l10n.engineLoudnormTitle),
               value: settings.audioLoudnorm,
               onChanged: (v) =>
                   onSettingsChanged(settings.copyWith(audioLoudnorm: v)),
@@ -294,7 +280,7 @@ class PlayerSettingsSheet extends StatelessWidget {
                       key: const Key('osd_frame_step_back_btn'),
                       onPressed: () => onStepFrame!(false),
                       icon: const Icon(Icons.skip_previous_rounded, size: 18),
-                      label: Text(zh ? '上一帧 (,)' : 'Prev Frame (,)'),
+                      label: Text(l10n.playerSettingsPrevFrame),
                     ),
                   ),
                   const SizedBox(width: FiraSpacing.sm),
@@ -303,7 +289,7 @@ class PlayerSettingsSheet extends StatelessWidget {
                       key: const Key('osd_frame_step_fwd_btn'),
                       onPressed: () => onStepFrame!(true),
                       icon: const Icon(Icons.skip_next_rounded, size: 18),
-                      label: Text(zh ? '下一帧 (.)' : 'Next Frame (.)'),
+                      label: Text(l10n.playerSettingsNextFrame),
                     ),
                   ),
                 ],
@@ -311,9 +297,7 @@ class PlayerSettingsSheet extends StatelessWidget {
             ],
             if (onShaderPresetChanged != null) ...[
               const SizedBox(height: FiraSpacing.md),
-              _SectionLabel(
-                zh ? 'Anime4K / GLSL 超分着色器' : 'Anime4K / GLSL Shaders',
-              ),
+              _SectionLabel(l10n.playerSettingsShadersLabel),
               Wrap(
                 spacing: FiraSpacing.xs,
                 runSpacing: FiraSpacing.xs,
@@ -327,7 +311,7 @@ class PlayerSettingsSheet extends StatelessWidget {
                   if (onImportCustomShader != null)
                     ActionChip(
                       avatar: const Icon(Icons.file_open_outlined, size: 16),
-                      label: Text(zh ? '导入 .glsl' : 'Custom .glsl'),
+                      label: Text(l10n.playerSettingsCustomGlsl),
                       onPressed: () async {
                         final picked = await FilePicker.pickFiles(
                           type: FileType.custom,
@@ -343,11 +327,7 @@ class PlayerSettingsSheet extends StatelessWidget {
                 SwitchListTile(
                   dense: true,
                   contentPadding: EdgeInsets.zero,
-                  title: Text(
-                    zh
-                        ? '仅对 ≤1080p 视频自动开启（4K 自动旁路）'
-                        : 'Auto-bypass on 4K (apply to ≤1080p only)',
-                  ),
+                  title: Text(l10n.playerSettingsShaderBypass4k),
                   value: shaderOnlySub4k,
                   onChanged: onShaderOnlySub4kChanged,
                 ),
@@ -357,9 +337,7 @@ class PlayerSettingsSheet extends StatelessWidget {
               Row(
                 children: [
                   Expanded(
-                    child: _SectionLabel(
-                      zh ? '画面色彩均衡器 (Picture EQ)' : 'Video Picture EQ',
-                    ),
+                    child: _SectionLabel(l10n.playerSettingsPictureEq),
                   ),
                   if (!videoEq.isDefault)
                     TextButton.icon(
@@ -367,41 +345,41 @@ class PlayerSettingsSheet extends StatelessWidget {
                       onPressed: () =>
                           onVideoEqChanged!(const FiraVideoEqState()),
                       icon: const Icon(Icons.restart_alt_rounded, size: 16),
-                      label: Text(zh ? '重置' : 'Reset'),
+                      label: Text(l10n.homeCustomizeReset),
                     ),
                 ],
               ),
               _VideoEqSliderRow(
                 sliderKey: const Key('video_eq_brightness_slider'),
-                label: zh ? '亮度' : 'Brightness',
+                label: l10n.playerSettingsBrightness,
                 value: videoEq.brightness,
                 onChanged: (v) =>
                     onVideoEqChanged!(videoEq.copyWith(brightness: v)),
               ),
               _VideoEqSliderRow(
                 sliderKey: const Key('video_eq_contrast_slider'),
-                label: zh ? '对比度' : 'Contrast',
+                label: l10n.playerSettingsContrast,
                 value: videoEq.contrast,
                 onChanged: (v) =>
                     onVideoEqChanged!(videoEq.copyWith(contrast: v)),
               ),
               _VideoEqSliderRow(
                 sliderKey: const Key('video_eq_saturation_slider'),
-                label: zh ? '饱和度' : 'Saturation',
+                label: l10n.playerSettingsSaturation,
                 value: videoEq.saturation,
                 onChanged: (v) =>
                     onVideoEqChanged!(videoEq.copyWith(saturation: v)),
               ),
               _VideoEqSliderRow(
                 sliderKey: const Key('video_eq_gamma_slider'),
-                label: zh ? '伽马' : 'Gamma',
+                label: l10n.playerSettingsGamma,
                 value: videoEq.gamma,
                 onChanged: (v) =>
                     onVideoEqChanged!(videoEq.copyWith(gamma: v)),
               ),
               _VideoEqSliderRow(
                 sliderKey: const Key('video_eq_hue_slider'),
-                label: zh ? '色调' : 'Hue',
+                label: l10n.playerSettingsHue,
                 value: videoEq.hue,
                 onChanged: (v) => onVideoEqChanged!(videoEq.copyWith(hue: v)),
               ),
@@ -410,7 +388,7 @@ class PlayerSettingsSheet extends StatelessWidget {
 
             _DelayRow(
               icon: Icons.audiotrack_rounded,
-              label: zh ? '音画同步偏移' : 'Audio Sync',
+              label: l10n.playerSettingsAudioSync,
               valueSec: audioDelaySec,
               stepSec: 0.05,
               onChanged: onAudioDelayChanged,
@@ -418,7 +396,7 @@ class PlayerSettingsSheet extends StatelessWidget {
             const SizedBox(height: FiraSpacing.xs),
             _DelayRow(
               icon: Icons.subtitles_rounded,
-              label: zh ? '字幕时间微调' : 'Subtitle Sync',
+              label: l10n.playerSettingsSubtitleSync,
               valueSec: subDelaySec,
               stepSec: 0.1,
               onChanged: onSubDelayChanged,
@@ -433,7 +411,7 @@ class PlayerSettingsSheet extends StatelessWidget {
                     onOpenSubtitleStyle!();
                   },
                   icon: const Icon(Icons.text_fields_rounded, size: 18),
-                  label: Text(zh ? '字幕外观定制（字号 / 描边 / 背景 / 预览）' : 'Customize Subtitle Appearance'),
+                  label: Text(l10n.playerSettingsCustomizeSubtitle),
                 ),
               ),
             ],
@@ -566,70 +544,81 @@ class _DelayRow extends StatelessWidget {
   }
 }
 
-String hwdecLabel(FiraHwdecMode mode, bool zh) => switch (mode) {
-      FiraHwdecMode.auto => zh ? '自动硬解 (推荐)' : 'Auto HW (Safe)',
-      FiraHwdecMode.gpuCopy => zh ? 'GPU 拷贝硬解' : 'GPU Copy',
-      FiraHwdecMode.gpuDirect => zh ? 'GPU 直通硬解' : 'GPU Direct',
-      FiraHwdecMode.software => zh ? '纯软解 (CPU)' : 'Software (CPU)',
+String hwdecLabel(FiraHwdecMode mode, AppLocalizations l10n) => switch (mode) {
+      FiraHwdecMode.auto => l10n.engineHwdecAuto,
+      FiraHwdecMode.gpuCopy => l10n.engineHwdecGpuCopy,
+      FiraHwdecMode.gpuDirect => l10n.engineHwdecGpuDirect,
+      FiraHwdecMode.software => l10n.engineHwdecSoftware,
     };
 
-String renderProfileLabel(FiraRenderProfile profile, bool zh) => switch (profile) {
-      FiraRenderProfile.smooth => zh ? '极致流畅 (4K60)' : 'Smooth (4K60)',
-      FiraRenderProfile.balanced => zh ? '均衡画质 (推荐)' : 'Balanced',
-      FiraRenderProfile.cinema => zh ? '影院高画质' : 'Cinema HDR',
+String renderProfileLabel(FiraRenderProfile profile, AppLocalizations l10n) =>
+    switch (profile) {
+      FiraRenderProfile.smooth => l10n.engineRenderSmooth,
+      FiraRenderProfile.balanced => l10n.engineRenderBalanced,
+      FiraRenderProfile.cinema => l10n.engineRenderCinema,
     };
 
-String androidRendererLabel(FiraAndroidVideoRenderer renderer, bool zh) =>
-    switch (renderer) {
-      FiraAndroidVideoRenderer.auto => zh ? '自动 (推荐)' : 'Auto (Recommended)',
-      FiraAndroidVideoRenderer.gpuNext => 'gpu-next (Vulkan)',
-      FiraAndroidVideoRenderer.gpu => 'gpu (OpenGL)',
-      FiraAndroidVideoRenderer.mediacodecEmbed =>
-        zh ? 'mediacodec 直出' : 'mediacodec_embed',
-    };
+String androidRendererLabel(
+  FiraAndroidVideoRenderer renderer,
+  AppLocalizations l10n,
+) => switch (renderer) {
+  FiraAndroidVideoRenderer.auto => l10n.engineAndroidRendererAuto,
+  FiraAndroidVideoRenderer.gpuNext => 'gpu-next (Vulkan)',
+  FiraAndroidVideoRenderer.gpu => 'gpu (OpenGL)',
+  FiraAndroidVideoRenderer.mediacodecEmbed =>
+    l10n.engineAndroidRendererMediacodec,
+};
 
-String hdrToneMappingLabel(FiraHdrToneMapping tm, bool zh) => switch (tm) {
+String hdrToneMappingLabel(FiraHdrToneMapping tm, AppLocalizations l10n) =>
+    switch (tm) {
       FiraHdrToneMapping.bt2446a => 'BT.2446A',
       FiraHdrToneMapping.spline => 'Spline',
       FiraHdrToneMapping.hable => 'Hable',
       FiraHdrToneMapping.reinhard => 'Reinhard',
       FiraHdrToneMapping.mobius => 'Mobius',
-      FiraHdrToneMapping.passthrough => zh ? 'HDR 直出' : 'HDR Passthrough',
+      FiraHdrToneMapping.passthrough => l10n.engineHdrPassthrough,
     };
 
-String hdrBrightnessLabel(FiraHdrBrightnessPreset p, bool zh) => switch (p) {
-      FiraHdrBrightnessPreset.natural => zh ? '自然' : 'Natural',
-      FiraHdrBrightnessPreset.bright => zh ? '明亮 (推荐)' : 'Bright',
-      FiraHdrBrightnessPreset.vivid => zh ? '更亮' : 'Vivid',
-      FiraHdrBrightnessPreset.raw => zh ? '原始映射' : 'Raw Clip',
+String hdrBrightnessLabel(
+  FiraHdrBrightnessPreset p,
+  AppLocalizations l10n,
+) => switch (p) {
+  FiraHdrBrightnessPreset.natural => l10n.engineHdrBrightNatural,
+  FiraHdrBrightnessPreset.bright => l10n.engineHdrBrightBright,
+  FiraHdrBrightnessPreset.vivid => l10n.engineHdrBrightVivid,
+  FiraHdrBrightnessPreset.raw => l10n.engineHdrBrightRaw,
+};
+
+String audioPassthroughLabel(
+  FiraAudioPassthroughMode m,
+  AppLocalizations l10n,
+) => switch (m) {
+  FiraAudioPassthroughMode.off => l10n.enginePassthroughOff,
+  FiraAudioPassthroughMode.all => l10n.enginePassthroughAll,
+  FiraAudioPassthroughMode.dolbyOnly => l10n.enginePassthroughDolby,
+  FiraAudioPassthroughMode.dtsOnly => l10n.enginePassthroughDts,
+};
+
+String videoFitLabel(FiraVideoFit fit, AppLocalizations l10n) => switch (fit) {
+      FiraVideoFit.contain => l10n.playerVideoFitContain,
+      FiraVideoFit.cover => l10n.playerVideoFitCover,
+      FiraVideoFit.fill => l10n.playerVideoFitFill,
     };
 
-String audioPassthroughLabel(FiraAudioPassthroughMode m, bool zh) =>
-    switch (m) {
-      FiraAudioPassthroughMode.off => zh ? '关闭 (PCM)' : 'Off (PCM)',
-      FiraAudioPassthroughMode.all => zh ? '全部直通' : 'All Bitstream',
-      FiraAudioPassthroughMode.dolbyOnly => zh ? '仅 Dolby' : 'Dolby Only',
-      FiraAudioPassthroughMode.dtsOnly => zh ? '仅 DTS' : 'DTS Only',
+String deinterlaceLabel(FiraDeinterlaceMode mode, AppLocalizations l10n) =>
+    switch (mode) {
+      FiraDeinterlaceMode.no => l10n.engineDeinterlaceOff,
+      FiraDeinterlaceMode.auto => l10n.engineDeinterlaceAuto,
+      FiraDeinterlaceMode.yes => l10n.engineDeinterlaceOn,
     };
 
-String videoFitLabel(FiraVideoFit fit, bool zh) => switch (fit) {
-      FiraVideoFit.contain => zh ? '原始比例' : 'Fit',
-      FiraVideoFit.cover => zh ? '铺满裁剪' : 'Fill Crop',
-      FiraVideoFit.fill => zh ? '拉伸全屏' : 'Stretch',
-    };
-
-String deinterlaceLabel(FiraDeinterlaceMode mode, bool zh) => switch (mode) {
-      FiraDeinterlaceMode.no => zh ? '关闭' : 'Off',
-      FiraDeinterlaceMode.auto => zh ? '自动' : 'Auto',
-      FiraDeinterlaceMode.yes => zh ? '强制开启' : 'On',
-    };
-
-String aspectRatioLabel(FiraAspectRatioPreset ratio, bool zh) => switch (ratio) {
-      FiraAspectRatioPreset.auto => zh ? '默认' : 'Auto',
+String aspectRatioLabel(FiraAspectRatioPreset ratio, AppLocalizations l10n) =>
+    switch (ratio) {
+      FiraAspectRatioPreset.auto => l10n.engineDeinterlaceAuto,
       FiraAspectRatioPreset.r16x9 => '16:9',
       FiraAspectRatioPreset.r4x3 => '4:3',
       FiraAspectRatioPreset.r235x1 => '2.35:1',
-      FiraAspectRatioPreset.fill => zh ? '拉伸填充' : 'Fill',
+      FiraAspectRatioPreset.fill => l10n.playerAspectFill,
     };
 
 /// 弹出画质 / 解码 / Anime4K / 延迟微调抽屉。

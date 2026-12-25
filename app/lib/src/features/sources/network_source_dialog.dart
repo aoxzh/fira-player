@@ -822,19 +822,22 @@ class _NetworkSourceDialogState extends ConsumerState<_NetworkSourceDialog> {
                     )
                     ? _scanMode
                     : 'all',
-                decoration: const InputDecoration(
-                  labelText: 'Scan Mode',
+                decoration: InputDecoration(
+                  labelText: l10n.sourcesScanModeLabel,
                   isDense: true,
                 ),
-                items: const [
-                  DropdownMenuItem(value: 'all', child: Text('Scan All')),
+                items: [
+                  DropdownMenuItem(
+                    value: 'all',
+                    child: Text(l10n.sourcesScanModeAll),
+                  ),
                   DropdownMenuItem(
                     value: 'selected',
-                    child: Text('Selected Folders'),
+                    child: Text(l10n.sourcesScanModeSelected),
                   ),
                   DropdownMenuItem(
                     value: 'on_demand',
-                    child: Text('Browse Only / On-Demand'),
+                    child: Text(l10n.sourcesScanModeBrowseOnlyLong),
                   ),
                 ],
                 onChanged: busy

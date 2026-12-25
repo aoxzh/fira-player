@@ -5,6 +5,7 @@ import 'dart:async';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../l10n/generated/app_localizations.dart';
 import '../player/video_player_page.dart';
 import 'connect_runtime.dart';
 import 'pairing_code_dialog.dart';
@@ -98,8 +99,9 @@ class _ConnectPairingHostState extends ConsumerState<ConnectPairingHost> {
       case 'text':
         final text = action.text;
         if (text != null && text.isNotEmpty) {
+          final l10n = AppLocalizations.of(context);
           ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-            SnackBar(content: Text('Remote input: $text')),
+            SnackBar(content: Text(l10n.connectRemoteInputReceived(text))),
           );
         }
     }

@@ -5,6 +5,8 @@ import 'package:flutter/painting.dart' show BoxFit;
 import 'package:flutter/services.dart' show MethodChannel;
 import 'dart:io' show Platform;
 
+import '../../l10n/generated/app_localizations.dart';
+
 /// Android 视频渲染后端选择（参考 Kazumi / mpv-android 4K 调优最佳实践）。
 enum FiraAndroidVideoRenderer {
   /// 自动：Android 14+ (API >= 34) 使用 `gpu-next` (Vulkan/libplacebo)，更低版本使用 `gpu`。
@@ -129,9 +131,9 @@ enum FiraAudioLanguagePref {
 }
 
 extension FiraAudioLanguagePrefX on FiraAudioLanguagePref {
-  String label(bool zhUi) => switch (this) {
-    FiraAudioLanguagePref.auto => zhUi ? '自动（跟随应用）' : 'Auto (App Locale)',
-    FiraAudioLanguagePref.original => zhUi ? '原声默认' : 'Original',
+  String localizedLabel(AppLocalizations l10n) => switch (this) {
+    FiraAudioLanguagePref.auto => l10n.playerLangAutoLocale,
+    FiraAudioLanguagePref.original => l10n.playerLangOriginal,
     FiraAudioLanguagePref.zh => '简体中文',
     FiraAudioLanguagePref.zhHant => '繁體中文',
     FiraAudioLanguagePref.en => 'English',
@@ -189,9 +191,9 @@ enum FiraSubtitleLanguagePref {
 }
 
 extension FiraSubtitleLanguagePrefX on FiraSubtitleLanguagePref {
-  String label(bool zhUi) => switch (this) {
-    FiraSubtitleLanguagePref.auto => zhUi ? '自动（跟随应用）' : 'Auto (App Locale)',
-    FiraSubtitleLanguagePref.off => zhUi ? '默认关闭' : 'Off',
+  String localizedLabel(AppLocalizations l10n) => switch (this) {
+    FiraSubtitleLanguagePref.auto => l10n.playerLangAutoLocale,
+    FiraSubtitleLanguagePref.off => l10n.playerNoSubtitles,
     FiraSubtitleLanguagePref.zh => '简体中文',
     FiraSubtitleLanguagePref.zhHant => '繁體中文',
     FiraSubtitleLanguagePref.en => 'English',

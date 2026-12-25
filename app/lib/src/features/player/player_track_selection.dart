@@ -4,6 +4,7 @@
 import 'package:media_kit/media_kit.dart';
 
 import '../../bridge/fira_core_service.dart';
+import '../../l10n/generated/app_localizations.dart';
 import 'player_cinema_drawers.dart';
 import 'player_engine.dart';
 import 'player_features.dart';
@@ -396,6 +397,7 @@ String _prettyChannels(AudioTrack track) {
 /// Formats rich display title and metadata tags for an [AudioTrack].
 ({String title, List<String> tags}) describeAudioTrackForPicker(
   AudioTrack track, {
+  AppLocalizations? l10n,
   bool zh = false,
 }) {
   final rawTitle = track.title?.trim();
@@ -406,11 +408,12 @@ String _prettyChannels(AudioTrack track) {
       ? lang.toUpperCase()
       : 'Track ${track.id}';
 
+  final defaultTag = l10n?.playerTrackDefault ?? (zh ? '默认' : 'Default');
   final tags = <String>[
     if (lang != null && lang.isNotEmpty) lang.toUpperCase(),
     if (_prettyCodec(track.codec, track.decoder) case final c when c.isNotEmpty) c,
     if (_prettyChannels(track) case final ch when ch.isNotEmpty) ch,
-    if (isDefaultTrackHint(track.title)) zh ? '默认' : 'Default',
+    if (isDefaultTrackHint(track.title)) defaultTag,
   ];
   return (title: title, tags: tags);
 }
@@ -418,6 +421,7 @@ String _prettyChannels(AudioTrack track) {
 /// Formats rich display title and metadata tags for a [SubtitleTrack].
 ({String title, List<String> tags}) describeSubtitleTrackForPicker(
   SubtitleTrack track, {
+  AppLocalizations? l10n,
   bool zh = false,
 }) {
   final rawTitle = track.title?.trim();
@@ -428,12 +432,14 @@ String _prettyChannels(AudioTrack track) {
       ? lang.toUpperCase()
       : 'Subtitle ${track.id}';
 
+  final forcedTag = l10n?.playerTrackForced ?? (zh ? '强制' : 'Forced');
+  final defaultTag = l10n?.playerTrackDefault ?? (zh ? '默认' : 'Default');
   final tags = <String>[
     if (lang != null && lang.isNotEmpty) lang.toUpperCase(),
     if (_prettyCodec(track.codec, track.decoder) case final c when c.isNotEmpty) c,
-    if (isForcedTrackHint(track.title)) zh ? '强制' : 'Forced',
+    if (isForcedTrackHint(track.title)) forcedTag,
     if (isSdhTrackHint(track.title)) 'SDH',
-    if (isDefaultTrackHint(track.title)) zh ? '默认' : 'Default',
+    if (isDefaultTrackHint(track.title)) defaultTag,
   ];
   return (title: title, tags: tags);
 }

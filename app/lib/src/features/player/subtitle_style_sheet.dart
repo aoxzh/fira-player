@@ -36,11 +36,11 @@ extension SubtitleColorPresetX on SubtitleColorPreset {
     SubtitleColorPreset.amber => FiraPalette.darkAccent,
   };
 
-  String label(bool zh) => switch (this) {
-    SubtitleColorPreset.white => zh ? '纯白' : 'White',
-    SubtitleColorPreset.warmYellow => zh ? '暖黄' : 'Warm Yellow',
-    SubtitleColorPreset.cyan => zh ? '影院青' : 'Cyan',
-    SubtitleColorPreset.amber => zh ? '琥珀焰' : 'Amber',
+  String localizedLabel(AppLocalizations l10n) => switch (this) {
+    SubtitleColorPreset.white => l10n.subtitleColorWhite,
+    SubtitleColorPreset.warmYellow => l10n.subtitleColorWarmYellow,
+    SubtitleColorPreset.cyan => l10n.subtitleColorCyan,
+    SubtitleColorPreset.amber => l10n.subtitleColorAmber,
   };
 }
 
@@ -69,10 +69,10 @@ enum SubtitleAssOverrideMode {
 extension SubtitleAssOverrideModeX on SubtitleAssOverrideMode {
   String get mpvValue => name;
 
-  String label(bool zh) => switch (this) {
-    SubtitleAssOverrideMode.no => zh ? '保持原样式' : 'No',
-    SubtitleAssOverrideMode.scale => zh ? '仅缩放字号' : 'Scale',
-    SubtitleAssOverrideMode.force => zh ? '强制覆盖' : 'Force',
+  String localizedLabel(AppLocalizations l10n) => switch (this) {
+    SubtitleAssOverrideMode.no => l10n.subtitleAssOverrideNo,
+    SubtitleAssOverrideMode.scale => l10n.subtitleAssOverrideScale,
+    SubtitleAssOverrideMode.force => l10n.subtitleAssOverrideForce,
   };
 }
 
@@ -344,7 +344,6 @@ class SubtitleStyleSheet extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
-    final zh = Localizations.localeOf(context).languageCode.startsWith('zh');
     final colors = context.firaColors;
     final textTheme = Theme.of(context).textTheme;
     final previewFontSize = (config.fontSize * 0.42).clamp(11.0, 30.0);
@@ -459,7 +458,7 @@ class SubtitleStyleSheet extends StatelessWidget {
 
             // Font family selector (`sub-font`)
             Text(
-              zh ? '字幕字体 (sub-font)' : 'Font Family',
+              l10n.subtitleFontFamilyLabel,
               style: textTheme.labelMedium?.copyWith(
                 color: colors.onSurfaceVariant,
                 fontWeight: FontWeight.w600,
@@ -473,7 +472,7 @@ class SubtitleStyleSheet extends StatelessWidget {
                 for (final font in SubtitleStyleConfig.fontFamilyPresets)
                   ChoiceChip(
                     key: Key('subtitle_font_${font.isEmpty ? "default" : font}'),
-                    label: Text(font.isEmpty ? (zh ? '系统默认' : 'Default') : font),
+                    label: Text(font.isEmpty ? l10n.subtitleFontDefault : font),
                     selected: config.fontFamily == font,
                     onSelected: (_) =>
                         onChanged(config.copyWith(fontFamily: font)),
@@ -521,7 +520,7 @@ class SubtitleStyleSheet extends StatelessWidget {
                       radius: 7,
                       backgroundColor: preset.color,
                     ),
-                    label: Text(preset.label(zh)),
+                    label: Text(preset.localizedLabel(l10n)),
                     selected: config.colorPreset == preset,
                     onSelected: (_) =>
                         onChanged(config.copyWith(colorPreset: preset)),
@@ -543,7 +542,7 @@ class SubtitleStyleSheet extends StatelessWidget {
 
             // Shadow offset (`sub-shadow-offset`)
             _SliderControlRow(
-              label: zh ? '阴影偏移' : 'Shadow Offset',
+              label: l10n.subtitleShadowOffset,
               valueText: config.shadowOffset.toStringAsFixed(1),
               value: config.shadowOffset,
               min: 0,
@@ -578,7 +577,7 @@ class SubtitleStyleSheet extends StatelessWidget {
 
             // ASS style override (`sub-ass-override`)
             Text(
-              zh ? 'ASS 特效样式覆盖 (sub-ass-override)' : 'ASS Style Override',
+              l10n.subtitleAssOverrideLabel,
               style: textTheme.labelMedium?.copyWith(
                 color: colors.onSurfaceVariant,
                 fontWeight: FontWeight.w600,
@@ -592,7 +591,7 @@ class SubtitleStyleSheet extends StatelessWidget {
                 for (final mode in SubtitleAssOverrideMode.values)
                   ChoiceChip(
                     key: Key('subtitle_ass_override_${mode.name}'),
-                    label: Text(mode.label(zh)),
+                    label: Text(mode.localizedLabel(l10n)),
                     selected: config.assOverride == mode,
                     onSelected: (_) =>
                         onChanged(config.copyWith(assOverride: mode)),

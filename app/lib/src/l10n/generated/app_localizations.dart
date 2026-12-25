@@ -4553,6 +4553,1926 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Storage video permission is required to auto-scan local folders'**
   String get localScanPermissionRequired;
+
+  /// No description provided for @homeOpenUrlShort.
+  ///
+  /// In en, this message translates to:
+  /// **'Open URL'**
+  String get homeOpenUrlShort;
+
+  /// No description provided for @homeOpenDiscShort.
+  ///
+  /// In en, this message translates to:
+  /// **'Open Disc'**
+  String get homeOpenDiscShort;
+
+  /// No description provided for @homeCustomize.
+  ///
+  /// In en, this message translates to:
+  /// **'Customize Home'**
+  String get homeCustomize;
+
+  /// No description provided for @homeCustomizeTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Customize Home'**
+  String get homeCustomizeTitle;
+
+  /// No description provided for @homeCustomizeSubtitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Drag to reorder, toggle visibility, or pin collections'**
+  String get homeCustomizeSubtitle;
+
+  /// No description provided for @homeCustomizeReset.
+  ///
+  /// In en, this message translates to:
+  /// **'Reset'**
+  String get homeCustomizeReset;
+
+  /// No description provided for @homeShelfHeroBanner.
+  ///
+  /// In en, this message translates to:
+  /// **'Hero Banner'**
+  String get homeShelfHeroBanner;
+
+  /// No description provided for @homeShelfNextUp.
+  ///
+  /// In en, this message translates to:
+  /// **'Next Up'**
+  String get homeShelfNextUp;
+
+  /// No description provided for @homeNextUpBadge.
+  ///
+  /// In en, this message translates to:
+  /// **'NEXT UP'**
+  String get homeNextUpBadge;
+
+  /// No description provided for @homeShelfFavorites.
+  ///
+  /// In en, this message translates to:
+  /// **'Favorites'**
+  String get homeShelfFavorites;
+
+  /// No description provided for @homeShelfUnwatched.
+  ///
+  /// In en, this message translates to:
+  /// **'Unwatched'**
+  String get homeShelfUnwatched;
+
+  /// No description provided for @homeShelfTopRated.
+  ///
+  /// In en, this message translates to:
+  /// **'Top Rated'**
+  String get homeShelfTopRated;
+
+  /// No description provided for @homeShelfPinnedCollection.
+  ///
+  /// In en, this message translates to:
+  /// **'Pinned Collection'**
+  String get homeShelfPinnedCollection;
+
+  /// No description provided for @homeShelfUnpin.
+  ///
+  /// In en, this message translates to:
+  /// **'Unpin'**
+  String get homeShelfUnpin;
+
+  /// No description provided for @homePinCollectionsHeading.
+  ///
+  /// In en, this message translates to:
+  /// **'Pin Collections to Home'**
+  String get homePinCollectionsHeading;
+
+  /// No description provided for @mediaMetadataUpdated.
+  ///
+  /// In en, this message translates to:
+  /// **'Metadata & artwork updated'**
+  String get mediaMetadataUpdated;
+
+  /// No description provided for @mediaMatchesFoundReview.
+  ///
+  /// In en, this message translates to:
+  /// **'Matches found — check pending review queue'**
+  String get mediaMatchesFoundReview;
+
+  /// No description provided for @mediaAddedToPendingReview.
+  ///
+  /// In en, this message translates to:
+  /// **'Added to pending review queue'**
+  String get mediaAddedToPendingReview;
+
+  /// No description provided for @mediaNoMatchingMetadata.
+  ///
+  /// In en, this message translates to:
+  /// **'No matching metadata found'**
+  String get mediaNoMatchingMetadata;
+
+  /// No description provided for @mediaPlaybackUnavailable.
+  ///
+  /// In en, this message translates to:
+  /// **'Playback source unavailable'**
+  String get mediaPlaybackUnavailable;
+
+  /// No description provided for @mediaPlaybackOpenFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Failed to open playback: {error}'**
+  String mediaPlaybackOpenFailed(String error);
+
+  /// No description provided for @libraryAnime.
+  ///
+  /// In en, this message translates to:
+  /// **'Anime'**
+  String get libraryAnime;
+
+  /// No description provided for @libraryScrapeMetadata.
+  ///
+  /// In en, this message translates to:
+  /// **'Scrape Metadata'**
+  String get libraryScrapeMetadata;
+
+  /// No description provided for @libraryPendingCount.
+  ///
+  /// In en, this message translates to:
+  /// **'Pending ({count})'**
+  String libraryPendingCount(int count);
+
+  /// No description provided for @libraryEnrichBatchSummary.
+  ///
+  /// In en, this message translates to:
+  /// **'Enriched: {applied} applied, {pending} pending, {unmatched} unmatched'**
+  String libraryEnrichBatchSummary(int applied, int pending, int unmatched);
+
+  /// No description provided for @libraryHideWatched.
+  ///
+  /// In en, this message translates to:
+  /// **'Hide Watched'**
+  String get libraryHideWatched;
+
+  /// No description provided for @libraryFavoritesOnly.
+  ///
+  /// In en, this message translates to:
+  /// **'Favorites'**
+  String get libraryFavoritesOnly;
+
+  /// No description provided for @libraryAllGenres.
+  ///
+  /// In en, this message translates to:
+  /// **'All Genres'**
+  String get libraryAllGenres;
+
+  /// No description provided for @libraryGenre.
+  ///
+  /// In en, this message translates to:
+  /// **'Genre'**
+  String get libraryGenre;
+
+  /// No description provided for @libraryYear.
+  ///
+  /// In en, this message translates to:
+  /// **'Year'**
+  String get libraryYear;
+
+  /// No description provided for @libraryAllYears.
+  ///
+  /// In en, this message translates to:
+  /// **'All Years'**
+  String get libraryAllYears;
+
+  /// No description provided for @libraryYearClassic.
+  ///
+  /// In en, this message translates to:
+  /// **'Classic (≤1999)'**
+  String get libraryYearClassic;
+
+  /// No description provided for @librarySortRecentMenu.
+  ///
+  /// In en, this message translates to:
+  /// **'Recently Added'**
+  String get librarySortRecentMenu;
+
+  /// No description provided for @librarySortRatingMenu.
+  ///
+  /// In en, this message translates to:
+  /// **'Highest Rated'**
+  String get librarySortRatingMenu;
+
+  /// No description provided for @librarySortYearMenu.
+  ///
+  /// In en, this message translates to:
+  /// **'Year'**
+  String get librarySortYearMenu;
+
+  /// No description provided for @librarySortTitleMenu.
+  ///
+  /// In en, this message translates to:
+  /// **'Title'**
+  String get librarySortTitleMenu;
+
+  /// No description provided for @librarySortRecent.
+  ///
+  /// In en, this message translates to:
+  /// **'Recent'**
+  String get librarySortRecent;
+
+  /// No description provided for @librarySortRating.
+  ///
+  /// In en, this message translates to:
+  /// **'Rating'**
+  String get librarySortRating;
+
+  /// No description provided for @librarySortTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Title'**
+  String get librarySortTitle;
+
+  /// No description provided for @librarySortAscTooltip.
+  ///
+  /// In en, this message translates to:
+  /// **'Ascending (tap for Descending)'**
+  String get librarySortAscTooltip;
+
+  /// No description provided for @librarySortDescTooltip.
+  ///
+  /// In en, this message translates to:
+  /// **'Descending (tap for Ascending)'**
+  String get librarySortDescTooltip;
+
+  /// No description provided for @librarySwitchToListTooltip.
+  ///
+  /// In en, this message translates to:
+  /// **'Switch to List View'**
+  String get librarySwitchToListTooltip;
+
+  /// No description provided for @librarySwitchToGridTooltip.
+  ///
+  /// In en, this message translates to:
+  /// **'Switch to Grid View'**
+  String get librarySwitchToGridTooltip;
+
+  /// No description provided for @libraryViewList.
+  ///
+  /// In en, this message translates to:
+  /// **'List'**
+  String get libraryViewList;
+
+  /// No description provided for @libraryViewGrid.
+  ///
+  /// In en, this message translates to:
+  /// **'Grid'**
+  String get libraryViewGrid;
+
+  /// No description provided for @libraryDensityCompact.
+  ///
+  /// In en, this message translates to:
+  /// **'Compact'**
+  String get libraryDensityCompact;
+
+  /// No description provided for @libraryDensityStandard.
+  ///
+  /// In en, this message translates to:
+  /// **'Standard'**
+  String get libraryDensityStandard;
+
+  /// No description provided for @libraryDensityLarge.
+  ///
+  /// In en, this message translates to:
+  /// **'Large'**
+  String get libraryDensityLarge;
+
+  /// No description provided for @libraryNoFilteredTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'No titles match active filters'**
+  String get libraryNoFilteredTitle;
+
+  /// No description provided for @libraryNoFilteredBody.
+  ///
+  /// In en, this message translates to:
+  /// **'Try clearing one or more genre, year, resolution, HDR, or watched filters.'**
+  String get libraryNoFilteredBody;
+
+  /// No description provided for @libraryClearFilters.
+  ///
+  /// In en, this message translates to:
+  /// **'Clear Filters'**
+  String get libraryClearFilters;
+
+  /// No description provided for @libraryLoadMore.
+  ///
+  /// In en, this message translates to:
+  /// **'Load More'**
+  String get libraryLoadMore;
+
+  /// No description provided for @mediaActionAddToFavorites.
+  ///
+  /// In en, this message translates to:
+  /// **'Add to Favorites'**
+  String get mediaActionAddToFavorites;
+
+  /// No description provided for @mediaActionRemoveFromFavorites.
+  ///
+  /// In en, this message translates to:
+  /// **'Remove from Favorites'**
+  String get mediaActionRemoveFromFavorites;
+
+  /// No description provided for @mediaActionFavorite.
+  ///
+  /// In en, this message translates to:
+  /// **'Favorite'**
+  String get mediaActionFavorite;
+
+  /// No description provided for @mediaActionFavorited.
+  ///
+  /// In en, this message translates to:
+  /// **'Favorited'**
+  String get mediaActionFavorited;
+
+  /// No description provided for @mediaActionUnfavorite.
+  ///
+  /// In en, this message translates to:
+  /// **'Unfavorite'**
+  String get mediaActionUnfavorite;
+
+  /// No description provided for @mediaActionMarkWatched.
+  ///
+  /// In en, this message translates to:
+  /// **'Mark Watched'**
+  String get mediaActionMarkWatched;
+
+  /// No description provided for @mediaActionMarkUnwatched.
+  ///
+  /// In en, this message translates to:
+  /// **'Mark Unwatched'**
+  String get mediaActionMarkUnwatched;
+
+  /// No description provided for @mediaActionFixMatch.
+  ///
+  /// In en, this message translates to:
+  /// **'Fix Match'**
+  String get mediaActionFixMatch;
+
+  /// No description provided for @mediaActionEditMetadata.
+  ///
+  /// In en, this message translates to:
+  /// **'Edit Metadata'**
+  String get mediaActionEditMetadata;
+
+  /// No description provided for @mediaActionMediaInfo.
+  ///
+  /// In en, this message translates to:
+  /// **'Media Info'**
+  String get mediaActionMediaInfo;
+
+  /// No description provided for @mediaActionRefreshMetadata.
+  ///
+  /// In en, this message translates to:
+  /// **'Refresh Metadata'**
+  String get mediaActionRefreshMetadata;
+
+  /// No description provided for @mediaActionWriteNfo.
+  ///
+  /// In en, this message translates to:
+  /// **'Write NFO'**
+  String get mediaActionWriteNfo;
+
+  /// No description provided for @mediaActionStartOver.
+  ///
+  /// In en, this message translates to:
+  /// **'Start Over'**
+  String get mediaActionStartOver;
+
+  /// No description provided for @mediaActionMore.
+  ///
+  /// In en, this message translates to:
+  /// **'More Actions'**
+  String get mediaActionMore;
+
+  /// No description provided for @mediaActionDownloadSeason.
+  ///
+  /// In en, this message translates to:
+  /// **'Download Entire Season'**
+  String get mediaActionDownloadSeason;
+
+  /// No description provided for @mediaSnackAddedFavorites.
+  ///
+  /// In en, this message translates to:
+  /// **'Added to Favorites'**
+  String get mediaSnackAddedFavorites;
+
+  /// No description provided for @mediaSnackRemovedFavorites.
+  ///
+  /// In en, this message translates to:
+  /// **'Removed from Favorites'**
+  String get mediaSnackRemovedFavorites;
+
+  /// No description provided for @mediaSnackMarkedWatched.
+  ///
+  /// In en, this message translates to:
+  /// **'Marked as watched'**
+  String get mediaSnackMarkedWatched;
+
+  /// No description provided for @mediaSnackMarkedUnwatched.
+  ///
+  /// In en, this message translates to:
+  /// **'Marked as unwatched'**
+  String get mediaSnackMarkedUnwatched;
+
+  /// No description provided for @mediaSnackMatched.
+  ///
+  /// In en, this message translates to:
+  /// **'Matched: {title} ({provider} {id})'**
+  String mediaSnackMatched(String title, String provider, String id);
+
+  /// No description provided for @mediaSnackMetadataSaved.
+  ///
+  /// In en, this message translates to:
+  /// **'Metadata changes saved'**
+  String get mediaSnackMetadataSaved;
+
+  /// No description provided for @mediaDetailEpisodesCount.
+  ///
+  /// In en, this message translates to:
+  /// **'{count} Episodes'**
+  String mediaDetailEpisodesCount(int count);
+
+  /// No description provided for @mediaDetailVersionChip.
+  ///
+  /// In en, this message translates to:
+  /// **'Version: {label}'**
+  String mediaDetailVersionChip(String label);
+
+  /// No description provided for @mediaDetailAudioChip.
+  ///
+  /// In en, this message translates to:
+  /// **'Audio: {label}'**
+  String mediaDetailAudioChip(String label);
+
+  /// No description provided for @mediaDetailSubChip.
+  ///
+  /// In en, this message translates to:
+  /// **'Sub: {label}'**
+  String mediaDetailSubChip(String label);
+
+  /// No description provided for @mediaRuntimeLessThanMin.
+  ///
+  /// In en, this message translates to:
+  /// **'< 1m'**
+  String get mediaRuntimeLessThanMin;
+
+  /// No description provided for @mediaRuntimeHoursMins.
+  ///
+  /// In en, this message translates to:
+  /// **'{hours}h {mins}m'**
+  String mediaRuntimeHoursMins(int hours, int mins);
+
+  /// No description provided for @mediaRuntimeHours.
+  ///
+  /// In en, this message translates to:
+  /// **'{hours}h'**
+  String mediaRuntimeHours(int hours);
+
+  /// No description provided for @mediaRuntimeMins.
+  ///
+  /// In en, this message translates to:
+  /// **'{mins}m'**
+  String mediaRuntimeMins(int mins);
+
+  /// No description provided for @mediaDetailSelectVersion.
+  ///
+  /// In en, this message translates to:
+  /// **'Select Version'**
+  String get mediaDetailSelectVersion;
+
+  /// No description provided for @mediaDetailOfflinePreviewUnavailable.
+  ///
+  /// In en, this message translates to:
+  /// **'Playback source unavailable in offline preview'**
+  String get mediaDetailOfflinePreviewUnavailable;
+
+  /// No description provided for @mediaDetailResolveFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Failed to resolve playback: {error}'**
+  String mediaDetailResolveFailed(String error);
+
+  /// No description provided for @mediaDetailMarkedSeasonWatched.
+  ///
+  /// In en, this message translates to:
+  /// **'Marked {count} episodes as watched'**
+  String mediaDetailMarkedSeasonWatched(int count);
+
+  /// No description provided for @mediaDetailMarkedSeasonUnwatched.
+  ///
+  /// In en, this message translates to:
+  /// **'Marked {count} episodes as unwatched'**
+  String mediaDetailMarkedSeasonUnwatched(int count);
+
+  /// No description provided for @mediaDetailNfoExists.
+  ///
+  /// In en, this message translates to:
+  /// **'NFO already exists: {path}'**
+  String mediaDetailNfoExists(String path);
+
+  /// No description provided for @mediaDetailNfoOverwrite.
+  ///
+  /// In en, this message translates to:
+  /// **'Overwrite'**
+  String get mediaDetailNfoOverwrite;
+
+  /// No description provided for @mediaDetailNfoWritten.
+  ///
+  /// In en, this message translates to:
+  /// **'NFO written: {path}'**
+  String mediaDetailNfoWritten(String path);
+
+  /// No description provided for @mediaDetailNfoFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Failed to write NFO: {error}'**
+  String mediaDetailNfoFailed(String error);
+
+  /// No description provided for @mediaDetailSpecials.
+  ///
+  /// In en, this message translates to:
+  /// **'Specials'**
+  String get mediaDetailSpecials;
+
+  /// No description provided for @mediaDetailSeasonNumber.
+  ///
+  /// In en, this message translates to:
+  /// **'Season {season}'**
+  String mediaDetailSeasonNumber(int season);
+
+  /// No description provided for @mediaDetailSeasonMeteredBlocked.
+  ///
+  /// In en, this message translates to:
+  /// **'Wi-Fi-only download blocked on metered network ({queued} queued)'**
+  String mediaDetailSeasonMeteredBlocked(int queued);
+
+  /// No description provided for @mediaDetailSeasonDownloadFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Season download failed: {error}'**
+  String mediaDetailSeasonDownloadFailed(String error);
+
+  /// No description provided for @mediaDetailSeasonDownloadQueued.
+  ///
+  /// In en, this message translates to:
+  /// **'Queued {queued} episodes from {seasonTag} for offline download'**
+  String mediaDetailSeasonDownloadQueued(int queued, String seasonTag);
+
+  /// No description provided for @mediaDetailNoUnwatchedPreload.
+  ///
+  /// In en, this message translates to:
+  /// **'No unwatched episodes to preload'**
+  String get mediaDetailNoUnwatchedPreload;
+
+  /// No description provided for @mediaDetailPreloadQueued.
+  ///
+  /// In en, this message translates to:
+  /// **'Queued {queued} unwatched episodes for offline download'**
+  String mediaDetailPreloadQueued(int queued);
+
+  /// No description provided for @mediaDetailMeteredBlocked.
+  ///
+  /// In en, this message translates to:
+  /// **'Wi-Fi-only download blocked on metered network'**
+  String get mediaDetailMeteredBlocked;
+
+  /// No description provided for @mediaDetailPreloadFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Failed to preload episodes: {error}'**
+  String mediaDetailPreloadFailed(String error);
+
+  /// No description provided for @mediaDetailOverview.
+  ///
+  /// In en, this message translates to:
+  /// **'Overview'**
+  String get mediaDetailOverview;
+
+  /// No description provided for @mediaDetailShowLess.
+  ///
+  /// In en, this message translates to:
+  /// **'Show less'**
+  String get mediaDetailShowLess;
+
+  /// No description provided for @mediaDetailShowMore.
+  ///
+  /// In en, this message translates to:
+  /// **'Show more'**
+  String get mediaDetailShowMore;
+
+  /// No description provided for @mediaDetailEpisodesHeading.
+  ///
+  /// In en, this message translates to:
+  /// **'Episodes'**
+  String get mediaDetailEpisodesHeading;
+
+  /// No description provided for @mediaDetailPreloadNext3.
+  ///
+  /// In en, this message translates to:
+  /// **'Preload Next 3 Unwatched'**
+  String get mediaDetailPreloadNext3;
+
+  /// No description provided for @mediaDetailMarkSeasonWatched.
+  ///
+  /// In en, this message translates to:
+  /// **'Mark Season Watched'**
+  String get mediaDetailMarkSeasonWatched;
+
+  /// No description provided for @mediaDetailMarkSeasonUnwatched.
+  ///
+  /// In en, this message translates to:
+  /// **'Mark Season Unwatched'**
+  String get mediaDetailMarkSeasonUnwatched;
+
+  /// No description provided for @mediaDetailNoEpisodes.
+  ///
+  /// In en, this message translates to:
+  /// **'No episodes found yet'**
+  String get mediaDetailNoEpisodes;
+
+  /// No description provided for @mediaDetailMoreLikeThis.
+  ///
+  /// In en, this message translates to:
+  /// **'More Like This'**
+  String get mediaDetailMoreLikeThis;
+
+  /// No description provided for @mediaDetailStreamsHeading.
+  ///
+  /// In en, this message translates to:
+  /// **'Media Streams & Subtitles'**
+  String get mediaDetailStreamsHeading;
+
+  /// No description provided for @mediaDetailVideoStreams.
+  ///
+  /// In en, this message translates to:
+  /// **'Video'**
+  String get mediaDetailVideoStreams;
+
+  /// No description provided for @mediaDetailAudioStreams.
+  ///
+  /// In en, this message translates to:
+  /// **'Audio'**
+  String get mediaDetailAudioStreams;
+
+  /// No description provided for @mediaDetailContainerSize.
+  ///
+  /// In en, this message translates to:
+  /// **'Container: {container} · {size}'**
+  String mediaDetailContainerSize(String container, String size);
+
+  /// No description provided for @editMetaTitleEmptyError.
+  ///
+  /// In en, this message translates to:
+  /// **'Title cannot be empty'**
+  String get editMetaTitleEmptyError;
+
+  /// No description provided for @editMetaInvalidYearError.
+  ///
+  /// In en, this message translates to:
+  /// **'Enter a valid year (1888–2100)'**
+  String get editMetaInvalidYearError;
+
+  /// No description provided for @editMetaInvalidRatingError.
+  ///
+  /// In en, this message translates to:
+  /// **'Rating must be between 0.0 and 10.0'**
+  String get editMetaInvalidRatingError;
+
+  /// No description provided for @editMetaInvalidTmdbError.
+  ///
+  /// In en, this message translates to:
+  /// **'TMDB ID must be a positive integer'**
+  String get editMetaInvalidTmdbError;
+
+  /// No description provided for @editMetaInvalidImdbError.
+  ///
+  /// In en, this message translates to:
+  /// **'Invalid IMDb ID format (e.g. tt1375666)'**
+  String get editMetaInvalidImdbError;
+
+  /// No description provided for @editMetaInvalidBangumiError.
+  ///
+  /// In en, this message translates to:
+  /// **'Bangumi ID must be a positive integer'**
+  String get editMetaInvalidBangumiError;
+
+  /// No description provided for @editMetaWillBeCleared.
+  ///
+  /// In en, this message translates to:
+  /// **'Will be cleared'**
+  String get editMetaWillBeCleared;
+
+  /// No description provided for @editMetaOriginalTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Original Title'**
+  String get editMetaOriginalTitle;
+
+  /// No description provided for @editMetaRatingLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'Rating (0.0–10.0)'**
+  String get editMetaRatingLabel;
+
+  /// No description provided for @editMetaExternalIds.
+  ///
+  /// In en, this message translates to:
+  /// **'External IDs'**
+  String get editMetaExternalIds;
+
+  /// No description provided for @editMetaExternalIdsHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Leave blank to keep current ID; toggle Clear to remove it.'**
+  String get editMetaExternalIdsHint;
+
+  /// No description provided for @editMetaSaveChanges.
+  ///
+  /// In en, this message translates to:
+  /// **'Save Changes'**
+  String get editMetaSaveChanges;
+
+  /// No description provided for @fixMatchInvalidYearError.
+  ///
+  /// In en, this message translates to:
+  /// **'Enter a valid 4-digit year (e.g. 2024)'**
+  String get fixMatchInvalidYearError;
+
+  /// No description provided for @fixMatchInvalidIdError.
+  ///
+  /// In en, this message translates to:
+  /// **'Invalid ID format: enter a TMDB/Bangumi numeric ID or IMDb tt-ID'**
+  String get fixMatchInvalidIdError;
+
+  /// No description provided for @fixMatchDialogTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Fix Match'**
+  String get fixMatchDialogTitle;
+
+  /// No description provided for @fixMatchSearchTitleTab.
+  ///
+  /// In en, this message translates to:
+  /// **'Search Title'**
+  String get fixMatchSearchTitleTab;
+
+  /// No description provided for @fixMatchDirectIdTab.
+  ///
+  /// In en, this message translates to:
+  /// **'Direct ID'**
+  String get fixMatchDirectIdTab;
+
+  /// No description provided for @fixMatchTitleField.
+  ///
+  /// In en, this message translates to:
+  /// **'Title'**
+  String get fixMatchTitleField;
+
+  /// No description provided for @fixMatchNoCandidates.
+  ///
+  /// In en, this message translates to:
+  /// **'No candidates matched. Switch to \"Direct ID\" to bind via TMDB, Bangumi, or IMDb ID.'**
+  String get fixMatchNoCandidates;
+
+  /// No description provided for @fixMatchSearchPrompt.
+  ///
+  /// In en, this message translates to:
+  /// **'Search by custom title & year, or switch to Direct ID to bind directly.'**
+  String get fixMatchSearchPrompt;
+
+  /// No description provided for @fixMatchBindMatch.
+  ///
+  /// In en, this message translates to:
+  /// **'Bind Match'**
+  String get fixMatchBindMatch;
+
+  /// No description provided for @fixMatchMetadataSource.
+  ///
+  /// In en, this message translates to:
+  /// **'Metadata Source'**
+  String get fixMatchMetadataSource;
+
+  /// No description provided for @fixMatchPasteIdLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'Paste TMDB, Bangumi, or IMDb ID'**
+  String get fixMatchPasteIdLabel;
+
+  /// No description provided for @fixMatchIdHelperText.
+  ///
+  /// In en, this message translates to:
+  /// **'Supports numeric IDs, tt1375666, or full TMDB / Bangumi / IMDb URLs.'**
+  String get fixMatchIdHelperText;
+
+  /// No description provided for @fixMatchBindAndRefresh.
+  ///
+  /// In en, this message translates to:
+  /// **'Bind & Refresh'**
+  String get fixMatchBindAndRefresh;
+
+  /// No description provided for @mediaInfoPathCopied.
+  ///
+  /// In en, this message translates to:
+  /// **'File path copied'**
+  String get mediaInfoPathCopied;
+
+  /// No description provided for @mediaInfoTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Media Info'**
+  String get mediaInfoTitle;
+
+  /// No description provided for @mediaInfoVideoCount.
+  ///
+  /// In en, this message translates to:
+  /// **'Video ({count})'**
+  String mediaInfoVideoCount(int count);
+
+  /// No description provided for @mediaInfoAudioCount.
+  ///
+  /// In en, this message translates to:
+  /// **'Audio ({count})'**
+  String mediaInfoAudioCount(int count);
+
+  /// No description provided for @mediaInfoVersionsCount.
+  ///
+  /// In en, this message translates to:
+  /// **'Files & Versions ({count})'**
+  String mediaInfoVersionsCount(int count);
+
+  /// No description provided for @mediaInfoFileSpec.
+  ///
+  /// In en, this message translates to:
+  /// **'File Specification'**
+  String get mediaInfoFileSpec;
+
+  /// No description provided for @mediaInfoActiveBadge.
+  ///
+  /// In en, this message translates to:
+  /// **'ACTIVE'**
+  String get mediaInfoActiveBadge;
+
+  /// No description provided for @mediaInfoCopied.
+  ///
+  /// In en, this message translates to:
+  /// **'Copied'**
+  String get mediaInfoCopied;
+
+  /// No description provided for @mediaInfoCopyPath.
+  ///
+  /// In en, this message translates to:
+  /// **'Copy Path'**
+  String get mediaInfoCopyPath;
+
+  /// No description provided for @mediaInfoSubtitlesCount.
+  ///
+  /// In en, this message translates to:
+  /// **'Subtitles ({count})'**
+  String mediaInfoSubtitlesCount(int count);
+
+  /// No description provided for @mediaInfoNoSubtitles.
+  ///
+  /// In en, this message translates to:
+  /// **'No embedded or external subtitles detected'**
+  String get mediaInfoNoSubtitles;
+
+  /// No description provided for @mediaInfoExternalBadge.
+  ///
+  /// In en, this message translates to:
+  /// **'EXTERNAL'**
+  String get mediaInfoExternalBadge;
+
+  /// No description provided for @mediaInfoEmbeddedBadge.
+  ///
+  /// In en, this message translates to:
+  /// **'EMBEDDED'**
+  String get mediaInfoEmbeddedBadge;
+
+  /// No description provided for @downloadsNoWatchedToClean.
+  ///
+  /// In en, this message translates to:
+  /// **'No watched downloads to clean'**
+  String get downloadsNoWatchedToClean;
+
+  /// No description provided for @downloadsCleanedCount.
+  ///
+  /// In en, this message translates to:
+  /// **'Cleaned {count} watched downloads'**
+  String downloadsCleanedCount(int count);
+
+  /// No description provided for @downloadsMeteredResumeBlocked.
+  ///
+  /// In en, this message translates to:
+  /// **'Download blocked on metered network while Wi-Fi-only is enabled. Connect to Wi-Fi or turn off Wi-Fi-only to resume.'**
+  String get downloadsMeteredResumeBlocked;
+
+  /// No description provided for @downloadsMeteredPausedNotice.
+  ///
+  /// In en, this message translates to:
+  /// **'Paused on metered network while Wi-Fi-only is enabled. Connect to Wi-Fi or turn off Wi-Fi-only to resume.'**
+  String get downloadsMeteredPausedNotice;
+
+  /// No description provided for @downloadsWifiOnlyToggle.
+  ///
+  /// In en, this message translates to:
+  /// **'Download on Wi-Fi only'**
+  String get downloadsWifiOnlyToggle;
+
+  /// No description provided for @downloadsCleanWatchedBtn.
+  ///
+  /// In en, this message translates to:
+  /// **'Auto-clean watched'**
+  String get downloadsCleanWatchedBtn;
+
+  /// No description provided for @downloadsAutoCleanWatchedToggle.
+  ///
+  /// In en, this message translates to:
+  /// **'Auto-clean watched downloads'**
+  String get downloadsAutoCleanWatchedToggle;
+
+  /// No description provided for @downloadsAutoDownloadLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'Auto-download next unwatched'**
+  String get downloadsAutoDownloadLabel;
+
+  /// No description provided for @downloadsAutoDownloadNextCount.
+  ///
+  /// In en, this message translates to:
+  /// **'Next {count}'**
+  String downloadsAutoDownloadNextCount(int count);
+
+  /// No description provided for @downloadsFilterActive.
+  ///
+  /// In en, this message translates to:
+  /// **'Active'**
+  String get downloadsFilterActive;
+
+  /// No description provided for @downloadsFilterCompleted.
+  ///
+  /// In en, this message translates to:
+  /// **'Completed'**
+  String get downloadsFilterCompleted;
+
+  /// No description provided for @searchCollectionsSection.
+  ///
+  /// In en, this message translates to:
+  /// **'Collections'**
+  String get searchCollectionsSection;
+
+  /// No description provided for @searchPersonCreditsCount.
+  ///
+  /// In en, this message translates to:
+  /// **'{count} titles'**
+  String searchPersonCreditsCount(int count);
+
+  /// No description provided for @searchRecentTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Recent Searches'**
+  String get searchRecentTitle;
+
+  /// No description provided for @searchAllCount.
+  ///
+  /// In en, this message translates to:
+  /// **'All ({count})'**
+  String searchAllCount(int count);
+
+  /// No description provided for @subtitleColorWhite.
+  ///
+  /// In en, this message translates to:
+  /// **'White'**
+  String get subtitleColorWhite;
+
+  /// No description provided for @subtitleColorWarmYellow.
+  ///
+  /// In en, this message translates to:
+  /// **'Warm Yellow'**
+  String get subtitleColorWarmYellow;
+
+  /// No description provided for @subtitleColorCyan.
+  ///
+  /// In en, this message translates to:
+  /// **'Cyan'**
+  String get subtitleColorCyan;
+
+  /// No description provided for @subtitleColorAmber.
+  ///
+  /// In en, this message translates to:
+  /// **'Amber'**
+  String get subtitleColorAmber;
+
+  /// No description provided for @subtitleAssOverrideNo.
+  ///
+  /// In en, this message translates to:
+  /// **'No'**
+  String get subtitleAssOverrideNo;
+
+  /// No description provided for @subtitleAssOverrideScale.
+  ///
+  /// In en, this message translates to:
+  /// **'Scale'**
+  String get subtitleAssOverrideScale;
+
+  /// No description provided for @subtitleAssOverrideForce.
+  ///
+  /// In en, this message translates to:
+  /// **'Force'**
+  String get subtitleAssOverrideForce;
+
+  /// No description provided for @subtitleFontFamilyLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'Font Family'**
+  String get subtitleFontFamilyLabel;
+
+  /// No description provided for @subtitleFontDefault.
+  ///
+  /// In en, this message translates to:
+  /// **'Default'**
+  String get subtitleFontDefault;
+
+  /// No description provided for @subtitleShadowOffset.
+  ///
+  /// In en, this message translates to:
+  /// **'Shadow Offset'**
+  String get subtitleShadowOffset;
+
+  /// No description provided for @subtitleAssOverrideLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'ASS Style Override'**
+  String get subtitleAssOverrideLabel;
+
+  /// No description provided for @playerSettingsTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Video, 4K HDR & Decoder'**
+  String get playerSettingsTitle;
+
+  /// No description provided for @playerSettingsAndroidRendererReopen.
+  ///
+  /// In en, this message translates to:
+  /// **'Android Video Renderer (reopen video)'**
+  String get playerSettingsAndroidRendererReopen;
+
+  /// No description provided for @playerSettingsAspectFit.
+  ///
+  /// In en, this message translates to:
+  /// **'Aspect Fit'**
+  String get playerSettingsAspectFit;
+
+  /// No description provided for @playerSettingsResetZoom.
+  ///
+  /// In en, this message translates to:
+  /// **'Reset Zoom ({pct}%)'**
+  String playerSettingsResetZoom(int pct);
+
+  /// No description provided for @playerSettingsAspectRatio.
+  ///
+  /// In en, this message translates to:
+  /// **'Aspect Ratio'**
+  String get playerSettingsAspectRatio;
+
+  /// No description provided for @playerSettingsPrevFrame.
+  ///
+  /// In en, this message translates to:
+  /// **'Prev Frame (,)'**
+  String get playerSettingsPrevFrame;
+
+  /// No description provided for @playerSettingsNextFrame.
+  ///
+  /// In en, this message translates to:
+  /// **'Next Frame (.)'**
+  String get playerSettingsNextFrame;
+
+  /// No description provided for @playerSettingsShadersLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'Anime4K / GLSL Shaders'**
+  String get playerSettingsShadersLabel;
+
+  /// No description provided for @playerSettingsCustomGlsl.
+  ///
+  /// In en, this message translates to:
+  /// **'Custom .glsl'**
+  String get playerSettingsCustomGlsl;
+
+  /// No description provided for @playerSettingsShaderBypass4k.
+  ///
+  /// In en, this message translates to:
+  /// **'Auto-bypass on 4K (apply to ≤1080p only)'**
+  String get playerSettingsShaderBypass4k;
+
+  /// No description provided for @playerSettingsPictureEq.
+  ///
+  /// In en, this message translates to:
+  /// **'Video Picture EQ'**
+  String get playerSettingsPictureEq;
+
+  /// No description provided for @playerSettingsBrightness.
+  ///
+  /// In en, this message translates to:
+  /// **'Brightness'**
+  String get playerSettingsBrightness;
+
+  /// No description provided for @playerSettingsContrast.
+  ///
+  /// In en, this message translates to:
+  /// **'Contrast'**
+  String get playerSettingsContrast;
+
+  /// No description provided for @playerSettingsSaturation.
+  ///
+  /// In en, this message translates to:
+  /// **'Saturation'**
+  String get playerSettingsSaturation;
+
+  /// No description provided for @playerSettingsGamma.
+  ///
+  /// In en, this message translates to:
+  /// **'Gamma'**
+  String get playerSettingsGamma;
+
+  /// No description provided for @playerSettingsHue.
+  ///
+  /// In en, this message translates to:
+  /// **'Hue'**
+  String get playerSettingsHue;
+
+  /// No description provided for @playerSettingsAudioSync.
+  ///
+  /// In en, this message translates to:
+  /// **'Audio Sync'**
+  String get playerSettingsAudioSync;
+
+  /// No description provided for @playerSettingsSubtitleSync.
+  ///
+  /// In en, this message translates to:
+  /// **'Subtitle Sync'**
+  String get playerSettingsSubtitleSync;
+
+  /// No description provided for @playerSettingsCustomizeSubtitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Customize Subtitle Appearance'**
+  String get playerSettingsCustomizeSubtitle;
+
+  /// No description provided for @playerVideoFitContain.
+  ///
+  /// In en, this message translates to:
+  /// **'Fit'**
+  String get playerVideoFitContain;
+
+  /// No description provided for @playerVideoFitCover.
+  ///
+  /// In en, this message translates to:
+  /// **'Fill Crop'**
+  String get playerVideoFitCover;
+
+  /// No description provided for @playerVideoFitFill.
+  ///
+  /// In en, this message translates to:
+  /// **'Stretch'**
+  String get playerVideoFitFill;
+
+  /// No description provided for @playerAspectFill.
+  ///
+  /// In en, this message translates to:
+  /// **'Fill'**
+  String get playerAspectFill;
+
+  /// No description provided for @playerOsdDiscMenu.
+  ///
+  /// In en, this message translates to:
+  /// **'Disc Menu (Ctrl+M)'**
+  String get playerOsdDiscMenu;
+
+  /// No description provided for @playerOsdChapters.
+  ///
+  /// In en, this message translates to:
+  /// **'Chapters'**
+  String get playerOsdChapters;
+
+  /// No description provided for @playerOsdDanmakuShortcut.
+  ///
+  /// In en, this message translates to:
+  /// **'Danmaku (D)'**
+  String get playerOsdDanmakuShortcut;
+
+  /// No description provided for @playerOsdDanmaku.
+  ///
+  /// In en, this message translates to:
+  /// **'Danmaku'**
+  String get playerOsdDanmaku;
+
+  /// No description provided for @playerOsdScreenshotShortcut.
+  ///
+  /// In en, this message translates to:
+  /// **'Screenshot (F12)'**
+  String get playerOsdScreenshotShortcut;
+
+  /// No description provided for @playerOsdScreenshot.
+  ///
+  /// In en, this message translates to:
+  /// **'Screenshot'**
+  String get playerOsdScreenshot;
+
+  /// No description provided for @playerOsdProControlsFull.
+  ///
+  /// In en, this message translates to:
+  /// **'Pro Controls (A-B / Rotate / DRC)'**
+  String get playerOsdProControlsFull;
+
+  /// No description provided for @playerOsdProControls.
+  ///
+  /// In en, this message translates to:
+  /// **'Pro Controls'**
+  String get playerOsdProControls;
+
+  /// No description provided for @playerOsdMiniWindow.
+  ///
+  /// In en, this message translates to:
+  /// **'Always-on-Top Mini Window'**
+  String get playerOsdMiniWindow;
+
+  /// No description provided for @playerOsdPip.
+  ///
+  /// In en, this message translates to:
+  /// **'Picture-in-Picture'**
+  String get playerOsdPip;
+
+  /// No description provided for @playerOsdVideoShaders.
+  ///
+  /// In en, this message translates to:
+  /// **'Video, HDR & Shaders'**
+  String get playerOsdVideoShaders;
+
+  /// No description provided for @playerOsdVideoDecoder.
+  ///
+  /// In en, this message translates to:
+  /// **'Video & Decoder'**
+  String get playerOsdVideoDecoder;
+
+  /// No description provided for @playerOsdStatsHudShortcut.
+  ///
+  /// In en, this message translates to:
+  /// **'Media Stats HUD (I / Tab)'**
+  String get playerOsdStatsHudShortcut;
+
+  /// No description provided for @playerOsdStatsHud.
+  ///
+  /// In en, this message translates to:
+  /// **'Media Stats HUD'**
+  String get playerOsdStatsHud;
+
+  /// No description provided for @playerOsdLockScreenShortcut.
+  ///
+  /// In en, this message translates to:
+  /// **'Lock Screen (L)'**
+  String get playerOsdLockScreenShortcut;
+
+  /// No description provided for @playerOsdLockScreen.
+  ///
+  /// In en, this message translates to:
+  /// **'Lock Screen'**
+  String get playerOsdLockScreen;
+
+  /// No description provided for @playerOsdMore.
+  ///
+  /// In en, this message translates to:
+  /// **'More'**
+  String get playerOsdMore;
+
+  /// No description provided for @playerOsdSkipOp.
+  ///
+  /// In en, this message translates to:
+  /// **'+85s OP'**
+  String get playerOsdSkipOp;
+
+  /// No description provided for @playerOsdFitToScreen.
+  ///
+  /// In en, this message translates to:
+  /// **'Fit to Screen'**
+  String get playerOsdFitToScreen;
+
+  /// No description provided for @playerOsdCropToFill.
+  ///
+  /// In en, this message translates to:
+  /// **'Crop to Fill'**
+  String get playerOsdCropToFill;
+
+  /// No description provided for @playerOsdFullscreenShortcut.
+  ///
+  /// In en, this message translates to:
+  /// **'Fullscreen (F)'**
+  String get playerOsdFullscreenShortcut;
+
+  /// No description provided for @playerOsdExitFullscreenShortcut.
+  ///
+  /// In en, this message translates to:
+  /// **'Exit Fullscreen (F)'**
+  String get playerOsdExitFullscreenShortcut;
+
+  /// No description provided for @playerTrackDefault.
+  ///
+  /// In en, this message translates to:
+  /// **'Default'**
+  String get playerTrackDefault;
+
+  /// No description provided for @playerTrackForced.
+  ///
+  /// In en, this message translates to:
+  /// **'Forced'**
+  String get playerTrackForced;
+
+  /// No description provided for @playerLangAutoLocale.
+  ///
+  /// In en, this message translates to:
+  /// **'Auto (App Locale)'**
+  String get playerLangAutoLocale;
+
+  /// No description provided for @playerLangOriginal.
+  ///
+  /// In en, this message translates to:
+  /// **'Original'**
+  String get playerLangOriginal;
+
+  /// No description provided for @playerSubtitlesOff.
+  ///
+  /// In en, this message translates to:
+  /// **'Subtitles Off'**
+  String get playerSubtitlesOff;
+
+  /// No description provided for @playerRemoteJump.
+  ///
+  /// In en, this message translates to:
+  /// **'Jump {text}'**
+  String playerRemoteJump(String text);
+
+  /// No description provided for @playerOnlineSubtitleLoaded.
+  ///
+  /// In en, this message translates to:
+  /// **'Online Subtitle Loaded'**
+  String get playerOnlineSubtitleLoaded;
+
+  /// No description provided for @playerDiscFallbackTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Disc menu unavailable — playing main title'**
+  String get playerDiscFallbackTitle;
+
+  /// No description provided for @playerDiscFallbackSubtitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Check Blu-ray runtime in Settings or use disc icon for titles & chapters'**
+  String get playerDiscFallbackSubtitle;
+
+  /// No description provided for @playerPlaybackError.
+  ///
+  /// In en, this message translates to:
+  /// **'Playback error: {error}'**
+  String playerPlaybackError(String error);
+
+  /// No description provided for @playerErrorExit.
+  ///
+  /// In en, this message translates to:
+  /// **'Exit'**
+  String get playerErrorExit;
+
+  /// No description provided for @engineLibassAndroidHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Android: /system/fonts + embedded fonts'**
+  String get engineLibassAndroidHint;
+
+  /// No description provided for @enginePreferredAudioLang.
+  ///
+  /// In en, this message translates to:
+  /// **'Preferred Audio Language'**
+  String get enginePreferredAudioLang;
+
+  /// No description provided for @enginePreferredSubLang.
+  ///
+  /// In en, this message translates to:
+  /// **'Preferred Subtitle Language'**
+  String get enginePreferredSubLang;
+
+  /// No description provided for @engineAutoForcedSubTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Auto-select Forced Subtitles'**
+  String get engineAutoForcedSubTitle;
+
+  /// No description provided for @engineAutoForcedSubSubtitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Enable forced/signs tracks when audio matches preferred language'**
+  String get engineAutoForcedSubSubtitle;
+
+  /// No description provided for @enginePreferSdhTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Prefer SDH / Closed Captions'**
+  String get enginePreferSdhTitle;
+
+  /// No description provided for @enginePreferSdhSubtitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Prefer hearing-impaired (SDH/CC) subtitle tracks when available'**
+  String get enginePreferSdhSubtitle;
+
+  /// No description provided for @engineRememberSpeedTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Remember Playback Speed'**
+  String get engineRememberSpeedTitle;
+
+  /// No description provided for @engineRememberSpeedSubtitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Restore last playback speed across videos and episodes'**
+  String get engineRememberSpeedSubtitle;
+
+  /// No description provided for @scrobblerTraktClientSecret.
+  ///
+  /// In en, this message translates to:
+  /// **'Trakt Client Secret'**
+  String get scrobblerTraktClientSecret;
+
+  /// No description provided for @scrobblerSimklClientId.
+  ///
+  /// In en, this message translates to:
+  /// **'Simkl Client ID'**
+  String get scrobblerSimklClientId;
+
+  /// No description provided for @scrobblerSimklAccessToken.
+  ///
+  /// In en, this message translates to:
+  /// **'Simkl Access Token'**
+  String get scrobblerSimklAccessToken;
+
+  /// No description provided for @scrobblerTraktSyncHistoryBtn.
+  ///
+  /// In en, this message translates to:
+  /// **'Sync Trakt Watched History'**
+  String get scrobblerTraktSyncHistoryBtn;
+
+  /// No description provided for @scrobblerTraktSyncSummary.
+  ///
+  /// In en, this message translates to:
+  /// **'Trakt sync complete: {pulled} pulled, {matched} matched, {updated} updated'**
+  String scrobblerTraktSyncSummary(int pulled, int matched, int updated);
+
+  /// No description provided for @syncAutoSyncTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Auto-sync on launch, resume & playback stop'**
+  String get syncAutoSyncTitle;
+
+  /// No description provided for @syncAutoSyncSubtitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Runs silently when sync is enabled (30s cooldown)'**
+  String get syncAutoSyncSubtitle;
+
+  /// No description provided for @syncAutoSyncRunning.
+  ///
+  /// In en, this message translates to:
+  /// **'Auto-syncing in background…'**
+  String get syncAutoSyncRunning;
+
+  /// No description provided for @syncAutoSyncError.
+  ///
+  /// In en, this message translates to:
+  /// **'Auto-sync error: {error}'**
+  String syncAutoSyncError(String error);
+
+  /// No description provided for @syncAutoSyncLast.
+  ///
+  /// In en, this message translates to:
+  /// **'Last auto-sync: {time}'**
+  String syncAutoSyncLast(String time);
+
+  /// No description provided for @sourcesSpeedTest.
+  ///
+  /// In en, this message translates to:
+  /// **'Speed Test'**
+  String get sourcesSpeedTest;
+
+  /// No description provided for @sourcesScanModeLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'Scan Mode'**
+  String get sourcesScanModeLabel;
+
+  /// No description provided for @sourcesChangeScanModeTooltip.
+  ///
+  /// In en, this message translates to:
+  /// **'Change Scan Mode'**
+  String get sourcesChangeScanModeTooltip;
+
+  /// No description provided for @sourcesScanModeAll.
+  ///
+  /// In en, this message translates to:
+  /// **'Scan All'**
+  String get sourcesScanModeAll;
+
+  /// No description provided for @sourcesScanModeSelected.
+  ///
+  /// In en, this message translates to:
+  /// **'Selected Folders'**
+  String get sourcesScanModeSelected;
+
+  /// No description provided for @sourcesScanModeBrowseOnly.
+  ///
+  /// In en, this message translates to:
+  /// **'Browse Only'**
+  String get sourcesScanModeBrowseOnly;
+
+  /// No description provided for @sourcesScanModeBrowseOnlyLong.
+  ///
+  /// In en, this message translates to:
+  /// **'Browse Only / On-Demand'**
+  String get sourcesScanModeBrowseOnlyLong;
+
+  /// No description provided for @sourcesScanModeChanged.
+  ///
+  /// In en, this message translates to:
+  /// **'{name} scan mode set to: {mode}'**
+  String sourcesScanModeChanged(String name, String mode);
+
+  /// No description provided for @speedTestDialogTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Speed Test · {name}'**
+  String speedTestDialogTitle(String name);
+
+  /// No description provided for @speedTestBenchmarking.
+  ///
+  /// In en, this message translates to:
+  /// **'Benchmarking sequential read throughput…'**
+  String get speedTestBenchmarking;
+
+  /// No description provided for @speedTestReadinessRemux4k.
+  ///
+  /// In en, this message translates to:
+  /// **'4K HDR Remux Ready (>= 100 Mbps)'**
+  String get speedTestReadinessRemux4k;
+
+  /// No description provided for @speedTestReadinessStream4k.
+  ///
+  /// In en, this message translates to:
+  /// **'4K Stream Ready (>= 35 Mbps)'**
+  String get speedTestReadinessStream4k;
+
+  /// No description provided for @speedTestReadinessHd1080p.
+  ///
+  /// In en, this message translates to:
+  /// **'1080p HD Ready (>= 12 Mbps)'**
+  String get speedTestReadinessHd1080p;
+
+  /// No description provided for @speedTestReadinessLow.
+  ///
+  /// In en, this message translates to:
+  /// **'Low Bandwidth (< 12 Mbps)'**
+  String get speedTestReadinessLow;
+
+  /// No description provided for @speedTestFirstByteLatency.
+  ///
+  /// In en, this message translates to:
+  /// **'First-byte Latency'**
+  String get speedTestFirstByteLatency;
+
+  /// No description provided for @speedTestSampleSize.
+  ///
+  /// In en, this message translates to:
+  /// **'Sample Size'**
+  String get speedTestSampleSize;
+
+  /// No description provided for @speedTestElapsedTime.
+  ///
+  /// In en, this message translates to:
+  /// **'Elapsed Time'**
+  String get speedTestElapsedTime;
+
+  /// No description provided for @speedTestTestedPath.
+  ///
+  /// In en, this message translates to:
+  /// **'Tested Path'**
+  String get speedTestTestedPath;
+
+  /// No description provided for @speedTestRunAgain.
+  ///
+  /// In en, this message translates to:
+  /// **'Run Again'**
+  String get speedTestRunAgain;
+
+  /// No description provided for @serverRemoteUrlLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'Remote / Tailscale URL (optional)'**
+  String get serverRemoteUrlLabel;
+
+  /// No description provided for @serverBackupUrlLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'Backup URL #{index}'**
+  String serverBackupUrlLabel(int index);
+
+  /// No description provided for @serverRemoveUrlTooltip.
+  ///
+  /// In en, this message translates to:
+  /// **'Remove URL'**
+  String get serverRemoveUrlTooltip;
+
+  /// No description provided for @serverAddUrlBtn.
+  ///
+  /// In en, this message translates to:
+  /// **'Add another Home/Away URL'**
+  String get serverAddUrlBtn;
+
+  /// No description provided for @connectRoleDesktop.
+  ///
+  /// In en, this message translates to:
+  /// **'Desktop'**
+  String get connectRoleDesktop;
+
+  /// No description provided for @connectRoleTablet.
+  ///
+  /// In en, this message translates to:
+  /// **'Tablet'**
+  String get connectRoleTablet;
+
+  /// No description provided for @connectRoleTv.
+  ///
+  /// In en, this message translates to:
+  /// **'TV'**
+  String get connectRoleTv;
+
+  /// No description provided for @connectRoleMobile.
+  ///
+  /// In en, this message translates to:
+  /// **'Mobile'**
+  String get connectRoleMobile;
+
+  /// No description provided for @connectRemoteTouchpad.
+  ///
+  /// In en, this message translates to:
+  /// **'Touchpad'**
+  String get connectRemoteTouchpad;
+
+  /// No description provided for @connectRemoteDpad.
+  ///
+  /// In en, this message translates to:
+  /// **'D-Pad'**
+  String get connectRemoteDpad;
+
+  /// No description provided for @connectRemoteTouchpadHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Tap: Play/Pause · Swipe: Seek / Volume · 2x Tap: Fullscreen'**
+  String get connectRemoteTouchpadHint;
+
+  /// No description provided for @connectRemoteFullscreen.
+  ///
+  /// In en, this message translates to:
+  /// **'Fullscreen'**
+  String get connectRemoteFullscreen;
+
+  /// No description provided for @connectRemoteVolUpShort.
+  ///
+  /// In en, this message translates to:
+  /// **'Vol +'**
+  String get connectRemoteVolUpShort;
+
+  /// No description provided for @connectRemoteVolDownShort.
+  ///
+  /// In en, this message translates to:
+  /// **'Vol -'**
+  String get connectRemoteVolDownShort;
+
+  /// No description provided for @connectRemoteDpadUp.
+  ///
+  /// In en, this message translates to:
+  /// **'Up'**
+  String get connectRemoteDpadUp;
+
+  /// No description provided for @connectRemoteDpadDown.
+  ///
+  /// In en, this message translates to:
+  /// **'Down'**
+  String get connectRemoteDpadDown;
+
+  /// No description provided for @connectRemoteDpadLeft.
+  ///
+  /// In en, this message translates to:
+  /// **'Left'**
+  String get connectRemoteDpadLeft;
+
+  /// No description provided for @connectRemoteDpadRight.
+  ///
+  /// In en, this message translates to:
+  /// **'Right'**
+  String get connectRemoteDpadRight;
+
+  /// No description provided for @connectRemoteMenuInfo.
+  ///
+  /// In en, this message translates to:
+  /// **'Menu / Info'**
+  String get connectRemoteMenuInfo;
+
+  /// No description provided for @connectRemoteNextTrack.
+  ///
+  /// In en, this message translates to:
+  /// **'Next Track'**
+  String get connectRemoteNextTrack;
+
+  /// No description provided for @connectRemoteSubtitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Subtitle'**
+  String get connectRemoteSubtitle;
+
+  /// No description provided for @connectRemoteCycle.
+  ///
+  /// In en, this message translates to:
+  /// **'Cycle'**
+  String get connectRemoteCycle;
+
+  /// No description provided for @connectRemoteToggle.
+  ///
+  /// In en, this message translates to:
+  /// **'Toggle'**
+  String get connectRemoteToggle;
+
+  /// No description provided for @connectRemoteKeyboard.
+  ///
+  /// In en, this message translates to:
+  /// **'Keyboard'**
+  String get connectRemoteKeyboard;
+
+  /// No description provided for @connectRemoteJumpText.
+  ///
+  /// In en, this message translates to:
+  /// **'Jump / Text'**
+  String get connectRemoteJumpText;
+
+  /// No description provided for @connectRemoteSwitchDevice.
+  ///
+  /// In en, this message translates to:
+  /// **'Switch Device'**
+  String get connectRemoteSwitchDevice;
+
+  /// No description provided for @connectRemotePrevEpisode.
+  ///
+  /// In en, this message translates to:
+  /// **'Previous Episode'**
+  String get connectRemotePrevEpisode;
+
+  /// No description provided for @connectRemoteNextEpisode.
+  ///
+  /// In en, this message translates to:
+  /// **'Next Episode'**
+  String get connectRemoteNextEpisode;
+
+  /// No description provided for @connectRemotePrevious.
+  ///
+  /// In en, this message translates to:
+  /// **'Previous'**
+  String get connectRemotePrevious;
+
+  /// No description provided for @connectRemoteNext.
+  ///
+  /// In en, this message translates to:
+  /// **'Next'**
+  String get connectRemoteNext;
+
+  /// No description provided for @connectRemoteRewind10.
+  ///
+  /// In en, this message translates to:
+  /// **'Rewind 10s'**
+  String get connectRemoteRewind10;
+
+  /// No description provided for @connectRemoteForward30.
+  ///
+  /// In en, this message translates to:
+  /// **'Forward 30s'**
+  String get connectRemoteForward30;
+
+  /// No description provided for @connectRemoteMute.
+  ///
+  /// In en, this message translates to:
+  /// **'Mute'**
+  String get connectRemoteMute;
+
+  /// No description provided for @connectRemoteVolDown.
+  ///
+  /// In en, this message translates to:
+  /// **'Volume Down'**
+  String get connectRemoteVolDown;
+
+  /// No description provided for @connectRemoteVolUp.
+  ///
+  /// In en, this message translates to:
+  /// **'Volume Up'**
+  String get connectRemoteVolUp;
+
+  /// No description provided for @connectRemoteKeyboardTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Remote Keyboard & Jump'**
+  String get connectRemoteKeyboardTitle;
+
+  /// No description provided for @connectRemoteKeyboardLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'Timestamp (e.g. 12:30) or text'**
+  String get connectRemoteKeyboardLabel;
+
+  /// No description provided for @connectRemoteKeyboardHint.
+  ///
+  /// In en, this message translates to:
+  /// **'12:30, 1:05:00, or search text'**
+  String get connectRemoteKeyboardHint;
+
+  /// No description provided for @connectRemoteSend.
+  ///
+  /// In en, this message translates to:
+  /// **'Send'**
+  String get connectRemoteSend;
+
+  /// No description provided for @connectRemoteAudioTrack.
+  ///
+  /// In en, this message translates to:
+  /// **'Audio Track'**
+  String get connectRemoteAudioTrack;
+
+  /// No description provided for @connectRemoteVolumeHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Volume {pct}%'**
+  String connectRemoteVolumeHint(int pct);
+
+  /// No description provided for @connectRemoteSpeedHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Speed {speed}'**
+  String connectRemoteSpeedHint(String speed);
+
+  /// No description provided for @connectRemoteSeekHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Seek {time}'**
+  String connectRemoteSeekHint(String time);
+
+  /// No description provided for @connectRemoteSentHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Sent: {text}'**
+  String connectRemoteSentHint(String text);
+
+  /// No description provided for @connectRemotePhoneRemote.
+  ///
+  /// In en, this message translates to:
+  /// **'Phone Remote'**
+  String get connectRemotePhoneRemote;
+
+  /// No description provided for @connectRemoteFullScreenPad.
+  ///
+  /// In en, this message translates to:
+  /// **'Full-Screen Pad'**
+  String get connectRemoteFullScreenPad;
+
+  /// No description provided for @connectRemoteOnScreen.
+  ///
+  /// In en, this message translates to:
+  /// **'On Screen · {title}'**
+  String connectRemoteOnScreen(String title);
+
+  /// No description provided for @connectRemotePanelSubtitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Touchpad · D-Pad · Cinema Controls'**
+  String get connectRemotePanelSubtitle;
+
+  /// No description provided for @connectRemoteQuickPlayPause.
+  ///
+  /// In en, this message translates to:
+  /// **'Quick Play / Pause'**
+  String get connectRemoteQuickPlayPause;
+
+  /// No description provided for @connectRemoteInputReceived.
+  ///
+  /// In en, this message translates to:
+  /// **'Remote input: {text}'**
+  String connectRemoteInputReceived(String text);
 }
 
 class _AppLocalizationsDelegate

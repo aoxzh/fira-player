@@ -86,7 +86,6 @@ Future<void> showPlayerAudioTracksModal(
   required ValueChanged<AudioTrack> onSelect,
 }) {
   final l10n = AppLocalizations.of(context);
-  final zh = Localizations.localeOf(context).languageCode.startsWith('zh');
   return showModalBottomSheet<void>(
     context: context,
     builder: (ctx) => SafeArea(
@@ -103,7 +102,7 @@ Future<void> showPlayerAudioTracksModal(
             if (t.id != 'auto' && t.id != 'no')
               Builder(
                 builder: (_) {
-                  final info = describeAudioTrackForPicker(t, zh: zh);
+                  final info = describeAudioTrackForPicker(t, l10n: l10n);
                   return ListTile(
                     title: Text(info.title),
                     subtitle: info.tags.isNotEmpty
@@ -298,7 +297,10 @@ Future<void> showPlayerSubtitleTracksModal(
                 if (t.id != 'auto' && t.id != 'no')
                   Builder(
                     builder: (_) {
-                      final info = describeSubtitleTrackForPicker(t, zh: zh);
+                      final info = describeSubtitleTrackForPicker(
+                        t,
+                        l10n: l10n,
+                      );
                       return ListTile(
                         title: Text(info.title),
                         subtitle: info.tags.isNotEmpty

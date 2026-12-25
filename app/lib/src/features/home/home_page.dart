@@ -80,18 +80,16 @@ class HomePage extends ConsumerWidget {
     WidgetRef ref,
     FiraMediaItem item,
   ) async {
-    final isZh = Localizations.localeOf(context).languageCode.startsWith('zh');
+    final l10n = AppLocalizations.of(context);
     try {
       final stats = await ref.read(firaCoreProvider).enrichMediaItem(item.id);
       ref.read(libraryRefreshTickProvider.notifier).bump();
       if (!context.mounted) return;
       final msg = stats.autoApplied > 0
-          ? (isZh ? '已自动更新海报与元数据' : 'Metadata & artwork updated')
+          ? l10n.mediaMetadataUpdated
           : stats.pendingReview > 0
-          ? (isZh
-                ? '已找到候选匹配，请前往待确认队列查看'
-                : 'Matches found — check pending review queue')
-          : (isZh ? '未找到更高置信度的匹配' : 'No matching metadata found');
+          ? l10n.mediaMatchesFoundReview
+          : l10n.mediaNoMatchingMetadata;
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
     } catch (e) {
       if (!context.mounted) return;
@@ -104,17 +102,13 @@ class HomePage extends ConsumerWidget {
     WidgetRef ref,
     FiraMediaItem item,
   ) async {
-    final isZh = Localizations.localeOf(context).languageCode.startsWith('zh');
+    final l10n = AppLocalizations.of(context);
     try {
       final target = await ref.read(firaCoreProvider).resolvePlayback(item.id);
       if (!context.mounted) return;
       if (target == null) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              isZh ? '当前媒体暂无可用播放源' : 'Playback source unavailable',
-            ),
-          ),
+          SnackBar(content: Text(l10n.mediaPlaybackUnavailable)),
         );
         return;
       }
@@ -135,11 +129,7 @@ class HomePage extends ConsumerWidget {
     } catch (e) {
       if (!context.mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            isZh ? '无法打开播放源：$e' : 'Failed to open playback: $e',
-          ),
-        ),
+        SnackBar(content: Text(l10n.mediaPlaybackOpenFailed('$e'))),
       );
     }
   }
@@ -166,7 +156,6 @@ class HomePage extends ConsumerWidget {
   Widget _buildTopActions(
     BuildContext context,
     AppLocalizations l10n,
-    bool zh,
     bool compact,
   ) => Wrap(
     spacing: FiraSpacing.xs,
@@ -177,14 +166,14 @@ class HomePage extends ConsumerWidget {
         buttonKey: const Key('home_hero_open_url_btn'),
         compact: compact,
         icon: Icons.link_rounded,
-        label: zh ? '打开链接' : 'Open URL',
+        label: l10n.homeOpenUrlShort,
         onPressed: () => showOpenUrlPlaybackDialog(context),
       ),
       _HeroTopActionPill(
         buttonKey: const Key('home_hero_open_disc_btn'),
         compact: compact,
         icon: Icons.album_outlined,
-        label: zh ? '打开光盘' : 'Open Disc',
+        label: l10n.homeOpenDiscShort,
         onPressed: () => showOpticalDiscPickerAndOpen(context),
       ),
       _HeroTopActionPill(
@@ -197,7 +186,7 @@ class HomePage extends ConsumerWidget {
         buttonKey: const Key('home_customize_shelves_btn'),
         compact: compact,
         icon: Icons.tune_rounded,
-        label: zh ? '自定义首页' : 'Customize Home',
+        label: l10n.homeCustomize,
         onPressed: () => showHomeShelvesSheet(context),
       ),
     ],
@@ -270,7 +259,6 @@ class HomePage extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final l10n = AppLocalizations.of(context);
-    final zh = Localizations.localeOf(context).languageCode.startsWith('zh');
     final wide = context.widthClass >= WindowWidthClass.expanded;
     final gutter = wide
         ? FiraSpacing.pageGutterDesktop
@@ -342,7 +330,7 @@ class HomePage extends ConsumerWidget {
                   ),
                 ),
                 const Spacer(),
-                _buildTopActions(context, l10n, zh, compactHeroActions),
+                _buildTopActions(context, l10n, compactHeroActions),
               ],
             ),
           ),
@@ -367,7 +355,6 @@ class HomePage extends ConsumerWidget {
                   trailingTopAction: _buildTopActions(
                     context,
                     l10n,
-                    zh,
                     compactHeroActions,
                   ),
                 ),
@@ -441,7 +428,7 @@ class HomePage extends ConsumerWidget {
               ),
               sliver: SliverToBoxAdapter(
                 child: FiraSectionHeader(
-                  title: zh ? '接下来看 · Next Up' : 'Next Up',
+                  title: l10n.homeShelfNextUp,
                   count: nextUp.length,
                 ),
               ),
@@ -465,7 +452,7 @@ class HomePage extends ConsumerWidget {
                         item: item,
                         badgeText: item.episodeNo != null
                             ? 'S${(item.seasonNo ?? 1).toString().padLeft(2, '0')}E${item.episodeNo.toString().padLeft(2, '0')}'
-                            : (zh ? '待播剧集' : 'NEXT UP'),
+                            : l10n.homeNextUpBadge,
                         subtitleOverride: item.year != null
                             ? '${item.year}${item.childCount > 0 ? ' · ${item.childCount} EP' : ''}'
                             : null,
@@ -572,7 +559,7 @@ class HomePage extends ConsumerWidget {
               context: context,
               ref: ref,
               gutter: gutter,
-              title: shelf.displayTitle(l10n, isZh: zh),
+              title: shelf.displayTitle(l10n),
               chevronKeyPrefix: 'home_favorites',
               items: favItems,
             ),
@@ -597,7 +584,7 @@ class HomePage extends ConsumerWidget {
               context: context,
               ref: ref,
               gutter: gutter,
-              title: shelf.displayTitle(l10n, isZh: zh),
+              title: shelf.displayTitle(l10n),
               chevronKeyPrefix: 'home_unwatched',
               items: unwatchedItems,
             ),
@@ -623,7 +610,7 @@ class HomePage extends ConsumerWidget {
               context: context,
               ref: ref,
               gutter: gutter,
-              title: shelf.displayTitle(l10n, isZh: zh),
+              title: shelf.displayTitle(l10n),
               chevronKeyPrefix: 'home_top_rated',
               items: topRatedItems,
             ),
@@ -639,7 +626,7 @@ class HomePage extends ConsumerWidget {
               context: context,
               ref: ref,
               gutter: gutter,
-              title: shelf.displayTitle(l10n, isZh: zh),
+              title: shelf.displayTitle(l10n),
               chevronKeyPrefix: 'home_col_$colId',
               items: colItems,
             ),

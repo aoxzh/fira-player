@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../bridge/fira_core_service.dart';
 import '../../bridge/fira_library_bridge_ext.dart';
+import '../../l10n/generated/app_localizations.dart';
 import '../../theme/theme.dart';
 import '../../widgets/tech_badge.dart';
 
@@ -29,6 +30,13 @@ enum SpeedTestReadiness {
     SpeedTestReadiness.stream4k => '4K Stream Ready (>= 35 Mbps)',
     SpeedTestReadiness.hd1080p => '1080p HD Ready (>= 12 Mbps)',
     SpeedTestReadiness.lowBandwidth => 'Low Bandwidth (< 12 Mbps)',
+  };
+
+  String localizedLabel(AppLocalizations l10n) => switch (this) {
+    SpeedTestReadiness.remux4k => l10n.speedTestReadinessRemux4k,
+    SpeedTestReadiness.stream4k => l10n.speedTestReadinessStream4k,
+    SpeedTestReadiness.hd1080p => l10n.speedTestReadinessHd1080p,
+    SpeedTestReadiness.lowBandwidth => l10n.speedTestReadinessLow,
   };
 
   TechBadgeTone get badgeTone => switch (this) {
@@ -117,6 +125,7 @@ class _SourceSpeedTestDialogState extends ConsumerState<SourceSpeedTestDialog> {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context);
     final colors = context.firaColors;
     final textTheme = Theme.of(context).textTheme;
     final result = _result;
@@ -134,7 +143,7 @@ class _SourceSpeedTestDialogState extends ConsumerState<SourceSpeedTestDialog> {
           const SizedBox(width: FiraSpacing.sm),
           Expanded(
             child: Text(
-              'Speed Test · ${widget.source.name}',
+              l10n.speedTestDialogTitle(widget.source.name),
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
             ),
@@ -160,7 +169,7 @@ class _SourceSpeedTestDialogState extends ConsumerState<SourceSpeedTestDialog> {
                       ),
                       const SizedBox(height: FiraSpacing.md),
                       Text(
-                        'Benchmarking sequential read throughput…',
+                        l10n.speedTestBenchmarking,
                         style: textTheme.bodyMedium?.copyWith(
                           color: colors.onSurfaceVariant,
                         ),
@@ -233,7 +242,7 @@ class _SourceSpeedTestDialogState extends ConsumerState<SourceSpeedTestDialog> {
                       const SizedBox(height: FiraSpacing.sm),
                       TechBadge(
                         key: const Key('speed_test_readiness_badge'),
-                        label: readiness.label,
+                        label: readiness.localizedLabel(l10n),
                         tone: readiness.badgeTone,
                       ),
                     ],
@@ -242,27 +251,27 @@ class _SourceSpeedTestDialogState extends ConsumerState<SourceSpeedTestDialog> {
                 const SizedBox(height: FiraSpacing.md),
                 _MetricRow(
                   icon: Icons.timer_outlined,
-                  label: 'First-byte Latency',
+                  label: l10n.speedTestFirstByteLatency,
                   value: '${result.latencyMs} ms',
                   valueKey: const Key('speed_test_latency'),
                 ),
                 const SizedBox(height: FiraSpacing.xs),
                 _MetricRow(
                   icon: Icons.data_usage_rounded,
-                  label: 'Sample Size',
+                  label: l10n.speedTestSampleSize,
                   value: _formatSampleSize(result.bytesRead),
                   valueKey: const Key('speed_test_sample_size'),
                 ),
                 const SizedBox(height: FiraSpacing.xs),
                 _MetricRow(
                   icon: Icons.schedule_rounded,
-                  label: 'Elapsed Time',
+                  label: l10n.speedTestElapsedTime,
                   value: '${result.elapsedMs} ms',
                 ),
                 const SizedBox(height: FiraSpacing.xs),
                 _MetricRow(
                   icon: Icons.insert_drive_file_outlined,
-                  label: 'Tested Path',
+                  label: l10n.speedTestTestedPath,
                   value: result.testedPath.isEmpty ? '/' : result.testedPath,
                   valueKey: const Key('speed_test_tested_path'),
                   monospace: true,
@@ -277,12 +286,12 @@ class _SourceSpeedTestDialogState extends ConsumerState<SourceSpeedTestDialog> {
           key: const Key('speed_test_run_again_btn'),
           onPressed: _running ? null : _runTest,
           icon: const Icon(Icons.refresh_rounded, size: 18),
-          label: const Text('Run Again'),
+          label: Text(l10n.speedTestRunAgain),
         ),
         FilledButton(
           key: const Key('speed_test_close_btn'),
           onPressed: () => Navigator.of(context).pop(),
-          child: const Text('Close'),
+          child: Text(l10n.connectClose),
         ),
       ],
     );

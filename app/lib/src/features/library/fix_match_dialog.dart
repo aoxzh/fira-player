@@ -9,6 +9,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../bridge/fira_core_service.dart';
+import '../../l10n/generated/app_localizations.dart';
 import '../../theme/theme.dart';
 import '../../widgets/fira_motion.dart';
 import '../../widgets/tech_badge.dart';
@@ -186,9 +187,6 @@ class _FixMatchDialogState extends ConsumerState<FixMatchDialog> {
     super.dispose();
   }
 
-  bool _isZh(BuildContext context) =>
-      Localizations.localeOf(context).languageCode.startsWith('zh');
-
   Future<void> _loadInitialCandidates() async {
     if (!mounted) return;
     setState(() {
@@ -257,9 +255,7 @@ class _FixMatchDialogState extends ConsumerState<FixMatchDialog> {
     if (yearText.isNotEmpty &&
         (parsedYear == null || parsedYear < 1888 || parsedYear > 2100)) {
       setState(() {
-        _statusError = _isZh(context)
-            ? '请输入 4 位有效年份（例如 2024）'
-            : 'Enter a valid 4-digit year (e.g. 2024)';
+        _statusError = AppLocalizations.of(context).fixMatchInvalidYearError;
       });
       return;
     }
@@ -343,9 +339,7 @@ class _FixMatchDialogState extends ConsumerState<FixMatchDialog> {
     );
     if (parsed == null) {
       setState(() {
-        _statusError = _isZh(context)
-            ? '无效的 ID 格式：请输入 TMDB / Bangumi 数字 ID 或 IMDb tt 编号'
-            : 'Invalid ID: enter numeric TMDB/Bangumi ID or IMDb tt... ID';
+        _statusError = AppLocalizations.of(context).fixMatchInvalidIdError;
       });
       return;
     }
@@ -424,7 +418,7 @@ class _FixMatchDialogState extends ConsumerState<FixMatchDialog> {
 
   @override
   Widget build(BuildContext context) {
-    final zh = _isZh(context);
+    final l10n = AppLocalizations.of(context);
     final colors = context.firaColors;
     final textTheme = Theme.of(context).textTheme;
     final size = MediaQuery.sizeOf(context);
@@ -458,7 +452,7 @@ class _FixMatchDialogState extends ConsumerState<FixMatchDialog> {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          zh ? '手动修正匹配' : 'Fix Match',
+                          l10n.fixMatchDialogTitle,
                           style: textTheme.titleLarge?.copyWith(
                             fontWeight: FontWeight.w700,
                           ),
@@ -475,7 +469,7 @@ class _FixMatchDialogState extends ConsumerState<FixMatchDialog> {
                     ),
                   ),
                   IconButton(
-                    tooltip: zh ? '关闭' : 'Close',
+                    tooltip: l10n.connectClose,
                     onPressed: () => Navigator.of(context).maybePop(),
                     icon: const Icon(Icons.close_rounded),
                   ),
@@ -503,7 +497,7 @@ class _FixMatchDialogState extends ConsumerState<FixMatchDialog> {
                           ? null
                           : const Icon(Icons.search_rounded, size: 17),
                       label: Text(
-                        zh ? '搜索片名' : 'Search Title',
+                        l10n.fixMatchSearchTitleTab,
                         key: const Key('fix_match_mode_search'),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
@@ -515,7 +509,7 @@ class _FixMatchDialogState extends ConsumerState<FixMatchDialog> {
                           ? null
                           : const Icon(Icons.tag_rounded, size: 17),
                       label: Text(
-                        zh ? '指定 ID' : 'Direct ID',
+                        l10n.fixMatchDirectIdTab,
                         key: const Key('fix_match_mode_id'),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
@@ -558,8 +552,8 @@ class _FixMatchDialogState extends ConsumerState<FixMatchDialog> {
                     FiraDurations.fast,
                   ),
                   child: _mode == _FixMatchMode.search
-                      ? _buildSearchBody(context, zh, compact)
-                      : _buildDirectIdBody(context, zh),
+                      ? _buildSearchBody(context, l10n, compact)
+                      : _buildDirectIdBody(context, l10n),
                 ),
               ),
             ],
@@ -569,7 +563,11 @@ class _FixMatchDialogState extends ConsumerState<FixMatchDialog> {
     );
   }
 
-  Widget _buildSearchBody(BuildContext context, bool zh, bool compact) {
+  Widget _buildSearchBody(
+    BuildContext context,
+    AppLocalizations l10n,
+    bool compact,
+  ) {
     final colors = context.firaColors;
     final textTheme = Theme.of(context).textTheme;
     final titleField = TextField(
@@ -578,7 +576,7 @@ class _FixMatchDialogState extends ConsumerState<FixMatchDialog> {
       textInputAction: TextInputAction.search,
       onSubmitted: (_) => _searchCandidates(),
       decoration: InputDecoration(
-        labelText: zh ? '影片或剧集名称' : 'Title',
+        labelText: l10n.fixMatchTitleField,
         isDense: true,
         border: const OutlineInputBorder(),
       ),
@@ -588,7 +586,7 @@ class _FixMatchDialogState extends ConsumerState<FixMatchDialog> {
       controller: _yearCtrl,
       keyboardType: TextInputType.number,
       decoration: InputDecoration(
-        labelText: zh ? '年份' : 'Year',
+        labelText: l10n.libraryYear,
         isDense: true,
         border: const OutlineInputBorder(),
       ),
@@ -602,7 +600,7 @@ class _FixMatchDialogState extends ConsumerState<FixMatchDialog> {
               child: CircularProgressIndicator(strokeWidth: 2),
             )
           : const Icon(Icons.search_rounded, size: 18),
-      label: Text(zh ? '搜索' : 'Search'),
+      label: Text(l10n.navSearch),
     );
 
     return Column(
@@ -657,12 +655,8 @@ class _FixMatchDialogState extends ConsumerState<FixMatchDialog> {
                         const SizedBox(height: FiraSpacing.sm),
                         Text(
                           _hasSearched
-                              ? (zh
-                                    ? '未找到匹配候选，可切换到「指定 ID」直接输入 TMDB / Bangumi / IMDb 编号'
-                                    : 'No candidates matched. Switch to "Direct ID" to bind via TMDB, Bangumi, or IMDb ID.')
-                              : (zh
-                                    ? '输入更准确的片名和年份后点击「搜索」，或切换到「指定 ID」直接绑定'
-                                    : 'Search by custom title & year, or switch to Direct ID to bind directly.'),
+                              ? l10n.fixMatchNoCandidates
+                              : l10n.fixMatchSearchPrompt,
                           textAlign: TextAlign.center,
                           style: textTheme.bodySmall?.copyWith(
                             color: colors.onSurfaceVariant,
@@ -680,7 +674,7 @@ class _FixMatchDialogState extends ConsumerState<FixMatchDialog> {
                   itemBuilder: (context, idx) => _buildCandidateCard(
                     context,
                     _visibleCandidates[idx],
-                    zh,
+                    l10n,
                   ),
                 ),
         ),
@@ -691,7 +685,7 @@ class _FixMatchDialogState extends ConsumerState<FixMatchDialog> {
   Widget _buildCandidateCard(
     BuildContext context,
     FiraEnrichCandidate c,
-    bool zh,
+    AppLocalizations l10n,
   ) {
     final colors = context.firaColors;
     final textTheme = Theme.of(context).textTheme;
@@ -801,7 +795,7 @@ class _FixMatchDialogState extends ConsumerState<FixMatchDialog> {
                               child: CircularProgressIndicator(strokeWidth: 2),
                             )
                           : const Icon(Icons.check_rounded, size: 16),
-                      label: Text(zh ? '绑定匹配' : 'Bind Match'),
+                      label: Text(l10n.fixMatchBindMatch),
                     ),
                   ),
                 ],
@@ -813,7 +807,7 @@ class _FixMatchDialogState extends ConsumerState<FixMatchDialog> {
     );
   }
 
-  Widget _buildDirectIdBody(BuildContext context, bool zh) {
+  Widget _buildDirectIdBody(BuildContext context, AppLocalizations l10n) {
     final colors = context.firaColors;
     final textTheme = Theme.of(context).textTheme;
     final parsed = parseDirectMatchId(
@@ -833,7 +827,7 @@ class _FixMatchDialogState extends ConsumerState<FixMatchDialog> {
         mainAxisSize: MainAxisSize.min,
         children: [
           Text(
-            zh ? '选择数据源' : 'Metadata Source',
+            l10n.fixMatchMetadataSource,
             style: textTheme.labelLarge?.copyWith(fontWeight: FontWeight.w700),
           ),
           const SizedBox(height: FiraSpacing.xs),
@@ -879,13 +873,11 @@ class _FixMatchDialogState extends ConsumerState<FixMatchDialog> {
             },
             onSubmitted: (_) => _bindDirectId(),
             decoration: InputDecoration(
-              labelText: zh
-                  ? '输入或粘贴 TMDB / Bangumi / IMDb ID'
-                  : 'Paste TMDB, Bangumi, or IMDb ID',
+              labelText: l10n.fixMatchPasteIdLabel,
               hintText: hintText,
               border: const OutlineInputBorder(),
               suffixIcon: IconButton(
-                tooltip: zh ? '粘贴' : 'Paste',
+                tooltip: l10n.openUrlPasteTooltip,
                 onPressed: _pasteIdFromClipboard,
                 icon: const Icon(Icons.content_paste_rounded, size: 18),
               ),
@@ -915,9 +907,7 @@ class _FixMatchDialogState extends ConsumerState<FixMatchDialog> {
             )
           else
             Text(
-              zh
-                  ? '支持直接粘贴数字 ID、tt1375666 或 TMDB / Bangumi / IMDb 详情页链接。'
-                  : 'Supports numeric IDs, tt1375666, or full TMDB / Bangumi / IMDb URLs.',
+              l10n.fixMatchIdHelperText,
               style: textTheme.bodySmall?.copyWith(
                 color: colors.onSurfaceVariant,
               ),
@@ -933,7 +923,7 @@ class _FixMatchDialogState extends ConsumerState<FixMatchDialog> {
               children: [
                 TextButton(
                   onPressed: () => Navigator.of(context).maybePop(),
-                  child: Text(zh ? '取消' : 'Cancel'),
+                  child: Text(l10n.connectCancel),
                 ),
                 FilledButton.icon(
                   key: const Key('fix_match_bind_id_btn'),
@@ -948,7 +938,7 @@ class _FixMatchDialogState extends ConsumerState<FixMatchDialog> {
                           child: CircularProgressIndicator(strokeWidth: 2),
                         )
                       : const Icon(Icons.link_rounded, size: 18),
-                  label: Text(zh ? '绑定并刷新元数据' : 'Bind & Refresh'),
+                  label: Text(l10n.fixMatchBindAndRefresh),
                 ),
               ],
             ),

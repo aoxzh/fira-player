@@ -6,6 +6,7 @@ import 'dart:math' as math;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../l10n/generated/app_localizations.dart';
 import '../../theme/theme.dart';
 
 /// 遥控主控区交互模式：手势触控板 vs 物理感方向盘（D-Pad）。
@@ -97,9 +98,10 @@ class _RemoteTouchpadSurfaceState extends State<RemoteTouchpadSurface> {
 
   void _handleTap() {
     if (!widget.enabled) return;
+    final l10n = AppLocalizations.of(context);
     unawaited(HapticFeedback.selectionClick());
     _showRipple(
-      widget.isPlaying ? 'Pause' : 'Play',
+      widget.isPlaying ? l10n.connectPause : l10n.connectPlay,
       widget.isPlaying ? Icons.pause_rounded : Icons.play_arrow_rounded,
     );
     widget.onTogglePlay();
@@ -107,8 +109,9 @@ class _RemoteTouchpadSurfaceState extends State<RemoteTouchpadSurface> {
 
   void _handleDoubleTap() {
     if (!widget.enabled) return;
+    final l10n = AppLocalizations.of(context);
     unawaited(HapticFeedback.lightImpact());
-    _showRipple('Fullscreen', Icons.fullscreen_rounded);
+    _showRipple(l10n.connectRemoteFullscreen, Icons.fullscreen_rounded);
     widget.onDoubleTapAction();
   }
 
@@ -156,18 +159,19 @@ class _RemoteTouchpadSurfaceState extends State<RemoteTouchpadSurface> {
       }
     } else {
       if (dy.abs() < minDistance && velocity.dy.abs() < minVelocity) return;
+      final l10n = AppLocalizations.of(context);
       final up = dy != 0 ? dy < 0 : velocity.dy < 0;
       unawaited(HapticFeedback.selectionClick());
       if (up) {
         _showRipple(
-          'Vol +',
+          l10n.connectRemoteVolUpShort,
           Icons.volume_up_rounded,
           alignment: Alignment.topCenter,
         );
         widget.onVolumeDelta(0.1);
       } else {
         _showRipple(
-          'Vol -',
+          l10n.connectRemoteVolDownShort,
           Icons.volume_down_rounded,
           alignment: Alignment.bottomCenter,
         );
@@ -178,6 +182,7 @@ class _RemoteTouchpadSurfaceState extends State<RemoteTouchpadSurface> {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context);
     final colors = context.firaColors;
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final surfaceBase = isDark
@@ -333,7 +338,7 @@ class _RemoteTouchpadSurfaceState extends State<RemoteTouchpadSurface> {
                             ),
                             const SizedBox(height: 6),
                             Text(
-                              'Touchpad',
+                              l10n.connectRemoteTouchpad,
                               style: Theme.of(context).textTheme.labelMedium
                                   ?.copyWith(
                                     color: colors.onSurfaceVariant.withValues(
@@ -353,7 +358,7 @@ class _RemoteTouchpadSurfaceState extends State<RemoteTouchpadSurface> {
               right: 12,
               bottom: 10,
               child: Text(
-                'Tap: Play/Pause · Swipe: Seek / Volume · 2x Tap: Fullscreen',
+                l10n.connectRemoteTouchpadHint,
                 textAlign: TextAlign.center,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
@@ -394,6 +399,7 @@ class RemoteDpadSurface extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context);
     final colors = context.firaColors;
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final ringColor = isDark
@@ -441,7 +447,7 @@ class RemoteDpadSurface extends StatelessWidget {
                     top: 6,
                     child: _DpadDirectionButton(
                       key: const Key('remote_dpad_up'),
-                      tooltip: 'Up',
+                      tooltip: l10n.connectRemoteDpadUp,
                       icon: Icons.keyboard_arrow_up_rounded,
                       enabled: enabled,
                       onPressed: () => _trigger('dpad_up'),
@@ -452,7 +458,7 @@ class RemoteDpadSurface extends StatelessWidget {
                     bottom: 6,
                     child: _DpadDirectionButton(
                       key: const Key('remote_dpad_down'),
-                      tooltip: 'Down',
+                      tooltip: l10n.connectRemoteDpadDown,
                       icon: Icons.keyboard_arrow_down_rounded,
                       enabled: enabled,
                       onPressed: () => _trigger('dpad_down'),
@@ -463,7 +469,7 @@ class RemoteDpadSurface extends StatelessWidget {
                     left: 6,
                     child: _DpadDirectionButton(
                       key: const Key('remote_dpad_left'),
-                      tooltip: 'Left',
+                      tooltip: l10n.connectRemoteDpadLeft,
                       icon: Icons.keyboard_arrow_left_rounded,
                       enabled: enabled,
                       onPressed: () => _trigger('dpad_left'),
@@ -474,7 +480,7 @@ class RemoteDpadSurface extends StatelessWidget {
                     right: 6,
                     child: _DpadDirectionButton(
                       key: const Key('remote_dpad_right'),
-                      tooltip: 'Right',
+                      tooltip: l10n.connectRemoteDpadRight,
                       icon: Icons.keyboard_arrow_right_rounded,
                       enabled: enabled,
                       onPressed: () => _trigger('dpad_right'),
@@ -531,7 +537,7 @@ class RemoteDpadSurface extends StatelessWidget {
             _DpadSecondaryPill(
               key: const Key('remote_dpad_back'),
               icon: Icons.arrow_back_rounded,
-              label: 'Back',
+              label: l10n.playerBack,
               enabled: enabled,
               onPressed: () => _trigger('back'),
             ),
@@ -539,7 +545,7 @@ class RemoteDpadSurface extends StatelessWidget {
             _DpadSecondaryPill(
               key: const Key('remote_dpad_menu'),
               icon: Icons.menu_open_rounded,
-              label: 'Menu / Info',
+              label: l10n.connectRemoteMenuInfo,
               enabled: enabled,
               onPressed: () => _trigger('menu'),
             ),
@@ -637,6 +643,7 @@ class RemoteQuickControlsGrid extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context);
     return Wrap(
       spacing: FiraSpacing.sm,
       runSpacing: FiraSpacing.sm,
@@ -646,7 +653,7 @@ class RemoteQuickControlsGrid extends StatelessWidget {
           key: const Key('remote_action_speed'),
           icon: Icons.speed_rounded,
           label: formatRemoteSpeed(speed),
-          subtitle: 'Speed',
+          subtitle: l10n.playerSpeed,
           highlight: (speed - 1.0).abs() > 0.01,
           enabled: enabled,
           onTap: () {
@@ -657,8 +664,8 @@ class RemoteQuickControlsGrid extends StatelessWidget {
         _RemoteQuickActionTile(
           key: const Key('remote_action_audio'),
           icon: Icons.audiotrack_rounded,
-          label: 'Audio',
-          subtitle: 'Next Track',
+          label: l10n.playerAudio,
+          subtitle: l10n.connectRemoteNextTrack,
           enabled: enabled,
           onTap: () {
             unawaited(HapticFeedback.selectionClick());
@@ -668,8 +675,8 @@ class RemoteQuickControlsGrid extends StatelessWidget {
         _RemoteQuickActionTile(
           key: const Key('remote_action_subtitle'),
           icon: Icons.subtitles_rounded,
-          label: 'Subtitle',
-          subtitle: 'Cycle',
+          label: l10n.connectRemoteSubtitle,
+          subtitle: l10n.connectRemoteCycle,
           enabled: enabled,
           onTap: () {
             unawaited(HapticFeedback.selectionClick());
@@ -679,8 +686,8 @@ class RemoteQuickControlsGrid extends StatelessWidget {
         _RemoteQuickActionTile(
           key: const Key('remote_action_fullscreen'),
           icon: Icons.fullscreen_rounded,
-          label: 'Fullscreen',
-          subtitle: 'Toggle',
+          label: l10n.connectRemoteFullscreen,
+          subtitle: l10n.connectRemoteToggle,
           enabled: enabled,
           onTap: () {
             unawaited(HapticFeedback.lightImpact());
@@ -690,8 +697,8 @@ class RemoteQuickControlsGrid extends StatelessWidget {
         _RemoteQuickActionTile(
           key: const Key('remote_action_keyboard'),
           icon: Icons.keyboard_rounded,
-          label: 'Keyboard',
-          subtitle: 'Jump / Text',
+          label: l10n.connectRemoteKeyboard,
+          subtitle: l10n.connectRemoteJumpText,
           enabled: enabled,
           onTap: () {
             unawaited(HapticFeedback.selectionClick());

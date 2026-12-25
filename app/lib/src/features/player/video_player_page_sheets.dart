@@ -82,12 +82,12 @@ extension _VideoPlayerSheets on _VideoPlayerPageState {
     });
     unawaited(MpvEngineConfigurator.setVideoZoom(_player, 1.0));
     _persistEngineSettings((s) => s.copyWith(defaultVideoFit: nextFit));
-    final zh = Localizations.localeOf(context).languageCode.startsWith('zh');
+    final l10n = AppLocalizations.of(context);
     _showTransient(FiraTransientFeedback(
       icon: nextFit == FiraVideoFit.cover
           ? Icons.crop_free_rounded
           : Icons.fit_screen_rounded,
-      label: videoFitLabel(nextFit, zh),
+      label: videoFitLabel(nextFit, l10n),
       accentColor: FiraPalette.darkCinemaCyan,
     ));
   }
@@ -278,9 +278,10 @@ extension _VideoPlayerSheets on _VideoPlayerPageState {
     _activeTrack = _activeTrack.copyWith(subtitle: next);
     _saveTrackPreferences();
     unawaited(_player.setSubtitleTrack(next));
+    final l10n = AppLocalizations.of(context);
     _showTransient(FiraTransientFeedback(
       icon: Icons.subtitles_rounded,
-      label: next.id == 'no' ? 'Subtitles Off' : (next.title ?? next.language ?? next.id),
+      label: next.id == 'no' ? l10n.playerSubtitlesOff : (next.title ?? next.language ?? next.id),
       accentColor: FiraPalette.darkCinemaCyan,
     ));
   }
@@ -333,9 +334,10 @@ extension _VideoPlayerSheets on _VideoPlayerPageState {
       final dur = _durationVN.value;
       final clamped = dur > Duration.zero && jumped > dur ? dur : jumped;
       unawaited(_player.seek(clamped));
+      final l10n = AppLocalizations.of(context);
       _showTransient(FiraTransientFeedback(
         icon: Icons.schedule_rounded,
-        label: 'Jump $text',
+        label: l10n.playerRemoteJump(text),
         accentColor: FiraPalette.darkCinemaCyan,
       ));
       return;
@@ -396,10 +398,10 @@ extension _VideoPlayerSheets on _VideoPlayerPageState {
       _activeTrack = _activeTrack.copyWith(subtitle: track);
       _saveTrackPreferences();
       if (mounted) {
-        final zh = Localizations.localeOf(context).languageCode.startsWith('zh');
+        final l10n = AppLocalizations.of(context);
         _showTransient(FiraTransientFeedback(
           icon: Icons.subtitles_rounded,
-          label: zh ? '在线字幕已挂载' : 'Online Subtitle Loaded',
+          label: l10n.playerOnlineSubtitleLoaded,
           subtitle: track.title,
           accentColor: FiraPalette.darkCinemaCyan,
         ));
@@ -740,16 +742,13 @@ extension _VideoPlayerSheets on _VideoPlayerPageState {
         play: true,
       );
       if (!mounted || _teardown.isDisposed) return;
+      final l10n = AppLocalizations.of(context);
       final zh = Localizations.localeOf(context).languageCode.startsWith('zh');
       final reason = _lastBlurayAlert?.title(zh);
       _showTransient(FiraTransientFeedback(
         icon: Icons.album_rounded,
-        label: reason ??
-            (zh ? '原盘交互菜单启动失败，已回退正片播放' : 'Disc menu unavailable — playing main title'),
-        subtitle: _lastBlurayAlert?.detail(zh) ??
-            (zh
-                ? '可在设置检查蓝光菜单环境，或点右上角光盘图标切换标题与章节'
-                : 'Check Blu-ray runtime in Settings or use disc icon for titles & chapters'),
+        label: reason ?? l10n.playerDiscFallbackTitle,
+        subtitle: _lastBlurayAlert?.detail(zh) ?? l10n.playerDiscFallbackSubtitle,
         accentColor: FiraPalette.darkFlameGold,
       ));
     } catch (_) {}
@@ -923,7 +922,7 @@ class _PlaybackErrorBanner extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final zh = Localizations.localeOf(context).languageCode.startsWith('zh');
+    final l10n = AppLocalizations.of(context);
     return ValueListenableBuilder<String?>(
       valueListenable: errorListenable,
       builder: (_, error, _) {
@@ -947,13 +946,13 @@ class _PlaybackErrorBanner extends StatelessWidget {
                       const SizedBox(width: FiraSpacing.sm),
                       Expanded(
                         child: Text(
-                          '${zh ? '播放出错' : 'Playback error'}: $error',
+                          l10n.playerPlaybackError(error),
                           maxLines: 3,
                           overflow: TextOverflow.ellipsis,
                           style: const TextStyle(color: Colors.white, fontSize: 13),
                         ),
                       ),
-                      TextButton(onPressed: onExit, child: Text(zh ? '退出' : 'Exit')),
+                      TextButton(onPressed: onExit, child: Text(l10n.playerErrorExit)),
                       IconButton(
                         onPressed: onDismiss,
                         icon: const Icon(Icons.close_rounded, color: Colors.white70, size: 18),

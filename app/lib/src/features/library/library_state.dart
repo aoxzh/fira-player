@@ -8,6 +8,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../bridge/fira_core_service.dart';
 import '../../bridge/fira_library_bridge_ext.dart';
+import '../../l10n/generated/app_localizations.dart';
 import '../../theme/theme.dart';
 
 /// SQLite setting keys for Library state persistence.
@@ -107,15 +108,15 @@ enum LibraryYearRange {
     LibraryYearRange.classic => 1999,
   };
 
-  String label(bool isZh) => switch (this) {
-    LibraryYearRange.all => isZh ? '全部年份' : 'All Years',
+  String localizedLabel(AppLocalizations l10n) => switch (this) {
+    LibraryYearRange.all => l10n.libraryAllYears,
     LibraryYearRange.y2026 => '2026',
     LibraryYearRange.y2025 => '2025',
     LibraryYearRange.y2024 => '2024',
     LibraryYearRange.decade2020s => '2020s',
     LibraryYearRange.decade2010s => '2010s',
     LibraryYearRange.decade2000s => '2000s',
-    LibraryYearRange.classic => isZh ? '1999 及以前' : 'Classic (≤1999)',
+    LibraryYearRange.classic => l10n.libraryYearClassic,
   };
 }
 
@@ -157,10 +158,10 @@ enum LibraryGridDensity {
   final double mainAxisSpacing;
   final double crossAxisSpacing;
 
-  String label(bool isZh) => switch (this) {
-    LibraryGridDensity.compact => isZh ? '紧凑' : 'Compact',
-    LibraryGridDensity.standard => isZh ? '标准' : 'Standard',
-    LibraryGridDensity.large => isZh ? '大图' : 'Large',
+  String localizedLabel(AppLocalizations l10n) => switch (this) {
+    LibraryGridDensity.compact => l10n.libraryDensityCompact,
+    LibraryGridDensity.standard => l10n.libraryDensityStandard,
+    LibraryGridDensity.large => l10n.libraryDensityLarge,
   };
 
   IconData get icon => switch (this) {

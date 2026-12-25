@@ -429,8 +429,8 @@ class _ServerSourceDialogState extends ConsumerState<_ServerSourceDialog> {
                         enabled: !_busy,
                         decoration: InputDecoration(
                           labelText: i == 0
-                              ? 'Remote / Tailscale URL (optional)'
-                              : 'Backup URL #${i + 1}',
+                              ? l10n.serverRemoteUrlLabel
+                              : l10n.serverBackupUrlLabel(i + 1),
                           hintText: 'https://media.example.com',
                           isDense: true,
                         ),
@@ -439,7 +439,7 @@ class _ServerSourceDialogState extends ConsumerState<_ServerSourceDialog> {
                     if (_extraAddrCtrls.length > 1)
                       IconButton(
                         key: Key('server_remove_address_$i'),
-                        tooltip: 'Remove URL',
+                        tooltip: l10n.serverRemoveUrlTooltip,
                         onPressed: _busy
                             ? null
                             : () => setState(() {
@@ -462,7 +462,7 @@ class _ServerSourceDialogState extends ConsumerState<_ServerSourceDialog> {
                           () => _extraAddrCtrls.add(TextEditingController()),
                         ),
                   icon: const Icon(Icons.add_link_rounded, size: 18),
-                  label: const Text('Add another Home/Away URL'),
+                  label: Text(l10n.serverAddUrlBtn),
                 ),
               ),
               const SizedBox(height: FiraSpacing.sm),

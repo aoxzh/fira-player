@@ -189,16 +189,16 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
   }
 
   Future<void> _enrichSingle(FiraMediaItem item) async {
-    final isZh = Localizations.localeOf(context).languageCode.startsWith('zh');
+    final l10n = AppLocalizations.of(context);
     try {
       final stats = await ref.read(firaCoreProvider).enrichMediaItem(item.id);
       ref.read(libraryRefreshTickProvider.notifier).bump();
       if (!mounted) return;
       final msg = stats.autoApplied > 0
-          ? (isZh ? '已自动更新海报与元数据' : 'Metadata & artwork updated')
+          ? l10n.mediaMetadataUpdated
           : stats.pendingReview > 0
-          ? (isZh ? '已写入待确认候选队列' : 'Added to pending review queue')
-          : (isZh ? '未找到匹配元数据' : 'No metadata match found');
+          ? l10n.mediaAddedToPendingReview
+          : l10n.mediaNoMatchingMetadata;
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
     } catch (e) {
       if (!mounted) return;
@@ -209,14 +209,16 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
   Future<void> _runBatchEnrich() async {
     if (_enriching) return;
     setState(() => _enriching = true);
-    final isZh = Localizations.localeOf(context).languageCode.startsWith('zh');
+    final l10n = AppLocalizations.of(context);
     try {
       final stats = await ref.read(firaCoreProvider).enrichLibrary();
       ref.read(libraryRefreshTickProvider.notifier).bump();
       if (!mounted) return;
-      final msg = isZh
-          ? '刮削完成：自动匹配 ${stats.autoApplied}，待确认 ${stats.pendingReview}，未命中 ${stats.noMatch}'
-          : 'Enriched: ${stats.autoApplied} applied, ${stats.pendingReview} pending, ${stats.noMatch} unmatched';
+      final msg = l10n.libraryEnrichBatchSummary(
+        stats.autoApplied,
+        stats.pendingReview,
+        stats.noMatch,
+      );
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
     } catch (e) {
       if (!mounted) return;
@@ -286,7 +288,6 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
         const <FiraGenreCount>[];
     final pendingCount =
         ref.watch(enrichCandidatesProvider).value?.length ?? 0;
-    final isZh = Localizations.localeOf(context).languageCode.startsWith('zh');
     final colors = context.firaColors;
     final disableAnimations = MediaQuery.disableAnimationsOf(context);
     final density = ref.watch(libraryGridDensityProvider);
@@ -329,7 +330,7 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
                   ),
                   ButtonSegment(
                     value: 'anime',
-                    label: Text(isZh ? '番剧' : 'Anime'),
+                    label: Text(l10n.libraryAnime),
                   ),
                 ],
                 selected: {prefs.kind},
@@ -385,15 +386,13 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
                           child: CircularProgressIndicator(strokeWidth: 2),
                         )
                       : const Icon(Icons.auto_awesome_rounded, size: 18),
-                  label: Text(isZh ? '刮削元数据' : 'Scrape Metadata'),
+                  label: Text(l10n.libraryScrapeMetadata),
                 ),
                 if (pendingCount > 0)
                   FilledButton.tonalIcon(
                     onPressed: () => showEnrichReviewSheet(context),
                     icon: const Icon(Icons.fact_check_outlined, size: 18),
-                    label: Text(
-                      isZh ? '待确认 ($pendingCount)' : 'Pending ($pendingCount)',
-                    ),
+                    label: Text(l10n.libraryPendingCount(pendingCount)),
                   ),
               ];
 
@@ -490,7 +489,7 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
                           : Icons.visibility_off_outlined,
                       size: 16,
                     ),
-                    label: Text(isZh ? '隐藏已看' : 'Hide Watched'),
+                    label: Text(l10n.libraryHideWatched),
                     selected: prefs.hideWatched,
                     onSelected: (v) => unawaited(
                       prefsNotifier.setQuickFilters(hideWatched: v),
@@ -500,7 +499,7 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
                     key: const Key('library_favorites_chip'),
                     visualDensity: chipDensity,
                     materialTapTargetSize: tapTarget,
-                    label: Text(isZh ? '仅收藏' : 'Favorites'),
+                    label: Text(l10n.libraryFavoritesOnly),
                     selected: prefs.favoritesOnly,
                     onSelected: (v) => unawaited(
                       prefsNotifier.setQuickFilters(favoritesOnly: v),
@@ -514,7 +513,7 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
                     itemBuilder: (_) => [
                       PopupMenuItem<String>(
                         value: '',
-                        child: Text(isZh ? '全部类型' : 'All Genres'),
+                        child: Text(l10n.libraryAllGenres),
                       ),
                       for (final g in genres)
                         PopupMenuItem<String>(
@@ -530,7 +529,7 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
                         size: 16,
                         color: _selectedGenre != null ? colors.accent : null,
                       ),
-                      label: Text(_selectedGenre ?? (isZh ? '类型' : 'Genre')),
+                      label: Text(_selectedGenre ?? l10n.libraryGenre),
                     ),
                   ),
                   PopupMenuButton<LibraryYearRange>(
@@ -540,7 +539,7 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
                       for (final preset in LibraryYearRange.values)
                         PopupMenuItem<LibraryYearRange>(
                           value: preset,
-                          child: Text(preset.label(isZh)),
+                          child: Text(preset.localizedLabel(l10n)),
                         ),
                     ],
                     child: Chip(
@@ -555,8 +554,8 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
                       ),
                       label: Text(
                         _yearRange == LibraryYearRange.all
-                            ? (isZh ? '年份' : 'Year')
-                            : _yearRange.label(isZh),
+                            ? l10n.libraryYear
+                            : _yearRange.localizedLabel(l10n),
                       ),
                     ),
                   ),
@@ -566,7 +565,7 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
                       visualDensity: chipDensity,
                       materialTapTargetSize: tapTarget,
                       avatar: const Icon(Icons.close_rounded, size: 15),
-                      label: Text(isZh ? '清除筛选' : 'Clear'),
+                      label: Text(l10n.commonClear),
                       onPressed: _clearFilters,
                     ),
                   PopupMenuButton<LibrarySortField>(
@@ -576,22 +575,22 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
                       PopupMenuItem(
                         key: const Key('library_sort_recent'),
                         value: LibrarySortField.recent,
-                        child: Text(isZh ? '按最近添加' : 'Recently Added'),
+                        child: Text(l10n.librarySortRecentMenu),
                       ),
                       PopupMenuItem(
                         key: const Key('library_sort_rating'),
                         value: LibrarySortField.rating,
-                        child: Text(isZh ? '按评分最高' : 'Highest Rated'),
+                        child: Text(l10n.librarySortRatingMenu),
                       ),
                       PopupMenuItem(
                         key: const Key('library_sort_year'),
                         value: LibrarySortField.year,
-                        child: Text(isZh ? '按年份排序' : 'Year'),
+                        child: Text(l10n.librarySortYearMenu),
                       ),
                       PopupMenuItem(
                         key: const Key('library_sort_title'),
                         value: LibrarySortField.title,
-                        child: Text(isZh ? '按标题排序' : 'Title'),
+                        child: Text(l10n.librarySortTitleMenu),
                       ),
                     ],
                     child: Chip(
@@ -599,17 +598,17 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
                       materialTapTargetSize: tapTarget,
                       avatar: const Icon(Icons.sort_rounded, size: 16),
                       label: Text(switch (prefs.sortField) {
-                        LibrarySortField.recent => isZh ? '最近添加' : 'Recent',
-                        LibrarySortField.rating => isZh ? '评分' : 'Rating',
-                        LibrarySortField.year => isZh ? '年份' : 'Year',
-                        LibrarySortField.title => isZh ? '标题' : 'Title',
+                        LibrarySortField.recent => l10n.librarySortRecent,
+                        LibrarySortField.rating => l10n.librarySortRating,
+                        LibrarySortField.year => l10n.libraryYear,
+                        LibrarySortField.title => l10n.librarySortTitle,
                       }),
                     ),
                   ),
                   Tooltip(
                     message: prefs.sortAscending
-                        ? (isZh ? '升序（点击切换降序）' : 'Ascending (tap for Descending)')
-                        : (isZh ? '降序（点击切换升序）' : 'Descending (tap for Ascending)'),
+                        ? l10n.librarySortAscTooltip
+                        : l10n.librarySortDescTooltip,
                     child: ActionChip(
                       key: const Key('library_sort_direction_btn'),
                       visualDensity: chipDensity,
@@ -628,8 +627,8 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
                   ),
                   Tooltip(
                     message: prefs.viewMode == LibraryViewMode.grid
-                        ? (isZh ? '切换列表视图' : 'Switch to List View')
-                        : (isZh ? '切换海报网格' : 'Switch to Grid View'),
+                        ? l10n.librarySwitchToListTooltip
+                        : l10n.librarySwitchToGridTooltip,
                     child: ActionChip(
                       key: const Key('library_view_mode_toggle'),
                       visualDensity: chipDensity,
@@ -642,8 +641,8 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
                       ),
                       label: Text(
                         prefs.viewMode == LibraryViewMode.grid
-                            ? (isZh ? '列表' : 'List')
-                            : (isZh ? '网格' : 'Grid'),
+                            ? l10n.libraryViewList
+                            : l10n.libraryViewGrid,
                       ),
                       onPressed: () => unawaited(
                         prefsNotifier.setViewMode(
@@ -658,7 +657,6 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
                     LibraryDensitySwitcher(
                       density: density,
                       compact: compactBar,
-                      isZh: isZh,
                       onChanged: (next) =>
                           ref.read(libraryGridDensityProvider.notifier).set(next),
                     ),
@@ -693,17 +691,13 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
                   content = FiraEmptyState(
                     key: ValueKey('lib_empty_filtered_$filterTransitionKey'),
                     pose: FiraMascotPose.thinking,
-                    title: isZh
-                        ? '没有符合当前筛选条件的影片'
-                        : 'No titles match active filters',
-                    body: isZh
-                        ? '尝试取消部分类型、年份、分辨率、HDR 或观看状态筛选条件'
-                        : 'Try clearing one or more genre, year, resolution, HDR, or watched filters.',
+                    title: l10n.libraryNoFilteredTitle,
+                    body: l10n.libraryNoFilteredBody,
                     primaryAction: FilledButton.icon(
                       key: const Key('library_clear_filters_btn'),
                       onPressed: _clearFilters,
                       icon: const Icon(Icons.filter_alt_off_rounded),
-                      label: Text(isZh ? '清除筛选' : 'Clear Filters'),
+                      label: Text(l10n.libraryClearFilters),
                     ),
                   );
                 } else {
@@ -753,7 +747,6 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
                                 final item = items[idx];
                                 return LibraryListTile(
                                   item: item,
-                                  isZh: isZh,
                                   onTap: () => _openDetail(item),
                                   onSecondaryTapUp: (pos) =>
                                       handleMediaCardSecondaryTap(
@@ -837,9 +830,7 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
                                         icon: const Icon(
                                           Icons.expand_more_rounded,
                                         ),
-                                        label: Text(
-                                          isZh ? '加载更多' : 'Load More',
-                                        ),
+                                        label: Text(l10n.libraryLoadMore),
                                       ),
                               ),
                             ),

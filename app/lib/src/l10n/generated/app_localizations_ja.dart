@@ -2388,4 +2388,1070 @@ class AppLocalizationsJa extends AppLocalizations {
   @override
   String get localScanPermissionRequired =>
       'ローカルフォルダを自動スキャンするには動画ストレージへのアクセス許可が必要です';
+
+  @override
+  String get homeOpenUrlShort => 'URL を開く';
+
+  @override
+  String get homeOpenDiscShort => 'ディスクを開く';
+
+  @override
+  String get homeCustomize => 'ホームをカスタマイズ';
+
+  @override
+  String get homeCustomizeTitle => 'ホーム画面をカスタマイズ';
+
+  @override
+  String get homeCustomizeSubtitle => 'ドラッグで並び替え、表示切替、コレクションの固定ができます';
+
+  @override
+  String get homeCustomizeReset => 'リセット';
+
+  @override
+  String get homeShelfHeroBanner => 'ヒーローバナー';
+
+  @override
+  String get homeShelfNextUp => '次に観る';
+
+  @override
+  String get homeNextUpBadge => '次のエピソード';
+
+  @override
+  String get homeShelfFavorites => 'お気に入り';
+
+  @override
+  String get homeShelfUnwatched => '未視聴';
+
+  @override
+  String get homeShelfTopRated => '高評価';
+
+  @override
+  String get homeShelfPinnedCollection => '固定コレクション';
+
+  @override
+  String get homeShelfUnpin => '固定を解除';
+
+  @override
+  String get homePinCollectionsHeading => 'コレクションをホームに固定';
+
+  @override
+  String get mediaMetadataUpdated => 'メタデータとアートワークを更新しました';
+
+  @override
+  String get mediaMatchesFoundReview => '候補が見つかりました。確認待ちキューを確認してください';
+
+  @override
+  String get mediaAddedToPendingReview => '確認待ちキューに追加しました';
+
+  @override
+  String get mediaNoMatchingMetadata => '一致するメタデータが見つかりませんでした';
+
+  @override
+  String get mediaPlaybackUnavailable => '再生ソースが利用できません';
+
+  @override
+  String mediaPlaybackOpenFailed(String error) {
+    return '再生を開始できませんでした：$error';
+  }
+
+  @override
+  String get libraryAnime => 'アニメ';
+
+  @override
+  String get libraryScrapeMetadata => 'メタデータ取得';
+
+  @override
+  String libraryPendingCount(int count) {
+    return '確認待ち ($count)';
+  }
+
+  @override
+  String libraryEnrichBatchSummary(int applied, int pending, int unmatched) {
+    return '取得完了：適用 $applied 件、確認待ち $pending 件、未一致 $unmatched 件';
+  }
+
+  @override
+  String get libraryHideWatched => '視聴済みを隠す';
+
+  @override
+  String get libraryFavoritesOnly => 'お気に入りのみ';
+
+  @override
+  String get libraryAllGenres => 'すべてのジャンル';
+
+  @override
+  String get libraryGenre => 'ジャンル';
+
+  @override
+  String get libraryYear => '公開年';
+
+  @override
+  String get libraryAllYears => 'すべての年';
+
+  @override
+  String get libraryYearClassic => '1999年以前';
+
+  @override
+  String get librarySortRecentMenu => '追加日時順';
+
+  @override
+  String get librarySortRatingMenu => '評価の高い順';
+
+  @override
+  String get librarySortYearMenu => '公開年順';
+
+  @override
+  String get librarySortTitleMenu => 'タイトル順';
+
+  @override
+  String get librarySortRecent => '最近追加';
+
+  @override
+  String get librarySortRating => '評価';
+
+  @override
+  String get librarySortTitle => 'タイトル';
+
+  @override
+  String get librarySortAscTooltip => '昇順（タップで降順に切替）';
+
+  @override
+  String get librarySortDescTooltip => '降順（タップで昇順に切替）';
+
+  @override
+  String get librarySwitchToListTooltip => 'リスト表示に切替';
+
+  @override
+  String get librarySwitchToGridTooltip => 'グリッド表示に切替';
+
+  @override
+  String get libraryViewList => 'リスト';
+
+  @override
+  String get libraryViewGrid => 'グリッド';
+
+  @override
+  String get libraryDensityCompact => 'コンパクト';
+
+  @override
+  String get libraryDensityStandard => '標準';
+
+  @override
+  String get libraryDensityLarge => '大サイズ';
+
+  @override
+  String get libraryNoFilteredTitle => '現在のフィルターに一致する作品がありません';
+
+  @override
+  String get libraryNoFilteredBody => 'ジャンル・公開年・解像度・HDR・視聴状態のフィルターを解除してみてください。';
+
+  @override
+  String get libraryClearFilters => 'フィルターをクリア';
+
+  @override
+  String get libraryLoadMore => 'さらに読み込む';
+
+  @override
+  String get mediaActionAddToFavorites => 'お気に入りに追加';
+
+  @override
+  String get mediaActionRemoveFromFavorites => 'お気に入りから削除';
+
+  @override
+  String get mediaActionFavorite => 'お気に入り';
+
+  @override
+  String get mediaActionFavorited => 'お気に入り済み';
+
+  @override
+  String get mediaActionUnfavorite => 'お気に入り解除';
+
+  @override
+  String get mediaActionMarkWatched => '視聴済みにする';
+
+  @override
+  String get mediaActionMarkUnwatched => '未視聴にする';
+
+  @override
+  String get mediaActionFixMatch => 'マッチを修正';
+
+  @override
+  String get mediaActionEditMetadata => 'メタデータを編集';
+
+  @override
+  String get mediaActionMediaInfo => 'メディア情報';
+
+  @override
+  String get mediaActionRefreshMetadata => 'メタデータを更新';
+
+  @override
+  String get mediaActionWriteNfo => 'NFO を書き出す';
+
+  @override
+  String get mediaActionStartOver => '最初から再生';
+
+  @override
+  String get mediaActionMore => 'その他の操作';
+
+  @override
+  String get mediaActionDownloadSeason => 'シーズン全体をダウンロード';
+
+  @override
+  String get mediaSnackAddedFavorites => 'お気に入りに追加しました';
+
+  @override
+  String get mediaSnackRemovedFavorites => 'お気に入りから削除しました';
+
+  @override
+  String get mediaSnackMarkedWatched => '視聴済みにしました';
+
+  @override
+  String get mediaSnackMarkedUnwatched => '未視聴にしました';
+
+  @override
+  String mediaSnackMatched(String title, String provider, String id) {
+    return 'マッチを適用しました：$title ($provider $id)';
+  }
+
+  @override
+  String get mediaSnackMetadataSaved => 'メタデータの変更を保存しました';
+
+  @override
+  String mediaDetailEpisodesCount(int count) {
+    return '全 $count 話';
+  }
+
+  @override
+  String mediaDetailVersionChip(String label) {
+    return 'バージョン: $label';
+  }
+
+  @override
+  String mediaDetailAudioChip(String label) {
+    return '音声: $label';
+  }
+
+  @override
+  String mediaDetailSubChip(String label) {
+    return '字幕: $label';
+  }
+
+  @override
+  String get mediaRuntimeLessThanMin => '1分未満';
+
+  @override
+  String mediaRuntimeHoursMins(int hours, int mins) {
+    return '$hours時間$mins分';
+  }
+
+  @override
+  String mediaRuntimeHours(int hours) {
+    return '$hours時間';
+  }
+
+  @override
+  String mediaRuntimeMins(int mins) {
+    return '$mins分';
+  }
+
+  @override
+  String get mediaDetailSelectVersion => '再生バージョンを選択';
+
+  @override
+  String get mediaDetailOfflinePreviewUnavailable =>
+      'オフラインプレビューでは再生ソースを利用できません';
+
+  @override
+  String mediaDetailResolveFailed(String error) {
+    return '再生ソースの解決に失敗しました：$error';
+  }
+
+  @override
+  String mediaDetailMarkedSeasonWatched(int count) {
+    return 'このシーズンの $count 話を視聴済みにしました';
+  }
+
+  @override
+  String mediaDetailMarkedSeasonUnwatched(int count) {
+    return 'このシーズンの $count 話を未視聴にしました';
+  }
+
+  @override
+  String mediaDetailNfoExists(String path) {
+    return 'NFO は既に存在するためスキップしました：$path';
+  }
+
+  @override
+  String get mediaDetailNfoOverwrite => '上書き';
+
+  @override
+  String mediaDetailNfoWritten(String path) {
+    return 'NFO を書き出しました：$path';
+  }
+
+  @override
+  String mediaDetailNfoFailed(String error) {
+    return 'NFO の書き出しに失敗しました：$error';
+  }
+
+  @override
+  String get mediaDetailSpecials => 'スペシャル';
+
+  @override
+  String mediaDetailSeasonNumber(int season) {
+    return 'シーズン $season';
+  }
+
+  @override
+  String mediaDetailSeasonMeteredBlocked(int queued) {
+    return '従量制ネットワークのため Wi-Fi 限定ダウンロードで一時停止しました（$queued 話をキューに追加済み）';
+  }
+
+  @override
+  String mediaDetailSeasonDownloadFailed(String error) {
+    return 'シーズンダウンロードに失敗しました：$error';
+  }
+
+  @override
+  String mediaDetailSeasonDownloadQueued(int queued, String seasonTag) {
+    return '$seasonTag の $queued 話をオフラインダウンロードキューに追加しました';
+  }
+
+  @override
+  String get mediaDetailNoUnwatchedPreload => '事前キャッシュする未視聴エピソードはありません';
+
+  @override
+  String mediaDetailPreloadQueued(int queued) {
+    return '未視聴エピソード $queued 話をダウンロードキューに追加しました';
+  }
+
+  @override
+  String get mediaDetailMeteredBlocked =>
+      '従量制ネットワークのため Wi-Fi 限定ダウンロードによりブロックされました';
+
+  @override
+  String mediaDetailPreloadFailed(String error) {
+    return 'エピソードの事前キャッシュに失敗しました：$error';
+  }
+
+  @override
+  String get mediaDetailOverview => 'あらすじ';
+
+  @override
+  String get mediaDetailShowLess => '閉じる';
+
+  @override
+  String get mediaDetailShowMore => 'もっと見る';
+
+  @override
+  String get mediaDetailEpisodesHeading => 'エピソード';
+
+  @override
+  String get mediaDetailPreloadNext3 => '次の未視聴3話を事前キャッシュ';
+
+  @override
+  String get mediaDetailMarkSeasonWatched => 'シーズンを視聴済みにする';
+
+  @override
+  String get mediaDetailMarkSeasonUnwatched => 'シーズンを未視聴にする';
+
+  @override
+  String get mediaDetailNoEpisodes => 'エピソードファイルはまだ見つかっていません';
+
+  @override
+  String get mediaDetailMoreLikeThis => 'おすすめの関連作品';
+
+  @override
+  String get mediaDetailStreamsHeading => 'メディアストリームと字幕';
+
+  @override
+  String get mediaDetailVideoStreams => '映像';
+
+  @override
+  String get mediaDetailAudioStreams => '音声';
+
+  @override
+  String mediaDetailContainerSize(String container, String size) {
+    return 'コンテナ：$container · $size';
+  }
+
+  @override
+  String get editMetaTitleEmptyError => 'タイトルは空にできません';
+
+  @override
+  String get editMetaInvalidYearError => '有効な公開年を入力してください（1888〜2100）';
+
+  @override
+  String get editMetaInvalidRatingError => '評価は 0.0〜10.0 の範囲で入力してください';
+
+  @override
+  String get editMetaInvalidTmdbError => 'TMDB ID は正の整数で入力してください';
+
+  @override
+  String get editMetaInvalidImdbError => 'IMDb ID の形式が正しくありません（例：tt1375666）';
+
+  @override
+  String get editMetaInvalidBangumiError => 'Bangumi ID は正の整数で入力してください';
+
+  @override
+  String get editMetaWillBeCleared => '保存時にクリアされます';
+
+  @override
+  String get editMetaOriginalTitle => '原題';
+
+  @override
+  String get editMetaRatingLabel => '評価 (0.0〜10.0)';
+
+  @override
+  String get editMetaExternalIds => '外部データベース ID';
+
+  @override
+  String get editMetaExternalIdsHint =>
+      '空欄にすると現在の ID を維持します。解除するには「クリア」を切り替えてください。';
+
+  @override
+  String get editMetaSaveChanges => '変更を保存';
+
+  @override
+  String get fixMatchInvalidYearError => '有効な4桁の年を入力してください（例：2024）';
+
+  @override
+  String get fixMatchInvalidIdError =>
+      'ID の形式が正しくありません：TMDB / Bangumi の数値 ID または IMDb の tt 番号を入力してください';
+
+  @override
+  String get fixMatchDialogTitle => 'マッチを修正';
+
+  @override
+  String get fixMatchSearchTitleTab => 'タイトル検索';
+
+  @override
+  String get fixMatchDirectIdTab => 'ID 直接指定';
+
+  @override
+  String get fixMatchTitleField => '映画・シリーズ名';
+
+  @override
+  String get fixMatchNoCandidates =>
+      '候補が見つかりません。「ID 直接指定」に切り替えて TMDB / Bangumi / IMDb ID を入力できます。';
+
+  @override
+  String get fixMatchSearchPrompt => 'タイトルと公開年を入力して検索するか、「ID 直接指定」で直接紐づけてください。';
+
+  @override
+  String get fixMatchBindMatch => 'マッチを適用';
+
+  @override
+  String get fixMatchMetadataSource => 'メタデータソース';
+
+  @override
+  String get fixMatchPasteIdLabel => 'TMDB / Bangumi / IMDb ID を入力または貼り付け';
+
+  @override
+  String get fixMatchIdHelperText =>
+      '数値 ID、tt1375666、または TMDB / Bangumi / IMDb の詳細ページ URL をそのまま貼り付けできます。';
+
+  @override
+  String get fixMatchBindAndRefresh => '紐づけてメタデータを更新';
+
+  @override
+  String get mediaInfoPathCopied => 'ファイルパスをコピーしました';
+
+  @override
+  String get mediaInfoTitle => 'メディア技術仕様';
+
+  @override
+  String mediaInfoVideoCount(int count) {
+    return '映像トラック ($count)';
+  }
+
+  @override
+  String mediaInfoAudioCount(int count) {
+    return '音声トラック ($count)';
+  }
+
+  @override
+  String mediaInfoVersionsCount(int count) {
+    return 'ファイルとバージョン ($count)';
+  }
+
+  @override
+  String get mediaInfoFileSpec => 'ファイル仕様';
+
+  @override
+  String get mediaInfoActiveBadge => '使用中';
+
+  @override
+  String get mediaInfoCopied => 'コピー済み';
+
+  @override
+  String get mediaInfoCopyPath => 'パスをコピー';
+
+  @override
+  String mediaInfoSubtitlesCount(int count) {
+    return '字幕トラック ($count)';
+  }
+
+  @override
+  String get mediaInfoNoSubtitles => '内蔵・外部字幕は検出されませんでした';
+
+  @override
+  String get mediaInfoExternalBadge => '外部';
+
+  @override
+  String get mediaInfoEmbeddedBadge => '内蔵';
+
+  @override
+  String get downloadsNoWatchedToClean => '削除できる視聴済みキャッシュはありません';
+
+  @override
+  String downloadsCleanedCount(int count) {
+    return '視聴済みキャッシュを $count 件削除しました';
+  }
+
+  @override
+  String get downloadsMeteredResumeBlocked =>
+      '従量制ネットワークのため「Wi-Fi のみでダウンロード」によりブロックされました。Wi-Fi に接続するか設定をオフにして再開してください。';
+
+  @override
+  String get downloadsMeteredPausedNotice =>
+      '従量制ネットワークのため「Wi-Fi のみでダウンロード」により一時停止中です。Wi-Fi に接続するか設定をオフにして再開してください。';
+
+  @override
+  String get downloadsWifiOnlyToggle => 'Wi-Fi 接続時のみダウンロード';
+
+  @override
+  String get downloadsCleanWatchedBtn => '視聴済みをクリーンアップ';
+
+  @override
+  String get downloadsAutoCleanWatchedToggle => '視聴後にダウンロードを自動削除';
+
+  @override
+  String get downloadsAutoDownloadLabel => '次の未視聴エピソードを自動キャッシュ';
+
+  @override
+  String downloadsAutoDownloadNextCount(int count) {
+    return '次の $count 話';
+  }
+
+  @override
+  String get downloadsFilterActive => 'ダウンロード中';
+
+  @override
+  String get downloadsFilterCompleted => '完了';
+
+  @override
+  String get searchCollectionsSection => 'コレクション';
+
+  @override
+  String searchPersonCreditsCount(int count) {
+    return '$count 作品';
+  }
+
+  @override
+  String get searchRecentTitle => '最近の検索';
+
+  @override
+  String searchAllCount(int count) {
+    return 'すべて ($count)';
+  }
+
+  @override
+  String get subtitleColorWhite => 'ホワイト';
+
+  @override
+  String get subtitleColorWarmYellow => 'ウォームイエロー';
+
+  @override
+  String get subtitleColorCyan => 'シアン';
+
+  @override
+  String get subtitleColorAmber => 'アンバー';
+
+  @override
+  String get subtitleAssOverrideNo => '上書きなし';
+
+  @override
+  String get subtitleAssOverrideScale => 'サイズのみ拡大縮小';
+
+  @override
+  String get subtitleAssOverrideForce => '強制上書き';
+
+  @override
+  String get subtitleFontFamilyLabel => 'フォント (sub-font)';
+
+  @override
+  String get subtitleFontDefault => 'システム既定';
+
+  @override
+  String get subtitleShadowOffset => '影のオフセット';
+
+  @override
+  String get subtitleAssOverrideLabel => 'ASS スタイル上書き (sub-ass-override)';
+
+  @override
+  String get playerSettingsTitle => '映像・4K HDR・デコーダー設定';
+
+  @override
+  String get playerSettingsAndroidRendererReopen =>
+      'Android 映像レンダラー（動画再オープンで反映）';
+
+  @override
+  String get playerSettingsAspectFit => '画面フィット';
+
+  @override
+  String playerSettingsResetZoom(int pct) {
+    return 'ズームをリセット ($pct%)';
+  }
+
+  @override
+  String get playerSettingsAspectRatio => 'アスペクト比';
+
+  @override
+  String get playerSettingsPrevFrame => '前のフレーム (,)';
+
+  @override
+  String get playerSettingsNextFrame => '次のフレーム (.)';
+
+  @override
+  String get playerSettingsShadersLabel => 'Anime4K / GLSL シェーダー';
+
+  @override
+  String get playerSettingsCustomGlsl => 'カスタム .glsl';
+
+  @override
+  String get playerSettingsShaderBypass4k => '4K は自動バイパス（1080p 以下のみ適用）';
+
+  @override
+  String get playerSettingsPictureEq => '映像カラー調整 (Picture EQ)';
+
+  @override
+  String get playerSettingsBrightness => '明るさ';
+
+  @override
+  String get playerSettingsContrast => 'コントラスト';
+
+  @override
+  String get playerSettingsSaturation => '彩度';
+
+  @override
+  String get playerSettingsGamma => 'ガンマ';
+
+  @override
+  String get playerSettingsHue => '色相';
+
+  @override
+  String get playerSettingsAudioSync => '音声同期オフセット';
+
+  @override
+  String get playerSettingsSubtitleSync => '字幕タイミング調整';
+
+  @override
+  String get playerSettingsCustomizeSubtitle =>
+      '字幕の外観をカスタマイズ（サイズ・縁取り・背景・プレビュー）';
+
+  @override
+  String get playerVideoFitContain => '画面に合わせる';
+
+  @override
+  String get playerVideoFitCover => '拡大して埋める';
+
+  @override
+  String get playerVideoFitFill => '引き伸ばし';
+
+  @override
+  String get playerAspectFill => '引き伸ばし';
+
+  @override
+  String get playerOsdDiscMenu => 'ディスクメニュー (Ctrl+M)';
+
+  @override
+  String get playerOsdChapters => 'チャプター';
+
+  @override
+  String get playerOsdDanmakuShortcut => '弾幕 (D)';
+
+  @override
+  String get playerOsdDanmaku => '弾幕設定';
+
+  @override
+  String get playerOsdScreenshotShortcut => 'スクリーンショット (F12)';
+
+  @override
+  String get playerOsdScreenshot => 'スクリーンショット';
+
+  @override
+  String get playerOsdProControlsFull => 'プロ機能（A-Bリピート / 回転 / ゲイン）';
+
+  @override
+  String get playerOsdProControls => 'プロ機能';
+
+  @override
+  String get playerOsdMiniWindow => '最前面ミニウィンドウ';
+
+  @override
+  String get playerOsdPip => 'ピクチャ・イン・ピクチャ (PiP)';
+
+  @override
+  String get playerOsdVideoShaders => '4K HDR・Anime4K・デコーダー設定';
+
+  @override
+  String get playerOsdVideoDecoder => '画質とデコーダー';
+
+  @override
+  String get playerOsdStatsHudShortcut => 'メディア統計 HUD (I / Tab)';
+
+  @override
+  String get playerOsdStatsHud => 'メディア統計 HUD';
+
+  @override
+  String get playerOsdLockScreenShortcut => '画面ロック (L)';
+
+  @override
+  String get playerOsdLockScreen => '画面ロック';
+
+  @override
+  String get playerOsdMore => 'その他';
+
+  @override
+  String get playerOsdSkipOp => '+85秒 OPスキップ';
+
+  @override
+  String get playerOsdFitToScreen => '画面に合わせる';
+
+  @override
+  String get playerOsdCropToFill => '拡大して埋める';
+
+  @override
+  String get playerOsdFullscreenShortcut => 'フルスクリーン (F)';
+
+  @override
+  String get playerOsdExitFullscreenShortcut => 'フルスクリーン終了 (F)';
+
+  @override
+  String get playerTrackDefault => 'デフォルト';
+
+  @override
+  String get playerTrackForced => '強制字幕';
+
+  @override
+  String get playerLangAutoLocale => '自動（アプリの言語）';
+
+  @override
+  String get playerLangOriginal => 'オリジナル音声';
+
+  @override
+  String get playerSubtitlesOff => '字幕オフ';
+
+  @override
+  String playerRemoteJump(String text) {
+    return '$text へジャンプ';
+  }
+
+  @override
+  String get playerOnlineSubtitleLoaded => 'オンライン字幕を読み込みました';
+
+  @override
+  String get playerDiscFallbackTitle => 'ディスクメニューを起動できなかったため本編を再生します';
+
+  @override
+  String get playerDiscFallbackSubtitle =>
+      '設定で Blu-ray ランタイムを確認するか、右上のディスクアイコンからタイトル・チャプターを選択できます';
+
+  @override
+  String playerPlaybackError(String error) {
+    return '再生エラー：$error';
+  }
+
+  @override
+  String get playerErrorExit => '終了';
+
+  @override
+  String get engineLibassAndroidHint => 'Android：/system/fonts＋内蔵フォント';
+
+  @override
+  String get enginePreferredAudioLang => '優先する音声言語';
+
+  @override
+  String get enginePreferredSubLang => '優先する字幕言語';
+
+  @override
+  String get engineAutoForcedSubTitle => '強制字幕を自動選択';
+
+  @override
+  String get engineAutoForcedSubSubtitle => '音声が優先言語と一致する場合に強制・看板字幕を有効化';
+
+  @override
+  String get enginePreferSdhTitle => 'SDH / クローズドキャプションを優先';
+
+  @override
+  String get enginePreferSdhSubtitle => '利用可能な場合に聴覚障害者向け (SDH/CC) 字幕を優先します';
+
+  @override
+  String get engineRememberSpeedTitle => '再生速度を記憶';
+
+  @override
+  String get engineRememberSpeedSubtitle => '動画やエピソード間で前回の再生速度を自動的に引き継ぎます';
+
+  @override
+  String get scrobblerTraktClientSecret => 'Trakt Client Secret';
+
+  @override
+  String get scrobblerSimklClientId => 'Simkl Client ID';
+
+  @override
+  String get scrobblerSimklAccessToken => 'Simkl アクセストークン';
+
+  @override
+  String get scrobblerTraktSyncHistoryBtn => 'Trakt 視聴履歴を同期';
+
+  @override
+  String scrobblerTraktSyncSummary(int pulled, int matched, int updated) {
+    return 'Trakt 同期完了：取得 $pulled 件、一致 $matched 件、更新 $updated 件';
+  }
+
+  @override
+  String get syncAutoSyncTitle => '起動・復帰・再生停止時に自動同期';
+
+  @override
+  String get syncAutoSyncSubtitle => '同期が有効なときにバックグラウンド実行（30秒クールダウン）';
+
+  @override
+  String get syncAutoSyncRunning => 'バックグラウンドで自動同期中…';
+
+  @override
+  String syncAutoSyncError(String error) {
+    return '自動同期エラー：$error';
+  }
+
+  @override
+  String syncAutoSyncLast(String time) {
+    return '前回の自動同期：$time';
+  }
+
+  @override
+  String get sourcesSpeedTest => '速度テスト';
+
+  @override
+  String get sourcesScanModeLabel => 'スキャンモード';
+
+  @override
+  String get sourcesChangeScanModeTooltip => 'スキャンモードを変更';
+
+  @override
+  String get sourcesScanModeAll => '全件スキャン';
+
+  @override
+  String get sourcesScanModeSelected => '選択フォルダのみ';
+
+  @override
+  String get sourcesScanModeBrowseOnly => '参照のみ';
+
+  @override
+  String get sourcesScanModeBrowseOnlyLong => '参照のみ／オンデマンド';
+
+  @override
+  String sourcesScanModeChanged(String name, String mode) {
+    return '「$name」のスキャンモードを変更しました：$mode';
+  }
+
+  @override
+  String speedTestDialogTitle(String name) {
+    return '速度テスト · $name';
+  }
+
+  @override
+  String get speedTestBenchmarking => 'シーケンシャル読み込み速度を計測中…';
+
+  @override
+  String get speedTestReadinessRemux4k => '4K HDR Remux 対応 (>= 100 Mbps)';
+
+  @override
+  String get speedTestReadinessStream4k => '4K ストリーム対応 (>= 35 Mbps)';
+
+  @override
+  String get speedTestReadinessHd1080p => '1080p HD 対応 (>= 12 Mbps)';
+
+  @override
+  String get speedTestReadinessLow => '低帯域 (< 12 Mbps)';
+
+  @override
+  String get speedTestFirstByteLatency => '初回バイト遅延';
+
+  @override
+  String get speedTestSampleSize => 'サンプルサイズ';
+
+  @override
+  String get speedTestElapsedTime => '経過時間';
+
+  @override
+  String get speedTestTestedPath => 'テストパス';
+
+  @override
+  String get speedTestRunAgain => '再計測';
+
+  @override
+  String get serverRemoteUrlLabel => 'リモート / Tailscale URL（任意）';
+
+  @override
+  String serverBackupUrlLabel(int index) {
+    return 'バックアップ URL #$index';
+  }
+
+  @override
+  String get serverRemoveUrlTooltip => 'URL を削除';
+
+  @override
+  String get serverAddUrlBtn => 'ホーム／外出先 URL を追加';
+
+  @override
+  String get connectRoleDesktop => 'デスクトップ';
+
+  @override
+  String get connectRoleTablet => 'タブレット';
+
+  @override
+  String get connectRoleTv => 'テレビ';
+
+  @override
+  String get connectRoleMobile => 'モバイル';
+
+  @override
+  String get connectRemoteTouchpad => 'タッチパッド';
+
+  @override
+  String get connectRemoteDpad => '方向キー';
+
+  @override
+  String get connectRemoteTouchpadHint =>
+      'タップ：再生/一時停止 · スワイプ：シーク/音量 · ダブルタップ：全画面';
+
+  @override
+  String get connectRemoteFullscreen => 'フルスクリーン';
+
+  @override
+  String get connectRemoteVolUpShort => '音量 +';
+
+  @override
+  String get connectRemoteVolDownShort => '音量 -';
+
+  @override
+  String get connectRemoteDpadUp => '上';
+
+  @override
+  String get connectRemoteDpadDown => '下';
+
+  @override
+  String get connectRemoteDpadLeft => '左';
+
+  @override
+  String get connectRemoteDpadRight => '右';
+
+  @override
+  String get connectRemoteMenuInfo => 'メニュー / 情報';
+
+  @override
+  String get connectRemoteNextTrack => 'トラック切替';
+
+  @override
+  String get connectRemoteSubtitle => '字幕';
+
+  @override
+  String get connectRemoteCycle => '切替';
+
+  @override
+  String get connectRemoteToggle => '切替';
+
+  @override
+  String get connectRemoteKeyboard => 'キーボード';
+
+  @override
+  String get connectRemoteJumpText => 'ジャンプ / 文字';
+
+  @override
+  String get connectRemoteSwitchDevice => 'デバイスを切替';
+
+  @override
+  String get connectRemotePrevEpisode => '前のエピソード';
+
+  @override
+  String get connectRemoteNextEpisode => '次のエピソード';
+
+  @override
+  String get connectRemotePrevious => '前へ';
+
+  @override
+  String get connectRemoteNext => '次へ';
+
+  @override
+  String get connectRemoteRewind10 => '10秒戻す';
+
+  @override
+  String get connectRemoteForward30 => '30秒送る';
+
+  @override
+  String get connectRemoteMute => 'ミュート';
+
+  @override
+  String get connectRemoteVolDown => '音量を下げる';
+
+  @override
+  String get connectRemoteVolUp => '音量を上げる';
+
+  @override
+  String get connectRemoteKeyboardTitle => 'リモートキーボード＆ジャンプ';
+
+  @override
+  String get connectRemoteKeyboardLabel => 'タイムスタンプ（例：12:30）または文字';
+
+  @override
+  String get connectRemoteKeyboardHint => '12:30、1:05:00、または検索テキスト';
+
+  @override
+  String get connectRemoteSend => '送信';
+
+  @override
+  String get connectRemoteAudioTrack => '音声トラック';
+
+  @override
+  String connectRemoteVolumeHint(int pct) {
+    return '音量 $pct%';
+  }
+
+  @override
+  String connectRemoteSpeedHint(String speed) {
+    return '再生速度 $speed';
+  }
+
+  @override
+  String connectRemoteSeekHint(String time) {
+    return 'シーク $time';
+  }
+
+  @override
+  String connectRemoteSentHint(String text) {
+    return '送信済み：$text';
+  }
+
+  @override
+  String get connectRemotePhoneRemote => 'スマホリモコン';
+
+  @override
+  String get connectRemoteFullScreenPad => 'フルスクリーンパッド';
+
+  @override
+  String connectRemoteOnScreen(String title) {
+    return '再生中 · $title';
+  }
+
+  @override
+  String get connectRemotePanelSubtitle => 'タッチパッド · 方向キー · シネマ操作';
+
+  @override
+  String get connectRemoteQuickPlayPause => 'クイック再生 / 一時停止';
+
+  @override
+  String connectRemoteInputReceived(String text) {
+    return 'リモート入力：$text';
+  }
 }

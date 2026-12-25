@@ -139,7 +139,6 @@ class _RemoteControlDialogState extends ConsumerState<RemoteControlDialog> {
     final isPlaying = remote?.isPlaying ?? false;
     final role = inferConnectDeviceRole(widget.device);
 
-    final isZh = Localizations.localeOf(context).languageCode.startsWith('zh');
     final dialogWidth =
         (MediaQuery.sizeOf(context).width - 64).clamp(240.0, 400.0);
 
@@ -219,7 +218,7 @@ class _RemoteControlDialogState extends ConsumerState<RemoteControlDialog> {
                             key: const Key('connect_remote_retry_btn'),
                             onPressed: _pinging ? null : _ping,
                             icon: const Icon(Icons.refresh_rounded, size: 16),
-                            label: Text(isZh ? '重试连接' : 'Retry'),
+                            label: Text(l10n.updaterRetry),
                           ),
                         ],
                       ),
@@ -293,14 +292,14 @@ class _RemoteControlDialogState extends ConsumerState<RemoteControlDialog> {
                     mainAxisAlignment: MainAxisAlignment.center,
                     children: [
                       IconButton(
-                        tooltip: 'Previous',
+                        tooltip: l10n.connectRemotePrevious,
                         onPressed: _busy
                             ? null
                             : () => _control('previous'),
                         icon: const Icon(Icons.skip_previous_rounded),
                       ),
                       IconButton(
-                        tooltip: 'Rewind 10s',
+                        tooltip: l10n.connectRemoteRewind10,
                         onPressed: _busy
                             ? null
                             : () => _control(
@@ -323,7 +322,7 @@ class _RemoteControlDialogState extends ConsumerState<RemoteControlDialog> {
                         ),
                       ),
                       IconButton(
-                        tooltip: 'Forward 30s',
+                        tooltip: l10n.connectRemoteForward30,
                         onPressed: _busy
                             ? null
                             : () => _control(
@@ -333,7 +332,7 @@ class _RemoteControlDialogState extends ConsumerState<RemoteControlDialog> {
                         icon: const Icon(Icons.forward_30_rounded),
                       ),
                       IconButton(
-                        tooltip: 'Next',
+                        tooltip: l10n.connectRemoteNext,
                         onPressed: _busy ? null : () => _control('next'),
                         icon: const Icon(Icons.skip_next_rounded),
                       ),
@@ -343,7 +342,7 @@ class _RemoteControlDialogState extends ConsumerState<RemoteControlDialog> {
                   Row(
                     children: [
                       IconButton(
-                        tooltip: 'Mute',
+                        tooltip: l10n.connectRemoteMute,
                         visualDensity: VisualDensity.compact,
                         onPressed: _busy ? null : () => _control('toggle_mute'),
                         icon: Icon(
@@ -389,21 +388,21 @@ class _RemoteControlDialogState extends ConsumerState<RemoteControlDialog> {
                       ),
                       ActionChip(
                         avatar: const Icon(Icons.audiotrack_rounded, size: 15),
-                        label: const Text('Audio'),
+                        label: Text(l10n.playerAudio),
                         onPressed: _busy
                             ? null
                             : () => _control('cycle_audio'),
                       ),
                       ActionChip(
                         avatar: const Icon(Icons.subtitles_rounded, size: 15),
-                        label: const Text('Subtitle'),
+                        label: Text(l10n.connectRemoteSubtitle),
                         onPressed: _busy
                             ? null
                             : () => _control('cycle_subtitle'),
                       ),
                       ActionChip(
                         avatar: const Icon(Icons.fullscreen_rounded, size: 15),
-                        label: const Text('Fullscreen'),
+                        label: Text(l10n.connectRemoteFullscreen),
                         onPressed: _busy
                             ? null
                             : () => _control('toggle_fullscreen'),
@@ -437,7 +436,7 @@ class _RemoteControlDialogState extends ConsumerState<RemoteControlDialog> {
             );
           },
           icon: const Icon(Icons.touch_app_rounded, size: 17),
-          label: const Text('Full-Screen Pad'),
+          label: Text(l10n.connectRemoteFullScreenPad),
         ),
         FilledButton(
           onPressed: () => Navigator.of(context).pop(),
@@ -488,6 +487,7 @@ class _ConnectRemoteEmbeddedPanelState
 
   @override
   Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context);
     final colors = context.firaColors;
     final remote = ref.watch(
       connectRuntimeProvider.select(
@@ -552,8 +552,8 @@ class _ConnectRemoteEmbeddedPanelState
                     const SizedBox(height: 2),
                     Text(
                       remote?.media?.title != null
-                          ? 'On Screen · ${remote!.media!.title}'
-                          : 'Touchpad · D-Pad · Cinema Controls',
+                          ? l10n.connectRemoteOnScreen(remote!.media!.title)
+                          : l10n.connectRemotePanelSubtitle,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: Theme.of(context).textTheme.bodySmall?.copyWith(
@@ -570,7 +570,7 @@ class _ConnectRemoteEmbeddedPanelState
                   device: widget.device,
                 ),
                 icon: const Icon(Icons.settings_remote_rounded, size: 17),
-                label: const Text('Phone Remote'),
+                label: Text(l10n.connectRemotePhoneRemote),
               ),
             ],
           ),
@@ -580,7 +580,7 @@ class _ConnectRemoteEmbeddedPanelState
             children: [
               IconButton(
                 key: const Key('connect_embedded_rewind_btn'),
-                tooltip: 'Rewind 10s',
+                tooltip: l10n.connectRemoteRewind10,
                 onPressed: _busy
                     ? null
                     : () => unawaited(
@@ -590,7 +590,7 @@ class _ConnectRemoteEmbeddedPanelState
               ),
               IconButton(
                 key: const Key('connect_embedded_play_pause_btn'),
-                tooltip: 'Quick Play / Pause',
+                tooltip: l10n.connectRemoteQuickPlayPause,
                 onPressed: _busy ? null : () => unawaited(_send('toggle')),
                 icon: Icon(
                   isPlaying
@@ -602,7 +602,7 @@ class _ConnectRemoteEmbeddedPanelState
               ),
               IconButton(
                 key: const Key('connect_embedded_forward_btn'),
-                tooltip: 'Forward 30s',
+                tooltip: l10n.connectRemoteForward30,
                 onPressed: _busy
                     ? null
                     : () => unawaited(
@@ -612,7 +612,7 @@ class _ConnectRemoteEmbeddedPanelState
               ),
               IconButton(
                 key: const Key('connect_embedded_mute_btn'),
-                tooltip: 'Mute',
+                tooltip: l10n.connectRemoteMute,
                 onPressed: _busy
                     ? null
                     : () => unawaited(_send('toggle_mute')),
@@ -620,7 +620,7 @@ class _ConnectRemoteEmbeddedPanelState
               ),
               IconButton(
                 key: const Key('connect_embedded_fullscreen_btn'),
-                tooltip: 'Fullscreen',
+                tooltip: l10n.connectRemoteFullscreen,
                 onPressed: _busy
                     ? null
                     : () => unawaited(_send('toggle_fullscreen')),

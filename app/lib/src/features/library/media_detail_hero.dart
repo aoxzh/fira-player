@@ -92,7 +92,6 @@ class MediaDetailHeroBanner extends StatelessWidget {
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
     final colors = context.firaColors;
-    final zh = Localizations.localeOf(context).languageCode.startsWith('zh');
     final scaffoldBg = Theme.of(context).scaffoldBackgroundColor;
     final summary = detail.summary;
     final wide = context.widthClass >= WindowWidthClass.medium;
@@ -104,9 +103,9 @@ class MediaDetailHeroBanner extends StatelessWidget {
     final backdropKey =
         summary.backdropPath ?? summary.posterPath ?? summary.title;
 
-    final headerMeta = _buildHeaderMeta(context, detail, isSeries, zh);
+    final headerMeta = _buildHeaderMeta(context, l10n, detail, isSeries);
     final techBadges = _buildTechBadges(detail);
-    final actionBar = _buildActionBar(l10n, colors, zh);
+    final actionBar = _buildActionBar(l10n, colors);
 
     return Stack(
       children: [
@@ -168,9 +167,9 @@ class MediaDetailHeroBanner extends StatelessWidget {
                     isFavorite
                         ? Icons.favorite_rounded
                         : Icons.favorite_border_rounded,
-                    zh
-                        ? (isFavorite ? '取消收藏' : '收藏')
-                        : (isFavorite ? 'Unfavorite' : 'Favorite'),
+                    isFavorite
+                        ? l10n.mediaActionUnfavorite
+                        : l10n.mediaActionFavorite,
                     onToggleFavorite,
                     color: isFavorite ? colors.danger : Colors.white,
                   ),
@@ -293,9 +292,9 @@ class MediaDetailHeroBanner extends StatelessWidget {
 
   Widget _buildHeaderMeta(
     BuildContext context,
+    AppLocalizations l10n,
     FiraMediaDetail detail,
     bool isSeries,
-    bool zh,
   ) {
     final summary = detail.summary;
     final textTheme = Theme.of(context).textTheme;
@@ -350,9 +349,9 @@ class MediaDetailHeroBanner extends StatelessWidget {
                 ],
               ),
             if (summary.year != null) Text('${summary.year}', style: metaStyle),
-            if (summary.durationMs > 0) Text(formatMediaRuntime(summary.durationMs, zh: zh), style: metaStyle),
+            if (summary.durationMs > 0) Text(formatMediaRuntime(summary.durationMs, l10n: l10n), style: metaStyle),
             if (isSeries && detail.episodes.isNotEmpty)
-              Text(zh ? '共 ${detail.episodes.length} 集' : '${detail.episodes.length} Episodes', style: metaStyle),
+              Text(l10n.mediaDetailEpisodesCount(detail.episodes.length), style: metaStyle),
           ],
         ),
       ],
@@ -413,7 +412,6 @@ class MediaDetailHeroBanner extends StatelessWidget {
   Widget _buildActionBar(
     AppLocalizations l10n,
     FiraColors colors,
-    bool zh,
   ) {
     final summary = detail.summary;
     final effectiveWatched = primaryPlayItem.id == summary.id
@@ -503,7 +501,7 @@ class MediaDetailHeroBanner extends StatelessWidget {
           const Key('detail_menu_download_season'),
           'download_season',
           Icons.downloading_rounded,
-          zh ? '下载整季' : 'Download Entire Season',
+          l10n.mediaActionDownloadSeason,
           enabled: !downloadingSeason,
         ),
       if (primaryPlayItem.id > 0)
@@ -525,35 +523,35 @@ class MediaDetailHeroBanner extends StatelessWidget {
           const Key('detail_menu_enrich'),
           'enrich',
           Icons.auto_awesome_rounded,
-          zh ? '重新刮削' : 'Refresh Metadata',
+          l10n.mediaActionRefreshMetadata,
         ),
       if (onFixMatch != null)
         menuItem(
           const Key('detail_fix_match_btn'),
           'fix_match',
           Icons.auto_fix_high_rounded,
-          zh ? '手动匹配' : 'Fix Match',
+          l10n.mediaActionFixMatch,
         ),
       if (summary.id > 0 && onEditMetadata != null)
         menuItem(
           const Key('detail_edit_metadata_btn'),
           'edit_metadata',
           Icons.edit_note_rounded,
-          zh ? '编辑元数据' : 'Edit Metadata',
+          l10n.mediaActionEditMetadata,
         ),
       if (onShowMediaInfo != null)
         menuItem(
           const Key('detail_media_info_btn'),
           'media_info',
           Icons.info_outline_rounded,
-          zh ? '媒体规格' : 'Media Info',
+          l10n.mediaActionMediaInfo,
         ),
       if (summary.id > 0 && onWriteNfo != null)
         menuItem(
           const Key('detail_write_nfo_btn'),
           'write_nfo',
           Icons.description_outlined,
-          zh ? '写回 NFO' : 'Write NFO',
+          l10n.mediaActionWriteNfo,
           enabled: !writingNfo,
         ),
     ];
@@ -600,7 +598,7 @@ class MediaDetailHeroBanner extends StatelessWidget {
               secondaryBtn(
                 Icons.replay_rounded,
                 FiraPalette.cinemaWhiteButton,
-                zh ? '从头播放' : 'Start Over',
+                l10n.mediaActionStartOver,
                 onStartOver!,
                 buttonKey: const Key('detail_start_over_btn'),
               ),
@@ -609,9 +607,9 @@ class MediaDetailHeroBanner extends StatelessWidget {
                   ? Icons.favorite_rounded
                   : Icons.favorite_border_rounded,
               isFavorite ? colors.danger : FiraPalette.cinemaWhiteButton,
-              zh
-                  ? (isFavorite ? '已收藏' : '收藏')
-                  : (isFavorite ? 'Favorited' : 'Favorite'),
+              isFavorite
+                  ? l10n.mediaActionFavorited
+                  : l10n.mediaActionFavorite,
               onToggleFavorite,
             ),
             secondaryBtn(
@@ -621,9 +619,9 @@ class MediaDetailHeroBanner extends StatelessWidget {
               isWatched
                   ? FiraPalette.darkFlameGold
                   : FiraPalette.cinemaWhiteButton,
-              zh
-                  ? (isWatched ? '已观看' : '标记已看')
-                  : (isWatched ? 'Watched' : 'Mark Watched'),
+              isWatched
+                  ? l10n.personWatchedBadge
+                  : l10n.mediaActionMarkWatched,
               onToggleWatched,
             ),
             if (primaryPlayItem.id > 0)
@@ -636,7 +634,7 @@ class MediaDetailHeroBanner extends StatelessWidget {
             if (moreEntries.isNotEmpty)
               PopupMenuButton<String>(
                 key: const Key('detail_more_actions_btn'),
-                tooltip: zh ? '更多操作' : 'More Actions',
+                tooltip: l10n.mediaActionMore,
                 onSelected: (value) {
                   switch (value) {
                     case 'collection':
@@ -708,7 +706,9 @@ class MediaDetailHeroBanner extends StatelessWidget {
                   key: const Key('preplay_version_chip'),
                   avatar: const Icon(Icons.layers_rounded, size: 15),
                   label: Text(
-                    '${zh ? '版本' : 'Version'}: ${versions[selectedVersionIndex.clamp(0, versions.length - 1)].versionLabel}',
+                    l10n.mediaDetailVersionChip(
+                      versions[selectedVersionIndex.clamp(0, versions.length - 1)].versionLabel,
+                    ),
                   ),
                   onPressed: onPickVersion,
                 ),
@@ -717,7 +717,9 @@ class MediaDetailHeroBanner extends StatelessWidget {
                   key: const Key('preplay_audio_chip'),
                   avatar: const Icon(Icons.audiotrack_rounded, size: 15),
                   label: Text(
-                    '${zh ? '音轨' : 'Audio'}: ${audioTracks[selectedAudioIndex.clamp(0, audioTracks.length - 1)].language?.toUpperCase() ?? audioTracks[selectedAudioIndex.clamp(0, audioTracks.length - 1)].codec.toUpperCase()}',
+                    l10n.mediaDetailAudioChip(
+                      audioTracks[selectedAudioIndex.clamp(0, audioTracks.length - 1)].language?.toUpperCase() ?? audioTracks[selectedAudioIndex.clamp(0, audioTracks.length - 1)].codec.toUpperCase(),
+                    ),
                   ),
                   onPressed: () => onSelectAudioIndex!(
                     (selectedAudioIndex + 1) % audioTracks.length,
@@ -733,9 +735,11 @@ class MediaDetailHeroBanner extends StatelessWidget {
                     size: 15,
                   ),
                   label: Text(
-                    selectedSubtitleIndex < 0
-                        ? '${zh ? '字幕' : 'Sub'}: ${zh ? '关闭' : 'Off'}'
-                        : '${zh ? '字幕' : 'Sub'}: ${subTracks[selectedSubtitleIndex.clamp(0, subTracks.length - 1)].language?.toUpperCase() ?? subTracks[selectedSubtitleIndex.clamp(0, subTracks.length - 1)].codec.toUpperCase()}',
+                    l10n.mediaDetailSubChip(
+                      selectedSubtitleIndex < 0
+                          ? l10n.playerNoSubtitles
+                          : (subTracks[selectedSubtitleIndex.clamp(0, subTracks.length - 1)].language?.toUpperCase() ?? subTracks[selectedSubtitleIndex.clamp(0, subTracks.length - 1)].codec.toUpperCase()),
+                    ),
                   ),
                   onPressed: () {
                     final next = selectedSubtitleIndex < 0
@@ -863,13 +867,21 @@ String formatMediaFileSize(int bytes) {
   return '$bytes B';
 }
 
-String formatMediaRuntime(int durationMs, {required bool zh}) {
+String formatMediaRuntime(
+  int durationMs, {
+  AppLocalizations? l10n,
+  bool zh = false,
+}) {
   final mins = (durationMs / 60000).round();
-  if (mins <= 0) return zh ? '< 1 分钟' : '< 1m';
+  if (mins <= 0) return l10n?.mediaRuntimeLessThanMin ?? (zh ? '< 1 分钟' : '< 1m');
   final h = mins ~/ 60;
   final m = mins % 60;
-  if (h > 0 && m > 0) return zh ? '$h 小时 $m 分钟' : '${h}h ${m}m';
-  return h > 0 ? (zh ? '$h 小时' : '${h}h') : (zh ? '$m 分钟' : '${m}m');
+  if (h > 0 && m > 0) {
+    return l10n?.mediaRuntimeHoursMins(h, m) ?? (zh ? '$h 小时 $m 分钟' : '${h}h ${m}m');
+  }
+  return h > 0
+      ? (l10n?.mediaRuntimeHours(h) ?? (zh ? '$h 小时' : '${h}h'))
+      : (l10n?.mediaRuntimeMins(m) ?? (zh ? '$m 分钟' : '${m}m'));
 }
 
 String formatMediaTimestamp(Duration d) {

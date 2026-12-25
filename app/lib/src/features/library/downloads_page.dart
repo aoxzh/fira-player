@@ -146,7 +146,7 @@ class _DownloadsPageState extends ConsumerState<DownloadsPage> {
   Future<void> _autoCleanWatched() async {
     if (_cleaningWatched) return;
     setState(() => _cleaningWatched = true);
-    final isZh = Localizations.localeOf(context).languageCode.startsWith('zh');
+    final l10n = AppLocalizations.of(context);
     try {
       final cleanedIds = await ref
           .read(firaCoreProvider)
@@ -154,10 +154,8 @@ class _DownloadsPageState extends ConsumerState<DownloadsPage> {
       _refresh();
       if (!mounted) return;
       final msg = cleanedIds.isEmpty
-          ? (isZh ? '没有可清理的已观看离线缓存' : 'No watched downloads to clean')
-          : (isZh
-                ? '已清理 ${cleanedIds.length} 个已观看离线缓存'
-                : 'Cleaned ${cleanedIds.length} watched downloads');
+          ? l10n.downloadsNoWatchedToClean
+          : l10n.downloadsCleanedCount(cleanedIds.length);
       ScaffoldMessenger.maybeOf(context)?.showSnackBar(
         SnackBar(content: Text(msg)),
       );
@@ -195,7 +193,7 @@ class _DownloadsPageState extends ConsumerState<DownloadsPage> {
   }
 
   Future<void> _resumeDownload(FiraOfflineDownload item) async {
-    final isZh = Localizations.localeOf(context).languageCode.startsWith('zh');
+    final l10n = AppLocalizations.of(context);
     try {
       await ref.read(firaCoreProvider).offlineResume(item.itemId);
       _refresh();
@@ -203,9 +201,7 @@ class _DownloadsPageState extends ConsumerState<DownloadsPage> {
       if (!mounted) return;
       final errText = '$e';
       final msg = isWifiOnlyMeteredError(errText)
-          ? (isZh
-                ? '当前为计量/蜂窝网络且已开启「仅 Wi-Fi 下载」，无法继续。请连接 Wi-Fi 或关闭该开关。'
-                : 'Download blocked on metered network while Wi-Fi-only is enabled. Connect to Wi-Fi or turn off Wi-Fi-only to resume.')
+          ? l10n.downloadsMeteredResumeBlocked
           : errText;
       ScaffoldMessenger.maybeOf(context)?.showSnackBar(
         SnackBar(content: Text(msg)),
@@ -216,7 +212,6 @@ class _DownloadsPageState extends ConsumerState<DownloadsPage> {
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
-    final isZh = Localizations.localeOf(context).languageCode.startsWith('zh');
     final colors = context.firaColors;
     final listAsync = ref.watch(offlineDownloadsProvider);
     final storage =
@@ -381,9 +376,7 @@ class _DownloadsPageState extends ConsumerState<DownloadsPage> {
                             const SizedBox(width: FiraSpacing.xs),
                             Flexible(
                               child: Text(
-                                isZh
-                                    ? '仅在 Wi-Fi 下离线下载'
-                                    : 'Download on Wi-Fi only',
+                                l10n.downloadsWifiOnlyToggle,
                                 overflow: TextOverflow.ellipsis,
                                 style: Theme.of(context).textTheme.bodyMedium,
                               ),
@@ -414,9 +407,7 @@ class _DownloadsPageState extends ConsumerState<DownloadsPage> {
                                   Icons.cleaning_services_outlined,
                                   size: 17,
                                 ),
-                          label: Text(
-                            isZh ? '清理已看缓存' : 'Auto-clean watched',
-                          ),
+                          label: Text(l10n.downloadsCleanWatchedBtn),
                         );
                         if (compactRow) {
                           return Column(
@@ -458,9 +449,7 @@ class _DownloadsPageState extends ConsumerState<DownloadsPage> {
                             const SizedBox(width: FiraSpacing.xs),
                             Flexible(
                               child: Text(
-                                isZh
-                                    ? '看完后自动清理缓存'
-                                    : 'Auto-clean watched downloads',
+                                l10n.downloadsAutoCleanWatchedToggle,
                                 overflow: TextOverflow.ellipsis,
                                 style: Theme.of(context).textTheme.bodyMedium,
                               ),
@@ -486,9 +475,7 @@ class _DownloadsPageState extends ConsumerState<DownloadsPage> {
                           initialValue: autoDownloadCount,
                           isExpanded: true,
                           decoration: InputDecoration(
-                            labelText: isZh
-                                ? '自动缓存未看集数'
-                                : 'Auto-download next unwatched',
+                            labelText: l10n.downloadsAutoDownloadLabel,
                             isDense: true,
                             border: const OutlineInputBorder(),
                           ),
@@ -500,8 +487,10 @@ class _DownloadsPageState extends ConsumerState<DownloadsPage> {
                                 value: count,
                                 child: Text(
                                   count == 0
-                                      ? (isZh ? '关闭' : 'Off')
-                                      : (isZh ? '后续 $count 集' : 'Next $count'),
+                                      ? l10n.playerNoSubtitles
+                                      : l10n.downloadsAutoDownloadNextCount(
+                                          count,
+                                        ),
                                 ),
                               ),
                           ],
@@ -550,19 +539,19 @@ class _DownloadsPageState extends ConsumerState<DownloadsPage> {
                 spacing: FiraSpacing.xs,
                 children: [
                   ChoiceChip(
-                    label: Text(isZh ? '全部' : 'All'),
+                    label: Text(l10n.libraryAll),
                     selected: _filter == _DownloadFilter.all,
                     onSelected: (_) =>
                         setState(() => _filter = _DownloadFilter.all),
                   ),
                   ChoiceChip(
-                    label: Text(isZh ? '下载中' : 'Active'),
+                    label: Text(l10n.downloadsFilterActive),
                     selected: _filter == _DownloadFilter.active,
                     onSelected: (_) =>
                         setState(() => _filter = _DownloadFilter.active),
                   ),
                   ChoiceChip(
-                    label: Text(isZh ? '已完成' : 'Completed'),
+                    label: Text(l10n.downloadsFilterCompleted),
                     selected: _filter == _DownloadFilter.completed,
                     onSelected: (_) =>
                         setState(() => _filter = _DownloadFilter.completed),
@@ -610,7 +599,7 @@ class _DownloadsPageState extends ConsumerState<DownloadsPage> {
                             'completed' => l10n.offlineDownloaded,
                             'downloading' => l10n.offlineDownloading,
                             'queued' => l10n.offlineQueued,
-                            'paused' => isZh ? '已暂停' : 'Paused',
+                            'paused' => l10n.connectPaused,
                             'cancelled' => l10n.offlineCancelled,
                             _ => l10n.offlineFailed,
                           };
@@ -708,9 +697,7 @@ class _DownloadsPageState extends ConsumerState<DownloadsPage> {
                                           const SizedBox(width: FiraSpacing.xs),
                                           Expanded(
                                             child: Text(
-                                              isZh
-                                                  ? '当前为计量/蜂窝网络，已因「仅 Wi-Fi 下载」暂停。连接 Wi-Fi 或关闭该开关后可继续。'
-                                                  : 'Paused on metered network while Wi-Fi-only is enabled. Connect to Wi-Fi or turn off Wi-Fi-only to resume.',
+                                              l10n.downloadsMeteredPausedNotice,
                                               style: Theme.of(context)
                                                   .textTheme
                                                   .bodySmall
@@ -763,9 +750,7 @@ class _DownloadsPageState extends ConsumerState<DownloadsPage> {
                                               Icons.pause_rounded,
                                               size: 18,
                                             ),
-                                            label: Text(
-                                              isZh ? '暂停' : 'Pause',
-                                            ),
+                                            label: Text(l10n.connectPause),
                                           ),
                                         if (item.isPaused ||
                                             item.status == 'failed')
@@ -779,9 +764,7 @@ class _DownloadsPageState extends ConsumerState<DownloadsPage> {
                                               Icons.play_arrow_rounded,
                                               size: 18,
                                             ),
-                                            label: Text(
-                                              isZh ? '继续' : 'Resume',
-                                            ),
+                                            label: Text(l10n.actionResume),
                                           ),
                                         if (item.isActive)
                                           TextButton(
