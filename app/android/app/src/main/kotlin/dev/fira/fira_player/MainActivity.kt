@@ -17,7 +17,6 @@ import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import android.util.Rational
-import android.view.Display
 import android.view.WindowManager
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
@@ -34,6 +33,8 @@ class MainActivity : FlutterActivity() {
         private const val SNIFFER_CHANNEL = "dev.fira.player/sniffer"
         private const val STORAGE_CHANNEL = "dev.fira.player/storage"
         private const val PLATFORM_CHANNEL = "dev.fira.player/platform"
+        private const val MEDIA_SESSION_CHANNEL = "dev.fira.player/media_session"
+        private const val FRAME_RATE_CHANNEL = "dev.fira.player/frame_rate"
         private const val MEDIA_PERMISSION_REQ_CODE = 9410
 
         // Android PictureInPictureParams enforces aspect ratio strictly within
@@ -56,6 +57,9 @@ class MainActivity : FlutterActivity() {
     private var webViewSniffer: WebViewSniffer? = null
     private var pendingStoragePermissionResult: MethodChannel.Result? = null
     private var platformChannel: MethodChannel? = null
+    private var mediaSessionChannel: MethodChannel? = null
+    private var frameRateChannel: MethodChannel? = null
+    private var frameRateController: FiraFrameRateController? = null
     private var autoPipEnabled: Boolean = false
     private var pipIsPlaying: Boolean = true
     private var pipAspectWidth: Int = DEFAULT_PIP_ASPECT_WIDTH
@@ -70,36 +74,8 @@ class MainActivity : FlutterActivity() {
         initRustAndroidContext(applicationContext)
         BlurayAndroidRuntime.bootstrapEnvironment(applicationContext)
         super.onCreate(savedInstanceState)
-        enableHighRefreshRate()
-    }
-
-    /// Selects the highest supported refresh-rate Display.Mode matching the current
-    /// physical display dimensions (90Hz / 120Hz / 144Hz) so Flutter does not stay
-    /// locked at 60Hz on high-refresh Android phones.
-    private fun enableHighRefreshRate() {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return
-        try {
-            val currentDisplay: Display = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                display ?: windowManager.defaultDisplay
-            } else {
-                @Suppress("DEPRECATION")
-                windowManager.defaultDisplay
-            } ?: return
-            val activeMode = currentDisplay.mode ?: return
-            val bestMode = currentDisplay.supportedModes
-                .filter {
-                    it.physicalWidth == activeMode.physicalWidth &&
-                        it.physicalHeight == activeMode.physicalHeight
-                }
-                .maxByOrNull { it.refreshRate } ?: return
-            if (bestMode.modeId != activeMode.modeId && bestMode.refreshRate > activeMode.refreshRate) {
-                val attrs = window.attributes
-                attrs.preferredDisplayModeId = bestMode.modeId
-                window.attributes = attrs
-            }
-        } catch (_: Throwable) {
-            // Never fail Activity launch if OEM display mode API misbehaves.
-        }
+        val afr = FiraFrameRateController(this).also { frameRateController = it }
+        afr.enableHighRefreshRate()
     }
 
     private external fun initRustAndroidContext(context: Context)
@@ -349,10 +325,148 @@ class MainActivity : FlutterActivity() {
             }
         }
         registerPipControlReceiver()
+        configureMediaSessionChannel(flutterEngine)
+        configureFrameRateChannel(flutterEngine)
+    }
+
+    private fun configureMediaSessionChannel(flutterEngine: FlutterEngine) {
+        val msChannel = MethodChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
+            MEDIA_SESSION_CHANNEL,
+        )
+        mediaSessionChannel = msChannel
+        FiraMediaPlaybackService.setActionListener { actionType, extras ->
+            notifyMediaSessionAction(actionType, extras)
+        }
+        msChannel.setMethodCallHandler { call, result ->
+            when (call.method) {
+                "startSession" -> {
+                    val title = call.argument<String>("title") ?: "Fira Player"
+                    val subtitle = call.argument<String>("subtitle")
+                    val durationMs = call.argument<Number>("durationMs")?.toLong() ?: 0L
+                    val artworkPath = call.argument<String>("artworkPath")
+                    val backgroundAudioEnabled = call.argument<Boolean>("backgroundAudioEnabled") ?: true
+                    val isPlaying = call.argument<Boolean>("isPlaying") ?: true
+                    val positionMs = call.argument<Number>("positionMs")?.toLong() ?: 0L
+                    val speed = call.argument<Number>("speed")?.toFloat() ?: 1.0f
+                    val canSkipNext = call.argument<Boolean>("canSkipNext") ?: false
+                    val canSkipPrev = call.argument<Boolean>("canSkipPrev") ?: false
+
+                    val ok = FiraMediaPlaybackService.startOrUpdateSession(
+                        context = this,
+                        title = title,
+                        subtitle = subtitle,
+                        durationMs = durationMs,
+                        artworkPath = artworkPath,
+                        backgroundAudioEnabled = backgroundAudioEnabled,
+                        isPlaying = isPlaying,
+                        positionMs = positionMs,
+                        speed = speed,
+                        canSkipNext = canSkipNext,
+                        canSkipPrev = canSkipPrev,
+                    )
+                    result.success(ok)
+                }
+
+                "updatePlaybackState" -> {
+                    val isPlaying = call.argument<Boolean>("isPlaying") ?: false
+                    val positionMs = call.argument<Number>("positionMs")?.toLong() ?: 0L
+                    val speed = call.argument<Number>("speed")?.toFloat() ?: 1.0f
+                    val canSkipNext = call.argument<Boolean>("canSkipNext") ?: false
+                    val canSkipPrev = call.argument<Boolean>("canSkipPrev") ?: false
+                    val durationMs = call.argument<Number>("durationMs")?.toLong()
+                    val title = call.argument<String>("title")
+                    val subtitle = call.argument<String>("subtitle")
+                    val artworkPath = call.argument<String>("artworkPath")
+                    val backgroundAudioEnabled = call.argument<Boolean>("backgroundAudioEnabled")
+
+                    val ok = FiraMediaPlaybackService.updatePlaybackState(
+                        context = this,
+                        isPlaying = isPlaying,
+                        positionMs = positionMs,
+                        speed = speed,
+                        canSkipNext = canSkipNext,
+                        canSkipPrev = canSkipPrev,
+                        durationMs = durationMs,
+                        title = title,
+                        subtitle = subtitle,
+                        artworkPath = artworkPath,
+                        backgroundAudioEnabled = backgroundAudioEnabled,
+                    )
+                    result.success(ok)
+                }
+
+                "setBackgroundAudioEnabled" -> {
+                    val enabled = call.argument<Boolean>("enabled") ?: false
+                    result.success(FiraMediaPlaybackService.setBackgroundAudioEnabled(this, enabled))
+                }
+
+                "stopSession" -> {
+                    result.success(FiraMediaPlaybackService.stopSession(this))
+                }
+
+                else -> result.notImplemented()
+            }
+        }
+    }
+
+    private fun configureFrameRateChannel(flutterEngine: FlutterEngine) {
+        val afr = frameRateController ?: FiraFrameRateController(this).also {
+            frameRateController = it
+        }
+        val frChannel = MethodChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
+            FRAME_RATE_CHANNEL,
+        )
+        frameRateChannel = frChannel
+        frChannel.setMethodCallHandler { call, result ->
+            when (call.method) {
+                "matchFrameRate" -> {
+                    val fps = call.argument<Number>("fps")?.toDouble() ?: 0.0
+                    val allowNonSeamless = call.argument<Boolean>("allowNonSeamless") ?: false
+                    result.success(afr.matchFrameRate(fps, allowNonSeamless))
+                }
+
+                "restoreDefaultFrameRate" -> {
+                    result.success(afr.restoreDefaultFrameRate())
+                }
+
+                "getDisplayRefreshCapabilities" -> {
+                    result.success(afr.getDisplayRefreshCapabilities())
+                }
+
+                else -> result.notImplemented()
+            }
+        }
+    }
+
+    private fun notifyMediaSessionAction(actionType: String, extras: Map<String, Any?>) {
+        val channel = mediaSessionChannel ?: return
+        val payload = HashMap<String, Any?>(extras.size + 1)
+        payload["type"] = actionType
+        payload.putAll(extras)
+        try {
+            runOnUiThread {
+                try {
+                    if (mediaSessionChannel === channel) {
+                        channel.invokeMethod("onMediaAction", payload)
+                    }
+                } catch (_: Throwable) {
+                    // Ignore if Flutter engine detached.
+                }
+            }
+        } catch (_: Throwable) {
+            // Ignore lifecycle race.
+        }
     }
 
     override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
         unregisterPipControlReceiver()
+        FiraMediaPlaybackService.setActionListener(null)
+        mediaSessionChannel?.setMethodCallHandler(null)
+        mediaSessionChannel = null
+        frameRateChannel?.setMethodCallHandler(null)
+        frameRateChannel = null
         platformChannel?.setMethodCallHandler(null)
         platformChannel = null
         super.cleanUpFlutterEngine(flutterEngine)
@@ -651,10 +765,36 @@ class MainActivity : FlutterActivity() {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
     }
 
+    override fun onStop() {
+        super.onStop()
+        val inPip = Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && isInPictureInPictureMode
+        // When backgroundAudioEnabled == true (or when PiP is active / rotating),
+        // keep audio & the foreground MediaPlaybackService running uninterrupted.
+        // When backgroundAudioEnabled == false and user leaves the app without PiP,
+        // request pause so background audio is disabled cleanly.
+        if (!inPip &&
+            !isChangingConfigurations &&
+            FiraMediaPlaybackService.isSessionActive() &&
+            !FiraMediaPlaybackService.isBackgroundAudioEnabled() &&
+            FiraMediaPlaybackService.isCurrentlyPlaying()
+        ) {
+            notifyMediaSessionAction("pause", emptyMap())
+        }
+    }
+
     override fun onDestroy() {
         unregisterPipControlReceiver()
         pendingStoragePermissionResult?.success(false)
         pendingStoragePermissionResult = null
+        if (isFinishing) {
+            frameRateController?.restoreDefaultFrameRate()
+            FiraMediaPlaybackService.stopSession(this)
+        }
+        FiraMediaPlaybackService.setActionListener(null)
+        mediaSessionChannel?.setMethodCallHandler(null)
+        mediaSessionChannel = null
+        frameRateChannel?.setMethodCallHandler(null)
+        frameRateChannel = null
         platformChannel?.setMethodCallHandler(null)
         platformChannel = null
         webViewSniffer?.cancel()

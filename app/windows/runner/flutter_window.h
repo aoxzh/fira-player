@@ -7,6 +7,7 @@
 
 #include <memory>
 
+#include "smtc_controller.h"
 #include "win32_window.h"
 
 #include <shellapi.h>
@@ -36,7 +37,14 @@ class FlutterWindow : public Win32Window {
   std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>>
       drop_channel_;
 
+  // "dev.fira.player/media_session": bridges Windows SMTC flyout & media keys.
+  std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>>
+      media_session_channel_;
+  std::unique_ptr<SmtcController> smtc_controller_;
+
   void HandleDropFiles(HDROP hdrop);
+  void SetupMediaSessionChannel();
+  void DispatchPendingSmtcEvents();
 };
 
 #endif  // RUNNER_FLUTTER_WINDOW_H_

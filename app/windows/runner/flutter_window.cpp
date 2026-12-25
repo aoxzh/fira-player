@@ -2,12 +2,64 @@
 
 #include <flutter/standard_method_codec.h>
 
+#include <cstdint>
 #include <optional>
 #include <string>
 
 #include "flutter/generated_plugin_registrant.h"
 
 namespace {
+
+constexpr UINT kWmAppSmtcEvent = WM_APP + 101;
+
+std::optional<std::string> GetStringArg(const flutter::EncodableMap& map,
+                                        const char* key) {
+  auto it = map.find(flutter::EncodableValue(key));
+  if (it == map.end()) return std::nullopt;
+  if (const auto* s = std::get_if<std::string>(&it->second)) {
+    return *s;
+  }
+  return std::nullopt;
+}
+
+std::optional<bool> GetBoolArg(const flutter::EncodableMap& map,
+                               const char* key) {
+  auto it = map.find(flutter::EncodableValue(key));
+  if (it == map.end()) return std::nullopt;
+  if (const auto* b = std::get_if<bool>(&it->second)) {
+    return *b;
+  }
+  return std::nullopt;
+}
+
+std::optional<int64_t> GetInt64Arg(const flutter::EncodableMap& map,
+                                   const char* key) {
+  auto it = map.find(flutter::EncodableValue(key));
+  if (it == map.end()) return std::nullopt;
+  if (const auto* v64 = std::get_if<int64_t>(&it->second)) {
+    return *v64;
+  }
+  if (const auto* v32 = std::get_if<int32_t>(&it->second)) {
+    return static_cast<int64_t>(*v32);
+  }
+  return std::nullopt;
+}
+
+std::optional<double> GetDoubleArg(const flutter::EncodableMap& map,
+                                   const char* key) {
+  auto it = map.find(flutter::EncodableValue(key));
+  if (it == map.end()) return std::nullopt;
+  if (const auto* d = std::get_if<double>(&it->second)) {
+    return *d;
+  }
+  if (const auto* v64 = std::get_if<int64_t>(&it->second)) {
+    return static_cast<double>(*v64);
+  }
+  if (const auto* v32 = std::get_if<int32_t>(&it->second)) {
+    return static_cast<double>(*v32);
+  }
+  return std::nullopt;
+}
 
 std::string WideToUtf8(const std::wstring& wide) {
   if (wide.empty()) return {};
@@ -57,6 +109,8 @@ bool FlutterWindow::OnCreate() {
           "dev.fira.player/file_drop",
           &flutter::StandardMethodCodec::GetInstance());
 
+  SetupMediaSessionChannel();
+
   flutter_controller_->engine()->SetNextFrameCallback([&]() {
     this->Show();
   });
@@ -99,9 +153,112 @@ void FlutterWindow::HandleDropFiles(HDROP hdrop) {
   }
 }
 
+void FlutterWindow::SetupMediaSessionChannel() {
+  HWND hwnd = GetHandle();
+  if (hwnd != nullptr) {
+    smtc_controller_ = std::make_unique<SmtcController>(hwnd, kWmAppSmtcEvent);
+    // Best-effort eager init; degrades silently if WinRT SMTC is unavailable.
+    smtc_controller_->Initialize();
+  }
+
+  media_session_channel_ =
+      std::make_unique<flutter::MethodChannel<flutter::EncodableValue>>(
+          flutter_controller_->engine()->messenger(),
+          "dev.fira.player/media_session",
+          &flutter::StandardMethodCodec::GetInstance());
+
+  media_session_channel_->SetMethodCallHandler(
+      [this](const flutter::MethodCall<flutter::EncodableValue>& call,
+             std::unique_ptr<flutter::MethodResult<flutter::EncodableValue>>
+                 result) {
+        if (!smtc_controller_) {
+          result->Success(flutter::EncodableValue(false));
+          return;
+        }
+        const std::string& method = call.method_name();
+        if (method == "startSession") {
+          SmtcController::SessionParams params;
+          if (const auto* map =
+                  std::get_if<flutter::EncodableMap>(call.arguments())) {
+            params.title = GetStringArg(*map, "title").value_or("Fira Player");
+            params.subtitle = GetStringArg(*map, "subtitle").value_or("");
+            params.duration_ms = GetInt64Arg(*map, "durationMs").value_or(0);
+            params.is_playing = GetBoolArg(*map, "isPlaying").value_or(true);
+            params.position_ms = GetInt64Arg(*map, "positionMs").value_or(0);
+            params.speed = GetDoubleArg(*map, "speed").value_or(1.0);
+            params.can_skip_next =
+                GetBoolArg(*map, "canSkipNext").value_or(false);
+            params.can_skip_prev =
+                GetBoolArg(*map, "canSkipPrev").value_or(false);
+          }
+          result->Success(
+              flutter::EncodableValue(smtc_controller_->StartSession(params)));
+          return;
+        }
+        if (method == "updatePlaybackState") {
+          SmtcController::PlaybackStateParams params;
+          if (const auto* map =
+                  std::get_if<flutter::EncodableMap>(call.arguments())) {
+            params.is_playing = GetBoolArg(*map, "isPlaying").value_or(false);
+            params.position_ms = GetInt64Arg(*map, "positionMs").value_or(0);
+            params.speed = GetDoubleArg(*map, "speed").value_or(1.0);
+            params.can_skip_next =
+                GetBoolArg(*map, "canSkipNext").value_or(false);
+            params.can_skip_prev =
+                GetBoolArg(*map, "canSkipPrev").value_or(false);
+            params.duration_ms = GetInt64Arg(*map, "durationMs");
+            params.title = GetStringArg(*map, "title");
+            params.subtitle = GetStringArg(*map, "subtitle");
+          }
+          result->Success(flutter::EncodableValue(
+              smtc_controller_->UpdatePlaybackState(params)));
+          return;
+        }
+        if (method == "stopSession") {
+          result->Success(
+              flutter::EncodableValue(smtc_controller_->StopSession()));
+          return;
+        }
+        if (method == "setBackgroundAudioEnabled") {
+          // Windows desktop audio continues in background natively.
+          result->Success(flutter::EncodableValue(true));
+          return;
+        }
+        result->NotImplemented();
+      });
+}
+
+void FlutterWindow::DispatchPendingSmtcEvents() {
+  if (!smtc_controller_ || !media_session_channel_) return;
+  auto events = smtc_controller_->DrainPendingEvents();
+  for (const auto& ev : events) {
+    flutter::EncodableMap payload;
+    payload[flutter::EncodableValue("type")] = flutter::EncodableValue(ev.type);
+    if (ev.position_ms.has_value()) {
+      payload[flutter::EncodableValue("positionMs")] =
+          flutter::EncodableValue(*ev.position_ms);
+    }
+    if (ev.offset_ms.has_value()) {
+      payload[flutter::EncodableValue("offsetMs")] =
+          flutter::EncodableValue(*ev.offset_ms);
+    }
+    media_session_channel_->InvokeMethod(
+        "onMediaAction",
+        std::make_unique<flutter::EncodableValue>(std::move(payload)));
+  }
+}
+
 void FlutterWindow::OnDestroy() {
   if (HWND hwnd = GetHandle(); hwnd != nullptr) {
     ::DragAcceptFiles(hwnd, FALSE);
+  }
+  if (smtc_controller_) {
+    smtc_controller_->Shutdown();
+    smtc_controller_ = nullptr;
+  }
+  if (media_session_channel_) {
+    media_session_channel_->SetMethodCallHandler(nullptr);
+    media_session_channel_ = nullptr;
   }
   drop_channel_ = nullptr;
   if (flutter_controller_) {
@@ -117,6 +274,10 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
                               LPARAM const lparam) noexcept {
   if (message == WM_DROPFILES) {
     HandleDropFiles(reinterpret_cast<HDROP>(wparam));
+    return 0;
+  }
+  if (message == kWmAppSmtcEvent) {
+    DispatchPendingSmtcEvents();
     return 0;
   }
 
