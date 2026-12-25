@@ -8,7 +8,6 @@ import '../../platform/desktop_tray/desktop_tray_controller.dart';
 import '../../platform/desktop_tray/desktop_tray_settings.dart';
 import '../../platform/external_url.dart';
 import '../../theme/theme.dart';
-import '../../widgets/tech_badge.dart';
 import 'app_updater.dart';
 import 'settings_card_primitives.dart';
 
@@ -52,14 +51,7 @@ class _DesktopProductivityCardState
           if (isDesktopTraySupported) ...[
             SettingsCardHeader(
               icon: Icons.desktop_windows_rounded,
-              tint: colors.cinemaCyan,
               title: l10n.trayTitle,
-              trailing: TechBadge(
-                label: tray.trayEnabled ? 'ACTIVE' : 'OFF',
-                tone: tray.trayEnabled
-                    ? TechBadgeTone.cyan
-                    : TechBadgeTone.neutral,
-              ),
             ),
             const SizedBox(height: FiraSpacing.sm),
             SwitchListTile(
@@ -96,11 +88,10 @@ class _DesktopProductivityCardState
               Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  SettingsIconBadge(
+                  const SettingsIconBadge(
                     icon: Icons.system_update_alt_rounded,
-                    tint: colors.flameGold,
                   ),
-                  const SizedBox(width: FiraSpacing.md),
+                  const SizedBox(width: FiraSpacing.sm + 2),
                   Flexible(
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
@@ -139,7 +130,7 @@ class _DesktopProductivityCardState
               l10n.updaterUpToDate,
               style: Theme.of(
                 context,
-              ).textTheme.bodySmall?.copyWith(color: colors.cinemaCyan),
+              ).textTheme.bodySmall?.copyWith(color: colors.success),
             ),
           ] else if (_updateResult case final AppUpdateAvailable avail) ...[
             const SizedBox(height: FiraSpacing.sm),
@@ -150,7 +141,7 @@ class _DesktopProductivityCardState
                     '${l10n.updaterAvailable}: ${avail.info.version}',
                     style: Theme.of(
                       context,
-                    ).textTheme.bodyMedium?.copyWith(color: colors.flameGold),
+                    ).textTheme.bodyMedium?.copyWith(color: colors.accent),
                   ),
                 ),
                 TextButton(

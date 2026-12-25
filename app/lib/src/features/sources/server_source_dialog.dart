@@ -12,7 +12,6 @@ import '../../bridge/fira_core_service.dart';
 import '../../bridge/fira_library_bridge_ext.dart';
 import '../../l10n/generated/app_localizations.dart';
 import '../../theme/theme.dart';
-import '../../widgets/tech_badge.dart';
 import 'plex_pin_dialog.dart';
 
 /// 打开媒体服务器添加/编辑对话框；保存成功返回源 ID。
@@ -493,7 +492,7 @@ class _ServerSourceDialogState extends ConsumerState<_ServerSourceDialog> {
                     contentPadding: EdgeInsets.zero,
                     leading: Icon(
                       Icons.lock_outline_rounded,
-                      color: colors.accent,
+                      color: colors.onSurfaceVariant,
                     ),
                     title: Text(
                       l10n.serverCredSaved,
@@ -547,7 +546,7 @@ class _ServerSourceDialogState extends ConsumerState<_ServerSourceDialog> {
                     contentPadding: EdgeInsets.zero,
                     leading: Icon(
                       Icons.lock_outline_rounded,
-                      color: colors.accent,
+                      color: colors.onSurfaceVariant,
                     ),
                     title: Text(
                       l10n.serverCredSaved,
@@ -587,16 +586,12 @@ class _ServerSourceDialogState extends ConsumerState<_ServerSourceDialog> {
                 decoration: InputDecoration(labelText: l10n.serverName),
               ),
               const SizedBox(height: FiraSpacing.md),
-              FiraGlassSurface(
-                tier: FiraGlassTier.panel,
-                borderRadius: BorderRadius.circular(FiraRadius.md),
+              FiraSurfaceCard(
                 padding: const EdgeInsets.symmetric(
                   horizontal: FiraSpacing.md,
                   vertical: FiraSpacing.xs,
                 ),
-                tintColor: _directMode
-                    ? colors.cinemaCyan.withValues(alpha: 0.10)
-                    : null,
+                selected: _directMode,
                 child: Material(
                   type: MaterialType.transparency,
                   child: SwitchListTile(
@@ -606,21 +601,9 @@ class _ServerSourceDialogState extends ConsumerState<_ServerSourceDialog> {
                     onChanged: _busy
                         ? null
                         : (v) => setState(() => _directMode = v),
-                    title: Wrap(
-                      spacing: FiraSpacing.xs + 2,
-                      runSpacing: FiraSpacing.xs,
-                      crossAxisAlignment: WrapCrossAlignment.center,
-                      children: [
-                        Text(
-                          l10n.serverDirectModeTitle,
-                          style: const TextStyle(fontWeight: FontWeight.w700),
-                        ),
-                        TechBadge(
-                          label: l10n.serverDirectModeBadge,
-                          tone: TechBadgeTone.cyan,
-                          icon: Icons.bolt_rounded,
-                        ),
-                      ],
+                    title: Text(
+                      l10n.serverDirectModeTitle,
+                      style: const TextStyle(fontWeight: FontWeight.w600),
                     ),
                     subtitle: Text(
                       l10n.serverDirectModeSubtitle,
@@ -655,7 +638,7 @@ class _ServerSourceDialogState extends ConsumerState<_ServerSourceDialog> {
                 Text(
                   _statusMessage!,
                   style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                    color: _statusOk ? colors.cinemaCyan : colors.danger,
+                    color: _statusOk ? colors.success : colors.danger,
                   ),
                 ),
               ],

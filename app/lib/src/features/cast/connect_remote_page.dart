@@ -9,8 +9,6 @@ import 'package:material_ui/material_ui.dart';
 import '../../bridge/fira_core_service.dart';
 import '../../l10n/generated/app_localizations.dart';
 import '../../theme/theme.dart';
-import '../../widgets/tech_badge.dart';
-import '../settings/settings_card_primitives.dart';
 import 'connect_device_badge.dart';
 import 'connect_remote_pad_widgets.dart';
 import 'connect_runtime.dart';
@@ -209,11 +207,10 @@ class _ConnectRemotePageState extends ConsumerState<ConnectRemotePage> {
         titleSpacing: 0,
         title: Row(
           children: [
-            SettingsIconBadge(
-              icon: connectDeviceRoleIcon(role, platform: liveDevice.platform),
-              tint: colors.cinemaCyan,
-              size: 34,
-              iconSize: 18,
+            Icon(
+              connectDeviceRoleIcon(role, platform: liveDevice.platform),
+              size: 20,
+              color: colors.onSurfaceVariant,
             ),
             const SizedBox(width: FiraSpacing.sm),
             Expanded(
@@ -245,8 +242,8 @@ class _ConnectRemotePageState extends ConsumerState<ConnectRemotePage> {
                         decoration: BoxDecoration(
                           shape: BoxShape.circle,
                           color: liveDevice.connected
-                              ? colors.cinemaCyan
-                              : colors.flameGold,
+                              ? colors.success
+                              : colors.onSurfaceVariant,
                         ),
                       ),
                       const SizedBox(width: 5),
@@ -429,10 +426,7 @@ class _ConnectRemotePageState extends ConsumerState<ConnectRemotePage> {
                   ] else if (_lastActionHint != null) ...[
                     const SizedBox(height: FiraSpacing.md),
                     Center(
-                      child: TechBadge(
-                        label: _lastActionHint!,
-                        tone: TechBadgeTone.neutral,
-                      ),
+                      child: FiraMetaTag(label: _lastActionHint!),
                     ),
                   ],
                 ],
@@ -455,11 +449,9 @@ class _ConnectRemotePageState extends ConsumerState<ConnectRemotePage> {
     required bool isPlaying,
   }) {
     final colors = context.firaColors;
-    return SettingsCardSurface(
+    return FiraSurfaceCard(
       padding: const EdgeInsets.all(FiraSpacing.md),
-      borderColor: isPlaying
-          ? colors.accent.withValues(alpha: 0.35)
-          : colors.hairlineBorder,
+      selected: isPlaying,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -468,7 +460,7 @@ class _ConnectRemotePageState extends ConsumerState<ConnectRemotePage> {
               Icon(
                 isPlaying ? Icons.graphic_eq_rounded : Icons.movie_outlined,
                 size: 18,
-                color: isPlaying ? colors.accent : colors.cinemaCyan,
+                color: isPlaying ? colors.accent : colors.onSurfaceVariant,
               ),
               const SizedBox(width: FiraSpacing.xs),
               Expanded(
@@ -478,14 +470,16 @@ class _ConnectRemotePageState extends ConsumerState<ConnectRemotePage> {
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                    fontWeight: FontWeight.w700,
+                    fontWeight: FontWeight.w600,
                   ),
                 ),
               ),
               if (remote != null)
-                TechBadge(
+                FiraMetaTag(
                   label: _stateLabel(l10n, remote.state),
-                  tone: isPlaying ? TechBadgeTone.flame : TechBadgeTone.cyan,
+                  tone: isPlaying
+                      ? FiraMetaTagTone.accent
+                      : FiraMetaTagTone.neutral,
                 ),
             ],
           ),
@@ -685,7 +679,7 @@ class _ConnectRemotePageState extends ConsumerState<ConnectRemotePage> {
     required double volume,
   }) {
     final colors = context.firaColors;
-    return SettingsCardSurface(
+    return FiraSurfaceCard(
       padding: const EdgeInsets.symmetric(
         horizontal: FiraSpacing.sm,
         vertical: FiraSpacing.xs,
@@ -708,7 +702,7 @@ class _ConnectRemotePageState extends ConsumerState<ConnectRemotePage> {
                   ? Icons.volume_off_rounded
                   : Icons.volume_up_rounded,
               size: 20,
-              color: volume <= 0.001 ? colors.danger : colors.cinemaCyan,
+              color: volume <= 0.001 ? colors.danger : colors.onSurfaceVariant,
             ),
           ),
           IconButton(

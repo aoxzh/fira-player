@@ -8,7 +8,6 @@ import 'package:material_ui/material_ui.dart';
 import '../../bridge/fira_core_service.dart';
 import '../../l10n/generated/app_localizations.dart';
 import '../../theme/theme.dart';
-import '../../widgets/tech_badge.dart';
 import '../settings/settings_card_primitives.dart';
 import 'connect_device_badge.dart';
 import 'connect_remote_page.dart';
@@ -191,14 +190,13 @@ class _ConnectSettingsCardState extends ConsumerState<ConnectSettingsCard> {
         children: [
           SettingsCardHeader(
             icon: Icons.podcasts_rounded,
-            tint: colors.cinemaCyan,
             title: l10n.connectSectionTitle,
             subtitle: l10n.connectSectionNote,
-            trailing: TechBadge(
+            trailing: FiraMetaTag(
               label: runtime.started ? ':${runtime.port}' : 'OFF',
               tone: runtime.started
-                  ? TechBadgeTone.cyan
-                  : TechBadgeTone.neutral,
+                  ? FiraMetaTagTone.success
+                  : FiraMetaTagTone.neutral,
             ),
           ),
           const SizedBox(height: FiraSpacing.sm),
@@ -210,7 +208,7 @@ class _ConnectSettingsCardState extends ConsumerState<ConnectSettingsCard> {
                       : Icons.wifi_tethering_off_rounded,
                   size: 16,
                   color: runtime.started
-                      ? colors.cinemaCyan
+                      ? colors.success
                       : colors.onSurfaceVariant,
                 ),
                 const SizedBox(width: FiraSpacing.xs),
@@ -228,7 +226,7 @@ class _ConnectSettingsCardState extends ConsumerState<ConnectSettingsCard> {
                   Text(
                     '${l10n.connectConnected}: ${runtime.controllers.join(' / ')}',
                     style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                      color: colors.cinemaCyan,
+                      color: colors.success,
                     ),
                   ),
               ],
@@ -352,7 +350,7 @@ class _ConnectSettingsCardState extends ConsumerState<ConnectSettingsCard> {
                     ),
                     color: device.connected
                         ? colors.accent
-                        : colors.cinemaCyan,
+                        : colors.onSurfaceVariant,
                   ),
                   title: Row(
                     children: [

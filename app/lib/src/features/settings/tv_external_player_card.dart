@@ -7,7 +7,6 @@ import '../../l10n/generated/app_localizations.dart';
 import '../../layout/tv_focus.dart';
 import '../../platform/external_player.dart';
 import '../../theme/theme.dart';
-import '../../widgets/tech_badge.dart';
 import 'settings_card_primitives.dart';
 
 /// 用户偏好的外部播放器（null 表示自动选择检测到的第一个或弹出选择器）。
@@ -93,14 +92,10 @@ class _TvAndExternalPlayerSettingsCardState
             children: [
               SettingsCardHeader(
                 icon: Icons.tv_rounded,
-                tint: colors.flameGold,
                 title: l10n.tvModeTitle,
                 subtitle: l10n.tvModeNote,
-                trailing: TechBadge(
+                trailing: FiraMetaTag(
                   label: activeProfile.name.toUpperCase(),
-                  tone: activeProfile.isTv
-                      ? TechBadgeTone.flame
-                      : TechBadgeTone.cyan,
                 ),
               ),
               const SizedBox(height: FiraSpacing.md),
@@ -136,13 +131,8 @@ class _TvAndExternalPlayerSettingsCardState
             children: [
               SettingsCardHeader(
                 icon: Icons.open_in_new_rounded,
-                tint: colors.cinemaCyan,
                 title: l10n.externalPlayerTitle,
                 subtitle: l10n.externalPlayerNote,
-                trailing: const TechBadge(
-                  label: 'PLY-12',
-                  tone: TechBadgeTone.gold,
-                ),
               ),
               const SizedBox(height: FiraSpacing.md),
                 if (detected.isEmpty)
@@ -172,7 +162,7 @@ class _TvAndExternalPlayerSettingsCardState
                                 : Icons.radio_button_unchecked_rounded,
                             size: 16,
                             color: item.isAvailable
-                                ? colors.cinemaCyan
+                                ? colors.success
                                 : colors.onSurfaceVariant,
                           ),
                           label: Text(item.descriptor.displayName),
@@ -188,7 +178,7 @@ class _TvAndExternalPlayerSettingsCardState
                     Text(
                       l10n.externalPlayerNoneDetected,
                       style: textTheme.bodySmall?.copyWith(
-                        color: colors.flameGold,
+                        color: colors.onSurfaceVariant,
                       ),
                     ),
                   ],

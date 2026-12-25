@@ -9,8 +9,6 @@ import 'package:material_ui/material_ui.dart';
 import '../../bridge/fira_core_service.dart';
 import '../../l10n/generated/app_localizations.dart';
 import '../../theme/theme.dart';
-import '../../widgets/tech_badge.dart';
-import '../settings/settings_card_primitives.dart';
 import 'connect_device_badge.dart';
 import 'connect_remote_pad_widgets.dart';
 import 'connect_remote_page.dart';
@@ -145,11 +143,10 @@ class _RemoteControlDialogState extends ConsumerState<RemoteControlDialog> {
     return AlertDialog(
       title: Row(
         children: [
-          SettingsIconBadge(
-            icon: connectDeviceRoleIcon(role, platform: widget.device.platform),
-            tint: colors.cinemaCyan,
-            size: 34,
-            iconSize: 18,
+          Icon(
+            connectDeviceRoleIcon(role, platform: widget.device.platform),
+            size: 20,
+            color: colors.onSurfaceVariant,
           ),
           const SizedBox(width: FiraSpacing.sm + 2),
           Expanded(
@@ -182,9 +179,11 @@ class _RemoteControlDialogState extends ConsumerState<RemoteControlDialog> {
             ),
           ),
           if (remote != null)
-            TechBadge(
+            FiraMetaTag(
               label: _stateLabel(l10n, remote.state),
-              tone: isPlaying ? TechBadgeTone.flame : TechBadgeTone.cyan,
+              tone: isPlaying
+                  ? FiraMetaTagTone.accent
+                  : FiraMetaTagTone.neutral,
             ),
         ],
       ),
@@ -199,11 +198,10 @@ class _RemoteControlDialogState extends ConsumerState<RemoteControlDialog> {
                       child: Column(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          SettingsIconBadge(
-                            icon: Icons.wifi_off_rounded,
-                            tint: colors.danger,
-                            size: 44,
-                            iconSize: 22,
+                          Icon(
+                            Icons.wifi_off_rounded,
+                            size: 32,
+                            color: colors.danger,
                           ),
                           const SizedBox(height: FiraSpacing.md),
                           Text(
@@ -497,37 +495,22 @@ class _ConnectRemoteEmbeddedPanelState
     final isPlaying = remote?.isPlaying ?? false;
     final role = inferConnectDeviceRole(widget.device);
 
-    return Container(
+    return FiraSurfaceCard(
       key: const Key('connect_embedded_remote_panel'),
       padding: const EdgeInsets.all(FiraSpacing.md),
-      decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(FiraRadius.md),
-        gradient: LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: [
-            colors.accent.withValues(alpha: 0.14),
-            colors.surfaceElevated,
-          ],
-        ),
-        border: Border.all(
-          color: colors.accent.withValues(alpha: 0.35),
-          width: 0.9,
-        ),
-      ),
+      selected: isPlaying,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
             children: [
-              SettingsIconBadge(
-                icon: connectDeviceRoleIcon(
+              Icon(
+                connectDeviceRoleIcon(
                   role,
                   platform: widget.device.platform,
                 ),
-                tint: colors.accent,
-                size: 34,
-                iconSize: 18,
+                size: 20,
+                color: isPlaying ? colors.accent : colors.onSurfaceVariant,
               ),
               const SizedBox(width: FiraSpacing.sm),
               Expanded(

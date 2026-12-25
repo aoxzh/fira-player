@@ -521,7 +521,7 @@ class _DiscMenuInteractiveLayerState extends State<DiscMenuInteractiveLayer> {
                   shape: RoundedRectangleBorder(
                     borderRadius: BorderRadius.circular(FiraRadius.pill),
                     side: BorderSide(
-                      color: FiraPalette.darkCinemaCyan.withValues(alpha: 0.45),
+                      color: Colors.white.withValues(alpha: 0.18),
                     ),
                   ),
                   child: InkWell(
@@ -539,7 +539,7 @@ class _DiscMenuInteractiveLayerState extends State<DiscMenuInteractiveLayer> {
                           const Icon(
                             Icons.album_rounded,
                             size: 15,
-                            color: FiraPalette.darkCinemaCyan,
+                            color: Colors.white,
                           ),
                           const SizedBox(width: FiraSpacing.xs),
                           Text(
@@ -571,9 +571,7 @@ class _DiscMenuInteractiveLayerState extends State<DiscMenuInteractiveLayer> {
                         shape: RoundedRectangleBorder(
                           borderRadius: BorderRadius.circular(FiraRadius.pill),
                           side: BorderSide(
-                            color: FiraPalette.darkCinemaCyan.withValues(
-                              alpha: 0.50,
-                            ),
+                            color: Colors.white.withValues(alpha: 0.18),
                           ),
                         ),
                         child: Padding(
@@ -590,7 +588,7 @@ class _DiscMenuInteractiveLayerState extends State<DiscMenuInteractiveLayer> {
                               const Icon(
                                 Icons.album_rounded,
                                 size: 16,
-                                color: FiraPalette.darkCinemaCyan,
+                                color: Colors.white,
                               ),
                               Text(
                                 zh
@@ -607,7 +605,7 @@ class _DiscMenuInteractiveLayerState extends State<DiscMenuInteractiveLayer> {
                                 onPressed: () =>
                                     widget.onDiscNav(BlurayDiscNavCommand.menu),
                                 style: TextButton.styleFrom(
-                                  foregroundColor: FiraPalette.darkCinemaCyan,
+                                  foregroundColor: Colors.white,
                                   padding: const EdgeInsets.symmetric(
                                     horizontal: FiraSpacing.xs,
                                   ),
@@ -625,7 +623,7 @@ class _DiscMenuInteractiveLayerState extends State<DiscMenuInteractiveLayer> {
                                     BlurayDiscNavCommand.popup,
                                   ),
                                   style: TextButton.styleFrom(
-                                    foregroundColor: FiraPalette.darkFlameGold,
+                                    foregroundColor: Colors.white,
                                     padding: const EdgeInsets.symmetric(
                                       horizontal: FiraSpacing.xs,
                                     ),
@@ -737,7 +735,7 @@ class _DiscMenuInteractiveLayerState extends State<DiscMenuInteractiveLayer> {
                                     const Key('disc_menu_color_green_btn'),
                                     BlurayDiscNavCommand.green,
                                     'F2',
-                                    Colors.green,
+                                    FiraPalette.darkSuccess,
                                   ),
                                   (
                                     const Key('disc_menu_color_yellow_btn'),

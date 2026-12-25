@@ -9,7 +9,6 @@ import '../../bridge/fira_core_service.dart';
 import '../../l10n/generated/app_localizations.dart';
 import '../../theme/theme.dart';
 import '../../widgets/fira_mascot.dart';
-import '../../widgets/tech_badge.dart';
 import '../settings/settings_card_primitives.dart';
 import 'connect_device_badge.dart';
 import 'connect_remote_page.dart';
@@ -270,13 +269,12 @@ class _CastDeviceSheetState extends ConsumerState<CastDeviceSheet> {
             children: [
               Row(
                 children: [
-                  SettingsIconBadge(
-                    icon: Icons.cast_connected_rounded,
-                    tint: colors.cinemaCyan,
-                    size: 36,
-                    iconSize: 18,
+                  Icon(
+                    Icons.cast_connected_rounded,
+                    size: 20,
+                    color: colors.onSurfaceVariant,
                   ),
-                  const SizedBox(width: FiraSpacing.md),
+                  const SizedBox(width: FiraSpacing.sm + 2),
                   Expanded(
                     child: Text(
                       l10n.castTitle,
@@ -286,10 +284,7 @@ class _CastDeviceSheetState extends ConsumerState<CastDeviceSheet> {
                     ),
                   ),
                   if (_devices.isNotEmpty) ...[
-                    TechBadge(
-                      label: '${_devices.length}',
-                      tone: TechBadgeTone.cyan,
-                    ),
+                    FiraMetaTag(label: '${_devices.length}'),
                     const SizedBox(width: FiraSpacing.xs),
                   ],
                   IconButton(
@@ -336,7 +331,6 @@ class _CastDeviceSheetState extends ConsumerState<CastDeviceSheet> {
                           inferConnectDeviceRole(d),
                           platform: d.platform,
                         ),
-                        tint: colors.flameGold,
                         title: d.name,
                         subtitle: [
                           connectDeviceRoleLabel(
@@ -347,13 +341,13 @@ class _CastDeviceSheetState extends ConsumerState<CastDeviceSheet> {
                             connectPlatformDisplayName(d.platform),
                           '${d.host}:${d.port}',
                         ].join(' · '),
-                        badge: TechBadge(
+                        badge: FiraMetaTag(
                           label: d.connected
                               ? l10n.connectConnected
                               : l10n.connectPaired,
                           tone: d.connected
-                              ? TechBadgeTone.cyan
-                              : TechBadgeTone.gold,
+                              ? FiraMetaTagTone.success
+                              : FiraMetaTagTone.neutral,
                         ),
                         trailing: _busyFiraId == d.deviceId
                             ? const SizedBox(
@@ -446,9 +440,6 @@ class _CastDeviceSheetState extends ConsumerState<CastDeviceSheet> {
                               icon: d.isChromecast
                                   ? Icons.cast_rounded
                                   : Icons.tv_rounded,
-                              tint: status?.deviceId == d.id
-                                  ? colors.accent
-                                  : colors.cinemaCyan,
                               title: d.name,
                               subtitle: [
                                 '${d.host}:${d.port}',
@@ -461,13 +452,10 @@ class _CastDeviceSheetState extends ConsumerState<CastDeviceSheet> {
                                             .toLowerCase())
                                   d.model!,
                               ].join(' · '),
-                              badge: TechBadge(
+                              badge: FiraMetaTag(
                                 label: d.isChromecast
                                     ? l10n.castDeviceKindChromecast
                                     : l10n.castDeviceKindDlna,
-                                tone: status?.deviceId == d.id
-                                    ? TechBadgeTone.flame
-                                    : TechBadgeTone.cyan,
                               ),
                               trailing: _busyDeviceId == d.id
                                   ? const SizedBox(
@@ -480,7 +468,7 @@ class _CastDeviceSheetState extends ConsumerState<CastDeviceSheet> {
                                   : status?.deviceId == d.id
                                   ? Icon(
                                       Icons.check_circle_rounded,
-                                      color: colors.cinemaCyan,
+                                      color: colors.accent,
                                     )
                                   : const Icon(Icons.chevron_right_rounded),
                               onTap: _busy ? null : () => _cast(d),
@@ -505,16 +493,16 @@ class _CastDeviceSheetState extends ConsumerState<CastDeviceSheet> {
     final colors = context.firaColors;
     final total = status.durationMs > 0 ? status.durationMs : 1;
     final pos = status.positionMs.clamp(0, total);
-    return SettingsCardSurface(
+    return FiraSurfaceCard(
       margin: const EdgeInsets.only(bottom: FiraSpacing.sm),
       padding: const EdgeInsets.all(FiraSpacing.md),
-      borderColor: colors.flameGold.withValues(alpha: 0.35),
+      selected: true,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
             Row(
               children: [
-                Icon(Icons.cast_connected_rounded, color: colors.flameGold),
+                Icon(Icons.cast_connected_rounded, color: colors.accent),
                 const SizedBox(width: FiraSpacing.sm),
                 Expanded(
                   child: Text(

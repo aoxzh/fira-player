@@ -14,7 +14,6 @@ import '../../bridge/fira_library_bridge_ext.dart';
 import '../../l10n/generated/app_localizations.dart';
 import '../../layout/adaptive_layout.dart';
 import '../../theme/theme.dart';
-import '../../widgets/tech_badge.dart';
 import '../player/video_player_page.dart';
 
 class DirectItemDetailPage extends ConsumerStatefulWidget {
@@ -330,22 +329,22 @@ class _DirectItemDetailPageState extends ConsumerState<DirectItemDetailPage> {
       runSpacing: FiraSpacing.xs + 2,
       crossAxisAlignment: WrapCrossAlignment.center,
       children: [
-        TechBadge(label: widget.source.kind.toUpperCase(), tone: TechBadgeTone.cyan, icon: Icons.bolt_rounded),
+        FiraMetaTag(label: widget.source.kind.toUpperCase()),
         if (_year != null)
           Text('$_year', style: tt.bodyMedium?.copyWith(color: colors.onSurfaceVariant, fontWeight: FontWeight.w600)),
         if (_rating != null && _rating! > 0)
           Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Icon(Icons.star_rounded, size: 16, color: colors.flameGold),
+              Icon(Icons.star_rounded, size: 15, color: colors.onSurfaceVariant),
               const SizedBox(width: 3),
-              Text(_rating!.toStringAsFixed(1), style: tt.bodyMedium?.copyWith(color: colors.flameGold, fontWeight: FontWeight.w700)),
+              Text(_rating!.toStringAsFixed(1), style: tt.bodyMedium?.copyWith(color: colors.onSurface, fontWeight: FontWeight.w600)),
             ],
           ),
         if (runtimeLabel.isNotEmpty)
           Text(runtimeLabel, style: tt.bodyMedium?.copyWith(color: colors.onSurfaceVariant)),
         if (_isWatched)
-          TechBadge(label: _l10n.directWatchedBadge, tone: TechBadgeTone.gold, icon: Icons.check_circle_rounded),
+          FiraMetaTag(label: _l10n.directWatchedBadge, icon: Icons.check_circle_rounded),
       ],
     );
   }
@@ -353,15 +352,15 @@ class _DirectItemDetailPageState extends ConsumerState<DirectItemDetailPage> {
   Widget _buildTechBadges() {
     final detail = _detail;
     final badges = <Widget>[
-      if (_resolutionBadge?.isNotEmpty ?? false) TechBadge(label: _resolutionBadge!, tone: TechBadgeTone.cyan),
-      if (_hdrBadge?.isNotEmpty ?? false) TechBadge(label: _hdrBadge!, tone: TechBadgeTone.gold),
-      if (_videoCodec?.isNotEmpty ?? false) TechBadge(label: _videoCodec!.toUpperCase()),
-      if (detail != null && detail.container.isNotEmpty) TechBadge(label: detail.container.toUpperCase()),
-      if (detail != null && detail.fileSize > 0) TechBadge(label: _formatBytes(detail.fileSize)),
+      if (_resolutionBadge?.isNotEmpty ?? false) FiraMetaTag(label: _resolutionBadge!),
+      if (_hdrBadge?.isNotEmpty ?? false) FiraMetaTag(label: _hdrBadge!),
+      if (_videoCodec?.isNotEmpty ?? false) FiraMetaTag(label: _videoCodec!.toUpperCase()),
+      if (detail != null && detail.container.isNotEmpty) FiraMetaTag(label: detail.container.toUpperCase()),
+      if (detail != null && detail.fileSize > 0) FiraMetaTag(label: _formatBytes(detail.fileSize)),
       if (detail != null && detail.chapters.isNotEmpty)
-        TechBadge(label: _l10n.directChaptersCount(detail.chapters.length), icon: Icons.bookmark_outline_rounded),
+        FiraMetaTag(label: _l10n.directChaptersCount(detail.chapters.length), icon: Icons.bookmark_outline_rounded),
       if (detail != null && detail.segments.isNotEmpty)
-        TechBadge(label: _l10n.directIntroSkipBadge, tone: TechBadgeTone.flame, icon: Icons.fast_forward_rounded),
+        FiraMetaTag(label: _l10n.directIntroSkipBadge, icon: Icons.fast_forward_rounded),
     ];
     if (badges.isEmpty) return const SizedBox.shrink();
     return Wrap(spacing: FiraSpacing.xs + 2, runSpacing: FiraSpacing.xs + 2, children: badges);
@@ -424,7 +423,7 @@ class _DirectItemDetailPageState extends ConsumerState<DirectItemDetailPage> {
             onPressed: _togglingWatched ? null : _toggleWatched,
             icon: Icon(
               _isWatched ? Icons.check_circle_rounded : Icons.check_circle_outline_rounded,
-              color: _isWatched ? colors.flameGold : colors.onSurface,
+              color: _isWatched ? colors.success : colors.onSurface,
             ),
           ),
         ),
@@ -489,11 +488,9 @@ class _DirectItemDetailPageState extends ConsumerState<DirectItemDetailPage> {
 
   Widget _buildErrorBanner(BuildContext context) {
     final danger = context.firaColors.danger;
-    return FiraGlassSurface(
+    return FiraSurfaceCard(
       key: const Key('direct_detail_error_banner'),
-      tier: FiraGlassTier.panel,
-      borderRadius: BorderRadius.circular(FiraRadius.md),
-      tintColor: danger.withValues(alpha: 0.12),
+      isError: true,
       padding: const EdgeInsets.all(FiraSpacing.md),
       child: Row(
         children: [
@@ -556,7 +553,7 @@ class _DirectItemDetailPageState extends ConsumerState<DirectItemDetailPage> {
           Wrap(
             spacing: FiraSpacing.xs + 2,
             runSpacing: FiraSpacing.xs + 2,
-            children: [for (final g in detail.genres) TechBadge(label: g)],
+            children: [for (final g in detail.genres) FiraMetaTag(label: g)],
           ),
           const SizedBox(height: FiraSpacing.lg),
         ],
@@ -611,11 +608,9 @@ class _DirectItemDetailPageState extends ConsumerState<DirectItemDetailPage> {
           const SizedBox(height: FiraSpacing.lg),
         ],
         if (detail != null && detail.streams.isNotEmpty) ...[
-          Text(_l10n.directMediaTracks, style: textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700)),
+          FiraSectionHeader(title: _l10n.directMediaTracks),
           const SizedBox(height: FiraSpacing.sm),
-          FiraGlassSurface(
-            tier: FiraGlassTier.panel,
-            borderRadius: BorderRadius.circular(FiraRadius.md),
+          FiraSurfaceCard(
             padding: const EdgeInsets.all(FiraSpacing.md),
             child: Column(
               children: [
@@ -623,14 +618,7 @@ class _DirectItemDetailPageState extends ConsumerState<DirectItemDetailPage> {
                   if (i > 0) Divider(height: 12, color: colors.hairlineBorder),
                   Row(
                     children: [
-                      TechBadge(
-                        label: detail.streams[i].kind.toUpperCase(),
-                        tone: detail.streams[i].kind == 'video'
-                            ? TechBadgeTone.cyan
-                            : detail.streams[i].kind == 'audio'
-                            ? TechBadgeTone.gold
-                            : TechBadgeTone.neutral,
-                      ),
+                      FiraMetaTag(label: detail.streams[i].kind.toUpperCase()),
                       const SizedBox(width: FiraSpacing.sm),
                       Expanded(
                         child: Text(
@@ -712,7 +700,7 @@ class _DirectItemDetailPageState extends ConsumerState<DirectItemDetailPage> {
         gradient: LinearGradient(
           begin: Alignment.topLeft,
           end: Alignment.bottomRight,
-          colors: [colors.cinemaCyan.withValues(alpha: 0.16), scaffoldBg],
+          colors: [colors.surfaceVariant, scaffoldBg],
         ),
       ),
     );
@@ -839,103 +827,102 @@ class _DirectEpisodeCard extends StatelessWidget {
     final colors = context.firaColors;
     final tt = Theme.of(context).textTheme;
     final progress = episode.progressFraction;
-    return Padding(
-      padding: const EdgeInsets.only(bottom: FiraSpacing.sm),
-      child: FiraGlassSurface(
-        key: Key('direct_episode_card_${episode.remoteId}'),
-        tier: FiraGlassTier.panel,
-        borderRadius: BorderRadius.circular(FiraRadius.md),
-        padding: const EdgeInsets.all(FiraSpacing.sm),
+    return FiraSurfaceCard(
+      key: Key('direct_episode_card_${episode.remoteId}'),
+      margin: const EdgeInsets.only(bottom: FiraSpacing.sm),
+      padding: const EdgeInsets.all(FiraSpacing.sm),
+      child: Material(
+        type: MaterialType.transparency,
         child: InkWell(
-          borderRadius: BorderRadius.circular(FiraRadius.sm),
+          borderRadius: BorderRadius.circular(FiraRadius.control),
           onTap: onTap,
           child: Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              ClipRRect(
-                borderRadius: BorderRadius.circular(FiraRadius.sm),
-                child: SizedBox(
-                  width: 136,
-                  child: AspectRatio(
-                    aspectRatio: 16 / 9,
-                    child: Stack(
-                      fit: StackFit.expand,
-                      children: [
-                        DecoratedBox(
-                          decoration: BoxDecoration(color: colors.surfaceVariant),
-                          child: _detailNetImg(
-                            episode.backdropUrl ?? episode.posterUrl,
-                            Center(child: Icon(Icons.tv_rounded, color: colors.onSurfaceVariant)),
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            ClipRRect(
+              borderRadius: BorderRadius.circular(FiraRadius.sm),
+              child: SizedBox(
+                width: 136,
+                child: AspectRatio(
+                  aspectRatio: 16 / 9,
+                  child: Stack(
+                    fit: StackFit.expand,
+                    children: [
+                      DecoratedBox(
+                        decoration: BoxDecoration(color: colors.surfaceVariant),
+                        child: _detailNetImg(
+                          episode.backdropUrl ?? episode.posterUrl,
+                          Center(child: Icon(Icons.tv_rounded, color: colors.onSurfaceVariant)),
+                        ),
+                      ),
+                      if (episode.isWatched)
+                        Positioned(
+                          top: 4,
+                          right: 4,
+                          child: Container(
+                            padding: const EdgeInsets.all(2),
+                            decoration: BoxDecoration(
+                              color: FiraPalette.oledBackground.withValues(alpha: 0.78),
+                              shape: BoxShape.circle,
+                            ),
+                            child: Icon(Icons.check_rounded, size: 12, color: colors.onSurface),
                           ),
                         ),
-                        if (episode.isWatched)
-                          Positioned(
-                            top: 4,
-                            right: 4,
-                            child: Container(
-                              padding: const EdgeInsets.all(2),
-                              decoration: BoxDecoration(
-                                color: FiraPalette.oledBackground.withValues(alpha: 0.78),
-                                shape: BoxShape.circle,
-                              ),
-                              child: Icon(Icons.check_rounded, size: 12, color: colors.flameGold),
-                            ),
+                      if (progress > 0.02 && !episode.isWatched)
+                        Positioned(
+                          left: 0,
+                          right: 0,
+                          bottom: 0,
+                          child: LinearProgressIndicator(
+                            value: progress,
+                            minHeight: 3,
+                            backgroundColor: colors.scrim,
+                            valueColor: AlwaysStoppedAnimation<Color>(colors.accent),
                           ),
-                        if (progress > 0.02 && !episode.isWatched)
-                          Positioned(
-                            left: 0,
-                            right: 0,
-                            bottom: 0,
-                            child: LinearProgressIndicator(
-                              value: progress,
-                              minHeight: 3,
-                              backgroundColor: colors.scrim,
-                              valueColor: AlwaysStoppedAnimation<Color>(colors.accent),
-                            ),
-                          ),
-                      ],
-                    ),
+                        ),
+                    ],
                   ),
                 ),
               ),
-              const SizedBox(width: FiraSpacing.md),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      children: [
-                        if (episodeCode.isNotEmpty) ...[
-                          TechBadge(label: episodeCode, tone: TechBadgeTone.cyan),
-                          const SizedBox(width: FiraSpacing.xs + 2),
-                        ],
-                        if (runtimeLabel.isNotEmpty)
-                          Text(runtimeLabel, style: tt.labelSmall?.copyWith(color: colors.onSurfaceVariant)),
+            ),
+            const SizedBox(width: FiraSpacing.md),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      if (episodeCode.isNotEmpty) ...[
+                        FiraMetaTag(label: episodeCode),
+                        const SizedBox(width: FiraSpacing.xs + 2),
                       ],
-                    ),
-                    const SizedBox(height: 4),
-                    Text(episode.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: tt.titleSmall?.copyWith(fontWeight: FontWeight.w700)),
-                    if (episode.overview?.trim().isNotEmpty ?? false)
-                      Padding(
-                        padding: const EdgeInsets.only(top: 2),
-                        child: Text(
-                          episode.overview!.trim(),
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                          style: tt.bodySmall?.copyWith(color: colors.onSurfaceVariant),
-                        ),
+                      if (runtimeLabel.isNotEmpty)
+                        Text(runtimeLabel, style: tt.labelSmall?.copyWith(color: colors.onSurfaceVariant)),
+                    ],
+                  ),
+                  const SizedBox(height: 4),
+                  Text(episode.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: tt.titleSmall?.copyWith(fontWeight: FontWeight.w600)),
+                  if (episode.overview?.trim().isNotEmpty ?? false)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 2),
+                      child: Text(
+                        episode.overview!.trim(),
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: tt.bodySmall?.copyWith(color: colors.onSurfaceVariant),
                       ),
-                  ],
-                ),
+                    ),
+                ],
               ),
-              IconButton(
-                key: Key('direct_episode_play_${episode.remoteId}'),
-                tooltip: AppLocalizations.of(context).directPlayEpisodeTooltip,
-                onPressed: onPlay,
-                icon: const Icon(Icons.play_circle_filled_rounded, size: 30),
-              ),
-            ],
-          ),
+            ),
+            IconButton(
+              key: Key('direct_episode_play_${episode.remoteId}'),
+              tooltip: AppLocalizations.of(context).directPlayEpisodeTooltip,
+              onPressed: onPlay,
+              icon: const Icon(Icons.play_circle_filled_rounded, size: 30),
+            ),
+          ],
+        ),
         ),
       ),
     );

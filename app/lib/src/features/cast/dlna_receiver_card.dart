@@ -6,7 +6,6 @@ import 'package:material_ui/material_ui.dart';
 import '../../bridge/fira_core_service.dart';
 import '../../l10n/generated/app_localizations.dart';
 import '../../theme/theme.dart';
-import '../../widgets/tech_badge.dart';
 import '../settings/settings_card_primitives.dart';
 
 class DlnaReceiverCard extends ConsumerStatefulWidget {
@@ -77,16 +76,15 @@ class _DlnaReceiverCardState extends ConsumerState<DlnaReceiverCard> {
         children: [
           SettingsCardHeader(
             icon: Icons.tv_rounded,
-            tint: colors.flameGold,
             title: l10n.dlnaReceiverTitle,
             subtitle: l10n.dlnaReceiverNote,
-            trailing: TechBadge(
+            trailing: FiraMetaTag(
               label: status.running
                   ? '${l10n.dlnaReceiverRunningOn}: ${status.port}'
                   : l10n.dlnaReceiverStopped,
               tone: status.running
-                  ? TechBadgeTone.cyan
-                  : TechBadgeTone.neutral,
+                  ? FiraMetaTagTone.success
+                  : FiraMetaTagTone.neutral,
             ),
           ),
           const SizedBox(height: FiraSpacing.sm),

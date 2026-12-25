@@ -19,7 +19,6 @@ import '../../l10n/generated/app_localizations.dart';
 import '../../platform/external_url.dart';
 import '../../theme/theme.dart';
 import '../../widgets/fira_mascot.dart';
-import '../../widgets/tech_badge.dart';
 import 'about_brand_gallery.dart';
 import 'app_update_dialog.dart';
 import 'app_updater.dart';
@@ -168,7 +167,6 @@ class _AboutSectionCardState extends ConsumerState<AboutSectionCard> {
                     SettingsInteractiveRow(
                       key: const Key('about_check_update_row'),
                       icon: Icons.system_update_alt_rounded,
-                      tint: colors.flameGold,
                       title: l10n.updaterCheck,
                       subtitle: _updateSubtitle(l10n),
                       badge: AnimatedSwitcher(
@@ -201,16 +199,12 @@ class _AboutSectionCardState extends ConsumerState<AboutSectionCard> {
                     SettingsInteractiveRow(
                       key: const Key('about_view_logs_row'),
                       icon: Icons.terminal_rounded,
-                      tint: colors.cinemaCyan,
                       title: l10n.aboutViewLogsTitle,
                       subtitle: core.proxyPort != null
                           ? l10n.aboutViewLogsSubtitleProxy(core.proxyPort!)
                           : l10n.aboutViewLogsSubtitleDefault,
                       badge: core.proxyPort != null
-                          ? TechBadge(
-                              label: 'PROXY :${core.proxyPort}',
-                              tone: TechBadgeTone.cyan,
-                            )
+                          ? FiraMetaTag(label: 'PROXY :${core.proxyPort}')
                           : null,
                       onTap: () => showAboutDiagnosticsModal(
                         context,
@@ -220,7 +214,6 @@ class _AboutSectionCardState extends ConsumerState<AboutSectionCard> {
                     SettingsInteractiveRow(
                       key: const Key('settings_open_logs_btn'),
                       icon: Icons.folder_open_rounded,
-                      tint: colors.cinemaCyan,
                       title: l10n.aboutOpenLogsTitle,
                       subtitle: l10n.aboutOpenLogsSubtitle,
                       onTap: _handleOpenLogFolder,
@@ -228,7 +221,6 @@ class _AboutSectionCardState extends ConsumerState<AboutSectionCard> {
                     SettingsInteractiveRow(
                       key: const Key('settings_export_logs_btn'),
                       icon: Icons.bug_report_outlined,
-                      tint: colors.accent,
                       title: l10n.aboutExportLogsTitle,
                       subtitle: l10n.aboutExportLogsSubtitle,
                       onTap: _handleExportLogs,
@@ -244,13 +236,9 @@ class _AboutSectionCardState extends ConsumerState<AboutSectionCard> {
                     SettingsInteractiveRow(
                       key: const Key('about_brand_gallery_toggle'),
                       icon: Icons.auto_awesome_rounded,
-                      tint: colors.accent,
                       title: l10n.aboutBrandGalleryTitle,
                       subtitle: l10n.aboutBrandGallerySubtitle,
-                      badge: TechBadge(
-                        label: l10n.aboutBrandGalleryBadge,
-                        tone: TechBadgeTone.flame,
-                      ),
+                      badge: FiraMetaTag(label: l10n.aboutBrandGalleryBadge),
                       trailing: AnimatedRotation(
                         turns: _galleryExpanded ? 0.5 : 0.0,
                         duration: disableAnim
@@ -287,7 +275,6 @@ class _AboutSectionCardState extends ConsumerState<AboutSectionCard> {
                     SettingsInteractiveRow(
                       key: const Key('about_licenses_row'),
                       icon: Icons.balance_rounded,
-                      tint: colors.flameGold,
                       title: l10n.aboutLicensesTitle,
                       subtitle: l10n.aboutLicensesSubtitle,
                       onTap: () => showAboutLicensesModal(context),
@@ -354,38 +341,36 @@ class _AboutSectionCardState extends ConsumerState<AboutSectionCard> {
 
   Widget _buildUpdateStatusPill(AppLocalizations l10n) {
     if (_checkingUpdate) {
-      return TechBadge(
+      return FiraMetaTag(
         key: const ValueKey('status_checking'),
         label: l10n.aboutUpdatePillChecking,
-        tone: TechBadgeTone.cyan,
       );
     }
     return switch (_updateResult) {
-      AppUpdateUpToDate() => TechBadge(
+      AppUpdateUpToDate() => FiraMetaTag(
         key: const ValueKey('status_uptodate'),
         label: l10n.aboutUpdatePillUpToDate,
-        tone: TechBadgeTone.cyan,
+        tone: FiraMetaTagTone.success,
       ),
-      AppUpdateAvailable(:final info) => TechBadge(
+      AppUpdateAvailable(:final info) => FiraMetaTag(
         key: ValueKey('status_avail_${info.version}'),
         label: 'v${info.version}',
-        tone: TechBadgeTone.flame,
+        tone: FiraMetaTagTone.accent,
       ),
-      AppUpdateError() => TechBadge(
+      AppUpdateError() => FiraMetaTag(
         key: const ValueKey('status_error'),
         label: l10n.aboutUpdatePillRetry,
-        tone: TechBadgeTone.gold,
+        tone: FiraMetaTagTone.danger,
       ),
-      null => const TechBadge(
+      null => const FiraMetaTag(
         key: ValueKey('status_idle'),
         label: 'v$kFiraAppVersion',
-        tone: TechBadgeTone.neutral,
       ),
     };
   }
 }
 
-/// Responsive Cinema Brand Hero banner with radial-glow framing for the brand mark.
+/// Responsive Cinema Brand Hero header with calm obsidian framing.
 class _AboutBrandHero extends StatelessWidget {
   const _AboutBrandHero({
     required this.title,
@@ -399,20 +384,10 @@ class _AboutBrandHero extends StatelessWidget {
   Widget build(BuildContext context) {
     final colors = context.firaColors;
     final textTheme = Theme.of(context).textTheme;
-    final isDark = Theme.of(context).brightness == Brightness.dark;
 
     return Container(
       decoration: BoxDecoration(
-        gradient: LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: [
-            colors.accent.withValues(alpha: isDark ? 0.14 : 0.09),
-            colors.flameGold.withValues(alpha: isDark ? 0.05 : 0.04),
-            colors.surfaceElevated,
-          ],
-          stops: const [0.0, 0.45, 1.0],
-        ),
+        color: colors.surfaceElevated,
         border: Border(
           bottom: BorderSide(color: colors.hairlineBorder, width: 0.75),
         ),
@@ -421,21 +396,15 @@ class _AboutBrandHero extends StatelessWidget {
       child: LayoutBuilder(
         builder: (context, constraints) {
           final isCompact = constraints.maxWidth < 420;
-          final badge = _GlowBrandMarkBadge(size: isCompact ? 62 : 70);
+          final badge = _BrandMarkFrame(size: isCompact ? 62 : 70);
           final pills = Wrap(
             spacing: FiraSpacing.xs + 2,
             runSpacing: FiraSpacing.xs + 2,
             alignment: isCompact ? WrapAlignment.center : WrapAlignment.start,
             children: const [
-              TechBadge(
-                label: 'v$kFiraAppVersion',
-                tone: TechBadgeTone.flame,
-              ),
-              TechBadge(label: 'MPL-2.0'),
-              TechBadge(
-                label: 'LGPL LIBMPV',
-                tone: TechBadgeTone.cyan,
-              ),
+              FiraMetaTag(label: 'v$kFiraAppVersion'),
+              FiraMetaTag(label: 'MPL-2.0'),
+              FiraMetaTag(label: 'LGPL LIBMPV'),
             ],
           );
 
@@ -511,40 +480,25 @@ class _AboutBrandHero extends StatelessWidget {
   }
 }
 
-/// Flaming-lion brand mark framed in a subtle radial-glow squircle badge.
-class _GlowBrandMarkBadge extends StatelessWidget {
-  const _GlowBrandMarkBadge({required this.size});
+/// Calm flat obsidian frame for the brand mark (zero neon glow/shadow).
+class _BrandMarkFrame extends StatelessWidget {
+  const _BrandMarkFrame({required this.size});
 
   final double size;
 
   @override
   Widget build(BuildContext context) {
     final colors = context.firaColors;
-    final isDark = Theme.of(context).brightness == Brightness.dark;
     return Container(
       width: size,
       height: size,
       decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(FiraRadius.lg),
-        gradient: RadialGradient(
-          colors: [
-            colors.accent.withValues(alpha: isDark ? 0.34 : 0.22),
-            colors.flameGold.withValues(alpha: isDark ? 0.14 : 0.08),
-            colors.surfaceVariant.withValues(alpha: 0.75),
-          ],
-          radius: 0.85,
-        ),
+        color: colors.surfaceVariant,
+        borderRadius: BorderRadius.circular(FiraRadius.card),
         border: Border.all(
-          color: colors.accent.withValues(alpha: 0.32),
+          color: colors.hairlineBorder,
           width: 1,
         ),
-        boxShadow: [
-          BoxShadow(
-            color: colors.accent.withValues(alpha: isDark ? 0.22 : 0.12),
-            blurRadius: 18,
-            spreadRadius: 1,
-          ),
-        ],
       ),
       padding: const EdgeInsets.all(FiraSpacing.sm),
       child: Center(child: FiraBrandMark(size: size - 16)),
@@ -580,7 +534,7 @@ class _AboutLinkChipState extends State<_AboutLinkChip> {
       onExit: (_) => setState(() => _hovered = false),
       child: InkWell(
         onTap: widget.onTap,
-        borderRadius: BorderRadius.circular(FiraRadius.pill),
+        borderRadius: BorderRadius.circular(FiraRadius.control),
         child: AnimatedContainer(
           duration: disableAnim ? Duration.zero : FiraDurations.fast,
           curve: Curves.easeOutCubic,
@@ -590,12 +544,12 @@ class _AboutLinkChipState extends State<_AboutLinkChip> {
           ),
           decoration: BoxDecoration(
             color: _hovered
-                ? colors.accent.withValues(alpha: 0.12)
+                ? colors.surfaceVariant
                 : colors.surfaceVariant.withValues(alpha: 0.65),
-            borderRadius: BorderRadius.circular(FiraRadius.pill),
+            borderRadius: BorderRadius.circular(FiraRadius.control),
             border: Border.all(
               color: _hovered
-                  ? colors.accent.withValues(alpha: 0.4)
+                  ? colors.onSurfaceVariant.withValues(alpha: 0.35)
                   : colors.hairlineBorder,
               width: 0.75,
             ),
@@ -606,14 +560,14 @@ class _AboutLinkChipState extends State<_AboutLinkChip> {
               Icon(
                 widget.icon,
                 size: 15,
-                color: _hovered ? colors.accent : colors.onSurfaceVariant,
+                color: _hovered ? colors.onSurface : colors.onSurfaceVariant,
               ),
               const SizedBox(width: FiraSpacing.xs + 2),
               Text(
                 widget.label,
                 style: Theme.of(context).textTheme.labelMedium?.copyWith(
                   fontWeight: FontWeight.w600,
-                  color: _hovered ? colors.accent : colors.onSurface,
+                  color: colors.onSurface,
                 ),
               ),
               const SizedBox(width: 4),

@@ -1,12 +1,15 @@
-// Unified cinema visual primitives for Settings, About, Sources, Plugins & Cast.
-// Strictly uses `tokens.dart` (zero hardcoded hex colors) and finite animations
-// respecting `MediaQuery.disableAnimationsOf(context)`.
+// Unified Obsidian Cinema primitives for Settings, About, Sources, Plugins & Cast.
+// Delegates directly to `FiraSurfaceCard` and renders bare monochrome icons
+// (zero colored square border boxes) while preserving backward-compatible APIs.
 
 import 'package:material_ui/material_ui.dart';
 
 import '../../theme/theme.dart';
 
 /// Standard elevated hairline-bordered card surface for Settings sections.
+///
+/// Delegates directly to [FiraSurfaceCard] (`FiraRadius.card = 14`, calm 1px
+/// neutral hairline border, zero specular sheen or decorative color washes).
 class SettingsCardSurface extends StatelessWidget {
   const SettingsCardSurface({
     super.key,
@@ -15,6 +18,7 @@ class SettingsCardSurface extends StatelessWidget {
     this.margin,
     this.borderColor,
     this.backgroundColor,
+    this.isError = false,
   });
 
   final Widget child;
@@ -22,79 +26,83 @@ class SettingsCardSurface extends StatelessWidget {
   final EdgeInsetsGeometry? margin;
   final Color? borderColor;
   final Color? backgroundColor;
+  final bool isError;
 
   @override
   Widget build(BuildContext context) {
     final colors = context.firaColors;
-    Widget surface = Material(
-      color: backgroundColor ?? colors.surfaceElevated,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(FiraRadius.lg),
-        side: BorderSide(
-          color: borderColor ?? colors.hairlineBorder,
-          width: 0.75,
-        ),
-      ),
-      clipBehavior: Clip.antiAlias,
-      child: Padding(
-        padding: padding,
+    final treatAsError =
+        isError ||
+        (borderColor != null &&
+            borderColor!.r == colors.danger.r &&
+            borderColor!.g == colors.danger.g &&
+            borderColor!.b == colors.danger.b);
+    return FiraSurfaceCard(
+      padding: padding,
+      margin: margin,
+      isError: treatAsError,
+      backgroundColor: backgroundColor,
+      child: Material(
+        type: MaterialType.transparency,
         child: SizedBox(width: double.infinity, child: child),
       ),
     );
-    if (margin != null) {
-      surface = Padding(padding: margin!, child: surface);
-    }
-    return surface;
   }
 }
 
-/// Rounded icon badge with subtle tinted backdrop for card headers & action rows.
+/// Calm bare monochrome icon for card headers & action rows.
+///
+/// Strips decorative colored-border tinted square boxes; honors [colors.danger]
+/// strictly for destructive/error semantics and keeps all other icons neutral
+/// monochrome `onSurfaceVariant`.
 class SettingsIconBadge extends StatelessWidget {
   const SettingsIconBadge({
     super.key,
     required this.icon,
-    required this.tint,
-    this.size = 36,
-    this.iconSize = 18,
+    this.tint,
+    this.size = 24,
+    this.iconSize = 20,
   });
 
   final IconData icon;
-  final Color tint;
+  final Color? tint;
   final double size;
   final double iconSize;
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      width: size,
-      height: size,
-      decoration: BoxDecoration(
-        color: tint.withValues(alpha: 0.13),
-        borderRadius: BorderRadius.circular(FiraRadius.sm + 2),
-        border: Border.all(
-          color: tint.withValues(alpha: 0.24),
-          width: 0.75,
-        ),
+    final colors = context.firaColors;
+    final isDanger =
+        tint != null &&
+        tint!.r == colors.danger.r &&
+        tint!.g == colors.danger.g &&
+        tint!.b == colors.danger.b;
+    final resolvedColor = isDanger ? colors.danger : colors.onSurfaceVariant;
+    final boxSide = iconSize + 4;
+    return SizedBox(
+      width: boxSide,
+      height: boxSide,
+      child: Center(
+        child: Icon(icon, size: iconSize, color: resolvedColor),
       ),
-      alignment: Alignment.center,
-      child: Icon(icon, size: iconSize, color: tint),
     );
   }
 }
 
-/// Unified header bar for settings cards (icon badge + title + optional subtitle + trailing).
+/// Unified header bar for settings cards (bare monochrome icon + title +
+/// optional subtitle + trailing).
 class SettingsCardHeader extends StatelessWidget {
   const SettingsCardHeader({
     super.key,
     required this.icon,
-    required this.tint,
+    this.tint,
     required this.title,
     this.subtitle,
     this.trailing,
   });
 
   final IconData icon;
-  final Color tint;
+  final Color? tint;
   final String title;
   final String? subtitle;
   final Widget? trailing;
@@ -109,8 +117,8 @@ class SettingsCardHeader extends StatelessWidget {
         Row(
           crossAxisAlignment: CrossAxisAlignment.center,
           children: [
-            SettingsIconBadge(icon: icon, tint: tint),
-            const SizedBox(width: FiraSpacing.md),
+            SettingsIconBadge(icon: icon, tint: tint, iconSize: 20),
+            const SizedBox(width: FiraSpacing.sm + 2),
             Expanded(
               child: Wrap(
                 spacing: FiraSpacing.sm,
@@ -121,7 +129,8 @@ class SettingsCardHeader extends StatelessWidget {
                   Text(
                     title,
                     style: textTheme.titleMedium?.copyWith(
-                      fontWeight: FontWeight.w700,
+                      fontWeight: FontWeight.w600,
+                      letterSpacing: -0.15,
                     ),
                   ),
                   ?trailing,
@@ -164,11 +173,11 @@ class SettingsGroupContainer extends StatelessWidget {
         color: isDark
             ? colors.surfaceVariant.withValues(alpha: 0.45)
             : colors.surfaceVariant.withValues(alpha: 0.55),
-        borderRadius: BorderRadius.circular(FiraRadius.md),
+        borderRadius: BorderRadius.circular(FiraRadius.control),
         border: Border.all(color: colors.hairlineBorder, width: 0.75),
       ),
       child: ClipRRect(
-        borderRadius: BorderRadius.circular(FiraRadius.md),
+        borderRadius: BorderRadius.circular(FiraRadius.control),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
@@ -177,7 +186,7 @@ class SettingsGroupContainer extends StatelessWidget {
                 Divider(
                   height: 0.75,
                   thickness: 0.75,
-                  indent: 58,
+                  indent: 46,
                   color: colors.hairlineBorder,
                 ),
               visible[i],
@@ -189,12 +198,12 @@ class SettingsGroupContainer extends StatelessWidget {
   }
 }
 
-/// Tactile interactive list row with hover highlight and subtle finite press scale.
+/// Tactile interactive list row with calm neutral hover and bare monochrome icon.
 class SettingsInteractiveRow extends StatefulWidget {
   const SettingsInteractiveRow({
     super.key,
     required this.icon,
-    required this.tint,
+    this.tint,
     required this.title,
     this.subtitle,
     this.badge,
@@ -204,7 +213,7 @@ class SettingsInteractiveRow extends StatefulWidget {
   });
 
   final IconData icon;
-  final Color tint;
+  final Color? tint;
   final String title;
   final String? subtitle;
   final Widget? badge;
@@ -251,7 +260,7 @@ class _SettingsInteractiveRowState extends State<SettingsInteractiveRow> {
             duration: duration,
             curve: Curves.easeOutCubic,
             color: _hovered
-                ? colors.accent.withValues(alpha: 0.06)
+                ? colors.onSurface.withValues(alpha: 0.04)
                 : Colors.transparent,
             padding: const EdgeInsets.symmetric(
               horizontal: FiraSpacing.md,
@@ -261,9 +270,8 @@ class _SettingsInteractiveRowState extends State<SettingsInteractiveRow> {
               children: [
                 SettingsIconBadge(
                   icon: widget.icon,
-                  tint: active ? widget.tint : colors.onSurfaceVariant,
-                  size: 34,
-                  iconSize: 17,
+                  tint: active ? widget.tint : null,
+                  iconSize: 19,
                 ),
                 const SizedBox(width: FiraSpacing.md),
                 Expanded(
@@ -279,7 +287,7 @@ class _SettingsInteractiveRowState extends State<SettingsInteractiveRow> {
                           Text(
                             widget.title,
                             style: textTheme.bodyMedium?.copyWith(
-                              fontWeight: FontWeight.w600,
+                              fontWeight: FontWeight.w500,
                               color: active
                                   ? colors.onSurface
                                   : colors.onSurfaceVariant,
@@ -309,7 +317,7 @@ class _SettingsInteractiveRowState extends State<SettingsInteractiveRow> {
                     Icon(
                       Icons.chevron_right_rounded,
                       size: 18,
-                      color: colors.onSurfaceVariant,
+                      color: colors.onSurfaceVariant.withValues(alpha: 0.75),
                     ),
               ],
             ),
@@ -320,7 +328,7 @@ class _SettingsInteractiveRowState extends State<SettingsInteractiveRow> {
   }
 }
 
-/// Subtle uppercase/tracked subsection label inside a settings card.
+/// Calm subsection label inside a settings card.
 class SettingsSubLabel extends StatelessWidget {
   const SettingsSubLabel(this.text, {super.key});
 
@@ -338,8 +346,8 @@ class SettingsSubLabel extends StatelessWidget {
         text,
         style: Theme.of(context).textTheme.labelMedium?.copyWith(
           color: colors.onSurfaceVariant,
-          fontWeight: FontWeight.w700,
-          letterSpacing: 0.4,
+          fontWeight: FontWeight.w600,
+          letterSpacing: 0.2,
         ),
       ),
     );
