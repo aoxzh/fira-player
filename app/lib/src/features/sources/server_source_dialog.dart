@@ -38,6 +38,7 @@ class _ServerSourceDialogState extends ConsumerState<_ServerSourceDialog> {
   late String _kind;
   late final TextEditingController _nameCtrl;
   late final TextEditingController _addrCtrl;
+  final List<TextEditingController> _extraAddrCtrls = [];
   late final TextEditingController _userCtrl;
   late final TextEditingController _passCtrl;
   late final TextEditingController _tokenCtrl;
@@ -66,6 +67,13 @@ class _ServerSourceDialogState extends ConsumerState<_ServerSourceDialog> {
       _addrCtrl = TextEditingController(
         text: existing.addresses.isNotEmpty ? existing.addresses.first : '',
       );
+      if (existing.addresses.length > 1) {
+        for (final extra in existing.addresses.skip(1)) {
+          _extraAddrCtrls.add(TextEditingController(text: extra));
+        }
+      } else {
+        _extraAddrCtrls.add(TextEditingController());
+      }
       _userCtrl = TextEditingController(text: existing.username ?? '');
       _credRef = existing.credentialRef;
       _credSaved = existing.hasSavedCredential;
@@ -73,6 +81,7 @@ class _ServerSourceDialogState extends ConsumerState<_ServerSourceDialog> {
       _kind = 'jellyfin';
       _nameCtrl = TextEditingController();
       _addrCtrl = TextEditingController();
+      _extraAddrCtrls.add(TextEditingController());
       _userCtrl = TextEditingController();
     }
     _passCtrl = TextEditingController();
@@ -83,17 +92,34 @@ class _ServerSourceDialogState extends ConsumerState<_ServerSourceDialog> {
   void dispose() {
     _nameCtrl.dispose();
     _addrCtrl.dispose();
+    for (final c in _extraAddrCtrls) {
+      c.dispose();
+    }
     _userCtrl.dispose();
     _passCtrl.dispose();
     _tokenCtrl.dispose();
     super.dispose();
   }
 
-  String _normalizeAddress() {
-    final raw = _addrCtrl.text.trim();
+  static String _normalizeUrl(String rawInput) {
+    final raw = rawInput.trim();
     if (raw.isEmpty) return '';
     if (raw.startsWith('http://') || raw.startsWith('https://')) return raw;
     return 'http://$raw';
+  }
+
+  String _normalizeAddress() => _normalizeUrl(_addrCtrl.text);
+
+  List<String> _normalizedExtraAddresses(String primary) {
+    final seen = <String>{if (primary.isNotEmpty) primary};
+    final extras = <String>[];
+    for (final ctrl in _extraAddrCtrls) {
+      final normalized = _normalizeUrl(ctrl.text);
+      if (normalized.isNotEmpty && seen.add(normalized)) {
+        extras.add(normalized);
+      }
+    }
+    return extras;
   }
 
   String? get _username {
@@ -303,6 +329,7 @@ class _ServerSourceDialogState extends ConsumerState<_ServerSourceDialog> {
       final name = _nameCtrl.text.trim().isEmpty
           ? (_isPlex ? 'Plex' : _kind.toUpperCase())
           : _nameCtrl.text.trim();
+      final extras = _normalizedExtraAddresses(addr);
       int? resultId;
       if (_isEdit) {
         final existing = widget.existing!;
@@ -310,7 +337,7 @@ class _ServerSourceDialogState extends ConsumerState<_ServerSourceDialog> {
           sourceId: existing.id,
           kind: _kind,
           name: name,
-          addresses: [addr],
+          addresses: [addr, ...extras],
           username: _username,
           existingCredentialRef: credRef,
         );
@@ -324,6 +351,7 @@ class _ServerSourceDialogState extends ConsumerState<_ServerSourceDialog> {
           kind: _kind,
           name: name,
           address: addr,
+          extraAddresses: extras,
           username: _username,
           credentialRef: credRef,
         );
@@ -382,11 +410,59 @@ class _ServerSourceDialogState extends ConsumerState<_ServerSourceDialog> {
                 const SizedBox(height: FiraSpacing.md),
               ],
               TextField(
+                key: const Key('server_primary_address'),
                 controller: _addrCtrl,
                 enabled: !_busy,
                 decoration: InputDecoration(
                   labelText: l10n.serverAddress,
                   hintText: l10n.serverAddressHint,
+                ),
+              ),
+              const SizedBox(height: FiraSpacing.xs),
+              for (var i = 0; i < _extraAddrCtrls.length; i++) ...[
+                Row(
+                  children: [
+                    Expanded(
+                      child: TextField(
+                        key: Key('server_remote_address_$i'),
+                        controller: _extraAddrCtrls[i],
+                        enabled: !_busy,
+                        decoration: InputDecoration(
+                          labelText: i == 0
+                              ? 'Remote / Tailscale URL (optional)'
+                              : 'Backup URL #${i + 1}',
+                          hintText: 'https://media.example.com',
+                          isDense: true,
+                        ),
+                      ),
+                    ),
+                    if (_extraAddrCtrls.length > 1)
+                      IconButton(
+                        key: Key('server_remove_address_$i'),
+                        tooltip: 'Remove URL',
+                        onPressed: _busy
+                            ? null
+                            : () => setState(() {
+                                final removed = _extraAddrCtrls.removeAt(i);
+                                removed.dispose();
+                              }),
+                        icon: const Icon(Icons.remove_circle_outline, size: 18),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: FiraSpacing.xs),
+              ],
+              Align(
+                alignment: Alignment.centerLeft,
+                child: TextButton.icon(
+                  key: const Key('server_add_address_btn'),
+                  onPressed: _busy
+                      ? null
+                      : () => setState(
+                          () => _extraAddrCtrls.add(TextEditingController()),
+                        ),
+                  icon: const Icon(Icons.add_link_rounded, size: 18),
+                  label: const Text('Add another Home/Away URL'),
                 ),
               ),
               const SizedBox(height: FiraSpacing.sm),

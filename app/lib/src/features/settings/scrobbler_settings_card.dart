@@ -39,11 +39,13 @@ class ScrobblerSettings {
     this.bangumiUsername = '',
     this.hasBangumiToken = false,
     this.hasTraktClientId = false,
+    this.hasTraktClientSecret = false,
     this.hasTraktAccessToken = false,
     this.hasSimklClientId = false,
     this.hasSimklAccessToken = false,
     this.bangumiTokenMask = '',
     this.traktClientIdMask = '',
+    this.traktClientSecretMask = '',
     this.simklClientIdMask = '',
     this.simklTokenMask = '',
   });
@@ -55,6 +57,7 @@ class ScrobblerSettings {
   /// Boolean credential presence flags (mirrors `ScrobblerCredentialStatusDto`).
   final bool hasBangumiToken;
   final bool hasTraktClientId;
+  final bool hasTraktClientSecret;
   final bool hasTraktAccessToken;
   final bool hasSimklClientId;
   final bool hasSimklAccessToken;
@@ -62,15 +65,18 @@ class ScrobblerSettings {
   /// Optional in-memory masked hint (e.g. `••••••••1234`); never written to disk.
   final String bangumiTokenMask;
   final String traktClientIdMask;
+  final String traktClientSecretMask;
   final String simklClientIdMask;
   final String simklTokenMask;
 
   bool get hasBangumi => hasBangumiToken;
-  bool get hasTrakt => hasTraktClientId || hasTraktAccessToken;
+  bool get hasTrakt =>
+      hasTraktClientId || hasTraktClientSecret || hasTraktAccessToken;
   bool get hasSimkl => hasSimklClientId || hasSimklAccessToken;
   bool get isAnyConfigured =>
       hasBangumiToken ||
       hasTraktClientId ||
+      hasTraktClientSecret ||
       hasTraktAccessToken ||
       hasSimklClientId ||
       hasSimklAccessToken;
@@ -80,11 +86,13 @@ class ScrobblerSettings {
     String? bangumiUsername,
     bool? hasBangumiToken,
     bool? hasTraktClientId,
+    bool? hasTraktClientSecret,
     bool? hasTraktAccessToken,
     bool? hasSimklClientId,
     bool? hasSimklAccessToken,
     String? bangumiTokenMask,
     String? traktClientIdMask,
+    String? traktClientSecretMask,
     String? simklClientIdMask,
     String? simklTokenMask,
   }) => ScrobblerSettings(
@@ -92,11 +100,13 @@ class ScrobblerSettings {
     bangumiUsername: bangumiUsername ?? this.bangumiUsername,
     hasBangumiToken: hasBangumiToken ?? this.hasBangumiToken,
     hasTraktClientId: hasTraktClientId ?? this.hasTraktClientId,
+    hasTraktClientSecret: hasTraktClientSecret ?? this.hasTraktClientSecret,
     hasTraktAccessToken: hasTraktAccessToken ?? this.hasTraktAccessToken,
     hasSimklClientId: hasSimklClientId ?? this.hasSimklClientId,
     hasSimklAccessToken: hasSimklAccessToken ?? this.hasSimklAccessToken,
     bangumiTokenMask: bangumiTokenMask ?? this.bangumiTokenMask,
     traktClientIdMask: traktClientIdMask ?? this.traktClientIdMask,
+    traktClientSecretMask: traktClientSecretMask ?? this.traktClientSecretMask,
     simklClientIdMask: simklClientIdMask ?? this.simklClientIdMask,
     simklTokenMask: simklTokenMask ?? this.simklTokenMask,
   );
@@ -120,6 +130,7 @@ class ScrobblerSettings {
       'bangumiUser: $bangumiUsername, '
       'hasBangumiToken: $hasBangumiToken, '
       'hasTraktClientId: $hasTraktClientId, '
+      'hasTraktClientSecret: $hasTraktClientSecret, '
       'hasTraktAccessToken: $hasTraktAccessToken, '
       'hasSimklClientId: $hasSimklClientId, '
       'hasSimklAccessToken: $hasSimklAccessToken)';
@@ -134,11 +145,14 @@ class ScrobblerSettingsStore {
     this.directoryProvider,
     this.memoryOnly = false,
     this.useNativeKeychain = true,
+    this.onSetTraktCredentials,
   });
 
   final Future<Directory> Function()? directoryProvider;
   final bool memoryOnly;
   final bool useNativeKeychain;
+  final Future<void> Function({String? clientId, String? clientSecret})?
+  onSetTraktCredentials;
 
   bool get _canUseRust => useNativeKeychain && RustLib.instance.initialized;
 
@@ -160,6 +174,7 @@ class ScrobblerSettingsStore {
           bangumiUsername: cfg.bangumiUsername ?? '',
           hasBangumiToken: status.hasBangumiAccessToken,
           hasTraktClientId: status.hasTraktClientId,
+          hasTraktClientSecret: status.hasTraktClientSecret,
           hasTraktAccessToken: status.hasTraktAccessToken,
           hasSimklClientId: status.hasSimklClientId,
           hasSimklAccessToken: status.hasSimklAccessToken,
@@ -220,14 +235,27 @@ class ScrobblerSettingsStore {
   }
 
   /// Stores or clears Trakt Client ID strictly in the OS keychain (never plaintext JSON).
-  Future<void> setTraktClientId(String? clientId) async {
-    final normalized = clientId?.trim();
+  Future<void> setTraktClientId(String? clientId) =>
+      setTraktCredentials(clientId: clientId);
+
+  /// Stores or clears Trakt Client ID & Client Secret strictly in the OS keychain.
+  Future<void> setTraktCredentials({
+    String? clientId,
+    String? clientSecret,
+  }) async {
+    final normId = clientId?.trim();
+    final normSecret = clientSecret?.trim();
+    final effId = (normId == null || normId.isEmpty) ? null : normId;
+    final effSecret =
+        (normSecret == null || normSecret.isEmpty) ? null : normSecret;
+    if (onSetTraktCredentials != null) {
+      await onSetTraktCredentials!(clientId: effId, clientSecret: effSecret);
+    }
     if (_canUseRust) {
       try {
         await rust_api.setTraktCredentials(
-          clientId: (normalized == null || normalized.isEmpty)
-              ? null
-              : normalized,
+          clientId: effId,
+          clientSecret: effSecret,
         );
       } catch (_) {}
     }
@@ -289,6 +317,7 @@ class ScrobblerSettingsNotifier extends Notifier<ScrobblerSettings> {
     required String bangumiUsername,
     String? bangumiToken,
     String? traktClientId,
+    String? traktClientSecret,
     String? simklClientId,
     String? simklAccessToken,
   }) async {
@@ -303,11 +332,24 @@ class ScrobblerSettingsNotifier extends Notifier<ScrobblerSettings> {
         bangumiTokenMask: maskScrobblerSecret(bangumiToken),
       );
     }
-    if (traktClientId != null && traktClientId.trim().isNotEmpty) {
-      await store.setTraktClientId(traktClientId.trim());
+    final hasNewTraktId =
+        traktClientId != null && traktClientId.trim().isNotEmpty;
+    final hasNewTraktSecret =
+        traktClientSecret != null && traktClientSecret.trim().isNotEmpty;
+    if (hasNewTraktId || hasNewTraktSecret) {
+      await store.setTraktCredentials(
+        clientId: hasNewTraktId ? traktClientId.trim() : null,
+        clientSecret: hasNewTraktSecret ? traktClientSecret.trim() : null,
+      );
       next = next.copyWith(
-        hasTraktClientId: true,
-        traktClientIdMask: maskScrobblerSecret(traktClientId),
+        hasTraktClientId: hasNewTraktId ? true : null,
+        traktClientIdMask: hasNewTraktId
+            ? maskScrobblerSecret(traktClientId)
+            : null,
+        hasTraktClientSecret: hasNewTraktSecret ? true : null,
+        traktClientSecretMask: hasNewTraktSecret
+            ? maskScrobblerSecret(traktClientSecret)
+            : null,
       );
     }
     final hasNewSimklId =
@@ -360,11 +402,13 @@ class ScrobblerSettingsNotifier extends Notifier<ScrobblerSettings> {
 
   Future<void> clearTraktClientId() async {
     final store = ref.read(scrobblerSettingsStoreProvider);
-    await store.setTraktClientId(null);
+    await store.setTraktCredentials(clientId: null, clientSecret: null);
     final next = state.copyWith(
       hasTraktClientId: false,
+      hasTraktClientSecret: false,
       hasTraktAccessToken: false,
       traktClientIdMask: '',
+      traktClientSecretMask: '',
     );
     state = next;
     await store.saveConfig(next);
@@ -405,6 +449,7 @@ class _ScrobblerSettingsCardState extends ConsumerState<ScrobblerSettingsCard> {
   late final TextEditingController _bgmUserCtrl;
   late final TextEditingController _bgmTokenCtrl;
   late final TextEditingController _traktIdCtrl;
+  late final TextEditingController _traktSecretCtrl;
   late final TextEditingController _simklIdCtrl;
   late final TextEditingController _simklTokenCtrl;
   bool _obscureTokens = true;
@@ -412,6 +457,7 @@ class _ScrobblerSettingsCardState extends ConsumerState<ScrobblerSettingsCard> {
   String _lastSyncedBgmUser = '';
   bool _requestingDeviceCode = false;
   bool _pollingDeviceToken = false;
+  bool _syncingTraktHistory = false;
   FiraTraktDeviceCode? _activeDeviceCode;
   String? _deviceAuthStatus;
 
@@ -423,6 +469,7 @@ class _ScrobblerSettingsCardState extends ConsumerState<ScrobblerSettingsCard> {
     _bgmUserCtrl = TextEditingController(text: initial.bangumiUsername);
     _bgmTokenCtrl = TextEditingController();
     _traktIdCtrl = TextEditingController();
+    _traktSecretCtrl = TextEditingController();
     _simklIdCtrl = TextEditingController();
     _simklTokenCtrl = TextEditingController();
   }
@@ -432,9 +479,26 @@ class _ScrobblerSettingsCardState extends ConsumerState<ScrobblerSettingsCard> {
     _bgmUserCtrl.dispose();
     _bgmTokenCtrl.dispose();
     _traktIdCtrl.dispose();
+    _traktSecretCtrl.dispose();
     _simklIdCtrl.dispose();
     _simklTokenCtrl.dispose();
     super.dispose();
+  }
+
+  Future<void> _flushPendingTraktInputs() async {
+    if (_traktIdCtrl.text.trim().isEmpty &&
+        _traktSecretCtrl.text.trim().isEmpty) {
+      return;
+    }
+    await ref
+        .read(scrobblerSettingsProvider.notifier)
+        .saveCredentials(
+          bangumiUsername: _bgmUserCtrl.text,
+          traktClientId: _traktIdCtrl.text,
+          traktClientSecret: _traktSecretCtrl.text,
+        );
+    _traktIdCtrl.clear();
+    _traktSecretCtrl.clear();
   }
 
   Future<void> _save() async {
@@ -444,6 +508,7 @@ class _ScrobblerSettingsCardState extends ConsumerState<ScrobblerSettingsCard> {
           bangumiUsername: _bgmUserCtrl.text,
           bangumiToken: _bgmTokenCtrl.text,
           traktClientId: _traktIdCtrl.text,
+          traktClientSecret: _traktSecretCtrl.text,
           simklClientId: _simklIdCtrl.text,
           simklAccessToken: _simklTokenCtrl.text,
         );
@@ -451,6 +516,7 @@ class _ScrobblerSettingsCardState extends ConsumerState<ScrobblerSettingsCard> {
     _lastSyncedBgmUser = _bgmUserCtrl.text.trim();
     _bgmTokenCtrl.clear();
     _traktIdCtrl.clear();
+    _traktSecretCtrl.clear();
     _simklIdCtrl.clear();
     _simklTokenCtrl.clear();
     if (!mounted) return;
@@ -468,6 +534,7 @@ class _ScrobblerSettingsCardState extends ConsumerState<ScrobblerSettingsCard> {
       _deviceAuthStatus = null;
     });
     try {
+      await _flushPendingTraktInputs();
       final code = await ref.read(firaCoreProvider).traktRequestDeviceCode();
       if (!mounted) return;
       setState(() {
@@ -488,6 +555,7 @@ class _ScrobblerSettingsCardState extends ConsumerState<ScrobblerSettingsCard> {
     final l10n = AppLocalizations.of(context);
     setState(() => _pollingDeviceToken = true);
     try {
+      await _flushPendingTraktInputs();
       final poll = await ref
           .read(firaCoreProvider)
           .traktPollDeviceToken(code.deviceCode);
@@ -523,6 +591,48 @@ class _ScrobblerSettingsCardState extends ConsumerState<ScrobblerSettingsCard> {
       if (mounted) setState(() => _pollingDeviceToken = false);
     }
   }
+
+  Future<void> _syncTraktWatchedHistory() async {
+    if (_syncingTraktHistory) return;
+    setState(() => _syncingTraktHistory = true);
+    try {
+      final report = await ref.read(firaCoreProvider).traktSyncWatchedHistory();
+      if (report.updated > 0) {
+        ref.read(libraryRefreshTickProvider.notifier).bump();
+      }
+      if (!mounted) return;
+      final msg =
+          'Trakt sync complete: ${report.pulled} pulled, '
+          '${report.matched} matched, ${report.updated} updated';
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+        SnackBar(content: Text(msg)),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+        SnackBar(content: Text('$e')),
+      );
+    } finally {
+      if (mounted) setState(() => _syncingTraktHistory = false);
+    }
+  }
+
+  static String? _maskedHint(bool configured, String mask) =>
+      configured ? (mask.isNotEmpty ? mask : '••••••••') : null;
+
+  Widget _responsivePair(Widget first, Widget second) => LayoutBuilder(
+    builder: (context, constraints) => constraints.maxWidth < 520
+        ? Column(
+            children: [first, const SizedBox(height: FiraSpacing.sm), second],
+          )
+        : Row(
+            children: [
+              Expanded(child: first),
+              const SizedBox(width: FiraSpacing.sm),
+              Expanded(child: second),
+            ],
+          ),
+  );
 
   @override
   Widget build(BuildContext context) {
@@ -583,74 +693,53 @@ class _ScrobblerSettingsCardState extends ConsumerState<ScrobblerSettingsCard> {
               ),
             ),
             const SizedBox(height: FiraSpacing.xs),
-            LayoutBuilder(
-              builder: (context, constraints) {
-                final stacked = constraints.maxWidth < 520;
-                final userField = TextField(
-                  key: const Key('scrobbler_bgm_username'),
-                  controller: _bgmUserCtrl,
-                  onChanged: (_) => _bgmUserEdited = true,
-                  decoration: InputDecoration(
-                    labelText: l10n.scrobblerBangumiUsername,
-                    isDense: true,
-                    border: const OutlineInputBorder(),
+            _responsivePair(
+              TextField(
+                key: const Key('scrobbler_bgm_username'),
+                controller: _bgmUserCtrl,
+                onChanged: (_) => _bgmUserEdited = true,
+                decoration: InputDecoration(
+                  labelText: l10n.scrobblerBangumiUsername,
+                  isDense: true,
+                  border: const OutlineInputBorder(),
+                ),
+              ),
+              TextField(
+                key: const Key('scrobbler_bgm_token'),
+                controller: _bgmTokenCtrl,
+                obscureText: _obscureTokens,
+                decoration: InputDecoration(
+                  labelText: l10n.scrobblerBangumiToken,
+                  hintText: _maskedHint(
+                    settings.hasBangumi,
+                    settings.bangumiTokenMask,
                   ),
-                );
-                final tokenField = TextField(
-                  key: const Key('scrobbler_bgm_token'),
-                  controller: _bgmTokenCtrl,
-                  obscureText: _obscureTokens,
-                  decoration: InputDecoration(
-                    labelText: l10n.scrobblerBangumiToken,
-                    hintText: settings.hasBangumi
-                        ? (settings.bangumiTokenMask.isNotEmpty
-                              ? settings.bangumiTokenMask
-                              : '••••••••')
-                        : null,
-                    isDense: true,
-                    border: const OutlineInputBorder(),
-                    suffixIcon: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        IconButton(
-                          onPressed: () => setState(
-                            () => _obscureTokens = !_obscureTokens,
-                          ),
-                          icon: Icon(
-                            _obscureTokens
-                                ? Icons.visibility_outlined
-                                : Icons.visibility_off_outlined,
-                            size: 18,
-                          ),
-                        ),
-                        if (settings.hasBangumi)
-                          IconButton(
-                            onPressed: () => ref
-                                .read(scrobblerSettingsProvider.notifier)
-                                .clearBangumiToken(),
-                            icon: const Icon(Icons.clear_rounded, size: 18),
-                          ),
-                      ],
-                    ),
-                  ),
-                );
-                if (stacked) {
-                  return Column(
+                  isDense: true,
+                  border: const OutlineInputBorder(),
+                  suffixIcon: Row(
+                    mainAxisSize: MainAxisSize.min,
                     children: [
-                      userField,
-                      const SizedBox(height: FiraSpacing.sm),
-                      tokenField,
+                      IconButton(
+                        onPressed: () =>
+                            setState(() => _obscureTokens = !_obscureTokens),
+                        icon: Icon(
+                          _obscureTokens
+                              ? Icons.visibility_outlined
+                              : Icons.visibility_off_outlined,
+                          size: 18,
+                        ),
+                      ),
+                      if (settings.hasBangumi)
+                        IconButton(
+                          onPressed: () => ref
+                              .read(scrobblerSettingsProvider.notifier)
+                              .clearBangumiToken(),
+                          icon: const Icon(Icons.clear_rounded, size: 18),
+                        ),
                     ],
-                  );
-                }
-                return Row(
-                  children: [
-                    Expanded(child: userField),
-                    const SizedBox(width: FiraSpacing.sm),
-                    Expanded(child: tokenField),
-                  ],
-                );
-              },
+                  ),
+                ),
+              ),
             ),
             const SizedBox(height: FiraSpacing.sm),
 
@@ -662,27 +751,57 @@ class _ScrobblerSettingsCardState extends ConsumerState<ScrobblerSettingsCard> {
               ),
             ),
             const SizedBox(height: FiraSpacing.xs),
-            TextField(
-              key: const Key('scrobbler_trakt_client_id'),
-              controller: _traktIdCtrl,
-              obscureText: _obscureTokens,
-              decoration: InputDecoration(
-                labelText: l10n.scrobblerTraktClientId,
-                hintText: settings.hasTrakt
-                    ? (settings.traktClientIdMask.isNotEmpty
-                          ? settings.traktClientIdMask
-                          : '••••••••')
-                    : null,
-                isDense: true,
-                border: const OutlineInputBorder(),
-                suffixIcon: settings.hasTrakt
-                    ? IconButton(
-                        onPressed: () => ref
-                            .read(scrobblerSettingsProvider.notifier)
-                            .clearTraktClientId(),
-                        icon: const Icon(Icons.clear_rounded, size: 18),
-                      )
-                    : null,
+            _responsivePair(
+              TextField(
+                key: const Key('scrobbler_trakt_client_id'),
+                controller: _traktIdCtrl,
+                obscureText: _obscureTokens,
+                decoration: InputDecoration(
+                  labelText: l10n.scrobblerTraktClientId,
+                  hintText: _maskedHint(
+                    settings.hasTraktClientId,
+                    settings.traktClientIdMask,
+                  ),
+                  isDense: true,
+                  border: const OutlineInputBorder(),
+                ),
+              ),
+              TextField(
+                key: const Key('scrobbler_trakt_client_secret'),
+                controller: _traktSecretCtrl,
+                obscureText: _obscureTokens,
+                decoration: InputDecoration(
+                  labelText: 'Trakt Client Secret',
+                  hintText: _maskedHint(
+                    settings.hasTraktClientSecret,
+                    settings.traktClientSecretMask,
+                  ),
+                  isDense: true,
+                  border: const OutlineInputBorder(),
+                  suffixIcon: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      IconButton(
+                        key: const Key('scrobbler_trakt_secret_toggle_btn'),
+                        onPressed: () =>
+                            setState(() => _obscureTokens = !_obscureTokens),
+                        icon: Icon(
+                          _obscureTokens
+                              ? Icons.visibility_outlined
+                              : Icons.visibility_off_outlined,
+                          size: 18,
+                        ),
+                      ),
+                      if (settings.hasTrakt)
+                        IconButton(
+                          onPressed: () => ref
+                              .read(scrobblerSettingsProvider.notifier)
+                              .clearTraktClientId(),
+                          icon: const Icon(Icons.clear_rounded, size: 18),
+                        ),
+                    ],
+                  ),
+                ),
               ),
             ),
             if (_activeDeviceCode != null) ...[
@@ -793,56 +912,35 @@ class _ScrobblerSettingsCardState extends ConsumerState<ScrobblerSettingsCard> {
               ],
             ),
             const SizedBox(height: FiraSpacing.xs),
-            LayoutBuilder(
-              builder: (context, constraints) {
-                final stacked = constraints.maxWidth < 520;
-                final idField = TextField(
-                  key: const Key('scrobbler_simkl_client_id'),
-                  controller: _simklIdCtrl,
-                  obscureText: _obscureTokens,
-                  decoration: InputDecoration(
-                    labelText: 'Simkl Client ID',
-                    hintText: settings.hasSimklClientId
-                        ? (settings.simklClientIdMask.isNotEmpty
-                              ? settings.simklClientIdMask
-                              : '••••••••')
-                        : null,
-                    isDense: true,
-                    border: const OutlineInputBorder(),
+            _responsivePair(
+              TextField(
+                key: const Key('scrobbler_simkl_client_id'),
+                controller: _simklIdCtrl,
+                obscureText: _obscureTokens,
+                decoration: InputDecoration(
+                  labelText: 'Simkl Client ID',
+                  hintText: _maskedHint(
+                    settings.hasSimklClientId,
+                    settings.simklClientIdMask,
                   ),
-                );
-                final tokenField = TextField(
-                  key: const Key('scrobbler_simkl_token'),
-                  controller: _simklTokenCtrl,
-                  obscureText: _obscureTokens,
-                  decoration: InputDecoration(
-                    labelText: 'Simkl Access Token',
-                    hintText: settings.hasSimklAccessToken
-                        ? (settings.simklTokenMask.isNotEmpty
-                              ? settings.simklTokenMask
-                              : '••••••••')
-                        : null,
-                    isDense: true,
-                    border: const OutlineInputBorder(),
+                  isDense: true,
+                  border: const OutlineInputBorder(),
+                ),
+              ),
+              TextField(
+                key: const Key('scrobbler_simkl_token'),
+                controller: _simklTokenCtrl,
+                obscureText: _obscureTokens,
+                decoration: InputDecoration(
+                  labelText: 'Simkl Access Token',
+                  hintText: _maskedHint(
+                    settings.hasSimklAccessToken,
+                    settings.simklTokenMask,
                   ),
-                );
-                if (stacked) {
-                  return Column(
-                    children: [
-                      idField,
-                      const SizedBox(height: FiraSpacing.sm),
-                      tokenField,
-                    ],
-                  );
-                }
-                return Row(
-                  children: [
-                    Expanded(child: idField),
-                    const SizedBox(width: FiraSpacing.sm),
-                    Expanded(child: tokenField),
-                  ],
-                );
-              },
+                  isDense: true,
+                  border: const OutlineInputBorder(),
+                ),
+              ),
             ),
             const SizedBox(height: FiraSpacing.sm),
 
@@ -864,6 +962,19 @@ class _ScrobblerSettingsCardState extends ConsumerState<ScrobblerSettingsCard> {
                         )
                       : const Icon(Icons.phonelink_lock_rounded, size: 17),
                   label: Text(l10n.scrobblerTraktDeviceAuthBtn),
+                ),
+                OutlinedButton.icon(
+                  key: const Key('scrobbler_trakt_sync_history_btn'),
+                  onPressed: _syncingTraktHistory
+                      ? null
+                      : _syncTraktWatchedHistory,
+                  icon: _syncingTraktHistory
+                      ? const SizedBox.square(
+                          dimension: 15,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Icon(Icons.history_rounded, size: 17),
+                  label: const Text('Sync Trakt Watched History'),
                 ),
                 FilledButton.icon(
                   key: const Key('scrobbler_save_btn'),

@@ -9,6 +9,7 @@ import '../../l10n/generated/app_localizations.dart';
 import '../../platform/external_url.dart';
 import '../../theme/theme.dart';
 import '../../widgets/tech_badge.dart';
+import 'auto_sync_controller.dart';
 import 'settings_card_primitives.dart';
 
 class SyncSettingsCard extends ConsumerStatefulWidget {
@@ -193,6 +194,7 @@ class _SyncSettingsCardState extends ConsumerState<SyncSettingsCard> {
     final colors = context.firaColors;
     final configAsync = ref.watch(syncConfigProvider);
     final sourcesAsync = ref.watch(sourcesProvider);
+    final autoSync = ref.watch(autoSyncControllerProvider);
     final loadedCfg = configAsync.value;
     final cfg = loadedCfg ?? const FiraSyncConfig();
     if (loadedCfg != null) {
@@ -234,6 +236,23 @@ class _SyncSettingsCardState extends ConsumerState<SyncSettingsCard> {
               onChanged: _saving
                   ? null
                   : (v) => setState(() => _enabled = v),
+            ),
+            SwitchListTile(
+              key: const Key('sync_auto_sync_switch'),
+              contentPadding: EdgeInsets.zero,
+              dense: true,
+              title: const Text(
+                'Auto-sync on launch, resume & playback stop',
+              ),
+              subtitle: const Text(
+                'Runs silently when sync is enabled (30s cooldown)',
+              ),
+              value: autoSync.autoSyncEnabled,
+              onChanged: _saving
+                  ? null
+                  : (v) => ref
+                        .read(autoSyncControllerProvider.notifier)
+                        .setAutoSyncEnabled(v),
             ),
             const SizedBox(height: FiraSpacing.xs),
             Text(
@@ -417,6 +436,24 @@ class _SyncSettingsCardState extends ConsumerState<SyncSettingsCard> {
                 color: colors.onSurfaceVariant,
               ),
             ),
+            if (autoSync.syncing ||
+                autoSync.lastAutoSyncAt != null ||
+                autoSync.lastError != null) ...[
+              const SizedBox(height: 2),
+              Text(
+                autoSync.syncing
+                    ? 'Auto-syncing in background…'
+                    : autoSync.lastError != null
+                    ? 'Auto-sync error: ${autoSync.lastError}'
+                    : 'Last auto-sync: ${_formatTime(autoSync.lastAutoSyncAt!.millisecondsSinceEpoch)}',
+                key: const Key('sync_auto_sync_status'),
+                style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                  color: autoSync.lastError != null
+                      ? colors.danger
+                      : colors.cinemaCyan,
+                ),
+              ),
+            ],
             const SizedBox(height: FiraSpacing.sm),
             Wrap(
               spacing: FiraSpacing.lg,

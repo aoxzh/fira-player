@@ -13,6 +13,90 @@ import '../../widgets/fira_mascot.dart';
 import '../../widgets/tech_badge.dart';
 import '../player/video_player_page.dart';
 
+/// Auto-download next N unwatched episodes preference (`offline.auto_download_count`).
+final offlineAutoDownloadCountProvider =
+    NotifierProvider<OfflineAutoDownloadCountNotifier, int>(
+      OfflineAutoDownloadCountNotifier.new,
+    );
+
+class OfflineAutoDownloadCountNotifier extends Notifier<int> {
+  static const String settingKey = 'offline.auto_download_count';
+  static const List<int> allowedCounts = <int>[0, 1, 3, 5, 10];
+  bool _loaded = false;
+
+  @override
+  int build() {
+    if (!_loaded) {
+      _loaded = true;
+      unawaited(_hydrate());
+    }
+    return 3;
+  }
+
+  Future<void> _hydrate() async {
+    try {
+      final saved = await ref.read(firaCoreProvider).getSetting(settingKey);
+      final parsed = int.tryParse(saved?.trim() ?? '');
+      if (parsed != null && allowedCounts.contains(parsed)) {
+        state = parsed;
+      }
+    } catch (_) {}
+  }
+
+  Future<void> set(int count) async {
+    final normalized = allowedCounts.contains(count) ? count : 3;
+    state = normalized;
+    try {
+      await ref
+          .read(firaCoreProvider)
+          .setSetting(settingKey, '$normalized');
+    } catch (_) {}
+  }
+}
+
+/// Auto-clean watched offline downloads toggle (`offline.auto_clean_watched`).
+final offlineAutoCleanWatchedProvider =
+    NotifierProvider<OfflineAutoCleanWatchedNotifier, bool>(
+      OfflineAutoCleanWatchedNotifier.new,
+    );
+
+class OfflineAutoCleanWatchedNotifier extends Notifier<bool> {
+  static const String settingKey = 'offline.auto_clean_watched';
+  bool _loaded = false;
+
+  @override
+  bool build() {
+    if (!_loaded) {
+      _loaded = true;
+      unawaited(_hydrate());
+    }
+    return false;
+  }
+
+  Future<void> _hydrate() async {
+    try {
+      final saved = await ref.read(firaCoreProvider).getSetting(settingKey);
+      if (saved == 'true' || saved == '1') {
+        state = true;
+      } else if (saved == 'false' || saved == '0') {
+        state = false;
+      }
+    } catch (_) {}
+  }
+
+  Future<void> set(bool enabled) async {
+    state = enabled;
+    try {
+      await ref
+          .read(firaCoreProvider)
+          .setSetting(settingKey, enabled ? 'true' : 'false');
+    } catch (_) {}
+  }
+}
+
+bool isWifiOnlyMeteredError(String? error) =>
+    error != null && error.toLowerCase().contains('wifi_only_metered');
+
 enum _DownloadFilter { all, active, completed }
 
 class DownloadsPage extends ConsumerStatefulWidget {
@@ -98,6 +182,37 @@ class _DownloadsPageState extends ConsumerState<DownloadsPage> {
     );
   }
 
+  Future<void> _pauseDownload(FiraOfflineDownload item) async {
+    try {
+      await ref.read(firaCoreProvider).offlinePause(item.itemId);
+      _refresh();
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+        SnackBar(content: Text('$e')),
+      );
+    }
+  }
+
+  Future<void> _resumeDownload(FiraOfflineDownload item) async {
+    final isZh = Localizations.localeOf(context).languageCode.startsWith('zh');
+    try {
+      await ref.read(firaCoreProvider).offlineResume(item.itemId);
+      _refresh();
+    } catch (e) {
+      if (!mounted) return;
+      final errText = '$e';
+      final msg = isWifiOnlyMeteredError(errText)
+          ? (isZh
+                ? '当前为计量/蜂窝网络且已开启「仅 Wi-Fi 下载」，无法继续。请连接 Wi-Fi 或关闭该开关。'
+                : 'Download blocked on metered network while Wi-Fi-only is enabled. Connect to Wi-Fi or turn off Wi-Fi-only to resume.')
+          : errText;
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+        SnackBar(content: Text(msg)),
+      );
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
@@ -108,6 +223,8 @@ class _DownloadsPageState extends ConsumerState<DownloadsPage> {
         ref.watch(offlineStorageProvider).asData?.value ??
         const FiraOfflineStorage();
     final wifiOnly = ref.watch(offlineWifiOnlyProvider);
+    final autoDownloadCount = ref.watch(offlineAutoDownloadCountProvider);
+    final autoCleanWatched = ref.watch(offlineAutoCleanWatchedProvider);
 
     final quotaOptions = const <int>[0, 10240, 20480, 51200, 102400];
     final effectiveQuota = quotaOptions.contains(storage.quotaMb)
@@ -324,6 +441,97 @@ class _DownloadsPageState extends ConsumerState<DownloadsPage> {
                         );
                       },
                     ),
+                    const SizedBox(height: FiraSpacing.sm),
+                    LayoutBuilder(
+                      builder: (context, constraints) {
+                        final compactAuto = constraints.maxWidth < 460;
+                        final autoCleanToggle = Row(
+                          mainAxisSize: compactAuto
+                              ? MainAxisSize.max
+                              : MainAxisSize.min,
+                          children: [
+                            Icon(
+                              Icons.auto_delete_outlined,
+                              size: 18,
+                              color: colors.onSurfaceVariant,
+                            ),
+                            const SizedBox(width: FiraSpacing.xs),
+                            Flexible(
+                              child: Text(
+                                isZh
+                                    ? '看完后自动清理缓存'
+                                    : 'Auto-clean watched downloads',
+                                overflow: TextOverflow.ellipsis,
+                                style: Theme.of(context).textTheme.bodyMedium,
+                              ),
+                            ),
+                            const SizedBox(width: FiraSpacing.xs),
+                            Switch(
+                              key: const Key(
+                                'downloads_auto_clean_watched_switch',
+                              ),
+                              value: autoCleanWatched,
+                              onChanged: (v) => ref
+                                  .read(
+                                    offlineAutoCleanWatchedProvider.notifier,
+                                  )
+                                  .set(v),
+                            ),
+                          ],
+                        );
+                        final autoCountDropdown = DropdownButtonFormField<int>(
+                          key: const Key(
+                            'downloads_auto_download_count_dropdown',
+                          ),
+                          initialValue: autoDownloadCount,
+                          isExpanded: true,
+                          decoration: InputDecoration(
+                            labelText: isZh
+                                ? '自动缓存未看集数'
+                                : 'Auto-download next unwatched',
+                            isDense: true,
+                            border: const OutlineInputBorder(),
+                          ),
+                          items: [
+                            for (final count
+                                in OfflineAutoDownloadCountNotifier
+                                    .allowedCounts)
+                              DropdownMenuItem(
+                                value: count,
+                                child: Text(
+                                  count == 0
+                                      ? (isZh ? '关闭' : 'Off')
+                                      : (isZh ? '后续 $count 集' : 'Next $count'),
+                                ),
+                              ),
+                          ],
+                          onChanged: (v) {
+                            if (v == null) return;
+                            ref
+                                .read(offlineAutoDownloadCountProvider.notifier)
+                                .set(v);
+                          },
+                        );
+                        if (compactAuto) {
+                          return Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              autoCleanToggle,
+                              const SizedBox(height: FiraSpacing.sm),
+                              autoCountDropdown,
+                            ],
+                          );
+                        }
+                        return Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            Flexible(child: autoCleanToggle),
+                            const SizedBox(width: FiraSpacing.md),
+                            SizedBox(width: 210, child: autoCountDropdown),
+                          ],
+                        );
+                      },
+                    ),
                   ],
                 ),
               ),
@@ -370,8 +578,9 @@ class _DownloadsPageState extends ConsumerState<DownloadsPage> {
               data: (allItems) {
                 final items = switch (_filter) {
                   _DownloadFilter.all => allItems,
-                  _DownloadFilter.active =>
-                    allItems.where((d) => d.isActive).toList(growable: false),
+                  _DownloadFilter.active => allItems
+                      .where((d) => d.isActive || d.isPaused)
+                      .toList(growable: false),
                   _DownloadFilter.completed => allItems
                       .where((d) => d.status == 'completed')
                       .toList(growable: false),
@@ -401,14 +610,19 @@ class _DownloadsPageState extends ConsumerState<DownloadsPage> {
                             'completed' => l10n.offlineDownloaded,
                             'downloading' => l10n.offlineDownloading,
                             'queued' => l10n.offlineQueued,
+                            'paused' => isZh ? '已暂停' : 'Paused',
                             'cancelled' => l10n.offlineCancelled,
                             _ => l10n.offlineFailed,
                           };
                           final tone = switch (item.status) {
                             'completed' => TechBadgeTone.gold,
                             'downloading' || 'queued' => TechBadgeTone.cyan,
+                            'paused' => TechBadgeTone.neutral,
                             _ => TechBadgeTone.flame,
                           };
+                          final meteredBlocked = isWifiOnlyMeteredError(
+                            item.error,
+                          );
                           final progress = item.bytesTotal > 0
                               ? (item.bytesDone / item.bytesTotal).clamp(
                                   0.0,
@@ -450,11 +664,65 @@ class _DownloadsPageState extends ConsumerState<DownloadsPage> {
                                           color: colors.onSurfaceVariant,
                                         ),
                                   ),
-                                  if (item.isActive) ...[
+                                  if (item.isActive || item.isPaused) ...[
                                     const SizedBox(height: FiraSpacing.xs),
-                                    LinearProgressIndicator(value: progress),
+                                    LinearProgressIndicator(
+                                      value: progress,
+                                      color: item.isPaused
+                                          ? colors.onSurfaceVariant
+                                          : null,
+                                    ),
                                   ],
-                                  if (item.error != null &&
+                                  if (meteredBlocked) ...[
+                                    const SizedBox(height: FiraSpacing.xs),
+                                    Container(
+                                      key: Key(
+                                        'download_metered_notice_${item.itemId}',
+                                      ),
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: FiraSpacing.sm,
+                                        vertical: FiraSpacing.xs,
+                                      ),
+                                      decoration: BoxDecoration(
+                                        color: colors.flameGold.withValues(
+                                          alpha: 0.12,
+                                        ),
+                                        borderRadius: BorderRadius.circular(
+                                          FiraRadius.sm,
+                                        ),
+                                        border: Border.all(
+                                          color: colors.flameGold.withValues(
+                                            alpha: 0.4,
+                                          ),
+                                        ),
+                                      ),
+                                      child: Row(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        children: [
+                                          Icon(
+                                            Icons.wifi_off_rounded,
+                                            size: 16,
+                                            color: colors.flameGold,
+                                          ),
+                                          const SizedBox(width: FiraSpacing.xs),
+                                          Expanded(
+                                            child: Text(
+                                              isZh
+                                                  ? '当前为计量/蜂窝网络，已因「仅 Wi-Fi 下载」暂停。连接 Wi-Fi 或关闭该开关后可继续。'
+                                                  : 'Paused on metered network while Wi-Fi-only is enabled. Connect to Wi-Fi or turn off Wi-Fi-only to resume.',
+                                              style: Theme.of(context)
+                                                  .textTheme
+                                                  .bodySmall
+                                                  ?.copyWith(
+                                                    color: colors.flameGold,
+                                                  ),
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                  ] else if (item.error != null &&
                                       item.error!.isNotEmpty) ...[
                                     const SizedBox(height: FiraSpacing.xs),
                                     Text(
@@ -483,6 +751,37 @@ class _DownloadsPageState extends ConsumerState<DownloadsPage> {
                                               size: 18,
                                             ),
                                             label: Text(l10n.actionPlay),
+                                          ),
+                                        if (item.isActive)
+                                          OutlinedButton.icon(
+                                            key: Key(
+                                              'download_pause_${item.itemId}',
+                                            ),
+                                            onPressed: () =>
+                                                _pauseDownload(item),
+                                            icon: const Icon(
+                                              Icons.pause_rounded,
+                                              size: 18,
+                                            ),
+                                            label: Text(
+                                              isZh ? '暂停' : 'Pause',
+                                            ),
+                                          ),
+                                        if (item.isPaused ||
+                                            item.status == 'failed')
+                                          FilledButton.tonalIcon(
+                                            key: Key(
+                                              'download_resume_${item.itemId}',
+                                            ),
+                                            onPressed: () =>
+                                                _resumeDownload(item),
+                                            icon: const Icon(
+                                              Icons.play_arrow_rounded,
+                                              size: 18,
+                                            ),
+                                            label: Text(
+                                              isZh ? '继续' : 'Resume',
+                                            ),
                                           ),
                                         if (item.isActive)
                                           TextButton(
