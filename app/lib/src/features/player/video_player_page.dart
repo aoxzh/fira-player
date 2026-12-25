@@ -12,6 +12,7 @@ import 'package:media_kit_video/media_kit_video.dart';
 import '../../bridge/app_diagnostic_log.dart';
 import '../../bridge/fira_core_service.dart';
 import '../../l10n/generated/app_localizations.dart';
+import '../../platform/android_pip.dart';
 import '../../platform/wakelock.dart';
 import '../../theme/theme.dart';
 import '../cast/connect_runtime.dart';
@@ -24,6 +25,7 @@ import 'live_thumbnail_preview.dart';
 import 'player_engine.dart';
 import 'player_features.dart';
 import 'player_format_badges.dart';
+import 'player_online_subtitle_sheet.dart';
 import 'player_pro_controls.dart';
 import 'player_session_helpers.dart';
 import 'player_settings_sheet.dart';
@@ -53,6 +55,7 @@ class VideoPlayerPage extends ConsumerStatefulWidget {
     this.onNextChannel,
     this.fullscreenController,
     this.teardownCoordinator,
+    this.androidPipController,
   });
 
   final FiraPlaybackTarget target;
@@ -74,6 +77,7 @@ class VideoPlayerPage extends ConsumerStatefulWidget {
   final VoidCallback? onNextChannel;
   final DesktopFullscreenController? fullscreenController;
   final PlayerTeardownCoordinator? teardownCoordinator;
+  final AndroidPipController? androidPipController;
 
   @override
   ConsumerState<VideoPlayerPage> createState() => _VideoPlayerPageState();
@@ -94,6 +98,9 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage> {
   late final TrickplayFrameLoader _trickplayLoader;
   final FocusNode _focusNode = FocusNode();
   final DesktopMiniWindowController _miniWindow = DesktopMiniWindowController();
+  late final AndroidPipController _androidPip;
+  final PlayerScrobbleSessionGuard _scrobbleGuard = PlayerScrobbleSessionGuard();
+  bool _androidPipSupported = false;
 
   final _positionVN = ValueNotifier<Duration>(Duration.zero);
   final _durationVN = ValueNotifier<Duration>(Duration.zero);
@@ -155,6 +162,8 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage> {
     _connectNotifier = ref.read(connectRuntimeProvider.notifier);
     _refreshTickNotifier = ref.read(libraryRefreshTickProvider.notifier);
     _fullscreen = widget.fullscreenController ?? DesktopFullscreenController();
+    _androidPip = widget.androidPipController ?? AndroidPipController();
+    _initAndroidPip();
     _sleepTimer = PlayerSleepTimerController(
       onTriggerPause: () {
         if (_teardown.isDisposed) return;
@@ -252,6 +261,7 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage> {
     _subs.add(_player.stream.playing.listen((v) {
       if (_teardown.isDisposed) return;
       _playing = v; _playingVN.value = v; FiraWakelock.setKeepScreenOn(v);
+      _syncAndroidAutoPip();
     }));
     onUi(_player.stream.tracks, (v) {
       _tracks = v;
@@ -263,12 +273,16 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage> {
     onUi(_player.stream.width, (v) {
       _videoWidth = v;
       if (_shaderPreset != FiraShaderPreset.off) unawaited(_applyShaderPreset());
+      if (v != null && v > 0) _syncAndroidAutoPip();
       if (v != null && v > 0 && !_startupBadgeShown) {
         _startupBadgeShown = true;
         unawaited(Future<void>.delayed(const Duration(milliseconds: 650), _refreshStartupFormatBadges));
       }
     });
-    onUi(_player.stream.height, (v) => _videoHeight = v);
+    onUi(_player.stream.height, (v) {
+      _videoHeight = v;
+      if (v != null && v > 0) _syncAndroidAutoPip();
+    });
     onUi(_player.stream.videoParams, (v) => _videoParams = v);
     _subs.add(_player.stream.volume.listen((v) {
       if (!_teardown.isDisposed && _dragMode != FiraDragGestureMode.volume) { _volume = v.clamp(0.0, 200.0); _volumeVN.value = _volume; }
@@ -307,6 +321,7 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage> {
       _lastPosUiAt = now;
     }
     _positionVN.value = pos;
+    _maybeTriggerScrobble(pos);
   }
 
   Future<void> _openMedia(PlayerEngineSettings engineSettings) async {
@@ -439,11 +454,6 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage> {
     final feedback = await capturePlayerScreenshotFeedback(
       player: _player, title: widget.target.title, zh: zh,
     );
-    if (feedback != null && mounted) _showTransient(feedback);
-  }
-
-  Future<void> _openAiBilingualTranslateDialog() async {
-    final feedback = await runAiBilingualSubtitleAction(context: context, player: _player);
     if (feedback != null && mounted) _showTransient(feedback);
   }
 
@@ -690,6 +700,7 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage> {
         ? _durationVN.value.inMilliseconds
         : widget.target.durationMs;
     if (posMs <= 0) return;
+    _maybeTriggerScrobble(_positionVN.value);
     try {
       await _core.saveWatchProgress(
         itemUid: widget.target.itemUid, positionMs: posMs, durationMs: durMs,
@@ -761,6 +772,7 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage> {
       if (!handoff) () => FiraWakelock.setKeepScreenOn(false),
       if (!handoff) () => unawaited(_fullscreen.restoreIfNeeded()),
       if (!handoff) () => unawaited(_miniWindow.restoreIfNeeded()),
+      () => unawaited(_androidPip.dispose(disableAutoPip: !handoff)),
       if (!handoff) () => _connectNotifier.setPlayerActive(false),
       if (!handoff) () => unawaited(reportPlayerConnectIdle(_core)),
       () => unawaited(_persistProgress(fromDispose: true)),
@@ -868,6 +880,8 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage> {
                         danmakuEnabled: _danmakuItems.isNotEmpty && _danmakuConfig.enabled,
                         proControlsActive: proActive,
                         showMiniWindowToggle: _miniWindow.isSupported, isMiniWindow: _miniWindow.isMiniMode,
+                        showAndroidPipButton: _androidPipSupported,
+                        onEnterAndroidPip: _androidPipSupported ? () => unawaited(_enterAndroidPip()) : null,
                         hasBlurayMenu: widget.blurayMenu != null ||
                             widget.opticalDisc != null ||
                             widget.target.uri.toLowerCase().startsWith('bd://') ||

@@ -23,12 +23,102 @@ extension _VideoPlayerSheets on _VideoPlayerPageState {
     externalSubtitles: widget.target.externalSubtitles, subtitleStyle: _subtitleStyle,
     onStyleChanged: (st) { _update(() => _subtitleStyle = st); unawaited(st.applyToPlayer(_player)); },
     onOpenSubtitleStyleSheet: _openSubtitleStyleSheet,
+    onSearchOnlineSubtitles: _openOnlineSubtitleSheet,
     onAiTranslateBilingual: () => unawaited(_openAiBilingualTranslateDialog()),
     onSelect: (t) {
       unawaited(_player.setSubtitleTrack(t));
       _activeTrack = _activeTrack.copyWith(subtitle: t); _saveTrackPreferences();
     },
   ));
+
+  void _openOnlineSubtitleSheet() => _openModalWithOsdHold(showPlayerOnlineSubtitleSheet(
+    context,
+    core: _core,
+    itemId: widget.target.itemId,
+    initialTitle: widget.target.title,
+    onSubtitleReady: (track) {
+      unawaited(_player.setSubtitleTrack(track));
+      _activeTrack = _activeTrack.copyWith(subtitle: track);
+      _saveTrackPreferences();
+      if (mounted) {
+        final zh = Localizations.localeOf(context).languageCode.startsWith('zh');
+        _showTransient(FiraTransientFeedback(
+          icon: Icons.subtitles_rounded,
+          label: zh ? '在线字幕已挂载' : 'Online Subtitle Loaded',
+          subtitle: track.title,
+          accentColor: FiraPalette.darkCinemaCyan,
+        ));
+      }
+    },
+  ));
+
+  Future<void> _openAiBilingualTranslateDialog() async {
+    final feedback = await runAiBilingualSubtitleAction(
+      context: context,
+      player: _player,
+      core: _core,
+      externalSubtitles: widget.target.externalSubtitles,
+      focusPosition: _positionVN.value,
+    );
+    if (feedback != null && mounted) _showTransient(feedback);
+  }
+
+  void _initAndroidPip() {
+    _androidPip.isInPipMode.addListener(_onAndroidPipModeChanged);
+    if (!_androidPip.isAndroid) return;
+    unawaited(_androidPip.initialize().then((supported) {
+      if (mounted && !_teardown.isDisposed && supported != _androidPipSupported) {
+        _update(() => _androidPipSupported = supported);
+      }
+      if (supported) _syncAndroidAutoPip();
+    }));
+  }
+
+  void _onAndroidPipModeChanged() {
+    if (!mounted || _teardown.isDisposed) return;
+    if (_androidPip.isInPipMode.value) {
+      _osdVisibleVN.value = false;
+    }
+  }
+
+  void _syncAndroidAutoPip() {
+    if (!_androidPipSupported || _teardown.isDisposed) return;
+    unawaited(_androidPip.setAutoPipEnabled(
+      enabled: _playing && !_discMenuInteractive,
+      aspectWidth: _videoWidth,
+      aspectHeight: _videoHeight,
+    ));
+  }
+
+  Future<void> _enterAndroidPip() async {
+    if (!_androidPipSupported || _teardown.isDisposed) return;
+    _osdVisibleVN.value = false;
+    await _androidPip.enterPip(
+      aspectWidth: _videoWidth,
+      aspectHeight: _videoHeight,
+    );
+  }
+
+  void _maybeTriggerScrobble(Duration pos) {
+    final durMs = _durationVN.value.inMilliseconds > 0
+        ? _durationVN.value.inMilliseconds
+        : widget.target.durationMs;
+    if (durMs <= 0 || widget.target.itemId <= 0) return;
+    final dur = Duration(milliseconds: durMs);
+    if (!_scrobbleGuard.shouldTrigger(
+      itemId: widget.target.itemId,
+      position: pos,
+      duration: dur,
+    )) {
+      return;
+    }
+    unawaited(_scrobbleGuard.maybeScrobble(
+      core: _core,
+      itemId: widget.target.itemId,
+      position: pos,
+      duration: dur,
+    ));
+  }
 
   void _openModalWithOsdHold(Future<void> modal) { _hideTimer?.cancel(); modal.whenComplete(_scheduleHideOsd); }
 
@@ -58,6 +148,7 @@ extension _VideoPlayerSheets on _VideoPlayerPageState {
 
   void _openDanmakuSheet() => _openModalWithOsdHold(showPlayerDanmakuModal(
     context, title: widget.target.title, loadedCount: _danmakuItems.length, config: _danmakuConfig,
+    core: _core, itemId: widget.target.itemId,
     onConfigChanged: (cfg) => _update(() => _danmakuConfig = cfg),
     onItemsLoaded: (items) => _update(() {
       _danmakuItems = items; _danmakuConfig = _danmakuConfig.copyWith(enabled: true);

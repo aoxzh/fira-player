@@ -29,6 +29,7 @@ class VideoPlayerTopBar extends StatelessWidget {
     this.proControlsActive = false,
     this.showMiniWindowToggle = false,
     this.isMiniWindow = false,
+    this.showAndroidPipButton = false,
     this.hasBlurayMenu = false,
     this.sleepTimerLabel,
     this.syncPlayParticipants = 0,
@@ -38,6 +39,7 @@ class VideoPlayerTopBar extends StatelessWidget {
     required this.onCaptureScreenshot,
     this.onOpenProControls,
     this.onToggleMiniWindow,
+    this.onEnterAndroidPip,
     this.onOpenBlurayMenu,
     this.onOpenSleepTimer,
     this.onOpenSyncPlay,
@@ -54,6 +56,7 @@ class VideoPlayerTopBar extends StatelessWidget {
   final bool proControlsActive;
   final bool showMiniWindowToggle;
   final bool isMiniWindow;
+  final bool showAndroidPipButton;
   final bool hasBlurayMenu;
   final String? sleepTimerLabel;
   final int syncPlayParticipants;
@@ -63,6 +66,7 @@ class VideoPlayerTopBar extends StatelessWidget {
   final VoidCallback onCaptureScreenshot;
   final VoidCallback? onOpenProControls;
   final VoidCallback? onToggleMiniWindow;
+  final VoidCallback? onEnterAndroidPip;
   final VoidCallback? onOpenBlurayMenu;
   final VoidCallback? onOpenSleepTimer;
   final VoidCallback? onOpenSyncPlay;
@@ -258,6 +262,16 @@ class VideoPlayerTopBar extends StatelessWidget {
                             : Colors.white,
                       ),
                     ),
+                  if (showAndroidPipButton && onEnterAndroidPip != null)
+                    IconButton(
+                      key: const Key('osd_android_pip_btn'),
+                      tooltip: zh ? '画中画 (PiP)' : 'Picture-in-Picture',
+                      onPressed: onEnterAndroidPip,
+                      icon: const Icon(
+                        Icons.picture_in_picture_alt_rounded,
+                        color: Colors.white,
+                      ),
+                    ),
                   IconButton(
                     tooltip: zh ? '4K HDR / Anime4K 与解码设置' : 'Video, HDR & Shaders',
                     onPressed: onOpenEngineSettings,
@@ -285,6 +299,13 @@ class VideoPlayerTopBar extends StatelessWidget {
               ),
             ),
           ] else ...[
+            if (showAndroidPipButton && onEnterAndroidPip != null)
+              IconButton(
+                key: const Key('osd_android_pip_btn'),
+                tooltip: zh ? '画中画 (PiP)' : 'Picture-in-Picture',
+                onPressed: onEnterAndroidPip,
+                icon: const Icon(Icons.picture_in_picture_alt_rounded, color: Colors.white),
+              ),
             IconButton(
               tooltip: zh ? '画质与解码' : 'Video & Decoder',
               onPressed: onOpenEngineSettings,

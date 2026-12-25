@@ -99,6 +99,7 @@ Future<void> showPlayerSubtitleTracksModal(
   FiraSubtitleStyle? subtitleStyle,
   ValueChanged<FiraSubtitleStyle>? onStyleChanged,
   VoidCallback? onOpenSubtitleStyleSheet,
+  VoidCallback? onSearchOnlineSubtitles,
   VoidCallback? onAiTranslateBilingual,
 }) {
   final l10n = AppLocalizations.of(context);
@@ -143,6 +144,16 @@ Future<void> showPlayerSubtitleTracksModal(
                       icon: const Icon(Icons.folder_open_rounded, size: 16),
                       label: Text(zh ? '加载外挂' : 'Load File'),
                     ),
+                    if (onSearchOnlineSubtitles != null)
+                      OutlinedButton.icon(
+                        key: const Key('subtitle_online_search_btn'),
+                        onPressed: () {
+                          Navigator.of(ctx).pop();
+                          onSearchOnlineSubtitles();
+                        },
+                        icon: const Icon(Icons.cloud_download_outlined, size: 16),
+                        label: Text(zh ? '在线字幕' : 'Online'),
+                      ),
                     if (onOpenSubtitleStyleSheet != null)
                       OutlinedButton.icon(
                         onPressed: () {

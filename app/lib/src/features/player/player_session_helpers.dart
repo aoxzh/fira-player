@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:media_kit/media_kit.dart';
 
 import '../../bridge/fira_core_service.dart';
+import '../../bridge/fira_player_bridge_ext.dart';
 import '../../l10n/generated/app_localizations.dart';
 import '../../theme/theme.dart';
 import '../cast/cast_device_sheet.dart';
@@ -283,22 +284,89 @@ Future<FiraTransientFeedback?> capturePlayerScreenshotFeedback({
   }
 }
 
-/// 弹出 AI 双语字幕翻译对话框并挂载生成的双语字幕。
+/// 单次播放会话观影记录（Scrobble）防重复守卫（SYN-05）。
+/// 当播放进度首次跨过 >= 85% 阈值时触发一次非阻塞 `scrobbleItemPlayback(action: 'stop')`。
+class PlayerScrobbleSessionGuard {
+  PlayerScrobbleSessionGuard({this.threshold = 0.85});
+
+  final double threshold;
+  bool _triggered = false;
+  bool _inFlight = false;
+
+  bool get hasTriggered => _triggered;
+
+  bool shouldTrigger({
+    required int itemId,
+    required Duration position,
+    required Duration duration,
+  }) {
+    if (_triggered || _inFlight || itemId <= 0) return false;
+    final durMs = duration.inMilliseconds;
+    if (durMs <= 0) return false;
+    final ratio = position.inMilliseconds / durMs;
+    return ratio >= threshold;
+  }
+
+  /// 检查并在越过阈值时至多执行一次尽力而为（best-effort）观影上报，绝不抛异常。
+  Future<List<FiraScrobbleReport>> maybeScrobble({
+    required FiraCoreService core,
+    required int itemId,
+    required Duration position,
+    required Duration duration,
+  }) async {
+    if (!shouldTrigger(itemId: itemId, position: position, duration: duration)) {
+      return const [];
+    }
+    _inFlight = true;
+    _triggered = true;
+    try {
+      final durMs = duration.inMilliseconds;
+      final progressPercent = ((position.inMilliseconds / durMs) * 100.0)
+          .clamp(0.0, 100.0)
+          .toDouble();
+      return await core.scrobbleItemPlayback(
+        itemId: itemId,
+        action: 'stop',
+        progressPercent: progressPercent,
+      );
+    } catch (_) {
+      return const [];
+    } finally {
+      _inFlight = false;
+    }
+  }
+}
+
+/// 弹出 AI 双语字幕翻译对话框并挂载生成的双语字幕（支持 Rust ASS/SRT/VTT 与 SQLite 缓存，ENR-06）。
 Future<FiraTransientFeedback?> runAiBilingualSubtitleAction({
   required BuildContext context,
   required Player player,
+  FiraCoreService? core,
+  List<FiraExternalSubtitle> externalSubtitles = const [],
+  Duration focusPosition = Duration.zero,
 }) async {
   final zh = Localizations.localeOf(context).languageCode.startsWith('zh');
   final messenger = ScaffoldMessenger.maybeOf(context);
   try {
-    final outPath = await promptAiBilingualSubtitleTranslate(context);
-    if (outPath == null) return null;
-    await player.setSubtitleTrack(
-      SubtitleTrack.uri(outPath, title: zh ? 'AI 双语字幕' : 'AI Bilingual'),
+    final outcome = await promptAiBilingualSubtitleTranslateDetailed(
+      context,
+      core: core,
+      externalSubtitles: externalSubtitles,
+      focusPosition: focusPosition,
     );
+    if (outcome == null) return null;
+    await player.setSubtitleTrack(
+      SubtitleTrack.uri(
+        outcome.outputPath,
+        title: zh ? 'AI 双语字幕' : 'AI Bilingual',
+      ),
+    );
+    final cacheTag = outcome.fromCache
+        ? (zh ? '（命中缓存）' : ' (Cached)')
+        : '';
     return FiraTransientFeedback(
       icon: Icons.check_circle_rounded,
-      label: zh ? '双语字幕已挂载' : 'Bilingual Subtitles Loaded',
+      label: zh ? '双语字幕已挂载$cacheTag' : 'Bilingual Subtitles Loaded$cacheTag',
       accentColor: FiraPalette.darkFlameGold,
     );
   } catch (e) {
@@ -307,7 +375,7 @@ Future<FiraTransientFeedback?> runAiBilingualSubtitleAction({
   }
 }
 
-/// 弹出弹幕加载与配置面板。
+/// 弹出弹幕加载与配置面板（支持 Rust 哈希自动匹配 + 手动搜索，ENR-07）。
 Future<void> showPlayerDanmakuModal(
   BuildContext context, {
   required String title,
@@ -315,6 +383,8 @@ Future<void> showPlayerDanmakuModal(
   required DanmakuConfig config,
   required ValueChanged<DanmakuConfig> onConfigChanged,
   required ValueChanged<List<DanmakuItem>> onItemsLoaded,
+  FiraCoreService? core,
+  int itemId = 0,
 }) {
   return showModalBottomSheet<void>(
     context: context,
@@ -325,6 +395,8 @@ Future<void> showPlayerDanmakuModal(
       config: config,
       onConfigChanged: onConfigChanged,
       onItemsLoaded: onItemsLoaded,
+      core: core,
+      itemId: itemId,
     ),
   );
 }

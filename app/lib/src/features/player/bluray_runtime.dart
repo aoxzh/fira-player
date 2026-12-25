@@ -17,6 +17,7 @@ import 'package:path_provider/path_provider.dart';
 
 import '../../bridge/app_diagnostic_log.dart';
 import '../../bridge/fira_core_service.dart';
+import 'bluray_android_installer.dart';
 import 'bluray_runtime_types.dart';
 
 export 'bluray_runtime_types.dart';
@@ -358,7 +359,17 @@ class BlurayRuntimeManager {
     void Function(double progress, String stageLabel)? onProgress,
     bool isZh = true,
   }) async {
-    if (kIsWeb || Platform.isAndroid || Platform.isIOS) {
+    if (kIsWeb || Platform.isIOS) {
+      return syncWithSettings(settings);
+    }
+    if (Platform.isAndroid) {
+      final fallbackDir = await getManagedRuntimeDir();
+      await BlurayAndroidInstaller.instance.install(
+        settings: settings,
+        fallbackRuntimeDir: fallbackDir,
+        onProgress: onProgress,
+        isZh: isZh,
+      );
       return syncWithSettings(settings);
     }
 

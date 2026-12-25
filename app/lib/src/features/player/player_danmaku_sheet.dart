@@ -1,12 +1,44 @@
-// 播放器内实时弹幕面板：本地 XML/JSON 导入、弹弹play 在线检索、透明度/区域/速度与屏蔽调节。
+// 播放器内实时弹幕面板：Rust 哈希/标题自动匹配（弹弹play + 本地/VFS 侧车，ENR-07）、
+// 手动关键词检索、本地 XML/JSON 导入与透明度/区域/速度调节。
 
 import 'dart:async';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../bridge/fira_core_service.dart';
+import '../../bridge/fira_player_bridge_ext.dart';
 import '../../theme/theme.dart';
 import 'danmaku_engine.dart';
+
+/// 将 Rust `fetchDanmakuForItem` 返回的弹幕列表转换为渲染引擎 [DanmakuItem]（应用偏移并按时间升序排列）。
+List<DanmakuItem> convertFiraDanmakuComments(
+  List<FiraDanmakuComment> comments, {
+  double shiftSec = 0.0,
+}) {
+  final out = <DanmakuItem>[];
+  for (final c in comments) {
+    final text = c.text.trim();
+    if (text.isEmpty) continue;
+    final t = c.timeSec + shiftSec;
+    if (!t.isFinite || t < 0) continue;
+    final mode = switch (c.mode.trim().toLowerCase()) {
+      'top' => DanmakuMode.top,
+      'bottom' => DanmakuMode.bottom,
+      _ => DanmakuMode.rolling,
+    };
+    final rgb = c.colorRgb;
+    final color = Color.fromARGB(
+      255,
+      (rgb >> 16) & 0xFF,
+      (rgb >> 8) & 0xFF,
+      rgb & 0xFF,
+    );
+    out.add(DanmakuItem(timeSec: t, text: text, mode: mode, color: color));
+  }
+  out.sort((a, b) => a.timeSec.compareTo(b.timeSec));
+  return out;
+}
 
 class PlayerDanmakuSheet extends StatefulWidget {
   const PlayerDanmakuSheet({
@@ -16,6 +48,8 @@ class PlayerDanmakuSheet extends StatefulWidget {
     required this.config,
     required this.onConfigChanged,
     required this.onItemsLoaded,
+    this.core,
+    this.itemId = 0,
   });
 
   final String initialQuery;
@@ -23,6 +57,8 @@ class PlayerDanmakuSheet extends StatefulWidget {
   final DanmakuConfig config;
   final ValueChanged<DanmakuConfig> onConfigChanged;
   final ValueChanged<List<DanmakuItem>> onItemsLoaded;
+  final FiraCoreService? core;
+  final int itemId;
 
   @override
   State<PlayerDanmakuSheet> createState() => _PlayerDanmakuSheetState();
@@ -68,6 +104,54 @@ class _PlayerDanmakuSheetState extends State<PlayerDanmakuSheet> {
       }
     } catch (e) {
       if (mounted) setState(() => _statusMsg = '$e');
+    }
+  }
+
+  Future<void> _autoMatchViaCore() async {
+    final core = widget.core;
+    if (core == null || widget.itemId <= 0 || _searching) return;
+    final zh = Localizations.localeOf(context).languageCode.startsWith('zh');
+    setState(() {
+      _searching = true;
+      _statusMsg = zh
+          ? '正在计算文件哈希并自动匹配弹幕…'
+          : 'Auto-matching danmaku by file hash & title…';
+    });
+    try {
+      final res = await core.fetchDanmakuForItem(
+        itemId: widget.itemId,
+        allowOnline: true,
+      );
+      if (!mounted) return;
+      if (res == null || res.comments.isEmpty) {
+        setState(() {
+          _searching = false;
+          _statusMsg = zh
+              ? '自动匹配未命中，可尝试下方关键词手动检索或配置弹弹play 凭据'
+              : 'No hash/sidecar match found. Try manual title search below.';
+        });
+        return;
+      }
+      final items = convertFiraDanmakuComments(
+        res.comments,
+        shiftSec: res.shiftSec,
+      );
+      widget.onItemsLoaded(items);
+      final epPart = res.matchedEpisodeId != null
+          ? ' (#${res.matchedEpisodeId})'
+          : '';
+      setState(() {
+        _searching = false;
+        _statusMsg = zh
+            ? '已自动加载 ${items.length} 条弹幕 · 来源 ${res.source}$epPart'
+            : 'Auto-matched ${items.length} comments via ${res.source}$epPart';
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _searching = false;
+        _statusMsg = '$e';
+      });
     }
   }
 
@@ -136,6 +220,22 @@ class _PlayerDanmakuSheetState extends State<PlayerDanmakuSheet> {
               ],
             ),
             const SizedBox(height: FiraSpacing.sm),
+            if (widget.core != null && widget.itemId > 0) ...[
+              SizedBox(
+                width: double.infinity,
+                child: FilledButton.icon(
+                  key: const Key('danmaku_auto_match_btn'),
+                  onPressed: _searching ? null : () => unawaited(_autoMatchViaCore()),
+                  icon: const Icon(Icons.auto_awesome_rounded, size: 18),
+                  label: Text(
+                    zh
+                        ? '智能匹配弹幕（本地侧车 / 弹弹play 文件哈希）'
+                        : 'Auto-Match Danmaku (Sidecar / Hash)',
+                  ),
+                ),
+              ),
+              const SizedBox(height: FiraSpacing.sm),
+            ],
             Row(
               children: [
                 Expanded(
