@@ -87,7 +87,7 @@ pub const SCAN_MODE_OPTION_KEY: &str = "scan_mode";
 /// 媒体源 `options` 中存储选定扫描路径列表的键名（JSON 字符串数组或换行分隔路径）。
 pub const SELECTED_PATHS_OPTION_KEY: &str = "selected_paths";
 
-/// 媒体源扫描范围模式（复用 Lekis 1.3 的按需扫库策略，`SRC-08`）。
+/// 媒体源扫描范围模式（复用 Lekis 1.3 的按需扫库策略，`SRC-08`，并支持媒体服务器零索引直连模式）。
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SourceScanMode {
@@ -99,24 +99,29 @@ pub enum SourceScanMode {
     /// 不自动扫描，按需远程浏览并直连播放（适合大容量网盘/OpenList）。
     #[serde(alias = "on_demand")]
     BrowseOnly,
+    /// 零索引直连模式（仅适用于 Jellyfin / Emby / Plex）：不导入本地 SQLite，实时直连服务器浏览、搜索与播放。
+    #[serde(alias = "direct_mode")]
+    Direct,
 }
 
 impl SourceScanMode {
-    /// 持久化与 API 使用的稳定字符串标识（`all` / `selected` / `on_demand`）。
+    /// 持久化与 API 使用的稳定字符串标识（`all` / `selected` / `on_demand` / `direct`）。
     pub fn as_str(self) -> &'static str {
         match self {
             Self::All => "all",
             Self::Selected => "selected",
             Self::BrowseOnly => "on_demand",
+            Self::Direct => "direct",
         }
     }
 
-    /// 从字符串解析扫描模式（兼容 `on_demand` 与旧名 `browse_only`）。
+    /// 从字符串解析扫描模式（兼容 `on_demand`、`browse_only` 与 `direct`）。
     pub fn parse(raw: &str) -> Option<Self> {
         match raw.trim().to_ascii_lowercase().as_str() {
             "all" => Some(Self::All),
             "selected" => Some(Self::Selected),
             "on_demand" | "ondemand" | "browse_only" | "browseonly" => Some(Self::BrowseOnly),
+            "direct" | "direct_mode" | "directmode" => Some(Self::Direct),
             _ => None,
         }
     }
@@ -124,6 +129,16 @@ impl SourceScanMode {
     /// 是否为按需浏览模式（自动全库扫描时跳过，仅显式指定或按需浏览时访问）。
     pub fn is_on_demand(self) -> bool {
         matches!(self, Self::BrowseOnly)
+    }
+
+    /// 是否为零索引直连模式（Jellyfin / Emby / Plex 实时直连，不导入本地 SQLite）。
+    pub fn is_direct(self) -> bool {
+        matches!(self, Self::Direct)
+    }
+
+    /// 是否应在自动全库扫描中跳过（`on_demand` 与 `direct` 均跳过）。
+    pub fn skips_auto_scan(self) -> bool {
+        matches!(self, Self::BrowseOnly | Self::Direct)
     }
 }
 

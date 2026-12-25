@@ -7,6 +7,7 @@
 pub mod bluray;
 pub mod cast;
 pub mod connect;
+pub mod direct_mode;
 pub mod discovery;
 pub mod enrich;
 pub mod iptv;
@@ -24,6 +25,11 @@ pub mod subtitles_danmaku;
 pub mod sync_engine;
 
 pub use bluray::{BlurayPlaybackPlan, ResolvedStrmPlayback};
+pub use direct_mode::{
+    DirectBrowsePage, DirectBrowseQuery, DirectChapter, DirectHomeSections, DirectIntroSegment,
+    DirectItemDetail, DirectLibraryView, DirectMediaItem, DirectPerson, DirectPlaybackSession,
+    DirectSeason,
+};
 pub use discovery::{DiscoveredKind, DiscoveredService, DiscoveryProtocol};
 pub use enrich::{
     parse_bangumi_subject_genres_and_credits, parse_tmdb_detail_genres_and_credits,
@@ -150,6 +156,7 @@ pub struct FiraCore {
     pub(crate) plugins: Arc<plugins::PluginHub>,
     pub(crate) kazumi: Arc<kazumi::KazumiHub>,
     pub(crate) iptv: Arc<iptv::IptvHub>,
+    pub(crate) direct_cache: Arc<direct_mode::DirectModeCache>,
     pub(crate) trickplay_cache: Arc<RwLock<HashMap<MediaItemId, Option<Arc<LoadedTrickplay>>>>>,
     pub(crate) trickplay_sprite_urls: Arc<RwLock<HashMap<(MediaItemId, String), String>>>,
 }
@@ -203,6 +210,7 @@ impl FiraCore {
             plugins: plugins_hub,
             kazumi: kazumi_hub,
             iptv: iptv_hub,
+            direct_cache: Arc::new(direct_mode::DirectModeCache::default()),
             trickplay_cache: Arc::new(RwLock::new(HashMap::new())),
             trickplay_sprite_urls: Arc::new(RwLock::new(HashMap::new())),
         })
@@ -431,6 +439,7 @@ impl FiraCore {
             if let Ok(mut cache) = self.vfs_cache.write() {
                 cache.clear();
             }
+            self.direct_cache.clear_all();
         }
     }
 
@@ -454,14 +463,23 @@ impl FiraCore {
         if let Ok(mut cache) = self.vfs_cache.write() {
             cache.remove(&id);
         }
+        self.direct_cache.clear_source(id);
         let _ = self.events.send(CoreEvent::LibraryChanged {
             scope: LibraryScope::Sources,
         });
         Ok(())
     }
 
-    /// 持久化更新单个媒体源的扫描模式（`all` / `selected` / `on_demand`，`SRC-08`）。
+    /// 持久化更新单个媒体源的扫描模式（`all` / `selected` / `on_demand` / `direct`，`SRC-08`）。
     pub async fn set_source_scan_mode(&self, id: SourceId, mode: SourceScanMode) -> Result<()> {
+        if mode.is_direct() {
+            let rec = self.library.get_source(id).await?;
+            if !is_media_server(rec.config.kind) {
+                return Err(FiraError::invalid(
+                    "direct scan_mode is only supported for jellyfin, emby, and plex sources",
+                ));
+            }
+        }
         self.library.set_source_scan_mode(id, mode).await?;
         let _ = self.events.send(CoreEvent::LibraryChanged {
             scope: LibraryScope::Sources,
@@ -1001,11 +1019,12 @@ impl FiraCore {
         Ok(removed)
     }
 
-    /// 删除媒体源并释放其 VFS 缓存。
+    /// 删除媒体源并释放其 VFS 与 Direct Mode 缓存。
     pub async fn delete_source(&self, id: SourceId) -> Result<()> {
         if let Ok(mut cache) = self.vfs_cache.write() {
             cache.remove(&id);
         }
+        self.direct_cache.clear_source(id);
         self.library.delete_source(id).await?;
         let _ = self.events.send(CoreEvent::LibraryChanged {
             scope: LibraryScope::Sources,
@@ -1031,7 +1050,7 @@ impl FiraCore {
             let Some(source_id) = source.config.id else {
                 continue;
             };
-            if source.config.scan_mode().is_on_demand() {
+            if source.config.scan_mode().skips_auto_scan() {
                 out.sources_skipped_on_demand += 1;
                 continue;
             }
@@ -1178,6 +1197,11 @@ impl FiraCore {
         source_id: SourceId,
         config: &SourceConfig,
     ) -> Result<IngestStats> {
+        // 零索引直连模式不将服务端全量片库导入本地 SQLite
+        if config.scan_mode().is_direct() {
+            let _ = self.library.mark_source_scanned(source_id, None).await;
+            return Ok(IngestStats::default());
+        }
         let _ = self.events.send(CoreEvent::ScanProgress {
             source_id,
             phase: ScanPhase::Walking,
@@ -2095,10 +2119,15 @@ fn validate_source_config(config: &SourceConfig) -> Result<()> {
         .map(str::trim)
         .filter(|s| !s.is_empty())
     {
-        if SourceScanMode::parse(raw_mode).is_none() {
+        let Some(parsed) = SourceScanMode::parse(raw_mode) else {
             return Err(FiraError::invalid(format!(
-                "unsupported scan_mode '{raw_mode}' (expected all|selected|on_demand)"
+                "unsupported scan_mode '{raw_mode}' (expected all|selected|on_demand|direct)"
             )));
+        };
+        if parsed.is_direct() && !is_media_server(config.kind) {
+            return Err(FiraError::invalid(
+                "direct scan_mode is only supported for jellyfin, emby, and plex sources",
+            ));
         }
     }
     for addr in &config.addresses {

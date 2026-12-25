@@ -39,7 +39,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.13.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 1589831121;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 212491604;
 
 // Section: executor
 
@@ -1522,6 +1522,312 @@ fn wire__crate__api__delete_source_impl(
             move |context| {
                 transform_result_sse::<_, String>((move || {
                     let output_ok = crate::api::delete_source(api_source_id)?;
+                    std::result::Result::Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
+fn wire__crate__api__direct_browse_items_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "direct_browse_items",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_source_id = <i64>::sse_decode(&mut deserializer);
+            let api_library_id = <Option<String>>::sse_decode(&mut deserializer);
+            let api_parent_id = <Option<String>>::sse_decode(&mut deserializer);
+            let api_search_term = <Option<String>>::sse_decode(&mut deserializer);
+            let api_sort_by = <Option<String>>::sse_decode(&mut deserializer);
+            let api_filter = <Option<String>>::sse_decode(&mut deserializer);
+            let api_limit = <Option<u32>>::sse_decode(&mut deserializer);
+            let api_offset = <Option<u32>>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, String>((move || {
+                    let output_ok = crate::api::direct_browse_items(
+                        api_source_id,
+                        api_library_id,
+                        api_parent_id,
+                        api_search_term,
+                        api_sort_by,
+                        api_filter,
+                        api_limit,
+                        api_offset,
+                    )?;
+                    std::result::Result::Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
+fn wire__crate__api__direct_get_home_sections_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "direct_get_home_sections",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_source_id = <i64>::sse_decode(&mut deserializer);
+            let api_limit = <Option<u32>>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, String>((move || {
+                    let output_ok = crate::api::direct_get_home_sections(api_source_id, api_limit)?;
+                    std::result::Result::Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
+fn wire__crate__api__direct_get_item_detail_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "direct_get_item_detail",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_source_id = <i64>::sse_decode(&mut deserializer);
+            let api_remote_id = <String>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, String>((move || {
+                    let output_ok =
+                        crate::api::direct_get_item_detail(api_source_id, api_remote_id)?;
+                    std::result::Result::Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
+fn wire__crate__api__direct_list_libraries_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "direct_list_libraries",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_source_id = <i64>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, String>((move || {
+                    let output_ok = crate::api::direct_list_libraries(api_source_id)?;
+                    std::result::Result::Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
+fn wire__crate__api__direct_report_progress_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "direct_report_progress",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_source_id = <i64>::sse_decode(&mut deserializer);
+            let api_remote_id = <String>::sse_decode(&mut deserializer);
+            let api_position_ms = <i64>::sse_decode(&mut deserializer);
+            let api_duration_ms = <i64>::sse_decode(&mut deserializer);
+            let api_is_paused = <bool>::sse_decode(&mut deserializer);
+            let api_is_stopped = <bool>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, String>((move || {
+                    let output_ok = crate::api::direct_report_progress(
+                        api_source_id,
+                        api_remote_id,
+                        api_position_ms,
+                        api_duration_ms,
+                        api_is_paused,
+                        api_is_stopped,
+                    )?;
+                    std::result::Result::Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
+fn wire__crate__api__direct_resolve_playback_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "direct_resolve_playback",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_source_id = <i64>::sse_decode(&mut deserializer);
+            let api_remote_id = <String>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, String>((move || {
+                    let output_ok =
+                        crate::api::direct_resolve_playback(api_source_id, api_remote_id)?;
+                    std::result::Result::Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
+fn wire__crate__api__direct_set_favorite_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "direct_set_favorite",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_source_id = <i64>::sse_decode(&mut deserializer);
+            let api_remote_id = <String>::sse_decode(&mut deserializer);
+            let api_favorite = <bool>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, String>((move || {
+                    let output_ok = crate::api::direct_set_favorite(
+                        api_source_id,
+                        api_remote_id,
+                        api_favorite,
+                    )?;
+                    std::result::Result::Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
+fn wire__crate__api__direct_set_watched_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "direct_set_watched",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_source_id = <i64>::sse_decode(&mut deserializer);
+            let api_remote_id = <String>::sse_decode(&mut deserializer);
+            let api_watched = <bool>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, String>((move || {
+                    let output_ok =
+                        crate::api::direct_set_watched(api_source_id, api_remote_id, api_watched)?;
                     std::result::Result::Ok(output_ok)
                 })())
             }
@@ -6446,6 +6752,247 @@ impl SseDecode for crate::api::DanmakuFetchResultDto {
     }
 }
 
+impl SseDecode for crate::api::DirectBrowsePageDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_items = <Vec<crate::api::DirectMediaItemDto>>::sse_decode(deserializer);
+        let mut var_totalCount = <u32>::sse_decode(deserializer);
+        let mut var_offset = <u32>::sse_decode(deserializer);
+        let mut var_limit = <u32>::sse_decode(deserializer);
+        let mut var_hasMore = <bool>::sse_decode(deserializer);
+        return crate::api::DirectBrowsePageDto {
+            items: var_items,
+            total_count: var_totalCount,
+            offset: var_offset,
+            limit: var_limit,
+            has_more: var_hasMore,
+        };
+    }
+}
+
+impl SseDecode for crate::api::DirectChapterDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_title = <String>::sse_decode(deserializer);
+        let mut var_startMs = <u64>::sse_decode(deserializer);
+        let mut var_endMs = <Option<u64>>::sse_decode(deserializer);
+        return crate::api::DirectChapterDto {
+            title: var_title,
+            start_ms: var_startMs,
+            end_ms: var_endMs,
+        };
+    }
+}
+
+impl SseDecode for crate::api::DirectHomeSectionsDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_continueWatching =
+            <Vec<crate::api::DirectMediaItemDto>>::sse_decode(deserializer);
+        let mut var_nextUp = <Vec<crate::api::DirectMediaItemDto>>::sse_decode(deserializer);
+        let mut var_recentlyAdded = <Vec<crate::api::DirectMediaItemDto>>::sse_decode(deserializer);
+        return crate::api::DirectHomeSectionsDto {
+            continue_watching: var_continueWatching,
+            next_up: var_nextUp,
+            recently_added: var_recentlyAdded,
+        };
+    }
+}
+
+impl SseDecode for crate::api::DirectIntroSegmentDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_kind = <String>::sse_decode(deserializer);
+        let mut var_startMs = <u64>::sse_decode(deserializer);
+        let mut var_endMs = <u64>::sse_decode(deserializer);
+        let mut var_source = <String>::sse_decode(deserializer);
+        return crate::api::DirectIntroSegmentDto {
+            kind: var_kind,
+            start_ms: var_startMs,
+            end_ms: var_endMs,
+            source: var_source,
+        };
+    }
+}
+
+impl SseDecode for crate::api::DirectItemDetailDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_sourceId = <i64>::sse_decode(deserializer);
+        let mut var_remoteId = <String>::sse_decode(deserializer);
+        let mut var_kind = <String>::sse_decode(deserializer);
+        let mut var_title = <String>::sse_decode(deserializer);
+        let mut var_originalTitle = <Option<String>>::sse_decode(deserializer);
+        let mut var_year = <Option<i32>>::sse_decode(deserializer);
+        let mut var_overview = <Option<String>>::sse_decode(deserializer);
+        let mut var_rating = <Option<f32>>::sse_decode(deserializer);
+        let mut var_genres = <Vec<String>>::sse_decode(deserializer);
+        let mut var_runtimeMs = <u64>::sse_decode(deserializer);
+        let mut var_positionMs = <u64>::sse_decode(deserializer);
+        let mut var_isWatched = <bool>::sse_decode(deserializer);
+        let mut var_isFavorite = <bool>::sse_decode(deserializer);
+        let mut var_seriesId = <Option<String>>::sse_decode(deserializer);
+        let mut var_seriesName = <Option<String>>::sse_decode(deserializer);
+        let mut var_seasonNo = <Option<u32>>::sse_decode(deserializer);
+        let mut var_episodeNo = <Option<u32>>::sse_decode(deserializer);
+        let mut var_container = <String>::sse_decode(deserializer);
+        let mut var_fileSize = <u64>::sse_decode(deserializer);
+        let mut var_resolutionBadge = <Option<String>>::sse_decode(deserializer);
+        let mut var_hdrBadge = <Option<String>>::sse_decode(deserializer);
+        let mut var_videoCodec = <Option<String>>::sse_decode(deserializer);
+        let mut var_posterUrl = <Option<String>>::sse_decode(deserializer);
+        let mut var_backdropUrl = <Option<String>>::sse_decode(deserializer);
+        let mut var_clearlogoUrl = <Option<String>>::sse_decode(deserializer);
+        let mut var_streams = <Vec<crate::api::MediaStreamDto>>::sse_decode(deserializer);
+        let mut var_castAndCrew = <Vec<crate::api::DirectPersonDto>>::sse_decode(deserializer);
+        let mut var_seasons = <Vec<crate::api::DirectSeasonDto>>::sse_decode(deserializer);
+        let mut var_chapters = <Vec<crate::api::DirectChapterDto>>::sse_decode(deserializer);
+        let mut var_segments = <Vec<crate::api::DirectIntroSegmentDto>>::sse_decode(deserializer);
+        return crate::api::DirectItemDetailDto {
+            source_id: var_sourceId,
+            remote_id: var_remoteId,
+            kind: var_kind,
+            title: var_title,
+            original_title: var_originalTitle,
+            year: var_year,
+            overview: var_overview,
+            rating: var_rating,
+            genres: var_genres,
+            runtime_ms: var_runtimeMs,
+            position_ms: var_positionMs,
+            is_watched: var_isWatched,
+            is_favorite: var_isFavorite,
+            series_id: var_seriesId,
+            series_name: var_seriesName,
+            season_no: var_seasonNo,
+            episode_no: var_episodeNo,
+            container: var_container,
+            file_size: var_fileSize,
+            resolution_badge: var_resolutionBadge,
+            hdr_badge: var_hdrBadge,
+            video_codec: var_videoCodec,
+            poster_url: var_posterUrl,
+            backdrop_url: var_backdropUrl,
+            clearlogo_url: var_clearlogoUrl,
+            streams: var_streams,
+            cast_and_crew: var_castAndCrew,
+            seasons: var_seasons,
+            chapters: var_chapters,
+            segments: var_segments,
+        };
+    }
+}
+
+impl SseDecode for crate::api::DirectLibraryViewDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_sourceId = <i64>::sse_decode(deserializer);
+        let mut var_libraryId = <String>::sse_decode(deserializer);
+        let mut var_name = <String>::sse_decode(deserializer);
+        let mut var_collectionType = <String>::sse_decode(deserializer);
+        let mut var_itemCount = <Option<u32>>::sse_decode(deserializer);
+        let mut var_imageUrl = <Option<String>>::sse_decode(deserializer);
+        return crate::api::DirectLibraryViewDto {
+            source_id: var_sourceId,
+            library_id: var_libraryId,
+            name: var_name,
+            collection_type: var_collectionType,
+            item_count: var_itemCount,
+            image_url: var_imageUrl,
+        };
+    }
+}
+
+impl SseDecode for crate::api::DirectMediaItemDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_sourceId = <i64>::sse_decode(deserializer);
+        let mut var_remoteId = <String>::sse_decode(deserializer);
+        let mut var_kind = <String>::sse_decode(deserializer);
+        let mut var_title = <String>::sse_decode(deserializer);
+        let mut var_originalTitle = <Option<String>>::sse_decode(deserializer);
+        let mut var_subtitle = <Option<String>>::sse_decode(deserializer);
+        let mut var_year = <Option<i32>>::sse_decode(deserializer);
+        let mut var_overview = <Option<String>>::sse_decode(deserializer);
+        let mut var_rating = <Option<f32>>::sse_decode(deserializer);
+        let mut var_runtimeMs = <u64>::sse_decode(deserializer);
+        let mut var_positionMs = <u64>::sse_decode(deserializer);
+        let mut var_isWatched = <bool>::sse_decode(deserializer);
+        let mut var_isFavorite = <bool>::sse_decode(deserializer);
+        let mut var_seriesId = <Option<String>>::sse_decode(deserializer);
+        let mut var_seriesName = <Option<String>>::sse_decode(deserializer);
+        let mut var_seasonNo = <Option<u32>>::sse_decode(deserializer);
+        let mut var_episodeNo = <Option<u32>>::sse_decode(deserializer);
+        let mut var_childCount = <Option<u32>>::sse_decode(deserializer);
+        let mut var_resolutionBadge = <Option<String>>::sse_decode(deserializer);
+        let mut var_hdrBadge = <Option<String>>::sse_decode(deserializer);
+        let mut var_videoCodec = <Option<String>>::sse_decode(deserializer);
+        let mut var_posterUrl = <Option<String>>::sse_decode(deserializer);
+        let mut var_backdropUrl = <Option<String>>::sse_decode(deserializer);
+        return crate::api::DirectMediaItemDto {
+            source_id: var_sourceId,
+            remote_id: var_remoteId,
+            kind: var_kind,
+            title: var_title,
+            original_title: var_originalTitle,
+            subtitle: var_subtitle,
+            year: var_year,
+            overview: var_overview,
+            rating: var_rating,
+            runtime_ms: var_runtimeMs,
+            position_ms: var_positionMs,
+            is_watched: var_isWatched,
+            is_favorite: var_isFavorite,
+            series_id: var_seriesId,
+            series_name: var_seriesName,
+            season_no: var_seasonNo,
+            episode_no: var_episodeNo,
+            child_count: var_childCount,
+            resolution_badge: var_resolutionBadge,
+            hdr_badge: var_hdrBadge,
+            video_codec: var_videoCodec,
+            poster_url: var_posterUrl,
+            backdrop_url: var_backdropUrl,
+        };
+    }
+}
+
+impl SseDecode for crate::api::DirectPersonDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_name = <String>::sse_decode(deserializer);
+        let mut var_role = <Option<String>>::sse_decode(deserializer);
+        let mut var_kind = <String>::sse_decode(deserializer);
+        let mut var_imageUrl = <Option<String>>::sse_decode(deserializer);
+        return crate::api::DirectPersonDto {
+            name: var_name,
+            role: var_role,
+            kind: var_kind,
+            image_url: var_imageUrl,
+        };
+    }
+}
+
+impl SseDecode for crate::api::DirectSeasonDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_remoteId = <String>::sse_decode(deserializer);
+        let mut var_title = <String>::sse_decode(deserializer);
+        let mut var_seasonNo = <u32>::sse_decode(deserializer);
+        let mut var_episodeCount = <Option<u32>>::sse_decode(deserializer);
+        let mut var_posterUrl = <Option<String>>::sse_decode(deserializer);
+        let mut var_episodes = <Vec<crate::api::DirectMediaItemDto>>::sse_decode(deserializer);
+        return crate::api::DirectSeasonDto {
+            remote_id: var_remoteId,
+            title: var_title,
+            season_no: var_seasonNo,
+            episode_count: var_episodeCount,
+            poster_url: var_posterUrl,
+            episodes: var_episodes,
+        };
+    }
+}
+
 impl SseDecode for crate::api::DiscoveredServiceDto {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -7247,6 +7794,80 @@ impl SseDecode for Vec<crate::api::DanmakuCommentDto> {
         let mut ans_ = Vec::with_capacity(len_ as usize);
         for idx_ in 0..len_ {
             ans_.push(<crate::api::DanmakuCommentDto>::sse_decode(deserializer));
+        }
+        return ans_;
+    }
+}
+
+impl SseDecode for Vec<crate::api::DirectChapterDto> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut len_ = <i32>::sse_decode(deserializer);
+        let mut ans_ = Vec::with_capacity(len_ as usize);
+        for idx_ in 0..len_ {
+            ans_.push(<crate::api::DirectChapterDto>::sse_decode(deserializer));
+        }
+        return ans_;
+    }
+}
+
+impl SseDecode for Vec<crate::api::DirectIntroSegmentDto> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut len_ = <i32>::sse_decode(deserializer);
+        let mut ans_ = Vec::with_capacity(len_ as usize);
+        for idx_ in 0..len_ {
+            ans_.push(<crate::api::DirectIntroSegmentDto>::sse_decode(
+                deserializer,
+            ));
+        }
+        return ans_;
+    }
+}
+
+impl SseDecode for Vec<crate::api::DirectLibraryViewDto> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut len_ = <i32>::sse_decode(deserializer);
+        let mut ans_ = Vec::with_capacity(len_ as usize);
+        for idx_ in 0..len_ {
+            ans_.push(<crate::api::DirectLibraryViewDto>::sse_decode(deserializer));
+        }
+        return ans_;
+    }
+}
+
+impl SseDecode for Vec<crate::api::DirectMediaItemDto> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut len_ = <i32>::sse_decode(deserializer);
+        let mut ans_ = Vec::with_capacity(len_ as usize);
+        for idx_ in 0..len_ {
+            ans_.push(<crate::api::DirectMediaItemDto>::sse_decode(deserializer));
+        }
+        return ans_;
+    }
+}
+
+impl SseDecode for Vec<crate::api::DirectPersonDto> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut len_ = <i32>::sse_decode(deserializer);
+        let mut ans_ = Vec::with_capacity(len_ as usize);
+        for idx_ in 0..len_ {
+            ans_.push(<crate::api::DirectPersonDto>::sse_decode(deserializer));
+        }
+        return ans_;
+    }
+}
+
+impl SseDecode for Vec<crate::api::DirectSeasonDto> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut len_ = <i32>::sse_decode(deserializer);
+        let mut ans_ = Vec::with_capacity(len_ as usize);
+        for idx_ in 0..len_ {
+            ans_.push(<crate::api::DirectSeasonDto>::sse_decode(deserializer));
         }
         return ans_;
     }
@@ -8282,6 +8903,49 @@ impl SseDecode for crate::api::PersonDetailDto {
     }
 }
 
+impl SseDecode for crate::api::PlaybackSessionDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_sourceId = <i64>::sse_decode(deserializer);
+        let mut var_remoteId = <String>::sse_decode(deserializer);
+        let mut var_itemUid = <String>::sse_decode(deserializer);
+        let mut var_title = <String>::sse_decode(deserializer);
+        let mut var_subtitle = <Option<String>>::sse_decode(deserializer);
+        let mut var_uri = <String>::sse_decode(deserializer);
+        let mut var_viaProxy = <bool>::sse_decode(deserializer);
+        let mut var_container = <String>::sse_decode(deserializer);
+        let mut var_sizeBytes = <u64>::sse_decode(deserializer);
+        let mut var_resumePositionMs = <u64>::sse_decode(deserializer);
+        let mut var_durationMs = <u64>::sse_decode(deserializer);
+        let mut var_deliveryMode = <String>::sse_decode(deserializer);
+        let mut var_playSessionId = <Option<String>>::sse_decode(deserializer);
+        let mut var_mediaSourceId = <Option<String>>::sse_decode(deserializer);
+        let mut var_externalSubtitles =
+            <Vec<crate::api::ExternalSubtitleDto>>::sse_decode(deserializer);
+        let mut var_chapters = <Vec<crate::api::DirectChapterDto>>::sse_decode(deserializer);
+        let mut var_segments = <Vec<crate::api::DirectIntroSegmentDto>>::sse_decode(deserializer);
+        return crate::api::PlaybackSessionDto {
+            source_id: var_sourceId,
+            remote_id: var_remoteId,
+            item_uid: var_itemUid,
+            title: var_title,
+            subtitle: var_subtitle,
+            uri: var_uri,
+            via_proxy: var_viaProxy,
+            container: var_container,
+            size_bytes: var_sizeBytes,
+            resume_position_ms: var_resumePositionMs,
+            duration_ms: var_durationMs,
+            delivery_mode: var_deliveryMode,
+            play_session_id: var_playSessionId,
+            media_source_id: var_mediaSourceId,
+            external_subtitles: var_externalSubtitles,
+            chapters: var_chapters,
+            segments: var_segments,
+        };
+    }
+}
+
 impl SseDecode for crate::api::PlaybackTargetDto {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -8846,167 +9510,175 @@ fn pde_ffi_dispatcher_primary_impl(
         40 => wire__crate__api__delete_collection_impl(port, ptr, rust_vec_len, data_len),
         41 => wire__crate__api__delete_credential_impl(port, ptr, rust_vec_len, data_len),
         42 => wire__crate__api__delete_source_impl(port, ptr, rust_vec_len, data_len),
-        43 => wire__crate__api__discover_lan_impl(port, ptr, rust_vec_len, data_len),
-        44 => {
+        43 => wire__crate__api__direct_browse_items_impl(port, ptr, rust_vec_len, data_len),
+        44 => wire__crate__api__direct_get_home_sections_impl(port, ptr, rust_vec_len, data_len),
+        45 => wire__crate__api__direct_get_item_detail_impl(port, ptr, rust_vec_len, data_len),
+        46 => wire__crate__api__direct_list_libraries_impl(port, ptr, rust_vec_len, data_len),
+        47 => wire__crate__api__direct_report_progress_impl(port, ptr, rust_vec_len, data_len),
+        48 => wire__crate__api__direct_resolve_playback_impl(port, ptr, rust_vec_len, data_len),
+        49 => wire__crate__api__direct_set_favorite_impl(port, ptr, rust_vec_len, data_len),
+        50 => wire__crate__api__direct_set_watched_impl(port, ptr, rust_vec_len, data_len),
+        51 => wire__crate__api__discover_lan_impl(port, ptr, rust_vec_len, data_len),
+        52 => {
             wire__crate__api__discover_local_media_folders_impl(port, ptr, rust_vec_len, data_len)
         }
-        45 => wire__crate__api__dlna_receiver_start_impl(port, ptr, rust_vec_len, data_len),
-        46 => wire__crate__api__dlna_receiver_status_impl(port, ptr, rust_vec_len, data_len),
-        47 => wire__crate__api__dlna_receiver_stop_impl(port, ptr, rust_vec_len, data_len),
-        48 => wire__crate__api__download_online_subtitle_impl(port, ptr, rust_vec_len, data_len),
-        49 => wire__crate__api__enrich_library_impl(port, ptr, rust_vec_len, data_len),
-        50 => wire__crate__api__enrich_media_item_impl(port, ptr, rust_vec_len, data_len),
-        51 => wire__crate__api__fetch_danmaku_for_item_impl(port, ptr, rust_vec_len, data_len),
-        52 => wire__crate__api__find_person_by_name_impl(port, ptr, rust_vec_len, data_len),
-        53 => wire__crate__api__get_enrich_config_status_impl(port, ptr, rust_vec_len, data_len),
-        54 => wire__crate__api__get_intro_segments_for_item_impl(port, ptr, rust_vec_len, data_len),
-        55 => wire__crate__api__get_log_dir_impl(port, ptr, rust_vec_len, data_len),
-        56 => wire__crate__api__get_media_detail_impl(port, ptr, rust_vec_len, data_len),
-        57 => wire__crate__api__get_person_detail_impl(port, ptr, rust_vec_len, data_len),
-        58 => wire__crate__api__get_scrobbler_config_impl(port, ptr, rust_vec_len, data_len),
-        59 => wire__crate__api__get_setting_impl(port, ptr, rust_vec_len, data_len),
-        60 => wire__crate__api__get_source_scan_mode_impl(port, ptr, rust_vec_len, data_len),
-        61 => wire__crate__api__get_sync_config_impl(port, ptr, rust_vec_len, data_len),
-        62 => {
+        53 => wire__crate__api__dlna_receiver_start_impl(port, ptr, rust_vec_len, data_len),
+        54 => wire__crate__api__dlna_receiver_status_impl(port, ptr, rust_vec_len, data_len),
+        55 => wire__crate__api__dlna_receiver_stop_impl(port, ptr, rust_vec_len, data_len),
+        56 => wire__crate__api__download_online_subtitle_impl(port, ptr, rust_vec_len, data_len),
+        57 => wire__crate__api__enrich_library_impl(port, ptr, rust_vec_len, data_len),
+        58 => wire__crate__api__enrich_media_item_impl(port, ptr, rust_vec_len, data_len),
+        59 => wire__crate__api__fetch_danmaku_for_item_impl(port, ptr, rust_vec_len, data_len),
+        60 => wire__crate__api__find_person_by_name_impl(port, ptr, rust_vec_len, data_len),
+        61 => wire__crate__api__get_enrich_config_status_impl(port, ptr, rust_vec_len, data_len),
+        62 => wire__crate__api__get_intro_segments_for_item_impl(port, ptr, rust_vec_len, data_len),
+        63 => wire__crate__api__get_log_dir_impl(port, ptr, rust_vec_len, data_len),
+        64 => wire__crate__api__get_media_detail_impl(port, ptr, rust_vec_len, data_len),
+        65 => wire__crate__api__get_person_detail_impl(port, ptr, rust_vec_len, data_len),
+        66 => wire__crate__api__get_scrobbler_config_impl(port, ptr, rust_vec_len, data_len),
+        67 => wire__crate__api__get_setting_impl(port, ptr, rust_vec_len, data_len),
+        68 => wire__crate__api__get_source_scan_mode_impl(port, ptr, rust_vec_len, data_len),
+        69 => wire__crate__api__get_sync_config_impl(port, ptr, rust_vec_len, data_len),
+        70 => {
             wire__crate__api__get_trickplay_frame_for_item_impl(port, ptr, rust_vec_len, data_len)
         }
-        63 => wire__crate__api__health_duplicates_impl(port, ptr, rust_vec_len, data_len),
-        64 => wire__crate__api__health_issues_impl(port, ptr, rust_vec_len, data_len),
-        65 => wire__crate__api__health_prune_missing_impl(port, ptr, rust_vec_len, data_len),
-        66 => wire__crate__api__health_remove_file_impl(port, ptr, rust_vec_len, data_len),
-        67 => wire__crate__api__health_summary_impl(port, ptr, rust_vec_len, data_len),
-        68 => wire__crate__api__init_core_impl(port, ptr, rust_vec_len, data_len),
-        69 => wire__crate__api__inspect_bluray_local_impl(port, ptr, rust_vec_len, data_len),
-        70 => wire__crate__api__inspect_bluray_source_impl(port, ptr, rust_vec_len, data_len),
-        71 => wire__crate__api__inspect_dlna_media_server_impl(port, ptr, rust_vec_len, data_len),
-        72 => wire__crate__api__iptv_delete_playlist_impl(port, ptr, rust_vec_len, data_len),
-        73 => wire__crate__api__iptv_get_now_next_impl(port, ptr, rust_vec_len, data_len),
-        74 => wire__crate__api__iptv_import_m3u_text_impl(port, ptr, rust_vec_len, data_len),
-        75 => wire__crate__api__iptv_import_m3u_url_impl(port, ptr, rust_vec_len, data_len),
-        76 => wire__crate__api__iptv_list_channels_impl(port, ptr, rust_vec_len, data_len),
-        77 => wire__crate__api__iptv_list_groups_impl(port, ptr, rust_vec_len, data_len),
-        78 => wire__crate__api__iptv_list_playlists_impl(port, ptr, rust_vec_len, data_len),
-        79 => wire__crate__api__iptv_load_epg_xml_impl(port, ptr, rust_vec_len, data_len),
-        80 => wire__crate__api__iptv_refresh_epg_impl(port, ptr, rust_vec_len, data_len),
-        81 => wire__crate__api__iptv_resolve_playback_impl(port, ptr, rust_vec_len, data_len),
-        82 => wire__crate__api__iptv_toggle_favorite_impl(port, ptr, rust_vec_len, data_len),
-        83 => wire__crate__api__kazumi_delete_rule_impl(port, ptr, rust_vec_len, data_len),
-        84 => wire__crate__api__kazumi_export_rule_json_impl(port, ptr, rust_vec_len, data_len),
-        85 => wire__crate__api__kazumi_fetch_roads_impl(port, ptr, rust_vec_len, data_len),
-        86 => wire__crate__api__kazumi_import_from_url_impl(port, ptr, rust_vec_len, data_len),
-        87 => wire__crate__api__kazumi_import_rule_json_impl(port, ptr, rust_vec_len, data_len),
-        88 => wire__crate__api__kazumi_list_rules_impl(port, ptr, rust_vec_len, data_len),
-        89 => {
+        71 => wire__crate__api__health_duplicates_impl(port, ptr, rust_vec_len, data_len),
+        72 => wire__crate__api__health_issues_impl(port, ptr, rust_vec_len, data_len),
+        73 => wire__crate__api__health_prune_missing_impl(port, ptr, rust_vec_len, data_len),
+        74 => wire__crate__api__health_remove_file_impl(port, ptr, rust_vec_len, data_len),
+        75 => wire__crate__api__health_summary_impl(port, ptr, rust_vec_len, data_len),
+        76 => wire__crate__api__init_core_impl(port, ptr, rust_vec_len, data_len),
+        77 => wire__crate__api__inspect_bluray_local_impl(port, ptr, rust_vec_len, data_len),
+        78 => wire__crate__api__inspect_bluray_source_impl(port, ptr, rust_vec_len, data_len),
+        79 => wire__crate__api__inspect_dlna_media_server_impl(port, ptr, rust_vec_len, data_len),
+        80 => wire__crate__api__iptv_delete_playlist_impl(port, ptr, rust_vec_len, data_len),
+        81 => wire__crate__api__iptv_get_now_next_impl(port, ptr, rust_vec_len, data_len),
+        82 => wire__crate__api__iptv_import_m3u_text_impl(port, ptr, rust_vec_len, data_len),
+        83 => wire__crate__api__iptv_import_m3u_url_impl(port, ptr, rust_vec_len, data_len),
+        84 => wire__crate__api__iptv_list_channels_impl(port, ptr, rust_vec_len, data_len),
+        85 => wire__crate__api__iptv_list_groups_impl(port, ptr, rust_vec_len, data_len),
+        86 => wire__crate__api__iptv_list_playlists_impl(port, ptr, rust_vec_len, data_len),
+        87 => wire__crate__api__iptv_load_epg_xml_impl(port, ptr, rust_vec_len, data_len),
+        88 => wire__crate__api__iptv_refresh_epg_impl(port, ptr, rust_vec_len, data_len),
+        89 => wire__crate__api__iptv_resolve_playback_impl(port, ptr, rust_vec_len, data_len),
+        90 => wire__crate__api__iptv_toggle_favorite_impl(port, ptr, rust_vec_len, data_len),
+        91 => wire__crate__api__kazumi_delete_rule_impl(port, ptr, rust_vec_len, data_len),
+        92 => wire__crate__api__kazumi_export_rule_json_impl(port, ptr, rust_vec_len, data_len),
+        93 => wire__crate__api__kazumi_fetch_roads_impl(port, ptr, rust_vec_len, data_len),
+        94 => wire__crate__api__kazumi_import_from_url_impl(port, ptr, rust_vec_len, data_len),
+        95 => wire__crate__api__kazumi_import_rule_json_impl(port, ptr, rust_vec_len, data_len),
+        96 => wire__crate__api__kazumi_list_rules_impl(port, ptr, rust_vec_len, data_len),
+        97 => {
             wire__crate__api__kazumi_list_rules_for_channel_impl(port, ptr, rust_vec_len, data_len)
         }
-        90 => wire__crate__api__kazumi_search_all_impl(port, ptr, rust_vec_len, data_len),
-        91 => wire__crate__api__kazumi_search_rule_impl(port, ptr, rust_vec_len, data_len),
-        92 => wire__crate__api__kazumi_set_rule_enabled_impl(port, ptr, rust_vec_len, data_len),
-        93 => wire__crate__api__list_collection_items_impl(port, ptr, rust_vec_len, data_len),
-        94 => wire__crate__api__list_collections_impl(port, ptr, rust_vec_len, data_len),
-        95 => wire__crate__api__list_continue_watching_impl(port, ptr, rust_vec_len, data_len),
-        96 => wire__crate__api__list_enrich_candidates_impl(port, ptr, rust_vec_len, data_len),
-        97 => wire__crate__api__list_genres_impl(port, ptr, rust_vec_len, data_len),
-        98 => wire__crate__api__list_item_collection_ids_impl(port, ptr, rust_vec_len, data_len),
-        99 => wire__crate__api__list_item_credits_impl(port, ptr, rust_vec_len, data_len),
-        100 => wire__crate__api__list_item_versions_impl(port, ptr, rust_vec_len, data_len),
-        101 => wire__crate__api__list_items_filtered_impl(port, ptr, rust_vec_len, data_len),
-        102 => wire__crate__api__list_media_impl(port, ptr, rust_vec_len, data_len),
-        103 => wire__crate__api__list_next_up_episodes_impl(port, ptr, rust_vec_len, data_len),
-        104 => wire__crate__api__list_plugins_for_channel_impl(port, ptr, rust_vec_len, data_len),
-        105 => wire__crate__api__list_shares_impl(port, ptr, rust_vec_len, data_len),
-        106 => wire__crate__api__list_similar_items_impl(port, ptr, rust_vec_len, data_len),
-        107 => wire__crate__api__list_sources_impl(port, ptr, rust_vec_len, data_len),
-        108 => {
+        98 => wire__crate__api__kazumi_search_all_impl(port, ptr, rust_vec_len, data_len),
+        99 => wire__crate__api__kazumi_search_rule_impl(port, ptr, rust_vec_len, data_len),
+        100 => wire__crate__api__kazumi_set_rule_enabled_impl(port, ptr, rust_vec_len, data_len),
+        101 => wire__crate__api__list_collection_items_impl(port, ptr, rust_vec_len, data_len),
+        102 => wire__crate__api__list_collections_impl(port, ptr, rust_vec_len, data_len),
+        103 => wire__crate__api__list_continue_watching_impl(port, ptr, rust_vec_len, data_len),
+        104 => wire__crate__api__list_enrich_candidates_impl(port, ptr, rust_vec_len, data_len),
+        105 => wire__crate__api__list_genres_impl(port, ptr, rust_vec_len, data_len),
+        106 => wire__crate__api__list_item_collection_ids_impl(port, ptr, rust_vec_len, data_len),
+        107 => wire__crate__api__list_item_credits_impl(port, ptr, rust_vec_len, data_len),
+        108 => wire__crate__api__list_item_versions_impl(port, ptr, rust_vec_len, data_len),
+        109 => wire__crate__api__list_items_filtered_impl(port, ptr, rust_vec_len, data_len),
+        110 => wire__crate__api__list_media_impl(port, ptr, rust_vec_len, data_len),
+        111 => wire__crate__api__list_next_up_episodes_impl(port, ptr, rust_vec_len, data_len),
+        112 => wire__crate__api__list_plugins_for_channel_impl(port, ptr, rust_vec_len, data_len),
+        113 => wire__crate__api__list_shares_impl(port, ptr, rust_vec_len, data_len),
+        114 => wire__crate__api__list_similar_items_impl(port, ptr, rust_vec_len, data_len),
+        115 => wire__crate__api__list_sources_impl(port, ptr, rust_vec_len, data_len),
+        116 => {
             wire__crate__api__mark_series_or_season_watched_impl(port, ptr, rust_vec_len, data_len)
         }
-        109 => wire__crate__api__network_set_environment_impl(port, ptr, rust_vec_len, data_len),
-        110 => wire__crate__api__network_set_preferences_impl(port, ptr, rust_vec_len, data_len),
-        111 => wire__crate__api__network_status_impl(port, ptr, rust_vec_len, data_len),
-        112 => wire__crate__api__offline_cancel_impl(port, ptr, rust_vec_len, data_len),
-        113 => wire__crate__api__offline_enqueue_impl(port, ptr, rust_vec_len, data_len),
-        114 => wire__crate__api__offline_list_impl(port, ptr, rust_vec_len, data_len),
-        115 => wire__crate__api__offline_pause_impl(port, ptr, rust_vec_len, data_len),
-        116 => wire__crate__api__offline_remove_impl(port, ptr, rust_vec_len, data_len),
-        117 => wire__crate__api__offline_resume_impl(port, ptr, rust_vec_len, data_len),
-        118 => wire__crate__api__offline_set_quota_mb_impl(port, ptr, rust_vec_len, data_len),
-        119 => wire__crate__api__offline_storage_impl(port, ptr, rust_vec_len, data_len),
-        120 => {
+        117 => wire__crate__api__network_set_environment_impl(port, ptr, rust_vec_len, data_len),
+        118 => wire__crate__api__network_set_preferences_impl(port, ptr, rust_vec_len, data_len),
+        119 => wire__crate__api__network_status_impl(port, ptr, rust_vec_len, data_len),
+        120 => wire__crate__api__offline_cancel_impl(port, ptr, rust_vec_len, data_len),
+        121 => wire__crate__api__offline_enqueue_impl(port, ptr, rust_vec_len, data_len),
+        122 => wire__crate__api__offline_list_impl(port, ptr, rust_vec_len, data_len),
+        123 => wire__crate__api__offline_pause_impl(port, ptr, rust_vec_len, data_len),
+        124 => wire__crate__api__offline_remove_impl(port, ptr, rust_vec_len, data_len),
+        125 => wire__crate__api__offline_resume_impl(port, ptr, rust_vec_len, data_len),
+        126 => wire__crate__api__offline_set_quota_mb_impl(port, ptr, rust_vec_len, data_len),
+        127 => wire__crate__api__offline_storage_impl(port, ptr, rust_vec_len, data_len),
+        128 => {
             wire__crate__api__plan_next_unwatched_episodes_impl(port, ptr, rust_vec_len, data_len)
         }
-        121 => wire__crate__api__plex_create_pin_impl(port, ptr, rust_vec_len, data_len),
-        122 => wire__crate__api__plex_discover_resources_impl(port, ptr, rust_vec_len, data_len),
-        123 => wire__crate__api__plex_poll_pin_impl(port, ptr, rust_vec_len, data_len),
-        124 => {
+        129 => wire__crate__api__plex_create_pin_impl(port, ptr, rust_vec_len, data_len),
+        130 => wire__crate__api__plex_discover_resources_impl(port, ptr, rust_vec_len, data_len),
+        131 => wire__crate__api__plex_poll_pin_impl(port, ptr, rust_vec_len, data_len),
+        132 => {
             wire__crate__api__plugin_export_rule_share_code_impl(port, ptr, rust_vec_len, data_len)
         }
-        125 => wire__crate__api__plugin_import_rule_impl(port, ptr, rust_vec_len, data_len),
-        126 => wire__crate__api__plugin_install_dir_impl(port, ptr, rust_vec_len, data_len),
-        127 => wire__crate__api__plugin_invoke_impl(port, ptr, rust_vec_len, data_len),
-        128 => wire__crate__api__plugin_list_impl(port, ptr, rust_vec_len, data_len),
-        129 => wire__crate__api__plugin_set_enabled_impl(port, ptr, rust_vec_len, data_len),
-        130 => wire__crate__api__plugin_uninstall_impl(port, ptr, rust_vec_len, data_len),
-        131 => wire__crate__api__remove_from_collection_impl(port, ptr, rust_vec_len, data_len),
-        132 => {
+        133 => wire__crate__api__plugin_import_rule_impl(port, ptr, rust_vec_len, data_len),
+        134 => wire__crate__api__plugin_install_dir_impl(port, ptr, rust_vec_len, data_len),
+        135 => wire__crate__api__plugin_invoke_impl(port, ptr, rust_vec_len, data_len),
+        136 => wire__crate__api__plugin_list_impl(port, ptr, rust_vec_len, data_len),
+        137 => wire__crate__api__plugin_set_enabled_impl(port, ptr, rust_vec_len, data_len),
+        138 => wire__crate__api__plugin_uninstall_impl(port, ptr, rust_vec_len, data_len),
+        139 => wire__crate__api__remove_from_collection_impl(port, ptr, rust_vec_len, data_len),
+        140 => {
             wire__crate__api__resolve_bluray_playlist_local_impl(port, ptr, rust_vec_len, data_len)
         }
-        133 => {
+        141 => {
             wire__crate__api__resolve_bluray_playlist_source_impl(port, ptr, rust_vec_len, data_len)
         }
-        134 => wire__crate__api__resolve_enrich_candidate_impl(port, ptr, rust_vec_len, data_len),
-        135 => wire__crate__api__resolve_kazumi_playback_impl(port, ptr, rust_vec_len, data_len),
-        136 => wire__crate__api__resolve_playback_impl(port, ptr, rust_vec_len, data_len),
-        137 => wire__crate__api__resolve_playback_for_bluray_title_impl(
+        142 => wire__crate__api__resolve_enrich_candidate_impl(port, ptr, rust_vec_len, data_len),
+        143 => wire__crate__api__resolve_kazumi_playback_impl(port, ptr, rust_vec_len, data_len),
+        144 => wire__crate__api__resolve_playback_impl(port, ptr, rust_vec_len, data_len),
+        145 => wire__crate__api__resolve_playback_for_bluray_title_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        138 => {
+        146 => {
             wire__crate__api__resolve_remote_file_playback_impl(port, ptr, rust_vec_len, data_len)
         }
-        139 => wire__crate__api__resolve_strm_local_impl(port, ptr, rust_vec_len, data_len),
-        140 => wire__crate__api__save_manual_intro_segment_impl(port, ptr, rust_vec_len, data_len),
-        141 => wire__crate__api__save_scrobbler_config_impl(port, ptr, rust_vec_len, data_len),
-        142 => wire__crate__api__save_watch_progress_impl(port, ptr, rust_vec_len, data_len),
-        143 => wire__crate__api__scan_source_impl(port, ptr, rust_vec_len, data_len),
-        144 => wire__crate__api__scrobble_item_playback_impl(port, ptr, rust_vec_len, data_len),
-        145 => {
+        147 => wire__crate__api__resolve_strm_local_impl(port, ptr, rust_vec_len, data_len),
+        148 => wire__crate__api__save_manual_intro_segment_impl(port, ptr, rust_vec_len, data_len),
+        149 => wire__crate__api__save_scrobbler_config_impl(port, ptr, rust_vec_len, data_len),
+        150 => wire__crate__api__save_watch_progress_impl(port, ptr, rust_vec_len, data_len),
+        151 => wire__crate__api__scan_source_impl(port, ptr, rust_vec_len, data_len),
+        152 => wire__crate__api__scrobble_item_playback_impl(port, ptr, rust_vec_len, data_len),
+        153 => {
             wire__crate__api__scrobbler_credential_status_impl(port, ptr, rust_vec_len, data_len)
         }
-        146 => wire__crate__api__search_media_impl(port, ptr, rust_vec_len, data_len),
-        147 => wire__crate__api__search_online_subtitles_impl(port, ptr, rust_vec_len, data_len),
-        148 => wire__crate__api__select_best_version_impl(port, ptr, rust_vec_len, data_len),
-        149 => wire__crate__api__server_login_impl(port, ptr, rust_vec_len, data_len),
-        150 => wire__crate__api__set_ai_translator_api_key_impl(port, ptr, rust_vec_len, data_len),
-        151 => {
+        154 => wire__crate__api__search_media_impl(port, ptr, rust_vec_len, data_len),
+        155 => wire__crate__api__search_online_subtitles_impl(port, ptr, rust_vec_len, data_len),
+        156 => wire__crate__api__select_best_version_impl(port, ptr, rust_vec_len, data_len),
+        157 => wire__crate__api__server_login_impl(port, ptr, rust_vec_len, data_len),
+        158 => wire__crate__api__set_ai_translator_api_key_impl(port, ptr, rust_vec_len, data_len),
+        159 => {
             wire__crate__api__set_bangumi_scrobbler_token_impl(port, ptr, rust_vec_len, data_len)
         }
-        152 => wire__crate__api__set_bangumi_token_impl(port, ptr, rust_vec_len, data_len),
-        153 => wire__crate__api__set_credential_impl(port, ptr, rust_vec_len, data_len),
-        154 => wire__crate__api__set_dandanplay_credentials_impl(port, ptr, rust_vec_len, data_len),
-        155 => wire__crate__api__set_favorite_impl(port, ptr, rust_vec_len, data_len),
-        156 => wire__crate__api__set_item_watched_impl(port, ptr, rust_vec_len, data_len),
-        157 => wire__crate__api__set_opensubtitles_api_key_impl(port, ptr, rust_vec_len, data_len),
-        158 => wire__crate__api__set_season_watched_impl(port, ptr, rust_vec_len, data_len),
-        159 => wire__crate__api__set_setting_impl(port, ptr, rust_vec_len, data_len),
-        160 => wire__crate__api__set_simkl_credentials_impl(port, ptr, rust_vec_len, data_len),
-        161 => wire__crate__api__set_source_scan_mode_impl(port, ptr, rust_vec_len, data_len),
-        162 => wire__crate__api__set_tmdb_api_key_impl(port, ptr, rust_vec_len, data_len),
-        163 => wire__crate__api__set_trakt_credentials_impl(port, ptr, rust_vec_len, data_len),
-        164 => wire__crate__api__sync_now_impl(port, ptr, rust_vec_len, data_len),
-        165 => wire__crate__api__sync_server_intro_segments_impl(port, ptr, rust_vec_len, data_len),
-        166 => wire__crate__api__test_source_impl(port, ptr, rust_vec_len, data_len),
-        167 => wire__crate__api__trakt_poll_device_token_impl(port, ptr, rust_vec_len, data_len),
-        168 => wire__crate__api__trakt_request_device_code_impl(port, ptr, rust_vec_len, data_len),
-        169 => wire__crate__api__trakt_sync_watched_history_impl(port, ptr, rust_vec_len, data_len),
-        170 => {
+        160 => wire__crate__api__set_bangumi_token_impl(port, ptr, rust_vec_len, data_len),
+        161 => wire__crate__api__set_credential_impl(port, ptr, rust_vec_len, data_len),
+        162 => wire__crate__api__set_dandanplay_credentials_impl(port, ptr, rust_vec_len, data_len),
+        163 => wire__crate__api__set_favorite_impl(port, ptr, rust_vec_len, data_len),
+        164 => wire__crate__api__set_item_watched_impl(port, ptr, rust_vec_len, data_len),
+        165 => wire__crate__api__set_opensubtitles_api_key_impl(port, ptr, rust_vec_len, data_len),
+        166 => wire__crate__api__set_season_watched_impl(port, ptr, rust_vec_len, data_len),
+        167 => wire__crate__api__set_setting_impl(port, ptr, rust_vec_len, data_len),
+        168 => wire__crate__api__set_simkl_credentials_impl(port, ptr, rust_vec_len, data_len),
+        169 => wire__crate__api__set_source_scan_mode_impl(port, ptr, rust_vec_len, data_len),
+        170 => wire__crate__api__set_tmdb_api_key_impl(port, ptr, rust_vec_len, data_len),
+        171 => wire__crate__api__set_trakt_credentials_impl(port, ptr, rust_vec_len, data_len),
+        172 => wire__crate__api__sync_now_impl(port, ptr, rust_vec_len, data_len),
+        173 => wire__crate__api__sync_server_intro_segments_impl(port, ptr, rust_vec_len, data_len),
+        174 => wire__crate__api__test_source_impl(port, ptr, rust_vec_len, data_len),
+        175 => wire__crate__api__trakt_poll_device_token_impl(port, ptr, rust_vec_len, data_len),
+        176 => wire__crate__api__trakt_request_device_code_impl(port, ptr, rust_vec_len, data_len),
+        177 => wire__crate__api__trakt_sync_watched_history_impl(port, ptr, rust_vec_len, data_len),
+        178 => {
             wire__crate__api__translate_subtitle_bilingual_impl(port, ptr, rust_vec_len, data_len)
         }
-        171 => wire__crate__api__update_collection_impl(port, ptr, rust_vec_len, data_len),
-        172 => wire__crate__api__update_source_impl(port, ptr, rust_vec_len, data_len),
-        173 => wire__crate__api__viewing_stats_impl(port, ptr, rust_vec_len, data_len),
-        174 => wire__crate__api__write_nfo_for_item_impl(port, ptr, rust_vec_len, data_len),
+        179 => wire__crate__api__update_collection_impl(port, ptr, rust_vec_len, data_len),
+        180 => wire__crate__api__update_source_impl(port, ptr, rust_vec_len, data_len),
+        181 => wire__crate__api__viewing_stats_impl(port, ptr, rust_vec_len, data_len),
+        182 => wire__crate__api__write_nfo_for_item_impl(port, ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }
@@ -9424,6 +10096,252 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::DanmakuFetchResultDto>
     for crate::api::DanmakuFetchResultDto
 {
     fn into_into_dart(self) -> crate::api::DanmakuFetchResultDto {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::DirectBrowsePageDto {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.items.into_into_dart().into_dart(),
+            self.total_count.into_into_dart().into_dart(),
+            self.offset.into_into_dart().into_dart(),
+            self.limit.into_into_dart().into_dart(),
+            self.has_more.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::DirectBrowsePageDto
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::DirectBrowsePageDto>
+    for crate::api::DirectBrowsePageDto
+{
+    fn into_into_dart(self) -> crate::api::DirectBrowsePageDto {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::DirectChapterDto {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.title.into_into_dart().into_dart(),
+            self.start_ms.into_into_dart().into_dart(),
+            self.end_ms.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::api::DirectChapterDto {}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::DirectChapterDto>
+    for crate::api::DirectChapterDto
+{
+    fn into_into_dart(self) -> crate::api::DirectChapterDto {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::DirectHomeSectionsDto {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.continue_watching.into_into_dart().into_dart(),
+            self.next_up.into_into_dart().into_dart(),
+            self.recently_added.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::DirectHomeSectionsDto
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::DirectHomeSectionsDto>
+    for crate::api::DirectHomeSectionsDto
+{
+    fn into_into_dart(self) -> crate::api::DirectHomeSectionsDto {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::DirectIntroSegmentDto {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.kind.into_into_dart().into_dart(),
+            self.start_ms.into_into_dart().into_dart(),
+            self.end_ms.into_into_dart().into_dart(),
+            self.source.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::DirectIntroSegmentDto
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::DirectIntroSegmentDto>
+    for crate::api::DirectIntroSegmentDto
+{
+    fn into_into_dart(self) -> crate::api::DirectIntroSegmentDto {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::DirectItemDetailDto {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.source_id.into_into_dart().into_dart(),
+            self.remote_id.into_into_dart().into_dart(),
+            self.kind.into_into_dart().into_dart(),
+            self.title.into_into_dart().into_dart(),
+            self.original_title.into_into_dart().into_dart(),
+            self.year.into_into_dart().into_dart(),
+            self.overview.into_into_dart().into_dart(),
+            self.rating.into_into_dart().into_dart(),
+            self.genres.into_into_dart().into_dart(),
+            self.runtime_ms.into_into_dart().into_dart(),
+            self.position_ms.into_into_dart().into_dart(),
+            self.is_watched.into_into_dart().into_dart(),
+            self.is_favorite.into_into_dart().into_dart(),
+            self.series_id.into_into_dart().into_dart(),
+            self.series_name.into_into_dart().into_dart(),
+            self.season_no.into_into_dart().into_dart(),
+            self.episode_no.into_into_dart().into_dart(),
+            self.container.into_into_dart().into_dart(),
+            self.file_size.into_into_dart().into_dart(),
+            self.resolution_badge.into_into_dart().into_dart(),
+            self.hdr_badge.into_into_dart().into_dart(),
+            self.video_codec.into_into_dart().into_dart(),
+            self.poster_url.into_into_dart().into_dart(),
+            self.backdrop_url.into_into_dart().into_dart(),
+            self.clearlogo_url.into_into_dart().into_dart(),
+            self.streams.into_into_dart().into_dart(),
+            self.cast_and_crew.into_into_dart().into_dart(),
+            self.seasons.into_into_dart().into_dart(),
+            self.chapters.into_into_dart().into_dart(),
+            self.segments.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::DirectItemDetailDto
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::DirectItemDetailDto>
+    for crate::api::DirectItemDetailDto
+{
+    fn into_into_dart(self) -> crate::api::DirectItemDetailDto {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::DirectLibraryViewDto {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.source_id.into_into_dart().into_dart(),
+            self.library_id.into_into_dart().into_dart(),
+            self.name.into_into_dart().into_dart(),
+            self.collection_type.into_into_dart().into_dart(),
+            self.item_count.into_into_dart().into_dart(),
+            self.image_url.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::DirectLibraryViewDto
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::DirectLibraryViewDto>
+    for crate::api::DirectLibraryViewDto
+{
+    fn into_into_dart(self) -> crate::api::DirectLibraryViewDto {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::DirectMediaItemDto {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.source_id.into_into_dart().into_dart(),
+            self.remote_id.into_into_dart().into_dart(),
+            self.kind.into_into_dart().into_dart(),
+            self.title.into_into_dart().into_dart(),
+            self.original_title.into_into_dart().into_dart(),
+            self.subtitle.into_into_dart().into_dart(),
+            self.year.into_into_dart().into_dart(),
+            self.overview.into_into_dart().into_dart(),
+            self.rating.into_into_dart().into_dart(),
+            self.runtime_ms.into_into_dart().into_dart(),
+            self.position_ms.into_into_dart().into_dart(),
+            self.is_watched.into_into_dart().into_dart(),
+            self.is_favorite.into_into_dart().into_dart(),
+            self.series_id.into_into_dart().into_dart(),
+            self.series_name.into_into_dart().into_dart(),
+            self.season_no.into_into_dart().into_dart(),
+            self.episode_no.into_into_dart().into_dart(),
+            self.child_count.into_into_dart().into_dart(),
+            self.resolution_badge.into_into_dart().into_dart(),
+            self.hdr_badge.into_into_dart().into_dart(),
+            self.video_codec.into_into_dart().into_dart(),
+            self.poster_url.into_into_dart().into_dart(),
+            self.backdrop_url.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::DirectMediaItemDto
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::DirectMediaItemDto>
+    for crate::api::DirectMediaItemDto
+{
+    fn into_into_dart(self) -> crate::api::DirectMediaItemDto {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::DirectPersonDto {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.name.into_into_dart().into_dart(),
+            self.role.into_into_dart().into_dart(),
+            self.kind.into_into_dart().into_dart(),
+            self.image_url.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::api::DirectPersonDto {}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::DirectPersonDto>
+    for crate::api::DirectPersonDto
+{
+    fn into_into_dart(self) -> crate::api::DirectPersonDto {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::DirectSeasonDto {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.remote_id.into_into_dart().into_dart(),
+            self.title.into_into_dart().into_dart(),
+            self.season_no.into_into_dart().into_dart(),
+            self.episode_count.into_into_dart().into_dart(),
+            self.poster_url.into_into_dart().into_dart(),
+            self.episodes.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::api::DirectSeasonDto {}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::DirectSeasonDto>
+    for crate::api::DirectSeasonDto
+{
+    fn into_into_dart(self) -> crate::api::DirectSeasonDto {
         self
     }
 }
@@ -10561,6 +11479,42 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::PersonDetailDto>
     }
 }
 // Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::PlaybackSessionDto {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.source_id.into_into_dart().into_dart(),
+            self.remote_id.into_into_dart().into_dart(),
+            self.item_uid.into_into_dart().into_dart(),
+            self.title.into_into_dart().into_dart(),
+            self.subtitle.into_into_dart().into_dart(),
+            self.uri.into_into_dart().into_dart(),
+            self.via_proxy.into_into_dart().into_dart(),
+            self.container.into_into_dart().into_dart(),
+            self.size_bytes.into_into_dart().into_dart(),
+            self.resume_position_ms.into_into_dart().into_dart(),
+            self.duration_ms.into_into_dart().into_dart(),
+            self.delivery_mode.into_into_dart().into_dart(),
+            self.play_session_id.into_into_dart().into_dart(),
+            self.media_source_id.into_into_dart().into_dart(),
+            self.external_subtitles.into_into_dart().into_dart(),
+            self.chapters.into_into_dart().into_dart(),
+            self.segments.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::PlaybackSessionDto
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::PlaybackSessionDto>
+    for crate::api::PlaybackSessionDto
+{
+    fn into_into_dart(self) -> crate::api::PlaybackSessionDto {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
 impl flutter_rust_bridge::IntoDart for crate::api::PlaybackTargetDto {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         [
@@ -11327,6 +12281,144 @@ impl SseEncode for crate::api::DanmakuFetchResultDto {
     }
 }
 
+impl SseEncode for crate::api::DirectBrowsePageDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <Vec<crate::api::DirectMediaItemDto>>::sse_encode(self.items, serializer);
+        <u32>::sse_encode(self.total_count, serializer);
+        <u32>::sse_encode(self.offset, serializer);
+        <u32>::sse_encode(self.limit, serializer);
+        <bool>::sse_encode(self.has_more, serializer);
+    }
+}
+
+impl SseEncode for crate::api::DirectChapterDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <String>::sse_encode(self.title, serializer);
+        <u64>::sse_encode(self.start_ms, serializer);
+        <Option<u64>>::sse_encode(self.end_ms, serializer);
+    }
+}
+
+impl SseEncode for crate::api::DirectHomeSectionsDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <Vec<crate::api::DirectMediaItemDto>>::sse_encode(self.continue_watching, serializer);
+        <Vec<crate::api::DirectMediaItemDto>>::sse_encode(self.next_up, serializer);
+        <Vec<crate::api::DirectMediaItemDto>>::sse_encode(self.recently_added, serializer);
+    }
+}
+
+impl SseEncode for crate::api::DirectIntroSegmentDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <String>::sse_encode(self.kind, serializer);
+        <u64>::sse_encode(self.start_ms, serializer);
+        <u64>::sse_encode(self.end_ms, serializer);
+        <String>::sse_encode(self.source, serializer);
+    }
+}
+
+impl SseEncode for crate::api::DirectItemDetailDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i64>::sse_encode(self.source_id, serializer);
+        <String>::sse_encode(self.remote_id, serializer);
+        <String>::sse_encode(self.kind, serializer);
+        <String>::sse_encode(self.title, serializer);
+        <Option<String>>::sse_encode(self.original_title, serializer);
+        <Option<i32>>::sse_encode(self.year, serializer);
+        <Option<String>>::sse_encode(self.overview, serializer);
+        <Option<f32>>::sse_encode(self.rating, serializer);
+        <Vec<String>>::sse_encode(self.genres, serializer);
+        <u64>::sse_encode(self.runtime_ms, serializer);
+        <u64>::sse_encode(self.position_ms, serializer);
+        <bool>::sse_encode(self.is_watched, serializer);
+        <bool>::sse_encode(self.is_favorite, serializer);
+        <Option<String>>::sse_encode(self.series_id, serializer);
+        <Option<String>>::sse_encode(self.series_name, serializer);
+        <Option<u32>>::sse_encode(self.season_no, serializer);
+        <Option<u32>>::sse_encode(self.episode_no, serializer);
+        <String>::sse_encode(self.container, serializer);
+        <u64>::sse_encode(self.file_size, serializer);
+        <Option<String>>::sse_encode(self.resolution_badge, serializer);
+        <Option<String>>::sse_encode(self.hdr_badge, serializer);
+        <Option<String>>::sse_encode(self.video_codec, serializer);
+        <Option<String>>::sse_encode(self.poster_url, serializer);
+        <Option<String>>::sse_encode(self.backdrop_url, serializer);
+        <Option<String>>::sse_encode(self.clearlogo_url, serializer);
+        <Vec<crate::api::MediaStreamDto>>::sse_encode(self.streams, serializer);
+        <Vec<crate::api::DirectPersonDto>>::sse_encode(self.cast_and_crew, serializer);
+        <Vec<crate::api::DirectSeasonDto>>::sse_encode(self.seasons, serializer);
+        <Vec<crate::api::DirectChapterDto>>::sse_encode(self.chapters, serializer);
+        <Vec<crate::api::DirectIntroSegmentDto>>::sse_encode(self.segments, serializer);
+    }
+}
+
+impl SseEncode for crate::api::DirectLibraryViewDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i64>::sse_encode(self.source_id, serializer);
+        <String>::sse_encode(self.library_id, serializer);
+        <String>::sse_encode(self.name, serializer);
+        <String>::sse_encode(self.collection_type, serializer);
+        <Option<u32>>::sse_encode(self.item_count, serializer);
+        <Option<String>>::sse_encode(self.image_url, serializer);
+    }
+}
+
+impl SseEncode for crate::api::DirectMediaItemDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i64>::sse_encode(self.source_id, serializer);
+        <String>::sse_encode(self.remote_id, serializer);
+        <String>::sse_encode(self.kind, serializer);
+        <String>::sse_encode(self.title, serializer);
+        <Option<String>>::sse_encode(self.original_title, serializer);
+        <Option<String>>::sse_encode(self.subtitle, serializer);
+        <Option<i32>>::sse_encode(self.year, serializer);
+        <Option<String>>::sse_encode(self.overview, serializer);
+        <Option<f32>>::sse_encode(self.rating, serializer);
+        <u64>::sse_encode(self.runtime_ms, serializer);
+        <u64>::sse_encode(self.position_ms, serializer);
+        <bool>::sse_encode(self.is_watched, serializer);
+        <bool>::sse_encode(self.is_favorite, serializer);
+        <Option<String>>::sse_encode(self.series_id, serializer);
+        <Option<String>>::sse_encode(self.series_name, serializer);
+        <Option<u32>>::sse_encode(self.season_no, serializer);
+        <Option<u32>>::sse_encode(self.episode_no, serializer);
+        <Option<u32>>::sse_encode(self.child_count, serializer);
+        <Option<String>>::sse_encode(self.resolution_badge, serializer);
+        <Option<String>>::sse_encode(self.hdr_badge, serializer);
+        <Option<String>>::sse_encode(self.video_codec, serializer);
+        <Option<String>>::sse_encode(self.poster_url, serializer);
+        <Option<String>>::sse_encode(self.backdrop_url, serializer);
+    }
+}
+
+impl SseEncode for crate::api::DirectPersonDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <String>::sse_encode(self.name, serializer);
+        <Option<String>>::sse_encode(self.role, serializer);
+        <String>::sse_encode(self.kind, serializer);
+        <Option<String>>::sse_encode(self.image_url, serializer);
+    }
+}
+
+impl SseEncode for crate::api::DirectSeasonDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <String>::sse_encode(self.remote_id, serializer);
+        <String>::sse_encode(self.title, serializer);
+        <u32>::sse_encode(self.season_no, serializer);
+        <Option<u32>>::sse_encode(self.episode_count, serializer);
+        <Option<String>>::sse_encode(self.poster_url, serializer);
+        <Vec<crate::api::DirectMediaItemDto>>::sse_encode(self.episodes, serializer);
+    }
+}
+
 impl SseEncode for crate::api::DiscoveredServiceDto {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -11837,6 +12929,66 @@ impl SseEncode for Vec<crate::api::DanmakuCommentDto> {
         <i32>::sse_encode(self.len() as _, serializer);
         for item in self {
             <crate::api::DanmakuCommentDto>::sse_encode(item, serializer);
+        }
+    }
+}
+
+impl SseEncode for Vec<crate::api::DirectChapterDto> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(self.len() as _, serializer);
+        for item in self {
+            <crate::api::DirectChapterDto>::sse_encode(item, serializer);
+        }
+    }
+}
+
+impl SseEncode for Vec<crate::api::DirectIntroSegmentDto> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(self.len() as _, serializer);
+        for item in self {
+            <crate::api::DirectIntroSegmentDto>::sse_encode(item, serializer);
+        }
+    }
+}
+
+impl SseEncode for Vec<crate::api::DirectLibraryViewDto> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(self.len() as _, serializer);
+        for item in self {
+            <crate::api::DirectLibraryViewDto>::sse_encode(item, serializer);
+        }
+    }
+}
+
+impl SseEncode for Vec<crate::api::DirectMediaItemDto> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(self.len() as _, serializer);
+        for item in self {
+            <crate::api::DirectMediaItemDto>::sse_encode(item, serializer);
+        }
+    }
+}
+
+impl SseEncode for Vec<crate::api::DirectPersonDto> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(self.len() as _, serializer);
+        for item in self {
+            <crate::api::DirectPersonDto>::sse_encode(item, serializer);
+        }
+    }
+}
+
+impl SseEncode for Vec<crate::api::DirectSeasonDto> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(self.len() as _, serializer);
+        for item in self {
+            <crate::api::DirectSeasonDto>::sse_encode(item, serializer);
         }
     }
 }
@@ -12601,6 +13753,29 @@ impl SseEncode for crate::api::PersonDetailDto {
         <Option<String>>::sse_encode(self.profile_image_path, serializer);
         <Vec<String>>::sse_encode(self.roles, serializer);
         <Vec<crate::api::PersonCreditItemDto>>::sse_encode(self.credits, serializer);
+    }
+}
+
+impl SseEncode for crate::api::PlaybackSessionDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i64>::sse_encode(self.source_id, serializer);
+        <String>::sse_encode(self.remote_id, serializer);
+        <String>::sse_encode(self.item_uid, serializer);
+        <String>::sse_encode(self.title, serializer);
+        <Option<String>>::sse_encode(self.subtitle, serializer);
+        <String>::sse_encode(self.uri, serializer);
+        <bool>::sse_encode(self.via_proxy, serializer);
+        <String>::sse_encode(self.container, serializer);
+        <u64>::sse_encode(self.size_bytes, serializer);
+        <u64>::sse_encode(self.resume_position_ms, serializer);
+        <u64>::sse_encode(self.duration_ms, serializer);
+        <String>::sse_encode(self.delivery_mode, serializer);
+        <Option<String>>::sse_encode(self.play_session_id, serializer);
+        <Option<String>>::sse_encode(self.media_source_id, serializer);
+        <Vec<crate::api::ExternalSubtitleDto>>::sse_encode(self.external_subtitles, serializer);
+        <Vec<crate::api::DirectChapterDto>>::sse_encode(self.chapters, serializer);
+        <Vec<crate::api::DirectIntroSegmentDto>>::sse_encode(self.segments, serializer);
     }
 }
 

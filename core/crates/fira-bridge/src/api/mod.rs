@@ -1280,19 +1280,19 @@ pub fn list_sources() -> std::result::Result<Vec<SourceDto>, String> {
         .collect())
 }
 
-/// 设置指定媒体源的扫描模式（`all` / `selected` / `on_demand`）。
+/// 设置指定媒体源的扫描模式（`all` / `selected` / `on_demand` / `direct`）。
 #[frb]
 pub fn set_source_scan_mode(source_id: i64, scan_mode: String) -> std::result::Result<(), String> {
     let st = state().map_err(|e| e.to_string())?;
     let parsed = SourceScanMode::parse(&scan_mode).ok_or_else(|| {
-        format!("unsupported scan_mode '{scan_mode}' (expected all|selected|on_demand)")
+        format!("unsupported scan_mode '{scan_mode}' (expected all|selected|on_demand|direct)")
     })?;
     st.runtime
         .block_on(st.core.set_source_scan_mode(SourceId(source_id), parsed))
         .map_err(|e| e.to_string())
 }
 
-/// 读取指定媒体源的扫描模式（`all` / `selected` / `on_demand`）。
+/// 读取指定媒体源的扫描模式（`all` / `selected` / `on_demand` / `direct`）。
 #[frb]
 pub fn get_source_scan_mode(source_id: i64) -> std::result::Result<String, String> {
     let st = state().map_err(|e| e.to_string())?;
@@ -4973,6 +4973,491 @@ fn to_scrobbler_config_dto(c: fira_core::ScrobblerConfig) -> ScrobblerConfigDto 
     }
 }
 
+// ---------------------------------------------------------------------------
+// v0.3.0: 媒体服务器零索引直连模式（Direct Mode：Jellyfin / Emby / Plex）
+// ---------------------------------------------------------------------------
+
+/// Direct Mode 媒体库 / 分区视图 DTO。
+#[derive(Debug, Clone)]
+pub struct DirectLibraryViewDto {
+    pub source_id: i64,
+    pub library_id: String,
+    pub name: String,
+    pub collection_type: String,
+    pub item_count: Option<u32>,
+    pub image_url: Option<String>,
+}
+
+/// Direct Mode 列表卡片条目摘要 DTO。
+#[derive(Debug, Clone)]
+pub struct DirectMediaItemDto {
+    pub source_id: i64,
+    pub remote_id: String,
+    pub kind: String,
+    pub title: String,
+    pub original_title: Option<String>,
+    pub subtitle: Option<String>,
+    pub year: Option<i32>,
+    pub overview: Option<String>,
+    pub rating: Option<f32>,
+    pub runtime_ms: u64,
+    pub position_ms: u64,
+    pub is_watched: bool,
+    pub is_favorite: bool,
+    pub series_id: Option<String>,
+    pub series_name: Option<String>,
+    pub season_no: Option<u32>,
+    pub episode_no: Option<u32>,
+    pub child_count: Option<u32>,
+    pub resolution_badge: Option<String>,
+    pub hdr_badge: Option<String>,
+    pub video_codec: Option<String>,
+    pub poster_url: Option<String>,
+    pub backdrop_url: Option<String>,
+}
+
+/// Direct Mode 首页三大聚合中心 DTO（Continue Watching / Next Up / Recently Added）。
+#[derive(Debug, Clone)]
+pub struct DirectHomeSectionsDto {
+    pub continue_watching: Vec<DirectMediaItemDto>,
+    pub next_up: Vec<DirectMediaItemDto>,
+    pub recently_added: Vec<DirectMediaItemDto>,
+}
+
+/// Direct Mode 分页浏览 / 搜索结果 DTO。
+#[derive(Debug, Clone)]
+pub struct DirectBrowsePageDto {
+    pub items: Vec<DirectMediaItemDto>,
+    pub total_count: u32,
+    pub offset: u32,
+    pub limit: u32,
+    pub has_more: bool,
+}
+
+/// Direct Mode 演职员 DTO。
+#[derive(Debug, Clone)]
+pub struct DirectPersonDto {
+    pub name: String,
+    pub role: Option<String>,
+    pub kind: String,
+    pub image_url: Option<String>,
+}
+
+/// Direct Mode 章节标记 DTO。
+#[derive(Debug, Clone)]
+pub struct DirectChapterDto {
+    pub title: String,
+    pub start_ms: u64,
+    pub end_ms: Option<u64>,
+}
+
+/// Direct Mode 片头 / 片尾跳过区间 DTO。
+#[derive(Debug, Clone)]
+pub struct DirectIntroSegmentDto {
+    pub kind: String,
+    pub start_ms: u64,
+    pub end_ms: u64,
+    pub source: String,
+}
+
+/// Direct Mode 剧集季度与分集列表 DTO。
+#[derive(Debug, Clone)]
+pub struct DirectSeasonDto {
+    pub remote_id: String,
+    pub title: String,
+    pub season_no: u32,
+    pub episode_count: Option<u32>,
+    pub poster_url: Option<String>,
+    pub episodes: Vec<DirectMediaItemDto>,
+}
+
+/// Direct Mode 条目完整详情 DTO。
+#[derive(Debug, Clone)]
+pub struct DirectItemDetailDto {
+    pub source_id: i64,
+    pub remote_id: String,
+    pub kind: String,
+    pub title: String,
+    pub original_title: Option<String>,
+    pub year: Option<i32>,
+    pub overview: Option<String>,
+    pub rating: Option<f32>,
+    pub genres: Vec<String>,
+    pub runtime_ms: u64,
+    pub position_ms: u64,
+    pub is_watched: bool,
+    pub is_favorite: bool,
+    pub series_id: Option<String>,
+    pub series_name: Option<String>,
+    pub season_no: Option<u32>,
+    pub episode_no: Option<u32>,
+    pub container: String,
+    pub file_size: u64,
+    pub resolution_badge: Option<String>,
+    pub hdr_badge: Option<String>,
+    pub video_codec: Option<String>,
+    pub poster_url: Option<String>,
+    pub backdrop_url: Option<String>,
+    pub clearlogo_url: Option<String>,
+    pub streams: Vec<MediaStreamDto>,
+    pub cast_and_crew: Vec<DirectPersonDto>,
+    pub seasons: Vec<DirectSeasonDto>,
+    pub chapters: Vec<DirectChapterDto>,
+    pub segments: Vec<DirectIntroSegmentDto>,
+}
+
+/// Direct Mode 零入库即时播放会话 DTO（经本机回环 Range/HLS 代理，不含原始凭据）。
+#[derive(Debug, Clone)]
+pub struct PlaybackSessionDto {
+    pub source_id: i64,
+    pub remote_id: String,
+    pub item_uid: String,
+    pub title: String,
+    pub subtitle: Option<String>,
+    pub uri: String,
+    pub via_proxy: bool,
+    pub container: String,
+    pub size_bytes: u64,
+    pub resume_position_ms: u64,
+    pub duration_ms: u64,
+    pub delivery_mode: String,
+    pub play_session_id: Option<String>,
+    pub media_source_id: Option<String>,
+    pub external_subtitles: Vec<ExternalSubtitleDto>,
+    pub chapters: Vec<DirectChapterDto>,
+    pub segments: Vec<DirectIntroSegmentDto>,
+}
+
+fn to_direct_media_item_dto(it: fira_core::DirectMediaItem) -> DirectMediaItemDto {
+    DirectMediaItemDto {
+        source_id: it.source_id.0,
+        remote_id: it.remote_id,
+        kind: it.kind,
+        title: it.title,
+        original_title: it.original_title,
+        subtitle: it.subtitle,
+        year: it.year,
+        overview: it.overview,
+        rating: it.rating,
+        runtime_ms: it.runtime_ms,
+        position_ms: it.position_ms,
+        is_watched: it.is_watched,
+        is_favorite: it.is_favorite,
+        series_id: it.series_id,
+        series_name: it.series_name,
+        season_no: it.season_no,
+        episode_no: it.episode_no,
+        child_count: it.child_count,
+        resolution_badge: it.resolution_badge,
+        hdr_badge: it.hdr_badge,
+        video_codec: it.video_codec,
+        poster_url: it.poster_url,
+        backdrop_url: it.backdrop_url,
+    }
+}
+
+fn to_direct_chapter_dto(c: fira_core::DirectChapter) -> DirectChapterDto {
+    DirectChapterDto {
+        title: c.title,
+        start_ms: c.start_ms,
+        end_ms: c.end_ms,
+    }
+}
+
+fn to_direct_segment_dto(s: fira_core::DirectIntroSegment) -> DirectIntroSegmentDto {
+    DirectIntroSegmentDto {
+        kind: s.kind,
+        start_ms: s.start_ms,
+        end_ms: s.end_ms,
+        source: s.source,
+    }
+}
+
+/// 列出 Jellyfin / Emby / Plex 媒体服务器上的实时媒体库 / 分区视图。
+#[frb]
+pub fn direct_list_libraries(
+    source_id: i64,
+) -> std::result::Result<Vec<DirectLibraryViewDto>, String> {
+    let st = state().map_err(|e| e.to_string())?;
+    let libs = st
+        .runtime
+        .block_on(st.core.direct_list_libraries(SourceId(source_id)))
+        .map_err(|e| e.to_string())?;
+    Ok(libs
+        .into_iter()
+        .map(|v| DirectLibraryViewDto {
+            source_id: v.source_id.0,
+            library_id: v.library_id,
+            name: v.name,
+            collection_type: v.collection_type,
+            item_count: v.item_count,
+            image_url: v.image_url,
+        })
+        .collect())
+}
+
+/// 获取媒体服务器首页实时聚合中心（Continue Watching / Next Up / Recently Added）。
+#[frb]
+pub fn direct_get_home_sections(
+    source_id: i64,
+    limit: Option<u32>,
+) -> std::result::Result<DirectHomeSectionsDto, String> {
+    let st = state().map_err(|e| e.to_string())?;
+    let home = st
+        .runtime
+        .block_on(st.core.direct_get_home_sections(SourceId(source_id), limit))
+        .map_err(|e| e.to_string())?;
+    Ok(DirectHomeSectionsDto {
+        continue_watching: home
+            .continue_watching
+            .into_iter()
+            .map(to_direct_media_item_dto)
+            .collect(),
+        next_up: home
+            .next_up
+            .into_iter()
+            .map(to_direct_media_item_dto)
+            .collect(),
+        recently_added: home
+            .recently_added
+            .into_iter()
+            .map(to_direct_media_item_dto)
+            .collect(),
+    })
+}
+
+/// 实时分页浏览媒体库 / 合集 / 播放列表 / 季，或执行服务端搜索、排序与筛选。
+#[frb]
+#[allow(clippy::too_many_arguments)]
+pub fn direct_browse_items(
+    source_id: i64,
+    library_id: Option<String>,
+    parent_id: Option<String>,
+    search_term: Option<String>,
+    sort_by: Option<String>,
+    filter: Option<String>,
+    limit: Option<u32>,
+    offset: Option<u32>,
+) -> std::result::Result<DirectBrowsePageDto, String> {
+    let st = state().map_err(|e| e.to_string())?;
+    let query = fira_core::DirectBrowseQuery {
+        library_id,
+        parent_id,
+        search_term,
+        sort_by,
+        filter,
+        limit,
+        offset,
+    };
+    let page = st
+        .runtime
+        .block_on(st.core.direct_browse_items(SourceId(source_id), query))
+        .map_err(|e| e.to_string())?;
+    Ok(DirectBrowsePageDto {
+        items: page
+            .items
+            .into_iter()
+            .map(to_direct_media_item_dto)
+            .collect(),
+        total_count: page.total_count,
+        offset: page.offset,
+        limit: page.limit,
+        has_more: page.has_more,
+    })
+}
+
+/// 实时获取远端条目的完整元数据、演职员、季/集、媒体流、章节与跳过区间。
+#[frb]
+pub fn direct_get_item_detail(
+    source_id: i64,
+    remote_id: String,
+) -> std::result::Result<DirectItemDetailDto, String> {
+    let st = state().map_err(|e| e.to_string())?;
+    let d = st
+        .runtime
+        .block_on(
+            st.core
+                .direct_get_item_detail(SourceId(source_id), &remote_id),
+        )
+        .map_err(|e| e.to_string())?;
+    Ok(DirectItemDetailDto {
+        source_id: d.source_id.0,
+        remote_id: d.remote_id,
+        kind: d.kind,
+        title: d.title,
+        original_title: d.original_title,
+        year: d.year,
+        overview: d.overview,
+        rating: d.rating,
+        genres: d.genres,
+        runtime_ms: d.runtime_ms,
+        position_ms: d.position_ms,
+        is_watched: d.is_watched,
+        is_favorite: d.is_favorite,
+        series_id: d.series_id,
+        series_name: d.series_name,
+        season_no: d.season_no,
+        episode_no: d.episode_no,
+        container: d.container,
+        file_size: d.file_size,
+        resolution_badge: d.resolution_badge,
+        hdr_badge: d.hdr_badge,
+        video_codec: d.video_codec,
+        poster_url: d.poster_url,
+        backdrop_url: d.backdrop_url,
+        clearlogo_url: d.clearlogo_url,
+        streams: d
+            .streams
+            .into_iter()
+            .map(|s| MediaStreamDto {
+                index: s.index,
+                kind: match s.kind {
+                    StreamKind::Video => "video",
+                    StreamKind::Audio => "audio",
+                    StreamKind::Subtitle => "subtitle",
+                }
+                .to_string(),
+                codec: s.codec,
+                language: s.language,
+                title: s.title,
+                width: s.width,
+                height: s.height,
+                channels: s.channels,
+                is_default: s.is_default,
+                is_forced: s.is_forced,
+                is_external: s.is_external,
+            })
+            .collect(),
+        cast_and_crew: d
+            .cast_and_crew
+            .into_iter()
+            .map(|p| DirectPersonDto {
+                name: p.name,
+                role: p.role,
+                kind: p.kind,
+                image_url: p.image_url,
+            })
+            .collect(),
+        seasons: d
+            .seasons
+            .into_iter()
+            .map(|s| DirectSeasonDto {
+                remote_id: s.remote_id,
+                title: s.title,
+                season_no: s.season_no,
+                episode_count: s.episode_count,
+                poster_url: s.poster_url,
+                episodes: s
+                    .episodes
+                    .into_iter()
+                    .map(to_direct_media_item_dto)
+                    .collect(),
+            })
+            .collect(),
+        chapters: d.chapters.into_iter().map(to_direct_chapter_dto).collect(),
+        segments: d.segments.into_iter().map(to_direct_segment_dto).collect(),
+    })
+}
+
+/// 零入库即时解析远端条目的本机回环播放会话（Range 直连或 Jellyfin HLS 协商）。
+#[frb]
+pub fn direct_resolve_playback(
+    source_id: i64,
+    remote_id: String,
+) -> std::result::Result<PlaybackSessionDto, String> {
+    let st = state().map_err(|e| e.to_string())?;
+    let s = st
+        .runtime
+        .block_on(
+            st.core
+                .direct_resolve_playback(SourceId(source_id), &remote_id),
+        )
+        .map_err(|e| e.to_string())?;
+    Ok(PlaybackSessionDto {
+        source_id: s.source_id.0,
+        remote_id: s.remote_id,
+        item_uid: s.item_uid,
+        title: s.title,
+        subtitle: s.subtitle,
+        uri: s.uri,
+        via_proxy: s.via_proxy,
+        container: s.container,
+        size_bytes: s.size_bytes,
+        resume_position_ms: s.resume_position_ms,
+        duration_ms: s.duration_ms,
+        delivery_mode: s.delivery_mode,
+        play_session_id: s.play_session_id,
+        media_source_id: s.media_source_id,
+        external_subtitles: s
+            .external_subtitles
+            .into_iter()
+            .map(|sub| ExternalSubtitleDto {
+                title: sub.title,
+                language: sub.language,
+                format: sub.format,
+                uri: sub.uri,
+            })
+            .collect(),
+        chapters: s.chapters.into_iter().map(to_direct_chapter_dto).collect(),
+        segments: s.segments.into_iter().map(to_direct_segment_dto).collect(),
+    })
+}
+
+/// 实时回写 Direct Mode 播放进度（播放中 / 暂停 / 停止）。
+#[frb]
+pub fn direct_report_progress(
+    source_id: i64,
+    remote_id: String,
+    position_ms: i64,
+    duration_ms: i64,
+    is_paused: bool,
+    is_stopped: bool,
+) -> std::result::Result<(), String> {
+    let st = state().map_err(|e| e.to_string())?;
+    st.runtime
+        .block_on(st.core.direct_report_progress(
+            SourceId(source_id),
+            &remote_id,
+            position_ms,
+            duration_ms,
+            is_paused,
+            is_stopped,
+        ))
+        .map_err(|e| e.to_string())
+}
+
+/// 实时切换远端条目的已看 / 未看状态。
+#[frb]
+pub fn direct_set_watched(
+    source_id: i64,
+    remote_id: String,
+    watched: bool,
+) -> std::result::Result<(), String> {
+    let st = state().map_err(|e| e.to_string())?;
+    st.runtime
+        .block_on(
+            st.core
+                .direct_set_watched(SourceId(source_id), &remote_id, watched),
+        )
+        .map_err(|e| e.to_string())
+}
+
+/// 实时切换远端条目的收藏状态。
+#[frb]
+pub fn direct_set_favorite(
+    source_id: i64,
+    remote_id: String,
+    favorite: bool,
+) -> std::result::Result<(), String> {
+    let st = state().map_err(|e| e.to_string())?;
+    st.runtime
+        .block_on(
+            st.core
+                .direct_set_favorite(SourceId(source_id), &remote_id, favorite),
+        )
+        .map_err(|e| e.to_string())
+}
+
 #[cfg(test)]
 #[allow(clippy::expect_used, clippy::unwrap_used)]
 mod extended_bridge_tests {
@@ -5325,6 +5810,76 @@ https://live.example.invalid/news/index.m3u8\n";
         assert!(optical[0].path.ends_with("BDMV/index.bdmv"));
         let bdmv_alias = health_issues("bdmv".into(), 50).expect("health bdmv alias");
         assert_eq!(bdmv_alias.len(), 1);
+
+        // v0.3.0: Zero-Index Direct Mode over FRB API
+        // 1. Local source rejects scan_mode = "direct"
+        assert!(set_source_scan_mode(sid, "direct".into()).is_err());
+
+        // 2. Jellyfin Direct Mode source over lightweight local HTTP mock
+        let mock_listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind mock jf");
+        let mock_addr = mock_listener.local_addr().expect("mock addr");
+        let mock_handle = std::thread::spawn(move || {
+            use std::io::{Read, Write};
+            for _ in 0..8 {
+                let Ok((mut sock, _)) = mock_listener.accept() else {
+                    break;
+                };
+                let mut buf = [0u8; 4096];
+                let n = sock.read(&mut buf).unwrap_or(0);
+                let req = String::from_utf8_lossy(&buf[..n]);
+                let first_line = req.lines().next().unwrap_or("");
+                let (status, body) = if first_line.contains("GET /Users/Me") {
+                    ("200 OK", r#"{"Id":"u1","Name":"demo"}"#)
+                } else if first_line.contains("GET ") && first_line.contains("/Views") {
+                    (
+                        "200 OK",
+                        r#"{"Items":[{"Id":"lib1","Name":"Movies","CollectionType":"movies","ChildCount":12}]}"#,
+                    )
+                } else if first_line.contains("POST ")
+                    && (first_line.contains("/PlayedItems/m1")
+                        || first_line.contains("/FavoriteItems/m1")
+                        || first_line.contains("/Sessions/Playing/Progress"))
+                {
+                    ("204 No Content", "")
+                } else {
+                    ("200 OK", r#"{"Items":[],"TotalRecordCount":0}"#)
+                };
+                let resp = format!(
+                    "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = sock.write_all(resp.as_bytes());
+                if first_line.contains("/FavoriteItems/m1") {
+                    break;
+                }
+            }
+        });
+
+        set_credential("cred-direct-jf".into(), "bridge-secret-tok".into())
+            .expect("set direct cred");
+        let jf_sid = add_source(
+            "jellyfin".into(),
+            "Direct JF".into(),
+            format!("http://{mock_addr}"),
+            String::new(),
+            Some("demo".into()),
+            Some("cred-direct-jf".into()),
+        )
+        .expect("add direct jf source");
+        set_source_scan_mode(jf_sid, "direct".into()).expect("set direct mode");
+        assert_eq!(
+            get_source_scan_mode(jf_sid).expect("get direct mode"),
+            "direct"
+        );
+        let libs = direct_list_libraries(jf_sid).expect("direct_list_libraries");
+        assert_eq!(libs.len(), 1);
+        assert_eq!(libs[0].library_id, "lib1");
+        assert_eq!(libs[0].collection_type, "movies");
+        direct_report_progress(jf_sid, "m1".into(), 10_000, 100_000, false, false)
+            .expect("direct_report_progress");
+        direct_set_watched(jf_sid, "m1".into(), true).expect("direct_set_watched");
+        direct_set_favorite(jf_sid, "m1".into(), true).expect("direct_set_favorite");
+        let _ = mock_handle.join();
 
         let _ = std::fs::remove_dir_all(&base);
     }

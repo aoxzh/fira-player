@@ -435,6 +435,539 @@ mixin FiraLibraryBridgeHooks {
   ) => null;
   Future<void>? onSetSourceScanMode(int sourceId, String scanMode) => null;
   Future<String>? onGetSourceScanMode(int sourceId) => null;
+
+  // v0.3.0: Direct Mode (Jellyfin / Emby / Plex zero-index live browsing & playback)
+  Future<List<FiraDirectLibraryView>>? onDirectListLibraries(int sourceId) =>
+      null;
+  Future<FiraDirectHomeSections>? onDirectGetHomeSections(
+    int sourceId, {
+    int? limit,
+  }) => null;
+  Future<FiraDirectBrowsePage>? onDirectBrowseItems(
+    int sourceId, {
+    String? libraryId,
+    String? parentId,
+    String? searchTerm,
+    String? sortBy,
+    String? filter,
+    int? limit,
+    int? offset,
+  }) => null;
+  Future<FiraDirectItemDetail>? onDirectGetItemDetail(
+    int sourceId,
+    String remoteId,
+  ) => null;
+  Future<FiraDirectPlaybackSession>? onDirectResolvePlayback(
+    int sourceId,
+    String remoteId,
+  ) => null;
+  Future<void>? onDirectReportProgress(
+    int sourceId,
+    String remoteId, {
+    required int positionMs,
+    required int durationMs,
+    required bool isPaused,
+    required bool isStopped,
+  }) => null;
+  Future<void>? onDirectSetWatched(
+    int sourceId,
+    String remoteId, {
+    required bool watched,
+  }) => null;
+  Future<void>? onDirectSetFavorite(
+    int sourceId,
+    String remoteId, {
+    required bool favorite,
+  }) => null;
+}
+
+// -----------------------------------------------------------------------------
+// v0.3.0 Direct Mode DTOs (Jellyfin / Emby / Plex Zero-Index)
+// -----------------------------------------------------------------------------
+
+/// Live server library/section view returned by `directListLibraries`.
+@immutable
+class FiraDirectLibraryView {
+  const FiraDirectLibraryView({
+    required this.sourceId,
+    required this.libraryId,
+    required this.name,
+    required this.collectionType,
+    this.itemCount,
+    this.imageUrl,
+  });
+
+  final int sourceId;
+  final String libraryId;
+  final String name;
+
+  /// Normalized type: `"movies"` | `"tvshows"` | `"boxsets"` | `"playlists"` | `"mixed"`.
+  final String collectionType;
+  final int? itemCount;
+
+  /// Loopback proxy image URL (`http://127.0.0.1:...`), never containing raw tokens.
+  final String? imageUrl;
+
+  factory FiraDirectLibraryView.fromDto(rust_api.DirectLibraryViewDto dto) =>
+      FiraDirectLibraryView(
+        sourceId: dto.sourceId,
+        libraryId: dto.libraryId,
+        name: dto.name,
+        collectionType: dto.collectionType,
+        itemCount: dto.itemCount,
+        imageUrl: dto.imageUrl,
+      );
+}
+
+/// Live media server item card summary for Direct Mode hubs and browse grids.
+@immutable
+class FiraDirectMediaItem {
+  const FiraDirectMediaItem({
+    required this.sourceId,
+    required this.remoteId,
+    required this.kind,
+    required this.title,
+    this.originalTitle,
+    this.subtitle,
+    this.year,
+    this.overview,
+    this.rating,
+    this.runtimeMs = 0,
+    this.positionMs = 0,
+    this.isWatched = false,
+    this.isFavorite = false,
+    this.seriesId,
+    this.seriesName,
+    this.seasonNo,
+    this.episodeNo,
+    this.childCount,
+    this.resolutionBadge,
+    this.hdrBadge,
+    this.videoCodec,
+    this.posterUrl,
+    this.backdropUrl,
+  });
+
+  final int sourceId;
+  final String remoteId;
+
+  /// `"movie"` | `"series"` | `"season"` | `"episode"` | `"boxset"` | `"playlist"` | `"other"`.
+  final String kind;
+  final String title;
+  final String? originalTitle;
+  final String? subtitle;
+  final int? year;
+  final String? overview;
+  final double? rating;
+  final int runtimeMs;
+  final int positionMs;
+  final bool isWatched;
+  final bool isFavorite;
+  final String? seriesId;
+  final String? seriesName;
+  final int? seasonNo;
+  final int? episodeNo;
+  final int? childCount;
+  final String? resolutionBadge;
+  final String? hdrBadge;
+  final String? videoCodec;
+  final String? posterUrl;
+  final String? backdropUrl;
+
+  double get progressFraction =>
+      runtimeMs > 0 ? (positionMs / runtimeMs).clamp(0.0, 1.0) : 0.0;
+
+  factory FiraDirectMediaItem.fromDto(rust_api.DirectMediaItemDto dto) =>
+      FiraDirectMediaItem(
+        sourceId: dto.sourceId,
+        remoteId: dto.remoteId,
+        kind: dto.kind,
+        title: dto.title,
+        originalTitle: dto.originalTitle,
+        subtitle: dto.subtitle,
+        year: dto.year,
+        overview: dto.overview,
+        rating: dto.rating,
+        runtimeMs: dto.runtimeMs.toInt(),
+        positionMs: dto.positionMs.toInt(),
+        isWatched: dto.isWatched,
+        isFavorite: dto.isFavorite,
+        seriesId: dto.seriesId,
+        seriesName: dto.seriesName,
+        seasonNo: dto.seasonNo,
+        episodeNo: dto.episodeNo,
+        childCount: dto.childCount,
+        resolutionBadge: dto.resolutionBadge,
+        hdrBadge: dto.hdrBadge,
+        videoCodec: dto.videoCodec,
+        posterUrl: dto.posterUrl,
+        backdropUrl: dto.backdropUrl,
+      );
+}
+
+/// Live server Home sections (Continue Watching / Next Up / Recently Added).
+@immutable
+class FiraDirectHomeSections {
+  const FiraDirectHomeSections({
+    this.continueWatching = const [],
+    this.nextUp = const [],
+    this.recentlyAdded = const [],
+  });
+
+  final List<FiraDirectMediaItem> continueWatching;
+  final List<FiraDirectMediaItem> nextUp;
+  final List<FiraDirectMediaItem> recentlyAdded;
+
+  factory FiraDirectHomeSections.fromDto(rust_api.DirectHomeSectionsDto dto) =>
+      FiraDirectHomeSections(
+        continueWatching: dto.continueWatching
+            .map(FiraDirectMediaItem.fromDto)
+            .toList(growable: false),
+        nextUp: dto.nextUp
+            .map(FiraDirectMediaItem.fromDto)
+            .toList(growable: false),
+        recentlyAdded: dto.recentlyAdded
+            .map(FiraDirectMediaItem.fromDto)
+            .toList(growable: false),
+      );
+}
+
+/// Paginated browse/search page returned by `directBrowseItems`.
+@immutable
+class FiraDirectBrowsePage {
+  const FiraDirectBrowsePage({
+    this.items = const [],
+    this.totalCount = 0,
+    this.offset = 0,
+    this.limit = 50,
+    this.hasMore = false,
+  });
+
+  final List<FiraDirectMediaItem> items;
+  final int totalCount;
+  final int offset;
+  final int limit;
+  final bool hasMore;
+
+  factory FiraDirectBrowsePage.fromDto(rust_api.DirectBrowsePageDto dto) =>
+      FiraDirectBrowsePage(
+        items: dto.items
+            .map(FiraDirectMediaItem.fromDto)
+            .toList(growable: false),
+        totalCount: dto.totalCount,
+        offset: dto.offset,
+        limit: dto.limit,
+        hasMore: dto.hasMore,
+      );
+}
+
+/// Cast or crew member in a Direct Mode item detail.
+@immutable
+class FiraDirectPerson {
+  const FiraDirectPerson({
+    required this.name,
+    this.role,
+    required this.kind,
+    this.imageUrl,
+  });
+
+  final String name;
+  final String? role;
+
+  /// `"actor"` | `"director"` | `"writer"` | `"producer"` | `"other"`.
+  final String kind;
+  final String? imageUrl;
+
+  factory FiraDirectPerson.fromDto(rust_api.DirectPersonDto dto) =>
+      FiraDirectPerson(
+        name: dto.name,
+        role: dto.role,
+        kind: dto.kind,
+        imageUrl: dto.imageUrl,
+      );
+}
+
+/// Chapter mark in a Direct Mode item detail or playback session.
+@immutable
+class FiraDirectChapter {
+  const FiraDirectChapter({
+    required this.title,
+    required this.startMs,
+    this.endMs,
+  });
+
+  final String title;
+  final int startMs;
+  final int? endMs;
+
+  factory FiraDirectChapter.fromDto(rust_api.DirectChapterDto dto) =>
+      FiraDirectChapter(
+        title: dto.title,
+        startMs: dto.startMs.toInt(),
+        endMs: dto.endMs?.toInt(),
+      );
+}
+
+/// Skip intro/outro segment in a Direct Mode item detail or playback session.
+@immutable
+class FiraDirectIntroSegment {
+  const FiraDirectIntroSegment({
+    required this.kind,
+    required this.startMs,
+    required this.endMs,
+    required this.source,
+  });
+
+  /// `"intro"` | `"outro"` | `"recap"` | `"preview"`.
+  final String kind;
+  final int startMs;
+  final int endMs;
+  final String source;
+
+  factory FiraDirectIntroSegment.fromDto(rust_api.DirectIntroSegmentDto dto) =>
+      FiraDirectIntroSegment(
+        kind: dto.kind,
+        startMs: dto.startMs.toInt(),
+        endMs: dto.endMs.toInt(),
+        source: dto.source,
+      );
+}
+
+/// Series season grouping with live episodes in Direct Mode.
+@immutable
+class FiraDirectSeason {
+  const FiraDirectSeason({
+    required this.remoteId,
+    required this.title,
+    required this.seasonNo,
+    this.episodeCount,
+    this.posterUrl,
+    this.episodes = const [],
+  });
+
+  final String remoteId;
+  final String title;
+  final int seasonNo;
+  final int? episodeCount;
+  final String? posterUrl;
+  final List<FiraDirectMediaItem> episodes;
+
+  factory FiraDirectSeason.fromDto(rust_api.DirectSeasonDto dto) =>
+      FiraDirectSeason(
+        remoteId: dto.remoteId,
+        title: dto.title,
+        seasonNo: dto.seasonNo,
+        episodeCount: dto.episodeCount,
+        posterUrl: dto.posterUrl,
+        episodes: dto.episodes
+            .map(FiraDirectMediaItem.fromDto)
+            .toList(growable: false),
+      );
+}
+
+/// Full live item detail for Direct Mode (movie, series, episode, boxset, playlist).
+@immutable
+class FiraDirectItemDetail {
+  const FiraDirectItemDetail({
+    required this.sourceId,
+    required this.remoteId,
+    required this.kind,
+    required this.title,
+    this.originalTitle,
+    this.year,
+    this.overview,
+    this.rating,
+    this.genres = const [],
+    this.runtimeMs = 0,
+    this.positionMs = 0,
+    this.isWatched = false,
+    this.isFavorite = false,
+    this.seriesId,
+    this.seriesName,
+    this.seasonNo,
+    this.episodeNo,
+    this.container = '',
+    this.fileSize = 0,
+    this.resolutionBadge,
+    this.hdrBadge,
+    this.videoCodec,
+    this.posterUrl,
+    this.backdropUrl,
+    this.clearlogoUrl,
+    this.streams = const [],
+    this.castAndCrew = const [],
+    this.seasons = const [],
+    this.chapters = const [],
+    this.segments = const [],
+  });
+
+  final int sourceId;
+  final String remoteId;
+  final String kind;
+  final String title;
+  final String? originalTitle;
+  final int? year;
+  final String? overview;
+  final double? rating;
+  final List<String> genres;
+  final int runtimeMs;
+  final int positionMs;
+  final bool isWatched;
+  final bool isFavorite;
+  final String? seriesId;
+  final String? seriesName;
+  final int? seasonNo;
+  final int? episodeNo;
+  final String container;
+  final int fileSize;
+  final String? resolutionBadge;
+  final String? hdrBadge;
+  final String? videoCodec;
+  final String? posterUrl;
+  final String? backdropUrl;
+  final String? clearlogoUrl;
+  final List<FiraMediaStream> streams;
+  final List<FiraDirectPerson> castAndCrew;
+  final List<FiraDirectSeason> seasons;
+  final List<FiraDirectChapter> chapters;
+  final List<FiraDirectIntroSegment> segments;
+
+  factory FiraDirectItemDetail.fromDto(rust_api.DirectItemDetailDto dto) =>
+      FiraDirectItemDetail(
+        sourceId: dto.sourceId,
+        remoteId: dto.remoteId,
+        kind: dto.kind,
+        title: dto.title,
+        originalTitle: dto.originalTitle,
+        year: dto.year,
+        overview: dto.overview,
+        rating: dto.rating,
+        genres: List<String>.unmodifiable(dto.genres),
+        runtimeMs: dto.runtimeMs.toInt(),
+        positionMs: dto.positionMs.toInt(),
+        isWatched: dto.isWatched,
+        isFavorite: dto.isFavorite,
+        seriesId: dto.seriesId,
+        seriesName: dto.seriesName,
+        seasonNo: dto.seasonNo,
+        episodeNo: dto.episodeNo,
+        container: dto.container,
+        fileSize: dto.fileSize.toInt(),
+        resolutionBadge: dto.resolutionBadge,
+        hdrBadge: dto.hdrBadge,
+        videoCodec: dto.videoCodec,
+        posterUrl: dto.posterUrl,
+        backdropUrl: dto.backdropUrl,
+        clearlogoUrl: dto.clearlogoUrl,
+        streams: dto.streams
+            .map(FiraMediaStream.fromDto)
+            .toList(growable: false),
+        castAndCrew: dto.castAndCrew
+            .map(FiraDirectPerson.fromDto)
+            .toList(growable: false),
+        seasons: dto.seasons
+            .map(FiraDirectSeason.fromDto)
+            .toList(growable: false),
+        chapters: dto.chapters
+            .map(FiraDirectChapter.fromDto)
+            .toList(growable: false),
+        segments: dto.segments
+            .map(FiraDirectIntroSegment.fromDto)
+            .toList(growable: false),
+      );
+}
+
+/// Resolved Direct Mode playback session (loopback Range/HLS proxy, zero SQLite item).
+@immutable
+class FiraDirectPlaybackSession {
+  const FiraDirectPlaybackSession({
+    required this.sourceId,
+    required this.remoteId,
+    required this.itemUid,
+    required this.title,
+    this.subtitle,
+    required this.uri,
+    this.viaProxy = true,
+    this.container = '',
+    this.sizeBytes = 0,
+    this.resumePositionMs = 0,
+    this.durationMs = 0,
+    this.deliveryMode = 'direct_play',
+    this.playSessionId,
+    this.mediaSourceId,
+    this.externalSubtitles = const [],
+    this.chapters = const [],
+    this.segments = const [],
+  });
+
+  final int sourceId;
+  final String remoteId;
+  final String itemUid;
+  final String title;
+  final String? subtitle;
+  final String uri;
+  final bool viaProxy;
+  final String container;
+  final int sizeBytes;
+  final int resumePositionMs;
+  final int durationMs;
+
+  /// `"direct_play"` | `"hls_transcode"`.
+  final String deliveryMode;
+  final String? playSessionId;
+  final String? mediaSourceId;
+  final List<FiraExternalSubtitle> externalSubtitles;
+  final List<FiraDirectChapter> chapters;
+  final List<FiraDirectIntroSegment> segments;
+
+  /// Converts to [FiraPlaybackTarget] (`itemId = 0`) for direct player launch.
+  FiraPlaybackTarget toPlaybackTarget() => FiraPlaybackTarget(
+    itemId: 0,
+    itemUid: itemUid,
+    title: title,
+    subtitle: subtitle,
+    uri: uri,
+    viaProxy: viaProxy,
+    container: container,
+    sizeBytes: sizeBytes,
+    resumePositionMs: resumePositionMs,
+    durationMs: durationMs,
+    externalSubtitles: externalSubtitles,
+  );
+
+  factory FiraDirectPlaybackSession.fromDto(rust_api.PlaybackSessionDto dto) =>
+      FiraDirectPlaybackSession(
+        sourceId: dto.sourceId,
+        remoteId: dto.remoteId,
+        itemUid: dto.itemUid,
+        title: dto.title,
+        subtitle: dto.subtitle,
+        uri: dto.uri,
+        viaProxy: dto.viaProxy,
+        container: dto.container,
+        sizeBytes: dto.sizeBytes.toInt(),
+        resumePositionMs: dto.resumePositionMs.toInt(),
+        durationMs: dto.durationMs.toInt(),
+        deliveryMode: dto.deliveryMode,
+        playSessionId: dto.playSessionId,
+        mediaSourceId: dto.mediaSourceId,
+        externalSubtitles: dto.externalSubtitles
+            .map(
+              (s) => FiraExternalSubtitle(
+                title: s.title,
+                language: s.language,
+                format: s.format,
+                uri: s.uri,
+              ),
+            )
+            .toList(growable: false),
+        chapters: dto.chapters
+            .map(FiraDirectChapter.fromDto)
+            .toList(growable: false),
+        segments: dto.segments
+            .map(FiraDirectIntroSegment.fromDto)
+            .toList(growable: false),
+      );
 }
 
 String? _normalizeOptionalSecret(String? raw) {
@@ -828,7 +1361,7 @@ extension FiraLibraryBridgeExt on FiraCoreService {
     );
   }
 
-  /// Updates the scan mode (`"all"` | `"selected"` | `"on_demand"`) for a source.
+  /// Updates the scan mode (`"all"` | `"selected"` | `"on_demand"` | `"direct"`) for a source.
   Future<void> setSourceScanMode(int sourceId, String scanMode) async {
     final hooked = _hooks?.onSetSourceScanMode(sourceId, scanMode);
     if (hooked != null) return hooked;
@@ -836,12 +1369,175 @@ extension FiraLibraryBridgeExt on FiraCoreService {
     await rust_api.setSourceScanMode(sourceId: sourceId, scanMode: scanMode);
   }
 
-  /// Reads the scan mode (`"all"` | `"selected"` | `"on_demand"`) for a source.
+  /// Reads the scan mode (`"all"` | `"selected"` | `"on_demand"` | `"direct"`) for a source.
   Future<String> getSourceScanMode(int sourceId) async {
     final hooked = _hooks?.onGetSourceScanMode(sourceId);
     if (hooked != null) return hooked;
     await _ensureRustBridge();
     return rust_api.getSourceScanMode(sourceId: sourceId);
+  }
+
+  // ---------------------------------------------------------------------------
+  // v0.3.0: Zero-Index Direct Mode (Jellyfin / Emby / Plex)
+  // ---------------------------------------------------------------------------
+
+  /// Lists live libraries/sections on a Jellyfin, Emby, or Plex media server.
+  Future<List<FiraDirectLibraryView>> directListLibraries(int sourceId) async {
+    final hooked = _hooks?.onDirectListLibraries(sourceId);
+    if (hooked != null) return hooked;
+    await _ensureRustBridge();
+    final dtos = await rust_api.directListLibraries(sourceId: sourceId);
+    return dtos.map(FiraDirectLibraryView.fromDto).toList(growable: false);
+  }
+
+  /// Fetches live Continue Watching, Next Up, and Recently Added hubs.
+  Future<FiraDirectHomeSections> directGetHomeSections(
+    int sourceId, {
+    int? limit,
+  }) async {
+    final hooked = _hooks?.onDirectGetHomeSections(sourceId, limit: limit);
+    if (hooked != null) return hooked;
+    await _ensureRustBridge();
+    final dto = await rust_api.directGetHomeSections(
+      sourceId: sourceId,
+      limit: limit,
+    );
+    return FiraDirectHomeSections.fromDto(dto);
+  }
+
+  /// Live paginated browsing and server-side search on a media server source.
+  Future<FiraDirectBrowsePage> directBrowseItems(
+    int sourceId, {
+    String? libraryId,
+    String? parentId,
+    String? searchTerm,
+    String? sortBy,
+    String? filter,
+    int? limit,
+    int? offset,
+  }) async {
+    final hooked = _hooks?.onDirectBrowseItems(
+      sourceId,
+      libraryId: libraryId,
+      parentId: parentId,
+      searchTerm: searchTerm,
+      sortBy: sortBy,
+      filter: filter,
+      limit: limit,
+      offset: offset,
+    );
+    if (hooked != null) return hooked;
+    await _ensureRustBridge();
+    final dto = await rust_api.directBrowseItems(
+      sourceId: sourceId,
+      libraryId: libraryId,
+      parentId: parentId,
+      searchTerm: searchTerm,
+      sortBy: sortBy,
+      filter: filter,
+      limit: limit,
+      offset: offset,
+    );
+    return FiraDirectBrowsePage.fromDto(dto);
+  }
+
+  /// Fetches full live detail (metadata, streams, cast/crew, seasons, chapters, segments).
+  Future<FiraDirectItemDetail> directGetItemDetail(
+    int sourceId,
+    String remoteId,
+  ) async {
+    final hooked = _hooks?.onDirectGetItemDetail(sourceId, remoteId);
+    if (hooked != null) return hooked;
+    await _ensureRustBridge();
+    final dto = await rust_api.directGetItemDetail(
+      sourceId: sourceId,
+      remoteId: remoteId,
+    );
+    return FiraDirectItemDetail.fromDto(dto);
+  }
+
+  /// Resolves a zero-index direct playback session via local loopback Range/HLS proxy.
+  Future<FiraDirectPlaybackSession> directResolvePlayback(
+    int sourceId,
+    String remoteId,
+  ) async {
+    final hooked = _hooks?.onDirectResolvePlayback(sourceId, remoteId);
+    if (hooked != null) return hooked;
+    await _ensureRustBridge();
+    final dto = await rust_api.directResolvePlayback(
+      sourceId: sourceId,
+      remoteId: remoteId,
+    );
+    return FiraDirectPlaybackSession.fromDto(dto);
+  }
+
+  /// Reports live playback progress (playing/paused/stopped) back to the media server.
+  Future<void> directReportProgress(
+    int sourceId,
+    String remoteId, {
+    required int positionMs,
+    required int durationMs,
+    required bool isPaused,
+    required bool isStopped,
+  }) async {
+    final hooked = _hooks?.onDirectReportProgress(
+      sourceId,
+      remoteId,
+      positionMs: positionMs,
+      durationMs: durationMs,
+      isPaused: isPaused,
+      isStopped: isStopped,
+    );
+    if (hooked != null) return hooked;
+    await _ensureRustBridge();
+    await rust_api.directReportProgress(
+      sourceId: sourceId,
+      remoteId: remoteId,
+      positionMs: positionMs,
+      durationMs: durationMs,
+      isPaused: isPaused,
+      isStopped: isStopped,
+    );
+  }
+
+  /// Live-toggles watched/unwatched state on the media server.
+  Future<void> directSetWatched(
+    int sourceId,
+    String remoteId, {
+    required bool watched,
+  }) async {
+    final hooked = _hooks?.onDirectSetWatched(
+      sourceId,
+      remoteId,
+      watched: watched,
+    );
+    if (hooked != null) return hooked;
+    await _ensureRustBridge();
+    await rust_api.directSetWatched(
+      sourceId: sourceId,
+      remoteId: remoteId,
+      watched: watched,
+    );
+  }
+
+  /// Live-toggles favorite state on the media server.
+  Future<void> directSetFavorite(
+    int sourceId,
+    String remoteId, {
+    required bool favorite,
+  }) async {
+    final hooked = _hooks?.onDirectSetFavorite(
+      sourceId,
+      remoteId,
+      favorite: favorite,
+    );
+    if (hooked != null) return hooked;
+    await _ensureRustBridge();
+    await rust_api.directSetFavorite(
+      sourceId: sourceId,
+      remoteId: remoteId,
+      favorite: favorite,
+    );
   }
 }
 

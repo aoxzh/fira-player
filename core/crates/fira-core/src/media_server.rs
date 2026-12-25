@@ -24,7 +24,7 @@ use std::time::Duration;
 
 const APP_NAME: &str = "Fira Player";
 const DEVICE_NAME: &str = "Fira";
-const PLEX_PRODUCT: &str = "FiraPlayer";
+pub(crate) const PLEX_PRODUCT: &str = "FiraPlayer";
 const MAX_PAGE: usize = 500;
 const MAX_PAGES: usize = 200;
 
@@ -69,11 +69,11 @@ pub struct PlexServerResource {
     pub access_token: Option<String>,
 }
 
-fn network_err(what: &str, err: impl std::fmt::Display) -> FiraError {
+pub(crate) fn network_err(what: &str, err: impl std::fmt::Display) -> FiraError {
     FiraError::new(ErrorCode::Network, format!("{what}: {err}"))
 }
 
-fn status_err(what: &str, status: reqwest::StatusCode) -> FiraError {
+pub(crate) fn status_err(what: &str, status: reqwest::StatusCode) -> FiraError {
     if status == reqwest::StatusCode::UNAUTHORIZED || status == reqwest::StatusCode::FORBIDDEN {
         FiraError::new(
             ErrorCode::Auth,
@@ -89,7 +89,7 @@ fn status_err(what: &str, status: reqwest::StatusCode) -> FiraError {
     }
 }
 
-fn http_client() -> Result<reqwest::Client> {
+pub(crate) fn http_client() -> Result<reqwest::Client> {
     reqwest::Client::builder()
         .user_agent(format!("{APP_NAME}/{}", env!("CARGO_PKG_VERSION")))
         .connect_timeout(Duration::from_secs(6))
@@ -100,7 +100,7 @@ fn http_client() -> Result<reqwest::Client> {
         .map_err(|e| FiraError::internal(format!("build HTTP client: {e}")))
 }
 
-fn normalize_base_url(address: &str) -> Result<String> {
+pub(crate) fn normalize_base_url(address: &str) -> Result<String> {
     let trimmed = address.trim().trim_end_matches('/');
     if !(trimmed.starts_with("http://") || trimmed.starts_with("https://")) {
         return Err(FiraError::invalid(
@@ -115,7 +115,7 @@ fn normalize_base_url(address: &str) -> Result<String> {
     Ok(trimmed.to_string())
 }
 
-fn encode_segment(segment: &str) -> String {
+pub(crate) fn encode_segment(segment: &str) -> String {
     const SET: &percent_encoding::AsciiSet = &percent_encoding::NON_ALPHANUMERIC
         .remove(b'-')
         .remove(b'_')
@@ -1917,7 +1917,7 @@ pub(crate) fn parse_iso8601_utc_ms(raw: &str) -> Option<i64> {
 // 公共辅助：尺寸 / 徽章 / 海报下载 / XML
 // ---------------------------------------------------------------------------
 
-fn resolution_badge(width: Option<u32>, height: Option<u32>) -> Option<&'static str> {
+pub(crate) fn resolution_badge(width: Option<u32>, height: Option<u32>) -> Option<&'static str> {
     let w = width.unwrap_or(0);
     let h = height.unwrap_or(0);
     if w >= 3600 || h >= 2000 {
@@ -1935,7 +1935,7 @@ fn resolution_badge(width: Option<u32>, height: Option<u32>) -> Option<&'static 
     }
 }
 
-fn hdr_badge_from_range(raw: &str) -> Option<&'static str> {
+pub(crate) fn hdr_badge_from_range(raw: &str) -> Option<&'static str> {
     let upper = raw.to_ascii_uppercase();
     if upper.contains("DOVI") || upper.contains("DOLBY") {
         Some("DV")
