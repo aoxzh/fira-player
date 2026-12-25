@@ -266,6 +266,46 @@ extension _VideoPlayerPlatformWiring on _VideoPlayerPageState {
       ),
     );
     unawaited(_maybeApplyAutoFrameRate());
+    unawaited(_maybeApplyAndroidDolbyVisionProfile5Fix(forceRecheck: true));
+  }
+
+  Future<void> _maybeApplyAndroidDolbyVisionProfile5Fix({
+    bool forceRecheck = false,
+  }) async {
+    if (_teardown.isDisposed || !mounted) {
+      return;
+    }
+    if (!forceRecheck && _androidDv5FixApplied) return;
+    final settings = ref.read(playerEngineSettingsProvider);
+    final applied =
+        await MpvEngineConfigurator.applyAndroidDolbyVisionProfile5Fix(
+          _player,
+          settings: settings,
+        );
+    if (!applied || _teardown.isDisposed || !mounted) return;
+    final firstTime = !_androidDv5FixApplied;
+    _androidDv5FixApplied = true;
+    unawaited(
+      AppDiagnosticLog.instance.info(
+        'Player',
+        'Android Dolby Vision Profile 5 (IPTPQc2) detected: switched to vo=gpu-next + multi-threaded SW HEVC decode for libplacebo RPU color reshaping',
+      ),
+    );
+    if (firstTime) {
+      _showTransient(
+        const FiraTransientFeedback(
+          icon: Icons.hd_rounded,
+          label: 'Dolby Vision P5 · libplacebo',
+          accentColor: FiraPalette.darkFlameGold,
+        ),
+      );
+    }
+    unawaited(
+      Future<void>.delayed(
+        const Duration(milliseconds: 450),
+        _refreshStartupFormatBadges,
+      ),
+    );
   }
 
   void _maybeReportDirectLiveProgress({bool force = false}) {

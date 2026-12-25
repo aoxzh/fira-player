@@ -80,7 +80,7 @@ void main() {
       expect(posixProps['sub-file-paths'], 'subs:subtitles:字幕');
     });
 
-    test('Android selects gpu-next on API >= 34 (Snapdragon flagships), gpu on API < 34, and disables Impeller', () {
+    test('Android selects gpu-next on API >= 29 (Android 10+ HDR/DV), gpu on API < 29, and disables Impeller', () {
       const autoSettings = PlayerEngineSettings();
       final cfgApi34 = MpvEngineConfigurator.createVideoControllerConfiguration(
         autoSettings,
@@ -97,7 +97,27 @@ void main() {
         isAndroidOverride: true,
         androidSdkVersionOverride: 31,
       );
-      expect(cfgApi31.vo, 'gpu');
+      expect(cfgApi31.vo, 'gpu-next');
+
+      final cfgApi28 = MpvEngineConfigurator.createVideoControllerConfiguration(
+        autoSettings,
+        isAndroidOverride: true,
+        androidSdkVersionOverride: 28,
+      );
+      expect(cfgApi28.vo, 'gpu');
+
+      // Dolby Vision Profile 5 hev1 stream with MediaCodec stripped colormatrix still detects DV badge.
+      final dv5Badges = detectPlayerMediaFormatBadges(
+        telemetry: const FiraLivePlaybackTelemetry(
+          videoCodec: 'hevc',
+          dolbyVisionProfile: 5,
+          videoWidth: 3840,
+          videoHeight: 1920,
+        ),
+        videoParams: const VideoParams(),
+        activeTrack: const Track(),
+      );
+      expect(dv5Badges.any((b) => b.label == 'Dolby Vision'), isTrue);
 
       final embedSettings = autoSettings.copyWith(
         androidVideoRenderer: FiraAndroidVideoRenderer.mediacodecEmbed,

@@ -128,6 +128,9 @@ class MpvEngineConfigurator {
     if (subtitleStyle != null) {
       await subtitleStyle.applyToPlayer(player, ensureVisible: false);
     }
+    if (_isAndroid) {
+      await applyAndroidDolbyVisionProfile5Fix(player, settings: settings);
+    }
   }
 
   /// GAP-08: Builds live libmpv properties for advanced audio output settings
@@ -267,6 +270,7 @@ class MpvEngineConfigurator {
       prop('video-params/gamma'),
       prop('audio-codec'),
       prop('audio-params/channel-count'),
+      prop('current-tracks/video/dolby-vision-profile'),
     ]);
 
     final voDrop = int.tryParse(values[4] ?? '') ?? 0;
@@ -290,7 +294,115 @@ class MpvEngineConfigurator {
       videoGamma: values[15],
       audioCodecDesc: values[16],
       audioChannels: int.tryParse(values[17] ?? ''),
+      dolbyVisionProfile: int.tryParse(values[18] ?? ''),
     );
+  }
+
+  /// Determines whether an Android playback session requires the Dolby Vision
+  /// Profile 5 (IPTPQc2, no HDR10 fallback layer) color-space workaround.
+  ///
+  /// FFmpeg's standalone `hevc_mediacodec` decoder (`mediacodec` / `mediacodec-copy`)
+  /// does not parse HEVC NAL 62 Dolby Vision RPU units or attach
+  /// `AV_FRAME_DATA_DOVI_METADATA` side data to decoded frames, and legacy `vo=gpu`
+  /// cannot reshape IPTPQc2 — causing the entire frame to render purple/green.
+  /// Switching to `vo=gpu-next` (`libplacebo`) + multi-threaded FFmpeg software
+  /// HEVC decode (`hwdec=no`) preserves `AV_FRAME_DATA_DOVI_METADATA` so
+  /// `libplacebo` reshapes IPTPQc2 into accurate BT.2020/BT.709 colors.
+  static bool needsAndroidDolbyVisionProfile5Fix({
+    required bool isAndroid,
+    required int? dolbyVisionProfile,
+    required String? hwdecCurrent,
+    required String? voCurrent,
+    String customMpvConf = '',
+  }) {
+    if (!isAndroid || dolbyVisionProfile != 5) return false;
+    final customProps = parseCustomMpvConf(customMpvConf);
+    if (customProps.containsKey('hwdec') && customProps.containsKey('vo')) {
+      return false;
+    }
+    final hw = (hwdecCurrent ?? '').trim().toLowerCase();
+    final vo = (voCurrent ?? '').trim().toLowerCase();
+    final hwNeedsFix =
+        !customProps.containsKey('hwdec') && (hw.isEmpty || hw != 'no');
+    final voNeedsFix =
+        !customProps.containsKey('vo') && vo.isNotEmpty && vo != 'gpu-next';
+    return hwNeedsFix || voNeedsFix;
+  }
+
+  /// Inspects live libmpv properties on Android and, if the current track is
+  /// Dolby Vision Profile 5 (IPTPQc2), automatically switches to `vo=gpu-next`
+  /// + multi-threaded software HEVC decode (`hwdec=no`) to eliminate the
+  /// purple/green MediaCodec color corruption.
+  ///
+  /// Returns `true` when the fix was newly applied during this call.
+  static Future<bool> applyAndroidDolbyVisionProfile5Fix(
+    Player player, {
+    required PlayerEngineSettings settings,
+    bool? isAndroidOverride,
+  }) async {
+    final isAndroid = isAndroidOverride ?? _isAndroid;
+    if (!isAndroid) return false;
+    final platform = player.platform;
+    if (platform is! NativePlayer) return false;
+
+    Future<String?> prop(String name) async {
+      try {
+        final v = await platform.getProperty(name);
+        return v.trim().isEmpty ? null : v.trim();
+      } catch (_) {
+        return null;
+      }
+    }
+
+    final dvProfile = int.tryParse(
+      await prop('current-tracks/video/dolby-vision-profile') ?? '',
+    );
+    if (dvProfile != 5) return false;
+
+    final hwCurrent = await prop('hwdec-current');
+    final voCurrent = await prop('current-vo');
+    if (!needsAndroidDolbyVisionProfile5Fix(
+      isAndroid: true,
+      dolbyVisionProfile: dvProfile,
+      hwdecCurrent: hwCurrent,
+      voCurrent: voCurrent,
+      customMpvConf: settings.customMpvConf,
+    )) {
+      return false;
+    }
+
+    final customProps = parseCustomMpvConf(settings.customMpvConf);
+    if (!customProps.containsKey('vo') &&
+        voCurrent != null &&
+        voCurrent.isNotEmpty &&
+        voCurrent.toLowerCase() != 'gpu-next') {
+      try {
+        await platform.setProperty('gpu-api', 'vulkan,opengl');
+      } catch (_) {}
+      try {
+        await platform.setProperty('vo', 'gpu-next');
+      } catch (_) {}
+      if (voCurrent.toLowerCase() == 'mediacodec_embed') {
+        try {
+          await platform.setProperty('vid', 'auto');
+        } catch (_) {}
+      }
+    }
+    if (settings.hdrToneMapping != FiraHdrToneMapping.passthrough &&
+        !customProps.containsKey('target-colorspace-hint')) {
+      try {
+        await platform.setProperty('target-colorspace-hint', 'no');
+      } catch (_) {}
+    }
+    if (!customProps.containsKey('hwdec')) {
+      try {
+        await platform.setProperty('vd-lavc-threads', '0');
+      } catch (_) {}
+      try {
+        await platform.setProperty('hwdec', 'no');
+      } catch (_) {}
+    }
+    return true;
   }
 
   /// 从 libmpv 读取当前媒体的内封章节列表。

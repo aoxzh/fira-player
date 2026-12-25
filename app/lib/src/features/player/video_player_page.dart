@@ -147,7 +147,7 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage> {
   final _timeHudFlashVN = ValueNotifier<bool>(false);
   FiraPlaybackQueue? _queue;
   bool _locked = false, _showLockHint = false, _showStatsHud = false, _autoSkipIntro = false;
-  bool _discMenuInteractive = false, _discFallbackAttempted = false, _startupBadgeShown = false;
+  bool _discMenuInteractive = false, _discFallbackAttempted = false, _startupBadgeShown = false, _androidDv5FixApplied = false;
   bool _handingOffToReplacement = false, _shortcutsDialogOpen = false;
   Future<void> Function()? _unobserveDiscMenuActive;
   BlurayDiagnosticAlert? _lastBlurayAlert;
@@ -319,6 +319,9 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage> {
     }));
     onUi(_player.stream.tracks, (v) {
       _tracks = v;
+      if (hasRealMediaTracks(v)) {
+        unawaited(_maybeApplyAndroidDolbyVisionProfile5Fix());
+      }
       if (!_trackPrefApplied && hasRealMediaTracks(v)) {
         _trackPrefApplied = true;
         unawaited(_restoreTrackPreferences(v));
@@ -331,6 +334,7 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage> {
       if (v != null && v > 0) _syncAndroidAutoPip();
       if (v != null && v > 0 && !_startupBadgeShown) {
         _startupBadgeShown = true;
+        unawaited(_maybeApplyAndroidDolbyVisionProfile5Fix());
         unawaited(Future<void>.delayed(const Duration(milliseconds: 650), _refreshStartupFormatBadges));
         unawaited(Future<void>.delayed(const Duration(milliseconds: 500), _maybeApplyAutoFrameRate));
         unawaited(Future<void>.delayed(const Duration(milliseconds: 1200), () {

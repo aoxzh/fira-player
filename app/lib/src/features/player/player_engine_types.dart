@@ -402,6 +402,7 @@ class FiraLivePlaybackTelemetry {
     this.videoPrimaries,
     this.videoGamma,
     this.hdrPeak,
+    this.dolbyVisionProfile,
   });
 
   final String? hwdecCurrent;
@@ -421,6 +422,7 @@ class FiraLivePlaybackTelemetry {
   final String? videoPrimaries;
   final String? videoGamma;
   final double? hdrPeak;
+  final int? dolbyVisionProfile;
 
   bool get isHardwareDecoding =>
       hwdecCurrent != null &&

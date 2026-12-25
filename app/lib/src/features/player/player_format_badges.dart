@@ -58,7 +58,8 @@ List<FiraMediaFormatBadge> detectPlayerMediaFormatBadges({
       .toLowerCase();
   final peak = telemetry.hdrPeak ?? 1.0;
 
-  if (colormatrix.contains('dolbyvision') ||
+  if (telemetry.dolbyVisionProfile != null ||
+      colormatrix.contains('dolbyvision') ||
       vCodec.contains('dvhe') ||
       vCodec.contains('dvh1') ||
       vCodec.contains('dolby')) {

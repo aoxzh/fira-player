@@ -230,6 +230,97 @@ void main() {
       expect(vcCfg.hwdec, 'mediacodec,mediacodec-copy,auto-safe');
       expect(vcCfg.androidAttachSurfaceAfterVideoParameters, isFalse);
 
+      // Android 10+ (API 29+) selects gpu-next (libplacebo) so HDR & DV P5 reshaping works;
+      // legacy Android 9 (API 28) falls back safely to gpu.
+      expect(settings.resolveAndroidVo(androidSdkVersion: 29), 'gpu-next');
+      expect(settings.resolveAndroidVo(androidSdkVersion: 33), 'gpu-next');
+      expect(settings.resolveAndroidVo(androidSdkVersion: 28), 'gpu');
+
+      // Android SDR tone-mapping modes must NOT force target-colorspace-hint=yes into
+      // Flutter's 8-bit SDR SurfaceTexture; explicit passthrough still opts in.
+      expect(props['target-colorspace-hint'], 'no');
+      final androidPassthroughProps = settings
+          .copyWith(hdrToneMapping: FiraHdrToneMapping.passthrough)
+          .buildMpvProperties(
+            isWindows: false,
+            isAndroid: true,
+            isMacOS: false,
+            isIOS: false,
+            isLinux: false,
+          );
+      expect(androidPassthroughProps['target-colorspace-hint'], 'yes');
+
+      // Dolby Vision Profile 5 (IPTPQc2, no HDR10 fallback) requires gpu-next + SW HEVC on Android
+      // because FFmpeg's hevc_mediacodec wrapper strips AV_FRAME_DATA_DOVI_METADATA.
+      expect(
+        MpvEngineConfigurator.needsAndroidDolbyVisionProfile5Fix(
+          isAndroid: true,
+          dolbyVisionProfile: 5,
+          hwdecCurrent: 'mediacodec',
+          voCurrent: 'gpu-next',
+        ),
+        isTrue,
+      );
+      expect(
+        MpvEngineConfigurator.needsAndroidDolbyVisionProfile5Fix(
+          isAndroid: true,
+          dolbyVisionProfile: 5,
+          hwdecCurrent: 'mediacodec-copy',
+          voCurrent: 'gpu',
+        ),
+        isTrue,
+      );
+      expect(
+        MpvEngineConfigurator.needsAndroidDolbyVisionProfile5Fix(
+          isAndroid: true,
+          dolbyVisionProfile: 5,
+          hwdecCurrent: 'no',
+          voCurrent: 'gpu',
+        ),
+        isTrue,
+      );
+      // Already fixed (gpu-next + SW decode): no redundant re-init
+      expect(
+        MpvEngineConfigurator.needsAndroidDolbyVisionProfile5Fix(
+          isAndroid: true,
+          dolbyVisionProfile: 5,
+          hwdecCurrent: 'no',
+          voCurrent: 'gpu-next',
+        ),
+        isFalse,
+      );
+      // Profile 8.1 has an HDR10 base layer: keep full MediaCodec HW acceleration
+      expect(
+        MpvEngineConfigurator.needsAndroidDolbyVisionProfile5Fix(
+          isAndroid: true,
+          dolbyVisionProfile: 8,
+          hwdecCurrent: 'mediacodec',
+          voCurrent: 'gpu-next',
+        ),
+        isFalse,
+      );
+      // Desktop hwaccel (d3d11va/videotoolbox) preserves DOVI side data: untouched
+      expect(
+        MpvEngineConfigurator.needsAndroidDolbyVisionProfile5Fix(
+          isAndroid: false,
+          dolbyVisionProfile: 5,
+          hwdecCurrent: 'd3d11va',
+          voCurrent: 'libmpv',
+        ),
+        isFalse,
+      );
+      // Explicit user mpv.conf overrides are respected
+      expect(
+        MpvEngineConfigurator.needsAndroidDolbyVisionProfile5Fix(
+          isAndroid: true,
+          dolbyVisionProfile: 5,
+          hwdecCurrent: 'mediacodec',
+          voCurrent: 'gpu-next',
+          customMpvConf: 'hwdec=mediacodec\nvo=gpu-next',
+        ),
+        isFalse,
+      );
+
       // Anime4K sub-4K guard skips 4K and activates on 1080p
       expect(
         FiraShaderManager.shouldActivateForResolution(

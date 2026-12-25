@@ -372,11 +372,11 @@ class PlayerEngineSettings {
   }
 
   /// 解析 Android 平台使用的 libmpv `--vo` 渲染后端。
-  /// Android 14+ (API >= 34) 自动启用 `gpu-next`（libplacebo Vulkan），老设备回落 `gpu`。
+  /// Android 10+ (API >= 29) 自动启用 `gpu-next`（libplacebo Vulkan/OpenGL，支持 HDR10 与杜比视界 Profile 5 IPTPQc2 重塑），老设备回落 `gpu`。
   String resolveAndroidVo({int? androidSdkVersion}) {
     final sdk = androidSdkVersion ?? FiraPlatformEnv.androidSdkVersion;
     return switch (androidVideoRenderer) {
-      FiraAndroidVideoRenderer.auto => sdk >= 34 ? 'gpu-next' : 'gpu',
+      FiraAndroidVideoRenderer.auto => sdk >= 29 ? 'gpu-next' : 'gpu',
       FiraAndroidVideoRenderer.gpuNext => 'gpu-next',
       FiraAndroidVideoRenderer.gpu => 'gpu',
       FiraAndroidVideoRenderer.mediacodecEmbed => 'mediacodec_embed',
@@ -523,8 +523,11 @@ class PlayerEngineSettings {
       if (isCinema || isBalanced) 'gamut-mapping-mode': 'perceptual',
       'tone-mapping-max-boost': '1.0',
       'hdr-compute-peak': isCinema ? 'yes' : 'no',
+      // Android Flutter SurfaceTexture is an 8-bit SDR surface unless explicit HDR passthrough
+      // is chosen; avoid forcing target-colorspace-hint=yes in SDR tone-mapping modes on Android.
       'target-colorspace-hint':
-          (hdrToneMapping == FiraHdrToneMapping.passthrough || isCinema)
+          (hdrToneMapping == FiraHdrToneMapping.passthrough ||
+                  (!isAndroid && isCinema))
               ? 'yes'
               : 'no',
 
