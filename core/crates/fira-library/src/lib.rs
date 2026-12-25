@@ -440,11 +440,9 @@ impl Library {
                 .flatten();
 
             let source_exists: bool = tx
-                .query_row(
-                    "SELECT 1 FROM source WHERE id = ?1",
-                    params![id.0],
-                    |_| Ok(()),
-                )
+                .query_row("SELECT 1 FROM source WHERE id = ?1", params![id.0], |_| {
+                    Ok(())
+                })
                 .optional()
                 .db()?
                 .is_some();
@@ -2437,7 +2435,9 @@ fn purge_media_item_tx(
         let mut stmt = tx
             .prepare("SELECT person_id FROM media_credit WHERE item_id = ?1")
             .db()?;
-        let rows = stmt.query_map(params![item_id], |r| r.get::<_, i64>(0)).db()?;
+        let rows = stmt
+            .query_map(params![item_id], |r| r.get::<_, i64>(0))
+            .db()?;
         for r in rows {
             affected_person_ids.insert(r.db()?);
         }
@@ -2446,7 +2446,9 @@ fn purge_media_item_tx(
         let mut stmt = tx
             .prepare("SELECT genre_id FROM media_genre WHERE item_id = ?1")
             .db()?;
-        let rows = stmt.query_map(params![item_id], |r| r.get::<_, i64>(0)).db()?;
+        let rows = stmt
+            .query_map(params![item_id], |r| r.get::<_, i64>(0))
+            .db()?;
         for r in rows {
             affected_genre_ids.insert(r.db()?);
         }
@@ -3171,13 +3173,7 @@ mod tests {
         .expect("ingest src_b");
 
         // Ingest Source C (NSFW)
-        let mut nsfw_video = make_video(
-            "SSIS-123-C.mkv",
-            None,
-            Some(1080),
-            HdrFormat::Sdr,
-            "h264",
-        );
+        let mut nsfw_video = make_video("SSIS-123-C.mkv", None, Some(1080), HdrFormat::Sdr, "h264");
         nsfw_video.nfo = Some(fira_scanner::ParsedNfo {
             title: Some("Vault Title SSIS-123".into()),
             num: Some("SSIS-123".into()),
@@ -3217,7 +3213,10 @@ mod tests {
             .expect("andor")
             .clone();
 
-        let sev_detail = lib.get_media_detail(severance.id).await.expect("sev detail");
+        let sev_detail = lib
+            .get_media_detail(severance.id)
+            .await
+            .expect("sev detail");
         assert_eq!(sev_detail.episodes.len(), 2);
         let sev_ep1 = sev_detail.episodes[0].clone();
 
@@ -3392,7 +3391,10 @@ mod tests {
         assert_eq!(lib.list_next_up_episodes(10).await.unwrap().len(), 1);
 
         // DELETE Source A!
-        let report = lib.delete_source_and_report(src_a).await.expect("delete src_a");
+        let report = lib
+            .delete_source_and_report(src_a)
+            .await
+            .expect("delete src_a");
         assert!(report.source_deleted);
         assert_eq!(report.removed_files, 5);
         assert_eq!(report.orphan_credential_ref.as_deref(), Some("cred-nas-a"));
@@ -3407,7 +3409,8 @@ mod tests {
 
         // 1. Source A exclusive items are COMPLETELY GONE from library, search, continue watching, next up, collections, stats, offline, enrich, credits, genres, progress, intros
         let remaining_media = lib.list_media(None, 50, 0).await.unwrap();
-        let remaining_titles: Vec<&str> = remaining_media.iter().map(|m| m.title.as_str()).collect();
+        let remaining_titles: Vec<&str> =
+            remaining_media.iter().map(|m| m.title.as_str()).collect();
         assert!(!remaining_titles.iter().any(|t| t.contains("Blade")));
         assert!(!remaining_titles.iter().any(|t| t.contains("Severance")));
         assert!(remaining_titles.iter().any(|t| t.contains("Arrival")));
@@ -3420,10 +3423,26 @@ mod tests {
         assert_eq!(lib.search_media("Arrival", 10).await.unwrap().len(), 1);
         assert_eq!(lib.search_media("Dune", 10).await.unwrap().len(), 1);
 
-        assert!(lib.watch_progress(blade.uid.0.clone()).await.unwrap().is_none());
-        assert!(lib.watch_progress(sev_ep1.uid.0.clone()).await.unwrap().is_none());
-        assert!(lib.watch_progress(dune.uid.0.clone()).await.unwrap().is_some());
-        assert!(lib.watch_progress(arrival.uid.0.clone()).await.unwrap().is_some());
+        assert!(lib
+            .watch_progress(blade.uid.0.clone())
+            .await
+            .unwrap()
+            .is_none());
+        assert!(lib
+            .watch_progress(sev_ep1.uid.0.clone())
+            .await
+            .unwrap()
+            .is_none());
+        assert!(lib
+            .watch_progress(dune.uid.0.clone())
+            .await
+            .unwrap()
+            .is_some());
+        assert!(lib
+            .watch_progress(arrival.uid.0.clone())
+            .await
+            .unwrap()
+            .is_some());
 
         assert!(lib
             .get_profile_progress(owner_profile.id, blade.uid.0.clone())
@@ -3436,7 +3455,11 @@ mod tests {
             .unwrap()
             .is_some());
 
-        assert!(lib.get_intro_segments(&sev_ep1.uid.0).await.unwrap().is_empty());
+        assert!(lib
+            .get_intro_segments(&sev_ep1.uid.0)
+            .await
+            .unwrap()
+            .is_empty());
         assert!(lib.list_next_up_episodes(10).await.unwrap().is_empty());
         assert!(lib.list_offline_downloads().await.unwrap().is_empty());
         assert!(lib
@@ -3454,8 +3477,16 @@ mod tests {
         assert_eq!(col_items[0].id, dune.id);
 
         // Orphaned person & genre cleaned up, shared ones preserved
-        assert!(lib.find_person_by_name("Ryan Gosling").await.unwrap().is_none());
-        assert!(lib.find_person_by_name("Denis Villeneuve").await.unwrap().is_some());
+        assert!(lib
+            .find_person_by_name("Ryan Gosling")
+            .await
+            .unwrap()
+            .is_none());
+        assert!(lib
+            .find_person_by_name("Denis Villeneuve")
+            .await
+            .unwrap()
+            .is_some());
         let genres = lib.list_genres().await.unwrap();
         assert!(!genres.iter().any(|g| g.name == "Cyberpunk"));
         assert!(genres.iter().any(|g| g.name == "Sci-Fi"));
@@ -3465,7 +3496,10 @@ mod tests {
         assert_eq!(dune_versions.len(), 1);
         assert_eq!(dune_versions[0].source_id, src_b);
         let dune_detail = lib.get_media_detail(dune.id).await.unwrap();
-        assert_eq!(dune_detail.summary.resolution_badge.as_deref(), Some("1080p"));
+        assert_eq!(
+            dune_detail.summary.resolution_badge.as_deref(),
+            Some("1080p")
+        );
         assert_eq!(dune_detail.summary.hdr_badge, None);
 
         // 3. Multi-source Andor survives with only Source B's S01E02
@@ -3502,13 +3536,23 @@ mod tests {
         assert!(facets_after.actors.is_empty());
         assert!(facets_after.studios.is_empty());
         assert!(facets_after.series.is_empty());
-        assert!(lib.find_person_by_name("Vault Actress").await.unwrap().is_none());
+        assert!(lib
+            .find_person_by_name("Vault Actress")
+            .await
+            .unwrap()
+            .is_none());
 
         // 6. Post-delete ingest guard: late scan batches for deleted source MUST fail with NotFound and insert nothing
         let late_ingest = lib
             .ingest_scanned_videos(
                 src_a,
-                vec![make_video("Ghost.2026.mkv", None, Some(1080), HdrFormat::Sdr, "h264")],
+                vec![make_video(
+                    "Ghost.2026.mkv",
+                    None,
+                    Some(1080),
+                    HdrFormat::Sdr,
+                    "h264",
+                )],
             )
             .await;
         assert!(matches!(

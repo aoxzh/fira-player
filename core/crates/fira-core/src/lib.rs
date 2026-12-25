@@ -1280,9 +1280,7 @@ impl FiraCore {
                 .await
             {
                 Ok(s) => s,
-                Err(err)
-                    if err.code == ErrorCode::NotFound || scan_guard.is_cancelled() =>
-                {
+                Err(err) if err.code == ErrorCode::NotFound || scan_guard.is_cancelled() => {
                     return Ok(IngestStats::default());
                 }
                 Err(err) => return Err(err),
@@ -1326,10 +1324,7 @@ impl FiraCore {
                 let mut total_seen = 0u64;
                 while let Some(dir_batch) = rx.recv().await {
                     if cancel_token.load(Ordering::Acquire) {
-                        return Err(FiraError::new(
-                            ErrorCode::NotFound,
-                            "source scan cancelled",
-                        ));
+                        return Err(FiraError::new(ErrorCode::NotFound, "source scan cancelled"));
                     }
                     for v in &dir_batch {
                         seen_paths.insert(v.path.as_str().to_string());
@@ -1371,19 +1366,13 @@ impl FiraCore {
                 }
                 if !pending.is_empty() {
                     if cancel_token.load(Ordering::Acquire) {
-                        return Err(FiraError::new(
-                            ErrorCode::NotFound,
-                            "source scan cancelled",
-                        ));
+                        return Err(FiraError::new(ErrorCode::NotFound, "source scan cancelled"));
                     }
                     let resolved_artwork = self
                         .prepare_sidecar_artwork(&record.config, vfs.as_ref(), &mut pending)
                         .await;
                     if cancel_token.load(Ordering::Acquire) {
-                        return Err(FiraError::new(
-                            ErrorCode::NotFound,
-                            "source scan cancelled",
-                        ));
+                        return Err(FiraError::new(ErrorCode::NotFound, "source scan cancelled"));
                     }
                     let batch_stats = self
                         .library
@@ -1596,11 +1585,7 @@ impl FiraCore {
             done: total,
             total: Some(total),
         });
-        let stats = match self
-            .library
-            .ingest_server_entries(source_id, entries)
-            .await
-        {
+        let stats = match self.library.ingest_server_entries(source_id, entries).await {
             Ok(s) => s,
             Err(err) if err.code == ErrorCode::NotFound || scan_guard.is_cancelled() => {
                 return Ok(IngestStats::default());
@@ -3944,7 +3929,9 @@ mod tests {
         let creds = Arc::new(MemCreds(std::sync::Mutex::new(HashMap::new())));
         creds.set("cred_src_a", "secret_token").unwrap();
 
-        let core = FiraCore::open(&data_dir, Some(creds.clone())).await.unwrap();
+        let core = FiraCore::open(&data_dir, Some(creds.clone()))
+            .await
+            .unwrap();
         let src_a = core
             .add_source(SourceConfig {
                 id: None,
@@ -3975,13 +3962,24 @@ mod tests {
         core.scan_source(src_a, false).await.unwrap();
         core.scan_source(src_b, false).await.unwrap();
 
-        assert_eq!(core.library().list_media(None, 20, 0).await.unwrap().len(), 3);
         assert_eq!(
-            core.library().search_media("Interstellar", 10).await.unwrap().len(),
+            core.library().list_media(None, 20, 0).await.unwrap().len(),
+            3
+        );
+        assert_eq!(
+            core.library()
+                .search_media("Interstellar", 10)
+                .await
+                .unwrap()
+                .len(),
             1
         );
         assert_eq!(
-            core.library().search_media("Severance", 10).await.unwrap().len(),
+            core.library()
+                .search_media("Severance", 10)
+                .await
+                .unwrap()
+                .len(),
             2 // series + episode
         );
 
