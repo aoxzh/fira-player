@@ -17,7 +17,18 @@ on:
         type: choice
         options:
           - macos-15
+          - macos-14
           - macos-latest
+      android_libmpv_url:
+        description: "Optional HTTPS URL to prebuilt LGPL Blu-ray Android arm64-v8a libmpv bundle (.tar.gz with libmpv.so + libmediakitandroidhelper.so)"
+        required: false
+        default: ""
+        type: string
+      android_libmpv_sha256:
+        description: "Optional expected SHA-256 hex digest for android_libmpv_url"
+        required: false
+        default: ""
+        type: string
 
 concurrency:
   group: release-${{ github.ref }}
@@ -92,6 +103,8 @@ jobs:
       FIRA_KEYSTORE_PASSWORD: ${{ secrets.FIRA_KEYSTORE_PASSWORD }}
       FIRA_KEY_ALIAS: ${{ secrets.FIRA_KEY_ALIAS }}
       FIRA_KEY_PASSWORD: ${{ secrets.FIRA_KEY_PASSWORD }}
+      ANDROID_LIBMPV_URL: ${{ inputs.android_libmpv_url || vars.ANDROID_LGPL_MPV_URL || '' }}
+      ANDROID_LIBMPV_SHA256: ${{ inputs.android_libmpv_sha256 || vars.ANDROID_LGPL_MPV_SHA256 || '' }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
@@ -145,10 +158,60 @@ jobs:
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v5
 
+      - name: Stage optional prebuilt Android LGPL Blu-ray libmpv override
+        if: env.ANDROID_LIBMPV_URL != ''
+        run: |
+          set -euo pipefail
+          override_dir="$RUNNER_TEMP/fira-android-libmpv-override"
+          rm -rf "$override_dir"
+          mkdir -p "$override_dir/lib"
+          archive="$override_dir/bundle.tar.gz"
+          echo "== Downloading prebuilt Android LGPL libmpv bundle from $ANDROID_LIBMPV_URL"
+          curl -fsSL --retry 3 --connect-timeout 20 -o "$archive" "$ANDROID_LIBMPV_URL"
+          if [ -n "$ANDROID_LIBMPV_SHA256" ]; then
+            actual="$(sha256sum "$archive" | awk '{print tolower($1)}')"
+            expected="$(printf '%s' "$ANDROID_LIBMPV_SHA256" | tr '[:upper:]' '[:lower:]')"
+            if [ "$actual" != "$expected" ]; then
+              echo "::error::ANDROID_LIBMPV_SHA256 mismatch (expected $expected, got $actual)"
+              exit 1
+            fi
+          fi
+          tar -xzf "$archive" -C "$override_dir/lib"
+          mpv_so="$(find "$override_dir/lib" -type f -name 'libmpv.so' | head -n1)"
+          helper_so="$(find "$override_dir/lib" -type f -name 'libmediakitandroidhelper.so' | head -n1)"
+          if [ -z "$mpv_so" ] || [ -z "$helper_so" ]; then
+            echo "::error::Prebuilt Android bundle must contain both libmpv.so and libmediakitandroidhelper.so"
+            exit 1
+          fi
+          lib_root="$(dirname "$mpv_so")"
+          if [ "$(dirname "$helper_so")" != "$lib_root" ]; then
+            cp -f "$helper_so" "$lib_root/libmediakitandroidhelper.so"
+          fi
+          pwsh -NoProfile -File tools/check-lgpl-mpv.ps1 -BinaryPath "$lib_root/libmpv.so" -RequireBluray
+          bash tools/build-android-lgpl-mpv.sh --verify-only "$lib_root/libmpv.so"
+          echo "ANDROID_LIBMPV_OVERRIDE_DIR=$lib_root" >> "$GITHUB_ENV"
+
       - name: Build Android release APK (arm64-v8a)
         working-directory: app
         run: |
           set -euo pipefail
+          cleanup_pubspec() {
+            if [ -n "${ANDROID_LIBMPV_OVERRIDE_DIR:-}" ]; then
+              git checkout -- pubspec.yaml || true
+            fi
+          }
+          trap cleanup_pubspec EXIT
+          if [ -n "${ANDROID_LIBMPV_OVERRIDE_DIR:-}" ]; then
+            echo "== Wiring media_kit local library-directory override: $ANDROID_LIBMPV_OVERRIDE_DIR"
+            cat >> pubspec.yaml <<EOF
+
+          hooks:
+            user_defines:
+              media_kit:
+                source: local
+                library-directory: ${ANDROID_LIBMPV_OVERRIDE_DIR}
+          EOF
+          fi
           flutter pub get
           # Retry transient Gradle Plugin Portal / Maven Central network outages
           # (e.g. "Repository Gradle Central Plugin Repository is disabled").
@@ -166,7 +229,7 @@ jobs:
           mkdir -p ../dist
           cp build/app/outputs/flutter-apk/app-release.apk "../dist/fira-player-${VERSION}-android-arm64.apk"
 
-      - name: Verify APK (libfira_bridge.so + Predidit libmpv + v1/v2/v3 signing + non-debug on tags)
+      - name: Verify APK (libfira_bridge.so + LGPL libmpv + v1/v2/v3 signing + non-debug on tags)
         run: |
           set -euo pipefail
           apk="dist/fira-player-${VERSION}-android-arm64.apk"
@@ -180,6 +243,15 @@ jobs:
             grep -Fxq "$so" <<<"$apk_files" \
               || { echo "::error::$apk is missing $so"; exit 1; }
           done
+          verify_tmp=$(mktemp -d)
+          unzip -p "$apk" 'lib/arm64-v8a/libmpv.so' > "$verify_tmp/libmpv.so"
+          if [ -n "${ANDROID_LIBMPV_OVERRIDE_DIR:-}" ]; then
+            pwsh -NoProfile -File tools/check-lgpl-mpv.ps1 -BinaryPath "$verify_tmp/libmpv.so" -RequireBluray
+            bash tools/build-android-lgpl-mpv.sh --verify-only "$verify_tmp/libmpv.so"
+          else
+            pwsh -NoProfile -File tools/check-lgpl-mpv.ps1 -BinaryPath "$verify_tmp/libmpv.so"
+          fi
+          rm -rf "$verify_tmp"
           apksigner=$(ls -d "$ANDROID_SDK_ROOT"/build-tools/*/apksigner | sort -V | tail -n1)
           certs=$("$apksigner" verify --print-certs "$apk")
           echo "$certs" | grep -E 'Signer #1 certificate (DN|SHA-256)' || echo "$certs"

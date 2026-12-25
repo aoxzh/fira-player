@@ -22,8 +22,8 @@ All Rust workspace and `fira-node` dependencies are audited via `core/deny.toml`
 
 ## Dynamic LGPL Libraries & External Tools (Video Playback & Transcoding)
 
-- **libmpv** — LGPLv2.1+ (built with `-Dgpl=false`, dynamically linked in client bundles; verified by `tools/check-lgpl-mpv.ps1` with zero GPL `libx264`/`libx265`/`libxvid`/`libdvdnav` markers). Windows bundles an LGPL `libmpv-2.dll` built with `-Dlibbluray=enabled` (`libbluray 1.5.2` + `libudfread 1.3.0`).
-- **libbluray / libudfread / libbluray-j2se / libbluray-awt-j2se** — LGPLv2.1+ (VideoLAN; native HDMV & BD-J full Blu-ray disc menu navigation and UDF ISO reading; JARs bundled under `bdj/`).
+- **libmpv** — LGPLv2.1+ (built with `-Dgpl=false`, dynamically linked in client bundles; verified by `tools/check-lgpl-mpv.ps1` with zero GPL `libx264`/`libx265`/`libxvid`/`libdvdnav` markers). Windows bundles an LGPL `libmpv-2.dll` built with `-Dlibbluray=enabled` (`libbluray 1.5.2` + `libudfread 1.3.0`). Android `arm64-v8a` builds dynamically link LGPLv2.1+/LGPLv3 `libmpv.so` (`-Dgpl=false`, FFmpeg `--disable-gpl --enable-version3`); optional Android Blu-ray builds produced by `tools/build-android-lgpl-mpv.sh` statically link LGPLv2.1+ `libbluray 1.5.1` + `libudfread 1.2.0` (with Android compatibility fixes for `aarch64` JVM discovery, HDMV `INSN_BC`, angle bounds, and BD-J image decode) and are verified for zero GPL markers.
+- **libbluray / libudfread / libbluray-j2se / libbluray-awt-j2se** — LGPLv2.1+ (VideoLAN; native HDMV & BD-J full Blu-ray disc menu navigation and UDF ISO reading; JARs bundled under `bdj/` on desktop and rebuilt from patched LGPL sources for Android BD-J).
 - **FFmpeg** — LGPLv2.1+ (built with `--disable-gpl`, dynamically linked in client playback; invoked strictly as an external host subprocess by optional `fira-node` HLS transcoding).
 - **libplacebo** — LGPLv2.1+
 - **libass** — ISC
@@ -35,6 +35,7 @@ All Rust workspace and `fira-node` dependencies are audited via `core/deny.toml`
 
   - **Windows x64**: Full zero-setup HDMV & BD-J out of the box (`libmpv-2.dll` with `libbluray 1.5.2` + `bdj/` JARs + `bdj/jre/`).
   - **Linux x64 & macOS arm64**: Pre-bundled `bdj/` JARs + `bdj/jre/` (`usr/share/bdj/` in AppImage, `bdj/` in Linux tarball, `Contents/Resources/bdj/` in macOS `.app`). Upstream `Predidit/media-kit` Linux (`-Dlibbluray=disabled`) and macOS `Mpv.xcframework` builds do not currently include `libbluray`; full HDMV/BD-J activates automatically when paired with an LGPL `libbluray`-enabled `libmpv` override.
+  - **Android arm64-v8a**: Base APKs do not bundle a JRE; users may optionally install a separate Android bionic ARM64 OpenJDK JRE (GPLv2+CE) and LGPLv2.1+ BD-J JARs into internal app storage (`filesDir/bluray_runtime/`), strictly isolated from Fira Player's MPL-2.0 binaries and dynamically loaded at runtime via `dlopen` only for BD-J interactive Blu-ray disc menus.
 
 ## Flutter & Shaders
 

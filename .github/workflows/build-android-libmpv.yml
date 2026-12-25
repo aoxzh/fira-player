@@ -1,0 +1,140 @@
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this
+# file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+name: Build Android LGPL libmpv (Blu-ray)
+
+on:
+  workflow_dispatch:
+    inputs:
+      upstream_ref:
+        description: "Predidit/libmpv-android-video-build tag or commit SHA"
+        required: false
+        default: "v1.3.2"
+        type: string
+      libudfread_version:
+        description: "VideoLAN libudfread tag (LGPLv2.1+)"
+        required: false
+        default: "1.2.0"
+        type: string
+      libbluray_version:
+        description: "VideoLAN libbluray tag (LGPLv2.1+)"
+        required: false
+        default: "1.5.1"
+        type: string
+      ndk_version:
+        description: "Android NDK version (matches app/android/app/build.gradle.kts)"
+        required: false
+        default: "28.2.13676358"
+        type: string
+
+concurrency:
+  group: build-android-libmpv-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  build-android-libmpv:
+    name: Android arm64-v8a LGPL libmpv + Patched libbluray
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Install cross-compile & BD-J JAR build dependencies
+        run: |
+          set -euo pipefail
+          export DEBIAN_FRONTEND=noninteractive
+          sudo -E apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 update
+          sudo -E apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 install -y --no-install-recommends \
+            build-essential autoconf automake libtool pkg-config cmake ninja-build meson \
+            nasm yasm ant python3 python3-jinja2 python3-jsonschema \
+            zip unzip wget curl git file binutils patch zstd
+
+      - name: Set up JDK 8 (Temurin, for BD-J JAR compilation)
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "8"
+
+      - name: Capture JAVA8_HOME
+        run: |
+          set -euo pipefail
+          echo "JAVA8_HOME=$JAVA_HOME" >> "$GITHUB_ENV"
+          "$JAVA_HOME/bin/javac" -version
+
+      - name: Set up JDK 17 (Temurin, for media-kit-android-helper Gradle build)
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v5
+
+      - name: Install Android NDK (${{ inputs.ndk_version || '28.2.13676358' }})
+        env:
+          NDK_VERSION: ${{ inputs.ndk_version || '28.2.13676358' }}
+        run: |
+          set -euo pipefail
+          SDK="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
+          SDKMANAGER=$(ls -d "$SDK"/cmdline-tools/*/bin/sdkmanager | sort -V | tail -n1)
+          yes | "$SDKMANAGER" --licenses > /dev/null || true
+          "$SDKMANAGER" "ndk;${NDK_VERSION}"
+          echo "ANDROID_SDK_ROOT=$SDK" >> "$GITHUB_ENV"
+          echo "ANDROID_HOME=$SDK" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_HOME=$SDK/ndk/${NDK_VERSION}" >> "$GITHUB_ENV"
+
+      - name: Build LGPL Android arm64-v8a libmpv.so + patched libbluray + BD-J JARs
+        env:
+          UPSTREAM_REF: ${{ inputs.upstream_ref || 'v1.3.2' }}
+          LIBUDFREAD_VERSION: ${{ inputs.libudfread_version || '1.2.0' }}
+          LIBBLURAY_VERSION: ${{ inputs.libbluray_version || '1.5.1' }}
+        run: |
+          set -euo pipefail
+          bash tools/build-android-lgpl-mpv.sh \
+            --work-dir "$RUNNER_TEMP/android-lgpl-mpv-work" \
+            --output-dir "$PWD/dist/android-lgpl-mpv" \
+            --upstream-ref "$UPSTREAM_REF" \
+            --libudfread-version "$LIBUDFREAD_VERSION" \
+            --libbluray-version "$LIBBLURAY_VERSION" \
+            --java8-home "$JAVA8_HOME"
+
+      - name: Verify LGPL compliance, libbluray symbols, JVM paths, and BD-J JARs
+        env:
+          LIBBLURAY_VERSION: ${{ inputs.libbluray_version || '1.5.1' }}
+        run: |
+          set -euo pipefail
+          mpv="dist/android-lgpl-mpv/arm64-v8a/libmpv.so"
+          helper="dist/android-lgpl-mpv/arm64-v8a/libmediakitandroidhelper.so"
+          j2se="dist/android-lgpl-mpv/bdj/libbluray-j2se-${LIBBLURAY_VERSION}.jar"
+          awt="dist/android-lgpl-mpv/bdj/libbluray-awt-j2se-${LIBBLURAY_VERSION}.jar"
+
+          test -s "$mpv"
+          test -s "$helper"
+          test -s "$j2se"
+          test -s "$awt"
+          test -s "dist/android-lgpl-mpv/fira-libmpv-android-lgpl-bluray-arm64-v8a.tar.gz"
+          test -s "dist/android-lgpl-mpv/fira-bdj-jars-android-${LIBBLURAY_VERSION}.tar.gz"
+          test -s "dist/android-lgpl-mpv/SHA256SUMS.txt"
+
+          pwsh -NoProfile -File tools/check-lgpl-mpv.ps1 -BinaryPath "$mpv" -RequireBluray
+          bash tools/build-android-lgpl-mpv.sh --verify-only "$mpv"
+
+      - name: Upload verified Android LGPL libmpv & BD-J JARs artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: fira-libmpv-android-lgpl-bluray-arm64-v8a
+          retention-days: 30
+          path: |
+            dist/android-lgpl-mpv/arm64-v8a/libmpv.so
+            dist/android-lgpl-mpv/arm64-v8a/libmediakitandroidhelper.so
+            dist/android-lgpl-mpv/bdj/libbluray-j2se-*.jar
+            dist/android-lgpl-mpv/bdj/libbluray-awt-j2se-*.jar
+            dist/android-lgpl-mpv/fira-libmpv-android-lgpl-bluray-arm64-v8a.tar.gz
+            dist/android-lgpl-mpv/fira-bdj-jars-android-*.tar.gz
+            dist/android-lgpl-mpv/SHA256SUMS.txt
+          if-no-files-found: error

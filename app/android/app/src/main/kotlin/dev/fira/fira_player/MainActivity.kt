@@ -1,13 +1,17 @@
 package dev.fira.fira_player
 
 import android.Manifest
+import android.annotation.TargetApi
+import android.app.PictureInPictureParams
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
+import android.util.Rational
 import android.view.Display
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
@@ -16,6 +20,7 @@ import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 import java.io.File
+import kotlin.math.roundToInt
 
 class MainActivity : FlutterActivity() {
     companion object {
@@ -24,10 +29,22 @@ class MainActivity : FlutterActivity() {
         private const val STORAGE_CHANNEL = "dev.fira.player/storage"
         private const val PLATFORM_CHANNEL = "dev.fira.player/platform"
         private const val MEDIA_PERMISSION_REQ_CODE = 9410
+
+        // Android PictureInPictureParams enforces aspect ratio strictly within
+        // [1/2.39, 2.39] (~[0.41841004, 2.39]). Clamping slightly inside prevents
+        // IllegalArgumentException from floating-point rounding.
+        private const val MIN_PIP_ASPECT_RATIO = 0.4185
+        private const val MAX_PIP_ASPECT_RATIO = 2.389
+        private const val DEFAULT_PIP_ASPECT_WIDTH = 16
+        private const val DEFAULT_PIP_ASPECT_HEIGHT = 9
     }
 
     private var webViewSniffer: WebViewSniffer? = null
     private var pendingStoragePermissionResult: MethodChannel.Result? = null
+    private var platformChannel: MethodChannel? = null
+    private var autoPipEnabled: Boolean = false
+    private var pipAspectWidth: Int = DEFAULT_PIP_ASPECT_WIDTH
+    private var pipAspectHeight: Int = DEFAULT_PIP_ASPECT_HEIGHT
 
     override fun onCreate(savedInstanceState: Bundle?) {
         // Register JavaVM and applicationContext for Rust JNI (CredentialCipher & ndk-context)
@@ -223,10 +240,12 @@ class MainActivity : FlutterActivity() {
             }
         }
 
-        MethodChannel(
+        val channel = MethodChannel(
             flutterEngine.dartExecutor.binaryMessenger,
             PLATFORM_CHANNEL,
-        ).setMethodCallHandler { call, result ->
+        )
+        platformChannel = channel
+        channel.setMethodCallHandler { call, result ->
             when (call.method) {
                 "getAndroidSdkVersion" -> result.success(Build.VERSION.SDK_INT)
 
@@ -267,8 +286,150 @@ class MainActivity : FlutterActivity() {
                     )
                 }
 
+                "isPipSupported" -> {
+                    result.success(isPipSupported())
+                }
+
+                "enterPip" -> {
+                    val aspectWidth = call.argument<Number>("aspectWidth")?.toInt()
+                    val aspectHeight = call.argument<Number>("aspectHeight")?.toInt()
+                    result.success(enterPipInternal(aspectWidth, aspectHeight))
+                }
+
+                "setAutoPipEnabled" -> {
+                    val enabled = call.argument<Boolean>("enabled") ?: false
+                    val aspectWidth = call.argument<Number>("aspectWidth")?.toInt()
+                    val aspectHeight = call.argument<Number>("aspectHeight")?.toInt()
+                    result.success(setAutoPipEnabledInternal(enabled, aspectWidth, aspectHeight))
+                }
+
                 else -> result.notImplemented()
             }
+        }
+    }
+
+    override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
+        platformChannel?.setMethodCallHandler(null)
+        platformChannel = null
+        super.cleanUpFlutterEngine(flutterEngine)
+    }
+
+    private fun isPipSupported(): Boolean {
+        return Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+            packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)
+    }
+
+    private fun updatePipAspect(aspectWidth: Int?, aspectHeight: Int?) {
+        if (aspectWidth != null && aspectHeight != null && aspectWidth > 0 && aspectHeight > 0) {
+            pipAspectWidth = aspectWidth
+            pipAspectHeight = aspectHeight
+        }
+    }
+
+    private fun clampedPipAspectRatio(width: Int, height: Int): Rational {
+        val safeW = if (width > 0) width else DEFAULT_PIP_ASPECT_WIDTH
+        val safeH = if (height > 0) height else DEFAULT_PIP_ASPECT_HEIGHT
+        val raw = safeW.toDouble() / safeH.toDouble()
+        if (raw.isFinite() && raw in MIN_PIP_ASPECT_RATIO..MAX_PIP_ASPECT_RATIO) {
+            return Rational(safeW, safeH)
+        }
+        val clamped = if (raw.isFinite()) {
+            raw.coerceIn(MIN_PIP_ASPECT_RATIO, MAX_PIP_ASPECT_RATIO)
+        } else {
+            DEFAULT_PIP_ASPECT_WIDTH.toDouble() / DEFAULT_PIP_ASPECT_HEIGHT.toDouble()
+        }
+        val scaledNum = (clamped * 1000.0).roundToInt().coerceIn(419, 2389)
+        return Rational(scaledNum, 1000)
+    }
+
+    @TargetApi(Build.VERSION_CODES.O)
+    private fun buildPipParams(
+        width: Int,
+        height: Int,
+        autoEnter: Boolean,
+    ): PictureInPictureParams {
+        val builder = PictureInPictureParams.Builder()
+            .setAspectRatio(clampedPipAspectRatio(width, height))
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            builder.setAutoEnterEnabled(autoEnter)
+            builder.setSeamlessResizeEnabled(true)
+        }
+        return builder.build()
+    }
+
+    private fun enterPipInternal(aspectWidth: Int?, aspectHeight: Int?): Boolean {
+        if (!isPipSupported()) return false
+        updatePipAspect(aspectWidth, aspectHeight)
+        return try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val params = buildPipParams(pipAspectWidth, pipAspectHeight, autoPipEnabled)
+                enterPictureInPictureMode(params)
+            } else {
+                false
+            }
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    private fun setAutoPipEnabledInternal(
+        enabled: Boolean,
+        aspectWidth: Int?,
+        aspectHeight: Int?,
+    ): Boolean {
+        if (!isPipSupported()) {
+            autoPipEnabled = false
+            return false
+        }
+        autoPipEnabled = enabled
+        updatePipAspect(aspectWidth, aspectHeight)
+        return try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val params = buildPipParams(pipAspectWidth, pipAspectHeight, autoPipEnabled)
+                setPictureInPictureParams(params)
+            }
+            true
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        if (autoPipEnabled &&
+            Build.VERSION.SDK_INT in Build.VERSION_CODES.O until Build.VERSION_CODES.S &&
+            isPipSupported() &&
+            !isInPictureInPictureMode &&
+            !isFinishing &&
+            !isDestroyed
+        ) {
+            enterPipInternal(pipAspectWidth, pipAspectHeight)
+        }
+    }
+
+    @TargetApi(Build.VERSION_CODES.O)
+    override fun onPictureInPictureModeChanged(
+        isInPictureInPictureMode: Boolean,
+        newConfig: Configuration,
+    ) {
+        super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+        notifyPipModeChanged(isInPictureInPictureMode)
+    }
+
+    private fun notifyPipModeChanged(inPipMode: Boolean) {
+        val channel = platformChannel ?: return
+        try {
+            runOnUiThread {
+                try {
+                    if (platformChannel === channel) {
+                        channel.invokeMethod("onPipModeChanged", inPipMode)
+                    }
+                } catch (_: Throwable) {
+                    // Ignore if Flutter engine is already detached or not yet attached.
+                }
+            }
+        } catch (_: Throwable) {
+            // Never disrupt Activity lifecycle during PiP transitions.
         }
     }
 
@@ -290,6 +451,8 @@ class MainActivity : FlutterActivity() {
     override fun onDestroy() {
         pendingStoragePermissionResult?.success(false)
         pendingStoragePermissionResult = null
+        platformChannel?.setMethodCallHandler(null)
+        platformChannel = null
         webViewSniffer?.cancel()
         webViewSniffer = null
         super.onDestroy()
