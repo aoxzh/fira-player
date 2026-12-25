@@ -505,15 +505,22 @@ class _OnlineAnimeDetailPageState extends ConsumerState<OnlineAnimeDetailPage> {
                           onTap: () => setState(
                             () => _synopsisExpanded = !_synopsisExpanded,
                           ),
-                          child: Text(
-                            subject.summary!,
-                            maxLines: _synopsisExpanded ? null : 3,
-                            overflow: _synopsisExpanded
-                                ? TextOverflow.visible
-                                : TextOverflow.ellipsis,
-                            style: textTheme.bodySmall?.copyWith(
-                              color: colors.onSurfaceVariant,
-                              height: 1.5,
+                          child: AnimatedSize(
+                            duration: MediaQuery.disableAnimationsOf(context)
+                                ? Duration.zero
+                                : FiraDurations.fast,
+                            curve: Curves.easeOutCubic,
+                            alignment: Alignment.topLeft,
+                            child: Text(
+                              subject.summary!,
+                              maxLines: _synopsisExpanded ? null : 3,
+                              overflow: _synopsisExpanded
+                                  ? TextOverflow.visible
+                                  : TextOverflow.ellipsis,
+                              style: textTheme.bodySmall?.copyWith(
+                                color: colors.onSurfaceVariant,
+                                height: 1.5,
+                              ),
                             ),
                           ),
                         ),

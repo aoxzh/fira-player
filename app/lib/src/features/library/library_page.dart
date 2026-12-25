@@ -185,6 +185,14 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
         ref.watch(enrichCandidatesProvider).value?.length ?? 0;
     final isZh = Localizations.localeOf(context).languageCode.startsWith('zh');
     final colors = context.firaColors;
+    final disableAnimations = MediaQuery.disableAnimationsOf(context);
+    final filterTransitionKey = ValueKey(
+      '${_selectedKind ?? 'all'}_${_selectedGenre ?? ''}_${_yearRange.name}_$_only4k'
+      '_$_onlyHdr'
+      '_$_onlyUnwatched'
+      '_$_onlyFavorites'
+      '_${_sort.name}',
+    );
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -196,20 +204,21 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
             gutter,
             FiraSpacing.md,
           ),
-          child: Wrap(
-            spacing: FiraSpacing.sm,
-            runSpacing: FiraSpacing.sm,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            children: [
-              Text(
-                l10n.navLibrary,
-                style: Theme.of(context).textTheme.headlineMedium?.copyWith(
-                  fontWeight: FontWeight.w700,
-                ),
-              ),
-              const SizedBox(width: FiraSpacing.md),
-              SegmentedButton<String?>(
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              final compactHeader = constraints.maxWidth < 600;
+              final segmented = SegmentedButton<String?>(
                 key: const Key('library_kind_segmented'),
+                showSelectedIcon: !compactHeader,
+                style: compactHeader
+                    ? ButtonStyle(
+                        visualDensity: VisualDensity.compact,
+                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                        padding: const WidgetStatePropertyAll(
+                          EdgeInsets.symmetric(horizontal: FiraSpacing.sm),
+                        ),
+                      )
+                    : null,
                 segments: [
                   ButtonSegment(value: null, label: Text(l10n.libraryAll)),
                   ButtonSegment(value: 'movie', label: Text(l10n.libraryMovies)),
@@ -225,65 +234,115 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
                 selected: {_selectedKind},
                 onSelectionChanged: (set) =>
                     setState(() => _selectedKind = set.first),
-              ),
-              OutlinedButton.icon(
-                onPressed: () => Navigator.of(context).push(
-                  MaterialPageRoute<void>(
-                    builder: (_) => const CollectionsPage(),
+              );
+              final actionButtons = <Widget>[
+                OutlinedButton.icon(
+                  onPressed: () => Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                      builder: (_) => const CollectionsPage(),
+                    ),
                   ),
+                  icon: const Icon(Icons.video_collection_outlined, size: 18),
+                  label: Text(l10n.collectionsTitle),
                 ),
-                icon: const Icon(Icons.video_collection_outlined, size: 18),
-                label: Text(l10n.collectionsTitle),
-              ),
-              OutlinedButton.icon(
-                onPressed: () => Navigator.of(context).push(
-                  MaterialPageRoute<void>(
-                    builder: (_) => const DownloadsPage(),
+                OutlinedButton.icon(
+                  onPressed: () => Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                      builder: (_) => const DownloadsPage(),
+                    ),
                   ),
-                ),
-                icon: const Icon(Icons.download_for_offline_outlined, size: 18),
-                label: Text(l10n.offlineTitle),
-              ),
-              OutlinedButton.icon(
-                onPressed: () => Navigator.of(context).push(
-                  MaterialPageRoute<void>(
-                    builder: (_) => const LibraryHealthPage(),
+                  icon: const Icon(
+                    Icons.download_for_offline_outlined,
+                    size: 18,
                   ),
+                  label: Text(l10n.offlineTitle),
                 ),
-                icon: const Icon(Icons.health_and_safety_outlined, size: 18),
-                label: Text(l10n.healthTitle),
-              ),
-              OutlinedButton.icon(
-                onPressed: () => Navigator.of(context).push(
-                  MaterialPageRoute<void>(
-                    builder: (_) => const ViewingStatsPage(),
+                OutlinedButton.icon(
+                  onPressed: () => Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                      builder: (_) => const LibraryHealthPage(),
+                    ),
                   ),
+                  icon: const Icon(Icons.health_and_safety_outlined, size: 18),
+                  label: Text(l10n.healthTitle),
                 ),
-                icon: const Icon(Icons.bar_chart_rounded, size: 18),
-                label: Text(l10n.statsTitle),
-              ),
-              OutlinedButton.icon(
-                onPressed: _enriching ? null : _runBatchEnrich,
-                icon: _enriching
-                    ? const SizedBox(
-                        width: 14,
-                        height: 14,
-                        child: CircularProgressIndicator(strokeWidth: 2),
-                      )
-                    : const Icon(Icons.auto_awesome_rounded, size: 18),
-                label: Text(isZh ? '刮削元数据' : 'Scrape Metadata'),
-              ),
-              if (pendingCount > 0)
-                FilledButton.tonalIcon(
-                  onPressed: () => showEnrichReviewSheet(context),
-                  icon: const Icon(Icons.fact_check_outlined, size: 18),
-                  label: Text(
-                    isZh
-                        ? '待确认 ($pendingCount)'
-                        : 'Pending ($pendingCount)',
+                OutlinedButton.icon(
+                  onPressed: () => Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                      builder: (_) => const ViewingStatsPage(),
+                    ),
                   ),
+                  icon: const Icon(Icons.bar_chart_rounded, size: 18),
+                  label: Text(l10n.statsTitle),
                 ),
-            ],
+                OutlinedButton.icon(
+                  onPressed: _enriching ? null : _runBatchEnrich,
+                  icon: _enriching
+                      ? const SizedBox(
+                          width: 14,
+                          height: 14,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Icon(Icons.auto_awesome_rounded, size: 18),
+                  label: Text(isZh ? '刮削元数据' : 'Scrape Metadata'),
+                ),
+                if (pendingCount > 0)
+                  FilledButton.tonalIcon(
+                    onPressed: () => showEnrichReviewSheet(context),
+                    icon: const Icon(Icons.fact_check_outlined, size: 18),
+                    label: Text(
+                      isZh ? '待确认 ($pendingCount)' : 'Pending ($pendingCount)',
+                    ),
+                  ),
+              ];
+
+              if (compactHeader) {
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      l10n.navLibrary,
+                      style: Theme.of(context).textTheme.headlineMedium
+                          ?.copyWith(fontWeight: FontWeight.w700),
+                    ),
+                    const SizedBox(height: FiraSpacing.sm),
+                    SingleChildScrollView(
+                      scrollDirection: Axis.horizontal,
+                      child: segmented,
+                    ),
+                    const SizedBox(height: FiraSpacing.sm),
+                    SingleChildScrollView(
+                      scrollDirection: Axis.horizontal,
+                      child: Row(
+                        children: [
+                          for (var i = 0; i < actionButtons.length; i++) ...[
+                            if (i > 0) const SizedBox(width: FiraSpacing.xs),
+                            actionButtons[i],
+                          ],
+                        ],
+                      ),
+                    ),
+                  ],
+                );
+              }
+
+              return Wrap(
+                spacing: FiraSpacing.sm,
+                runSpacing: FiraSpacing.sm,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  Text(
+                    l10n.navLibrary,
+                    style: Theme.of(context).textTheme.headlineMedium?.copyWith(
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  const SizedBox(width: FiraSpacing.md),
+                  segmented,
+                  ...actionButtons,
+                ],
+              );
+            },
           ),
         ),
         Padding(
@@ -417,9 +476,11 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
               body: err.toString(),
             ),
             data: (items) {
+              Widget content;
               if (items.isEmpty) {
                 if (_hasActiveFilters) {
-                  return FiraEmptyState(
+                  content = FiraEmptyState(
+                    key: ValueKey('lib_empty_filtered_$filterTransitionKey'),
                     pose: FiraMascotPose.thinking,
                     title: isZh
                         ? '没有符合当前筛选条件的影片'
@@ -434,36 +495,52 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
                       label: Text(isZh ? '清除筛选' : 'Clear Filters'),
                     ),
                   );
+                } else {
+                  content = FiraEmptyState(
+                    key: ValueKey('lib_empty_$filterTransitionKey'),
+                    pose: FiraMascotPose.sad,
+                    title: l10n.sourcesEmpty,
+                    primaryAction: FilledButton.icon(
+                      onPressed: widget.onOpenSources,
+                      icon: const Icon(Icons.add_rounded),
+                      label: Text(l10n.actionAddSource),
+                    ),
+                  );
                 }
-                return FiraEmptyState(
-                  pose: FiraMascotPose.sad,
-                  title: l10n.sourcesEmpty,
-                  primaryAction: FilledButton.icon(
-                    onPressed: widget.onOpenSources,
-                    icon: const Icon(Icons.add_rounded),
-                    label: Text(l10n.actionAddSource),
+              } else {
+                content = GridView.builder(
+                  key: ValueKey('lib_grid_${filterTransitionKey}_${items.length}'),
+                  scrollCacheExtent: const ScrollCacheExtent.pixels(640),
+                  padding: EdgeInsets.fromLTRB(
+                    gutter,
+                    FiraSpacing.sm,
+                    gutter,
+                    FiraSpacing.xxl,
+                  ),
+                  gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
+                    maxCrossAxisExtent: 196,
+                    childAspectRatio: 0.58,
+                    mainAxisSpacing: FiraSpacing.lg,
+                    crossAxisSpacing: FiraSpacing.md,
+                  ),
+                  itemCount: items.length,
+                  itemBuilder: (context, idx) => PosterCard(
+                    item: items[idx],
+                    onTap: () => _openDetail(items[idx]),
                   ),
                 );
               }
-              return GridView.builder(
-                scrollCacheExtent: const ScrollCacheExtent.pixels(640),
-                padding: EdgeInsets.fromLTRB(
-                  gutter,
-                  FiraSpacing.sm,
-                  gutter,
-                  FiraSpacing.xxl,
+              return AnimatedSwitcher(
+                duration: disableAnimations
+                    ? Duration.zero
+                    : FiraDurations.fast,
+                switchInCurve: Curves.easeOutCubic,
+                switchOutCurve: Curves.easeInCubic,
+                transitionBuilder: (child, anim) => FadeTransition(
+                  opacity: anim,
+                  child: child,
                 ),
-                gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
-                  maxCrossAxisExtent: 196,
-                  childAspectRatio: 0.58,
-                  mainAxisSpacing: FiraSpacing.lg,
-                  crossAxisSpacing: FiraSpacing.md,
-                ),
-                itemCount: items.length,
-                itemBuilder: (context, idx) => PosterCard(
-                  item: items[idx],
-                  onTap: () => _openDetail(items[idx]),
-                ),
+                child: content,
               );
             },
           ),

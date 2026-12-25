@@ -29,6 +29,7 @@ class MediaDetailPage extends ConsumerStatefulWidget {
     this.initialSimilarItems,
     this.initialVersions,
     this.onEnrichTap,
+    this.heroTag,
   });
 
   final FiraMediaItem initialItem;
@@ -47,6 +48,9 @@ class MediaDetailPage extends ConsumerStatefulWidget {
 
   /// 可选元数据重新刮削回调（由上层接入 TMDB / Bangumi 刮削流程）。
   final VoidCallback? onEnrichTap;
+
+  /// 可选 Hero 共享元素标签（仅在调用方保证页面内唯一时传入）。
+  final Object? heroTag;
 
   @override
   ConsumerState<MediaDetailPage> createState() => _MediaDetailPageState();
@@ -757,6 +761,7 @@ class _MediaDetailPageState extends ConsumerState<MediaDetailPage> {
               onPickVersion: versions.length > 1
                   ? () => _showVersionPickerSheet(versions)
                   : null,
+              heroTag: widget.heroTag,
             ),
           ),
           if (summary.overview != null && summary.overview!.trim().isNotEmpty)

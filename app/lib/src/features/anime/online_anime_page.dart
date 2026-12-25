@@ -534,77 +534,87 @@ class _OnlineAnimePageState extends ConsumerState<OnlineAnimePage> {
               gutter,
               FiraSpacing.xxxl,
             ),
-            child: switch (_activeTab) {
-              _AnimeDiscoveryTab.schedule => BangumiScheduleSection(
-                calendarAsync: calendarAsync,
-                selectedWeekday: _selectedWeekday,
-                onSelectWeekday: (d) => setState(() => _selectedWeekday = d),
-                onTapAnime: (item) => unawaited(
-                  _openSourceSheetForBangumi(
-                    title: item.title,
-                    subjectId: item.id,
-                    coverUrl: item.coverUrl,
+            child: AnimatedSwitcher(
+              duration: MediaQuery.disableAnimationsOf(context)
+                  ? Duration.zero
+                  : FiraDurations.fast,
+              switchInCurve: Curves.easeOutCubic,
+              child: KeyedSubtree(
+                key: ValueKey('anime_tab_${_activeTab.name}'),
+                child: switch (_activeTab) {
+                  _AnimeDiscoveryTab.schedule => BangumiScheduleSection(
+                    calendarAsync: calendarAsync,
+                    selectedWeekday: _selectedWeekday,
+                    onSelectWeekday: (d) =>
+                        setState(() => _selectedWeekday = d),
+                    onTapAnime: (item) => unawaited(
+                      _openSourceSheetForBangumi(
+                        title: item.title,
+                        subjectId: item.id,
+                        coverUrl: item.coverUrl,
+                      ),
+                    ),
                   ),
-                ),
-              ),
-              _AnimeDiscoveryTab.trending => BangumiTrendingSection(
-                trendingAsync: trendingAsync,
-                selectedTag: _selectedTrendingTag,
-                onSelectTag: (tag) =>
-                    setState(() => _selectedTrendingTag = tag),
-                onTapSubject: (subject) => unawaited(
-                  _openSourceSheetForBangumi(
-                    title: subject.title,
-                    subjectId: subject.id,
-                    coverUrl: subject.coverUrl,
+                  _AnimeDiscoveryTab.trending => BangumiTrendingSection(
+                    trendingAsync: trendingAsync,
+                    selectedTag: _selectedTrendingTag,
+                    onSelectTag: (tag) =>
+                        setState(() => _selectedTrendingTag = tag),
+                    onTapSubject: (subject) => unawaited(
+                      _openSourceSheetForBangumi(
+                        title: subject.title,
+                        subjectId: subject.id,
+                        coverUrl: subject.coverUrl,
+                      ),
+                    ),
                   ),
-                ),
-              ),
-              _AnimeDiscoveryTab.watchlist => AnimeWatchlistSection(
-                records: history,
-                rules: rules,
-                selectedStatus: _selectedWatchStatus,
-                onSelectStatus: (st) =>
-                    setState(() => _selectedWatchStatus = st),
-                onChangeStatus: (rec, next) => unawaited(
-                  ref
-                      .read(kazumiHistoryProvider.notifier)
-                      .setWatchStatus(
+                  _AnimeDiscoveryTab.watchlist => AnimeWatchlistSection(
+                    records: history,
+                    rules: rules,
+                    selectedStatus: _selectedWatchStatus,
+                    onSelectStatus: (st) =>
+                        setState(() => _selectedWatchStatus = st),
+                    onChangeStatus: (rec, next) => unawaited(
+                      ref
+                          .read(kazumiHistoryProvider.notifier)
+                          .setWatchStatus(
+                            ruleName: rec.ruleName,
+                            title: rec.title,
+                            detailUrl: rec.detailUrl,
+                            status: next,
+                            coverUrl: rec.coverUrl,
+                          ),
+                    ),
+                    onOpenRecord: (rule, rec) => _openDetail(
+                      rule,
+                      KazumiSearchItem(
                         ruleName: rec.ruleName,
                         title: rec.title,
                         detailUrl: rec.detailUrl,
-                        status: next,
                         coverUrl: rec.coverUrl,
                       ),
-                ),
-                onOpenRecord: (rule, rec) => _openDetail(
-                  rule,
-                  KazumiSearchItem(
-                    ruleName: rec.ruleName,
-                    title: rec.title,
-                    detailUrl: rec.detailUrl,
-                    coverUrl: rec.coverUrl,
+                      initialRoad: rec.lastRoadIndex,
+                      initialCoverUrl: rec.coverUrl,
+                    ),
                   ),
-                  initialRoad: rec.lastRoadIndex,
-                  initialCoverUrl: rec.coverUrl,
-                ),
-              ),
-              _AnimeDiscoveryTab.history => AnimeHistorySection(
-                records: history,
-                rules: rules,
-                onOpenRecord: (rule, rec) => _openDetail(
-                  rule,
-                  KazumiSearchItem(
-                    ruleName: rec.ruleName,
-                    title: rec.title,
-                    detailUrl: rec.detailUrl,
-                    coverUrl: rec.coverUrl,
+                  _AnimeDiscoveryTab.history => AnimeHistorySection(
+                    records: history,
+                    rules: rules,
+                    onOpenRecord: (rule, rec) => _openDetail(
+                      rule,
+                      KazumiSearchItem(
+                        ruleName: rec.ruleName,
+                        title: rec.title,
+                        detailUrl: rec.detailUrl,
+                        coverUrl: rec.coverUrl,
+                      ),
+                      initialRoad: rec.lastRoadIndex,
+                      initialCoverUrl: rec.coverUrl,
+                    ),
                   ),
-                  initialRoad: rec.lastRoadIndex,
-                  initialCoverUrl: rec.coverUrl,
-                ),
+                },
               ),
-            },
+            ),
           ),
         ),
       ],
@@ -660,7 +670,11 @@ class _DiscoveryTabBar extends StatelessWidget {
               InkWell(
                 onTap: () => onSelect(tab),
                 borderRadius: BorderRadius.circular(FiraRadius.sm),
-                child: Container(
+                child: AnimatedContainer(
+                  duration: MediaQuery.disableAnimationsOf(context)
+                      ? Duration.zero
+                      : FiraDurations.fast,
+                  curve: Curves.easeOutCubic,
                   padding: const EdgeInsets.fromLTRB(
                     FiraSpacing.sm,
                     FiraSpacing.sm,

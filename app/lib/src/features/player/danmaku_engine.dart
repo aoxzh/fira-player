@@ -109,7 +109,12 @@ List<DanmakuItem> parseBilibiliXmlDanmaku(String xml) {
         timeSec: time,
         text: text,
         mode: mode,
-        color: Color(0xFF000000 | (rgb & 0xFFFFFF)),
+        color: Color.fromARGB(
+          255,
+          (rgb >> 16) & 0xFF,
+          (rgb >> 8) & 0xFF,
+          rgb & 0xFF,
+        ),
         fontSize: size,
       ),
     );
@@ -153,7 +158,12 @@ List<DanmakuItem> parseJsonDanmaku(String rawJson) {
       }
       if (parts.length > 2) {
         final rgb = int.tryParse(parts[2].trim()) ?? 0xFFFFFF;
-        color = Color(0xFF000000 | (rgb & 0xFFFFFF));
+        color = Color.fromARGB(
+          255,
+          (rgb >> 16) & 0xFF,
+          (rgb >> 8) & 0xFF,
+          rgb & 0xFF,
+        );
       }
     } else if (entry['time'] is num) {
       time = (entry['time'] as num).toDouble();

@@ -249,28 +249,53 @@ class _PlayerOnlineSubtitleSheetState extends State<PlayerOnlineSubtitleSheet> {
     final zh = Localizations.localeOf(context).languageCode.startsWith('zh');
     final colors = context.firaColors;
     final bottomInset = MediaQuery.viewInsetsOf(context).bottom;
+    final disableAnimations = MediaQuery.disableAnimationsOf(context);
 
     return SafeArea(
       child: Padding(
         padding: EdgeInsets.fromLTRB(
           FiraSpacing.lg,
-          FiraSpacing.md,
+          FiraSpacing.sm,
           FiraSpacing.lg,
           FiraSpacing.lg + bottomInset,
         ),
         child: ConstrainedBox(
-          constraints: const BoxConstraints(maxHeight: 520),
+          constraints: const BoxConstraints(maxHeight: 540),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
+              Center(
+                child: Container(
+                  width: 36,
+                  height: 4,
+                  margin: const EdgeInsets.only(bottom: FiraSpacing.md),
+                  decoration: BoxDecoration(
+                    color: colors.outline.withValues(alpha: 0.9),
+                    borderRadius: BorderRadius.circular(FiraRadius.pill),
+                  ),
+                ),
+              ),
               Row(
                 children: [
-                  Icon(Icons.cloud_download_outlined, color: colors.cinemaCyan),
+                  Container(
+                    padding: const EdgeInsets.all(FiraSpacing.sm),
+                    decoration: BoxDecoration(
+                      color: colors.cinemaCyan.withValues(alpha: 0.14),
+                      borderRadius: BorderRadius.circular(FiraRadius.sm),
+                    ),
+                    child: Icon(
+                      Icons.cloud_download_outlined,
+                      size: 18,
+                      color: colors.cinemaCyan,
+                    ),
+                  ),
                   const SizedBox(width: FiraSpacing.sm),
                   Expanded(
                     child: Text(
-                      zh ? '在线字幕检索（OpenSubtitles）' : 'Online Subtitles (OpenSubtitles)',
+                      zh
+                          ? '在线字幕检索（OpenSubtitles）'
+                          : 'Online Subtitles (OpenSubtitles)',
                       style: Theme.of(context).textTheme.titleMedium?.copyWith(
                         fontWeight: FontWeight.w700,
                       ),
@@ -286,7 +311,7 @@ class _PlayerOnlineSubtitleSheetState extends State<PlayerOnlineSubtitleSheet> {
                     ),
                 ],
               ),
-              const SizedBox(height: FiraSpacing.sm),
+              const SizedBox(height: FiraSpacing.md),
               Row(
                 children: [
                   Expanded(
@@ -295,7 +320,9 @@ class _PlayerOnlineSubtitleSheetState extends State<PlayerOnlineSubtitleSheet> {
                       controller: _queryCtrl,
                       decoration: InputDecoration(
                         isDense: true,
-                        hintText: zh ? '输入影片标题搜索字幕…' : 'Search subtitles by title…',
+                        hintText: zh
+                            ? '输入影片标题搜索字幕…'
+                            : 'Search subtitles by title…',
                         border: const OutlineInputBorder(),
                       ),
                       onSubmitted: (_) => unawaited(_runSearch()),
@@ -318,7 +345,9 @@ class _PlayerOnlineSubtitleSheetState extends State<PlayerOnlineSubtitleSheet> {
               ),
               const SizedBox(height: FiraSpacing.sm),
               Wrap(
+                key: const Key('online_subtitle_lang_wrap'),
                 spacing: FiraSpacing.xs,
+                runSpacing: FiraSpacing.xs,
                 children: [
                   for (final opt in _languageOptions)
                     FilterChip(
@@ -336,22 +365,31 @@ class _PlayerOnlineSubtitleSheetState extends State<PlayerOnlineSubtitleSheet> {
                     ),
                 ],
               ),
-              if (_statusMessage != null) ...[
-                const SizedBox(height: FiraSpacing.xs),
-                Text(
-                  _statusMessage!,
-                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                    color: _isError ? colors.danger : colors.cinemaCyan,
-                  ),
-                ),
-              ],
+              AnimatedSwitcher(
+                duration: disableAnimations
+                    ? Duration.zero
+                    : FiraDurations.fast,
+                child: _statusMessage == null
+                    ? const SizedBox.shrink(key: ValueKey('sub_status_empty'))
+                    : Padding(
+                        key: ValueKey('sub_status_${_statusMessage!}_$_isError'),
+                        padding: const EdgeInsets.only(top: FiraSpacing.xs + 2),
+                        child: Text(
+                          _statusMessage!,
+                          style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                            color: _isError ? colors.danger : colors.cinemaCyan,
+                          ),
+                        ),
+                      ),
+              ),
               const SizedBox(height: FiraSpacing.sm),
               if (_results.isNotEmpty)
                 Flexible(
                   child: ListView.separated(
                     shrinkWrap: true,
                     itemCount: _results.length,
-                    separatorBuilder: (_, _) => const Divider(height: 1),
+                    separatorBuilder: (_, _) =>
+                        const SizedBox(height: FiraSpacing.xs),
                     itemBuilder: (_, idx) {
                       final item = _results[idx];
                       final busy = _downloadingFileId == item.fileId;
@@ -363,53 +401,65 @@ class _PlayerOnlineSubtitleSheetState extends State<PlayerOnlineSubtitleSheet> {
                           '★${item.rating!.toStringAsFixed(1)}',
                         if (item.hearingImpaired) 'HI',
                       ];
-                      return ListTile(
-                        dense: true,
-                        contentPadding: EdgeInsets.zero,
-                        title: Text(
-                          item.fileName.isNotEmpty
-                              ? item.fileName
-                              : (item.release ?? item.id),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                        subtitle: Wrap(
-                          spacing: FiraSpacing.xs,
-                          crossAxisAlignment: WrapCrossAlignment.center,
-                          children: [
-                            Text(
-                              metaParts.join(' · '),
-                              style: Theme.of(context).textTheme.bodySmall,
-                            ),
-                            if (item.moviehashMatch)
-                              _SubtitleTagBadge(
-                                label: zh ? '哈希精确匹配' : 'HASH MATCH',
-                                color: colors.cinemaCyan,
+                      return Material(
+                        color: colors.surfaceVariant.withValues(alpha: 0.45),
+                        borderRadius: BorderRadius.circular(FiraRadius.md),
+                        clipBehavior: Clip.antiAlias,
+                        child: ListTile(
+                          dense: true,
+                          contentPadding: const EdgeInsets.symmetric(
+                            horizontal: FiraSpacing.md,
+                            vertical: FiraSpacing.xxs,
+                          ),
+                          title: Text(
+                            item.fileName.isNotEmpty
+                                ? item.fileName
+                                : (item.release ?? item.id),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(fontWeight: FontWeight.w600),
+                          ),
+                          subtitle: Wrap(
+                            spacing: FiraSpacing.xs,
+                            runSpacing: FiraSpacing.xxs,
+                            crossAxisAlignment: WrapCrossAlignment.center,
+                            children: [
+                              Text(
+                                metaParts.join(' · '),
+                                style: Theme.of(context).textTheme.bodySmall,
                               ),
-                            if (item.fromTrusted)
-                              _SubtitleTagBadge(
-                                label: zh ? '可信来源' : 'TRUSTED',
-                                color: colors.flameGold,
-                              ),
-                          ],
-                        ),
-                        trailing: IconButton(
-                          key: Key('online_subtitle_dl_${item.fileId}'),
-                          tooltip: zh ? '下载并挂载' : 'Download & Mount',
-                          onPressed: _downloadingFileId != null
+                              if (item.moviehashMatch)
+                                _SubtitleTagBadge(
+                                  label: zh ? '哈希精确匹配' : 'HASH MATCH',
+                                  color: colors.cinemaCyan,
+                                ),
+                              if (item.fromTrusted)
+                                _SubtitleTagBadge(
+                                  label: zh ? '可信来源' : 'TRUSTED',
+                                  color: colors.flameGold,
+                                ),
+                            ],
+                          ),
+                          trailing: IconButton(
+                            key: Key('online_subtitle_dl_${item.fileId}'),
+                            tooltip: zh ? '下载并挂载' : 'Download & Mount',
+                            onPressed: _downloadingFileId != null
+                                ? null
+                                : () => unawaited(_downloadAndMount(item)),
+                            icon: busy
+                                ? const SizedBox(
+                                    width: 18,
+                                    height: 18,
+                                    child: CircularProgressIndicator(
+                                      strokeWidth: 2,
+                                    ),
+                                  )
+                                : const Icon(Icons.download_rounded),
+                          ),
+                          onTap: _downloadingFileId != null
                               ? null
                               : () => unawaited(_downloadAndMount(item)),
-                          icon: busy
-                              ? const SizedBox(
-                                  width: 18,
-                                  height: 18,
-                                  child: CircularProgressIndicator(strokeWidth: 2),
-                                )
-                              : const Icon(Icons.download_rounded),
                         ),
-                        onTap: _downloadingFileId != null
-                            ? null
-                            : () => unawaited(_downloadAndMount(item)),
                       );
                     },
                   ),

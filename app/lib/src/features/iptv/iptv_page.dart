@@ -642,7 +642,7 @@ class _IptvPageState extends ConsumerState<IptvPage> {
   }
 }
 
-class _IptvChannelCard extends StatelessWidget {
+class _IptvChannelCard extends StatefulWidget {
   const _IptvChannelCard({
     required this.channel,
     required this.isFavorite,
@@ -662,136 +662,233 @@ class _IptvChannelCard extends StatelessWidget {
   final VoidCallback onToggleFavorite;
 
   @override
+  State<_IptvChannelCard> createState() => _IptvChannelCardState();
+}
+
+class _IptvChannelCardState extends State<_IptvChannelCard> {
+  bool _hovered = false;
+  bool _focused = false;
+  bool _pressed = false;
+
+  void _setPressed(bool v) {
+    if (_pressed != v) setState(() => _pressed = v);
+  }
+
+  @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
     final colors = context.firaColors;
     final textTheme = Theme.of(context).textTheme;
-    final progress = nowProgram?.progressAt(now) ?? 0.0;
+    final disableAnimations = MediaQuery.disableAnimationsOf(context);
+    final dur = disableAnimations ? Duration.zero : FiraDurations.fast;
+    final platform = Theme.of(context).platform;
+    final isMobile =
+        platform == TargetPlatform.android || platform == TargetPlatform.iOS;
+    final highlighted = (!isMobile && _hovered) || _focused;
+    final scale = disableAnimations
+        ? 1.0
+        : (_pressed ? 0.98 : (highlighted ? 1.02 : 1.0));
+    final channel = widget.channel;
+    final nowProgram = widget.nowProgram;
+    final nextProgram = widget.nextProgram;
+    final progress = (nowProgram?.progressAt(widget.now) ?? 0.0).clamp(0.0, 1.0);
 
-    return Card(
-      clipBehavior: Clip.antiAlias,
-      child: InkWell(
-        onTap: onTap,
-        child: Padding(
-          padding: const EdgeInsets.all(FiraSpacing.md),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                children: [
-                  Container(
-                    width: 40,
-                    height: 40,
-                    alignment: Alignment.center,
-                    decoration: BoxDecoration(
-                      color: colors.accentSoft,
-                      borderRadius: BorderRadius.circular(FiraRadius.sm),
-                      border: Border.all(color: colors.outline),
+    final card = AnimatedScale(
+      scale: scale,
+      duration: dur,
+      curve: Curves.easeOutCubic,
+      child: AnimatedContainer(
+        duration: dur,
+        curve: Curves.easeOutCubic,
+        decoration: BoxDecoration(
+          color: colors.surfaceElevated,
+          borderRadius: BorderRadius.circular(FiraRadius.md),
+          border: Border.all(
+            color: _focused
+                ? colors.accent
+                : highlighted
+                ? colors.accent.withValues(alpha: 0.45)
+                : colors.hairlineBorder,
+            width: _focused ? 1.6 : (highlighted ? 1.1 : 0.75),
+          ),
+          boxShadow: highlighted
+              ? [
+                  BoxShadow(
+                    color: colors.accent.withValues(
+                      alpha: _focused ? 0.24 : 0.12,
                     ),
-                    clipBehavior: Clip.antiAlias,
-                    child: channel.tvgLogo.isNotEmpty
-                        ? Image.network(
-                            channel.tvgLogo,
-                            width: 40,
-                            height: 40,
-                            fit: BoxFit.contain,
-                            cacheWidth: 80,
-                            gaplessPlayback: true,
-                            errorBuilder: (_, _, _) => _ChannelFallbackAvatar(
-                              channel: channel,
-                              colors: colors,
-                              textTheme: textTheme,
-                            ),
-                          )
-                        : _ChannelFallbackAvatar(
-                            channel: channel,
-                            colors: colors,
-                            textTheme: textTheme,
-                          ),
+                    blurRadius: 14,
                   ),
-                  const SizedBox(width: FiraSpacing.sm),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
+                ]
+              : const [],
+        ),
+        child: Material(
+          color: Colors.transparent,
+          borderRadius: BorderRadius.circular(FiraRadius.md),
+          clipBehavior: Clip.antiAlias,
+          child: InkWell(
+            onFocusChange: (hasFocus) {
+              if (_focused != hasFocus) setState(() => _focused = hasFocus);
+            },
+            onHighlightChanged: _setPressed,
+            onTap: widget.onTap,
+            child: Padding(
+              padding: const EdgeInsets.all(FiraSpacing.md),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Container(
+                        width: 40,
+                        height: 40,
+                        alignment: Alignment.center,
+                        decoration: BoxDecoration(
+                          color: colors.accentSoft,
+                          borderRadius: BorderRadius.circular(FiraRadius.sm),
+                          border: Border.all(color: colors.outline),
+                        ),
+                        clipBehavior: Clip.antiAlias,
+                        child: channel.tvgLogo.isNotEmpty
+                            ? Image.network(
+                                channel.tvgLogo,
+                                width: 40,
+                                height: 40,
+                                fit: BoxFit.contain,
+                                cacheWidth: 80,
+                                gaplessPlayback: true,
+                                errorBuilder: (_, _, _) =>
+                                    _ChannelFallbackAvatar(
+                                      channel: channel,
+                                      colors: colors,
+                                      textTheme: textTheme,
+                                    ),
+                              )
+                            : _ChannelFallbackAvatar(
+                                channel: channel,
+                                colors: colors,
+                                textTheme: textTheme,
+                              ),
+                      ),
+                      const SizedBox(width: FiraSpacing.sm),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              channel.name,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: textTheme.titleSmall?.copyWith(
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                            Text(
+                              channel.group,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: textTheme.labelSmall?.copyWith(
+                                color: colors.onSurfaceVariant,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      IconButton(
+                        visualDensity: VisualDensity.compact,
+                        onPressed: widget.onToggleFavorite,
+                        icon: Icon(
+                          widget.isFavorite
+                              ? Icons.star_rounded
+                              : Icons.star_border_rounded,
+                          color: widget.isFavorite
+                              ? colors.flameGold
+                              : colors.onSurfaceVariant,
+                          size: 20,
+                        ),
+                      ),
+                    ],
+                  ),
+                  const Spacer(),
+                  if (nowProgram != null) ...[
+                    Row(
                       children: [
-                        Text(
-                          channel.name,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: textTheme.titleSmall?.copyWith(
-                            fontWeight: FontWeight.w700,
+                        Container(
+                          width: 6,
+                          height: 6,
+                          margin: const EdgeInsets.only(right: FiraSpacing.xs),
+                          decoration: BoxDecoration(
+                            color: colors.accent,
+                            shape: BoxShape.circle,
                           ),
                         ),
-                        Text(
-                          channel.group,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: textTheme.labelSmall?.copyWith(
-                            color: colors.onSurfaceVariant,
+                        Expanded(
+                          child: Text(
+                            '${l10n.iptvNowPlaying}: ${nowProgram.title}',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: textTheme.bodySmall?.copyWith(
+                              fontWeight: FontWeight.w600,
+                            ),
                           ),
                         ),
                       ],
                     ),
-                  ),
-                  IconButton(
-                    visualDensity: VisualDensity.compact,
-                    onPressed: onToggleFavorite,
-                    icon: Icon(
-                      isFavorite
-                          ? Icons.star_rounded
-                          : Icons.star_border_rounded,
-                      color: isFavorite
-                          ? colors.flameGold
-                          : colors.onSurfaceVariant,
-                      size: 20,
+                    const SizedBox(height: FiraSpacing.xs),
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(FiraRadius.pill),
+                      child: Container(
+                        height: 4,
+                        color: colors.surfaceVariant,
+                        alignment: Alignment.centerLeft,
+                        child: AnimatedFractionallySizedBox(
+                          duration: dur,
+                          curve: Curves.easeOutCubic,
+                          widthFactor: progress,
+                          child: ColoredBox(color: colors.accent),
+                        ),
+                      ),
                     ),
-                  ),
+                    const SizedBox(height: FiraSpacing.xs),
+                    Text(
+                      nextProgram != null
+                          ? '${l10n.iptvNextUp}: ${nextProgram.title}'
+                          : '',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: textTheme.labelSmall?.copyWith(
+                        color: colors.onSurfaceVariant,
+                      ),
+                    ),
+                  ] else
+                    Text(
+                      l10n.iptvNoEpg,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: textTheme.bodySmall?.copyWith(
+                        color: colors.onSurfaceVariant,
+                      ),
+                    ),
                 ],
               ),
-              const Spacer(),
-              if (nowProgram != null) ...[
-                Text(
-                  '${l10n.iptvNowPlaying}: ${nowProgram!.title}',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: textTheme.bodySmall?.copyWith(
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-                const SizedBox(height: FiraSpacing.xs),
-                ClipRRect(
-                  borderRadius: BorderRadius.circular(FiraRadius.pill),
-                  child: LinearProgressIndicator(
-                    value: progress,
-                    minHeight: 4,
-                    backgroundColor: colors.surfaceVariant,
-                    valueColor: AlwaysStoppedAnimation<Color>(colors.accent),
-                  ),
-                ),
-                const SizedBox(height: FiraSpacing.xs),
-                Text(
-                  nextProgram != null
-                      ? '${l10n.iptvNextUp}: ${nextProgram!.title}'
-                      : '',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: textTheme.labelSmall?.copyWith(
-                    color: colors.onSurfaceVariant,
-                  ),
-                ),
-              ] else
-                Text(
-                  l10n.iptvNoEpg,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: textTheme.bodySmall?.copyWith(
-                    color: colors.onSurfaceVariant,
-                  ),
-                ),
-            ],
+            ),
           ),
         ),
       ),
+    );
+
+    return RepaintBoundary(
+      child: isMobile
+          ? card
+          : MouseRegion(
+              cursor: SystemMouseCursors.click,
+              onEnter: (_) => setState(() => _hovered = true),
+              onExit: (_) => setState(() {
+                _hovered = false;
+                _pressed = false;
+              }),
+              child: card,
+            ),
     );
   }
 }

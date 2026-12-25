@@ -186,12 +186,13 @@ class _PlayerDanmakuSheetState extends State<PlayerDanmakuSheet> {
   Widget build(BuildContext context) {
     final zh = Localizations.localeOf(context).languageCode.startsWith('zh');
     final colors = context.firaColors;
+    final disableAnimations = MediaQuery.disableAnimationsOf(context);
 
     return SafeArea(
       child: SingleChildScrollView(
         padding: const EdgeInsets.fromLTRB(
           FiraSpacing.lg,
-          FiraSpacing.md,
+          FiraSpacing.sm,
           FiraSpacing.lg,
           FiraSpacing.xl,
         ),
@@ -199,9 +200,31 @@ class _PlayerDanmakuSheetState extends State<PlayerDanmakuSheet> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
+            Center(
+              child: Container(
+                width: 36,
+                height: 4,
+                margin: const EdgeInsets.only(bottom: FiraSpacing.md),
+                decoration: BoxDecoration(
+                  color: colors.outline.withValues(alpha: 0.9),
+                  borderRadius: BorderRadius.circular(FiraRadius.pill),
+                ),
+              ),
+            ),
             Row(
               children: [
-                Icon(Icons.subtitles_outlined, color: colors.cinemaCyan),
+                Container(
+                  padding: const EdgeInsets.all(FiraSpacing.sm),
+                  decoration: BoxDecoration(
+                    color: colors.cinemaCyan.withValues(alpha: 0.14),
+                    borderRadius: BorderRadius.circular(FiraRadius.sm),
+                  ),
+                  child: Icon(
+                    Icons.subtitles_outlined,
+                    size: 18,
+                    color: colors.cinemaCyan,
+                  ),
+                ),
                 const SizedBox(width: FiraSpacing.sm),
                 Expanded(
                   child: Text(
@@ -219,14 +242,22 @@ class _PlayerDanmakuSheetState extends State<PlayerDanmakuSheet> {
                 ),
               ],
             ),
-            const SizedBox(height: FiraSpacing.sm),
+            const SizedBox(height: FiraSpacing.md),
             if (widget.core != null && widget.itemId > 0) ...[
               SizedBox(
                 width: double.infinity,
                 child: FilledButton.icon(
                   key: const Key('danmaku_auto_match_btn'),
-                  onPressed: _searching ? null : () => unawaited(_autoMatchViaCore()),
-                  icon: const Icon(Icons.auto_awesome_rounded, size: 18),
+                  onPressed: _searching
+                      ? null
+                      : () => unawaited(_autoMatchViaCore()),
+                  icon: _searching
+                      ? const SizedBox(
+                          width: 14,
+                          height: 14,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Icon(Icons.auto_awesome_rounded, size: 18),
                   label: Text(
                     zh
                         ? '智能匹配弹幕（本地侧车 / 弹弹play 文件哈希）'
@@ -251,7 +282,9 @@ class _PlayerDanmakuSheetState extends State<PlayerDanmakuSheet> {
                 ),
                 const SizedBox(width: FiraSpacing.sm),
                 FilledButton.tonalIcon(
-                  onPressed: _searching ? null : () => unawaited(_searchOnline()),
+                  onPressed: _searching
+                      ? null
+                      : () => unawaited(_searchOnline()),
                   icon: const Icon(Icons.search_rounded, size: 18),
                   label: Text(zh ? '检索' : 'Search'),
                 ),
@@ -263,38 +296,52 @@ class _PlayerDanmakuSheetState extends State<PlayerDanmakuSheet> {
                 ),
               ],
             ),
-            if (_statusMsg != null) ...[
-              const SizedBox(height: FiraSpacing.xs),
-              Text(
-                _statusMsg!,
-                style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                  color: colors.cinemaCyan,
-                ),
-              ),
-            ],
+            AnimatedSwitcher(
+              duration: disableAnimations ? Duration.zero : FiraDurations.fast,
+              child: _statusMsg == null
+                  ? const SizedBox.shrink(key: ValueKey('danmaku_status_empty'))
+                  : Padding(
+                      key: ValueKey('danmaku_status_${_statusMsg!}'),
+                      padding: const EdgeInsets.only(top: FiraSpacing.xs + 2),
+                      child: Text(
+                        _statusMsg!,
+                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                          color: colors.cinemaCyan,
+                        ),
+                      ),
+                    ),
+            ),
             if (_hits.isNotEmpty) ...[
               const SizedBox(height: FiraSpacing.sm),
               ConstrainedBox(
-                constraints: const BoxConstraints(maxHeight: 160),
-                child: ListView.builder(
+                constraints: const BoxConstraints(maxHeight: 168),
+                child: ListView.separated(
                   shrinkWrap: true,
                   itemCount: _hits.length,
+                  separatorBuilder: (_, _) =>
+                      const SizedBox(height: FiraSpacing.xs),
                   itemBuilder: (_, idx) {
                     final hit = _hits[idx];
-                    return ListTile(
-                      dense: true,
-                      title: Text(
-                        hit.animeTitle,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
+                    return Material(
+                      color: colors.surfaceVariant.withValues(alpha: 0.45),
+                      borderRadius: BorderRadius.circular(FiraRadius.sm),
+                      clipBehavior: Clip.antiAlias,
+                      child: ListTile(
+                        dense: true,
+                        title: Text(
+                          hit.animeTitle,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(fontWeight: FontWeight.w600),
+                        ),
+                        subtitle: Text(
+                          hit.episodeTitle,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                        trailing: const Icon(Icons.download_rounded, size: 18),
+                        onTap: () => unawaited(_loadEpisodeComments(hit)),
                       ),
-                      subtitle: Text(
-                        hit.episodeTitle,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                      trailing: const Icon(Icons.download_rounded, size: 18),
-                      onTap: () => unawaited(_loadEpisodeComments(hit)),
                     );
                   },
                 ),
@@ -303,6 +350,7 @@ class _PlayerDanmakuSheetState extends State<PlayerDanmakuSheet> {
             const SizedBox(height: FiraSpacing.md),
             Wrap(
               spacing: FiraSpacing.xs,
+              runSpacing: FiraSpacing.xs,
               children: [
                 FilterChip(
                   label: Text(zh ? '滚动弹幕' : 'Rolling'),

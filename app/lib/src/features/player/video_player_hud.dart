@@ -409,23 +409,27 @@ class GestureOverlayPill extends StatelessWidget {
 
     return DecoratedBox(
       decoration: BoxDecoration(
-        color: FiraPalette.darkSurface.withValues(alpha: 0.87),
+        color: FiraPalette.darkSurfaceElevated.withValues(alpha: 0.90),
         borderRadius: BorderRadius.circular(
           hasProgress ? FiraRadius.lg : FiraRadius.pill,
         ),
-        border: Border.all(color: accent.withValues(alpha: 0.55), width: 1),
+        border: Border.all(color: accent.withValues(alpha: 0.50), width: 1),
         boxShadow: [
           BoxShadow(
-            color: FiraPalette.oledBackground.withValues(alpha: 0.53),
-            blurRadius: 16,
-            offset: const Offset(0, 6),
+            color: FiraPalette.oledBackground.withValues(alpha: 0.56),
+            blurRadius: 18,
+            offset: const Offset(0, 8),
+          ),
+          BoxShadow(
+            color: accent.withValues(alpha: 0.14),
+            blurRadius: 12,
           ),
         ],
       ),
       child: Padding(
         padding: EdgeInsets.symmetric(
           horizontal: compact ? FiraSpacing.md : FiraSpacing.lg,
-          vertical: compact ? FiraSpacing.xs + 2 : FiraSpacing.md,
+          vertical: compact ? FiraSpacing.xs + 3 : FiraSpacing.md,
         ),
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -433,7 +437,14 @@ class GestureOverlayPill extends StatelessWidget {
             Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                Icon(icon, size: compact ? 16 : 20, color: accent),
+                Container(
+                  padding: EdgeInsets.all(compact ? 4 : 5),
+                  decoration: BoxDecoration(
+                    color: accent.withValues(alpha: 0.18),
+                    shape: BoxShape.circle,
+                  ),
+                  child: Icon(icon, size: compact ? 15 : 18, color: accent),
+                ),
                 const SizedBox(width: FiraSpacing.sm),
                 Text(
                   label,
@@ -461,12 +472,12 @@ class GestureOverlayPill extends StatelessWidget {
             if (hasProgress) ...[
               const SizedBox(height: FiraSpacing.sm),
               SizedBox(
-                width: 148,
+                width: 152,
                 child: ClipRRect(
                   borderRadius: BorderRadius.circular(FiraRadius.pill),
                   child: LinearProgressIndicator(
                     value: progress!.clamp(0.0, 1.0),
-                    minHeight: 4,
+                    minHeight: 4.5,
                     backgroundColor: Colors.white24,
                     valueColor: AlwaysStoppedAnimation(accent),
                   ),
@@ -563,6 +574,7 @@ Widget? buildPlayerCenterFeedbackPill({
 }) {
   if (dragMode == FiraDragGestureMode.brightness) {
     return GestureOverlayPill(
+      key: const ValueKey('gesture_hud_brightness'),
       icon: Icons.wb_sunny_rounded,
       label: '${(brightness * 100).round()}%',
       progress: brightness,
@@ -571,6 +583,7 @@ Widget? buildPlayerCenterFeedbackPill({
   }
   if (dragMode == FiraDragGestureMode.volume) {
     return GestureOverlayPill(
+      key: const ValueKey('gesture_hud_volume'),
       icon: volume <= 0 ? Icons.volume_off_rounded : Icons.volume_up_rounded,
       label: '${volume.round()}%',
       progress: volume / 100.0,
@@ -580,6 +593,7 @@ Widget? buildPlayerCenterFeedbackPill({
   if (dragMode == FiraDragGestureMode.seek && scrubPreviewPos != null) {
     final delta = scrubPreviewPos - seekOrigin;
     return GestureOverlayPill(
+      key: const ValueKey('gesture_hud_seek'),
       icon: delta.isNegative
           ? Icons.fast_rewind_rounded
           : Icons.fast_forward_rounded,
@@ -590,6 +604,7 @@ Widget? buildPlayerCenterFeedbackPill({
   }
   if (transientFeedback case final fb?) {
     return GestureOverlayPill(
+      key: ValueKey('gesture_hud_transient_${fb.label}'),
       icon: fb.icon,
       label: fb.label,
       subtitle: fb.subtitle,

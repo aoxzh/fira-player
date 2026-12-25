@@ -87,12 +87,26 @@ class AnimeDetailPosterCover extends StatelessWidget {
   Widget build(BuildContext context) {
     final colors = context.firaColors;
     final hasUrl = url != null && url!.trim().isNotEmpty;
-    return ClipRRect(
-      borderRadius: BorderRadius.circular(FiraRadius.md),
-      child: Container(
-        width: 108,
-        height: 162,
+    return Container(
+      width: 108,
+      height: 162,
+      decoration: BoxDecoration(
         color: colors.surfaceVariant,
+        borderRadius: BorderRadius.circular(FiraRadius.md),
+        border: Border.all(
+          color: Colors.white.withValues(alpha: 0.12),
+          width: 0.75,
+        ),
+        boxShadow: [
+          BoxShadow(
+            color: FiraPalette.oledBackground.withValues(alpha: 0.42),
+            blurRadius: 16,
+            offset: const Offset(0, 6),
+          ),
+        ],
+      ),
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(FiraRadius.md),
         child: hasUrl
             ? Image.network(
                 url!,
@@ -122,7 +136,7 @@ class AnimeDetailPosterCover extends StatelessWidget {
   }
 }
 
-class AnimeEnrichedEpisodeTile extends StatelessWidget {
+class AnimeEnrichedEpisodeTile extends StatefulWidget {
   const AnimeEnrichedEpisodeTile({
     super.key,
     required this.episode,
@@ -139,88 +153,146 @@ class AnimeEnrichedEpisodeTile extends StatelessWidget {
   final VoidCallback onTap;
 
   @override
+  State<AnimeEnrichedEpisodeTile> createState() =>
+      _AnimeEnrichedEpisodeTileState();
+}
+
+class _AnimeEnrichedEpisodeTileState extends State<AnimeEnrichedEpisodeTile> {
+  bool _hovered = false;
+  bool _pressed = false;
+
+  @override
   Widget build(BuildContext context) {
     final colors = context.firaColors;
     final textTheme = Theme.of(context).textTheme;
-    final headline = meta != null ? meta!.formattedHeadline() : episode.name;
+    final disableAnimations = MediaQuery.disableAnimationsOf(context);
+    final dur = disableAnimations ? Duration.zero : FiraDurations.fast;
+    final platform = Theme.of(context).platform;
+    final isMobile =
+        platform == TargetPlatform.android || platform == TargetPlatform.iOS;
+    final highlighted = !isMobile && _hovered && !widget.disabled;
+    final scale = disableAnimations
+        ? 1.0
+        : (_pressed ? 0.99 : (highlighted ? 1.01 : 1.0));
+    final headline = widget.meta != null
+        ? widget.meta!.formattedHeadline()
+        : widget.episode.name;
     final metadataLine = [
-      if (meta?.airDate != null && meta!.airDate!.isNotEmpty) meta!.airDate!,
-      if (meta?.duration != null && meta!.duration!.isNotEmpty)
-        meta!.duration!,
+      if (widget.meta?.airDate != null && widget.meta!.airDate!.isNotEmpty)
+        widget.meta!.airDate!,
+      if (widget.meta?.duration != null && widget.meta!.duration!.isNotEmpty)
+        widget.meta!.duration!,
     ].join(' · ');
 
-    return RepaintBoundary(
-      child: Material(
-        color: isLastWatched
-            ? colors.accentSoft
-            : colors.surfaceVariant.withValues(alpha: 0.55),
-        borderRadius: BorderRadius.circular(FiraRadius.md),
-        clipBehavior: Clip.antiAlias,
-        child: InkWell(
-          onTap: disabled ? null : onTap,
-          child: Padding(
-            padding: const EdgeInsets.all(FiraSpacing.md),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    TechBadge(
-                      label: episode.name,
-                      tone: isLastWatched
-                          ? TechBadgeTone.flame
-                          : TechBadgeTone.neutral,
-                    ),
-                    const SizedBox(width: FiraSpacing.sm),
-                    Expanded(
-                      child: Text(
-                        headline,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: textTheme.titleSmall?.copyWith(
-                          fontWeight: FontWeight.w700,
-                          color: isLastWatched
-                              ? colors.accent
-                              : Theme.of(context).colorScheme.onSurface,
+    final card = AnimatedScale(
+      scale: scale,
+      duration: dur,
+      curve: Curves.easeOutCubic,
+      child: AnimatedContainer(
+        duration: dur,
+        curve: Curves.easeOutCubic,
+        decoration: BoxDecoration(
+          color: widget.isLastWatched
+              ? colors.accentSoft
+              : colors.surfaceVariant.withValues(alpha: highlighted ? 0.72 : 0.55),
+          borderRadius: BorderRadius.circular(FiraRadius.md),
+          border: Border.all(
+            color: widget.isLastWatched || highlighted
+                ? colors.accent.withValues(alpha: widget.isLastWatched ? 0.65 : 0.45)
+                : colors.hairlineBorder,
+            width: widget.isLastWatched || highlighted ? 1.1 : 0.75,
+          ),
+        ),
+        child: Material(
+          color: Colors.transparent,
+          borderRadius: BorderRadius.circular(FiraRadius.md),
+          clipBehavior: Clip.antiAlias,
+          child: InkWell(
+            onHighlightChanged: (v) {
+              if (_pressed != v) setState(() => _pressed = v);
+            },
+            onTap: widget.disabled ? null : widget.onTap,
+            child: Padding(
+              padding: const EdgeInsets.all(FiraSpacing.md),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      TechBadge(
+                        label: widget.episode.name,
+                        tone: widget.isLastWatched
+                            ? TechBadgeTone.flame
+                            : TechBadgeTone.neutral,
+                      ),
+                      const SizedBox(width: FiraSpacing.sm),
+                      Expanded(
+                        child: Text(
+                          headline,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: textTheme.titleSmall?.copyWith(
+                            fontWeight: FontWeight.w700,
+                            color: widget.isLastWatched
+                                ? colors.accent
+                                : Theme.of(context).colorScheme.onSurface,
+                          ),
                         ),
                       ),
-                    ),
-                    if (metadataLine.isNotEmpty) ...[
-                      const SizedBox(width: FiraSpacing.sm),
-                      Text(
-                        metadataLine,
-                        style: textTheme.labelSmall?.copyWith(
-                          color: colors.onSurfaceVariant,
+                      if (metadataLine.isNotEmpty) ...[
+                        const SizedBox(width: FiraSpacing.sm),
+                        Text(
+                          metadataLine,
+                          style: textTheme.labelSmall?.copyWith(
+                            color: colors.onSurfaceVariant,
+                          ),
                         ),
+                      ],
+                      const SizedBox(width: FiraSpacing.xs),
+                      Icon(
+                        Icons.play_circle_outline_rounded,
+                        size: 20,
+                        color: widget.isLastWatched || highlighted
+                            ? colors.accent
+                            : colors.onSurfaceVariant,
                       ),
                     ],
-                    const SizedBox(width: FiraSpacing.xs),
-                    Icon(
-                      Icons.play_circle_outline_rounded,
-                      size: 20,
-                      color: isLastWatched
-                          ? colors.accent
-                          : colors.onSurfaceVariant,
+                  ),
+                  if (widget.meta?.summary != null &&
+                      widget.meta!.summary!.isNotEmpty) ...[
+                    const SizedBox(height: FiraSpacing.xs),
+                    Text(
+                      widget.meta!.summary!,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: textTheme.bodySmall?.copyWith(
+                        color: colors.onSurfaceVariant,
+                        height: 1.4,
+                      ),
                     ),
                   ],
-                ),
-                if (meta?.summary != null && meta!.summary!.isNotEmpty) ...[
-                  const SizedBox(height: FiraSpacing.xs),
-                  Text(
-                    meta!.summary!,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: textTheme.bodySmall?.copyWith(
-                      color: colors.onSurfaceVariant,
-                      height: 1.4,
-                    ),
-                  ),
                 ],
-              ],
+              ),
             ),
           ),
         ),
       ),
+    );
+
+    return RepaintBoundary(
+      child: isMobile
+          ? card
+          : MouseRegion(
+              cursor: widget.disabled
+                  ? SystemMouseCursors.basic
+                  : SystemMouseCursors.click,
+              onEnter: (_) => setState(() => _hovered = true),
+              onExit: (_) => setState(() {
+                _hovered = false;
+                _pressed = false;
+              }),
+              child: card,
+            ),
     );
   }
 }

@@ -441,7 +441,7 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage> {
           onResolveQueueEpisode: widget.onResolveQueueEpisode,
           onRequestTrickplayFrame: widget.onRequestTrickplayFrame,
           onPreviousChannel: widget.onPreviousChannel, onNextChannel: widget.onNextChannel,
-          fullscreenController: _fullscreen,
+          fullscreenController: _fullscreen, androidPipController: _androidPip,
         ),
       ));
     } catch (_) {
@@ -541,7 +541,8 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage> {
             _stopAndSilenceSync();
             await Navigator.of(context).pushReplacement(
               MaterialPageRoute<void>(builder: (_) => VideoPlayerPage(
-                target: next, autoPlay: autoPlay, fullscreenController: _fullscreen,
+                target: next, autoPlay: autoPlay,
+                fullscreenController: _fullscreen, androidPipController: _androidPip,
               )),
             );
           },
@@ -766,13 +767,14 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage> {
   @override
   void dispose() {
     _cancelTimersAndSubs();
+    _androidPip.isInPipMode.removeListener(_onAndroidPipModeChanged);
     final handoff = _handingOffToReplacement;
     unawaited(_teardown.shutdownAndDispose(safeCleanups: [
       () => unawaited(_liveThumbController.dispose()),
       if (!handoff) () => FiraWakelock.setKeepScreenOn(false),
       if (!handoff) () => unawaited(_fullscreen.restoreIfNeeded()),
       if (!handoff) () => unawaited(_miniWindow.restoreIfNeeded()),
-      () => unawaited(_androidPip.dispose(disableAutoPip: !handoff)),
+      if (!handoff) () => unawaited(_androidPip.dispose(disableAutoPip: true)),
       if (!handoff) () => _connectNotifier.setPlayerActive(false),
       if (!handoff) () => unawaited(reportPlayerConnectIdle(_core)),
       () => unawaited(_persistProgress(fromDispose: true)),
@@ -865,93 +867,82 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage> {
               ),
               ValueListenableBuilder<bool>(
                 valueListenable: _osdVisibleVN,
-                builder: (_, showOsd, child) => AnimatedOpacity(
-                  opacity: (showOsd && !_locked) ? 1 : 0, duration: FiraDurations.fast,
-                  child: IgnorePointer(ignoring: !showOsd || _locked, child: child),
-                ),
-                child: Column(
-                  children: [
-                    RepaintBoundary(
-                      child: ListenableBuilder(
-                      listenable: Listenable.merge([_sleepTimer, _syncPlay]),
-                      builder: (_, _) => VideoPlayerTopBar(
-                        target: widget.target, hasChapters: _chapters.isNotEmpty,
-                        showStatsHud: _showStatsHud,
-                        danmakuEnabled: _danmakuItems.isNotEmpty && _danmakuConfig.enabled,
-                        proControlsActive: proActive,
-                        showMiniWindowToggle: _miniWindow.isSupported, isMiniWindow: _miniWindow.isMiniMode,
-                        showAndroidPipButton: _androidPipSupported,
-                        onEnterAndroidPip: _androidPipSupported ? () => unawaited(_enterAndroidPip()) : null,
-                        hasBlurayMenu: widget.blurayMenu != null ||
-                            widget.opticalDisc != null ||
-                            widget.target.uri.toLowerCase().startsWith('bd://') ||
-                            widget.target.uri.toLowerCase().startsWith('dvd://'),
-                        sleepTimerLabel: _sleepTimer.isActive ? _sleepTimer.formattedRemaining : null,
-                        syncPlayParticipants: _syncPlay.isConnected ? _syncPlay.participants : 0,
-                        onBack: () => unawaited(_exitPlayer()),
-                        onOpenChapters: () => _openModalWithOsdHold(
-                          showPlayerChaptersModal(context, chapters: _chapters, onSeek: (pos) => unawaited(_player.seek(pos))),
-                        ),
-                        onOpenBlurayMenu: _openBlurayMenuSheet,
-                        onOpenSleepTimer: () => _openModalWithOsdHold(showPlayerSleepTimerSheet(context, controller: _sleepTimer)),
-                        onOpenSyncPlay: () => _openModalWithOsdHold(showSyncPlaySheet(
-                          context, controller: _syncPlay, mediaId: widget.target.itemUid, title: widget.target.title,
+                builder: (_, showOsd, _) {
+                  final osdVisible = showOsd && !_locked;
+                  return Column(
+                    children: [
+                      OsdAnimatedChrome(
+                        key: const Key('osd_top_bar_chrome'),
+                        visible: osdVisible, hiddenOffset: const Offset(0, -0.22),
+                        child: RepaintBoundary(child: ListenableBuilder(
+                          listenable: Listenable.merge([_sleepTimer, _syncPlay]),
+                          builder: (_, _) => VideoPlayerTopBar(
+                            target: widget.target, hasChapters: _chapters.isNotEmpty, showStatsHud: _showStatsHud,
+                            danmakuEnabled: _danmakuItems.isNotEmpty && _danmakuConfig.enabled, proControlsActive: proActive,
+                            showMiniWindowToggle: _miniWindow.isSupported, isMiniWindow: _miniWindow.isMiniMode,
+                            showAndroidPipButton: _androidPipSupported,
+                            onEnterAndroidPip: _androidPipSupported ? () => unawaited(_enterAndroidPip()) : null,
+                            hasBlurayMenu: widget.blurayMenu != null || widget.opticalDisc != null ||
+                                widget.target.uri.toLowerCase().startsWith('bd://') || widget.target.uri.toLowerCase().startsWith('dvd://'),
+                            sleepTimerLabel: _sleepTimer.isActive ? _sleepTimer.formattedRemaining : null,
+                            syncPlayParticipants: _syncPlay.isConnected ? _syncPlay.participants : 0,
+                            onBack: () => unawaited(_exitPlayer()),
+                            onOpenChapters: () => _openModalWithOsdHold(
+                              showPlayerChaptersModal(context, chapters: _chapters, onSeek: (pos) => unawaited(_player.seek(pos))),
+                            ),
+                            onOpenBlurayMenu: _openBlurayMenuSheet,
+                            onOpenSleepTimer: () => _openModalWithOsdHold(showPlayerSleepTimerSheet(context, controller: _sleepTimer)),
+                            onOpenSyncPlay: () => _openModalWithOsdHold(showSyncPlaySheet(
+                              context, controller: _syncPlay, mediaId: widget.target.itemUid, title: widget.target.title,
+                            )),
+                            onOpenDanmaku: _openDanmakuSheet, onCaptureScreenshot: () => unawaited(_captureScreenshot()),
+                            onOpenProControls: _openProControlsSheet, onToggleMiniWindow: () => unawaited(_toggleMiniWindow()),
+                            onOpenEngineSettings: _openEngineSettingsSheet,
+                            onOpenCast: () => openPlayerCastSheet(context, itemId: widget.target.itemId, positionMs: _positionVN.value.inMilliseconds),
+                            onToggleStatsHud: () { _toggleStatsHud(); _scheduleHideOsd(); }, onToggleLock: _toggleScreenLock,
+                          ),
                         )),
-                        onOpenDanmaku: _openDanmakuSheet, onCaptureScreenshot: () => unawaited(_captureScreenshot()),
-                        onOpenProControls: _openProControlsSheet, onToggleMiniWindow: () => unawaited(_toggleMiniWindow()),
-                        onOpenEngineSettings: _openEngineSettingsSheet,
-                        onOpenCast: () => openPlayerCastSheet(context, itemId: widget.target.itemId, positionMs: _positionVN.value.inMilliseconds),
-                        onToggleStatsHud: () { _toggleStatsHud(); _scheduleHideOsd(); }, onToggleLock: _toggleScreenLock,
                       ),
-                    ),
-                    ),
-                    const Spacer(),
-                    RepaintBoundary(
-                      child: VideoPlayerBottomBar(
-                      timelineListenable: _timelineListenable, positionVN: _positionVN,
-                      durationVN: _durationVN, bufferVN: _bufferVN, osdVisibleListenable: _osdVisibleVN,
-                      sliderDragMsListenable: _sliderDragMsVN, scrubPreviewPosListenable: _scrubPreviewPosVN,
-                      playingListenable: _playingVN, volumeListenable: _volumeVN,
-                      playing: _playing, volume: _volume, speed: _speed, speedSteps: _speedSteps,
-                      chapters: _chapters, hasPreviousEpisode: hasPrev,
-                      hasNextEpisode: hasNext,
-                      hasRouteSwitcher: widget.routes.isNotEmpty && widget.onResolveRouteEpisode != null,
-                      qualityLabel: _qualityPreset == PlayerQualityPreset.original ? null : _qualityPreset.shortLabel,
-                      liveSpecStrip: PlayerLiveSpecStrip(
-                        telemetryListenable: _telemetryVN,
-                        videoWidth: _videoWidth,
-                        videoHeight: _videoHeight,
-                        videoParams: _videoParams,
-                        activeTrack: _activeTrack,
+                      const Spacer(),
+                      OsdAnimatedChrome(
+                        key: const Key('osd_bottom_bar_chrome'),
+                        visible: osdVisible, hiddenOffset: const Offset(0, 0.22),
+                        child: RepaintBoundary(child: VideoPlayerBottomBar(
+                          timelineListenable: _timelineListenable, positionVN: _positionVN,
+                          durationVN: _durationVN, bufferVN: _bufferVN, osdVisibleListenable: _osdVisibleVN,
+                          sliderDragMsListenable: _sliderDragMsVN, scrubPreviewPosListenable: _scrubPreviewPosVN,
+                          playingListenable: _playingVN, volumeListenable: _volumeVN,
+                          playing: _playing, volume: _volume, speed: _speed, speedSteps: _speedSteps,
+                          chapters: _chapters, hasPreviousEpisode: hasPrev, hasNextEpisode: hasNext,
+                          hasRouteSwitcher: widget.routes.isNotEmpty && widget.onResolveRouteEpisode != null,
+                          qualityLabel: _qualityPreset == PlayerQualityPreset.original ? null : _qualityPreset.shortLabel,
+                          liveSpecStrip: PlayerLiveSpecStrip(
+                            telemetryListenable: _telemetryVN, videoWidth: _videoWidth, videoHeight: _videoHeight,
+                            videoParams: _videoParams, activeTrack: _activeTrack,
+                          ),
+                          onRequestTrickplayFrame: _trickplayLoader,
+                          onPreviousEpisode: hasPrev ? _zapPrevious : null, onNextEpisode: hasNext ? _zapNext : null,
+                          onOpenRoutes: widget.routes.isNotEmpty && widget.onResolveRouteEpisode != null ? _openRoutesSheet : null,
+                          onOpenQuality: _openQualitySheet, onSliderStart: () => _hideTimer?.cancel(),
+                          onSliderChange: (v) => _sliderDragMsVN.value = v,
+                          onSliderEnd: (v) {
+                            _sliderDragMsVN.value = null;
+                            final targetPos = Duration(milliseconds: v.round());
+                            unawaited(_player.seek(targetPos)); _syncPlay.sendSeek(targetPos, playing: _playing); _scheduleHideOsd();
+                          },
+                          onSeekRelative: _seekRelative,
+                          onPlayOrPause: () {
+                            final willPlay = !_playing;
+                            unawaited(_player.playOrPause());
+                            if (willPlay) { _syncPlay.sendPlay(_positionVN.value); } else { _syncPlay.sendPause(_positionVN.value); }
+                          },
+                          onToggleMute: _toggleMute, onSelectSpeed: (v) { setState(() => _speed = v); _player.setRate(v); },
+                          onOpenAudioTracks: _openAudioTracksModal, onOpenSubtitleTracks: _openSubtitleTracksModal,
+                        )),
                       ),
-                      onRequestTrickplayFrame: _trickplayLoader,
-                      onPreviousEpisode: hasPrev ? _zapPrevious : null,
-                      onNextEpisode: hasNext ? _zapNext : null,
-                      onOpenRoutes: widget.routes.isNotEmpty && widget.onResolveRouteEpisode != null
-                          ? _openRoutesSheet
-                          : null,
-                      onOpenQuality: _openQualitySheet,
-                      onSliderStart: () => _hideTimer?.cancel(),
-                      onSliderChange: (v) => _sliderDragMsVN.value = v,
-                      onSliderEnd: (v) {
-                        _sliderDragMsVN.value = null;
-                        final targetPos = Duration(milliseconds: v.round());
-                        unawaited(_player.seek(targetPos));
-                        _syncPlay.sendSeek(targetPos, playing: _playing);
-                        _scheduleHideOsd();
-                      },
-                      onSeekRelative: _seekRelative,
-                      onPlayOrPause: () {
-                        final willPlay = !_playing;
-                        unawaited(_player.playOrPause());
-                        if (willPlay) { _syncPlay.sendPlay(_positionVN.value); } else { _syncPlay.sendPause(_positionVN.value); }
-                      },
-                      onToggleMute: _toggleMute, onSelectSpeed: (v) { setState(() => _speed = v); _player.setRate(v); },
-                      onOpenAudioTracks: _openAudioTracksModal, onOpenSubtitleTracks: _openSubtitleTracksModal,
-                    ),
-                    ),
-                  ],
-                ),
+                    ],
+                  );
+                },
               ),
               VideoPlayerAuxOverlays(
                 topPad: topPad, target: widget.target, bufferingVN: _bufferingVN,

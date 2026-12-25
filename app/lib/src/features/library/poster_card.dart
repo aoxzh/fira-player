@@ -16,12 +16,18 @@ bool _isCardActivateKey(LogicalKeyboardKey key) =>
     key == LogicalKeyboardKey.space ||
     key == LogicalKeyboardKey.gameButtonA;
 
-/// 2:3 无边框影院海报卡片（支持 1.04× 悬停微浮、右上角克制微标签与 2 行干净排版）。
+/// 2:3 无边框影院海报卡片（支持 1.035× 悬停/聚焦微浮、按压回弹、柔光描边与播放徽标渐显）。
 class PosterCard extends StatefulWidget {
-  const PosterCard({super.key, required this.item, required this.onTap});
+  const PosterCard({
+    super.key,
+    required this.item,
+    required this.onTap,
+    this.heroTag,
+  });
 
   final FiraMediaItem item;
   final VoidCallback onTap;
+  final Object? heroTag;
 
   @override
   State<PosterCard> createState() => _PosterCardState();
@@ -30,6 +36,11 @@ class PosterCard extends StatefulWidget {
 class _PosterCardState extends State<PosterCard> {
   bool _hovered = false;
   bool _focused = false;
+  bool _pressed = false;
+
+  void _setPressed(bool value) {
+    if (_pressed != value) setState(() => _pressed = value);
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -39,16 +50,26 @@ class _PosterCardState extends State<PosterCard> {
     final platform = Theme.of(context).platform;
     final isMobile =
         platform == TargetPlatform.android || platform == TargetPlatform.iOS;
+    final disableAnimations = MediaQuery.disableAnimationsOf(context);
+    final animDuration = disableAnimations ? Duration.zero : FiraDurations.fast;
     final highlighted = (!isMobile && _hovered) || _focused;
+    final targetScale = _pressed
+        ? 0.965
+        : (highlighted ? 1.035 : 1.0);
     // Keep at most ONE subtle top-right micro-tag (no badge soup!)
     final cornerBadge = item.hdrBadge ?? item.resolutionBadge;
+
+    Widget artwork = _PosterArtwork(item: item);
+    if (widget.heroTag != null) {
+      artwork = Hero(tag: widget.heroTag!, child: artwork);
+    }
 
     Widget posterFrame = ClipRRect(
       borderRadius: BorderRadius.circular(FiraRadius.posterGrid),
       child: Stack(
         fit: StackFit.expand,
         children: [
-          _PosterArtwork(item: item),
+          artwork,
           if (cornerBadge != null)
             Positioned(
               top: FiraSpacing.sm,
@@ -60,36 +81,61 @@ class _PosterCardState extends State<PosterCard> {
                     : TechBadgeTone.neutral,
               ),
             ),
-          // 仅桌面端悬停或键盘/TV 聚焦时挂载播放覆层，移动端滚动零多余透明度动画控制器分配
-          if (highlighted)
-            ColoredBox(
-              color: FiraPalette.oledBackground.withValues(alpha: 0.28),
-              child: Center(
-                child: Container(
-                  width: 44,
-                  height: 44,
-                  decoration: const BoxDecoration(
-                    color: FiraPalette.cinemaWhiteButton,
-                    shape: BoxShape.circle,
-                  ),
-                  child: const Icon(
-                    Icons.play_arrow_rounded,
-                    color: FiraPalette.cinemaWhiteInk,
-                    size: 26,
+          // 桌面悬停或键盘/TV 聚焦时平滑渐显播放徽标；移动端常规滚动保持零额外动画负担
+          if (!isMobile || _focused)
+            IgnorePointer(
+              child: AnimatedOpacity(
+                opacity: highlighted ? 1.0 : 0.0,
+                duration: animDuration,
+                curve: Curves.easeOutCubic,
+                child: ColoredBox(
+                  color: FiraPalette.oledBackground.withValues(alpha: 0.30),
+                  child: Center(
+                    child: AnimatedScale(
+                      scale: highlighted ? (_pressed ? 0.92 : 1.0) : 0.84,
+                      duration: animDuration,
+                      curve: Curves.easeOutCubic,
+                      child: Container(
+                        width: 44,
+                        height: 44,
+                        decoration: BoxDecoration(
+                          color: FiraPalette.cinemaWhiteButton,
+                          shape: BoxShape.circle,
+                          boxShadow: [
+                            BoxShadow(
+                              color: FiraPalette.oledBackground.withValues(
+                                alpha: 0.45,
+                              ),
+                              blurRadius: 14,
+                              offset: const Offset(0, 4),
+                            ),
+                          ],
+                        ),
+                        child: const Icon(
+                          Icons.play_arrow_rounded,
+                          color: FiraPalette.cinemaWhiteInk,
+                          size: 26,
+                        ),
+                      ),
+                    ),
                   ),
                 ),
               ),
             ),
-          // Specular white @ 8% hairline rim
+          // Specular white hairline rim + glowing accent focus/hover border
           IgnorePointer(
-            child: DecoratedBox(
+            child: AnimatedContainer(
+              duration: animDuration,
+              curve: Curves.easeOutCubic,
               decoration: BoxDecoration(
                 borderRadius: BorderRadius.circular(FiraRadius.posterGrid),
                 border: Border.all(
                   color: _focused
                       ? colors.accent
-                      : Colors.white.withValues(alpha: highlighted ? 0.22 : 0.08),
-                  width: _focused ? 2.0 : 0.75,
+                      : highlighted
+                      ? colors.accent.withValues(alpha: 0.55)
+                      : Colors.white.withValues(alpha: 0.09),
+                  width: _focused ? 2.0 : (highlighted ? 1.25 : 0.75),
                 ),
               ),
             ),
@@ -112,20 +158,32 @@ class _PosterCardState extends State<PosterCard> {
       ),
     );
 
-    if (!isMobile || _focused) {
+    if (!isMobile || _focused || _pressed) {
       posterFrame = AnimatedScale(
-        scale: highlighted ? 1.03 : 1.0,
-        duration: FiraDurations.fast,
+        scale: disableAnimations ? 1.0 : targetScale,
+        duration: animDuration,
         curve: Curves.easeOutCubic,
-        child: DecoratedBox(
+        child: AnimatedContainer(
+          duration: animDuration,
+          curve: Curves.easeOutCubic,
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(FiraRadius.posterGrid),
-            border: highlighted
-                ? Border.all(
-                    color: colors.accent.withValues(alpha: _focused ? 0.85 : 0.45),
-                    width: _focused ? 1.5 : 1.0,
-                  )
-                : null,
+            boxShadow: highlighted
+                ? [
+                    BoxShadow(
+                      color: colors.accent.withValues(
+                        alpha: _focused ? 0.34 : 0.18,
+                      ),
+                      blurRadius: _focused ? 20 : 14,
+                      spreadRadius: _focused ? 1 : 0,
+                    ),
+                    BoxShadow(
+                      color: FiraPalette.oledBackground.withValues(alpha: 0.45),
+                      blurRadius: 16,
+                      offset: const Offset(0, 8),
+                    ),
+                  ]
+                : const [],
           ),
           child: posterFrame,
         ),
@@ -144,6 +202,9 @@ class _PosterCardState extends State<PosterCard> {
         return KeyEventResult.ignored;
       },
       child: GestureDetector(
+        onTapDown: (_) => _setPressed(true),
+        onTapUp: (_) => _setPressed(false),
+        onTapCancel: () => _setPressed(false),
         onTap: widget.onTap,
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -176,7 +237,10 @@ class _PosterCardState extends State<PosterCard> {
           ? column
           : MouseRegion(
               onEnter: (_) => setState(() => _hovered = true),
-              onExit: (_) => setState(() => _hovered = false),
+              onExit: (_) => setState(() {
+                _hovered = false;
+                _pressed = false;
+              }),
               cursor: SystemMouseCursors.click,
               child: column,
             ),
@@ -219,6 +283,11 @@ class ContinueWatchingCard extends StatefulWidget {
 class _ContinueWatchingCardState extends State<ContinueWatchingCard> {
   bool _hovered = false;
   bool _focused = false;
+  bool _pressed = false;
+
+  void _setPressed(bool value) {
+    if (_pressed != value) setState(() => _pressed = value);
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -228,7 +297,12 @@ class _ContinueWatchingCardState extends State<ContinueWatchingCard> {
     final platform = Theme.of(context).platform;
     final isMobile =
         platform == TargetPlatform.android || platform == TargetPlatform.iOS;
+    final disableAnimations = MediaQuery.disableAnimationsOf(context);
+    final animDuration = disableAnimations ? Duration.zero : FiraDurations.fast;
     final highlighted = (!isMobile && _hovered) || _focused;
+    final targetScale = _pressed
+        ? 0.97
+        : (highlighted ? 1.03 : 1.0);
     final epTag =
         widget.badgeText ??
         (item.seasonNo != null && item.episodeNo != null
@@ -260,37 +334,50 @@ class _ContinueWatchingCardState extends State<ContinueWatchingCard> {
               child: TechBadge(label: epTag),
             ),
           Center(
-            child: Container(
-              width: 44,
-              height: 44,
-              decoration: BoxDecoration(
-                color: highlighted
-                    ? FiraPalette.cinemaWhiteButton
-                    : FiraPalette.oledBackground.withValues(alpha: 0.65),
-                shape: BoxShape.circle,
-                border: Border.all(
-                  color: Colors.white.withValues(alpha: 0.25),
-                  width: 0.75,
+            child: AnimatedScale(
+              scale: disableAnimations
+                  ? 1.0
+                  : (_pressed ? 0.92 : (highlighted ? 1.08 : 1.0)),
+              duration: animDuration,
+              curve: Curves.easeOutCubic,
+              child: AnimatedContainer(
+                duration: animDuration,
+                curve: Curves.easeOutCubic,
+                width: 44,
+                height: 44,
+                decoration: BoxDecoration(
+                  color: highlighted
+                      ? FiraPalette.cinemaWhiteButton
+                      : FiraPalette.oledBackground.withValues(alpha: 0.65),
+                  shape: BoxShape.circle,
+                  border: Border.all(
+                    color: Colors.white.withValues(alpha: 0.25),
+                    width: 0.75,
+                  ),
                 ),
-              ),
-              child: Icon(
-                Icons.play_arrow_rounded,
-                color: highlighted
-                    ? FiraPalette.cinemaWhiteInk
-                    : FiraPalette.cinemaWhiteButton,
-                size: 26,
+                child: Icon(
+                  Icons.play_arrow_rounded,
+                  color: highlighted
+                      ? FiraPalette.cinemaWhiteInk
+                      : FiraPalette.cinemaWhiteButton,
+                  size: 26,
+                ),
               ),
             ),
           ),
           IgnorePointer(
-            child: DecoratedBox(
+            child: AnimatedContainer(
+              duration: animDuration,
+              curve: Curves.easeOutCubic,
               decoration: BoxDecoration(
                 borderRadius: BorderRadius.circular(FiraRadius.stillCard),
                 border: Border.all(
                   color: _focused
                       ? colors.accent
-                      : Colors.white.withValues(alpha: highlighted ? 0.24 : 0.08),
-                  width: _focused ? 2.0 : 0.75,
+                      : highlighted
+                      ? colors.accent.withValues(alpha: 0.55)
+                      : Colors.white.withValues(alpha: 0.08),
+                  width: _focused ? 2.0 : (highlighted ? 1.25 : 0.75),
                 ),
               ),
             ),
@@ -311,12 +398,29 @@ class _ContinueWatchingCardState extends State<ContinueWatchingCard> {
       ),
     );
 
-    if (!isMobile || _focused) {
+    if (!isMobile || _focused || _pressed) {
       stillFrame = AnimatedScale(
-        scale: highlighted ? 1.03 : 1.0,
-        duration: FiraDurations.fast,
+        scale: disableAnimations ? 1.0 : targetScale,
+        duration: animDuration,
         curve: Curves.easeOutCubic,
-        child: stillFrame,
+        child: AnimatedContainer(
+          duration: animDuration,
+          curve: Curves.easeOutCubic,
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(FiraRadius.stillCard),
+            boxShadow: highlighted
+                ? [
+                    BoxShadow(
+                      color: colors.accent.withValues(
+                        alpha: _focused ? 0.30 : 0.16,
+                      ),
+                      blurRadius: 16,
+                    ),
+                  ]
+                : const [],
+          ),
+          child: stillFrame,
+        ),
       );
     }
 
@@ -334,6 +438,9 @@ class _ContinueWatchingCardState extends State<ContinueWatchingCard> {
           return KeyEventResult.ignored;
         },
         child: GestureDetector(
+          onTapDown: (_) => _setPressed(true),
+          onTapUp: (_) => _setPressed(false),
+          onTapCancel: () => _setPressed(false),
           onTap: widget.onTap,
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -371,7 +478,10 @@ class _ContinueWatchingCardState extends State<ContinueWatchingCard> {
           ? body
           : MouseRegion(
               onEnter: (_) => setState(() => _hovered = true),
-              onExit: (_) => setState(() => _hovered = false),
+              onExit: (_) => setState(() {
+                _hovered = false;
+                _pressed = false;
+              }),
               cursor: SystemMouseCursors.click,
               child: body,
             ),

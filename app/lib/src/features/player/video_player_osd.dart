@@ -3,21 +3,19 @@
 
 import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:material_ui/material_ui.dart';
-import 'package:media_kit/media_kit.dart';
 
 import '../../bridge/fira_core_service.dart';
 import '../../l10n/generated/app_localizations.dart';
 import '../../theme/theme.dart';
-import 'intro_skip_overlay.dart';
 import 'player_cinema_drawers.dart';
 import 'player_engine.dart';
-import 'player_features.dart';
-import 'player_pro_controls.dart';
 import 'video_player_hud.dart';
+import 'video_player_osd_controls.dart';
 
 export 'intro_skip_overlay.dart';
 export 'player_cinema_drawers.dart';
 export 'player_track_modals.dart';
+export 'video_player_osd_controls.dart';
 
 class VideoPlayerTopBar extends StatelessWidget {
   const VideoPlayerTopBar({
@@ -522,6 +520,29 @@ class VideoPlayerBottomBar extends StatelessWidget {
     );
 
     final compact = MediaQuery.sizeOf(context).width < 780;
+    final disableAnimations = MediaQuery.disableAnimationsOf(context);
+
+    Widget buildPlayPauseBtn(bool isPlaying) => OsdTactileButton(
+      key: const Key('osd_play_pause_tactile'),
+      child: IconButton(
+        iconSize: compact ? 32 : 36,
+        onPressed: onPlayOrPause,
+        icon: AnimatedSwitcher(
+          duration: disableAnimations ? Duration.zero : FiraDurations.fast,
+          transitionBuilder: (child, anim) => ScaleTransition(
+            scale: Tween<double>(begin: 0.85, end: 1.0).animate(anim),
+            child: FadeTransition(opacity: anim, child: child),
+          ),
+          child: Icon(
+            isPlaying
+                ? Icons.pause_circle_filled_rounded
+                : Icons.play_circle_filled_rounded,
+            key: ValueKey('play_icon_$isPlaying'),
+            color: colors.accent,
+          ),
+        ),
+      ),
+    );
 
     return Container(
       padding: EdgeInsets.fromLTRB(
@@ -556,79 +577,59 @@ class VideoPlayerBottomBar extends StatelessWidget {
           Row(
             children: [
               if (hasPreviousEpisode && onPreviousEpisode != null && !compact)
-                IconButton(
-                  tooltip: 'Previous',
-                  onPressed: onPreviousEpisode,
-                  icon: const Icon(
-                    Icons.skip_previous_rounded,
-                    color: Colors.white,
+                OsdTactileButton(
+                  child: IconButton(
+                    tooltip: 'Previous',
+                    onPressed: onPreviousEpisode,
+                    icon: const Icon(Icons.skip_previous_rounded, color: Colors.white),
                   ),
                 ),
               if (!compact)
-                IconButton(
-                  onPressed: () => onSeekRelative(const Duration(seconds: -10)),
-                  icon: const Icon(
-                    Icons.replay_10_rounded,
-                    color: Colors.white,
+                OsdTactileButton(
+                  child: IconButton(
+                    onPressed: () => onSeekRelative(const Duration(seconds: -10)),
+                    icon: const Icon(Icons.replay_10_rounded, color: Colors.white),
                   ),
                 ),
               if (playingListenable != null)
                 ValueListenableBuilder<bool>(
                   valueListenable: playingListenable!,
-                  builder: (_, isPlaying, _) => IconButton(
-                    iconSize: compact ? 32 : 36,
-                    onPressed: onPlayOrPause,
-                    icon: Icon(
-                      isPlaying
-                          ? Icons.pause_circle_filled_rounded
-                          : Icons.play_circle_filled_rounded,
-                      color: colors.accent,
-                    ),
-                  ),
+                  builder: (_, isPlaying, _) => buildPlayPauseBtn(isPlaying),
                 )
               else
-                IconButton(
-                  iconSize: compact ? 32 : 36,
-                  onPressed: onPlayOrPause,
-                  icon: Icon(
-                    playing
-                        ? Icons.pause_circle_filled_rounded
-                        : Icons.play_circle_filled_rounded,
-                    color: colors.accent,
-                  ),
-                ),
+                buildPlayPauseBtn(playing),
               if (!compact)
-                IconButton(
-                  onPressed: () => onSeekRelative(const Duration(seconds: 10)),
-                  icon: const Icon(
-                    Icons.forward_10_rounded,
-                    color: Colors.white,
+                OsdTactileButton(
+                  child: IconButton(
+                    onPressed: () => onSeekRelative(const Duration(seconds: 10)),
+                    icon: const Icon(Icons.forward_10_rounded, color: Colors.white),
                   ),
                 ),
-              TextButton(
-                key: const Key('osd_quick_skip_op_btn'),
-                onPressed: () => onSeekRelative(const Duration(seconds: 85)),
-                style: TextButton.styleFrom(
-                  foregroundColor: FiraPalette.darkFlameGold,
-                  padding: EdgeInsets.symmetric(
-                    horizontal: compact ? FiraSpacing.xs : FiraSpacing.sm,
+              OsdTactileButton(
+                child: TextButton(
+                  key: const Key('osd_quick_skip_op_btn'),
+                  onPressed: () => onSeekRelative(const Duration(seconds: 85)),
+                  style: TextButton.styleFrom(
+                    foregroundColor: FiraPalette.darkFlameGold,
+                    padding: EdgeInsets.symmetric(
+                      horizontal: compact ? FiraSpacing.xs : FiraSpacing.sm,
+                    ),
+                    minimumSize: const Size(0, 34),
                   ),
-                  minimumSize: const Size(0, 34),
-                ),
-                child: Text(
-                  compact ? '+85s' : (zh ? '+85s 跳过片头' : '+85s OP'),
-                  style: const TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w700,
+                  child: Text(
+                    compact ? '+85s' : (zh ? '+85s 跳过片头' : '+85s OP'),
+                    style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
                   ),
                 ),
               ),
               if (hasNextEpisode && onNextEpisode != null)
-                IconButton(
-                  tooltip: 'Next',
-                  visualDensity: compact ? VisualDensity.compact : null,
-                  onPressed: onNextEpisode,
-                  icon: const Icon(Icons.skip_next_rounded, color: Colors.white),
+                OsdTactileButton(
+                  child: IconButton(
+                    tooltip: 'Next',
+                    visualDensity: compact ? VisualDensity.compact : null,
+                    onPressed: onNextEpisode,
+                    icon: const Icon(Icons.skip_next_rounded, color: Colors.white),
+                  ),
                 ),
               if (!compact)
                 if (volumeListenable != null)
@@ -745,253 +746,6 @@ class VideoPlayerBottomBar extends StatelessWidget {
           ),
         ],
       ),
-    );
-  }
-}
-
-/// 播放器叠加层集合（缓冲、OP/ED 跳过、A-B 徽标、连播倒计时、Stats HUD、倍速/手势/锁屏提示）。
-class VideoPlayerAuxOverlays extends StatelessWidget {
-  const VideoPlayerAuxOverlays({
-    super.key,
-    required this.topPad,
-    required this.target,
-    required this.bufferingVN,
-    required this.positionVN,
-    required this.durationVN,
-    required this.bufferVN,
-    required this.timelineListenable,
-    required this.telemetryVN,
-    required this.locked,
-    required this.showLockHint,
-    required this.showStatsHud,
-    required this.speedBoostActive,
-    required this.boostSpeed,
-    required this.speed,
-    required this.volume,
-    required this.brightness,
-    required this.videoWidth,
-    required this.videoHeight,
-    required this.videoParams,
-    required this.activeTrack,
-    required this.skipSegments,
-    required this.queue,
-    required this.autoNextSecondsLeft,
-    required this.dragMode,
-    required this.seekOrigin,
-    this.scrubPreviewPos,
-    this.scrubPreviewPosListenable,
-    this.volumeListenable,
-    this.brightnessListenable,
-    this.osdVisibleListenable,
-    this.transientFeedback,
-    this.transientFeedbackListenable,
-    required this.onSkipTo,
-    required this.onPlayNextEpisode,
-    required this.onCancelAutoNext,
-    required this.onToggleStatsHud,
-    required this.onUnlockScreen,
-    this.showOsd = false,
-    this.autoSkipIntro = false,
-    this.onMarkIntroHere,
-    this.abRepeat = const PlayerAbRepeatState(),
-    this.onClearAbRepeat,
-  });
-
-  final double topPad;
-  final FiraPlaybackTarget target;
-  final ValueNotifier<bool> bufferingVN;
-  final ValueNotifier<Duration> positionVN;
-  final ValueNotifier<Duration> durationVN;
-  final ValueNotifier<Duration> bufferVN;
-  final Listenable timelineListenable;
-  final ValueNotifier<FiraLivePlaybackTelemetry> telemetryVN;
-  final bool locked;
-  final bool showLockHint;
-  final bool showStatsHud;
-  final bool speedBoostActive;
-  final double boostSpeed;
-  final double speed;
-  final double volume;
-  final double brightness;
-  final int? videoWidth;
-  final int? videoHeight;
-  final VideoParams videoParams;
-  final Track activeTrack;
-  final List<FiraSkipSegment> skipSegments;
-  final FiraPlaybackQueue? queue;
-  final int? autoNextSecondsLeft;
-  final FiraDragGestureMode dragMode;
-  final Duration seekOrigin;
-  final Duration? scrubPreviewPos;
-  final ValueListenable<Duration?>? scrubPreviewPosListenable;
-  final ValueListenable<double>? volumeListenable;
-  final ValueListenable<double>? brightnessListenable;
-  final ValueListenable<bool>? osdVisibleListenable;
-  final FiraTransientFeedback? transientFeedback;
-  final ValueListenable<FiraTransientFeedback?>? transientFeedbackListenable;
-  final ValueChanged<Duration> onSkipTo;
-  final VoidCallback? onPlayNextEpisode;
-  final VoidCallback onCancelAutoNext;
-  final VoidCallback onToggleStatsHud;
-  final VoidCallback onUnlockScreen;
-  final bool showOsd;
-  final bool autoSkipIntro;
-  final VoidCallback? onMarkIntroHere;
-  final PlayerAbRepeatState abRepeat;
-  final VoidCallback? onClearAbRepeat;
-
-  @override
-  Widget build(BuildContext context) {
-    Widget buildFeedback() {
-      final pill = buildPlayerCenterFeedbackPill(
-        dragMode: dragMode,
-        brightness: brightnessListenable?.value ?? brightness,
-        volume: volumeListenable?.value ?? volume,
-        seekOrigin: seekOrigin,
-        scrubPreviewPos: scrubPreviewPosListenable?.value ?? scrubPreviewPos,
-        transientFeedback:
-            transientFeedbackListenable?.value ?? transientFeedback,
-      );
-      return pill != null
-          ? IgnorePointer(child: Center(child: pill))
-          : const SizedBox.shrink();
-    }
-
-    final feedbackListenable = Listenable.merge([
-      ?transientFeedbackListenable,
-      ?scrubPreviewPosListenable,
-      ?volumeListenable,
-      ?brightnessListenable,
-    ]);
-
-    Widget buildIntroSkip(bool osdVisible) {
-      if (locked ||
-          autoNextSecondsLeft != null ||
-          (skipSegments.isEmpty && !(osdVisible && onMarkIntroHere != null))) {
-        return const SizedBox.shrink();
-      }
-      return Positioned(
-        right: FiraSpacing.xl,
-        bottom: 112,
-        child: IntroSkipOverlay(
-          positionListenable: positionVN,
-          skipSegments: skipSegments,
-          hasNextEpisode: queue?.hasNext ?? false,
-          autoSkipEnabled: autoSkipIntro,
-          showMarkIntroAction: osdVisible,
-          onSkipTo: onSkipTo,
-          onNextEpisode: onPlayNextEpisode,
-          onMarkIntroHere: onMarkIntroHere,
-        ),
-      );
-    }
-
-    return Stack(
-      fit: StackFit.expand,
-      children: [
-        ValueListenableBuilder<bool>(
-          valueListenable: bufferingVN,
-          builder: (_, buffering, _) => buffering
-              ? const IgnorePointer(
-                  child: Center(
-                    child: CircularProgressIndicator(
-                      strokeWidth: 3,
-                      color: FiraPalette.darkAccent,
-                    ),
-                  ),
-                )
-              : const SizedBox.shrink(),
-        ),
-        if (abRepeat.hasA && onClearAbRepeat != null && !locked)
-          Positioned(
-            top: topPad + 68,
-            right: FiraSpacing.lg,
-            child: AbRepeatBadgePill(
-              state: abRepeat,
-              onClear: onClearAbRepeat!,
-            ),
-          ),
-        if (osdVisibleListenable != null)
-          ValueListenableBuilder<bool>(
-            valueListenable: osdVisibleListenable!,
-            builder: (_, osdVis, _) => buildIntroSkip(osdVis),
-          )
-        else
-          buildIntroSkip(showOsd),
-        if (autoNextSecondsLeft != null && queue?.nextItem != null)
-          Positioned(
-            right: FiraSpacing.xl,
-            bottom: 112,
-            child: NextEpisodeCountdownCard(
-              nextTitle: queue!.nextItem!.title,
-              secondsLeft: autoNextSecondsLeft!,
-              onPlayNow: onPlayNextEpisode ?? () {},
-              onCancel: onCancelAutoNext,
-            ),
-          ),
-        if (showStatsHud)
-          Positioned(
-            top: topPad + 68,
-            left: FiraSpacing.lg,
-            child: RepaintBoundary(
-              child: ValueListenableBuilder<FiraLivePlaybackTelemetry>(
-                valueListenable: telemetryVN,
-                builder: (_, telemetry, _) => VideoPlayerStatsHud(
-                  viaProxy: target.viaProxy,
-                  container: target.container,
-                  fileSizeBytes: target.sizeBytes,
-                  videoWidth: videoWidth,
-                  videoHeight: videoHeight,
-                  videoParams: videoParams,
-                  activeTrack: activeTrack,
-                  telemetry: telemetry,
-                  speed: speedBoostActive ? boostSpeed : speed,
-                  volume: volumeListenable?.value ?? volume,
-                  position: positionVN.value,
-                  duration: durationVN.value,
-                  buffer: bufferVN.value,
-                  onClose: onToggleStatsHud,
-                ),
-              ),
-            ),
-          ),
-        if (speedBoostActive)
-          Positioned(
-            top: topPad + FiraSpacing.xl,
-            left: 0,
-            right: 0,
-            child: IgnorePointer(
-              child: Center(
-                child: Builder(
-                  builder: (ctx) {
-                    final zh = Localizations.localeOf(ctx)
-                        .languageCode
-                        .startsWith('zh');
-                    return GestureOverlayPill(
-                      icon: Icons.bolt_rounded,
-                      label: zh
-                          ? '${boostSpeed.toStringAsFixed(1)}× 倍速播放中'
-                          : '${boostSpeed.toStringAsFixed(1)}× Speed',
-                      accentColor: FiraPalette.darkFlameGold,
-                      compact: true,
-                    );
-                  },
-                ),
-              ),
-            ),
-          ),
-        AnimatedBuilder(
-          animation: feedbackListenable,
-          builder: (_, _) => buildFeedback(),
-        ),
-        if (locked && showLockHint)
-          Positioned(
-            left: FiraSpacing.lg,
-            top: 0,
-            bottom: 0,
-            child: Center(child: ScreenUnlockPill(onUnlock: onUnlockScreen)),
-          ),
-      ],
     );
   }
 }

@@ -411,6 +411,7 @@ Future<AiBilingualTranslationOutcome?> promptAiBilingualSubtitleTranslateDetaile
             children: [
               if (textSubtitles.isNotEmpty) ...[
                 DropdownButtonFormField<String>(
+                  key: ValueKey('ai_sub_source_$selectedSource'),
                   initialValue: selectedSource,
                   isExpanded: true,
                   decoration: InputDecoration(
@@ -425,13 +426,22 @@ Future<AiBilingualTranslationOutcome?> promptAiBilingualSubtitleTranslateDetaile
                           overflow: TextOverflow.ellipsis,
                         ),
                       ),
+                    if (selectedSource != null &&
+                        !textSubtitles.any((e) => e.uri == selectedSource))
+                      DropdownMenuItem(
+                        value: selectedSource,
+                        child: Text(
+                          '${selectedSource!.split(RegExp(r'[/\\]')).last} (${(selectedFormat ?? 'LOCAL').toUpperCase()})',
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
                   ],
                   onChanged: (val) {
                     if (val == null) return;
                     final hit = textSubtitles.where((e) => e.uri == val).firstOrNull;
                     setDialogState(() {
                       selectedSource = val;
-                      selectedFormat = hit?.format;
+                      selectedFormat = hit?.format ?? _inferSubtitleFormatHint(val);
                     });
                   },
                 ),
@@ -443,6 +453,7 @@ Future<AiBilingualTranslationOutcome?> promptAiBilingualSubtitleTranslateDetaile
                         type: FileType.custom,
                         allowedExtensions: const ['ass', 'ssa', 'srt', 'vtt'],
                       );
+                      if (!ctx.mounted) return;
                       final p = picked.isEmpty ? null : picked.first.path;
                       if (p != null) {
                         setDialogState(() {

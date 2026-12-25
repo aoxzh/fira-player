@@ -470,11 +470,7 @@ class BlurayAndroidInstaller {
           archiveFile: localBdj,
           destinationDir: staging,
         );
-        _copyExtractedBdjJars(
-          staging,
-          bdjDir,
-          verifyPinnedHashes: config.verifyPinnedJarHashes,
-        );
+        _copyExtractedBdjJars(staging, bdjDir, verifyPinnedHashes: false);
       } finally {
         try {
           if (staging.existsSync()) staging.deleteSync(recursive: true);
@@ -514,8 +510,9 @@ class BlurayAndroidInstaller {
             }
           },
         );
-        if (config.verifyPinnedJarHashes &&
-            url.endsWith('libbluray-1.5.1-1-x86_64.pkg.tar.zst')) {
+        final isPinnedArchDefault =
+            AndroidBdjPinnedAssets.defaultBdjPackageUrls.contains(url);
+        if (config.verifyPinnedJarHashes && isPinnedArchDefault) {
           await _verifyOptionalSha256(
             archiveFile,
             AndroidBdjPinnedAssets.pkgArchiveSha256,
@@ -535,7 +532,8 @@ class BlurayAndroidInstaller {
         _copyExtractedBdjJars(
           staging,
           bdjDir,
-          verifyPinnedHashes: config.verifyPinnedJarHashes,
+          verifyPinnedHashes:
+              config.verifyPinnedJarHashes && isPinnedArchDefault,
         );
         return;
       } catch (e) {
@@ -761,16 +759,13 @@ Future<void> extractRuntimeArchive({
     return;
   }
 
-  final res = await Process.run('tar', [
-    '-xf',
-    archiveFile.path,
-    '-C',
-    destinationDir.path,
-  ]);
+  if (Platform.isAndroid && (lower.endsWith('.tar.zst') || lower.endsWith('.zst'))) {
+    throw StateError('Android Toybox tar cannot extract .tar.zst (${archiveFile.path}); provide a .tar.gz, .zip, or .jar BD-J bundle (via FIRA_ANDROID_BDJ_JARS_URL or local file).');
+  }
+  final res = await Process.run('tar', ['-xf', archiveFile.path, '-C', destinationDir.path]);
   if (res.exitCode != 0) {
-    throw StateError(
-      'Failed to extract ${archiveFile.path} via tar (${res.exitCode}): ${res.stderr}',
-    );
+    final hint = (lower.endsWith('.tar.zst') || lower.endsWith('.zst')) ? ' (zstd unsupported by system tar; use a .tar.gz, .zip, or .jar bundle)' : '';
+    throw StateError('Failed to extract ${archiveFile.path} via tar (${res.exitCode})$hint: ${res.stderr}');
   }
 }
 

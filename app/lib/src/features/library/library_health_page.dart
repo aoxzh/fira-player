@@ -262,110 +262,116 @@ class _LibraryHealthPageState extends ConsumerState<LibraryHealthPage> {
 
   Widget _buildDuplicatesTab(AppLocalizations l10n, FiraColors colors) {
     final dupsAsync = ref.watch(healthDuplicatesProvider);
+    final disableAnimations = MediaQuery.disableAnimationsOf(context);
     return dupsAsync.when(
       loading: () => const Center(child: CircularProgressIndicator()),
       error: (e, _) => Center(child: Text('$e')),
       data: (groups) {
-        if (groups.isEmpty) {
-          return Center(
-            child: Text(
-              l10n.healthAllGood,
-              style: Theme.of(
-                context,
-              ).textTheme.bodyLarge?.copyWith(color: colors.onSurfaceVariant),
-            ),
-          );
-        }
-        return ListView.builder(
-          padding: const EdgeInsets.all(FiraSpacing.lg),
-          itemCount: groups.length,
-          itemBuilder: (context, index) {
-            final group = groups[index];
-            return Card(
-              margin: const EdgeInsets.only(bottom: FiraSpacing.md),
-              child: Padding(
-                padding: const EdgeInsets.all(FiraSpacing.md),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      group.year != null
-                          ? '${group.title} (${group.year})'
-                          : group.title,
-                      style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                        fontWeight: FontWeight.w700,
+        final Widget content = groups.isEmpty
+            ? Center(
+                key: const ValueKey('health_dups_empty'),
+                child: Text(
+                  l10n.healthAllGood,
+                  style: Theme.of(context).textTheme.bodyLarge?.copyWith(
+                    color: colors.onSurfaceVariant,
+                  ),
+                ),
+              )
+            : ListView.builder(
+                key: ValueKey('health_dups_${groups.length}'),
+                padding: const EdgeInsets.all(FiraSpacing.lg),
+                itemCount: groups.length,
+                itemBuilder: (context, index) {
+                  final group = groups[index];
+                  return Card(
+                    margin: const EdgeInsets.only(bottom: FiraSpacing.md),
+                    child: Padding(
+                      padding: const EdgeInsets.all(FiraSpacing.md),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            group.year != null
+                                ? '${group.title} (${group.year})'
+                                : group.title,
+                            style: Theme.of(context).textTheme.titleMedium
+                                ?.copyWith(fontWeight: FontWeight.w700),
+                          ),
+                          const SizedBox(height: FiraSpacing.sm),
+                          for (final entry in group.entries)
+                            ListTile(
+                              contentPadding: EdgeInsets.zero,
+                              title: Wrap(
+                                spacing: FiraSpacing.xs,
+                                runSpacing: FiraSpacing.xs,
+                                crossAxisAlignment: WrapCrossAlignment.center,
+                                children: [
+                                  if (entry.suggestedKeep)
+                                    TechBadge(
+                                      label: l10n.healthRecommendedKeep,
+                                      tone: TechBadgeTone.gold,
+                                    ),
+                                  if (entry.resolutionBadge != null)
+                                    TechBadge(
+                                      label: entry.resolutionBadge!,
+                                      tone: TechBadgeTone.cyan,
+                                    ),
+                                  if (entry.hdrBadge != null)
+                                    TechBadge(
+                                      label: entry.hdrBadge!,
+                                      tone: TechBadgeTone.flame,
+                                    ),
+                                  if (entry.videoCodec != null)
+                                    TechBadge(
+                                      label: entry.videoCodec!.toUpperCase(),
+                                      tone: TechBadgeTone.neutral,
+                                    ),
+                                  Text(_formatSize(entry.sizeBytes)),
+                                ],
+                              ),
+                              subtitle: Text(
+                                '${entry.sourceName} · ${entry.path}',
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                              trailing: Wrap(
+                                spacing: 0,
+                                children: [
+                                  TextButton(
+                                    onPressed: _busy
+                                        ? null
+                                        : () => _removeDuplicate(
+                                            entry,
+                                            deleteFromDisk: false,
+                                          ),
+                                    child: Text(l10n.healthRemoveEntry),
+                                  ),
+                                  if (!entry.suggestedKeep)
+                                    TextButton(
+                                      onPressed: _busy
+                                          ? null
+                                          : () => _removeDuplicate(
+                                              entry,
+                                              deleteFromDisk: true,
+                                            ),
+                                      child: Text(
+                                        l10n.healthDeleteFile,
+                                        style: TextStyle(color: colors.danger),
+                                      ),
+                                    ),
+                                ],
+                              ),
+                            ),
+                        ],
                       ),
                     ),
-                    const SizedBox(height: FiraSpacing.sm),
-                    for (final entry in group.entries)
-                      ListTile(
-                        contentPadding: EdgeInsets.zero,
-                        title: Wrap(
-                          spacing: FiraSpacing.xs,
-                          runSpacing: FiraSpacing.xs,
-                          crossAxisAlignment: WrapCrossAlignment.center,
-                          children: [
-                            if (entry.suggestedKeep)
-                              TechBadge(
-                                label: l10n.healthRecommendedKeep,
-                                tone: TechBadgeTone.gold,
-                              ),
-                            if (entry.resolutionBadge != null)
-                              TechBadge(
-                                label: entry.resolutionBadge!,
-                                tone: TechBadgeTone.cyan,
-                              ),
-                            if (entry.hdrBadge != null)
-                              TechBadge(
-                                label: entry.hdrBadge!,
-                                tone: TechBadgeTone.flame,
-                              ),
-                            if (entry.videoCodec != null)
-                              TechBadge(
-                                label: entry.videoCodec!.toUpperCase(),
-                                tone: TechBadgeTone.neutral,
-                              ),
-                            Text(_formatSize(entry.sizeBytes)),
-                          ],
-                        ),
-                        subtitle: Text(
-                          '${entry.sourceName} · ${entry.path}',
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                        trailing: Wrap(
-                          spacing: 0,
-                          children: [
-                            TextButton(
-                              onPressed: _busy
-                                  ? null
-                                  : () => _removeDuplicate(
-                                      entry,
-                                      deleteFromDisk: false,
-                                    ),
-                              child: Text(l10n.healthRemoveEntry),
-                            ),
-                            if (!entry.suggestedKeep)
-                              TextButton(
-                                onPressed: _busy
-                                    ? null
-                                    : () => _removeDuplicate(
-                                        entry,
-                                        deleteFromDisk: true,
-                                      ),
-                                child: Text(
-                                  l10n.healthDeleteFile,
-                                  style: TextStyle(color: colors.danger),
-                                ),
-                              ),
-                          ],
-                        ),
-                      ),
-                  ],
-                ),
-              ),
-            );
-          },
+                  );
+                },
+              );
+        return AnimatedSwitcher(
+          duration: disableAnimations ? Duration.zero : FiraDurations.fast,
+          switchInCurve: Curves.easeOutCubic,
+          child: content,
         );
       },
     );
@@ -601,58 +607,70 @@ class _LibraryHealthPageState extends ConsumerState<LibraryHealthPage> {
 
   Widget _buildMissingFilesTab(AppLocalizations l10n, FiraColors colors) {
     final missingAsync = ref.watch(healthIssuesProvider('missing_file'));
+    final disableAnimations = MediaQuery.disableAnimationsOf(context);
     return missingAsync.when(
       loading: () => const Center(child: CircularProgressIndicator()),
       error: (e, _) => Center(child: Text('$e')),
       data: (items) {
-        if (items.isEmpty) {
-          return Center(
-            child: Text(
-              l10n.healthAllGood,
-              style: Theme.of(
-                context,
-              ).textTheme.bodyLarge?.copyWith(color: colors.onSurfaceVariant),
-            ),
-          );
-        }
-        return Column(
-          children: [
-            Padding(
-              padding: const EdgeInsets.all(FiraSpacing.md),
-              child: Align(
-                alignment: Alignment.centerRight,
-                child: FilledButton.icon(
-                  onPressed: _busy ? null : _pruneMissing,
-                  icon: const Icon(Icons.cleaning_services_rounded, size: 18),
-                  label: Text(l10n.healthPruneMissing),
+        final Widget content = items.isEmpty
+            ? Center(
+                key: const ValueKey('health_missing_empty'),
+                child: Text(
+                  l10n.healthAllGood,
+                  style: Theme.of(context).textTheme.bodyLarge?.copyWith(
+                    color: colors.onSurfaceVariant,
+                  ),
                 ),
-              ),
-            ),
-            Expanded(
-              child: ListView.separated(
-                padding: const EdgeInsets.symmetric(horizontal: FiraSpacing.lg),
-                itemCount: items.length,
-                separatorBuilder: (_, _) =>
-                    Divider(height: 1, color: colors.outline),
-                itemBuilder: (context, index) {
-                  final item = items[index];
-                  return ListTile(
-                    contentPadding: EdgeInsets.zero,
-                    leading: Icon(
-                      Icons.broken_image_outlined,
-                      color: colors.danger,
+              )
+            : Column(
+                key: ValueKey('health_missing_${items.length}'),
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.all(FiraSpacing.md),
+                    child: Align(
+                      alignment: Alignment.centerRight,
+                      child: FilledButton.icon(
+                        onPressed: _busy ? null : _pruneMissing,
+                        icon: const Icon(
+                          Icons.cleaning_services_rounded,
+                          size: 18,
+                        ),
+                        label: Text(l10n.healthPruneMissing),
+                      ),
                     ),
-                    title: Text(item.title),
-                    subtitle: Text(
-                      item.path.isEmpty ? item.detail : item.path,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
+                  ),
+                  Expanded(
+                    child: ListView.separated(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: FiraSpacing.lg,
+                      ),
+                      itemCount: items.length,
+                      separatorBuilder: (_, _) =>
+                          Divider(height: 1, color: colors.outline),
+                      itemBuilder: (context, index) {
+                        final item = items[index];
+                        return ListTile(
+                          contentPadding: EdgeInsets.zero,
+                          leading: Icon(
+                            Icons.broken_image_outlined,
+                            color: colors.danger,
+                          ),
+                          title: Text(item.title),
+                          subtitle: Text(
+                            item.path.isEmpty ? item.detail : item.path,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        );
+                      },
                     ),
-                  );
-                },
-              ),
-            ),
-          ],
+                  ),
+                ],
+              );
+        return AnimatedSwitcher(
+          duration: disableAnimations ? Duration.zero : FiraDurations.fast,
+          switchInCurve: Curves.easeOutCubic,
+          child: content,
         );
       },
     );

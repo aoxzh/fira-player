@@ -9,8 +9,11 @@ import '../../bridge/fira_core_service.dart';
 import '../../bridge/fira_library_bridge_ext.dart';
 import '../../l10n/generated/app_localizations.dart';
 import '../../theme/theme.dart';
+import '../../widgets/fira_mascot.dart';
 import '../../widgets/tech_badge.dart';
 import '../player/video_player_page.dart';
+
+enum _DownloadFilter { all, active, completed }
 
 class DownloadsPage extends ConsumerStatefulWidget {
   const DownloadsPage({super.key});
@@ -22,6 +25,7 @@ class DownloadsPage extends ConsumerStatefulWidget {
 class _DownloadsPageState extends ConsumerState<DownloadsPage> {
   Timer? _pollTimer;
   bool _cleaningWatched = false;
+  _DownloadFilter _filter = _DownloadFilter.all;
 
   @override
   void initState() {
@@ -109,6 +113,13 @@ class _DownloadsPageState extends ConsumerState<DownloadsPage> {
     final effectiveQuota = quotaOptions.contains(storage.quotaMb)
         ? storage.quotaMb
         : 20480;
+    final disableAnimations = MediaQuery.disableAnimationsOf(context);
+    final quotaBytes = storage.quotaMb > 0
+        ? storage.quotaMb * 1024 * 1024
+        : 0;
+    final usedFraction = quotaBytes > 0
+        ? (storage.usedBytes / quotaBytes).clamp(0.0, 1.0)
+        : 0.0;
 
     return Scaffold(
       appBar: AppBar(
@@ -131,72 +142,119 @@ class _DownloadsPageState extends ConsumerState<DownloadsPage> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    Row(
-                      children: [
-                        Icon(
-                          Icons.download_for_offline_rounded,
-                          color: colors.cinemaCyan,
-                        ),
-                        const SizedBox(width: FiraSpacing.md),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                '${l10n.offlineUsed}: ${_fmtBytes(storage.usedBytes)}',
-                                style: Theme.of(context).textTheme.titleSmall
-                                    ?.copyWith(fontWeight: FontWeight.w700),
-                              ),
-                              const SizedBox(height: 2),
-                              Text(
-                                '${l10n.offlineDownloaded}: ${storage.completedCount}',
-                                style: Theme.of(context).textTheme.bodySmall
-                                    ?.copyWith(color: colors.onSurfaceVariant),
-                              ),
-                            ],
-                          ),
-                        ),
-                        SizedBox(
-                          width: 170,
-                          child: DropdownButtonFormField<int>(
-                            initialValue: effectiveQuota,
-                            isExpanded: true,
-                            decoration: InputDecoration(
-                              labelText: l10n.offlineQuota,
-                              isDense: true,
-                              border: const OutlineInputBorder(),
+                    LayoutBuilder(
+                      builder: (context, constraints) {
+                        final compact = constraints.maxWidth < 440;
+                        final storageSummary = Row(
+                          children: [
+                            Icon(
+                              Icons.download_for_offline_rounded,
+                              color: colors.cinemaCyan,
                             ),
-                            items: [
-                              for (final mb in quotaOptions)
-                                DropdownMenuItem(
-                                  value: mb,
-                                  child: Text(
-                                    mb == 0
-                                        ? l10n.offlineUnlimited
-                                        : '${mb ~/ 1024} GB',
+                            const SizedBox(width: FiraSpacing.md),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    '${l10n.offlineUsed}: ${_fmtBytes(storage.usedBytes)}',
+                                    style: Theme.of(context)
+                                        .textTheme
+                                        .titleSmall
+                                        ?.copyWith(fontWeight: FontWeight.w700),
                                   ),
+                                  const SizedBox(height: 2),
+                                  Text(
+                                    '${l10n.offlineDownloaded}: ${storage.completedCount}',
+                                    style: Theme.of(context).textTheme.bodySmall
+                                        ?.copyWith(
+                                          color: colors.onSurfaceVariant,
+                                        ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ],
+                        );
+                        final quotaDropdown = DropdownButtonFormField<int>(
+                          initialValue: effectiveQuota,
+                          isExpanded: true,
+                          decoration: InputDecoration(
+                            labelText: l10n.offlineQuota,
+                            isDense: true,
+                            border: const OutlineInputBorder(),
+                          ),
+                          items: [
+                            for (final mb in quotaOptions)
+                              DropdownMenuItem(
+                                value: mb,
+                                child: Text(
+                                  mb == 0
+                                      ? l10n.offlineUnlimited
+                                      : '${mb ~/ 1024} GB',
                                 ),
+                              ),
+                          ],
+                          onChanged: (v) async {
+                            if (v == null) return;
+                            await ref
+                                .read(firaCoreProvider)
+                                .offlineSetQuotaMb(v);
+                            _refresh();
+                          },
+                        );
+                        if (compact) {
+                          return Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              storageSummary,
+                              const SizedBox(height: FiraSpacing.md),
+                              quotaDropdown,
                             ],
-                            onChanged: (v) async {
-                              if (v == null) return;
-                              await ref
-                                  .read(firaCoreProvider)
-                                  .offlineSetQuotaMb(v);
-                              _refresh();
-                            },
+                          );
+                        }
+                        return Row(
+                          children: [
+                            Expanded(child: storageSummary),
+                            const SizedBox(width: FiraSpacing.md),
+                            SizedBox(width: 170, child: quotaDropdown),
+                          ],
+                        );
+                      },
+                    ),
+                    if (quotaBytes > 0) ...[
+                      const SizedBox(height: FiraSpacing.sm),
+                      ClipRRect(
+                        borderRadius: BorderRadius.circular(FiraRadius.pill),
+                        child: Container(
+                          height: 5,
+                          color: colors.surfaceVariant,
+                          alignment: Alignment.centerLeft,
+                          child: AnimatedFractionallySizedBox(
+                            duration: disableAnimations
+                                ? Duration.zero
+                                : FiraDurations.normal,
+                            curve: Curves.easeOutCubic,
+                            widthFactor: usedFraction,
+                            child: DecoratedBox(
+                              decoration: BoxDecoration(
+                                color: usedFraction > 0.85
+                                    ? colors.danger
+                                    : colors.cinemaCyan,
+                              ),
+                            ),
                           ),
                         ),
-                      ],
-                    ),
+                      ),
+                    ],
                     const Divider(height: FiraSpacing.lg),
-                    Wrap(
-                      spacing: FiraSpacing.md,
-                      runSpacing: FiraSpacing.xs,
-                      crossAxisAlignment: WrapCrossAlignment.center,
-                      alignment: WrapAlignment.spaceBetween,
-                      children: [
-                        Row(
-                          mainAxisSize: MainAxisSize.min,
+                    LayoutBuilder(
+                      builder: (context, constraints) {
+                        final compactRow = constraints.maxWidth < 460;
+                        final wifiToggle = Row(
+                          mainAxisSize: compactRow
+                              ? MainAxisSize.max
+                              : MainAxisSize.min,
                           children: [
                             Icon(
                               Icons.wifi_rounded,
@@ -204,9 +262,14 @@ class _DownloadsPageState extends ConsumerState<DownloadsPage> {
                               color: colors.onSurfaceVariant,
                             ),
                             const SizedBox(width: FiraSpacing.xs),
-                            Text(
-                              isZh ? '仅在 Wi-Fi 下离线下载' : 'Download on Wi-Fi only',
-                              style: Theme.of(context).textTheme.bodyMedium,
+                            Flexible(
+                              child: Text(
+                                isZh
+                                    ? '仅在 Wi-Fi 下离线下载'
+                                    : 'Download on Wi-Fi only',
+                                overflow: TextOverflow.ellipsis,
+                                style: Theme.of(context).textTheme.bodyMedium,
+                              ),
                             ),
                             const SizedBox(width: FiraSpacing.xs),
                             Switch(
@@ -217,8 +280,8 @@ class _DownloadsPageState extends ConsumerState<DownloadsPage> {
                                   .set(v),
                             ),
                           ],
-                        ),
-                        OutlinedButton.icon(
+                        );
+                        final autoCleanBtn = OutlinedButton.icon(
                           key: const Key('downloads_autoclean_btn'),
                           onPressed: _cleaningWatched
                               ? null
@@ -237,11 +300,66 @@ class _DownloadsPageState extends ConsumerState<DownloadsPage> {
                           label: Text(
                             isZh ? '清理已看缓存' : 'Auto-clean watched',
                           ),
-                        ),
-                      ],
+                        );
+                        if (compactRow) {
+                          return Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              wifiToggle,
+                              const SizedBox(height: FiraSpacing.xs),
+                              Align(
+                                alignment: Alignment.centerRight,
+                                child: autoCleanBtn,
+                              ),
+                            ],
+                          );
+                        }
+                        return Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            Flexible(child: wifiToggle),
+                            const SizedBox(width: FiraSpacing.md),
+                            autoCleanBtn,
+                          ],
+                        );
+                      },
                     ),
                   ],
                 ),
+              ),
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(
+              FiraSpacing.lg,
+              0,
+              FiraSpacing.lg,
+              FiraSpacing.sm,
+            ),
+            child: Align(
+              alignment: Alignment.centerLeft,
+              child: Wrap(
+                spacing: FiraSpacing.xs,
+                children: [
+                  ChoiceChip(
+                    label: Text(isZh ? '全部' : 'All'),
+                    selected: _filter == _DownloadFilter.all,
+                    onSelected: (_) =>
+                        setState(() => _filter = _DownloadFilter.all),
+                  ),
+                  ChoiceChip(
+                    label: Text(isZh ? '下载中' : 'Active'),
+                    selected: _filter == _DownloadFilter.active,
+                    onSelected: (_) =>
+                        setState(() => _filter = _DownloadFilter.active),
+                  ),
+                  ChoiceChip(
+                    label: Text(isZh ? '已完成' : 'Completed'),
+                    selected: _filter == _DownloadFilter.completed,
+                    onSelected: (_) =>
+                        setState(() => _filter = _DownloadFilter.completed),
+                  ),
+                ],
               ),
             ),
           ),
@@ -249,130 +367,163 @@ class _DownloadsPageState extends ConsumerState<DownloadsPage> {
             child: listAsync.when(
               loading: () => const Center(child: CircularProgressIndicator()),
               error: (e, _) => Center(child: Text('$e')),
-              data: (items) {
-                if (items.isEmpty) {
-                  return Center(
-                    child: Text(
-                      l10n.offlineEmpty,
-                      style: Theme.of(context).textTheme.bodyLarge?.copyWith(
-                        color: colors.onSurfaceVariant,
-                      ),
-                    ),
-                  );
-                }
-                return ListView.separated(
-                  padding: const EdgeInsets.fromLTRB(
-                    FiraSpacing.lg,
-                    0,
-                    FiraSpacing.lg,
-                    FiraSpacing.lg,
-                  ),
-                  itemCount: items.length,
-                  separatorBuilder: (_, _) =>
-                      const SizedBox(height: FiraSpacing.sm),
-                  itemBuilder: (context, index) {
-                    final item = items[index];
-                    final statusLabel = switch (item.status) {
-                      'completed' => l10n.offlineDownloaded,
-                      'downloading' => l10n.offlineDownloading,
-                      'queued' => l10n.offlineQueued,
-                      'cancelled' => l10n.offlineCancelled,
-                      _ => l10n.offlineFailed,
-                    };
-                    final tone = switch (item.status) {
-                      'completed' => TechBadgeTone.gold,
-                      'downloading' || 'queued' => TechBadgeTone.cyan,
-                      _ => TechBadgeTone.flame,
-                    };
-                    final progress = item.bytesTotal > 0
-                        ? (item.bytesDone / item.bytesTotal).clamp(0.0, 1.0)
-                        : null;
-                    return Card(
-                      child: Padding(
-                        padding: const EdgeInsets.all(FiraSpacing.md),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Row(
-                              children: [
-                                Expanded(
-                                  child: Text(
-                                    item.title,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: Theme.of(context)
-                                        .textTheme
-                                        .titleMedium
-                                        ?.copyWith(fontWeight: FontWeight.w700),
-                                  ),
-                                ),
-                                const SizedBox(width: FiraSpacing.sm),
-                                TechBadge(label: statusLabel, tone: tone),
-                              ],
-                            ),
-                            const SizedBox(height: FiraSpacing.xs),
-                            Text(
-                              item.bytesTotal > 0
-                                  ? '${_fmtBytes(item.bytesDone)} / ${_fmtBytes(item.bytesTotal)}'
-                                  : _fmtBytes(item.bytesDone),
-                              style: Theme.of(context).textTheme.bodySmall
-                                  ?.copyWith(color: colors.onSurfaceVariant),
-                            ),
-                            if (item.isActive) ...[
-                              const SizedBox(height: FiraSpacing.xs),
-                              LinearProgressIndicator(value: progress),
-                            ],
-                            if (item.error != null && item.error!.isNotEmpty) ...[
-                              const SizedBox(height: FiraSpacing.xs),
-                              Text(
-                                item.error!,
-                                style: Theme.of(context).textTheme.bodySmall
-                                    ?.copyWith(color: colors.danger),
-                              ),
-                            ],
-                            const SizedBox(height: FiraSpacing.xs),
-                            Row(
-                              mainAxisAlignment: MainAxisAlignment.end,
-                              children: [
-                                if (item.status == 'completed')
-                                  FilledButton.tonalIcon(
-                                    onPressed: () => _playOffline(item),
-                                    icon: const Icon(
-                                      Icons.play_arrow_rounded,
-                                      size: 18,
-                                    ),
-                                    label: Text(l10n.actionPlay),
-                                  ),
-                                if (item.isActive)
-                                  TextButton(
-                                    onPressed: () async {
-                                      await ref
-                                          .read(firaCoreProvider)
-                                          .offlineCancel(item.itemId);
-                                      _refresh();
-                                    },
-                                    child: Text(l10n.connectCancel),
-                                  )
-                                else
-                                  TextButton(
-                                    onPressed: () async {
-                                      await ref
-                                          .read(firaCoreProvider)
-                                          .offlineRemove(item.itemId);
-                                      _refresh();
-                                    },
-                                    child: Text(
-                                      l10n.offlineRemove,
-                                      style: TextStyle(color: colors.danger),
-                                    ),
-                                  ),
-                              ],
-                            ),
-                          ],
+              data: (allItems) {
+                final items = switch (_filter) {
+                  _DownloadFilter.all => allItems,
+                  _DownloadFilter.active =>
+                    allItems.where((d) => d.isActive).toList(growable: false),
+                  _DownloadFilter.completed => allItems
+                      .where((d) => d.status == 'completed')
+                      .toList(growable: false),
+                };
+                final Widget content = items.isEmpty
+                    ? FiraEmptyState(
+                        key: ValueKey('dl_empty_${_filter.name}'),
+                        pose: FiraMascotPose.happy,
+                        title: l10n.offlineEmpty,
+                      )
+                    : ListView.separated(
+                        key: ValueKey(
+                          'dl_list_${_filter.name}_${items.length}',
                         ),
-                      ),
-                    );
-                  },
+                        padding: const EdgeInsets.fromLTRB(
+                          FiraSpacing.lg,
+                          0,
+                          FiraSpacing.lg,
+                          FiraSpacing.lg,
+                        ),
+                        itemCount: items.length,
+                        separatorBuilder: (_, _) =>
+                            const SizedBox(height: FiraSpacing.sm),
+                        itemBuilder: (context, index) {
+                          final item = items[index];
+                          final statusLabel = switch (item.status) {
+                            'completed' => l10n.offlineDownloaded,
+                            'downloading' => l10n.offlineDownloading,
+                            'queued' => l10n.offlineQueued,
+                            'cancelled' => l10n.offlineCancelled,
+                            _ => l10n.offlineFailed,
+                          };
+                          final tone = switch (item.status) {
+                            'completed' => TechBadgeTone.gold,
+                            'downloading' || 'queued' => TechBadgeTone.cyan,
+                            _ => TechBadgeTone.flame,
+                          };
+                          final progress = item.bytesTotal > 0
+                              ? (item.bytesDone / item.bytesTotal).clamp(
+                                  0.0,
+                                  1.0,
+                                )
+                              : null;
+                          return Card(
+                            child: Padding(
+                              padding: const EdgeInsets.all(FiraSpacing.md),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Row(
+                                    children: [
+                                      Expanded(
+                                        child: Text(
+                                          item.title,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: Theme.of(context)
+                                              .textTheme
+                                              .titleMedium
+                                              ?.copyWith(
+                                                fontWeight: FontWeight.w700,
+                                              ),
+                                        ),
+                                      ),
+                                      const SizedBox(width: FiraSpacing.sm),
+                                      TechBadge(label: statusLabel, tone: tone),
+                                    ],
+                                  ),
+                                  const SizedBox(height: FiraSpacing.xs),
+                                  Text(
+                                    item.bytesTotal > 0
+                                        ? '${_fmtBytes(item.bytesDone)} / ${_fmtBytes(item.bytesTotal)}'
+                                        : _fmtBytes(item.bytesDone),
+                                    style: Theme.of(context).textTheme.bodySmall
+                                        ?.copyWith(
+                                          color: colors.onSurfaceVariant,
+                                        ),
+                                  ),
+                                  if (item.isActive) ...[
+                                    const SizedBox(height: FiraSpacing.xs),
+                                    LinearProgressIndicator(value: progress),
+                                  ],
+                                  if (item.error != null &&
+                                      item.error!.isNotEmpty) ...[
+                                    const SizedBox(height: FiraSpacing.xs),
+                                    Text(
+                                      item.error!,
+                                      style: Theme.of(context)
+                                          .textTheme
+                                          .bodySmall
+                                          ?.copyWith(color: colors.danger),
+                                    ),
+                                  ],
+                                  const SizedBox(height: FiraSpacing.xs),
+                                  Align(
+                                    alignment: Alignment.centerRight,
+                                    child: Wrap(
+                                      alignment: WrapAlignment.end,
+                                      spacing: FiraSpacing.xs,
+                                      runSpacing: FiraSpacing.xs,
+                                      crossAxisAlignment:
+                                          WrapCrossAlignment.center,
+                                      children: [
+                                        if (item.status == 'completed')
+                                          FilledButton.tonalIcon(
+                                            onPressed: () => _playOffline(item),
+                                            icon: const Icon(
+                                              Icons.play_arrow_rounded,
+                                              size: 18,
+                                            ),
+                                            label: Text(l10n.actionPlay),
+                                          ),
+                                        if (item.isActive)
+                                          TextButton(
+                                            onPressed: () async {
+                                              await ref
+                                                  .read(firaCoreProvider)
+                                                  .offlineCancel(item.itemId);
+                                              _refresh();
+                                            },
+                                            child: Text(l10n.connectCancel),
+                                          )
+                                        else
+                                          TextButton(
+                                            onPressed: () async {
+                                              await ref
+                                                  .read(firaCoreProvider)
+                                                  .offlineRemove(item.itemId);
+                                              _refresh();
+                                            },
+                                            child: Text(
+                                              l10n.offlineRemove,
+                                              style: TextStyle(
+                                                color: colors.danger,
+                                              ),
+                                            ),
+                                          ),
+                                      ],
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          );
+                        },
+                      );
+                return AnimatedSwitcher(
+                  duration: disableAnimations
+                      ? Duration.zero
+                      : FiraDurations.fast,
+                  switchInCurve: Curves.easeOutCubic,
+                  child: content,
                 );
               },
             ),

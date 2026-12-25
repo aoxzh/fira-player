@@ -68,6 +68,7 @@ class MediaDetailOverviewSection extends StatelessWidget {
     final zh = Localizations.localeOf(context).languageCode.startsWith('zh');
     final textTheme = Theme.of(context).textTheme;
     final colors = context.firaColors;
+    final disableAnimations = MediaQuery.disableAnimationsOf(context);
     final canExpand = overview.length > 120 || overview.contains('\n');
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -77,13 +78,18 @@ class MediaDetailOverviewSection extends StatelessWidget {
           style: textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700),
         ),
         const SizedBox(height: FiraSpacing.sm),
-        Text(
-          overview,
-          maxLines: expanded ? null : 3,
-          overflow: expanded ? TextOverflow.visible : TextOverflow.ellipsis,
-          style: textTheme.bodyMedium?.copyWith(
-            color: colors.onSurfaceVariant,
-            height: 1.6,
+        AnimatedSize(
+          duration: disableAnimations ? Duration.zero : FiraDurations.fast,
+          curve: Curves.easeOutCubic,
+          alignment: Alignment.topLeft,
+          child: Text(
+            overview,
+            maxLines: expanded ? null : 3,
+            overflow: expanded ? TextOverflow.visible : TextOverflow.ellipsis,
+            style: textTheme.bodyMedium?.copyWith(
+              color: colors.onSurfaceVariant,
+              height: 1.6,
+            ),
           ),
         ),
         if (canExpand)
@@ -348,41 +354,52 @@ class MediaDetailEpisodesSection extends StatelessWidget {
           ),
         ],
         const SizedBox(height: FiraSpacing.lg),
-        if (episodes.isEmpty)
-          Text(
-            zh ? '暂未扫描到分集文件' : 'No episodes found yet',
-            style: textTheme.bodyMedium?.copyWith(
-              color: colors.onSurfaceVariant,
-            ),
-          )
-        else
-          LayoutBuilder(
-            builder: (context, constraints) {
-              const spacing = FiraSpacing.lg;
-              final cols = constraints.maxWidth >= 1080
-                  ? 3
-                  : (constraints.maxWidth >= 600 ? 2 : 1);
-              final cardWidth =
-                  (constraints.maxWidth - spacing * (cols - 1)) / cols;
-              return Wrap(
-                spacing: spacing,
-                runSpacing: spacing,
-                children: [
-                  for (var i = 0; i < episodes.length; i++)
-                    SizedBox(
-                      width: cardWidth,
-                      child: MediaDetailEpisodeCard(
-                        episode: episodes[i],
-                        fallbackIndex: i + 1,
-                        zh: zh,
-                        seriesBackdropPath: seriesBackdropPath,
-                        onTap: () => onPlayEpisode(episodes[i], episodes),
-                      ),
+        AnimatedSwitcher(
+          duration: MediaQuery.disableAnimationsOf(context)
+              ? Duration.zero
+              : FiraDurations.fast,
+          switchInCurve: Curves.easeOutCubic,
+          switchOutCurve: Curves.easeInCubic,
+          child: episodes.isEmpty
+              ? Align(
+                  key: ValueKey('season_empty_$activeSeason'),
+                  alignment: Alignment.centerLeft,
+                  child: Text(
+                    zh ? '暂未扫描到分集文件' : 'No episodes found yet',
+                    style: textTheme.bodyMedium?.copyWith(
+                      color: colors.onSurfaceVariant,
                     ),
-                ],
-              );
-            },
-          ),
+                  ),
+                )
+              : LayoutBuilder(
+                  key: ValueKey('season_grid_${activeSeason}_${episodes.length}'),
+                  builder: (context, constraints) {
+                    const spacing = FiraSpacing.lg;
+                    final cols = constraints.maxWidth >= 1080
+                        ? 3
+                        : (constraints.maxWidth >= 600 ? 2 : 1);
+                    final cardWidth =
+                        (constraints.maxWidth - spacing * (cols - 1)) / cols;
+                    return Wrap(
+                      spacing: spacing,
+                      runSpacing: spacing,
+                      children: [
+                        for (var i = 0; i < episodes.length; i++)
+                          SizedBox(
+                            width: cardWidth,
+                            child: MediaDetailEpisodeCard(
+                              episode: episodes[i],
+                              fallbackIndex: i + 1,
+                              zh: zh,
+                              seriesBackdropPath: seriesBackdropPath,
+                              onTap: () => onPlayEpisode(episodes[i], episodes),
+                            ),
+                          ),
+                      ],
+                    );
+                  },
+                ),
+        ),
       ],
     );
   }

@@ -36,71 +36,68 @@ class AnimeSearchPosterCard extends ConsumerWidget {
 
     return SizedBox(
       width: 284,
-      child: Material(
-        color: colors.surfaceVariant.withValues(alpha: 0.65),
-        borderRadius: BorderRadius.circular(FiraRadius.md),
-        clipBehavior: Clip.antiAlias,
-        child: InkWell(
-          onTap: () => onTap(bgm),
-          child: Padding(
-            padding: const EdgeInsets.all(FiraSpacing.sm),
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                AnimeSmallPosterThumb(
-                  url: effectiveCover,
-                  width: 72,
-                  height: 108,
-                ),
-                const SizedBox(width: FiraSpacing.sm),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
+      child: _CinemaCardFrame(
+        borderRadius: FiraRadius.md,
+        fillColor: colors.surfaceVariant.withValues(alpha: 0.65),
+        onTap: () => onTap(bgm),
+        child: Padding(
+          padding: const EdgeInsets.all(FiraSpacing.sm),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              AnimeSmallPosterThumb(
+                url: effectiveCover,
+                width: 72,
+                height: 108,
+              ),
+              const SizedBox(width: FiraSpacing.sm),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      item.title,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: textTheme.bodyMedium?.copyWith(
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    const SizedBox(height: FiraSpacing.xs),
+                    Wrap(
+                      spacing: FiraSpacing.xs,
+                      runSpacing: 4,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        if (bgm?.rating != null && bgm!.rating! > 0)
+                          TechBadge(
+                            label: '★ ${bgm.rating!.toStringAsFixed(1)}',
+                            tone: TechBadgeTone.gold,
+                          ),
+                        if (bgm?.airDate != null && bgm!.airDate!.isNotEmpty)
+                          Text(
+                            bgm.airDate!,
+                            style: textTheme.labelSmall?.copyWith(
+                              color: colors.onSurfaceVariant,
+                            ),
+                          ),
+                      ],
+                    ),
+                    if (bgm?.summary != null && bgm!.summary!.isNotEmpty) ...[
+                      const SizedBox(height: FiraSpacing.xs),
                       Text(
-                        item.title,
+                        bgm.summary!,
                         maxLines: 2,
                         overflow: TextOverflow.ellipsis,
-                        style: textTheme.bodyMedium?.copyWith(
-                          fontWeight: FontWeight.w700,
+                        style: textTheme.bodySmall?.copyWith(
+                          color: colors.onSurfaceVariant,
                         ),
                       ),
-                      const SizedBox(height: FiraSpacing.xs),
-                      Wrap(
-                        spacing: FiraSpacing.xs,
-                        runSpacing: 4,
-                        crossAxisAlignment: WrapCrossAlignment.center,
-                        children: [
-                          if (bgm?.rating != null && bgm!.rating! > 0)
-                            TechBadge(
-                              label: '★ ${bgm.rating!.toStringAsFixed(1)}',
-                              tone: TechBadgeTone.gold,
-                            ),
-                          if (bgm?.airDate != null && bgm!.airDate!.isNotEmpty)
-                            Text(
-                              bgm.airDate!,
-                              style: textTheme.labelSmall?.copyWith(
-                                color: colors.onSurfaceVariant,
-                              ),
-                            ),
-                        ],
-                      ),
-                      if (bgm?.summary != null && bgm!.summary!.isNotEmpty) ...[
-                        const SizedBox(height: FiraSpacing.xs),
-                        Text(
-                          bgm.summary!,
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                          style: textTheme.bodySmall?.copyWith(
-                            color: colors.onSurfaceVariant,
-                          ),
-                        ),
-                      ],
                     ],
-                  ),
+                  ],
                 ),
-              ],
-            ),
+              ),
+            ],
           ),
         ),
       ),
@@ -240,34 +237,57 @@ class BangumiScheduleSection extends StatelessWidget {
           ),
         ),
         const SizedBox(height: FiraSpacing.md),
-        if (calendarAsync.isLoading)
-          const LinearProgressIndicator()
-        else if (items.isEmpty)
-          Text(
-            zh ? '离线模式或暂无今日放送数据' : 'Schedule unavailable offline',
-            style: Theme.of(
-              context,
-            ).textTheme.bodySmall?.copyWith(color: colors.onSurfaceVariant),
-          )
-        else
-          Wrap(
-            spacing: FiraSpacing.md,
-            runSpacing: FiraSpacing.lg,
-            children: [
-              for (final item in items)
-                _FramelessAnimePosterTile(
-                  title: item.title,
-                  subtitle: (item.episodeCount != null && item.episodeCount! > 0)
-                      ? (zh
-                            ? '共 ${item.episodeCount} 话'
-                            : '${item.episodeCount} eps')
-                      : null,
-                  coverUrl: item.coverUrl,
-                  rating: item.score,
-                  onTap: () => onTapAnime(item),
+        AnimatedSwitcher(
+          duration: MediaQuery.disableAnimationsOf(context)
+              ? Duration.zero
+              : FiraDurations.fast,
+          switchInCurve: Curves.easeOutCubic,
+          child: calendarAsync.isLoading
+              ? const LinearProgressIndicator(key: ValueKey('sched_loading'))
+              : items.isEmpty
+              ? Padding(
+                  key: ValueKey('sched_empty_$selectedWeekday'),
+                  padding: const EdgeInsets.symmetric(vertical: FiraSpacing.lg),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        Icons.calendar_today_outlined,
+                        size: 16,
+                        color: colors.onSurfaceVariant,
+                      ),
+                      const SizedBox(width: FiraSpacing.xs),
+                      Text(
+                        zh ? '离线模式或暂无今日放送数据' : 'Schedule unavailable offline',
+                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                          color: colors.onSurfaceVariant,
+                        ),
+                      ),
+                    ],
+                  ),
+                )
+              : Wrap(
+                  key: ValueKey('sched_day_$selectedWeekday'),
+                  spacing: FiraSpacing.md,
+                  runSpacing: FiraSpacing.lg,
+                  children: [
+                    for (final item in items)
+                      _FramelessAnimePosterTile(
+                        title: item.title,
+                        subtitle:
+                            (item.episodeCount != null &&
+                                item.episodeCount! > 0)
+                            ? (zh
+                                  ? '共 ${item.episodeCount} 话'
+                                  : '${item.episodeCount} eps')
+                            : null,
+                        coverUrl: item.coverUrl,
+                        rating: item.score,
+                        onTap: () => onTapAnime(item),
+                      ),
+                  ],
                 ),
-            ],
-          ),
+        ),
       ],
     );
   }
@@ -318,30 +338,40 @@ class BangumiTrendingSection extends StatelessWidget {
           ),
         ),
         const SizedBox(height: FiraSpacing.md),
-        if (trendingAsync.isLoading)
-          const LinearProgressIndicator()
-        else if (items.isEmpty)
-          Text(
-            l10n.animeWatchlistEmpty,
-            style: Theme.of(
-              context,
-            ).textTheme.bodySmall?.copyWith(color: colors.onSurfaceVariant),
-          )
-        else
-          Wrap(
-            spacing: FiraSpacing.md,
-            runSpacing: FiraSpacing.lg,
-            children: [
-              for (final subject in items)
-                _FramelessAnimePosterTile(
-                  title: subject.title,
-                  subtitle: subject.airDate,
-                  coverUrl: subject.coverUrl,
-                  rating: subject.rating,
-                  onTap: () => onTapSubject(subject),
+        AnimatedSwitcher(
+          duration: MediaQuery.disableAnimationsOf(context)
+              ? Duration.zero
+              : FiraDurations.fast,
+          switchInCurve: Curves.easeOutCubic,
+          child: trendingAsync.isLoading
+              ? const LinearProgressIndicator(key: ValueKey('trend_loading'))
+              : items.isEmpty
+              ? Padding(
+                  key: ValueKey('trend_empty_$selectedTag'),
+                  padding: const EdgeInsets.symmetric(vertical: FiraSpacing.lg),
+                  child: Text(
+                    l10n.animeWatchlistEmpty,
+                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                      color: colors.onSurfaceVariant,
+                    ),
+                  ),
+                )
+              : Wrap(
+                  key: ValueKey('trend_tag_$selectedTag'),
+                  spacing: FiraSpacing.md,
+                  runSpacing: FiraSpacing.lg,
+                  children: [
+                    for (final subject in items)
+                      _FramelessAnimePosterTile(
+                        title: subject.title,
+                        subtitle: subject.airDate,
+                        coverUrl: subject.coverUrl,
+                        rating: subject.rating,
+                        onTap: () => onTapSubject(subject),
+                      ),
+                  ],
                 ),
-            ],
-          ),
+        ),
       ],
     );
   }
@@ -543,7 +573,7 @@ class _WatchlistTile extends StatelessWidget {
   }
 }
 
-class _FramelessAnimePosterTile extends StatelessWidget {
+class _FramelessAnimePosterTile extends StatefulWidget {
   const _FramelessAnimePosterTile({
     required this.title,
     this.subtitle,
@@ -559,49 +589,239 @@ class _FramelessAnimePosterTile extends StatelessWidget {
   final VoidCallback onTap;
 
   @override
+  State<_FramelessAnimePosterTile> createState() =>
+      _FramelessAnimePosterTileState();
+}
+
+class _FramelessAnimePosterTileState extends State<_FramelessAnimePosterTile> {
+  bool _hovered = false;
+  bool _focused = false;
+  bool _pressed = false;
+
+  void _setPressed(bool v) {
+    if (_pressed != v) setState(() => _pressed = v);
+  }
+
+  @override
   Widget build(BuildContext context) {
     final colors = context.firaColors;
     final textTheme = Theme.of(context).textTheme;
-    return SizedBox(
+    final disableAnimations = MediaQuery.disableAnimationsOf(context);
+    final dur = disableAnimations ? Duration.zero : FiraDurations.fast;
+    final platform = Theme.of(context).platform;
+    final isMobile =
+        platform == TargetPlatform.android || platform == TargetPlatform.iOS;
+    final highlighted = (!isMobile && _hovered) || _focused;
+    final scale = disableAnimations
+        ? 1.0
+        : (_pressed ? 0.965 : (highlighted ? 1.035 : 1.0));
+
+    final tile = SizedBox(
       width: 132,
-      child: InkWell(
-        borderRadius: BorderRadius.circular(FiraRadius.md),
-        onTap: onTap,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            AnimeSmallPosterThumb(
-              url: coverUrl,
-              width: 132,
-              height: 198,
-              badgeText: (rating != null && rating! > 0)
-                  ? '★ ${rating!.toStringAsFixed(1)}'
-                  : null,
-            ),
-            const SizedBox(height: FiraSpacing.xs),
-            Text(
-              title,
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
-              style: textTheme.bodySmall?.copyWith(
-                fontWeight: FontWeight.w600,
-                height: 1.25,
-              ),
-            ),
-            if (subtitle != null && subtitle!.isNotEmpty) ...[
-              const SizedBox(height: 2),
-              Text(
-                subtitle!,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: textTheme.labelSmall?.copyWith(
-                  color: colors.onSurfaceVariant,
+      child: Focus(
+        onFocusChange: (hasFocus) {
+          if (_focused != hasFocus) setState(() => _focused = hasFocus);
+        },
+        child: GestureDetector(
+          onTapDown: (_) => _setPressed(true),
+          onTapUp: (_) => _setPressed(false),
+          onTapCancel: () => _setPressed(false),
+          onTap: widget.onTap,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              AnimatedScale(
+                scale: scale,
+                duration: dur,
+                curve: Curves.easeOutCubic,
+                child: AnimatedContainer(
+                  duration: dur,
+                  curve: Curves.easeOutCubic,
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(FiraRadius.md),
+                    boxShadow: highlighted
+                        ? [
+                            BoxShadow(
+                              color: colors.accent.withValues(
+                                alpha: _focused ? 0.30 : 0.18,
+                              ),
+                              blurRadius: 14,
+                            ),
+                          ]
+                        : const [],
+                  ),
+                  child: Stack(
+                    children: [
+                      AnimeSmallPosterThumb(
+                        url: widget.coverUrl,
+                        width: 132,
+                        height: 198,
+                        badgeText: (widget.rating != null && widget.rating! > 0)
+                            ? '★ ${widget.rating!.toStringAsFixed(1)}'
+                            : null,
+                      ),
+                      if (!isMobile || _focused)
+                        Positioned.fill(
+                          child: IgnorePointer(
+                            child: AnimatedOpacity(
+                              opacity: highlighted ? 1.0 : 0.0,
+                              duration: dur,
+                              curve: Curves.easeOutCubic,
+                              child: DecoratedBox(
+                                decoration: BoxDecoration(
+                                  borderRadius: BorderRadius.circular(
+                                    FiraRadius.md,
+                                  ),
+                                  border: Border.all(
+                                    color: colors.accent.withValues(
+                                      alpha: _focused ? 0.9 : 0.6,
+                                    ),
+                                    width: _focused ? 1.8 : 1.2,
+                                  ),
+                                  color: FiraPalette.oledBackground.withValues(
+                                    alpha: 0.24,
+                                  ),
+                                ),
+                                child: const Center(
+                                  child: CircleAvatar(
+                                    radius: 18,
+                                    backgroundColor:
+                                        FiraPalette.cinemaWhiteButton,
+                                    child: Icon(
+                                      Icons.play_arrow_rounded,
+                                      color: FiraPalette.cinemaWhiteInk,
+                                      size: 22,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
                 ),
               ),
+              const SizedBox(height: FiraSpacing.xs + 2),
+              Text(
+                widget.title,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: textTheme.bodySmall?.copyWith(
+                  fontWeight: FontWeight.w600,
+                  height: 1.25,
+                ),
+              ),
+              if (widget.subtitle != null && widget.subtitle!.isNotEmpty) ...[
+                const SizedBox(height: 2),
+                Text(
+                  widget.subtitle!,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: textTheme.labelSmall?.copyWith(
+                    color: colors.onSurfaceVariant,
+                  ),
+                ),
+              ],
             ],
-          ],
+          ),
         ),
       ),
+    );
+
+    return RepaintBoundary(
+      child: isMobile
+          ? tile
+          : MouseRegion(
+              cursor: SystemMouseCursors.click,
+              onEnter: (_) => setState(() => _hovered = true),
+              onExit: (_) => setState(() {
+                _hovered = false;
+                _pressed = false;
+              }),
+              child: tile,
+            ),
+    );
+  }
+}
+
+class _CinemaCardFrame extends StatefulWidget {
+  const _CinemaCardFrame({
+    required this.borderRadius,
+    required this.fillColor,
+    required this.onTap,
+    required this.child,
+  });
+
+  final double borderRadius;
+  final Color fillColor;
+  final VoidCallback? onTap;
+  final Widget child;
+
+  @override
+  State<_CinemaCardFrame> createState() => _CinemaCardFrameState();
+}
+
+class _CinemaCardFrameState extends State<_CinemaCardFrame> {
+  bool _hovered = false;
+  bool _pressed = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.firaColors;
+    final disableAnimations = MediaQuery.disableAnimationsOf(context);
+    final dur = disableAnimations ? Duration.zero : FiraDurations.fast;
+    final platform = Theme.of(context).platform;
+    final isMobile =
+        platform == TargetPlatform.android || platform == TargetPlatform.iOS;
+    final highlighted = !isMobile && _hovered;
+    final scale = disableAnimations
+        ? 1.0
+        : (_pressed ? 0.985 : (highlighted ? 1.015 : 1.0));
+
+    final inner = AnimatedScale(
+      scale: scale,
+      duration: dur,
+      curve: Curves.easeOutCubic,
+      child: AnimatedContainer(
+        duration: dur,
+        curve: Curves.easeOutCubic,
+        decoration: BoxDecoration(
+          color: widget.fillColor,
+          borderRadius: BorderRadius.circular(widget.borderRadius),
+          border: Border.all(
+            color: highlighted
+                ? colors.accent.withValues(alpha: 0.45)
+                : colors.hairlineBorder,
+            width: highlighted ? 1.1 : 0.75,
+          ),
+        ),
+        child: Material(
+          color: Colors.transparent,
+          borderRadius: BorderRadius.circular(widget.borderRadius),
+          clipBehavior: Clip.antiAlias,
+          child: InkWell(
+            onHighlightChanged: (v) {
+              if (_pressed != v) setState(() => _pressed = v);
+            },
+            onTap: widget.onTap,
+            child: widget.child,
+          ),
+        ),
+      ),
+    );
+
+    if (isMobile) return inner;
+    return MouseRegion(
+      cursor: widget.onTap != null
+          ? SystemMouseCursors.click
+          : SystemMouseCursors.basic,
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() {
+        _hovered = false;
+        _pressed = false;
+      }),
+      child: inner,
     );
   }
 }

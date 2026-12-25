@@ -11,6 +11,8 @@ import '../../layout/window_size.dart';
 import '../../theme/theme.dart';
 import '../../widgets/tech_badge.dart';
 
+export 'media_detail_episode_card.dart';
+
 /// 详情页顶部沉浸式 Hero 横幅与操作栏。
 class MediaDetailHeroBanner extends StatelessWidget {
   const MediaDetailHeroBanner({
@@ -42,6 +44,7 @@ class MediaDetailHeroBanner extends StatelessWidget {
     this.versions = const [],
     this.selectedVersionIndex = 0,
     this.onPickVersion,
+    this.heroTag,
   });
 
   final FiraMediaDetail detail;
@@ -71,6 +74,7 @@ class MediaDetailHeroBanner extends StatelessWidget {
   final List<FiraMediaVersion> versions;
   final int selectedVersionIndex;
   final VoidCallback? onPickVersion;
+  final Object? heroTag;
 
   @override
   Widget build(BuildContext context) {
@@ -81,6 +85,12 @@ class MediaDetailHeroBanner extends StatelessWidget {
     final summary = detail.summary;
     final wide = context.widthClass >= WindowWidthClass.medium;
     final topPad = MediaQuery.paddingOf(context).top;
+    final disableAnimations = MediaQuery.disableAnimationsOf(context);
+    final entranceDuration = disableAnimations
+        ? Duration.zero
+        : FiraDurations.normal;
+    final backdropKey =
+        summary.backdropPath ?? summary.posterPath ?? summary.title;
 
     final headerMeta = _buildHeaderMeta(context, detail, isSeries, zh);
     final techBadges = _buildTechBadges(detail);
@@ -92,10 +102,19 @@ class MediaDetailHeroBanner extends StatelessWidget {
           child: Stack(
             fit: StackFit.expand,
             children: [
-              MediaDetailArtwork(
-                path: summary.backdropPath ?? summary.posterPath,
-                seed: summary.title,
-                isBackdrop: true,
+              AnimatedSwitcher(
+                duration: disableAnimations
+                    ? Duration.zero
+                    : FiraDurations.slow,
+                switchInCurve: Curves.easeOutCubic,
+                child: SizedBox.expand(
+                  key: ValueKey('hero_backdrop_$backdropKey'),
+                  child: MediaDetailArtwork(
+                    path: summary.backdropPath ?? summary.posterPath,
+                    seed: summary.title,
+                    isBackdrop: true,
+                  ),
+                ),
               ),
               DecoratedBox(
                 decoration: BoxDecoration(
@@ -104,9 +123,9 @@ class MediaDetailHeroBanner extends StatelessWidget {
                     end: Alignment.bottomCenter,
                     stops: const [0.0, 0.42, 0.82, 1.0],
                     colors: [
-                      FiraPalette.darkBackground.withValues(alpha: 0.6),
+                      FiraPalette.darkBackground.withValues(alpha: 0.56),
                       FiraPalette.darkBackground.withValues(alpha: 0.72),
-                      FiraPalette.darkBackground.withValues(alpha: 0.92),
+                      FiraPalette.darkBackground.withValues(alpha: 0.93),
                       scaffoldBg,
                     ],
                   ),
@@ -150,18 +169,29 @@ class MediaDetailHeroBanner extends StatelessWidget {
                 Row(
                   crossAxisAlignment: CrossAxisAlignment.end,
                   children: [
-                    _posterBox(summary, 172, 258),
+                    _HeroChoreographyItem(
+                      duration: entranceDuration,
+                      disableAnimations: disableAnimations,
+                      slideOffset: const Offset(0, 0.03),
+                      startScale: 0.96,
+                      child: _posterBox(summary, 172, 258),
+                    ),
                     const SizedBox(width: FiraSpacing.xl),
                     Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          headerMeta,
-                          const SizedBox(height: FiraSpacing.md),
-                          techBadges,
-                          const SizedBox(height: FiraSpacing.lg),
-                          actionBar,
-                        ],
+                      child: _HeroChoreographyItem(
+                        duration: entranceDuration,
+                        disableAnimations: disableAnimations,
+                        slideOffset: const Offset(0, 0.04),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            headerMeta,
+                            const SizedBox(height: FiraSpacing.md),
+                            techBadges,
+                            const SizedBox(height: FiraSpacing.lg),
+                            actionBar,
+                          ],
+                        ),
                       ),
                     ),
                   ],
@@ -170,9 +200,22 @@ class MediaDetailHeroBanner extends StatelessWidget {
                 Row(
                   crossAxisAlignment: CrossAxisAlignment.end,
                   children: [
-                    _posterBox(summary, 108, 162),
+                    _HeroChoreographyItem(
+                      duration: entranceDuration,
+                      disableAnimations: disableAnimations,
+                      slideOffset: const Offset(0, 0.03),
+                      startScale: 0.96,
+                      child: _posterBox(summary, 108, 162),
+                    ),
                     const SizedBox(width: FiraSpacing.lg),
-                    Expanded(child: headerMeta),
+                    Expanded(
+                      child: _HeroChoreographyItem(
+                        duration: entranceDuration,
+                        disableAnimations: disableAnimations,
+                        slideOffset: const Offset(0, 0.04),
+                        child: headerMeta,
+                      ),
+                    ),
                   ],
                 ),
                 const SizedBox(height: FiraSpacing.md),
@@ -203,22 +246,38 @@ class MediaDetailHeroBanner extends StatelessWidget {
     ),
   );
 
-  Widget _posterBox(FiraMediaItem item, double width, double height) =>
-      Container(
-        width: width, height: height,
-        decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(FiraRadius.posterGrid),
-          boxShadow: [BoxShadow(color: FiraPalette.oledBackground.withValues(alpha: 0.54), blurRadius: 20, offset: const Offset(0, 10))],
+  Widget _posterBox(FiraMediaItem item, double width, double height) {
+    Widget poster = Container(
+      width: width,
+      height: height,
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(FiraRadius.posterGrid),
+        border: Border.all(
+          color: Colors.white.withValues(alpha: 0.14),
+          width: 0.85,
         ),
-        child: ClipRRect(
-          borderRadius: BorderRadius.circular(FiraRadius.posterGrid),
-          child: MediaDetailArtwork(
-            path: item.posterPath ?? item.backdropPath,
-            seed: item.title,
-            isBackdrop: false,
+        boxShadow: [
+          BoxShadow(
+            color: FiraPalette.oledBackground.withValues(alpha: 0.56),
+            blurRadius: 22,
+            offset: const Offset(0, 10),
           ),
+        ],
+      ),
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(FiraRadius.posterGrid),
+        child: MediaDetailArtwork(
+          path: item.posterPath ?? item.backdropPath,
+          seed: item.title,
+          isBackdrop: false,
         ),
-      );
+      ),
+    );
+    if (heroTag != null) {
+      poster = Hero(tag: heroTag!, child: poster);
+    }
+    return poster;
+  }
 
   Widget _buildHeaderMeta(
     BuildContext context,
@@ -557,253 +616,44 @@ class MediaDetailHeroBanner extends StatelessWidget {
   }
 }
 
-/// 16:9 分集剧照卡片（优先显示分集剧照，缺失时降级至剧集横幅或影院渐变占位，含进度条、时长与两行剧情）。
-class MediaDetailEpisodeCard extends StatelessWidget {
-  const MediaDetailEpisodeCard({
-    super.key,
-    required this.episode,
-    required this.fallbackIndex,
-    required this.zh,
-    required this.onTap,
-    this.seriesBackdropPath,
+class _HeroChoreographyItem extends StatelessWidget {
+  const _HeroChoreographyItem({
+    required this.duration,
+    required this.disableAnimations,
+    required this.child,
+    this.slideOffset = const Offset(0, 0.04),
+    this.startScale = 1.0,
   });
 
-  final FiraMediaItem episode;
-  final int fallbackIndex;
-  final bool zh;
-  final VoidCallback onTap;
-  final String? seriesBackdropPath;
+  final Duration duration;
+  final bool disableAnimations;
+  final Widget child;
+  final Offset slideOffset;
+  final double startScale;
 
   @override
   Widget build(BuildContext context) {
-    final colors = context.firaColors;
-    final textTheme = Theme.of(context).textTheme;
-    final epNo = episode.episodeNo ?? fallbackIndex;
-    final epBadge = episode.seasonNo != null && episode.seasonNo! > 0
-        ? 'S${episode.seasonNo.toString().padLeft(2, '0')} · E${epNo.toString().padLeft(2, '0')}'
-        : 'E${epNo.toString().padLeft(2, '0')}';
-    final stillPath = episode.backdropPath ?? episode.posterPath;
-    final resolvedArtwork = (stillPath != null && stillPath.trim().isNotEmpty)
-        ? stillPath
-        : seriesBackdropPath;
-    final hasDedicatedStill = stillPath != null && stillPath.trim().isNotEmpty;
-
-    return RepaintBoundary(
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(FiraRadius.stillCard),
-        child: DecoratedBox(
-          decoration: BoxDecoration(
-            color: colors.surfaceElevated,
-            borderRadius: BorderRadius.circular(FiraRadius.stillCard),
-            border: Border.all(color: colors.hairlineBorder, width: 0.75),
+    if (disableAnimations || duration == Duration.zero) return child;
+    return TweenAnimationBuilder<double>(
+      tween: Tween<double>(begin: 0.0, end: 1.0),
+      duration: duration,
+      curve: Curves.easeOutCubic,
+      builder: (_, t, inner) => Opacity(
+        opacity: t,
+        child: Transform.translate(
+          offset: Offset(
+            slideOffset.dx * 120 * (1 - t),
+            slideOffset.dy * 120 * (1 - t),
           ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              AspectRatio(
-                aspectRatio: 16 / 9,
-                child: ClipRRect(
-                  borderRadius: const BorderRadius.vertical(
-                    top: Radius.circular(FiraRadius.stillCard),
-                  ),
-                  child: Stack(
-                    fit: StackFit.expand,
-                    children: [
-                      MediaDetailArtwork(
-                        key: ValueKey('episode_still_${episode.id}'),
-                        path: resolvedArtwork,
-                        seed: '${episode.title}_$epBadge',
-                        isBackdrop: true,
-                        showFilmPlaceholderIcon: !hasDedicatedStill,
-                      ),
-                      DecoratedBox(
-                        decoration: BoxDecoration(
-                          gradient: LinearGradient(
-                            begin: Alignment.topCenter,
-                            end: Alignment.bottomCenter,
-                            colors: [
-                              FiraPalette.oledBackground.withValues(alpha: 0.18),
-                              FiraPalette.oledBackground.withValues(alpha: 0.62),
-                            ],
-                          ),
-                        ),
-                      ),
-                      Positioned(
-                        top: FiraSpacing.sm,
-                        left: FiraSpacing.sm,
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: FiraSpacing.sm,
-                            vertical: 3,
-                          ),
-                          decoration: BoxDecoration(
-                            color: FiraPalette.darkBackground.withValues(
-                              alpha: 0.84,
-                            ),
-                            borderRadius: BorderRadius.circular(FiraRadius.xs),
-                            border: Border.all(
-                              color: Colors.white.withValues(alpha: 0.2),
-                            ),
-                          ),
-                          child: Text(
-                            epBadge,
-                            style: const TextStyle(
-                              color: Colors.white,
-                              fontSize: 11,
-                              fontWeight: FontWeight.w700,
-                              letterSpacing: 0.4,
-                            ),
-                          ),
-                        ),
-                      ),
-                      if (episode.durationMs > 0)
-                        Positioned(
-                          right: FiraSpacing.sm,
-                          bottom: FiraSpacing.sm,
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: FiraSpacing.xs + 2,
-                              vertical: 2,
-                            ),
-                            decoration: BoxDecoration(
-                              color: FiraPalette.oledBackground.withValues(
-                                alpha: 0.8,
-                              ),
-                              borderRadius: BorderRadius.circular(FiraRadius.xs),
-                            ),
-                            child: Text(
-                              formatMediaRuntime(episode.durationMs, zh: zh),
-                              style: const TextStyle(
-                                color: Colors.white,
-                                fontSize: 10.5,
-                                fontWeight: FontWeight.w600,
-                              ),
-                            ),
-                          ),
-                        ),
-                    if (episode.isWatched)
-                      Positioned(
-                        top: FiraSpacing.sm,
-                        right: FiraSpacing.sm,
-                        child: Container(
-                          padding: const EdgeInsets.all(3),
-                          decoration: BoxDecoration(
-                            color: FiraPalette.darkBackground.withValues(
-                              alpha: 0.8,
-                            ),
-                            shape: BoxShape.circle,
-                          ),
-                          child: const Icon(
-                            Icons.check_circle_rounded,
-                            size: 18,
-                            color: FiraPalette.darkFlameGold,
-                          ),
-                        ),
-                      ),
-                    Center(
-                      child: Container(
-                        width: 40,
-                        height: 40,
-                        decoration: BoxDecoration(
-                          color: colors.accent.withValues(alpha: 0.88),
-                          shape: BoxShape.circle,
-                        ),
-                        child: const Icon(
-                          Icons.play_arrow_rounded,
-                          color: Colors.white,
-                          size: 24,
-                        ),
-                      ),
-                    ),
-                    if (episode.progressFraction > 0 && !episode.isWatched)
-                      Positioned(
-                        left: 0,
-                        right: 0,
-                        bottom: 0,
-                        child: LinearProgressIndicator(
-                          value: episode.progressFraction,
-                          minHeight: 3.5,
-                          backgroundColor: Colors.white24,
-                          valueColor: AlwaysStoppedAnimation(colors.accent),
-                        ),
-                      ),
-                  ],
+          child: startScale == 1.0
+              ? inner
+              : Transform.scale(
+                  scale: startScale + (1.0 - startScale) * t,
+                  child: inner,
                 ),
-              ),
-            ),
-            Padding(
-              padding: const EdgeInsets.all(FiraSpacing.md),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      Expanded(
-                        child: Text(
-                          episode.title,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: textTheme.bodyMedium?.copyWith(
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                      ),
-                      if (episode.durationMs > 0) ...[
-                        const SizedBox(width: FiraSpacing.sm),
-                        Text(
-                          formatMediaRuntime(episode.durationMs, zh: zh),
-                          style: textTheme.bodySmall?.copyWith(
-                            color: colors.onSurfaceVariant,
-                          ),
-                        ),
-                      ],
-                    ],
-                  ),
-                  if (episode.overview != null &&
-                      episode.overview!.trim().isNotEmpty) ...[
-                    const SizedBox(height: FiraSpacing.xs + 2),
-                    Text(
-                      episode.overview!.trim(),
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: textTheme.bodySmall?.copyWith(
-                        color: colors.onSurfaceVariant,
-                        height: 1.45,
-                      ),
-                    ),
-                  ],
-                  if (episode.resolutionBadge != null ||
-                      episode.hdrBadge != null ||
-                      episode.videoCodec != null) ...[
-                    const SizedBox(height: FiraSpacing.sm),
-                    Wrap(
-                      spacing: FiraSpacing.xs,
-                      runSpacing: FiraSpacing.xs,
-                      children: [
-                        if (episode.resolutionBadge != null)
-                          TechBadge(
-                            label: episode.resolutionBadge!,
-                            tone: TechBadgeTone.cyan,
-                          ),
-                        if (episode.hdrBadge != null)
-                          TechBadge(
-                            label: episode.hdrBadge!,
-                            tone: TechBadgeTone.gold,
-                          ),
-                        if (episode.videoCodec != null &&
-                            episode.videoCodec!.isNotEmpty)
-                          TechBadge(label: episode.videoCodec!.toUpperCase()),
-                      ],
-                    ),
-                  ],
-                ],
-              ),
-            ),
-          ],
         ),
       ),
-      ),
+      child: child,
     );
   }
 }
