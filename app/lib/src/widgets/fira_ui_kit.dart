@@ -1,0 +1,484 @@
+// Obsidian Cinema — Anti-Slop Unified UI Primitives.
+// Re-exported by `theme.dart` so every feature uses a single, calm surface,
+// header, metadata tag, and grouped list vocabulary.
+
+import 'package:material_ui/material_ui.dart';
+
+import '../theme/tokens.dart';
+
+/// Semantic tones for [FiraMetaTag].
+///
+/// Default is [neutral] (monochrome obsidian/frosted tag). Semantic tones
+/// ([accent], [danger], [success]) are reserved for genuine runtime state —
+/// never decorative rainbow styling.
+enum FiraMetaTagTone { neutral, accent, danger, success }
+
+/// Calm, consistent page header across all top-level and detail screens.
+///
+/// Renders a clean `headlineMedium` title, optional muted subtitle, optional
+/// leading widget, and right-aligned concise actions. Zero eyebrows, zero
+/// colored icon boxes, zero count pills.
+class FiraPageHeader extends StatelessWidget {
+  const FiraPageHeader({
+    super.key,
+    required this.title,
+    this.subtitle,
+    this.actions = const [],
+    this.leading,
+    this.padding,
+  });
+
+  final String title;
+  final String? subtitle;
+  final List<Widget> actions;
+  final Widget? leading;
+  final EdgeInsetsGeometry? padding;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.firaColors;
+    final textTheme = Theme.of(context).textTheme;
+
+    Widget header = Row(
+      crossAxisAlignment: CrossAxisAlignment.center,
+      children: [
+        if (leading != null) ...[
+          leading!,
+          const SizedBox(width: FiraSpacing.sm),
+        ],
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                title,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: textTheme.headlineMedium?.copyWith(
+                  fontWeight: FontWeight.w700,
+                  letterSpacing: -0.3,
+                ),
+              ),
+              if (subtitle != null && subtitle!.isNotEmpty) ...[
+                const SizedBox(height: FiraSpacing.xxs),
+                Text(
+                  subtitle!,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: textTheme.bodySmall?.copyWith(
+                    color: colors.onSurfaceVariant,
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+        if (actions.isNotEmpty) ...[
+          const SizedBox(width: FiraSpacing.md),
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              for (var i = 0; i < actions.length; i++) ...[
+                if (i > 0) const SizedBox(width: FiraSpacing.sm),
+                actions[i],
+              ],
+            ],
+          ),
+        ],
+      ],
+    );
+
+    if (padding != null) {
+      header = Padding(padding: padding!, child: header);
+    }
+    return header;
+  }
+}
+
+/// Unified section header for shelves, settings groups, and lists.
+///
+/// Clean `titleMedium` typography, subtle muted tabular count (never a boxed
+/// pill), optional subtitle, and optional trailing action. No decorative
+/// vertical accent bar.
+class FiraSectionHeader extends StatelessWidget {
+  const FiraSectionHeader({
+    super.key,
+    required this.title,
+    this.count,
+    this.subtitle,
+    this.trailing,
+  });
+
+  final String title;
+  final int? count;
+  final String? subtitle;
+  final Widget? trailing;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.firaColors;
+    final textTheme = Theme.of(context).textTheme;
+
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.center,
+      children: [
+        Expanded(
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.baseline,
+            textBaseline: TextBaseline.alphabetic,
+            children: [
+              Flexible(
+                child: Text(
+                  title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: textTheme.titleMedium?.copyWith(
+                    fontWeight: FontWeight.w600,
+                    letterSpacing: -0.15,
+                  ),
+                ),
+              ),
+              if (count != null && count! > 0) ...[
+                const SizedBox(width: FiraSpacing.sm),
+                Text(
+                  '$count',
+                  style: textTheme.bodySmall?.copyWith(
+                    color: colors.onSurfaceVariant,
+                    fontWeight: FontWeight.w500,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
+                ),
+              ],
+              if (subtitle != null && subtitle!.isNotEmpty) ...[
+                const SizedBox(width: FiraSpacing.sm),
+                Flexible(
+                  child: Text(
+                    subtitle!,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: textTheme.bodySmall?.copyWith(
+                      color: colors.onSurfaceVariant,
+                    ),
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+        ?trailing,
+      ],
+    );
+  }
+}
+
+/// Single unified static content card surface across Obsidian Cinema.
+///
+/// Uses `FiraRadius.card` (14), `surfaceElevated`, and a calm 1px neutral
+/// hairline. Zero specular glass sheen, zero neon glow, zero decorative washes.
+class FiraSurfaceCard extends StatelessWidget {
+  const FiraSurfaceCard({
+    super.key,
+    required this.child,
+    this.padding = const EdgeInsets.all(FiraSpacing.lg),
+    this.margin,
+    this.selected = false,
+    this.isError = false,
+    this.onTap,
+    this.backgroundColor,
+  });
+
+  final Widget child;
+  final EdgeInsetsGeometry padding;
+  final EdgeInsetsGeometry? margin;
+  final bool selected;
+  final bool isError;
+  final VoidCallback? onTap;
+  final Color? backgroundColor;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.firaColors;
+    final radius = BorderRadius.circular(FiraRadius.card);
+    final baseBg = backgroundColor ?? colors.surfaceElevated;
+    final resolvedBg = isError
+        ? Color.alphaBlend(colors.danger.withValues(alpha: 0.06), baseBg)
+        : baseBg;
+    final borderColor = isError
+        ? colors.danger.withValues(alpha: 0.45)
+        : selected
+        ? colors.accent.withValues(alpha: 0.65)
+        : colors.hairlineBorder;
+
+    Widget card;
+    if (onTap != null) {
+      card = Material(
+        color: resolvedBg,
+        shape: RoundedRectangleBorder(
+          borderRadius: radius,
+          side: BorderSide(color: borderColor, width: 1),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: onTap,
+          borderRadius: radius,
+          child: Padding(padding: padding, child: child),
+        ),
+      );
+    } else {
+      card = Container(
+        padding: padding,
+        decoration: BoxDecoration(
+          color: resolvedBg,
+          borderRadius: radius,
+          border: Border.all(color: borderColor, width: 1),
+        ),
+        child: child,
+      );
+    }
+
+    if (margin != null) {
+      card = Padding(padding: margin!, child: card);
+    }
+    return card;
+  }
+}
+
+/// Crisp, restrained metadata tag (`4K`, `HDR`, `DV`, `HEVC`, `SMB`, `DIRECT`).
+///
+/// Defaults to monochrome neutral obsidian (`FiraRadius.tag` = 6, tabular
+/// numerals). Use [FiraMetaTagTone.danger] / [FiraMetaTagTone.success] /
+/// [FiraMetaTagTone.accent] strictly for real semantic status.
+class FiraMetaTag extends StatelessWidget {
+  const FiraMetaTag({
+    super.key,
+    required this.label,
+    this.icon,
+    this.tone = FiraMetaTagTone.neutral,
+  });
+
+  final String label;
+  final IconData? icon;
+  final FiraMetaTagTone tone;
+
+  @override
+  Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final colors = context.firaColors;
+    final alphaBg = isDark ? 0.14 : 0.10;
+    final alphaBorder = isDark ? 0.30 : 0.26;
+
+    final (Color bg, Color border, Color fg) = switch (tone) {
+      FiraMetaTagTone.neutral => (
+        colors.surfaceVariant,
+        colors.hairlineBorder,
+        isDark
+            ? colors.onSurface.withValues(alpha: 0.88)
+            : colors.onSurfaceVariant,
+      ),
+      FiraMetaTagTone.accent => (
+        colors.accent.withValues(alpha: alphaBg),
+        colors.accent.withValues(alpha: alphaBorder),
+        colors.accent,
+      ),
+      FiraMetaTagTone.danger => (
+        colors.danger.withValues(alpha: alphaBg),
+        colors.danger.withValues(alpha: alphaBorder),
+        colors.danger,
+      ),
+      FiraMetaTagTone.success => (
+        colors.success.withValues(alpha: alphaBg),
+        colors.success.withValues(alpha: alphaBorder),
+        colors.success,
+      ),
+    };
+
+    final labelWidget = Text(
+      label,
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      style: TextStyle(
+        fontSize: 11,
+        height: 1.15,
+        fontWeight: FontWeight.w600,
+        letterSpacing: 0.3,
+        color: fg,
+        fontFeatures: const [FontFeature.tabularFigures()],
+      ),
+    );
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+      decoration: BoxDecoration(
+        color: bg,
+        borderRadius: BorderRadius.circular(FiraRadius.tag),
+        border: Border.all(color: border, width: 0.75),
+      ),
+      child: icon == null
+          ? labelWidget
+          : Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(icon, size: 11.5, color: fg),
+                const SizedBox(width: 4),
+                Flexible(child: labelWidget),
+              ],
+            ),
+    );
+  }
+}
+
+/// Apple Settings / Infuse style inset grouped list card with subtle dividers.
+class FiraGroupedList extends StatelessWidget {
+  const FiraGroupedList({
+    super.key,
+    required this.children,
+    this.margin,
+  });
+
+  final List<Widget> children;
+  final EdgeInsetsGeometry? margin;
+
+  @override
+  Widget build(BuildContext context) {
+    if (children.isEmpty) return const SizedBox.shrink();
+    final colors = context.firaColors;
+
+    return FiraSurfaceCard(
+      padding: EdgeInsets.zero,
+      margin: margin,
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(FiraRadius.card),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            for (var i = 0; i < children.length; i++) ...[
+              if (i > 0)
+                Divider(
+                  height: 1,
+                  thickness: 0.75,
+                  indent: FiraSpacing.lg,
+                  endIndent: FiraSpacing.lg,
+                  color: colors.hairlineBorder,
+                ),
+              children[i],
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Single calm row inside a [FiraGroupedList] with a bare monochrome icon
+/// (never a colored icon box).
+class FiraListRow extends StatelessWidget {
+  const FiraListRow({
+    super.key,
+    this.icon,
+    required this.title,
+    this.subtitle,
+    this.badge,
+    this.trailing,
+    this.onTap,
+    this.enabled = true,
+    this.destructive = false,
+  });
+
+  final IconData? icon;
+  final String title;
+  final String? subtitle;
+  final Widget? badge;
+  final Widget? trailing;
+  final VoidCallback? onTap;
+  final bool enabled;
+  final bool destructive;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.firaColors;
+    final textTheme = Theme.of(context).textTheme;
+    final titleColor = destructive ? colors.danger : colors.onSurface;
+    final iconColor = destructive ? colors.danger : colors.onSurfaceVariant;
+
+    Widget rowContent = ConstrainedBox(
+      constraints: const BoxConstraints(minHeight: FiraSizes.touchTargetMin),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(
+          horizontal: FiraSpacing.lg,
+          vertical: FiraSpacing.md,
+        ),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.center,
+          children: [
+            if (icon != null) ...[
+              Icon(icon, size: 20, color: iconColor),
+              const SizedBox(width: FiraSpacing.md),
+            ],
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: textTheme.bodyMedium?.copyWith(
+                      color: titleColor,
+                      fontWeight: FontWeight.w500,
+                    ),
+                  ),
+                  if (subtitle != null && subtitle!.isNotEmpty) ...[
+                    const SizedBox(height: FiraSpacing.xxs),
+                    Text(
+                      subtitle!,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: textTheme.bodySmall?.copyWith(
+                        color: colors.onSurfaceVariant,
+                        height: 1.35,
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+            if (badge != null) ...[
+              const SizedBox(width: FiraSpacing.sm),
+              badge!,
+            ],
+            if (trailing != null) ...[
+              const SizedBox(width: FiraSpacing.sm),
+              trailing!,
+            ] else if (onTap != null) ...[
+              const SizedBox(width: FiraSpacing.sm),
+              Icon(
+                Icons.chevron_right_rounded,
+                size: 18,
+                color: colors.onSurfaceVariant.withValues(alpha: 0.7),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+
+    if (!enabled) {
+      rowContent = Opacity(opacity: 0.45, child: rowContent);
+    }
+
+    if (onTap == null || !enabled) {
+      return rowContent;
+    }
+
+    return Material(
+      type: MaterialType.transparency,
+      child: InkWell(
+        onTap: onTap,
+        child: rowContent,
+      ),
+    );
+  }
+}

@@ -174,9 +174,13 @@ class HomePage extends ConsumerWidget {
   Widget _buildTopActions(
     BuildContext context,
     AppLocalizations l10n,
-    bool forceCollapsed,
-  ) {
+    bool forceCollapsed, {
+    bool overBackdrop = true,
+  }) {
     final colors = context.firaColors;
+    final actionForeground = overBackdrop
+        ? FiraPalette.cinemaWhiteButton
+        : colors.onSurface;
     return LayoutBuilder(
       builder: (context, constraints) {
         final collapsed = forceCollapsed || constraints.maxWidth < 740;
@@ -184,7 +188,7 @@ class HomePage extends ConsumerWidget {
           key: const Key('home_top_actions_capsule'),
           tier: FiraGlassTier.pill,
           enableDesktopBlur: true,
-          showShadow: true,
+          showShadow: overBackdrop,
           borderRadius: BorderRadius.circular(FiraRadius.pill),
           padding: EdgeInsets.symmetric(
             horizontal: collapsed ? FiraSpacing.xs : FiraSpacing.sm,
@@ -198,6 +202,7 @@ class HomePage extends ConsumerWidget {
                 compact: collapsed,
                 icon: Icons.link_rounded,
                 label: l10n.homeOpenUrlShort,
+                foregroundColor: actionForeground,
                 onPressed: () => showOpenUrlPlaybackDialog(context),
               ),
               _HeroTopActionPill(
@@ -205,12 +210,14 @@ class HomePage extends ConsumerWidget {
                 compact: collapsed,
                 icon: Icons.album_outlined,
                 label: l10n.homeOpenDiscShort,
+                foregroundColor: actionForeground,
                 onPressed: () => showOpticalDiscPickerAndOpen(context),
               ),
               _HeroTopActionPill(
                 compact: collapsed,
                 icon: Icons.folder_open_rounded,
                 label: l10n.actionOpenLocalFile,
+                foregroundColor: actionForeground,
                 onPressed: () => _openLocalVideo(context),
               ),
               Container(
@@ -224,6 +231,7 @@ class HomePage extends ConsumerWidget {
                 compact: collapsed,
                 icon: Icons.tune_rounded,
                 label: l10n.homeCustomize,
+                foregroundColor: actionForeground,
                 onPressed: () => _openCustomizeHomeSheet(context),
               ),
             ],
@@ -361,26 +369,23 @@ class HomePage extends ConsumerWidget {
     final slivers = <Widget>[];
     if (!heroEnabled) {
       slivers.add(
-        SliverPadding(
-          padding: EdgeInsets.fromLTRB(
-            gutter,
-            FiraSpacing.lg,
-            gutter,
-            FiraSpacing.sm,
-          ),
-          sliver: SliverToBoxAdapter(
-            child: Row(
-              children: [
-                Text(
-                  l10n.navHome,
-                  style: Theme.of(context).textTheme.headlineMedium?.copyWith(
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-                const Spacer(),
-                _buildTopActions(context, l10n, collapsedHeroActions),
-              ],
+        SliverToBoxAdapter(
+          child: FiraPageHeader(
+            title: l10n.navHome,
+            padding: EdgeInsets.fromLTRB(
+              gutter,
+              FiraSpacing.lg,
+              gutter,
+              FiraSpacing.sm,
             ),
+            actions: [
+              _buildTopActions(
+                context,
+                l10n,
+                collapsedHeroActions,
+                overBackdrop: false,
+              ),
+            ],
           ),
         ),
       );
@@ -712,6 +717,7 @@ class _HeroTopActionPill extends StatelessWidget {
     required this.compact,
     required this.icon,
     required this.label,
+    required this.foregroundColor,
     required this.onPressed,
   });
 
@@ -719,6 +725,7 @@ class _HeroTopActionPill extends StatelessWidget {
   final bool compact;
   final IconData icon;
   final String label;
+  final Color foregroundColor;
   final VoidCallback onPressed;
 
   @override
@@ -735,7 +742,7 @@ class _HeroTopActionPill extends StatelessWidget {
             constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
             padding: const EdgeInsets.all(6),
             style: IconButton.styleFrom(
-              foregroundColor: FiraPalette.cinemaWhiteButton,
+              foregroundColor: foregroundColor,
               tapTargetSize: MaterialTapTargetSize.shrinkWrap,
             ),
             icon: Icon(icon, size: 17),
@@ -748,7 +755,7 @@ class _HeroTopActionPill extends StatelessWidget {
       child: TextButton.icon(
         key: buttonKey,
         style: TextButton.styleFrom(
-          foregroundColor: FiraPalette.cinemaWhiteButton,
+          foregroundColor: foregroundColor,
           padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
           minimumSize: const Size(0, 32),
           tapTargetSize: MaterialTapTargetSize.shrinkWrap,

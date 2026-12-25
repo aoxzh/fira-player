@@ -61,7 +61,7 @@ class FiraGlassSurface extends StatelessWidget {
     this.showSpecularRim = true,
     this.showShadow = false,
     this.tintColor,
-    this.rimWidth = 0.9,
+    this.rimWidth = 0.75,
   });
 
   final Widget child;
@@ -149,12 +149,18 @@ class FiraGlassSurface extends StatelessWidget {
     );
 
     if (showSpecularRim) {
+      final rimTop = isDark
+          ? Colors.white.withValues(alpha: FiraGlassTokens.darkRimTopAlpha)
+          : colors.glassSpecularTop;
+      final rimBottom = isDark
+          ? Colors.white.withValues(alpha: FiraGlassTokens.darkRimBottomAlpha)
+          : colors.glassSpecularBottom;
       content = CustomPaint(
         foregroundPainter: FiraSpecularRimPainter(
           borderRadius: resolvedRadius,
-          topColor: colors.glassSpecularTop,
+          topColor: rimTop,
           middleColor: colors.hairlineBorder,
-          bottomColor: colors.glassSpecularBottom,
+          bottomColor: rimBottom,
           strokeWidth: rimWidth,
         ),
         child: content,
@@ -183,7 +189,7 @@ class FiraGlassSurface extends StatelessWidget {
           boxShadow: [
             BoxShadow(
               color: colors.glassShadow.withValues(
-                alpha: isOled ? 0.45 : (isDark ? 0.38 : 0.14),
+                alpha: isOled ? 0.36 : (isDark ? 0.28 : 0.10),
               ),
               blurRadius: tier.shadowBlur,
               spreadRadius: -4,
@@ -191,7 +197,7 @@ class FiraGlassSurface extends StatelessWidget {
             ),
             BoxShadow(
               color: colors.glassShadow.withValues(
-                alpha: isDark ? 0.22 : 0.08,
+                alpha: isDark ? 0.14 : 0.05,
               ),
               blurRadius: 6,
               offset: const Offset(0, 2),

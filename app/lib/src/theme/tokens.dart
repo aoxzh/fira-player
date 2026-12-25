@@ -28,7 +28,17 @@ double concentricRadius(
 }) => FiraRadius.concentric(outer, padding, minRadius: minRadius);
 
 /// 圆角标尺（逻辑像素）。
+///
+/// Obsidian Cinema 4 档统一圆角：`tag (6)`、`control (10)`、`card (14)`、`pill (999)`；
+/// 保留历史常量别名向后兼容。
 abstract final class FiraRadius {
+  // 4-stop Obsidian Cinema radius scale
+  static const double tag = 6;
+  static const double control = 10;
+  static const double card = 14;
+  static const double pill = 999;
+
+  // Legacy aliases (preserved for backward compatibility)
   static const double xs = 5;
   static const double sm = 8;
   static const double md = 12;
@@ -38,7 +48,6 @@ abstract final class FiraRadius {
   static const double posterList = 8;
   static const double stillCard = 12;
   static const double heroBackdrop = 20;
-  static const double pill = 999;
   static const double button = 999;
   static const double panel = 24;
   static const double concentricMin = 4;
@@ -72,7 +81,7 @@ abstract final class FiraSizes {
   static const double adaptiveSideSheetWidth = 400;
   static const double playerDrawerWidth = 340;
   static const double touchTargetMin = 48;
-  static const double buttonHeight = 42;
+  static const double buttonHeight = 40;
   static const double segmentedHeight = 36;
 }
 
@@ -86,10 +95,10 @@ abstract final class FiraGlassTokens {
   static const double oledOpacity = 0.90;
   static const double lightOpacity = 0.88;
 
-  static const double darkRimTopAlpha = 0.22;
+  static const double darkRimTopAlpha = 0.14;
   static const double darkRimBottomAlpha = 0.04;
-  static const double lightRimTopAlpha = 0.65;
-  static const double lightRimBottomAlpha = 0.14;
+  static const double lightRimTopAlpha = 0.50;
+  static const double lightRimBottomAlpha = 0.12;
 
   static const double floatingElevation = 16.0;
 }
@@ -245,18 +254,20 @@ abstract final class FiraPalette {
   static const Color lightAccentSoft = Color(0xFFFFEFE5);
   static const Color lightFlameGold = Color(0xFFA36200);
   static const Color lightCinemaCyan = Color(0xFF0E7490);
+  static const Color lightSuccess = Color(0xFF1B8A3E);
+  static const Color lightWarning = Color(0xFFB4690E);
   static const Color lightDanger = Color(0xFFC41E3A);
   static const Color lightScrim = Color(0x66000000);
-  static const Color lightGlassSpecularTop = Color(0xA6FFFFFF);
-  static const Color lightGlassSpecularBottom = Color(0x24FFFFFF);
-  static const Color lightGlassSheen = Color(0x52FFFFFF);
+  static const Color lightGlassSpecularTop = Color(0x80FFFFFF);
+  static const Color lightGlassSpecularBottom = Color(0x1EFFFFFF);
+  static const Color lightGlassSheen = Color(0x28FFFFFF);
   static const Color lightGlassShadow = Color(0x1A141418);
 
-  // Dark（2026 影院黑曜石：#07070A / #101015 / #181820）
+  // Dark（2026 影院黑曜石：#07070A / #101015 / #14141A / #181820）
   static const Color darkBackground = Color(0xFF07070A);
   static const Color darkSurface = Color(0xFF101015);
   static const Color darkSurfaceVariant = Color(0xFF181820);
-  static const Color darkSurfaceElevated = Color(0xFF121218);
+  static const Color darkSurfaceElevated = Color(0xFF14141A);
   static const Color darkOnBackground = Color(0xFFF5F5F7);
   static const Color darkOnSurface = Color(0xFFF5F5F7);
   static const Color darkOnSurfaceVariant = Color(0xFF9E9EA8);
@@ -265,6 +276,8 @@ abstract final class FiraPalette {
   static const Color darkAccentSoft = Color(0x26FF6B1A);
   static const Color darkFlameGold = Color(0xFFFFC14D);
   static const Color darkCinemaCyan = Color(0xFF6CE3FF);
+  static const Color darkSuccess = Color(0xFF34C759);
+  static const Color darkWarning = Color(0xFFE5A93C);
   static const Color darkDanger = Color(0xFFFF4D6D);
   static const Color darkScrim = Color(0xB8000000);
 
@@ -274,9 +287,9 @@ abstract final class FiraPalette {
   static const Color hairlineBorder = Color(0x12FFFFFF);
   static const Color glassSurface = Color(0x1AFFFFFF);
   static const Color glassSurfaceStrong = Color(0x26FFFFFF);
-  static const Color darkGlassSpecularTop = Color(0x38FFFFFF);
+  static const Color darkGlassSpecularTop = Color(0x24FFFFFF);
   static const Color darkGlassSpecularBottom = Color(0x0AFFFFFF);
-  static const Color darkGlassSheen = Color(0x14FFFFFF);
+  static const Color darkGlassSheen = Color(0x0AFFFFFF);
   static const Color darkGlassShadow = Color(0x66000000);
 
   // Pure Black OLED
@@ -301,6 +314,8 @@ class FiraColors extends ThemeExtension<FiraColors> {
     required this.cinemaCyan,
     required this.danger,
     required this.scrim,
+    this.success = FiraPalette.darkSuccess,
+    this.warning = FiraPalette.darkWarning,
     this.cinemaWhiteButton = FiraPalette.cinemaWhiteButton,
     this.cinemaWhiteInk = FiraPalette.cinemaWhiteInk,
     this.hairlineBorder = FiraPalette.hairlineBorder,
@@ -321,6 +336,8 @@ class FiraColors extends ThemeExtension<FiraColors> {
   final Color accentSoft;
   final Color flameGold;
   final Color cinemaCyan;
+  final Color success;
+  final Color warning;
   final Color danger;
   final Color scrim;
   final Color cinemaWhiteButton;
@@ -343,6 +360,8 @@ class FiraColors extends ThemeExtension<FiraColors> {
     accentSoft: FiraPalette.lightAccentSoft,
     flameGold: FiraPalette.lightFlameGold,
     cinemaCyan: FiraPalette.lightCinemaCyan,
+    success: FiraPalette.lightSuccess,
+    warning: FiraPalette.lightWarning,
     danger: FiraPalette.lightDanger,
     scrim: FiraPalette.lightScrim,
     cinemaWhiteButton: FiraPalette.lightOnBackground,
@@ -366,6 +385,8 @@ class FiraColors extends ThemeExtension<FiraColors> {
     accentSoft: FiraPalette.darkAccentSoft,
     flameGold: FiraPalette.darkFlameGold,
     cinemaCyan: FiraPalette.darkCinemaCyan,
+    success: FiraPalette.darkSuccess,
+    warning: FiraPalette.darkWarning,
     danger: FiraPalette.darkDanger,
     scrim: FiraPalette.darkScrim,
     cinemaWhiteButton: FiraPalette.cinemaWhiteButton,
@@ -390,6 +411,8 @@ class FiraColors extends ThemeExtension<FiraColors> {
     Color? accentSoft,
     Color? flameGold,
     Color? cinemaCyan,
+    Color? success,
+    Color? warning,
     Color? danger,
     Color? scrim,
     Color? cinemaWhiteButton,
@@ -411,6 +434,8 @@ class FiraColors extends ThemeExtension<FiraColors> {
     accentSoft: accentSoft ?? this.accentSoft,
     flameGold: flameGold ?? this.flameGold,
     cinemaCyan: cinemaCyan ?? this.cinemaCyan,
+    success: success ?? this.success,
+    warning: warning ?? this.warning,
     danger: danger ?? this.danger,
     scrim: scrim ?? this.scrim,
     cinemaWhiteButton: cinemaWhiteButton ?? this.cinemaWhiteButton,
@@ -437,6 +462,8 @@ class FiraColors extends ThemeExtension<FiraColors> {
       accentSoft: Color.lerp(accentSoft, other.accentSoft, t)!,
       flameGold: Color.lerp(flameGold, other.flameGold, t)!,
       cinemaCyan: Color.lerp(cinemaCyan, other.cinemaCyan, t)!,
+      success: Color.lerp(success, other.success, t)!,
+      warning: Color.lerp(warning, other.warning, t)!,
       danger: Color.lerp(danger, other.danger, t)!,
       scrim: Color.lerp(scrim, other.scrim, t)!,
       cinemaWhiteButton:

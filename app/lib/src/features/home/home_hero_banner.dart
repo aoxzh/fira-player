@@ -10,7 +10,6 @@ import '../../l10n/generated/app_localizations.dart';
 import '../../layout/adaptive_layout.dart';
 import '../../theme/theme.dart';
 import '../../widgets/fira_motion.dart';
-import '../../widgets/tech_badge.dart';
 
 /// 根据窗口宽度与高度分级计算影院 Hero 舞台自适应高度。
 double resolveHomeHeroHeight(FiraAdaptiveInfo adaptive) {
@@ -93,9 +92,9 @@ class _HomeHeroBannerState extends State<HomeHeroBanner> {
     ];
 
     final isResuming = item.positionMs > 0 && !item.isWatched;
-    final eyebrow = isResuming
-        ? (zh ? '继续观看' : 'CONTINUE WATCHING')
-        : (zh ? '精选影院' : 'FEATURED');
+    final caption = isResuming
+        ? (zh ? '继续观看' : 'Continue watching')
+        : (zh ? '精选推荐' : 'Featured');
     final backdropDuration = FiraMotion.resolveDuration(
       context,
       FiraDurations.slow,
@@ -183,39 +182,18 @@ class _HomeHeroBannerState extends State<HomeHeroBanner> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      // Crisp cinema eyebrow micro-tag
-                      Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Container(
-                            width: 6,
-                            height: 6,
-                            decoration: BoxDecoration(
-                              color: colors.accent,
-                              shape: BoxShape.circle,
-                              boxShadow: [
-                                BoxShadow(
-                                  color: colors.accent.withValues(alpha: 0.6),
-                                  blurRadius: 8,
-                                ),
-                              ],
-                            ),
+                      // Calm caption line (no glowing dot, no ALL-CAPS eyebrow)
+                      Text(
+                        caption,
+                        style: TextStyle(
+                          color: FiraPalette.cinemaWhiteButton.withValues(
+                            alpha: 0.72,
                           ),
-                          const SizedBox(width: 7),
-                          Text(
-                            eyebrow,
-                            style: TextStyle(
-                              color: FiraPalette.cinemaWhiteButton.withValues(
-                                alpha: 0.78,
-                              ),
-                              fontSize: 11,
-                              fontWeight: FontWeight.w700,
-                              letterSpacing: 1.3,
-                            ),
-                          ),
-                        ],
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w500,
+                        ),
                       ),
-                      const SizedBox(height: FiraSpacing.xs + 2),
+                      const SizedBox(height: FiraSpacing.xs),
                       Text(
                         item.title,
                         maxLines: 2,
@@ -258,15 +236,9 @@ class _HomeHeroBannerState extends State<HomeHeroBanner> {
                               ),
                             ),
                           if (item.resolutionBadge != null)
-                            TechBadge(
-                              label: item.resolutionBadge!,
-                              tone: TechBadgeTone.cyan,
-                            ),
+                            FiraMetaTag(label: item.resolutionBadge!),
                           if (item.hdrBadge != null)
-                            TechBadge(
-                              label: item.hdrBadge!,
-                              tone: TechBadgeTone.gold,
-                            ),
+                            FiraMetaTag(label: item.hdrBadge!),
                         ],
                       ),
                       if (!shortHeight &&
@@ -306,12 +278,12 @@ class _HomeHeroBannerState extends State<HomeHeroBanner> {
                         runSpacing: FiraSpacing.xs + 2,
                         crossAxisAlignment: WrapCrossAlignment.center,
                         children: [
-                          // High-contrast Apple TV / Infuse crisp white primary Play pill
+                          // High-contrast crisp white primary Play CTA over backdrop
                           FiraPressScale(
                             pressedScale: 0.97,
                             hoverScale: 1.02,
                             borderRadius: BorderRadius.circular(
-                              FiraRadius.button,
+                              FiraRadius.control,
                             ),
                             child: FilledButton.icon(
                               key: const Key('hero_play_cta'),
@@ -336,12 +308,12 @@ class _HomeHeroBannerState extends State<HomeHeroBanner> {
                               ),
                             ),
                           ),
-                          // Translucent glass Details pill
+                          // Translucent glass Details action over backdrop
                           FiraPressScale(
                             pressedScale: 0.97,
                             hoverScale: 1.02,
                             borderRadius: BorderRadius.circular(
-                              FiraRadius.button,
+                              FiraRadius.control,
                             ),
                             child: OutlinedButton.icon(
                               key: const Key('hero_details_cta'),
@@ -464,7 +436,6 @@ class _HeroIndicatorBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final colors = context.firaColors;
     final dur = FiraMotion.resolveDuration(context, FiraDurations.normal);
     return Row(
       mainAxisSize: MainAxisSize.min,
@@ -496,14 +467,6 @@ class _HeroIndicatorBar extends StatelessWidget {
                         ? FiraPalette.cinemaWhiteButton
                         : FiraPalette.cinemaWhiteButton.withValues(alpha: 0.3),
                     borderRadius: BorderRadius.circular(FiraRadius.pill),
-                    boxShadow: i == currentIndex
-                        ? [
-                            BoxShadow(
-                              color: colors.accent.withValues(alpha: 0.35),
-                              blurRadius: 8,
-                            ),
-                          ]
-                        : const [],
                   ),
                 ),
               ),

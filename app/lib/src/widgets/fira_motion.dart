@@ -9,6 +9,7 @@ import 'package:material_ui/material_ui.dart';
 import '../theme/theme.dart';
 
 export '../theme/tokens.dart' show FiraSpringCurve, FiraSprings;
+export 'fira_ui_kit.dart' show FiraSectionHeader;
 
 /// 影院动效全局辅助方法。
 abstract final class FiraMotion {
@@ -443,98 +444,6 @@ class FiraAnimatedSwitch extends StatelessWidget {
         );
       },
       child: child,
-    );
-  }
-}
-
-/// 影院分栏标题栏：左侧焰橙精炼竖条 + 影院标题 + 可选数量徽章与右侧操作。
-class FiraSectionHeader extends StatelessWidget {
-  const FiraSectionHeader({
-    super.key,
-    required this.title,
-    this.count,
-    this.subtitle,
-    this.trailing,
-  });
-
-  final String title;
-  final int? count;
-  final String? subtitle;
-  final Widget? trailing;
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = context.firaColors;
-    final textTheme = Theme.of(context).textTheme;
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.center,
-      children: [
-        Container(
-          width: 3.5,
-          height: 18,
-          decoration: BoxDecoration(
-            color: colors.accent,
-            borderRadius: BorderRadius.circular(FiraRadius.pill),
-          ),
-        ),
-        const SizedBox(width: FiraSpacing.sm + 2),
-        Expanded(
-          child: Row(
-            children: [
-              Flexible(
-                child: Text(
-                  title,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: textTheme.titleMedium?.copyWith(
-                    fontWeight: FontWeight.w700,
-                    letterSpacing: -0.2,
-                  ),
-                ),
-              ),
-              if (count != null && count! > 0) ...[
-                const SizedBox(width: FiraSpacing.sm),
-                Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 7,
-                    vertical: 2,
-                  ),
-                  decoration: BoxDecoration(
-                    color: colors.surfaceVariant,
-                    borderRadius: BorderRadius.circular(FiraRadius.pill),
-                    border: Border.all(
-                      color: colors.hairlineBorder,
-                      width: 0.75,
-                    ),
-                  ),
-                  child: Text(
-                    '$count',
-                    style: textTheme.labelSmall?.copyWith(
-                      color: colors.onSurfaceVariant,
-                      fontWeight: FontWeight.w600,
-                      fontSize: 11,
-                    ),
-                  ),
-                ),
-              ],
-              if (subtitle != null && subtitle!.isNotEmpty) ...[
-                const SizedBox(width: FiraSpacing.sm),
-                Flexible(
-                  child: Text(
-                    subtitle!,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: textTheme.bodySmall?.copyWith(
-                      color: colors.onSurfaceVariant,
-                    ),
-                  ),
-                ),
-              ],
-            ],
-          ),
-        ),
-        ?trailing,
-      ],
     );
   }
 }

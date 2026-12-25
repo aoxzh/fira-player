@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import 'tokens.dart';
 
 export '../widgets/fira_glass.dart';
+export '../widgets/fira_ui_kit.dart';
 export 'tokens.dart';
 
 ThemeData firaLightTheme() => _buildTheme(
@@ -66,6 +67,8 @@ ThemeData _buildTheme({
     onPrimaryContainer: onSurface,
     secondary: colors.flameGold,
     onSecondary: brightness == Brightness.dark ? Colors.black : Colors.white,
+    secondaryContainer: colors.surfaceVariant,
+    onSecondaryContainer: onSurface,
     tertiary: colors.cinemaCyan,
     onTertiary: Colors.black,
     error: colors.danger,
@@ -98,7 +101,7 @@ ThemeData _buildTheme({
     ),
     headlineMedium: baseText.headlineMedium?.copyWith(
       fontWeight: FontWeight.w700,
-      letterSpacing: -0.4,
+      letterSpacing: -0.3,
     ),
     titleLarge: baseText.titleLarge?.copyWith(
       fontWeight: FontWeight.w700,
@@ -130,19 +133,47 @@ ThemeData _buildTheme({
     filledButtonTheme: FilledButtonThemeData(
       style: FilledButton.styleFrom(
         minimumSize: const Size(0, FiraSizes.buttonHeight),
-        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 10),
+        padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 10),
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(FiraRadius.button),
+          borderRadius: BorderRadius.circular(FiraRadius.control),
         ),
       ),
     ),
     outlinedButtonTheme: OutlinedButtonThemeData(
       style: OutlinedButton.styleFrom(
+        backgroundColor: colors.surfaceVariant,
+        foregroundColor: onSurface,
         minimumSize: const Size(0, FiraSizes.buttonHeight),
-        padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 10),
-        side: BorderSide(color: colors.hairlineBorder),
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+        side: BorderSide(color: colors.hairlineBorder, width: 1),
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(FiraRadius.button),
+          borderRadius: BorderRadius.circular(FiraRadius.control),
+        ),
+      ),
+    ),
+    textButtonTheme: TextButtonThemeData(
+      style: ButtonStyle(
+        foregroundColor: WidgetStateProperty.resolveWith((states) {
+          if (states.contains(WidgetState.disabled)) {
+            return colors.onSurfaceVariant.withValues(alpha: 0.45);
+          }
+          if (states.contains(WidgetState.hovered) ||
+              states.contains(WidgetState.focused) ||
+              states.contains(WidgetState.pressed)) {
+            return onSurface;
+          }
+          return colors.onSurfaceVariant;
+        }),
+        minimumSize: const WidgetStatePropertyAll(
+          Size(0, FiraSizes.segmentedHeight),
+        ),
+        padding: const WidgetStatePropertyAll(
+          EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+        ),
+        shape: WidgetStatePropertyAll(
+          RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(FiraRadius.control),
+          ),
         ),
       ),
     ),
@@ -151,31 +182,39 @@ ThemeData _buildTheme({
       elevation: 0,
       margin: EdgeInsets.zero,
       shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(FiraRadius.lg),
-        side: BorderSide(color: colors.hairlineBorder, width: 0.75),
+        borderRadius: BorderRadius.circular(FiraRadius.card),
+        side: BorderSide(color: colors.hairlineBorder, width: 1),
+      ),
+    ),
+    dialogTheme: DialogThemeData(
+      backgroundColor: colors.surfaceElevated,
+      surfaceTintColor: Colors.transparent,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(FiraRadius.card),
+        side: BorderSide(color: colors.hairlineBorder, width: 1),
       ),
     ),
     chipTheme: ChipThemeData(
       backgroundColor: colors.surfaceVariant,
-      selectedColor: colors.cinemaWhiteButton.withValues(alpha: 0.14),
+      selectedColor: colors.accent.withValues(alpha: 0.16),
       side: BorderSide(color: colors.hairlineBorder, width: 0.75),
       shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(FiraRadius.pill),
+        borderRadius: BorderRadius.circular(FiraRadius.control),
       ),
     ),
     inputDecorationTheme: InputDecorationTheme(
       filled: true,
       fillColor: colors.surfaceVariant,
       border: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(FiraRadius.md),
+        borderRadius: BorderRadius.circular(FiraRadius.control),
         borderSide: BorderSide(color: colors.hairlineBorder),
       ),
       enabledBorder: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(FiraRadius.md),
+        borderRadius: BorderRadius.circular(FiraRadius.control),
         borderSide: BorderSide(color: colors.hairlineBorder),
       ),
       focusedBorder: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(FiraRadius.md),
+        borderRadius: BorderRadius.circular(FiraRadius.control),
         borderSide: BorderSide(color: colors.accent, width: 1.25),
       ),
     ),

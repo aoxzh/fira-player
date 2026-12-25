@@ -147,27 +147,7 @@ class FiraEmptyState extends StatelessWidget {
                 staggerIndex: 0,
                 offset: const Offset(0, 12),
                 beginScale: 0.94,
-                child: Stack(
-                  alignment: Alignment.center,
-                  children: [
-                    IgnorePointer(
-                      child: Container(
-                        width: mascotSize * 1.15,
-                        height: mascotSize * 1.15,
-                        decoration: BoxDecoration(
-                          shape: BoxShape.circle,
-                          gradient: RadialGradient(
-                            colors: [
-                              colors.accentSoft.withValues(alpha: 0.65),
-                              colors.accentSoft.withValues(alpha: 0.0),
-                            ],
-                          ),
-                        ),
-                      ),
-                    ),
-                    FiraMascot(pose: pose, size: mascotSize),
-                  ],
-                ),
+                child: FiraMascot(pose: pose, size: mascotSize),
               ),
               const SizedBox(height: FiraSpacing.lg),
               FiraEntrance(
