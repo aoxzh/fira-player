@@ -10,7 +10,6 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../l10n/generated/app_localizations.dart';
 import '../../theme/theme.dart';
-import '../../widgets/tech_badge.dart';
 import 'bangumi_anime_enricher.dart';
 import 'kazumi_rule_service.dart';
 
@@ -36,69 +35,64 @@ class AnimeSearchPosterCard extends ConsumerWidget {
 
     return SizedBox(
       width: 284,
-      child: _CinemaCardFrame(
-        borderRadius: FiraRadius.md,
-        fillColor: colors.surfaceVariant.withValues(alpha: 0.65),
+      child: FiraSurfaceCard(
+        padding: const EdgeInsets.all(FiraSpacing.sm),
         onTap: () => onTap(bgm),
-        child: Padding(
-          padding: const EdgeInsets.all(FiraSpacing.sm),
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              AnimeSmallPosterThumb(
-                url: effectiveCover,
-                width: 72,
-                height: 108,
-              ),
-              const SizedBox(width: FiraSpacing.sm),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            AnimeSmallPosterThumb(
+              url: effectiveCover,
+              width: 72,
+              height: 108,
+            ),
+            const SizedBox(width: FiraSpacing.sm),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    item.title,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: textTheme.bodyMedium?.copyWith(
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  const SizedBox(height: FiraSpacing.xs),
+                  Wrap(
+                    spacing: FiraSpacing.xs,
+                    runSpacing: 4,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      if (bgm?.rating != null && bgm!.rating! > 0)
+                        FiraMetaTag(
+                          label: '★ ${bgm.rating!.toStringAsFixed(1)}',
+                        ),
+                      if (bgm?.airDate != null && bgm!.airDate!.isNotEmpty)
+                        Text(
+                          bgm.airDate!,
+                          style: textTheme.labelSmall?.copyWith(
+                            color: colors.onSurfaceVariant,
+                          ),
+                        ),
+                    ],
+                  ),
+                  if (bgm?.summary != null && bgm!.summary!.isNotEmpty) ...[
+                    const SizedBox(height: FiraSpacing.xs),
                     Text(
-                      item.title,
+                      bgm.summary!,
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
-                      style: textTheme.bodyMedium?.copyWith(
-                        fontWeight: FontWeight.w700,
+                      style: textTheme.bodySmall?.copyWith(
+                        color: colors.onSurfaceVariant,
                       ),
                     ),
-                    const SizedBox(height: FiraSpacing.xs),
-                    Wrap(
-                      spacing: FiraSpacing.xs,
-                      runSpacing: 4,
-                      crossAxisAlignment: WrapCrossAlignment.center,
-                      children: [
-                        if (bgm?.rating != null && bgm!.rating! > 0)
-                          TechBadge(
-                            label: '★ ${bgm.rating!.toStringAsFixed(1)}',
-                            tone: TechBadgeTone.gold,
-                          ),
-                        if (bgm?.airDate != null && bgm!.airDate!.isNotEmpty)
-                          Text(
-                            bgm.airDate!,
-                            style: textTheme.labelSmall?.copyWith(
-                              color: colors.onSurfaceVariant,
-                            ),
-                          ),
-                      ],
-                    ),
-                    if (bgm?.summary != null && bgm!.summary!.isNotEmpty) ...[
-                      const SizedBox(height: FiraSpacing.xs),
-                      Text(
-                        bgm.summary!,
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: textTheme.bodySmall?.copyWith(
-                          color: colors.onSurfaceVariant,
-                        ),
-                      ),
-                    ],
                   ],
-                ),
+                ],
               ),
-            ],
-          ),
+            ),
+          ],
         ),
       ),
     );
@@ -125,14 +119,14 @@ class AnimeSmallPosterThumb extends StatelessWidget {
     final colors = context.firaColors;
     final hasUrl = url != null && url!.trim().isNotEmpty;
     return ClipRRect(
-      borderRadius: BorderRadius.circular(FiraRadius.md),
+      borderRadius: BorderRadius.circular(FiraRadius.control),
       child: Container(
         width: width,
         height: height,
         decoration: BoxDecoration(
           color: colors.surfaceVariant,
-          border: Border.all(color: colors.outline.withValues(alpha: 0.35)),
-          borderRadius: BorderRadius.circular(FiraRadius.md),
+          border: Border.all(color: colors.hairlineBorder),
+          borderRadius: BorderRadius.circular(FiraRadius.control),
         ),
         child: Stack(
           fit: StackFit.expand,
@@ -173,14 +167,15 @@ class AnimeSmallPosterThumb extends StatelessWidget {
                   ),
                   decoration: BoxDecoration(
                     color: FiraPalette.oledBackground.withValues(alpha: 0.78),
-                    borderRadius: BorderRadius.circular(FiraRadius.xs),
+                    borderRadius: BorderRadius.circular(FiraRadius.tag),
                   ),
                   child: Text(
                     badgeText!,
-                    style: TextStyle(
-                      color: colors.flameGold,
+                    style: const TextStyle(
+                      color: FiraPalette.cinemaWhiteButton,
                       fontSize: 10,
-                      fontWeight: FontWeight.w700,
+                      fontWeight: FontWeight.w600,
+                      fontFeatures: [FontFeature.tabularFigures()],
                     ),
                   ),
                 ),
@@ -504,69 +499,59 @@ class _WatchlistTile extends StatelessWidget {
     final textTheme = Theme.of(context).textTheme;
     return SizedBox(
       width: 288,
-      child: Material(
-        color: colors.surfaceVariant.withValues(alpha: 0.55),
-        borderRadius: BorderRadius.circular(FiraRadius.md),
-        clipBehavior: Clip.antiAlias,
-        child: InkWell(
-          onTap: rule == null ? null : () => onOpen(rule!),
-          child: Padding(
-            padding: const EdgeInsets.all(FiraSpacing.sm),
-            child: Row(
-              children: [
-                AnimeSmallPosterThumb(
-                  url: record.coverUrl,
-                  width: 56,
-                  height: 84,
-                ),
-                const SizedBox(width: FiraSpacing.sm),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        record.title,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: textTheme.bodyMedium?.copyWith(
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
-                      const SizedBox(height: 4),
-                      Text(
-                        [
-                          record.ruleName,
-                          if (record.lastEpisodeName.isNotEmpty)
-                            record.lastEpisodeName,
-                        ].join(' · '),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: textTheme.bodySmall?.copyWith(
-                          color: colors.onSurfaceVariant,
-                        ),
-                      ),
-                      const SizedBox(height: FiraSpacing.xs),
-                      PopupMenuButton<KazumiWatchStatus>(
-                        initialValue: record.watchStatus,
-                        onSelected: onChangeStatus,
-                        itemBuilder: (_) => [
-                          for (final st in KazumiWatchStatus.values)
-                            PopupMenuItem(
-                              value: st,
-                              child: Text(allStatusLabel(st)),
-                            ),
-                        ],
-                        child: TechBadge(
-                          label: statusLabel,
-                          tone: TechBadgeTone.cyan,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ],
+      child: FiraSurfaceCard(
+        padding: const EdgeInsets.all(FiraSpacing.sm),
+        onTap: rule == null ? null : () => onOpen(rule!),
+        child: Row(
+          children: [
+            AnimeSmallPosterThumb(
+              url: record.coverUrl,
+              width: 56,
+              height: 84,
             ),
-          ),
+            const SizedBox(width: FiraSpacing.sm),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    record.title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: textTheme.bodyMedium?.copyWith(
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    [
+                      record.ruleName,
+                      if (record.lastEpisodeName.isNotEmpty)
+                        record.lastEpisodeName,
+                    ].join(' · '),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: textTheme.bodySmall?.copyWith(
+                      color: colors.onSurfaceVariant,
+                    ),
+                  ),
+                  const SizedBox(height: FiraSpacing.xs),
+                  PopupMenuButton<KazumiWatchStatus>(
+                    initialValue: record.watchStatus,
+                    onSelected: onChangeStatus,
+                    itemBuilder: (_) => [
+                      for (final st in KazumiWatchStatus.values)
+                        PopupMenuItem(
+                          value: st,
+                          child: Text(allStatusLabel(st)),
+                        ),
+                    ],
+                    child: FiraMetaTag(label: statusLabel),
+                  ),
+                ],
+              ),
+            ),
+          ],
         ),
       ),
     );
@@ -638,14 +623,15 @@ class _FramelessAnimePosterTileState extends State<_FramelessAnimePosterTile> {
                   duration: dur,
                   curve: Curves.easeOutCubic,
                   decoration: BoxDecoration(
-                    borderRadius: BorderRadius.circular(FiraRadius.md),
+                    borderRadius: BorderRadius.circular(FiraRadius.control),
                     boxShadow: highlighted
                         ? [
                             BoxShadow(
-                              color: colors.accent.withValues(
-                                alpha: _focused ? 0.30 : 0.18,
+                              color: FiraPalette.oledBackground.withValues(
+                                alpha: 0.42,
                               ),
                               blurRadius: 14,
+                              offset: const Offset(0, 6),
                             ),
                           ]
                         : const [],
@@ -670,7 +656,7 @@ class _FramelessAnimePosterTileState extends State<_FramelessAnimePosterTile> {
                               child: DecoratedBox(
                                 decoration: BoxDecoration(
                                   borderRadius: BorderRadius.circular(
-                                    FiraRadius.md,
+                                    FiraRadius.control,
                                   ),
                                   border: Border.all(
                                     color: colors.accent.withValues(
@@ -745,87 +731,6 @@ class _FramelessAnimePosterTileState extends State<_FramelessAnimePosterTile> {
   }
 }
 
-class _CinemaCardFrame extends StatefulWidget {
-  const _CinemaCardFrame({
-    required this.borderRadius,
-    required this.fillColor,
-    required this.onTap,
-    required this.child,
-  });
-
-  final double borderRadius;
-  final Color fillColor;
-  final VoidCallback? onTap;
-  final Widget child;
-
-  @override
-  State<_CinemaCardFrame> createState() => _CinemaCardFrameState();
-}
-
-class _CinemaCardFrameState extends State<_CinemaCardFrame> {
-  bool _hovered = false;
-  bool _pressed = false;
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = context.firaColors;
-    final disableAnimations = MediaQuery.disableAnimationsOf(context);
-    final dur = disableAnimations ? Duration.zero : FiraDurations.fast;
-    final platform = Theme.of(context).platform;
-    final isMobile =
-        platform == TargetPlatform.android || platform == TargetPlatform.iOS;
-    final highlighted = !isMobile && _hovered;
-    final scale = disableAnimations
-        ? 1.0
-        : (_pressed ? 0.985 : (highlighted ? 1.015 : 1.0));
-
-    final inner = AnimatedScale(
-      scale: scale,
-      duration: dur,
-      curve: Curves.easeOutCubic,
-      child: AnimatedContainer(
-        duration: dur,
-        curve: Curves.easeOutCubic,
-        decoration: BoxDecoration(
-          color: widget.fillColor,
-          borderRadius: BorderRadius.circular(widget.borderRadius),
-          border: Border.all(
-            color: highlighted
-                ? colors.accent.withValues(alpha: 0.45)
-                : colors.hairlineBorder,
-            width: highlighted ? 1.1 : 0.75,
-          ),
-        ),
-        child: Material(
-          color: Colors.transparent,
-          borderRadius: BorderRadius.circular(widget.borderRadius),
-          clipBehavior: Clip.antiAlias,
-          child: InkWell(
-            onHighlightChanged: (v) {
-              if (_pressed != v) setState(() => _pressed = v);
-            },
-            onTap: widget.onTap,
-            child: widget.child,
-          ),
-        ),
-      ),
-    );
-
-    if (isMobile) return inner;
-    return MouseRegion(
-      cursor: widget.onTap != null
-          ? SystemMouseCursors.click
-          : SystemMouseCursors.basic,
-      onEnter: (_) => setState(() => _hovered = true),
-      onExit: (_) => setState(() {
-        _hovered = false;
-        _pressed = false;
-      }),
-      child: inner,
-    );
-  }
-}
-
 /// Tab 4: Watch History ("观看历史") sorted by most recently watched with resume info.
 class AnimeHistorySection extends StatelessWidget {
   const AnimeHistorySection({
@@ -874,65 +779,58 @@ class AnimeHistorySection extends StatelessWidget {
           RepaintBoundary(
             child: SizedBox(
               width: 288,
-              child: Material(
-                color: colors.surfaceVariant.withValues(alpha: 0.55),
-                borderRadius: BorderRadius.circular(FiraRadius.md),
-                clipBehavior: Clip.antiAlias,
-                child: InkWell(
-                  onTap: () {
-                    final rule = rules
-                        .where((r) => r.name == rec.ruleName)
-                        .firstOrNull;
-                    if (rule != null) onOpenRecord(rule, rec);
-                  },
-                  child: Padding(
-                    padding: const EdgeInsets.all(FiraSpacing.sm),
-                    child: Row(
-                      children: [
-                        AnimeSmallPosterThumb(
-                          url: rec.coverUrl,
-                          width: 56,
-                          height: 84,
-                        ),
-                        const SizedBox(width: FiraSpacing.sm),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                rec.title,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: textTheme.bodyMedium?.copyWith(
-                                  fontWeight: FontWeight.w700,
-                                ),
-                              ),
-                              const SizedBox(height: 4),
-                              Text(
-                                [
-                                  rec.ruleName,
-                                  if (rec.lastEpisodeName.isNotEmpty)
-                                    rec.lastEpisodeName,
-                                  if (_formatPos(rec.lastPositionMs).isNotEmpty)
-                                    _formatPos(rec.lastPositionMs),
-                                ].join(' · '),
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: textTheme.bodySmall?.copyWith(
-                                  color: colors.onSurfaceVariant,
-                                ),
-                              ),
-                              const SizedBox(height: FiraSpacing.xs),
-                              TechBadge(
-                                label: zh ? '继续观看' : 'Resume',
-                                tone: TechBadgeTone.flame,
-                              ),
-                            ],
-                          ),
-                        ),
-                      ],
+              child: FiraSurfaceCard(
+                padding: const EdgeInsets.all(FiraSpacing.sm),
+                onTap: () {
+                  final rule = rules
+                      .where((r) => r.name == rec.ruleName)
+                      .firstOrNull;
+                  if (rule != null) onOpenRecord(rule, rec);
+                },
+                child: Row(
+                  children: [
+                    AnimeSmallPosterThumb(
+                      url: rec.coverUrl,
+                      width: 56,
+                      height: 84,
                     ),
-                  ),
+                    const SizedBox(width: FiraSpacing.sm),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            rec.title,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: textTheme.bodyMedium?.copyWith(
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                          const SizedBox(height: 4),
+                          Text(
+                            [
+                              rec.ruleName,
+                              if (rec.lastEpisodeName.isNotEmpty)
+                                rec.lastEpisodeName,
+                              if (_formatPos(rec.lastPositionMs).isNotEmpty)
+                                _formatPos(rec.lastPositionMs),
+                            ].join(' · '),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: textTheme.bodySmall?.copyWith(
+                              color: colors.onSurfaceVariant,
+                            ),
+                          ),
+                          const SizedBox(height: FiraSpacing.xs),
+                          FiraMetaTag(
+                            label: zh ? '继续观看' : 'Resume',
+                            tone: FiraMetaTagTone.accent,
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
                 ),
               ),
             ),

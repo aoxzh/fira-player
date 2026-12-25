@@ -460,7 +460,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
                             ? Icons.auto_awesome_rounded
                             : Icons.video_collection_outlined,
                         size: 16,
-                        color: colors.accent,
+                        color: colors.onSurfaceVariant,
                       ),
                       label: Text('${col.name} (${col.itemCount})'),
                       onPressed: _openCollection,
@@ -498,7 +498,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
                         decoration: BoxDecoration(
                           color: colors.surfaceElevated,
                           borderRadius: BorderRadius.circular(FiraRadius.pill),
-                          border: Border.all(color: colors.outline),
+                          border: Border.all(color: colors.hairlineBorder),
                         ),
                         child: Row(
                           mainAxisSize: MainAxisSize.min,
@@ -564,22 +564,14 @@ class _SearchPageState extends ConsumerState<SearchPage> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
-            children: [
-              Text(
-                l10n.searchRecentTitle,
-                style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                  fontWeight: FontWeight.w700,
-                ),
-              ),
-              const Spacer(),
-              TextButton.icon(
-                key: const Key('search_clear_recent_btn'),
-                onPressed: () => unawaited(_clearRecentQueries()),
-                icon: const Icon(Icons.delete_sweep_outlined, size: 17),
-                label: Text(l10n.commonClear),
-              ),
-            ],
+          FiraSectionHeader(
+            title: l10n.searchRecentTitle,
+            trailing: TextButton.icon(
+              key: const Key('search_clear_recent_btn'),
+              onPressed: () => unawaited(_clearRecentQueries()),
+              icon: const Icon(Icons.delete_sweep_outlined, size: 17),
+              label: Text(l10n.commonClear),
+            ),
           ),
           const SizedBox(height: FiraSpacing.sm),
           Wrap(
@@ -714,15 +706,12 @@ class _SearchPageState extends ConsumerState<SearchPage> {
                 curve: FiraSprings.fastEffectsCurve,
                 decoration: BoxDecoration(
                   borderRadius: BorderRadius.circular(FiraRadius.pill),
-                  boxShadow: _focused
-                      ? [
-                          BoxShadow(
-                            color: colors.accent.withValues(alpha: 0.18),
-                            blurRadius: 20,
-                            spreadRadius: -4,
-                          ),
-                        ]
-                      : const [],
+                  border: Border.all(
+                    color: _focused
+                        ? colors.accent.withValues(alpha: 0.7)
+                        : Colors.transparent,
+                    width: 1,
+                  ),
                 ),
                 child: FiraGlassSurface(
                   key: const Key('search_glass_bar'),
@@ -862,12 +851,12 @@ class _SearchPersonAvatar extends StatelessWidget {
     final path = person.profileImagePath?.trim() ?? '';
     Widget fallback() => CircleAvatar(
       radius: 16,
-      backgroundColor: colors.accentSoft,
+      backgroundColor: colors.surfaceVariant,
       child: Text(
         _initials(person.name),
         style: Theme.of(context).textTheme.labelSmall?.copyWith(
-          color: colors.flameGold,
-          fontWeight: FontWeight.w800,
+          color: colors.onSurfaceVariant,
+          fontWeight: FontWeight.w700,
         ),
       ),
     );
@@ -919,14 +908,14 @@ class _SearchFilterChip extends StatelessWidget {
       onTap: onTap,
       pressedScale: 0.95,
       hoverScale: 1.03,
-      borderRadius: BorderRadius.circular(FiraRadius.pill),
+      borderRadius: BorderRadius.circular(FiraRadius.control),
       child: AnimatedContainer(
         duration: dur,
         curve: FiraCurves.expressive,
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
         decoration: BoxDecoration(
           color: selected ? colors.accentSoft : colors.surfaceVariant,
-          borderRadius: BorderRadius.circular(FiraRadius.pill),
+          borderRadius: BorderRadius.circular(FiraRadius.control),
           border: Border.all(
             color: selected
                 ? colors.accent.withValues(alpha: 0.6)

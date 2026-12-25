@@ -9,7 +9,6 @@ import '../../layout/window_size.dart';
 import '../../theme/theme.dart';
 import '../../widgets/fira_mascot.dart';
 import '../../widgets/fira_motion.dart';
-import '../../widgets/tech_badge.dart';
 import '../library/media_detail_page.dart';
 
 class ViewingStatsPage extends ConsumerWidget {
@@ -69,49 +68,41 @@ class ViewingStatsPage extends ConsumerWidget {
                 Icons.schedule_rounded,
                 l10n.statsWatchTime,
                 _fmtDuration(stats.totalWatchMs),
-                colors.flameGold,
               ),
               (
                 Icons.movie_rounded,
                 l10n.statsMovies,
                 '${stats.totalMovies}',
-                colors.cinemaCyan,
               ),
               (
                 Icons.tv_rounded,
                 l10n.statsSeries,
                 '${stats.totalSeries}',
-                colors.cinemaCyan,
               ),
               (
                 Icons.video_library_rounded,
                 l10n.statsEpisodes,
                 '${stats.totalEpisodes}',
-                colors.accent,
               ),
               (
                 Icons.check_circle_outline_rounded,
                 l10n.statsWatched,
                 '${stats.watchedCount}',
-                colors.flameGold,
               ),
               (
                 Icons.favorite_rounded,
                 l10n.statsFavorites,
                 '${stats.favoriteCount}',
-                colors.danger,
               ),
               (
                 Icons.hd_rounded,
                 l10n.stats4kHdr,
                 '${stats.uhd4kCount} / ${stats.hdrCount}',
-                colors.cinemaCyan,
               ),
               (
                 Icons.storage_rounded,
                 l10n.statsLibrarySize,
                 _fmtSize(stats.totalLibraryBytes),
-                colors.onSurfaceVariant,
               ),
             ];
 
@@ -158,13 +149,13 @@ class ViewingStatsPage extends ConsumerWidget {
                         label: zh ? '4K 超清占比' : '4K UHD Share',
                         valueText: '${(uhdRatio * 100).round()}%',
                         fraction: uhdRatio,
-                        color: colors.cinemaCyan,
+                        color: colors.accent,
                       ),
                       _StatProgressMetric(
                         label: zh ? 'HDR 杜比视界占比' : 'HDR / Dolby Vision',
                         valueText: '${(hdrRatio * 100).round()}%',
                         fraction: hdrRatio,
-                        color: colors.flameGold,
+                        color: colors.accent,
                       ),
                     ],
                   ),
@@ -197,7 +188,6 @@ class ViewingStatsPage extends ConsumerWidget {
                                 icon: tiles[i].$1,
                                 label: tiles[i].$2,
                                 value: tiles[i].$3,
-                                toneColor: tiles[i].$4,
                               ),
                             ),
                           ),
@@ -277,104 +267,102 @@ class _CinemaProgressOverviewCard extends StatelessWidget {
     final textTheme = Theme.of(context).textTheme;
     final dur = FiraMotion.resolveDuration(context, FiraDurations.cinema);
 
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(FiraSpacing.md + 2),
-        child: LayoutBuilder(
-          builder: (context, constraints) {
-            final horizontal = constraints.maxWidth >= 560;
-            Widget buildBar(_StatProgressMetric metric) {
-              return Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Row(
-                    children: [
-                      Expanded(
-                        child: Text(
-                          metric.label,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: textTheme.bodySmall?.copyWith(
-                            color: colors.onSurfaceVariant,
-                            fontWeight: FontWeight.w600,
-                          ),
+    return FiraSurfaceCard(
+      padding: const EdgeInsets.all(FiraSpacing.md + 2),
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final horizontal = constraints.maxWidth >= 560;
+          Widget buildBar(_StatProgressMetric metric) {
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        metric.label,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: textTheme.bodySmall?.copyWith(
+                          color: colors.onSurfaceVariant,
+                          fontWeight: FontWeight.w600,
                         ),
                       ),
-                      const SizedBox(width: FiraSpacing.xs),
-                      Text(
-                        metric.valueText,
-                        style: textTheme.labelMedium?.copyWith(
-                          color: colors.onSurface,
-                          fontWeight: FontWeight.w700,
-                          fontFeatures: const [FontFeature.tabularFigures()],
-                        ),
+                    ),
+                    const SizedBox(width: FiraSpacing.xs),
+                    Text(
+                      metric.valueText,
+                      style: textTheme.labelMedium?.copyWith(
+                        color: colors.onSurface,
+                        fontWeight: FontWeight.w700,
+                        fontFeatures: const [FontFeature.tabularFigures()],
                       ),
-                    ],
-                  ),
-                  const SizedBox(height: FiraSpacing.xs + 2),
-                  TweenAnimationBuilder<double>(
-                    tween: Tween<double>(begin: 0, end: metric.fraction),
-                    duration: dur,
-                    curve: FiraCurves.cinema,
-                    builder: (context, animatedValue, _) {
-                      return ClipRRect(
-                        borderRadius: BorderRadius.circular(FiraRadius.pill),
-                        child: SizedBox(
-                          height: 6,
-                          child: Stack(
-                            fit: StackFit.expand,
-                            children: [
-                              ColoredBox(color: colors.surfaceVariant),
-                              FractionallySizedBox(
-                                alignment: Alignment.centerLeft,
-                                widthFactor: animatedValue.clamp(0.0, 1.0),
-                                child: DecoratedBox(
-                                  decoration: BoxDecoration(
-                                    color: metric.color,
-                                    borderRadius: BorderRadius.circular(
-                                      FiraRadius.pill,
-                                    ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: FiraSpacing.xs + 2),
+                TweenAnimationBuilder<double>(
+                  tween: Tween<double>(begin: 0, end: metric.fraction),
+                  duration: dur,
+                  curve: FiraCurves.cinema,
+                  builder: (context, animatedValue, _) {
+                    return ClipRRect(
+                      borderRadius: BorderRadius.circular(FiraRadius.pill),
+                      child: SizedBox(
+                        height: 6,
+                        child: Stack(
+                          fit: StackFit.expand,
+                          children: [
+                            ColoredBox(color: colors.surfaceVariant),
+                            FractionallySizedBox(
+                              alignment: Alignment.centerLeft,
+                              widthFactor: animatedValue.clamp(0.0, 1.0),
+                              child: DecoratedBox(
+                                decoration: BoxDecoration(
+                                  color: metric.color,
+                                  borderRadius: BorderRadius.circular(
+                                    FiraRadius.pill,
                                   ),
                                 ),
                               ),
-                            ],
-                          ),
+                            ),
+                          ],
                         ),
-                      );
-                    },
-                  ),
-                ],
-              );
-            }
-
-            return Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                FiraSectionHeader(title: title),
-                const SizedBox(height: FiraSpacing.sm + 4),
-                if (horizontal)
-                  Row(
-                    children: [
-                      for (int i = 0; i < rows.length; i++) ...[
-                        if (i > 0) const SizedBox(width: FiraSpacing.lg),
-                        Expanded(child: buildBar(rows[i])),
-                      ],
-                    ],
-                  )
-                else
-                  Column(
-                    children: [
-                      for (int i = 0; i < rows.length; i++) ...[
-                        if (i > 0) const SizedBox(height: FiraSpacing.sm + 2),
-                        buildBar(rows[i]),
-                      ],
-                    ],
-                  ),
+                      ),
+                    );
+                  },
+                ),
               ],
             );
-          },
-        ),
+          }
+
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              FiraSectionHeader(title: title),
+              const SizedBox(height: FiraSpacing.sm + 4),
+              if (horizontal)
+                Row(
+                  children: [
+                    for (int i = 0; i < rows.length; i++) ...[
+                      if (i > 0) const SizedBox(width: FiraSpacing.lg),
+                      Expanded(child: buildBar(rows[i])),
+                    ],
+                  ],
+                )
+              else
+                Column(
+                  children: [
+                    for (int i = 0; i < rows.length; i++) ...[
+                      if (i > 0) const SizedBox(height: FiraSpacing.sm + 2),
+                      buildBar(rows[i]),
+                    ],
+                  ],
+                ),
+            ],
+          );
+        },
       ),
     );
   }
@@ -385,73 +373,50 @@ class _CinemaStatTile extends StatelessWidget {
     required this.icon,
     required this.label,
     required this.value,
-    required this.toneColor,
   });
 
   final IconData icon;
   final String label;
   final String value;
-  final Color toneColor;
 
   @override
   Widget build(BuildContext context) {
     final colors = context.firaColors;
     final textTheme = Theme.of(context).textTheme;
 
-    return FiraPressScale(
-      pressedScale: 0.98,
-      hoverScale: 1.02,
-      glowColor: toneColor,
-      showHoverGlow: true,
-      borderRadius: BorderRadius.circular(FiraRadius.lg),
-      child: Card(
-        child: Padding(
-          padding: const EdgeInsets.all(FiraSpacing.md),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
+    return FiraSurfaceCard(
+      padding: const EdgeInsets.all(FiraSpacing.md),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
             children: [
-              Row(
-                children: [
-                  Container(
-                    width: 28,
-                    height: 28,
-                    decoration: BoxDecoration(
-                      color: toneColor.withValues(alpha: 0.14),
-                      borderRadius: BorderRadius.circular(FiraRadius.sm),
-                      border: Border.all(
-                        color: toneColor.withValues(alpha: 0.25),
-                        width: 0.75,
-                      ),
-                    ),
-                    child: Icon(icon, color: toneColor, size: 16),
+              Icon(icon, color: colors.onSurfaceVariant, size: 17),
+              const SizedBox(width: FiraSpacing.sm),
+              Expanded(
+                child: Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: textTheme.bodySmall?.copyWith(
+                    color: colors.onSurfaceVariant,
                   ),
-                  const SizedBox(width: FiraSpacing.sm),
-                  Expanded(
-                    child: Text(
-                      label,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: textTheme.bodySmall?.copyWith(
-                        color: colors.onSurfaceVariant,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: FiraSpacing.sm),
-              Text(
-                value,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: textTheme.titleLarge?.copyWith(
-                  fontWeight: FontWeight.w800,
-                  letterSpacing: -0.4,
-                  fontFeatures: const [FontFeature.tabularFigures()],
                 ),
               ),
             ],
           ),
-        ),
+          const SizedBox(height: FiraSpacing.sm),
+          Text(
+            value,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: textTheme.titleLarge?.copyWith(
+              fontWeight: FontWeight.w800,
+              letterSpacing: -0.4,
+              fontFeatures: const [FontFeature.tabularFigures()],
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -478,91 +443,75 @@ class _RecentWatchedRow extends StatelessWidget {
       if (item.hdrBadge != null) item.hdrBadge!,
     ];
 
-    return FiraPressScale(
+    return FiraSurfaceCard(
       onTap: onTap,
-      pressedScale: 0.985,
-      hoverScale: 1.008,
-      showHoverGlow: true,
-      borderRadius: BorderRadius.circular(FiraRadius.lg),
-      child: Card(
-        child: Padding(
-          padding: const EdgeInsets.symmetric(
-            horizontal: FiraSpacing.md,
-            vertical: FiraSpacing.sm + 4,
+      padding: const EdgeInsets.symmetric(
+        horizontal: FiraSpacing.md,
+        vertical: FiraSpacing.sm + 4,
+      ),
+      child: Row(
+        children: [
+          Icon(
+            item.isWatched
+                ? Icons.check_circle_rounded
+                : Icons.play_circle_outline_rounded,
+            color: item.isWatched ? colors.success : colors.onSurfaceVariant,
+            size: 20,
           ),
-          child: Row(
-            children: [
-              Container(
-                width: 38,
-                height: 38,
-                decoration: BoxDecoration(
-                  color: (item.isWatched
-                          ? colors.flameGold
-                          : colors.cinemaCyan)
-                      .withValues(alpha: 0.14),
-                  shape: BoxShape.circle,
+          const SizedBox(width: FiraSpacing.md),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  item.title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: textTheme.bodyLarge?.copyWith(
+                    fontWeight: FontWeight.w600,
+                  ),
                 ),
-                child: Icon(
-                  item.isWatched
-                      ? Icons.check_circle_rounded
-                      : Icons.play_circle_outline_rounded,
-                  color: item.isWatched ? colors.flameGold : colors.cinemaCyan,
-                  size: 20,
-                ),
-              ),
-              const SizedBox(width: FiraSpacing.md),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      item.title,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: textTheme.bodyLarge?.copyWith(
-                        fontWeight: FontWeight.w600,
-                      ),
+                if (meta.isNotEmpty) ...[
+                  const SizedBox(height: 2),
+                  Text(
+                    meta.join(' · '),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: textTheme.bodySmall?.copyWith(
+                      color: colors.onSurfaceVariant,
                     ),
-                    if (meta.isNotEmpty) ...[
-                      const SizedBox(height: 2),
-                      Text(
-                        meta.join(' · '),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: textTheme.bodySmall?.copyWith(
-                          color: colors.onSurfaceVariant,
-                        ),
-                      ),
-                    ],
-                    if (!item.isWatched && item.progressFraction > 0) ...[
-                      const SizedBox(height: 6),
-                      ClipRRect(
-                        borderRadius: BorderRadius.circular(FiraRadius.pill),
-                        child: LinearProgressIndicator(
-                          value: item.progressFraction,
-                          minHeight: 3,
-                          backgroundColor: colors.surfaceVariant,
-                          valueColor: AlwaysStoppedAnimation(colors.accent),
-                        ),
-                      ),
-                    ],
-                  ],
-                ),
-              ),
-              if (item.isWatched) ...[
-                const SizedBox(width: FiraSpacing.sm),
-                TechBadge(label: watchedLabel, tone: TechBadgeTone.gold),
-              ] else ...[
-                const SizedBox(width: FiraSpacing.xs),
-                Icon(
-                  Icons.chevron_right_rounded,
-                  size: 20,
-                  color: colors.onSurfaceVariant,
-                ),
+                  ),
+                ],
+                if (!item.isWatched && item.progressFraction > 0) ...[
+                  const SizedBox(height: 6),
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(FiraRadius.pill),
+                    child: LinearProgressIndicator(
+                      value: item.progressFraction,
+                      minHeight: 3,
+                      backgroundColor: colors.surfaceVariant,
+                      valueColor: AlwaysStoppedAnimation(colors.accent),
+                    ),
+                  ),
+                ],
               ],
-            ],
+            ),
           ),
-        ),
+          if (item.isWatched) ...[
+            const SizedBox(width: FiraSpacing.sm),
+            FiraMetaTag(
+              label: watchedLabel,
+              tone: FiraMetaTagTone.success,
+            ),
+          ] else ...[
+            const SizedBox(width: FiraSpacing.xs),
+            Icon(
+              Icons.chevron_right_rounded,
+              size: 20,
+              color: colors.onSurfaceVariant,
+            ),
+          ],
+        ],
       ),
     );
   }

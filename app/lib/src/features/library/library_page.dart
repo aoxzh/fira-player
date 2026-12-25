@@ -357,13 +357,15 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
             ),
           ),
       ],
-      child: FiraGlassSurface(
-        tier: FiraGlassTier.pill,
-        enableDesktopBlur: true,
-        borderRadius: BorderRadius.circular(FiraRadius.pill),
+      child: Container(
         padding: EdgeInsets.symmetric(
           horizontal: compactLabel ? FiraSpacing.sm + 2 : FiraSpacing.md,
           vertical: FiraSpacing.xs + 3,
+        ),
+        decoration: BoxDecoration(
+          color: colors.surfaceVariant,
+          borderRadius: BorderRadius.circular(FiraRadius.control),
+          border: Border.all(color: colors.hairlineBorder),
         ),
         child: Row(
           mainAxisSize: MainAxisSize.min,
@@ -374,14 +376,12 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
                 child: CircularProgressIndicator(strokeWidth: 2),
               )
             else
-              Icon(Icons.widgets_outlined, size: 17, color: colors.onSurface),
+              Icon(Icons.widgets_outlined, size: 17, color: colors.onSurfaceVariant),
             if (!compactLabel) ...[
               const SizedBox(width: FiraSpacing.xs + 2),
               Text(
                 l10n.mediaActionMore,
-                style: Theme.of(context).textTheme.labelLarge?.copyWith(
-                  fontWeight: FontWeight.w600,
-                ),
+                style: Theme.of(context).textTheme.labelLarge?.copyWith(fontWeight: FontWeight.w600),
               ),
             ],
             if (pendingCount > 0) ...[
@@ -394,20 +394,17 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
                 ),
                 child: Text(
                   '$pendingCount',
-                  style: const TextStyle(
-                    color: FiraPalette.cinemaWhiteButton,
+                  style: TextStyle(
+                    color: colors.onAccent,
                     fontSize: 10.5,
                     fontWeight: FontWeight.w700,
+                    fontFeatures: const [FontFeature.tabularFigures()],
                   ),
                 ),
               ),
             ],
             const SizedBox(width: 2),
-            Icon(
-              Icons.keyboard_arrow_down_rounded,
-              size: 16,
-              color: colors.onSurfaceVariant,
-            ),
+            Icon(Icons.keyboard_arrow_down_rounded, size: 16, color: colors.onSurfaceVariant),
           ],
         ),
       ),
@@ -502,28 +499,14 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
                 return Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Row(
-                      children: [
-                        Text(
-                          l10n.navLibrary,
-                          style: Theme.of(context).textTheme.headlineMedium
-                              ?.copyWith(fontWeight: FontWeight.w700),
-                        ),
-                        const Spacer(),
-                        _buildToolsOverflowMenu(
-                          context,
-                          l10n,
-                          colors,
-                          pendingCount,
-                          compactLabel: true,
-                        ),
+                    FiraPageHeader(
+                      title: l10n.navLibrary,
+                      actions: [
+                        _buildToolsOverflowMenu(context, l10n, colors, pendingCount, compactLabel: true),
                       ],
                     ),
                     const SizedBox(height: FiraSpacing.sm),
-                    SingleChildScrollView(
-                      scrollDirection: Axis.horizontal,
-                      child: segmented,
-                    ),
+                    SingleChildScrollView(scrollDirection: Axis.horizontal, child: segmented),
                   ],
                 );
               }
@@ -534,8 +517,10 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
                   children: [
                     Text(
                       l10n.navLibrary,
-                      style: Theme.of(context).textTheme.headlineMedium
-                          ?.copyWith(fontWeight: FontWeight.w700),
+                      style: Theme.of(context).textTheme.headlineMedium?.copyWith(
+                        fontWeight: FontWeight.w700,
+                        letterSpacing: -0.3,
+                      ),
                     ),
                     const SizedBox(width: FiraSpacing.md),
                     Flexible(child: segmented),
@@ -558,41 +543,40 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
                 ('stats', Icons.bar_chart_rounded, l10n.statsTitle),
               ];
 
-              return Wrap(
-                spacing: FiraSpacing.sm,
-                runSpacing: FiraSpacing.sm,
-                crossAxisAlignment: WrapCrossAlignment.center,
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(
-                    l10n.navLibrary,
-                    style: Theme.of(context).textTheme.headlineMedium?.copyWith(
-                      fontWeight: FontWeight.w700,
-                    ),
+                  FiraPageHeader(title: l10n.navLibrary, actions: [segmented]),
+                  const SizedBox(height: FiraSpacing.xs),
+                  Wrap(
+                    spacing: FiraSpacing.xs,
+                    runSpacing: FiraSpacing.xs,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      for (final t in wideTools)
+                        TextButton.icon(
+                          onPressed: () => _handleToolAction(t.$1),
+                          icon: Icon(t.$2, size: 17),
+                          label: Text(t.$3),
+                        ),
+                      TextButton.icon(
+                        onPressed: _enriching ? null : _runBatchEnrich,
+                        icon: _enriching
+                            ? const SizedBox.square(
+                                dimension: 14,
+                                child: CircularProgressIndicator(strokeWidth: 2),
+                              )
+                            : const Icon(Icons.auto_awesome_rounded, size: 17),
+                        label: Text(l10n.libraryScrapeMetadata),
+                      ),
+                      if (pendingCount > 0)
+                        FilledButton.tonalIcon(
+                          onPressed: () => _handleToolAction('pending'),
+                          icon: const Icon(Icons.fact_check_outlined, size: 17),
+                          label: Text(l10n.libraryPendingCount(pendingCount)),
+                        ),
+                    ],
                   ),
-                  const SizedBox(width: FiraSpacing.md),
-                  segmented,
-                  for (final t in wideTools)
-                    OutlinedButton.icon(
-                      onPressed: () => _handleToolAction(t.$1),
-                      icon: Icon(t.$2, size: 18),
-                      label: Text(t.$3),
-                    ),
-                  OutlinedButton.icon(
-                    onPressed: _enriching ? null : _runBatchEnrich,
-                    icon: _enriching
-                        ? const SizedBox.square(
-                            dimension: 14,
-                            child: CircularProgressIndicator(strokeWidth: 2),
-                          )
-                        : const Icon(Icons.auto_awesome_rounded, size: 18),
-                    label: Text(l10n.libraryScrapeMetadata),
-                  ),
-                  if (pendingCount > 0)
-                    FilledButton.tonalIcon(
-                      onPressed: () => _handleToolAction('pending'),
-                      icon: const Icon(Icons.fact_check_outlined, size: 18),
-                      label: Text(l10n.libraryPendingCount(pendingCount)),
-                    ),
                 ],
               );
             },
@@ -734,9 +718,16 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
                       avatar: Icon(
                         prefs.sortAscending ? Icons.arrow_upward_rounded : Icons.arrow_downward_rounded,
                         size: 15,
-                        color: colors.accent,
+                        color: colors.onSurfaceVariant,
                       ),
-                      label: Text(prefs.sortAscending ? 'ASC' : 'DESC'),
+                      label: Text(
+                        prefs.sortAscending ? 'ASC' : 'DESC',
+                        style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                          color: colors.onSurfaceVariant,
+                          fontWeight: FontWeight.w600,
+                          letterSpacing: 0.2,
+                        ),
+                      ),
                       onPressed: () => unawaited(prefsNotifier.toggleSortDirection()),
                     ),
                   ),

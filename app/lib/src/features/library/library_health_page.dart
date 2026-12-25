@@ -8,7 +8,6 @@ import 'package:material_ui/material_ui.dart';
 import '../../bridge/fira_core_service.dart';
 import '../../l10n/generated/app_localizations.dart';
 import '../../theme/theme.dart';
-import '../../widgets/tech_badge.dart';
 import '../player/bluray_runtime.dart';
 import '../sources/bluray_folder_opener.dart';
 import 'enrich_review_sheet.dart';
@@ -208,42 +207,30 @@ class _LibraryHealthPageState extends ConsumerState<LibraryHealthPage> {
                 spacing: FiraSpacing.sm,
                 runSpacing: FiraSpacing.sm,
                 children: [
-                  TechBadge(
+                  FiraMetaTag(
                     label: '${l10n.healthDuplicates}: ${summary.duplicateGroupCount}',
-                    tone: summary.duplicateGroupCount > 0
-                        ? TechBadgeTone.gold
-                        : TechBadgeTone.neutral,
                   ),
-                  TechBadge(
+                  FiraMetaTag(
                     label: '${l10n.healthMissingPosters}: ${summary.missingPosterCount}',
-                    tone: summary.missingPosterCount > 0
-                        ? TechBadgeTone.cyan
-                        : TechBadgeTone.neutral,
                   ),
-                  TechBadge(
+                  FiraMetaTag(
                     label: '${l10n.healthUnmatched}: ${summary.unmatchedMetadataCount}',
-                    tone: summary.unmatchedMetadataCount > 0
-                        ? TechBadgeTone.cyan
-                        : TechBadgeTone.neutral,
                   ),
-                  TechBadge(
+                  FiraMetaTag(
                     label: '${l10n.healthMissingFiles}: ${summary.missingFileCount}',
                     tone: summary.missingFileCount > 0
-                        ? TechBadgeTone.flame
-                        : TechBadgeTone.neutral,
+                        ? FiraMetaTagTone.danger
+                        : FiraMetaTagTone.neutral,
                   ),
-                  TechBadge(
+                  FiraMetaTag(
                     label: isZh
                         ? '蓝光 / 光盘: ${opticalItems.length}'
                         : 'Optical / BDMV: ${opticalItems.length}',
-                    tone: opticalItems.isNotEmpty
-                        ? TechBadgeTone.cyan
-                        : TechBadgeTone.neutral,
                   ),
                 ],
               ),
             ),
-            Divider(height: 1, color: colors.outline),
+            Divider(height: 1, color: colors.hairlineBorder),
             Expanded(
               child: TabBarView(
                 children: [
@@ -283,10 +270,11 @@ class _LibraryHealthPageState extends ConsumerState<LibraryHealthPage> {
                 itemCount: groups.length,
                 itemBuilder: (context, index) {
                   final group = groups[index];
-                  return Card(
+                  return FiraSurfaceCard(
                     margin: const EdgeInsets.only(bottom: FiraSpacing.md),
-                    child: Padding(
-                      padding: const EdgeInsets.all(FiraSpacing.md),
+                    padding: const EdgeInsets.all(FiraSpacing.md),
+                    child: Material(
+                      type: MaterialType.transparency,
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
@@ -307,24 +295,17 @@ class _LibraryHealthPageState extends ConsumerState<LibraryHealthPage> {
                                 crossAxisAlignment: WrapCrossAlignment.center,
                                 children: [
                                   if (entry.suggestedKeep)
-                                    TechBadge(
+                                    FiraMetaTag(
                                       label: l10n.healthRecommendedKeep,
-                                      tone: TechBadgeTone.gold,
+                                      tone: FiraMetaTagTone.success,
                                     ),
                                   if (entry.resolutionBadge != null)
-                                    TechBadge(
-                                      label: entry.resolutionBadge!,
-                                      tone: TechBadgeTone.cyan,
-                                    ),
+                                    FiraMetaTag(label: entry.resolutionBadge!),
                                   if (entry.hdrBadge != null)
-                                    TechBadge(
-                                      label: entry.hdrBadge!,
-                                      tone: TechBadgeTone.flame,
-                                    ),
+                                    FiraMetaTag(label: entry.hdrBadge!),
                                   if (entry.videoCodec != null)
-                                    TechBadge(
+                                    FiraMetaTag(
                                       label: entry.videoCodec!.toUpperCase(),
-                                      tone: TechBadgeTone.neutral,
                                     ),
                                   Text(_formatSize(entry.sizeBytes)),
                                 ],
@@ -442,7 +423,7 @@ class _LibraryHealthPageState extends ConsumerState<LibraryHealthPage> {
             padding: const EdgeInsets.all(FiraSpacing.lg),
             itemCount: list.length,
             separatorBuilder: (_, _) =>
-                Divider(height: 1, color: colors.outline),
+                Divider(height: 1, color: colors.hairlineBorder),
             itemBuilder: (context, index) {
               final item = list[index];
               return ListTile(
@@ -486,44 +467,49 @@ class _LibraryHealthPageState extends ConsumerState<LibraryHealthPage> {
             FiraSpacing.lg,
             FiraSpacing.xs,
           ),
-          child: Card(
-            margin: EdgeInsets.zero,
-            child: ListTile(
-              leading: Icon(Icons.album_rounded, color: colors.cinemaCyan),
-              title: Text(
-                isZh
-                    ? '蓝光原盘 / ISO 导航菜单状态'
-                    : 'Blu-ray / ISO Disc Menu Runtime',
-                style: Theme.of(
-                  context,
-                ).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w700),
-              ),
-              subtitle: Text(
-                bdStatus == null
-                    ? (isZh
-                          ? '支持本地 BDMV 文件夹与 .iso 原盘完整交互菜单（可在设置中查看 JRE 21 运行时详情）'
-                          : 'Supports local BDMV folders and .iso full interactive disc menus (see Settings for JRE 21 runtime status)')
-                    : bdStatus.hasBundledJre
-                    ? (isZh
-                          ? '内置极简 JRE ${bdStatus.activeJava?.majorVersion ?? 21} (免配置) · HDMV & BD-J 已就绪'
-                          : 'Built-in JRE ${bdStatus.activeJava?.majorVersion ?? 21} · HDMV & BD-J ready')
-                    : bdStatus.canPlayBdjMenu
-                    ? (isZh
-                          ? 'HDMV & BD-J 完整导航菜单已就绪'
-                          : 'HDMV & BD-J full disc menus ready')
-                    : (isZh
-                          ? 'HDMV 菜单与原生 BDMV 标题/章节导航可用'
-                          : 'HDMV menus & native BDMV Title/Chapter navigation available'),
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-              ),
-              trailing: OutlinedButton.icon(
-                key: const Key('health_open_disc_picker_btn'),
-                onPressed: _busy
-                    ? null
-                    : () => showOpticalDiscPickerAndOpen(context),
-                icon: const Icon(Icons.folder_special_rounded, size: 16),
-                label: Text(isZh ? '打开光盘' : 'Open Disc'),
+          child: FiraSurfaceCard(
+            padding: EdgeInsets.zero,
+            child: Material(
+              type: MaterialType.transparency,
+              borderRadius: BorderRadius.circular(FiraRadius.card),
+              clipBehavior: Clip.antiAlias,
+              child: ListTile(
+                leading: Icon(Icons.album_rounded, color: colors.onSurfaceVariant),
+                title: Text(
+                  isZh
+                      ? '蓝光原盘 / ISO 导航菜单状态'
+                      : 'Blu-ray / ISO Disc Menu Runtime',
+                  style: Theme.of(
+                    context,
+                  ).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w700),
+                ),
+                subtitle: Text(
+                  bdStatus == null
+                      ? (isZh
+                            ? '支持本地 BDMV 文件夹与 .iso 原盘完整交互菜单（可在设置中查看 JRE 21 运行时详情）'
+                            : 'Supports local BDMV folders and .iso full interactive disc menus (see Settings for JRE 21 runtime status)')
+                      : bdStatus.hasBundledJre
+                      ? (isZh
+                            ? '内置极简 JRE ${bdStatus.activeJava?.majorVersion ?? 21} (免配置) · HDMV & BD-J 已就绪'
+                            : 'Built-in JRE ${bdStatus.activeJava?.majorVersion ?? 21} · HDMV & BD-J ready')
+                      : bdStatus.canPlayBdjMenu
+                      ? (isZh
+                            ? 'HDMV & BD-J 完整导航菜单已就绪'
+                            : 'HDMV & BD-J full disc menus ready')
+                      : (isZh
+                            ? 'HDMV 菜单与原生 BDMV 标题/章节导航可用'
+                            : 'HDMV menus & native BDMV Title/Chapter navigation available'),
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                trailing: OutlinedButton.icon(
+                  key: const Key('health_open_disc_picker_btn'),
+                  onPressed: _busy
+                      ? null
+                      : () => showOpticalDiscPickerAndOpen(context),
+                  icon: const Icon(Icons.folder_special_rounded, size: 16),
+                  label: Text(isZh ? '打开光盘' : 'Open Disc'),
+                ),
               ),
             ),
           ),
@@ -544,7 +530,7 @@ class _LibraryHealthPageState extends ConsumerState<LibraryHealthPage> {
                   padding: const EdgeInsets.all(FiraSpacing.lg),
                   itemCount: items.length,
                   separatorBuilder: (_, _) =>
-                      Divider(height: 1, color: colors.outline),
+                      Divider(height: 1, color: colors.hairlineBorder),
                   itemBuilder: (context, index) {
                     final item = items[index];
                     final lowerPath = item.path.toLowerCase();
@@ -557,7 +543,7 @@ class _LibraryHealthPageState extends ConsumerState<LibraryHealthPage> {
                       contentPadding: EdgeInsets.zero,
                       leading: Icon(
                         Icons.album_rounded,
-                        color: colors.cinemaCyan,
+                        color: colors.onSurfaceVariant,
                       ),
                       title: Wrap(
                         spacing: FiraSpacing.xs,
@@ -569,10 +555,7 @@ class _LibraryHealthPageState extends ConsumerState<LibraryHealthPage> {
                                 ? '${item.title} (${item.year})'
                                 : item.title,
                           ),
-                          TechBadge(
-                            label: isIso ? 'BD-ISO' : 'BDMV',
-                            tone: TechBadgeTone.cyan,
-                          ),
+                          FiraMetaTag(label: isIso ? 'BD-ISO' : 'BDMV'),
                         ],
                       ),
                       subtitle: Text(
@@ -646,7 +629,7 @@ class _LibraryHealthPageState extends ConsumerState<LibraryHealthPage> {
                       ),
                       itemCount: items.length,
                       separatorBuilder: (_, _) =>
-                          Divider(height: 1, color: colors.outline),
+                          Divider(height: 1, color: colors.hairlineBorder),
                       itemBuilder: (context, index) {
                         final item = items[index];
                         return ListTile(

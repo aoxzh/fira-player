@@ -421,19 +421,17 @@ class MediaDetailTechBadges extends StatelessWidget {
       spacing: FiraSpacing.xs + 2,
       runSpacing: FiraSpacing.xs + 2,
       children: [
-        if (opticalLabel != null)
-          TechBadge(label: opticalLabel, tone: TechBadgeTone.cyan),
+        if (opticalLabel != null) FiraMetaTag(label: opticalLabel),
         if (s.resolutionBadge?.isNotEmpty == true)
-          TechBadge(label: s.resolutionBadge!, tone: TechBadgeTone.cyan),
-        if (s.hdrBadge?.isNotEmpty == true)
-          TechBadge(label: s.hdrBadge!, tone: TechBadgeTone.gold),
+          FiraMetaTag(label: s.resolutionBadge!),
+        if (s.hdrBadge?.isNotEmpty == true) FiraMetaTag(label: s.hdrBadge!),
         if (s.videoCodec?.isNotEmpty == true)
-          TechBadge(label: s.videoCodec!.toUpperCase()),
+          FiraMetaTag(label: s.videoCodec!.toUpperCase()),
         if (container.isNotEmpty && opticalLabel == null)
-          TechBadge(label: container),
+          FiraMetaTag(label: container),
         if (detail.fileSize > 0)
-          TechBadge(label: formatMediaFileSize(detail.fileSize)),
-        for (final b in extraBadges) TechBadge(label: b.label, tone: b.tone),
+          FiraMetaTag(label: formatMediaFileSize(detail.fileSize)),
+        for (final b in extraBadges) FiraMetaTag(label: b.label),
       ],
     );
   }
