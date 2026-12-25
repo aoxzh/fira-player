@@ -41,28 +41,36 @@ class NsfwDiscreetPosterThumb extends StatelessWidget {
       child: Center(
         child: Padding(
           padding: const EdgeInsets.all(FiraSpacing.xs),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(
-                Icons.movie_outlined,
-                color: colors.onSurfaceVariant,
-                size: 22,
-              ),
-              if (fallbackLabel != null && fallbackLabel!.trim().isNotEmpty) ...[
-                const SizedBox(height: 2),
-                Text(
-                  fallbackLabel!.trim(),
-                  maxLines: 2,
-                  textAlign: TextAlign.center,
-                  overflow: TextOverflow.ellipsis,
-                  style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                    color: colors.onSurfaceVariant,
-                    fontSize: 9.5,
-                  ),
+          child: FittedBox(
+            fit: BoxFit.scaleDown,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(
+                  Icons.movie_outlined,
+                  color: colors.onSurfaceVariant,
+                  size: height < 64 ? 18 : 22,
                 ),
+                if (height >= 64 &&
+                    fallbackLabel != null &&
+                    fallbackLabel!.trim().isNotEmpty) ...[
+                  const SizedBox(height: 2),
+                  ConstrainedBox(
+                    constraints: BoxConstraints(maxWidth: width - 8),
+                    child: Text(
+                      fallbackLabel!.trim(),
+                      maxLines: 2,
+                      textAlign: TextAlign.center,
+                      overflow: TextOverflow.ellipsis,
+                      style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                        color: colors.onSurfaceVariant,
+                        fontSize: 9.5,
+                      ),
+                    ),
+                  ),
+                ],
               ],
-            ],
+            ),
           ),
         ),
       ),

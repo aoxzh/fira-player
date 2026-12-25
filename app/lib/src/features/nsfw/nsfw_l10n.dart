@@ -1,0 +1,459 @@
+// 4-locale localization helper for Peach-Mitao NSFW Online Hub features.
+// Supports English (en), Simplified Chinese (zh), Traditional Chinese (zh-Hant /
+// zh-TW / zh-HK), and Japanese (ja) without `zh ?` / `isZh ?` ternaries.
+
+import 'package:material_ui/material_ui.dart';
+
+import 'nsfw_online_models.dart';
+
+enum _NsfwLang { en, zhHans, zhHant, ja }
+
+_NsfwLang _resolveLang(Locale locale) {
+  switch (locale.languageCode) {
+    case 'ja':
+      return _NsfwLang.ja;
+    case 'zh':
+      if (locale.scriptCode == 'Hant' ||
+          locale.countryCode == 'TW' ||
+          locale.countryCode == 'HK' ||
+          locale.countryCode == 'MO') {
+        return _NsfwLang.zhHant;
+      }
+      return _NsfwLang.zhHans;
+    default:
+      return _NsfwLang.en;
+  }
+}
+
+/// 4-locale strings for Peach-Mitao Online Hub surfaces.
+class NsfwL10n {
+  const NsfwL10n._(this._lang);
+
+  factory NsfwL10n.of(BuildContext context) =>
+      NsfwL10n._(_resolveLang(Localizations.localeOf(context)));
+
+  factory NsfwL10n.fromLocale(Locale locale) => NsfwL10n._(_resolveLang(locale));
+
+  final _NsfwLang _lang;
+
+  String _pick({
+    required String en,
+    required String zh,
+    required String zhHant,
+    required String ja,
+  }) => switch (_lang) {
+    _NsfwLang.en => en,
+    _NsfwLang.zhHans => zh,
+    _NsfwLang.zhHant => zhHant,
+    _NsfwLang.ja => ja,
+  };
+
+  // Sub-tabs
+  String get tabDiscover => _pick(
+    en: 'Discover',
+    zh: '发现',
+    zhHant: '探索',
+    ja: '発見',
+  );
+  String get tabSearch => _pick(
+    en: 'Search',
+    zh: '搜索',
+    zhHant: '搜尋',
+    ja: '検索',
+  );
+  String get tabActorsTags => _pick(
+    en: 'Actors & Tags',
+    zh: '演员与标签',
+    zhHant: '演員與標籤',
+    ja: '出演・タグ',
+  );
+  String get tabLibrary => _pick(
+    en: 'Library',
+    zh: '收藏夹',
+    zhHant: '片單庫',
+    ja: 'ライブラリ',
+  );
+
+  // Source management
+  String get manageSources => _pick(
+    en: 'Sources',
+    zh: '管理源',
+    zhHant: '管理來源',
+    ja: 'ソース管理',
+  );
+  String get manageSourcesSheetTitle => _pick(
+    en: 'NSFW Online Sources',
+    zh: 'NSFW 在线片源',
+    zhHant: 'NSFW 線上片源',
+    ja: 'NSFW オンラインソース',
+  );
+  String get addSource => _pick(
+    en: 'Add Source',
+    zh: '添加片源',
+    zhHant: '新增片源',
+    ja: 'ソースを追加',
+  );
+  String get editSource => _pick(
+    en: 'Edit Source',
+    zh: '编辑片源',
+    zhHant: '編輯片源',
+    ja: 'ソースを編集',
+  );
+  String get importJson => _pick(
+    en: 'Import JSON',
+    zh: '导入 JSON',
+    zhHant: '匯入 JSON',
+    ja: 'JSON をインポート',
+  );
+  String get importClipboard => _pick(
+    en: 'Clipboard',
+    zh: '剪贴板导入',
+    zhHant: '剪貼簿匯入',
+    ja: 'クリップボード',
+  );
+  String get exportRedacted => _pick(
+    en: 'Export (Redacted)',
+    zh: '导出（脱敏）',
+    zhHant: '匯出（已脫敏）',
+    ja: 'エクスポート（秘匿済）',
+  );
+  String get exportedRedactedSnack => _pick(
+    en: 'Copied secret-redacted source JSON to clipboard',
+    zh: '已复制脱敏后的片源 JSON 到剪贴板（不含密钥）',
+    zhHant: '已複製脫敏後的片源 JSON 到剪貼簿（不含金鑰）',
+    ja: '認証情報を除外したソース JSON をコピーしました',
+  );
+  String get testConnection => _pick(
+    en: 'Test',
+    zh: '测速连接',
+    zhHant: '測試連線',
+    ja: '接続テスト',
+  );
+  String get testing => _pick(
+    en: 'Testing...',
+    zh: '测试中…',
+    zhHant: '測試中…',
+    ja: 'テスト中…',
+  );
+  String get save => _pick(en: 'Save', zh: '保存', zhHant: '儲存', ja: '保存');
+  String get cancel => _pick(en: 'Cancel', zh: '取消', zhHant: '取消', ja: 'キャンセル');
+  String get close => _pick(en: 'Close', zh: '关闭', zhHant: '關閉', ja: '閉じる');
+  String get delete => _pick(en: 'Delete', zh: '删除', zhHant: '刪除', ja: '削除');
+  String get retry => _pick(en: 'Retry', zh: '重试', zhHant: '重試', ja: '再試行');
+  String get clear => _pick(en: 'Clear', zh: '清空', zhHant: '清空', ja: 'クリア');
+  String get allCategories =>
+      _pick(en: 'All', zh: '全部', zhHant: '全部', ja: 'すべて');
+  String get loadMore => _pick(
+    en: 'Load More',
+    zh: '加载更多',
+    zhHant: '載入更多',
+    ja: 'さらに読み込む',
+  );
+  String get noSourcesTitle => _pick(
+    en: 'No NSFW Sources Configured',
+    zh: '尚未配置在线片源',
+    zhHant: '尚未設定線上片源',
+    ja: 'ソースが未設定です',
+  );
+  String get noSourcesBody => _pick(
+    en: 'Fira Player bundles zero adult websites. Add your own MacCMS v10 JSON API, self-hosted Peach server, custom JSON endpoint, or direct playlist feed.',
+    zh: 'Fira Player 零内置任何成人站点。可添加自建 Peach 服务器、AppleCMS/MacCMS v10 JSON 接口、自定义 JSON 映射源或直链播放列表。',
+    zhHant: 'Fira Player 零內建任何成人站點。可新增自建 Peach 伺服器、AppleCMS/MacCMS v10 JSON 介面、自訂 JSON 映射源或直鏈播放清單。',
+    ja: 'Fira Player は成人向けサイトを同梱していません。MacCMS v10 JSON API、自前 Peach サーバー、カスタム JSON、または直接フィードを追加してください。',
+  );
+  String get sourcesDisclaimer => _pick(
+    en: 'Explicit-call only: zero background traffic while locked. Tokens and cookies stay in local secrets and are always stripped on export or cross-host redirect.',
+    zh: '仅在手动操作时发起请求，锁定时零后台联网。Token/Cookie 仅保存在本地隔离密钥文件中，导出与跨域跳转均自动剥离。',
+    zhHant: '僅在手動操作時發起請求，鎖定時零背景聯網。Token/Cookie 僅保存在本機隔離金鑰檔中，匯出與跨網域跳轉均自動剝離。',
+    ja: '手動操作時のみ通信し、ロック中は通信しません。トークンや Cookie はローカル秘匿ファイルに分離され、エクスポートや別ホスト転送時に自動除去されます。',
+  );
+
+  // Adapter names
+  String adapterLabel(NsfwSourceAdapterType type) => switch (type) {
+    NsfwSourceAdapterType.maccmsJson => _pick(
+      en: 'MacCMS v10 JSON',
+      zh: 'MacCMS v10 JSON',
+      zhHant: 'MacCMS v10 JSON',
+      ja: 'MacCMS v10 JSON',
+    ),
+    NsfwSourceAdapterType.peachServer => _pick(
+      en: 'Peach Server',
+      zh: 'Peach 自建服务',
+      zhHant: 'Peach 自建服務',
+      ja: 'Peach サーバー',
+    ),
+    NsfwSourceAdapterType.customJson => _pick(
+      en: 'Custom JSON',
+      zh: '自定义 JSON',
+      zhHant: '自訂 JSON',
+      ja: 'カスタム JSON',
+    ),
+    NsfwSourceAdapterType.directFeed => _pick(
+      en: 'Direct Feed',
+      zh: '直链订阅源',
+      zhHant: '直鏈訂閱源',
+      ja: '直接フィード',
+    ),
+  };
+
+  // Failure taxonomy
+  String failureLabel(NsfwSourceFailureCode code) => switch (code) {
+    NsfwSourceFailureCode.authRequired => _pick(
+      en: 'Auth required (401/403)',
+      zh: '需要鉴权或凭据已失效',
+      zhHant: '需要驗證或憑證已失效',
+      ja: '認証が必要です (401/403)',
+    ),
+    NsfwSourceFailureCode.rateLimited => _pick(
+      en: 'Rate limited (429)',
+      zh: '请求过于频繁（限流）',
+      zhHant: '請求過於頻繁（限流）',
+      ja: 'レート制限中 (429)',
+    ),
+    NsfwSourceFailureCode.geoRestricted => _pick(
+      en: 'Region restricted (451)',
+      zh: '地区访问受限',
+      zhHant: '地區存取受限',
+      ja: '地域制限 (451)',
+    ),
+    NsfwSourceFailureCode.notFound => _pick(
+      en: 'Not found (404)',
+      zh: '接口或资源不存在 (404)',
+      zhHant: '介面或資源不存在 (404)',
+      ja: '見つかりません (404)',
+    ),
+    NsfwSourceFailureCode.gone => _pick(
+      en: 'Content removed (410)',
+      zh: '内容已下架 (410)',
+      zhHant: '內容已下架 (410)',
+      ja: '削除されました (410)',
+    ),
+    NsfwSourceFailureCode.parseError => _pick(
+      en: 'Invalid payload / parse error',
+      zh: '响应解析失败或超出体积限制',
+      zhHant: '回應解析失敗或超出大小限制',
+      ja: '解析エラー / サイズ超過',
+    ),
+    NsfwSourceFailureCode.timeout => _pick(
+      en: 'Request timed out',
+      zh: '请求超时',
+      zhHant: '請求逾時',
+      ja: 'タイムアウト',
+    ),
+    NsfwSourceFailureCode.serverError => _pick(
+      en: 'Upstream server error (5xx)',
+      zh: '源站服务器异常 (5xx)',
+      zhHant: '來源伺服器異常 (5xx)',
+      ja: 'サーバーエラー (5xx)',
+    ),
+    NsfwSourceFailureCode.ssrfBlocked => _pick(
+      en: 'Blocked unsafe URL / LAN policy',
+      zh: '已拦截不安全地址或局域网策略限制',
+      zhHant: '已攔截不安全網址或區網策略限制',
+      ja: '安全ポリシーにより URL をブロック',
+    ),
+    NsfwSourceFailureCode.network => _pick(
+      en: 'Network error',
+      zh: '网络连接失败',
+      zhHant: '網路連線失敗',
+      ja: 'ネットワークエラー',
+    ),
+  };
+
+  // Form fields
+  String get fieldSourceName =>
+      _pick(en: 'Source Name', zh: '片源名称', zhHant: '片源名稱', ja: 'ソース名');
+  String get fieldAdapterType =>
+      _pick(en: 'Adapter Type', zh: '适配器协议', zhHant: '介面類型', ja: 'アダプター種別');
+  String get fieldBaseUrl => _pick(
+    en: 'Base / API URL',
+    zh: '接口 / 站点地址',
+    zhHant: '介面 / 站點網址',
+    ja: 'ベース / API URL',
+  );
+  String get fieldAllowLan => _pick(
+    en: 'Allow LAN / localhost (self-hosted)',
+    zh: '允许局域网 / 本机地址（自建服务）',
+    zhHant: '允許區域網路 / 本機位址（自建服務）',
+    ja: 'LAN / localhost を許可（自前サーバー）',
+  );
+  String get fieldToken => _pick(
+    en: 'Token / API Key (local secret)',
+    zh: 'Token / API 密钥（仅本地保存）',
+    zhHant: 'Token / API 金鑰（僅本機保存）',
+    ja: 'トークン / API キー（ローカル保存）',
+  );
+  String get fieldCookie => _pick(
+    en: 'Cookie (optional local secret)',
+    zh: 'Cookie（可选，仅本地保存）',
+    zhHant: 'Cookie（可選，僅本機保存）',
+    ja: 'Cookie（任意・ローカル保存）',
+  );
+  String get fieldListUrl => _pick(
+    en: 'List URL Template ({page}, {category})',
+    zh: '列表模板 ({page}, {category})',
+    zhHant: '列表範本 ({page}, {category})',
+    ja: '一覧 URL テンプレート ({page}, {category})',
+  );
+  String get fieldSearchUrl => _pick(
+    en: 'Search URL Template ({query}, {page})',
+    zh: '搜索模板 ({query}, {page})',
+    zhHant: '搜尋範本 ({query}, {page})',
+    ja: '検索 URL テンプレート ({query}, {page})',
+  );
+  String get fieldDetailUrl => _pick(
+    en: 'Detail URL Template ({id}, {code})',
+    zh: '详情模板 ({id}, {code})',
+    zhHant: '詳情範本 ({id}, {code})',
+    ja: '詳細 URL テンプレート ({id}, {code})',
+  );
+  String get fieldMapJson => _pick(
+    en: 'Dot-path Field Map (JSON)',
+    zh: '点路径字段映射 (JSON)',
+    zhHant: '點路徑欄位映射 (JSON)',
+    ja: 'ドットパス項目マップ (JSON)',
+  );
+
+  // Search & History
+  String get searchHint => _pick(
+    en: 'Search title, actor, tag, or code (e.g. ABC-123)...',
+    zh: '搜索片名、演员、标签或番号（如 ABC-123）…',
+    zhHant: '搜尋片名、演員、標籤或番號（如 ABC-123）…',
+    ja: 'タイトル、出演者、タグ、品番 (ABC-123) で検索…',
+  );
+  String get recentSearches => _pick(
+    en: 'Recent Searches',
+    zh: '私密搜索历史',
+    zhHant: '私密搜尋紀錄',
+    ja: '最近の検索',
+  );
+  String get releaseCodeDetected => _pick(
+    en: 'Code',
+    zh: '番号',
+    zhHant: '番號',
+    ja: '品番',
+  );
+  String get searchEmptyPrompt => _pick(
+    en: 'Enter a keyword, performer, or release code to search enabled sources.',
+    zh: '输入关键词、演员名或番号，并发搜索已启用的在线片源。',
+    zhHant: '輸入關鍵字、演員名或番號，並發搜尋已啟用的線上片源。',
+    ja: 'キーワード・出演者・品番を入力して有効なソースを横断検索します。',
+  );
+  String get noResultsTitle => _pick(
+    en: 'No Matches Found',
+    zh: '未找到匹配结果',
+    zhHant: '找不到符合項目',
+    ja: '一致する結果がありません',
+  );
+
+  // Actors & Tags
+  String get performersSection => _pick(
+    en: 'Performers / Actors',
+    zh: '演员名录',
+    zhHant: '演員名錄',
+    ja: '出演者',
+  );
+  String get tagsSection =>
+      _pick(en: 'Tags & Genres', zh: '热门标签', zhHant: '熱門標籤', ja: 'タグ・ジャンル');
+  String get studiosSection =>
+      _pick(en: 'Studios', zh: '厂牌 / 片商', zhHant: '廠牌 / 片商', ja: 'メーカー');
+  String get entitiesEmptyTitle => _pick(
+    en: 'No Performers or Tags Yet',
+    zh: '暂无演员或标签索引',
+    zhHant: '暫無演員或標籤索引',
+    ja: '出演者・タグがありません',
+  );
+  String get entitiesEmptyBody => _pick(
+    en: 'Browse a source or save works to populate interactive performer and tag chips.',
+    zh: '浏览片源或收藏作品后，将自动聚合可点击的演员与标签云。',
+    zhHant: '瀏覽片源或收藏作品後，將自動彙整可點擊的演員與標籤雲。',
+    ja: 'ソースを閲覧するか作品を保存すると、出演者やタグのチップが表示されます。',
+  );
+
+  // Library (Favorites / Wanted / History)
+  String get segFavorites =>
+      _pick(en: 'Favorites', zh: '收藏', zhHant: '收藏', ja: 'お気に入り');
+  String get segWanted =>
+      _pick(en: 'Wanted', zh: '想看清单', zhHant: '想看清單', ja: 'ウォッチリスト');
+  String get segHistory =>
+      _pick(en: 'History', zh: '历史', zhHant: '歷史', ja: '履歴');
+  String get addWantedCode => _pick(
+    en: 'Add Code',
+    zh: '添加番号',
+    zhHant: '新增番號',
+    ja: '品番を追加',
+  );
+  String get wantedCodeHint => _pick(
+    en: 'e.g. ABC-123 or work title',
+    zh: '输入番号（如 ABC-123）或片名',
+    zhHant: '輸入番號（如 ABC-123）或片名',
+    ja: '例: ABC-123 またはタイトル',
+  );
+  String get wantedEmptyTitle => _pick(
+    en: 'Wanted List Is Empty',
+    zh: '想看清单为空',
+    zhHant: '想看清單為空',
+    ja: 'ウォッチリストは空です',
+  );
+  String get wantedEmptyBody => _pick(
+    en: 'Track release codes manually or tap Want on any work to find it quickly later.',
+    zh: '可手动登记想看的番号，或在作品详情中点击「想看」，随时一键跨源检索。',
+    zhHant: '可手動登記想看的番號，或在作品詳情中點擊「想看」，隨時一鍵跨源檢索。',
+    ja: '品番を手動登録するか作品詳細で「見たい」を押すと、後ですぐ横断検索できます。',
+  );
+
+  // Detail & playback
+  String get play => _pick(en: 'Play', zh: '播放', zhHant: '播放', ja: '再生');
+  String get resume => _pick(en: 'Resume', zh: '继续播放', zhHant: '繼續播放', ja: '再開');
+  String get previewTrailer => _pick(
+    en: 'Trailer',
+    zh: '预告片',
+    zhHant: '預告片',
+    ja: '予告編',
+  );
+  String get favorite => _pick(en: 'Favorite', zh: '收藏', zhHant: '收藏', ja: 'お気に入り');
+  String get want => _pick(en: 'Want', zh: '想看', zhHant: '想看', ja: '見たい');
+  String get streamsHeader => _pick(
+    en: 'Streams & Quality',
+    zh: '画质与播放线路',
+    zhHant: '畫質與播放線路',
+    ja: 'ストリーム・画質',
+  );
+  String get sampleStillsHeader => _pick(
+    en: 'Sample Stills',
+    zh: '剧照预览',
+    zhHant: '劇照預覽',
+    ja: 'サンプル画像',
+  );
+  String get synopsisHeader =>
+      _pick(en: 'Synopsis', zh: '简介', zhHant: '簡介', ja: 'あらすじ');
+  String get noStreamsAvailable => _pick(
+    en: 'No playable streams found for this work.',
+    zh: '该作品暂未返回可用直链流。',
+    zhHant: '該作品暫未回傳可用直鏈串流。',
+    ja: '再生可能なストリームが見つかりません。',
+  );
+  String connectionOk(int latencyMs, int categories, int samples) => _pick(
+    en: 'OK · ${latencyMs}ms · $categories cats · $samples items',
+    zh: '连接正常 · ${latencyMs}ms · $categories 分类 · $samples 条目',
+    zhHant: '連線正常 · ${latencyMs}ms · $categories 分類 · $samples 項目',
+    ja: '接続成功 · ${latencyMs}ms · $categories カテゴリ · $samples 件',
+  );
+  String sourcesImported(int count) => _pick(
+    en: 'Imported $count source(s)',
+    zh: '已导入 $count 个片源',
+    zhHant: '已匯入 $count 個片源',
+    ja: '$count 件のソースをインポートしました',
+  );
+  String get invalidJsonPreview => _pick(
+    en: 'Invalid source JSON format',
+    zh: 'JSON 格式无效或缺少必填字段 (name / baseUrl)',
+    zhHant: 'JSON 格式無效或缺少必填欄位 (name / baseUrl)',
+    ja: 'JSON 形式が不正です (name / baseUrl が必要)',
+  );
+  String get statusOnline => _pick(en: 'OK', zh: '正常', zhHant: '正常', ja: '正常');
+  String get statusError =>
+      _pick(en: 'Error', zh: '异常', zhHant: '異常', ja: 'エラー');
+  String get statusIdle =>
+      _pick(en: 'Ready', zh: '就绪', zhHant: '就緒', ja: '待機');
+}

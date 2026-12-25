@@ -1,6 +1,6 @@
-// Isolated NSFW Hub (Online NSFW + Private Vault) with in-memory session lock,
-// auto-lock on background lifecycle, discreet blur toggle, Kazumi-style online
-// NSFW search & playback, release-code search, facets, and local cover cropping.
+// Isolated NSFW Hub (Peach-Mitao Online Hub + Private Vault) with in-memory
+// session lock, Shift+L panic lock, auto-lock on background lifecycle, discreet
+// blur toggle, release-code search, facets, and local cover cropping.
 
 import 'dart:async';
 
@@ -17,7 +17,9 @@ import '../../layout/adaptive_layout.dart';
 import '../../theme/theme.dart';
 import '../../widgets/fira_adaptive_sheet.dart';
 import '../../widgets/fira_mascot.dart';
+import '../nsfw/nsfw_l10n.dart';
 import '../nsfw/nsfw_online_panel.dart';
+import '../nsfw/nsfw_sources_sheet.dart';
 import '../nsfw/nsfw_vault_widgets.dart';
 import 'media_detail_page.dart';
 import 'nsfw_pin_dialog.dart';
@@ -520,9 +522,14 @@ class _NsfwVaultPageState extends ConsumerState<NsfwVaultPage>
       ('rating_desc', l10n.nsfwVaultSortRating),
     ];
 
-    final listBottomPadding = (widget.embeddedInShell && adaptive.isCompact)
-        ? FiraSizes.floatingNavHeight + FiraSpacing.xl + FiraSpacing.md
-        : FiraSpacing.xxl;
+    final nl = NsfwL10n.of(context);
+    final listBottomPadding =
+        ((widget.embeddedInShell && adaptive.isCompact)
+            ? FiraSizes.floatingNavHeight +
+                FiraSizes.floatingNavMargin * 2 +
+                FiraSpacing.lg
+            : FiraSpacing.xxxl) +
+        MediaQuery.paddingOf(context).bottom;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -538,39 +545,17 @@ class _NsfwVaultPageState extends ConsumerState<NsfwVaultPage>
             FiraSpacing.sm,
           ),
           actions: [
-            Tooltip(
-              message: _blurThumbnails
+            IconButton(
+              key: const Key('nsfw_vault_blur_btn'),
+              tooltip: _blurThumbnails
                   ? l10n.nsfwVaultBlurTooltipOn
                   : l10n.nsfwVaultBlurTooltipOff,
-              child: OutlinedButton.icon(
-                key: const Key('nsfw_vault_blur_btn'),
-                onPressed: () =>
-                    setState(() => _blurThumbnails = !_blurThumbnails),
-                icon: Icon(
-                  _blurThumbnails
-                      ? Icons.blur_on_rounded
-                      : Icons.blur_off_rounded,
-                  size: 17,
-                ),
-                label: Text(
-                  adaptive.isCompact
-                      ? l10n.nsfwVaultBlurShort
-                      : (_blurThumbnails
-                            ? l10n.nsfwVaultBlurredLabel
-                            : l10n.nsfwVaultClearLabel),
-                ),
-              ),
-            ),
-            IconButton(
-              key: const Key('nsfw_vault_pin_btn'),
-              tooltip: config.hasVaultPin
-                  ? l10n.nsfwPinChangeTitle
-                  : l10n.nsfwPinSetTitle,
-              onPressed: () => unawaited(_openPinSettings(config)),
+              onPressed: () =>
+                  setState(() => _blurThumbnails = !_blurThumbnails),
               icon: Icon(
-                config.hasVaultPin
-                    ? Icons.verified_user_outlined
-                    : Icons.pin_outlined,
+                _blurThumbnails
+                    ? Icons.blur_on_rounded
+                    : Icons.blur_off_rounded,
                 size: 20,
               ),
             ),
@@ -585,31 +570,80 @@ class _NsfwVaultPageState extends ConsumerState<NsfwVaultPage>
                 label: Text(l10n.nsfwVaultLockBtn),
               ),
             ),
+            PopupMenuButton<String>(
+              key: const Key('nsfw_vault_overflow_btn'),
+              icon: const Icon(Icons.more_horiz_rounded, size: 20),
+              onSelected: (value) {
+                if (value == 'pin') unawaited(_openPinSettings(config));
+                if (value == 'sources') unawaited(showNsfwSourcesSheet(context));
+              },
+              itemBuilder: (_) => [
+                PopupMenuItem(
+                  key: const Key('nsfw_vault_pin_btn'),
+                  value: 'pin',
+                  child: Row(
+                    children: [
+                      Icon(
+                        config.hasVaultPin
+                            ? Icons.verified_user_outlined
+                            : Icons.pin_outlined,
+                        size: 18,
+                      ),
+                      const SizedBox(width: FiraSpacing.sm),
+                      Text(
+                        config.hasVaultPin
+                            ? l10n.nsfwPinChangeTitle
+                            : l10n.nsfwPinSetTitle,
+                      ),
+                    ],
+                  ),
+                ),
+                PopupMenuItem(
+                  key: const Key('nsfw_vault_manage_sources_item'),
+                  value: 'sources',
+                  child: Row(
+                    children: [
+                      const Icon(Icons.dns_outlined, size: 18),
+                      const SizedBox(width: FiraSpacing.sm),
+                      Text(nl.manageSourcesSheetTitle),
+                    ],
+                  ),
+                ),
+              ],
+            ),
           ],
         ),
         Padding(
           padding: EdgeInsets.fromLTRB(gutter, 0, gutter, FiraSpacing.md),
-          child: SingleChildScrollView(
-            key: const Key('nsfw_hub_mode_switcher'),
-            scrollDirection: Axis.horizontal,
-            child: Row(
-              children: [
-                ChoiceChip(
-                  key: const Key('nsfw_hub_tab_online'),
-                  avatar: const Icon(Icons.public_rounded, size: 16),
-                  label: Text(l10n.nsfwHubModeOnline),
-                  selected: _activeMode == NsfwHubMode.online,
-                  onSelected: (_) => _switchMode(NsfwHubMode.online),
+          child: Align(
+            alignment: Alignment.centerLeft,
+            child: SegmentedButton<NsfwHubMode>(
+              key: const Key('nsfw_hub_mode_switcher'),
+              showSelectedIcon: false,
+              style: SegmentedButton.styleFrom(
+                visualDensity: VisualDensity.compact,
+                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              ),
+              segments: [
+                ButtonSegment(
+                  value: NsfwHubMode.online,
+                  icon: const Icon(Icons.public_rounded, size: 16),
+                  label: Text(
+                    l10n.nsfwHubModeOnline,
+                    key: const Key('nsfw_hub_tab_online'),
+                  ),
                 ),
-                const SizedBox(width: FiraSpacing.xs),
-                ChoiceChip(
-                  key: const Key('nsfw_hub_tab_vault'),
-                  avatar: const Icon(Icons.folder_special_outlined, size: 16),
-                  label: Text(l10n.nsfwHubModeVault),
-                  selected: _activeMode == NsfwHubMode.vault,
-                  onSelected: (_) => _switchMode(NsfwHubMode.vault),
+                ButtonSegment(
+                  value: NsfwHubMode.vault,
+                  icon: const Icon(Icons.folder_special_outlined, size: 16),
+                  label: Text(
+                    l10n.nsfwHubModeVault,
+                    key: const Key('nsfw_hub_tab_vault'),
+                  ),
                 ),
               ],
+              selected: {_activeMode},
+              onSelectionChanged: (next) => _switchMode(next.first),
             ),
           ),
         ),
@@ -670,21 +704,10 @@ class _NsfwVaultPageState extends ConsumerState<NsfwVaultPage>
                     for (final s in sortOptions)
                       PopupMenuItem(value: s.$1, child: Text(s.$2)),
                   ],
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: FiraSpacing.md,
-                      vertical: FiraSpacing.sm + 2,
-                    ),
-                    decoration: BoxDecoration(
-                      color: colors.surfaceVariant,
-                      borderRadius: BorderRadius.circular(FiraRadius.control),
-                      border: Border.all(color: colors.hairlineBorder),
-                    ),
-                    child: Icon(
-                      Icons.sort_rounded,
-                      size: 18,
-                      color: colors.onSurfaceVariant,
-                    ),
+                  icon: Icon(
+                    Icons.sort_rounded,
+                    size: 20,
+                    color: colors.onSurfaceVariant,
                   ),
                 ),
               ],

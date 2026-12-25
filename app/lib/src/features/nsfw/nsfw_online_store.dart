@@ -1,11 +1,12 @@
-// Isolated Kazumi-compatible online NSFW rule store, watchlist, and playback
-// history under `<appSupportDir>/fira_nsfw_online/`.
+// Isolated Atomic Storage & Riverpod Providers for Peach-Mitao NSFW Online Hub.
 //
-// Compliance & Privacy:
-// - ZERO adult websites, third-party URLs, or NSFW rules are bundled.
-// - Stored in a dedicated directory and dedicated Riverpod providers so online
-//   NSFW rules, favorites, and watch history NEVER leak into the Anime tab
-//   (`fira_kazumi/`) or standard media library.
+// Persists atomically (`.tmp` + rename) strictly under `<appSupportDir>/fira_nsfw_online/`:
+// - `sources.json`             : Non-secret source configs (never contains tokens/cookies)
+// - `source_secrets.json`      : Per-source local secrets (strictly redacted on export)
+// - `library_state.json`       : Favorites, Wanted list (including manual codes), & History
+// - `nsfw_search_history.json` : Isolated recent NSFW search keywords
+//
+// Strictly decoupled from Kazumi anime rules (`fira_kazumi/`) and standard media library.
 
 import 'dart:convert';
 import 'dart:io';
@@ -13,20 +14,15 @@ import 'dart:io';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path_provider/path_provider.dart';
 
-import '../anime/kazumi_rule_service.dart';
+import 'nsfw_http_client.dart';
+import 'nsfw_online_models.dart';
+import 'nsfw_source_adapters.dart';
 
-export '../anime/kazumi_models.dart';
-export '../anime/kazumi_rule_service.dart'
-    show
-        KazumiHttpFetcher,
-        KazumiRuleEngine,
-        KazumiSyncProgressCallback,
-        classifyKazumiFailure,
-        encodeKazumiRuleBase64,
-        formatKazumiFailureLabel,
-        parseKazumiRulesJson;
+export 'nsfw_http_client.dart';
+export 'nsfw_online_models.dart';
+export 'nsfw_source_adapters.dart';
 
-/// Local JSON persistence helper strictly isolated under `<appSupportDir>/fira_nsfw_online/`.
+/// Atomic local JSON persistence under `<appSupportDir>/fira_nsfw_online/`.
 class NsfwOnlineLocalStore {
   const NsfwOnlineLocalStore({this.overrideDir, this.memoryOnly = false});
 
@@ -47,65 +43,99 @@ class NsfwOnlineLocalStore {
     }
   }
 
-  Future<List<KazumiRuleModel>> loadRules() async {
+  Future<void> _writeAtomic(String filename, String content) async {
     try {
-      final f = await _file('nsfw_rules.json');
+      final f = await _file(filename);
+      if (f == null) return;
+      final tmp = File('${f.path}.tmp');
+      tmp.writeAsStringSync(content, flush: true);
+      tmp.renameSync(f.path);
+    } catch (_) {}
+  }
+
+  Future<List<NsfwSourceConfig>> loadSources() async {
+    try {
+      final f = await _file('sources.json');
       if (f == null || !f.existsSync()) return const [];
       final decoded = jsonDecode(f.readAsStringSync());
       if (decoded is! List) return const [];
       return decoded
-          .whereType<Map<String, dynamic>>()
-          .map(KazumiRuleModel.fromJson)
+          .whereType<Map>()
+          .map((e) => NsfwSourceConfig.fromJson(Map<String, dynamic>.from(e)))
           .toList(growable: false);
     } catch (_) {
       return const [];
     }
   }
 
-  Future<void> saveRules(List<KazumiRuleModel> rules) async {
+  Future<void> saveSources(List<NsfwSourceConfig> sources) => _writeAtomic(
+    'sources.json',
+    const JsonEncoder.withIndent('  ').convert(
+      sources.map((s) => s.toJson()).toList(growable: false),
+    ),
+  );
+
+  Future<Map<String, NsfwSourceSecret>> loadSecrets() async {
     try {
-      final f = await _file('nsfw_rules.json');
+      final f = await _file('source_secrets.json');
+      if (f == null || !f.existsSync()) return const {};
+      final decoded = jsonDecode(f.readAsStringSync());
+      if (decoded is! Map) return const {};
+      final out = <String, NsfwSourceSecret>{};
+      for (final e in decoded.entries) {
+        if (e.value is! Map) continue;
+        final secret = NsfwSourceSecret.fromJson(
+          Map<String, dynamic>.from(e.value as Map),
+        );
+        if (secret.sourceId.isNotEmpty && !secret.isEmpty) {
+          out[secret.sourceId] = secret;
+        }
+      }
+      return out;
+    } catch (_) {
+      return const {};
+    }
+  }
+
+  Future<void> saveSecrets(Map<String, NsfwSourceSecret> secrets) async {
+    try {
+      final f = await _file('source_secrets.json');
       if (f == null) return;
-      final tmp = File('${f.path}.tmp');
-      tmp.writeAsStringSync(
-        const JsonEncoder.withIndent('  ').convert(
-          rules.map((r) => r.toJson()).toList(growable: false),
-        ),
-        flush: true,
+      if (secrets.isEmpty) {
+        if (f.existsSync()) f.deleteSync();
+        return;
+      }
+      final payload = <String, dynamic>{
+        for (final e in secrets.entries)
+          if (!e.value.isEmpty) e.key: e.value.toJson(),
+      };
+      await _writeAtomic(
+        'source_secrets.json',
+        const JsonEncoder.withIndent('  ').convert(payload),
       );
-      tmp.renameSync(f.path);
     } catch (_) {}
   }
 
-  Future<List<KazumiWatchRecord>> loadHistory() async {
+  Future<List<NsfwWatchEntry>> loadLibraryState() async {
     try {
-      final f = await _file('nsfw_history.json');
+      final f = await _file('library_state.json');
       if (f == null || !f.existsSync()) return const [];
       final decoded = jsonDecode(f.readAsStringSync());
       if (decoded is! List) return const [];
       return decoded
-          .whereType<Map<String, dynamic>>()
-          .map(KazumiWatchRecord.fromJson)
+          .whereType<Map>()
+          .map((e) => NsfwWatchEntry.fromJson(Map<String, dynamic>.from(e)))
           .toList(growable: false);
     } catch (_) {
       return const [];
     }
   }
 
-  Future<void> saveHistory(List<KazumiWatchRecord> items) async {
-    try {
-      final f = await _file('nsfw_history.json');
-      if (f == null) return;
-      final tmp = File('${f.path}.tmp');
-      tmp.writeAsStringSync(
-        jsonEncode(items.map((r) => r.toJson()).toList(growable: false)),
-        flush: true,
-      );
-      tmp.renameSync(f.path);
-    } catch (_) {}
-  }
+  Future<void> saveLibraryState(List<NsfwWatchEntry> entries) => _writeAtomic(
+    'library_state.json',
+    jsonEncode(entries.map((e) => e.toJson()).toList(growable: false)),
+  );
 
-  /// Loads isolated NSFW online search history strictly from `<appSupportDir>/fira_nsfw_online/`.
   Future<List<String>> loadSearchHistory() async {
     try {
       final f = await _file('nsfw_search_history.json');
@@ -122,7 +152,6 @@ class NsfwOnlineLocalStore {
     }
   }
 
-  /// Atomically persists isolated NSFW online search history under `fira_nsfw_online/`.
   Future<void> saveSearchHistory(List<String> keywords) async {
     try {
       final f = await _file('nsfw_search_history.json');
@@ -131,13 +160,10 @@ class NsfwOnlineLocalStore {
         if (f.existsSync()) f.deleteSync();
         return;
       }
-      final tmp = File('${f.path}.tmp');
-      tmp.writeAsStringSync(jsonEncode(keywords), flush: true);
-      tmp.renameSync(f.path);
+      await _writeAtomic('nsfw_search_history.json', jsonEncode(keywords));
     } catch (_) {}
   }
 
-  /// Removes isolated NSFW search history file (called on vault reset / clear).
   Future<void> clearSearchHistory() async {
     try {
       final f = await _file('nsfw_search_history.json');
@@ -148,28 +174,33 @@ class NsfwOnlineLocalStore {
   }
 }
 
-/// Isolated local store provider for Online NSFW rules & history.
+/// Isolated local store provider for Peach-Mitao Online NSFW Hub.
 final nsfwOnlineStoreProvider = Provider<NsfwOnlineLocalStore>(
   (_) => const NsfwOnlineLocalStore(),
 );
 
-/// Isolated Kazumi rule engine instance for Online NSFW playback & search.
-final nsfwOnlineEngineProvider = Provider<KazumiRuleEngine>(
-  (_) => const KazumiRuleEngine(),
+/// Shared bounded SSRF-guarded HTTP client provider (overrideable in tests).
+final nsfwHttpClientProvider = Provider<NsfwHttpClient>(
+  (_) => NsfwHttpClient(),
 );
 
-/// Manages user-supplied Kazumi-compatible NSFW rules (isolated from Anime rules).
-class NsfwOnlineRulesNotifier extends Notifier<List<KazumiRuleModel>> {
+/// Peach-Mitao multi-adapter source engine provider.
+final nsfwSourceEngineProvider = Provider<NsfwSourceEngine>(
+  (ref) => NsfwSourceEngine(ref.watch(nsfwHttpClientProvider)),
+);
+
+/// Manages isolated per-source credentials persisted ONLY in `source_secrets.json`.
+class NsfwOnlineSecretsNotifier extends Notifier<Map<String, NsfwSourceSecret>> {
   Future<void>? _hydrateFuture;
 
   @override
-  List<KazumiRuleModel> build() {
+  Map<String, NsfwSourceSecret> build() {
     _hydrateFuture = _hydrate();
-    return const [];
+    return const {};
   }
 
   Future<void> _hydrate() async {
-    final loaded = await ref.read(nsfwOnlineStoreProvider).loadRules();
+    final loaded = await ref.read(nsfwOnlineStoreProvider).loadSecrets();
     if (!ref.mounted) return;
     if (loaded.isNotEmpty && state.isEmpty) state = loaded;
   }
@@ -180,73 +211,159 @@ class NsfwOnlineRulesNotifier extends Notifier<List<KazumiRuleModel>> {
     } catch (_) {}
   }
 
-  /// Imports one or more Kazumi-compatible rules from raw JSON or Base64 share string.
-  Future<int> importFromJsonString(String rawJson) =>
-      _mergeRules(parseKazumiRulesJson(rawJson));
-
-  /// Imports a single rule JSON or `index.json` subscription URL.
-  Future<int> importFromUrl(
-    String url, {
-    KazumiSyncProgressCallback? onProgress,
-  }) async => _mergeRules(
-    await ref
-        .read(nsfwOnlineEngineProvider)
-        .fetchRulesFromUrl(url, onProgress: onProgress),
-  );
-
-  Future<int> _mergeRules(List<KazumiRuleModel> incoming) async {
+  Future<void> saveSecret(NsfwSourceSecret secret) async {
     await _ensureHydrated();
-    if (!ref.mounted) return 0;
-    final byName = <String, KazumiRuleModel>{for (final r in state) r.name: r};
-    for (final r in incoming) {
-      byName[r.name] = r;
+    if (!ref.mounted) return;
+    final next = Map<String, NsfwSourceSecret>.from(state);
+    if (secret.isEmpty) {
+      next.remove(secret.sourceId);
+    } else {
+      next[secret.sourceId] = secret;
     }
-    state = byName.values.toList(growable: false);
-    await ref.read(nsfwOnlineStoreProvider).saveRules(state);
-    return incoming.length;
+    state = Map.unmodifiable(next);
+    await ref.read(nsfwOnlineStoreProvider).saveSecrets(state);
   }
 
-  Future<void> toggleEnabled(String name, bool enabled) async {
+  Future<void> removeSecret(String sourceId) async {
     await _ensureHydrated();
     if (!ref.mounted) return;
-    state = [
-      for (final r in state) r.name == name ? r.copyWith(enabled: enabled) : r,
-    ];
-    await ref.read(nsfwOnlineStoreProvider).saveRules(state);
+    if (!state.containsKey(sourceId)) return;
+    final next = Map<String, NsfwSourceSecret>.from(state)..remove(sourceId);
+    state = Map.unmodifiable(next);
+    await ref.read(nsfwOnlineStoreProvider).saveSecrets(state);
   }
-
-  Future<void> deleteRule(String name) async {
-    await _ensureHydrated();
-    if (!ref.mounted) return;
-    state = state.where((r) => r.name != name).toList(growable: false);
-    await ref.read(nsfwOnlineStoreProvider).saveRules(state);
-  }
-
-  String exportRuleJson(KazumiRuleModel rule) =>
-      const JsonEncoder.withIndent('  ').convert(
-        rule.toJson(includeLocalEnabled: false),
-      );
-
-  String exportRuleBase64(KazumiRuleModel rule) => encodeKazumiRuleBase64(rule);
 }
 
-final nsfwOnlineRulesProvider =
-    NotifierProvider<NsfwOnlineRulesNotifier, List<KazumiRuleModel>>(
-      NsfwOnlineRulesNotifier.new,
+final nsfwOnlineSecretsProvider =
+    NotifierProvider<NsfwOnlineSecretsNotifier, Map<String, NsfwSourceSecret>>(
+      NsfwOnlineSecretsNotifier.new,
     );
 
-/// Manages isolated online NSFW favorites & playback resume history.
-class NsfwOnlineHistoryNotifier extends Notifier<List<KazumiWatchRecord>> {
+/// Manages user-configured Peach-Mitao NSFW sources (isolated from Kazumi anime).
+class NsfwOnlineSourcesNotifier extends Notifier<List<NsfwSourceConfig>> {
   Future<void>? _hydrateFuture;
 
   @override
-  List<KazumiWatchRecord> build() {
+  List<NsfwSourceConfig> build() {
     _hydrateFuture = _hydrate();
     return const [];
   }
 
   Future<void> _hydrate() async {
-    final loaded = await ref.read(nsfwOnlineStoreProvider).loadHistory();
+    final loaded = await ref.read(nsfwOnlineStoreProvider).loadSources();
+    if (!ref.mounted) return;
+    if (loaded.isNotEmpty && state.isEmpty) state = loaded;
+  }
+
+  Future<void> _ensureHydrated() async {
+    try {
+      await _hydrateFuture;
+    } catch (_) {}
+  }
+
+  Future<void> upsertSource(
+    NsfwSourceConfig config, {
+    NsfwSourceSecret? secret,
+  }) async {
+    await _ensureHydrated();
+    if (!ref.mounted) return;
+    NsfwSsrfGuard.parseAndValidate(config.baseUrl, allowLan: config.allowLan);
+    final idx = state.indexWhere((s) => s.id == config.id);
+    if (idx >= 0) {
+      final copy = List<NsfwSourceConfig>.from(state);
+      copy[idx] = config;
+      state = List.unmodifiable(copy);
+    } else {
+      state = List.unmodifiable([...state, config]);
+    }
+    await ref.read(nsfwOnlineStoreProvider).saveSources(state);
+    if (secret != null) {
+      await ref.read(nsfwOnlineSecretsProvider.notifier).saveSecret(secret);
+    }
+  }
+
+  Future<int> importFromJsonString(String rawJson) async {
+    final incoming = parseNsfwSourcesJson(rawJson);
+    await _ensureHydrated();
+    if (!ref.mounted) return 0;
+    final byId = <String, NsfwSourceConfig>{for (final s in state) s.id: s};
+    for (final s in incoming) {
+      byId[s.id] = s;
+    }
+    state = List.unmodifiable(byId.values);
+    await ref.read(nsfwOnlineStoreProvider).saveSources(state);
+    return incoming.length;
+  }
+
+  Future<void> toggleEnabled(String sourceId, bool enabled) async {
+    await _ensureHydrated();
+    if (!ref.mounted) return;
+    state = [
+      for (final s in state)
+        s.id == sourceId ? s.copyWith(enabled: enabled) : s,
+    ];
+    await ref.read(nsfwOnlineStoreProvider).saveSources(state);
+  }
+
+  Future<void> recordHealth(
+    String sourceId, {
+    required bool ok,
+    String? errorMessage,
+  }) async {
+    await _ensureHydrated();
+    if (!ref.mounted) return;
+    final now = DateTime.now().millisecondsSinceEpoch;
+    state = [
+      for (final s in state)
+        s.id == sourceId
+            ? s.copyWith(
+                lastStatus: ok ? 'ok' : 'error',
+                lastError: ok ? null : errorMessage,
+                clearLastError: ok,
+                lastCheckedAtMs: now,
+              )
+            : s,
+    ];
+    await ref.read(nsfwOnlineStoreProvider).saveSources(state);
+  }
+
+  Future<void> deleteSource(String sourceId) async {
+    await _ensureHydrated();
+    if (!ref.mounted) return;
+    state = state.where((s) => s.id != sourceId).toList(growable: false);
+    await ref.read(nsfwOnlineStoreProvider).saveSources(state);
+    await ref.read(nsfwOnlineSecretsProvider.notifier).removeSecret(sourceId);
+  }
+
+  /// Exports a single source strictly redacted (zero tokens/cookies/API keys).
+  String exportSingleRedactedJson(NsfwSourceConfig source) =>
+      const JsonEncoder.withIndent('  ').convert(
+        source.toJson(redactedForExport: true),
+      );
+
+  /// Exports all sources strictly redacted (zero tokens/cookies/API keys).
+  String exportAllRedactedJson() => const JsonEncoder.withIndent('  ').convert(
+    state.map((s) => s.toJson(redactedForExport: true)).toList(growable: false),
+  );
+}
+
+final nsfwOnlineSourcesProvider =
+    NotifierProvider<NsfwOnlineSourcesNotifier, List<NsfwSourceConfig>>(
+      NsfwOnlineSourcesNotifier.new,
+    );
+
+/// Manages isolated Online NSFW Favorites, Wanted list, and Watch History.
+class NsfwOnlineLibraryNotifier extends Notifier<List<NsfwWatchEntry>> {
+  Future<void>? _hydrateFuture;
+
+  @override
+  List<NsfwWatchEntry> build() {
+    _hydrateFuture = _hydrate();
+    return const [];
+  }
+
+  Future<void> _hydrate() async {
+    final loaded = await ref.read(nsfwOnlineStoreProvider).loadLibraryState();
     if (!ref.mounted) return;
     if (loaded.isNotEmpty && state.isEmpty) state = loaded;
   }
@@ -258,107 +375,126 @@ class NsfwOnlineHistoryNotifier extends Notifier<List<KazumiWatchRecord>> {
   }
 
   Future<void> upsertWatchProgress({
-    required String ruleName,
-    required String title,
-    required String detailUrl,
-    String? coverUrl,
-    required int roadIndex,
-    required int episodeIndex,
-    required String episodeName,
+    required NsfwVideoSummary summary,
+    required String streamLabel,
     int positionMs = 0,
+    int durationMs = 0,
   }) async {
     await _ensureHydrated();
     if (!ref.mounted) return;
     final now = DateTime.now().millisecondsSinceEpoch;
-    final key = '$ruleName::$detailUrl';
-    final existing = state.where((e) => e.key == key).firstOrNull;
-    final updated = KazumiWatchRecord(
-      ruleName: ruleName,
-      title: title,
-      detailUrl: detailUrl,
-      coverUrl: coverUrl ?? existing?.coverUrl,
+    final existing = state.where((e) => e.key == summary.key).firstOrNull;
+    final resolvedDurationMs = durationMs > 0
+        ? durationMs
+        : (summary.durationSec != null && summary.durationSec! > 0
+              ? summary.durationSec! * 1000
+              : (existing?.durationMs ?? 0));
+    final updated = NsfwWatchEntry(
+      sourceId: summary.sourceId,
+      itemId: summary.itemId,
+      title: summary.title,
+      code: summary.code ?? existing?.code,
+      coverUrl: summary.bestArtworkUrl ?? existing?.coverUrl,
+      detailUrl: summary.detailUrl ?? existing?.detailUrl,
+      actors: summary.actors.isNotEmpty
+          ? summary.actors
+          : (existing?.actors ?? const []),
+      tags: summary.tags.isNotEmpty
+          ? summary.tags
+          : (existing?.tags ?? const []),
       isFavorite: existing?.isFavorite ?? false,
-      watchStatus: existing?.watchStatus ?? KazumiWatchStatus.watching,
-      lastRoadIndex: roadIndex,
-      lastEpisodeIndex: episodeIndex,
-      lastEpisodeName: episodeName,
+      isWanted: existing?.isWanted ?? false,
+      lastStreamLabel: streamLabel,
       lastPositionMs: positionMs,
+      durationMs: resolvedDurationMs,
       updatedAtMs: now,
     );
-    state = [updated, ...state.where((e) => e.key != key)]
-        .take(100)
+    state = [updated, ...state.where((e) => e.key != summary.key)]
+        .take(200)
         .toList(growable: false);
-    await ref.read(nsfwOnlineStoreProvider).saveHistory(state);
+    await ref.read(nsfwOnlineStoreProvider).saveLibraryState(state);
   }
 
-  Future<void> toggleFavorite({
-    required String ruleName,
-    required String title,
-    required String detailUrl,
-    String? coverUrl,
-  }) async {
+  Future<void> toggleFavorite(NsfwVideoSummary summary) async {
     await _ensureHydrated();
     if (!ref.mounted) return;
     final now = DateTime.now().millisecondsSinceEpoch;
-    final key = '$ruleName::$detailUrl';
-    final existing = state.where((e) => e.key == key).firstOrNull;
+    final existing = state.where((e) => e.key == summary.key).firstOrNull;
     final updated = existing != null
         ? existing.copyWith(isFavorite: !existing.isFavorite, updatedAtMs: now)
-        : KazumiWatchRecord(
-            ruleName: ruleName,
-            title: title,
-            detailUrl: detailUrl,
-            coverUrl: coverUrl,
+        : NsfwWatchEntry(
+            sourceId: summary.sourceId,
+            itemId: summary.itemId,
+            title: summary.title,
+            code: summary.code,
+            coverUrl: summary.bestArtworkUrl,
+            detailUrl: summary.detailUrl,
+            actors: summary.actors,
+            tags: summary.tags,
             isFavorite: true,
+            durationMs: (summary.durationSec ?? 0) * 1000,
             updatedAtMs: now,
           );
-    state = [updated, ...state.where((e) => e.key != key)]
-        .take(100)
-        .toList(growable: false);
-    await ref.read(nsfwOnlineStoreProvider).saveHistory(state);
+    _commitEntry(updated);
+    await ref.read(nsfwOnlineStoreProvider).saveLibraryState(state);
   }
 
-  Future<void> setWatchStatus({
-    required String ruleName,
-    required String title,
-    required String detailUrl,
-    required KazumiWatchStatus status,
-    String? coverUrl,
-  }) async {
+  Future<void> toggleWanted(NsfwVideoSummary summary) async {
     await _ensureHydrated();
     if (!ref.mounted) return;
     final now = DateTime.now().millisecondsSinceEpoch;
-    final key = '$ruleName::$detailUrl';
-    final existing = state.where((e) => e.key == key).firstOrNull;
+    final existing = state.where((e) => e.key == summary.key).firstOrNull;
     final updated = existing != null
-        ? existing.copyWith(
-            isFavorite: true,
-            watchStatus: status,
-            updatedAtMs: now,
-          )
-        : KazumiWatchRecord(
-            ruleName: ruleName,
-            title: title,
-            detailUrl: detailUrl,
-            coverUrl: coverUrl,
-            isFavorite: true,
-            watchStatus: status,
+        ? existing.copyWith(isWanted: !existing.isWanted, updatedAtMs: now)
+        : NsfwWatchEntry(
+            sourceId: summary.sourceId,
+            itemId: summary.itemId,
+            title: summary.title,
+            code: summary.code,
+            coverUrl: summary.bestArtworkUrl,
+            detailUrl: summary.detailUrl,
+            actors: summary.actors,
+            tags: summary.tags,
+            isWanted: true,
+            durationMs: (summary.durationSec ?? 0) * 1000,
             updatedAtMs: now,
           );
-    state = [updated, ...state.where((e) => e.key != key)]
-        .take(100)
-        .toList(growable: false);
-    await ref.read(nsfwOnlineStoreProvider).saveHistory(state);
+    _commitEntry(updated);
+    await ref.read(nsfwOnlineStoreProvider).saveLibraryState(state);
   }
 
-  Future<void> removeRecord(String key) async {
+  /// Adds a manual release-code or title entry to the Wanted list.
+  Future<void> addWantedCode(String rawInput) async {
+    final cleaned = rawInput.trim();
+    if (cleaned.isEmpty) return;
+    await _ensureHydrated();
+    if (!ref.mounted) return;
+    final detected = NsfwReleaseCodeDetector.detect(cleaned);
+    final normalizedCode = detected ?? cleaned.toUpperCase();
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final entry = NsfwWatchEntry(
+      sourceId: 'wanted_manual',
+      itemId: normalizedCode.toLowerCase(),
+      title: cleaned,
+      code: detected ?? cleaned,
+      isWanted: true,
+      updatedAtMs: now,
+    );
+    state = [entry, ...state.where((e) => e.key != entry.key)]
+        .take(200)
+        .toList(growable: false);
+    await ref.read(nsfwOnlineStoreProvider).saveLibraryState(state);
+  }
+
+  Future<void> removeEntry(String key) async {
     await _ensureHydrated();
     if (!ref.mounted) return;
     state = state.where((e) => e.key != key).toList(growable: false);
-    await ref.read(nsfwOnlineStoreProvider).saveHistory(state);
+    await ref.read(nsfwOnlineStoreProvider).saveLibraryState(state);
   }
 
-  /// Clears watch history entries while keeping favorites intact unless [includeFavorites] is true.
+  /// Clears watch history entries while keeping Favorites & Wanted intact
+  /// unless [includeFavorites] is true.
   Future<void> clearHistory({bool includeFavorites = false}) async {
     await _ensureHydrated();
     if (!ref.mounted) return;
@@ -366,29 +502,40 @@ class NsfwOnlineHistoryNotifier extends Notifier<List<KazumiWatchRecord>> {
       state = const [];
     } else {
       state = state
-          .where((e) => e.isFavorite)
+          .where((e) => e.isFavorite || e.isWanted)
           .map(
             (e) => e.copyWith(
-              lastRoadIndex: 0,
-              lastEpisodeIndex: 0,
-              lastEpisodeName: '',
+              clearLastStreamLabel: true,
               lastPositionMs: 0,
             ),
           )
           .toList(growable: false);
     }
-    await ref.read(nsfwOnlineStoreProvider).saveHistory(state);
+    await ref.read(nsfwOnlineStoreProvider).saveLibraryState(state);
+  }
+
+  void _commitEntry(NsfwWatchEntry entry) {
+    final keep = entry.isFavorite || entry.isWanted || entry.hasWatchHistory;
+    if (!keep) {
+      state = state.where((e) => e.key != entry.key).toList(growable: false);
+    } else {
+      state = [entry, ...state.where((e) => e.key != entry.key)]
+          .take(200)
+          .toList(growable: false);
+    }
   }
 }
 
-final nsfwOnlineHistoryProvider =
-    NotifierProvider<NsfwOnlineHistoryNotifier, List<KazumiWatchRecord>>(
-      NsfwOnlineHistoryNotifier.new,
+final nsfwOnlineLibraryProvider =
+    NotifierProvider<NsfwOnlineLibraryNotifier, List<NsfwWatchEntry>>(
+      NsfwOnlineLibraryNotifier.new,
     );
 
+/// Compatibility alias used by `OfficialPluginsHubCard` to clear isolated history.
+final nsfwOnlineHistoryProvider = nsfwOnlineLibraryProvider;
+
 /// Manages isolated recent NSFW online search keywords persisted strictly under
-/// `<appSupportDir>/fira_nsfw_online/nsfw_search_history.json` (never shared
-/// with standard SearchPage or Anime history).
+/// `<appSupportDir>/fira_nsfw_online/nsfw_search_history.json`.
 class NsfwOnlineSearchHistoryNotifier extends Notifier<List<String>> {
   static const int maxKeywords = 12;
   Future<void>? _hydrateFuture;

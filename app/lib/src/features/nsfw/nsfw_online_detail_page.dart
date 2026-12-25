@@ -1,14 +1,16 @@
-// Isolated Kazumi-style Online NSFW Detail & Playback Page.
+// Peach-Mitao Entity-First Online NSFW Detail & Playback Page.
 //
 // Features:
-// - Road/line switcher + episode list (with reverse order toggle & last-watched highlight)
-// - Cross-source switcher when multiple NSFW rules match the same title
-// - Stream resolution via KazumiRuleEngine + KazumiWebViewSniffer (Android/Windows/desktop)
-//   + sibling-road auto-fallback + manual stream fallback dialog
-// - Playback via VideoPlayerPage with full route/queue switching
-// - Discreet thumbnail blur toggle respected on cover artwork
-// - Favorites & watch history strictly isolated in `nsfwOnlineHistoryProvider`
-// - Automatically closes if the NSFW session locks (background pause / quick lock / plugin disabled)
+// - Unified `SafeArea` + `FiraPageHeader(leading: BackButton)` (no raw `AppBar`)
+// - Hero cover respecting discreet blur + quick toggle
+// - Release code / date / duration / studio / series metadata (strict badge budget <= 5)
+// - Clickable Actors & Tags chips (popping back with `NsfwDetailEntityTap` to search immediately)
+// - Stream / Quality selector chips (`1080p`, `720p`, `HLS`, etc.) + optional Preview Trailer
+// - Favorite & Want toggles persisted strictly in isolated `nsfwOnlineLibraryProvider`
+// - Horizontal Sample Stills strip (blur-aware)
+// - `VideoPlayerPage` playback with `httpHeaders`, resume `positionMs`, and in-player
+//   `routes` / `onResolveRouteEpisode` quality/line switching
+// - Auto-pops immediately when `nsfwVaultUnlockedProvider` locks
 
 import 'dart:async';
 
@@ -18,34 +20,45 @@ import 'package:material_ui/material_ui.dart';
 import '../../bridge/fira_core_service.dart';
 import '../../bridge/fira_official_plugins_provider.dart';
 import '../../l10n/generated/app_localizations.dart';
-import '../../layout/window_size.dart';
+import '../../layout/adaptive_layout.dart';
 import '../../theme/theme.dart';
 import '../../widgets/fira_mascot.dart';
-import '../anime/kazumi_webview_sniffer.dart';
-import '../anime/online_anime_detail_widgets.dart';
 import '../player/player_cinema_drawers.dart';
-import '../player/player_features.dart';
 import '../player/video_player_page.dart';
+import 'nsfw_l10n.dart';
 import 'nsfw_online_store.dart';
+import 'nsfw_online_widgets.dart';
 import 'nsfw_vault_widgets.dart';
+
+/// Returned via `Navigator.pop` when the user taps a performer or tag chip
+/// inside `NsfwOnlineDetailPage` to trigger an immediate search in the hub.
+class NsfwDetailEntityTap {
+  const NsfwDetailEntityTap({required this.query});
+
+  final String query;
+}
 
 class NsfwOnlineDetailPage extends ConsumerStatefulWidget {
   const NsfwOnlineDetailPage({
     super.key,
-    required this.rule,
-    required this.item,
-    this.alternatives = const [],
-    this.initialRoadIndex = 0,
+    required this.source,
+    required this.summary,
     this.initialBlurThumbnails = true,
+    this.onLaunchPlayer,
   });
 
-  final KazumiRuleModel rule;
-  final KazumiSearchItem item;
-
-  /// Alternative matches from other enabled NSFW rules for quick source switching.
-  final List<(KazumiRuleModel, KazumiSearchItem)> alternatives;
-  final int initialRoadIndex;
+  final NsfwSourceConfig source;
+  final NsfwVideoSummary summary;
   final bool initialBlurThumbnails;
+
+  /// Optional test seam for intercepting `VideoPlayerPage` launches in widget tests.
+  final Future<void> Function(
+    FiraPlaybackTarget target,
+    Map<String, String>? httpHeaders,
+    List<PlayerRouteOption> routes,
+    int initialRouteIndex,
+  )?
+  onLaunchPlayer;
 
   @override
   ConsumerState<NsfwOnlineDetailPage> createState() =>
@@ -53,281 +66,143 @@ class NsfwOnlineDetailPage extends ConsumerStatefulWidget {
 }
 
 class _NsfwOnlineDetailPageState extends ConsumerState<NsfwOnlineDetailPage> {
-  late KazumiRuleModel _activeRule;
-  late KazumiSearchItem _activeItem;
   late bool _blurThumbnails;
   bool _loading = true;
-  bool _resolving = false;
-  bool _reverseEpisodeOrder = false;
-  String? _error;
-  String? _lastResolveDiagnostic;
-  List<KazumiRoad> _roads = const [];
-  int _selectedRoad = 0;
-  int? _selectedEpisodeIndex;
+  NsfwSourceFailure? _failure;
+  NsfwVideoDetail? _detail;
+  int _selectedStreamIdx = 0;
 
   @override
   void initState() {
     super.initState();
-    _activeRule = widget.rule;
-    _activeItem = widget.item;
-    _selectedRoad = widget.initialRoadIndex;
     _blurThumbnails = widget.initialBlurThumbnails;
-    unawaited(_loadRoads());
+    unawaited(_loadDetail());
   }
 
-  Future<void> _loadRoads() async {
+  Future<void> _loadDetail() async {
     setState(() {
       _loading = true;
-      _error = null;
+      _failure = null;
     });
     try {
-      final roads = await ref
-          .read(nsfwOnlineEngineProvider)
-          .fetchRoads(_activeRule, _activeItem.detailUrl);
+      final secret = ref.read(nsfwOnlineSecretsProvider)[widget.source.id];
+      final detail = await ref
+          .read(nsfwSourceEngineProvider)
+          .fetchDetail(
+            widget.source,
+            itemId: widget.summary.itemId,
+            summary: widget.summary,
+            secret: secret,
+          );
       if (!mounted) return;
       setState(() {
-        _roads = roads;
-        _selectedRoad = roads.isEmpty
-            ? 0
-            : _selectedRoad.clamp(0, roads.length - 1);
+        _detail = detail;
+        _selectedStreamIdx = 0;
+        _loading = false;
       });
+    } on NsfwSourceFailure catch (f) {
+      if (mounted) {
+        setState(() {
+          _failure = f;
+          _loading = false;
+        });
+      }
     } catch (e) {
       if (mounted) {
-        final zh = Localizations.localeOf(context).languageCode.startsWith('zh');
-        final label = formatKazumiFailureLabel(
-          classifyKazumiFailure(e),
-          isZh: zh,
-        );
-        setState(() => _error = '$label\n$e');
+        setState(() {
+          _failure = NsfwHttpClient.classifyException(e);
+          _loading = false;
+        });
       }
-    } finally {
-      if (mounted) setState(() => _loading = false);
     }
   }
 
-  Future<(FiraPlaybackTarget, Map<String, String>?)?> _resolveEpisodeAt(
-    KazumiRoad road,
-    int epIndex, {
-    int? roadIndexOverride,
+  FiraPlaybackTarget _buildTarget(
+    NsfwVideoDetail detail,
+    NsfwStreamOption stream, {
+    required int resumeMs,
+  }) => FiraPlaybackTarget(
+    itemId: 0,
+    itemUid: 'nsfw_online:${widget.source.id}:${detail.summary.itemId}',
+    title: detail.summary.title,
+    subtitle: '${widget.source.name} · ${stream.displayLabel}',
+    uri: stream.url,
+    viaProxy: false,
+    container: stream.format,
+    sizeBytes: 0,
+    resumePositionMs: stream.isPreview ? 0 : resumeMs,
+    durationMs: (detail.mergedDurationSec ?? 0) * 1000,
+  );
+
+  Future<void> _playStream(
+    NsfwVideoDetail detail,
+    int index, {
+    bool isPreview = false,
   }) async {
-    if (epIndex < 0 || epIndex >= road.episodes.length) return null;
-    final ep = road.episodes[epIndex];
-    final resolvedRoadIdx = roadIndexOverride ?? _selectedRoad;
-    String? streamUrl;
-    var headers = _activeRule.buildRequestHeaders();
+    final list = isPreview ? detail.previewStreams : detail.streams;
+    if (list.isEmpty) return;
+    final safeIdx = index.clamp(0, list.length - 1);
+    final chosen = list[safeIdx];
 
-    Object? lastError;
-    if (!_activeRule.useWebview) {
-      try {
-        final resolved = await ref
-            .read(nsfwOnlineEngineProvider)
-            .resolveEpisodeStream(_activeRule, ep.url);
-        if (resolved.isPlayable) {
-          streamUrl = resolved.streamUrl;
-          headers = resolved.httpHeaders;
-        }
-      } catch (e) {
-        lastError = e;
-      }
-    }
-
-    if (streamUrl == null || streamUrl.isEmpty) {
-      final sniffed = await ref
-          .read(kazumiWebViewSnifferProvider)
-          .sniff(rule: _activeRule, pageUrl: ep.url);
-      if (sniffed.isPlayable) {
-        streamUrl = sniffed.streamUrl;
-        headers = sniffed.httpHeaders;
-      } else if (sniffed.error != null) {
-        lastError ??= sniffed.error;
-      }
-    }
-
-    if (streamUrl == null || streamUrl.isEmpty) {
-      for (var altRoadIdx = 0; altRoadIdx < _roads.length; altRoadIdx++) {
-        if (altRoadIdx == resolvedRoadIdx) continue;
-        final altRoad = _roads[altRoadIdx];
-        if (epIndex >= altRoad.episodes.length) continue;
-        final altEp = altRoad.episodes[epIndex];
-        final altUri = Uri.tryParse(altEp.url);
-        if (altUri != null && isDirectPlayableMediaUri(altUri)) {
-          streamUrl = altEp.url;
-          headers = _activeRule.buildRequestHeaders();
-          break;
-        }
-        try {
-          final altResolved = await ref
-              .read(nsfwOnlineEngineProvider)
-              .resolveEpisodeStream(_activeRule, altEp.url);
-          if (altResolved.isPlayable) {
-            streamUrl = altResolved.streamUrl;
-            headers = altResolved.httpHeaders;
-            break;
-          }
-        } catch (_) {}
-      }
-    }
-
-    if (streamUrl == null || streamUrl.isEmpty) {
-      if (mounted) {
-        final zh = Localizations.localeOf(context).languageCode.startsWith('zh');
-        _lastResolveDiagnostic = formatKazumiFailureLabel(
-          classifyKazumiFailure(lastError, needsWebView: true),
-          isZh: zh,
-        );
-      }
-      return null;
-    }
-    _lastResolveDiagnostic = null;
-
-    final existingRec = ref
-        .read(nsfwOnlineHistoryProvider)
-        .where((r) => r.key == '${_activeRule.name}::${_activeItem.detailUrl}')
+    final existing = ref
+        .read(nsfwOnlineLibraryProvider)
+        .where((e) => e.key == detail.summary.key)
         .firstOrNull;
-    final resumeMs = (existingRec != null &&
-            existingRec.lastRoadIndex == resolvedRoadIdx &&
-            existingRec.lastEpisodeIndex == epIndex &&
-            existingRec.lastPositionMs > 0)
-        ? existingRec.lastPositionMs
-        : 0;
+    final resumeMs = isPreview ? 0 : (existing?.lastPositionMs ?? 0);
 
-    await ref
-        .read(nsfwOnlineHistoryProvider.notifier)
-        .upsertWatchProgress(
-          ruleName: _activeRule.name,
-          title: _activeItem.title,
-          detailUrl: _activeItem.detailUrl,
-          coverUrl: _activeItem.coverUrl,
-          roadIndex: resolvedRoadIdx,
-          episodeIndex: epIndex,
-          episodeName: ep.name,
-          positionMs: resumeMs,
-        );
+    if (!isPreview) {
+      await ref
+          .read(nsfwOnlineLibraryProvider.notifier)
+          .upsertWatchProgress(
+            summary: detail.summary,
+            streamLabel: chosen.displayLabel,
+            positionMs: resumeMs,
+            durationMs: (detail.mergedDurationSec ?? 0) * 1000,
+          );
+    }
 
-    final target = FiraPlaybackTarget(
-      itemId: 0,
-      itemUid: 'nsfw_online:${_activeRule.name}:${ep.url.hashCode}',
-      title: _activeItem.title,
-      subtitle: '${_activeRule.name} · ${ep.name}',
-      uri: streamUrl,
-      viaProxy: false,
-      container: streamUrl.toLowerCase().contains('.m3u8') ? 'hls' : 'mp4',
-      sizeBytes: 0,
-      resumePositionMs: resumeMs,
-      durationMs: 0,
-    );
-    return (target, headers);
-  }
+    final target = _buildTarget(detail, chosen, resumeMs: resumeMs);
+    final routes = [
+      for (final s in detail.streams)
+        PlayerRouteOption(
+          name: s.displayLabel,
+          episodes: [PlayerRouteEpisode(name: detail.summary.title, url: s.url)],
+        ),
+    ];
 
-  Future<void> _showManualFallback(
-    KazumiRoad road,
-    int epIndex,
-    String pageUrl,
-  ) async {
-    final l10n = AppLocalizations.of(context);
-    final ep = road.episodes[epIndex];
-    final pasted = await showKazumiManualStreamFallbackDialog(
-      context,
-      pageUrl: pageUrl,
-      diagnosticReason: _lastResolveDiagnostic,
-    );
-    if (pasted == null || pasted.isEmpty || !mounted) return;
-    if (!isValidKazumiHttpUrl(pasted)) {
-      ScaffoldMessenger.maybeOf(
-        context,
-      )?.showSnackBar(SnackBar(content: Text(l10n.animeStreamFailed)));
+    if (widget.onLaunchPlayer != null) {
+      await widget.onLaunchPlayer!(
+        target,
+        chosen.headers.isEmpty ? null : chosen.headers,
+        routes,
+        isPreview ? 0 : safeIdx,
+      );
       return;
     }
-    final target = FiraPlaybackTarget(
-      itemId: 0,
-      itemUid: 'nsfw_online:${_activeRule.name}:${ep.url.hashCode}',
-      title: _activeItem.title,
-      subtitle: '${_activeRule.name} · ${ep.name}',
-      uri: pasted,
-      viaProxy: false,
-      container: pasted.toLowerCase().contains('.m3u8') ? 'hls' : 'mp4',
-      sizeBytes: 0,
-      resumePositionMs: 0,
-      durationMs: 0,
-    );
+
+    if (!mounted) return;
     await Navigator.of(context).push(
       MaterialPageRoute<void>(
         builder: (_) => VideoPlayerPage(
           target: target,
-          httpHeaders: _activeRule.buildRequestHeaders(),
+          httpHeaders: chosen.headers.isEmpty ? null : chosen.headers,
+          routes: isPreview ? const [] : routes,
+          initialRouteIndex: isPreview ? 0 : safeIdx,
+          onResolveRouteEpisode: isPreview
+              ? null
+              : (routeIdx, _) async {
+                  if (routeIdx < 0 || routeIdx >= detail.streams.length) {
+                    return null;
+                  }
+                  final alt = detail.streams[routeIdx];
+                  return (
+                    _buildTarget(detail, alt, resumeMs: 0),
+                    alt.headers.isEmpty ? null : alt.headers,
+                  );
+                },
         ),
       ),
     );
-  }
-
-  Future<void> _playEpisode(KazumiRoad road, int epIndex) async {
-    if (_resolving) return;
-    if (epIndex < 0 || epIndex >= road.episodes.length) return;
-    final messenger = ScaffoldMessenger.maybeOf(context);
-    setState(() {
-      _resolving = true;
-      _selectedEpisodeIndex = epIndex;
-    });
-    try {
-      final resolved = await _resolveEpisodeAt(road, epIndex);
-      if (!mounted) return;
-      if (resolved == null) {
-        setState(() => _resolving = false);
-        await _showManualFallback(road, epIndex, road.episodes[epIndex].url);
-        return;
-      }
-      final queueItems = [
-        for (var i = 0; i < road.episodes.length; i++)
-          FiraMediaItem(
-            id: i + 1,
-            uid:
-                'nsfw_online:${_activeRule.name}:${road.episodes[i].url.hashCode}',
-            kind: 'episode',
-            episodeNo: i + 1,
-            title: road.episodes[i].name,
-            durationMs: 0,
-            positionMs: 0,
-            isWatched: false,
-            isFavorite: false,
-            childCount: 0,
-          ),
-      ];
-      final routeOptions = [
-        for (final r in _roads)
-          PlayerRouteOption(
-            name: r.name,
-            episodes: [
-              for (final ep in r.episodes)
-                PlayerRouteEpisode(name: ep.name, url: ep.url),
-            ],
-          ),
-      ];
-      await Navigator.of(context).push(
-        MaterialPageRoute<void>(
-          builder: (_) => VideoPlayerPage(
-            target: resolved.$1,
-            httpHeaders: resolved.$2,
-            queue: FiraPlaybackQueue(items: queueItems, currentIndex: epIndex),
-            onResolveQueueEpisode: (nextIdx) =>
-                _resolveEpisodeAt(road, nextIdx),
-            routes: routeOptions,
-            initialRouteIndex: _selectedRoad,
-            onResolveRouteEpisode: (routeIdx, epIdx) =>
-                (routeIdx < 0 || routeIdx >= _roads.length)
-                ? Future.value(null)
-                : _resolveEpisodeAt(
-                    _roads[routeIdx],
-                    epIdx,
-                    roadIndexOverride: routeIdx,
-                  ),
-          ),
-        ),
-      );
-    } catch (e) {
-      if (mounted) messenger?.showSnackBar(SnackBar(content: Text('$e')));
-    } finally {
-      if (mounted) setState(() => _resolving = false);
-    }
   }
 
   @override
@@ -339,377 +214,507 @@ class _NsfwOnlineDetailPageState extends ConsumerState<NsfwOnlineDetailPage> {
     });
 
     final l10n = AppLocalizations.of(context);
-    final colors = context.firaColors;
-    final textTheme = Theme.of(context).textTheme;
-    final history = ref.watch(nsfwOnlineHistoryProvider);
-    final record = history
-        .where((r) => r.key == '${_activeRule.name}::${_activeItem.detailUrl}')
+    final nl = NsfwL10n.of(context);
+    final adaptive = FiraAdaptiveInfo.of(context);
+    final gutter = adaptive.horizontalGutter;
+    final detail = _detail;
+    final summary = detail?.summary ?? widget.summary;
+    final entry = ref
+        .watch(nsfwOnlineLibraryProvider)
+        .where((e) => e.key == summary.key)
         .firstOrNull;
-    final isFavorite = record?.isFavorite ?? false;
-    final gutter = context.widthClass >= WindowWidthClass.expanded
-        ? FiraSpacing.pageGutterDesktop
-        : FiraSpacing.pageGutter;
-    final activeRoad = _roads.isNotEmpty
-        ? _roads[_selectedRoad.clamp(0, _roads.length - 1)]
-        : null;
+    final isFavorite = entry?.isFavorite ?? false;
+    final isWanted = entry?.isWanted ?? false;
 
     return Scaffold(
       key: const Key('nsfw_online_detail_page'),
-      appBar: AppBar(
-        title: Text(
-          _activeItem.title,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-        ),
-        actions: [
-          IconButton(
-            key: const Key('nsfw_detail_blur_btn'),
-            tooltip: _blurThumbnails
-                ? l10n.nsfwVaultBlurTooltipOn
-                : l10n.nsfwVaultBlurTooltipOff,
-            onPressed: () => setState(() => _blurThumbnails = !_blurThumbnails),
-            icon: Icon(
-              _blurThumbnails
-                  ? Icons.blur_on_rounded
-                  : Icons.blur_off_rounded,
-            ),
-          ),
-          IconButton(
-            key: const Key('nsfw_detail_favorite_btn'),
-            tooltip: l10n.nsfwOnlineTabFavorites,
-            onPressed: () => ref
-                .read(nsfwOnlineHistoryProvider.notifier)
-                .toggleFavorite(
-                  ruleName: _activeRule.name,
-                  title: _activeItem.title,
-                  detailUrl: _activeItem.detailUrl,
-                  coverUrl: _activeItem.coverUrl,
-                ),
-            icon: Icon(
-              isFavorite
-                  ? Icons.bookmark_rounded
-                  : Icons.bookmark_border_rounded,
-              color: isFavorite ? colors.accent : null,
-            ),
-          ),
-          IconButton(
-            tooltip: l10n.castRefresh,
-            onPressed: _loading ? null : _loadRoads,
-            icon: const Icon(Icons.refresh_rounded),
-          ),
-        ],
-      ),
-      body: CustomScrollView(
-        slivers: [
-          SliverToBoxAdapter(
-            child: Padding(
+      body: SafeArea(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            // Unified FiraPageHeader (zero raw AppBar) with strict action budget
+            FiraPageHeader(
+              title: summary.code ?? summary.title,
+              subtitle: widget.source.name,
+              leading: IconButton(
+                key: const Key('nsfw_detail_back_btn'),
+                tooltip: l10n.nsfwVaultBackTooltip,
+                onPressed: () => Navigator.of(context).maybePop(),
+                icon: const Icon(Icons.arrow_back_rounded),
+              ),
               padding: EdgeInsets.fromLTRB(
                 gutter,
                 FiraSpacing.md,
                 gutter,
-                FiraSpacing.lg,
+                FiraSpacing.sm,
               ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      NsfwDiscreetPosterThumb(
-                        url: _activeItem.coverUrl,
-                        width: 108,
-                        height: 156,
-                        blurThumbnail: _blurThumbnails,
-                        blurLayerKey: const Key('nsfw_detail_cover_blur_layer'),
-                        fallbackLabel: _activeItem.title,
-                      ),
-                      const SizedBox(width: FiraSpacing.md),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              _activeItem.title,
-                              style: textTheme.titleLarge?.copyWith(
-                                fontWeight: FontWeight.w700,
-                              ),
-                            ),
-                            const SizedBox(height: FiraSpacing.xs),
-                            Wrap(
-                              spacing: FiraSpacing.xs,
-                              runSpacing: FiraSpacing.xs,
-                              children: [
-                                FiraMetaTag(label: _activeRule.name),
-                                if (_activeRule.useWebview)
-                                  const FiraMetaTag(label: 'WebView'),
-                                if (record != null &&
-                                    record.lastEpisodeName.isNotEmpty)
-                                  FiraMetaTag(
-                                    label: record.lastEpisodeName,
-                                    tone: FiraMetaTagTone.success,
-                                  ),
-                              ],
-                            ),
-                            if (widget.alternatives.length > 1) ...[
-                              const SizedBox(height: FiraSpacing.sm),
-                              Text(
-                                l10n.nsfwOnlineSwitchSource,
-                                style: textTheme.labelSmall?.copyWith(
-                                  color: colors.onSurfaceVariant,
-                                ),
-                              ),
-                              const SizedBox(height: FiraSpacing.xxs),
-                              Wrap(
-                                spacing: FiraSpacing.xs,
-                                runSpacing: FiraSpacing.xs,
-                                children: [
-                                  for (final alt in widget.alternatives)
-                                    ChoiceChip(
-                                      label: Text(alt.$1.name),
-                                      selected:
-                                          alt.$1.name == _activeRule.name &&
-                                          alt.$2.detailUrl ==
-                                              _activeItem.detailUrl,
-                                      onSelected: (_) {
-                                        if (alt.$1.name == _activeRule.name &&
-                                            alt.$2.detailUrl ==
-                                                _activeItem.detailUrl) {
-                                          return;
-                                        }
-                                        setState(() {
-                                          _activeRule = alt.$1;
-                                          _activeItem = alt.$2;
-                                          _selectedRoad = 0;
-                                        });
-                                        unawaited(_loadRoads());
-                                      },
-                                    ),
-                                ],
-                              ),
-                            ],
-                          ],
-                        ),
-                      ),
-                    ],
+              actions: [
+                IconButton(
+                  key: const Key('nsfw_detail_blur_btn'),
+                  tooltip: _blurThumbnails
+                      ? l10n.nsfwVaultBlurTooltipOn
+                      : l10n.nsfwVaultBlurTooltipOff,
+                  onPressed: () =>
+                      setState(() => _blurThumbnails = !_blurThumbnails),
+                  icon: Icon(
+                    _blurThumbnails
+                        ? Icons.blur_on_rounded
+                        : Icons.blur_off_rounded,
                   ),
-                  if (_resolving) ...[
-                    const SizedBox(height: FiraSpacing.md),
-                    Row(
-                      children: [
-                        const SizedBox(
-                          width: 16,
-                          height: 16,
-                          child: CircularProgressIndicator(strokeWidth: 2),
-                        ),
-                        const SizedBox(width: FiraSpacing.sm),
-                        Text(
-                          l10n.nsfwOnlineResolvingStream,
-                          style: textTheme.bodySmall?.copyWith(
-                            color: colors.onSurfaceVariant,
-                          ),
-                        ),
-                      ],
+                ),
+                IconButton(
+                  key: const Key('nsfw_detail_refresh_btn'),
+                  tooltip: l10n.castRefresh,
+                  onPressed: _loading ? null : _loadDetail,
+                  icon: const Icon(Icons.refresh_rounded),
+                ),
+              ],
+            ),
+            Expanded(
+              child: CustomScrollView(
+                slivers: [
+                  SliverPadding(
+                    padding: EdgeInsets.fromLTRB(
+                      gutter,
+                      FiraSpacing.sm,
+                      gutter,
+                      FiraSpacing.xxxl,
                     ),
-                  ],
-                  const SizedBox(height: FiraSpacing.lg),
-                  if (_loading)
-                    const Center(
-                      child: Padding(
-                        padding: EdgeInsets.all(FiraSpacing.xl),
-                        child: CircularProgressIndicator(),
-                      ),
-                    )
-                  else if (_error != null)
-                    FiraEmptyState(
-                      pose: FiraMascotPose.shocked,
-                      title: l10n.nsfwVaultLoadFailed,
-                      body: _error,
-                      primaryAction: OutlinedButton(
-                        onPressed: _loadRoads,
-                        child: Text(l10n.nsfwVaultRetry),
-                      ),
-                    )
-                  else if (_roads.isEmpty)
-                    FiraEmptyState(
-                      pose: FiraMascotPose.thinking,
-                      title: l10n.nsfwOnlineEpisodeList,
-                      body: l10n.nsfwOnlineNoRoads,
-                      primaryAction: OutlinedButton(
-                        onPressed: _loadRoads,
-                        child: Text(l10n.nsfwVaultRetry),
-                      ),
-                    )
-                  else ...[
-                    // Road / Line switcher
-                    if (_roads.length > 1) ...[
-                      SingleChildScrollView(
-                        scrollDirection: Axis.horizontal,
-                        child: Row(
-                          children: [
-                            for (var i = 0; i < _roads.length; i++) ...[
-                              if (i > 0) const SizedBox(width: FiraSpacing.xs),
-                              ChoiceChip(
-                                key: Key('nsfw_road_chip_$i'),
-                                label: Text(
-                                  '${_roads[i].name} (${_roads[i].episodes.length})',
+                    sliver: SliverToBoxAdapter(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          _buildHeroHeader(
+                            context,
+                            adaptive,
+                            summary,
+                            detail,
+                            entry,
+                            isFavorite: isFavorite,
+                            isWanted: isWanted,
+                          ),
+                          const SizedBox(height: FiraSpacing.lg),
+                          if (_loading)
+                            const Center(
+                              child: Padding(
+                                padding: EdgeInsets.all(FiraSpacing.xl),
+                                child: CircularProgressIndicator(),
+                              ),
+                            )
+                          else if (_failure != null)
+                            NsfwFailureBanner(
+                              failure: _failure!,
+                              sourceName: widget.source.name,
+                              onRetry: _loadDetail,
+                            )
+                          else if (detail != null) ...[
+                            _buildStreamsSection(context, detail),
+                            if (detail.mergedActors.isNotEmpty) ...[
+                              const SizedBox(height: FiraSpacing.lg),
+                              _buildEntityChipsSection(
+                                context,
+                                title: nl.performersSection,
+                                keyPrefix: 'nsfw_detail_actor_',
+                                icon: Icons.person_outline_rounded,
+                                values: detail.mergedActors,
+                              ),
+                            ],
+                            if (detail.mergedTags.isNotEmpty) ...[
+                              const SizedBox(height: FiraSpacing.lg),
+                              _buildEntityChipsSection(
+                                context,
+                                title: nl.tagsSection,
+                                keyPrefix: 'nsfw_detail_tag_',
+                                icon: Icons.tag_rounded,
+                                values: detail.mergedTags,
+                              ),
+                            ],
+                            if (detail.sampleImages.isNotEmpty) ...[
+                              const SizedBox(height: FiraSpacing.lg),
+                              _buildSampleStillsStrip(context, detail),
+                            ],
+                            if (detail.description != null &&
+                                detail.description!.trim().isNotEmpty) ...[
+                              const SizedBox(height: FiraSpacing.lg),
+                              FiraSectionHeader(title: nl.synopsisHeader),
+                              const SizedBox(height: FiraSpacing.xs),
+                              FiraSurfaceCard(
+                                padding: const EdgeInsets.all(FiraSpacing.md),
+                                child: Text(
+                                  detail.description!.trim(),
+                                  style: Theme.of(context).textTheme.bodyMedium
+                                      ?.copyWith(
+                                        color:
+                                            context.firaColors.onSurfaceVariant,
+                                        height: 1.5,
+                                      ),
                                 ),
-                                selected: _selectedRoad == i,
-                                onSelected: (_) => setState(() {
-                                  _selectedRoad = i;
-                                  _selectedEpisodeIndex = null;
-                                }),
                               ),
                             ],
                           ],
-                        ),
-                      ),
-                      const SizedBox(height: FiraSpacing.md),
-                    ],
-                    if (activeRoad != null) ...[
-                      if (activeRoad.episodes.isNotEmpty) ...[
-                        _buildEpisodeNavBar(context, activeRoad, record),
-                        const SizedBox(height: FiraSpacing.md),
-                      ],
-                      Row(
-                        children: [
-                          Expanded(
-                            child: FiraSectionHeader(
-                              title: l10n.nsfwOnlineEpisodeList,
-                              count: activeRoad.episodes.length,
-                            ),
-                          ),
-                          TextButton.icon(
-                            onPressed: () => setState(
-                              () =>
-                                  _reverseEpisodeOrder = !_reverseEpisodeOrder,
-                            ),
-                            icon: Icon(
-                              _reverseEpisodeOrder
-                                  ? Icons.arrow_upward_rounded
-                                  : Icons.arrow_downward_rounded,
-                              size: 16,
-                            ),
-                            label: Text(l10n.nsfwOnlineReverseOrder),
-                          ),
                         ],
                       ),
-                      const SizedBox(height: FiraSpacing.sm),
-                      _buildEpisodeGrid(activeRoad, record),
-                    ],
-                  ],
+                    ),
+                  ),
                 ],
               ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }
 
-  Widget _buildEpisodeNavBar(
+  Widget _buildHeroHeader(
     BuildContext context,
-    KazumiRoad road,
-    KazumiWatchRecord? record,
-  ) {
-    final zh = Localizations.localeOf(context).languageCode.startsWith('zh');
-    final recordedIdx =
-        (record != null &&
-            record.lastRoadIndex == _selectedRoad &&
-            record.lastEpisodeName.isNotEmpty)
-        ? record.lastEpisodeIndex
-        : null;
-    final currentIdx = (_selectedEpisodeIndex ?? recordedIdx ?? 0).clamp(
-      0,
-      road.episodes.length - 1,
-    );
-    final hasPrev = currentIdx > 0;
-    final hasNext = currentIdx < road.episodes.length - 1;
-    final currentEp = road.episodes[currentIdx];
+    FiraAdaptiveInfo adaptive,
+    NsfwVideoSummary summary,
+    NsfwVideoDetail? detail,
+    NsfwWatchEntry? entry, {
+    required bool isFavorite,
+    required bool isWanted,
+  }) {
+    final nl = NsfwL10n.of(context);
+    final colors = context.firaColors;
+    final textTheme = Theme.of(context).textTheme;
 
-    return FiraSurfaceCard(
-      key: const Key('nsfw_detail_episode_nav_bar'),
-      padding: const EdgeInsets.symmetric(
-        horizontal: FiraSpacing.sm + 2,
-        vertical: FiraSpacing.sm,
-      ),
-      child: Wrap(
-        spacing: FiraSpacing.xs,
-        runSpacing: FiraSpacing.xs,
-        crossAxisAlignment: WrapCrossAlignment.center,
-        children: [
-          OutlinedButton.icon(
-            key: const Key('nsfw_detail_prev_ep_btn'),
-            onPressed: (_resolving || !hasPrev)
-                ? null
-                : () => unawaited(_playEpisode(road, currentIdx - 1)),
-            icon: const Icon(Icons.skip_previous_rounded, size: 17),
-            label: Text(zh ? '上一集' : 'Prev Ep'),
-          ),
-          FilledButton.icon(
-            key: const Key('nsfw_detail_play_current_btn'),
-            onPressed: _resolving
-                ? null
-                : () => unawaited(_playEpisode(road, currentIdx)),
-            icon: const Icon(Icons.play_arrow_rounded, size: 18),
-            label: Text(
-              '${recordedIdx != null ? (zh ? '继续: ' : 'Resume: ') : (zh ? '播放: ' : 'Play: ')}${currentEp.name}',
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
+    // Max 4 calm neutral badges (obeying Section 3.3 <= 5 tech/meta badges)
+    final badges = <String>[
+      if (summary.code != null && summary.code!.isNotEmpty) summary.code!,
+      if (summary.qualityBadge != null && summary.qualityBadge!.isNotEmpty)
+        summary.qualityBadge!,
+      if (summary.formattedDuration != null) summary.formattedDuration!,
+      if (detail?.mergedStudio != null && detail!.mergedStudio!.isNotEmpty)
+        detail.mergedStudio!,
+    ].take(4).toList(growable: false);
+
+    final subtitleLine = <String>[
+      if (detail?.mergedReleaseDate != null &&
+          detail!.mergedReleaseDate!.isNotEmpty)
+        detail.mergedReleaseDate!,
+      if (detail?.mergedSeries != null && detail!.mergedSeries!.isNotEmpty)
+        detail.mergedSeries!,
+    ].join(' · ');
+
+    final streams = detail?.streams ?? const <NsfwStreamOption>[];
+    final hasResume = (entry?.lastPositionMs ?? 0) > 0;
+    final selectedStream = streams.isNotEmpty
+        ? streams[_selectedStreamIdx.clamp(0, streams.length - 1)]
+        : null;
+
+    final cover = NsfwDiscreetPosterThumb(
+      url: summary.bestArtworkUrl,
+      width: adaptive.isCompact ? 116 : 220,
+      height: adaptive.isCompact ? 160 : 142,
+      blurThumbnail: _blurThumbnails,
+      blurLayerKey: const Key('nsfw_detail_cover_blur_layer'),
+      fallbackLabel: summary.code ?? summary.title,
+    );
+
+    final infoColumn = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          summary.title,
+          style: textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w700),
+        ),
+        if (subtitleLine.isNotEmpty) ...[
+          const SizedBox(height: FiraSpacing.xs),
+          Text(
+            subtitleLine,
+            style: textTheme.bodySmall?.copyWith(
+              color: colors.onSurfaceVariant,
             ),
           ),
-          OutlinedButton.icon(
-            key: const Key('nsfw_detail_next_ep_btn'),
-            onPressed: (_resolving || !hasNext)
-                ? null
-                : () => unawaited(_playEpisode(road, currentIdx + 1)),
-            icon: const Icon(Icons.skip_next_rounded, size: 17),
-            label: Text(zh ? '下一集' : 'Next Ep'),
+        ],
+        if (badges.isNotEmpty) ...[
+          const SizedBox(height: FiraSpacing.sm),
+          Wrap(
+            spacing: FiraSpacing.xs,
+            runSpacing: FiraSpacing.xs,
+            children: [
+              for (final b in badges)
+                FiraMetaTag(label: b, tone: FiraMetaTagTone.neutral),
+            ],
           ),
         ],
-      ),
+        const SizedBox(height: FiraSpacing.md),
+        // Aligned action row: 1 Primary CTA + 2 Secondary + optional Trailer
+        Wrap(
+          spacing: FiraSpacing.sm,
+          runSpacing: FiraSpacing.sm,
+          children: [
+            FilledButton.icon(
+              key: const Key('nsfw_detail_play_btn'),
+              onPressed: (detail == null || streams.isEmpty)
+                  ? null
+                  : () => unawaited(_playStream(detail, _selectedStreamIdx)),
+              icon: const Icon(Icons.play_arrow_rounded, size: 18),
+              label: Text(
+                selectedStream != null
+                    ? '${hasResume ? nl.resume : nl.play} · ${selectedStream.label}'
+                    : (hasResume ? nl.resume : nl.play),
+              ),
+            ),
+            if (detail != null && detail.previewStreams.isNotEmpty)
+              OutlinedButton.icon(
+                key: const Key('nsfw_detail_preview_btn'),
+                onPressed: () =>
+                    unawaited(_playStream(detail, 0, isPreview: true)),
+                icon: const Icon(Icons.movie_filter_outlined, size: 17),
+                label: Text(nl.previewTrailer),
+              ),
+            OutlinedButton.icon(
+              key: const Key('nsfw_detail_favorite_btn'),
+              onPressed: () => ref
+                  .read(nsfwOnlineLibraryProvider.notifier)
+                  .toggleFavorite(summary),
+              icon: Icon(
+                isFavorite
+                    ? Icons.favorite_rounded
+                    : Icons.favorite_border_rounded,
+                size: 17,
+                color: isFavorite ? colors.danger : null,
+              ),
+              label: Text(nl.favorite),
+            ),
+            OutlinedButton.icon(
+              key: const Key('nsfw_detail_want_btn'),
+              onPressed: () => ref
+                  .read(nsfwOnlineLibraryProvider.notifier)
+                  .toggleWanted(summary),
+              icon: Icon(
+                isWanted
+                    ? Icons.bookmark_rounded
+                    : Icons.bookmark_add_outlined,
+                size: 17,
+                color: isWanted ? colors.accent : null,
+              ),
+              label: Text(nl.want),
+            ),
+          ],
+        ),
+      ],
+    );
+
+    if (adaptive.isCompact) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              cover,
+              const SizedBox(width: FiraSpacing.md),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      summary.title,
+                      maxLines: 3,
+                      overflow: TextOverflow.ellipsis,
+                      style: textTheme.titleMedium?.copyWith(
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    if (subtitleLine.isNotEmpty) ...[
+                      const SizedBox(height: FiraSpacing.xs),
+                      Text(
+                        subtitleLine,
+                        style: textTheme.bodySmall?.copyWith(
+                          color: colors.onSurfaceVariant,
+                        ),
+                      ),
+                    ],
+                    if (badges.isNotEmpty) ...[
+                      const SizedBox(height: FiraSpacing.sm),
+                      Wrap(
+                        spacing: FiraSpacing.xs,
+                        runSpacing: FiraSpacing.xs,
+                        children: [
+                          for (final b in badges)
+                            FiraMetaTag(
+                              label: b,
+                              tone: FiraMetaTagTone.neutral,
+                            ),
+                        ],
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: FiraSpacing.md),
+          Wrap(
+            spacing: FiraSpacing.sm,
+            runSpacing: FiraSpacing.sm,
+            children: [
+              FilledButton.icon(
+                key: const Key('nsfw_detail_play_btn'),
+                onPressed: (detail == null || streams.isEmpty)
+                    ? null
+                    : () => unawaited(_playStream(detail, _selectedStreamIdx)),
+                icon: const Icon(Icons.play_arrow_rounded, size: 18),
+                label: Text(hasResume ? nl.resume : nl.play),
+              ),
+              if (detail != null && detail.previewStreams.isNotEmpty)
+                OutlinedButton.icon(
+                  key: const Key('nsfw_detail_preview_btn'),
+                  onPressed: () =>
+                      unawaited(_playStream(detail, 0, isPreview: true)),
+                  icon: const Icon(Icons.movie_filter_outlined, size: 17),
+                  label: Text(nl.previewTrailer),
+                ),
+              OutlinedButton.icon(
+                key: const Key('nsfw_detail_favorite_btn'),
+                onPressed: () => ref
+                    .read(nsfwOnlineLibraryProvider.notifier)
+                    .toggleFavorite(summary),
+                icon: Icon(
+                  isFavorite
+                      ? Icons.favorite_rounded
+                      : Icons.favorite_border_rounded,
+                  size: 17,
+                  color: isFavorite ? colors.danger : null,
+                ),
+                label: Text(nl.favorite),
+              ),
+              OutlinedButton.icon(
+                key: const Key('nsfw_detail_want_btn'),
+                onPressed: () => ref
+                    .read(nsfwOnlineLibraryProvider.notifier)
+                    .toggleWanted(summary),
+                icon: Icon(
+                  isWanted
+                      ? Icons.bookmark_rounded
+                      : Icons.bookmark_add_outlined,
+                  size: 17,
+                  color: isWanted ? colors.accent : null,
+                ),
+                label: Text(nl.want),
+              ),
+            ],
+          ),
+        ],
+      );
+    }
+
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        cover,
+        const SizedBox(width: FiraSpacing.lg),
+        Expanded(child: infoColumn),
+      ],
     );
   }
 
-  Widget _buildEpisodeGrid(KazumiRoad road, KazumiWatchRecord? record) {
-    final indices = [
-      for (var i = 0; i < road.episodes.length; i++) i,
-    ];
-    final ordered = _reverseEpisodeOrder ? indices.reversed.toList() : indices;
-    final colors = context.firaColors;
+  Widget _buildStreamsSection(BuildContext context, NsfwVideoDetail detail) {
+    final nl = NsfwL10n.of(context);
+    if (detail.streams.isEmpty) {
+      return FiraEmptyState(
+        pose: FiraMascotPose.thinking,
+        title: nl.streamsHeader,
+        body: nl.noStreamsAvailable,
+        primaryAction: OutlinedButton(
+          onPressed: _loadDetail,
+          child: Text(nl.retry),
+        ),
+      );
+    }
 
-    return Wrap(
-      spacing: FiraSpacing.sm,
-      runSpacing: FiraSpacing.sm,
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        for (final epIdx in ordered)
-          Builder(
-            builder: (context) {
-              final ep = road.episodes[epIdx];
-              final isLastWatched =
-                  record != null &&
-                  record.lastRoadIndex == _selectedRoad &&
-                  record.lastEpisodeIndex == epIdx &&
-                  record.lastEpisodeName.isNotEmpty;
-              return ActionChip(
-                key: Key('nsfw_episode_chip_$epIdx'),
-                backgroundColor: isLastWatched ? colors.accentSoft : null,
-                side: isLastWatched
-                    ? BorderSide(color: colors.accent.withValues(alpha: 0.45))
-                    : null,
-                avatar: isLastWatched
-                    ? Icon(
-                        Icons.play_arrow_rounded,
-                        size: 16,
-                        color: colors.accent,
-                      )
-                    : null,
-                label: Text(ep.name),
-                onPressed: _resolving
-                    ? null
-                    : () => unawaited(_playEpisode(road, epIdx)),
-              );
-            },
+        FiraSectionHeader(
+          title: nl.streamsHeader,
+          count: detail.streams.length,
+        ),
+        const SizedBox(height: FiraSpacing.sm),
+        SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: Row(
+            children: [
+              for (var i = 0; i < detail.streams.length; i++) ...[
+                if (i > 0) const SizedBox(width: FiraSpacing.xs),
+                ChoiceChip(
+                  key: Key('nsfw_stream_chip_$i'),
+                  label: Text(
+                    '${detail.streams[i].displayLabel} (${detail.streams[i].format.toUpperCase()})',
+                  ),
+                  selected: _selectedStreamIdx == i,
+                  onSelected: (_) => setState(() => _selectedStreamIdx = i),
+                ),
+              ],
+            ],
           ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildEntityChipsSection(
+    BuildContext context, {
+    required String title,
+    required String keyPrefix,
+    required IconData icon,
+    required List<String> values,
+  }) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        FiraSectionHeader(title: title, count: values.length),
+        const SizedBox(height: FiraSpacing.xs),
+        SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: Row(
+            children: [
+              for (var i = 0; i < values.length; i++) ...[
+                if (i > 0) const SizedBox(width: FiraSpacing.xs),
+                ActionChip(
+                  key: Key('$keyPrefix${values[i]}'),
+                  avatar: Icon(icon, size: 15),
+                  label: Text(values[i]),
+                  onPressed: () => Navigator.of(
+                    context,
+                  ).pop(NsfwDetailEntityTap(query: values[i])),
+                ),
+              ],
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildSampleStillsStrip(BuildContext context, NsfwVideoDetail detail) {
+    final nl = NsfwL10n.of(context);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        FiraSectionHeader(
+          title: nl.sampleStillsHeader,
+          count: detail.sampleImages.length,
+        ),
+        const SizedBox(height: FiraSpacing.sm),
+        SizedBox(
+          height: 112,
+          child: ListView.separated(
+            key: const Key('nsfw_detail_samples_strip'),
+            scrollDirection: Axis.horizontal,
+            itemCount: detail.sampleImages.length,
+            separatorBuilder: (_, _) => const SizedBox(width: FiraSpacing.sm),
+            itemBuilder: (_, idx) => NsfwDiscreetPosterThumb(
+              url: detail.sampleImages[idx],
+              width: 180,
+              height: 112,
+              blurThumbnail: _blurThumbnails,
+              blurLayerKey: Key('nsfw_detail_sample_blur_$idx'),
+            ),
+          ),
+        ),
       ],
     );
   }

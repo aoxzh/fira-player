@@ -7,6 +7,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../theme/theme.dart';
+import 'nsfw_l10n.dart';
 
 class NsfwSearchHistoryBar extends StatelessWidget {
   const NsfwSearchHistoryBar({
@@ -27,7 +28,7 @@ class NsfwSearchHistoryBar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     if (keywords.isEmpty) return const SizedBox.shrink();
-    final zh = Localizations.localeOf(context).languageCode.startsWith('zh');
+    final nl = NsfwL10n.of(context);
     final colors = context.firaColors;
     final textTheme = Theme.of(context).textTheme;
 
@@ -48,7 +49,7 @@ class NsfwSearchHistoryBar extends StatelessWidget {
               const SizedBox(width: FiraSpacing.xs),
               Expanded(
                 child: Text(
-                  zh ? '私密搜索历史' : 'Recent Searches',
+                  nl.recentSearches,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: textTheme.labelSmall?.copyWith(
@@ -71,7 +72,7 @@ class NsfwSearchHistoryBar extends StatelessWidget {
                 onPressed: onClearAll,
                 icon: const Icon(Icons.delete_sweep_outlined, size: 14),
                 label: Text(
-                  zh ? '清空' : 'Clear',
+                  nl.clear,
                   style: textTheme.labelSmall?.copyWith(
                     color: colors.onSurfaceVariant,
                   ),

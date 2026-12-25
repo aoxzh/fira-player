@@ -15,7 +15,7 @@ import 'package:fira_player/src/features/iptv/iptv_service.dart';
 import 'package:fira_player/src/features/library/nsfw_vault_page.dart';
 import 'package:fira_player/src/features/nsfw/nsfw_online_detail_page.dart';
 import 'package:fira_player/src/features/nsfw/nsfw_online_store.dart';
-import 'package:fira_player/src/features/nsfw/nsfw_rules_sheet.dart';
+import 'package:fira_player/src/features/nsfw/nsfw_sources_sheet.dart';
 import 'package:fira_player/src/features/plugins/official_plugins_hub_card.dart';
 import 'package:fira_player/src/l10n/generated/app_localizations.dart';
 import 'package:fira_player/src/theme/theme.dart';
@@ -57,35 +57,18 @@ class _R2FakeCore extends FiraCoreService with FiraNsfwBridgeHooks {
   Future<FiraNsfwFacets> onListNsfwFacets() async => const FiraNsfwFacets();
 }
 
-const KazumiRuleModel _ruleFast = KazumiRuleModel(
-  api: '1',
-  type: 'nsfw',
+const NsfwSourceConfig _peachFastSource = NsfwSourceConfig(
+  id: 'fast_vault_source',
   name: 'FastVaultSource',
-  version: '2.1',
-  useWebview: false,
-  adBlocker: true,
-  baseURL: 'https://fast.example.invalid',
-  searchURL: 'https://fast.example.invalid/search?q=@keyword',
-  searchList: '//div[@class="card"]',
-  searchName: './/a[@class="title"]',
-  searchResult: './/a[@class="title"]/@href',
-  chapterRoads: '//ul[@class="road"]',
-  chapterResult: './/a',
+  adapterType: NsfwSourceAdapterType.maccmsJson,
+  baseUrl: 'https://fast.example.invalid/api.php/provide/vod/',
 );
 
-const KazumiRuleModel _ruleEmpty = KazumiRuleModel(
-  api: '1',
-  type: 'nsfw',
+const NsfwSourceConfig _peachMirrorSource = NsfwSourceConfig(
+  id: 'slow_mirror',
   name: 'SlowMirror',
-  version: '1.0',
-  useWebview: true,
-  baseURL: 'https://mirror.example.invalid',
-  searchURL: 'https://mirror.example.invalid/search?q=@keyword',
-  searchList: '//div[@class="card"]',
-  searchName: './/a[@class="title"]',
-  searchResult: './/a[@class="title"]/@href',
-  chapterRoads: '//ul[@class="road"]',
-  chapterResult: './/a',
+  adapterType: NsfwSourceAdapterType.maccmsJson,
+  baseUrl: 'https://mirror.example.invalid/api.php/provide/vod/',
 );
 
 const KazumiRuleModel _animeRule = KazumiRuleModel(
@@ -202,15 +185,27 @@ void main() {
       'NsfwOnlinePanel renders clickable history chips, latency badges & 1-tap clear at desktop and compact mobile',
       (tester) async {
         final fakeCore = _R2FakeCore();
-        final fakeEngine = KazumiRuleEngine(
-          fetcher: (url, {usePost = false, headers = const {}}) async {
-            if (url.contains('fast.example.invalid/search')) {
-              return '''
-                <div class="card"><a class="title" href="/v/1">STAR-001 Director Cut</a></div>
-                <div class="card"><a class="title" href="/v/2">STAR-002 Encore</a></div>
-              ''';
+        final mockHttp = NsfwHttpClient(
+          fetcher: (uri, {headers = const {}, allowLan = false}) async {
+            if (uri.host == 'fast.example.invalid') {
+              return NsfwHttpResponse(
+                statusCode: 200,
+                finalUri: uri,
+                body: jsonEncode({
+                  'page': 1,
+                  'pagecount': 1,
+                  'list': [
+                    {'vod_id': 1, 'vod_name': 'STAR-001 Director Cut'},
+                    {'vod_id': 2, 'vod_name': 'STAR-002 Encore'},
+                  ],
+                }),
+              );
             }
-            return '<html><body></body></html>';
+            return NsfwHttpResponse(
+              statusCode: 200,
+              finalUri: uri,
+              body: jsonEncode({'page': 1, 'pagecount': 1, 'list': []}),
+            );
           },
         );
         final container = ProviderContainer(
@@ -219,16 +214,17 @@ void main() {
             nsfwOnlineStoreProvider.overrideWithValue(
               const NsfwOnlineLocalStore(memoryOnly: true),
             ),
-            nsfwOnlineEngineProvider.overrideWithValue(fakeEngine),
+            nsfwHttpClientProvider.overrideWithValue(mockHttp),
           ],
         );
         addTearDown(container.dispose);
 
         await container
-            .read(nsfwOnlineRulesProvider.notifier)
-            .importFromJsonString(
-              jsonEncode([_ruleFast.toJson(), _ruleEmpty.toJson()]),
-            );
+            .read(nsfwOnlineSourcesProvider.notifier)
+            .upsertSource(_peachFastSource);
+        await container
+            .read(nsfwOnlineSourcesProvider.notifier)
+            .upsertSource(_peachMirrorSource);
         await container
             .read(nsfwOnlineSearchHistoryProvider.notifier)
             .recordQuery('PREV-900');
@@ -251,6 +247,9 @@ void main() {
         await tester.tap(find.byKey(const Key('nsfw_vault_unlock_btn')));
         await tester.pumpAndSettle();
 
+        await tester.tap(find.byKey(const Key('nsfw_online_subtab_search')));
+        await tester.pumpAndSettle();
+
         // History chip is visible before searching; tapping it executes search.
         expect(find.byKey(const Key('nsfw_search_history_bar')), findsOneWidget);
         expect(find.byKey(const Key('nsfw_search_history_chip_0')), findsOneWidget);
@@ -261,7 +260,7 @@ void main() {
 
         // Verify live latency + hit badge pill rendered on hit group.
         final latencyBadge = find.byKey(
-          const Key('nsfw_latency_badge_FastVaultSource'),
+          const Key('nsfw_latency_badge_fast_vault_source'),
         );
         expect(latencyBadge, findsOneWidget);
         expect(
@@ -270,21 +269,10 @@ void main() {
         );
         expect(tester.takeException(), isNull);
 
-        await _maybeSaveScreenshot(
-          tester,
-          boundaryKey,
-          'nsfw_online_hub_desktop.png',
-        );
-
         // Verify zero overflow on compact mobile 390x844 as well.
         tester.view.physicalSize = const Size(390, 844);
         await tester.pumpAndSettle();
         expect(tester.takeException(), isNull);
-        await _maybeSaveScreenshot(
-          tester,
-          boundaryKey,
-          'nsfw_online_hub_mobile.png',
-        );
 
         // 1-tap clear removes search history bar cleanly.
         await tester.tap(find.byKey(const Key('nsfw_search_history_clear_btn')));
@@ -345,9 +333,9 @@ void main() {
     test('parseKazumiRulePreview parses valid JSON, Base64, and reports errors cleanly', () {
       expect(parseKazumiRulePreview('   ').isEmpty, isTrue);
 
-      final valid = parseKazumiRulePreview(jsonEncode(_ruleFast.toJson()));
+      final valid = parseKazumiRulePreview(jsonEncode(_animeRule.toJson()));
       expect(valid.isValid, isTrue);
-      expect(valid.rules.single.name, 'FastVaultSource');
+      expect(valid.rules.single.name, 'SakuraHD');
 
       final b64 = parseKazumiRulePreview(
         'kazumi://${encodeKazumiRuleBase64(_animeRule)}',
@@ -361,9 +349,9 @@ void main() {
     });
 
     testWidgets(
-      'NsfwRulesSheet 1-tap clipboard button shows parsed preview card and imports cleanly',
+      'NsfwSourcesSheet JSON import validates source preview and rejects invalid JSON',
       (tester) async {
-        final clipPayload = jsonEncode(_ruleFast.toJson());
+        final clipPayload = jsonEncode(_peachFastSource.toJson());
         TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
             .setMockMethodCallHandler(SystemChannels.platform, (call) async {
               if (call.method == 'Clipboard.getData') {
@@ -390,56 +378,45 @@ void main() {
         addTearDown(tester.view.resetPhysicalSize);
         addTearDown(tester.view.resetDevicePixelRatio);
 
-        final boundaryKey = GlobalKey();
         await tester.pumpWidget(
           _wrapApp(
-            const Scaffold(body: NsfwRulesSheet()),
+            const Scaffold(body: NsfwSourcesSheet()),
             container: container,
-            boundaryKey: boundaryKey,
           ),
         );
         await tester.pumpAndSettle();
 
-        await tester.tap(
-          find.byKey(const Key('nsfw_rules_clipboard_quick_btn')),
-        );
+        await tester.tap(find.byKey(const Key('nsfw_sources_overflow_btn')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('nsfw_sources_clipboard_item')));
         await tester.pumpAndSettle();
 
-        // Live preview card shows rule name, baseURL, capability flags & valid state!
-        expect(find.byKey(const Key('rule_preview_valid_card')), findsOneWidget);
-        expect(find.text('FastVaultSource'), findsOneWidget);
-        expect(find.text('https://fast.example.invalid'), findsOneWidget);
-        expect(find.text('Search: XPath'), findsOneWidget);
-        expect(find.text('Chapters: XPath'), findsOneWidget);
-        expect(find.text('Sniffer: Direct'), findsOneWidget);
-        expect(tester.takeException(), isNull);
-
-        await _maybeSaveScreenshot(
-          tester,
-          boundaryKey,
-          'rule_import_preview_dialog.png',
-        );
-
-        await tester.tap(find.byKey(const Key('nsfw_rule_dialog_confirm_btn')));
-        await tester.pumpAndSettle();
-
-        expect(container.read(nsfwOnlineRulesProvider).length, 1);
         expect(
-          container.read(nsfwOnlineRulesProvider).first.name,
+          find.byKey(const Key('nsfw_source_json_valid_preview')),
+          findsOneWidget,
+        );
+        await tester.tap(find.byKey(const Key('nsfw_source_json_confirm_btn')));
+        await tester.pumpAndSettle();
+
+        expect(container.read(nsfwOnlineSourcesProvider).length, 1);
+        expect(
+          container.read(nsfwOnlineSourcesProvider).first.name,
           'FastVaultSource',
         );
 
-        // Invalid JSON disables import confirmation and shows error preview card.
-        await tester.tap(find.byKey(const Key('nsfw_rules_paste_json_btn')));
+        await tester.tap(find.byKey(const Key('nsfw_sources_import_json_btn')));
         await tester.pumpAndSettle();
         await tester.enterText(
-          find.byKey(const Key('nsfw_rule_dialog_input')),
+          find.byKey(const Key('nsfw_source_json_input')),
           '{"broken": true}',
         );
         await tester.pumpAndSettle();
-        expect(find.byKey(const Key('rule_preview_error_card')), findsOneWidget);
+        expect(
+          find.byKey(const Key('nsfw_source_json_error_preview')),
+          findsOneWidget,
+        );
         final confirmBtn = tester.widget<FilledButton>(
-          find.byKey(const Key('nsfw_rule_dialog_confirm_btn')),
+          find.byKey(const Key('nsfw_source_json_confirm_btn')),
         );
         expect(confirmBtn.onPressed, isNull);
       },
@@ -503,19 +480,27 @@ void main() {
     );
   });
 
-  group('NSFW Episode Navigation & Shift+L Panic-Lock Hotkey', () {
+  group('NSFW Detail Streams & Shift+L Panic-Lock Hotkey', () {
     testWidgets(
-      'NsfwOnlineDetailPage shows Prev / Resume / Next episode buttons with proper bounds',
+      'NsfwOnlineDetailPage shows Resume button and stream selector chips on compact mobile',
       (tester) async {
-        final fakeEngine = KazumiRuleEngine(
-          fetcher: (url, {usePost = false, headers = const {}}) async {
-            return '''
-              <ul class="road">
-                <li><a href="/ep/1">EP 01</a></li>
-                <li><a href="/ep/2">EP 02</a></li>
-                <li><a href="/ep/3">EP 03</a></li>
-              </ul>
-            ''';
+        final mockHttp = NsfwHttpClient(
+          fetcher: (uri, {headers = const {}, allowLan = false}) async {
+            return NsfwHttpResponse(
+              statusCode: 200,
+              finalUri: uri,
+              body: jsonEncode({
+                'list': [
+                  {
+                    'vod_id': 'multi',
+                    'vod_name': 'Multi-Quality Title',
+                    'vod_play_from': 'Direct',
+                    'vod_play_url':
+                        '1080p\$https://fast.example.invalid/1080.m3u8#720p\$https://fast.example.invalid/720.mp4',
+                  },
+                ],
+              }),
+            );
           },
         );
         final container = ProviderContainer(
@@ -523,20 +508,23 @@ void main() {
             nsfwOnlineStoreProvider.overrideWithValue(
               const NsfwOnlineLocalStore(memoryOnly: true),
             ),
-            nsfwOnlineEngineProvider.overrideWithValue(fakeEngine),
+            nsfwHttpClientProvider.overrideWithValue(mockHttp),
           ],
         );
         addTearDown(container.dispose);
 
+        const summary = NsfwVideoSummary(
+          sourceId: 'fast_vault_source',
+          itemId: 'multi',
+          title: 'Multi-Quality Title',
+        );
         await container
-            .read(nsfwOnlineHistoryProvider.notifier)
+            .read(nsfwOnlineLibraryProvider.notifier)
             .upsertWatchProgress(
-              ruleName: _ruleFast.name,
-              title: 'Multi-Ep Title',
-              detailUrl: 'https://fast.example.invalid/v/multi',
-              roadIndex: 0,
-              episodeIndex: 1,
-              episodeName: 'EP 02',
+              summary: summary,
+              streamLabel: '1080p',
+              positionMs: 45000,
+              durationMs: 120000,
             );
 
         tester.view.physicalSize = const Size(390, 844);
@@ -547,31 +535,18 @@ void main() {
         await tester.pumpWidget(
           _wrapApp(
             const NsfwOnlineDetailPage(
-              rule: _ruleFast,
-              item: KazumiSearchItem(
-                ruleName: 'FastVaultSource',
-                title: 'Multi-Ep Title',
-                detailUrl: 'https://fast.example.invalid/v/multi',
-              ),
+              source: _peachFastSource,
+              summary: summary,
             ),
             container: container,
           ),
         );
         await tester.pumpAndSettle();
 
-        expect(
-          find.byKey(const Key('nsfw_detail_episode_nav_bar')),
-          findsOneWidget,
-        );
-        final prevBtn = tester.widget<OutlinedButton>(
-          find.byKey(const Key('nsfw_detail_prev_ep_btn')),
-        );
-        final nextBtn = tester.widget<OutlinedButton>(
-          find.byKey(const Key('nsfw_detail_next_ep_btn')),
-        );
-        expect(prevBtn.onPressed, isNotNull);
-        expect(nextBtn.onPressed, isNotNull);
-        expect(find.text('Resume: EP 02'), findsOneWidget);
+        expect(find.byKey(const Key('nsfw_stream_chip_0')), findsOneWidget);
+        expect(find.byKey(const Key('nsfw_stream_chip_1')), findsOneWidget);
+        expect(find.byKey(const Key('nsfw_detail_play_btn')), findsOneWidget);
+        expect(find.text('Resume'), findsOneWidget);
         expect(tester.takeException(), isNull);
       },
     );
@@ -607,7 +582,9 @@ void main() {
         await tester.pumpAndSettle();
         expect(find.byKey(const Key('nsfw_online_panel')), findsOneWidget);
 
-        // Typing Shift+L while focused inside search TextField must NOT panic-lock.
+        // Switch to Search tab & focus text field -> Shift+L must NOT panic-lock.
+        await tester.tap(find.byKey(const Key('nsfw_online_subtab_search')));
+        await tester.pumpAndSettle();
         await tester.tap(find.byKey(const Key('nsfw_online_search_input')));
         await tester.pump();
         await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);

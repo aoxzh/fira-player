@@ -1,38 +1,42 @@
-// Kazumi-style Online NSFW hub panel hosted inside the unlocked NSFW space.
+// Peach-Mitao 4-Surface Online NSFW Hub (`NsfwOnlinePanel`).
 //
-// Features:
-// - Search bar + streaming multi-source live search results (hits-first ordering,
-//   source filter chips, collapsed empty/blocked sources with retry/edit/browser)
-// - Manage Rules sheet launcher (user-supplied Kazumi-compatible JSON/Base64/URL rules)
-// - Isolated Favorites watchlist & Online Watch History tabs (never leaks into
-//   Anime tab or standard library)
-// - Discreet thumbnail blur toggle respected across all online result/watchlist/history cards
+// Surfaces:
+// 1. **Discover / Latest**: Source switcher pills + category chips + paginated
+//    responsive video grid (respecting `blurThumbnails`) + Load More + onboarding CTA.
+// 2. **Search**: Concurrent multi-source search + release-code detection badge +
+//    latency/hit pills + isolated search history chips + per-source classified error & retry.
+// 3. **Actors & Tags** (`NsfwOnlineEntitiesView`): Interactive performer/tag chip cloud.
+// 4. **Library** (`NsfwOnlineLibraryView`): Favorites · Wanted (manual code) · History.
+//
+// Obeys design/UI_DESIGN_SPEC.md: zero raw hex colors, SegmentedButton for mode
+// switches, <= 2 badges per card, compact floating-nav bottom clearance.
 
 import 'dart:async';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
-import '../../l10n/generated/app_localizations.dart';
-import '../../platform/external_url.dart';
+import '../../layout/adaptive_layout.dart';
 import '../../theme/theme.dart';
 import '../../widgets/fira_mascot.dart';
-import '../../widgets/tech_badge.dart';
-import '../anime/kazumi_rule_preview_card.dart';
+import 'nsfw_l10n.dart';
 import 'nsfw_online_detail_page.dart';
+import 'nsfw_online_library_views.dart';
 import 'nsfw_online_store.dart';
-import 'nsfw_rules_sheet.dart';
+import 'nsfw_online_widgets.dart';
 import 'nsfw_search_history_bar.dart';
-import 'nsfw_vault_widgets.dart';
+import 'nsfw_sources_sheet.dart';
 
-enum _NsfwOnlineSubTab { favorites, history }
+export 'nsfw_online_library_views.dart' show NsfwLibrarySection;
+
+enum NsfwOnlineSubTab { discover, search, entities, library }
 
 class NsfwOnlinePanel extends ConsumerStatefulWidget {
   const NsfwOnlinePanel({
     super.key,
     required this.blurThumbnails,
     required this.gutter,
-    this.bottomPadding = FiraSpacing.xxl,
+    this.bottomPadding = FiraSpacing.xxxl,
   });
 
   final bool blurThumbnails;
@@ -45,224 +49,382 @@ class NsfwOnlinePanel extends ConsumerStatefulWidget {
 
 class _NsfwOnlinePanelState extends ConsumerState<NsfwOnlinePanel> {
   final TextEditingController _searchCtrl = TextEditingController();
-  StreamSubscription<KazumiRuleSearchGroup>? _searchSub;
 
+  NsfwOnlineSubTab _subTab = NsfwOnlineSubTab.discover;
+  String? _activeSourceId;
+
+  // Discover state
+  String? _selectedCategoryId;
+  List<NsfwCategory> _categories = const [];
+  List<NsfwVideoSummary> _discoverItems = const [];
+  int _discoverPage = 1;
+  bool _discoverHasMore = false;
+  bool _discoverLoading = false;
+  NsfwSourceFailure? _discoverFailure;
+  int _discoverGeneration = 0;
+
+  // Search state
+  String _searchQuery = '';
   bool _searching = false;
+  List<NsfwSourceSearchOutcome> _searchOutcomes = const [];
   int _searchGeneration = 0;
-  int _totalSearchSources = 0;
-  String _lastQuery = '';
-  String? _selectedSourceFilter;
-  bool _showUnavailable = false;
-  final Map<String, KazumiRuleSearchGroup> _groupsByName = {};
 
-  _NsfwOnlineSubTab _subTab = _NsfwOnlineSubTab.favorites;
+  // Entities state (from active source /api/index)
+  NsfwEntityIndex _remoteEntities = const NsfwEntityIndex();
+  bool _loadingEntities = false;
+  String? _loadedEntitiesSourceId;
 
-  List<KazumiRuleSearchGroup> get _groups =>
-      _groupsByName.values.toList(growable: false);
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      _syncActiveSourceAndLoad();
+    });
+  }
 
   @override
   void dispose() {
-    unawaited(_searchSub?.cancel());
     _searchCtrl.dispose();
     super.dispose();
   }
 
-  Future<void> _runSearch(String rawQuery) async {
-    final gen = ++_searchGeneration;
-    final prevSub = _searchSub;
-    _searchSub = null;
-    if (prevSub != null) unawaited(prevSub.cancel());
-
-    final q = rawQuery.trim();
-    if (q.isEmpty) {
-      setState(() {
-        _searching = false;
-        _lastQuery = '';
-        _totalSearchSources = 0;
-        _selectedSourceFilter = null;
-        _groupsByName.clear();
-      });
-      return;
+  NsfwSourceConfig? _resolveActiveSource(List<NsfwSourceConfig> sources) {
+    final enabled = sources.where((s) => s.enabled).toList(growable: false);
+    if (enabled.isEmpty) return null;
+    if (_activeSourceId != null) {
+      final hit = enabled.where((s) => s.id == _activeSourceId).firstOrNull;
+      if (hit != null) return hit;
     }
+    return enabled.first;
+  }
 
-    final rules = ref.read(nsfwOnlineRulesProvider);
-    final enabled = rules.where((r) => r.enabled).toList(growable: false);
-    if (enabled.isEmpty) {
-      if (mounted) {
-        ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-          SnackBar(
-            content: Text(
-              AppLocalizations.of(context).nsfwOnlineEmptyRulesTitle,
-            ),
-          ),
-        );
-        unawaited(showNsfwRulesSheet(context));
+  void _syncActiveSourceAndLoad() {
+    final sources = ref.read(nsfwOnlineSourcesProvider);
+    final active = _resolveActiveSource(sources);
+    if (active == null) return;
+    if (_activeSourceId != active.id) {
+      setState(() => _activeSourceId = active.id);
+    }
+    if (_discoverItems.isEmpty && !_discoverLoading && _discoverFailure == null) {
+      unawaited(_loadDiscover(active, reset: true));
+    }
+  }
+
+  void _selectSource(String sourceId) {
+    final sources = ref.read(nsfwOnlineSourcesProvider);
+    final target = sources.where((s) => s.id == sourceId).firstOrNull;
+    if (target == null) return;
+    setState(() {
+      _activeSourceId = target.id;
+      _selectedCategoryId = null;
+      _categories = const [];
+      _discoverItems = const [];
+      _discoverPage = 1;
+      _discoverHasMore = false;
+      _discoverFailure = null;
+      _loadedEntitiesSourceId = null;
+      _remoteEntities = const NsfwEntityIndex();
+    });
+    if (_subTab == NsfwOnlineSubTab.discover) {
+      unawaited(_loadDiscover(target, reset: true));
+    } else if (_subTab == NsfwOnlineSubTab.entities) {
+      unawaited(_loadEntities(target));
+    }
+  }
+
+  Future<void> _loadDiscover(
+    NsfwSourceConfig source, {
+    required bool reset,
+  }) async {
+    final gen = ++_discoverGeneration;
+    final nextPage = reset ? 1 : _discoverPage + 1;
+    setState(() {
+      _discoverLoading = true;
+      if (reset) {
+        _discoverFailure = null;
+        _discoverItems = const [];
       }
+    });
+    try {
+      final engine = ref.read(nsfwSourceEngineProvider);
+      final secret = ref.read(nsfwOnlineSecretsProvider)[source.id];
+      List<NsfwCategory> cats = _categories;
+      if (reset && _categories.isEmpty) {
+        try {
+          cats = await engine.fetchCategories(source, secret: secret);
+        } catch (_) {}
+      }
+      final res = await engine.fetchBrowsePage(
+        source,
+        categoryId: _selectedCategoryId,
+        page: nextPage,
+        secret: secret,
+      );
+      if (!mounted || gen != _discoverGeneration) return;
+      setState(() {
+        _categories = cats.isNotEmpty ? cats : res.categories;
+        _discoverItems = reset ? res.items : [..._discoverItems, ...res.items];
+        _discoverPage = res.page;
+        _discoverHasMore = res.hasMore;
+        _discoverFailure = null;
+        _discoverLoading = false;
+      });
+      unawaited(
+        ref
+            .read(nsfwOnlineSourcesProvider.notifier)
+            .recordHealth(source.id, ok: true),
+      );
+    } on NsfwSourceFailure catch (f) {
+      if (!mounted || gen != _discoverGeneration) return;
+      setState(() {
+        _discoverFailure = f;
+        _discoverLoading = false;
+      });
+      unawaited(
+        ref
+            .read(nsfwOnlineSourcesProvider.notifier)
+            .recordHealth(source.id, ok: false, errorMessage: f.message),
+      );
+    } catch (e) {
+      if (!mounted || gen != _discoverGeneration) return;
+      setState(() {
+        _discoverFailure = NsfwHttpClient.classifyException(e);
+        _discoverLoading = false;
+      });
+    }
+  }
+
+  Future<void> _loadEntities(NsfwSourceConfig source) async {
+    if (_loadingEntities || _loadedEntitiesSourceId == source.id) return;
+    setState(() => _loadingEntities = true);
+    try {
+      final secret = ref.read(nsfwOnlineSecretsProvider)[source.id];
+      final idx = await ref
+          .read(nsfwSourceEngineProvider)
+          .fetchEntityIndex(source, secret: secret);
+      if (!mounted) return;
+      setState(() {
+        _remoteEntities = idx;
+        _loadedEntitiesSourceId = source.id;
+        _loadingEntities = false;
+      });
+    } catch (_) {
+      if (mounted) {
+        setState(() {
+          _loadedEntitiesSourceId = source.id;
+          _loadingEntities = false;
+        });
+      }
+    }
+  }
+
+  Future<void> _runSearch([String? overrideQuery]) async {
+    final q = (overrideQuery ?? _searchCtrl.text).trim();
+    if (overrideQuery != null) {
+      _searchCtrl.text = q;
+      _searchCtrl.selection = TextSelection.collapsed(offset: q.length);
+    }
+    if (q.isEmpty) return;
+
+    final enabledSources = ref
+        .read(nsfwOnlineSourcesProvider)
+        .where((s) => s.enabled)
+        .toList(growable: false);
+    if (enabledSources.isEmpty) {
+      await _openSourcesSheet();
       return;
     }
 
-    _searchCtrl.text = q;
+    final gen = ++_searchGeneration;
+    setState(() {
+      _subTab = NsfwOnlineSubTab.search;
+      _searchQuery = q;
+      _searching = true;
+      _searchOutcomes = const [];
+    });
+
     unawaited(
       ref.read(nsfwOnlineSearchHistoryProvider.notifier).recordQuery(q),
     );
+
+    final outcomes = await ref
+        .read(nsfwSourceEngineProvider)
+        .searchAll(
+          enabledSources,
+          query: q,
+          secrets: ref.read(nsfwOnlineSecretsProvider),
+        );
+    if (!mounted || gen != _searchGeneration) return;
     setState(() {
-      _searching = true;
-      _lastQuery = q;
-      _totalSearchSources = enabled.length;
-      _selectedSourceFilter = null;
-      _showUnavailable = false;
-      _groupsByName.clear();
+      _searchOutcomes = outcomes;
+      _searching = false;
     });
-
-    final engine = ref.read(nsfwOnlineEngineProvider);
-    _searchSub = engine
-        .searchAllEnabledStream(enabled, q)
-        .listen(
-          (group) {
-            if (!mounted || gen != _searchGeneration) return;
-            setState(() {
-              _groupsByName[group.rule.name] = group;
-            });
-          },
-          onDone: () {
-            if (mounted && gen == _searchGeneration) {
-              setState(() => _searching = false);
-            }
-          },
-          onError: (_) {
-            if (mounted && gen == _searchGeneration) {
-              setState(() => _searching = false);
-            }
-          },
-        );
   }
 
-  Future<void> _retrySingleRule(
-    KazumiRuleModel rule, {
-    String? overrideKeyword,
-  }) async {
-    final kw = (overrideKeyword ?? _lastQuery).trim();
-    if (kw.isEmpty) return;
-    final gen = _searchGeneration;
-    final sw = Stopwatch()..start();
-    try {
-      final items = await ref
-          .read(nsfwOnlineEngineProvider)
-          .search(rule, kw)
-          .timeout(const Duration(seconds: 15));
-      sw.stop();
-      if (!mounted || gen != _searchGeneration) return;
-      setState(() {
-        _groupsByName[rule.name] = KazumiRuleSearchGroup(
-          rule: rule,
-          items: items,
-          latencyMs: sw.elapsedMilliseconds,
-        );
-      });
-    } catch (e) {
-      sw.stop();
-      if (!mounted || gen != _searchGeneration) return;
-      setState(() {
-        _groupsByName[rule.name] = KazumiRuleSearchGroup(
-          rule: rule,
-          error: '$e',
-          latencyMs: sw.elapsedMilliseconds,
-        );
-      });
+  Future<void> _retrySearchSource(NsfwSourceConfig source) async {
+    if (_searchQuery.trim().isEmpty) return;
+    final secret = ref.read(nsfwOnlineSecretsProvider)[source.id];
+    final outcome = await ref
+        .read(nsfwSourceEngineProvider)
+        .searchOne(source, query: _searchQuery, secret: secret);
+    if (!mounted) return;
+    setState(() {
+      _searchOutcomes = [
+        for (final o in _searchOutcomes)
+          o.source.id == source.id ? outcome : o,
+      ];
+    });
+  }
+
+  Future<void> _openSourcesSheet() async {
+    await showNsfwSourcesSheet(context);
+    if (!mounted) return;
+    final sources = ref.read(nsfwOnlineSourcesProvider);
+    final active = _resolveActiveSource(sources);
+    if (active != null && active.id != _activeSourceId) {
+      _selectSource(active.id);
+    } else if (active != null && _discoverItems.isEmpty && !_discoverLoading) {
+      unawaited(_loadDiscover(active, reset: true));
     }
   }
 
-  Future<void> _editRuleKeyword(KazumiRuleModel rule) async {
-    final l10n = AppLocalizations.of(context);
-    final ctrl = TextEditingController(text: _lastQuery);
-    final next = await showDialog<String>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text('${l10n.nsfwOnlineEditKeyword} · ${rule.name}'),
-        content: TextField(
-          controller: ctrl,
-          autofocus: true,
-          onSubmitted: (v) => Navigator.of(ctx).pop(v.trim()),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(),
-            child: Text(l10n.serverCancel),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.of(ctx).pop(ctrl.text.trim()),
-            child: Text(l10n.onlineSubSearchBtn),
-          ),
-        ],
-      ),
-    );
-    ctrl.dispose();
-    if (next != null && next.isNotEmpty && mounted) {
-      await _retrySingleRule(rule, overrideKeyword: next);
+  Future<void> _openDetail(NsfwVideoSummary summary) async {
+    final sources = ref.read(nsfwOnlineSourcesProvider);
+    final source = sources
+        .where((s) => s.id == summary.sourceId)
+        .firstOrNull;
+    if (source == null) {
+      unawaited(_runSearch(summary.code ?? summary.title));
+      return;
     }
-  }
-
-  void _openDetail(
-    KazumiRuleModel rule,
-    KazumiSearchItem item, {
-    int initialRoad = 0,
-  }) {
-    final alts = <(KazumiRuleModel, KazumiSearchItem)>[
-      for (final g in _groups)
-        for (final cand in g.items)
-          if (cand.title.toLowerCase() == item.title.toLowerCase())
-            (g.rule, cand),
-    ];
-    Navigator.of(context).push(
-      MaterialPageRoute<void>(
+    final result = await Navigator.of(context).push<NsfwDetailEntityTap>(
+      MaterialPageRoute<NsfwDetailEntityTap>(
         builder: (_) => NsfwOnlineDetailPage(
-          rule: rule,
-          item: item,
-          alternatives: alts,
-          initialRoadIndex: initialRoad,
+          source: source,
+          summary: summary,
           initialBlurThumbnails: widget.blurThumbnails,
         ),
       ),
     );
+    if (result != null && mounted && result.query.trim().isNotEmpty) {
+      unawaited(_runSearch(result.query));
+    }
   }
 
-  void _openFromWatchRecord(KazumiWatchRecord rec) {
-    final rules = ref.read(nsfwOnlineRulesProvider);
-    final matchedRule =
-        rules.where((r) => r.name == rec.ruleName).firstOrNull;
-    if (matchedRule == null) {
-      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-        SnackBar(
-          content: Text(AppLocalizations.of(context).nsfwOnlineEmptyRulesTitle),
-        ),
-      );
-      return;
-    }
-    _openDetail(
-      matchedRule,
-      KazumiSearchItem(
-        ruleName: rec.ruleName,
-        title: rec.title,
-        detailUrl: rec.detailUrl,
-        coverUrl: rec.coverUrl,
-      ),
-      initialRoad: rec.lastRoadIndex,
-    );
-  }
+  int _resolveGridColumns(FiraAdaptiveInfo adaptive) =>
+      switch (adaptive.widthClass) {
+        WindowWidthClass.compact => 2,
+        WindowWidthClass.medium => 3,
+        WindowWidthClass.expanded => 4,
+        WindowWidthClass.large => 5,
+        WindowWidthClass.extraLarge => 6,
+      };
 
   @override
   Widget build(BuildContext context) {
-    final l10n = AppLocalizations.of(context);
-    final rules = ref.watch(nsfwOnlineRulesProvider);
-    final enabledCount = rules.where((r) => r.enabled).length;
-    final history = ref.watch(nsfwOnlineHistoryProvider);
-    final searchHistory = ref.watch(nsfwOnlineSearchHistoryProvider);
+    final sources = ref.watch(nsfwOnlineSourcesProvider);
+    final activeSource = _resolveActiveSource(sources);
+    final nl = NsfwL10n.of(context);
+    final adaptive = FiraAdaptiveInfo.of(context);
+
+    ref.listen<List<NsfwSourceConfig>>(nsfwOnlineSourcesProvider, (prev, next) {
+      final resolved = _resolveActiveSource(next);
+      if (resolved != null && resolved.id != _activeSourceId) {
+        setState(() => _activeSourceId = resolved.id);
+        if (_subTab == NsfwOnlineSubTab.discover) {
+          unawaited(_loadDiscover(resolved, reset: true));
+        }
+      }
+    });
+
+    final segmented = SegmentedButton<NsfwOnlineSubTab>(
+      key: const Key('nsfw_online_subtabs'),
+      showSelectedIcon: false,
+      style: SegmentedButton.styleFrom(
+        visualDensity: VisualDensity.compact,
+        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+        padding: adaptive.isCompact
+            ? const EdgeInsets.symmetric(horizontal: 6)
+            : null,
+      ),
+      segments: [
+        ButtonSegment(
+          value: NsfwOnlineSubTab.discover,
+          icon: adaptive.isCompact
+              ? null
+              : const Icon(Icons.explore_outlined, size: 16),
+          label: Text(
+            nl.tabDiscover,
+            key: const Key('nsfw_online_subtab_discover'),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+          ),
+        ),
+        ButtonSegment(
+          value: NsfwOnlineSubTab.search,
+          icon: adaptive.isCompact
+              ? null
+              : const Icon(Icons.search_rounded, size: 16),
+          label: Text(
+            nl.tabSearch,
+            key: const Key('nsfw_online_subtab_search'),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+          ),
+        ),
+        ButtonSegment(
+          value: NsfwOnlineSubTab.entities,
+          icon: adaptive.isCompact
+              ? null
+              : const Icon(Icons.people_outline_rounded, size: 16),
+          label: Text(
+            nl.tabActorsTags,
+            key: const Key('nsfw_online_subtab_entities'),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+          ),
+        ),
+        ButtonSegment(
+          value: NsfwOnlineSubTab.library,
+          icon: adaptive.isCompact
+              ? null
+              : const Icon(Icons.bookmarks_outlined, size: 16),
+          label: Text(
+            nl.tabLibrary,
+            key: const Key('nsfw_online_subtab_library'),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+          ),
+        ),
+      ],
+      selected: {_subTab},
+      onSelectionChanged: (next) {
+        final picked = next.first;
+        setState(() => _subTab = picked);
+        if (picked == NsfwOnlineSubTab.discover &&
+            activeSource != null &&
+            _discoverItems.isEmpty &&
+            !_discoverLoading) {
+          unawaited(_loadDiscover(activeSource, reset: true));
+        } else if (picked == NsfwOnlineSubTab.entities &&
+            activeSource != null) {
+          unawaited(_loadEntities(activeSource));
+        }
+      },
+    );
 
     return Column(
       key: const Key('nsfw_online_panel'),
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        // Search bar + Manage Rules CTA (responsive for compact <= 560dp screens)
+        NsfwSourcePillBar(
+          sources: sources,
+          activeSourceId: activeSource?.id,
+          onSelectSource: _selectSource,
+          onManageSources: () => unawaited(_openSourcesSheet()),
+          gutter: widget.gutter,
+        ),
         Padding(
           padding: EdgeInsets.fromLTRB(
             widget.gutter,
@@ -270,385 +432,210 @@ class _NsfwOnlinePanelState extends ConsumerState<NsfwOnlinePanel> {
             widget.gutter,
             FiraSpacing.sm,
           ),
-          child: LayoutBuilder(
-            builder: (context, constraints) {
-              final searchField = TextField(
-                key: const Key('nsfw_online_search_input'),
-                controller: _searchCtrl,
-                textInputAction: TextInputAction.search,
-                onChanged: (_) => setState(() {}),
-                onSubmitted: (q) => unawaited(_runSearch(q)),
-                decoration: InputDecoration(
-                  hintText: l10n.nsfwOnlineSearchHint,
-                  prefixIcon: const Icon(Icons.search_rounded, size: 19),
-                  suffixIcon: _searchCtrl.text.isNotEmpty
-                      ? IconButton(
-                          key: const Key('nsfw_online_search_clear_btn'),
-                          tooltip: l10n.commonClear,
-                          onPressed: () {
-                            _searchCtrl.clear();
-                            unawaited(_runSearch(''));
-                          },
-                          icon: const Icon(Icons.close_rounded, size: 18),
-                        )
-                      : null,
-                  isDense: true,
-                ),
-              );
-              final searchBtn = FilledButton(
-                key: const Key('nsfw_online_search_btn'),
-                onPressed: () => unawaited(_runSearch(_searchCtrl.text)),
-                child: Text(l10n.onlineSubSearchBtn),
-              );
-              final manageRulesBtn = FilledButton.tonalIcon(
-                key: const Key('nsfw_online_manage_rules_btn'),
-                onPressed: () => unawaited(showNsfwRulesSheet(context)),
-                icon: const Icon(Icons.rule_folder_rounded, size: 18),
-                label: Text('${l10n.nsfwOnlineManageRules} ($enabledCount)'),
-              );
-
-              if (constraints.maxWidth < 560) {
-                return Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Row(
-                      children: [
-                        Expanded(child: searchField),
-                        const SizedBox(width: FiraSpacing.sm),
-                        searchBtn,
-                      ],
-                    ),
-                    const SizedBox(height: FiraSpacing.xs),
-                    Align(
-                      alignment: Alignment.centerLeft,
-                      child: manageRulesBtn,
-                    ),
-                  ],
-                );
-              }
-
-              return Row(
-                children: [
-                  Expanded(child: searchField),
-                  const SizedBox(width: FiraSpacing.sm),
-                  searchBtn,
-                  const SizedBox(width: FiraSpacing.xs),
-                  manageRulesBtn,
-                ],
-              );
-            },
-          ),
+          child: adaptive.isCompact
+              ? segmented
+              : Align(alignment: Alignment.centerLeft, child: segmented),
         ),
-
-        NsfwSearchHistoryBar(
-          keywords: searchHistory,
-          gutter: widget.gutter,
-          onSelect: (kw) => unawaited(_runSearch(kw)),
-          onRemove: (kw) => unawaited(
-            ref.read(nsfwOnlineSearchHistoryProvider.notifier).removeQuery(kw),
-          ),
-          onClearAll: () => unawaited(
-            ref.read(nsfwOnlineSearchHistoryProvider.notifier).clearAll(),
-          ),
-        ),
-
         Expanded(
-          child: _lastQuery.isNotEmpty
-              ? _buildSearchResultsArea(context, l10n)
-              : _buildPersonalHubArea(context, l10n, rules, history),
+          child: switch (_subTab) {
+            NsfwOnlineSubTab.discover => _buildDiscoverSurface(
+              context,
+              adaptive,
+              activeSource,
+            ),
+            NsfwOnlineSubTab.search => _buildSearchSurface(context, adaptive),
+            NsfwOnlineSubTab.entities => NsfwOnlineEntitiesView(
+              remoteEntities: _remoteEntities,
+              discoverItems: _discoverItems,
+              loading: _loadingEntities,
+              gutter: widget.gutter,
+              bottomPadding: widget.bottomPadding,
+              onSearchEntity: (q) => unawaited(_runSearch(q)),
+            ),
+            NsfwOnlineSubTab.library => NsfwOnlineLibraryView(
+              blurThumbnails: widget.blurThumbnails,
+              gutter: widget.gutter,
+              bottomPadding: widget.bottomPadding,
+              onOpenDetail: (s) => unawaited(_openDetail(s)),
+              onSearchQuery: (q) => unawaited(_runSearch(q)),
+            ),
+          },
         ),
       ],
     );
   }
 
-  Widget _buildSearchResultsArea(BuildContext context, AppLocalizations l10n) {
-    final colors = context.firaColors;
-    final textTheme = Theme.of(context).textTheme;
-    final groups = _groups;
-    final hitGroups = groups
-        .where((g) => g.items.isNotEmpty)
-        .toList(growable: false);
-    final emptyOrErrorGroups = groups
-        .where((g) => g.items.isEmpty)
-        .toList(growable: false);
-    final totalHits = hitGroups.fold<int>(0, (sum, g) => sum + g.items.length);
-    final stillLoading = _searching && groups.length < _totalSearchSources;
-
-    final visibleHits = _selectedSourceFilter == null
-        ? hitGroups
-        : hitGroups
-              .where((g) => g.rule.name == _selectedSourceFilter)
-              .toList(growable: false);
-
-    return ListView(
-      key: const Key('nsfw_online_search_results'),
-      padding: EdgeInsets.fromLTRB(
-        widget.gutter,
-        FiraSpacing.xs,
-        widget.gutter,
-        widget.bottomPadding,
-      ),
-      children: [
-        Wrap(
-          spacing: FiraSpacing.sm,
-          runSpacing: FiraSpacing.xs,
-          crossAxisAlignment: WrapCrossAlignment.center,
-          children: [
-            Text(
-              '${l10n.animeSearchResults} ($totalHits)',
-              style: textTheme.titleMedium?.copyWith(
-                fontWeight: FontWeight.w700,
-              ),
-            ),
-            if (stillLoading)
-              TechBadge(
-                label: l10n.nsfwOnlineSearchingSources(
-                  groups.length,
-                  _totalSearchSources,
-                ),
-                tone: TechBadgeTone.gold,
-              )
-            else
-              TechBadge(
-                label: l10n.nsfwOnlineSourcesMatched(
-                  hitGroups.length,
-                  _totalSearchSources,
-                ),
-                tone: TechBadgeTone.cyan,
-              ),
-          ],
-        ),
-        if (stillLoading) ...[
-          const SizedBox(height: FiraSpacing.xs),
-          const LinearProgressIndicator(minHeight: 2),
-        ],
-        if (hitGroups.length > 1) ...[
-          const SizedBox(height: FiraSpacing.sm),
-          SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            child: Row(
-              children: [
-                ChoiceChip(
-                  label: Text('${l10n.workbenchFilterAll} ($totalHits)'),
-                  selected: _selectedSourceFilter == null,
-                  onSelected: (_) =>
-                      setState(() => _selectedSourceFilter = null),
-                ),
-                for (final g in hitGroups) ...[
-                  const SizedBox(width: FiraSpacing.xs),
-                  ChoiceChip(
-                    label: Text('${g.rule.name} (${g.items.length})'),
-                    selected: _selectedSourceFilter == g.rule.name,
-                    onSelected: (_) =>
-                        setState(() => _selectedSourceFilter = g.rule.name),
-                  ),
-                ],
-              ],
-            ),
-          ),
-        ],
-        const SizedBox(height: FiraSpacing.md),
-        if (visibleHits.isEmpty && !stillLoading)
-          Padding(
-            padding: const EdgeInsets.symmetric(vertical: FiraSpacing.lg),
-            child: Text(
-              l10n.cmdPaletteEmpty,
-              style: textTheme.bodyMedium?.copyWith(
-                color: colors.onSurfaceVariant,
-              ),
-            ),
-          )
-        else
-          for (final g in visibleHits) ...[
-            Padding(
-              padding: const EdgeInsets.only(bottom: FiraSpacing.lg),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Wrap(
-                    spacing: FiraSpacing.sm,
-                    runSpacing: FiraSpacing.xs,
-                    crossAxisAlignment: WrapCrossAlignment.center,
-                    children: [
-                      TechBadge(label: g.rule.name, tone: TechBadgeTone.cyan),
-                      KazumiLatencyHitPill(
-                        key: Key('nsfw_latency_badge_${g.rule.name}'),
-                        latencyMs: g.latencyMs,
-                        hitCount: g.items.length,
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: FiraSpacing.sm),
-                  Wrap(
-                    spacing: FiraSpacing.md,
-                    runSpacing: FiraSpacing.md,
-                    children: [
-                      for (var i = 0; i < g.items.length; i++)
-                        _NsfwOnlineResultCard(
-                          key: Key('nsfw_online_result_${g.rule.name}_$i'),
-                          rule: g.rule,
-                          item: g.items[i],
-                          blurThumbnails: widget.blurThumbnails,
-                          onTap: () => _openDetail(g.rule, g.items[i]),
-                        ),
-                    ],
-                  ),
-                ],
-              ),
-            ),
-          ],
-
-        if (emptyOrErrorGroups.isNotEmpty)
-          FiraSurfaceCard(
-            padding: const EdgeInsets.all(FiraSpacing.sm),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                InkWell(
-                  onTap: () =>
-                      setState(() => _showUnavailable = !_showUnavailable),
-                  borderRadius: BorderRadius.circular(FiraRadius.control),
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: FiraSpacing.xs,
-                      vertical: FiraSpacing.xs,
-                    ),
-                    child: Row(
-                      children: [
-                        Icon(
-                          Icons.info_outline_rounded,
-                          size: 16,
-                          color: colors.onSurfaceVariant,
-                        ),
-                        const SizedBox(width: FiraSpacing.sm),
-                        Expanded(
-                          child: Text(
-                            l10n.nsfwOnlineUnavailableSources(
-                              emptyOrErrorGroups.length,
-                            ),
-                            style: textTheme.bodySmall?.copyWith(
-                              color: colors.onSurfaceVariant,
-                            ),
-                          ),
-                        ),
-                        Icon(
-                          _showUnavailable
-                              ? Icons.expand_less_rounded
-                              : Icons.expand_more_rounded,
-                          size: 18,
-                          color: colors.onSurfaceVariant,
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-                if (_showUnavailable) ...[
-                  const Divider(height: FiraSpacing.sm),
-                  for (final g in emptyOrErrorGroups)
-                    Padding(
-                      padding: const EdgeInsets.symmetric(
-                        vertical: FiraSpacing.xs,
-                      ),
-                      child: Wrap(
-                        spacing: FiraSpacing.xs,
-                        runSpacing: FiraSpacing.xs,
-                        crossAxisAlignment: WrapCrossAlignment.center,
-                        children: [
-                          Text(
-                            g.rule.name,
-                            style: textTheme.bodySmall?.copyWith(
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
-                          KazumiLatencyHitPill(
-                            key: Key('nsfw_latency_badge_${g.rule.name}'),
-                            latencyMs: g.latencyMs,
-                            hitCount: g.items.length,
-                            hasError: g.error != null,
-                          ),
-                          if (g.error != null)
-                            FiraMetaTag(
-                              label: formatKazumiFailureLabel(
-                                classifyKazumiFailure(g.error),
-                                isZh: Localizations.localeOf(
-                                  context,
-                                ).languageCode.startsWith('zh'),
-                              ),
-                              tone: FiraMetaTagTone.danger,
-                            ),
-                          TextButton(
-                            onPressed: () => unawaited(_retrySingleRule(g.rule)),
-                            child: Text(l10n.nsfwOnlineRetrySource),
-                          ),
-                          TextButton(
-                            onPressed: () =>
-                                unawaited(_editRuleKeyword(g.rule)),
-                            child: Text(l10n.nsfwOnlineEditKeyword),
-                          ),
-                          TextButton(
-                            onPressed: () {
-                              final target = g.rule.isApiSearch
-                                  ? g.rule.baseURL
-                                  : g.rule.searchURL.replaceAll(
-                                      '@keyword',
-                                      Uri.encodeComponent(_lastQuery),
-                                    );
-                              unawaited(openExternalUrl(target));
-                            },
-                            child: Text(l10n.nsfwOnlineOpenBrowser),
-                          ),
-                        ],
-                      ),
-                    ),
-                ],
-              ],
-            ),
-          ),
-      ],
-    );
-  }
-
-  Widget _buildPersonalHubArea(
+  Widget _buildDiscoverSurface(
     BuildContext context,
-    AppLocalizations l10n,
-    List<KazumiRuleModel> rules,
-    List<KazumiWatchRecord> history,
+    FiraAdaptiveInfo adaptive,
+    NsfwSourceConfig? activeSource,
   ) {
-    final favorites = history
-        .where((r) => r.isFavorite)
-        .toList(growable: false);
-    final watched = history
-        .where((r) => r.lastEpisodeName.isNotEmpty)
-        .toList(growable: false);
-
-    if (rules.isEmpty && history.isEmpty) {
-      return Center(
-        child: SingleChildScrollView(
-          padding: EdgeInsets.fromLTRB(
-            widget.gutter,
-            widget.gutter,
-            widget.gutter,
-            widget.bottomPadding,
-          ),
-          child: FiraEmptyState(
-            key: const Key('nsfw_online_empty_rules_view'),
-            pose: FiraMascotPose.thinking,
-            title: l10n.nsfwOnlineEmptyRulesTitle,
-            body: l10n.nsfwOnlineEmptyRulesBody,
-            primaryAction: FilledButton.icon(
-              key: const Key('nsfw_online_import_rules_cta'),
-              onPressed: () => unawaited(showNsfwRulesSheet(context)),
-              icon: const Icon(Icons.rule_folder_rounded, size: 18),
-              label: Text(l10n.nsfwOnlineManageRules),
-            ),
-          ),
+    final nl = NsfwL10n.of(context);
+    if (activeSource == null) {
+      return FiraEmptyState(
+        key: const Key('nsfw_online_empty_sources_view'),
+        pose: FiraMascotPose.thinking,
+        title: nl.noSourcesTitle,
+        body: nl.noSourcesBody,
+        primaryAction: FilledButton.icon(
+          key: const Key('nsfw_online_onboarding_add_btn'),
+          onPressed: () => unawaited(_openSourcesSheet()),
+          icon: const Icon(Icons.add_rounded, size: 18),
+          label: Text(nl.addSource),
         ),
       );
     }
 
-    final activeList = _subTab == _NsfwOnlineSubTab.favorites
-        ? favorites
-        : watched;
+    final columns = _resolveGridColumns(adaptive);
+    final library = ref.watch(nsfwOnlineLibraryProvider);
+    final progressByKey = {for (final e in library) e.key: e.progressRatio};
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (_categories.isNotEmpty)
+          Padding(
+            padding: EdgeInsets.fromLTRB(
+              widget.gutter,
+              0,
+              widget.gutter,
+              FiraSpacing.sm,
+            ),
+            child: SingleChildScrollView(
+              key: const Key('nsfw_discover_categories_bar'),
+              scrollDirection: Axis.horizontal,
+              child: Row(
+                children: [
+                  ChoiceChip(
+                    key: const Key('nsfw_cat_chip_all'),
+                    visualDensity: VisualDensity.compact,
+                    materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    label: Text(nl.allCategories),
+                    selected: _selectedCategoryId == null,
+                    onSelected: (_) {
+                      if (_selectedCategoryId == null) return;
+                      setState(() => _selectedCategoryId = null);
+                      unawaited(_loadDiscover(activeSource, reset: true));
+                    },
+                  ),
+                  for (final cat in _categories) ...[
+                    const SizedBox(width: FiraSpacing.xs),
+                    ChoiceChip(
+                      key: Key('nsfw_cat_chip_${cat.id}'),
+                      visualDensity: VisualDensity.compact,
+                      materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      label: Text(
+                        cat.count != null
+                            ? '${cat.name} (${cat.count})'
+                            : cat.name,
+                      ),
+                      selected: _selectedCategoryId == cat.id,
+                      onSelected: (_) {
+                        setState(() => _selectedCategoryId = cat.id);
+                        unawaited(_loadDiscover(activeSource, reset: true));
+                      },
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ),
+        Expanded(
+          child: _discoverLoading && _discoverItems.isEmpty
+              ? const Center(child: CircularProgressIndicator())
+              : _discoverFailure != null && _discoverItems.isEmpty
+              ? Padding(
+                  padding: EdgeInsets.all(widget.gutter),
+                  child: Align(
+                    alignment: Alignment.topCenter,
+                    child: NsfwFailureBanner(
+                      failure: _discoverFailure!,
+                      sourceName: activeSource.name,
+                      onRetry: () =>
+                          unawaited(_loadDiscover(activeSource, reset: true)),
+                    ),
+                  ),
+                )
+              : CustomScrollView(
+                  key: const Key('nsfw_discover_grid'),
+                  slivers: [
+                    SliverPadding(
+                      padding: EdgeInsets.fromLTRB(
+                        widget.gutter,
+                        FiraSpacing.xs,
+                        widget.gutter,
+                        _discoverHasMore
+                            ? FiraSpacing.md
+                            : widget.bottomPadding,
+                      ),
+                      sliver: SliverGrid(
+                        gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                          crossAxisCount: columns,
+                          childAspectRatio: 0.94,
+                          mainAxisSpacing: FiraSpacing.md,
+                          crossAxisSpacing: FiraSpacing.md,
+                        ),
+                        delegate: SliverChildBuilderDelegate((context, idx) {
+                          final item = _discoverItems[idx];
+                          return NsfwOnlineVideoCard(
+                            key: Key('nsfw_discover_card_${item.itemId}'),
+                            item: item,
+                            blurThumbnails: widget.blurThumbnails,
+                            blurLayerKey: Key(
+                              'nsfw_discover_blur_${item.itemId}',
+                            ),
+                            progressRatio: progressByKey[item.key] ?? 0,
+                            onTap: () => unawaited(_openDetail(item)),
+                          );
+                        }, childCount: _discoverItems.length),
+                      ),
+                    ),
+                    if (_discoverHasMore)
+                      SliverToBoxAdapter(
+                        child: Padding(
+                          padding: EdgeInsets.fromLTRB(
+                            widget.gutter,
+                            0,
+                            widget.gutter,
+                            widget.bottomPadding,
+                          ),
+                          child: Center(
+                            child: OutlinedButton.icon(
+                              key: const Key('nsfw_discover_load_more_btn'),
+                              onPressed: _discoverLoading
+                                  ? null
+                                  : () => unawaited(
+                                      _loadDiscover(activeSource, reset: false),
+                                    ),
+                              icon: _discoverLoading
+                                  ? const SizedBox(
+                                      width: 14,
+                                      height: 14,
+                                      child: CircularProgressIndicator(
+                                        strokeWidth: 2,
+                                      ),
+                                    )
+                                  : const Icon(
+                                      Icons.expand_more_rounded,
+                                      size: 18,
+                                    ),
+                              label: Text(nl.loadMore),
+                            ),
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildSearchSurface(BuildContext context, FiraAdaptiveInfo adaptive) {
+    final nl = NsfwL10n.of(context);
+    final colors = context.firaColors;
+    final historyKeywords = ref.watch(nsfwOnlineSearchHistoryProvider);
+    final detectedCode = NsfwReleaseCodeDetector.detect(_searchCtrl.text);
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -660,275 +647,185 @@ class _NsfwOnlinePanelState extends ConsumerState<NsfwOnlinePanel> {
             widget.gutter,
             FiraSpacing.sm,
           ),
-          child: Wrap(
-            spacing: FiraSpacing.xs,
-            runSpacing: FiraSpacing.xs,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            alignment: WrapAlignment.spaceBetween,
+          child: Row(
             children: [
-              Wrap(
-                spacing: FiraSpacing.xs,
-                runSpacing: FiraSpacing.xs,
-                children: [
-                  ChoiceChip(
-                    key: const Key('nsfw_online_subtab_favorites'),
-                    label: Text(
-                      '${l10n.nsfwOnlineTabFavorites} (${favorites.length})',
+              Expanded(
+                child: TextField(
+                  key: const Key('nsfw_online_search_input'),
+                  controller: _searchCtrl,
+                  textInputAction: TextInputAction.search,
+                  onChanged: (_) => setState(() {}),
+                  onSubmitted: (_) => unawaited(_runSearch()),
+                  decoration: InputDecoration(
+                    hintText: nl.searchHint,
+                    isDense: true,
+                    prefixIcon: const Icon(Icons.search_rounded, size: 19),
+                    suffixIcon: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        if (_searchCtrl.text.isNotEmpty)
+                          IconButton(
+                            key: const Key('nsfw_online_search_clear_btn'),
+                            tooltip: nl.clear,
+                            onPressed: () {
+                              _searchCtrl.clear();
+                              setState(() {
+                                _searchQuery = '';
+                                _searchOutcomes = const [];
+                              });
+                            },
+                            icon: const Icon(Icons.close_rounded, size: 17),
+                          ),
+                        IconButton(
+                          key: const Key('nsfw_online_search_btn'),
+                          tooltip: nl.tabSearch,
+                          onPressed: _searching
+                              ? null
+                              : () => unawaited(_runSearch()),
+                          icon: Icon(
+                            Icons.arrow_forward_rounded,
+                            size: 18,
+                            color: colors.accent,
+                          ),
+                        ),
+                      ],
                     ),
-                    selected: _subTab == _NsfwOnlineSubTab.favorites,
-                    onSelected: (_) =>
-                        setState(() => _subTab = _NsfwOnlineSubTab.favorites),
                   ),
-                  ChoiceChip(
-                    key: const Key('nsfw_online_subtab_history'),
-                    label: Text(
-                      '${l10n.nsfwOnlineTabHistory} (${watched.length})',
-                    ),
-                    selected: _subTab == _NsfwOnlineSubTab.history,
-                    onSelected: (_) =>
-                        setState(() => _subTab = _NsfwOnlineSubTab.history),
-                  ),
-                ],
-              ),
-              if (_subTab == _NsfwOnlineSubTab.history && watched.isNotEmpty)
-                TextButton.icon(
-                  key: const Key('nsfw_online_clear_history_btn'),
-                  onPressed: () async {
-                    await ref
-                        .read(nsfwOnlineHistoryProvider.notifier)
-                        .clearHistory();
-                    await ref
-                        .read(nsfwOnlineSearchHistoryProvider.notifier)
-                        .clearAll();
-                    if (!context.mounted) return;
-                    ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-                      SnackBar(content: Text(l10n.nsfwOnlineHistoryCleared)),
-                    );
-                  },
-                  icon: const Icon(Icons.delete_sweep_outlined, size: 17),
-                  label: Text(l10n.nsfwOnlineClearHistory),
                 ),
+              ),
+              if (detectedCode != null) ...[
+                const SizedBox(width: FiraSpacing.sm),
+                FiraMetaTag(
+                  key: const Key('nsfw_search_code_badge'),
+                  label: '${nl.releaseCodeDetected}: $detectedCode',
+                  tone: FiraMetaTagTone.neutral,
+                ),
+              ],
             ],
           ),
         ),
+        if (historyKeywords.isNotEmpty)
+          NsfwSearchHistoryBar(
+            keywords: historyKeywords,
+            gutter: widget.gutter,
+            onSelect: (kw) => unawaited(_runSearch(kw)),
+            onRemove: (kw) => ref
+                .read(nsfwOnlineSearchHistoryProvider.notifier)
+                .removeQuery(kw),
+            onClearAll: () =>
+                ref.read(nsfwOnlineSearchHistoryProvider.notifier).clearAll(),
+          ),
         Expanded(
-          child: activeList.isEmpty
+          child: _searching
+              ? const Center(child: CircularProgressIndicator())
+              : _searchOutcomes.isEmpty
               ? Center(
-                  child: SingleChildScrollView(
-                    padding: EdgeInsets.fromLTRB(
-                      widget.gutter,
-                      widget.gutter,
-                      widget.gutter,
-                      widget.bottomPadding,
-                    ),
-                    child: FiraEmptyState(
-                      pose: FiraMascotPose.sleeping,
-                      title: _subTab == _NsfwOnlineSubTab.favorites
-                          ? l10n.nsfwOnlineEmptyFavoritesTitle
-                          : l10n.nsfwOnlineEmptyHistoryTitle,
-                      body: _subTab == _NsfwOnlineSubTab.favorites
-                          ? l10n.nsfwOnlineEmptyFavoritesBody
-                          : l10n.nsfwOnlineEmptyHistoryBody,
+                  child: Padding(
+                    padding: EdgeInsets.all(widget.gutter),
+                    child: Text(
+                      nl.searchEmptyPrompt,
+                      textAlign: TextAlign.center,
+                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                        color: colors.onSurfaceVariant,
+                      ),
                     ),
                   ),
                 )
-              : ListView.separated(
-                  key: Key(
-                    _subTab == _NsfwOnlineSubTab.favorites
-                        ? 'nsfw_online_favorites_list'
-                        : 'nsfw_online_history_list',
-                  ),
+              : ListView(
+                  key: const Key('nsfw_online_search_results'),
                   padding: EdgeInsets.fromLTRB(
                     widget.gutter,
                     FiraSpacing.xs,
                     widget.gutter,
                     widget.bottomPadding,
                   ),
-                  itemCount: activeList.length,
-                  separatorBuilder: (_, _) =>
-                      const SizedBox(height: FiraSpacing.sm),
-                  itemBuilder: (context, idx) {
-                    final rec = activeList[idx];
-                    return _NsfwWatchRecordTile(
-                      key: Key('nsfw_online_record_$idx'),
-                      record: rec,
-                      blurThumbnails: widget.blurThumbnails,
-                      onTap: () => _openFromWatchRecord(rec),
-                      onToggleFavorite: () => ref
-                          .read(nsfwOnlineHistoryProvider.notifier)
-                          .toggleFavorite(
-                            ruleName: rec.ruleName,
-                            title: rec.title,
-                            detailUrl: rec.detailUrl,
-                            coverUrl: rec.coverUrl,
-                          ),
-                      onRemove: () => ref
-                          .read(nsfwOnlineHistoryProvider.notifier)
-                          .removeRecord(rec.key),
-                    );
-                  },
+                  children: [
+                    for (final outcome in _searchOutcomes) ...[
+                      _buildSearchOutcomeGroup(context, adaptive, outcome),
+                      const SizedBox(height: FiraSpacing.md),
+                    ],
+                  ],
                 ),
         ),
       ],
     );
   }
-}
 
-class _NsfwOnlineResultCard extends StatelessWidget {
-  const _NsfwOnlineResultCard({
-    super.key,
-    required this.rule,
-    required this.item,
-    required this.blurThumbnails,
-    required this.onTap,
-  });
-
-  final KazumiRuleModel rule;
-  final KazumiSearchItem item;
-  final bool blurThumbnails;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
+  Widget _buildSearchOutcomeGroup(
+    BuildContext context,
+    FiraAdaptiveInfo adaptive,
+    NsfwSourceSearchOutcome outcome,
+  ) {
+    final nl = NsfwL10n.of(context);
     final colors = context.firaColors;
-    final textTheme = Theme.of(context).textTheme;
+    final columns = _resolveGridColumns(adaptive);
 
-    return SizedBox(
-      width: 280,
-      child: FiraSurfaceCard(
-        padding: const EdgeInsets.all(FiraSpacing.sm),
-        onTap: onTap,
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
+    if (outcome.failure != null) {
+      return NsfwFailureBanner(
+        key: Key('nsfw_search_error_${outcome.source.id}'),
+        failure: outcome.failure!,
+        sourceName: outcome.source.name,
+        onRetry: () => unawaited(_retrySearchSource(outcome.source)),
+      );
+    }
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
           children: [
-            NsfwDiscreetPosterThumb(
-              url: item.coverUrl,
-              width: 72,
-              height: 104,
-              blurThumbnail: blurThumbnails,
-              blurLayerKey: Key(
-                'nsfw_online_card_blur_${rule.name}_${item.detailUrl.hashCode}',
-              ),
-              fallbackLabel: item.title,
-            ),
-            const SizedBox(width: FiraSpacing.sm),
             Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    item.title,
-                    maxLines: 3,
-                    overflow: TextOverflow.ellipsis,
-                    style: textTheme.bodyMedium?.copyWith(
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                  const SizedBox(height: FiraSpacing.xs),
-                  FiraMetaTag(label: rule.name),
-                  const SizedBox(height: FiraSpacing.xs),
-                  Text(
-                    item.detailUrl,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: textTheme.labelSmall?.copyWith(
-                      color: colors.onSurfaceVariant,
-                    ),
-                  ),
-                ],
+              child: Text(
+                outcome.source.name,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                  fontWeight: FontWeight.w700,
+                ),
               ),
+            ),
+            FiraMetaTag(
+              key: Key('nsfw_latency_badge_${outcome.source.id}'),
+              label: '${outcome.latencyMs}ms · ${outcome.items.length}',
+              tone: outcome.items.isNotEmpty
+                  ? FiraMetaTagTone.success
+                  : FiraMetaTagTone.neutral,
             ),
           ],
         ),
-      ),
-    );
-  }
-}
-
-class _NsfwWatchRecordTile extends StatelessWidget {
-  const _NsfwWatchRecordTile({
-    super.key,
-    required this.record,
-    required this.blurThumbnails,
-    required this.onTap,
-    required this.onToggleFavorite,
-    required this.onRemove,
-  });
-
-  final KazumiWatchRecord record;
-  final bool blurThumbnails;
-  final VoidCallback onTap;
-  final VoidCallback onToggleFavorite;
-  final VoidCallback onRemove;
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = context.firaColors;
-    final textTheme = Theme.of(context).textTheme;
-
-    return FiraSurfaceCard(
-      padding: const EdgeInsets.all(FiraSpacing.sm),
-      onTap: onTap,
-      child: Row(
-        children: [
-          NsfwDiscreetPosterThumb(
-            url: record.coverUrl,
-            width: 56,
-            height: 80,
-            blurThumbnail: blurThumbnails,
-            fallbackLabel: record.title,
-          ),
-          const SizedBox(width: FiraSpacing.md),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  record.title,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: textTheme.bodyMedium?.copyWith(
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-                const SizedBox(height: FiraSpacing.xs),
-                Wrap(
-                  spacing: FiraSpacing.xs,
-                  runSpacing: FiraSpacing.xxs,
-                  children: [
-                    FiraMetaTag(label: record.ruleName),
-                    if (record.lastEpisodeName.isNotEmpty)
-                      FiraMetaTag(
-                        label: record.lastEpisodeName,
-                        tone: FiraMetaTagTone.success,
-                      ),
-                  ],
-                ),
-              ],
-            ),
-          ),
-          IconButton(
-            onPressed: onToggleFavorite,
-            icon: Icon(
-              record.isFavorite
-                  ? Icons.bookmark_rounded
-                  : Icons.bookmark_border_rounded,
-              color: record.isFavorite
-                  ? colors.accent
-                  : colors.onSurfaceVariant,
-              size: 20,
-            ),
-          ),
-          IconButton(
-            onPressed: onRemove,
-            icon: Icon(
-              Icons.close_rounded,
+        const SizedBox(height: FiraSpacing.sm),
+        if (outcome.items.isEmpty)
+          Text(
+            nl.noResultsTitle,
+            style: Theme.of(context).textTheme.bodySmall?.copyWith(
               color: colors.onSurfaceVariant,
-              size: 18,
             ),
+          )
+        else
+          GridView.builder(
+            shrinkWrap: true,
+            physics: const NeverScrollableScrollPhysics(),
+            gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+              crossAxisCount: columns,
+              childAspectRatio: 0.94,
+              mainAxisSpacing: FiraSpacing.md,
+              crossAxisSpacing: FiraSpacing.md,
+            ),
+            itemCount: outcome.items.length,
+            itemBuilder: (_, idx) {
+              final item = outcome.items[idx];
+              return NsfwOnlineVideoCard(
+                key: Key('nsfw_online_result_${outcome.source.id}_$idx'),
+                item: item,
+                blurThumbnails: widget.blurThumbnails,
+                blurLayerKey: Key(
+                  'nsfw_online_card_blur_${outcome.source.id}_${item.itemId}',
+                ),
+                onTap: () => unawaited(_openDetail(item)),
+              );
+            },
           ),
-        ],
-      ),
+      ],
     );
   }
 }
