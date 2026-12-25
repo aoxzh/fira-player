@@ -16,6 +16,7 @@ import '../../platform/android_pip.dart';
 import '../../platform/wakelock.dart';
 import '../../theme/theme.dart';
 import '../cast/connect_runtime.dart';
+import '../settings/auto_sync_controller.dart';
 import 'android_brightness.dart';
 import 'anime4k_shaders.dart';
 import 'bluray_menu_overlay.dart';
@@ -163,6 +164,7 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage> {
   double _boostRate = 2.0;
   late final PlayerSleepTimerController _sleepTimer;
   late final SyncPlayController _syncPlay;
+  late final AutoSyncController _autoSyncController;
   PlayerQualityPreset _qualityPreset = PlayerQualityPreset.original;
   final List<StreamSubscription<dynamic>> _subs = [];
 
@@ -172,6 +174,7 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage> {
     _core = ref.read(firaCoreProvider);
     _connectNotifier = ref.read(connectRuntimeProvider.notifier);
     _refreshTickNotifier = ref.read(libraryRefreshTickProvider.notifier);
+    _autoSyncController = ref.read(autoSyncControllerProvider.notifier);
     _fullscreen = widget.fullscreenController ?? DesktopFullscreenController();
     _androidPip = widget.androidPipController ?? AndroidPipController();
     _androidBrightness = AndroidScreenBrightnessController();
@@ -637,6 +640,7 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage> {
       );
       if (fromDispose) {
         unawaited(Future.microtask(() { try { _refreshTickNotifier.bump(); } catch (_) {} }));
+        _autoSyncController.onPlaybackStopped();
       } else if (mounted && !_teardown.isDisposed) {
         _refreshTickNotifier.bump();
       }

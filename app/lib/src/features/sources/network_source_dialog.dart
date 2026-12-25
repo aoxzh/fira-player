@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../bridge/fira_core_service.dart';
+import '../../bridge/fira_library_bridge_ext.dart';
 import '../../l10n/generated/app_localizations.dart';
 import '../../theme/theme.dart';
 import 'remote_folder_picker.dart';
@@ -167,6 +168,7 @@ class _NetworkSourceDialogState extends ConsumerState<_NetworkSourceDialog> {
   bool _guest = false;
   bool _replacePassword = false;
   bool _scanImmediately = true;
+  String _scanMode = 'all';
   bool _listingShares = false;
   bool _discoveringLan = false;
   bool _testing = false;
@@ -187,6 +189,7 @@ class _NetworkSourceDialogState extends ConsumerState<_NetworkSourceDialog> {
 
     if (existing != null) {
       _kind = existing.kind;
+      _scanMode = existing.scanMode;
       _nameCtrl = TextEditingController(text: existing.name);
       final parsed = _parseExistingAddress(
         existing.kind,
@@ -491,6 +494,10 @@ class _NetworkSourceDialogState extends ConsumerState<_NetworkSourceDialog> {
           username: _effectiveUsername,
           password: _effectivePassword,
         );
+      }
+      if (resultId != null &&
+          _scanMode != (widget.existing?.scanMode ?? 'all')) {
+        await core.setSourceScanMode(resultId, _scanMode);
       }
       if (mounted) {
         widget.onScanImmediatelyChanged?.call(_scanImmediately);
@@ -807,6 +814,40 @@ class _NetworkSourceDialogState extends ConsumerState<_NetworkSourceDialog> {
                 ),
               ),
               const SizedBox(height: FiraSpacing.sm),
+
+              DropdownButtonFormField<String>(
+                key: const Key('network_source_scan_mode_dropdown'),
+                initialValue: const {'all', 'selected', 'on_demand'}.contains(
+                      _scanMode,
+                    )
+                    ? _scanMode
+                    : 'all',
+                decoration: const InputDecoration(
+                  labelText: 'Scan Mode',
+                  isDense: true,
+                ),
+                items: const [
+                  DropdownMenuItem(value: 'all', child: Text('Scan All')),
+                  DropdownMenuItem(
+                    value: 'selected',
+                    child: Text('Selected Folders'),
+                  ),
+                  DropdownMenuItem(
+                    value: 'on_demand',
+                    child: Text('Browse Only / On-Demand'),
+                  ),
+                ],
+                onChanged: busy
+                    ? null
+                    : (v) {
+                        if (v == null) return;
+                        setState(() {
+                          _scanMode = v;
+                          if (v == 'on_demand') _scanImmediately = false;
+                        });
+                      },
+              ),
+              const SizedBox(height: FiraSpacing.xs),
 
               CheckboxListTile(
                 key: const Key('network_source_scan_now_toggle'),
