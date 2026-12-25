@@ -236,6 +236,8 @@ class MediaDetailEpisodesSection extends StatelessWidget {
     required this.onPlayEpisode,
     this.seriesBackdropPath,
     this.onMarkSeasonWatched,
+    this.onPreloadNextUnwatched,
+    this.preloadingEpisodes = false,
   });
 
   final List<int> seasonKeys;
@@ -246,6 +248,8 @@ class MediaDetailEpisodesSection extends StatelessWidget {
   onPlayEpisode;
   final String? seriesBackdropPath;
   final VoidCallback? onMarkSeasonWatched;
+  final VoidCallback? onPreloadNextUnwatched;
+  final bool preloadingEpisodes;
 
   @override
   Widget build(BuildContext context) {
@@ -261,29 +265,62 @@ class MediaDetailEpisodesSection extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Row(
+        Wrap(
+          spacing: FiraSpacing.sm,
+          runSpacing: FiraSpacing.xs,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          alignment: WrapAlignment.spaceBetween,
           children: [
-            Text(
-              zh ? '分集列表' : 'Episodes',
-              style: textTheme.titleMedium?.copyWith(
-                fontWeight: FontWeight.w700,
-              ),
+            Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  zh ? '分集列表' : 'Episodes',
+                  style: textTheme.titleMedium?.copyWith(
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                const SizedBox(width: FiraSpacing.sm),
+                Text(
+                  '(${episodes.length})',
+                  style: textTheme.bodyMedium?.copyWith(
+                    color: colors.onSurfaceVariant,
+                  ),
+                ),
+              ],
             ),
-            const SizedBox(width: FiraSpacing.sm),
-            Text(
-              '(${episodes.length})',
-              style: textTheme.bodyMedium?.copyWith(
-                color: colors.onSurfaceVariant,
-              ),
+            Wrap(
+              spacing: FiraSpacing.xs,
+              runSpacing: FiraSpacing.xs,
+              children: [
+                if (onPreloadNextUnwatched != null && episodes.isNotEmpty)
+                  OutlinedButton.icon(
+                    key: const Key('preload_next_episodes_btn'),
+                    onPressed: preloadingEpisodes
+                        ? null
+                        : onPreloadNextUnwatched,
+                    icon: preloadingEpisodes
+                        ? const SizedBox.square(
+                            dimension: 15,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : const Icon(
+                            Icons.download_for_offline_outlined,
+                            size: 17,
+                          ),
+                    label: Text(
+                      zh ? '预缓存未看下 3 集' : 'Preload Next 3 Unwatched',
+                    ),
+                  ),
+                if (onMarkSeasonWatched != null && episodes.isNotEmpty)
+                  TextButton.icon(
+                    key: const Key('mark_season_watched_btn'),
+                    onPressed: onMarkSeasonWatched,
+                    icon: const Icon(Icons.done_all_rounded, size: 17),
+                    label: Text(zh ? '标记整季已看' : 'Mark Season Watched'),
+                  ),
+              ],
             ),
-            const Spacer(),
-            if (onMarkSeasonWatched != null && episodes.isNotEmpty)
-              TextButton.icon(
-                key: const Key('mark_season_watched_btn'),
-                onPressed: onMarkSeasonWatched,
-                icon: const Icon(Icons.done_all_rounded, size: 17),
-                label: Text(zh ? '标记整季已看' : 'Mark Season Watched'),
-              ),
           ],
         ),
         if (seasonKeys.isNotEmpty) ...[

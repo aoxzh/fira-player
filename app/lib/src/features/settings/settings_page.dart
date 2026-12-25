@@ -20,6 +20,7 @@ import 'app_update_dialog.dart';
 import 'app_updater.dart';
 import 'bluray_menu_settings_card.dart';
 import 'desktop_tray_card.dart';
+import 'media_integrations_card.dart';
 import 'playback_engine_card.dart';
 import 'scrobbler_settings_card.dart';
 import 'sync_settings_card.dart';
@@ -530,6 +531,8 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                 ],
               ),
             ),
+            const SizedBox(height: FiraSpacing.md),
+            const MediaIntegrationsCard(),
             const SizedBox(height: FiraSpacing.xl),
 
             // 4. Sync, Scrobbler, Connect & DLNA

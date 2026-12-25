@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../bridge/fira_core_service.dart';
+import '../../bridge/fira_library_bridge_ext.dart';
 import '../../l10n/generated/app_localizations.dart';
 import '../../layout/window_size.dart';
 import '../../platform/external_player.dart';
@@ -61,6 +62,8 @@ class _MediaDetailPageState extends ConsumerState<MediaDetailPage> {
   int _selectedAudioIndex = 0;
   int _selectedSubtitleIndex = 0;
   bool _resolvingPlayback = false;
+  bool _writingNfo = false;
+  bool _preloadingEpisodes = false;
 
   bool _isZh(BuildContext context) =>
       Localizations.localeOf(context).languageCode.startsWith('zh');
@@ -496,6 +499,106 @@ class _MediaDetailPageState extends ConsumerState<MediaDetailPage> {
     );
   }
 
+  Future<void> _writeNfo(FiraMediaItem summary, {bool overwrite = false}) async {
+    if (_writingNfo || summary.id <= 0) return;
+    setState(() => _writingNfo = true);
+    final zh = _isZh(context);
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    try {
+      final report = await ref
+          .read(firaCoreProvider)
+          .writeNfoForItem(summary.id, overwrite: overwrite);
+      if (!mounted) return;
+      if (report.isSkippedExisting && !overwrite) {
+        messenger?.showSnackBar(
+          SnackBar(
+            content: Text(
+              zh
+                  ? 'NFO 已存在，已跳过：${report.path}'
+                  : 'NFO already exists: ${report.path}',
+            ),
+            action: SnackBarAction(
+              label: zh ? '覆盖写入' : 'Overwrite',
+              onPressed: () => _writeNfo(summary, overwrite: true),
+            ),
+          ),
+        );
+      } else {
+        messenger?.showSnackBar(
+          SnackBar(
+            content: Text(
+              zh ? '已写回 NFO：${report.path}' : 'NFO written: ${report.path}',
+            ),
+          ),
+        );
+      }
+    } catch (e) {
+      if (!mounted) return;
+      messenger?.showSnackBar(
+        SnackBar(
+          content: Text(zh ? '写回 NFO 失败：$e' : 'Failed to write NFO: $e'),
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => _writingNfo = false);
+    }
+  }
+
+  Future<void> _preloadNextUnwatched(
+    FiraMediaItem summary,
+    List<FiraMediaItem> episodes,
+  ) async {
+    if (_preloadingEpisodes) return;
+    setState(() => _preloadingEpisodes = true);
+    final zh = _isZh(context);
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    try {
+      final core = ref.read(firaCoreProvider);
+      var targetIds = await core.planNextUnwatchedEpisodes(
+        summary.id,
+        count: 3,
+      );
+      if (targetIds.isEmpty &&
+          !core.nativeAvailable &&
+          core is! FiraLibraryBridgeHooks) {
+        targetIds = episodes
+            .where((ep) => !ep.isWatched && ep.id > 0)
+            .take(3)
+            .map((ep) => ep.id)
+            .toList(growable: false);
+      }
+      var queued = 0;
+      for (final epId in targetIds) {
+        await core.offlineEnqueue(epId);
+        queued++;
+      }
+      ref.read(libraryRefreshTickProvider.notifier).bump();
+      ref.invalidate(offlineDownloadsProvider);
+      ref.invalidate(offlineStorageProvider);
+      if (!mounted) return;
+      messenger?.showSnackBar(
+        SnackBar(
+          content: Text(
+            queued == 0
+                ? (zh ? '没有待缓存的未观看剧集' : 'No unwatched episodes to preload')
+                : (zh
+                      ? '已加入 $queued 集到离线缓存队列'
+                      : 'Queued $queued unwatched episodes for offline download'),
+          ),
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      messenger?.showSnackBar(
+        SnackBar(
+          content: Text(zh ? '预缓存剧集失败：$e' : 'Failed to preload episodes: $e'),
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => _preloadingEpisodes = false);
+    }
+  }
+
   List<FiraMediaItem> _resolveSimilarItems(FiraMediaItem summary) {
     if (widget.initialSimilarItems != null) return widget.initialSimilarItems!;
     final live =
@@ -641,6 +744,8 @@ class _MediaDetailPageState extends ConsumerState<MediaDetailPage> {
                 }
               },
               onEnrichTap: widget.onEnrichTap,
+              onWriteNfo: () => _writeNfo(summary),
+              writingNfo: _writingNfo,
               selectedAudioIndex: _selectedAudioIndex,
               selectedSubtitleIndex: _selectedSubtitleIndex,
               onSelectAudioIndex: (i) =>
@@ -711,6 +816,10 @@ class _MediaDetailPageState extends ConsumerState<MediaDetailPage> {
                           groupedSeasons[activeSeason] ?? const [],
                         )
                       : null,
+                  onPreloadNextUnwatched: summary.id > 0
+                      ? () => _preloadNextUnwatched(summary, episodes)
+                      : null,
+                  preloadingEpisodes: _preloadingEpisodes,
                 ),
               ),
             ),

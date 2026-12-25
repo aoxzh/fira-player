@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../bridge/fira_core_service.dart';
+import '../../bridge/fira_library_bridge_ext.dart';
 import '../../l10n/generated/app_localizations.dart';
 import '../../theme/theme.dart';
 import '../../widgets/tech_badge.dart';
@@ -20,9 +21,11 @@ class PluginsPage extends ConsumerStatefulWidget {
 
 class _PluginsPageState extends ConsumerState<PluginsPage> {
   bool _busy = false;
+  String _channel = 'open_source';
 
   void _refresh() {
     ref.invalidate(pluginsProvider);
+    ref.invalidate(channelPluginsProvider(_channel));
     ref.read(libraryRefreshTickProvider.notifier).bump();
   }
 
@@ -68,6 +71,27 @@ class _PluginsPageState extends ConsumerState<PluginsPage> {
     }
   }
 
+  Future<void> _installPublicDomainExample() async {
+    if (_busy) return;
+    final zh = Localizations.localeOf(context).languageCode.startsWith('zh');
+    setState(() => _busy = true);
+    try {
+      final core = ref.read(firaCoreProvider);
+      final json = await core.builtinPublicDomainRuleJson();
+      final imported = await core.pluginImportRule(json);
+      _refresh();
+      _snack(
+        zh
+            ? '已安装 Internet Archive 公版电影示例规则（${imported.length} 条）'
+            : 'Installed Internet Archive Public Domain example (${imported.length})',
+      );
+    } catch (e) {
+      _snack('$e');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
   Future<void> _exportRuleCode(FiraPluginInfo plugin) async {
     final l10n = AppLocalizations.of(context);
     try {
@@ -92,8 +116,9 @@ class _PluginsPageState extends ConsumerState<PluginsPage> {
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
+    final zh = Localizations.localeOf(context).languageCode.startsWith('zh');
     final colors = context.firaColors;
-    final pluginsAsync = ref.watch(pluginsProvider);
+    final pluginsAsync = ref.watch(channelPluginsProvider(_channel));
 
     return Scaffold(
       appBar: AppBar(
@@ -126,11 +151,62 @@ class _PluginsPageState extends ConsumerState<PluginsPage> {
               FiraSpacing.lg,
               FiraSpacing.sm,
             ),
-            child: Text(
-              l10n.pluginsNote,
-              style: Theme.of(
-                context,
-              ).textTheme.bodySmall?.copyWith(color: colors.onSurfaceVariant),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  l10n.pluginsNote,
+                  style: Theme.of(
+                    context,
+                  ).textTheme.bodySmall?.copyWith(color: colors.onSurfaceVariant),
+                ),
+                const SizedBox(height: FiraSpacing.sm),
+                Wrap(
+                  spacing: FiraSpacing.md,
+                  runSpacing: FiraSpacing.sm,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    SegmentedButton<String>(
+                      key: const Key('plugins_channel_selector'),
+                      segments: [
+                        ButtonSegment(
+                          value: 'open_source',
+                          label: Text(zh ? '开源渠道' : 'Open Source'),
+                        ),
+                        ButtonSegment(
+                          value: 'app_store',
+                          label: Text(zh ? '商店渠道' : 'App Store'),
+                        ),
+                      ],
+                      selected: {_channel},
+                      onSelectionChanged: (set) =>
+                          setState(() => _channel = set.first),
+                    ),
+                    if (_channel == 'open_source')
+                      FilledButton.tonalIcon(
+                        key: const Key('plugins_install_pd_example_btn'),
+                        onPressed: _busy ? null : _installPublicDomainExample,
+                        icon: const Icon(Icons.public_rounded, size: 18),
+                        label: Text(
+                          zh
+                              ? '一键安装 Internet Archive 公版电影示例'
+                              : 'Install Internet Archive Public Domain Example',
+                        ),
+                      ),
+                  ],
+                ),
+                if (_channel == 'app_store') ...[
+                  const SizedBox(height: FiraSpacing.xs),
+                  Text(
+                    zh
+                        ? '商店渠道策略：按 PRD 4.8 仅展示合规内置扩展，自动隐藏第三方解析源插件。'
+                        : 'App Store channel policy (PRD 4.8): third-party scraping plugins are hidden.',
+                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                      color: colors.flameGold,
+                    ),
+                  ),
+                ],
+              ],
             ),
           ),
           Expanded(

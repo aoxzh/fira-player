@@ -33,6 +33,8 @@ class MediaDetailHeroBanner extends StatelessWidget {
     required this.onOpenExternalPlayer,
     required this.onRevealFile,
     this.onEnrichTap,
+    this.onWriteNfo,
+    this.writingNfo = false,
     this.selectedAudioIndex = 0,
     this.selectedSubtitleIndex = 0,
     this.onSelectAudioIndex,
@@ -60,6 +62,8 @@ class MediaDetailHeroBanner extends StatelessWidget {
   final VoidCallback onOpenExternalPlayer;
   final VoidCallback onRevealFile;
   final VoidCallback? onEnrichTap;
+  final VoidCallback? onWriteNfo;
+  final bool writingNfo;
   final int selectedAudioIndex;
   final int selectedSubtitleIndex;
   final ValueChanged<int>? onSelectAudioIndex;
@@ -478,6 +482,31 @@ class MediaDetailHeroBanner extends StatelessWidget {
                 FiraPalette.cinemaWhiteButton,
                 zh ? '重新刮削' : 'Enrich',
                 onEnrichTap!,
+              ),
+            if (summary.id > 0 && onWriteNfo != null)
+              OutlinedButton.icon(
+                key: const Key('detail_write_nfo_btn'),
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: FiraPalette.cinemaWhiteButton,
+                  backgroundColor: colors.glassSurface,
+                  side: BorderSide(color: colors.hairlineBorder),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: FiraSpacing.md + 2,
+                    vertical: FiraSpacing.sm,
+                  ),
+                ),
+                onPressed: writingNfo ? null : onWriteNfo,
+                icon: writingNfo
+                    ? const SizedBox.square(
+                        dimension: 15,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Icon(
+                        Icons.description_outlined,
+                        size: 17,
+                        color: FiraPalette.cinemaWhiteButton,
+                      ),
+                label: Text(zh ? '写回 NFO' : 'Write NFO'),
               ),
           ],
         ),

@@ -14,6 +14,7 @@ import '../../theme/theme.dart';
 import '../../widgets/fira_mascot.dart';
 import '../../widgets/tech_badge.dart';
 import 'bluray_folder_opener.dart';
+import 'dlna_browser_dialog.dart';
 import 'local_media_scanner.dart';
 import 'network_failover_card.dart';
 import 'network_source_dialog.dart';
@@ -280,6 +281,12 @@ class _SourcesPageState extends ConsumerState<SourcesPage> {
                   label: Text(l10n.sourcesMediaServer),
                 ),
                 OutlinedButton.icon(
+                  key: const Key('sources_dlna_browse_btn'),
+                  onPressed: () => showDlnaBrowserDialog(context),
+                  icon: const Icon(Icons.connected_tv_rounded),
+                  label: Text(isZh ? '浏览 DLNA' : 'Browse DLNA'),
+                ),
+                OutlinedButton.icon(
                   onPressed: _discovering ? null : _discoverLan,
                   icon: const Icon(Icons.radar_rounded),
                   label: Text(l10n.actionDiscoverLan),
@@ -305,10 +312,21 @@ class _SourcesPageState extends ConsumerState<SourcesPage> {
                     subtitle: Text(
                       '${svc.kind.toUpperCase()} · ${svc.host}:${svc.port}',
                     ),
-                    trailing: FilledButton.tonal(
-                      onPressed: () => _openNetworkDialog(prefill: svc),
-                      child: Text(l10n.actionAddSource),
-                    ),
+                    trailing:
+                        (svc.kind.toLowerCase().contains('dlna') ||
+                            svc.kind.toLowerCase().contains('upnp'))
+                        ? FilledButton.tonal(
+                            onPressed: () => showDlnaBrowserDialog(
+                              context,
+                              initialDescriptionUrl:
+                                  'http://${svc.host}:${svc.port}${svc.path ?? ''}',
+                            ),
+                            child: Text(isZh ? '浏览 DLNA' : 'Browse DLNA'),
+                          )
+                        : FilledButton.tonal(
+                            onPressed: () => _openNetworkDialog(prefill: svc),
+                            child: Text(l10n.actionAddSource),
+                          ),
                   ),
               ],
             ),

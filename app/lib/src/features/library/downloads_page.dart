@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../bridge/fira_core_service.dart';
+import '../../bridge/fira_library_bridge_ext.dart';
 import '../../l10n/generated/app_localizations.dart';
 import '../../theme/theme.dart';
 import '../../widgets/tech_badge.dart';
@@ -20,6 +21,7 @@ class DownloadsPage extends ConsumerStatefulWidget {
 
 class _DownloadsPageState extends ConsumerState<DownloadsPage> {
   Timer? _pollTimer;
+  bool _cleaningWatched = false;
 
   @override
   void initState() {
@@ -53,6 +55,34 @@ class _DownloadsPageState extends ConsumerState<DownloadsPage> {
     ref.read(libraryRefreshTickProvider.notifier).bump();
   }
 
+  Future<void> _autoCleanWatched() async {
+    if (_cleaningWatched) return;
+    setState(() => _cleaningWatched = true);
+    final isZh = Localizations.localeOf(context).languageCode.startsWith('zh');
+    try {
+      final cleanedIds = await ref
+          .read(firaCoreProvider)
+          .autoCleanWatchedDownloads();
+      _refresh();
+      if (!mounted) return;
+      final msg = cleanedIds.isEmpty
+          ? (isZh ? '没有可清理的已观看离线缓存' : 'No watched downloads to clean')
+          : (isZh
+                ? '已清理 ${cleanedIds.length} 个已观看离线缓存'
+                : 'Cleaned ${cleanedIds.length} watched downloads');
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+        SnackBar(content: Text(msg)),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+        SnackBar(content: Text('$e')),
+      );
+    } finally {
+      if (mounted) setState(() => _cleaningWatched = false);
+    }
+  }
+
   Future<void> _playOffline(FiraOfflineDownload item) async {
     final target = await ref.read(firaCoreProvider).resolvePlayback(item.itemId);
     if (!mounted) return;
@@ -67,11 +97,13 @@ class _DownloadsPageState extends ConsumerState<DownloadsPage> {
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
+    final isZh = Localizations.localeOf(context).languageCode.startsWith('zh');
     final colors = context.firaColors;
     final listAsync = ref.watch(offlineDownloadsProvider);
     final storage =
         ref.watch(offlineStorageProvider).asData?.value ??
         const FiraOfflineStorage();
+    final wifiOnly = ref.watch(offlineWifiOnlyProvider);
 
     final quotaOptions = const <int>[0, 10240, 20480, 51200, 102400];
     final effectiveQuota = quotaOptions.contains(storage.quotaMb)
@@ -96,60 +128,117 @@ class _DownloadsPageState extends ConsumerState<DownloadsPage> {
             child: Card(
               child: Padding(
                 padding: const EdgeInsets.all(FiraSpacing.md),
-                child: Row(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    Icon(
-                      Icons.download_for_offline_rounded,
-                      color: colors.cinemaCyan,
-                    ),
-                    const SizedBox(width: FiraSpacing.md),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            '${l10n.offlineUsed}: ${_fmtBytes(storage.usedBytes)}',
-                            style: Theme.of(context).textTheme.titleSmall
-                                ?.copyWith(fontWeight: FontWeight.w700),
-                          ),
-                          const SizedBox(height: 2),
-                          Text(
-                            '${l10n.offlineDownloaded}: ${storage.completedCount}',
-                            style: Theme.of(context).textTheme.bodySmall
-                                ?.copyWith(color: colors.onSurfaceVariant),
-                          ),
-                        ],
-                      ),
-                    ),
-                    SizedBox(
-                      width: 170,
-                      child: DropdownButtonFormField<int>(
-                        initialValue: effectiveQuota,
-                        isExpanded: true,
-                        decoration: InputDecoration(
-                          labelText: l10n.offlineQuota,
-                          isDense: true,
-                          border: const OutlineInputBorder(),
+                    Row(
+                      children: [
+                        Icon(
+                          Icons.download_for_offline_rounded,
+                          color: colors.cinemaCyan,
                         ),
-                        items: [
-                          for (final mb in quotaOptions)
-                            DropdownMenuItem(
-                              value: mb,
-                              child: Text(
-                                mb == 0
-                                    ? l10n.offlineUnlimited
-                                    : '${mb ~/ 1024} GB',
+                        const SizedBox(width: FiraSpacing.md),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                '${l10n.offlineUsed}: ${_fmtBytes(storage.usedBytes)}',
+                                style: Theme.of(context).textTheme.titleSmall
+                                    ?.copyWith(fontWeight: FontWeight.w700),
                               ),
+                              const SizedBox(height: 2),
+                              Text(
+                                '${l10n.offlineDownloaded}: ${storage.completedCount}',
+                                style: Theme.of(context).textTheme.bodySmall
+                                    ?.copyWith(color: colors.onSurfaceVariant),
+                              ),
+                            ],
+                          ),
+                        ),
+                        SizedBox(
+                          width: 170,
+                          child: DropdownButtonFormField<int>(
+                            initialValue: effectiveQuota,
+                            isExpanded: true,
+                            decoration: InputDecoration(
+                              labelText: l10n.offlineQuota,
+                              isDense: true,
+                              border: const OutlineInputBorder(),
                             ),
-                        ],
-                        onChanged: (v) async {
-                          if (v == null) return;
-                          await ref
-                              .read(firaCoreProvider)
-                              .offlineSetQuotaMb(v);
-                          _refresh();
-                        },
-                      ),
+                            items: [
+                              for (final mb in quotaOptions)
+                                DropdownMenuItem(
+                                  value: mb,
+                                  child: Text(
+                                    mb == 0
+                                        ? l10n.offlineUnlimited
+                                        : '${mb ~/ 1024} GB',
+                                  ),
+                                ),
+                            ],
+                            onChanged: (v) async {
+                              if (v == null) return;
+                              await ref
+                                  .read(firaCoreProvider)
+                                  .offlineSetQuotaMb(v);
+                              _refresh();
+                            },
+                          ),
+                        ),
+                      ],
+                    ),
+                    const Divider(height: FiraSpacing.lg),
+                    Wrap(
+                      spacing: FiraSpacing.md,
+                      runSpacing: FiraSpacing.xs,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      alignment: WrapAlignment.spaceBetween,
+                      children: [
+                        Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              Icons.wifi_rounded,
+                              size: 18,
+                              color: colors.onSurfaceVariant,
+                            ),
+                            const SizedBox(width: FiraSpacing.xs),
+                            Text(
+                              isZh ? '仅在 Wi-Fi 下离线下载' : 'Download on Wi-Fi only',
+                              style: Theme.of(context).textTheme.bodyMedium,
+                            ),
+                            const SizedBox(width: FiraSpacing.xs),
+                            Switch(
+                              key: const Key('downloads_wifi_only_switch'),
+                              value: wifiOnly,
+                              onChanged: (v) => ref
+                                  .read(offlineWifiOnlyProvider.notifier)
+                                  .set(v),
+                            ),
+                          ],
+                        ),
+                        OutlinedButton.icon(
+                          key: const Key('downloads_autoclean_btn'),
+                          onPressed: _cleaningWatched
+                              ? null
+                              : _autoCleanWatched,
+                          icon: _cleaningWatched
+                              ? const SizedBox.square(
+                                  dimension: 15,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                  ),
+                                )
+                              : const Icon(
+                                  Icons.cleaning_services_outlined,
+                                  size: 17,
+                                ),
+                          label: Text(
+                            isZh ? '清理已看缓存' : 'Auto-clean watched',
+                          ),
+                        ),
+                      ],
                     ),
                   ],
                 ),
