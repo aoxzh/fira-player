@@ -177,14 +177,10 @@ pub fn is_ignored_video_file(name: &str, size_bytes: u64) -> bool {
             return true;
         }
     }
-    if size_bytes < SAMPLE_JUNK_MAX_BYTES
+    size_bytes < SAMPLE_JUNK_MAX_BYTES
         && stem
             .split(['.', '_', '-', ' ', '[', ']', '(', ')'])
             .any(|tok| matches!(tok, "sample" | "trailer" | "preview"))
-    {
-        return true;
-    }
-    false
 }
 
 /// 判断路径是否为外挂字幕文件。

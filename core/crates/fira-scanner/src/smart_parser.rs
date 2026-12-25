@@ -1618,16 +1618,11 @@ pub fn is_generic_or_opaque_title(cleaned: &str) -> bool {
     }
 
     // 纯 8+ 位十六进制哈希（无空格且包含至少一个数字和一个字母）
-    if trimmed.len() >= 8
+    trimmed.len() >= 8
         && !trimmed.contains(' ')
         && trimmed.chars().all(|c| c.is_ascii_hexdigit())
         && trimmed.chars().any(|c| c.is_ascii_digit())
         && trimmed.chars().any(|c| c.is_ascii_alphabetic())
-    {
-        return true;
-    }
-
-    false
 }
 
 // ============================================================================
