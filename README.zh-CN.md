@@ -6,7 +6,7 @@
 
 **开源跨平台本地 / NAS 全能影音播放器与个人海报墙 · 无需部署服务端，开箱即看**
 
-[![最新版本](https://img.shields.io/badge/Release-v0.3.1-FF6B1A.svg)](https://github.com/aoxzh/fira-player/releases)
+[![最新版本](https://img.shields.io/badge/Release-v0.3.2-FF6B1A.svg)](https://github.com/aoxzh/fira-player/releases)
 [![CI 状态](https://img.shields.io/github/actions/workflow/status/aoxzh/fira-player/ci.yml?branch=main&label=CI&color=5CE1FF)](https://github.com/aoxzh/fira-player/actions/workflows/ci.yml)
 [![开源协议: MPL-2.0](https://img.shields.io/badge/License-MPL--2.0-FFB838.svg)](LICENSE)
 [![核心: Rust](https://img.shields.io/badge/Core-Rust-FF6B1A.svg)](core/)
@@ -115,17 +115,17 @@
 
 <a id="安装与下载"></a>
 
-## 安装与下载（v0.3.1）
+## 安装与下载（v0.3.2）
 
 所有安装包与便携包均由 GitHub Actions 自动构建，并附带可供校验的 [`SHA256SUMS.txt`](https://github.com/aoxzh/fira-player/releases)。
 
 | 平台 | 当前版本 | 下载包与说明 |
 |---|---|---|
-| **Windows**（10/11 x64） | **v0.3.1** | [`fira-player-0.3.1-windows-x64-setup.exe`](https://github.com/aoxzh/fira-player/releases) *（免管理员安装器）* · [`fira-player-0.3.1-windows-x64.zip`](https://github.com/aoxzh/fira-player/releases) *（绿色便携 ZIP）* |
-| **Android**（8.0+ arm64 · 手机 / 平板 / 电视） | **v0.3.1** | [`fira-player-0.3.1-android-arm64.apk`](https://github.com/aoxzh/fira-player/releases) *（正式签名 APK，内置 SHA-256 校验自动更新；无需 Google 服务）* |
-| **Linux**（x86_64） | **v0.3.1** | [`fira-player-0.3.1-linux-x64.AppImage`](https://github.com/aoxzh/fira-player/releases) *（AppImage 单文件）* · [`fira-player-0.3.1-linux-x64.tar.gz`](https://github.com/aoxzh/fira-player/releases) *（便携压缩包）* |
-| **macOS**（Apple Silicon） | **v0.3.1** | [`fira-player-0.3.1-macos-arm64.dmg`](https://github.com/aoxzh/fira-player/releases) *（DMG 安装镜像）* · [`fira-player-0.3.1-macos-arm64.tar.gz`](https://github.com/aoxzh/fira-player/releases) *（压缩归档）* |
-| **`fira-node`**（可选无头 NAS 节点） | **v0.3.1** | [Linux / Windows / macOS 单二进制](https://github.com/aoxzh/fira-player/releases) · `ghcr.io/aoxzh/fira-node:latest`（`amd64` / `arm64`） |
+| **Windows**（10/11 x64） | **v0.3.2** | [`fira-player-0.3.2-windows-x64-setup.exe`](https://github.com/aoxzh/fira-player/releases) *（免管理员安装器）* · [`fira-player-0.3.2-windows-x64.zip`](https://github.com/aoxzh/fira-player/releases) *（绿色便携 ZIP）* |
+| **Android**（8.0+ arm64 · 手机 / 平板 / 电视） | **v0.3.2** | [`fira-player-0.3.2-android-arm64.apk`](https://github.com/aoxzh/fira-player/releases) *（正式签名 APK，内置 SHA-256 校验自动更新；无需 Google 服务）* |
+| **Linux**（x86_64） | **v0.3.2** | [`fira-player-0.3.2-linux-x64.AppImage`](https://github.com/aoxzh/fira-player/releases) *（AppImage 单文件）* · [`fira-player-0.3.2-linux-x64.tar.gz`](https://github.com/aoxzh/fira-player/releases) *（便携压缩包）* |
+| **macOS**（Apple Silicon） | **v0.3.2** | [`fira-player-0.3.2-macos-arm64.dmg`](https://github.com/aoxzh/fira-player/releases) *（DMG 安装镜像）* · [`fira-player-0.3.2-macos-arm64.tar.gz`](https://github.com/aoxzh/fira-player/releases) *（压缩归档）* |
+| **`fira-node`**（可选无头 NAS 节点） | **v0.3.2** | [Linux / Windows / macOS 单二进制](https://github.com/aoxzh/fira-player/releases) · `ghcr.io/aoxzh/fira-node:latest`（`amd64` / `arm64`） |
 
 ### 可选：在 NAS 上一行部署 `fira-node`（Docker）
 
