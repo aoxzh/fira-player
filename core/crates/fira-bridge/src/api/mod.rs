@@ -2631,6 +2631,11 @@ fn parse_control(
     volume: Option<f32>,
 ) -> std::result::Result<fira_core::connect::Control, String> {
     use fira_core::connect::Control;
+    if let Some(text) = kind.strip_prefix("text:") {
+        return Ok(Control::SendText {
+            text: text.to_string(),
+        });
+    }
     match kind {
         "play" => Ok(Control::Play),
         "pause" => Ok(Control::Pause),
@@ -2641,9 +2646,46 @@ fn parse_control(
         "seek" => Ok(Control::Seek {
             position_ms: position_ms.unwrap_or(0),
         }),
+        "seek_forward" => {
+            let ms = position_ms.unwrap_or(10_000).min(86_400_000);
+            Ok(Control::SeekRelative {
+                delta_ms: i64::try_from(ms).unwrap_or(10_000),
+            })
+        }
+        "seek_backward" => {
+            let ms = position_ms.unwrap_or(10_000).min(86_400_000);
+            Ok(Control::SeekRelative {
+                delta_ms: -i64::try_from(ms).unwrap_or(10_000),
+            })
+        }
+        "seek_relative" => {
+            let delta_ms = if let Some(sec) = volume {
+                (f64::from(sec) * 1000.0).round() as i64
+            } else {
+                let ms = position_ms.unwrap_or(0).min(86_400_000);
+                i64::try_from(ms).unwrap_or(0)
+            };
+            Ok(Control::SeekRelative {
+                delta_ms: delta_ms.clamp(-86_400_000, 86_400_000),
+            })
+        }
         "volume" => Ok(Control::Volume {
             volume: volume.unwrap_or(1.0).clamp(0.0, 1.0),
         }),
+        "toggle_mute" => Ok(Control::ToggleMute),
+        "toggle_fullscreen" => Ok(Control::ToggleFullscreen),
+        "cycle_audio" => Ok(Control::CycleAudio),
+        "cycle_subtitle" => Ok(Control::CycleSubtitle),
+        "set_speed" => Ok(Control::SetSpeed {
+            speed: volume.unwrap_or(1.0).clamp(0.25, 4.0),
+        }),
+        "dpad_up" => Ok(Control::DpadUp),
+        "dpad_down" => Ok(Control::DpadDown),
+        "dpad_left" => Ok(Control::DpadLeft),
+        "dpad_right" => Ok(Control::DpadRight),
+        "dpad_select" => Ok(Control::DpadSelect),
+        "back" => Ok(Control::Back),
+        "menu" => Ok(Control::Menu),
         other => Err(format!("unsupported control action: {other}")),
     }
 }
@@ -2764,10 +2806,122 @@ fn to_local_command_dto(c: fira_core::connect::LocalCommand) -> LocalCommandDto 
             start: None,
             play: None,
         },
+        C::SeekRelative { delta_ms } => LocalCommandDto {
+            kind: "seek_relative".into(),
+            position_ms: Some(delta_ms.unsigned_abs()),
+            volume: Some((delta_ms as f64 / 1000.0) as f32),
+            targets: Vec::new(),
+            start: None,
+            play: None,
+        },
         C::Volume { volume } => LocalCommandDto {
             kind: "volume".into(),
             position_ms: None,
             volume: Some(volume),
+            targets: Vec::new(),
+            start: None,
+            play: None,
+        },
+        C::ToggleMute => LocalCommandDto {
+            kind: "toggle_mute".into(),
+            position_ms: None,
+            volume: None,
+            targets: Vec::new(),
+            start: None,
+            play: None,
+        },
+        C::ToggleFullscreen => LocalCommandDto {
+            kind: "toggle_fullscreen".into(),
+            position_ms: None,
+            volume: None,
+            targets: Vec::new(),
+            start: None,
+            play: None,
+        },
+        C::CycleAudio => LocalCommandDto {
+            kind: "cycle_audio".into(),
+            position_ms: None,
+            volume: None,
+            targets: Vec::new(),
+            start: None,
+            play: None,
+        },
+        C::CycleSubtitle => LocalCommandDto {
+            kind: "cycle_subtitle".into(),
+            position_ms: None,
+            volume: None,
+            targets: Vec::new(),
+            start: None,
+            play: None,
+        },
+        C::SetSpeed { speed } => LocalCommandDto {
+            kind: "set_speed".into(),
+            position_ms: None,
+            volume: Some(speed),
+            targets: Vec::new(),
+            start: None,
+            play: None,
+        },
+        C::DpadUp => LocalCommandDto {
+            kind: "dpad_up".into(),
+            position_ms: None,
+            volume: None,
+            targets: Vec::new(),
+            start: None,
+            play: None,
+        },
+        C::DpadDown => LocalCommandDto {
+            kind: "dpad_down".into(),
+            position_ms: None,
+            volume: None,
+            targets: Vec::new(),
+            start: None,
+            play: None,
+        },
+        C::DpadLeft => LocalCommandDto {
+            kind: "dpad_left".into(),
+            position_ms: None,
+            volume: None,
+            targets: Vec::new(),
+            start: None,
+            play: None,
+        },
+        C::DpadRight => LocalCommandDto {
+            kind: "dpad_right".into(),
+            position_ms: None,
+            volume: None,
+            targets: Vec::new(),
+            start: None,
+            play: None,
+        },
+        C::DpadSelect => LocalCommandDto {
+            kind: "dpad_select".into(),
+            position_ms: None,
+            volume: None,
+            targets: Vec::new(),
+            start: None,
+            play: None,
+        },
+        C::Back => LocalCommandDto {
+            kind: "back".into(),
+            position_ms: None,
+            volume: None,
+            targets: Vec::new(),
+            start: None,
+            play: None,
+        },
+        C::Menu => LocalCommandDto {
+            kind: "menu".into(),
+            position_ms: None,
+            volume: None,
+            targets: Vec::new(),
+            start: None,
+            play: None,
+        },
+        C::SendText { text } => LocalCommandDto {
+            kind: format!("text:{text}"),
+            position_ms: None,
+            volume: None,
             targets: Vec::new(),
             start: None,
             play: None,

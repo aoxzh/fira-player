@@ -1079,9 +1079,37 @@ mod tests {
             )
             .await
             .unwrap();
+        client
+            .connect_control(
+                device_id.clone(),
+                Control::SeekRelative { delta_ms: -10_000 },
+            )
+            .await
+            .unwrap();
+        client
+            .connect_control(device_id.clone(), Control::ToggleFullscreen)
+            .await
+            .unwrap();
+        client
+            .connect_control(device_id.clone(), Control::SetSpeed { speed: 1.5 })
+            .await
+            .unwrap();
+        client
+            .connect_control(device_id.clone(), Control::DpadUp)
+            .await
+            .unwrap();
+        client
+            .connect_control(
+                device_id.clone(),
+                Control::SendText {
+                    text: "05:30".into(),
+                },
+            )
+            .await
+            .unwrap();
         let mut commands = server.connect_poll_commands();
         for _ in 0..40 {
-            if commands.len() >= 2 {
+            if commands.len() >= 7 {
                 break;
             }
             tokio::time::sleep(Duration::from_millis(25)).await;
@@ -1091,6 +1119,25 @@ mod tests {
         assert!(
             commands.contains(&LocalCommand::Seek {
                 position_ms: 42_000
+            }),
+            "{commands:?}"
+        );
+        assert!(
+            commands.contains(&LocalCommand::SeekRelative { delta_ms: -10_000 }),
+            "{commands:?}"
+        );
+        assert!(
+            commands.contains(&LocalCommand::ToggleFullscreen),
+            "{commands:?}"
+        );
+        assert!(
+            commands.contains(&LocalCommand::SetSpeed { speed: 1.5 }),
+            "{commands:?}"
+        );
+        assert!(commands.contains(&LocalCommand::DpadUp), "{commands:?}");
+        assert!(
+            commands.contains(&LocalCommand::SendText {
+                text: "05:30".into()
             }),
             "{commands:?}"
         );

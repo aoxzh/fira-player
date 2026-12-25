@@ -497,9 +497,30 @@ fn apply_control(core: &FiraCore, action: Control) -> Result<()> {
         Control::Next => LocalCommand::Next,
         Control::Previous => LocalCommand::Previous,
         Control::Seek { position_ms } => LocalCommand::Seek { position_ms },
+        Control::SeekRelative { delta_ms } => LocalCommand::SeekRelative {
+            delta_ms: delta_ms.clamp(-86_400_000, 86_400_000),
+        },
         Control::Volume { volume } => LocalCommand::Volume {
             volume: volume.clamp(0.0, 1.0),
         },
+        Control::ToggleMute => LocalCommand::ToggleMute,
+        Control::ToggleFullscreen => LocalCommand::ToggleFullscreen,
+        Control::CycleAudio => LocalCommand::CycleAudio,
+        Control::CycleSubtitle => LocalCommand::CycleSubtitle,
+        Control::SetSpeed { speed } => LocalCommand::SetSpeed {
+            speed: speed.clamp(0.25, 4.0),
+        },
+        Control::DpadUp => LocalCommand::DpadUp,
+        Control::DpadDown => LocalCommand::DpadDown,
+        Control::DpadLeft => LocalCommand::DpadLeft,
+        Control::DpadRight => LocalCommand::DpadRight,
+        Control::DpadSelect => LocalCommand::DpadSelect,
+        Control::Back => LocalCommand::Back,
+        Control::Menu => LocalCommand::Menu,
+        Control::SendText { text } => {
+            let trimmed: String = text.trim().chars().take(256).collect();
+            LocalCommand::SendText { text: trimmed }
+        }
     };
     core.connect.enqueue_command(command);
     Ok(())

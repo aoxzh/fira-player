@@ -10,6 +10,8 @@ import '../../l10n/generated/app_localizations.dart';
 import '../../theme/theme.dart';
 import '../../widgets/tech_badge.dart';
 import '../settings/settings_card_primitives.dart';
+import 'connect_device_badge.dart';
+import 'connect_remote_page.dart';
 import 'connect_remote_panel.dart';
 import 'connect_runtime.dart';
 import 'pairing_code_dialog.dart';
@@ -122,7 +124,7 @@ class _ConnectSettingsCardState extends ConsumerState<ConnectSettingsCard> {
       await ref.read(connectRuntimeProvider.notifier).refresh();
       if (!mounted) return;
       if (device.paired) {
-        await showRemoteControlDialog(context, device: device);
+        await openConnectRemotePage(context, device: device);
       } else {
         _showSnack('${l10n.connectPaired}: ${device.name}');
       }
@@ -168,24 +170,6 @@ class _ConnectSettingsCardState extends ConsumerState<ConnectSettingsCard> {
       if (mounted) setState(() => _error = _cleanError(e));
     }
   }
-
-  IconData _platformIcon(String platform) => switch (platform) {
-    'android' => Icons.smartphone_rounded,
-    'windows' => Icons.desktop_windows_rounded,
-    'macos' => Icons.laptop_mac_rounded,
-    'linux' => Icons.computer_rounded,
-    'ios' => Icons.phone_iphone_rounded,
-    _ => Icons.tv_rounded,
-  };
-
-  String _platformName(String platform) => switch (platform) {
-    'android' => 'Android',
-    'windows' => 'Windows',
-    'macos' => 'macOS',
-    'linux' => 'Linux',
-    'ios' => 'iOS',
-    _ => platform,
-  };
 
   @override
   Widget build(BuildContext context) {
@@ -362,14 +346,31 @@ class _ConnectSettingsCardState extends ConsumerState<ConnectSettingsCard> {
                 ListTile(
                   contentPadding: EdgeInsets.zero,
                   leading: Icon(
-                    _platformIcon(device.platform),
-                    color: colors.cinemaCyan,
+                    connectDeviceRoleIcon(
+                      inferConnectDeviceRole(device),
+                      platform: device.platform,
+                    ),
+                    color: device.connected
+                        ? colors.accent
+                        : colors.cinemaCyan,
                   ),
-                  title: Text(device.name),
+                  title: Row(
+                    children: [
+                      Flexible(
+                        child: Text(
+                          device.name,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                      ConnectDeviceRoleBadge(device: device),
+                    ],
+                  ),
                   subtitle: Text(
                     [
                       if (device.platform.isNotEmpty)
-                        _platformName(device.platform),
+                        connectPlatformDisplayName(device.platform),
                       '${device.host}:${device.port}',
                       if (device.connected)
                         l10n.connectConnected
@@ -381,6 +382,17 @@ class _ConnectSettingsCardState extends ConsumerState<ConnectSettingsCard> {
                     spacing: 0,
                     children: [
                       if (device.connected) ...[
+                        IconButton(
+                          key: Key('connect_pad_btn_${device.deviceId}'),
+                          tooltip: 'Phone Remote',
+                          onPressed: () =>
+                              openConnectRemotePage(context, device: device),
+                          icon: Icon(
+                            Icons.touch_app_rounded,
+                            size: 19,
+                            color: colors.accent,
+                          ),
+                        ),
                         TextButton(
                           onPressed: () => showRemoteControlDialog(
                             context,
@@ -420,6 +432,13 @@ class _ConnectSettingsCardState extends ConsumerState<ConnectSettingsCard> {
                     ],
                   ),
                 ),
+            if (runtime.devices.any((d) => d.connected)) ...[
+              const SizedBox(height: FiraSpacing.sm),
+              ConnectRemoteEmbeddedPanel(
+                device: runtime.devices.firstWhere((d) => d.connected),
+              ),
+              const SizedBox(height: FiraSpacing.xs),
+            ],
             const SizedBox(height: FiraSpacing.sm),
             Text(
               l10n.connectAddByAddress,
