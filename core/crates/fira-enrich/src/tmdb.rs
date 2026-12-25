@@ -20,6 +20,19 @@ pub const DEFAULT_TMDB_API_BASE: &str = "https://api.themoviedb.org/3";
 /// 默认 TMDB 图片基地址。
 pub const DEFAULT_TMDB_IMAGE_BASE: &str = "https://image.tmdb.org/t/p";
 
+/// TMDB R18（`include_adult=true`）可见性诊断结果（MHTI 风格自检）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TmdbR18ProbeResult {
+    /// API 凭据请求是否成功。
+    pub ok: bool,
+    /// 返回结果中是否检测到 `adult == true` 的 R18 条目。
+    pub adult_results_visible: bool,
+    /// 本次诊断返回的条目总数。
+    pub result_count: usize,
+    /// 面向用户的诊断说明。
+    pub message: String,
+}
+
 /// TMDB 客户端。
 #[derive(Clone)]
 pub struct TmdbClient {
@@ -114,12 +127,23 @@ impl TmdbClient {
         &self.image_base
     }
 
-    /// 检索电影或剧集元数据。
+    /// 检索电影或剧集元数据（严格默认 `include_adult=false`）。
     pub async fn search(
         &self,
         kind: MediaKind,
         query: &str,
         year: Option<i32>,
+    ) -> Result<Vec<EnrichMatch>> {
+        self.search_with_options(kind, query, year, false).await
+    }
+
+    /// 检索电影或剧集元数据（显式控制 `include_adult`；仅当官方 NSFW 插件与 TMDB R18 开关同时启用时才可传 `true`）。
+    pub async fn search_with_options(
+        &self,
+        kind: MediaKind,
+        query: &str,
+        year: Option<i32>,
+        include_adult: bool,
     ) -> Result<Vec<EnrichMatch>> {
         let Some(key) = self.api_key.as_deref() else {
             return Err(FiraError::new(
@@ -145,7 +169,10 @@ impl TmdbClient {
             let mut pairs = url.query_pairs_mut();
             pairs.append_pair("query", trimmed);
             pairs.append_pair("language", "zh-CN");
-            pairs.append_pair("include_adult", "false");
+            pairs.append_pair(
+                "include_adult",
+                if include_adult { "true" } else { "false" },
+            );
             if let Some(y) = year {
                 let param = if is_tv { "first_air_date_year" } else { "year" };
                 pairs.append_pair(param, &y.to_string());
@@ -498,6 +525,77 @@ impl TmdbClient {
         Ok(out)
     }
 
+    /// 诊断当前 TMDB API Key / Bearer Token 是否已开启成人内容可见性（`include_adult=true`）。
+    pub async fn test_r18_visibility(&self) -> Result<TmdbR18ProbeResult> {
+        let Some(key) = self.api_key.as_deref() else {
+            return Ok(TmdbR18ProbeResult {
+                ok: false,
+                adult_results_visible: false,
+                result_count: 0,
+                message: "TMDB API key is not configured".to_string(),
+            });
+        };
+
+        let mut url = url::Url::parse(&format!("{}/search/movie", self.api_base))
+            .map_err(|e| FiraError::invalid(format!("invalid TMDB R18 probe URL: {e}")))?;
+        {
+            let mut pairs = url.query_pairs_mut();
+            pairs.append_pair("query", "adult");
+            pairs.append_pair("language", "en-US");
+            pairs.append_pair("include_adult", "true");
+            pairs.append_pair("page", "1");
+            if !is_bearer_token(key) {
+                pairs.append_pair("api_key", key);
+            }
+        }
+
+        let mut req = self.client.get(url);
+        if is_bearer_token(key) {
+            req = req.bearer_auth(key);
+        }
+
+        let resp = req.send().await.map_err(|e| {
+            FiraError::new(
+                ErrorCode::Network,
+                format!("TMDB R18 probe request failed: {}", e.without_url()),
+            )
+        })?;
+        let status = resp.status();
+        if !status.is_success() {
+            return Ok(TmdbR18ProbeResult {
+                ok: false,
+                adult_results_visible: false,
+                result_count: 0,
+                message: format!("TMDB returned HTTP {}", status.as_u16()),
+            });
+        }
+
+        let payload: TmdbSearchResponse = resp.json().await.map_err(|e| {
+            FiraError::new(
+                ErrorCode::Decode,
+                format!(
+                    "failed to parse TMDB R18 probe response: {}",
+                    e.without_url()
+                ),
+            )
+        })?;
+        let result_count = payload.results.len();
+        let adult_results_visible = payload.results.iter().any(|item| item.adult == Some(true));
+        let message = if adult_results_visible {
+            format!("TMDB R18 visibility confirmed ({result_count} results)")
+        } else {
+            format!(
+                "TMDB API reachable ({result_count} results), but no adult-flagged entries were returned; check TMDB account adult content preference"
+            )
+        };
+        Ok(TmdbR18ProbeResult {
+            ok: true,
+            adult_results_visible,
+            result_count,
+            message,
+        })
+    }
+
     /// 通过内置 HTTP 客户端拉取指定图片 URL 的原始字节。
     pub async fn fetch_image_bytes(&self, url: &str) -> Result<Vec<u8>> {
         let parsed = url::Url::parse(url.trim())
@@ -598,4 +696,6 @@ struct TmdbResultItem {
     vote_average: Option<f64>,
     poster_path: Option<String>,
     backdrop_path: Option<String>,
+    #[serde(default)]
+    adult: Option<bool>,
 }

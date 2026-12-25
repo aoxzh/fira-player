@@ -33,6 +33,17 @@ impl NfoKind {
     }
 }
 
+/// `<actor>` 节点的完整解析信息（含可选角色与头像缩略图 URL）。
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ParsedNfoActor {
+    /// 演员 / 出演者姓名。
+    pub name: String,
+    /// 饰演角色（可选）。
+    pub role: Option<String>,
+    /// 演员头像 / 缩略图 URL（`<actor><thumb>`）。
+    pub thumb: Option<String>,
+}
+
 /// 从 `.nfo` 提取的影视元数据。
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct ParsedNfo {
@@ -42,6 +53,9 @@ pub struct ParsedNfo {
     pub title: Option<String>,
     /// 原名。
     pub original_title: Option<String>,
+    /// 发行番号 / 编号（`<num>`，Peach / Jellyfin / Kodi 扩展字段）。
+    #[serde(default)]
+    pub num: Option<String>,
     /// 年份。
     pub year: Option<i32>,
     /// 首映 / 播出日期（`YYYY-MM-DD`，来自 `<premiered>` 或 `<aired>`）。
@@ -51,6 +65,9 @@ pub struct ParsedNfo {
     pub overview: Option<String>,
     /// 评分（0–10）。
     pub rating: Option<f32>,
+    /// 分级 / 审查标签（`<mpaa>` 或 `<certification>`）。
+    #[serde(default)]
+    pub mpaa: Option<String>,
     /// 季号（单集或分季 NFO）。
     pub season: Option<u32>,
     /// 集号（单集 NFO）。
@@ -64,12 +81,30 @@ pub struct ParsedNfo {
     /// TVDB ID。
     #[serde(default)]
     pub tvdb_id: Option<i64>,
-    /// 类型标签列表。
+    /// 出品方 / 制作公司列表（`<studio>`）。
+    #[serde(default)]
+    pub studios: Vec<String>,
+    /// 制片商（`<maker>`）。
+    #[serde(default)]
+    pub maker: Option<String>,
+    /// 发行厂牌（`<label>`）。
+    #[serde(default)]
+    pub label: Option<String>,
+    /// 所属系列 / 合集名称（`<series>` 或 `<set><name>`）。
+    #[serde(default)]
+    pub series: Option<String>,
+    /// 类型标签列表（`<genre>`）。
     pub genres: Vec<String>,
+    /// 自定义标签列表（`<tag>`）。
+    #[serde(default)]
+    pub tags: Vec<String>,
     /// 导演列表。
     pub directors: Vec<String>,
     /// 演员名称列表。
     pub actors: Vec<String>,
+    /// 完整演员条目列表（包含 `<actor><thumb>` 头像地址与角色）。
+    #[serde(default)]
+    pub actor_details: Vec<ParsedNfoActor>,
     /// 海报 / 缩略图 URL 列表（顶层 `<thumb>`）。
     #[serde(default)]
     pub thumbs: Vec<String>,
@@ -90,6 +125,7 @@ pub fn parse_nfo(xml: &str) -> Option<ParsedNfo> {
     let mut current_rating_is_default = false;
     let mut has_default_rating = false;
     let mut fallback_outline: Option<String> = None;
+    let mut current_actor: Option<ParsedNfoActor> = None;
     let mut current_text = String::new();
 
     loop {
@@ -115,6 +151,8 @@ pub fn parse_nfo(xml: &str) -> Option<ParsedNfo> {
                         attr.key.as_ref().eq_ignore_ascii_case("default")
                             && attr.value.as_ref().eq_ignore_ascii_case("true")
                     });
+                } else if name == "actor" {
+                    current_actor = Some(ParsedNfoActor::default());
                 }
                 current_text.clear();
                 stack.push(name);
@@ -150,7 +188,27 @@ pub fn parse_nfo(xml: &str) -> Option<ParsedNfo> {
                         .map(String::as_str);
 
                     match (parent, tag) {
-                        (Some("actor"), "name") => out.actors.push(text),
+                        (Some("actor"), "name") => {
+                            out.actors.push(text.clone());
+                            if let Some(ref mut a) = current_actor {
+                                a.name = text;
+                            }
+                        }
+                        (Some("actor"), "role") => {
+                            if let Some(ref mut a) = current_actor {
+                                a.role = Some(text);
+                            }
+                        }
+                        (Some("actor"), "thumb") => {
+                            if let Some(ref mut a) = current_actor {
+                                a.thumb = Some(text);
+                            }
+                        }
+                        (Some("set"), "name") => {
+                            if out.series.is_none() {
+                                out.series = Some(text);
+                            }
+                        }
                         (Some("ratings") | Some("rating"), "value") => {
                             if let Ok(val) = text.parse::<f32>() {
                                 if current_rating_is_default && !has_default_rating {
@@ -215,6 +273,15 @@ pub fn parse_nfo(xml: &str) -> Option<ParsedNfo> {
                             _ => {}
                         },
                         (_, "genre") => out.genres.push(text),
+                        (_, "tag") => out.tags.push(text),
+                        (_, "studio") => out.studios.push(text),
+                        (_, "maker") if stack.len() == 2 => out.maker = Some(text),
+                        (_, "label") if stack.len() == 2 => out.label = Some(text),
+                        (_, "series") if stack.len() == 2 => out.series = Some(text),
+                        (_, "num") if stack.len() == 2 => out.num = Some(text),
+                        (_, "mpaa" | "certification") if stack.len() == 2 && out.mpaa.is_none() => {
+                            out.mpaa = Some(text);
+                        }
                         (_, "director") => out.directors.push(text),
                         _ => {}
                     }
@@ -225,6 +292,12 @@ pub fn parse_nfo(xml: &str) -> Option<ParsedNfo> {
                     current_uniqueid_type = None;
                 } else if closing == Some("rating") {
                     current_rating_is_default = false;
+                } else if closing == Some("actor") {
+                    if let Some(actor) = current_actor.take() {
+                        if !actor.name.is_empty() {
+                            out.actor_details.push(actor);
+                        }
+                    }
                 }
                 stack.pop();
             }

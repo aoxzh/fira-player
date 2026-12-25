@@ -630,6 +630,7 @@ impl Library {
                      LEFT JOIN watch_progress wp ON wp.item_uid = mi.uid
                      WHERE mc.person_id = ?1
                        AND mi.kind IN ('movie', 'series', 'other')
+                       AND COALESCE(mi.is_nsfw, 0) = 0
                      ORDER BY COALESCE(mi.year, 0) DESC, mi.sort_title ASC, mc.position ASC",
                 )
                 .db()?;
@@ -733,6 +734,7 @@ impl Library {
                      INNER JOIN media_genre mg ON mg.genre_id = g.id
                      INNER JOIN media_item mi ON mi.id = mg.item_id
                      WHERE mi.kind IN ('movie', 'series', 'other')
+                       AND COALESCE(mi.is_nsfw, 0) = 0
                      GROUP BY g.id, g.name
                      HAVING cnt > 0
                      ORDER BY cnt DESC, g.name ASC",
@@ -771,7 +773,7 @@ impl Library {
                         (SELECT COUNT(*) FROM media_item ch WHERE ch.parent_id = mi.id)
                  FROM media_item mi
                  LEFT JOIN watch_progress wp ON wp.item_uid = mi.uid
-                 WHERE 1 = 1",
+                 WHERE COALESCE(mi.is_nsfw, 0) = 0",
             );
             let mut values: Vec<Value> = Vec::new();
 

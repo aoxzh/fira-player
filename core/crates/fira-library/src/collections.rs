@@ -123,7 +123,7 @@ fn query_smart_items(
     let mut sql = format!(
         "{SUMMARY_SELECT}media_item mi
          LEFT JOIN watch_progress wp ON wp.item_uid = mi.uid
-         WHERE mi.kind IN ('movie', 'series')"
+         WHERE mi.kind IN ('movie', 'series') AND COALESCE(mi.is_nsfw, 0) = 0"
     );
     let mut values: Vec<Value> = Vec::new();
 

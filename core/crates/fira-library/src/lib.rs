@@ -13,6 +13,7 @@ pub mod jellyfin_parity;
 pub mod library_health;
 pub mod migrations;
 pub mod normalize;
+pub mod nsfw;
 pub mod offline;
 pub mod profiles;
 pub mod server_ingest;
@@ -38,6 +39,10 @@ pub use intro_segments::{IntroSegmentInput, IntroSegmentRecord};
 pub use library_health::{
     DuplicateVideoEntry, DuplicateVideoGroup, HealthIssueItem, HealthIssueKind, HealthSummary,
     LibraryHealthReport, MediaFileRef,
+};
+pub use nsfw::{
+    NsfwFacetCount, NsfwFacets, NsfwItemMetadata, NsfwLibraryFilter, NsfwMediaItem,
+    NsfwMetadataUpdate, NsfwSortBy,
 };
 pub use offline::{OfflineDownloadRecord, OfflineStatus};
 pub use profiles::{
@@ -121,14 +126,15 @@ impl Library {
     pub async fn add_source(&self, mut config: SourceConfig) -> Result<SourceId> {
         let scan_mode = config.scan_mode();
         config.set_scan_mode(scan_mode);
+        let is_nsfw = config.is_nsfw();
         self.write(move |conn| {
             let addresses = serde_json::to_string(&config.addresses)
                 .map_err(|e| FiraError::invalid(e.to_string()))?;
             let options = serde_json::to_string(&config.options)
                 .map_err(|e| FiraError::invalid(e.to_string()))?;
             conn.execute(
-                "INSERT INTO source (kind, name, addresses_json, root_path, credential_ref, options_json, enabled, scan_mode, created_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+                "INSERT INTO source (kind, name, addresses_json, root_path, credential_ref, options_json, enabled, scan_mode, is_nsfw, created_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
                 params![
                     config.kind.as_str(),
                     config.name,
@@ -138,6 +144,7 @@ impl Library {
                     options,
                     i32::from(config.enabled),
                     scan_mode.as_str(),
+                    i32::from(is_nsfw),
                     now_ms(),
                 ],
             )
@@ -152,7 +159,7 @@ impl Library {
         self.read(|conn| {
             let mut stmt = conn
                 .prepare(
-                    "SELECT id, kind, name, addresses_json, root_path, credential_ref, options_json, enabled, scan_mode, last_scanned_at, last_scan_error
+                    "SELECT id, kind, name, addresses_json, root_path, credential_ref, options_json, enabled, scan_mode, COALESCE(is_nsfw, 0), last_scanned_at, last_scan_error
                      FROM source ORDER BY id ASC",
                 )
                 .db()?;
@@ -167,8 +174,9 @@ impl Library {
                     let options_json: String = row.get(6)?;
                     let enabled: i32 = row.get(7)?;
                     let scan_mode_raw: Option<String> = row.get(8)?;
-                    let last_scanned_at: Option<i64> = row.get(9)?;
-                    let last_scan_error: Option<String> = row.get(10)?;
+                    let is_nsfw: i32 = row.get(9)?;
+                    let last_scanned_at: Option<i64> = row.get(10)?;
+                    let last_scan_error: Option<String> = row.get(11)?;
                     Ok((
                         id,
                         kind_str,
@@ -179,6 +187,7 @@ impl Library {
                         options_json,
                         enabled != 0,
                         scan_mode_raw,
+                        is_nsfw != 0,
                         last_scanned_at,
                         last_scan_error,
                     ))
@@ -196,6 +205,7 @@ impl Library {
                     options_json,
                     enabled,
                     scan_mode_raw,
+                    is_nsfw,
                     last_scanned_at,
                     last_scan_error,
                 ) = row.db()?;
@@ -214,6 +224,11 @@ impl Library {
                     })
                     .unwrap_or(SourceScanMode::All);
                 options.insert(SCAN_MODE_OPTION_KEY.to_string(), mode.as_str().to_string());
+                if is_nsfw {
+                    options.insert(IS_NSFW_OPTION_KEY.to_string(), "true".to_string());
+                } else {
+                    options.remove(IS_NSFW_OPTION_KEY);
+                }
                 out.push(SourceRecord {
                     config: SourceConfig {
                         id: Some(id),
@@ -249,6 +264,7 @@ impl Library {
             .ok_or_else(|| FiraError::invalid("update_source requires a source id"))?;
         let scan_mode = config.scan_mode();
         config.set_scan_mode(scan_mode);
+        let is_nsfw = config.is_nsfw();
         self.write(move |conn| {
             let addresses = serde_json::to_string(&config.addresses)
                 .map_err(|e| FiraError::invalid(e.to_string()))?;
@@ -258,8 +274,8 @@ impl Library {
                 .execute(
                     "UPDATE source
                      SET kind = ?1, name = ?2, addresses_json = ?3, root_path = ?4,
-                         credential_ref = ?5, options_json = ?6, enabled = ?7, scan_mode = ?8
-                     WHERE id = ?9",
+                         credential_ref = ?5, options_json = ?6, enabled = ?7, scan_mode = ?8, is_nsfw = ?9
+                     WHERE id = ?10",
                     params![
                         config.kind.as_str(),
                         config.name,
@@ -269,6 +285,7 @@ impl Library {
                         options,
                         i32::from(config.enabled),
                         scan_mode.as_str(),
+                        i32::from(is_nsfw),
                         id.0,
                     ],
                 )
@@ -428,6 +445,15 @@ impl Library {
             let tx = conn.transaction().db()?;
             let now = now_ms();
             let mut stats = IngestStats::default();
+            let source_is_nsfw: bool = tx
+                .query_row(
+                    "SELECT COALESCE(is_nsfw, 0) FROM source WHERE id = ?1",
+                    params![source_id.0],
+                    |r| r.get::<_, i32>(0),
+                )
+                .optional()
+                .db()?
+                .is_some_and(|v| v != 0);
 
             for video in videos {
                 let container = video
@@ -644,6 +670,9 @@ impl Library {
                     if let Some(ref snfo) = video.series_nfo {
                         seed_nfo_credits_and_genres(&tx, series_id, snfo, now)?;
                     }
+                    if source_is_nsfw {
+                        apply_ingested_nsfw_fields(&tx, series_id, video.series_nfo.as_ref(), now)?;
+                    }
 
                     let season_no = video
                         .nfo
@@ -741,6 +770,9 @@ impl Library {
                     )?;
 
                     link_item_file(&tx, ep_id, file_id, res_badge.as_deref().unwrap_or(""))?;
+                    if source_is_nsfw {
+                        apply_ingested_nsfw_fields(&tx, ep_id, video.nfo.as_ref(), now)?;
+                    }
                 } else {
                     let title = video
                         .nfo
@@ -808,6 +840,9 @@ impl Library {
                     link_item_file(&tx, movie_id, file_id, res_badge.as_deref().unwrap_or(""))?;
                     if let Some(ref mnfo) = video.nfo {
                         seed_nfo_credits_and_genres(&tx, movie_id, mnfo, now)?;
+                    }
+                    if source_is_nsfw {
+                        apply_ingested_nsfw_fields(&tx, movie_id, video.nfo.as_ref(), now)?;
                     }
                 }
             }
@@ -963,6 +998,7 @@ impl Library {
                      FROM media_item m
                      INNER JOIN watch_progress w ON w.item_uid = m.uid
                      WHERE w.position_ms > 0 AND w.is_watched = 0
+                       AND COALESCE(m.is_nsfw, 0) = 0
                      ORDER BY w.last_played_at DESC
                      LIMIT ?1",
                 )
@@ -990,7 +1026,7 @@ impl Library {
                                 (SELECT COUNT(*) FROM media_item c WHERE c.parent_id = m.id)
                          FROM media_item m
                          LEFT JOIN watch_progress w ON w.item_uid = m.uid
-                         WHERE m.kind = ?1
+                         WHERE m.kind = ?1 AND COALESCE(m.is_nsfw, 0) = 0
                          ORDER BY m.added_at DESC, m.sort_title ASC
                          LIMIT ?2 OFFSET ?3",
                     )
@@ -1007,6 +1043,7 @@ impl Library {
                          FROM media_item m
                          LEFT JOIN watch_progress w ON w.item_uid = m.uid
                          WHERE m.kind IN ('movie', 'series', 'other')
+                           AND COALESCE(m.is_nsfw, 0) = 0
                          ORDER BY m.added_at DESC, m.sort_title ASC
                          LIMIT ?1 OFFSET ?2",
                     )
@@ -1154,7 +1191,7 @@ impl Library {
                      FROM search_index s
                      INNER JOIN media_item m ON m.id = s.item_id
                      LEFT JOIN watch_progress w ON w.item_uid = m.uid
-                     WHERE search_index MATCH ?1
+                     WHERE search_index MATCH ?1 AND COALESCE(m.is_nsfw, 0) = 0
                      ORDER BY bm25(search_index) ASC
                      LIMIT ?2",
                 )
@@ -2014,23 +2051,84 @@ fn seed_nfo_credits_and_genres(
                 });
                 pos += 1;
             }
-            for actor in &nfo.actors {
-                inputs.push(CreditInput {
-                    name: actor.clone(),
-                    original_name: None,
-                    tmdb_id: None,
-                    biography: None,
-                    profile_image_path: None,
-                    role: CreditRole::Actor,
-                    character_name: None,
-                    position: pos,
-                });
-                pos += 1;
+            if !nfo.actor_details.is_empty() {
+                for actor in &nfo.actor_details {
+                    inputs.push(CreditInput {
+                        name: actor.name.clone(),
+                        original_name: None,
+                        tmdb_id: None,
+                        biography: None,
+                        profile_image_path: actor.thumb.clone(),
+                        role: CreditRole::Actor,
+                        character_name: actor.role.clone(),
+                        position: pos,
+                    });
+                    pos += 1;
+                }
+            } else {
+                for actor in &nfo.actors {
+                    inputs.push(CreditInput {
+                        name: actor.clone(),
+                        original_name: None,
+                        tmdb_id: None,
+                        biography: None,
+                        profile_image_path: None,
+                        role: CreditRole::Actor,
+                        character_name: None,
+                        position: pos,
+                    });
+                    pos += 1;
+                }
             }
             crate::credits::upsert_item_credits_tx(tx, item_id, &inputs, now)?;
         }
     }
 
+    Ok(())
+}
+
+fn apply_ingested_nsfw_fields(
+    tx: &rusqlite::Transaction<'_>,
+    item_id: i64,
+    nfo: Option<&fira_scanner::ParsedNfo>,
+    now: i64,
+) -> Result<()> {
+    let release_code = nfo.and_then(|n| n.num.clone());
+    let studio_name = nfo
+        .and_then(|n| n.studios.first().cloned())
+        .or_else(|| nfo.and_then(|n| n.maker.clone()));
+    let series_name = nfo.and_then(|n| n.series.clone());
+    let tags_json = nfo.and_then(|n| {
+        if n.maker.is_none() && n.label.is_none() && n.tags.is_empty() {
+            return None;
+        }
+        let tags = NsfwTags {
+            maker: n.maker.clone(),
+            label: n.label.clone(),
+            extra_tags: n.tags.clone(),
+            ..NsfwTags::default()
+        };
+        serde_json::to_string(&tags).ok()
+    });
+    tx.execute(
+        "UPDATE media_item
+         SET is_nsfw = 1,
+             release_code = COALESCE(?1, release_code),
+             studio_name = COALESCE(?2, studio_name),
+             series_name = COALESCE(?3, series_name),
+             nsfw_tags_json = COALESCE(?4, nsfw_tags_json),
+             updated_at = ?5
+         WHERE id = ?6",
+        params![
+            release_code,
+            studio_name,
+            series_name,
+            tags_json,
+            now,
+            item_id
+        ],
+    )
+    .db()?;
     Ok(())
 }
 

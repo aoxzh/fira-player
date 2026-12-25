@@ -311,6 +311,9 @@ pub struct PluginManifest {
     /// 声明式社区规则定义（`runtime == "rule"` 时可内联，也可省略并通过 `entry` 指向 JSON 文件）。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rule: Option<serde_json::Value>,
+    /// 是否为成人（18+ / NSFW）元数据插件；应用商店渠道（`DistributionChannel::AppStore`）始终禁止加载或展示。
+    #[serde(default)]
+    pub nsfw: bool,
 }
 
 impl PluginManifest {

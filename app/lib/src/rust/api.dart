@@ -7,8 +7,8 @@ import 'frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `build_temp_source_config`, `cast_kind_str`, `from_cast_device_dto`, `from_library_filter_dto`, `from_media_ref_dto`, `from_online_subtitle_dto`, `parse_bilingual_mode`, `parse_cast_kind`, `parse_control`, `parse_distribution_channel`, `parse_player_state`, `parse_subtitle_format`, `player_state_str`, `to_bluray_chapter_dto`, `to_bluray_disc_menu_dto`, `to_bluray_playback_plan_dto`, `to_bluray_playlist_dto`, `to_cast_device_dto`, `to_cast_state_dto`, `to_connect_device_dto`, `to_connect_event_dto`, `to_connect_settings_dto`, `to_direct_chapter_dto`, `to_direct_media_item_dto`, `to_direct_segment_dto`, `to_epg_program_dto`, `to_intro_segment_dto`, `to_iptv_channel_dto`, `to_iptv_playlist_dto`, `to_kazumi_rule_dto`, `to_local_command_dto`, `to_media_dto`, `to_media_ref_dto`, `to_media_version_dto`, `to_offline_dto`, `to_online_subtitle_dto`, `to_playback_target_dto`, `to_plugin_dto`, `to_remote_state_dto`, `to_scrobbler_config_dto`, `to_source_listing_dto`, `to_sync_config_dto`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These functions are ignored because they are not marked as `pub`: `build_temp_source_config`, `cast_kind_str`, `from_cast_device_dto`, `from_library_filter_dto`, `from_media_ref_dto`, `from_online_subtitle_dto`, `parse_bilingual_mode`, `parse_cast_kind`, `parse_control`, `parse_distribution_channel`, `parse_player_state`, `parse_subtitle_format`, `player_state_str`, `to_bluray_chapter_dto`, `to_bluray_disc_menu_dto`, `to_bluray_playback_plan_dto`, `to_bluray_playlist_dto`, `to_cast_device_dto`, `to_cast_state_dto`, `to_connect_device_dto`, `to_connect_event_dto`, `to_connect_settings_dto`, `to_direct_chapter_dto`, `to_direct_media_item_dto`, `to_direct_segment_dto`, `to_epg_program_dto`, `to_intro_segment_dto`, `to_iptv_channel_dto`, `to_iptv_playlist_dto`, `to_kazumi_rule_dto`, `to_local_command_dto`, `to_media_dto`, `to_media_ref_dto`, `to_media_version_dto`, `to_nsfw_item_metadata_dto`, `to_nsfw_media_item_dto`, `to_nsfw_plugin_config_dto`, `to_offline_dto`, `to_online_subtitle_dto`, `to_playback_target_dto`, `to_plugin_dto`, `to_remote_state_dto`, `to_scrobbler_config_dto`, `to_source_listing_dto`, `to_sync_config_dto`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 /// 初始化核心（幂等）：打开 SQLite、初始化持久化轮转文件日志器、启动本机 `127.0.0.1` 回环 Range 代理。
 Future<int> initCore({required String dataDir}) =>
@@ -1355,6 +1355,102 @@ Future<void> directSetFavorite({
   favorite: favorite,
 );
 
+/// 读取官方 NSFW 元数据插件当前配置与启用状态。
+Future<NsfwPluginConfigDto> getNsfwPluginConfig() =>
+    RustLib.instance.api.crateApiGetNsfwPluginConfig();
+
+/// 启用或禁用官方 NSFW 元数据插件（启用时强制校验非空 `disclaimer_accepted_version`）。
+Future<NsfwPluginConfigDto> setNsfwPluginEnabled({
+  required bool enabled,
+  String? disclaimerAcceptedVersion,
+}) => RustLib.instance.api.crateApiSetNsfwPluginEnabled(
+  enabled: enabled,
+  disclaimerAcceptedVersion: disclaimerAcceptedVersion,
+);
+
+/// 更新官方 NSFW 插件设置（TMDB R18、自定义后端 URL、自动右侧裁剪海报、隐私模糊缩略图）。
+Future<NsfwPluginConfigDto> updateNsfwPluginConfig({
+  required bool tmdbR18,
+  String? customEndpointUrl,
+  required bool autoCropPoster,
+  required bool blurThumbnails,
+}) => RustLib.instance.api.crateApiUpdateNsfwPluginConfig(
+  tmdbR18: tmdbR18,
+  customEndpointUrl: customEndpointUrl,
+  autoCropPoster: autoCropPoster,
+  blurThumbnails: blurThumbnails,
+);
+
+/// 设置或清除自定义 NSFW 元数据后端的可选 Bearer Token（仅保存于系统加密钥匙串）。
+Future<void> setNsfwCustomEndpointToken({String? token}) =>
+    RustLib.instance.api.crateApiSetNsfwCustomEndpointToken(token: token);
+
+/// 设置或清除私有库 PIN 码（加盐 SHA-256 持久化），返回设置后是否启用 PIN。
+Future<bool> setNsfwVaultPin({String? pin}) =>
+    RustLib.instance.api.crateApiSetNsfwVaultPin(pin: pin);
+
+/// 校验私有库 PIN 码。
+Future<bool> verifyNsfwVaultPin({required String pin}) =>
+    RustLib.instance.api.crateApiVerifyNsfwVaultPin(pin: pin);
+
+/// 查询私有 NSFW 资料库（插件关闭时严格返回空列表）。
+Future<List<NsfwMediaItemDto>> listNsfwMedia({
+  required NsfwLibraryFilterDto filter,
+}) => RustLib.instance.api.crateApiListNsfwMedia(filter: filter);
+
+/// 获取私有 NSFW 资料库演员 / 制片商 / 系列分面与统计计数（插件关闭时严格返回空统计）。
+Future<NsfwFacetsDto> listNsfwFacets() =>
+    RustLib.instance.api.crateApiListNsfwFacets();
+
+/// 读取单条媒体条目的 NSFW 扩展元数据（插件关闭时返回 `None`）。
+Future<NsfwItemMetadataDto?> getNsfwItemMetadata({
+  required PlatformInt64 itemId,
+}) => RustLib.instance.api.crateApiGetNsfwItemMetadata(itemId: itemId);
+
+/// 将单条媒体条目移入或移出私有 NSFW 资料库。
+Future<void> setItemNsfw({
+  required PlatformInt64 itemId,
+  required bool isNsfw,
+}) => RustLib.instance.api.crateApiSetItemNsfw(itemId: itemId, isNsfw: isNsfw);
+
+/// 将整个媒体源及其下条目移入或移出私有 NSFW 资料库，返回受影响条目数。
+Future<BigInt> setSourceNsfw({
+  required PlatformInt64 sourceId,
+  required bool isNsfw,
+}) => RustLib.instance.api.crateApiSetSourceNsfw(
+  sourceId: sourceId,
+  isNsfw: isNsfw,
+);
+
+/// 读取媒体源是否已标记为私有 NSFW 资料库源。
+Future<bool> getSourceNsfw({required PlatformInt64 sourceId}) =>
+    RustLib.instance.api.crateApiGetSourceNsfw(sourceId: sourceId);
+
+/// 从条目的本地横版剧照 / `fanart.jpg` 裁剪右侧 47.2% 竖版海报并返回缓存 WebP 路径。
+Future<String> cropNsfwPosterFromFanart({
+  required PlatformInt64 itemId,
+  double? widthRatio,
+}) => RustLib.instance.api.crateApiCropNsfwPosterFromFanart(
+  itemId: itemId,
+  widthRatio: widthRatio,
+);
+
+/// 诊断 TMDB 凭据的 R18（`include_adult=true`）可见性（要求官方 NSFW 插件与 TMDB R18 双开启）。
+Future<TmdbR18ProbeDto> testTmdbR18Visibility() =>
+    RustLib.instance.api.crateApiTestTmdbR18Visibility();
+
+/// 向用户配置的自建 MetaTube / MHTI 兼容 HTTP 元数据后端检索指定番号或标题。
+Future<List<CustomNsfwMetadataMatchDto>> fetchCustomNsfwMetadata({
+  required String code,
+}) => RustLib.instance.api.crateApiFetchCustomNsfwMetadata(code: code);
+
+/// 列出指定渠道下可见的全部插件（包含默认关闭的官方 NSFW 插件；`app_store` 渠道始终隐藏）。
+Future<List<InstalledPluginDto>> listPluginsForChannelWithOfficial({
+  required String channel,
+}) => RustLib.instance.api.crateApiListPluginsForChannelWithOfficial(
+  channel: channel,
+);
+
 /// 手动应用选中刮削候选的回写结果 DTO。
 class ApplyEnrichResultDto {
   final PlatformInt64 itemId;
@@ -2148,6 +2244,86 @@ class ConnectSettingsDto {
           allowControl == other.allowControl &&
           port == other.port &&
           started == other.started;
+}
+
+/// 用户自建 MetaTube / MHTI 兼容元数据后端单条检索结果 DTO。
+class CustomNsfwMetadataMatchDto {
+  final String provider;
+  final String number;
+  final String title;
+  final String? originalTitle;
+  final String? summary;
+  final String? releaseDate;
+  final int? year;
+  final double? rating;
+  final String? studio;
+  final String? maker;
+  final String? label;
+  final String? series;
+  final List<String> actors;
+  final List<String> genres;
+  final String? thumbUrl;
+  final String? coverUrl;
+
+  const CustomNsfwMetadataMatchDto({
+    required this.provider,
+    required this.number,
+    required this.title,
+    this.originalTitle,
+    this.summary,
+    this.releaseDate,
+    this.year,
+    this.rating,
+    this.studio,
+    this.maker,
+    this.label,
+    this.series,
+    required this.actors,
+    required this.genres,
+    this.thumbUrl,
+    this.coverUrl,
+  });
+
+  @override
+  int get hashCode =>
+      provider.hashCode ^
+      number.hashCode ^
+      title.hashCode ^
+      originalTitle.hashCode ^
+      summary.hashCode ^
+      releaseDate.hashCode ^
+      year.hashCode ^
+      rating.hashCode ^
+      studio.hashCode ^
+      maker.hashCode ^
+      label.hashCode ^
+      series.hashCode ^
+      actors.hashCode ^
+      genres.hashCode ^
+      thumbUrl.hashCode ^
+      coverUrl.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is CustomNsfwMetadataMatchDto &&
+          runtimeType == other.runtimeType &&
+          provider == other.provider &&
+          number == other.number &&
+          title == other.title &&
+          originalTitle == other.originalTitle &&
+          summary == other.summary &&
+          releaseDate == other.releaseDate &&
+          year == other.year &&
+          rating == other.rating &&
+          studio == other.studio &&
+          maker == other.maker &&
+          label == other.label &&
+          series == other.series &&
+          actors == other.actors &&
+          genres == other.genres &&
+          thumbUrl == other.thumbUrl &&
+          coverUrl == other.coverUrl;
 }
 
 /// 单条弹幕 DTO（ENR-07）。
@@ -4633,6 +4809,337 @@ class NfoWriteReportDto {
           outcome == other.outcome;
 }
 
+/// 私有 NSFW 资料库单个分面计数 DTO。
+class NsfwFacetCountDto {
+  final String name;
+  final BigInt count;
+
+  const NsfwFacetCountDto({required this.name, required this.count});
+
+  @override
+  int get hashCode => name.hashCode ^ count.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is NsfwFacetCountDto &&
+          runtimeType == other.runtimeType &&
+          name == other.name &&
+          count == other.count;
+}
+
+/// 私有 NSFW 资料库全部分面统计 DTO。
+class NsfwFacetsDto {
+  final BigInt totalItems;
+  final List<NsfwFacetCountDto> actors;
+  final List<NsfwFacetCountDto> studios;
+  final List<NsfwFacetCountDto> series;
+  final BigInt subtitledCount;
+  final BigInt uncensoredCount;
+  final BigInt ovaCount;
+
+  const NsfwFacetsDto({
+    required this.totalItems,
+    required this.actors,
+    required this.studios,
+    required this.series,
+    required this.subtitledCount,
+    required this.uncensoredCount,
+    required this.ovaCount,
+  });
+
+  @override
+  int get hashCode =>
+      totalItems.hashCode ^
+      actors.hashCode ^
+      studios.hashCode ^
+      series.hashCode ^
+      subtitledCount.hashCode ^
+      uncensoredCount.hashCode ^
+      ovaCount.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is NsfwFacetsDto &&
+          runtimeType == other.runtimeType &&
+          totalItems == other.totalItems &&
+          actors == other.actors &&
+          studios == other.studios &&
+          series == other.series &&
+          subtitledCount == other.subtitledCount &&
+          uncensoredCount == other.uncensoredCount &&
+          ovaCount == other.ovaCount;
+}
+
+/// 单条媒体条目的 NSFW 扩展元数据 DTO。
+class NsfwItemMetadataDto {
+  final PlatformInt64 itemId;
+  final bool isNsfw;
+  final String? releaseCode;
+  final String? studioName;
+  final String? seriesName;
+  final String subkind;
+  final bool subtitledC;
+  final bool uncensoredU;
+  final bool vr;
+  final bool fourK;
+  final bool leak;
+  final int? partIndex;
+  final String? maker;
+  final String? label;
+  final List<String> extraTags;
+  final List<String> actors;
+
+  const NsfwItemMetadataDto({
+    required this.itemId,
+    required this.isNsfw,
+    this.releaseCode,
+    this.studioName,
+    this.seriesName,
+    required this.subkind,
+    required this.subtitledC,
+    required this.uncensoredU,
+    required this.vr,
+    required this.fourK,
+    required this.leak,
+    this.partIndex,
+    this.maker,
+    this.label,
+    required this.extraTags,
+    required this.actors,
+  });
+
+  @override
+  int get hashCode =>
+      itemId.hashCode ^
+      isNsfw.hashCode ^
+      releaseCode.hashCode ^
+      studioName.hashCode ^
+      seriesName.hashCode ^
+      subkind.hashCode ^
+      subtitledC.hashCode ^
+      uncensoredU.hashCode ^
+      vr.hashCode ^
+      fourK.hashCode ^
+      leak.hashCode ^
+      partIndex.hashCode ^
+      maker.hashCode ^
+      label.hashCode ^
+      extraTags.hashCode ^
+      actors.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is NsfwItemMetadataDto &&
+          runtimeType == other.runtimeType &&
+          itemId == other.itemId &&
+          isNsfw == other.isNsfw &&
+          releaseCode == other.releaseCode &&
+          studioName == other.studioName &&
+          seriesName == other.seriesName &&
+          subkind == other.subkind &&
+          subtitledC == other.subtitledC &&
+          uncensoredU == other.uncensoredU &&
+          vr == other.vr &&
+          fourK == other.fourK &&
+          leak == other.leak &&
+          partIndex == other.partIndex &&
+          maker == other.maker &&
+          label == other.label &&
+          extraTags == other.extraTags &&
+          actors == other.actors;
+}
+
+/// 私有 NSFW 资料库筛选条件 DTO。
+class NsfwLibraryFilterDto {
+  final String? query;
+  final String? actor;
+  final String? studio;
+  final String? series;
+  final bool subtitledOnly;
+  final bool uncensoredOnly;
+  final String? kind;
+  final String sortBy;
+  final int limit;
+  final int offset;
+
+  const NsfwLibraryFilterDto({
+    this.query,
+    this.actor,
+    this.studio,
+    this.series,
+    required this.subtitledOnly,
+    required this.uncensoredOnly,
+    this.kind,
+    required this.sortBy,
+    required this.limit,
+    required this.offset,
+  });
+
+  @override
+  int get hashCode =>
+      query.hashCode ^
+      actor.hashCode ^
+      studio.hashCode ^
+      series.hashCode ^
+      subtitledOnly.hashCode ^
+      uncensoredOnly.hashCode ^
+      kind.hashCode ^
+      sortBy.hashCode ^
+      limit.hashCode ^
+      offset.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is NsfwLibraryFilterDto &&
+          runtimeType == other.runtimeType &&
+          query == other.query &&
+          actor == other.actor &&
+          studio == other.studio &&
+          series == other.series &&
+          subtitledOnly == other.subtitledOnly &&
+          uncensoredOnly == other.uncensoredOnly &&
+          kind == other.kind &&
+          sortBy == other.sortBy &&
+          limit == other.limit &&
+          offset == other.offset;
+}
+
+/// 私有 NSFW 资料库条目 DTO（基础媒体摘要 + 番号/制片商/系列/标签/出演者）。
+class NsfwMediaItemDto {
+  final MediaItemDto item;
+  final String? releaseCode;
+  final String? studioName;
+  final String? seriesName;
+  final String subkind;
+  final bool subtitledC;
+  final bool uncensoredU;
+  final bool vr;
+  final bool fourK;
+  final bool leak;
+  final int? partIndex;
+  final String? maker;
+  final String? label;
+  final List<String> extraTags;
+  final List<String> actors;
+
+  const NsfwMediaItemDto({
+    required this.item,
+    this.releaseCode,
+    this.studioName,
+    this.seriesName,
+    required this.subkind,
+    required this.subtitledC,
+    required this.uncensoredU,
+    required this.vr,
+    required this.fourK,
+    required this.leak,
+    this.partIndex,
+    this.maker,
+    this.label,
+    required this.extraTags,
+    required this.actors,
+  });
+
+  @override
+  int get hashCode =>
+      item.hashCode ^
+      releaseCode.hashCode ^
+      studioName.hashCode ^
+      seriesName.hashCode ^
+      subkind.hashCode ^
+      subtitledC.hashCode ^
+      uncensoredU.hashCode ^
+      vr.hashCode ^
+      fourK.hashCode ^
+      leak.hashCode ^
+      partIndex.hashCode ^
+      maker.hashCode ^
+      label.hashCode ^
+      extraTags.hashCode ^
+      actors.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is NsfwMediaItemDto &&
+          runtimeType == other.runtimeType &&
+          item == other.item &&
+          releaseCode == other.releaseCode &&
+          studioName == other.studioName &&
+          seriesName == other.seriesName &&
+          subkind == other.subkind &&
+          subtitledC == other.subtitledC &&
+          uncensoredU == other.uncensoredU &&
+          vr == other.vr &&
+          fourK == other.fourK &&
+          leak == other.leak &&
+          partIndex == other.partIndex &&
+          maker == other.maker &&
+          label == other.label &&
+          extraTags == other.extraTags &&
+          actors == other.actors;
+}
+
+/// 官方 NSFW 元数据插件配置状态 DTO（默认全部关闭）。
+class NsfwPluginConfigDto {
+  final String pluginId;
+  final bool enabled;
+  final String? disclaimerAcceptedVersion;
+  final PlatformInt64? disclaimerAcceptedAt;
+  final bool tmdbR18Enabled;
+  final String? customEndpointUrl;
+  final bool hasCustomEndpointToken;
+  final bool autoCropPoster;
+  final bool blurThumbnails;
+  final bool hasVaultPin;
+
+  const NsfwPluginConfigDto({
+    required this.pluginId,
+    required this.enabled,
+    this.disclaimerAcceptedVersion,
+    this.disclaimerAcceptedAt,
+    required this.tmdbR18Enabled,
+    this.customEndpointUrl,
+    required this.hasCustomEndpointToken,
+    required this.autoCropPoster,
+    required this.blurThumbnails,
+    required this.hasVaultPin,
+  });
+
+  @override
+  int get hashCode =>
+      pluginId.hashCode ^
+      enabled.hashCode ^
+      disclaimerAcceptedVersion.hashCode ^
+      disclaimerAcceptedAt.hashCode ^
+      tmdbR18Enabled.hashCode ^
+      customEndpointUrl.hashCode ^
+      hasCustomEndpointToken.hashCode ^
+      autoCropPoster.hashCode ^
+      blurThumbnails.hashCode ^
+      hasVaultPin.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is NsfwPluginConfigDto &&
+          runtimeType == other.runtimeType &&
+          pluginId == other.pluginId &&
+          enabled == other.enabled &&
+          disclaimerAcceptedVersion == other.disclaimerAcceptedVersion &&
+          disclaimerAcceptedAt == other.disclaimerAcceptedAt &&
+          tmdbR18Enabled == other.tmdbR18Enabled &&
+          customEndpointUrl == other.customEndpointUrl &&
+          hasCustomEndpointToken == other.hasCustomEndpointToken &&
+          autoCropPoster == other.autoCropPoster &&
+          blurThumbnails == other.blurThumbnails &&
+          hasVaultPin == other.hasVaultPin;
+}
+
 /// 离线缓存任务 DTO。
 class OfflineDownloadDto {
   final PlatformInt64 itemId;
@@ -5796,6 +6303,38 @@ class SyncReportDto {
           watchProgress == other.watchProgress &&
           favorites == other.favorites &&
           settings == other.settings;
+}
+
+/// TMDB R18（`include_adult=true`）可见性诊断结果 DTO。
+class TmdbR18ProbeDto {
+  final bool ok;
+  final bool adultResultsVisible;
+  final int resultCount;
+  final String message;
+
+  const TmdbR18ProbeDto({
+    required this.ok,
+    required this.adultResultsVisible,
+    required this.resultCount,
+    required this.message,
+  });
+
+  @override
+  int get hashCode =>
+      ok.hashCode ^
+      adultResultsVisible.hashCode ^
+      resultCount.hashCode ^
+      message.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is TmdbR18ProbeDto &&
+          runtimeType == other.runtimeType &&
+          ok == other.ok &&
+          adultResultsVisible == other.adultResultsVisible &&
+          resultCount == other.resultCount &&
+          message == other.message;
 }
 
 /// Trakt.tv OAuth2 Device Code 授权信息 DTO。

@@ -111,6 +111,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   MediaVersionDto dco_decode_box_autoadd_media_version_dto(dynamic raw);
 
   @protected
+  NsfwItemMetadataDto dco_decode_box_autoadd_nsfw_item_metadata_dto(
+    dynamic raw,
+  );
+
+  @protected
+  NsfwLibraryFilterDto dco_decode_box_autoadd_nsfw_library_filter_dto(
+    dynamic raw,
+  );
+
+  @protected
   OnlineSubtitleResultDto dco_decode_box_autoadd_online_subtitle_result_dto(
     dynamic raw,
   );
@@ -156,6 +166,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ConnectSettingsDto dco_decode_connect_settings_dto(dynamic raw);
+
+  @protected
+  CustomNsfwMetadataMatchDto dco_decode_custom_nsfw_metadata_match_dto(
+    dynamic raw,
+  );
 
   @protected
   DanmakuCommentDto dco_decode_danmaku_comment_dto(dynamic raw);
@@ -326,6 +341,10 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<ConnectEventDto> dco_decode_list_connect_event_dto(dynamic raw);
 
   @protected
+  List<CustomNsfwMetadataMatchDto>
+  dco_decode_list_custom_nsfw_metadata_match_dto(dynamic raw);
+
+  @protected
   List<DanmakuCommentDto> dco_decode_list_danmaku_comment_dto(dynamic raw);
 
   @protected
@@ -442,6 +461,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<MediaVersionDto> dco_decode_list_media_version_dto(dynamic raw);
 
   @protected
+  List<NsfwFacetCountDto> dco_decode_list_nsfw_facet_count_dto(dynamic raw);
+
+  @protected
+  List<NsfwMediaItemDto> dco_decode_list_nsfw_media_item_dto(dynamic raw);
+
+  @protected
   List<OfflineDownloadDto> dco_decode_list_offline_download_dto(dynamic raw);
 
   @protected
@@ -520,6 +545,24 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   NfoWriteReportDto dco_decode_nfo_write_report_dto(dynamic raw);
 
   @protected
+  NsfwFacetCountDto dco_decode_nsfw_facet_count_dto(dynamic raw);
+
+  @protected
+  NsfwFacetsDto dco_decode_nsfw_facets_dto(dynamic raw);
+
+  @protected
+  NsfwItemMetadataDto dco_decode_nsfw_item_metadata_dto(dynamic raw);
+
+  @protected
+  NsfwLibraryFilterDto dco_decode_nsfw_library_filter_dto(dynamic raw);
+
+  @protected
+  NsfwMediaItemDto dco_decode_nsfw_media_item_dto(dynamic raw);
+
+  @protected
+  NsfwPluginConfigDto dco_decode_nsfw_plugin_config_dto(dynamic raw);
+
+  @protected
   OfflineDownloadDto dco_decode_offline_download_dto(dynamic raw);
 
   @protected
@@ -568,6 +611,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   MediaVersionDto? dco_decode_opt_box_autoadd_media_version_dto(dynamic raw);
+
+  @protected
+  NsfwItemMetadataDto? dco_decode_opt_box_autoadd_nsfw_item_metadata_dto(
+    dynamic raw,
+  );
 
   @protected
   RemoteMediaInfoDto? dco_decode_opt_box_autoadd_remote_media_info_dto(
@@ -664,6 +712,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   SyncReportDto dco_decode_sync_report_dto(dynamic raw);
+
+  @protected
+  TmdbR18ProbeDto dco_decode_tmdb_r_18_probe_dto(dynamic raw);
 
   @protected
   TraktDeviceCodeDto dco_decode_trakt_device_code_dto(dynamic raw);
@@ -813,6 +864,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  NsfwItemMetadataDto sse_decode_box_autoadd_nsfw_item_metadata_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  NsfwLibraryFilterDto sse_decode_box_autoadd_nsfw_library_filter_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   OnlineSubtitleResultDto sse_decode_box_autoadd_online_subtitle_result_dto(
     SseDeserializer deserializer,
   );
@@ -872,6 +933,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ConnectSettingsDto sse_decode_connect_settings_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  CustomNsfwMetadataMatchDto sse_decode_custom_nsfw_metadata_match_dto(
     SseDeserializer deserializer,
   );
 
@@ -1100,6 +1166,10 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  List<CustomNsfwMetadataMatchDto>
+  sse_decode_list_custom_nsfw_metadata_match_dto(SseDeserializer deserializer);
+
+  @protected
   List<DanmakuCommentDto> sse_decode_list_danmaku_comment_dto(
     SseDeserializer deserializer,
   );
@@ -1264,6 +1334,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  List<NsfwFacetCountDto> sse_decode_list_nsfw_facet_count_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<NsfwMediaItemDto> sse_decode_list_nsfw_media_item_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   List<OfflineDownloadDto> sse_decode_list_offline_download_dto(
     SseDeserializer deserializer,
   );
@@ -1364,6 +1444,32 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  NsfwFacetCountDto sse_decode_nsfw_facet_count_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  NsfwFacetsDto sse_decode_nsfw_facets_dto(SseDeserializer deserializer);
+
+  @protected
+  NsfwItemMetadataDto sse_decode_nsfw_item_metadata_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  NsfwLibraryFilterDto sse_decode_nsfw_library_filter_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  NsfwMediaItemDto sse_decode_nsfw_media_item_dto(SseDeserializer deserializer);
+
+  @protected
+  NsfwPluginConfigDto sse_decode_nsfw_plugin_config_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   OfflineDownloadDto sse_decode_offline_download_dto(
     SseDeserializer deserializer,
   );
@@ -1420,6 +1526,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   MediaVersionDto? sse_decode_opt_box_autoadd_media_version_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  NsfwItemMetadataDto? sse_decode_opt_box_autoadd_nsfw_item_metadata_dto(
     SseDeserializer deserializer,
   );
 
@@ -1540,6 +1651,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   SyncReportDto sse_decode_sync_report_dto(SseDeserializer deserializer);
+
+  @protected
+  TmdbR18ProbeDto sse_decode_tmdb_r_18_probe_dto(SseDeserializer deserializer);
 
   @protected
   TraktDeviceCodeDto sse_decode_trakt_device_code_dto(
@@ -1721,6 +1835,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_box_autoadd_nsfw_item_metadata_dto(
+    NsfwItemMetadataDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_nsfw_library_filter_dto(
+    NsfwLibraryFilterDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_box_autoadd_online_subtitle_result_dto(
     OnlineSubtitleResultDto self,
     SseSerializer serializer,
@@ -1795,6 +1921,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_connect_settings_dto(
     ConnectSettingsDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_custom_nsfw_metadata_match_dto(
+    CustomNsfwMetadataMatchDto self,
     SseSerializer serializer,
   );
 
@@ -2087,6 +2219,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_custom_nsfw_metadata_match_dto(
+    List<CustomNsfwMetadataMatchDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_danmaku_comment_dto(
     List<DanmakuCommentDto> self,
     SseSerializer serializer,
@@ -2291,6 +2429,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_nsfw_facet_count_dto(
+    List<NsfwFacetCountDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_nsfw_media_item_dto(
+    List<NsfwMediaItemDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_offline_download_dto(
     List<OfflineDownloadDto> self,
     SseSerializer serializer,
@@ -2429,6 +2579,39 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_nsfw_facet_count_dto(
+    NsfwFacetCountDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_nsfw_facets_dto(NsfwFacetsDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_nsfw_item_metadata_dto(
+    NsfwItemMetadataDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_nsfw_library_filter_dto(
+    NsfwLibraryFilterDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_nsfw_media_item_dto(
+    NsfwMediaItemDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_nsfw_plugin_config_dto(
+    NsfwPluginConfigDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_offline_download_dto(
     OfflineDownloadDto self,
     SseSerializer serializer,
@@ -2497,6 +2680,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_opt_box_autoadd_media_version_dto(
     MediaVersionDto? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_box_autoadd_nsfw_item_metadata_dto(
+    NsfwItemMetadataDto? self,
     SseSerializer serializer,
   );
 
@@ -2652,6 +2841,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_sync_report_dto(SyncReportDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_tmdb_r_18_probe_dto(
+    TmdbR18ProbeDto self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_trakt_device_code_dto(

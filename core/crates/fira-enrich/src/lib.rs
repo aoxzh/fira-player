@@ -23,7 +23,8 @@ pub mod tvmaze;
 
 pub use anilist::{AniListClient, DEFAULT_ANILIST_API_BASE};
 pub use artwork::{
-    sha256_hex, transcode_to_webp, ArtworkCache, ArtworkKind, BACKDROP_MAX_WIDTH, MAX_IMAGE_BYTES,
+    crop_right_half_to_webp, sha256_hex, transcode_to_webp, ArtworkCache, ArtworkKind,
+    BACKDROP_MAX_WIDTH, DEFAULT_RIGHT_CROP_RATIO, LANDSCAPE_CROP_MIN_ASPECT, MAX_IMAGE_BYTES,
     POSTER_MAX_WIDTH,
 };
 pub use bangumi::{BangumiClient, BANGUMI_USER_AGENT, DEFAULT_BANGUMI_API_BASE};
@@ -60,7 +61,7 @@ pub use subtitle_translate::{
     TranslatedBatchChunk, TranslationCacheKey, VttCue, DEFAULT_TRANSLATE_BATCH_SIZE,
     DEFAULT_TRANSLATE_CONCURRENCY,
 };
-pub use tmdb::{TmdbClient, DEFAULT_TMDB_API_BASE, DEFAULT_TMDB_IMAGE_BASE};
+pub use tmdb::{TmdbClient, TmdbR18ProbeResult, DEFAULT_TMDB_API_BASE, DEFAULT_TMDB_IMAGE_BASE};
 pub use tvmaze::{TvMazeClient, DEFAULT_TVMAZE_API_BASE};
 
 use ferrous_opencc::config::BuiltinConfig;

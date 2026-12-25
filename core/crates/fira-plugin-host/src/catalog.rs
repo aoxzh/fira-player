@@ -67,6 +67,9 @@ pub fn is_kind_allowed_in_channel(kind: PluginKind, channel: DistributionChannel
 }
 
 /// Returns whether a [`PluginManifest`] is visible/allowed in the given [`DistributionChannel`].
+///
+/// Under [`DistributionChannel::AppStore`], any manifest marked `nsfw: true` is ALWAYS rejected,
+/// even if its `kinds` are `metadata`/`artwork` and `runtime` is `none`.
 pub fn is_manifest_allowed_in_channel(
     manifest: &PluginManifest,
     channel: DistributionChannel,
@@ -74,7 +77,8 @@ pub fn is_manifest_allowed_in_channel(
     match channel {
         DistributionChannel::OpenSource => true,
         DistributionChannel::AppStore => {
-            manifest.runtime != RuntimeKind::Rule
+            !manifest.nsfw
+                && manifest.runtime != RuntimeKind::Rule
                 && manifest
                     .kinds
                     .iter()
@@ -85,8 +89,8 @@ pub fn is_manifest_allowed_in_channel(
 
 /// Filter community catalog entries according to the active [`DistributionChannel`].
 ///
-/// Under [`DistributionChannel::AppStore`], any entry declaring `source` or `rule` kinds, or
-/// using `RuntimeKind::Rule`, is removed.
+/// Under [`DistributionChannel::AppStore`], any entry marked `nsfw: true`, declaring `source` or
+/// `rule` kinds, or using `RuntimeKind::Rule` is removed.
 pub fn filter_catalog_for_channel(
     entries: &[CatalogPluginEntry],
     channel: DistributionChannel,
@@ -96,7 +100,8 @@ pub fn filter_catalog_for_channel(
         DistributionChannel::AppStore => entries
             .iter()
             .filter(|entry| {
-                entry.runtime != Some(RuntimeKind::Rule)
+                !entry.nsfw
+                    && entry.runtime != Some(RuntimeKind::Rule)
                     && entry
                         .kinds
                         .iter()
@@ -342,6 +347,7 @@ mod tests {
                 sha256: None,
                 signature: None,
                 changelog: None,
+                nsfw: false,
             },
             CatalogPluginEntry {
                 id: "org.firaplayer.sub.community".into(),
@@ -352,6 +358,7 @@ mod tests {
                 sha256: None,
                 signature: None,
                 changelog: None,
+                nsfw: false,
             },
             CatalogPluginEntry {
                 id: "org.firaplayer.danmaku.community".into(),
@@ -362,6 +369,7 @@ mod tests {
                 sha256: None,
                 signature: None,
                 changelog: None,
+                nsfw: false,
             },
             CatalogPluginEntry {
                 id: "org.firaplayer.shader.pack".into(),
@@ -372,6 +380,7 @@ mod tests {
                 sha256: None,
                 signature: None,
                 changelog: None,
+                nsfw: false,
             },
             CatalogPluginEntry {
                 id: "org.firaplayer.example.internet-archive".into(),
@@ -382,6 +391,7 @@ mod tests {
                 sha256: None,
                 signature: None,
                 changelog: None,
+                nsfw: false,
             },
             CatalogPluginEntry {
                 id: "org.community.rule-only".into(),
@@ -392,11 +402,23 @@ mod tests {
                 sha256: None,
                 signature: None,
                 changelog: None,
+                nsfw: false,
+            },
+            CatalogPluginEntry {
+                id: "dev.fira.plugin.official-nsfw-metadata".into(),
+                version: "1.0.0".into(),
+                download_url: "https://example.org/nsfw-meta.json".into(),
+                kinds: vec![PluginKind::Metadata, PluginKind::Artwork],
+                runtime: Some(RuntimeKind::None),
+                sha256: None,
+                signature: None,
+                changelog: None,
+                nsfw: true,
             },
         ];
 
         let oss = filter_catalog_for_channel(&catalog, DistributionChannel::OpenSource);
-        assert_eq!(oss.len(), 6);
+        assert_eq!(oss.len(), 7);
 
         let store = filter_catalog_for_channel(&catalog, DistributionChannel::AppStore);
         let store_ids: Vec<&str> = store.iter().map(|e| e.id.as_str()).collect();
@@ -409,6 +431,30 @@ mod tests {
                 "org.firaplayer.shader.pack",
             ]
         );
+    }
+
+    #[test]
+    fn app_store_channel_always_rejects_nsfw_manifests() {
+        let raw = r#"{
+            "id": "dev.fira.plugin.official-nsfw-metadata",
+            "name": "Official NSFW Metadata",
+            "version": "1.0.0",
+            "apiVersion": "1.0",
+            "minAppVersion": "0.1.0",
+            "runtime": "none",
+            "kinds": ["metadata", "artwork"],
+            "nsfw": true
+        }"#;
+        let manifest = PluginManifest::parse(raw).expect("parse nsfw manifest");
+        assert!(manifest.nsfw);
+        assert!(is_manifest_allowed_in_channel(
+            &manifest,
+            DistributionChannel::OpenSource
+        ));
+        assert!(!is_manifest_allowed_in_channel(
+            &manifest,
+            DistributionChannel::AppStore
+        ));
     }
 
     #[tokio::test]

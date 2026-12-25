@@ -80,10 +80,19 @@ pub struct NfoDocument {
     pub original_title: Option<String>,
     /// 排序标题（可选）。
     pub sort_title: Option<String>,
+    /// 发行番号 / 编号（`<num>`，可选）。
+    #[serde(default)]
+    pub num: Option<String>,
     /// 剧情简介（可选）。
     pub plot: Option<String>,
     /// 宣传语（可选）。
     pub tagline: Option<String>,
+    /// 内容分级（`<mpaa>`，如 `R18` / `NC-17`，可选）。
+    #[serde(default)]
+    pub mpaa: Option<String>,
+    /// 认证分级（`<certification>`，可选）。
+    #[serde(default)]
+    pub certification: Option<String>,
     /// 年份（可选）。
     pub year: Option<i32>,
     /// 首映 / 播出日期（`YYYY-MM-DD`，电影/剧集/季输出 `<premiered>`，单集输出 `<aired>`）。
@@ -110,6 +119,18 @@ pub struct NfoDocument {
     pub genres: Vec<String>,
     /// 出品方 / 制作公司列表（`<studio>`）。
     pub studios: Vec<String>,
+    /// 制片商（`<maker>`，可选）。
+    #[serde(default)]
+    pub maker: Option<String>,
+    /// 发行厂牌（`<label>`，可选）。
+    #[serde(default)]
+    pub label: Option<String>,
+    /// 所属系列名称（`<series>`，可选）。
+    #[serde(default)]
+    pub series: Option<String>,
+    /// 合集名称（`<set><name>`，可选；未填时若 `series` 非空则回退写入 `series`）。
+    #[serde(default)]
+    pub set_name: Option<String>,
     /// 自定义标签（`<tag>`）。
     pub tags: Vec<String>,
     /// 导演列表（`<director>`）。
@@ -156,8 +177,11 @@ impl NfoDocument {
             title: title.into(),
             original_title: None,
             sort_title: None,
+            num: None,
             plot: None,
             tagline: None,
+            mpaa: None,
+            certification: None,
             year: None,
             premiered: None,
             runtime_minutes: None,
@@ -171,6 +195,10 @@ impl NfoDocument {
             ratings: Vec::new(),
             genres: Vec::new(),
             studios: Vec::new(),
+            maker: None,
+            label: None,
+            series: None,
+            set_name: None,
             tags: Vec::new(),
             directors: Vec::new(),
             writers: Vec::new(),
@@ -220,6 +248,9 @@ pub fn render_nfo(doc: &NfoDocument) -> Result<String> {
     }
     if let Some(sort) = non_empty(&doc.sort_title) {
         write_tag(&mut xml, 1, "sorttitle", sort);
+    }
+    if let Some(num) = non_empty(&doc.num) {
+        write_tag(&mut xml, 1, "num", num);
     }
 
     match doc.kind {
@@ -277,6 +308,12 @@ pub fn render_nfo(doc: &NfoDocument) -> Result<String> {
     }
     if let Some(tagline) = non_empty(&doc.tagline) {
         write_tag(&mut xml, 1, "tagline", tagline);
+    }
+    if let Some(mpaa) = non_empty(&doc.mpaa) {
+        write_tag(&mut xml, 1, "mpaa", mpaa);
+    }
+    if let Some(cert) = non_empty(&doc.certification) {
+        write_tag(&mut xml, 1, "certification", cert);
     }
     if let Some(runtime) = doc.runtime_minutes.filter(|&m| m > 0) {
         write_tag(&mut xml, 1, "runtime", &runtime.to_string());
@@ -337,6 +374,20 @@ pub fn render_nfo(doc: &NfoDocument) -> Result<String> {
         if !studio.trim().is_empty() {
             write_tag(&mut xml, 1, "studio", studio.trim());
         }
+    }
+    if let Some(maker) = non_empty(&doc.maker) {
+        write_tag(&mut xml, 1, "maker", maker);
+    }
+    if let Some(label) = non_empty(&doc.label) {
+        write_tag(&mut xml, 1, "label", label);
+    }
+    if let Some(series) = non_empty(&doc.series) {
+        write_tag(&mut xml, 1, "series", series);
+    }
+    if let Some(set_name) = non_empty(&doc.set_name).or_else(|| non_empty(&doc.series)) {
+        xml.push_str("  <set>\n");
+        write_tag(&mut xml, 2, "name", set_name);
+        xml.push_str("  </set>\n");
     }
     for director in &doc.directors {
         if !director.trim().is_empty() {
@@ -797,5 +848,51 @@ mod tests {
         assert_eq!(final_xml, xml2);
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn roundtrips_extended_peach_mhti_nfo_fields() {
+        let mut doc = NfoDocument::movie("Sample Studio Feature");
+        doc.num = Some("SSIS-123".into());
+        doc.year = Some(2025);
+        doc.premiered = Some("2025-02-14".into());
+        doc.mpaa = Some("R18".into());
+        doc.certification = Some("JP-18+".into());
+        doc.studios = vec!["Studio Alpha".into()];
+        doc.maker = Some("Maker One".into());
+        doc.label = Some("Label Prime".into());
+        doc.series = Some("Collector Series".into());
+        doc.tags = vec!["Subtitled".into(), "4K".into()];
+        doc.actors = vec![NfoActor {
+            name: "Performer A".into(),
+            role: Some("Lead".into()),
+            order: Some(0),
+            thumb: Some("https://example.invalid/actor-a.jpg".into()),
+        }];
+
+        let xml = render_movie_nfo(&doc).expect("render extended nfo");
+        assert!(xml.contains("<num>SSIS-123</num>"));
+        assert!(xml.contains("<maker>Maker One</maker>"));
+        assert!(xml.contains("<label>Label Prime</label>"));
+        assert!(xml.contains("<series>Collector Series</series>"));
+        assert!(xml.contains("<set>\n    <name>Collector Series</name>\n  </set>"));
+        assert!(xml.contains("<mpaa>R18</mpaa>"));
+        assert!(xml.contains("<certification>JP-18+</certification>"));
+        assert!(xml.contains("<thumb>https://example.invalid/actor-a.jpg</thumb>"));
+
+        let parsed = crate::nfo::parse_nfo(&xml).expect("parse extended nfo");
+        assert_eq!(parsed.num.as_deref(), Some("SSIS-123"));
+        assert_eq!(parsed.studios, vec!["Studio Alpha"]);
+        assert_eq!(parsed.maker.as_deref(), Some("Maker One"));
+        assert_eq!(parsed.label.as_deref(), Some("Label Prime"));
+        assert_eq!(parsed.series.as_deref(), Some("Collector Series"));
+        assert_eq!(parsed.tags, vec!["Subtitled", "4K"]);
+        assert_eq!(parsed.mpaa.as_deref(), Some("R18"));
+        assert_eq!(parsed.actors, vec!["Performer A"]);
+        assert_eq!(parsed.actor_details.len(), 1);
+        assert_eq!(
+            parsed.actor_details[0].thumb.as_deref(),
+            Some("https://example.invalid/actor-a.jpg")
+        );
     }
 }

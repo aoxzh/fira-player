@@ -87,6 +87,9 @@ pub const SCAN_MODE_OPTION_KEY: &str = "scan_mode";
 /// 媒体源 `options` 中存储选定扫描路径列表的键名（JSON 字符串数组或换行分隔路径）。
 pub const SELECTED_PATHS_OPTION_KEY: &str = "selected_paths";
 
+/// 媒体源 `options` 中标记是否为私有 NSFW 资料库源的键名（默认 `false`）。
+pub const IS_NSFW_OPTION_KEY: &str = "is_nsfw";
+
 /// 媒体源扫描范围模式（复用 Lekis 1.3 的按需扫库策略，`SRC-08`，并支持媒体服务器零索引直连模式）。
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -211,6 +214,91 @@ impl SourceConfig {
                 .insert(SELECTED_PATHS_OPTION_KEY.to_string(), cleaned.join("\n"));
         }
     }
+
+    /// 读取该媒体源是否标记为私有 NSFW 资料库源（默认 `false`）。
+    pub fn is_nsfw(&self) -> bool {
+        self.options
+            .get(IS_NSFW_OPTION_KEY)
+            .is_some_and(|v| v.trim().eq_ignore_ascii_case("true") || v.trim() == "1")
+    }
+
+    /// 更新该媒体源的私有 NSFW 资料库标记。
+    pub fn set_is_nsfw(&mut self, is_nsfw: bool) {
+        if is_nsfw {
+            self.options
+                .insert(IS_NSFW_OPTION_KEY.to_string(), "true".to_string());
+        } else {
+            self.options.remove(IS_NSFW_OPTION_KEY);
+        }
+    }
+}
+
+/// 私有 NSFW 资料库条目的细分内容分类（仅在官方 NSFW 插件显式启用后使用）。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NsfwSubKind {
+    /// 番号 / 制片商发行作品（Peach-Mitao 风格）。
+    Jav,
+    /// 成人动画 / 里番 / OVA（MHTI 风格）。
+    Ova,
+    /// 其他私有成人媒体。
+    #[default]
+    Other,
+}
+
+impl NsfwSubKind {
+    /// 稳定字符串标识。
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Jav => "jav",
+            Self::Ova => "ova",
+            Self::Other => "other",
+        }
+    }
+
+    /// 从字符串解析。
+    pub fn parse(raw: &str) -> Self {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "jav" | "code" | "peach" => Self::Jav,
+            "ova" | "anime" | "mhti" | "hentai" => Self::Ova,
+            _ => Self::Other,
+        }
+    }
+}
+
+/// 私有 NSFW 媒体条目的结构化扩展标签（序列化存储在 `media_item.nsfw_tags_json`）。
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NsfwTags {
+    /// 是否带有中文字幕标记（`-C` / `-UC` / `中字` / `中文字幕`）。
+    #[serde(default)]
+    pub subtitled_c: bool,
+    /// 是否带有无码 / 破解标记（`-U` / `-UC` / `无码` / `破解`）。
+    #[serde(default)]
+    pub uncensored_u: bool,
+    /// 是否为 VR / 8KVR 视频。
+    #[serde(default)]
+    pub vr: bool,
+    /// 是否带有 4K / 8K 高清标记。
+    #[serde(default)]
+    pub four_k: bool,
+    /// 是否带有流出 / leak 标记。
+    #[serde(default)]
+    pub leak: bool,
+    /// 多段分卷序号（如 `CD1`/`CD2`/`-A`/`-B` -> `Some(1)`/`Some(2)`）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub part_index: Option<u32>,
+    /// 制片商（`<maker>`）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub maker: Option<String>,
+    /// 发行厂牌（`<label>`）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    /// 细分类型（`jav` / `ova` / `other`）。
+    #[serde(default)]
+    pub subkind: NsfwSubKind,
+    /// 其他自定义或 `.nfo` `<tag>` 标签。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub extra_tags: Vec<String>,
 }
 
 /// 影视条目类型。
