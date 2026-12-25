@@ -38,6 +38,7 @@ import '../l10n/generated/app_localizations.dart';
 import '../layout/adaptive_layout.dart';
 import '../layout/tv_focus.dart';
 import '../platform/file_drop.dart';
+import '../platform/fira_deep_link.dart';
 import '../widgets/fira_mascot.dart';
 import '../widgets/fira_motion.dart';
 import 'floating_nav_bar.dart';
@@ -126,6 +127,18 @@ class _FiraAppShellState extends ConsumerState<FiraAppShell> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) {
         ref.read(firaShellActiveProvider.notifier).setActive(true);
+        final pendingLink = ref.read(pendingFiraDeepLinkProvider);
+        if (pendingLink != null) {
+          ref.read(pendingFiraDeepLinkProvider.notifier).clear();
+          unawaited(
+            dispatchRawFiraDeepLink(
+              context,
+              ref,
+              pendingLink,
+              onNavigateTab: _goTo,
+            ),
+          );
+        }
       }
       unawaited(_checkStartupUpdate());
     });
@@ -173,8 +186,7 @@ class _FiraAppShellState extends ConsumerState<FiraAppShell> {
         await openLocalOpticalDisc(context, dirPath);
         return;
       }
-      final isZh =
-          Localizations.localeOf(context).languageCode.startsWith('zh');
+      final locale = Localizations.localeOf(context);
       final folderName =
           dirPath
               .split(RegExp(r'[/\\]'))
@@ -185,18 +197,40 @@ class _FiraAppShellState extends ConsumerState<FiraAppShell> {
         context: context,
         builder: (ctx) => AlertDialog(
           title: Text(
-            isZh ? '添加拖拽文件夹到片库？' : 'Add dropped folder to library?',
+            deepLinkLocalized(
+              locale,
+              en: 'Add dropped folder to library?',
+              zhHans: '添加拖拽文件夹到片库？',
+              zhHant: '新增拖曳資料夾到片庫？',
+              ja: 'ドロップしたフォルダをライブラリに追加しますか？',
+            ),
           ),
           content: Text(dirPath),
           actions: [
             TextButton(
               onPressed: () => Navigator.of(ctx).pop(false),
-              child: Text(isZh ? '取消' : 'Cancel'),
+              child: Text(
+                deepLinkLocalized(
+                  locale,
+                  en: 'Cancel',
+                  zhHans: '取消',
+                  zhHant: '取消',
+                  ja: 'キャンセル',
+                ),
+              ),
             ),
             FilledButton.icon(
               onPressed: () => Navigator.of(ctx).pop(true),
               icon: const Icon(Icons.create_new_folder_rounded, size: 18),
-              label: Text(isZh ? '添加并扫描' : 'Add & Scan'),
+              label: Text(
+                deepLinkLocalized(
+                  locale,
+                  en: 'Add & Scan',
+                  zhHans: '添加并扫描',
+                  zhHant: '新增並掃描',
+                  ja: '追加してスキャン',
+                ),
+              ),
             ),
           ],
         ),
@@ -217,9 +251,13 @@ class _FiraAppShellState extends ConsumerState<FiraAppShell> {
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(
               content: Text(
-                isZh
-                    ? '已导入「$folderName」：新增 $added，更新 $updated'
-                    : 'Imported "$folderName": $added added, $updated updated',
+                deepLinkLocalized(
+                  locale,
+                  en: 'Imported "$folderName": $added added, $updated updated',
+                  zhHans: '已导入「$folderName」：新增 $added，更新 $updated',
+                  zhHant: '已匯入「$folderName」：新增 $added，更新 $updated',
+                  ja: '「$folderName」を取り込みました：追加 $added、更新 $updated',
+                ),
               ),
             ),
           );
@@ -238,7 +276,13 @@ class _FiraAppShellState extends ConsumerState<FiraAppShell> {
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(
               content: Text(
-                isZh ? '导入文件夹失败：$e' : 'Failed to import folder: $e',
+                deepLinkLocalized(
+                  locale,
+                  en: 'Failed to import folder: $e',
+                  zhHans: '导入文件夹失败：$e',
+                  zhHant: '匯入資料夾失敗：$e',
+                  ja: 'フォルダの取り込みに失敗しました：$e',
+                ),
               ),
             ),
           );
@@ -323,6 +367,23 @@ class _FiraAppShellState extends ConsumerState<FiraAppShell> {
           if (!mounted) return;
           ref.read(firaShellRequestedTabProvider.notifier).clear();
           _goTo(requested);
+        });
+      }
+    });
+
+    ref.listen<String?>(pendingFiraDeepLinkProvider, (_, pendingLink) {
+      if (pendingLink != null) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted) return;
+          ref.read(pendingFiraDeepLinkProvider.notifier).clear();
+          unawaited(
+            dispatchRawFiraDeepLink(
+              context,
+              ref,
+              pendingLink,
+              onNavigateTab: _goTo,
+            ),
+          );
         });
       }
     });

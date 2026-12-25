@@ -10,6 +10,7 @@ import 'bridge/fira_official_plugins_provider.dart';
 import 'features/settings/auto_sync_controller.dart';
 import 'l10n/generated/app_localizations.dart';
 import 'layout/tv_focus.dart';
+import 'platform/fira_deep_link.dart';
 import 'shell/app_shell.dart';
 import 'theme/theme.dart';
 import 'theme/theme_settings.dart';
@@ -22,11 +23,34 @@ class FiraApp extends ConsumerStatefulWidget {
 }
 
 class _FiraAppState extends ConsumerState<FiraApp> with WidgetsBindingObserver {
+  StreamSubscription<String>? _deepLinkSub;
+
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    _deepLinkSub = FiraDeepLinkListener.instance.stream.listen(_enqueueDeepLink);
+    unawaited(_captureInitialDeepLink());
     unawaited(_triggerStartupSyncWhenCoreReady());
+  }
+
+  void _enqueueDeepLink(String raw) {
+    if (!mounted || !looksLikeFiraDeepLink(raw)) return;
+    ref.read(pendingFiraDeepLinkProvider.notifier).enqueue(raw);
+  }
+
+  Future<void> _captureInitialDeepLink() async {
+    final defaultRoute = WidgetsBinding.instance.platformDispatcher.defaultRouteName;
+    if (looksLikeFiraDeepLink(defaultRoute)) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        _enqueueDeepLink(defaultRoute);
+      });
+      return;
+    }
+    final initial = await FiraDeepLinkListener.instance.fetchInitialDeepLink();
+    if (initial != null && mounted) {
+      _enqueueDeepLink(initial);
+    }
   }
 
   Future<void> _triggerStartupSyncWhenCoreReady() async {
@@ -40,8 +64,19 @@ class _FiraAppState extends ConsumerState<FiraApp> with WidgetsBindingObserver {
 
   @override
   void dispose() {
+    unawaited(_deepLinkSub?.cancel());
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
+  }
+
+  @override
+  Future<bool> didPushRouteInformation(RouteInformation routeInformation) async {
+    final raw = routeInformation.uri.toString();
+    if (looksLikeFiraDeepLink(raw)) {
+      _enqueueDeepLink(raw);
+      return true;
+    }
+    return super.didPushRouteInformation(routeInformation);
   }
 
   @override

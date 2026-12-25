@@ -26,6 +26,7 @@ import 'media_detail_sections.dart';
 import 'media_detail_series_skip_sheet.dart';
 import 'media_detail_split_layout.dart';
 import 'media_info_sheet.dart';
+import 'media_share_sheet.dart';
 import 'person_detail_page.dart';
 
 class MediaDetailPage extends ConsumerStatefulWidget {
@@ -815,6 +816,9 @@ class _MediaDetailPageState extends ConsumerState<MediaDetailPage> {
         versions: versions,
         selectedVersionIndex: _selectedVersionIndex,
       ),
+      onShare: summary.id > 0
+          ? () => showMediaShareSheet(context, item: summary)
+          : null,
       onWriteNfo: () => _writeNfo(summary),
       writingNfo: _writingNfo,
       onConfigureSeriesSkip: isSeries && summary.id > 0

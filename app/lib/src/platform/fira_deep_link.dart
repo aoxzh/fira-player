@@ -1,0 +1,804 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+//
+// `fira://` 深度链接解析器、安全校验器与分发器（GAP-10b）：
+// 支持：
+// - `fira://play?tmdb=<id>`
+// - `fira://item/<id>`
+// - `fira://search?q=<query>`
+// - `fira://open?url=<https_url>`（严格仅允许安全的 https:// 公网/非回环链接）
+
+import 'dart:async';
+
+import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../bridge/app_diagnostic_log.dart';
+import '../bridge/fira_core_service.dart';
+import '../features/library/media_detail_page.dart';
+import '../features/player/video_player_page.dart';
+import '../features/search/search_page.dart';
+import '../features/sources/bluray_folder_opener.dart';
+import '../features/sources/open_url_dialog.dart';
+import '../l10n/generated/app_localizations.dart';
+import '../layout/adaptive_layout.dart';
+import '../theme/theme.dart';
+import '../widgets/fira_motion.dart';
+
+const int kMaxDeepLinkLength = 2048;
+const int kMaxDeepLinkSearchQueryLength = 200;
+
+final RegExp _controlCharsPattern = RegExp(r'[\x00-\x1F\x7F]');
+final RegExp _positiveIntPattern = RegExp(r'^[1-9]\d{0,11}$');
+final RegExp _tmdbUidPattern = RegExp(
+  r'(?:^|[:/_-])tmdb[:/_-](?:(?:movie|tv|series)[:/_-])?([1-9]\d{0,9})(?:$|[^0-9])',
+  caseSensitive: false,
+);
+
+/// 深度链接拒绝原因（用于安全校验与 UI 提示）。
+enum FiraDeepLinkRejection {
+  empty,
+  tooLong,
+  controlCharacters,
+  invalidScheme,
+  unknownRoute,
+  invalidId,
+  emptyQuery,
+  unsafeUrlScheme,
+  blockedHost,
+  credentialsNotAllowed,
+  malformedUri,
+}
+
+/// 已通过安全校验的 `fira://` 深度链接动作。
+@immutable
+sealed class FiraDeepLink {
+  const FiraDeepLink();
+
+  String toUriString();
+}
+
+/// `fira://play?tmdb=<id>` — 按 TMDB ID 查找本机片库并立即播放。
+@immutable
+final class FiraDeepLinkPlayTmdb extends FiraDeepLink {
+  const FiraDeepLinkPlayTmdb({required this.tmdbId, this.mediaType});
+
+  final int tmdbId;
+  final String? mediaType;
+
+  @override
+  String toUriString() => buildFiraPlayTmdbDeepLink(tmdbId, mediaType: mediaType);
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is FiraDeepLinkPlayTmdb &&
+          tmdbId == other.tmdbId &&
+          mediaType == other.mediaType;
+
+  @override
+  int get hashCode => Object.hash(tmdbId, mediaType);
+
+  @override
+  String toString() => 'FiraDeepLinkPlayTmdb(tmdbId: $tmdbId, mediaType: $mediaType)';
+}
+
+/// `fira://item/<id>` — 打开本机片库中指定 ID 的影视详情页。
+@immutable
+final class FiraDeepLinkItem extends FiraDeepLink {
+  const FiraDeepLinkItem({required this.itemId});
+
+  final int itemId;
+
+  @override
+  String toUriString() => buildFiraItemDeepLink(itemId);
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is FiraDeepLinkItem && itemId == other.itemId;
+
+  @override
+  int get hashCode => itemId.hashCode;
+
+  @override
+  String toString() => 'FiraDeepLinkItem(itemId: $itemId)';
+}
+
+/// `fira://search?q=<query>` — 跳转到搜索并立即检索片库。
+@immutable
+final class FiraDeepLinkSearch extends FiraDeepLink {
+  const FiraDeepLinkSearch({required this.query});
+
+  final String query;
+
+  @override
+  String toUriString() => buildFiraSearchDeepLink(query);
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is FiraDeepLinkSearch && query == other.query;
+
+  @override
+  int get hashCode => query.hashCode;
+
+  @override
+  String toString() => 'FiraDeepLinkSearch(query: $query)';
+}
+
+/// `fira://open?url=<https_url>` — 严格校验后的 HTTPS 播放直链。
+@immutable
+final class FiraDeepLinkOpenUrl extends FiraDeepLink {
+  const FiraDeepLinkOpenUrl({required this.url});
+
+  final Uri url;
+
+  @override
+  String toUriString() => buildFiraOpenUrlDeepLink(url.toString());
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is FiraDeepLinkOpenUrl && url.toString() == other.url.toString();
+
+  @override
+  int get hashCode => url.toString().hashCode;
+
+  @override
+  String toString() => 'FiraDeepLinkOpenUrl(url: $url)';
+}
+
+/// 深度链接解析与校验结果。
+@immutable
+class FiraDeepLinkValidation {
+  const FiraDeepLinkValidation.ok(this.link) : rejection = null;
+  const FiraDeepLinkValidation.rejected(this.rejection) : link = null;
+
+  final FiraDeepLink? link;
+  final FiraDeepLinkRejection? rejection;
+
+  bool get isValid => link != null;
+}
+
+/// 构造 `fira://item/<id>` 链接。
+String buildFiraItemDeepLink(int itemId) => 'fira://item/$itemId';
+
+/// 构造 `fira://play?tmdb=<id>` 链接。
+String buildFiraPlayTmdbDeepLink(int tmdbId, {String? mediaType}) {
+  final params = <String, String>{
+    'tmdb': '$tmdbId',
+    if (mediaType != null && mediaType.trim().isNotEmpty)
+      'media': mediaType.trim().toLowerCase(),
+  };
+  return Uri(scheme: 'fira', host: 'play', queryParameters: params).toString();
+}
+
+/// 构造 `fira://search?q=<query>` 链接。
+String buildFiraSearchDeepLink(String query) =>
+    Uri(scheme: 'fira', host: 'search', queryParameters: {'q': query.trim()}).toString();
+
+/// 构造 `fira://open?url=<https_url>` 链接。
+String buildFiraOpenUrlDeepLink(String httpsUrl) =>
+    Uri(scheme: 'fira', host: 'open', queryParameters: {'url': httpsUrl.trim()}).toString();
+
+/// 从 [FiraMediaItem.uid] 中尝试提取 TMDB 数字 ID（如 `tmdb:693134` / `tmdb:movie:693134`）。
+int? extractTmdbIdFromMediaItem(FiraMediaItem item) {
+  final match = _tmdbUidPattern.firstMatch(item.uid);
+  if (match == null) return null;
+  return int.tryParse(match.group(1) ?? '');
+}
+
+/// 快速判断输入文本是否以 `fira://` 开头（不区分大小写）。
+bool looksLikeFiraDeepLink(String raw) {
+  final trimmed = raw.trim().toLowerCase();
+  return trimmed.startsWith('fira://');
+}
+
+bool _isBlockedOpenHost(String rawHost) {
+  var host = rawHost.trim().toLowerCase();
+  if (host.startsWith('[') && host.endsWith(']')) {
+    host = host.substring(1, host.length - 1);
+  }
+  if (host.isEmpty) return true;
+  if (host == 'localhost' ||
+      host.endsWith('.localhost') ||
+      host == '0.0.0.0' ||
+      host == '::1' ||
+      host == '::' ||
+      host == 'metadata.google.internal' ||
+      host.startsWith('fe80:') ||
+      host.startsWith('fc00:') ||
+      host.startsWith('fd')) {
+    return true;
+  }
+  final ipv4 = RegExp(r'^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$').firstMatch(host);
+  if (ipv4 != null) {
+    final a = int.tryParse(ipv4.group(1)!) ?? -1;
+    final b = int.tryParse(ipv4.group(2)!) ?? -1;
+    final c = int.tryParse(ipv4.group(3)!) ?? -1;
+    final d = int.tryParse(ipv4.group(4)!) ?? -1;
+    if (a < 0 || a > 255 || b < 0 || b > 255 || c < 0 || c > 255 || d < 0 || d > 255) {
+      return true;
+    }
+    // Block loopback (127.0.0.0/8), unspecified (0.0.0.0/8), and link-local/metadata (169.254.0.0/16).
+    if (a == 127 || a == 0 || (a == 169 && b == 254)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/// 严格解析并安全校验一条 `fira://` URI，返回详细校验结果。
+FiraDeepLinkValidation validateFiraDeepLink(String raw) {
+  final trimmed = raw.trim();
+  if (trimmed.isEmpty) {
+    return const FiraDeepLinkValidation.rejected(FiraDeepLinkRejection.empty);
+  }
+  if (trimmed.length > kMaxDeepLinkLength) {
+    return const FiraDeepLinkValidation.rejected(FiraDeepLinkRejection.tooLong);
+  }
+  if (_controlCharsPattern.hasMatch(trimmed)) {
+    return const FiraDeepLinkValidation.rejected(
+      FiraDeepLinkRejection.controlCharacters,
+    );
+  }
+
+  final uri = Uri.tryParse(trimmed);
+  if (uri == null || !uri.hasScheme) {
+    return const FiraDeepLinkValidation.rejected(FiraDeepLinkRejection.malformedUri);
+  }
+  if (uri.scheme.toLowerCase() != 'fira') {
+    return const FiraDeepLinkValidation.rejected(FiraDeepLinkRejection.invalidScheme);
+  }
+  if (uri.userInfo.isNotEmpty) {
+    return const FiraDeepLinkValidation.rejected(
+      FiraDeepLinkRejection.credentialsNotAllowed,
+    );
+  }
+
+  final route = uri.host.trim().toLowerCase();
+  final segments = uri.pathSegments.where((s) => s.isNotEmpty).toList(growable: false);
+
+  switch (route) {
+    case 'play':
+      if (segments.isNotEmpty) {
+        return const FiraDeepLinkValidation.rejected(FiraDeepLinkRejection.unknownRoute);
+      }
+      final tmdbRaw = (uri.queryParameters['tmdb'] ?? '').trim();
+      if (!_positiveIntPattern.hasMatch(tmdbRaw)) {
+        return const FiraDeepLinkValidation.rejected(FiraDeepLinkRejection.invalidId);
+      }
+      final tmdbId = int.tryParse(tmdbRaw);
+      if (tmdbId == null || tmdbId <= 0) {
+        return const FiraDeepLinkValidation.rejected(FiraDeepLinkRejection.invalidId);
+      }
+      final mediaRaw = uri.queryParameters['media']?.trim().toLowerCase();
+      final mediaType = (mediaRaw == 'movie' || mediaRaw == 'tv' || mediaRaw == 'series')
+          ? mediaRaw
+          : null;
+      return FiraDeepLinkValidation.ok(
+        FiraDeepLinkPlayTmdb(tmdbId: tmdbId, mediaType: mediaType),
+      );
+
+    case 'item':
+      if (segments.length != 1) {
+        return const FiraDeepLinkValidation.rejected(FiraDeepLinkRejection.invalidId);
+      }
+      final idRaw = segments.first.trim();
+      if (!_positiveIntPattern.hasMatch(idRaw)) {
+        return const FiraDeepLinkValidation.rejected(FiraDeepLinkRejection.invalidId);
+      }
+      final itemId = int.tryParse(idRaw);
+      if (itemId == null || itemId <= 0) {
+        return const FiraDeepLinkValidation.rejected(FiraDeepLinkRejection.invalidId);
+      }
+      return FiraDeepLinkValidation.ok(FiraDeepLinkItem(itemId: itemId));
+
+    case 'search':
+      if (segments.isNotEmpty) {
+        return const FiraDeepLinkValidation.rejected(FiraDeepLinkRejection.unknownRoute);
+      }
+      final q = (uri.queryParameters['q'] ?? '').trim();
+      if (q.isEmpty) {
+        return const FiraDeepLinkValidation.rejected(FiraDeepLinkRejection.emptyQuery);
+      }
+      if (_controlCharsPattern.hasMatch(q)) {
+        return const FiraDeepLinkValidation.rejected(
+          FiraDeepLinkRejection.controlCharacters,
+        );
+      }
+      final clamped = q.length > kMaxDeepLinkSearchQueryLength
+          ? q.substring(0, kMaxDeepLinkSearchQueryLength)
+          : q;
+      return FiraDeepLinkValidation.ok(FiraDeepLinkSearch(query: clamped));
+
+    case 'open':
+      if (segments.isNotEmpty) {
+        return const FiraDeepLinkValidation.rejected(FiraDeepLinkRejection.unknownRoute);
+      }
+      final targetRaw = (uri.queryParameters['url'] ?? '').trim();
+      if (targetRaw.isEmpty || _controlCharsPattern.hasMatch(targetRaw)) {
+        return const FiraDeepLinkValidation.rejected(FiraDeepLinkRejection.malformedUri);
+      }
+      final targetUri = Uri.tryParse(targetRaw);
+      if (targetUri == null || !targetUri.hasScheme) {
+        return const FiraDeepLinkValidation.rejected(FiraDeepLinkRejection.malformedUri);
+      }
+      if (targetUri.scheme.toLowerCase() != 'https') {
+        return const FiraDeepLinkValidation.rejected(
+          FiraDeepLinkRejection.unsafeUrlScheme,
+        );
+      }
+      if (targetUri.userInfo.isNotEmpty) {
+        return const FiraDeepLinkValidation.rejected(
+          FiraDeepLinkRejection.credentialsNotAllowed,
+        );
+      }
+      if (!targetUri.hasAuthority || _isBlockedOpenHost(targetUri.host)) {
+        return const FiraDeepLinkValidation.rejected(FiraDeepLinkRejection.blockedHost);
+      }
+      if (targetUri.hasPort && (targetUri.port <= 0 || targetUri.port > 65535)) {
+        return const FiraDeepLinkValidation.rejected(FiraDeepLinkRejection.malformedUri);
+      }
+      return FiraDeepLinkValidation.ok(FiraDeepLinkOpenUrl(url: targetUri));
+
+    default:
+      return const FiraDeepLinkValidation.rejected(FiraDeepLinkRejection.unknownRoute);
+  }
+}
+
+/// 便捷解析入口：仅当 [raw] 为合法且安全的 `fira://` 链接时返回 [FiraDeepLink]，否则返回 `null`。
+FiraDeepLink? parseFiraDeepLink(String raw) => validateFiraDeepLink(raw).link;
+
+/// 四语本地化文案辅助（严格遵守 `switch (locale.languageCode)` 四语分支规范）。
+String deepLinkLocalized(
+  Locale locale, {
+  required String en,
+  required String zhHans,
+  required String zhHant,
+  required String ja,
+}) {
+  return switch (locale.languageCode.toLowerCase()) {
+    'ja' => ja,
+    'zh' =>
+      (locale.scriptCode == 'Hant' ||
+              locale.countryCode == 'TW' ||
+              locale.countryCode == 'HK')
+          ? zhHant
+          : zhHans,
+    _ => en,
+  };
+}
+
+/// 返回深度链接动作的可读描述（用于命令面板预览与提示）。
+String describeFiraDeepLink(Locale locale, FiraDeepLink link) {
+  return switch (link) {
+    FiraDeepLinkPlayTmdb(:final tmdbId) => deepLinkLocalized(
+      locale,
+      en: 'Play TMDB #$tmdbId',
+      zhHans: '播放 TMDB #$tmdbId',
+      zhHant: '播放 TMDB #$tmdbId',
+      ja: 'TMDB #$tmdbId を再生',
+    ),
+    FiraDeepLinkItem(:final itemId) => deepLinkLocalized(
+      locale,
+      en: 'Open Library Item #$itemId',
+      zhHans: '打开片库条目 #$itemId',
+      zhHant: '開啟片庫項目 #$itemId',
+      ja: 'ライブラリ項目 #$itemId を開く',
+    ),
+    FiraDeepLinkSearch(:final query) => deepLinkLocalized(
+      locale,
+      en: 'Search "$query"',
+      zhHans: '搜索「$query」',
+      zhHant: '搜尋「$query」',
+      ja: '「$query」を検索',
+    ),
+    FiraDeepLinkOpenUrl(:final url) => deepLinkLocalized(
+      locale,
+      en: 'Open HTTPS Stream (${url.host})',
+      zhHans: '打开 HTTPS 链接（${url.host}）',
+      zhHant: '開啟 HTTPS 連結（${url.host}）',
+      ja: 'HTTPS ストリームを開く（${url.host}）',
+    ),
+  };
+}
+
+/// 返回深度链接拒绝原因的友好四语文案。
+String describeFiraDeepLinkRejection(
+  Locale locale,
+  FiraDeepLinkRejection rejection,
+) {
+  return switch (rejection) {
+    FiraDeepLinkRejection.unsafeUrlScheme => deepLinkLocalized(
+      locale,
+      en: 'Only https:// URLs are allowed for fira://open.',
+      zhHans: 'fira://open 仅允许安全的 https:// 链接。',
+      zhHant: 'fira://open 僅允許安全的 https:// 連結。',
+      ja: 'fira://open では安全な https:// URL のみ許可されます。',
+    ),
+    FiraDeepLinkRejection.blockedHost => deepLinkLocalized(
+      locale,
+      en: 'Blocked local or unsafe host in fira://open URL.',
+      zhHans: '已拦截本地或高风险主机地址。',
+      zhHant: '已攔截本機或高風險主機位址。',
+      ja: 'ローカルまたは安全でないホストがブロックされました。',
+    ),
+    FiraDeepLinkRejection.credentialsNotAllowed => deepLinkLocalized(
+      locale,
+      en: 'Embedded credentials in URLs are not allowed.',
+      zhHans: '不允许在链接中嵌入账号密码凭据。',
+      zhHant: '不允許在連結中嵌入帳號密碼憑證。',
+      ja: 'URL に認証情報を含めることはできません。',
+    ),
+    FiraDeepLinkRejection.invalidId => deepLinkLocalized(
+      locale,
+      en: 'Invalid media or TMDB ID.',
+      zhHans: '无效的影片或 TMDB ID。',
+      zhHant: '無效的影片或 TMDB ID。',
+      ja: '無効なメディアまたは TMDB ID です。',
+    ),
+    FiraDeepLinkRejection.emptyQuery => deepLinkLocalized(
+      locale,
+      en: 'Search query cannot be empty.',
+      zhHans: '搜索关键词不能为空。',
+      zhHant: '搜尋關鍵字不能為空。',
+      ja: '検索キーワードを入力してください。',
+    ),
+    _ => deepLinkLocalized(
+      locale,
+      en: 'Invalid fira:// deep link format.',
+      zhHans: '无效的 fira:// 深度链接格式。',
+      zhHant: '無效的 fira:// 深度連結格式。',
+      ja: '無効な fira:// ディープリンク形式です。',
+    ),
+  };
+}
+
+/// 平台级 `fira://` 深度链接监听器（桥接原生 `MethodChannel('dev.fira.player/deep_link')`）。
+class FiraDeepLinkListener {
+  FiraDeepLinkListener._({MethodChannel? channel})
+    : _channel = channel ?? const MethodChannel(channelName) {
+    _controller = StreamController<String>.broadcast(
+      onListen: _attach,
+      onCancel: _detachIfIdle,
+    );
+  }
+
+  static const String channelName = 'dev.fira.player/deep_link';
+  static const String onDeepLinkMethod = 'onDeepLink';
+  static const String getInitialDeepLinkMethod = 'getInitialDeepLink';
+
+  static final FiraDeepLinkListener instance = FiraDeepLinkListener._();
+
+  @visibleForTesting
+  factory FiraDeepLinkListener.forTesting(MethodChannel channel) =>
+      FiraDeepLinkListener._(channel: channel);
+
+  final MethodChannel _channel;
+  late final StreamController<String> _controller;
+  bool _attached = false;
+
+  Stream<String> get stream => _controller.stream;
+
+  void _attach() {
+    if (_attached) return;
+    _channel.setMethodCallHandler(handleMethodCall);
+    _attached = true;
+  }
+
+  void _detachIfIdle() {
+    if (!_attached || _controller.hasListener) return;
+    _channel.setMethodCallHandler(null);
+    _attached = false;
+  }
+
+  /// 查询原生层冷启动时携带的初始深度链接（纯 Dart 测试环境静默返回 null）。
+  Future<String?> fetchInitialDeepLink() async {
+    try {
+      final raw = await _channel.invokeMethod<String>(getInitialDeepLinkMethod);
+      if (raw != null && looksLikeFiraDeepLink(raw)) {
+        return raw.trim();
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  /// 手动投递一条深度链接（用于路由接入与自动化测试）。
+  void emitRawUri(String rawUri) {
+    final trimmed = rawUri.trim();
+    if (trimmed.isEmpty || _controller.isClosed) return;
+    _controller.add(trimmed);
+  }
+
+  @visibleForTesting
+  Future<void> handleMethodCall(MethodCall call) async {
+    if (call.method != onDeepLinkMethod) return;
+    final raw = call.arguments;
+    if (raw is String && raw.trim().isNotEmpty && !_controller.isClosed) {
+      _controller.add(raw.trim());
+    }
+  }
+
+  Future<void> dispose() async {
+    if (_attached) {
+      _channel.setMethodCallHandler(null);
+      _attached = false;
+    }
+    if (!_controller.isClosed) {
+      await _controller.close();
+    }
+  }
+}
+
+/// 待消费的一次性 `fira://` 深度链接队列（由 `FiraApp` 写入、`FiraAppShell` 消费执行）。
+final pendingFiraDeepLinkProvider =
+    NotifierProvider<PendingFiraDeepLinkNotifier, String?>(
+      PendingFiraDeepLinkNotifier.new,
+    );
+
+class PendingFiraDeepLinkNotifier extends Notifier<String?> {
+  @override
+  String? build() => null;
+
+  void enqueue(String rawUri) {
+    final trimmed = rawUri.trim();
+    if (trimmed.isNotEmpty) {
+      state = trimmed;
+    }
+  }
+
+  void clear() => state = null;
+}
+
+/// 执行一条原始 `fira://` URI 字符串（含校验、错误提示与动作分发）。
+Future<bool> dispatchRawFiraDeepLink(
+  BuildContext context,
+  WidgetRef ref,
+  String rawUri, {
+  void Function(int tabIndex)? onNavigateTab,
+  @visibleForTesting void Function(FiraPlaybackTarget target)? onPlayTargetForTest,
+  @visibleForTesting void Function(FiraMediaDetail detail)? onOpenDetailForTest,
+  @visibleForTesting void Function(String query)? onOpenSearchForTest,
+  @visibleForTesting void Function(Uri url)? onOpenUrlForTest,
+}) async {
+  final locale = Localizations.localeOf(context);
+  final validation = validateFiraDeepLink(rawUri);
+  if (!validation.isValid) {
+    final msg = describeFiraDeepLinkRejection(
+      locale,
+      validation.rejection ?? FiraDeepLinkRejection.malformedUri,
+    );
+    ScaffoldMessenger.maybeOf(context)
+      ?..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(msg)));
+    return false;
+  }
+  return dispatchFiraDeepLink(
+    context,
+    ref,
+    validation.link!,
+    onNavigateTab: onNavigateTab,
+    onPlayTargetForTest: onPlayTargetForTest,
+    onOpenDetailForTest: onOpenDetailForTest,
+    onOpenSearchForTest: onOpenSearchForTest,
+    onOpenUrlForTest: onOpenUrlForTest,
+  );
+}
+
+/// 执行已校验的 [FiraDeepLink] 动作。
+Future<bool> dispatchFiraDeepLink(
+  BuildContext context,
+  WidgetRef ref,
+  FiraDeepLink link, {
+  void Function(int tabIndex)? onNavigateTab,
+  @visibleForTesting void Function(FiraPlaybackTarget target)? onPlayTargetForTest,
+  @visibleForTesting void Function(FiraMediaDetail detail)? onOpenDetailForTest,
+  @visibleForTesting void Function(String query)? onOpenSearchForTest,
+  @visibleForTesting void Function(Uri url)? onOpenUrlForTest,
+}) async {
+  final core = ref.read(firaCoreProvider);
+  final locale = Localizations.localeOf(context);
+  unawaited(
+    AppDiagnosticLog.instance.info('DeepLink', 'Dispatching ${link.toUriString()}'),
+  );
+
+  void showSnack(String msg) {
+    if (!context.mounted) return;
+    ScaffoldMessenger.maybeOf(context)
+      ?..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(msg)));
+  }
+
+  switch (link) {
+    case FiraDeepLinkItem(:final itemId):
+      FiraMediaDetail? detail;
+      try {
+        detail = await core.getMediaDetail(itemId);
+      } catch (_) {}
+      if (detail == null) {
+        try {
+          final all = await core.listMedia(limit: 500);
+          final found = all.where((m) => m.id == itemId).firstOrNull;
+          if (found != null) {
+            detail = FiraMediaDetail(summary: found);
+          }
+        } catch (_) {}
+      }
+      if (!context.mounted) return false;
+      if (detail == null) {
+        showSnack(
+          deepLinkLocalized(
+            locale,
+            en: 'Media item #$itemId not found in your library.',
+            zhHans: '片库中未找到编号为 #$itemId 的影片。',
+            zhHant: '片庫中未找到編號為 #$itemId 的影片。',
+            ja: 'ライブラリに項目 #$itemId が見つかりません。',
+          ),
+        );
+        return false;
+      }
+      if (onOpenDetailForTest != null) {
+        onOpenDetailForTest(detail);
+        return true;
+      }
+      await Navigator.of(context).push(
+        FiraCinemaPageRoute<void>(
+          builder: (_) => MediaDetailPage(
+            initialItem: detail!.summary,
+            initialDetail: detail,
+          ),
+        ),
+      );
+      return true;
+
+    case FiraDeepLinkPlayTmdb(:final tmdbId):
+      FiraMediaItem? matched;
+      try {
+        final all = await core.listMedia(limit: 500);
+        for (final item in all) {
+          if (extractTmdbIdFromMediaItem(item) == tmdbId) {
+            matched = item;
+            break;
+          }
+        }
+        if (matched == null) {
+          final searched = await core.searchMedia('$tmdbId', limit: 20);
+          for (final item in searched) {
+            if (extractTmdbIdFromMediaItem(item) == tmdbId) {
+              matched = item;
+              break;
+            }
+          }
+        }
+      } catch (_) {}
+      if (!context.mounted) return false;
+      if (matched == null) {
+        showSnack(
+          deepLinkLocalized(
+            locale,
+            en: 'No local library item matched TMDB #$tmdbId.',
+            zhHans: '片库中未匹配到 TMDB #$tmdbId 的影片。',
+            zhHant: '片庫中未配對到 TMDB #$tmdbId 的影片。',
+            ja: 'TMDB #$tmdbId に一致する項目がライブラリにありません。',
+          ),
+        );
+        return false;
+      }
+      FiraPlaybackTarget? target;
+      try {
+        target = await core.resolvePlayback(matched.id);
+      } catch (_) {}
+      if (!context.mounted) return false;
+      if (target == null) {
+        if (onOpenDetailForTest != null) {
+          onOpenDetailForTest(FiraMediaDetail(summary: matched));
+          return true;
+        }
+        await Navigator.of(context).push(
+          FiraCinemaPageRoute<void>(
+            builder: (_) => MediaDetailPage(initialItem: matched!),
+          ),
+        );
+        return true;
+      }
+      if (onPlayTargetForTest != null) {
+        onPlayTargetForTest(target);
+        return true;
+      }
+      if (await tryOpenLocalOpticalDiscForTarget(
+        context,
+        target: target,
+        ref: ref,
+        mediaItemId: matched.id,
+      )) {
+        return true;
+      }
+      if (!context.mounted) return false;
+      await Navigator.of(context).push(
+        FiraCinemaPageRoute<void>(
+          builder: (_) => VideoPlayerPage(target: target!),
+        ),
+      );
+      return true;
+
+    case FiraDeepLinkSearch(:final query):
+      if (onOpenSearchForTest != null) {
+        onOpenSearchForTest(query);
+        return true;
+      }
+      List<FiraMediaItem> initialHits = const [];
+      try {
+        initialHits = await core.searchMedia(query, limit: 50);
+      } catch (_) {}
+      if (!context.mounted) return false;
+      final l10n = AppLocalizations.of(context);
+      await Navigator.of(context).push(
+        FiraCinemaPageRoute<void>(
+          builder: (ctx) => _DeepLinkSearchRoutePage(
+            title: l10n.navSearch,
+            query: query,
+            initialResults: initialHits,
+          ),
+        ),
+      );
+      return true;
+
+    case FiraDeepLinkOpenUrl(:final url):
+      if (onOpenUrlForTest != null) {
+        onOpenUrlForTest(url);
+        return true;
+      }
+      return showOpenUrlPlaybackDialog(context, initialUrl: url.toString());
+  }
+}
+
+class _DeepLinkSearchRoutePage extends StatelessWidget {
+  const _DeepLinkSearchRoutePage({
+    required this.title,
+    required this.query,
+    required this.initialResults,
+  });
+
+  final String title;
+  final String query;
+  final List<FiraMediaItem> initialResults;
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context);
+    final gutter = FiraAdaptiveInfo.of(context).horizontalGutter;
+    return Scaffold(
+      body: SafeArea(
+        child: Column(
+          children: [
+            FiraPageHeader(
+              title: title,
+              subtitle: query,
+              padding: EdgeInsets.fromLTRB(
+                gutter,
+                FiraSpacing.md,
+                gutter,
+                FiraSpacing.xs,
+              ),
+              leading: IconButton(
+                tooltip: l10n.playerBack,
+                onPressed: () => Navigator.of(context).maybePop(),
+                icon: const Icon(Icons.arrow_back_rounded),
+              ),
+            ),
+            Expanded(
+              child: SearchPage(
+                initialQuery: query,
+                initialResults: initialResults,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}

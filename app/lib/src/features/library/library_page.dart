@@ -1,6 +1,7 @@
 // 片库海报墙（全部 / 电影 / 剧集与番剧），支持分页无限滚动、排序/筛选持久化、列表视图与 A–Z 索引条。
 
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
@@ -9,8 +10,12 @@ import '../../bridge/fira_core_service.dart';
 import '../../bridge/fira_library_bridge_ext.dart';
 import '../../l10n/generated/app_localizations.dart';
 import '../../layout/adaptive_layout.dart';
+import '../../layout/tv_focus.dart';
+import '../../platform/fira_deep_link.dart';
 import '../../theme/theme.dart';
 import '../../widgets/fira_mascot.dart';
+import '../home/tv_spotlight_header.dart';
+import '../player/video_player_page.dart';
 import '../stats/viewing_stats_page.dart';
 import 'collections_page.dart';
 import 'downloads_page.dart';
@@ -57,9 +62,18 @@ double resolveAdaptiveLibraryGridExtent(
 };
 
 class LibraryPage extends ConsumerStatefulWidget {
-  const LibraryPage({super.key, required this.onOpenSources});
+  const LibraryPage({
+    super.key,
+    required this.onOpenSources,
+    @visibleForTesting this.onLaunchPlayerForTest,
+    @visibleForTesting this.shuffleRandomForTest,
+  });
 
   final VoidCallback onOpenSources;
+  @visibleForTesting
+  final void Function(VideoPlayerPage page)? onLaunchPlayerForTest;
+  @visibleForTesting
+  final math.Random? shuffleRandomForTest;
 
   @override
   ConsumerState<LibraryPage> createState() => _LibraryPageState();
@@ -72,6 +86,9 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
   LibraryYearRange _yearRange = LibraryYearRange.all;
   bool _enriching = false;
   bool _rescanningAll = false;
+  bool _shuffling = false;
+  FiraMediaItem? _focusedTvItem;
+  List<FiraMediaItem> _latestVisibleItems = const [];
 
   // Incremental pagination state (for pages beyond page 0).
   String _activeQuerySignature = '';
@@ -339,10 +356,33 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
     }
   }
 
+  Future<void> _runShufflePlay() async {
+    if (_shuffling || _latestVisibleItems.isEmpty) return;
+    setState(() => _shuffling = true);
+    try {
+      await launchShuffledMediaPlayback(
+        context,
+        ref,
+        _latestVisibleItems,
+        random: widget.shuffleRandomForTest,
+        onLaunchPlayerForTest: widget.onLaunchPlayerForTest,
+      );
+    } finally {
+      if (mounted) setState(() => _shuffling = false);
+    }
+  }
+
+  void _setTvFocusedItem(FiraMediaItem item) {
+    if (_focusedTvItem?.id != item.id) {
+      setState(() => _focusedTvItem = item);
+    }
+  }
+
   void _handleToolAction(String value) {
     final nav = Navigator.of(context);
     void push(Widget page) => nav.push(MaterialPageRoute<void>(builder: (_) => page));
     switch (value) {
+      case 'shuffle_play': unawaited(_runShufflePlay());
       case 'collections': push(const CollectionsPage());
       case 'downloads': push(const DownloadsPage());
       case 'health': push(const LibraryHealthPage());
@@ -361,21 +401,27 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
     FiraColors colors,
     int pendingCount, {
     required bool showNsfwVault,
+    required bool canShuffle,
   }) {
     final workbenchLabel = l10n.workbenchTitle;
     final vaultLabel = l10n.nsfwVaultTitle;
     final locale = Localizations.localeOf(context);
-    final rescanAllLabel = switch (locale.languageCode.toLowerCase()) {
-      'ja' => 'すべてのソースを再スキャン',
-      'zh' =>
-        (locale.scriptCode == 'Hant' ||
-                locale.countryCode == 'TW' ||
-                locale.countryCode == 'HK')
-            ? '重新掃描全部媒體來源'
-            : '重新扫描全部媒体源',
-      _ => 'Re-scan All Sources',
-    };
+    final shuffleLabel = deepLinkLocalized(
+      locale,
+      en: 'Shuffle Play',
+      zhHans: '随机播放',
+      zhHant: '隨機播放',
+      ja: 'シャッフル再生',
+    );
+    final rescanAllLabel = deepLinkLocalized(
+      locale,
+      en: 'Re-scan All Sources',
+      zhHans: '重新扫描全部媒体源',
+      zhHant: '重新掃描全部媒體來源',
+      ja: 'すべてのソースを再スキャン',
+    );
     final specs = <(String, IconData, String, bool)>[
+      ('shuffle_play', Icons.shuffle_rounded, shuffleLabel, canShuffle && !_shuffling),
       ('rescan_all', Icons.sync_rounded, rescanAllLabel, !_rescanningAll),
       ('collections', Icons.video_collection_outlined, l10n.collectionsTitle, true),
       ('downloads', Icons.download_for_offline_outlined, l10n.offlineTitle, true),
@@ -393,7 +439,7 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
       key: const Key('library_tools_overflow_btn'),
       tooltip: l10n.mediaActionMore,
       onSelected: _handleToolAction,
-      icon: (_enriching || _rescanningAll)
+      icon: (_enriching || _rescanningAll || _shuffling)
           ? const SizedBox.square(
               dimension: 16,
               child: CircularProgressIndicator(strokeWidth: 2),
@@ -447,16 +493,36 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
     final adaptiveMaxExtent = resolveAdaptiveLibraryGridExtent(adaptive, density);
     final hasFilters = _hasActiveFilters(prefs);
     final filterTransitionKey = ValueKey('${signature}_${density.settingValue}_${prefs.viewMode.settingValue}');
-    final bottomClearance = (adaptive.isCompact
-            ? FiraSizes.floatingNavHeight + FiraSizes.floatingNavMargin * 2 + FiraSpacing.lg
-            : FiraSpacing.xxl) +
-        MediaQuery.paddingOf(context).bottom;
+    final bottomClearance = adaptive.shellBottomClearanceFor(context);
+    final isTv = context.uiProfile.isTv;
+    final loadedPage0 = itemsAsync.asData?.value ?? const <FiraMediaItem>[];
+    final combinedForHeader = _extraItems.isEmpty
+        ? loadedPage0
+        : <FiraMediaItem>[...loadedPage0, ..._extraItems];
+    final orderedForHeader = LibrarySortField.requiresClientReverse(prefs.sortBy)
+        ? combinedForHeader.reversed.toList(growable: false)
+        : combinedForHeader;
+    _latestVisibleItems = orderedForHeader;
+    final activeTvSpotlightItem = isTv && orderedForHeader.isNotEmpty
+        ? (orderedForHeader
+                .where((m) => m.id == _focusedTvItem?.id)
+                .firstOrNull ??
+            _focusedTvItem ??
+            orderedForHeader.first)
+        : null;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
+        if (isTv && activeTvSpotlightItem != null)
+          TvSpotlightHeader(item: activeTvSpotlightItem),
         Padding(
-          padding: EdgeInsets.fromLTRB(gutter, FiraSpacing.xl, gutter, FiraSpacing.md),
+          padding: EdgeInsets.fromLTRB(
+            gutter,
+            isTv && activeTvSpotlightItem != null ? FiraSpacing.sm : FiraSpacing.xl,
+            gutter,
+            FiraSpacing.md,
+          ),
           child: LayoutBuilder(
             builder: (context, constraints) {
               final compactHeader = constraints.maxWidth < 600;
@@ -490,6 +556,7 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
                 colors,
                 pendingCount,
                 showNsfwVault: nsfwEnabled,
+                canShuffle: orderedForHeader.any((m) => m.id > 0),
               );
 
               if (compactHeader) {
@@ -675,20 +742,27 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
                               itemCount: items.length,
                               itemBuilder: (context, idx) {
                                 final item = items[idx];
-                                return LibraryListTile(
+                                return TvSpotlightFocusableItem(
                                   item: item,
-                                  onTap: () => _openDetail(item),
-                                  onSecondaryTapUp: (pos) =>
-                                      handleMediaCardSecondaryTap(
-                                        context: context,
-                                        ref: ref,
-                                        item: item,
-                                        globalPosition: pos,
-                                      ),
-                                  onLongPress: () => handleMediaCardLongPress(
-                                    context: context,
-                                    ref: ref,
+                                  cardKeyPrefix: 'tv_library_list_card',
+                                  borderRadius: FiraRadius.card,
+                                  onActivate: () => _openDetail(item),
+                                  onFocused: _setTvFocusedItem,
+                                  child: LibraryListTile(
                                     item: item,
+                                    onTap: () => _openDetail(item),
+                                    onSecondaryTapUp: (pos) =>
+                                        handleMediaCardSecondaryTap(
+                                          context: context,
+                                          ref: ref,
+                                          item: item,
+                                          globalPosition: pos,
+                                        ),
+                                    onLongPress: () => handleMediaCardLongPress(
+                                      context: context,
+                                      ref: ref,
+                                      item: item,
+                                    ),
                                   ),
                                 );
                               },
@@ -713,20 +787,26 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
                               delegate: SliverChildBuilderDelegate(
                                 (context, idx) {
                                   final item = items[idx];
-                                  return PosterCard(
+                                  return TvSpotlightFocusableItem(
                                     item: item,
-                                    onTap: () => _openDetail(item),
-                                    onSecondaryTapUp: (pos) =>
-                                        handleMediaCardSecondaryTap(
-                                          context: context,
-                                          ref: ref,
-                                          item: item,
-                                          globalPosition: pos,
-                                        ),
-                                    onLongPress: () => handleMediaCardLongPress(
-                                      context: context,
-                                      ref: ref,
+                                    cardKeyPrefix: 'tv_library_card',
+                                    onActivate: () => _openDetail(item),
+                                    onFocused: _setTvFocusedItem,
+                                    child: PosterCard(
                                       item: item,
+                                      onTap: () => _openDetail(item),
+                                      onSecondaryTapUp: (pos) =>
+                                          handleMediaCardSecondaryTap(
+                                            context: context,
+                                            ref: ref,
+                                            item: item,
+                                            globalPosition: pos,
+                                          ),
+                                      onLongPress: () => handleMediaCardLongPress(
+                                        context: context,
+                                        ref: ref,
+                                        item: item,
+                                      ),
                                     ),
                                   );
                                 },

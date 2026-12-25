@@ -11,6 +11,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../bridge/fira_core_service.dart';
 import '../../bridge/fira_official_plugins_provider.dart';
 import '../../l10n/generated/app_localizations.dart';
+import '../../platform/fira_deep_link.dart';
 import '../../shell/glass_sidebar.dart';
 import '../../theme/theme.dart';
 import '../anime/community_sources_consent.dart';
@@ -45,16 +46,23 @@ class _QuickAction {
 }
 
 class _PaletteEntry {
-  const _PaletteEntry({this.media, this.action});
+  const _PaletteEntry({this.deepLink, this.media, this.action});
 
+  final FiraDeepLink? deepLink;
   final FiraMediaItem? media;
   final _QuickAction? action;
 }
 
 class CommandPaletteDialog extends ConsumerStatefulWidget {
-  const CommandPaletteDialog({super.key, required this.onNavigateTab});
+  const CommandPaletteDialog({
+    super.key,
+    required this.onNavigateTab,
+    @visibleForTesting this.onDispatchDeepLinkForTest,
+  });
 
   final void Function(int tabIndex) onNavigateTab;
+  @visibleForTesting
+  final void Function(FiraDeepLink link)? onDispatchDeepLinkForTest;
 
   @override
   ConsumerState<CommandPaletteDialog> createState() =>
@@ -88,7 +96,7 @@ class _CommandPaletteDialogState extends ConsumerState<CommandPaletteDialog> {
   void _onQueryChanged(String raw) {
     _debounce?.cancel();
     final q = raw.trim();
-    if (q.isEmpty) {
+    if (q.isEmpty || looksLikeFiraDeepLink(q)) {
       _searchGen++;
       setState(() {
         _matches = const [];
@@ -209,7 +217,14 @@ class _CommandPaletteDialogState extends ConsumerState<CommandPaletteDialog> {
     BuildContext context,
     AppLocalizations l10n,
   ) {
-    final query = _queryCtrl.text.trim().toLowerCase();
+    final raw = _queryCtrl.text.trim();
+    if (looksLikeFiraDeepLink(raw)) {
+      final validation = validateFiraDeepLink(raw);
+      return [
+        if (validation.link != null) _PaletteEntry(deepLink: validation.link),
+      ];
+    }
+    final query = raw.toLowerCase();
     final filteredActions = _actions(context, l10n)
         .where((a) => query.isEmpty || a.label.toLowerCase().contains(query))
         .toList();
@@ -228,13 +243,40 @@ class _CommandPaletteDialogState extends ConsumerState<CommandPaletteDialog> {
     );
   }
 
+  void _runDeepLink(FiraDeepLink link) {
+    final nav = Navigator.of(context);
+    final hostContext = nav.context;
+    if (nav.canPop()) nav.pop();
+    if (widget.onDispatchDeepLinkForTest != null) {
+      widget.onDispatchDeepLinkForTest!(link);
+      return;
+    }
+    unawaited(
+      dispatchFiraDeepLink(
+        hostContext,
+        ref,
+        link,
+        onNavigateTab: widget.onNavigateTab,
+      ),
+    );
+  }
+
   void _activateEntry(_PaletteEntry entry) {
-    if (entry.media != null) {
+    if (entry.deepLink != null) {
+      _runDeepLink(entry.deepLink!);
+    } else if (entry.media != null) {
       _openMedia(entry.media!);
     } else if (entry.action != null) {
       entry.action!.onRun();
     }
   }
+
+  IconData _deepLinkIcon(FiraDeepLink link) => switch (link) {
+    FiraDeepLinkPlayTmdb() => Icons.play_circle_filled_rounded,
+    FiraDeepLinkItem() => Icons.movie_outlined,
+    FiraDeepLinkSearch() => Icons.search_rounded,
+    FiraDeepLinkOpenUrl() => Icons.link_rounded,
+  };
 
   void _ensureSelectedVisible(int index) {
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -290,11 +332,25 @@ class _CommandPaletteDialogState extends ConsumerState<CommandPaletteDialog> {
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
     final colors = context.firaColors;
-    final query = _queryCtrl.text.trim().toLowerCase();
-    final filteredActions = _actions(context, l10n)
-        .where((a) => query.isEmpty || a.label.toLowerCase().contains(query))
-        .toList();
-    final totalEntries = _matches.length + filteredActions.length;
+    final locale = Localizations.localeOf(context);
+    final raw = _queryCtrl.text.trim();
+    final isDeepLinkInput = looksLikeFiraDeepLink(raw);
+    final deepLinkValidation = isDeepLinkInput
+        ? validateFiraDeepLink(raw)
+        : null;
+    final deepLinkMatch = deepLinkValidation?.link;
+    final query = raw.toLowerCase();
+    final filteredActions = isDeepLinkInput
+        ? const <_QuickAction>[]
+        : _actions(context, l10n)
+              .where(
+                (a) => query.isEmpty || a.label.toLowerCase().contains(query),
+              )
+              .toList();
+    final totalEntries =
+        (deepLinkMatch != null ? 1 : 0) +
+        _matches.length +
+        filteredActions.length;
     final activeIndex = totalEntries == 0
         ? -1
         : _selectedIndex.clamp(0, totalEntries - 1);
@@ -337,7 +393,89 @@ class _CommandPaletteDialogState extends ConsumerState<CommandPaletteDialog> {
               ),
               const SizedBox(height: FiraSpacing.sm),
               Flexible(
-                child: filteredActions.isEmpty && _matches.isEmpty
+                child: isDeepLinkInput
+                    ? ListView(
+                        shrinkWrap: true,
+                        children: [
+                          Padding(
+                            padding: const EdgeInsets.symmetric(
+                              vertical: FiraSpacing.xs,
+                            ),
+                            child: Text(
+                              deepLinkLocalized(
+                                locale,
+                                en: 'fira:// Deep Link',
+                                zhHans: 'fira:// 深度链接',
+                                zhHant: 'fira:// 深度連結',
+                                ja: 'fira:// ディープリンク',
+                              ),
+                              style: Theme.of(context).textTheme.labelMedium
+                                  ?.copyWith(color: colors.onSurfaceVariant),
+                            ),
+                          ),
+                          if (deepLinkMatch != null)
+                            _PaletteRowShell(
+                              key: _keyForIndex(0),
+                              rowKey: const Key('cmd_palette_deeplink_row'),
+                              selected: activeIndex == 0,
+                              onHover: () {
+                                if (_selectedIndex != 0) {
+                                  setState(() => _selectedIndex = 0);
+                                }
+                              },
+                              child: ListTile(
+                                dense: true,
+                                selected: activeIndex == 0,
+                                leading: Icon(
+                                  _deepLinkIcon(deepLinkMatch),
+                                  color: colors.accent,
+                                ),
+                                title: Text(
+                                  describeFiraDeepLink(locale, deepLinkMatch),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                                subtitle: Text(
+                                  raw,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                                onTap: () => _runDeepLink(deepLinkMatch),
+                              ),
+                            )
+                          else if (deepLinkValidation?.rejection != null)
+                            Padding(
+                              key: const Key('cmd_palette_deeplink_error'),
+                              padding: const EdgeInsets.symmetric(
+                                vertical: FiraSpacing.md,
+                                horizontal: FiraSpacing.sm,
+                              ),
+                              child: Row(
+                                children: [
+                                  Icon(
+                                    Icons.gpp_bad_outlined,
+                                    color: colors.danger,
+                                    size: 20,
+                                  ),
+                                  const SizedBox(width: FiraSpacing.sm),
+                                  Expanded(
+                                    child: Text(
+                                      describeFiraDeepLinkRejection(
+                                        locale,
+                                        deepLinkValidation!.rejection!,
+                                      ),
+                                      style: Theme.of(context)
+                                          .textTheme
+                                          .bodyMedium
+                                          ?.copyWith(color: colors.danger),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                        ],
+                      )
+                    : filteredActions.isEmpty && _matches.isEmpty
                     ? Center(
                         child: Padding(
                           padding: const EdgeInsets.all(FiraSpacing.xl),

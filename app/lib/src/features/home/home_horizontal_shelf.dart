@@ -9,6 +9,8 @@ import 'package:flutter/services.dart' show HardwareKeyboard;
 import 'package:material_ui/material_ui.dart';
 
 import '../../bridge/fira_core_service.dart';
+import '../../l10n/generated/app_localizations.dart';
+import '../../platform/fira_deep_link.dart';
 import '../../theme/theme.dart';
 import '../../widgets/fira_adaptive_sheet.dart';
 import '../../widgets/fira_motion.dart';
@@ -142,7 +144,21 @@ class _HomeHorizontalShelfState extends State<HomeHorizontalShelf> {
     final showLeft = isDesktop && _canScrollLeft;
     final showRight = isDesktop && _canScrollRight;
     final prefix = widget.chevronKeyPrefix;
-    final zh = Localizations.localeOf(context).languageCode.startsWith('zh');
+    final locale = Localizations.localeOf(context);
+    final scrollLeftTooltip = deepLinkLocalized(
+      locale,
+      en: 'Scroll left',
+      zhHans: '向左滚动',
+      zhHant: '向左捲動',
+      ja: '左にスクロール',
+    );
+    final scrollRightTooltip = deepLinkLocalized(
+      locale,
+      en: 'Scroll right',
+      zhHans: '向右滚动',
+      zhHant: '向右捲動',
+      ja: '右にスクロール',
+    );
 
     final shelf = SizedBox(
       height: widget.height,
@@ -206,7 +222,7 @@ class _HomeHorizontalShelfState extends State<HomeHorizontalShelf> {
                               ? Key('${prefix}_scroll_left')
                               : null,
                           icon: Icons.chevron_left_rounded,
-                          tooltip: zh ? '向左滚动' : 'Scroll left',
+                          tooltip: scrollLeftTooltip,
                           onTap: () => _scrollBy(-1),
                         ),
                       ),
@@ -246,7 +262,7 @@ class _HomeHorizontalShelfState extends State<HomeHorizontalShelf> {
                               ? Key('${prefix}_scroll_right')
                               : null,
                           icon: Icons.chevron_right_rounded,
-                          tooltip: zh ? '向右滚动' : 'Scroll right',
+                          tooltip: scrollRightTooltip,
                           onTap: () => _scrollBy(1),
                         ),
                       ),
@@ -320,7 +336,7 @@ class HomeShelfSeeAllButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final zh = Localizations.localeOf(context).languageCode.startsWith('zh');
+    final locale = Localizations.localeOf(context);
     final colors = context.firaColors;
     return TextButton(
       style: TextButton.styleFrom(
@@ -338,11 +354,346 @@ class HomeShelfSeeAllButton extends StatelessWidget {
         mainAxisSize: MainAxisSize.min,
         children: [
           Text(
-            zh ? '查看全部' : 'See All',
+            deepLinkLocalized(
+              locale,
+              en: 'See All',
+              zhHans: '查看全部',
+              zhHant: '查看全部',
+              ja: 'すべて表示',
+            ),
             style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
           ),
           const SizedBox(width: 2),
           const Icon(Icons.chevron_right_rounded, size: 16),
+        ],
+      ),
+    );
+  }
+}
+
+/// 首页顶部右侧紧凑悬浮胶囊（快速播放菜单 + 自定义栏目按钮）。
+class HomeTopActionsCapsule extends StatelessWidget {
+  const HomeTopActionsCapsule({
+    super.key,
+    required this.forceCollapsed,
+    required this.onOpenUrl,
+    required this.onOpenDisc,
+    required this.onOpenFile,
+    required this.onCustomize,
+    this.overBackdrop = true,
+  });
+
+  final bool forceCollapsed;
+  final VoidCallback onOpenUrl;
+  final VoidCallback onOpenDisc;
+  final VoidCallback onOpenFile;
+  final VoidCallback onCustomize;
+  final bool overBackdrop;
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context);
+    final colors = context.firaColors;
+    final locale = Localizations.localeOf(context);
+    final fg = colors.onSurface;
+    final quickPlayLabel = deepLinkLocalized(
+      locale,
+      en: 'Quick Play',
+      zhHans: '快速播放',
+      zhHant: '快速播放',
+      ja: 'クイック再生',
+    );
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final collapsed = forceCollapsed || constraints.maxWidth < 740;
+        return FiraGlassSurface(
+          key: const Key('home_top_actions_capsule'),
+          tier: FiraGlassTier.pill,
+          enableDesktopBlur: true,
+          showShadow: overBackdrop,
+          borderRadius: BorderRadius.circular(FiraRadius.pill),
+          padding: EdgeInsets.symmetric(
+            horizontal: collapsed ? FiraSpacing.xs : FiraSpacing.sm,
+            vertical: FiraSpacing.xs,
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              PopupMenuButton<String>(
+                key: const Key('home_quick_play_btn'),
+                tooltip: quickPlayLabel,
+                onSelected: (action) {
+                  switch (action) {
+                    case 'open_url':
+                      onOpenUrl();
+                    case 'open_disc':
+                      onOpenDisc();
+                    case 'open_file':
+                      onOpenFile();
+                  }
+                },
+                itemBuilder: (_) => [
+                  _quickMenuItem(
+                    const Key('home_hero_open_url_btn'),
+                    'open_url',
+                    Icons.link_rounded,
+                    l10n.homeOpenUrlShort,
+                  ),
+                  _quickMenuItem(
+                    const Key('home_hero_open_disc_btn'),
+                    'open_disc',
+                    Icons.album_outlined,
+                    l10n.homeOpenDiscShort,
+                  ),
+                  _quickMenuItem(
+                    const Key('home_hero_open_file_btn'),
+                    'open_file',
+                    Icons.folder_open_rounded,
+                    l10n.actionOpenLocalFile,
+                  ),
+                ],
+                child: collapsed
+                    ? SizedBox(
+                        width: 34,
+                        height: 34,
+                        child: Icon(
+                          Icons.add_circle_outline_rounded,
+                          size: 18,
+                          color: fg,
+                        ),
+                      )
+                    : Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 6,
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              Icons.add_circle_outline_rounded,
+                              size: 16,
+                              color: fg,
+                            ),
+                            const SizedBox(width: 6),
+                            Text(
+                              quickPlayLabel,
+                              style: TextStyle(
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w600,
+                                color: fg,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+              ),
+              Container(
+                width: 1,
+                height: 18,
+                margin: const EdgeInsets.symmetric(horizontal: FiraSpacing.xs),
+                color: colors.hairlineBorder,
+              ),
+              _HomeTopActionPill(
+                buttonKey: const Key('home_customize_shelves_btn'),
+                compact: collapsed,
+                icon: Icons.tune_rounded,
+                label: l10n.homeCustomize,
+                foregroundColor: fg,
+                onPressed: onCustomize,
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  PopupMenuItem<String> _quickMenuItem(
+    Key key,
+    String value,
+    IconData icon,
+    String label,
+  ) => PopupMenuItem<String>(
+    key: key,
+    value: value,
+    child: Row(
+      children: [
+        Icon(icon, size: 18),
+        const SizedBox(width: FiraSpacing.sm),
+        Flexible(
+          child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis),
+        ),
+      ],
+    ),
+  );
+}
+
+class _HomeTopActionPill extends StatelessWidget {
+  const _HomeTopActionPill({
+    this.buttonKey,
+    required this.compact,
+    required this.icon,
+    required this.label,
+    required this.foregroundColor,
+    required this.onPressed,
+  });
+
+  final Key? buttonKey;
+  final bool compact;
+  final IconData icon;
+  final String label;
+  final Color foregroundColor;
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    if (compact) {
+      return Tooltip(
+        message: label,
+        child: FiraPressScale(
+          borderRadius: BorderRadius.circular(FiraRadius.pill),
+          child: IconButton(
+            key: buttonKey,
+            onPressed: onPressed,
+            visualDensity: VisualDensity.compact,
+            constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
+            padding: const EdgeInsets.all(6),
+            style: IconButton.styleFrom(
+              foregroundColor: foregroundColor,
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            ),
+            icon: Icon(icon, size: 17),
+          ),
+        ),
+      );
+    }
+    return FiraPressScale(
+      borderRadius: BorderRadius.circular(FiraRadius.pill),
+      child: TextButton.icon(
+        key: buttonKey,
+        style: TextButton.styleFrom(
+          foregroundColor: foregroundColor,
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+          minimumSize: const Size(0, 32),
+          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+          visualDensity: VisualDensity.compact,
+        ),
+        onPressed: onPressed,
+        icon: Icon(icon, size: 16),
+        label: Text(
+          label,
+          style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
+        ),
+      ),
+    );
+  }
+}
+
+/// 构造带标题与单栏错误隔离卡片的一组 Sliver。
+List<Widget> buildHomeErrorShelfSlivers({
+  required double gutter,
+  required String title,
+  required String shelfKey,
+  required Object error,
+  required VoidCallback onRetry,
+}) => [
+  SliverPadding(
+    padding: EdgeInsets.fromLTRB(gutter, FiraSpacing.lg, gutter, FiraSpacing.sm),
+    sliver: SliverToBoxAdapter(child: FiraSectionHeader(title: title)),
+  ),
+  SliverPadding(
+    padding: EdgeInsets.fromLTRB(gutter, 0, gutter, FiraSpacing.md),
+    sliver: SliverToBoxAdapter(
+      child: HomeShelfErrorCard(
+        shelfKey: shelfKey,
+        error: error,
+        onRetry: onRetry,
+      ),
+    ),
+  ),
+];
+
+/// 首页单栏目错误隔离卡片（Streamyfin 风格：单个货架数据源异常时就地优雅降级并提供重试，不拖垮整个首页）。
+class HomeShelfErrorCard extends StatelessWidget {
+  const HomeShelfErrorCard({
+    super.key,
+    required this.shelfKey,
+    required this.error,
+    required this.onRetry,
+  });
+
+  final String shelfKey;
+  final Object error;
+  final VoidCallback onRetry;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.firaColors;
+    final locale = Localizations.localeOf(context);
+    final textTheme = Theme.of(context).textTheme;
+    final detailText = error.toString().trim();
+
+    return FiraSurfaceCard(
+      key: Key('home_shelf_error_$shelfKey'),
+      padding: const EdgeInsets.symmetric(
+        horizontal: FiraSpacing.lg,
+        vertical: FiraSpacing.md,
+      ),
+      child: Row(
+        children: [
+          Icon(
+            Icons.cloud_off_rounded,
+            size: 22,
+            color: colors.onSurfaceVariant,
+          ),
+          const SizedBox(width: FiraSpacing.md),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  deepLinkLocalized(
+                    locale,
+                    en: 'This shelf could not be loaded',
+                    zhHans: '该栏目暂时无法加载',
+                    zhHant: '此欄目暫時無法載入',
+                    ja: 'このセクションを読み込めませんでした',
+                  ),
+                  style: textTheme.bodyMedium?.copyWith(
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                if (detailText.isNotEmpty) ...[
+                  const SizedBox(height: 2),
+                  Text(
+                    detailText,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: textTheme.bodySmall?.copyWith(
+                      color: colors.onSurfaceVariant,
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+          const SizedBox(width: FiraSpacing.md),
+          OutlinedButton.icon(
+            key: Key('home_shelf_retry_$shelfKey'),
+            onPressed: onRetry,
+            icon: const Icon(Icons.refresh_rounded, size: 16),
+            label: Text(
+              deepLinkLocalized(
+                locale,
+                en: 'Retry',
+                zhHans: '重试',
+                zhHant: '重試',
+                ja: '再試行',
+              ),
+            ),
+          ),
         ],
       ),
     );

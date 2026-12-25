@@ -1,8 +1,9 @@
-// 自定义片单与智能片单页（含预设智能规则、LIB-09 拖拽排序与片单详情海报网格）。
+// 自定义片单与智能片单页（含预设智能规则、LIB-09 拖拽排序、GAP-09 随机播放与统一 FiraPageHeader）。
 
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:flutter/services.dart' show HapticFeedback;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -10,9 +11,14 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../bridge/fira_core_service.dart';
 import '../../l10n/generated/app_localizations.dart';
-import '../../layout/window_size.dart';
+import '../../layout/adaptive_layout.dart';
+import '../../platform/fira_deep_link.dart';
 import '../../theme/theme.dart';
 import '../../widgets/fira_mascot.dart';
+import '../../widgets/fira_motion.dart';
+import '../player/player_features.dart';
+import '../player/video_player_page.dart';
+import '../sources/bluray_folder_opener.dart';
 import 'media_detail_page.dart';
 import 'poster_card.dart';
 
@@ -22,6 +28,90 @@ const String kCollectionsOrderSettingKey = 'collections.custom_order';
 /// SQLite setting key prefix storing persisted item order inside a custom collection.
 String collectionItemOrderSettingKey(int collectionId) =>
     'collections.item_order.$collectionId';
+
+/// Pure Fisher-Yates shuffle returning a new list without mutating [items].
+List<T> fisherYatesShuffle<T>(List<T> items, {math.Random? random}) {
+  final out = List<T>.of(items);
+  if (out.length < 2) return out;
+  final rng = random ?? math.Random();
+  for (var i = out.length - 1; i > 0; i--) {
+    final j = rng.nextInt(i + 1);
+    final tmp = out[i];
+    out[i] = out[j];
+    out[j] = tmp;
+  }
+  return out;
+}
+
+/// Filters playable items (`id > 0`), runs Fisher-Yates shuffle into a
+/// [FiraPlaybackQueue], resolves the first playable entry, and starts playback.
+Future<bool> launchShuffledMediaPlayback(
+  BuildContext context,
+  WidgetRef ref,
+  List<FiraMediaItem> sourceItems, {
+  math.Random? random,
+  void Function(VideoPlayerPage page)? onLaunchPlayerForTest,
+}) async {
+  final locale = Localizations.localeOf(context);
+  final playable = sourceItems.where((m) => m.id > 0).toList(growable: false);
+  if (playable.isEmpty) {
+    ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+      SnackBar(
+        content: Text(
+          deepLinkLocalized(
+            locale,
+            en: 'No playable items to shuffle.',
+            zhHans: '没有可随机播放的影片。',
+            zhHant: '沒有可隨機播放的影片。',
+            ja: 'シャッフル再生できる項目がありません。',
+          ),
+        ),
+      ),
+    );
+    return false;
+  }
+
+  final shuffled = fisherYatesShuffle(playable, random: random);
+  final core = ref.read(firaCoreProvider);
+  FiraPlaybackTarget? resolvedTarget;
+  var startIndex = 0;
+  for (var i = 0; i < shuffled.length; i++) {
+    try {
+      final t = await core.resolvePlayback(shuffled[i].id);
+      if (t != null) {
+        resolvedTarget = t;
+        startIndex = i;
+        break;
+      }
+    } catch (_) {}
+  }
+
+  if (!context.mounted) return false;
+  if (resolvedTarget == null) {
+    ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+      SnackBar(content: Text(AppLocalizations.of(context).mediaPlaybackUnavailable)),
+    );
+    return false;
+  }
+  if (onLaunchPlayerForTest == null &&
+      await tryOpenLocalOpticalDiscForTarget(
+        context,
+        target: resolvedTarget,
+        ref: ref,
+        mediaItemId: shuffled[startIndex].id,
+      )) {
+    return true;
+  }
+  if (!context.mounted) return false;
+  final queue = FiraPlaybackQueue(items: shuffled, currentIndex: startIndex);
+  final playerPage = VideoPlayerPage(target: resolvedTarget, queue: queue);
+  if (onLaunchPlayerForTest != null) {
+    onLaunchPlayerForTest(playerPage);
+    return true;
+  }
+  await Navigator.of(context).push(FiraCinemaPageRoute<void>(builder: (_) => playerPage));
+  return true;
+}
 
 /// Applies a saved ID order to [items], preserving relative order of unseen items.
 List<T> applySavedIdOrder<T>(
@@ -83,9 +173,7 @@ class _CollectionsPageState extends ConsumerState<CollectionsPage> {
           .getSetting(kCollectionsOrderSettingKey);
       if (!mounted) return;
       final parsed = _decodeOrderIds(raw);
-      if (parsed.isNotEmpty) {
-        setState(() => _savedOrder = parsed);
-      }
+      if (parsed.isNotEmpty) setState(() => _savedOrder = parsed);
     } catch (_) {}
   }
 
@@ -117,14 +205,20 @@ class _CollectionsPageState extends ConsumerState<CollectionsPage> {
     unawaited(HapticFeedback.lightImpact());
     await _persistOrder(orderedIds);
     if (!mounted) return;
-    final zh = Localizations.localeOf(context).languageCode.startsWith('zh');
+    final locale = Localizations.localeOf(context);
     ScaffoldMessenger.maybeOf(context)
       ?..hideCurrentSnackBar()
       ..showSnackBar(
         SnackBar(
           duration: const Duration(milliseconds: 1400),
           content: Text(
-            zh ? '已保存片单排序' : 'Collection order saved',
+            deepLinkLocalized(
+              locale,
+              en: 'Collection order saved',
+              zhHans: '已保存片单排序',
+              zhHant: '已儲存片單排序',
+              ja: 'コレクションの並び順を保存しました',
+            ),
           ),
         ),
       );
@@ -139,11 +233,7 @@ class _CollectionsPageState extends ConsumerState<CollectionsPage> {
     if (result == null || !mounted) return;
     await ref
         .read(firaCoreProvider)
-        .createCollection(
-          name: result.$1,
-          description: result.$2,
-          isSmart: false,
-        );
+        .createCollection(name: result.$1, description: result.$2, isSmart: false);
     ref.read(libraryRefreshTickProvider.notifier).bump();
   }
 
@@ -154,30 +244,40 @@ class _CollectionsPageState extends ConsumerState<CollectionsPage> {
       builder: (_) => _SmartCollectionDialog(l10n: l10n),
     );
     if (result == null || !mounted) return;
-    await ref
-        .read(firaCoreProvider)
-        .createCollection(
-          name: result.$1,
-          description: '',
-          isSmart: true,
-          smartRulesJson: jsonEncode(result.$2),
-        );
+    await ref.read(firaCoreProvider).createCollection(
+      name: result.$1,
+      description: '',
+      isSmart: true,
+      smartRulesJson: jsonEncode(result.$2),
+    );
     ref.read(libraryRefreshTickProvider.notifier).bump();
   }
 
   Future<void> _delete(FiraCollectionSummary col) async {
     final l10n = AppLocalizations.of(context);
-    final zh = Localizations.localeOf(context).languageCode.startsWith('zh');
+    final locale = Localizations.localeOf(context);
     final colors = context.firaColors;
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
         key: const Key('collection_delete_confirm_dialog'),
-        title: Text(zh ? '删除片单' : 'Delete Collection'),
+        title: Text(
+          deepLinkLocalized(
+            locale,
+            en: 'Delete Collection',
+            zhHans: '删除片单',
+            zhHant: '刪除片單',
+            ja: 'コレクションを削除',
+          ),
+        ),
         content: Text(
-          zh
-              ? '确定删除「${col.name}」吗？影片文件不会被删除。'
-              : 'Delete "${col.name}"? Media files will not be deleted.',
+          deepLinkLocalized(
+            locale,
+            en: 'Delete "${col.name}"? Media files will not be deleted.',
+            zhHans: '确定删除「${col.name}」吗？影片文件不会被删除。',
+            zhHant: '確定刪除「${col.name}」嗎？影片檔案不會被刪除。',
+            ja: '「${col.name}」を削除しますか？メディアファイルは削除されません。',
+          ),
         ),
         actions: [
           TextButton(
@@ -206,269 +306,268 @@ class _CollectionsPageState extends ConsumerState<CollectionsPage> {
     ref.read(libraryRefreshTickProvider.notifier).bump();
   }
 
+  Widget _buildCollectionTile(
+    BuildContext context,
+    FiraCollectionSummary col,
+    int index,
+    AppLocalizations l10n,
+    FiraColors colors,
+  ) {
+    final fallback = DecoratedBox(
+      decoration: BoxDecoration(color: colors.surfaceVariant),
+      child: Icon(
+        col.isSmart ? Icons.auto_awesome_rounded : Icons.video_collection_rounded,
+        color: colors.onSurfaceVariant,
+      ),
+    );
+    final hasCover = col.coverPosterPath != null && col.coverPosterPath!.isNotEmpty;
+    return Padding(
+      key: ValueKey('collection_row_${col.id}'),
+      padding: const EdgeInsets.only(bottom: FiraSpacing.sm),
+      child: FiraSurfaceCard(
+        padding: EdgeInsets.zero,
+        child: Material(
+          type: MaterialType.transparency,
+          borderRadius: BorderRadius.circular(FiraRadius.card),
+          clipBehavior: Clip.antiAlias,
+          child: ListTile(
+            contentPadding: const EdgeInsets.symmetric(
+              horizontal: FiraSpacing.md,
+              vertical: FiraSpacing.xs,
+            ),
+            leading: ClipRRect(
+              borderRadius: BorderRadius.circular(FiraRadius.control),
+              child: SizedBox(
+                width: 44,
+                height: 60,
+                child: hasCover
+                    ? Image.file(
+                        File(col.coverPosterPath!),
+                        fit: BoxFit.cover,
+                        cacheWidth: 160,
+                        gaplessPlayback: true,
+                        filterQuality: FilterQuality.medium,
+                        errorBuilder: (_, _, _) => fallback,
+                      )
+                    : fallback,
+              ),
+            ),
+            title: Row(
+              children: [
+                Flexible(
+                  child: Text(
+                    col.name,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontWeight: FontWeight.w700),
+                  ),
+                ),
+                const SizedBox(width: FiraSpacing.sm),
+                if (col.isSmart) FiraMetaTag(label: l10n.collectionsSmartBadge),
+              ],
+            ),
+            subtitle: Text(
+              col.description.isEmpty ? '${col.itemCount}' : '${col.description} · ${col.itemCount}',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+            trailing: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                IconButton(
+                  tooltip: l10n.connectForget,
+                  onPressed: () => _delete(col),
+                  icon: const Icon(Icons.delete_outline_rounded),
+                ),
+                ReorderableDragStartListener(
+                  key: Key('collection_drag_handle_${col.id}'),
+                  index: index,
+                  child: Padding(
+                    padding: const EdgeInsets.all(FiraSpacing.xs),
+                    child: Icon(Icons.drag_handle_rounded, color: colors.onSurfaceVariant),
+                  ),
+                ),
+              ],
+            ),
+            onTap: () => Navigator.of(context).push(
+              MaterialPageRoute<void>(builder: (_) => CollectionDetailPage(collection: col)),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildCollectionsBody(
+    BuildContext context,
+    List<FiraCollectionSummary> rawCollections,
+    AppLocalizations l10n,
+    Locale locale,
+    FiraColors colors,
+    double gutter,
+    bool disableAnimations,
+  ) {
+    final collections = applySavedIdOrder(rawCollections, _savedOrder, (c) => c.id);
+    if (collections.isEmpty) {
+      return FiraEmptyState(
+        pose: FiraMascotPose.happy,
+        title: l10n.collectionsEmpty,
+        primaryAction: FilledButton.icon(
+          onPressed: _createManual,
+          icon: const Icon(Icons.playlist_add_rounded),
+          label: Text(l10n.collectionsNewManual),
+        ),
+        secondaryAction: OutlinedButton.icon(
+          onPressed: _createSmart,
+          icon: const Icon(Icons.auto_awesome_rounded),
+          label: Text(l10n.collectionsNewSmart),
+        ),
+      );
+    }
+    return Column(
+      children: [
+        if (collections.length > 1)
+          Padding(
+            padding: EdgeInsets.fromLTRB(gutter, FiraSpacing.xs, gutter, 0),
+            child: Row(
+              children: [
+                Icon(Icons.drag_indicator_rounded, size: 16, color: colors.onSurfaceVariant),
+                const SizedBox(width: FiraSpacing.xs),
+                Expanded(
+                  child: Text(
+                    deepLinkLocalized(
+                      locale,
+                      en: 'Drag handles to reorder lists',
+                      zhHans: '拖动右侧手柄可调整片单顺序',
+                      zhHant: '拖曳右側手把可調整片單順序',
+                      ja: '右側のハンドルをドラッグして並び替え',
+                    ),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: Theme.of(context).textTheme.bodySmall?.copyWith(color: colors.onSurfaceVariant),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        Expanded(
+          child: ReorderableListView.builder(
+            key: const Key('collections_reorderable_list'),
+            padding: EdgeInsets.all(gutter),
+            buildDefaultDragHandles: false,
+            itemCount: collections.length,
+            onReorderItem: (o, n) => unawaited(_onReorderItem(collections, o, n)),
+            proxyDecorator: (child, _, animation) => disableAnimations
+                ? child
+                : AnimatedBuilder(
+                    animation: animation,
+                    builder: (_, inner) {
+                      final t = Curves.easeOutCubic.transform(animation.value);
+                      return Transform.scale(
+                        scale: 1.0 + 0.02 * t,
+                        child: Material(
+                          color: Colors.transparent,
+                          elevation: 8 * t,
+                          shadowColor: FiraPalette.oledBackground.withValues(alpha: 0.45),
+                          borderRadius: BorderRadius.circular(FiraRadius.card),
+                          child: inner,
+                        ),
+                      );
+                    },
+                    child: child,
+                  ),
+            itemBuilder: (ctx, i) => _buildCollectionTile(ctx, collections[i], i, l10n, colors),
+          ),
+        ),
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
-    final zh = Localizations.localeOf(context).languageCode.startsWith('zh');
+    final locale = Localizations.localeOf(context);
     final colors = context.firaColors;
+    final adaptive = FiraAdaptiveInfo.of(context);
+    final gutter = adaptive.horizontalGutter;
     final disableAnimations = MediaQuery.disableAnimationsOf(context);
-    final compactActions = MediaQuery.sizeOf(context).width < 600;
     final colsAsync = ref.watch(collectionsProvider);
 
     return Scaffold(
-      appBar: AppBar(
-        title: Text(l10n.collectionsTitle),
-        actions: compactActions
-            ? [
-                IconButton(
-                  key: const Key('collections_compact_new_manual_btn'),
-                  tooltip: l10n.collectionsNewManual,
-                  onPressed: _createManual,
-                  icon: const Icon(Icons.playlist_add_rounded),
-                ),
-                IconButton(
-                  key: const Key('collections_compact_new_smart_btn'),
-                  tooltip: l10n.collectionsNewSmart,
-                  onPressed: _createSmart,
-                  icon: const Icon(Icons.auto_awesome_rounded),
-                ),
-              ]
-            : [
-                TextButton.icon(
-                  onPressed: _createManual,
-                  icon: const Icon(Icons.playlist_add_rounded, size: 18),
-                  label: Text(l10n.collectionsNewManual),
-                ),
-                TextButton.icon(
-                  onPressed: _createSmart,
-                  icon: const Icon(Icons.auto_awesome_rounded, size: 18),
-                  label: Text(l10n.collectionsNewSmart),
-                ),
-              ],
-      ),
-      body: colsAsync.when(
-        loading: () => const Center(child: CircularProgressIndicator()),
-        error: (e, _) => Center(child: Text('$e')),
-        data: (rawCollections) {
-          final collections = applySavedIdOrder(
-            rawCollections,
-            _savedOrder,
-            (c) => c.id,
-          );
-          if (collections.isEmpty) {
-            return FiraEmptyState(
-              pose: FiraMascotPose.happy,
-              title: l10n.collectionsEmpty,
-              primaryAction: FilledButton.icon(
-                onPressed: _createManual,
-                icon: const Icon(Icons.playlist_add_rounded),
-                label: Text(l10n.collectionsNewManual),
+      body: SafeArea(
+        child: Column(
+          children: [
+            FiraPageHeader(
+              key: const Key('collections_page_header'),
+              title: l10n.collectionsTitle,
+              padding: EdgeInsets.fromLTRB(gutter, FiraSpacing.lg, gutter, FiraSpacing.sm),
+              leading: IconButton(
+                tooltip: l10n.playerBack,
+                onPressed: () => Navigator.of(context).maybePop(),
+                icon: const Icon(Icons.arrow_back_rounded),
               ),
-              secondaryAction: OutlinedButton.icon(
-                onPressed: _createSmart,
-                icon: const Icon(Icons.auto_awesome_rounded),
-                label: Text(l10n.collectionsNewSmart),
-              ),
-            );
-          }
-          return Column(
-            children: [
-              if (collections.length > 1)
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(
-                    FiraSpacing.lg,
-                    FiraSpacing.sm,
-                    FiraSpacing.lg,
-                    0,
-                  ),
-                  child: Row(
-                    children: [
-                      Icon(
-                        Icons.drag_indicator_rounded,
-                        size: 16,
-                        color: colors.onSurfaceVariant,
+              actions: adaptive.isCompact
+                  ? [
+                      IconButton(
+                        key: const Key('collections_compact_new_smart_btn'),
+                        tooltip: l10n.collectionsNewSmart,
+                        onPressed: _createSmart,
+                        icon: const Icon(Icons.auto_awesome_rounded),
                       ),
-                      const SizedBox(width: FiraSpacing.xs),
-                      Expanded(
-                        child: Text(
-                          zh ? '拖动右侧手柄可调整片单顺序' : 'Drag handles to reorder lists',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                            color: colors.onSurfaceVariant,
-                          ),
-                        ),
+                      IconButton(
+                        key: const Key('collections_compact_new_manual_btn'),
+                        tooltip: l10n.collectionsNewManual,
+                        onPressed: _createManual,
+                        icon: const Icon(Icons.playlist_add_rounded),
+                      ),
+                    ]
+                  : [
+                      OutlinedButton.icon(
+                        onPressed: _createSmart,
+                        icon: const Icon(Icons.auto_awesome_rounded, size: 17),
+                        label: Text(l10n.collectionsNewSmart),
+                      ),
+                      FilledButton.icon(
+                        onPressed: _createManual,
+                        icon: const Icon(Icons.playlist_add_rounded, size: 18),
+                        label: Text(l10n.collectionsNewManual),
                       ),
                     ],
-                  ),
-                ),
-              Expanded(
-                child: ReorderableListView.builder(
-                  key: const Key('collections_reorderable_list'),
-                  padding: const EdgeInsets.all(FiraSpacing.lg),
-                  buildDefaultDragHandles: false,
-                  itemCount: collections.length,
-                  onReorderItem: (oldIdx, newIdx) =>
-                      unawaited(_onReorderItem(collections, oldIdx, newIdx)),
-                  proxyDecorator: (child, index, animation) {
-                    if (disableAnimations) return child;
-                    return AnimatedBuilder(
-                      animation: animation,
-                      builder: (_, inner) {
-                        final t = Curves.easeOutCubic.transform(
-                          animation.value,
-                        );
-                        return Transform.scale(
-                          scale: 1.0 + 0.02 * t,
-                          child: Material(
-                            color: Colors.transparent,
-                            elevation: 8 * t,
-                            shadowColor: FiraPalette.oledBackground.withValues(
-                              alpha: 0.45,
-                            ),
-                            borderRadius: BorderRadius.circular(
-                              FiraRadius.card,
-                            ),
-                            child: inner,
-                          ),
-                        );
-                      },
-                      child: child,
-                    );
-                  },
-                  itemBuilder: (context, index) {
-                    final col = collections[index];
-                    return Padding(
-                      key: ValueKey('collection_row_${col.id}'),
-                      padding: const EdgeInsets.only(bottom: FiraSpacing.sm),
-                      child: FiraSurfaceCard(
-                        padding: EdgeInsets.zero,
-                        child: Material(
-                          type: MaterialType.transparency,
-                          borderRadius: BorderRadius.circular(FiraRadius.card),
-                          clipBehavior: Clip.antiAlias,
-                          child: ListTile(
-                            contentPadding: const EdgeInsets.symmetric(
-                              horizontal: FiraSpacing.md,
-                              vertical: FiraSpacing.xs,
-                            ),
-                            leading: ClipRRect(
-                              borderRadius: BorderRadius.circular(
-                                FiraRadius.control,
-                              ),
-                              child: SizedBox(
-                                width: 44,
-                                height: 60,
-                                child:
-                                    (col.coverPosterPath != null &&
-                                        col.coverPosterPath!.isNotEmpty)
-                                    ? Image.file(
-                                        File(col.coverPosterPath!),
-                                        fit: BoxFit.cover,
-                                        cacheWidth: 160,
-                                        gaplessPlayback: true,
-                                        filterQuality: FilterQuality.medium,
-                                        errorBuilder: (_, _, _) => DecoratedBox(
-                                          decoration: BoxDecoration(
-                                            color: colors.surfaceVariant,
-                                          ),
-                                          child: Icon(
-                                            col.isSmart
-                                                ? Icons.auto_awesome_rounded
-                                                : Icons
-                                                      .video_collection_rounded,
-                                            color: colors.onSurfaceVariant,
-                                          ),
-                                        ),
-                                      )
-                                    : DecoratedBox(
-                                        decoration: BoxDecoration(
-                                          color: colors.surfaceVariant,
-                                        ),
-                                        child: Icon(
-                                          col.isSmart
-                                              ? Icons.auto_awesome_rounded
-                                              : Icons.video_collection_rounded,
-                                          color: colors.onSurfaceVariant,
-                                        ),
-                                      ),
-                              ),
-                            ),
-                            title: Row(
-                              children: [
-                                Flexible(
-                                  child: Text(
-                                    col.name,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: const TextStyle(
-                                      fontWeight: FontWeight.w700,
-                                    ),
-                                  ),
-                                ),
-                                const SizedBox(width: FiraSpacing.sm),
-                                if (col.isSmart)
-                                  FiraMetaTag(
-                                    label: l10n.collectionsSmartBadge,
-                                  ),
-                              ],
-                            ),
-                            subtitle: Text(
-                              col.description.isEmpty
-                                  ? '${col.itemCount}'
-                                  : '${col.description} · ${col.itemCount}',
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                            trailing: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                IconButton(
-                                  tooltip: l10n.connectForget,
-                                  onPressed: () => _delete(col),
-                                  icon: const Icon(
-                                    Icons.delete_outline_rounded,
-                                  ),
-                                ),
-                                ReorderableDragStartListener(
-                                  key: Key('collection_drag_handle_${col.id}'),
-                                  index: index,
-                                  child: Padding(
-                                    padding: const EdgeInsets.all(
-                                      FiraSpacing.xs,
-                                    ),
-                                    child: Icon(
-                                      Icons.drag_handle_rounded,
-                                      color: colors.onSurfaceVariant,
-                                    ),
-                                  ),
-                                ),
-                              ],
-                            ),
-                            onTap: () => Navigator.of(context).push(
-                              MaterialPageRoute<void>(
-                                builder: (_) =>
-                                    CollectionDetailPage(collection: col),
-                              ),
-                            ),
-                          ),
-                        ),
-                      ),
-                    );
-                  },
+            ),
+            Expanded(
+              child: colsAsync.when(
+                loading: () => const Center(child: CircularProgressIndicator()),
+                error: (e, _) => Center(child: Text('$e')),
+                data: (raw) => _buildCollectionsBody(
+                  context,
+                  raw,
+                  l10n,
+                  locale,
+                  colors,
+                  gutter,
+                  disableAnimations,
                 ),
               ),
-            ],
-          );
-        },
+            ),
+          ],
+        ),
       ),
     );
   }
 }
 
 class CollectionDetailPage extends ConsumerStatefulWidget {
-  const CollectionDetailPage({super.key, required this.collection});
+  const CollectionDetailPage({
+    super.key,
+    required this.collection,
+    @visibleForTesting this.onLaunchPlayerForTest,
+    @visibleForTesting this.shuffleRandomForTest,
+  });
 
   final FiraCollectionSummary collection;
+  @visibleForTesting
+  final void Function(VideoPlayerPage page)? onLaunchPlayerForTest;
+  @visibleForTesting
+  final math.Random? shuffleRandomForTest;
 
   @override
   ConsumerState<CollectionDetailPage> createState() =>
@@ -477,14 +576,13 @@ class CollectionDetailPage extends ConsumerStatefulWidget {
 
 class _CollectionDetailPageState extends ConsumerState<CollectionDetailPage> {
   bool _reorderMode = false;
+  bool _shuffling = false;
   List<int> _savedItemOrder = const [];
 
   @override
   void initState() {
     super.initState();
-    if (!widget.collection.isSmart) {
-      unawaited(_loadItemOrder());
-    }
+    if (!widget.collection.isSmart) unawaited(_loadItemOrder());
   }
 
   Future<void> _loadItemOrder() async {
@@ -517,206 +615,219 @@ class _CollectionDetailPageState extends ConsumerState<CollectionDetailPage> {
     setState(() => _savedItemOrder = orderedIds);
     unawaited(HapticFeedback.lightImpact());
     try {
-      await ref
-          .read(firaCoreProvider)
-          .setSetting(
-            collectionItemOrderSettingKey(widget.collection.id),
-            jsonEncode(orderedIds),
-          );
+      await ref.read(firaCoreProvider).setSetting(
+        collectionItemOrderSettingKey(widget.collection.id),
+        jsonEncode(orderedIds),
+      );
     } catch (_) {}
   }
+
+  Future<void> _shufflePlay(List<FiraMediaItem> items) async {
+    if (_shuffling || items.isEmpty) return;
+    setState(() => _shuffling = true);
+    try {
+      await launchShuffledMediaPlayback(
+        context,
+        ref,
+        items,
+        random: widget.shuffleRandomForTest,
+        onLaunchPlayerForTest: widget.onLaunchPlayerForTest,
+      );
+    } finally {
+      if (mounted) setState(() => _shuffling = false);
+    }
+  }
+
+  void _openItemDetail(FiraMediaItem item) {
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(builder: (_) => MediaDetailPage(initialItem: item)),
+    );
+  }
+
+  Widget _buildReorderTile(FiraMediaItem item, int index, FiraColors colors) =>
+      Padding(
+        key: ValueKey('collection_item_row_${item.id}'),
+        padding: const EdgeInsets.only(bottom: FiraSpacing.sm),
+        child: FiraSurfaceCard(
+          padding: EdgeInsets.zero,
+          child: Material(
+            type: MaterialType.transparency,
+            borderRadius: BorderRadius.circular(FiraRadius.card),
+            clipBehavior: Clip.antiAlias,
+            child: ListTile(
+              title: Text(
+                item.title,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(fontWeight: FontWeight.w600),
+              ),
+              subtitle: Text(
+                [
+                  if (item.year != null) '${item.year}',
+                  if (item.resolutionBadge != null) item.resolutionBadge!,
+                  if (item.hdrBadge != null) item.hdrBadge!,
+                ].join(' · '),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+              trailing: ReorderableDragStartListener(
+                key: Key('collection_item_drag_handle_${item.id}'),
+                index: index,
+                child: Padding(
+                  padding: const EdgeInsets.all(FiraSpacing.xs),
+                  child: Icon(Icons.drag_handle_rounded, color: colors.onSurfaceVariant),
+                ),
+              ),
+              onTap: () => _openItemDetail(item),
+            ),
+          ),
+        ),
+      );
+
+  Widget _buildGridTile(
+    FiraMediaItem item,
+    FiraCollectionSummary collection,
+    AppLocalizations l10n,
+  ) => Stack(
+    children: [
+      Positioned.fill(
+        child: PosterCard(item: item, onTap: () => _openItemDetail(item)),
+      ),
+      if (!collection.isSmart)
+        Positioned(
+          top: 6,
+          right: 6,
+          child: Material(
+            color: FiraPalette.oledBackground.withValues(alpha: 0.58),
+            shape: const CircleBorder(),
+            child: IconButton(
+              tooltip: l10n.collectionsRemoveFromList,
+              iconSize: 18,
+              padding: EdgeInsets.zero,
+              constraints: const BoxConstraints.tightFor(width: 30, height: 30),
+              onPressed: () async {
+                await ref.read(firaCoreProvider).removeFromCollection(
+                  collectionId: collection.id,
+                  itemId: item.id,
+                );
+                ref.read(libraryRefreshTickProvider.notifier).bump();
+              },
+              icon: const Icon(Icons.close_rounded, color: Colors.white),
+            ),
+          ),
+        ),
+    ],
+  );
 
   @override
   Widget build(BuildContext context) {
     final collection = widget.collection;
     final l10n = AppLocalizations.of(context);
-    final zh = Localizations.localeOf(context).languageCode.startsWith('zh');
+    final locale = Localizations.localeOf(context);
     final colors = context.firaColors;
+    final adaptive = FiraAdaptiveInfo.of(context);
+    final gutter = adaptive.horizontalGutter;
     final disableAnimations = MediaQuery.disableAnimationsOf(context);
     final itemsAsync = ref.watch(collectionItemsProvider(collection.id));
-    final cols = switch (context.widthClass) {
+    final resolvedItems = itemsAsync.asData?.value ?? const <FiraMediaItem>[];
+    final cols = switch (adaptive.widthClass) {
       WindowWidthClass.compact => 2,
       WindowWidthClass.medium => 4,
       WindowWidthClass.expanded => 5,
       WindowWidthClass.large => 6,
       WindowWidthClass.extraLarge => 7,
     };
+    final shuffleLabel = deepLinkLocalized(locale, en: 'Shuffle Play', zhHans: '随机播放', zhHant: '隨機播放', ja: 'シャッフル再生');
+    final reorderLabel = _reorderMode
+        ? deepLinkLocalized(locale, en: 'Done', zhHans: '完成排序', zhHant: '完成排序', ja: '完了')
+        : deepLinkLocalized(locale, en: 'Reorder', zhHans: '排序', zhHant: '排序', ja: '並び替え');
 
     return Scaffold(
-      appBar: AppBar(
-        title: Text(collection.name),
-        actions: [
-          if (!collection.isSmart)
-            TextButton.icon(
-              key: const Key('collection_detail_reorder_toggle'),
-              onPressed: () => setState(() => _reorderMode = !_reorderMode),
-              icon: Icon(
-                _reorderMode
-                    ? Icons.grid_view_rounded
-                    : Icons.reorder_rounded,
-                size: 18,
+      body: SafeArea(
+        child: Column(
+          children: [
+            FiraPageHeader(
+              key: const Key('collection_detail_page_header'),
+              title: collection.name,
+              subtitle: collection.description.isNotEmpty ? collection.description : null,
+              padding: EdgeInsets.fromLTRB(gutter, FiraSpacing.lg, gutter, FiraSpacing.sm),
+              leading: IconButton(
+                tooltip: l10n.playerBack,
+                onPressed: () => Navigator.of(context).maybePop(),
+                icon: const Icon(Icons.arrow_back_rounded),
               ),
-              label: Text(
-                _reorderMode
-                    ? (zh ? '完成排序' : 'Done')
-                    : (zh ? '排序' : 'Reorder'),
+              actions: [
+                if (!collection.isSmart)
+                  adaptive.isCompact
+                      ? IconButton(
+                          key: const Key('collection_detail_reorder_toggle'),
+                          tooltip: reorderLabel,
+                          onPressed: () => setState(() => _reorderMode = !_reorderMode),
+                          icon: Icon(_reorderMode ? Icons.grid_view_rounded : Icons.reorder_rounded),
+                        )
+                      : OutlinedButton.icon(
+                          key: const Key('collection_detail_reorder_toggle'),
+                          onPressed: () => setState(() => _reorderMode = !_reorderMode),
+                          icon: Icon(_reorderMode ? Icons.grid_view_rounded : Icons.reorder_rounded, size: 17),
+                          label: Text(reorderLabel),
+                        ),
+                if (resolvedItems.isNotEmpty)
+                  FilledButton.icon(
+                    key: const Key('collection_detail_shuffle_btn'),
+                    onPressed: _shuffling ? null : () => unawaited(_shufflePlay(resolvedItems)),
+                    icon: _shuffling
+                        ? const SizedBox.square(dimension: 16, child: CircularProgressIndicator(strokeWidth: 2))
+                        : const Icon(Icons.shuffle_rounded, size: 18),
+                    label: Text(shuffleLabel),
+                  ),
+              ],
+            ),
+            Expanded(
+              child: itemsAsync.when(
+                loading: () => const Center(child: CircularProgressIndicator()),
+                error: (e, _) => Center(child: Text('$e')),
+                data: (rawItems) {
+                  final items = collection.isSmart
+                      ? rawItems
+                      : applySavedIdOrder(rawItems, _savedItemOrder, (m) => m.id);
+                  if (items.isEmpty) {
+                    return Center(
+                      child: Text(
+                        l10n.collectionsEmpty,
+                        style: Theme.of(context).textTheme.bodyLarge?.copyWith(color: colors.onSurfaceVariant),
+                      ),
+                    );
+                  }
+                  return AnimatedSwitcher(
+                    duration: disableAnimations ? Duration.zero : FiraDurations.fast,
+                    switchInCurve: Curves.easeOutCubic,
+                    child: _reorderMode && !collection.isSmart
+                        ? ReorderableListView.builder(
+                            key: const Key('collection_items_reorderable_list'),
+                            padding: EdgeInsets.all(gutter),
+                            buildDefaultDragHandles: false,
+                            itemCount: items.length,
+                            onReorderItem: (o, n) => unawaited(_reorderItems(items, o, n)),
+                            itemBuilder: (_, idx) => _buildReorderTile(items[idx], idx, colors),
+                          )
+                        : GridView.builder(
+                            key: const Key('collection_items_grid'),
+                            padding: EdgeInsets.all(gutter),
+                            gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                              crossAxisCount: cols,
+                              mainAxisSpacing: FiraSpacing.md,
+                              crossAxisSpacing: FiraSpacing.md,
+                              childAspectRatio: 0.60,
+                            ),
+                            itemCount: items.length,
+                            itemBuilder: (_, idx) => _buildGridTile(items[idx], collection, l10n),
+                          ),
+                  );
+                },
               ),
             ),
-        ],
-      ),
-      body: itemsAsync.when(
-        loading: () => const Center(child: CircularProgressIndicator()),
-        error: (e, _) => Center(child: Text('$e')),
-        data: (rawItems) {
-          final items = collection.isSmart
-              ? rawItems
-              : applySavedIdOrder(rawItems, _savedItemOrder, (m) => m.id);
-          if (items.isEmpty) {
-            return Center(
-              child: Text(
-                l10n.collectionsEmpty,
-                style: Theme.of(
-                  context,
-                ).textTheme.bodyLarge?.copyWith(color: colors.onSurfaceVariant),
-              ),
-            );
-          }
-          return AnimatedSwitcher(
-            duration: disableAnimations ? Duration.zero : FiraDurations.fast,
-            switchInCurve: Curves.easeOutCubic,
-            child: _reorderMode && !collection.isSmart
-                ? ReorderableListView.builder(
-                    key: const Key('collection_items_reorderable_list'),
-                    padding: const EdgeInsets.all(FiraSpacing.lg),
-                    buildDefaultDragHandles: false,
-                    itemCount: items.length,
-                    onReorderItem: (oldIdx, newIdx) =>
-                        unawaited(_reorderItems(items, oldIdx, newIdx)),
-                    itemBuilder: (context, index) {
-                      final item = items[index];
-                      return Padding(
-                        key: ValueKey('collection_item_row_${item.id}'),
-                        padding: const EdgeInsets.only(bottom: FiraSpacing.sm),
-                        child: FiraSurfaceCard(
-                          padding: EdgeInsets.zero,
-                          child: Material(
-                            type: MaterialType.transparency,
-                            borderRadius: BorderRadius.circular(
-                              FiraRadius.card,
-                            ),
-                            clipBehavior: Clip.antiAlias,
-                            child: ListTile(
-                              title: Text(
-                                item.title,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(
-                                  fontWeight: FontWeight.w600,
-                                ),
-                              ),
-                              subtitle: Text(
-                                [
-                                  if (item.year != null) '${item.year}',
-                                  if (item.resolutionBadge != null)
-                                    item.resolutionBadge!,
-                                  if (item.hdrBadge != null) item.hdrBadge!,
-                                ].join(' · '),
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                              ),
-                              trailing: ReorderableDragStartListener(
-                                key: Key(
-                                  'collection_item_drag_handle_${item.id}',
-                                ),
-                                index: index,
-                                child: Padding(
-                                  padding: const EdgeInsets.all(FiraSpacing.xs),
-                                  child: Icon(
-                                    Icons.drag_handle_rounded,
-                                    color: colors.onSurfaceVariant,
-                                  ),
-                                ),
-                              ),
-                              onTap: () => Navigator.of(context).push(
-                                MaterialPageRoute<void>(
-                                  builder: (_) =>
-                                      MediaDetailPage(initialItem: item),
-                                ),
-                              ),
-                            ),
-                          ),
-                        ),
-                      );
-                    },
-                  )
-                : GridView.builder(
-                    key: const Key('collection_items_grid'),
-                    padding: const EdgeInsets.all(FiraSpacing.lg),
-                    gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-                      crossAxisCount: cols,
-                      mainAxisSpacing: FiraSpacing.md,
-                      crossAxisSpacing: FiraSpacing.md,
-                      childAspectRatio: 0.60,
-                    ),
-                    itemCount: items.length,
-                    itemBuilder: (context, index) {
-                      final item = items[index];
-                      return Stack(
-                        children: [
-                          Positioned.fill(
-                            child: PosterCard(
-                              item: item,
-                              onTap: () => Navigator.of(context).push(
-                                MaterialPageRoute<void>(
-                                  builder: (_) =>
-                                      MediaDetailPage(initialItem: item),
-                                ),
-                              ),
-                            ),
-                          ),
-                          if (!collection.isSmart)
-                            Positioned(
-                              top: 6,
-                              right: 6,
-                              child: Material(
-                                color: FiraPalette.oledBackground.withValues(
-                                  alpha: 0.58,
-                                ),
-                                shape: const CircleBorder(),
-                                child: IconButton(
-                                  tooltip: l10n.collectionsRemoveFromList,
-                                  iconSize: 18,
-                                  padding: EdgeInsets.zero,
-                                  constraints: const BoxConstraints.tightFor(
-                                    width: 30,
-                                    height: 30,
-                                  ),
-                                  onPressed: () async {
-                                    await ref
-                                        .read(firaCoreProvider)
-                                        .removeFromCollection(
-                                          collectionId: collection.id,
-                                          itemId: item.id,
-                                        );
-                                    ref
-                                        .read(
-                                          libraryRefreshTickProvider.notifier,
-                                        )
-                                        .bump();
-                                  },
-                                  icon: const Icon(
-                                    Icons.close_rounded,
-                                    color: Colors.white,
-                                  ),
-                                ),
-                              ),
-                            ),
-                        ],
-                      );
-                    },
-                  ),
-          );
-        },
+          ],
+        ),
       ),
     );
   }
@@ -724,18 +835,14 @@ class _CollectionDetailPageState extends ConsumerState<CollectionDetailPage> {
 
 class _ManualCollectionDialog extends StatefulWidget {
   const _ManualCollectionDialog({required this.l10n});
-
   final AppLocalizations l10n;
-
   @override
-  State<_ManualCollectionDialog> createState() =>
-      _ManualCollectionDialogState();
+  State<_ManualCollectionDialog> createState() => _ManualCollectionDialogState();
 }
 
 class _ManualCollectionDialogState extends State<_ManualCollectionDialog> {
-  final TextEditingController _nameCtrl = TextEditingController();
-  final TextEditingController _descCtrl = TextEditingController();
-
+  final _nameCtrl = TextEditingController();
+  final _descCtrl = TextEditingController();
   @override
   void dispose() {
     _nameCtrl.dispose();
@@ -756,27 +863,18 @@ class _ManualCollectionDialogState extends State<_ManualCollectionDialog> {
             TextField(
               controller: _nameCtrl,
               autofocus: true,
-              decoration: InputDecoration(
-                labelText: l10n.collectionsNameLabel,
-                border: const OutlineInputBorder(),
-              ),
+              decoration: InputDecoration(labelText: l10n.collectionsNameLabel, border: const OutlineInputBorder()),
             ),
             const SizedBox(height: FiraSpacing.sm),
             TextField(
               controller: _descCtrl,
-              decoration: InputDecoration(
-                labelText: l10n.collectionsDescLabel,
-                border: const OutlineInputBorder(),
-              ),
+              decoration: InputDecoration(labelText: l10n.collectionsDescLabel, border: const OutlineInputBorder()),
             ),
           ],
         ),
       ),
       actions: [
-        TextButton(
-          onPressed: () => Navigator.of(context).pop(),
-          child: Text(l10n.connectCancel),
-        ),
+        TextButton(onPressed: () => Navigator.of(context).pop(), child: Text(l10n.connectCancel)),
         FilledButton(
           onPressed: () {
             final name = _nameCtrl.text.trim();
@@ -792,15 +890,13 @@ class _ManualCollectionDialogState extends State<_ManualCollectionDialog> {
 
 class _SmartCollectionDialog extends StatefulWidget {
   const _SmartCollectionDialog({required this.l10n});
-
   final AppLocalizations l10n;
-
   @override
   State<_SmartCollectionDialog> createState() => _SmartCollectionDialogState();
 }
 
 class _SmartCollectionDialogState extends State<_SmartCollectionDialog> {
-  final TextEditingController _nameCtrl = TextEditingController();
+  final _nameCtrl = TextEditingController();
   bool _unwatchedOnly = false;
   bool _favoritesOnly = false;
   bool _hdrOnly = false;
@@ -814,24 +910,18 @@ class _SmartCollectionDialogState extends State<_SmartCollectionDialog> {
     super.dispose();
   }
 
-  void _applyPreset({
-    required String name,
-    bool unwatched = false,
-    bool hdr = false,
-    bool only4k = false,
-    double? rating,
-    int? days,
-  }) {
-    setState(() {
-      _nameCtrl.text = name;
-      _unwatchedOnly = unwatched;
-      _favoritesOnly = false;
-      _hdrOnly = hdr;
-      _only4k = only4k;
-      _minRating = rating;
-      _recentDays = days;
-    });
-  }
+  void _applyPreset({required String name, bool unwatched = false, bool hdr = false, bool only4k = false, double? rating, int? days}) => setState(() {
+    _nameCtrl.text = name;
+    _unwatchedOnly = unwatched;
+    _favoritesOnly = false;
+    _hdrOnly = hdr;
+    _only4k = only4k;
+    _minRating = rating;
+    _recentDays = days;
+  });
+
+  Widget _ruleSwitch(String title, bool value, ValueChanged<bool> onChanged) =>
+      SwitchListTile(contentPadding: EdgeInsets.zero, dense: true, title: Text(title), value: value, onChanged: onChanged);
 
   @override
   Widget build(BuildContext context) {
@@ -849,90 +939,25 @@ class _SmartCollectionDialogState extends State<_SmartCollectionDialog> {
                 spacing: FiraSpacing.xs,
                 runSpacing: FiraSpacing.xs,
                 children: [
-                  ActionChip(
-                    label: Text(l10n.collectionsPreset4kUnwatched),
-                    onPressed: () => _applyPreset(
-                      name: l10n.collectionsPreset4kUnwatched,
-                      unwatched: true,
-                      hdr: true,
-                      only4k: true,
-                    ),
-                  ),
-                  ActionChip(
-                    label: Text(l10n.collectionsPresetTopRated),
-                    onPressed: () => _applyPreset(
-                      name: l10n.collectionsPresetTopRated,
-                      rating: 8.0,
-                    ),
-                  ),
-                  ActionChip(
-                    label: Text(l10n.collectionsPresetRecent),
-                    onPressed: () => _applyPreset(
-                      name: l10n.collectionsPresetRecent,
-                      days: 7,
-                    ),
-                  ),
+                  ActionChip(label: Text(l10n.collectionsPreset4kUnwatched), onPressed: () => _applyPreset(name: l10n.collectionsPreset4kUnwatched, unwatched: true, hdr: true, only4k: true)),
+                  ActionChip(label: Text(l10n.collectionsPresetTopRated), onPressed: () => _applyPreset(name: l10n.collectionsPresetTopRated, rating: 8.0)),
+                  ActionChip(label: Text(l10n.collectionsPresetRecent), onPressed: () => _applyPreset(name: l10n.collectionsPresetRecent, days: 7)),
                 ],
               ),
               const SizedBox(height: FiraSpacing.md),
-              TextField(
-                controller: _nameCtrl,
-                decoration: InputDecoration(
-                  labelText: l10n.collectionsNameLabel,
-                  border: const OutlineInputBorder(),
-                ),
-              ),
-              SwitchListTile(
-                contentPadding: EdgeInsets.zero,
-                dense: true,
-                title: Text(l10n.collectionsRuleUnwatched),
-                value: _unwatchedOnly,
-                onChanged: (v) => setState(() => _unwatchedOnly = v),
-              ),
-              SwitchListTile(
-                contentPadding: EdgeInsets.zero,
-                dense: true,
-                title: Text(l10n.collectionsRuleFavorites),
-                value: _favoritesOnly,
-                onChanged: (v) => setState(() => _favoritesOnly = v),
-              ),
-              SwitchListTile(
-                contentPadding: EdgeInsets.zero,
-                dense: true,
-                title: Text(l10n.collectionsRule4k),
-                value: _only4k,
-                onChanged: (v) => setState(() => _only4k = v),
-              ),
-              SwitchListTile(
-                contentPadding: EdgeInsets.zero,
-                dense: true,
-                title: Text(l10n.collectionsRuleHdr),
-                value: _hdrOnly,
-                onChanged: (v) => setState(() => _hdrOnly = v),
-              ),
-              SwitchListTile(
-                contentPadding: EdgeInsets.zero,
-                dense: true,
-                title: Text(l10n.collectionsRuleMinRating),
-                value: _minRating != null,
-                onChanged: (v) => setState(() => _minRating = v ? 8.0 : null),
-              ),
-              SwitchListTile(
-                contentPadding: EdgeInsets.zero,
-                dense: true,
-                title: Text(l10n.collectionsRuleRecentDays),
-                value: _recentDays != null,
-                onChanged: (v) => setState(() => _recentDays = v ? 7 : null),
-              ),
+              TextField(controller: _nameCtrl, decoration: InputDecoration(labelText: l10n.collectionsNameLabel, border: const OutlineInputBorder())),
+              _ruleSwitch(l10n.collectionsRuleUnwatched, _unwatchedOnly, (v) => setState(() => _unwatchedOnly = v)),
+              _ruleSwitch(l10n.collectionsRuleFavorites, _favoritesOnly, (v) => setState(() => _favoritesOnly = v)),
+              _ruleSwitch(l10n.collectionsRule4k, _only4k, (v) => setState(() => _only4k = v)),
+              _ruleSwitch(l10n.collectionsRuleHdr, _hdrOnly, (v) => setState(() => _hdrOnly = v)),
+              _ruleSwitch(l10n.collectionsRuleMinRating, _minRating != null, (v) => setState(() => _minRating = v ? 8.0 : null)),
+              _ruleSwitch(l10n.collectionsRuleRecentDays, _recentDays != null, (v) => setState(() => _recentDays = v ? 7 : null)),
             ],
           ),
         ),
       ),
       actions: [
-        TextButton(
-          onPressed: () => Navigator.of(context).pop(),
-          child: Text(l10n.connectCancel),
-        ),
+        TextButton(onPressed: () => Navigator.of(context).pop(), child: Text(l10n.connectCancel)),
         FilledButton(
           onPressed: () {
             final name = _nameCtrl.text.trim();

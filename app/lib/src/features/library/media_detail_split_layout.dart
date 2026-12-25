@@ -8,6 +8,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../bridge/fira_core_service.dart';
 import '../../l10n/generated/app_localizations.dart';
 import '../../layout/adaptive_layout.dart';
+import '../../platform/fira_deep_link.dart';
 import '../../theme/theme.dart';
 import 'media_detail_hero.dart';
 import 'media_detail_sections.dart';
@@ -39,6 +40,7 @@ class MediaDetailHeroConfig {
     this.onDownloadSeason,
     this.downloadingSeason = false,
     this.onShowMediaInfo,
+    this.onShare,
     this.onWriteNfo,
     this.writingNfo = false,
     this.onConfigureSeriesSkip,
@@ -75,6 +77,7 @@ class MediaDetailHeroConfig {
   final VoidCallback? onDownloadSeason;
   final bool downloadingSeason;
   final VoidCallback? onShowMediaInfo;
+  final VoidCallback? onShare;
   final VoidCallback? onWriteNfo;
   final bool writingNfo;
   final VoidCallback? onConfigureSeriesSkip;
@@ -734,6 +737,19 @@ class MediaDetailActionBar extends StatelessWidget {
           Icons.info_outline_rounded,
           l10n.mediaActionMediaInfo,
         ),
+      if (config.onShare != null)
+        menuItem(
+          const Key('detail_menu_share'),
+          'share',
+          Icons.qr_code_2_rounded,
+          deepLinkLocalized(
+            locale,
+            en: 'Share & QR Link',
+            zhHans: '分享与二维码链接',
+            zhHant: '分享與二維碼連結',
+            ja: '共有と QR リンク',
+          ),
+        ),
       if (summary.id > 0 && config.onWriteNfo != null)
         menuItem(
           const Key('detail_write_nfo_btn'),
@@ -835,6 +851,8 @@ class MediaDetailActionBar extends StatelessWidget {
                       config.onEditMetadata?.call();
                     case 'media_info':
                       config.onShowMediaInfo?.call();
+                    case 'share':
+                      config.onShare?.call();
                     case 'write_nfo':
                       config.onWriteNfo?.call();
                   }
