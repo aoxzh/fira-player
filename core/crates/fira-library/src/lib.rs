@@ -1240,17 +1240,243 @@ impl Library {
                         Some(json!(v)),
                     )?;
                 }
-                if let Some(v) = sub {
-                    enqueue_local_op(
-                        conn,
-                        EntityKind::WatchProgress,
-                        &uid,
-                        "selected_sub_lang",
-                        Some(json!(v)),
-                    )?;
+            if let Some(v) = sub {
+                enqueue_local_op(
+                    conn,
+                    EntityKind::WatchProgress,
+                    &uid,
+                    "selected_sub_lang",
+                    Some(json!(v)),
+                )?;
+            }
+            }
+            Ok(())
+        })
+        .await
+    }
+
+    /// 显式切换单个条目（电影、单集或整部剧集）的已看/未看状态，并追加跨设备同步操作。
+    ///
+    /// - 与 `save_watch_progress` 的零进度保护不同，本方法专门响应用户显式的「标记已看/未看」操作：
+    ///   - `watched == true`：`is_watched = 1`，保留既有 `duration_ms`（若存在）并将 `position_ms` 置为 `duration_ms`，递增 `play_count`；
+    ///   - `watched == false`：`is_watched = 0`、`position_ms = 0`（可靠清除已看与断点）。
+    /// - 若目标条目为 `Series`，同时同步更新其所有子单集及剧集本身的状态。
+    pub async fn set_item_watched(&self, item_id: MediaItemId, watched: bool) -> Result<()> {
+        let info: Option<(String, MediaKind, i64)> = self
+            .read(move |conn| {
+                conn.query_row(
+                    "SELECT uid, kind, duration_ms FROM media_item WHERE id = ?1",
+                    params![item_id.0],
+                    |r| {
+                        let kind_str: String = r.get(1)?;
+                        Ok((
+                            r.get::<_, String>(0)?,
+                            MediaKind::parse(&kind_str).unwrap_or(MediaKind::Other),
+                            r.get::<_, i64>(2)?.max(0),
+                        ))
+                    },
+                )
+                .optional()
+                .db()
+            })
+            .await?;
+
+        let Some((uid, kind, duration_ms)) = info else {
+            return Err(FiraError::not_found(format!(
+                "media item {item_id} not found"
+            )));
+        };
+
+        if kind == MediaKind::Series {
+            let _ = self
+                .mark_series_or_season_watched(item_id, None, watched)
+                .await?;
+        }
+
+        let now = now_ms();
+        self.write(move |conn| {
+            if watched {
+                conn.execute(
+                    "INSERT INTO watch_progress
+                     (item_uid, position_ms, duration_ms, is_watched, play_count, last_played_at,
+                      sub_offset_ms, audio_offset_ms)
+                     VALUES (?1, ?2, ?2, 1, 1, ?3, 0, 0)
+                     ON CONFLICT(item_uid) DO UPDATE SET
+                       duration_ms = CASE
+                         WHEN watch_progress.duration_ms > 0 THEN watch_progress.duration_ms
+                         ELSE excluded.duration_ms
+                       END,
+                       position_ms = CASE
+                         WHEN watch_progress.duration_ms > 0 THEN watch_progress.duration_ms
+                         ELSE excluded.position_ms
+                       END,
+                       is_watched = 1,
+                       play_count = CASE
+                         WHEN watch_progress.is_watched = 0 THEN MAX(watch_progress.play_count, 0) + 1
+                         ELSE MAX(watch_progress.play_count, 1)
+                       END,
+                       last_played_at = excluded.last_played_at",
+                    params![uid, duration_ms, now],
+                )
+                .db()?;
+            } else {
+                conn.execute(
+                    "INSERT INTO watch_progress
+                     (item_uid, position_ms, duration_ms, is_watched, play_count, last_played_at,
+                      sub_offset_ms, audio_offset_ms)
+                     VALUES (?1, 0, ?2, 0, 0, ?3, 0, 0)
+                     ON CONFLICT(item_uid) DO UPDATE SET
+                       position_ms = 0,
+                       is_watched = 0,
+                       last_played_at = excluded.last_played_at",
+                    params![uid, duration_ms, now],
+                )
+                .db()?;
+            }
+
+            let eff: Option<(i64, i64, i32, i64, i64)> = conn
+                .query_row(
+                    "SELECT position_ms, duration_ms, is_watched, play_count, last_played_at
+                     FROM watch_progress WHERE item_uid = ?1",
+                    params![uid],
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+                )
+                .optional()
+                .db()?;
+            if let Some((pos, dur, is_w, plays, last)) = eff {
+                for (field, value) in [
+                    ("position_ms", json!(pos)),
+                    ("duration_ms", json!(dur)),
+                    ("is_watched", json!(is_w != 0)),
+                    ("play_count", json!(plays)),
+                    ("last_played_at", json!(last)),
+                ] {
+                    enqueue_local_op(conn, EntityKind::WatchProgress, &uid, field, Some(value))?;
                 }
             }
             Ok(())
+        })
+        .await
+    }
+
+    /// 显式切换剧集指定季全部单集的已看/未看状态，返回更新的分集数量。
+    pub async fn set_season_watched(
+        &self,
+        series_id: MediaItemId,
+        season_number: i32,
+        watched: bool,
+    ) -> Result<u32> {
+        self.mark_series_or_season_watched(series_id, Some(season_number), watched)
+            .await
+    }
+
+    /// 查找指定媒体源中用于测速的代表性文件（优先选择非 `.strm` 的最大文件）。
+    pub async fn find_representative_file_for_source(
+        &self,
+        source_id: SourceId,
+    ) -> Result<Option<(String, u64)>> {
+        self.read(move |conn| {
+            conn.query_row(
+                "SELECT path, size FROM media_file
+                 WHERE source_id = ?1 AND LOWER(path) NOT LIKE '%.strm'
+                 ORDER BY size DESC, id ASC
+                 LIMIT 1",
+                params![source_id.0],
+                |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?.max(0) as u64)),
+            )
+            .optional()
+            .db()
+        })
+        .await
+    }
+
+    /// 将从 Trakt 拉取的已看历史按 TMDB / IMDb ID 归并到本地资料库，返回 `(matched, updated)`。
+    pub async fn reconcile_trakt_watched_history(
+        &self,
+        entries: Vec<TraktWatchedSyncInput>,
+    ) -> Result<(u32, u32)> {
+        if entries.is_empty() {
+            return Ok((0, 0));
+        }
+        let now = now_ms();
+        self.write(move |conn| {
+            let tx = conn.transaction().db()?;
+            let mut matched = 0u32;
+            let mut updated = 0u32;
+
+            for entry in entries {
+                let target: Option<(String, i64)> =
+                    if let (Some(season), Some(episode)) = (entry.season, entry.episode) {
+                        find_episode_for_trakt(
+                            &tx,
+                            entry.tmdb_id,
+                            entry.imdb_id.as_deref(),
+                            season,
+                            episode,
+                        )?
+                    } else {
+                        find_movie_for_trakt(&tx, entry.tmdb_id, entry.imdb_id.as_deref())?
+                    };
+
+                let Some((uid, duration_ms)) = target else {
+                    continue;
+                };
+                matched += 1;
+
+                let existing_watched: Option<(i32, i64, i64)> = tx
+                    .query_row(
+                        "SELECT is_watched, duration_ms, last_played_at
+                         FROM watch_progress WHERE item_uid = ?1",
+                        params![uid],
+                        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                    )
+                    .optional()
+                    .db()?;
+
+                if existing_watched.is_some_and(|(w, _, _)| w != 0) {
+                    continue;
+                }
+
+                let eff_ts = entry.watched_at_ms.filter(|&t| t > 0).unwrap_or(now);
+                let eff_dur = existing_watched
+                    .map(|(_, d, _)| d.max(duration_ms))
+                    .unwrap_or(duration_ms);
+
+                tx.execute(
+                    "INSERT INTO watch_progress
+                     (item_uid, position_ms, duration_ms, is_watched, play_count, last_played_at,
+                      sub_offset_ms, audio_offset_ms)
+                     VALUES (?1, ?2, ?2, 1, 1, ?3, 0, 0)
+                     ON CONFLICT(item_uid) DO UPDATE SET
+                       duration_ms = CASE
+                         WHEN watch_progress.duration_ms > 0 THEN watch_progress.duration_ms
+                         ELSE excluded.duration_ms
+                       END,
+                       position_ms = CASE
+                         WHEN watch_progress.duration_ms > 0 THEN watch_progress.duration_ms
+                         ELSE excluded.position_ms
+                       END,
+                       is_watched = 1,
+                       play_count = MAX(watch_progress.play_count, 1),
+                       last_played_at = MAX(watch_progress.last_played_at, excluded.last_played_at)",
+                    params![uid, eff_dur, eff_ts],
+                )
+                .db()?;
+
+                for (field, value) in [
+                    ("position_ms", json!(eff_dur)),
+                    ("duration_ms", json!(eff_dur)),
+                    ("is_watched", json!(true)),
+                    ("play_count", json!(1)),
+                    ("last_played_at", json!(eff_ts)),
+                ] {
+                    enqueue_local_op(&tx, EntityKind::WatchProgress, &uid, field, Some(value))?;
+                }
+                updated += 1;
+            }
+
+            tx.commit().db()?;
+            Ok((matched, updated))
         })
         .await
     }
@@ -1450,6 +1676,137 @@ impl Library {
         })
         .await
     }
+
+    /// 删除设置项（不触发跨设备同步，用于清理临时本机状态如 Fix Match 覆写）。
+    pub async fn delete_setting(&self, key: String) -> Result<()> {
+        self.write(move |conn| {
+            conn.execute("DELETE FROM setting WHERE key = ?1", params![key])
+                .db()?;
+            Ok(())
+        })
+        .await
+    }
+}
+
+/// Trakt 观影历史同步入库单条输入。
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct TraktWatchedSyncInput {
+    /// TMDB 电影或剧集 ID。
+    pub tmdb_id: Option<i64>,
+    /// IMDb 电影或剧集 ID（如 `tt0816692`）。
+    pub imdb_id: Option<String>,
+    /// 季号（仅单集）。
+    pub season: Option<u32>,
+    /// 集号（仅单集）。
+    pub episode: Option<u32>,
+    /// 观看时间（Unix 毫秒，可选）。
+    pub watched_at_ms: Option<i64>,
+}
+
+fn find_movie_for_trakt(
+    conn: &rusqlite::Connection,
+    tmdb_id: Option<i64>,
+    imdb_id: Option<&str>,
+) -> Result<Option<(String, i64)>> {
+    if let Some(tid) = tmdb_id.filter(|&id| id > 0) {
+        let uid_key = format!("tmdb:movie:{tid}");
+        if let Some(found) = conn
+            .query_row(
+                "SELECT uid, duration_ms FROM media_item
+                 WHERE kind = 'movie' AND (tmdb_id = ?1 OR uid = ?2)
+                 LIMIT 1",
+                params![tid, uid_key],
+                |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?.max(0))),
+            )
+            .optional()
+            .db()?
+        {
+            return Ok(Some(found));
+        }
+    }
+    if let Some(imdb) = imdb_id.map(str::trim).filter(|s| !s.is_empty()) {
+        let uid_key = format!("imdb:{imdb}");
+        if let Some(found) = conn
+            .query_row(
+                "SELECT uid, duration_ms FROM media_item
+                 WHERE kind = 'movie' AND (LOWER(imdb_id) = LOWER(?1) OR LOWER(uid) = LOWER(?2))
+                 LIMIT 1",
+                params![imdb, uid_key],
+                |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?.max(0))),
+            )
+            .optional()
+            .db()?
+        {
+            return Ok(Some(found));
+        }
+    }
+    Ok(None)
+}
+
+fn find_episode_for_trakt(
+    conn: &rusqlite::Connection,
+    tmdb_id: Option<i64>,
+    imdb_id: Option<&str>,
+    season: u32,
+    episode: u32,
+) -> Result<Option<(String, i64)>> {
+    if let Some(tid) = tmdb_id.filter(|&id| id > 0) {
+        let ep_uid = format!("tmdb:episode:{tid}:{season}:{episode}");
+        if let Some(found) = conn
+            .query_row(
+                "SELECT uid, duration_ms FROM media_item
+                 WHERE kind = 'episode' AND uid = ?1
+                 LIMIT 1",
+                params![ep_uid],
+                |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?.max(0))),
+            )
+            .optional()
+            .db()?
+        {
+            return Ok(Some(found));
+        }
+        let tv_uid = format!("tmdb:tv:{tid}");
+        if let Some(found) = conn
+            .query_row(
+                "SELECT ep.uid, ep.duration_ms
+                 FROM media_item ep
+                 INNER JOIN media_item s ON s.id = ep.parent_id
+                 WHERE ep.kind = 'episode'
+                   AND COALESCE(ep.season_no, 0) = ?1
+                   AND COALESCE(ep.episode_no, 0) = ?2
+                   AND (s.tmdb_id = ?3 OR s.uid = ?4)
+                 LIMIT 1",
+                params![i64::from(season), i64::from(episode), tid, tv_uid],
+                |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?.max(0))),
+            )
+            .optional()
+            .db()?
+        {
+            return Ok(Some(found));
+        }
+    }
+    if let Some(imdb) = imdb_id.map(str::trim).filter(|s| !s.is_empty()) {
+        let tv_uid = format!("imdb:{imdb}");
+        if let Some(found) = conn
+            .query_row(
+                "SELECT ep.uid, ep.duration_ms
+                 FROM media_item ep
+                 INNER JOIN media_item s ON s.id = ep.parent_id
+                 WHERE ep.kind = 'episode'
+                   AND COALESCE(ep.season_no, 0) = ?1
+                   AND COALESCE(ep.episode_no, 0) = ?2
+                   AND (LOWER(s.imdb_id) = LOWER(?3) OR LOWER(s.uid) = LOWER(?4))
+                 LIMIT 1",
+                params![i64::from(season), i64::from(episode), imdb, tv_uid],
+                |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?.max(0))),
+            )
+            .optional()
+            .db()?
+        {
+            return Ok(Some(found));
+        }
+    }
+    Ok(None)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1929,6 +2286,133 @@ mod tests {
         assert_eq!(sub_files.len(), 1);
         assert!(sub_folders.contains("SciFi"));
         assert_eq!(sub_folders.len(), 1);
+
+        let _ = std::fs::remove_file(&db_path);
+    }
+
+    #[tokio::test]
+    async fn set_item_watched_toggles_reliably_and_preserves_duration() {
+        let db_path = std::env::temp_dir().join(format!(
+            "fira_set_item_watched_{}_{}.sqlite",
+            std::process::id(),
+            now_ms()
+        ));
+        let _ = std::fs::remove_file(&db_path);
+        let lib = Library::open(&db_path).expect("open db");
+        let sid = lib
+            .add_source(SourceConfig {
+                id: None,
+                kind: SourceKind::Local,
+                name: "Test".into(),
+                addresses: vec!["/tmp".into()],
+                root_path: String::new(),
+                credential_ref: None,
+                options: BTreeMap::new(),
+                enabled: true,
+            })
+            .await
+            .expect("add source");
+
+        let scanned = vec![
+            ScannedVideo {
+                path: VfsPath::parse("Dune.2021.mkv").expect("path"),
+                size: 1_000,
+                mtime_ms: 100,
+                parsed: parse_video_filename("Dune.2021.mkv", None),
+                nfo: None,
+                series_nfo: None,
+                probe: Some(VideoProbeInfo {
+                    container: "mkv".into(),
+                    duration_ms: 9_300_000,
+                    ..Default::default()
+                }),
+                external_subtitles: vec![],
+                sidecar_poster: None,
+                sidecar_backdrop: None,
+                sidecar_episode_thumb: None,
+            },
+            ScannedVideo {
+                path: VfsPath::parse("Andor/Andor.S01E01.mkv").expect("path"),
+                size: 500,
+                mtime_ms: 100,
+                parsed: parse_video_filename("Andor.S01E01.mkv", Some("Andor")),
+                nfo: None,
+                series_nfo: None,
+                probe: None,
+                external_subtitles: vec![],
+                sidecar_poster: None,
+                sidecar_backdrop: None,
+                sidecar_episode_thumb: None,
+            },
+            ScannedVideo {
+                path: VfsPath::parse("Andor/Andor.S01E02.mkv").expect("path"),
+                size: 500,
+                mtime_ms: 100,
+                parsed: parse_video_filename("Andor.S01E02.mkv", Some("Andor")),
+                nfo: None,
+                series_nfo: None,
+                probe: None,
+                external_subtitles: vec![],
+                sidecar_poster: None,
+                sidecar_backdrop: None,
+                sidecar_episode_thumb: None,
+            },
+        ];
+        lib.ingest_scanned_videos(sid, scanned)
+            .await
+            .expect("ingest");
+
+        let movies = lib.list_media(Some(MediaKind::Movie), 10, 0).await.unwrap();
+        let movie_id = movies[0].id;
+        let movie_uid = movies[0].uid.0.clone();
+
+        // Mark watched
+        lib.set_item_watched(movie_id, true).await.unwrap();
+        let wp1 = lib
+            .watch_progress(movie_uid.clone())
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(wp1.is_watched);
+        assert_eq!(wp1.duration_ms, 9_300_000);
+        assert_eq!(wp1.position_ms, 9_300_000);
+
+        // Unmark watched (must reliably clear is_watched=false & position_ms=0!)
+        lib.set_item_watched(movie_id, false).await.unwrap();
+        let wp2 = lib
+            .watch_progress(movie_uid.clone())
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(!wp2.is_watched);
+        assert_eq!(wp2.position_ms, 0);
+        assert_eq!(wp2.duration_ms, 9_300_000);
+
+        // Re-mark watched preserves duration
+        lib.set_item_watched(movie_id, true).await.unwrap();
+        let wp3 = lib.watch_progress(movie_uid).await.unwrap().unwrap();
+        assert!(wp3.is_watched);
+        assert_eq!(wp3.duration_ms, 9_300_000);
+        assert_eq!(wp3.position_ms, 9_300_000);
+
+        // Season toggle
+        let series = lib
+            .list_media(Some(MediaKind::Series), 10, 0)
+            .await
+            .unwrap();
+        let series_id = series[0].id;
+        let marked = lib.set_season_watched(series_id, 1, true).await.unwrap();
+        assert_eq!(marked, 2);
+        let detail = lib.get_media_detail(series_id).await.unwrap();
+        assert!(detail.episodes.iter().all(|e| e.is_watched));
+
+        let unmarked = lib.set_season_watched(series_id, 1, false).await.unwrap();
+        assert_eq!(unmarked, 2);
+        let detail2 = lib.get_media_detail(series_id).await.unwrap();
+        assert!(detail2
+            .episodes
+            .iter()
+            .all(|e| !e.is_watched && e.position_ms == 0));
 
         let _ = std::fs::remove_file(&db_path);
     }

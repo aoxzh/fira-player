@@ -198,7 +198,7 @@ impl JellyfinClient {
                     "Fields",
                     "Overview,ProviderIds,ImageTags,BackdropImageTags,RunTimeTicks,MediaSources,\
                      ProductionYear,CommunityRating,ParentIndexNumber,IndexNumber,SeriesName,\
-                     OriginalTitle"
+                     OriginalTitle,UserData"
                         .to_string(),
                 ),
                 ("SortBy", "SortName".to_string()),
@@ -258,6 +258,18 @@ impl JellyfinClient {
                 container: String::new(),
                 size_bytes: 0,
                 streams: Vec::new(),
+                played: item.user_data.as_ref().and_then(|u| u.played),
+                playback_position_ms: item
+                    .user_data
+                    .as_ref()
+                    .and_then(|u| u.playback_position_ticks)
+                    .map(|t| t / 10_000),
+                last_played_at_ms: item
+                    .user_data
+                    .as_ref()
+                    .and_then(|u| u.last_played_date.as_deref())
+                    .and_then(parse_iso8601_utc_ms),
+                is_favorite: item.user_data.as_ref().and_then(|u| u.is_favorite),
             };
 
             match kind {
@@ -485,6 +497,16 @@ struct JellyfinItem {
     image_tags: Option<BTreeMap<String, String>>,
     backdrop_image_tags: Vec<String>,
     media_sources: Vec<JellyfinMediaSource>,
+    user_data: Option<JellyfinUserData>,
+}
+
+#[derive(Debug, Default, Clone, Deserialize)]
+#[serde(rename_all = "PascalCase", default)]
+struct JellyfinUserData {
+    played: Option<bool>,
+    playback_position_ticks: Option<u64>,
+    is_favorite: Option<bool>,
+    last_played_date: Option<String>,
 }
 
 #[derive(Debug, Default, Clone, Deserialize)]
@@ -844,6 +866,26 @@ pub async fn jellyfin_negotiate_playback_stream(
     item_id: &str,
     max_bitrate_bps: Option<u64>,
 ) -> Result<NegotiatedPlaybackStream> {
+    jellyfin_negotiate_playback_stream_with_options(
+        kind,
+        base_url,
+        token,
+        item_id,
+        max_bitrate_bps,
+        true,
+    )
+    .await
+}
+
+/// 调用 Jellyfin / Emby `POST /Items/{id}/PlaybackInfo`，支持显式控制是否允许 DirectPlay。
+pub async fn jellyfin_negotiate_playback_stream_with_options(
+    kind: SourceKind,
+    base_url: &str,
+    token: &str,
+    item_id: &str,
+    max_bitrate_bps: Option<u64>,
+    allow_direct_play: bool,
+) -> Result<NegotiatedPlaybackStream> {
     #[derive(Deserialize)]
     #[serde(rename_all = "PascalCase")]
     struct PlaybackInfoResponse {
@@ -919,7 +961,7 @@ pub async fn jellyfin_negotiate_playback_stream(
             (Some(cap), Some(br)) => br <= cap,
             _ => true,
         };
-        if src.supports_direct_play && within_bitrate {
+        if allow_direct_play && src.supports_direct_play && within_bitrate {
             let mut stream_url = client.stream_url(item_id)?;
             if let Some(ref msid) = src.id {
                 stream_url.push_str("&mediaSourceId=");
@@ -1264,6 +1306,23 @@ impl PlexClient {
             container: String::new(),
             size_bytes: 0,
             streams: Vec::new(),
+            played: {
+                let view_count = element.attr_parse::<u32>("viewCount");
+                let view_offset = element.attr_parse::<u64>("viewOffset");
+                if view_count.is_some_and(|c| c > 0) {
+                    Some(true)
+                } else if view_offset.is_some_and(|v| v > 0) {
+                    Some(false)
+                } else {
+                    None
+                }
+            },
+            playback_position_ms: element.attr_parse::<u64>("viewOffset"),
+            last_played_at_ms: element
+                .attr_parse::<i64>("lastViewedAt")
+                .filter(|&s| s > 0)
+                .map(|s| s.saturating_mul(1000)),
+            is_favorite: None,
         };
 
         if let Some(media) = element.child("Media") {
@@ -1786,14 +1845,72 @@ pub async fn plex_discover_resources_at(
     Ok(out)
 }
 
-/// 从源配置中提取基础地址与凭据（由调用方解析钥匙串）。
+/// 从源配置中提取基础地址列表，按 Home/Away 网络环境重排（在外优先公网/Tailscale，在家保持内网优先）。
+pub fn server_base_urls_for_network(config: &SourceConfig, is_away: bool) -> Result<Vec<String>> {
+    let ordered = crate::network::order_addresses_for_network(&config.addresses, is_away);
+    let mut urls = Vec::with_capacity(ordered.len());
+    for addr in ordered {
+        if addr.trim().is_empty() {
+            continue;
+        }
+        urls.push(normalize_base_url(&addr)?);
+    }
+    if urls.is_empty() {
+        return Err(FiraError::invalid("media server address is empty"));
+    }
+    Ok(urls)
+}
+
+/// 按 Home/Away 网络环境从源配置中提取首选基础地址。
+pub fn server_base_url_for_network(config: &SourceConfig, is_away: bool) -> Result<String> {
+    let mut urls = server_base_urls_for_network(config, is_away)?;
+    Ok(urls.remove(0))
+}
+
+/// 从源配置中提取基础地址（默认在家模式；推荐在 `FiraCore` 内部调用 [`server_base_url_for_network`]）。
 pub fn server_base_url(config: &SourceConfig) -> Result<String> {
-    let addr = config
-        .addresses
-        .iter()
-        .find(|a| !a.trim().is_empty())
-        .ok_or_else(|| FiraError::invalid("media server address is empty"))?;
-    normalize_base_url(addr)
+    server_base_url_for_network(config, false)
+}
+
+/// 解析 ISO-8601 UTC 时间戳（如 `"2026-01-02T03:04:05.1234567Z"`）为 Unix 毫秒。
+pub(crate) fn parse_iso8601_utc_ms(raw: &str) -> Option<i64> {
+    let s = raw.trim();
+    if s.len() < 19 {
+        return None;
+    }
+    let bytes = s.as_bytes();
+    if bytes.get(4) != Some(&b'-')
+        || bytes.get(7) != Some(&b'-')
+        || !matches!(bytes.get(10), Some(b'T' | b't' | b' '))
+        || bytes.get(13) != Some(&b':')
+        || bytes.get(16) != Some(&b':')
+    {
+        return None;
+    }
+    let year: i64 = s.get(0..4)?.parse().ok()?;
+    let month: i64 = s.get(5..7)?.parse().ok()?;
+    let day: i64 = s.get(8..10)?.parse().ok()?;
+    let hour: i64 = s.get(11..13)?.parse().ok()?;
+    let minute: i64 = s.get(14..16)?.parse().ok()?;
+    let second: i64 = s.get(17..19)?.parse().ok()?;
+    if !(1..=12).contains(&month)
+        || !(1..=31).contains(&day)
+        || hour > 23
+        || minute > 59
+        || second > 60
+    {
+        return None;
+    }
+    // Howard Hinnant's days_from_civil algorithm (UTC)
+    let y = year - i64::from(month <= 2);
+    let era = if y >= 0 { y } else { y - 399 } / 400;
+    let yoe = y - era * 400;
+    let m = month + if month > 2 { -3 } else { 9 };
+    let doy = (153 * m + 2) / 5 + day - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    let days = era * 146_097 + doe - 719_468;
+    let secs = days * 86_400 + hour * 3_600 + minute * 60 + second;
+    Some(secs.saturating_mul(1000))
 }
 
 // ---------------------------------------------------------------------------
@@ -2243,5 +2360,162 @@ mod tests {
         assert_eq!(scrobble_hits.load(Ordering::SeqCst), 1);
 
         server.abort();
+    }
+
+    #[test]
+    fn server_base_url_for_network_reorders_lan_and_remote() {
+        let cfg = SourceConfig {
+            id: Some(fira_types::SourceId(1)),
+            kind: SourceKind::Jellyfin,
+            name: "JF".into(),
+            addresses: vec![
+                "http://192.168.1.50:8096".to_string(),
+                "https://jf.example.com".to_string(),
+            ],
+            root_path: String::new(),
+            credential_ref: None,
+            options: BTreeMap::new(),
+            enabled: true,
+        };
+        assert_eq!(
+            server_base_url_for_network(&cfg, false).unwrap(),
+            "http://192.168.1.50:8096"
+        );
+        assert_eq!(
+            server_base_url_for_network(&cfg, true).unwrap(),
+            "https://jf.example.com"
+        );
+        assert_eq!(
+            server_base_urls_for_network(&cfg, true).unwrap(),
+            vec![
+                "https://jf.example.com".to_string(),
+                "http://192.168.1.50:8096".to_string(),
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn jellyfin_and_plex_two_way_pull_sync_reconciles_user_data_respecting_newer_local() {
+        use axum::routing::get;
+        use axum::{Json, Router};
+
+        let dir = std::env::temp_dir().join(format!(
+            "fira_ms_2way_sync_{}_{}",
+            std::process::id(),
+            fira_types::now_ms()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let app = Router::new()
+            .route(
+                "/Items",
+                get(|| async {
+                    Json(serde_json::json!({
+                        "TotalRecordCount": 1,
+                        "Items": [{
+                            "Id": "jf-m1",
+                            "Name": "Blade Runner 2049",
+                            "Type": "Movie",
+                            "ProductionYear": 2017,
+                            "RunTimeTicks": 98_400_000_000u64,
+                            "ProviderIds": { "Tmdb": "335984" },
+                            "MediaSources": [{ "Container": "mkv", "Size": 1000, "MediaStreams": [] }],
+                            "UserData": {
+                                "Played": false,
+                                "PlaybackPositionTicks": 12_000_000_000u64,
+                                "IsFavorite": true,
+                                "LastPlayedDate": "2026-06-01T12:00:00.0000000Z"
+                            }
+                        }]
+                    }))
+                }),
+            )
+            .route(
+                "/library/sections",
+                get(|| async {
+                    r#"<MediaContainer><Directory key="1" type="movie" title="Movies"/></MediaContainer>"#
+                }),
+            )
+            .route(
+                "/library/sections/1/all",
+                get(|| async {
+                    r#"<MediaContainer totalSize="1">
+                        <Video ratingKey="px-1" title="Arrival" year="2016" duration="6960000" viewCount="1" viewOffset="0" lastViewedAt="1780000000">
+                            <Media container="mkv"><Part size="2000"/></Media>
+                        </Video>
+                    </MediaContainer>"#
+                }),
+            );
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let base = format!("http://{addr}");
+        let server = tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+
+        let cache = ArtworkCache::new(dir.join("artwork")).unwrap();
+        let lib = fira_library::Library::open(&dir.join("lib.sqlite")).unwrap();
+
+        let jf_sid = lib
+            .add_source(SourceConfig {
+                id: None,
+                kind: SourceKind::Jellyfin,
+                name: "JF".into(),
+                addresses: vec![base.clone()],
+                root_path: String::new(),
+                credential_ref: None,
+                options: BTreeMap::new(),
+                enabled: true,
+            })
+            .await
+            .unwrap();
+        let jf_entries = jellyfin_scan(SourceKind::Jellyfin, &base, "tok", &cache)
+            .await
+            .unwrap();
+        assert_eq!(jf_entries[0].playback_position_ms, Some(1_200_000));
+        assert_eq!(jf_entries[0].is_favorite, Some(true));
+        lib.ingest_server_entries(jf_sid, jf_entries.clone())
+            .await
+            .unwrap();
+
+        let movies = lib.list_media(Some(MediaKind::Movie), 10, 0).await.unwrap();
+        assert_eq!(movies[0].position_ms, 1_200_000);
+        assert!(movies[0].is_favorite);
+        assert!(!movies[0].is_watched);
+
+        // Local user marks movie watched (newer HLC/timestamp) -> subsequent scan of older remote state must NOT revert it
+        lib.set_item_watched(movies[0].id, true).await.unwrap();
+        lib.ingest_server_entries(jf_sid, jf_entries).await.unwrap();
+        let after_rescan = lib.get_media_detail(movies[0].id).await.unwrap();
+        assert!(after_rescan.summary.is_watched);
+
+        // Plex scan reconciles viewCount=1 as watched
+        let px_sid = lib
+            .add_source(SourceConfig {
+                id: None,
+                kind: SourceKind::Plex,
+                name: "Plex".into(),
+                addresses: vec![base.clone()],
+                root_path: String::new(),
+                credential_ref: None,
+                options: BTreeMap::new(),
+                enabled: true,
+            })
+            .await
+            .unwrap();
+        let px_entries = plex_scan(&base, "px-tok", &cache).await.unwrap();
+        assert_eq!(px_entries[0].played, Some(true));
+        lib.ingest_server_entries(px_sid, px_entries).await.unwrap();
+        let all_movies = lib.list_media(Some(MediaKind::Movie), 10, 0).await.unwrap();
+        let arrival = all_movies
+            .iter()
+            .find(|m| m.title == "Arrival")
+            .expect("arrival ingested");
+        assert!(arrival.is_watched);
+
+        server.abort();
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

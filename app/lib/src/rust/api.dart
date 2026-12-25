@@ -8,7 +8,7 @@ import 'frb_generated.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
 // These functions are ignored because they are not marked as `pub`: `build_temp_source_config`, `cast_kind_str`, `from_cast_device_dto`, `from_library_filter_dto`, `from_media_ref_dto`, `from_online_subtitle_dto`, `parse_bilingual_mode`, `parse_cast_kind`, `parse_control`, `parse_distribution_channel`, `parse_player_state`, `parse_subtitle_format`, `player_state_str`, `to_bluray_chapter_dto`, `to_bluray_disc_menu_dto`, `to_bluray_playback_plan_dto`, `to_bluray_playlist_dto`, `to_cast_device_dto`, `to_cast_state_dto`, `to_connect_device_dto`, `to_connect_event_dto`, `to_connect_settings_dto`, `to_epg_program_dto`, `to_intro_segment_dto`, `to_iptv_channel_dto`, `to_iptv_playlist_dto`, `to_kazumi_rule_dto`, `to_local_command_dto`, `to_media_dto`, `to_media_ref_dto`, `to_media_version_dto`, `to_offline_dto`, `to_online_subtitle_dto`, `to_playback_target_dto`, `to_plugin_dto`, `to_remote_state_dto`, `to_scrobbler_config_dto`, `to_source_listing_dto`, `to_sync_config_dto`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 /// 初始化核心（幂等）：打开 SQLite、初始化持久化轮转文件日志器、启动本机 `127.0.0.1` 回环 Range 代理。
 Future<int> initCore({required String dataDir}) =>
@@ -94,6 +94,14 @@ Future<OfflineStorageDto> offlineSetQuotaMb({required BigInt quotaMb}) =>
 /// 将指定影片加入离线缓存下载队列。
 Future<OfflineDownloadDto> offlineEnqueue({required PlatformInt64 itemId}) =>
     RustLib.instance.api.crateApiOfflineEnqueue(itemId: itemId);
+
+/// 暂停指定离线下载任务（保留 `.part` 断点文件并标记为 `"paused"`）。
+Future<OfflineDownloadDto> offlinePause({required PlatformInt64 itemId}) =>
+    RustLib.instance.api.crateApiOfflinePause(itemId: itemId);
+
+/// 恢复已暂停的离线下载任务（校验 Wi-Fi-only 后从 `.part` 断点续传）。
+Future<OfflineDownloadDto> offlineResume({required PlatformInt64 itemId}) =>
+    RustLib.instance.api.crateApiOfflineResume(itemId: itemId);
 
 /// 取消指定离线下载任务。
 Future<void> offlineCancel({required PlatformInt64 itemId}) =>
@@ -188,7 +196,7 @@ Future<HealthSummaryDto> healthSummary() =>
 Future<List<DuplicateVideoGroupDto>> healthDuplicates() =>
     RustLib.instance.api.crateApiHealthDuplicates();
 
-/// 按类型列出库健康问题（missing_poster / unmatched_metadata / missing_file）。
+/// 按类型列出库健康问题（missing_poster / unmatched_metadata / missing_file / optical_disc）。
 Future<List<HealthIssueItemDto>> healthIssues({
   required String kind,
   required int limit,
@@ -240,6 +248,28 @@ Future<List<DiscoveredServiceDto>> discoverLan({required BigInt timeoutMs}) =>
 /// 列出全部媒体源。
 Future<List<SourceDto>> listSources() =>
     RustLib.instance.api.crateApiListSources();
+
+/// 设置指定媒体源的扫描模式（`all` / `selected` / `on_demand`）。
+Future<void> setSourceScanMode({
+  required PlatformInt64 sourceId,
+  required String scanMode,
+}) => RustLib.instance.api.crateApiSetSourceScanMode(
+  sourceId: sourceId,
+  scanMode: scanMode,
+);
+
+/// 读取指定媒体源的扫描模式（`all` / `selected` / `on_demand`）。
+Future<String> getSourceScanMode({required PlatformInt64 sourceId}) =>
+    RustLib.instance.api.crateApiGetSourceScanMode(sourceId: sourceId);
+
+/// 对指定媒体源执行内置顺序读取测速（默认 8 MiB，上限 32 MiB）。
+Future<SourceSpeedTestDto> benchmarkSourceSpeed({
+  required PlatformInt64 sourceId,
+  BigInt? sampleBytes,
+}) => RustLib.instance.api.crateApiBenchmarkSourceSpeed(
+  sourceId: sourceId,
+  sampleBytes: sampleBytes,
+);
 
 /// 向 plex.tv 申请新的 PIN 授权码（Lekis 风格网页 / 扫码登录）。
 Future<PlexPinDto> plexCreatePin() =>
@@ -425,6 +455,35 @@ Future<int> markSeriesOrSeasonWatched({
   seriesId: seriesId,
   seasonNo: seasonNo,
   watched: watched,
+);
+
+/// 显式切换单个条目（电影、单集或整剧）的已看/未看状态（可靠取消已看并清零断点）。
+Future<void> setItemWatched({
+  required PlatformInt64 itemId,
+  required bool watched,
+}) => RustLib.instance.api.crateApiSetItemWatched(
+  itemId: itemId,
+  watched: watched,
+);
+
+/// 显式切换剧集指定季全部单集的已看/未看状态，返回更新分集数。
+Future<int> setSeasonWatched({
+  required PlatformInt64 seriesId,
+  required int seasonNumber,
+  required bool watched,
+}) => RustLib.instance.api.crateApiSetSeasonWatched(
+  seriesId: seriesId,
+  seasonNumber: seasonNumber,
+  watched: watched,
+);
+
+/// 手动覆盖单部影视条目的元数据（标题/原名/年份/简介/评分/外部 ID 与 overlay_json）并写入跨设备同步队列。
+Future<void> applyManualMetadataOverride({
+  required PlatformInt64 itemId,
+  required ManualMetadataOverrideDto overrideData,
+}) => RustLib.instance.api.crateApiApplyManualMetadataOverride(
+  itemId: itemId,
+  overrideData: overrideData,
 );
 
 /// 查询指定影片在 `position_ms` 处的进度条缩略图预览帧（支持 `.bif` 与 WebVTT 雪碧图）。
@@ -1104,6 +1163,10 @@ Future<TraktDeviceCodeDto> traktRequestDeviceCode() =>
 /// 轮询 Trakt.tv Device Code 授权状态（授权成功后自动加密保存令牌到钥匙串）。
 Future<TraktDevicePollDto> traktPollDeviceToken({required String deviceCode}) =>
     RustLib.instance.api.crateApiTraktPollDeviceToken(deviceCode: deviceCode);
+
+/// 从 Trakt.tv 拉取观影历史并按 TMDB / IMDb ID 双向归并到本地 SQLite（自动处理过期/401 令牌轮换）。
+Future<TraktSyncReportDto> traktSyncWatchedHistory({int? limit}) =>
+    RustLib.instance.api.crateApiTraktSyncWatchedHistory(limit: limit);
 
 /// 将条目播放进度同步上报至全部已启用的 Scrobbler 平台（`action`: `"start"` / `"pause"` / `"stop"`）。
 Future<List<ScrobbleReportDto>> scrobbleItemPlayback({
@@ -3228,6 +3291,70 @@ class LocalMediaFolderDto {
           videoCount == other.videoCount;
 }
 
+/// 手动元数据覆盖与外部 ID 绑定 DTO（用于编辑片名/年份/简介/评分与 TMDB/Bangumi/IMDb 绑定）。
+class ManualMetadataOverrideDto {
+  final String? title;
+  final String? originalTitle;
+  final int? year;
+  final String? overview;
+  final double? rating;
+  final PlatformInt64? tmdbId;
+  final bool clearTmdbId;
+  final PlatformInt64? bangumiId;
+  final bool clearBangumiId;
+  final String? imdbId;
+  final bool clearImdbId;
+  final String? overlayJson;
+
+  const ManualMetadataOverrideDto({
+    this.title,
+    this.originalTitle,
+    this.year,
+    this.overview,
+    this.rating,
+    this.tmdbId,
+    required this.clearTmdbId,
+    this.bangumiId,
+    required this.clearBangumiId,
+    this.imdbId,
+    required this.clearImdbId,
+    this.overlayJson,
+  });
+
+  @override
+  int get hashCode =>
+      title.hashCode ^
+      originalTitle.hashCode ^
+      year.hashCode ^
+      overview.hashCode ^
+      rating.hashCode ^
+      tmdbId.hashCode ^
+      clearTmdbId.hashCode ^
+      bangumiId.hashCode ^
+      clearBangumiId.hashCode ^
+      imdbId.hashCode ^
+      clearImdbId.hashCode ^
+      overlayJson.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ManualMetadataOverrideDto &&
+          runtimeType == other.runtimeType &&
+          title == other.title &&
+          originalTitle == other.originalTitle &&
+          year == other.year &&
+          overview == other.overview &&
+          rating == other.rating &&
+          tmdbId == other.tmdbId &&
+          clearTmdbId == other.clearTmdbId &&
+          bangumiId == other.bangumiId &&
+          clearBangumiId == other.clearBangumiId &&
+          imdbId == other.imdbId &&
+          clearImdbId == other.clearImdbId &&
+          overlayJson == other.overlayJson;
+}
+
 /// 条目详情 DTO。
 class MediaDetailDto {
   final MediaItemDto summary;
@@ -4385,6 +4512,7 @@ class SourceDto {
   final String? username;
   final String? credentialRef;
   final bool enabled;
+  final String scanMode;
   final PlatformInt64? lastScannedAt;
   final String? lastScanError;
 
@@ -4397,6 +4525,7 @@ class SourceDto {
     this.username,
     this.credentialRef,
     required this.enabled,
+    required this.scanMode,
     this.lastScannedAt,
     this.lastScanError,
   });
@@ -4411,6 +4540,7 @@ class SourceDto {
       username.hashCode ^
       credentialRef.hashCode ^
       enabled.hashCode ^
+      scanMode.hashCode ^
       lastScannedAt.hashCode ^
       lastScanError.hashCode;
 
@@ -4427,6 +4557,7 @@ class SourceDto {
           username == other.username &&
           credentialRef == other.credentialRef &&
           enabled == other.enabled &&
+          scanMode == other.scanMode &&
           lastScannedAt == other.lastScannedAt &&
           lastScanError == other.lastScanError;
 }
@@ -4480,6 +4611,50 @@ class SourceShareDto {
           runtimeType == other.runtimeType &&
           name == other.name &&
           comment == other.comment;
+}
+
+/// 媒体源测速报告 DTO。
+class SourceSpeedTestDto {
+  final PlatformInt64 sourceId;
+  final String testedPath;
+  final BigInt bytesRead;
+  final BigInt latencyMs;
+  final BigInt elapsedMs;
+  final double mbps;
+  final double mbPerSec;
+
+  const SourceSpeedTestDto({
+    required this.sourceId,
+    required this.testedPath,
+    required this.bytesRead,
+    required this.latencyMs,
+    required this.elapsedMs,
+    required this.mbps,
+    required this.mbPerSec,
+  });
+
+  @override
+  int get hashCode =>
+      sourceId.hashCode ^
+      testedPath.hashCode ^
+      bytesRead.hashCode ^
+      latencyMs.hashCode ^
+      elapsedMs.hashCode ^
+      mbps.hashCode ^
+      mbPerSec.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is SourceSpeedTestDto &&
+          runtimeType == other.runtimeType &&
+          sourceId == other.sourceId &&
+          testedPath == other.testedPath &&
+          bytesRead == other.bytesRead &&
+          latencyMs == other.latencyMs &&
+          elapsedMs == other.elapsedMs &&
+          mbps == other.mbps &&
+          mbPerSec == other.mbPerSec;
 }
 
 /// 跨设备同步配置 DTO（HTTP 令牌只返回保存状态，不回传明文）。
@@ -4640,6 +4815,31 @@ class TraktDevicePollDto {
           runtimeType == other.runtimeType &&
           status == other.status &&
           authorized == other.authorized;
+}
+
+/// Trakt 双向观影历史同步报告 DTO。
+class TraktSyncReportDto {
+  final int pulled;
+  final int matched;
+  final int updated;
+
+  const TraktSyncReportDto({
+    required this.pulled,
+    required this.matched,
+    required this.updated,
+  });
+
+  @override
+  int get hashCode => pulled.hashCode ^ matched.hashCode ^ updated.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is TraktSyncReportDto &&
+          runtimeType == other.runtimeType &&
+          pulled == other.pulled &&
+          matched == other.matched &&
+          updated == other.updated;
 }
 
 /// 进度条悬停预览单帧 DTO（`.bif` 单帧 JPEG 字节或 WebVTT 雪碧图裁剪坐标）。

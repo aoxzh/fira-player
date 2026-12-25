@@ -24,8 +24,46 @@ pub struct SourceDto {
     pub username: Option<String>,
     pub credential_ref: Option<String>,
     pub enabled: bool,
+    pub scan_mode: String,
     pub last_scanned_at: Option<i64>,
     pub last_scan_error: Option<String>,
+}
+
+/// 媒体源测速报告 DTO。
+#[derive(Debug, Clone)]
+pub struct SourceSpeedTestDto {
+    pub source_id: i64,
+    pub tested_path: String,
+    pub bytes_read: u64,
+    pub latency_ms: u64,
+    pub elapsed_ms: u64,
+    pub mbps: f64,
+    pub mb_per_sec: f64,
+}
+
+/// Trakt 双向观影历史同步报告 DTO。
+#[derive(Debug, Clone)]
+pub struct TraktSyncReportDto {
+    pub pulled: u32,
+    pub matched: u32,
+    pub updated: u32,
+}
+
+/// 手动元数据覆盖与外部 ID 绑定 DTO（用于编辑片名/年份/简介/评分与 TMDB/Bangumi/IMDb 绑定）。
+#[derive(Debug, Clone)]
+pub struct ManualMetadataOverrideDto {
+    pub title: Option<String>,
+    pub original_title: Option<String>,
+    pub year: Option<i32>,
+    pub overview: Option<String>,
+    pub rating: Option<f32>,
+    pub tmdb_id: Option<i64>,
+    pub clear_tmdb_id: bool,
+    pub bangumi_id: Option<i64>,
+    pub clear_bangumi_id: bool,
+    pub imdb_id: Option<String>,
+    pub clear_imdb_id: bool,
+    pub overlay_json: Option<String>,
 }
 
 /// 服务器共享 / 导出 DTO（SMB 共享或 NFS 导出）。
@@ -793,6 +831,28 @@ pub fn offline_enqueue(item_id: i64) -> std::result::Result<OfflineDownloadDto, 
     Ok(to_offline_dto(rec))
 }
 
+/// 暂停指定离线下载任务（保留 `.part` 断点文件并标记为 `"paused"`）。
+#[frb]
+pub fn offline_pause(item_id: i64) -> std::result::Result<OfflineDownloadDto, String> {
+    let st = state().map_err(|e| e.to_string())?;
+    let rec = st
+        .runtime
+        .block_on(st.core.offline_pause(MediaItemId(item_id)))
+        .map_err(|e| e.to_string())?;
+    Ok(to_offline_dto(rec))
+}
+
+/// 恢复已暂停的离线下载任务（校验 Wi-Fi-only 后从 `.part` 断点续传）。
+#[frb]
+pub fn offline_resume(item_id: i64) -> std::result::Result<OfflineDownloadDto, String> {
+    let st = state().map_err(|e| e.to_string())?;
+    let rec = st
+        .runtime
+        .block_on(st.core.offline_resume(MediaItemId(item_id)))
+        .map_err(|e| e.to_string())?;
+    Ok(to_offline_dto(rec))
+}
+
 /// 取消指定离线下载任务。
 #[frb]
 pub fn offline_cancel(item_id: i64) -> std::result::Result<(), String> {
@@ -1201,19 +1261,71 @@ pub fn list_sources() -> std::result::Result<Vec<SourceDto>, String> {
         .map_err(|e| e.to_string())?;
     Ok(list
         .into_iter()
-        .map(|r| SourceDto {
-            id: r.config.id.map(|i| i.0).unwrap_or(0),
-            kind: r.config.kind.as_str().to_string(),
-            name: r.config.name,
-            addresses: r.config.addresses,
-            root_path: r.config.root_path,
-            username: r.config.options.get("username").cloned(),
-            credential_ref: r.config.credential_ref,
-            enabled: r.config.enabled,
-            last_scanned_at: r.last_scanned_at,
-            last_scan_error: r.last_scan_error,
+        .map(|r| {
+            let scan_mode = r.config.scan_mode().as_str().to_string();
+            SourceDto {
+                id: r.config.id.map(|i| i.0).unwrap_or(0),
+                kind: r.config.kind.as_str().to_string(),
+                name: r.config.name,
+                addresses: r.config.addresses,
+                root_path: r.config.root_path,
+                username: r.config.options.get("username").cloned(),
+                credential_ref: r.config.credential_ref,
+                enabled: r.config.enabled,
+                scan_mode,
+                last_scanned_at: r.last_scanned_at,
+                last_scan_error: r.last_scan_error,
+            }
         })
         .collect())
+}
+
+/// 设置指定媒体源的扫描模式（`all` / `selected` / `on_demand`）。
+#[frb]
+pub fn set_source_scan_mode(source_id: i64, scan_mode: String) -> std::result::Result<(), String> {
+    let st = state().map_err(|e| e.to_string())?;
+    let parsed = SourceScanMode::parse(&scan_mode).ok_or_else(|| {
+        format!("unsupported scan_mode '{scan_mode}' (expected all|selected|on_demand)")
+    })?;
+    st.runtime
+        .block_on(st.core.set_source_scan_mode(SourceId(source_id), parsed))
+        .map_err(|e| e.to_string())
+}
+
+/// 读取指定媒体源的扫描模式（`all` / `selected` / `on_demand`）。
+#[frb]
+pub fn get_source_scan_mode(source_id: i64) -> std::result::Result<String, String> {
+    let st = state().map_err(|e| e.to_string())?;
+    let mode = st
+        .runtime
+        .block_on(st.core.get_source_scan_mode(SourceId(source_id)))
+        .map_err(|e| e.to_string())?;
+    Ok(mode.as_str().to_string())
+}
+
+/// 对指定媒体源执行内置顺序读取测速（默认 8 MiB，上限 32 MiB）。
+#[frb]
+pub fn benchmark_source_speed(
+    source_id: i64,
+    sample_bytes: Option<u64>,
+) -> std::result::Result<SourceSpeedTestDto, String> {
+    let st = state().map_err(|e| e.to_string())?;
+    let report = st
+        .runtime
+        .block_on(
+            st.core
+                .benchmark_source_speed(SourceId(source_id), sample_bytes),
+        )
+        .map_err(|e| e.to_string())?;
+    Ok(SourceSpeedTestDto {
+        source_id: report.source_id.0,
+        tested_path: report.tested_path,
+        bytes_read: report.bytes_read,
+        latency_ms: report.latency_ms,
+        elapsed_ms: report.elapsed_ms,
+        mbps: report.mbps,
+        mb_per_sec: report.mb_per_sec,
+    })
 }
 
 /// 向 plex.tv 申请新的 PIN 授权码（Lekis 风格网页 / 扫码登录）。
@@ -1603,6 +1715,76 @@ pub fn mark_series_or_season_watched(
         .block_on(
             st.core
                 .mark_series_or_season_watched(MediaItemId(series_id), season_no, watched),
+        )
+        .map_err(|e| e.to_string())
+}
+
+/// 显式切换单个条目（电影、单集或整剧）的已看/未看状态（可靠取消已看并清零断点）。
+#[frb]
+pub fn set_item_watched(item_id: i64, watched: bool) -> std::result::Result<(), String> {
+    let st = state().map_err(|e| e.to_string())?;
+    st.runtime
+        .block_on(st.core.set_item_watched(MediaItemId(item_id), watched))
+        .map_err(|e| e.to_string())
+}
+
+/// 显式切换剧集指定季全部单集的已看/未看状态，返回更新分集数。
+#[frb]
+pub fn set_season_watched(
+    series_id: i64,
+    season_number: i32,
+    watched: bool,
+) -> std::result::Result<u32, String> {
+    let st = state().map_err(|e| e.to_string())?;
+    st.runtime
+        .block_on(
+            st.core
+                .set_season_watched(MediaItemId(series_id), season_number, watched),
+        )
+        .map_err(|e| e.to_string())
+}
+
+/// 手动覆盖单部影视条目的元数据（标题/原名/年份/简介/评分/外部 ID 与 overlay_json）并写入跨设备同步队列。
+#[frb]
+pub fn apply_manual_metadata_override(
+    item_id: i64,
+    override_data: ManualMetadataOverrideDto,
+) -> std::result::Result<(), String> {
+    let st = state().map_err(|e| e.to_string())?;
+    let overlay_json = match override_data.overlay_json {
+        Some(raw) if !raw.trim().is_empty() => Some(
+            serde_json::from_str::<serde_json::Value>(&raw)
+                .map_err(|e| format!("invalid overlay_json: {e}"))?,
+        ),
+        _ => None,
+    };
+    let payload = fira_core::ManualMetadataOverride {
+        title: override_data.title,
+        original_title: override_data.original_title,
+        year: override_data.year,
+        overview: override_data.overview,
+        rating: override_data.rating,
+        tmdb_id: if override_data.clear_tmdb_id {
+            Some(None)
+        } else {
+            override_data.tmdb_id.map(Some)
+        },
+        bangumi_id: if override_data.clear_bangumi_id {
+            Some(None)
+        } else {
+            override_data.bangumi_id.map(Some)
+        },
+        imdb_id: if override_data.clear_imdb_id {
+            Some(None)
+        } else {
+            override_data.imdb_id.map(Some)
+        },
+        overlay_json,
+    };
+    st.runtime
+        .block_on(
+            st.core
+                .set_manual_metadata_override(MediaItemId(item_id), payload),
         )
         .map_err(|e| e.to_string())
 }
@@ -4422,6 +4604,23 @@ pub fn trakt_poll_device_token(
     Ok(TraktDevicePollDto {
         status: status.to_string(),
         authorized,
+    })
+}
+
+/// 从 Trakt.tv 拉取观影历史并按 TMDB / IMDb ID 双向归并到本地 SQLite（自动处理过期/401 令牌轮换）。
+#[frb]
+pub fn trakt_sync_watched_history(
+    limit: Option<u32>,
+) -> std::result::Result<TraktSyncReportDto, String> {
+    let st = state().map_err(|e| e.to_string())?;
+    let report = st
+        .runtime
+        .block_on(st.core.trakt_sync_watched_history(limit.unwrap_or(100)))
+        .map_err(|e| e.to_string())?;
+    Ok(TraktSyncReportDto {
+        pulled: report.pulled,
+        matched: report.matched,
+        updated: report.updated,
     })
 }
 

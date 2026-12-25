@@ -27,8 +27,16 @@ use tokio::sync::watch;
 
 /// 离线缓存空间配额设置键（单位 MiB，`"0"` 表示不限）。
 pub const SETTING_OFFLINE_QUOTA_MB: &str = "offline.quota_mb";
+/// 仅在 Wi-Fi 下允许离线下载设置键（`"true"` / `"false"`，默认 `"true"`）。
+pub const SETTING_OFFLINE_WIFI_ONLY: &str = "offline.wifi_only";
+/// 当前网络是否处于计费/蜂窝连接设置键（`"true"` / `"false"`）。
+pub const SETTING_NETWORK_METERED: &str = "network.metered";
 /// 默认配额：20 GiB。
 pub const DEFAULT_OFFLINE_QUOTA_MB: u64 = 20 * 1024;
+
+/// 离线下载因计费网络触发仅 Wi-Fi 拦截时的结构化错误前缀。
+pub const OFFLINE_WIFI_ONLY_BLOCKED_ERR: &str =
+    "wifi_only_metered: offline downloads paused on metered connection while Wi-Fi-only is enabled";
 
 /// VFS 离线下载与断点续传单块读取大小（512 KiB）。
 const OFFLINE_VFS_CHUNK_BYTES: u64 = 512 * 1024;
@@ -49,32 +57,47 @@ pub struct OfflineStorageSummary {
     pub active_count: u64,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum DownloadStopSignal {
+    Running,
+    Pause,
+    Cancel,
+}
+
 #[derive(Default)]
 pub(crate) struct OfflineHub {
-    cancels: Mutex<HashMap<MediaItemId, watch::Sender<bool>>>,
+    signals: Mutex<HashMap<MediaItemId, watch::Sender<DownloadStopSignal>>>,
 }
 
 impl OfflineHub {
-    fn register(&self, id: MediaItemId) -> watch::Receiver<bool> {
-        let (tx, rx) = watch::channel(false);
-        if let Ok(mut guard) = self.cancels.lock() {
+    fn register(&self, id: MediaItemId) -> watch::Receiver<DownloadStopSignal> {
+        let (tx, rx) = watch::channel(DownloadStopSignal::Running);
+        if let Ok(mut guard) = self.signals.lock() {
             if let Some(prev) = guard.insert(id, tx) {
-                let _ = prev.send(true);
+                let _ = prev.send(DownloadStopSignal::Pause);
             }
         }
         rx
     }
 
-    fn cancel(&self, id: MediaItemId) {
-        if let Ok(mut guard) = self.cancels.lock() {
+    fn pause(&self, id: MediaItemId) {
+        if let Ok(mut guard) = self.signals.lock() {
             if let Some(tx) = guard.remove(&id) {
-                let _ = tx.send(true);
+                let _ = tx.send(DownloadStopSignal::Pause);
+            }
+        }
+    }
+
+    fn cancel(&self, id: MediaItemId) {
+        if let Ok(mut guard) = self.signals.lock() {
+            if let Some(tx) = guard.remove(&id) {
+                let _ = tx.send(DownloadStopSignal::Cancel);
             }
         }
     }
 
     fn finish(&self, id: MediaItemId) {
-        if let Ok(mut guard) = self.cancels.lock() {
+        if let Ok(mut guard) = self.signals.lock() {
             guard.remove(&id);
         }
     }
@@ -163,7 +186,7 @@ impl FiraCore {
                 OfflineStatus::Queued | OfflineStatus::Downloading => {
                     active_count += 1;
                 }
-                OfflineStatus::Failed | OfflineStatus::Cancelled => {}
+                OfflineStatus::Paused | OfflineStatus::Failed | OfflineStatus::Cancelled => {}
             }
         }
         Ok(OfflineStorageSummary {
@@ -172,6 +195,36 @@ impl FiraCore {
             completed_count,
             active_count,
         })
+    }
+
+    /// 检查当前是否因开启「仅 Wi-Fi 离线下载」且处于计费/蜂窝网络而被拦截。
+    pub async fn is_offline_blocked_by_metered_network(&self) -> bool {
+        let wifi_only = self
+            .library
+            .get_setting(SETTING_OFFLINE_WIFI_ONLY.to_string())
+            .await
+            .ok()
+            .flatten()
+            .map(|v| {
+                let trimmed = v.trim();
+                !(trimmed.eq_ignore_ascii_case("false") || trimmed == "0")
+            })
+            .unwrap_or(true);
+        if !wifi_only {
+            return false;
+        }
+        let env_metered = self.network_env.read().map(|e| e.metered).unwrap_or(false);
+        let setting_metered = self
+            .library
+            .get_setting(SETTING_NETWORK_METERED.to_string())
+            .await
+            .ok()
+            .flatten()
+            .is_some_and(|v| {
+                let trimmed = v.trim();
+                trimmed.eq_ignore_ascii_case("true") || trimmed == "1"
+            });
+        env_metered || setting_metered
     }
 
     /// 读取离线空间配额（MiB，`0` 表示不限制）。
@@ -202,6 +255,28 @@ impl FiraCore {
             {
                 return Ok(existing);
             }
+        }
+
+        if self.is_offline_blocked_by_metered_network().await {
+            if let Some(existing) = self.library.get_offline_download(item_id).await? {
+                let preserved = std::fs::metadata(part_path(Path::new(&existing.local_path)))
+                    .map(|m| m.len())
+                    .unwrap_or(existing.bytes_done);
+                let _ = self
+                    .library
+                    .update_offline_progress(
+                        item_id,
+                        OfflineStatus::Paused,
+                        preserved,
+                        existing.bytes_total.max(preserved),
+                        Some(OFFLINE_WIFI_ONLY_BLOCKED_ERR.to_string()),
+                    )
+                    .await;
+            }
+            return Err(FiraError::new(
+                ErrorCode::Network,
+                OFFLINE_WIFI_ONLY_BLOCKED_ERR,
+            ));
         }
 
         let detail = self.library.get_media_detail(item_id).await?;
@@ -295,9 +370,64 @@ impl FiraCore {
         }
     }
 
-    /// 取消正在进行的离线下载任务。
+    /// 暂停正在进行的离线下载任务（终止后台下载但保留 `.part` 断点文件，并标记为 `"paused"`）。
+    pub async fn offline_pause(&self, item_id: MediaItemId) -> Result<OfflineDownloadRecord> {
+        self.offline.pause(item_id);
+        let existing = self
+            .library
+            .get_offline_download(item_id)
+            .await?
+            .ok_or_else(|| {
+                FiraError::not_found(format!("offline download {} not found", item_id.0))
+            })?;
+        if existing.status == OfflineStatus::Completed {
+            return Ok(existing);
+        }
+        let preserved = std::fs::metadata(part_path(Path::new(&existing.local_path)))
+            .map(|m| m.len())
+            .unwrap_or(existing.bytes_done);
+        let total = existing.bytes_total.max(preserved);
+        self.library
+            .update_offline_progress(item_id, OfflineStatus::Paused, preserved, total, None)
+            .await?;
+        let updated =
+            self.library
+                .get_offline_download(item_id)
+                .await?
+                .unwrap_or(OfflineDownloadRecord {
+                    status: OfflineStatus::Paused,
+                    bytes_done: preserved,
+                    bytes_total: total,
+                    error: None,
+                    updated_at: now_ms(),
+                    ..existing
+                });
+        Ok(updated)
+    }
+
+    /// 恢复已暂停/失败的离线下载任务（先校验仅 Wi-Fi 计费网络限制，再从既有 `.part` 断点续传）。
+    pub async fn offline_resume(&self, item_id: MediaItemId) -> Result<OfflineDownloadRecord> {
+        let existing = self
+            .library
+            .get_offline_download(item_id)
+            .await?
+            .ok_or_else(|| {
+                FiraError::not_found(format!("offline download {} not found", item_id.0))
+            })?;
+        if existing.status == OfflineStatus::Completed && Path::new(&existing.local_path).exists() {
+            return Ok(existing);
+        }
+        self.offline_enqueue(item_id).await
+    }
+
+    /// 取消正在进行或已暂停的离线下载任务并清理 `.part` 临时文件。
     pub async fn offline_cancel(&self, item_id: MediaItemId) -> Result<()> {
         self.offline.cancel(item_id);
+        if let Ok(Some(existing)) = self.library.get_offline_download(item_id).await {
+            if !existing.local_path.is_empty() {
+                let _ = std::fs::remove_file(part_path(Path::new(&existing.local_path)));
+            }
+        }
         self.library
             .update_offline_progress(item_id, OfflineStatus::Cancelled, 0, 0, None)
             .await?;
@@ -408,7 +538,7 @@ async fn run_download_task(
     external_subs: Vec<ExternalSubtitleTarget>,
     final_path: PathBuf,
     expected_size: u64,
-    cancel_rx: watch::Receiver<bool>,
+    signal_rx: watch::Receiver<DownloadStopSignal>,
 ) {
     let part = part_path(&final_path);
     let existing_bytes = std::fs::metadata(&part).map(|m| m.len()).unwrap_or(0);
@@ -432,18 +562,35 @@ async fn run_download_task(
                 &path,
                 &part,
                 expected_size,
-                cancel_rx,
+                signal_rx.clone(),
             )
             .await
         }
         DownloadSource::Http { url } => {
-            download_http_resumable(&core, item_id, &url, &part, expected_size, cancel_rx).await
+            download_http_resumable(
+                &core,
+                item_id,
+                &url,
+                &part,
+                expected_size,
+                signal_rx.clone(),
+            )
+            .await
         }
         DownloadSource::LocalPath { path } => {
-            copy_local_resumable(&core, item_id, &path, &part, expected_size, cancel_rx).await
+            copy_local_resumable(
+                &core,
+                item_id,
+                &path,
+                &part,
+                expected_size,
+                signal_rx.clone(),
+            )
+            .await
         }
     };
 
+    let final_signal = *signal_rx.borrow();
     core.offline.finish(item_id);
     match res {
         Ok((done, total)) => {
@@ -478,6 +625,22 @@ async fn run_download_task(
                 scope: LibraryScope::Catalog,
             });
         }
+        Err(err)
+            if err.code == ErrorCode::Cancelled && final_signal == DownloadStopSignal::Pause =>
+        {
+            // 暂停：保留 `.part` 文件以便下次从断点恢复
+            let preserved_bytes = std::fs::metadata(&part).map(|m| m.len()).unwrap_or(0);
+            let _ = core
+                .library
+                .update_offline_progress(
+                    item_id,
+                    OfflineStatus::Paused,
+                    preserved_bytes,
+                    expected_size.max(preserved_bytes),
+                    None,
+                )
+                .await;
+        }
         Err(err) if err.code == ErrorCode::Cancelled => {
             let _ = std::fs::remove_file(&part);
             let _ = core
@@ -510,7 +673,7 @@ async fn download_vfs_resumable(
     vpath: &VfsPath,
     dest: &Path,
     expected_size: u64,
-    cancel_rx: watch::Receiver<bool>,
+    signal_rx: watch::Receiver<DownloadStopSignal>,
 ) -> Result<(u64, u64)> {
     let remote_size = vfs
         .stat(vpath)
@@ -541,7 +704,8 @@ async fn download_vfs_resumable(
 
     let mut last_report = offset;
     loop {
-        if *cancel_rx.borrow() {
+        if *signal_rx.borrow() != DownloadStopSignal::Running {
+            let _ = writer.flush().await;
             return Err(FiraError::new(ErrorCode::Cancelled, "cancelled"));
         }
         let end = if total > 0 {
@@ -586,7 +750,7 @@ async fn download_http_resumable(
     url: &str,
     dest: &Path,
     expected_size: u64,
-    cancel_rx: watch::Receiver<bool>,
+    signal_rx: watch::Receiver<DownloadStopSignal>,
 ) -> Result<(u64, u64)> {
     let client = reqwest::Client::new();
     let existing_len = std::fs::metadata(dest).map(|m| m.len()).unwrap_or(0);
@@ -651,7 +815,8 @@ async fn download_http_resumable(
     let mut last_report = done;
 
     while let Some(chunk) = stream.next().await {
-        if *cancel_rx.borrow() {
+        if *signal_rx.borrow() != DownloadStopSignal::Running {
+            let _ = file.flush().await;
             return Err(FiraError::new(ErrorCode::Cancelled, "cancelled"));
         }
         let bytes =
@@ -682,7 +847,7 @@ async fn copy_local_resumable(
     src: &Path,
     dest: &Path,
     expected_size: u64,
-    cancel_rx: watch::Receiver<bool>,
+    signal_rx: watch::Receiver<DownloadStopSignal>,
 ) -> Result<(u64, u64)> {
     use tokio::io::AsyncReadExt;
 
@@ -712,7 +877,8 @@ async fn copy_local_resumable(
     let mut last_report = done;
 
     loop {
-        if *cancel_rx.borrow() {
+        if *signal_rx.borrow() != DownloadStopSignal::Running {
+            let _ = writer.flush().await;
             return Err(FiraError::new(ErrorCode::Cancelled, "cancelled"));
         }
         let n = reader.read(&mut buf).await?;
@@ -1045,6 +1211,120 @@ mod tests {
                 detail.episodes[3].id
             ]
         );
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn offline_wifi_only_blocks_metered_and_pause_preserves_part_for_resume() {
+        let dir = std::env::temp_dir().join(format!(
+            "fira_offline_pause_wifi_{}_{}",
+            std::process::id(),
+            now_ms()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        let media_dir = dir.join("media");
+        std::fs::create_dir_all(&media_dir).unwrap();
+        let payload = vec![0x5Au8; 256 * 1024];
+        std::fs::write(media_dir.join("Dune.2021.mkv"), &payload).unwrap();
+
+        let core = FiraCore::open(dir.join("data"), None).await.unwrap();
+        let sid = core
+            .add_source(SourceConfig {
+                id: None,
+                kind: SourceKind::Local,
+                name: "Movies".into(),
+                addresses: vec![media_dir.to_string_lossy().to_string()],
+                root_path: String::new(),
+                credential_ref: None,
+                options: BTreeMap::new(),
+                enabled: true,
+            })
+            .await
+            .unwrap();
+        core.scan_source(sid, false).await.unwrap();
+        let item_id = core
+            .library()
+            .list_media(Some(MediaKind::Movie), 10, 0)
+            .await
+            .unwrap()[0]
+            .id;
+
+        // 1. Wi-Fi-only enabled + network.metered=true blocks enqueue with structured error
+        core.library()
+            .set_setting(SETTING_OFFLINE_WIFI_ONLY.to_string(), "true".to_string())
+            .await
+            .unwrap();
+        core.library()
+            .set_setting(SETTING_NETWORK_METERED.to_string(), "true".to_string())
+            .await
+            .unwrap();
+        let blocked_err = core.offline_enqueue(item_id).await.unwrap_err();
+        assert!(
+            blocked_err.message.contains("wifi_only_metered"),
+            "unexpected error: {blocked_err}"
+        );
+
+        // 2. Seed a partial download record + .part file, verify pause keeps .part & marks paused
+        let offline_dir = core.offline_dir();
+        std::fs::create_dir_all(&offline_dir).unwrap();
+        let final_path = offline_dir.join(format!("item_{}.mkv", item_id.0));
+        let p_path = part_path(&final_path);
+        std::fs::write(&p_path, &payload[..64 * 1024]).unwrap();
+        let detail = core.library().get_media_detail(item_id).await.unwrap();
+        core.library()
+            .upsert_offline_download(OfflineDownloadRecord {
+                item_id,
+                item_uid: detail.summary.uid.0.clone(),
+                title: detail.summary.title.clone(),
+                subtitle: None,
+                container: "mkv".to_string(),
+                poster_path: None,
+                local_path: final_path.to_string_lossy().to_string(),
+                status: OfflineStatus::Downloading,
+                bytes_done: 64 * 1024,
+                bytes_total: payload.len() as u64,
+                error: None,
+                updated_at: now_ms(),
+            })
+            .await
+            .unwrap();
+
+        let paused = core.offline_pause(item_id).await.unwrap();
+        assert_eq!(paused.status, OfflineStatus::Paused);
+        assert_eq!(paused.bytes_done, 64 * 1024);
+        assert!(p_path.exists(), "pause must preserve .part file");
+
+        // 3. Resume still blocked while metered + wifi_only=true
+        let resume_blocked = core.offline_resume(item_id).await.unwrap_err();
+        assert!(resume_blocked.message.contains("wifi_only_metered"));
+        assert!(p_path.exists());
+
+        // 4. Disable metered flag -> offline_resume succeeds and finishes from .part
+        core.library()
+            .set_setting(SETTING_NETWORK_METERED.to_string(), "false".to_string())
+            .await
+            .unwrap();
+        let resumed = core.offline_resume(item_id).await.unwrap();
+        assert_eq!(resumed.status, OfflineStatus::Queued);
+        assert_eq!(resumed.bytes_done, 64 * 1024);
+
+        for _ in 0..40 {
+            tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+            if let Some(rec) = core.library().get_offline_download(item_id).await.unwrap() {
+                if rec.status == OfflineStatus::Completed {
+                    break;
+                }
+            }
+        }
+        let done = core
+            .library()
+            .get_offline_download(item_id)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(done.status, OfflineStatus::Completed);
+        assert_eq!(std::fs::read(&final_path).unwrap(), payload);
 
         let _ = std::fs::remove_dir_all(&dir);
     }

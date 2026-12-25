@@ -16,6 +16,8 @@ pub enum OfflineStatus {
     Queued,
     /// 正在下载。
     Downloading,
+    /// 已暂停（保留 `.part` 断点文件以便恢复）。
+    Paused,
     /// 已下载完成，可离线播放。
     Completed,
     /// 下载失败。
@@ -30,6 +32,7 @@ impl OfflineStatus {
         match self {
             Self::Queued => "queued",
             Self::Downloading => "downloading",
+            Self::Paused => "paused",
             Self::Completed => "completed",
             Self::Failed => "failed",
             Self::Cancelled => "cancelled",
@@ -41,6 +44,7 @@ impl OfflineStatus {
         match raw {
             "queued" => Self::Queued,
             "downloading" => Self::Downloading,
+            "paused" => Self::Paused,
             "completed" => Self::Completed,
             "cancelled" => Self::Cancelled,
             _ => Self::Failed,

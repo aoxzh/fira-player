@@ -18,6 +18,7 @@ pub mod offline;
 pub mod plugins;
 pub mod scrobbler;
 pub mod source_browse;
+pub mod speed_test;
 pub mod stream_proxy;
 pub mod subtitles_danmaku;
 pub mod sync_engine;
@@ -67,14 +68,21 @@ pub use network::{
     evaluate_network_away, has_remote_address, order_addresses_for_network, NetworkEnvironment,
     NetworkStatus, SETTING_HOME_SSIDS, SETTING_MANUAL_AWAY,
 };
-pub use offline::{OfflineStorageSummary, DEFAULT_OFFLINE_QUOTA_MB, SETTING_OFFLINE_QUOTA_MB};
+pub use offline::{
+    OfflineStorageSummary, DEFAULT_OFFLINE_QUOTA_MB, OFFLINE_WIFI_ONLY_BLOCKED_ERR,
+    SETTING_NETWORK_METERED, SETTING_OFFLINE_QUOTA_MB, SETTING_OFFLINE_WIFI_ONLY,
+};
 pub use plugins::InstalledPluginInfo;
 pub use scrobbler::{
-    ScrobbleProviderReport, ScrobblerConfig, ScrobblerCredentialStatus, CRED_BANGUMI_ACCESS_TOKEN,
-    CRED_SIMKL_ACCESS_TOKEN, CRED_SIMKL_CLIENT_ID, CRED_TRAKT_ACCESS_TOKEN, CRED_TRAKT_CLIENT_ID,
-    CRED_TRAKT_CLIENT_SECRET, CRED_TRAKT_REFRESH_TOKEN, DEFAULT_AUTO_SCROBBLE_THRESHOLD_PERCENT,
+    ScrobbleProviderReport, ScrobblerConfig, ScrobblerCredentialStatus, TraktSyncReport,
+    CRED_BANGUMI_ACCESS_TOKEN, CRED_SIMKL_ACCESS_TOKEN, CRED_SIMKL_CLIENT_ID,
+    CRED_TRAKT_ACCESS_TOKEN, CRED_TRAKT_CLIENT_ID, CRED_TRAKT_CLIENT_SECRET,
+    CRED_TRAKT_REFRESH_TOKEN, DEFAULT_AUTO_SCROBBLE_THRESHOLD_PERCENT,
 };
 pub use source_browse::{SourceListing, SourceVideoEntry};
+pub use speed_test::{
+    SourceSpeedTestReport, DEFAULT_SPEED_TEST_SAMPLE_BYTES, MAX_SPEED_TEST_SAMPLE_BYTES,
+};
 pub use stream_proxy::LoopbackStreamProxy;
 pub use subtitles_danmaku::{
     BilingualTranslationOutcome, BilingualTranslationRequest, DanmakuFetchResult, LoadedTrickplay,
@@ -461,6 +469,89 @@ impl FiraCore {
         Ok(())
     }
 
+    /// 读取单个媒体源当前的扫描模式（`all` / `selected` / `on_demand`）。
+    pub async fn get_source_scan_mode(&self, id: SourceId) -> Result<SourceScanMode> {
+        let rec = self.library.get_source(id).await?;
+        Ok(rec.config.scan_mode())
+    }
+
+    /// 显式切换单部影视条目（电影、单集或整剧）的已看/未看状态，并同步回写媒体服务器。
+    pub async fn set_item_watched(&self, item_id: MediaItemId, watched: bool) -> Result<()> {
+        let detail = self.library.get_media_detail(item_id).await?;
+        self.library.set_item_watched(item_id, watched).await?;
+
+        let uid = detail.summary.uid.0.clone();
+        let dur_ms = detail.summary.duration_ms;
+        let pos_ms = if watched { dur_ms } else { 0 };
+        if let Ok(Some((source_id, remote_item_id))) =
+            self.library.find_media_file_link_by_uid(uid).await
+        {
+            if let Ok(source) = self.library.get_source(source_id).await {
+                let is_away = self.is_network_away();
+                if matches!(source.config.kind, SourceKind::Jellyfin | SourceKind::Emby) {
+                    if let (Ok(base_url), Some(token)) = (
+                        media_server::server_base_url_for_network(&source.config, is_away),
+                        self.resolve_password(&source.config, None)
+                            .filter(|t| !t.trim().is_empty()),
+                    ) {
+                        let kind = source.config.kind;
+                        tokio::spawn(async move {
+                            let _ = media_server::jellyfin_report_progress(
+                                kind,
+                                &base_url,
+                                &token,
+                                &remote_item_id,
+                                pos_ms,
+                                watched,
+                            )
+                            .await;
+                        });
+                    }
+                } else if source.config.kind == SourceKind::Plex {
+                    if let (Ok(base_url), Some(token)) = (
+                        media_server::server_base_url_for_network(&source.config, is_away),
+                        self.resolve_password(&source.config, None)
+                            .filter(|t| !t.trim().is_empty()),
+                    ) {
+                        tokio::spawn(async move {
+                            let _ = media_server::plex_report_progress(
+                                &base_url,
+                                &token,
+                                &remote_item_id,
+                                pos_ms,
+                                dur_ms,
+                                watched,
+                            )
+                            .await;
+                        });
+                    }
+                }
+            }
+        }
+
+        let _ = self.events.send(CoreEvent::LibraryChanged {
+            scope: LibraryScope::Catalog,
+        });
+        Ok(())
+    }
+
+    /// 显式切换剧集指定季全部单集的已看/未看状态，返回更新分集数。
+    pub async fn set_season_watched(
+        &self,
+        series_id: MediaItemId,
+        season_number: i32,
+        watched: bool,
+    ) -> Result<u32> {
+        let updated = self
+            .library
+            .set_season_watched(series_id, season_number, watched)
+            .await?;
+        let _ = self.events.send(CoreEvent::LibraryChanged {
+            scope: LibraryScope::Catalog,
+        });
+        Ok(updated)
+    }
+
     /// 手动覆盖单部影视条目的元数据 / `overlay_json` / 外部数据库 ID 绑定，并入队跨设备同步。
     pub async fn set_manual_metadata_override(
         &self,
@@ -523,43 +614,60 @@ impl FiraCore {
         config: &SourceConfig,
         ephemeral_password: Option<String>,
     ) -> Result<()> {
-        let base_url = media_server::server_base_url(config)?;
+        let base_urls = media_server::server_base_urls_for_network(config, self.is_network_away())?;
         let secret = self.resolve_password(config, ephemeral_password.clone());
         let probe = async {
-            match config.kind {
-                SourceKind::Jellyfin | SourceKind::Emby => {
-                    let username = config
-                        .options
-                        .get("username")
-                        .map(String::as_str)
-                        .unwrap_or("");
-                    if let Some(password) = ephemeral_password.filter(|p| !p.is_empty()) {
-                        if !username.trim().is_empty() {
-                            // 明文字段按密码处理：先登录验证（返回的 token 不落盘）。
-                            media_server::jellyfin_login(
-                                config.kind,
-                                &base_url,
-                                username,
-                                &password,
-                            )
-                            .await?;
-                            return Ok(());
+            let mut last_err: Option<FiraError> = None;
+            for base_url in &base_urls {
+                let attempt = match config.kind {
+                    SourceKind::Jellyfin | SourceKind::Emby => {
+                        let username = config
+                            .options
+                            .get("username")
+                            .map(String::as_str)
+                            .unwrap_or("");
+                        if let Some(password) =
+                            ephemeral_password.as_deref().filter(|p| !p.is_empty())
+                        {
+                            if !username.trim().is_empty() {
+                                // 明文字段按密码处理：先登录验证（返回的 token 不落盘）。
+                                media_server::jellyfin_login(
+                                    config.kind,
+                                    base_url,
+                                    username,
+                                    password,
+                                )
+                                .await
+                                .map(|_| ())
+                            } else {
+                                media_server::jellyfin_ping(config.kind, base_url, password).await
+                            }
+                        } else {
+                            let token = secret.as_deref().ok_or_else(|| {
+                                FiraError::new(ErrorCode::Auth, "missing Jellyfin credential")
+                            })?;
+                            media_server::jellyfin_ping(config.kind, base_url, token).await
                         }
-                        media_server::jellyfin_ping(config.kind, &base_url, &password).await
-                    } else {
-                        let token = secret.ok_or_else(|| {
-                            FiraError::new(ErrorCode::Auth, "missing Jellyfin credential")
-                        })?;
-                        media_server::jellyfin_ping(config.kind, &base_url, &token).await
                     }
+                    SourceKind::Plex => {
+                        let token = secret
+                            .as_deref()
+                            .ok_or_else(|| FiraError::new(ErrorCode::Auth, "missing Plex token"))?;
+                        media_server::plex_ping(base_url, token).await
+                    }
+                    _ => Err(FiraError::unsupported("unsupported media server kind")),
+                };
+                match attempt {
+                    Ok(()) => return Ok(()),
+                    Err(err) if err.code == ErrorCode::Network => {
+                        last_err = Some(err);
+                    }
+                    Err(err) => return Err(err),
                 }
-                SourceKind::Plex => {
-                    let token = secret
-                        .ok_or_else(|| FiraError::new(ErrorCode::Auth, "missing Plex token"))?;
-                    media_server::plex_ping(&base_url, &token).await
-                }
-                _ => Err(FiraError::unsupported("unsupported media server kind")),
             }
+            Err(last_err.unwrap_or_else(|| {
+                FiraError::new(ErrorCode::Network, "all media server URLs failed")
+            }))
         };
         tokio::time::timeout(REMOTE_OP_TIMEOUT, probe)
             .await
@@ -1076,16 +1184,17 @@ impl FiraCore {
             done: 0,
             total: None,
         });
-        let base_url = match media_server::server_base_url(config) {
-            Ok(u) => u,
-            Err(err) => {
-                let _ = self
-                    .library
-                    .mark_source_scanned(source_id, Some(err.to_string()))
-                    .await;
-                return Err(err);
-            }
-        };
+        let base_urls =
+            match media_server::server_base_urls_for_network(config, self.is_network_away()) {
+                Ok(u) => u,
+                Err(err) => {
+                    let _ = self
+                        .library
+                        .mark_source_scanned(source_id, Some(err.to_string()))
+                        .await;
+                    return Err(err);
+                }
+            };
         let token = match self.resolve_password(config, None) {
             Some(t) if !t.trim().is_empty() => t,
             _ => {
@@ -1112,13 +1221,32 @@ impl FiraCore {
                 return Err(err);
             }
         };
-        let scanned = match config.kind {
-            SourceKind::Jellyfin | SourceKind::Emby => {
-                media_server::jellyfin_scan(config.kind, &base_url, &token, &cache).await
+        let mut scanned: Result<Vec<fira_library::ServerMediaEntry>> = Err(FiraError::new(
+            ErrorCode::Network,
+            "all media server URLs failed",
+        ));
+        for base_url in &base_urls {
+            let attempt = match config.kind {
+                SourceKind::Jellyfin | SourceKind::Emby => {
+                    media_server::jellyfin_scan(config.kind, base_url, &token, &cache).await
+                }
+                SourceKind::Plex => media_server::plex_scan(base_url, &token, &cache).await,
+                _ => Err(FiraError::unsupported("unsupported media server kind")),
+            };
+            match attempt {
+                Ok(list) => {
+                    scanned = Ok(list);
+                    break;
+                }
+                Err(err) if err.code == ErrorCode::Network => {
+                    scanned = Err(err);
+                }
+                Err(err) => {
+                    scanned = Err(err);
+                    break;
+                }
             }
-            SourceKind::Plex => media_server::plex_scan(&base_url, &token, &cache).await,
-            _ => Err(FiraError::unsupported("unsupported media server kind")),
-        };
+        }
         let entries = match scanned {
             Ok(list) => list,
             Err(err) => {
@@ -1366,7 +1494,8 @@ impl FiraCore {
         }
 
         let (uri, via_proxy, external_subtitles) = if is_media_server(source.config.kind) {
-            let base_url = media_server::server_base_url(&source.config)?;
+            let base_url =
+                media_server::server_base_url_for_network(&source.config, self.is_network_away())?;
             let token = self
                 .resolve_password(&source.config, None)
                 .filter(|t| !t.trim().is_empty())
@@ -1376,23 +1505,94 @@ impl FiraCore {
             let mut subs = Vec::new();
             match source.config.kind {
                 SourceKind::Jellyfin | SourceKind::Emby => {
-                    let (url, headers) = media_server::jellyfin_stream_source(
-                        source.config.kind,
-                        &base_url,
-                        &token,
-                        &rel_path,
-                    )?;
-                    let eff_container = if container.trim().is_empty() {
-                        "mkv"
-                    } else {
-                        container.as_str()
-                    };
+                    let direct_play = self
+                        .library
+                        .get_setting("playback.direct_play".to_string())
+                        .await
+                        .ok()
+                        .flatten()
+                        .map(|v| {
+                            let t = v.trim();
+                            !(t.eq_ignore_ascii_case("false") || t == "0")
+                        })
+                        .unwrap_or(true);
+                    let max_bitrate_bps = self
+                        .library
+                        .get_setting("playback.max_bitrate_bps".to_string())
+                        .await
+                        .ok()
+                        .flatten()
+                        .and_then(|v| v.trim().parse::<u64>().ok())
+                        .filter(|&b| b > 0);
+
+                    let (url, headers, eff_container, size_hint) =
+                        if !direct_play || max_bitrate_bps.is_some() {
+                            match media_server::jellyfin_negotiate_playback_stream_with_options(
+                                source.config.kind,
+                                &base_url,
+                                &token,
+                                &rel_path,
+                                max_bitrate_bps,
+                                direct_play,
+                            )
+                            .await
+                            {
+                                Ok(negotiated) => {
+                                    let is_hls = negotiated.mode
+                                        == media_server::StreamDeliveryMode::HlsTranscode;
+                                    let c = if negotiated.container.trim().is_empty() {
+                                        if is_hls {
+                                            "m3u8".to_string()
+                                        } else if container.trim().is_empty() {
+                                            "mkv".to_string()
+                                        } else {
+                                            container.clone()
+                                        }
+                                    } else {
+                                        negotiated.container
+                                    };
+                                    let hint = if is_hls {
+                                        None
+                                    } else {
+                                        (file_size > 0).then_some(file_size)
+                                    };
+                                    (negotiated.url, negotiated.headers, c, hint)
+                                }
+                                Err(_) => {
+                                    let (u, h) = media_server::jellyfin_stream_source(
+                                        source.config.kind,
+                                        &base_url,
+                                        &token,
+                                        &rel_path,
+                                    )?;
+                                    let c = if container.trim().is_empty() {
+                                        "mkv".to_string()
+                                    } else {
+                                        container.clone()
+                                    };
+                                    (u, h, c, (file_size > 0).then_some(file_size))
+                                }
+                            }
+                        } else {
+                            let (u, h) = media_server::jellyfin_stream_source(
+                                source.config.kind,
+                                &base_url,
+                                &token,
+                                &rel_path,
+                            )?;
+                            let c = if container.trim().is_empty() {
+                                "mkv".to_string()
+                            } else {
+                                container.clone()
+                            };
+                            (u, h, c, (file_size > 0).then_some(file_size))
+                        };
                     let stream_url = self
                         .proxy
                         .register_upstream_video(
                             url,
                             headers,
-                            (file_size > 0).then_some(file_size),
+                            size_hint,
                             Some(format!("video.{eff_container}")),
                         )
                         .await?;
@@ -1608,7 +1808,10 @@ impl FiraCore {
             if let Ok(source) = self.library.get_source(source_id).await {
                 if matches!(source.config.kind, SourceKind::Jellyfin | SourceKind::Emby) {
                     if let (Ok(base_url), Some(token)) = (
-                        media_server::server_base_url(&source.config),
+                        media_server::server_base_url_for_network(
+                            &source.config,
+                            self.is_network_away(),
+                        ),
                         self.resolve_password(&source.config, None)
                             .filter(|t| !t.trim().is_empty()),
                     ) {
@@ -1634,7 +1837,10 @@ impl FiraCore {
                     }
                 } else if source.config.kind == SourceKind::Plex {
                     if let (Ok(base_url), Some(token)) = (
-                        media_server::server_base_url(&source.config),
+                        media_server::server_base_url_for_network(
+                            &source.config,
+                            self.is_network_away(),
+                        ),
                         self.resolve_password(&source.config, None)
                             .filter(|t| !t.trim().is_empty()),
                     ) {
