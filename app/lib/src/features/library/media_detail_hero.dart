@@ -29,6 +29,7 @@ class MediaDetailHeroBanner extends StatelessWidget {
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
     final colors = context.firaColors;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     final scaffoldBg = Theme.of(context).scaffoldBackgroundColor;
     final detail = config.detail;
     final summary = detail.summary;
@@ -77,12 +78,19 @@ class MediaDetailHeroBanner extends StatelessWidget {
                     begin: Alignment.topCenter,
                     end: Alignment.bottomCenter,
                     stops: const [0.0, 0.42, 0.82, 1.0],
-                    colors: [
-                      FiraPalette.darkBackground.withValues(alpha: 0.56),
-                      FiraPalette.darkBackground.withValues(alpha: 0.72),
-                      FiraPalette.darkBackground.withValues(alpha: 0.93),
-                      scaffoldBg,
-                    ],
+                    colors: isDark
+                        ? [
+                            FiraPalette.darkBackground.withValues(alpha: 0.56),
+                            FiraPalette.darkBackground.withValues(alpha: 0.72),
+                            FiraPalette.darkBackground.withValues(alpha: 0.93),
+                            scaffoldBg,
+                          ]
+                        : [
+                            scaffoldBg.withValues(alpha: 0.46),
+                            scaffoldBg.withValues(alpha: 0.78),
+                            scaffoldBg.withValues(alpha: 0.95),
+                            scaffoldBg,
+                          ],
                   ),
                 ),
               ),
@@ -115,7 +123,7 @@ class MediaDetailHeroBanner extends StatelessWidget {
                         ? l10n.mediaActionUnfavorite
                         : l10n.mediaActionFavorite,
                     onPressed: config.onToggleFavorite,
-                    color: config.isFavorite ? colors.danger : Colors.white,
+                    color: config.isFavorite ? colors.danger : null,
                   ),
                 ],
               ),
@@ -203,27 +211,31 @@ class MediaDetailCircleGlassButton extends StatelessWidget {
     required this.icon,
     required this.tooltip,
     required this.onPressed,
-    this.color = Colors.white,
+    this.color,
   });
 
   final IconData icon;
   final String tooltip;
   final VoidCallback onPressed;
-  final Color color;
+  final Color? color;
 
   @override
-  Widget build(BuildContext context) => FiraGlassSurface(
-    tier: FiraGlassTier.pill,
-    enableDesktopBlur: true,
-    tintColor: FiraPalette.darkBackground,
-    opacity: 0.62,
-    borderRadius: BorderRadius.circular(FiraRadius.pill),
-    child: IconButton(
-      tooltip: tooltip,
-      onPressed: onPressed,
-      icon: Icon(icon, color: color),
-    ),
-  );
+  Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final colors = context.firaColors;
+    return FiraGlassSurface(
+      tier: FiraGlassTier.pill,
+      enableDesktopBlur: true,
+      tintColor: isDark ? FiraPalette.darkBackground : colors.surfaceElevated,
+      opacity: isDark ? 0.62 : 0.88,
+      borderRadius: BorderRadius.circular(FiraRadius.pill),
+      child: IconButton(
+        tooltip: tooltip,
+        onPressed: onPressed,
+        icon: Icon(icon, color: color ?? colors.onSurface),
+      ),
+    );
+  }
 }
 
 /// 2:3 电影海报精装相框（带共享元素 Hero 支持）。
@@ -243,18 +255,23 @@ class MediaDetailPosterBox extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final colors = context.firaColors;
     Widget poster = Container(
       width: width,
       height: height,
       decoration: BoxDecoration(
         borderRadius: BorderRadius.circular(FiraRadius.posterGrid),
         border: Border.all(
-          color: Colors.white.withValues(alpha: 0.16),
+          color: isDark
+              ? Colors.white.withValues(alpha: 0.16)
+              : colors.hairlineBorder,
           width: 0.85,
         ),
         boxShadow: [
           BoxShadow(
-            color: FiraPalette.oledBackground.withValues(alpha: 0.56),
+            color: (isDark ? FiraPalette.oledBackground : colors.glassShadow)
+                .withValues(alpha: isDark ? 0.56 : 0.24),
             blurRadius: 22,
             offset: const Offset(0, 10),
           ),
@@ -294,8 +311,12 @@ class MediaDetailHeaderMeta extends StatelessWidget {
     final l10n = AppLocalizations.of(context);
     final summary = detail.summary;
     final textTheme = Theme.of(context).textTheme;
-    const metaStyle = TextStyle(
-      color: Colors.white70,
+    final colors = context.firaColors;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final primaryInk = colors.onSurface;
+    final secondaryInk = isDark ? Colors.white70 : colors.onSurfaceVariant;
+    final metaStyle = TextStyle(
+      color: secondaryInk,
       fontSize: 13,
       fontWeight: FontWeight.w500,
     );
@@ -310,7 +331,7 @@ class MediaDetailHeaderMeta extends StatelessWidget {
           style:
               (compactTitle ? textTheme.titleLarge : textTheme.headlineMedium)
                   ?.copyWith(
-                    color: Colors.white,
+                    color: primaryInk,
                     fontWeight: FontWeight.w800,
                     height: 1.16,
                   ),
@@ -323,7 +344,7 @@ class MediaDetailHeaderMeta extends StatelessWidget {
             summary.originalTitle!,
             maxLines: compactTitle ? 1 : 2,
             overflow: TextOverflow.ellipsis,
-            style: textTheme.bodyMedium?.copyWith(color: Colors.white70),
+            style: textTheme.bodyMedium?.copyWith(color: secondaryInk),
           ),
         ],
         SizedBox(height: compactTitle ? FiraSpacing.sm : FiraSpacing.md),
@@ -336,16 +357,16 @@ class MediaDetailHeaderMeta extends StatelessWidget {
               Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  const Icon(
+                  Icon(
                     Icons.star_rounded,
                     size: 15,
-                    color: FiraPalette.darkFlameGold,
+                    color: colors.flameGold,
                   ),
                   const SizedBox(width: 3),
                   Text(
                     summary.rating!.toStringAsFixed(1),
-                    style: const TextStyle(
-                      color: FiraPalette.cinemaWhiteButton,
+                    style: TextStyle(
+                      color: primaryInk,
                       fontSize: 13,
                       fontWeight: FontWeight.w700,
                     ),

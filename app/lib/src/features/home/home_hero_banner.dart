@@ -1,6 +1,7 @@
-// 2026 影院无边框全幅 Hero 舞台（Apple TV+ / Infuse 8 视觉：58vh 全宽无缝暗角融入黑曜石画布、
-// 纯白高对比 Play 主按钮、毛玻璃 Details 按钮、极简单行元数据与细条轮播指示器）。
+// 2026 影院无边框全幅 Hero 舞台（Apple TV+ / Infuse 8 视觉：全宽无缝暗角融入画布、
+// 自动轮播（悬停/交互/减少动态效果暂停）、悬停左右玻璃翻页箭头、高对比双色主题适配）。
 
+import 'dart:async';
 import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
@@ -35,6 +36,7 @@ class HomeHeroBanner extends StatefulWidget {
     required this.onOpenDetail,
     this.fullBleed = true,
     this.trailingTopAction,
+    this.autoAdvanceInterval = const Duration(seconds: 8),
   });
 
   final List<FiraMediaItem> items;
@@ -43,6 +45,9 @@ class HomeHeroBanner extends StatefulWidget {
   final bool fullBleed;
   final Widget? trailingTopAction;
 
+  /// 自动轮播间隔（默认 8s；设为 `null` 或非正值、单项或系统减弱动态效果时自动禁用）。
+  final Duration? autoAdvanceInterval;
+
   @override
   State<HomeHeroBanner> createState() => _HomeHeroBannerState();
 }
@@ -50,6 +55,9 @@ class HomeHeroBanner extends StatefulWidget {
 class _HomeHeroBannerState extends State<HomeHeroBanner> {
   int _index = 0;
   late List<FiraMediaItem> _featured;
+  Timer? _autoAdvanceTimer;
+  bool _hovered = false;
+  bool _interacting = false;
 
   @override
   void initState() {
@@ -58,11 +66,74 @@ class _HomeHeroBannerState extends State<HomeHeroBanner> {
   }
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _syncAutoAdvanceTimer();
+  }
+
+  @override
   void didUpdateWidget(covariant HomeHeroBanner oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (!identical(oldWidget.items, widget.items)) {
       _featured = _pickFeatured(widget.items);
+      if (_featured.isNotEmpty) {
+        _index = _index % _featured.length;
+      } else {
+        _index = 0;
+      }
     }
+    if (!identical(oldWidget.items, widget.items) ||
+        oldWidget.autoAdvanceInterval != widget.autoAdvanceInterval) {
+      _syncAutoAdvanceTimer();
+    }
+  }
+
+  void _cancelAutoAdvanceTimer() {
+    _autoAdvanceTimer?.cancel();
+    _autoAdvanceTimer = null;
+  }
+
+  void _syncAutoAdvanceTimer() {
+    _cancelAutoAdvanceTimer();
+    if (!mounted) return;
+    final interval = widget.autoAdvanceInterval;
+    if (interval == null || interval <= Duration.zero) return;
+    if (_featured.length <= 1) return;
+    if (_hovered || _interacting) return;
+    if (MediaQuery.disableAnimationsOf(context)) return;
+    if (!TickerMode.valuesOf(context).enabled) return;
+
+    _autoAdvanceTimer = Timer.periodic(interval, (_) {
+      if (!mounted || _featured.length <= 1 || _hovered || _interacting) return;
+      setState(() => _index = (_index + 1) % _featured.length);
+    });
+  }
+
+  void _selectIndex(int next) {
+    if (_featured.isEmpty) return;
+    final normalized = ((next % _featured.length) + _featured.length) % _featured.length;
+    if (_index != normalized) {
+      setState(() => _index = normalized);
+    }
+    _syncAutoAdvanceTimer();
+  }
+
+  void _setHovered(bool value) {
+    if (_hovered == value) return;
+    setState(() => _hovered = value);
+    _syncAutoAdvanceTimer();
+  }
+
+  void _setInteracting(bool value) {
+    if (_interacting == value) return;
+    _interacting = value;
+    _syncAutoAdvanceTimer();
+  }
+
+  @override
+  void dispose() {
+    _cancelAutoAdvanceTimer();
+    super.dispose();
   }
 
   @override
@@ -73,6 +144,8 @@ class _HomeHeroBannerState extends State<HomeHeroBanner> {
     final item = featured[currentIdx];
     final l10n = AppLocalizations.of(context);
     final zh = Localizations.localeOf(context).languageCode.startsWith('zh');
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final isDesktop = FiraMotion.isDesktopPlatform(context);
     final colors = context.firaColors;
     final canvasBg = Theme.of(context).scaffoldBackgroundColor;
     final artPath = item.backdropPath ?? item.posterPath;
@@ -82,6 +155,7 @@ class _HomeHeroBannerState extends State<HomeHeroBanner> {
     final shortHeight = adaptive.heightClass == WindowHeightClass.compact;
     final heroHeight = resolveHomeHeroHeight(adaptive);
     final horizontalPad = adaptive.horizontalGutter;
+    final reduce = FiraMotion.reduceMotionOf(context);
 
     final metaParts = <String>[
       if (item.year != null) '${item.year}',
@@ -100,6 +174,15 @@ class _HomeHeroBannerState extends State<HomeHeroBanner> {
       FiraDurations.slow,
     );
 
+    final heroInk = colors.onSurface;
+    final heroMutedInk = isDark
+        ? colors.onSurface.withValues(alpha: 0.76)
+        : colors.onSurfaceVariant;
+    final detailsBg = isDark
+        ? colors.glassSurface
+        : colors.surfaceElevated.withValues(alpha: 0.88);
+    final showEdgeArrows = isDesktop && featured.length > 1;
+
     Widget stage = SizedBox(
       key: const Key('home_hero_stage'),
       height: heroHeight,
@@ -113,38 +196,52 @@ class _HomeHeroBannerState extends State<HomeHeroBanner> {
             switchOutCurve: FiraCurves.exit,
             child: SizedBox.expand(
               key: ValueKey('hero_bg_${item.id}_$currentIdx'),
-              child: _buildBackdrop(artPath, item.title),
+              child: _buildBackdrop(artPath, item.title, isDark: isDark),
             ),
           ),
-          // Left theatrical reading vignette
+          // Left theatrical reading vignette (adapts cleanly to Dark/OLED and Warm Ivory Light)
           DecoratedBox(
             decoration: BoxDecoration(
               gradient: LinearGradient(
                 begin: Alignment.centerLeft,
                 end: Alignment.centerRight,
-                stops: const [0.0, 0.42, 0.78, 1.0],
-                colors: [
-                  canvasBg.withValues(alpha: 0.94),
-                  canvasBg.withValues(alpha: 0.62),
-                  canvasBg.withValues(alpha: 0.16),
-                  Colors.transparent,
-                ],
+                stops: const [0.0, 0.44, 0.78, 1.0],
+                colors: isDark
+                    ? [
+                        canvasBg.withValues(alpha: 0.94),
+                        canvasBg.withValues(alpha: 0.64),
+                        canvasBg.withValues(alpha: 0.16),
+                        Colors.transparent,
+                      ]
+                    : [
+                        canvasBg.withValues(alpha: 0.97),
+                        canvasBg.withValues(alpha: 0.86),
+                        canvasBg.withValues(alpha: 0.34),
+                        Colors.transparent,
+                      ],
               ),
             ),
           ),
-          // Seamless top-to-bottom theatrical vignette melting into obsidian canvas
+          // Seamless top-to-bottom vignette melting into canvas background
           DecoratedBox(
             decoration: BoxDecoration(
               gradient: LinearGradient(
                 begin: Alignment.topCenter,
                 end: Alignment.bottomCenter,
                 stops: const [0.0, 0.28, 0.74, 1.0],
-                colors: [
-                  canvasBg.withValues(alpha: 0.36),
-                  Colors.transparent,
-                  canvasBg.withValues(alpha: 0.8),
-                  canvasBg,
-                ],
+                colors: isDark
+                    ? [
+                        canvasBg.withValues(alpha: 0.36),
+                        Colors.transparent,
+                        canvasBg.withValues(alpha: 0.80),
+                        canvasBg,
+                      ]
+                    : [
+                        canvasBg.withValues(alpha: 0.24),
+                        Colors.transparent,
+                        canvasBg.withValues(alpha: 0.88),
+                        canvasBg,
+                      ],
               ),
             ),
           ),
@@ -182,15 +279,12 @@ class _HomeHeroBannerState extends State<HomeHeroBanner> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      // Calm caption line (no glowing dot, no ALL-CAPS eyebrow)
                       Text(
                         caption,
                         style: TextStyle(
-                          color: FiraPalette.cinemaWhiteButton.withValues(
-                            alpha: 0.72,
-                          ),
+                          color: heroMutedInk,
                           fontSize: 12.5,
-                          fontWeight: FontWeight.w500,
+                          fontWeight: FontWeight.w600,
                         ),
                       ),
                       const SizedBox(height: FiraSpacing.xs),
@@ -205,20 +299,30 @@ class _HomeHeroBannerState extends State<HomeHeroBanner> {
                                         context,
                                       ).textTheme.headlineMedium)
                                 ?.copyWith(
-                                  color: FiraPalette.cinemaWhiteButton,
+                                  color: heroInk,
                                   fontWeight: FontWeight.w800,
                                   height: 1.08,
-                                  shadows: [
-                                    Shadow(
-                                      color: canvasBg.withValues(alpha: 0.5),
-                                      blurRadius: 18,
-                                      offset: const Offset(0, 2),
-                                    ),
-                                  ],
+                                  shadows: isDark
+                                      ? [
+                                          Shadow(
+                                            color: canvasBg.withValues(
+                                              alpha: 0.55,
+                                            ),
+                                            blurRadius: 18,
+                                            offset: const Offset(0, 2),
+                                          ),
+                                        ]
+                                      : [
+                                          Shadow(
+                                            color: canvasBg.withValues(
+                                              alpha: 0.85,
+                                            ),
+                                            blurRadius: 12,
+                                          ),
+                                        ],
                                 ),
                       ),
                       const SizedBox(height: FiraSpacing.sm + 2),
-                      // Clean single metadata line + monochrome spec micro-badges
                       Wrap(
                         spacing: FiraSpacing.sm,
                         runSpacing: FiraSpacing.xs,
@@ -228,9 +332,7 @@ class _HomeHeroBannerState extends State<HomeHeroBanner> {
                             Text(
                               metaParts.join(' · '),
                               style: TextStyle(
-                                color: FiraPalette.cinemaWhiteButton.withValues(
-                                  alpha: 0.86,
-                                ),
+                                color: heroInk.withValues(alpha: 0.86),
                                 fontSize: 13.5,
                                 fontWeight: FontWeight.w600,
                               ),
@@ -252,9 +354,7 @@ class _HomeHeroBannerState extends State<HomeHeroBanner> {
                             maxLines: heroHeight < 300 ? 1 : 2,
                             overflow: TextOverflow.ellipsis,
                             style: TextStyle(
-                              color: FiraPalette.cinemaWhiteButton.withValues(
-                                alpha: 0.74,
-                              ),
+                              color: heroMutedInk,
                               fontSize: 14,
                               height: 1.5,
                             ),
@@ -278,7 +378,7 @@ class _HomeHeroBannerState extends State<HomeHeroBanner> {
                         runSpacing: FiraSpacing.xs + 2,
                         crossAxisAlignment: WrapCrossAlignment.center,
                         children: [
-                          // High-contrast crisp white primary Play CTA over backdrop
+                          // High-contrast primary Play CTA (white in Dark, obsidian ink in Light)
                           FiraPressScale(
                             pressedScale: 0.97,
                             hoverScale: 1.02,
@@ -288,8 +388,8 @@ class _HomeHeroBannerState extends State<HomeHeroBanner> {
                             child: FilledButton.icon(
                               key: const Key('hero_play_cta'),
                               style: FilledButton.styleFrom(
-                                backgroundColor: FiraPalette.cinemaWhiteButton,
-                                foregroundColor: FiraPalette.cinemaWhiteInk,
+                                backgroundColor: colors.cinemaWhiteButton,
+                                foregroundColor: colors.cinemaWhiteInk,
                                 padding: EdgeInsets.symmetric(
                                   horizontal: narrow ? 16 : 24,
                                   vertical: narrow ? 10 : 12,
@@ -308,7 +408,7 @@ class _HomeHeroBannerState extends State<HomeHeroBanner> {
                               ),
                             ),
                           ),
-                          // Translucent glass Details action over backdrop
+                          // Frosted Details action with crisp contrast in both themes
                           FiraPressScale(
                             pressedScale: 0.97,
                             hoverScale: 1.02,
@@ -318,8 +418,8 @@ class _HomeHeroBannerState extends State<HomeHeroBanner> {
                             child: OutlinedButton.icon(
                               key: const Key('hero_details_cta'),
                               style: OutlinedButton.styleFrom(
-                                backgroundColor: colors.glassSurface,
-                                foregroundColor: FiraPalette.cinemaWhiteButton,
+                                backgroundColor: detailsBg,
+                                foregroundColor: heroInk,
                                 side: BorderSide(color: colors.hairlineBorder),
                                 padding: EdgeInsets.symmetric(
                                   horizontal: narrow ? 14 : 20,
@@ -343,7 +443,7 @@ class _HomeHeroBannerState extends State<HomeHeroBanner> {
                         count: featured.length,
                         currentIndex: currentIdx,
                         showNavChevrons: wide,
-                        onSelect: (i) => setState(() => _index = i),
+                        onSelect: _selectIndex,
                       ),
                     ],
                   ],
@@ -351,9 +451,82 @@ class _HomeHeroBannerState extends State<HomeHeroBanner> {
               ],
             ),
           ),
+          // Desktop hover left/right glass carousel arrow controls
+          if (showEdgeArrows) ...[
+            Positioned(
+              left: FiraSpacing.md,
+              top: 0,
+              bottom: 0,
+              child: Center(
+                child: IgnorePointer(
+                  ignoring: !_hovered,
+                  child: AnimatedOpacity(
+                    opacity: _hovered ? 1.0 : 0.0,
+                    duration: reduce ? Duration.zero : FiraDurations.fast,
+                    child: _HeroNavButton(
+                      key: const Key('hero_stage_prev_btn'),
+                      icon: Icons.chevron_left_rounded,
+                      size: 38,
+                      iconSize: 22,
+                      tooltip: zh ? '上一个精选' : 'Previous featured',
+                      onTap: () => _selectIndex(currentIdx - 1),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+            Positioned(
+              right: FiraSpacing.md,
+              top: 0,
+              bottom: 0,
+              child: Center(
+                child: IgnorePointer(
+                  ignoring: !_hovered,
+                  child: AnimatedOpacity(
+                    opacity: _hovered ? 1.0 : 0.0,
+                    duration: reduce ? Duration.zero : FiraDurations.fast,
+                    child: _HeroNavButton(
+                      key: const Key('hero_stage_next_btn'),
+                      icon: Icons.chevron_right_rounded,
+                      size: 38,
+                      iconSize: 22,
+                      tooltip: zh ? '下一个精选' : 'Next featured',
+                      onTap: () => _selectIndex(currentIdx + 1),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ],
         ],
       ),
     );
+
+    if (featured.length > 1) {
+      stage = GestureDetector(
+        behavior: HitTestBehavior.translucent,
+        onHorizontalDragStart: (_) => _setInteracting(true),
+        onHorizontalDragCancel: () => _setInteracting(false),
+        onHorizontalDragEnd: (details) {
+          _setInteracting(false);
+          final vx = details.primaryVelocity ?? 0;
+          if (vx < -240) {
+            _selectIndex(currentIdx + 1);
+          } else if (vx > 240) {
+            _selectIndex(currentIdx - 1);
+          }
+        },
+        child: stage,
+      );
+    }
+
+    if (isDesktop) {
+      stage = MouseRegion(
+        onEnter: (_) => _setHovered(true),
+        onExit: (_) => _setHovered(false),
+        child: stage,
+      );
+    }
 
     if (!widget.fullBleed) {
       stage = ClipRRect(
@@ -372,7 +545,7 @@ class _HomeHeroBannerState extends State<HomeHeroBanner> {
     return RepaintBoundary(child: stage);
   }
 
-  Widget _buildBackdrop(String? artPath, String seed) {
+  Widget _buildBackdrop(String? artPath, String seed, {required bool isDark}) {
     final trimmed = artPath?.trim() ?? '';
     final platform = Theme.of(context).platform;
     final isMobile =
@@ -386,7 +559,7 @@ class _HomeHeroBannerState extends State<HomeHeroBanner> {
         cacheWidth: cacheW,
         gaplessPlayback: true,
         filterQuality: quality,
-        errorBuilder: (_, _, _) => _HeroFallbackBg(seed: seed),
+        errorBuilder: (_, _, _) => _HeroFallbackBg(seed: seed, isDark: isDark),
       );
     }
     if (trimmed.isNotEmpty) {
@@ -396,10 +569,10 @@ class _HomeHeroBannerState extends State<HomeHeroBanner> {
         cacheWidth: cacheW,
         gaplessPlayback: true,
         filterQuality: quality,
-        errorBuilder: (_, _, _) => _HeroFallbackBg(seed: seed),
+        errorBuilder: (_, _, _) => _HeroFallbackBg(seed: seed, isDark: isDark),
       );
     }
-    return _HeroFallbackBg(seed: seed);
+    return _HeroFallbackBg(seed: seed, isDark: isDark);
   }
 
   List<FiraMediaItem> _pickFeatured(List<FiraMediaItem> all) {
@@ -437,6 +610,8 @@ class _HeroIndicatorBar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final dur = FiraMotion.resolveDuration(context, FiraDurations.normal);
+    final colors = context.firaColors;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
@@ -460,12 +635,14 @@ class _HeroIndicatorBar extends StatelessWidget {
                 child: AnimatedContainer(
                   duration: dur,
                   curve: FiraSprings.fastEffectsCurve,
-                  width: i == currentIndex ? 26 : 7,
-                  height: 4,
+                  width: i == currentIndex ? 28 : 8,
+                  height: 4.5,
                   decoration: BoxDecoration(
                     color: i == currentIndex
-                        ? FiraPalette.cinemaWhiteButton
-                        : FiraPalette.cinemaWhiteButton.withValues(alpha: 0.3),
+                        ? colors.onSurface
+                        : colors.onSurface.withValues(
+                            alpha: isDark ? 0.30 : 0.25,
+                          ),
                     borderRadius: BorderRadius.circular(FiraRadius.pill),
                   ),
                 ),
@@ -490,14 +667,21 @@ class _HeroNavButton extends StatelessWidget {
     super.key,
     required this.icon,
     required this.onTap,
+    this.size = 30,
+    this.iconSize = 18,
+    this.tooltip,
   });
 
   final IconData icon;
   final VoidCallback onTap;
+  final double size;
+  final double iconSize;
+  final String? tooltip;
 
   @override
   Widget build(BuildContext context) {
-    return FiraPressScale(
+    final colors = context.firaColors;
+    final btn = FiraPressScale(
       onTap: onTap,
       pressedScale: 0.92,
       hoverScale: 1.08,
@@ -507,38 +691,35 @@ class _HeroNavButton extends StatelessWidget {
         enableDesktopBlur: true,
         borderRadius: BorderRadius.circular(FiraRadius.pill),
         child: SizedBox(
-          width: 30,
-          height: 30,
-          child: Icon(
-            icon,
-            size: 18,
-            color: FiraPalette.cinemaWhiteButton,
-          ),
+          width: size,
+          height: size,
+          child: Icon(icon, size: iconSize, color: colors.onSurface),
         ),
       ),
     );
+    if (tooltip != null) {
+      return Tooltip(message: tooltip!, child: btn);
+    }
+    return btn;
   }
 }
 
 class _HeroFallbackBg extends StatelessWidget {
-  const _HeroFallbackBg({required this.seed});
+  const _HeroFallbackBg({required this.seed, required this.isDark});
   final String seed;
+  final bool isDark;
 
   @override
   Widget build(BuildContext context) {
     final hueShift = (seed.hashCode.abs() % 36) - 18;
-    final left = HSLColor.fromAHSL(
-      1,
-      (236 + hueShift) % 360,
-      0.24,
-      0.10,
-    ).toColor();
-    final right = HSLColor.fromAHSL(
-      1,
-      (24 + (hueShift ~/ 2)) % 360,
-      0.42,
-      0.14,
-    ).toColor();
+    final left = isDark
+        ? HSLColor.fromAHSL(1, (236 + hueShift) % 360, 0.24, 0.10).toColor()
+        : HSLColor.fromAHSL(1, (36 + (hueShift ~/ 2)) % 360, 0.28, 0.89)
+            .toColor();
+    final right = isDark
+        ? HSLColor.fromAHSL(1, (24 + (hueShift ~/ 2)) % 360, 0.42, 0.14)
+            .toColor()
+        : HSLColor.fromAHSL(1, (22 + hueShift) % 360, 0.42, 0.78).toColor();
     return DecoratedBox(
       decoration: BoxDecoration(
         gradient: LinearGradient(

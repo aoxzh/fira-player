@@ -20,6 +20,7 @@ import '../sources/bluray_folder_opener.dart';
 import '../sources/local_media_scanner.dart';
 import '../sources/open_url_dialog.dart';
 import 'home_hero_banner.dart';
+import 'home_horizontal_shelf.dart';
 import 'home_quickstart_hero.dart';
 import 'home_shelves_sheet.dart';
 
@@ -178,9 +179,7 @@ class HomePage extends ConsumerWidget {
     bool overBackdrop = true,
   }) {
     final colors = context.firaColors;
-    final actionForeground = overBackdrop
-        ? FiraPalette.cinemaWhiteButton
-        : colors.onSurface;
+    final actionForeground = colors.onSurface;
     return LayoutBuilder(
       builder: (context, constraints) {
         final collapsed = forceCollapsed || constraints.maxWidth < 740;
@@ -256,16 +255,30 @@ class HomePage extends ConsumerWidget {
       SliverPadding(
         padding: EdgeInsets.fromLTRB(
           gutter,
-          FiraSpacing.md,
+          FiraSpacing.lg,
           gutter,
           FiraSpacing.md,
         ),
         sliver: SliverToBoxAdapter(
-          child: FiraSectionHeader(title: title, count: items.length),
+          child: FiraSectionHeader(
+            title: title,
+            count: items.length,
+            trailing: items.length > 4
+                ? HomeShelfSeeAllButton(
+                    key: Key('${chevronKeyPrefix}_see_all_btn'),
+                    onPressed: () => showHomeShelfSeeAllSheet(
+                      context: context,
+                      title: title,
+                      items: items,
+                      onSelectItem: (item) => _openDetail(context, ref, item),
+                    ),
+                  )
+                : null,
+          ),
         ),
       ),
       SliverToBoxAdapter(
-        child: FiraHorizontalShelf(
+        child: HomeHorizontalShelf(
           height: shelfHeight,
           horizontalPadding: gutter,
           chevronKeyPrefix: chevronKeyPrefix,
@@ -428,11 +441,22 @@ class HomePage extends ConsumerWidget {
                 child: FiraSectionHeader(
                   title: l10n.homeContinueWatching,
                   count: cw.length,
+                  trailing: cw.length > 4
+                      ? HomeShelfSeeAllButton(
+                          key: const Key('cw_see_all_btn'),
+                          onPressed: () => showHomeShelfSeeAllSheet(
+                            context: context,
+                            title: l10n.homeContinueWatching,
+                            items: cw,
+                            onSelectItem: (item) => _playItem(context, ref, item),
+                          ),
+                        )
+                      : null,
                 ),
               ),
             ),
             SliverToBoxAdapter(
-              child: FiraHorizontalShelf(
+              child: HomeHorizontalShelf(
                 height: 236,
                 horizontalPadding: gutter,
                 chevronKeyPrefix: 'cw',
@@ -475,7 +499,7 @@ class HomePage extends ConsumerWidget {
             SliverPadding(
               padding: EdgeInsets.fromLTRB(
                 gutter,
-                FiraSpacing.md,
+                FiraSpacing.lg,
                 gutter,
                 FiraSpacing.md,
               ),
@@ -483,11 +507,24 @@ class HomePage extends ConsumerWidget {
                 child: FiraSectionHeader(
                   title: l10n.homeShelfNextUp,
                   count: nextUp.length,
+                  trailing: nextUp.length > 4
+                      ? HomeShelfSeeAllButton(
+                          key: const Key('next_up_see_all_btn'),
+                          onPressed: () => showHomeShelfSeeAllSheet(
+                            context: context,
+                            title: l10n.homeShelfNextUp,
+                            items: nextUp,
+                            onSelectItem: (item) => item.kind == 'episode'
+                                ? _playItem(context, ref, item)
+                                : _openDetail(context, ref, item),
+                          ),
+                        )
+                      : null,
                 ),
               ),
             ),
             SliverToBoxAdapter(
-              child: FiraHorizontalShelf(
+              child: HomeHorizontalShelf(
                 height: 252,
                 horizontalPadding: gutter,
                 chevronKeyPrefix: 'next_up',

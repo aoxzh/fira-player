@@ -66,6 +66,7 @@ class _PosterCardState extends State<PosterCard> {
   Widget build(BuildContext context) {
     final item = widget.item;
     final colors = context.firaColors;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     final textTheme = Theme.of(context).textTheme;
     final platform = Theme.of(context).platform;
     final isMobile =
@@ -156,40 +157,63 @@ class _PosterCardState extends State<PosterCard> {
                 child: FiraMetaTag(label: cornerBadge),
               ),
             ),
-          // 桌面悬停或键盘/TV 聚焦时平滑渐显播放徽标；移动端常规滚动保持零额外动画负担
+          // 桌面悬停或键盘/TV 聚焦时平滑渐显柔和暗角 + 右下角快捷播放徽标；移动端常规滚动保持零额外动画负担
           if (!isMobile || _focused)
             IgnorePointer(
               child: AnimatedOpacity(
                 opacity: highlighted ? 1.0 : 0.0,
                 duration: animDuration,
                 curve: FiraSprings.fastEffectsCurve,
-                child: ColoredBox(
-                  color: FiraPalette.oledBackground.withValues(alpha: 0.30),
-                  child: Center(
-                    child: AnimatedScale(
-                      scale: highlighted ? (_pressed ? 0.92 : 1.0) : 0.84,
-                      duration: animDuration,
-                      curve: FiraSprings.fastSpatialCurve,
-                      child: Container(
-                        width: 44,
-                        height: 44,
-                        decoration: BoxDecoration(
-                          color: FiraPalette.cinemaWhiteButton,
-                          shape: BoxShape.circle,
-                          boxShadow: [
-                            BoxShadow(
-                              color: FiraPalette.oledBackground.withValues(
-                                alpha: 0.45,
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      begin: Alignment.topCenter,
+                      end: Alignment.bottomCenter,
+                      stops: const [0.35, 1.0],
+                      colors: [
+                        Colors.transparent,
+                        FiraPalette.oledBackground.withValues(alpha: 0.62),
+                      ],
+                    ),
+                  ),
+                  child: Align(
+                    alignment: Alignment.bottomRight,
+                    child: Padding(
+                      padding: EdgeInsets.fromLTRB(
+                        FiraSpacing.sm,
+                        FiraSpacing.sm,
+                        FiraSpacing.sm,
+                        FiraSpacing.sm +
+                            (item.progressFraction > 0 && !item.isWatched
+                                ? 4
+                                : 0),
+                      ),
+                      child: AnimatedScale(
+                        scale: highlighted ? (_pressed ? 0.90 : 1.0) : 0.80,
+                        duration: animDuration,
+                        curve: FiraSprings.fastSpatialCurve,
+                        child: Container(
+                          key: Key('poster_hover_play_cue_${item.id}'),
+                          width: 36,
+                          height: 36,
+                          decoration: BoxDecoration(
+                            color: FiraPalette.cinemaWhiteButton,
+                            shape: BoxShape.circle,
+                            boxShadow: [
+                              BoxShadow(
+                                color: FiraPalette.oledBackground.withValues(
+                                  alpha: 0.45,
+                                ),
+                                blurRadius: 12,
+                                offset: const Offset(0, 3),
                               ),
-                              blurRadius: 14,
-                              offset: const Offset(0, 4),
-                            ),
-                          ],
-                        ),
-                        child: const Icon(
-                          Icons.play_arrow_rounded,
-                          color: FiraPalette.cinemaWhiteInk,
-                          size: 26,
+                            ],
+                          ),
+                          child: const Icon(
+                            Icons.play_arrow_rounded,
+                            color: FiraPalette.cinemaWhiteInk,
+                            size: 22,
+                          ),
                         ),
                       ),
                     ),
@@ -197,9 +221,10 @@ class _PosterCardState extends State<PosterCard> {
                 ),
               ),
             ),
-          // Specular white hairline rim + glowing accent focus/hover border
+          // Specular hairline rim + crisp accent hover/focus ring
           IgnorePointer(
             child: AnimatedContainer(
+              key: Key('poster_focus_ring_${item.id}'),
               duration: animDuration,
               curve: FiraSprings.fastEffectsCurve,
               decoration: BoxDecoration(
@@ -208,9 +233,11 @@ class _PosterCardState extends State<PosterCard> {
                   color: _focused
                       ? colors.accent
                       : highlighted
-                      ? colors.accent.withValues(alpha: 0.55)
-                      : Colors.white.withValues(alpha: 0.09),
-                  width: _focused ? 2.0 : (highlighted ? 1.25 : 0.75),
+                      ? colors.accent.withValues(alpha: 0.65)
+                      : (isDark
+                            ? Colors.white.withValues(alpha: 0.10)
+                            : colors.hairlineBorder),
+                  width: _focused ? 2.5 : (highlighted ? 1.35 : 0.75),
                 ),
               ),
             ),
@@ -246,9 +273,19 @@ class _PosterCardState extends State<PosterCard> {
             boxShadow: highlighted
                 ? [
                     BoxShadow(
-                      color: FiraPalette.oledBackground.withValues(alpha: 0.45),
+                      color: (isDark
+                              ? FiraPalette.oledBackground
+                              : colors.glassShadow)
+                          .withValues(alpha: isDark ? 0.48 : 0.22),
                       blurRadius: 16,
                       offset: const Offset(0, 8),
+                    ),
+                    BoxShadow(
+                      color: colors.accent.withValues(
+                        alpha: _focused ? 0.34 : 0.16,
+                      ),
+                      blurRadius: _focused ? 18 : 14,
+                      spreadRadius: _focused ? 1.0 : 0.0,
                     ),
                   ]
                 : const [],
@@ -378,6 +415,7 @@ class _ContinueWatchingCardState extends State<ContinueWatchingCard> {
   Widget build(BuildContext context) {
     final item = widget.item;
     final colors = context.firaColors;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     final textTheme = Theme.of(context).textTheme;
     final platform = Theme.of(context).platform;
     final isMobile =
@@ -468,9 +506,11 @@ class _ContinueWatchingCardState extends State<ContinueWatchingCard> {
                   color: _focused
                       ? colors.accent
                       : highlighted
-                      ? colors.accent.withValues(alpha: 0.55)
-                      : Colors.white.withValues(alpha: 0.08),
-                  width: _focused ? 2.0 : (highlighted ? 1.25 : 0.75),
+                      ? colors.accent.withValues(alpha: 0.62)
+                      : (isDark
+                            ? Colors.white.withValues(alpha: 0.08)
+                            : colors.hairlineBorder),
+                  width: _focused ? 2.5 : (highlighted ? 1.35 : 0.75),
                 ),
               ),
             ),

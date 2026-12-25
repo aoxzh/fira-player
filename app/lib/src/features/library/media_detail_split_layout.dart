@@ -189,6 +189,7 @@ class _StickyHeroLeftPane extends StatelessWidget {
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
     final colors = context.firaColors;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     final scaffoldBg = Theme.of(context).scaffoldBackgroundColor;
     final summary = config.detail.summary;
     final topPad = MediaQuery.paddingOf(context).top;
@@ -219,12 +220,19 @@ class _StickyHeroLeftPane extends StatelessWidget {
               begin: Alignment.topCenter,
               end: Alignment.bottomCenter,
               stops: const [0.0, 0.38, 0.78, 1.0],
-              colors: [
-                FiraPalette.darkBackground.withValues(alpha: 0.50),
-                FiraPalette.darkBackground.withValues(alpha: 0.74),
-                FiraPalette.darkBackground.withValues(alpha: 0.94),
-                scaffoldBg,
-              ],
+              colors: isDark
+                  ? [
+                      FiraPalette.darkBackground.withValues(alpha: 0.50),
+                      FiraPalette.darkBackground.withValues(alpha: 0.74),
+                      FiraPalette.darkBackground.withValues(alpha: 0.94),
+                      scaffoldBg,
+                    ]
+                  : [
+                      scaffoldBg.withValues(alpha: 0.44),
+                      scaffoldBg.withValues(alpha: 0.80),
+                      scaffoldBg.withValues(alpha: 0.96),
+                      scaffoldBg,
+                    ],
             ),
           ),
         ),
@@ -274,7 +282,7 @@ class _StickyHeroLeftPane extends StatelessWidget {
                       tooltip: config.isFavorite
                           ? l10n.mediaActionUnfavorite
                           : l10n.mediaActionFavorite,
-                      color: config.isFavorite ? colors.danger : Colors.white,
+                      color: config.isFavorite ? colors.danger : null,
                       onPressed: config.onToggleFavorite,
                     ),
                   ],
@@ -493,6 +501,8 @@ class MediaDetailAdaptiveBody extends StatelessWidget {
     final detail = heroConfig.detail;
     final summary = detail.summary;
     final gutter = adaptive.horizontalGutter;
+    final bottomPad = MediaQuery.paddingOf(context).bottom;
+    final bottomClearance = FiraSpacing.xxxl + bottomPad;
 
     SliverToBoxAdapter section(Widget child, {double bottom = FiraSpacing.sm}) =>
         SliverToBoxAdapter(
@@ -536,10 +546,12 @@ class MediaDetailAdaptiveBody extends StatelessWidget {
             detail.fileSize > 0)
           section(
             MediaDetailStreamsSection(detail: detail),
-            bottom: FiraSpacing.xxxl,
-          )
-        else
-          const SliverToBoxAdapter(child: SizedBox(height: FiraSpacing.xxxl)),
+            bottom: FiraSpacing.md,
+          ),
+        SliverToBoxAdapter(
+          key: const Key('media_detail_bottom_clearance'),
+          child: SizedBox(height: bottomClearance),
+        ),
       ],
     );
   }
@@ -555,6 +567,7 @@ class MediaDetailActionBar extends StatelessWidget {
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
     final colors = context.firaColors;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     final detail = config.detail;
     final primaryPlayItem = config.primaryPlayItem;
     final summary = detail.summary;
@@ -583,8 +596,10 @@ class MediaDetailActionBar extends StatelessWidget {
     }) => OutlinedButton.icon(
       key: buttonKey,
       style: OutlinedButton.styleFrom(
-        foregroundColor: FiraPalette.cinemaWhiteButton,
-        backgroundColor: colors.glassSurface,
+        foregroundColor: colors.onSurface,
+        backgroundColor: isDark
+            ? colors.glassSurface
+            : colors.surfaceElevated.withValues(alpha: 0.90),
         side: BorderSide(color: colors.hairlineBorder),
         padding: const EdgeInsets.symmetric(
           horizontal: FiraSpacing.md + 2,
@@ -711,8 +726,8 @@ class MediaDetailActionBar extends StatelessWidget {
             FilledButton.icon(
               key: const Key('detail_primary_play_cta'),
               style: FilledButton.styleFrom(
-                backgroundColor: FiraPalette.cinemaWhiteButton,
-                foregroundColor: FiraPalette.cinemaWhiteInk,
+                backgroundColor: colors.cinemaWhiteButton,
+                foregroundColor: colors.cinemaWhiteInk,
                 padding: const EdgeInsets.symmetric(
                   horizontal: FiraSpacing.xl,
                   vertical: FiraSpacing.md,
@@ -720,11 +735,11 @@ class MediaDetailActionBar extends StatelessWidget {
               ),
               onPressed: config.resolvingPlayback ? null : config.onPlayPrimary,
               icon: config.resolvingPlayback
-                  ? const SizedBox.square(
+                  ? SizedBox.square(
                       dimension: 18,
                       child: CircularProgressIndicator(
                         strokeWidth: 2,
-                        color: FiraPalette.cinemaWhiteInk,
+                        color: colors.cinemaWhiteInk,
                       ),
                     )
                   : Icon(
@@ -741,7 +756,7 @@ class MediaDetailActionBar extends StatelessWidget {
             if (canResume && config.onStartOver != null)
               secondaryBtn(
                 Icons.replay_rounded,
-                FiraPalette.cinemaWhiteButton,
+                colors.onSurface,
                 l10n.mediaActionStartOver,
                 config.onStartOver!,
                 buttonKey: const Key('detail_start_over_btn'),
@@ -750,7 +765,7 @@ class MediaDetailActionBar extends StatelessWidget {
               config.isFavorite
                   ? Icons.favorite_rounded
                   : Icons.favorite_border_rounded,
-              config.isFavorite ? colors.danger : FiraPalette.cinemaWhiteButton,
+              config.isFavorite ? colors.danger : colors.onSurface,
               config.isFavorite
                   ? l10n.mediaActionFavorited
                   : l10n.mediaActionFavorite,
@@ -760,9 +775,7 @@ class MediaDetailActionBar extends StatelessWidget {
               config.isWatched
                   ? Icons.check_circle_rounded
                   : Icons.check_circle_outline_rounded,
-              config.isWatched
-                  ? FiraPalette.darkFlameGold
-                  : FiraPalette.cinemaWhiteButton,
+              config.isWatched ? colors.flameGold : colors.onSurface,
               config.isWatched
                   ? l10n.personWatchedBadge
                   : l10n.mediaActionMarkWatched,
@@ -771,7 +784,7 @@ class MediaDetailActionBar extends StatelessWidget {
             if (primaryPlayItem.id > 0)
               secondaryBtn(
                 Icons.open_in_new_rounded,
-                FiraPalette.cinemaWhiteButton,
+                colors.onSurface,
                 l10n.externalPlayerOpenWith,
                 config.onOpenExternalPlayer,
               ),
@@ -813,17 +826,17 @@ class MediaDetailActionBar extends StatelessWidget {
                     vertical: FiraSpacing.sm + 1,
                   ),
                   child: config.writingNfo || config.downloadingSeason
-                      ? const SizedBox.square(
+                      ? SizedBox.square(
                           dimension: 15,
                           child: CircularProgressIndicator(
                             strokeWidth: 2,
-                            color: FiraPalette.cinemaWhiteButton,
+                            color: colors.onSurface,
                           ),
                         )
-                      : const Icon(
+                      : Icon(
                           Icons.more_horiz_rounded,
                           size: 20,
-                          color: FiraPalette.cinemaWhiteButton,
+                          color: colors.onSurface,
                         ),
                 ),
               ),
