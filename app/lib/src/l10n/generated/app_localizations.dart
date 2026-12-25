@@ -7971,6 +7971,228 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'JA'**
   String get onlineSubLangJa;
+
+  /// No description provided for @navNsfw.
+  ///
+  /// In en, this message translates to:
+  /// **'NSFW'**
+  String get navNsfw;
+
+  /// No description provided for @nsfwHubModeOnline.
+  ///
+  /// In en, this message translates to:
+  /// **'Online NSFW'**
+  String get nsfwHubModeOnline;
+
+  /// No description provided for @nsfwHubModeVault.
+  ///
+  /// In en, this message translates to:
+  /// **'Private Vault'**
+  String get nsfwHubModeVault;
+
+  /// No description provided for @nsfwOnlineSearchHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Search online NSFW rules (title, code, actress…)'**
+  String get nsfwOnlineSearchHint;
+
+  /// No description provided for @nsfwOnlineManageRules.
+  ///
+  /// In en, this message translates to:
+  /// **'NSFW Rules'**
+  String get nsfwOnlineManageRules;
+
+  /// No description provided for @nsfwOnlineRulesSheetTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'NSFW Online Rules'**
+  String get nsfwOnlineRulesSheetTitle;
+
+  /// No description provided for @nsfwOnlineRulesDisclaimer.
+  ///
+  /// In en, this message translates to:
+  /// **'Compliance Notice: Fira Player bundles zero adult websites or streams. All Kazumi-compatible rules are user-supplied and strictly isolated from the Anime tab and standard library.'**
+  String get nsfwOnlineRulesDisclaimer;
+
+  /// No description provided for @nsfwOnlineEmptyRulesTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'No NSFW Rules Imported'**
+  String get nsfwOnlineEmptyRulesTitle;
+
+  /// No description provided for @nsfwOnlineEmptyRulesBody.
+  ///
+  /// In en, this message translates to:
+  /// **'Import user-supplied Kazumi-compatible JSON, Base64, or URL rule collections to search and stream online inside this private space.'**
+  String get nsfwOnlineEmptyRulesBody;
+
+  /// No description provided for @nsfwOnlineTabFavorites.
+  ///
+  /// In en, this message translates to:
+  /// **'Favorites'**
+  String get nsfwOnlineTabFavorites;
+
+  /// No description provided for @nsfwOnlineTabHistory.
+  ///
+  /// In en, this message translates to:
+  /// **'History'**
+  String get nsfwOnlineTabHistory;
+
+  /// No description provided for @nsfwOnlineEmptyFavoritesTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'No Saved Favorites Yet'**
+  String get nsfwOnlineEmptyFavoritesTitle;
+
+  /// No description provided for @nsfwOnlineEmptyFavoritesBody.
+  ///
+  /// In en, this message translates to:
+  /// **'Bookmark any online title to build an isolated private watchlist.'**
+  String get nsfwOnlineEmptyFavoritesBody;
+
+  /// No description provided for @nsfwOnlineEmptyHistoryTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'No Online Watch History'**
+  String get nsfwOnlineEmptyHistoryTitle;
+
+  /// No description provided for @nsfwOnlineEmptyHistoryBody.
+  ///
+  /// In en, this message translates to:
+  /// **'Watch history from online NSFW rules stays strictly isolated inside this private space.'**
+  String get nsfwOnlineEmptyHistoryBody;
+
+  /// No description provided for @nsfwOnlineClearHistory.
+  ///
+  /// In en, this message translates to:
+  /// **'Clear History'**
+  String get nsfwOnlineClearHistory;
+
+  /// No description provided for @nsfwOnlineHistoryCleared.
+  ///
+  /// In en, this message translates to:
+  /// **'Online NSFW history cleared'**
+  String get nsfwOnlineHistoryCleared;
+
+  /// No description provided for @nsfwOnlineRuleTestBtn.
+  ///
+  /// In en, this message translates to:
+  /// **'Test'**
+  String get nsfwOnlineRuleTestBtn;
+
+  /// No description provided for @nsfwOnlineRuleTestTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Test Rule: {name}'**
+  String nsfwOnlineRuleTestTitle(String name);
+
+  /// No description provided for @nsfwOnlineRuleTestHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Enter test keyword or code…'**
+  String get nsfwOnlineRuleTestHint;
+
+  /// No description provided for @nsfwOnlineRuleTestEmpty.
+  ///
+  /// In en, this message translates to:
+  /// **'0 matches returned for this keyword.'**
+  String get nsfwOnlineRuleTestEmpty;
+
+  /// No description provided for @nsfwOnlineCopyBase64.
+  ///
+  /// In en, this message translates to:
+  /// **'Copy Base64'**
+  String get nsfwOnlineCopyBase64;
+
+  /// No description provided for @nsfwOnlineCopyJson.
+  ///
+  /// In en, this message translates to:
+  /// **'Copy JSON'**
+  String get nsfwOnlineCopyJson;
+
+  /// No description provided for @nsfwOnlineImportedCount.
+  ///
+  /// In en, this message translates to:
+  /// **'Imported {count} NSFW rule(s)'**
+  String nsfwOnlineImportedCount(int count);
+
+  /// No description provided for @nsfwOnlineSourcesMatched.
+  ///
+  /// In en, this message translates to:
+  /// **'{hits}/{total} sources matched'**
+  String nsfwOnlineSourcesMatched(int hits, int total);
+
+  /// No description provided for @nsfwOnlineSearchingSources.
+  ///
+  /// In en, this message translates to:
+  /// **'Searching {completed}/{total}'**
+  String nsfwOnlineSearchingSources(int completed, int total);
+
+  /// No description provided for @nsfwOnlineUnavailableSources.
+  ///
+  /// In en, this message translates to:
+  /// **'{count} empty or blocked source(s)'**
+  String nsfwOnlineUnavailableSources(int count);
+
+  /// No description provided for @nsfwOnlineRetrySource.
+  ///
+  /// In en, this message translates to:
+  /// **'Retry'**
+  String get nsfwOnlineRetrySource;
+
+  /// No description provided for @nsfwOnlineEditKeyword.
+  ///
+  /// In en, this message translates to:
+  /// **'Edit Keyword'**
+  String get nsfwOnlineEditKeyword;
+
+  /// No description provided for @nsfwOnlineOpenBrowser.
+  ///
+  /// In en, this message translates to:
+  /// **'Browser'**
+  String get nsfwOnlineOpenBrowser;
+
+  /// No description provided for @nsfwOnlineEpisodeList.
+  ///
+  /// In en, this message translates to:
+  /// **'Episodes'**
+  String get nsfwOnlineEpisodeList;
+
+  /// No description provided for @nsfwOnlineReverseOrder.
+  ///
+  /// In en, this message translates to:
+  /// **'Reverse'**
+  String get nsfwOnlineReverseOrder;
+
+  /// No description provided for @nsfwOnlineSwitchSource.
+  ///
+  /// In en, this message translates to:
+  /// **'Switch Source'**
+  String get nsfwOnlineSwitchSource;
+
+  /// No description provided for @nsfwOnlineNoRoads.
+  ///
+  /// In en, this message translates to:
+  /// **'No playable routes or episodes were parsed from this page.'**
+  String get nsfwOnlineNoRoads;
+
+  /// No description provided for @nsfwOnlineResolvingStream.
+  ///
+  /// In en, this message translates to:
+  /// **'Resolving stream…'**
+  String get nsfwOnlineResolvingStream;
+
+  /// No description provided for @officialPluginOpenNsfwTab.
+  ///
+  /// In en, this message translates to:
+  /// **'Open NSFW Tab'**
+  String get officialPluginOpenNsfwTab;
+
+  /// No description provided for @officialPluginNsfwTabActiveTag.
+  ///
+  /// In en, this message translates to:
+  /// **'Sidebar Tab On'**
+  String get officialPluginNsfwTabActiveTag;
 }
 
 class _AppLocalizationsDelegate

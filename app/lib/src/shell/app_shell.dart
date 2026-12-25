@@ -13,7 +13,9 @@ import 'package:material_ui/material_ui.dart';
 
 import '../bridge/app_diagnostic_log.dart';
 import '../bridge/fira_core_service.dart';
+import '../bridge/fira_nsfw_bridge_ext.dart';
 import '../bridge/fira_official_plugins_provider.dart';
+import '../features/anime/community_sources_consent.dart';
 import '../features/anime/online_anime_page.dart';
 import '../features/cast/connect_pairing_host.dart';
 import '../features/cast/connect_runtime.dart';
@@ -22,6 +24,7 @@ import '../features/home/home_page.dart';
 import '../features/iptv/iptv_page.dart';
 import '../features/library/downloads_page.dart';
 import '../features/library/library_page.dart';
+import '../features/library/nsfw_vault_page.dart';
 import '../features/player/video_player_page.dart';
 import '../features/plugins/plugins_page.dart';
 import '../features/search/search_page.dart';
@@ -39,6 +42,35 @@ import '../widgets/fira_mascot.dart';
 import '../widgets/fira_motion.dart';
 import 'floating_nav_bar.dart';
 import 'glass_sidebar.dart';
+
+/// Tracks whether a top-level [FiraAppShell] is currently mounted so pushed
+/// pages (such as `PluginsPage`) can jump straight to a shell tab.
+final firaShellActiveProvider =
+    NotifierProvider<FiraShellActiveNotifier, bool>(
+      FiraShellActiveNotifier.new,
+    );
+
+class FiraShellActiveNotifier extends Notifier<bool> {
+  @override
+  bool build() => false;
+
+  void setActive(bool active) => state = active;
+}
+
+/// One-shot tab switch request consumed by [FiraAppShell].
+final firaShellRequestedTabProvider =
+    NotifierProvider<FiraShellRequestedTabNotifier, int?>(
+      FiraShellRequestedTabNotifier.new,
+    );
+
+class FiraShellRequestedTabNotifier extends Notifier<int?> {
+  @override
+  int? build() => null;
+
+  void requestTab(int index) => state = index;
+
+  void clear() => state = null;
+}
 
 /// 桌面端友好滚动行为：允许 Windows/macOS/Linux 鼠标左键拖拽横向滚动影院海报货架。
 class FiraDesktopScrollBehavior extends MaterialScrollBehavior {
@@ -73,11 +105,13 @@ class _FiraAppShellState extends ConsumerState<FiraAppShell> {
   List<int> _activeMobileBarIndices({
     required bool onlineAnimeEnabled,
     required bool iptvEnabled,
+    required bool nsfwEnabled,
   }) => <int>[
     FiraNavDestination.homeIndex,
     FiraNavDestination.libraryIndex,
     if (onlineAnimeEnabled) FiraNavDestination.onlineAnimeIndex,
     if (iptvEnabled) FiraNavDestination.iptvIndex,
+    if (nsfwEnabled) FiraNavDestination.nsfwIndex,
     FiraNavDestination.settingsIndex,
   ];
 
@@ -90,6 +124,9 @@ class _FiraAppShellState extends ConsumerState<FiraAppShell> {
     );
     _dropSub = FileDropListener.instance.listen(_handleDroppedPayload);
     WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) {
+        ref.read(firaShellActiveProvider.notifier).setActive(true);
+      }
       unawaited(_checkStartupUpdate());
     });
   }
@@ -213,13 +250,18 @@ class _FiraAppShellState extends ConsumerState<FiraAppShell> {
   void _goTo(int idx) {
     final onlineAnimeEnabled = ref.read(officialOnlineAnimePluginProvider);
     final iptvEnabled = ref.read(officialIptvPluginProvider);
+    final isAppStore = ref.read(communityAppStoreChannelProvider);
+    final nsfwEnabled =
+        !isAppStore && ref.read(officialNsfwPluginConfigProvider).enabled;
     final isDisabledPluginTab =
         (idx == FiraNavDestination.onlineAnimeIndex && !onlineAnimeEnabled) ||
-        (idx == FiraNavDestination.iptvIndex && !iptvEnabled);
+        (idx == FiraNavDestination.iptvIndex && !iptvEnabled) ||
+        (idx == FiraNavDestination.nsfwIndex && !nsfwEnabled);
     final targetIdx = isDisabledPluginTab ? FiraNavDestination.homeIndex : idx;
     final mobileBarIndices = _activeMobileBarIndices(
       onlineAnimeEnabled: onlineAnimeEnabled,
       iptvEnabled: iptvEnabled,
+      nsfwEnabled: nsfwEnabled,
     );
     _scrollCollapse.expand();
     setState(() {
@@ -271,6 +313,19 @@ class _FiraAppShellState extends ConsumerState<FiraAppShell> {
     final widthClass = adaptive.widthClass;
     final onlineAnimeEnabled = ref.watch(officialOnlineAnimePluginProvider);
     final iptvEnabled = ref.watch(officialIptvPluginProvider);
+    final isAppStore = ref.watch(communityAppStoreChannelProvider);
+    final nsfwConfig = ref.watch(officialNsfwPluginConfigProvider);
+    final nsfwEnabled = !isAppStore && nsfwConfig.enabled;
+
+    ref.listen<int?>(firaShellRequestedTabProvider, (_, requested) {
+      if (requested != null) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted) return;
+          ref.read(firaShellRequestedTabProvider.notifier).clear();
+          _goTo(requested);
+        });
+      }
+    });
 
     ref.listen<bool>(officialOnlineAnimePluginProvider, (_, enabled) {
       if (!enabled && _index == FiraNavDestination.onlineAnimeIndex) {
@@ -282,18 +337,33 @@ class _FiraAppShellState extends ConsumerState<FiraAppShell> {
         _goTo(FiraNavDestination.homeIndex);
       }
     });
+    ref.listen<FiraNsfwPluginConfig>(officialNsfwPluginConfigProvider, (
+      _,
+      cfg,
+    ) {
+      final canShowNsfw =
+          !ref.read(communityAppStoreChannelProvider) && cfg.enabled;
+      if (!canShowNsfw && _index == FiraNavDestination.nsfwIndex) {
+        _goTo(FiraNavDestination.homeIndex);
+      }
+    });
 
     final isCurrentTabDisabled =
         (_index == FiraNavDestination.onlineAnimeIndex &&
             !onlineAnimeEnabled) ||
-        (_index == FiraNavDestination.iptvIndex && !iptvEnabled);
+        (_index == FiraNavDestination.iptvIndex && !iptvEnabled) ||
+        (_index == FiraNavDestination.nsfwIndex && !nsfwEnabled);
     if (isCurrentTabDisabled) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted) return;
         final animeOn = ref.read(officialOnlineAnimePluginProvider);
         final iptvOn = ref.read(officialIptvPluginProvider);
+        final nsfwOn =
+            !ref.read(communityAppStoreChannelProvider) &&
+            ref.read(officialNsfwPluginConfigProvider).enabled;
         if ((_index == FiraNavDestination.onlineAnimeIndex && !animeOn) ||
-            (_index == FiraNavDestination.iptvIndex && !iptvOn)) {
+            (_index == FiraNavDestination.iptvIndex && !iptvOn) ||
+            (_index == FiraNavDestination.nsfwIndex && !nsfwOn)) {
           _goTo(FiraNavDestination.homeIndex);
         }
       });
@@ -318,6 +388,7 @@ class _FiraAppShellState extends ConsumerState<FiraAppShell> {
       if (onlineAnimeEnabled)
         FiraNavDestination.onlineAnime(label: l10n.navAnime),
       if (iptvEnabled) FiraNavDestination.iptv(label: l10n.navIptv),
+      if (nsfwEnabled) FiraNavDestination.nsfw(label: l10n.navNsfw),
       FiraNavDestination(
         index: FiraNavDestination.searchIndex,
         icon: Icons.search_rounded,
@@ -384,6 +455,11 @@ class _FiraAppShellState extends ConsumerState<FiraAppShell> {
               : const SizedBox.shrink(),
           _mountedTabs.contains(FiraNavDestination.settingsIndex)
               ? const RepaintBoundary(child: SettingsPage())
+              : const SizedBox.shrink(),
+          (nsfwEnabled && _mountedTabs.contains(FiraNavDestination.nsfwIndex))
+              ? const RepaintBoundary(
+                  child: NsfwVaultPage(embeddedInShell: true),
+                )
               : const SizedBox.shrink(),
         ],
       ),
@@ -463,6 +539,7 @@ class _FiraAppShellState extends ConsumerState<FiraAppShell> {
     final mobileBarIndices = _activeMobileBarIndices(
       onlineAnimeEnabled: onlineAnimeEnabled,
       iptvEnabled: iptvEnabled,
+      nsfwEnabled: nsfwEnabled,
     );
     final mobileBarPos = mobileBarIndices.indexOf(activeIndex);
     final isMobileBarTab = mobileBarPos >= 0;
@@ -486,12 +563,21 @@ class _FiraAppShellState extends ConsumerState<FiraAppShell> {
           icon: Icons.live_tv_outlined,
           selectedIcon: Icons.live_tv_rounded,
           label: l10n.navAnime,
+          itemKey: const Key('nav_dest_online_anime'),
         ),
       if (iptvEnabled)
         FiraFloatingNavDestination(
           icon: Icons.tv_outlined,
           selectedIcon: Icons.tv_rounded,
           label: l10n.navIptv,
+          itemKey: const Key('nav_dest_iptv'),
+        ),
+      if (nsfwEnabled)
+        FiraFloatingNavDestination(
+          icon: Icons.lock_outline_rounded,
+          selectedIcon: Icons.lock_open_rounded,
+          label: l10n.navNsfw,
+          itemKey: const Key('nav_dest_nsfw'),
         ),
       FiraFloatingNavDestination(
         icon: Icons.settings_outlined,

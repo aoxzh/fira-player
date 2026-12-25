@@ -29,6 +29,7 @@ class FiraNavDestination {
   static const int searchIndex = 4;
   static const int sourcesIndex = 5;
   static const int settingsIndex = 6;
+  static const int nsfwIndex = 7;
 
   /// Optional Official Online Anime (Kazumi) plugin destination.
   factory FiraNavDestination.onlineAnime({required String label}) =>
@@ -48,6 +49,16 @@ class FiraNavDestination {
         selectedIcon: Icons.tv_rounded,
         label: label,
         itemKey: const Key('nav_dest_iptv'),
+      );
+
+  /// Optional Official NSFW Online & Private Vault plugin destination.
+  factory FiraNavDestination.nsfw({required String label}) =>
+      FiraNavDestination(
+        index: nsfwIndex,
+        icon: Icons.lock_outline_rounded,
+        selectedIcon: Icons.lock_open_rounded,
+        label: label,
+        itemKey: const Key('nav_dest_nsfw'),
       );
 
   final int index;
@@ -236,14 +247,18 @@ class FiraGlassSidebar extends StatelessWidget {
                       _SidebarUtilityIcon(
                         icon: Icons.dns_outlined,
                         tooltip: sourcesLabel,
-                        selected: selectedIndex == 5,
-                        onTap: () => onSelectDestination(5),
+                        selected: selectedIndex == FiraNavDestination.sourcesIndex,
+                        onTap: () => onSelectDestination(
+                          FiraNavDestination.sourcesIndex,
+                        ),
                       ),
                       _SidebarUtilityIcon(
                         icon: Icons.settings_outlined,
                         tooltip: settingsLabel,
-                        selected: selectedIndex == 6,
-                        onTap: () => onSelectDestination(6),
+                        selected: selectedIndex == FiraNavDestination.settingsIndex,
+                        onTap: () => onSelectDestination(
+                          FiraNavDestination.settingsIndex,
+                        ),
                       ),
                       const SizedBox(height: FiraSpacing.sm),
                     ] else ...[
@@ -275,8 +290,10 @@ class FiraGlassSidebar extends StatelessWidget {
                             _SidebarUtilityIcon(
                               icon: Icons.dns_outlined,
                               tooltip: sourcesLabel,
-                              selected: selectedIndex == 5,
-                              onTap: () => onSelectDestination(5),
+                              selected: selectedIndex == FiraNavDestination.sourcesIndex,
+                              onTap: () => onSelectDestination(
+                                FiraNavDestination.sourcesIndex,
+                              ),
                             ),
                           ],
                         ),
@@ -285,11 +302,13 @@ class FiraGlassSidebar extends StatelessWidget {
                         icon: Icons.settings_outlined,
                         selectedIcon: Icons.settings_rounded,
                         label: settingsLabel,
-                        selected: selectedIndex == 6,
+                        selected: selectedIndex == FiraNavDestination.settingsIndex,
                         compact: false,
                         quiet: true,
                         borderRadius: itemRadius,
-                        onTap: () => onSelectDestination(6),
+                        onTap: () => onSelectDestination(
+                          FiraNavDestination.settingsIndex,
+                        ),
                       ),
                       const SizedBox(height: FiraSpacing.sm),
                     ],
@@ -387,20 +406,24 @@ class FiraMediumGlassRail extends StatelessWidget {
                 Divider(height: FiraSpacing.md, color: colors.hairlineBorder),
                 // 底部快捷工具：Sources / Settings / 更多工具（Downloads / Plugins / Open URL）
                 _SidebarUtilityIcon(
-                  icon: selectedIndex == 5
+                  icon: selectedIndex == FiraNavDestination.sourcesIndex
                       ? Icons.dns_rounded
                       : Icons.dns_outlined,
                   tooltip: sourcesLabel,
-                  selected: selectedIndex == 5,
-                  onTap: () => onSelectDestination(5),
+                  selected: selectedIndex == FiraNavDestination.sourcesIndex,
+                  onTap: () => onSelectDestination(
+                    FiraNavDestination.sourcesIndex,
+                  ),
                 ),
                 _SidebarUtilityIcon(
-                  icon: selectedIndex == 6
+                  icon: selectedIndex == FiraNavDestination.settingsIndex
                       ? Icons.settings_rounded
                       : Icons.settings_outlined,
                   tooltip: settingsLabel,
-                  selected: selectedIndex == 6,
-                  onTap: () => onSelectDestination(6),
+                  selected: selectedIndex == FiraNavDestination.settingsIndex,
+                  onTap: () => onSelectDestination(
+                    FiraNavDestination.settingsIndex,
+                  ),
                 ),
                 PopupMenuButton<String>(
                   key: const Key('medium_rail_tools_btn'),

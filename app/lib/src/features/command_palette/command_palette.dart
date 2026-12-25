@@ -9,8 +9,11 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../bridge/fira_core_service.dart';
+import '../../bridge/fira_official_plugins_provider.dart';
 import '../../l10n/generated/app_localizations.dart';
+import '../../shell/glass_sidebar.dart';
 import '../../theme/theme.dart';
+import '../anime/community_sources_consent.dart';
 import '../library/collections_page.dart';
 import '../library/downloads_page.dart';
 import '../library/library_health_page.dart';
@@ -129,36 +132,50 @@ class _CommandPaletteDialogState extends ConsumerState<CommandPaletteDialog> {
       widget.onNavigateTab(idx);
     }
 
+    final onlineAnimeEnabled = ref.watch(officialOnlineAnimePluginProvider);
+    final iptvEnabled = ref.watch(officialIptvPluginProvider);
+    final isAppStore = ref.watch(communityAppStoreChannelProvider);
+    final nsfwEnabled =
+        !isAppStore && ref.watch(officialNsfwPluginConfigProvider).enabled;
+
     return [
       _QuickAction(
         label: l10n.navHome,
         icon: Icons.home_rounded,
-        onRun: () => goTab(0),
+        onRun: () => goTab(FiraNavDestination.homeIndex),
       ),
       _QuickAction(
         label: l10n.navLibrary,
         icon: Icons.video_library_rounded,
-        onRun: () => goTab(1),
+        onRun: () => goTab(FiraNavDestination.libraryIndex),
       ),
-      _QuickAction(
-        label: l10n.navAnime,
-        icon: Icons.live_tv_rounded,
-        onRun: () => goTab(2),
-      ),
-      _QuickAction(
-        label: l10n.navIptv,
-        icon: Icons.tv_rounded,
-        onRun: () => goTab(3),
-      ),
+      if (onlineAnimeEnabled)
+        _QuickAction(
+          label: l10n.navAnime,
+          icon: Icons.live_tv_rounded,
+          onRun: () => goTab(FiraNavDestination.onlineAnimeIndex),
+        ),
+      if (iptvEnabled)
+        _QuickAction(
+          label: l10n.navIptv,
+          icon: Icons.tv_rounded,
+          onRun: () => goTab(FiraNavDestination.iptvIndex),
+        ),
+      if (nsfwEnabled)
+        _QuickAction(
+          label: l10n.navNsfw,
+          icon: Icons.lock_open_rounded,
+          onRun: () => goTab(FiraNavDestination.nsfwIndex),
+        ),
       _QuickAction(
         label: l10n.navSources,
         icon: Icons.dns_rounded,
-        onRun: () => goTab(5),
+        onRun: () => goTab(FiraNavDestination.sourcesIndex),
       ),
       _QuickAction(
         label: l10n.navSettings,
         icon: Icons.settings_rounded,
-        onRun: () => goTab(6),
+        onRun: () => goTab(FiraNavDestination.settingsIndex),
       ),
       _QuickAction(
         label: l10n.collectionsTitle,

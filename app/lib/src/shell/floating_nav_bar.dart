@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../theme/theme.dart';
 import '../widgets/fira_motion.dart';
+import 'glass_sidebar.dart';
 
 /// 紧凑悬浮导航栏目的地描述。
 @immutable
@@ -15,11 +16,13 @@ class FiraFloatingNavDestination {
     required this.icon,
     required this.selectedIcon,
     required this.label,
+    this.itemKey,
   });
 
   final IconData icon;
   final IconData selectedIcon;
   final String label;
+  final Key? itemKey;
 }
 
 /// iOS 26 Liquid Glass + M3E 悬浮胶囊底栏 + 独立圆形 Search 按钮。
@@ -96,77 +99,92 @@ class FiraFloatingNavBar extends StatelessWidget {
                       enableDesktopBlur: true,
                       showShadow: true,
                       borderRadius: BorderRadius.circular(FiraRadius.pill),
-                      child: NavigationBarTheme(
-                        data: NavigationBarThemeData(
-                          height: barHeight,
-                          backgroundColor: Colors.transparent,
-                          surfaceTintColor: Colors.transparent,
-                          elevation: 0,
-                          indicatorColor: isBarDestinationActive
-                              ? colors.accentSoft
-                              : Colors.transparent,
-                          indicatorShape: const StadiumBorder(),
-                          labelBehavior: collapsed
-                              ? NavigationDestinationLabelBehavior.alwaysHide
-                              : NavigationDestinationLabelBehavior.alwaysShow,
-                          labelTextStyle: WidgetStateProperty.resolveWith((
-                            states,
-                          ) {
-                            final selected =
-                                isBarDestinationActive &&
-                                states.contains(WidgetState.selected);
-                            return Theme.of(
-                              context,
-                            ).textTheme.labelSmall?.copyWith(
-                              fontSize: 10.5,
-                              height: 1.1,
-                              color: selected
-                                  ? colors.onSurface
-                                  : colors.onSurfaceVariant,
-                              fontWeight: selected
-                                  ? FontWeight.w700
-                                  : FontWeight.w500,
-                            );
-                          }),
-                        ),
-                        child: NavigationBar(
-                          key: const Key('mobile_bottom_nav_bar'),
-                          height: barHeight,
-                          backgroundColor: Colors.transparent,
-                          surfaceTintColor: Colors.transparent,
-                          elevation: 0,
-                          indicatorColor: isBarDestinationActive
-                              ? colors.accentSoft
-                              : Colors.transparent,
-                          indicatorShape: const StadiumBorder(),
-                          labelBehavior: collapsed
-                              ? NavigationDestinationLabelBehavior.alwaysHide
-                              : NavigationDestinationLabelBehavior.alwaysShow,
-                          animationDuration: dur,
-                          selectedIndex: safeSelectedIndex,
-                          onDestinationSelected: onDestinationSelected,
-                          destinations: [
-                            for (final d in destinations)
-                              NavigationDestination(
-                                icon: Icon(
-                                  d.icon,
-                                  size: collapsed ? 21 : 20,
-                                  color: colors.onSurfaceVariant,
+                      child: destinations.length <= 5
+                          ? NavigationBarTheme(
+                              data: NavigationBarThemeData(
+                                height: barHeight,
+                                backgroundColor: Colors.transparent,
+                                surfaceTintColor: Colors.transparent,
+                                elevation: 0,
+                                indicatorColor: isBarDestinationActive
+                                    ? colors.accentSoft
+                                    : Colors.transparent,
+                                indicatorShape: const StadiumBorder(),
+                                labelBehavior: collapsed
+                                    ? NavigationDestinationLabelBehavior
+                                          .alwaysHide
+                                    : NavigationDestinationLabelBehavior
+                                          .alwaysShow,
+                                labelTextStyle: WidgetStateProperty.resolveWith(
+                                  (states) {
+                                    final selected =
+                                        isBarDestinationActive &&
+                                        states.contains(WidgetState.selected);
+                                    return Theme.of(
+                                      context,
+                                    ).textTheme.labelSmall?.copyWith(
+                                      fontSize: 10.5,
+                                      height: 1.1,
+                                      color: selected
+                                          ? colors.onSurface
+                                          : colors.onSurfaceVariant,
+                                      fontWeight: selected
+                                          ? FontWeight.w700
+                                          : FontWeight.w500,
+                                    );
+                                  },
                                 ),
-                                selectedIcon: Icon(
-                                  isBarDestinationActive
-                                      ? d.selectedIcon
-                                      : d.icon,
-                                  size: collapsed ? 21 : 20,
-                                  color: isBarDestinationActive
-                                      ? colors.accent
-                                      : colors.onSurfaceVariant,
-                                ),
-                                label: d.label,
                               ),
-                          ],
-                        ),
-                      ),
+                              child: NavigationBar(
+                                key: const Key('mobile_bottom_nav_bar'),
+                                height: barHeight,
+                                backgroundColor: Colors.transparent,
+                                surfaceTintColor: Colors.transparent,
+                                elevation: 0,
+                                indicatorColor: isBarDestinationActive
+                                    ? colors.accentSoft
+                                    : Colors.transparent,
+                                indicatorShape: const StadiumBorder(),
+                                labelBehavior: collapsed
+                                    ? NavigationDestinationLabelBehavior
+                                          .alwaysHide
+                                    : NavigationDestinationLabelBehavior
+                                          .alwaysShow,
+                                animationDuration: dur,
+                                selectedIndex: safeSelectedIndex,
+                                onDestinationSelected: onDestinationSelected,
+                                destinations: [
+                                  for (final d in destinations)
+                                    NavigationDestination(
+                                      key: d.itemKey,
+                                      icon: Icon(
+                                        d.icon,
+                                        size: collapsed ? 21 : 20,
+                                        color: colors.onSurfaceVariant,
+                                      ),
+                                      selectedIcon: Icon(
+                                        isBarDestinationActive
+                                            ? d.selectedIcon
+                                            : d.icon,
+                                        size: collapsed ? 21 : 20,
+                                        color: isBarDestinationActive
+                                            ? colors.accent
+                                            : colors.onSurfaceVariant,
+                                      ),
+                                      label: d.label,
+                                    ),
+                                ],
+                              ),
+                            )
+                          : _AdaptiveCompactNavStrip(
+                              key: const Key('mobile_bottom_nav_bar'),
+                              destinations: destinations,
+                              selectedIndex: safeSelectedIndex,
+                              isBarDestinationActive: isBarDestinationActive,
+                              collapsed: collapsed,
+                              duration: dur,
+                              onDestinationSelected: onDestinationSelected,
+                            ),
                     ),
                   ),
                 ),
@@ -244,7 +262,7 @@ class FiraMobileSubDestBar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = context.firaColors;
-    final isSources = activeIndex == 5;
+    final isSources = activeIndex == FiraNavDestination.sourcesIndex;
     return Padding(
       padding: const EdgeInsets.fromLTRB(
         FiraSizes.floatingNavMargin,
@@ -313,6 +331,127 @@ class FiraMobileSubDestBar extends StatelessWidget {
           ),
         ),
       ),
+    );
+  }
+}
+
+/// Compact overflow-proof floating pill bar used when 6+ destinations are active
+/// (e.g. Home + Library + Anime + IPTV + NSFW + Settings on narrow phones).
+///
+/// Automatically distributes evenly when width permits (`>= 52dp` per item), or
+/// scrolls horizontally inside the glass capsule on very narrow screens with
+/// zero horizontal overflow or label clipping.
+class _AdaptiveCompactNavStrip extends StatelessWidget {
+  const _AdaptiveCompactNavStrip({
+    super.key,
+    required this.destinations,
+    required this.selectedIndex,
+    required this.isBarDestinationActive,
+    required this.collapsed,
+    required this.duration,
+    required this.onDestinationSelected,
+  });
+
+  final List<FiraFloatingNavDestination> destinations;
+  final int selectedIndex;
+  final bool isBarDestinationActive;
+  final bool collapsed;
+  final Duration duration;
+  final ValueChanged<int> onDestinationSelected;
+
+  static const double _minItemWidth = 52;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.firaColors;
+    final textTheme = Theme.of(context).textTheme;
+
+    Widget buildItem(int index, {required bool expand}) {
+      final d = destinations[index];
+      final selected = isBarDestinationActive && index == selectedIndex;
+      final tile = Tooltip(
+        message: d.label,
+        child: Material(
+          key: d.itemKey,
+          type: MaterialType.transparency,
+          child: InkWell(
+            onTap: () => onDestinationSelected(index),
+            borderRadius: BorderRadius.circular(FiraRadius.pill),
+            child: AnimatedContainer(
+              duration: duration,
+              curve: FiraSprings.fastSpatialCurve,
+              margin: const EdgeInsets.symmetric(horizontal: 2, vertical: 4),
+              padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 3),
+              decoration: BoxDecoration(
+                color: selected ? colors.accentSoft : Colors.transparent,
+                borderRadius: BorderRadius.circular(FiraRadius.pill),
+              ),
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(
+                    selected ? d.selectedIcon : d.icon,
+                    size: collapsed ? 20 : 19,
+                    color: selected ? colors.accent : colors.onSurfaceVariant,
+                  ),
+                  if (!collapsed) ...[
+                    const SizedBox(height: 2),
+                    Text(
+                      d.label,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      textAlign: TextAlign.center,
+                      style: textTheme.labelSmall?.copyWith(
+                        fontSize: 9.5,
+                        height: 1.05,
+                        color: selected
+                            ? colors.onSurface
+                            : colors.onSurfaceVariant,
+                        fontWeight: selected
+                            ? FontWeight.w700
+                            : FontWeight.w500,
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+      if (expand) return Expanded(child: tile);
+      return SizedBox(width: _minItemWidth, child: tile);
+    }
+
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final needed = destinations.length * _minItemWidth + 8;
+        final fitsWithoutScroll = constraints.maxWidth >= needed;
+        if (fitsWithoutScroll) {
+          return Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 4),
+            child: Row(
+              children: [
+                for (var i = 0; i < destinations.length; i++)
+                  buildItem(i, expand: true),
+              ],
+            ),
+          );
+        }
+        return SingleChildScrollView(
+          key: const Key('mobile_bottom_nav_scroll'),
+          scrollDirection: Axis.horizontal,
+          physics: const BouncingScrollPhysics(),
+          padding: const EdgeInsets.symmetric(horizontal: 4),
+          child: Row(
+            children: [
+              for (var i = 0; i < destinations.length; i++)
+                buildItem(i, expand: false),
+            ],
+          ),
+        );
+      },
     );
   }
 }

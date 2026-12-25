@@ -4299,4 +4299,129 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get onlineSubLangJa => '日本語';
+
+  @override
+  String get navNsfw => 'NSFW';
+
+  @override
+  String get nsfwHubModeOnline => 'オンライン NSFW';
+
+  @override
+  String get nsfwHubModeVault => 'プライベート保管庫';
+
+  @override
+  String get nsfwOnlineSearchHint => 'オンライン NSFW ルールを検索（作品名・品番・出演者…）';
+
+  @override
+  String get nsfwOnlineManageRules => 'ルール管理';
+
+  @override
+  String get nsfwOnlineRulesSheetTitle => 'NSFW オンラインルール管理';
+
+  @override
+  String get nsfwOnlineRulesDisclaimer =>
+      '法令遵守に関する注意：Fira Player には成人向けサイトや配信ソースは一切含まれていません。Kazumi 互換ルールはすべてユーザーが独自に追加するもので、アニメタブや通常ライブラリから完全に隔離されて保存されます。';
+
+  @override
+  String get nsfwOnlineEmptyRulesTitle => 'NSFW ルールが未登録です';
+
+  @override
+  String get nsfwOnlineEmptyRulesBody =>
+      'ユーザー提供の Kazumi 互換 JSON・Base64・URL ルールをインポートすると、この隔離された空間内でオンライン検索・再生できます。';
+
+  @override
+  String get nsfwOnlineTabFavorites => 'お気に入り';
+
+  @override
+  String get nsfwOnlineTabHistory => '視聴履歴';
+
+  @override
+  String get nsfwOnlineEmptyFavoritesTitle => 'お気に入りはまだありません';
+
+  @override
+  String get nsfwOnlineEmptyFavoritesBody =>
+      'オンライン作品をブックマークすると、隔離された専用リストで管理できます。';
+
+  @override
+  String get nsfwOnlineEmptyHistoryTitle => 'オンライン視聴履歴はありません';
+
+  @override
+  String get nsfwOnlineEmptyHistoryBody =>
+      'NSFW オンラインルールの再生履歴はこの専用空間にのみ保存され、通常ライブラリやアニメ履歴には共有されません。';
+
+  @override
+  String get nsfwOnlineClearHistory => '履歴をクリア';
+
+  @override
+  String get nsfwOnlineHistoryCleared => 'オンライン NSFW 視聴履歴をクリアしました';
+
+  @override
+  String get nsfwOnlineRuleTestBtn => 'テスト';
+
+  @override
+  String nsfwOnlineRuleTestTitle(String name) {
+    return 'ルールをテスト：$name';
+  }
+
+  @override
+  String get nsfwOnlineRuleTestHint => 'テスト用のキーワードまたは品番を入力…';
+
+  @override
+  String get nsfwOnlineRuleTestEmpty => 'このキーワードでは 0 件でした。';
+
+  @override
+  String get nsfwOnlineCopyBase64 => 'Base64 をコピー';
+
+  @override
+  String get nsfwOnlineCopyJson => 'JSON をコピー';
+
+  @override
+  String nsfwOnlineImportedCount(int count) {
+    return '$count 件の NSFW ルールをインポートしました';
+  }
+
+  @override
+  String nsfwOnlineSourcesMatched(int hits, int total) {
+    return '$hits/$total ソース一致';
+  }
+
+  @override
+  String nsfwOnlineSearchingSources(int completed, int total) {
+    return '検索中 $completed/$total';
+  }
+
+  @override
+  String nsfwOnlineUnavailableSources(int count) {
+    return '$count 件の空結果またはブロックされたソース';
+  }
+
+  @override
+  String get nsfwOnlineRetrySource => '再試行';
+
+  @override
+  String get nsfwOnlineEditKeyword => '語句を変更';
+
+  @override
+  String get nsfwOnlineOpenBrowser => 'ブラウザ';
+
+  @override
+  String get nsfwOnlineEpisodeList => 'エピソード';
+
+  @override
+  String get nsfwOnlineReverseOrder => '逆順';
+
+  @override
+  String get nsfwOnlineSwitchSource => 'ソース切替';
+
+  @override
+  String get nsfwOnlineNoRoads => 'このページから再生可能なルートやエピソードを解析できませんでした。';
+
+  @override
+  String get nsfwOnlineResolvingStream => 'ストリームを解析中…';
+
+  @override
+  String get officialPluginOpenNsfwTab => 'NSFW タブを開く';
+
+  @override
+  String get officialPluginNsfwTabActiveTag => 'ナビ表示中';
 }

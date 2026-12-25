@@ -12,6 +12,8 @@ import '../../bridge/fira_core_service.dart';
 import '../../bridge/fira_nsfw_bridge_ext.dart';
 import '../../bridge/fira_official_plugins_provider.dart';
 import '../../l10n/generated/app_localizations.dart';
+import '../../shell/app_shell.dart';
+import '../../shell/glass_sidebar.dart';
 import '../../theme/theme.dart';
 import '../../widgets/fira_adaptive_sheet.dart';
 import '../library/nsfw_vault_page.dart';
@@ -92,12 +94,22 @@ class _OfficialPluginsHubCardState
     );
   }
 
+  void _jumpToNsfwTab() {
+    ref
+        .read(firaShellRequestedTabProvider.notifier)
+        .requestTab(FiraNavDestination.nsfwIndex);
+    if (Navigator.of(context).canPop()) {
+      Navigator.of(context).pop();
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
     final onlineAnimeEnabled = ref.watch(officialOnlineAnimePluginProvider);
     final iptvEnabled = ref.watch(officialIptvPluginProvider);
     final nsfwConfig = ref.watch(officialNsfwPluginConfigProvider);
+    final shellActive = ref.watch(firaShellActiveProvider);
     final showNsfwRow = widget.channel != 'app_store';
 
     return Column(
@@ -190,6 +202,16 @@ class _OfficialPluginsHubCardState
                         runSpacing: FiraSpacing.xs,
                         crossAxisAlignment: WrapCrossAlignment.center,
                         children: [
+                          if (shellActive && Navigator.of(context).canPop())
+                            FilledButton.tonalIcon(
+                              key: const Key('official_plugin_nsfw_go_tab_btn'),
+                              onPressed: _jumpToNsfwTab,
+                              icon: const Icon(
+                                Icons.open_in_new_rounded,
+                                size: 16,
+                              ),
+                              label: Text(l10n.officialPluginOpenNsfwTab),
+                            ),
                           OutlinedButton.icon(
                             key: const Key('official_plugin_nsfw_config_btn'),
                             onPressed: _openNsfwConfigSheet,
@@ -201,6 +223,10 @@ class _OfficialPluginsHubCardState
                             onPressed: _openPrivateVault,
                             icon: const Icon(Icons.lock_open_rounded, size: 16),
                             label: Text(l10n.officialPluginOpenVault),
+                          ),
+                          FiraMetaTag(
+                            label: l10n.officialPluginNsfwTabActiveTag,
+                            tone: FiraMetaTagTone.success,
                           ),
                           if (nsfwConfig.tmdbR18Enabled)
                             const FiraMetaTag(label: 'TMDB R18'),
@@ -259,22 +285,25 @@ class _OfficialPluginRow extends StatelessWidget {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Wrap(
-                      spacing: FiraSpacing.xs + 2,
-                      runSpacing: FiraSpacing.xs,
-                      crossAxisAlignment: WrapCrossAlignment.center,
-                      children: [
-                        Text(
-                          title,
-                          style: textTheme.bodyMedium?.copyWith(
-                            fontWeight: FontWeight.w600,
-                            color: colors.onSurface,
-                          ),
-                        ),
-                        ...tags,
-                      ],
+                    Text(
+                      title,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: textTheme.bodyMedium?.copyWith(
+                        fontWeight: FontWeight.w600,
+                        color: colors.onSurface,
+                      ),
                     ),
-                    const SizedBox(height: 2),
+                    if (tags.isNotEmpty) ...[
+                      const SizedBox(height: FiraSpacing.xs),
+                      Wrap(
+                        spacing: FiraSpacing.xs + 2,
+                        runSpacing: FiraSpacing.xs,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: tags,
+                      ),
+                    ],
+                    const SizedBox(height: FiraSpacing.xs),
                     Text(
                       subtitle,
                       style: textTheme.bodySmall?.copyWith(

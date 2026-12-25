@@ -4251,6 +4251,130 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get onlineSubLangJa => '日文';
+
+  @override
+  String get navNsfw => '成人';
+
+  @override
+  String get nsfwHubModeOnline => '在线 NSFW';
+
+  @override
+  String get nsfwHubModeVault => '私密保险库';
+
+  @override
+  String get nsfwOnlineSearchHint => '搜索在线 NSFW 规则（片名、番号、演员…）';
+
+  @override
+  String get nsfwOnlineManageRules => '管理规则';
+
+  @override
+  String get nsfwOnlineRulesSheetTitle => 'NSFW 在线规则管理';
+
+  @override
+  String get nsfwOnlineRulesDisclaimer =>
+      '合规声明：Fira Player 不内置任何成人站点或片源。所有 Kazumi 兼容规则均由用户自行导入，并与追番标签及常规片库完全隔离存储。';
+
+  @override
+  String get nsfwOnlineEmptyRulesTitle => '尚未导入 NSFW 在线规则';
+
+  @override
+  String get nsfwOnlineEmptyRulesBody =>
+      '请导入用户自备的 Kazumi 兼容 JSON、Base64 或 URL 规则订阅，即可在此隔离私密空间内在线检索与播放。';
+
+  @override
+  String get nsfwOnlineTabFavorites => '我的收藏';
+
+  @override
+  String get nsfwOnlineTabHistory => '观看历史';
+
+  @override
+  String get nsfwOnlineEmptyFavoritesTitle => '暂无收藏条目';
+
+  @override
+  String get nsfwOnlineEmptyFavoritesBody => '收藏任意在线条目，即可在此私密空间内独立管理追看列表。';
+
+  @override
+  String get nsfwOnlineEmptyHistoryTitle => '暂无在线观看记录';
+
+  @override
+  String get nsfwOnlineEmptyHistoryBody =>
+      '在线 NSFW 规则的播放记录严格隔离保存在此私密空间内，不会泄露至主片库或追番历史。';
+
+  @override
+  String get nsfwOnlineClearHistory => '清空历史';
+
+  @override
+  String get nsfwOnlineHistoryCleared => '已清空在线 NSFW 观看历史';
+
+  @override
+  String get nsfwOnlineRuleTestBtn => '测试';
+
+  @override
+  String nsfwOnlineRuleTestTitle(String name) {
+    return '测试规则：$name';
+  }
+
+  @override
+  String get nsfwOnlineRuleTestHint => '输入测试关键词或番号…';
+
+  @override
+  String get nsfwOnlineRuleTestEmpty => '该关键词返回 0 条结果。';
+
+  @override
+  String get nsfwOnlineCopyBase64 => '复制 Base64';
+
+  @override
+  String get nsfwOnlineCopyJson => '复制 JSON';
+
+  @override
+  String nsfwOnlineImportedCount(int count) {
+    return '已导入 $count 条 NSFW 规则';
+  }
+
+  @override
+  String nsfwOnlineSourcesMatched(int hits, int total) {
+    return '$hits/$total 源命中';
+  }
+
+  @override
+  String nsfwOnlineSearchingSources(int completed, int total) {
+    return '检索中 $completed/$total';
+  }
+
+  @override
+  String nsfwOnlineUnavailableSources(int count) {
+    return '$count 个空结果或受限规则源';
+  }
+
+  @override
+  String get nsfwOnlineRetrySource => '重试';
+
+  @override
+  String get nsfwOnlineEditKeyword => '改词';
+
+  @override
+  String get nsfwOnlineOpenBrowser => '浏览器';
+
+  @override
+  String get nsfwOnlineEpisodeList => '选集列表';
+
+  @override
+  String get nsfwOnlineReverseOrder => '倒序';
+
+  @override
+  String get nsfwOnlineSwitchSource => '切换来源';
+
+  @override
+  String get nsfwOnlineNoRoads => '未从该页面解析到可播放线路或剧集。';
+
+  @override
+  String get nsfwOnlineResolvingStream => '正在嗅探视频流…';
+
+  @override
+  String get officialPluginOpenNsfwTab => '前往 NSFW 标签';
+
+  @override
+  String get officialPluginNsfwTabActiveTag => '导航栏已启用';
 }
 
 /// The translations for Chinese, using the Han script (`zh_Hant`).
@@ -8503,6 +8627,130 @@ class AppLocalizationsZhHant extends AppLocalizationsZh {
 
   @override
   String get onlineSubLangJa => '日文';
+
+  @override
+  String get navNsfw => '成人';
+
+  @override
+  String get nsfwHubModeOnline => '線上 NSFW';
+
+  @override
+  String get nsfwHubModeVault => '私密保險庫';
+
+  @override
+  String get nsfwOnlineSearchHint => '檢索線上 NSFW 規則（片名、番號、演員…）';
+
+  @override
+  String get nsfwOnlineManageRules => '管理規則';
+
+  @override
+  String get nsfwOnlineRulesSheetTitle => 'NSFW 線上規則管理';
+
+  @override
+  String get nsfwOnlineRulesDisclaimer =>
+      '合規聲明：Fira Player 不內建任何成人站點或片源。所有 Kazumi 相容規則均由使用者自行匯入，並與追番標籤及常規片庫完全隔離儲存。';
+
+  @override
+  String get nsfwOnlineEmptyRulesTitle => '尚未匯入 NSFW 線上規則';
+
+  @override
+  String get nsfwOnlineEmptyRulesBody =>
+      '請匯入使用者自備的 Kazumi 相容 JSON、Base64 或 URL 規則訂閱，即可在此隔離私密空間內線上檢索與播放。';
+
+  @override
+  String get nsfwOnlineTabFavorites => '我的收藏';
+
+  @override
+  String get nsfwOnlineTabHistory => '觀看歷史';
+
+  @override
+  String get nsfwOnlineEmptyFavoritesTitle => '暫無收藏條目';
+
+  @override
+  String get nsfwOnlineEmptyFavoritesBody => '收藏任意線上條目，即可在此私密空間內獨立管理清單。';
+
+  @override
+  String get nsfwOnlineEmptyHistoryTitle => '暫無線上觀看記錄';
+
+  @override
+  String get nsfwOnlineEmptyHistoryBody =>
+      '線上 NSFW 規則的播放記錄嚴格隔離保存在此私密空間內，不會洩露至主片庫或追番歷史。';
+
+  @override
+  String get nsfwOnlineClearHistory => '清空歷史';
+
+  @override
+  String get nsfwOnlineHistoryCleared => '已清空線上 NSFW 觀看歷史';
+
+  @override
+  String get nsfwOnlineRuleTestBtn => '測試';
+
+  @override
+  String nsfwOnlineRuleTestTitle(String name) {
+    return '測試規則：$name';
+  }
+
+  @override
+  String get nsfwOnlineRuleTestHint => '輸入測試關鍵詞或番號…';
+
+  @override
+  String get nsfwOnlineRuleTestEmpty => '該關鍵詞返回 0 條結果。';
+
+  @override
+  String get nsfwOnlineCopyBase64 => '複製 Base64';
+
+  @override
+  String get nsfwOnlineCopyJson => '複製 JSON';
+
+  @override
+  String nsfwOnlineImportedCount(int count) {
+    return '已匯入 $count 條 NSFW 規則';
+  }
+
+  @override
+  String nsfwOnlineSourcesMatched(int hits, int total) {
+    return '$hits/$total 源命中';
+  }
+
+  @override
+  String nsfwOnlineSearchingSources(int completed, int total) {
+    return '檢索中 $completed/$total';
+  }
+
+  @override
+  String nsfwOnlineUnavailableSources(int count) {
+    return '$count 個空結果或受限規則源';
+  }
+
+  @override
+  String get nsfwOnlineRetrySource => '重試';
+
+  @override
+  String get nsfwOnlineEditKeyword => '改詞';
+
+  @override
+  String get nsfwOnlineOpenBrowser => '瀏覽器';
+
+  @override
+  String get nsfwOnlineEpisodeList => '選集列表';
+
+  @override
+  String get nsfwOnlineReverseOrder => '倒序';
+
+  @override
+  String get nsfwOnlineSwitchSource => '切換來源';
+
+  @override
+  String get nsfwOnlineNoRoads => '未從該頁面解析到可播放線路或劇集。';
+
+  @override
+  String get nsfwOnlineResolvingStream => '正在嗅探視訊流…';
+
+  @override
+  String get officialPluginOpenNsfwTab => '前往 NSFW 標籤';
+
+  @override
+  String get officialPluginNsfwTabActiveTag => '導覽欄已啟用';
 }
 
 /// The translations for Chinese, as used in Taiwan (`zh_TW`).
@@ -12754,4 +13002,128 @@ class AppLocalizationsZhTw extends AppLocalizationsZh {
 
   @override
   String get onlineSubLangJa => '日文';
+
+  @override
+  String get navNsfw => '成人';
+
+  @override
+  String get nsfwHubModeOnline => '線上 NSFW';
+
+  @override
+  String get nsfwHubModeVault => '私密保險庫';
+
+  @override
+  String get nsfwOnlineSearchHint => '搜尋線上 NSFW 規則（片名、番號、演員…）';
+
+  @override
+  String get nsfwOnlineManageRules => '管理規則';
+
+  @override
+  String get nsfwOnlineRulesSheetTitle => 'NSFW 線上規則管理';
+
+  @override
+  String get nsfwOnlineRulesDisclaimer =>
+      '合規聲明：Fira Player 不內建任何成人網站或片源。所有 Kazumi 相容規則皆由使用者自行匯入，並與追番分頁及一般片庫完全隔離儲存。';
+
+  @override
+  String get nsfwOnlineEmptyRulesTitle => '尚未匯入 NSFW 線上規則';
+
+  @override
+  String get nsfwOnlineEmptyRulesBody =>
+      '請匯入使用者自備的 Kazumi 相容 JSON、Base64 或 URL 規則訂閱，即可在此隔離私密空間內線上搜尋與播放。';
+
+  @override
+  String get nsfwOnlineTabFavorites => '我的收藏';
+
+  @override
+  String get nsfwOnlineTabHistory => '觀看紀錄';
+
+  @override
+  String get nsfwOnlineEmptyFavoritesTitle => '尚無收藏項目';
+
+  @override
+  String get nsfwOnlineEmptyFavoritesBody => '收藏任意線上項目，即可在此私密空間內獨立管理清單。';
+
+  @override
+  String get nsfwOnlineEmptyHistoryTitle => '尚無線上觀看紀錄';
+
+  @override
+  String get nsfwOnlineEmptyHistoryBody =>
+      '線上 NSFW 規則的播放紀錄嚴格隔離儲存在此私密空間內，不會外洩至主片庫或追番紀錄。';
+
+  @override
+  String get nsfwOnlineClearHistory => '清除紀錄';
+
+  @override
+  String get nsfwOnlineHistoryCleared => '已清除線上 NSFW 觀看紀錄';
+
+  @override
+  String get nsfwOnlineRuleTestBtn => '測試';
+
+  @override
+  String nsfwOnlineRuleTestTitle(String name) {
+    return '測試規則：$name';
+  }
+
+  @override
+  String get nsfwOnlineRuleTestHint => '輸入測試關鍵字或番號…';
+
+  @override
+  String get nsfwOnlineRuleTestEmpty => '此關鍵字回傳 0 筆結果。';
+
+  @override
+  String get nsfwOnlineCopyBase64 => '複製 Base64';
+
+  @override
+  String get nsfwOnlineCopyJson => '複製 JSON';
+
+  @override
+  String nsfwOnlineImportedCount(int count) {
+    return '已匯入 $count 筆 NSFW 規則';
+  }
+
+  @override
+  String nsfwOnlineSourcesMatched(int hits, int total) {
+    return '$hits/$total 來源命中';
+  }
+
+  @override
+  String nsfwOnlineSearchingSources(int completed, int total) {
+    return '搜尋中 $completed/$total';
+  }
+
+  @override
+  String nsfwOnlineUnavailableSources(int count) {
+    return '$count 個無結果或受限來源';
+  }
+
+  @override
+  String get nsfwOnlineRetrySource => '重試';
+
+  @override
+  String get nsfwOnlineEditKeyword => '改詞';
+
+  @override
+  String get nsfwOnlineOpenBrowser => '瀏覽器';
+
+  @override
+  String get nsfwOnlineEpisodeList => '集數列表';
+
+  @override
+  String get nsfwOnlineReverseOrder => '倒序';
+
+  @override
+  String get nsfwOnlineSwitchSource => '切換來源';
+
+  @override
+  String get nsfwOnlineNoRoads => '無法從此頁面解析可播放線路或集數。';
+
+  @override
+  String get nsfwOnlineResolvingStream => '正在嗅探影片串流…';
+
+  @override
+  String get officialPluginOpenNsfwTab => '前往 NSFW 分頁';
+
+  @override
+  String get officialPluginNsfwTabActiveTag => '導覽列已啟用';
 }

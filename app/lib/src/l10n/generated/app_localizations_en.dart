@@ -4375,4 +4375,131 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get onlineSubLangJa => 'JA';
+
+  @override
+  String get navNsfw => 'NSFW';
+
+  @override
+  String get nsfwHubModeOnline => 'Online NSFW';
+
+  @override
+  String get nsfwHubModeVault => 'Private Vault';
+
+  @override
+  String get nsfwOnlineSearchHint =>
+      'Search online NSFW rules (title, code, actress…)';
+
+  @override
+  String get nsfwOnlineManageRules => 'NSFW Rules';
+
+  @override
+  String get nsfwOnlineRulesSheetTitle => 'NSFW Online Rules';
+
+  @override
+  String get nsfwOnlineRulesDisclaimer =>
+      'Compliance Notice: Fira Player bundles zero adult websites or streams. All Kazumi-compatible rules are user-supplied and strictly isolated from the Anime tab and standard library.';
+
+  @override
+  String get nsfwOnlineEmptyRulesTitle => 'No NSFW Rules Imported';
+
+  @override
+  String get nsfwOnlineEmptyRulesBody =>
+      'Import user-supplied Kazumi-compatible JSON, Base64, or URL rule collections to search and stream online inside this private space.';
+
+  @override
+  String get nsfwOnlineTabFavorites => 'Favorites';
+
+  @override
+  String get nsfwOnlineTabHistory => 'History';
+
+  @override
+  String get nsfwOnlineEmptyFavoritesTitle => 'No Saved Favorites Yet';
+
+  @override
+  String get nsfwOnlineEmptyFavoritesBody =>
+      'Bookmark any online title to build an isolated private watchlist.';
+
+  @override
+  String get nsfwOnlineEmptyHistoryTitle => 'No Online Watch History';
+
+  @override
+  String get nsfwOnlineEmptyHistoryBody =>
+      'Watch history from online NSFW rules stays strictly isolated inside this private space.';
+
+  @override
+  String get nsfwOnlineClearHistory => 'Clear History';
+
+  @override
+  String get nsfwOnlineHistoryCleared => 'Online NSFW history cleared';
+
+  @override
+  String get nsfwOnlineRuleTestBtn => 'Test';
+
+  @override
+  String nsfwOnlineRuleTestTitle(String name) {
+    return 'Test Rule: $name';
+  }
+
+  @override
+  String get nsfwOnlineRuleTestHint => 'Enter test keyword or code…';
+
+  @override
+  String get nsfwOnlineRuleTestEmpty => '0 matches returned for this keyword.';
+
+  @override
+  String get nsfwOnlineCopyBase64 => 'Copy Base64';
+
+  @override
+  String get nsfwOnlineCopyJson => 'Copy JSON';
+
+  @override
+  String nsfwOnlineImportedCount(int count) {
+    return 'Imported $count NSFW rule(s)';
+  }
+
+  @override
+  String nsfwOnlineSourcesMatched(int hits, int total) {
+    return '$hits/$total sources matched';
+  }
+
+  @override
+  String nsfwOnlineSearchingSources(int completed, int total) {
+    return 'Searching $completed/$total';
+  }
+
+  @override
+  String nsfwOnlineUnavailableSources(int count) {
+    return '$count empty or blocked source(s)';
+  }
+
+  @override
+  String get nsfwOnlineRetrySource => 'Retry';
+
+  @override
+  String get nsfwOnlineEditKeyword => 'Edit Keyword';
+
+  @override
+  String get nsfwOnlineOpenBrowser => 'Browser';
+
+  @override
+  String get nsfwOnlineEpisodeList => 'Episodes';
+
+  @override
+  String get nsfwOnlineReverseOrder => 'Reverse';
+
+  @override
+  String get nsfwOnlineSwitchSource => 'Switch Source';
+
+  @override
+  String get nsfwOnlineNoRoads =>
+      'No playable routes or episodes were parsed from this page.';
+
+  @override
+  String get nsfwOnlineResolvingStream => 'Resolving stream…';
+
+  @override
+  String get officialPluginOpenNsfwTab => 'Open NSFW Tab';
+
+  @override
+  String get officialPluginNsfwTabActiveTag => 'Sidebar Tab On';
 }

@@ -2223,5 +2223,83 @@
   "onlineSubLangZhCn": "ZH-CN",
   "onlineSubLangZhTw": "ZH-TW",
   "onlineSubLangEn": "EN",
-  "onlineSubLangJa": "JA"
+  "onlineSubLangJa": "JA",
+  "navNsfw": "NSFW",
+  "nsfwHubModeOnline": "Online NSFW",
+  "nsfwHubModeVault": "Private Vault",
+  "nsfwOnlineSearchHint": "Search online NSFW rules (title, code, actress…)",
+  "nsfwOnlineManageRules": "NSFW Rules",
+  "nsfwOnlineRulesSheetTitle": "NSFW Online Rules",
+  "nsfwOnlineRulesDisclaimer": "Compliance Notice: Fira Player bundles zero adult websites or streams. All Kazumi-compatible rules are user-supplied and strictly isolated from the Anime tab and standard library.",
+  "nsfwOnlineEmptyRulesTitle": "No NSFW Rules Imported",
+  "nsfwOnlineEmptyRulesBody": "Import user-supplied Kazumi-compatible JSON, Base64, or URL rule collections to search and stream online inside this private space.",
+  "nsfwOnlineTabFavorites": "Favorites",
+  "nsfwOnlineTabHistory": "History",
+  "nsfwOnlineEmptyFavoritesTitle": "No Saved Favorites Yet",
+  "nsfwOnlineEmptyFavoritesBody": "Bookmark any online title to build an isolated private watchlist.",
+  "nsfwOnlineEmptyHistoryTitle": "No Online Watch History",
+  "nsfwOnlineEmptyHistoryBody": "Watch history from online NSFW rules stays strictly isolated inside this private space.",
+  "nsfwOnlineClearHistory": "Clear History",
+  "nsfwOnlineHistoryCleared": "Online NSFW history cleared",
+  "nsfwOnlineRuleTestBtn": "Test",
+  "nsfwOnlineRuleTestTitle": "Test Rule: {name}",
+  "@nsfwOnlineRuleTestTitle": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "nsfwOnlineRuleTestHint": "Enter test keyword or code…",
+  "nsfwOnlineRuleTestEmpty": "0 matches returned for this keyword.",
+  "nsfwOnlineCopyBase64": "Copy Base64",
+  "nsfwOnlineCopyJson": "Copy JSON",
+  "nsfwOnlineImportedCount": "Imported {count} NSFW rule(s)",
+  "@nsfwOnlineImportedCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "nsfwOnlineSourcesMatched": "{hits}/{total} sources matched",
+  "@nsfwOnlineSourcesMatched": {
+    "placeholders": {
+      "hits": {
+        "type": "int"
+      },
+      "total": {
+        "type": "int"
+      }
+    }
+  },
+  "nsfwOnlineSearchingSources": "Searching {completed}/{total}",
+  "@nsfwOnlineSearchingSources": {
+    "placeholders": {
+      "completed": {
+        "type": "int"
+      },
+      "total": {
+        "type": "int"
+      }
+    }
+  },
+  "nsfwOnlineUnavailableSources": "{count} empty or blocked source(s)",
+  "@nsfwOnlineUnavailableSources": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "nsfwOnlineRetrySource": "Retry",
+  "nsfwOnlineEditKeyword": "Edit Keyword",
+  "nsfwOnlineOpenBrowser": "Browser",
+  "nsfwOnlineEpisodeList": "Episodes",
+  "nsfwOnlineReverseOrder": "Reverse",
+  "nsfwOnlineSwitchSource": "Switch Source",
+  "nsfwOnlineNoRoads": "No playable routes or episodes were parsed from this page.",
+  "nsfwOnlineResolvingStream": "Resolving stream…",
+  "officialPluginOpenNsfwTab": "Open NSFW Tab",
+  "officialPluginNsfwTabActiveTag": "Sidebar Tab On"
 }

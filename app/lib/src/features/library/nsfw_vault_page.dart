@@ -1,12 +1,9 @@
-// Isolated Private / NSFW Vault page with in-memory session lock, auto-lock on
-// background lifecycle, discreet blur toggle, release code search, facets, and
-// local cover cropping (Obsidian Cinema).
+// Isolated NSFW Hub (Online NSFW + Private Vault) with in-memory session lock,
+// auto-lock on background lifecycle, discreet blur toggle, Kazumi-style online
+// NSFW search & playback, release-code search, facets, and local cover cropping.
 
 import 'dart:async';
-import 'dart:io';
-import 'dart:ui' show ImageFilter;
 
-import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -18,8 +15,13 @@ import '../../layout/adaptive_layout.dart';
 import '../../theme/theme.dart';
 import '../../widgets/fira_adaptive_sheet.dart';
 import '../../widgets/fira_mascot.dart';
+import '../nsfw/nsfw_online_panel.dart';
+import '../nsfw/nsfw_vault_widgets.dart';
 import 'media_detail_page.dart';
 import 'nsfw_pin_dialog.dart';
+
+/// Active mode inside the unlocked NSFW space.
+enum NsfwHubMode { online, vault }
 
 /// Reads the Official NSFW Plugin configuration snapshot (gracefully defaults to
 /// disabled when unavailable or on error).
@@ -35,13 +37,29 @@ final nsfwPluginConfigProvider = FutureProvider<FiraNsfwPluginConfig>((
   }
 });
 
-/// Private / NSFW Vault page.
+/// Unified NSFW Hub & Private Vault page.
 ///
 /// - Defaults to locked in-memory on every open (`_unlocked == false`).
 /// - Automatically locks whenever the app enters `paused` or `hidden`.
 /// - Queries ZERO NSFW items or facets while disabled or locked.
+/// - Hosts two cleanly separated modes once unlocked:
+///   1. **Online NSFW** (Kazumi-style multi-source streaming with isolated rules/history)
+///   2. **Private Vault** (local private library with release-code search & facets)
 class NsfwVaultPage extends ConsumerStatefulWidget {
-  const NsfwVaultPage({super.key});
+  const NsfwVaultPage({
+    super.key,
+    this.embeddedInShell = false,
+    this.initialMode,
+  });
+
+  /// True when hosted as a top-level tab inside `FiraAppShell` (omits the
+  /// redundant back button and defaults to Online NSFW).
+  final bool embeddedInShell;
+
+  /// Optional starting mode once unlocked (defaults to [NsfwHubMode.online]
+  /// when [embeddedInShell] is true, and [NsfwHubMode.vault] when pushed as a
+  /// standalone Private Vault route).
+  final NsfwHubMode? initialMode;
 
   @override
   ConsumerState<NsfwVaultPage> createState() => _NsfwVaultPageState();
@@ -54,6 +72,8 @@ class _NsfwVaultPageState extends ConsumerState<NsfwVaultPage>
   bool _unlocked = false;
   bool _blurInitialized = false;
   bool _blurThumbnails = true;
+  late NsfwHubMode _activeMode;
+  bool _vaultLoadedInSession = false;
 
   // Active filter state (only queried while unlocked & enabled).
   String _query = '';
@@ -74,6 +94,9 @@ class _NsfwVaultPageState extends ConsumerState<NsfwVaultPage>
   @override
   void initState() {
     super.initState();
+    _activeMode =
+        widget.initialMode ??
+        (widget.embeddedInShell ? NsfwHubMode.online : NsfwHubMode.vault);
     WidgetsBinding.instance.addObserver(this);
   }
 
@@ -120,6 +143,7 @@ class _NsfwVaultPageState extends ConsumerState<NsfwVaultPage>
     }
     if (!_unlocked && _items.isEmpty) return;
     _loadGeneration++;
+    _vaultLoadedInSession = false;
     if (!mounted) {
       _unlocked = false;
       _items = const [];
@@ -148,12 +172,25 @@ class _NsfwVaultPageState extends ConsumerState<NsfwVaultPage>
     ref.read(nsfwVaultUnlockedProvider.notifier).unlock();
     setState(() {
       _unlocked = true;
+      _vaultLoadedInSession = false;
       if (!_blurInitialized) {
         _blurThumbnails = config.blurThumbnails;
         _blurInitialized = true;
       }
     });
-    await _loadVaultData(includeFacets: true);
+    if (_activeMode == NsfwHubMode.vault) {
+      _vaultLoadedInSession = true;
+      await _loadVaultData(includeFacets: true);
+    }
+  }
+
+  void _switchMode(NsfwHubMode next) {
+    if (_activeMode == next) return;
+    setState(() => _activeMode = next);
+    if (next == NsfwHubMode.vault && _unlocked && !_vaultLoadedInSession) {
+      _vaultLoadedInSession = true;
+      unawaited(_loadVaultData(includeFacets: true));
+    }
   }
 
   Future<void> _loadVaultData({bool includeFacets = false}) async {
@@ -330,20 +367,33 @@ class _NsfwVaultPageState extends ConsumerState<NsfwVaultPage>
     );
   }
 
-  Widget _buildBackButton(BuildContext context, AppLocalizations l10n) => IconButton(
-    key: const Key('nsfw_vault_back_btn'),
-    tooltip: l10n.nsfwVaultBackTooltip,
-    onPressed: () => Navigator.of(context).maybePop(),
-    icon: const Icon(Icons.arrow_back_rounded),
-  );
+  Widget? _buildBackButton(BuildContext context, AppLocalizations l10n) {
+    if (widget.embeddedInShell) return null;
+    return IconButton(
+      key: const Key('nsfw_vault_back_btn'),
+      tooltip: l10n.nsfwVaultBackTooltip,
+      onPressed: () => Navigator.of(context).maybePop(),
+      icon: const Icon(Icons.arrow_back_rounded),
+    );
+  }
 
-  Widget _buildDisabledBody(BuildContext context, double gutter, String vaultTitle, AppLocalizations l10n) => Column(
+  Widget _buildDisabledBody(
+    BuildContext context,
+    double gutter,
+    String vaultTitle,
+    AppLocalizations l10n,
+  ) => Column(
     crossAxisAlignment: CrossAxisAlignment.stretch,
     children: [
       FiraPageHeader(
         title: vaultTitle,
         leading: _buildBackButton(context, l10n),
-        padding: EdgeInsets.fromLTRB(gutter, FiraSpacing.lg, gutter, FiraSpacing.sm),
+        padding: EdgeInsets.fromLTRB(
+          gutter,
+          FiraSpacing.lg,
+          gutter,
+          FiraSpacing.sm,
+        ),
       ),
       Expanded(
         child: FiraEmptyState(
@@ -351,10 +401,12 @@ class _NsfwVaultPageState extends ConsumerState<NsfwVaultPage>
           pose: FiraMascotPose.sleeping,
           title: l10n.nsfwVaultDisabledTitle,
           body: l10n.nsfwVaultDisabledBody,
-          primaryAction: OutlinedButton(
-            onPressed: () => Navigator.of(context).maybePop(),
-            child: Text(l10n.nsfwVaultBackToLibrary),
-          ),
+          primaryAction: widget.embeddedInShell
+              ? null
+              : OutlinedButton(
+                  onPressed: () => Navigator.of(context).maybePop(),
+                  child: Text(l10n.nsfwVaultBackToLibrary),
+                ),
         ),
       ),
     ],
@@ -450,26 +502,48 @@ class _NsfwVaultPageState extends ConsumerState<NsfwVaultPage>
           title: vaultTitle,
           subtitle: subtitle,
           leading: _buildBackButton(context, l10n),
-          padding: EdgeInsets.fromLTRB(gutter, FiraSpacing.lg, gutter, FiraSpacing.md),
+          padding: EdgeInsets.fromLTRB(
+            gutter,
+            FiraSpacing.lg,
+            gutter,
+            FiraSpacing.sm,
+          ),
           actions: [
             Tooltip(
-              message: _blurThumbnails ? l10n.nsfwVaultBlurTooltipOn : l10n.nsfwVaultBlurTooltipOff,
+              message: _blurThumbnails
+                  ? l10n.nsfwVaultBlurTooltipOn
+                  : l10n.nsfwVaultBlurTooltipOff,
               child: OutlinedButton.icon(
                 key: const Key('nsfw_vault_blur_btn'),
-                onPressed: () => setState(() => _blurThumbnails = !_blurThumbnails),
-                icon: Icon(_blurThumbnails ? Icons.blur_on_rounded : Icons.blur_off_rounded, size: 17),
+                onPressed: () =>
+                    setState(() => _blurThumbnails = !_blurThumbnails),
+                icon: Icon(
+                  _blurThumbnails
+                      ? Icons.blur_on_rounded
+                      : Icons.blur_off_rounded,
+                  size: 17,
+                ),
                 label: Text(
                   adaptive.isCompact
                       ? l10n.nsfwVaultBlurShort
-                      : (_blurThumbnails ? l10n.nsfwVaultBlurredLabel : l10n.nsfwVaultClearLabel),
+                      : (_blurThumbnails
+                            ? l10n.nsfwVaultBlurredLabel
+                            : l10n.nsfwVaultClearLabel),
                 ),
               ),
             ),
             IconButton(
               key: const Key('nsfw_vault_pin_btn'),
-              tooltip: config.hasVaultPin ? l10n.nsfwPinChangeTitle : l10n.nsfwPinSetTitle,
+              tooltip: config.hasVaultPin
+                  ? l10n.nsfwPinChangeTitle
+                  : l10n.nsfwPinSetTitle,
               onPressed: () => unawaited(_openPinSettings(config)),
-              icon: Icon(config.hasVaultPin ? Icons.verified_user_outlined : Icons.pin_outlined, size: 20),
+              icon: Icon(
+                config.hasVaultPin
+                    ? Icons.verified_user_outlined
+                    : Icons.pin_outlined,
+                size: 20,
+              ),
             ),
             FilledButton.tonalIcon(
               key: const Key('nsfw_vault_lock_btn'),
@@ -480,68 +554,111 @@ class _NsfwVaultPageState extends ConsumerState<NsfwVaultPage>
           ],
         ),
         Padding(
-          padding: EdgeInsets.fromLTRB(gutter, 0, gutter, FiraSpacing.sm),
-          child: Row(
-            children: [
-              Expanded(
-                child: TextField(
-                  key: const Key('nsfw_vault_search_input'),
-                  controller: _searchController,
-                  textInputAction: TextInputAction.search,
-                  onChanged: (value) {
-                    setState(() => _query = value);
-                    unawaited(_loadVaultData());
-                  },
-                  onSubmitted: (value) {
-                    setState(() => _query = value);
-                    unawaited(_loadVaultData());
-                  },
-                  decoration: InputDecoration(
-                    hintText: l10n.nsfwVaultSearchHint,
-                    prefixIcon: const Icon(Icons.search_rounded, size: 19),
-                    suffixIcon: _query.isNotEmpty
-                        ? IconButton(
-                            key: const Key('nsfw_vault_search_clear_btn'),
-                            tooltip: l10n.commonClear,
-                            onPressed: () {
-                              _searchController.clear();
-                              setState(() => _query = '');
-                              unawaited(_loadVaultData());
-                            },
-                            icon: const Icon(Icons.close_rounded, size: 18),
-                          )
-                        : null,
-                    isDense: true,
-                  ),
+          padding: EdgeInsets.fromLTRB(gutter, 0, gutter, FiraSpacing.md),
+          child: SingleChildScrollView(
+            key: const Key('nsfw_hub_mode_switcher'),
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              children: [
+                ChoiceChip(
+                  key: const Key('nsfw_hub_tab_online'),
+                  avatar: const Icon(Icons.public_rounded, size: 16),
+                  label: Text(l10n.nsfwHubModeOnline),
+                  selected: _activeMode == NsfwHubMode.online,
+                  onSelected: (_) => _switchMode(NsfwHubMode.online),
                 ),
-              ),
-              const SizedBox(width: FiraSpacing.sm),
-              PopupMenuButton<String>(
-                key: const Key('nsfw_vault_sort_btn'),
-                tooltip: l10n.nsfwVaultSortTooltip,
-                onSelected: (next) {
-                  setState(() => _sortBy = next);
-                  unawaited(_loadVaultData());
-                },
-                itemBuilder: (_) => [
-                  for (final s in sortOptions) PopupMenuItem(value: s.$1, child: Text(s.$2)),
-                ],
-                child: Container(
-                  padding: const EdgeInsets.symmetric(horizontal: FiraSpacing.md, vertical: FiraSpacing.sm + 2),
-                  decoration: BoxDecoration(
-                    color: colors.surfaceVariant,
-                    borderRadius: BorderRadius.circular(FiraRadius.control),
-                    border: Border.all(color: colors.hairlineBorder),
-                  ),
-                  child: Icon(Icons.sort_rounded, size: 18, color: colors.onSurfaceVariant),
+                const SizedBox(width: FiraSpacing.xs),
+                ChoiceChip(
+                  key: const Key('nsfw_hub_tab_vault'),
+                  avatar: const Icon(Icons.folder_special_outlined, size: 16),
+                  label: Text(l10n.nsfwHubModeVault),
+                  selected: _activeMode == NsfwHubMode.vault,
+                  onSelected: (_) => _switchMode(NsfwHubMode.vault),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
         ),
-        _buildFilterBar(gutter, l10n),
-        _buildFacetRows(gutter, l10n),
-        Expanded(child: _buildGridArea(gutter, columns, l10n)),
+        if (_activeMode == NsfwHubMode.online)
+          Expanded(
+            child: NsfwOnlinePanel(
+              blurThumbnails: _blurThumbnails,
+              gutter: gutter,
+            ),
+          )
+        else ...[
+          Padding(
+            padding: EdgeInsets.fromLTRB(gutter, 0, gutter, FiraSpacing.sm),
+            child: Row(
+              children: [
+                Expanded(
+                  child: TextField(
+                    key: const Key('nsfw_vault_search_input'),
+                    controller: _searchController,
+                    textInputAction: TextInputAction.search,
+                    onChanged: (value) {
+                      setState(() => _query = value);
+                      unawaited(_loadVaultData());
+                    },
+                    onSubmitted: (value) {
+                      setState(() => _query = value);
+                      unawaited(_loadVaultData());
+                    },
+                    decoration: InputDecoration(
+                      hintText: l10n.nsfwVaultSearchHint,
+                      prefixIcon: const Icon(Icons.search_rounded, size: 19),
+                      suffixIcon: _query.isNotEmpty
+                          ? IconButton(
+                              key: const Key('nsfw_vault_search_clear_btn'),
+                              tooltip: l10n.commonClear,
+                              onPressed: () {
+                                _searchController.clear();
+                                setState(() => _query = '');
+                                unawaited(_loadVaultData());
+                              },
+                              icon: const Icon(Icons.close_rounded, size: 18),
+                            )
+                          : null,
+                      isDense: true,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: FiraSpacing.sm),
+                PopupMenuButton<String>(
+                  key: const Key('nsfw_vault_sort_btn'),
+                  tooltip: l10n.nsfwVaultSortTooltip,
+                  onSelected: (next) {
+                    setState(() => _sortBy = next);
+                    unawaited(_loadVaultData());
+                  },
+                  itemBuilder: (_) => [
+                    for (final s in sortOptions)
+                      PopupMenuItem(value: s.$1, child: Text(s.$2)),
+                  ],
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: FiraSpacing.md,
+                      vertical: FiraSpacing.sm + 2,
+                    ),
+                    decoration: BoxDecoration(
+                      color: colors.surfaceVariant,
+                      borderRadius: BorderRadius.circular(FiraRadius.control),
+                      border: Border.all(color: colors.hairlineBorder),
+                    ),
+                    child: Icon(
+                      Icons.sort_rounded,
+                      size: 18,
+                      color: colors.onSurfaceVariant,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          _buildFilterBar(gutter, l10n),
+          _buildFacetRows(gutter, l10n),
+          Expanded(child: _buildGridArea(gutter, columns, l10n)),
+        ],
       ],
     );
   }
@@ -642,7 +759,7 @@ class _NsfwVaultPageState extends ConsumerState<NsfwVaultPage>
         mainAxisSize: MainAxisSize.min,
         children: [
           for (final r in rows)
-            _FacetPillStrip(
+            NsfwFacetPillStrip(
               key: Key(r.$1),
               label: r.$2,
               entries: r.$3,
@@ -709,7 +826,7 @@ class _NsfwVaultPageState extends ConsumerState<NsfwVaultPage>
       itemCount: _items.length,
       itemBuilder: (context, index) {
         final entry = _items[index];
-        return _NsfwVaultPosterCard(
+        return NsfwVaultPosterCard(
           key: Key('nsfw_vault_card_${entry.item.id}'),
           entry: entry,
           blurThumbnail: _blurThumbnails,
@@ -718,264 +835,5 @@ class _NsfwVaultPageState extends ConsumerState<NsfwVaultPage>
         );
       },
     );
-  }
-}
-
-class _FacetPillStrip extends StatelessWidget {
-  const _FacetPillStrip({
-    super.key,
-    required this.label,
-    required this.entries,
-    required this.selectedName,
-    required this.pillKeyPrefix,
-    required this.onSelect,
-  });
-
-  final String label;
-  final List<FiraNsfwFacetCount> entries;
-  final String? selectedName;
-  final String pillKeyPrefix;
-  final ValueChanged<String> onSelect;
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = context.firaColors;
-    final textTheme = Theme.of(context).textTheme;
-
-    return Padding(
-      padding: const EdgeInsets.only(top: FiraSpacing.xs),
-      child: Row(
-        children: [
-          Text(
-            label,
-            style: textTheme.labelSmall?.copyWith(
-              color: colors.onSurfaceVariant,
-              fontWeight: FontWeight.w600,
-            ),
-          ),
-          const SizedBox(width: FiraSpacing.sm),
-          Expanded(
-            child: SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              child: Row(
-                children: [
-                  for (var i = 0; i < entries.length; i++) ...[
-                    if (i > 0) const SizedBox(width: FiraSpacing.xs),
-                    ChoiceChip(
-                      key: Key('$pillKeyPrefix${entries[i].name}'),
-                      visualDensity: VisualDensity.compact,
-                      materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                      label: Text('${entries[i].name} (${entries[i].count})'),
-                      selected: selectedName == entries[i].name,
-                      onSelected: (_) => onSelect(entries[i].name),
-                    ),
-                  ],
-                ],
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _NsfwVaultPosterCard extends StatelessWidget {
-  const _NsfwVaultPosterCard({
-    super.key,
-    required this.entry,
-    required this.blurThumbnail,
-    required this.onTap,
-    required this.onOpenActions,
-  });
-
-  final FiraNsfwMediaItem entry;
-  final bool blurThumbnail;
-  final VoidCallback onTap;
-  final VoidCallback onOpenActions;
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = context.firaColors;
-    final textTheme = Theme.of(context).textTheme;
-    final item = entry.item;
-
-    final tags = <String>[
-      if (entry.releaseCode != null && entry.releaseCode!.trim().isNotEmpty)
-        entry.releaseCode!.trim(),
-      if (entry.subtitledC) '-C',
-      if (entry.uncensoredU) '-U',
-      if (entry.subkind.toLowerCase() == 'ova') 'OVA',
-    ];
-
-    final subtitleParts = <String>[
-      if (entry.studioName != null && entry.studioName!.trim().isNotEmpty)
-        entry.studioName!.trim(),
-      if (entry.actors.isNotEmpty) entry.actors.first,
-      if (item.year != null) '${item.year}',
-    ];
-
-    Widget artwork = _VaultPosterArtwork(
-      path: item.posterPath ?? item.backdropPath,
-      fallbackLabel: entry.releaseCode ?? item.title,
-    );
-
-    if (blurThumbnail) {
-      artwork = ImageFiltered(
-        key: Key('nsfw_vault_blur_layer_${item.id}'),
-        imageFilter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
-        child: artwork,
-      );
-    }
-
-    return Focus(
-      onKeyEvent: (_, event) {
-        if (event is KeyDownEvent &&
-            (event.logicalKey == LogicalKeyboardKey.enter ||
-                event.logicalKey == LogicalKeyboardKey.space)) {
-          onTap();
-          return KeyEventResult.handled;
-        }
-        if (event is KeyDownEvent && event.logicalKey == LogicalKeyboardKey.contextMenu) {
-          onOpenActions();
-          return KeyEventResult.handled;
-        }
-        return KeyEventResult.ignored;
-      },
-      child: GestureDetector(
-        onTap: onTap,
-        onLongPress: onOpenActions,
-        onSecondaryTapUp: (_) => onOpenActions(),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Expanded(
-              child: ClipRRect(
-                borderRadius: BorderRadius.circular(FiraRadius.posterGrid),
-                child: Stack(
-                  fit: StackFit.expand,
-                  children: [
-                    artwork,
-                    if (blurThumbnail)
-                      Center(
-                        child: Container(
-                          padding: const EdgeInsets.all(FiraSpacing.sm),
-                          decoration: BoxDecoration(
-                            color: FiraPalette.oledBackground.withValues(alpha: 0.62),
-                            shape: BoxShape.circle,
-                            border: Border.all(color: colors.hairlineBorder),
-                          ),
-                          child: const Icon(
-                            Icons.visibility_off_outlined,
-                            size: 18,
-                            color: FiraPalette.cinemaWhiteButton,
-                          ),
-                        ),
-                      ),
-                    Positioned(
-                      top: FiraSpacing.xs,
-                      right: FiraSpacing.xs,
-                      child: Material(
-                        color: FiraPalette.oledBackground.withValues(alpha: 0.72),
-                        borderRadius: BorderRadius.circular(FiraRadius.tag),
-                        child: InkWell(
-                          key: Key('nsfw_vault_card_menu_${item.id}'),
-                          borderRadius: BorderRadius.circular(FiraRadius.tag),
-                          onTap: onOpenActions,
-                          child: const Padding(
-                            padding: EdgeInsets.all(4),
-                            child: Icon(
-                              Icons.more_horiz_rounded,
-                              size: 16,
-                              color: FiraPalette.cinemaWhiteButton,
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
-                    IgnorePointer(
-                      child: DecoratedBox(
-                        decoration: BoxDecoration(
-                          borderRadius: BorderRadius.circular(FiraRadius.posterGrid),
-                          border: Border.all(color: colors.hairlineBorder, width: 0.75),
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-            if (tags.isNotEmpty) ...[
-              const SizedBox(height: FiraSpacing.xs + 2),
-              Wrap(
-                spacing: 4,
-                runSpacing: 4,
-                children: [for (final tag in tags.take(3)) FiraMetaTag(label: tag)],
-              ),
-            ],
-            const SizedBox(height: FiraSpacing.xs),
-            Text(
-              item.title,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: textTheme.bodySmall?.copyWith(fontWeight: FontWeight.w600),
-            ),
-            if (subtitleParts.isNotEmpty)
-              Text(
-                subtitleParts.join(' · '),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: textTheme.labelSmall?.copyWith(color: colors.onSurfaceVariant),
-              ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _VaultPosterArtwork extends StatelessWidget {
-  const _VaultPosterArtwork({required this.path, required this.fallbackLabel});
-
-  final String? path;
-  final String fallbackLabel;
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = context.firaColors;
-    final textTheme = Theme.of(context).textTheme;
-    final trimmed = path?.trim() ?? '';
-
-    Widget fallback() => ColoredBox(
-      color: colors.surfaceVariant,
-      child: Center(
-        child: Padding(
-          padding: const EdgeInsets.all(FiraSpacing.md),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(Icons.movie_outlined, size: 28, color: colors.onSurfaceVariant),
-              const SizedBox(height: FiraSpacing.xs),
-              Text(
-                fallbackLabel,
-                maxLines: 2,
-                textAlign: TextAlign.center,
-                overflow: TextOverflow.ellipsis,
-                style: textTheme.labelSmall?.copyWith(
-                  color: colors.onSurfaceVariant,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-
-    if (trimmed.isEmpty) return fallback();
-    if (trimmed.startsWith('http://') || trimmed.startsWith('https://')) {
-      return Image.network(trimmed, fit: BoxFit.cover, cacheWidth: 420, errorBuilder: (_, _, _) => fallback());
-    }
-    return Image.file(File(trimmed), fit: BoxFit.cover, cacheWidth: 420, errorBuilder: (_, _, _) => fallback());
   }
 }
