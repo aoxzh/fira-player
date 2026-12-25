@@ -163,6 +163,7 @@ void main() {
         for (final size in const [
           Size(360, 780),
           Size(680, 900),
+          Size(800, 600),
           Size(1280, 800),
         ]) {
           tester.view.physicalSize = size;
@@ -177,7 +178,7 @@ void main() {
           await tester.pumpAndSettle();
           expect(tester.takeException(), isNull);
 
-          if (size.width < 900) {
+          if (size.width < 600) {
             expect(
               find.byKey(const Key('library_filter_horizontal_strip')),
               findsOneWidget,
@@ -188,6 +189,9 @@ void main() {
               find.byKey(const Key('library_medium_single_row_header')),
               findsOneWidget,
             );
+            // Ensure all 4 segmented tabs including "Anime" stay on-screen & tappable.
+            final animeCenter = tester.getCenter(find.text('Anime'));
+            expect(animeCenter.dx, lessThan(size.width));
           }
         }
         tester.view.resetPhysicalSize();

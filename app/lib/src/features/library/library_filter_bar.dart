@@ -272,11 +272,32 @@ class LibraryFilterBar extends StatelessWidget {
           ),
         );
 
-        if (constraints.maxWidth < 900) {
+        if (constraints.maxWidth < 600) {
           return Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               filterStrip,
+              const SizedBox(height: FiraSpacing.xs + 2),
+              Wrap(
+                spacing: FiraSpacing.xs,
+                runSpacing: FiraSpacing.xs,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: viewControls,
+              ),
+            ],
+          );
+        }
+
+        if (constraints.maxWidth < 900) {
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Wrap(
+                spacing: FiraSpacing.xs,
+                runSpacing: FiraSpacing.xs,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: filterControls,
+              ),
               const SizedBox(height: FiraSpacing.xs + 2),
               Wrap(
                 spacing: FiraSpacing.xs,

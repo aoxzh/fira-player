@@ -499,9 +499,13 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
                     Expanded(
                       child: Align(
                         alignment: Alignment.centerLeft,
-                        child: SingleChildScrollView(
-                          scrollDirection: Axis.horizontal,
-                          child: segmented,
+                        child: FittedBox(
+                          fit: BoxFit.scaleDown,
+                          alignment: Alignment.centerLeft,
+                          child: ConstrainedBox(
+                            constraints: const BoxConstraints(maxWidth: 480),
+                            child: segmented,
+                          ),
                         ),
                       ),
                     ),
