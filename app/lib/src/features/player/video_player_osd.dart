@@ -33,6 +33,10 @@ class VideoPlayerTopBar extends StatelessWidget {
     this.hasBlurayMenu = false,
     this.sleepTimerLabel,
     this.syncPlayParticipants = 0,
+    this.afrBadgeLabel,
+    this.hdrBadgeLabel,
+    this.canToggleTabletop = false,
+    this.isTabletopMode = false,
     required this.onBack,
     required this.onOpenChapters,
     required this.onOpenDanmaku,
@@ -43,6 +47,8 @@ class VideoPlayerTopBar extends StatelessWidget {
     this.onOpenBlurayMenu,
     this.onOpenSleepTimer,
     this.onOpenSyncPlay,
+    this.onOpenQuickTracks,
+    this.onToggleTabletop,
     required this.onOpenEngineSettings,
     required this.onOpenCast,
     required this.onToggleStatsHud,
@@ -60,6 +66,10 @@ class VideoPlayerTopBar extends StatelessWidget {
   final bool hasBlurayMenu;
   final String? sleepTimerLabel;
   final int syncPlayParticipants;
+  final String? afrBadgeLabel;
+  final String? hdrBadgeLabel;
+  final bool canToggleTabletop;
+  final bool isTabletopMode;
   final VoidCallback onBack;
   final VoidCallback onOpenChapters;
   final VoidCallback onOpenDanmaku;
@@ -70,6 +80,8 @@ class VideoPlayerTopBar extends StatelessWidget {
   final VoidCallback? onOpenBlurayMenu;
   final VoidCallback? onOpenSleepTimer;
   final VoidCallback? onOpenSyncPlay;
+  final VoidCallback? onOpenQuickTracks;
+  final VoidCallback? onToggleTabletop;
   final VoidCallback onOpenEngineSettings;
   final VoidCallback onOpenCast;
   final VoidCallback onToggleStatsHud;
@@ -78,21 +90,31 @@ class VideoPlayerTopBar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
+    final zh = Localizations.localeOf(context).languageCode.startsWith('zh');
     final compact = MediaQuery.sizeOf(context).width < 780;
+
+    // Max 4 primary icons in the right Liquid Glass pill at every width (no 12-icon clutter).
+    final hasAnyActiveOverflowFeature = showStatsHud ||
+        danmakuEnabled ||
+        proControlsActive ||
+        sleepTimerLabel != null ||
+        syncPlayParticipants > 0 ||
+        isMiniWindow;
+
     return Container(
       padding: EdgeInsets.fromLTRB(
         compact ? FiraSpacing.sm : FiraSpacing.lg,
         MediaQuery.paddingOf(context).top + FiraSpacing.sm,
         compact ? FiraSpacing.sm : FiraSpacing.lg,
-        FiraSpacing.xl,
+        FiraSpacing.lg,
       ),
       decoration: BoxDecoration(
         gradient: LinearGradient(
           begin: Alignment.topCenter,
           end: Alignment.bottomCenter,
           colors: [
-            FiraPalette.oledBackground.withValues(alpha: 0.88),
-            FiraPalette.oledBackground.withValues(alpha: 0.35),
+            FiraPalette.oledBackground.withValues(alpha: 0.72),
+            FiraPalette.oledBackground.withValues(alpha: 0.24),
             Colors.transparent,
           ],
           stops: const [0.0, 0.55, 1.0],
@@ -100,163 +122,139 @@ class VideoPlayerTopBar extends StatelessWidget {
       ),
       child: Row(
         children: [
-          IconButton(
-            tooltip: l10n.playerBack,
-            onPressed: onBack,
-            icon: const Icon(Icons.arrow_back_rounded, color: Colors.white),
-          ),
-          const SizedBox(width: FiraSpacing.xs),
+          // Left Liquid Glass Floating Pill: Back + Title/Episode + subtle AFR/HDR badge
           Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  target.title,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    color: Colors.white,
-                    fontSize: compact ? 15 : 17,
-                    fontWeight: FontWeight.w600,
-                    letterSpacing: -0.2,
-                  ),
+            child: Align(
+              alignment: Alignment.centerLeft,
+              child: FiraGlassSurface(
+                key: const Key('osd_top_left_pill'),
+                tier: FiraGlassTier.pill,
+                enableDesktopBlur: true,
+                showSpecularRim: true,
+                showShadow: true,
+                tintColor: FiraPalette.darkSurfaceElevated,
+                opacity: 0.78,
+                padding: EdgeInsets.symmetric(
+                  horizontal: compact ? 4 : FiraSpacing.sm,
+                  vertical: 2,
                 ),
-                if (target.subtitle != null)
-                  Text(
-                    target.subtitle!,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      color: Colors.white.withValues(alpha: 0.68),
-                      fontSize: 12,
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    IconButton(
+                      tooltip: l10n.playerBack,
+                      visualDensity: VisualDensity.compact,
+                      onPressed: onBack,
+                      icon: const Icon(
+                        Icons.arrow_back_rounded,
+                        color: Colors.white,
+                        size: 21,
+                      ),
                     ),
-                  ),
-              ],
+                    const SizedBox(width: 2),
+                    Flexible(
+                      child: Padding(
+                        padding: EdgeInsets.only(
+                          right: compact ? FiraSpacing.sm : FiraSpacing.md,
+                        ),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              target.title,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                color: Colors.white,
+                                fontSize: compact ? 14 : 15.5,
+                                fontWeight: FontWeight.w600,
+                                letterSpacing: -0.2,
+                              ),
+                            ),
+                            if (target.subtitle != null &&
+                                target.subtitle!.isNotEmpty)
+                              Text(
+                                target.subtitle!,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  color: Colors.white.withValues(alpha: 0.70),
+                                  fontSize: 11.5,
+                                ),
+                              ),
+                          ],
+                        ),
+                      ),
+                    ),
+                    if (afrBadgeLabel != null)
+                      OsdTopPillBadge(
+                        key: const Key('osd_top_afr_badge'),
+                        label: afrBadgeLabel!,
+                        color: FiraPalette.darkCinemaCyan,
+                      ),
+                    if (hdrBadgeLabel != null && !compact)
+                      OsdTopPillBadge(
+                        key: const Key('osd_top_hdr_badge'),
+                        label: hdrBadgeLabel!,
+                        color: FiraPalette.darkFlameGold,
+                      ),
+                    if (!compact && afrBadgeLabel == null)
+                      OsdTopPillBadge(
+                        label: target.viaProxy
+                            ? l10n.playerProxyBadge
+                            : l10n.playerDirectBadge,
+                        color: Colors.white.withValues(alpha: 0.84),
+                        subtle: true,
+                      ),
+                  ],
+                ),
+              ),
             ),
           ),
-          if (!compact) ...[
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-              decoration: BoxDecoration(
-                color: Colors.white.withValues(alpha: 0.1),
-                borderRadius: BorderRadius.circular(FiraRadius.xs),
-              ),
-              child: Text(
-                target.viaProxy
-                    ? l10n.playerProxyBadge
-                    : l10n.playerDirectBadge,
-                style: TextStyle(
-                  color: Colors.white.withValues(alpha: 0.82),
-                  fontSize: 10,
-                  fontWeight: FontWeight.w600,
-                  letterSpacing: 0.4,
-                ),
-              ),
+          const SizedBox(width: FiraSpacing.sm),
+
+          // Active session status pills (shown ONLY while SyncPlay or Sleep Timer is actively running)
+          if (!compact &&
+              ((syncPlayParticipants > 0 && onOpenSyncPlay != null) ||
+                  (sleepTimerLabel != null && onOpenSleepTimer != null))) ...[
+            OsdActiveSessionStatusPill(
+              syncPlayParticipants: syncPlayParticipants,
+              sleepTimerLabel: sleepTimerLabel,
+              syncPlayTooltip: l10n.syncPlayTitle,
+              sleepTimerTooltip: l10n.playerSleepTimerTitle,
+              onOpenSyncPlay: onOpenSyncPlay,
+              onOpenSleepTimer: onOpenSleepTimer,
             ),
             const SizedBox(width: FiraSpacing.xs),
           ],
-          if (hasBlurayMenu && onOpenBlurayMenu != null)
-            IconButton(
-              key: const Key('osd_bluray_menu_btn'),
-              tooltip: l10n.playerOsdDiscMenu,
-              onPressed: onOpenBlurayMenu,
-              icon: const Icon(
-                Icons.album_rounded,
-                color: FiraPalette.darkCinemaCyan,
-              ),
-            ),
-          if (!compact) ...[
-            IconButtonTheme(
+
+          // Right Liquid Glass Floating Pill: max 4 primary icons + More (•••) overflow
+          FiraGlassSurface(
+            key: const Key('osd_top_right_pill'),
+            tier: FiraGlassTier.pill,
+            enableDesktopBlur: true,
+            showSpecularRim: true,
+            showShadow: true,
+            tintColor: FiraPalette.darkSurfaceElevated,
+            opacity: 0.78,
+            padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+            child: IconButtonTheme(
               data: const IconButtonThemeData(
                 style: ButtonStyle(visualDensity: VisualDensity.compact),
               ),
               child: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  if (hasChapters)
+                  if (hasBlurayMenu && onOpenBlurayMenu != null)
                     IconButton(
-                      tooltip: l10n.playerOsdChapters,
-                      onPressed: onOpenChapters,
-                      icon: const Icon(Icons.bookmarks_outlined, color: Colors.white),
-                    ),
-                  if (onOpenSyncPlay != null)
-                    IconButton(
-                      key: const Key('osd_syncplay_btn'),
-                      tooltip: l10n.syncPlayTitle,
-                      onPressed: onOpenSyncPlay,
-                      icon: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Icon(
-                            Icons.groups_outlined,
-                            color: syncPlayParticipants > 0
-                                ? FiraPalette.darkCinemaCyan
-                                : Colors.white,
-                          ),
-                          if (syncPlayParticipants > 0) ...[
-                            const SizedBox(width: 3),
-                            Text(
-                              '$syncPlayParticipants',
-                              style: const TextStyle(
-                                color: FiraPalette.darkCinemaCyan,
-                                fontSize: 11,
-                                fontWeight: FontWeight.w700,
-                              ),
-                            ),
-                          ],
-                        ],
-                      ),
-                    ),
-                  if (onOpenSleepTimer != null)
-                    IconButton(
-                      key: const Key('osd_sleep_timer_btn'),
-                      tooltip: l10n.playerSleepTimerTitle,
-                      onPressed: onOpenSleepTimer,
-                      icon: Icon(
-                        Icons.bedtime_outlined,
-                        color: sleepTimerLabel != null
-                            ? FiraPalette.darkFlameGold
-                            : Colors.white,
-                      ),
-                    ),
-                  IconButton(
-                    tooltip: l10n.playerOsdDanmakuShortcut,
-                    onPressed: onOpenDanmaku,
-                    icon: Icon(
-                      Icons.comment_outlined,
-                      color: danmakuEnabled
-                          ? FiraPalette.darkFlameGold
-                          : Colors.white,
-                    ),
-                  ),
-                  IconButton(
-                    tooltip: l10n.playerOsdScreenshotShortcut,
-                    onPressed: onCaptureScreenshot,
-                    icon: const Icon(
-                      Icons.photo_camera_outlined,
-                      color: Colors.white,
-                    ),
-                  ),
-                  if (onOpenProControls != null)
-                    IconButton(
-                      tooltip: l10n.playerOsdProControlsFull,
-                      onPressed: onOpenProControls,
-                      icon: Icon(
-                        Icons.auto_fix_high_rounded,
-                        color: proControlsActive
-                            ? FiraPalette.darkFlameGold
-                            : Colors.white,
-                      ),
-                    ),
-                  if (showMiniWindowToggle && onToggleMiniWindow != null)
-                    IconButton(
-                      tooltip: l10n.playerOsdMiniWindow,
-                      onPressed: onToggleMiniWindow,
-                      icon: Icon(
-                        Icons.picture_in_picture_alt_rounded,
-                        color: isMiniWindow
-                            ? FiraPalette.darkCinemaCyan
-                            : Colors.white,
+                      key: const Key('osd_bluray_menu_btn'),
+                      tooltip: l10n.playerOsdDiscMenu,
+                      onPressed: onOpenBlurayMenu,
+                      icon: const Icon(
+                        Icons.album_rounded,
+                        color: FiraPalette.darkCinemaCyan,
+                        size: 20,
                       ),
                     ),
                   if (showAndroidPipButton && onEnterAndroidPip != null)
@@ -267,113 +265,170 @@ class VideoPlayerTopBar extends StatelessWidget {
                       icon: const Icon(
                         Icons.picture_in_picture_alt_rounded,
                         color: Colors.white,
+                        size: 20,
+                      ),
+                    )
+                  else if (!hasBlurayMenu && onOpenQuickTracks != null)
+                    IconButton(
+                      key: const Key('osd_top_quick_tracks_btn'),
+                      tooltip: '${l10n.playerAudio} / ${l10n.playerSubtitles}',
+                      onPressed: onOpenQuickTracks,
+                      icon: const Icon(
+                        Icons.subtitles_outlined,
+                        color: Colors.white,
+                        size: 20,
                       ),
                     ),
                   IconButton(
+                    key: const Key('osd_top_settings_btn'),
                     tooltip: l10n.playerOsdVideoShaders,
                     onPressed: onOpenEngineSettings,
-                    icon: const Icon(Icons.tune_rounded, color: Colors.white),
-                  ),
-                  IconButton(
-                    tooltip: l10n.castTitle,
-                    onPressed: onOpenCast,
-                    icon: const Icon(Icons.cast_rounded, color: Colors.white),
-                  ),
-                  IconButton(
-                    tooltip: l10n.playerOsdStatsHudShortcut,
-                    onPressed: onToggleStatsHud,
-                    icon: Icon(
-                      Icons.query_stats_rounded,
-                      color: showStatsHud ? FiraPalette.darkCinemaCyan : Colors.white,
+                    icon: const Icon(
+                      Icons.tune_rounded,
+                      color: Colors.white,
+                      size: 20,
                     ),
                   ),
                   IconButton(
+                    key: const Key('osd_top_lock_btn'),
                     tooltip: l10n.playerOsdLockScreenShortcut,
                     onPressed: onToggleLock,
-                    icon: const Icon(Icons.lock_outline_rounded, color: Colors.white),
+                    icon: const Icon(
+                      Icons.lock_outline_rounded,
+                      color: Colors.white,
+                      size: 20,
+                    ),
+                  ),
+                  PopupMenuButton<String>(
+                    key: const Key('osd_top_more_menu_btn'),
+                    tooltip: l10n.playerOsdMore,
+                    icon: Icon(
+                      Icons.more_horiz_rounded,
+                      color: hasAnyActiveOverflowFeature
+                          ? FiraPalette.darkFlameGold
+                          : Colors.white,
+                      size: 21,
+                    ),
+                    onSelected: (v) {
+                      switch (v) {
+                        case 'chapters':
+                          onOpenChapters();
+                        case 'danmaku':
+                          onOpenDanmaku();
+                        case 'shot':
+                          onCaptureScreenshot();
+                        case 'pro':
+                          onOpenProControls?.call();
+                        case 'mini':
+                          onToggleMiniWindow?.call();
+                        case 'sleep':
+                          onOpenSleepTimer?.call();
+                        case 'sync':
+                          onOpenSyncPlay?.call();
+                        case 'cast':
+                          onOpenCast();
+                        case 'stats':
+                          onToggleStatsHud();
+                        case 'tabletop':
+                          onToggleTabletop?.call();
+                      }
+                    },
+                    itemBuilder: (_) => [
+                      if (hasChapters)
+                        PopupMenuItem(
+                          value: 'chapters',
+                          child: OsdOverflowMenuItem(
+                            icon: Icons.bookmarks_outlined,
+                            label: l10n.playerOsdChapters,
+                          ),
+                        ),
+                      PopupMenuItem(
+                        value: 'danmaku',
+                        child: OsdOverflowMenuItem(
+                          icon: Icons.comment_outlined,
+                          label: l10n.playerOsdDanmaku,
+                          active: danmakuEnabled,
+                        ),
+                      ),
+                      PopupMenuItem(
+                        value: 'shot',
+                        child: OsdOverflowMenuItem(
+                          icon: Icons.photo_camera_outlined,
+                          label: l10n.playerOsdScreenshot,
+                        ),
+                      ),
+                      if (onOpenProControls != null)
+                        PopupMenuItem(
+                          value: 'pro',
+                          child: OsdOverflowMenuItem(
+                            icon: Icons.auto_fix_high_rounded,
+                            label: l10n.playerOsdProControls,
+                            active: proControlsActive,
+                          ),
+                        ),
+                      if (showMiniWindowToggle && onToggleMiniWindow != null)
+                        PopupMenuItem(
+                          value: 'mini',
+                          child: OsdOverflowMenuItem(
+                            icon: Icons.picture_in_picture_alt_rounded,
+                            label: l10n.playerOsdMiniWindow,
+                            active: isMiniWindow,
+                          ),
+                        ),
+                      if (onOpenSleepTimer != null)
+                        PopupMenuItem(
+                          value: 'sleep',
+                          child: OsdOverflowMenuItem(
+                            icon: Icons.bedtime_outlined,
+                            label: sleepTimerLabel != null
+                                ? '${l10n.playerSleepTimerTitle} ($sleepTimerLabel)'
+                                : l10n.playerSleepTimerTitle,
+                            active: sleepTimerLabel != null,
+                          ),
+                        ),
+                      if (onOpenSyncPlay != null)
+                        PopupMenuItem(
+                          value: 'sync',
+                          child: OsdOverflowMenuItem(
+                            icon: Icons.groups_outlined,
+                            label: syncPlayParticipants > 0
+                                ? '${l10n.syncPlayTitle} ($syncPlayParticipants)'
+                                : l10n.syncPlayTitle,
+                            active: syncPlayParticipants > 0,
+                          ),
+                        ),
+                      PopupMenuItem(
+                        value: 'cast',
+                        child: OsdOverflowMenuItem(
+                          icon: Icons.cast_rounded,
+                          label: l10n.castTitle,
+                        ),
+                      ),
+                      PopupMenuItem(
+                        value: 'stats',
+                        child: OsdOverflowMenuItem(
+                          icon: Icons.query_stats_rounded,
+                          label: l10n.playerOsdStatsHud,
+                          active: showStatsHud,
+                        ),
+                      ),
+                      if (canToggleTabletop && onToggleTabletop != null)
+                        PopupMenuItem(
+                          value: 'tabletop',
+                          child: OsdOverflowMenuItem(
+                            icon: Icons.splitscreen_rounded,
+                            label: isTabletopMode
+                                ? (zh ? '退出桌面悬停模式' : 'Exit Tabletop Mode')
+                                : (zh ? '桌面悬停模式' : 'Tabletop Mode'),
+                            active: isTabletopMode,
+                          ),
+                        ),
+                    ],
                   ),
                 ],
               ),
             ),
-          ] else ...[
-            if (showAndroidPipButton && onEnterAndroidPip != null)
-              IconButton(
-                key: const Key('osd_android_pip_btn'),
-                tooltip: l10n.playerOsdPip,
-                onPressed: onEnterAndroidPip,
-                icon: const Icon(Icons.picture_in_picture_alt_rounded, color: Colors.white),
-              ),
-            IconButton(
-              tooltip: l10n.playerOsdVideoDecoder,
-              onPressed: onOpenEngineSettings,
-              icon: const Icon(Icons.tune_rounded, color: Colors.white),
-            ),
-            IconButton(
-              tooltip: l10n.playerOsdLockScreen,
-              onPressed: onToggleLock,
-              icon: const Icon(Icons.lock_outline_rounded, color: Colors.white),
-            ),
-            PopupMenuButton<String>(
-              key: const Key('osd_top_more_menu_btn'),
-              tooltip: l10n.playerOsdMore,
-              icon: const Icon(Icons.more_vert_rounded, color: Colors.white),
-              onSelected: (v) {
-                switch (v) {
-                  case 'chapters':
-                    onOpenChapters();
-                  case 'danmaku':
-                    onOpenDanmaku();
-                  case 'shot':
-                    onCaptureScreenshot();
-                  case 'pro':
-                    onOpenProControls?.call();
-                  case 'sleep':
-                    onOpenSleepTimer?.call();
-                  case 'sync':
-                    onOpenSyncPlay?.call();
-                  case 'cast':
-                    onOpenCast();
-                  case 'stats':
-                    onToggleStatsHud();
-                }
-              },
-              itemBuilder: (_) => [
-                if (hasChapters)
-                  PopupMenuItem(
-                    value: 'chapters',
-                    child: Text(l10n.playerOsdChapters),
-                  ),
-                PopupMenuItem(
-                  value: 'danmaku',
-                  child: Text(l10n.playerOsdDanmaku),
-                ),
-                PopupMenuItem(
-                  value: 'shot',
-                  child: Text(l10n.playerOsdScreenshot),
-                ),
-                if (onOpenProControls != null)
-                  PopupMenuItem(
-                    value: 'pro',
-                    child: Text(l10n.playerOsdProControls),
-                  ),
-                if (onOpenSleepTimer != null)
-                  PopupMenuItem(
-                    value: 'sleep',
-                    child: Text(l10n.playerSleepTimerTitle),
-                  ),
-                if (onOpenSyncPlay != null)
-                  PopupMenuItem(
-                    value: 'sync',
-                    child: Text(l10n.syncPlayTitle),
-                  ),
-                PopupMenuItem(value: 'cast', child: Text(l10n.castTitle)),
-                PopupMenuItem(
-                  value: 'stats',
-                  child: Text(l10n.playerOsdStatsHud),
-                ),
-              ],
-            ),
-          ],
+          ),
         ],
       ),
     );
@@ -559,23 +614,40 @@ class VideoPlayerBottomBar extends StatelessWidget {
     return Container(
       padding: EdgeInsets.fromLTRB(
         compact ? FiraSpacing.sm : FiraSpacing.lg,
-        FiraSpacing.xl,
+        FiraSpacing.lg,
         compact ? FiraSpacing.sm : FiraSpacing.lg,
-        MediaQuery.paddingOf(context).bottom + FiraSpacing.md,
+        MediaQuery.paddingOf(context).bottom + (compact ? FiraSpacing.sm : FiraSpacing.md),
       ),
       decoration: BoxDecoration(
         gradient: LinearGradient(
           begin: Alignment.bottomCenter,
           end: Alignment.topCenter,
           colors: [
-            FiraPalette.oledBackground.withValues(alpha: 0.85),
+            FiraPalette.oledBackground.withValues(alpha: 0.72),
+            FiraPalette.oledBackground.withValues(alpha: 0.24),
             Colors.transparent,
           ],
+          stops: const [0.0, 0.55, 1.0],
         ),
       ),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
+      child: FiraGlassSurface(
+        key: const Key('osd_bottom_glass_capsule'),
+        tier: FiraGlassTier.bar,
+        enableDesktopBlur: true,
+        showSpecularRim: true,
+        showShadow: true,
+        tintColor: FiraPalette.darkSurfaceElevated,
+        opacity: 0.80,
+        borderRadius: BorderRadius.circular(FiraRadius.xl),
+        padding: EdgeInsets.fromLTRB(
+          compact ? FiraSpacing.sm : FiraSpacing.lg,
+          FiraSpacing.sm,
+          compact ? FiraSpacing.sm : FiraSpacing.lg,
+          FiraSpacing.xs + 2,
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
           ?liveSpecStrip,
           if (osdVisibleListenable != null)
             ValueListenableBuilder<bool>(
@@ -850,6 +922,7 @@ class VideoPlayerBottomBar extends StatelessWidget {
             ],
           ),
         ],
+      ),
       ),
     );
   }

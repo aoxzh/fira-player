@@ -8,6 +8,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../l10n/generated/app_localizations.dart';
 import '../../theme/theme.dart';
+import '../../widgets/fira_adaptive_sheet.dart';
 import 'syncplay_client.dart';
 
 export 'syncplay_client.dart';
@@ -20,14 +21,18 @@ Future<void> showSyncPlaySheet(
   required String title,
   String initialServerUrl = '',
 }) {
-  return showModalBottomSheet<void>(
+  return showFiraAdaptiveSheet<void>(
     context: context,
+    preferSideSheetOnWide: true,
     isScrollControlled: true,
-    builder: (_) => SyncPlaySheet(
-      controller: controller,
-      mediaId: mediaId,
-      title: title,
-      initialServerUrl: initialServerUrl,
+    builder: (_) => Material(
+      type: MaterialType.transparency,
+      child: SyncPlaySheet(
+        controller: controller,
+        mediaId: mediaId,
+        title: title,
+        initialServerUrl: initialServerUrl,
+      ),
     ),
   );
 }

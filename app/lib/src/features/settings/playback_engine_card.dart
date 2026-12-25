@@ -35,7 +35,9 @@ class _PlaybackEngineSettingsCardState
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
-    final isAndroid = !kIsWeb && Platform.isAndroid;
+    final isAndroid =
+        (!kIsWeb && Platform.isAndroid) ||
+        Theme.of(context).platform == TargetPlatform.android;
     final colors = context.firaColors;
     final settings = ref.watch(playerEngineSettingsProvider);
     final notifier = ref.read(playerEngineSettingsProvider.notifier);
@@ -304,6 +306,48 @@ class _PlaybackEngineSettingsCardState
               onChanged: (v) =>
                   notifier.update(settings.copyWith(rememberSpeed: v)),
             ),
+            SwitchListTile(
+              key: const Key('settings_background_audio_switch'),
+              contentPadding: EdgeInsets.zero,
+              title: const Text('Background Audio Playback'),
+              subtitle: const Text(
+                'Keep audio playing when leaving the app, with lock-screen, Bluetooth & OS media controls',
+              ),
+              value: settings.backgroundAudioPlayback,
+              onChanged: (v) => notifier.update(
+                settings.copyWith(backgroundAudioPlayback: v),
+              ),
+            ),
+            if (isAndroid) ...[
+              SwitchListTile(
+                key: const Key('settings_afr_switch'),
+                contentPadding: EdgeInsets.zero,
+                title: const Text('24p Auto Frame-Rate Matching (AFR)'),
+                subtitle: const Text(
+                  'Match display refresh rate to video fps (e.g. 23.976fps → 47.95/24Hz) to eliminate 3:2 judder',
+                ),
+                value: settings.autoFrameRateMatching,
+                onChanged: (v) => notifier.update(
+                  settings.copyWith(autoFrameRateMatching: v),
+                ),
+              ),
+              if (settings.autoFrameRateMatching)
+                Padding(
+                  padding: const EdgeInsets.only(left: FiraSpacing.lg),
+                  child: SwitchListTile(
+                    key: const Key('settings_afr_non_seamless_switch'),
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('Allow non-seamless mode switch'),
+                    subtitle: const Text(
+                      'May cause a brief HDMI or screen blink when switching modes',
+                    ),
+                    value: settings.afrAllowNonSeamless,
+                    onChanged: (v) => notifier.update(
+                      settings.copyWith(afrAllowNonSeamless: v),
+                    ),
+                  ),
+                ),
+            ],
             const SizedBox(height: FiraSpacing.sm),
             Text(
               l10n.enginePassthroughLabel,

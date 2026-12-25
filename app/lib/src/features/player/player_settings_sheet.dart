@@ -11,6 +11,7 @@ import 'package:media_kit/media_kit.dart';
 
 import '../../l10n/generated/app_localizations.dart';
 import '../../theme/theme.dart';
+import '../../widgets/fira_adaptive_sheet.dart';
 import 'anime4k_shaders.dart';
 import 'player_engine.dart';
 
@@ -644,10 +645,13 @@ Future<void> showPlayerEngineSettingsModal(
   VoidCallback? onOpenSubtitleStyle,
   ValueChanged<bool>? onStepFrame,
 }) {
-  return showModalBottomSheet<void>(
+  return showFiraAdaptiveSheet<void>(
     context: context,
+    preferSideSheetOnWide: true,
     isScrollControlled: true,
-    builder: (_) => Consumer(
+    builder: (_) => Material(
+      type: MaterialType.transparency,
+      child: Consumer(
       builder: (ctx, sheetRef, _) {
         final settings = sheetRef.watch(playerEngineSettingsProvider);
         return StatefulBuilder(
@@ -707,6 +711,7 @@ Future<void> showPlayerEngineSettingsModal(
           ),
         );
       },
+      ),
     ),
   );
 }

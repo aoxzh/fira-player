@@ -10,6 +10,7 @@ import '../../theme/theme.dart';
 import 'intro_skip_overlay.dart';
 import 'player_engine.dart';
 import 'player_features.dart';
+import 'player_platform_session.dart';
 import 'player_pro_controls.dart';
 import 'up_next_overlay.dart';
 import 'video_player_hud.dart';
@@ -38,11 +39,11 @@ class OsdAnimatedChrome extends StatelessWidget {
         child: AnimatedSlide(
           offset: visible ? Offset.zero : hiddenOffset,
           duration: duration,
-          curve: Curves.easeOutCubic,
+          curve: FiraSprings.fastSpatialCurve,
           child: AnimatedOpacity(
             opacity: visible ? 1.0 : 0.0,
             duration: disableAnimations ? Duration.zero : FiraDurations.fast,
-            curve: Curves.easeOutCubic,
+            curve: FiraSprings.fastEffectsCurve,
             child: child,
           ),
         ),
@@ -96,7 +97,7 @@ class _OsdTactileButtonState extends State<OsdTactileButton> {
       child: AnimatedScale(
         scale: targetScale,
         duration: disableAnimations ? Duration.zero : FiraDurations.fast,
-        curve: Curves.easeOutCubic,
+        curve: FiraSprings.fastSpatialCurve,
         child: widget.child,
       ),
     );
@@ -128,12 +129,15 @@ class OsdAnimatedGestureHud extends StatelessWidget {
     final duration = disableAnimations ? Duration.zero : FiraDurations.fast;
     return AnimatedSwitcher(
       duration: duration,
-      switchInCurve: Curves.easeOutCubic,
-      switchOutCurve: Curves.easeInCubic,
+      switchInCurve: FiraSprings.fastSpatialCurve,
+      switchOutCurve: FiraSprings.fastEffectsCurve,
       transitionBuilder: (inner, animation) {
         if (disableAnimations) return inner;
         final scaleAnim = Tween<double>(begin: 0.92, end: 1.0).animate(
-          CurvedAnimation(parent: animation, curve: Curves.easeOutCubic),
+          CurvedAnimation(
+            parent: animation,
+            curve: FiraSprings.fastSpatialCurve,
+          ),
         );
         return FadeTransition(
           opacity: animation,
@@ -157,6 +161,7 @@ class VideoPlayerAuxOverlays extends StatelessWidget {
     required this.bufferVN,
     required this.timelineListenable,
     required this.telemetryVN,
+    this.afrStatusListenable,
     required this.locked,
     required this.showLockHint,
     required this.showStatsHud,
@@ -209,6 +214,7 @@ class VideoPlayerAuxOverlays extends StatelessWidget {
   final ValueNotifier<Duration> bufferVN;
   final Listenable timelineListenable;
   final ValueNotifier<FiraLivePlaybackTelemetry> telemetryVN;
+  final ValueListenable<FiraAfrStatus>? afrStatusListenable;
   final bool locked;
   final bool showLockHint;
   final bool showStatsHud;
@@ -381,9 +387,12 @@ class VideoPlayerAuxOverlays extends StatelessWidget {
             top: topPad + 68,
             left: FiraSpacing.lg,
             child: RepaintBoundary(
-              child: ValueListenableBuilder<FiraLivePlaybackTelemetry>(
-                valueListenable: telemetryVN,
-                builder: (_, telemetry, _) => VideoPlayerStatsHud(
+              child: AnimatedBuilder(
+                animation: Listenable.merge([
+                  telemetryVN,
+                  ?afrStatusListenable,
+                ]),
+                builder: (_, _) => VideoPlayerStatsHud(
                   viaProxy: target.viaProxy,
                   container: target.container,
                   fileSizeBytes: target.sizeBytes,
@@ -391,7 +400,8 @@ class VideoPlayerAuxOverlays extends StatelessWidget {
                   videoHeight: videoHeight,
                   videoParams: videoParams,
                   activeTrack: activeTrack,
-                  telemetry: telemetry,
+                  telemetry: telemetryVN.value,
+                  afrStatus: afrStatusListenable?.value,
                   speed: speedBoostActive ? boostSpeed : speed,
                   volume: volumeListenable?.value ?? volume,
                   position: positionVN.value,
@@ -443,6 +453,156 @@ class VideoPlayerAuxOverlays extends StatelessWidget {
             child: Center(child: ScreenUnlockPill(onUnlock: onUnlockScreen)),
           ),
       ],
+    );
+  }
+}
+
+/// Compact badge rendered inside the Top Bar Liquid Glass pill (AFR / HDR / Proxy).
+class OsdTopPillBadge extends StatelessWidget {
+  const OsdTopPillBadge({
+    super.key,
+    required this.label,
+    required this.color,
+    this.subtle = false,
+  });
+
+  final String label;
+  final Color color;
+  final bool subtle;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      margin: const EdgeInsets.only(right: FiraSpacing.xs + 2),
+      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2.5),
+      decoration: BoxDecoration(
+        color: subtle
+            ? Colors.white.withValues(alpha: 0.10)
+            : color.withValues(alpha: 0.20),
+        borderRadius: BorderRadius.circular(FiraRadius.pill),
+        border: subtle
+            ? null
+            : Border.all(color: color.withValues(alpha: 0.36), width: 0.7),
+      ),
+      child: Text(
+        label,
+        style: TextStyle(
+          color: color,
+          fontSize: 10,
+          fontWeight: FontWeight.w700,
+          letterSpacing: 0.3,
+        ),
+      ),
+    );
+  }
+}
+
+/// Overflow menu row with optional active accent highlight for the Top Bar `•••` menu.
+class OsdOverflowMenuItem extends StatelessWidget {
+  const OsdOverflowMenuItem({
+    super.key,
+    required this.icon,
+    required this.label,
+    this.active = false,
+  });
+
+  final IconData icon;
+  final String label;
+  final bool active;
+
+  @override
+  Widget build(BuildContext context) {
+    final accent = active ? FiraPalette.darkFlameGold : null;
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Icon(icon, size: 18, color: accent),
+        const SizedBox(width: FiraSpacing.sm),
+        Flexible(
+          child: Text(
+            label,
+            style: active
+                ? TextStyle(color: accent, fontWeight: FontWeight.w600)
+                : null,
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// Active session status pill (shown ONLY while SyncPlay or Sleep Timer is actively running).
+class OsdActiveSessionStatusPill extends StatelessWidget {
+  const OsdActiveSessionStatusPill({
+    super.key,
+    required this.syncPlayParticipants,
+    required this.sleepTimerLabel,
+    required this.syncPlayTooltip,
+    required this.sleepTimerTooltip,
+    this.onOpenSyncPlay,
+    this.onOpenSleepTimer,
+  });
+
+  final int syncPlayParticipants;
+  final String? sleepTimerLabel;
+  final String syncPlayTooltip;
+  final String sleepTimerTooltip;
+  final VoidCallback? onOpenSyncPlay;
+  final VoidCallback? onOpenSleepTimer;
+
+  @override
+  Widget build(BuildContext context) {
+    return FiraGlassSurface(
+      tier: FiraGlassTier.pill,
+      enableDesktopBlur: true,
+      showSpecularRim: true,
+      showShadow: true,
+      tintColor: FiraPalette.darkSurfaceElevated,
+      opacity: 0.78,
+      padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (syncPlayParticipants > 0 && onOpenSyncPlay != null)
+            IconButton(
+              key: const Key('osd_syncplay_btn'),
+              visualDensity: VisualDensity.compact,
+              tooltip: syncPlayTooltip,
+              onPressed: onOpenSyncPlay,
+              icon: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Icon(
+                    Icons.groups_outlined,
+                    color: FiraPalette.darkCinemaCyan,
+                    size: 18,
+                  ),
+                  const SizedBox(width: 3),
+                  Text(
+                    '$syncPlayParticipants',
+                    style: const TextStyle(
+                      color: FiraPalette.darkCinemaCyan,
+                      fontSize: 11,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          if (sleepTimerLabel != null && onOpenSleepTimer != null)
+            IconButton(
+              key: const Key('osd_sleep_timer_btn'),
+              visualDensity: VisualDensity.compact,
+              tooltip: sleepTimerTooltip,
+              onPressed: onOpenSleepTimer,
+              icon: const Icon(
+                Icons.bedtime_outlined,
+                color: FiraPalette.darkFlameGold,
+                size: 18,
+              ),
+            ),
+        ],
+      ),
     );
   }
 }

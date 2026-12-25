@@ -11,6 +11,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../l10n/generated/app_localizations.dart';
 import '../../theme/theme.dart';
+import '../../widgets/fira_adaptive_sheet.dart';
 
 export 'player_seekbar_track.dart';
 
@@ -177,18 +178,22 @@ Future<void> showPlayerRoutesAndEpisodesSheet(
   required int activeEpisodeIndex,
   required void Function(int routeIndex, int episodeIndex) onSelectEpisode,
 }) {
-  return showModalBottomSheet<void>(
+  return showFiraAdaptiveSheet<void>(
     context: context,
+    preferSideSheetOnWide: true,
     isScrollControlled: true,
-    builder: (ctx) => _PlayerRoutesSheetBody(
-      routes: routes,
-      initialRouteIndex: activeRouteIndex,
-      activeRouteIndex: activeRouteIndex,
-      activeEpisodeIndex: activeEpisodeIndex,
-      onSelectEpisode: (r, e) {
-        Navigator.of(ctx).pop();
-        onSelectEpisode(r, e);
-      },
+    builder: (ctx) => Material(
+      type: MaterialType.transparency,
+      child: _PlayerRoutesSheetBody(
+        routes: routes,
+        initialRouteIndex: activeRouteIndex,
+        activeRouteIndex: activeRouteIndex,
+        activeEpisodeIndex: activeEpisodeIndex,
+        onSelectEpisode: (r, e) {
+          Navigator.of(ctx).pop();
+          onSelectEpisode(r, e);
+        },
+      ),
     ),
   );
 }
@@ -351,34 +356,38 @@ Future<void> showPlayerQualitySheet(
   required PlayerQualityPreset current,
   required ValueChanged<PlayerQualityPreset> onSelected,
 }) {
-  return showModalBottomSheet<void>(
+  return showFiraAdaptiveSheet<void>(
     context: context,
+    preferSideSheetOnWide: true,
     builder: (ctx) {
       final l10n = AppLocalizations.of(ctx);
       final colors = ctx.firaColors;
-      return SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            ListTile(
-              leading: Icon(Icons.high_quality_rounded, color: colors.accent),
-              title: Text(
-                l10n.playerQualityTitle,
-                style: const TextStyle(fontWeight: FontWeight.w700),
-              ),
-            ),
-            for (final preset in PlayerQualityPreset.values)
+      return Material(
+        type: MaterialType.transparency,
+        child: SafeArea(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
               ListTile(
-                title: Text(preset.localizedLabel(l10n)),
-                trailing: preset == current
-                    ? Icon(Icons.check_rounded, color: colors.accent)
-                    : null,
-                onTap: () {
-                  Navigator.of(ctx).pop();
-                  onSelected(preset);
-                },
+                leading: Icon(Icons.high_quality_rounded, color: colors.accent),
+                title: Text(
+                  l10n.playerQualityTitle,
+                  style: const TextStyle(fontWeight: FontWeight.w700),
+                ),
               ),
-          ],
+              for (final preset in PlayerQualityPreset.values)
+                ListTile(
+                  title: Text(preset.localizedLabel(l10n)),
+                  trailing: preset == current
+                      ? Icon(Icons.check_rounded, color: colors.accent)
+                      : null,
+                  onTap: () {
+                    Navigator.of(ctx).pop();
+                    onSelected(preset);
+                  },
+                ),
+            ],
+          ),
         ),
       );
     },
@@ -390,13 +399,16 @@ Future<void> showPlayerSleepTimerSheet(
   BuildContext context, {
   required PlayerSleepTimerController controller,
 }) {
-  return showModalBottomSheet<void>(
+  return showFiraAdaptiveSheet<void>(
     context: context,
+    preferSideSheetOnWide: true,
     builder: (ctx) {
       final l10n = AppLocalizations.of(ctx);
       final colors = ctx.firaColors;
-      return SafeArea(
-        child: ListenableBuilder(
+      return Material(
+        type: MaterialType.transparency,
+        child: SafeArea(
+          child: ListenableBuilder(
           listenable: controller,
           builder: (_, _) => Column(
             mainAxisSize: MainAxisSize.min,
@@ -431,6 +443,7 @@ Future<void> showPlayerSleepTimerSheet(
             ],
           ),
         ),
+      ),
       );
     },
   );

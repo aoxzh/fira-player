@@ -9,6 +9,7 @@ import '../../bridge/fira_core_service.dart';
 import '../../bridge/fira_player_bridge_ext.dart';
 import '../../l10n/generated/app_localizations.dart';
 import '../../theme/theme.dart';
+import '../../widgets/fira_adaptive_sheet.dart';
 import '../cast/cast_device_sheet.dart';
 import 'bluray_runtime.dart';
 import 'danmaku_engine.dart';
@@ -21,6 +22,8 @@ import 'player_track_selection.dart';
 import 'subtitle_style_sheet.dart';
 import 'subtitle_tools.dart';
 import 'video_player_hud.dart';
+
+export 'player_platform_session.dart';
 
 /// 播放器安全停播与销毁引擎适配接口（便于纯 Dart 单元测试直接验证停播/销毁顺序与防竞态守卫）。
 abstract class PlayerEngineControl {
@@ -589,17 +592,21 @@ Future<void> showPlayerDanmakuModal(
   FiraCoreService? core,
   int itemId = 0,
 }) {
-  return showModalBottomSheet<void>(
+  return showFiraAdaptiveSheet<void>(
     context: context,
+    preferSideSheetOnWide: true,
     isScrollControlled: true,
-    builder: (_) => PlayerDanmakuSheet(
-      initialQuery: title,
-      loadedCount: loadedCount,
-      config: config,
-      onConfigChanged: onConfigChanged,
-      onItemsLoaded: onItemsLoaded,
-      core: core,
-      itemId: itemId,
+    builder: (_) => Material(
+      type: MaterialType.transparency,
+      child: PlayerDanmakuSheet(
+        initialQuery: title,
+        loadedCount: loadedCount,
+        config: config,
+        onConfigChanged: onConfigChanged,
+        onItemsLoaded: onItemsLoaded,
+        core: core,
+        itemId: itemId,
+      ),
     ),
   );
 }

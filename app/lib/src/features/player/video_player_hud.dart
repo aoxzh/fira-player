@@ -7,6 +7,7 @@ import 'package:media_kit/media_kit.dart';
 import '../../theme/theme.dart';
 import '../../widgets/tech_badge.dart';
 import 'player_engine.dart';
+import 'player_platform_session.dart';
 
 /// 格式化播放器时间轴为 `MM:SS` 或 `H:MM:SS`。
 String formatPlayerDuration(Duration d) {
@@ -77,6 +78,7 @@ class VideoPlayerStatsHud extends StatelessWidget {
     this.videoParams,
     this.activeTrack = const Track(),
     this.telemetry,
+    this.afrStatus,
     required this.speed,
     required this.volume,
     required this.position,
@@ -93,6 +95,7 @@ class VideoPlayerStatsHud extends StatelessWidget {
   final VideoParams? videoParams;
   final Track activeTrack;
   final FiraLivePlaybackTelemetry? telemetry;
+  final FiraAfrStatus? afrStatus;
   final double speed;
   final double volume;
   final Duration position;
@@ -269,6 +272,11 @@ class VideoPlayerStatsHud extends StatelessWidget {
                       label: formatPlayerBytes(fileSizeBytes),
                       tone: TechBadgeTone.neutral,
                     ),
+                  if (afrStatus?.badgeLabel != null)
+                    TechBadge(
+                      label: afrStatus!.badgeLabel!,
+                      tone: TechBadgeTone.cyan,
+                    ),
                 ],
               ),
               const SizedBox(height: FiraSpacing.sm),
@@ -276,6 +284,11 @@ class VideoPlayerStatsHud extends StatelessWidget {
                 label: zh ? '视频' : 'Video',
                 value: videoDetails.join(' · '),
               ),
+              if (afrStatus?.hudLabel != null)
+                _HudMetricRow(
+                  label: 'AFR',
+                  value: afrStatus!.hudLabel!,
+                ),
               if (decodeParts.isNotEmpty)
                 _HudMetricRow(
                   label: zh ? '解码' : 'Decode',

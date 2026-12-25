@@ -11,6 +11,7 @@ import 'package:path_provider/path_provider.dart';
 import '../../bridge/fira_core_service.dart';
 import '../../bridge/fira_player_bridge_ext.dart';
 import '../../theme/theme.dart';
+import '../../widgets/fira_adaptive_sheet.dart';
 
 /// 弹出在线字幕检索与下载面板，下载成功后立即回传 [SubtitleTrack] 挂载到当前播放器。
 Future<void> showPlayerOnlineSubtitleSheet(
@@ -21,18 +22,22 @@ Future<void> showPlayerOnlineSubtitleSheet(
   required ValueChanged<SubtitleTrack> onSubtitleReady,
   bool autoSearch = true,
 }) {
-  return showModalBottomSheet<void>(
+  return showFiraAdaptiveSheet<void>(
     context: context,
+    preferSideSheetOnWide: true,
     isScrollControlled: true,
-    builder: (ctx) => PlayerOnlineSubtitleSheet(
-      core: core,
-      itemId: itemId,
-      initialTitle: initialTitle,
-      autoSearch: autoSearch,
-      onSubtitleReady: (track, savedPath) {
-        onSubtitleReady(track);
-        if (ctx.mounted) Navigator.of(ctx).pop();
-      },
+    builder: (ctx) => Material(
+      type: MaterialType.transparency,
+      child: PlayerOnlineSubtitleSheet(
+        core: core,
+        itemId: itemId,
+        initialTitle: initialTitle,
+        autoSearch: autoSearch,
+        onSubtitleReady: (track, savedPath) {
+          onSubtitleReady(track);
+          if (ctx.mounted) Navigator.of(ctx).pop();
+        },
+      ),
     ),
   );
 }

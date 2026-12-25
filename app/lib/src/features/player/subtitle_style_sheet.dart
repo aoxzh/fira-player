@@ -18,6 +18,7 @@ import 'package:path_provider/path_provider.dart';
 
 import '../../l10n/generated/app_localizations.dart';
 import '../../theme/theme.dart';
+import '../../widgets/fira_adaptive_sheet.dart';
 import 'player_pro_controls.dart';
 
 /// Preset subtitle text colors mapped exclusively from [FiraPalette] / Material.
@@ -301,29 +302,33 @@ Future<void> showSubtitleStyleSheet(
   required Player player,
   ValueChanged<SubtitleStyleConfig>? onConfigChanged,
 }) {
-  return showModalBottomSheet<void>(
+  return showFiraAdaptiveSheet<void>(
     context: context,
+    preferSideSheetOnWide: true,
     isScrollControlled: true,
-    builder: (_) => Consumer(
-      builder: (ctx, ref, _) {
-        final config = ref.watch(subtitleStyleConfigProvider);
-        return SubtitleStyleSheet(
-          config: config,
-          onChanged: (next) {
-            unawaited(
-              ref.read(subtitleStyleConfigProvider.notifier).update(next),
-            );
-            unawaited(next.applyToPlayer(player));
-            onConfigChanged?.call(next);
-          },
-          onReset: () {
-            const def = SubtitleStyleConfig();
-            unawaited(ref.read(subtitleStyleConfigProvider.notifier).reset());
-            unawaited(def.applyToPlayer(player));
-            onConfigChanged?.call(def);
-          },
-        );
-      },
+    builder: (_) => Material(
+      type: MaterialType.transparency,
+      child: Consumer(
+        builder: (ctx, ref, _) {
+          final config = ref.watch(subtitleStyleConfigProvider);
+          return SubtitleStyleSheet(
+            config: config,
+            onChanged: (next) {
+              unawaited(
+                ref.read(subtitleStyleConfigProvider.notifier).update(next),
+              );
+              unawaited(next.applyToPlayer(player));
+              onConfigChanged?.call(next);
+            },
+            onReset: () {
+              const def = SubtitleStyleConfig();
+              unawaited(ref.read(subtitleStyleConfigProvider.notifier).reset());
+              unawaited(def.applyToPlayer(player));
+              onConfigChanged?.call(def);
+            },
+          );
+        },
+      ),
     ),
   );
 }

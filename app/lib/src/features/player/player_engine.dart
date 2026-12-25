@@ -52,6 +52,9 @@ class PlayerEngineSettings {
     this.audioGainPercent = 100.0,
     this.audioNightModeDrc = false,
     this.audioVoiceBoost = false,
+    this.backgroundAudioPlayback = false,
+    this.autoFrameRateMatching = false,
+    this.afrAllowNonSeamless = false,
   });
 
   final FiraHwdecMode hwdecMode;
@@ -81,6 +84,9 @@ class PlayerEngineSettings {
   final double audioGainPercent;
   final bool audioNightModeDrc;
   final bool audioVoiceBoost;
+  final bool backgroundAudioPlayback;
+  final bool autoFrameRateMatching;
+  final bool afrAllowNonSeamless;
 
   /// 生效的音频源码直通模式（兼容旧版 `audioPassthrough` 布尔配置）。
   FiraAudioPassthroughMode get effectiveAudioPassthroughMode =>
@@ -133,6 +139,9 @@ class PlayerEngineSettings {
     double? audioGainPercent,
     bool? audioNightModeDrc,
     bool? audioVoiceBoost,
+    bool? backgroundAudioPlayback,
+    bool? autoFrameRateMatching,
+    bool? afrAllowNonSeamless,
   }) {
     final nextMode =
         audioPassthroughMode ??
@@ -179,6 +188,11 @@ class PlayerEngineSettings {
           (audioGainPercent ?? this.audioGainPercent).clamp(100.0, 200.0),
       audioNightModeDrc: audioNightModeDrc ?? this.audioNightModeDrc,
       audioVoiceBoost: audioVoiceBoost ?? this.audioVoiceBoost,
+      backgroundAudioPlayback:
+          backgroundAudioPlayback ?? this.backgroundAudioPlayback,
+      autoFrameRateMatching:
+          autoFrameRateMatching ?? this.autoFrameRateMatching,
+      afrAllowNonSeamless: afrAllowNonSeamless ?? this.afrAllowNonSeamless,
     );
   }
 
@@ -210,6 +224,9 @@ class PlayerEngineSettings {
         'audioGainPercent': audioGainPercent,
         'audioNightModeDrc': audioNightModeDrc,
         'audioVoiceBoost': audioVoiceBoost,
+        'backgroundAudioPlayback': backgroundAudioPlayback,
+        'autoFrameRateMatching': autoFrameRateMatching,
+        'afrAllowNonSeamless': afrAllowNonSeamless,
       };
 
   factory PlayerEngineSettings.fromJson(Map<String, dynamic> json) {
@@ -334,6 +351,15 @@ class PlayerEngineSettings {
           : false,
       audioVoiceBoost: json['audioVoiceBoost'] is bool
           ? json['audioVoiceBoost'] as bool
+          : false,
+      backgroundAudioPlayback: json['backgroundAudioPlayback'] is bool
+          ? json['backgroundAudioPlayback'] as bool
+          : false,
+      autoFrameRateMatching: json['autoFrameRateMatching'] is bool
+          ? json['autoFrameRateMatching'] as bool
+          : false,
+      afrAllowNonSeamless: json['afrAllowNonSeamless'] is bool
+          ? json['afrAllowNonSeamless'] as bool
           : false,
     );
   }
@@ -575,7 +601,10 @@ class PlayerEngineSettings {
       other.shaderOnlySub4k == shaderOnlySub4k &&
       other.audioGainPercent == audioGainPercent &&
       other.audioNightModeDrc == audioNightModeDrc &&
-      other.audioVoiceBoost == audioVoiceBoost;
+      other.audioVoiceBoost == audioVoiceBoost &&
+      other.backgroundAudioPlayback == backgroundAudioPlayback &&
+      other.autoFrameRateMatching == autoFrameRateMatching &&
+      other.afrAllowNonSeamless == afrAllowNonSeamless;
 
   @override
   int get hashCode => Object.hashAll([
@@ -605,6 +634,9 @@ class PlayerEngineSettings {
         audioGainPercent,
         audioNightModeDrc,
         audioVoiceBoost,
+        backgroundAudioPlayback,
+        autoFrameRateMatching,
+        afrAllowNonSeamless,
       ]);
 }
 

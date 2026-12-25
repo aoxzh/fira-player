@@ -579,6 +579,7 @@ extension _VideoPlayerSheets on _VideoPlayerPageState {
         ));
       }
       unawaited(_refreshLiveTelemetryOnce());
+      _onEngineSettingsSyncedInPlayer();
     },
     onOpenSubtitleStyle: _openSubtitleStyleSheet,
     onStepFrame: (fwd) => unawaited(MpvEngineConfigurator.stepFrame(_player, forward: fwd)),

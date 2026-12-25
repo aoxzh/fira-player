@@ -7,6 +7,7 @@ import 'package:media_kit/media_kit.dart';
 import '../../bridge/fira_core_service.dart';
 import '../../l10n/generated/app_localizations.dart';
 import '../../theme/theme.dart';
+import '../../widgets/fira_adaptive_sheet.dart';
 import 'player_engine.dart';
 import 'player_track_selection.dart';
 import 'subtitle_style_sheet.dart';
@@ -21,15 +22,18 @@ Future<void> showPlayerChaptersModal(
   final zh = Localizations.localeOf(context).languageCode.startsWith('zh');
   final activeIndex = resolveActiveChapterIndex(chapters, currentPosition);
   final colors = context.firaColors;
-  return showModalBottomSheet<void>(
+  return showFiraAdaptiveSheet<void>(
     context: context,
-    builder: (ctx) => SafeArea(
-      child: ListView(
-        shrinkWrap: true,
-        children: [
-          ListTile(
-            title: Text(
-              zh ? '章节导航 (${chapters.length})' : 'Chapters (${chapters.length})',
+    preferSideSheetOnWide: true,
+    builder: (ctx) => Material(
+      type: MaterialType.transparency,
+      child: SafeArea(
+        child: ListView(
+          shrinkWrap: true,
+          children: [
+            ListTile(
+              title: Text(
+                zh ? '章节导航 (${chapters.length})' : 'Chapters (${chapters.length})',
               style: const TextStyle(fontWeight: FontWeight.w700),
             ),
           ),
@@ -66,14 +70,15 @@ Future<void> showPlayerChaptersModal(
                       color: isActive ? colors.cinemaCyan : null,
                     ),
                   ),
-                  onTap: () {
-                    onSeek(ch.start);
-                    Navigator.of(ctx).pop();
-                  },
-                );
-              },
-            ),
-        ],
+                    onTap: () {
+                      onSeek(ch.start);
+                      Navigator.of(ctx).pop();
+                    },
+                  );
+                },
+              ),
+          ],
+        ),
       ),
     ),
   );
@@ -86,15 +91,18 @@ Future<void> showPlayerAudioTracksModal(
   required ValueChanged<AudioTrack> onSelect,
 }) {
   final l10n = AppLocalizations.of(context);
-  return showModalBottomSheet<void>(
+  return showFiraAdaptiveSheet<void>(
     context: context,
-    builder: (ctx) => SafeArea(
-      child: ListView(
-        shrinkWrap: true,
-        children: [
-          ListTile(
-            title: Text(
-              l10n.playerAudio,
+    preferSideSheetOnWide: true,
+    builder: (ctx) => Material(
+      type: MaterialType.transparency,
+      child: SafeArea(
+        child: ListView(
+          shrinkWrap: true,
+          children: [
+            ListTile(
+              title: Text(
+                l10n.playerAudio,
               style: const TextStyle(fontWeight: FontWeight.w700),
             ),
           ),
@@ -120,6 +128,7 @@ Future<void> showPlayerAudioTracksModal(
               ),
         ],
       ),
+      ),
     ),
   );
 }
@@ -142,10 +151,13 @@ Future<void> showPlayerSubtitleTracksModal(
   final zh = Localizations.localeOf(context).languageCode.startsWith('zh');
   var style = subtitleStyle ?? const SubtitleStyleConfig();
   var activeSecondaryId = secondarySubId;
-  return showModalBottomSheet<void>(
+  return showFiraAdaptiveSheet<void>(
     context: context,
+    preferSideSheetOnWide: true,
     isScrollControlled: true,
-    builder: (ctx) => StatefulBuilder(
+    builder: (ctx) => Material(
+      type: MaterialType.transparency,
+      child: StatefulBuilder(
       builder: (ctx, setModalState) => SafeArea(
         child: SingleChildScrollView(
           child: Column(
@@ -338,6 +350,7 @@ Future<void> showPlayerSubtitleTracksModal(
             ],
           ),
         ),
+      ),
       ),
     ),
   );

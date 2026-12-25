@@ -11,6 +11,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:media_kit/media_kit.dart';
 
 import '../../theme/theme.dart';
+import '../../widgets/fira_adaptive_sheet.dart';
 import '../../widgets/tech_badge.dart';
 import 'video_player_hud.dart';
 
@@ -181,10 +182,13 @@ Future<void> showBlurayMenuModal(
         hasHdmvMenu: isNativeDisc,
         isNativeBdUri: isNativeDisc,
       );
-  return showModalBottomSheet<void>(
+  return showFiraAdaptiveSheet<void>(
     context: context,
+    preferSideSheetOnWide: true,
     isScrollControlled: true,
-    builder: (ctx) => BlurayMenuOverlay(
+    builder: (ctx) => Material(
+      type: MaterialType.transparency,
+      child: BlurayMenuOverlay(
       data: data,
       initialMode:
           (data.playlists.isEmpty && data.isNativeBdUri)
@@ -224,6 +228,7 @@ Future<void> showBlurayMenuModal(
               Navigator.of(ctx).pop();
               onOpenInteractiveDiscMenu();
             },
+      ),
     ),
   );
 }

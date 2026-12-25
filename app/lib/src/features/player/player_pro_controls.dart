@@ -13,6 +13,7 @@ import 'package:window_manager/window_manager.dart';
 
 import '../../l10n/generated/app_localizations.dart';
 import '../../theme/theme.dart';
+import '../../widgets/fira_adaptive_sheet.dart';
 import 'video_player_hud.dart';
 
 /// A-B 区间复读状态（PLY-08）。
@@ -780,10 +781,13 @@ Future<void> showPlayerProControlsModal(
   required ValueChanged<PlayerAudioEnhanceState> onAudioEnhanceChanged,
   required VoidCallback onToggleMiniWindow,
 }) {
-  return showModalBottomSheet<void>(
+  return showFiraAdaptiveSheet<void>(
     context: context,
+    preferSideSheetOnWide: true,
     isScrollControlled: true,
-    builder: (_) => StatefulBuilder(
+    builder: (_) => Material(
+      type: MaterialType.transparency,
+      child: StatefulBuilder(
       builder: (ctx, setModalState) => PlayerProControlsSheet(
         abRepeat: getAbRepeat(),
         videoTransform: getVideoTransform(),
@@ -821,6 +825,7 @@ Future<void> showPlayerProControlsModal(
           onToggleMiniWindow();
           setModalState(() {});
         },
+      ),
       ),
     ),
   );
