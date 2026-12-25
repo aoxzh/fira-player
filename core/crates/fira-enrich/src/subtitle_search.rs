@@ -11,11 +11,26 @@
 //! - 提供可扩展的 [`SubtitleProvider`] Trait 与 [`SubtitleSearchHub`] 聚合器，便于社区插件接入
 //!   Assrt / SubHD / Zimuku 等其他字幕源。
 
-use crate::bangumi::BANGUMI_USER_AGENT;
+#[path = "subtitle_hansub.rs"]
+pub mod hansub;
+
+pub use hansub::{
+    build_episode_query, build_movie_query, choose_hansub_title, compute_shooter_hash,
+    compute_shooter_hash_from_reader, compute_thunder_cid, compute_thunder_cid_from_reader,
+    extract_movie_title_from_path, extract_release_code, extract_series_from_path,
+    looks_like_subtitle, normalize_language_code, rank_episode_title, rank_movie_title,
+    rank_title_for_code, shooter_hash_ranges, thunder_cid_ranges, unpack_subtitle_payload,
+    ShooterSubtitleClient, SubtitleCatClient, ThunderSubtitleClient, UnpackedSubtitle,
+    DEFAULT_SHOOTER_API_BASE, DEFAULT_SUBTITLECAT_BASE, DEFAULT_THUNDER_API_BASE,
+    HANSUB_BROWSER_USER_AGENT, SHOOTER_HASH_CHUNK_SIZE, SHOOTER_HASH_MIN_FILE_SIZE,
+    THUNDER_CID_CHUNK_SIZE, THUNDER_CID_THRESHOLD,
+};
+
 use crate::circuit::CircuitBreaker;
 use async_trait::async_trait;
 use fira_types::{ErrorCode, FiraError, Result};
 use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
 use std::fmt;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
@@ -43,6 +58,15 @@ pub const DEFAULT_OPENSUBTITLES_MIN_INTERVAL: Duration = Duration::from_millis(2
 pub struct SubtitleSearchQuery {
     /// 影片或剧集标题（发送前会自动剥离可能误传的路径前缀，避免泄露本地路径）。
     pub title: Option<String>,
+    /// 可选原名 / 英文片名（供 SubtitleCat 等以发行原名为索引的字幕源优先匹配）。
+    #[serde(default)]
+    pub original_title: Option<String>,
+    /// 可选发行/首播年份（供 `TitleMatcher` 电影精确匹配）。
+    #[serde(default)]
+    pub year: Option<i32>,
+    /// 可选视频文件名（仅保留 basename，不含目录，供 `CodeMatcher` / 迅雷 / 射手匹配）。
+    #[serde(default)]
+    pub file_name: Option<String>,
     /// IMDb 编号（支持 `tt1234567` 或纯数字字符串）。
     pub imdb_id: Option<String>,
     /// TMDB 数字编号。
@@ -53,6 +77,12 @@ pub struct SubtitleSearchQuery {
     pub episode: Option<u32>,
     /// OpenSubtitles 64 位文件哈希（16 位小写十六进制字符串）。
     pub file_hash: Option<String>,
+    /// 迅雷 40 位 SHA-1 CID 文件哈希（大写十六进制）。
+    #[serde(default)]
+    pub thunder_cid: Option<String>,
+    /// 射手（SVPlayer）4 点 MD5 文件哈希（分号分隔）。
+    #[serde(default)]
+    pub shooter_hash: Option<String>,
     /// 可选视频文件总字节数（供部分第三方字幕提供方辅助匹配）。
     pub file_size: Option<u64>,
     /// 期望字幕语言列表（ISO 639-1 / OpenSubtitles 语言码，如 `zh-cn`、`zh-tw`、`en`）。
@@ -72,6 +102,32 @@ impl SubtitleSearchQuery {
         let trimmed = title.into().trim().to_string();
         if !trimmed.is_empty() {
             self.title = Some(trimmed);
+        }
+        self
+    }
+
+    /// 设置原名 / 英文标题。
+    pub fn with_original_title(mut self, original_title: impl Into<String>) -> Self {
+        let trimmed = original_title.into().trim().to_string();
+        if !trimmed.is_empty() {
+            self.original_title = Some(trimmed);
+        }
+        self
+    }
+
+    /// 设置发行年份。
+    pub fn with_year(mut self, year: i32) -> Self {
+        if year > 0 {
+            self.year = Some(year);
+        }
+        self
+    }
+
+    /// 设置视频文件名（自动剥离目录前缀，仅保留 basename）。
+    pub fn with_file_name(mut self, file_name: impl Into<String>) -> Self {
+        let sanitized = sanitize_query_text(&file_name.into());
+        if !sanitized.is_empty() {
+            self.file_name = Some(sanitized);
         }
         self
     }
@@ -107,6 +163,24 @@ impl SubtitleSearchQuery {
         self
     }
 
+    /// 设置迅雷 40 位 SHA-1 CID 文件哈希。
+    pub fn with_thunder_cid(mut self, cid: impl Into<String>) -> Self {
+        let trimmed = cid.into().trim().to_ascii_uppercase();
+        if !trimmed.is_empty() {
+            self.thunder_cid = Some(trimmed);
+        }
+        self
+    }
+
+    /// 设置射手（SVPlayer）4 点 MD5 文件哈希。
+    pub fn with_shooter_hash(mut self, hash: impl Into<String>) -> Self {
+        let trimmed = hash.into().trim().to_ascii_lowercase();
+        if !trimmed.is_empty() {
+            self.shooter_hash = Some(trimmed);
+        }
+        self
+    }
+
     /// 设置目标语言列表。
     pub fn with_languages<I, S>(mut self, languages: I) -> Self
     where
@@ -128,6 +202,16 @@ impl SubtitleSearchQuery {
             .as_deref()
             .map(|s| !sanitize_query_text(s).is_empty())
             .unwrap_or(false);
+        let has_orig = self
+            .original_title
+            .as_deref()
+            .map(|s| !sanitize_query_text(s).is_empty())
+            .unwrap_or(false);
+        let has_file_name = self
+            .file_name
+            .as_deref()
+            .map(|s| !sanitize_query_text(s).is_empty())
+            .unwrap_or(false);
         let has_imdb = self
             .imdb_id
             .as_deref()
@@ -138,7 +222,24 @@ impl SubtitleSearchQuery {
             .as_deref()
             .and_then(normalize_moviehash)
             .is_some();
-        !(has_title || has_imdb || self.tmdb_id.is_some() || has_hash)
+        let has_thunder = self
+            .thunder_cid
+            .as_deref()
+            .map(|c| c.trim().len() == 40)
+            .unwrap_or(false);
+        let has_shooter = self
+            .shooter_hash
+            .as_deref()
+            .map(|h| h.split(';').count() == 4)
+            .unwrap_or(false);
+        !(has_title
+            || has_orig
+            || has_file_name
+            || has_imdb
+            || self.tmdb_id.is_some()
+            || has_hash
+            || has_thunder
+            || has_shooter)
     }
 }
 
@@ -319,6 +420,17 @@ impl fmt::Debug for SubtitleSearchHub {
     }
 }
 
+/// 多提供方聚合检索的详细报告（包含健康结果与单源隔离错误）。
+#[derive(Debug, Clone, Default)]
+pub struct SubtitleSearchReport {
+    /// 已去重并按哈希命中、语言偏好、评分和下载量排序的候选列表。
+    pub results: Vec<SubtitleSearchResult>,
+    /// 本次查询正常完成（未抛错）的提供方 ID 列表。
+    pub succeeded_providers: Vec<String>,
+    /// 本次查询失败的 `(provider_id, error_message)` 列表（已单源隔离，不拖垮其他提供方）。
+    pub provider_errors: Vec<(String, String)>,
+}
+
 impl SubtitleSearchHub {
     /// 创建空的字幕提供方聚合器。
     pub fn new() -> Self {
@@ -342,10 +454,11 @@ impl SubtitleSearchHub {
         self.providers.is_empty()
     }
 
-    /// 并发查询所有已启用提供方并合并排序结果（哈希精确命中优先，其次评分与下载量）。
-    pub async fn search_all(&self, query: &SubtitleSearchQuery) -> Vec<SubtitleSearchResult> {
+    /// 并发查询所有已启用提供方并返回包含健康结果与单源故障明细的完整报告。
+    pub async fn search_all_detailed(&self, query: &SubtitleSearchQuery) -> SubtitleSearchReport {
+        let mut report = SubtitleSearchReport::default();
         if query.is_empty() {
-            return Vec::new();
+            return report;
         }
         let mut join_set = tokio::task::JoinSet::new();
         for provider in &self.providers {
@@ -356,29 +469,67 @@ impl SubtitleSearchHub {
             let q = query.clone();
             join_set.spawn(async move {
                 let id = p.provider_id().to_string();
-                match p.search(&q).await {
-                    Ok(items) => items,
-                    Err(err) => {
-                        tracing::warn!(
-                            target: "fira_enrich::subtitle_search",
-                            provider = %id,
-                            error = %err,
-                            "subtitle provider search failed"
-                        );
-                        Vec::new()
-                    }
-                }
+                let res = p.search(&q).await;
+                (id, res)
             });
         }
 
         let mut merged = Vec::new();
         while let Some(joined) = join_set.join_next().await {
-            if let Ok(mut items) = joined {
-                merged.append(&mut items);
+            if let Ok((id, outcome)) = joined {
+                match outcome {
+                    Ok(mut items) => {
+                        report.succeeded_providers.push(id);
+                        merged.append(&mut items);
+                    }
+                    Err(err) => {
+                        let msg = err.to_string();
+                        tracing::warn!(
+                            target: "fira_enrich::subtitle_search",
+                            provider = %id,
+                            error = %msg,
+                            "subtitle provider search failed (isolated)"
+                        );
+                        report.provider_errors.push((id, msg));
+                    }
+                }
             }
         }
-        sort_subtitle_results(&mut merged);
-        merged
+
+        dedup_subtitle_results(&mut merged);
+        sort_subtitle_results_with_langs(&mut merged, &query.languages);
+        report.results = merged;
+        report
+    }
+
+    /// 并发查询所有已启用提供方并合并排序结果（哈希精确命中优先，其次评分与下载量）。
+    pub async fn search_all(&self, query: &SubtitleSearchQuery) -> Vec<SubtitleSearchResult> {
+        self.search_all_detailed(query).await.results
+    }
+
+    /// 弹性多源检索：只要有任意一个提供方成功即返回合并结果（隔离 403/限流/超时）；
+    /// 仅当所有已启用提供方全部失败时才返回聚合错误。
+    pub async fn search_all_resilient(
+        &self,
+        query: &SubtitleSearchQuery,
+    ) -> Result<Vec<SubtitleSearchResult>> {
+        if query.is_empty() {
+            return Ok(Vec::new());
+        }
+        let report = self.search_all_detailed(query).await;
+        if !report.succeeded_providers.is_empty() || report.provider_errors.is_empty() {
+            return Ok(report.results);
+        }
+        let detail = report
+            .provider_errors
+            .iter()
+            .map(|(p, e)| format!("{p}: {e}"))
+            .collect::<Vec<_>>()
+            .join("; ");
+        Err(FiraError::new(
+            ErrorCode::Network,
+            format!("all subtitle providers failed ({detail})"),
+        ))
     }
 
     /// 按候选的 `provider` 字段路由到对应提供方执行下载。
@@ -430,6 +581,9 @@ impl fmt::Debug for OpenSubtitlesClient {
 
 impl OpenSubtitlesClient {
     /// 使用官方默认基地址创建 OpenSubtitles 客户端。
+    ///
+    /// OpenSubtitles REST API v1 强制要求有效 `Api-Key`（无密钥请求会被服务端直接拒绝并返回 HTTP 403）。
+    /// 当未配置密钥时自动进入禁用状态，避免在多提供方聚合中产生无效 403 请求。
     pub fn new(api_key: Option<String>) -> Result<Self> {
         let effective_key = api_key
             .map(|k| k.trim().to_string())
@@ -440,6 +594,10 @@ impl OpenSubtitlesClient {
                     .filter(|k| !k.is_empty())
                     .map(str::to_string)
             });
+
+        if effective_key.is_none() {
+            return Ok(Self::disabled());
+        }
 
         let client = reqwest::Client::builder()
             .user_agent(OPENSUBTITLES_USER_AGENT)
@@ -718,7 +876,7 @@ impl OpenSubtitlesClient {
         let file_resp = self
             .client
             .get(dl_info.link.trim())
-            .header(reqwest::header::USER_AGENT, BANGUMI_USER_AGENT)
+            .header(reqwest::header::USER_AGENT, &self.user_agent)
             .send()
             .await
             .map_err(|e| {
@@ -765,14 +923,14 @@ impl OpenSubtitlesClient {
             .or(fallback_file_name)
             .unwrap_or("subtitle.srt")
             .to_string();
-        let format = infer_subtitle_format(&file_name);
+        let unpacked = unpack_subtitle_payload(&bytes, &file_name, None)?;
 
         Ok(DownloadedSubtitle {
             provider: "opensubtitles".to_string(),
             file_id: numeric_file_id.to_string(),
-            file_name,
-            format,
-            content: bytes.to_vec(),
+            file_name: unpacked.file_name,
+            format: unpacked.format,
+            content: unpacked.content,
             remaining_downloads: dl_info.remaining,
         })
     }
@@ -891,7 +1049,7 @@ fn normalize_moviehash(raw: &str) -> Option<String> {
     }
 }
 
-fn infer_subtitle_format(file_name: &str) -> String {
+pub(crate) fn infer_subtitle_format(file_name: &str) -> String {
     let ext = file_name
         .rsplit('.')
         .next()
@@ -905,13 +1063,51 @@ fn infer_subtitle_format(file_name: &str) -> String {
     }
 }
 
+fn dedup_subtitle_results(results: &mut Vec<SubtitleSearchResult>) {
+    let mut seen = HashSet::new();
+    results.retain(|r| seen.insert((r.provider.clone(), r.file_id.clone())));
+}
+
 fn sort_subtitle_results(results: &mut [SubtitleSearchResult]) {
+    sort_subtitle_results_with_langs(results, &[]);
+}
+
+fn sort_subtitle_results_with_langs(
+    results: &mut [SubtitleSearchResult],
+    preferred_langs: &[String],
+) {
+    let norm_prefs: Vec<String> = preferred_langs
+        .iter()
+        .map(|l| normalize_language_code(l))
+        .collect();
+    let lang_rank = |lang: &str| -> usize {
+        if norm_prefs.is_empty() {
+            return 0;
+        }
+        let norm = normalize_language_code(lang);
+        norm_prefs
+            .iter()
+            .position(|p| p == &norm)
+            .unwrap_or(norm_prefs.len() + 1)
+    };
+    let format_rank = |fmt: &str| -> u8 {
+        match fmt.to_ascii_lowercase().as_str() {
+            "ass" | "ssa" => 0,
+            "srt" => 1,
+            "vtt" => 2,
+            _ => 3,
+        }
+    };
+
     results.sort_by(|a, b| {
         b.moviehash_match
             .cmp(&a.moviehash_match)
+            .then_with(|| lang_rank(&a.language).cmp(&lang_rank(&b.language)))
             .then_with(|| b.from_trusted.cmp(&a.from_trusted))
             .then_with(|| b.rating.unwrap_or(0.0).total_cmp(&a.rating.unwrap_or(0.0)))
             .then_with(|| b.download_count.cmp(&a.download_count))
+            .then_with(|| format_rank(&a.format).cmp(&format_rank(&b.format)))
+            .then_with(|| a.provider.cmp(&b.provider))
             .then_with(|| a.id.cmp(&b.id))
     });
 }
