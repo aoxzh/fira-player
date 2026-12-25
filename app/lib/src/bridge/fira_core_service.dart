@@ -1647,6 +1647,45 @@ const String kFiraCmdResultRescanAllSources =
     '__fira_cmd_result__:rescan_all_sources';
 const String kFiraCmdRescanSource = '__fira_cmd__:rescan_source';
 const String kFiraCmdResultRescanSource = '__fira_cmd_result__:rescan_source';
+const String kFiraProgressScanKey = '__fira_cmd_result__:progress_scan';
+const String kFiraProgressEnrichKey = '__fira_cmd_result__:progress_enrich';
+
+/// Lifecycle events emitted by [FiraCoreService] for long-running scan & metadata tasks.
+enum FiraCoreTaskEventKind {
+  scanStarted,
+  scanFinished,
+  scanFailed,
+  enrichStarted,
+  enrichFinished,
+  enrichFailed,
+}
+
+/// Event payload broadcast on [FiraCoreService.taskEvents].
+class FiraCoreTaskEvent {
+  const FiraCoreTaskEvent({
+    required this.kind,
+    this.sourceId,
+    this.sourceName,
+    this.added = 0,
+    this.updated = 0,
+    this.processed = 0,
+    this.autoApplied = 0,
+    this.pendingReview = 0,
+    this.noMatch = 0,
+    this.error,
+  });
+
+  final FiraCoreTaskEventKind kind;
+  final int? sourceId;
+  final String? sourceName;
+  final int added;
+  final int updated;
+  final int processed;
+  final int autoApplied;
+  final int pendingReview;
+  final int noMatch;
+  final String? error;
+}
 
 /// Fira 核心门面。
 class FiraCoreService {
@@ -1672,11 +1711,36 @@ class FiraCoreService {
   bool _nativeAvailable = false;
   String? _initError;
   int? _proxyPort;
+  final StreamController<FiraCoreTaskEvent> _taskEvents =
+      StreamController<FiraCoreTaskEvent>.broadcast();
 
   bool get nativeAvailable => _nativeAvailable;
   bool get isInitialized => _initFuture != null;
   String? get initError => _initError;
   int? get proxyPort => _proxyPort;
+
+  /// Broadcast stream of scan / metadata lifecycle events (safe in headless tests).
+  Stream<FiraCoreTaskEvent> get taskEvents => _taskEvents.stream;
+
+  /// Emits a task lifecycle event if listeners exist.
+  void emitTaskEvent(FiraCoreTaskEvent event) {
+    if (!_taskEvents.isClosed) {
+      _taskEvents.add(event);
+    }
+  }
+
+  /// Safely reads a JSON progress snapshot stored in Rust SQLite settings.
+  /// Never throws when the native bridge is unloaded (e.g. unit/widget tests).
+  Future<Map<String, dynamic>?> readProgressSnapshotJson(String key) async {
+    try {
+      if (!_nativeAvailable) return null;
+      final raw = await getSetting(key);
+      if (raw == null || raw.trim().isEmpty) return null;
+      final decoded = jsonDecode(raw);
+      if (decoded is Map<String, dynamic>) return decoded;
+    } catch (_) {}
+    return null;
+  }
 
   /// 幂等初始化：所有并发调用方共享同一个初始化 Future，
   /// 修复启动时首页 / 片库 / 媒体源并发请求在初始化完成前拿到空列表并永久缓存的竞态；
@@ -1980,11 +2044,38 @@ class FiraCoreService {
     bool probeHeaders = true,
   }) async {
     await _requireNative();
-    final stats = await rust_api.scanSource(
-      sourceId: sourceId,
-      probeHeaders: probeHeaders,
+    emitTaskEvent(
+      FiraCoreTaskEvent(
+        kind: FiraCoreTaskEventKind.scanStarted,
+        sourceId: sourceId,
+      ),
     );
-    return (stats.added.toInt(), stats.updated.toInt());
+    try {
+      final stats = await rust_api.scanSource(
+        sourceId: sourceId,
+        probeHeaders: probeHeaders,
+      );
+      final added = stats.added.toInt();
+      final updated = stats.updated.toInt();
+      emitTaskEvent(
+        FiraCoreTaskEvent(
+          kind: FiraCoreTaskEventKind.scanFinished,
+          sourceId: sourceId,
+          added: added,
+          updated: updated,
+        ),
+      );
+      return (added, updated);
+    } catch (e) {
+      emitTaskEvent(
+        FiraCoreTaskEvent(
+          kind: FiraCoreTaskEventKind.scanFailed,
+          sourceId: sourceId,
+          error: '$e',
+        ),
+      );
+      rethrow;
+    }
   }
 
   /// 重新扫描单个媒体源；当 [force] 为 `true` 时强制驱逐 VFS / DirectMode 缓存并绕过共享扫描索引。
@@ -1997,19 +2088,44 @@ class FiraCoreService {
       return override(sourceId, force: force);
     }
     await _requireNative();
-    await setSetting(kFiraCmdRescanSource, '$sourceId:${force ? 1 : 0}');
-    final raw = await getSetting(kFiraCmdResultRescanSource);
-    if (raw != null && raw.trim().isNotEmpty) {
-      try {
-        final decoded = jsonDecode(raw);
-        if (decoded is Map<String, dynamic>) {
-          final added = (decoded['added'] as num?)?.toInt() ?? 0;
-          final updated = (decoded['updated'] as num?)?.toInt() ?? 0;
-          return (added, updated);
-        }
-      } catch (_) {}
+    emitTaskEvent(
+      FiraCoreTaskEvent(
+        kind: FiraCoreTaskEventKind.scanStarted,
+        sourceId: sourceId,
+      ),
+    );
+    try {
+      await setSetting(kFiraCmdRescanSource, '$sourceId:${force ? 1 : 0}');
+      final raw = await getSetting(kFiraCmdResultRescanSource);
+      if (raw != null && raw.trim().isNotEmpty) {
+        try {
+          final decoded = jsonDecode(raw);
+          if (decoded is Map<String, dynamic>) {
+            final added = (decoded['added'] as num?)?.toInt() ?? 0;
+            final updated = (decoded['updated'] as num?)?.toInt() ?? 0;
+            emitTaskEvent(
+              FiraCoreTaskEvent(
+                kind: FiraCoreTaskEventKind.scanFinished,
+                sourceId: sourceId,
+                added: added,
+                updated: updated,
+              ),
+            );
+            return (added, updated);
+          }
+        } catch (_) {}
+      }
+      return await scanSource(sourceId, probeHeaders: true);
+    } catch (e) {
+      emitTaskEvent(
+        FiraCoreTaskEvent(
+          kind: FiraCoreTaskEventKind.scanFailed,
+          sourceId: sourceId,
+          error: '$e',
+        ),
+      );
+      rethrow;
     }
-    return scanSource(sourceId, probeHeaders: true);
   }
 
   /// 清理片库中所有已删源遗留的孤立影视条目、悬空文件记录与幽灵 FTS5 索引，返回清理条数。
@@ -2033,23 +2149,47 @@ class FiraCoreService {
       return override(force: force);
     }
     await _requireNative();
-    await setSetting(kFiraCmdRescanAllSources, force ? '1' : '0');
-    final raw = await getSetting(kFiraCmdResultRescanAllSources);
-    if (raw != null && raw.trim().isNotEmpty) {
-      try {
-        final decoded = jsonDecode(raw);
-        if (decoded is Map<String, dynamic>) {
-          return (
-            sourcesScanned:
-                (decoded['sources_scanned'] as num?)?.toInt() ?? 0,
-            added: (decoded['added'] as num?)?.toInt() ?? 0,
-            updated: (decoded['updated'] as num?)?.toInt() ?? 0,
-            orphansPurged: (decoded['orphans_purged'] as num?)?.toInt() ?? 0,
-          );
-        }
-      } catch (_) {}
+    emitTaskEvent(
+      const FiraCoreTaskEvent(kind: FiraCoreTaskEventKind.scanStarted),
+    );
+    try {
+      await setSetting(kFiraCmdRescanAllSources, force ? '1' : '0');
+      final raw = await getSetting(kFiraCmdResultRescanAllSources);
+      if (raw != null && raw.trim().isNotEmpty) {
+        try {
+          final decoded = jsonDecode(raw);
+          if (decoded is Map<String, dynamic>) {
+            final res = (
+              sourcesScanned:
+                  (decoded['sources_scanned'] as num?)?.toInt() ?? 0,
+              added: (decoded['added'] as num?)?.toInt() ?? 0,
+              updated: (decoded['updated'] as num?)?.toInt() ?? 0,
+              orphansPurged: (decoded['orphans_purged'] as num?)?.toInt() ?? 0,
+            );
+            emitTaskEvent(
+              FiraCoreTaskEvent(
+                kind: FiraCoreTaskEventKind.scanFinished,
+                added: res.added,
+                updated: res.updated,
+              ),
+            );
+            return res;
+          }
+        } catch (_) {}
+      }
+      emitTaskEvent(
+        const FiraCoreTaskEvent(kind: FiraCoreTaskEventKind.scanFinished),
+      );
+      return (sourcesScanned: 0, added: 0, updated: 0, orphansPurged: 0);
+    } catch (e) {
+      emitTaskEvent(
+        FiraCoreTaskEvent(
+          kind: FiraCoreTaskEventKind.scanFailed,
+          error: '$e',
+        ),
+      );
+      rethrow;
     }
-    return (sourcesScanned: 0, added: 0, updated: 0, orphansPurged: 0);
   }
 
   /// 一键清除 Rust 核心全部应用数据（数据库用户表、磁盘缓存、离线任务与系统钥匙串凭据）。
@@ -2514,8 +2654,31 @@ class FiraCoreService {
   Future<FiraEnrichStats> enrichLibrary({int limit = 60}) async {
     await ensureInitialized();
     if (!_nativeAvailable) return const FiraEnrichStats();
-    final dto = await rust_api.enrichLibrary(limit: limit);
-    return FiraEnrichStats.fromDto(dto);
+    emitTaskEvent(
+      const FiraCoreTaskEvent(kind: FiraCoreTaskEventKind.enrichStarted),
+    );
+    try {
+      final dto = await rust_api.enrichLibrary(limit: limit);
+      final stats = FiraEnrichStats.fromDto(dto);
+      emitTaskEvent(
+        FiraCoreTaskEvent(
+          kind: FiraCoreTaskEventKind.enrichFinished,
+          processed: stats.processed,
+          autoApplied: stats.autoApplied,
+          pendingReview: stats.pendingReview,
+          noMatch: stats.noMatch,
+        ),
+      );
+      return stats;
+    } catch (e) {
+      emitTaskEvent(
+        FiraCoreTaskEvent(
+          kind: FiraCoreTaskEventKind.enrichFailed,
+          error: '$e',
+        ),
+      );
+      rethrow;
+    }
   }
 
   Future<List<FiraEnrichCandidate>> listEnrichCandidates({

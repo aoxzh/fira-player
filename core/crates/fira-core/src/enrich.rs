@@ -4,7 +4,7 @@
 
 //! 元数据刮削装配：串联 `CredentialStore`、`fira-enrich`、`ArtworkCache` 与 `fira-library` 候选队列。
 
-use crate::FiraCore;
+use crate::{EnrichProgressSnapshot, FiraCore};
 use fira_enrich::{
     ArtworkCache, BangumiClient, EnrichCandidate, EnrichMatch, EnrichOutcome, EnrichQuery,
     EnrichService, TmdbClient, DEFAULT_BANGUMI_API_BASE, DEFAULT_TMDB_API_BASE,
@@ -242,6 +242,16 @@ impl FiraCore {
             processed: 1,
             ..Default::default()
         };
+        let item_title = detail.summary.title.clone();
+        self.publish_enrich_progress(EnrichProgressSnapshot {
+            active: true,
+            finished: false,
+            done: 0,
+            total: 1,
+            current_title: item_title.clone(),
+            ..Default::default()
+        })
+        .await;
 
         // 1. 优先响应直接 ID 精确绑定（enrich.manual_match.{id}）
         if let Some(raw_match) = manual_match_raw {
@@ -258,6 +268,18 @@ impl FiraCore {
                         EnrichOutcome::AutoApplied(EnrichCandidate::from_match(matched, 1.0))
                     }
                     None => EnrichOutcome::NoMatch,
+                };
+                if matches!(outcome, EnrichOutcome::AutoApplied(_)) {
+                    let _ = self
+                        .reset_stale_metadata_for_rematch(
+                            item_id,
+                            detail.summary.kind == MediaKind::Series,
+                        )
+                        .await;
+                }
+                let matched_provider = match &outcome {
+                    EnrichOutcome::AutoApplied(c) => (c.provider.clone(), c.provider_id.clone()),
+                    _ => (manual.provider.clone(), manual.provider_id.clone()),
                 };
                 self.apply_outcome(service, item_id, outcome, &mut stats)
                     .await?;
@@ -278,11 +300,11 @@ impl FiraCore {
 
                 if detail.summary.kind == MediaKind::Series {
                     let updated_eps = self
-                        .enrich_series_episodes(
+                        .enrich_series_episodes_force(
                             service,
                             item_id,
-                            Some(&manual.provider),
-                            Some(&manual.provider_id),
+                            Some(&matched_provider.0),
+                            Some(&matched_provider.1),
                         )
                         .await
                         .unwrap_or(0);
@@ -293,6 +315,18 @@ impl FiraCore {
                 let _ = self.events.send(CoreEvent::LibraryChanged {
                     scope: LibraryScope::Catalog,
                 });
+                self.publish_enrich_progress(EnrichProgressSnapshot {
+                    active: false,
+                    finished: true,
+                    done: 1,
+                    total: 1,
+                    current_title: item_title,
+                    matched: stats.auto_applied,
+                    pending_review: stats.pending_review,
+                    failed: stats.no_match,
+                    ..Default::default()
+                })
+                .await;
                 return Ok(stats);
             }
         }
@@ -302,6 +336,7 @@ impl FiraCore {
             .file_path
             .as_deref()
             .and_then(parse_smart_from_rel_path);
+        let is_manual_query = manual_query_raw.is_some();
         let query = if let Some(raw_query) = manual_query_raw {
             let _ = self.library.delete_setting(manual_query_key).await;
             if let Some(manual_q) = parse_manual_query_setting(&raw_query, detail.summary.kind) {
@@ -365,13 +400,32 @@ impl FiraCore {
         };
 
         let outcome = service.enrich_one(&query).await?;
+        if is_manual_query && matches!(outcome, EnrichOutcome::AutoApplied(_)) {
+            let _ = self
+                .reset_stale_metadata_for_rematch(item_id, detail.summary.kind == MediaKind::Series)
+                .await;
+        }
+        let matched_hint = match &outcome {
+            EnrichOutcome::AutoApplied(c) => Some((c.provider.clone(), c.provider_id.clone())),
+            _ => None,
+        };
         self.apply_outcome(service, item_id, outcome, &mut stats)
             .await?;
         if detail.summary.kind == MediaKind::Series {
-            let updated_eps = self
-                .enrich_series_episodes(service, item_id, None, None)
+            let updated_eps = if is_manual_query {
+                self.enrich_series_episodes_force(
+                    service,
+                    item_id,
+                    matched_hint.as_ref().map(|(p, _)| p.as_str()),
+                    matched_hint.as_ref().map(|(_, id)| id.as_str()),
+                )
                 .await
-                .unwrap_or(0);
+                .unwrap_or(0)
+            } else {
+                self.enrich_series_episodes(service, item_id, None, None)
+                    .await
+                    .unwrap_or(0)
+            };
             if updated_eps > 0 && stats.auto_applied == 0 {
                 stats.auto_applied = 1;
             }
@@ -379,40 +433,134 @@ impl FiraCore {
         let _ = self.events.send(CoreEvent::LibraryChanged {
             scope: LibraryScope::Catalog,
         });
+        self.publish_enrich_progress(EnrichProgressSnapshot {
+            active: false,
+            finished: true,
+            done: 1,
+            total: 1,
+            current_title: item_title,
+            matched: stats.auto_applied,
+            pending_review: stats.pending_review,
+            failed: stats.no_match,
+            ..Default::default()
+        })
+        .await;
         Ok(stats)
     }
 
     /// 批量刮削片库中尚未补全元数据、海报或单集剧情简介的顶层电影/剧集条目。
     pub async fn enrich_library(&self, limit: u32) -> Result<EnrichRunStats> {
+        let service = self.build_enrich_service()?;
+        self.enrich_library_with_service(limit, &service).await
+    }
+
+    /// 使用指定 [`EnrichService`] 批量刮削片库（逐条推送实时 `EnrichProgressSnapshot`，便于离线单测）。
+    pub async fn enrich_library_with_service(
+        &self,
+        limit: u32,
+        service: &EnrichService,
+    ) -> Result<EnrichRunStats> {
         let items = self
             .library
             .list_items_needing_enrich_for_source(None, limit)
             .await?;
         if items.is_empty() {
+            self.publish_enrich_progress(EnrichProgressSnapshot {
+                active: false,
+                finished: true,
+                done: 0,
+                total: 0,
+                ..Default::default()
+            })
+            .await;
             return Ok(EnrichRunStats::default());
         }
+        let total = items.len() as u32;
+        let first_title = items.first().map(|i| i.title.clone()).unwrap_or_default();
+        self.publish_enrich_progress(EnrichProgressSnapshot {
+            active: true,
+            finished: false,
+            done: 0,
+            total,
+            current_title: first_title,
+            ..Default::default()
+        })
+        .await;
+
         let series_ids: Vec<MediaItemId> = items
             .iter()
             .filter(|i| i.kind == MediaKind::Series)
             .map(|i| i.id)
             .collect();
-        let service = self.build_enrich_service()?;
-        let queries: Vec<EnrichQuery> = items
-            .into_iter()
-            .map(|item| build_smart_enrich_query_from_row(&item))
-            .collect();
 
-        let results = service.enrich_batch(queries).await;
+        let sem = std::sync::Arc::new(tokio::sync::Semaphore::new(4));
+        let mut set = tokio::task::JoinSet::new();
+        for item in items {
+            let item_title = item.title.clone();
+            let query = build_smart_enrich_query_from_row(&item);
+            let svc = service.clone();
+            let permit_sem = sem.clone();
+            set.spawn(async move {
+                let _permit = permit_sem.acquire_owned().await;
+                let item_id = query.item_id;
+                let outcome = match svc.enrich_one(&query).await {
+                    Ok(out) => out,
+                    Err(err) => {
+                        tracing::warn!(
+                            target: "fira_core::enrich",
+                            item_id = %item_id,
+                            error = %err,
+                            "enrich_one failed in enrich_library"
+                        );
+                        EnrichOutcome::NoMatch
+                    }
+                };
+                (item_id, item_title, outcome)
+            });
+        }
+
         let mut stats = EnrichRunStats::default();
-        for batch_item in results {
-            stats.processed += 1;
-            let _ = self
-                .apply_outcome(&service, batch_item.item_id, batch_item.outcome, &mut stats)
+        while let Some(joined) = set.join_next().await {
+            if let Ok((item_id, item_title, outcome)) = joined {
+                let prev_applied = stats.auto_applied;
+                stats.processed += 1;
+                let _ = self
+                    .apply_outcome(service, item_id, outcome, &mut stats)
+                    .await;
+                self.publish_enrich_progress(EnrichProgressSnapshot {
+                    active: true,
+                    finished: false,
+                    done: stats.processed,
+                    total,
+                    current_title: item_title,
+                    matched: stats.auto_applied,
+                    pending_review: stats.pending_review,
+                    failed: stats.no_match,
+                    ..Default::default()
+                })
                 .await;
+                if stats.auto_applied > prev_applied {
+                    let _ = self.events.send(CoreEvent::LibraryChanged {
+                        scope: LibraryScope::Catalog,
+                    });
+                }
+            }
         }
         for sid in series_ids {
-            let _ = self.enrich_series_episodes(&service, sid, None, None).await;
+            let _ = self.enrich_series_episodes(service, sid, None, None).await;
         }
+        self.publish_enrich_progress(EnrichProgressSnapshot {
+            active: false,
+            finished: true,
+            done: total,
+            total,
+            current_title: String::new(),
+            matched: stats.auto_applied,
+            pending_review: stats.pending_review,
+            failed: stats.no_match,
+            ..Default::default()
+        })
+        .await;
         let _ = self.events.send(CoreEvent::LibraryChanged {
             scope: LibraryScope::Catalog,
         });
@@ -433,6 +581,8 @@ impl FiraCore {
         let provider_id_clone = cand.provider_id.clone();
         let is_series = cand.media_kind == MediaKind::Series;
 
+        self.reset_stale_metadata_for_rematch(cand.media_item_id, is_series)
+            .await?;
         let payload = EnrichApplyPayload {
             title: Some(cand.title),
             original_title: cand.original_title,
@@ -462,7 +612,7 @@ impl FiraCore {
             .await;
         if is_series {
             let _ = self
-                .enrich_series_episodes(
+                .enrich_series_episodes_force(
                     &service,
                     cand.media_item_id,
                     Some(&provider_clone),
@@ -476,6 +626,73 @@ impl FiraCore {
         Ok(())
     }
 
+    /// 显式手动匹配（Fix Match）前清除旧匹配遗留的剧情简介、海报、背景图与外部 ID，
+    /// 避免 `COALESCE` 保留错误剧集/影片的陈旧字段；当 `clear_child_episodes` 为真时同步清空子分集的陈旧剧情与剧照。
+    async fn reset_stale_metadata_for_rematch(
+        &self,
+        item_id: MediaItemId,
+        clear_child_episodes: bool,
+    ) -> Result<()> {
+        self.library
+            .write(move |conn| {
+                conn.execute(
+                    "UPDATE media_item SET
+                        original_title = NULL,
+                        year = NULL,
+                        overview = NULL,
+                        rating = NULL,
+                        poster_path = NULL,
+                        backdrop_path = NULL,
+                        tmdb_id = NULL,
+                        bangumi_id = NULL,
+                        imdb_id = NULL
+                     WHERE id = ?1",
+                    [item_id.0],
+                )
+                .map_err(|e| FiraError::new(ErrorCode::Database, e.to_string()))?;
+                if clear_child_episodes {
+                    conn.execute(
+                        "UPDATE media_item SET
+                            original_title = NULL,
+                            overview = NULL,
+                            rating = NULL,
+                            poster_path = NULL,
+                            backdrop_path = NULL,
+                            tmdb_id = NULL,
+                            bangumi_id = NULL,
+                            imdb_id = NULL
+                         WHERE parent_id = ?1 AND kind = 'episode'",
+                        [item_id.0],
+                    )
+                    .map_err(|e| FiraError::new(ErrorCode::Database, e.to_string()))?;
+                }
+                Ok(())
+            })
+            .await
+    }
+
+    async fn clear_stale_episode_metadata(&self, series_id: MediaItemId) -> Result<()> {
+        self.library
+            .write(move |conn| {
+                conn.execute(
+                    "UPDATE media_item SET
+                        original_title = NULL,
+                        overview = NULL,
+                        rating = NULL,
+                        poster_path = NULL,
+                        backdrop_path = NULL,
+                        tmdb_id = NULL,
+                        bangumi_id = NULL,
+                        imdb_id = NULL
+                     WHERE parent_id = ?1 AND kind = 'episode'",
+                    [series_id.0],
+                )
+                .map_err(|e| FiraError::new(ErrorCode::Database, e.to_string()))?;
+                Ok(())
+            })
+            .await
+    }
+
     /// 为指定剧集下的所有分集拉取并写入单集标题、具体分集剧情简介（overview）与 16:9 剧照。
     ///
     /// 同时回写单集的 `poster_path` 与 `backdrop_path`，并使用有界并发下载缓存本地 WebP 缩略图。
@@ -486,39 +703,83 @@ impl FiraCore {
         hint_provider: Option<&str>,
         hint_provider_id: Option<&str>,
     ) -> Result<u32> {
+        self.enrich_series_episodes_inner(
+            service,
+            series_id,
+            hint_provider,
+            hint_provider_id,
+            false,
+        )
+        .await
+    }
+
+    /// 强制重新拉取并覆盖指定剧集下全部分集的标题、剧情简介与本地剧照（供显式 Fix Match / 重新绑定使用）。
+    pub(crate) async fn enrich_series_episodes_force(
+        &self,
+        service: &EnrichService,
+        series_id: MediaItemId,
+        hint_provider: Option<&str>,
+        hint_provider_id: Option<&str>,
+    ) -> Result<u32> {
+        self.enrich_series_episodes_inner(service, series_id, hint_provider, hint_provider_id, true)
+            .await
+    }
+
+    async fn enrich_series_episodes_inner(
+        &self,
+        service: &EnrichService,
+        series_id: MediaItemId,
+        hint_provider: Option<&str>,
+        hint_provider_id: Option<&str>,
+        force: bool,
+    ) -> Result<u32> {
         let detail = self.library.get_media_detail(series_id).await?;
         if detail.summary.kind != MediaKind::Series || detail.episodes.is_empty() {
             return Ok(0);
         }
-        // 若所有分集均已有剧情简介且均有本地封面/剧照（非未缓存的远端 HTTP URL），则跳过重复联网请求
+        // 非强制自动刮削：若所有分集均已有剧情简介且均有本地封面/剧照（非未缓存的远端 HTTP URL），则跳过重复联网请求。
+        // 显式 Fix Match (`force = true`) 绝不跳过，必须全量重拉并覆盖所有分集剧情与截图。
         let is_local_art = |p: Option<&str>| {
             p.map(str::trim).is_some_and(|s| {
                 !s.is_empty() && !s.starts_with("http://") && !s.starts_with("https://")
             })
         };
-        let needs_ep_enrich = detail.episodes.iter().any(|ep| {
-            ep.overview.as_deref().is_none_or(|s| s.trim().is_empty())
-                || !is_local_art(ep.poster_path.as_deref())
-                || !is_local_art(ep.backdrop_path.as_deref())
-        });
-        if !needs_ep_enrich {
-            return Ok(0);
+        if !force {
+            let needs_ep_enrich = detail.episodes.iter().any(|ep| {
+                ep.overview.as_deref().is_none_or(|s| s.trim().is_empty())
+                    || !is_local_art(ep.poster_path.as_deref())
+                    || !is_local_art(ep.backdrop_path.as_deref())
+            });
+            if !needs_ep_enrich {
+                return Ok(0);
+            }
         }
 
         let ids = self.library.get_series_provider_ids(series_id).await?;
-        let tmdb_id = ids.tmdb_id.or_else(|| {
-            (hint_provider == Some("tmdb"))
-                .then(|| hint_provider_id.and_then(|s| s.parse::<i64>().ok()))
-                .flatten()
-        });
-        let bangumi_id = ids.bangumi_id.or_else(|| {
-            (hint_provider == Some("bangumi"))
-                .then(|| hint_provider_id.and_then(|s| s.parse::<i64>().ok()))
-                .flatten()
-        });
-        let tvmaze_id = (hint_provider == Some("tvmaze"))
-            .then(|| hint_provider_id.and_then(|s| s.parse::<i64>().ok()))
-            .flatten();
+        let hint_prov_norm = hint_provider.map(|s| s.trim().to_ascii_lowercase());
+        let hint_parsed_id = hint_provider_id.and_then(|s| s.trim().parse::<i64>().ok());
+        let (tmdb_id, bangumi_id, tvmaze_id) = match hint_prov_norm.as_deref() {
+            Some("tmdb") if force && hint_parsed_id.is_some() => (hint_parsed_id, None, None),
+            Some("bangumi" | "bgm") if force && hint_parsed_id.is_some() => {
+                (None, hint_parsed_id, None)
+            }
+            Some("tvmaze") if force && hint_parsed_id.is_some() => (None, None, hint_parsed_id),
+            _ => (
+                ids.tmdb_id.or_else(|| {
+                    (hint_prov_norm.as_deref() == Some("tmdb"))
+                        .then_some(hint_parsed_id)
+                        .flatten()
+                }),
+                ids.bangumi_id.or_else(|| {
+                    matches!(hint_prov_norm.as_deref(), Some("bangumi" | "bgm"))
+                        .then_some(hint_parsed_id)
+                        .flatten()
+                }),
+                (hint_prov_norm.as_deref() == Some("tvmaze"))
+                    .then_some(hint_parsed_id)
+                    .flatten(),
+            ),
+        };
 
         let seasons: Vec<u32> = detail
             .episodes
@@ -543,24 +804,35 @@ impl FiraCore {
                 prefer_anime,
             )
             .await;
+
+        // 显式重匹配时，即使新剧集暂无部分或全部剧照/剧情，也要清空旧错误剧集遗留的剧情与截图，防止串剧残留。
+        if force {
+            let _ = self.clear_stale_episode_metadata(series_id).await;
+        }
         if remote_eps.is_empty() {
             return Ok(0);
         }
 
-        // 仅对本地实际存在且尚无本地剧照的单集并发下载剧照（最多 120 集，6 路并发，不阻塞大库扫库）
+        // 仅对本地实际存在的分集并发下载剧照（最多 120 集，6 路并发）；
+        // 当 `force == true` 时忽略旧本地图缓存状态，确保所有匹配分集重新下载并替换新剧集剧照。
         let local_keys: std::collections::HashSet<(u32, u32)> = detail
             .episodes
             .iter()
             .filter_map(|ep| Some((ep.season_no.unwrap_or(1), ep.episode_no?)))
             .collect();
-        let has_local_art_keys: std::collections::HashSet<(u32, u32)> = detail
-            .episodes
-            .iter()
-            .filter(|ep| {
-                is_local_art(ep.poster_path.as_deref()) && is_local_art(ep.backdrop_path.as_deref())
-            })
-            .filter_map(|ep| Some((ep.season_no.unwrap_or(1), ep.episode_no?)))
-            .collect();
+        let has_local_art_keys: std::collections::HashSet<(u32, u32)> = if force {
+            std::collections::HashSet::new()
+        } else {
+            detail
+                .episodes
+                .iter()
+                .filter(|ep| {
+                    is_local_art(ep.poster_path.as_deref())
+                        && is_local_art(ep.backdrop_path.as_deref())
+                })
+                .filter_map(|ep| Some((ep.season_no.unwrap_or(1), ep.episode_no?)))
+                .collect()
+        };
         let single_season = local_keys
             .iter()
             .filter_map(|(s, _)| (*s > 0).then_some(*s))
@@ -801,8 +1073,29 @@ impl FiraCore {
             ));
         }
 
-        let detail = self.library.get_media_detail(item_id).await?;
+        let raw_detail = self.library.get_media_detail(item_id).await?;
+        // 若用户在单集上触发 Fix Match 并勾选 apply_to_series，自动提升至其所属剧集并全季刷新。
+        let (target_item_id, detail) =
+            if apply_to_series && raw_detail.summary.kind == MediaKind::Episode {
+                if let Some(parent_id) = raw_detail.summary.parent_id {
+                    (parent_id, self.library.get_media_detail(parent_id).await?)
+                } else {
+                    (item_id, raw_detail)
+                }
+            } else {
+                (item_id, raw_detail)
+            };
         let effective_kind = target_kind.unwrap_or(detail.summary.kind);
+
+        self.publish_enrich_progress(EnrichProgressSnapshot {
+            active: true,
+            finished: false,
+            done: 0,
+            total: 1,
+            current_title: detail.summary.title.clone(),
+            ..Default::default()
+        })
+        .await;
 
         let cached_hit = self
             .search_candidate_cache
@@ -834,12 +1127,14 @@ impl FiraCore {
         // 1. 如需 Movie <-> Series 重分类，安全迁移而不丢失文件与观影进度
         let effective_item_id = if let Some(tk) = target_kind {
             if tk != detail.summary.kind {
-                self.library.reclassify_media_item_kind(item_id, tk).await?
+                self.library
+                    .reclassify_media_item_kind(target_item_id, tk)
+                    .await?
             } else {
-                item_id
+                target_item_id
             }
         } else {
-            item_id
+            target_item_id
         };
 
         // 2. 下载 WebP 海报与横幅剧照
@@ -853,21 +1148,31 @@ impl FiraCore {
         let final_title = matched.title.clone();
         let final_orig = matched.original_title.clone();
         let final_year = matched.year;
-        let tmdb_id = (matched.provider == "tmdb")
-            .then(|| matched.provider_id.parse::<i64>().ok())
+        let matched_provider = matched.provider.clone();
+        let matched_provider_id = matched.provider_id.clone();
+        let tmdb_id = (matched_provider == "tmdb")
+            .then(|| matched_provider_id.parse::<i64>().ok())
             .flatten();
-        let bangumi_id = (matched.provider == "bangumi")
-            .then(|| matched.provider_id.parse::<i64>().ok())
+        let bangumi_id = (matched_provider == "bangumi")
+            .then(|| matched_provider_id.parse::<i64>().ok())
             .flatten();
-        let imdb_id = (matched.provider == "imdb" || prov == "imdb")
+        let imdb_id = (matched_provider == "imdb" || prov == "imdb")
             .then(|| {
-                if matched.provider == "imdb" {
-                    matched.provider_id.clone()
+                if matched_provider == "imdb" {
+                    matched_provider_id.clone()
                 } else {
                     pid.to_ascii_lowercase()
                 }
             })
             .filter(|s| s.starts_with("tt"));
+
+        // 显式 Fix Match 必须先清除旧匹配遗留的剧情/海报/背景图/外部 ID（及剧集子分集的陈旧剧情与剧照），
+        // 避免 `COALESCE` 保留错误剧集的简介与截图。
+        self.reset_stale_metadata_for_rematch(
+            effective_item_id,
+            apply_to_series && effective_kind == MediaKind::Series,
+        )
+        .await?;
 
         let payload = EnrichApplyPayload {
             title: Some(matched.title),
@@ -905,14 +1210,24 @@ impl FiraCore {
 
         // 4. 同步类型标签与演职员
         let _ = self
-            .sync_provider_genres_and_credits(effective_item_id, effective_kind, &prov, pid)
+            .sync_provider_genres_and_credits(
+                effective_item_id,
+                effective_kind,
+                &matched_provider,
+                &matched_provider_id,
+            )
             .await;
 
-        // 5. 若为剧集且开启同步分集刮削，补齐各季分集标题/简介/剧照
+        // 5. 若为剧集且开启同步分集刮削，强制重拉并覆盖各季全部分集标题/剧情/剧照
         let episodes_updated = if apply_to_series && effective_kind == MediaKind::Series {
-            self.enrich_series_episodes(service, effective_item_id, Some(&prov), Some(pid))
-                .await
-                .unwrap_or(0)
+            self.enrich_series_episodes_force(
+                service,
+                effective_item_id,
+                Some(&matched_provider),
+                Some(&matched_provider_id),
+            )
+            .await
+            .unwrap_or(0)
         } else {
             0
         };
@@ -930,6 +1245,16 @@ impl FiraCore {
             }
         }
 
+        self.publish_enrich_progress(EnrichProgressSnapshot {
+            active: false,
+            finished: true,
+            done: 1,
+            total: 1,
+            current_title: final_title.clone(),
+            matched: 1,
+            ..Default::default()
+        })
+        .await;
         let _ = self.events.send(CoreEvent::LibraryChanged {
             scope: LibraryScope::Catalog,
         });
@@ -1019,47 +1344,108 @@ impl FiraCore {
             .list_items_needing_enrich_for_source(source_id, effective_limit)
             .await?;
         if items.is_empty() {
+            self.publish_enrich_progress(EnrichProgressSnapshot {
+                active: false,
+                finished: true,
+                done: 0,
+                total: 0,
+                ..Default::default()
+            })
+            .await;
             return Ok(BatchScrapeResult::default());
         }
 
-        let queries: Vec<EnrichQuery> = items
-            .iter()
-            .map(build_smart_enrich_query_from_row)
-            .collect();
-        let results = service.enrich_batch(queries).await;
+        let total = items.len() as u32;
+        let first_title = items.first().map(|i| i.title.clone()).unwrap_or_default();
+        self.publish_enrich_progress(EnrichProgressSnapshot {
+            active: true,
+            finished: false,
+            done: 0,
+            total,
+            current_title: first_title,
+            ..Default::default()
+        })
+        .await;
+
+        let sem = std::sync::Arc::new(tokio::sync::Semaphore::new(4));
+        let mut set = tokio::task::JoinSet::new();
+        for item in items {
+            let item_title = item.title.clone();
+            let query = build_smart_enrich_query_from_row(&item);
+            let svc = service.clone();
+            let permit_sem = sem.clone();
+            set.spawn(async move {
+                let _permit = permit_sem.acquire_owned().await;
+                let item_id = query.item_id;
+                let outcome = match svc.enrich_one(&query).await {
+                    Ok(out) => out,
+                    Err(err) => {
+                        tracing::warn!(
+                            target: "fira_core::enrich",
+                            item_id = %item_id,
+                            error = %err,
+                            "enrich_one failed in batch_auto_scrape_unmatched"
+                        );
+                        EnrichOutcome::NoMatch
+                    }
+                };
+                (item_id, item_title, outcome)
+            });
+        }
 
         let mut summary = BatchScrapeResult::default();
-        for batch_item in results {
-            summary.processed += 1;
-            let was_auto = matches!(batch_item.outcome, EnrichOutcome::AutoApplied(_));
-            let mut inner_stats = EnrichRunStats::default();
-            if self
-                .apply_outcome(
-                    service,
-                    batch_item.item_id,
-                    batch_item.outcome,
-                    &mut inner_stats,
-                )
-                .await
-                .is_ok()
-            {
-                summary.auto_applied += inner_stats.auto_applied;
-                summary.pending_review += inner_stats.pending_review;
-                summary.no_match += inner_stats.no_match;
-                if was_auto
-                    && write_nfo
-                    && self
-                        .write_nfo_bundle_for_item(batch_item.item_id, true, true, true)
-                        .await
-                        .is_ok()
+        while let Some(joined) = set.join_next().await {
+            if let Ok((item_id, item_title, outcome)) = joined {
+                summary.processed += 1;
+                let was_auto = matches!(outcome, EnrichOutcome::AutoApplied(_));
+                let mut inner_stats = EnrichRunStats::default();
+                if self
+                    .apply_outcome(service, item_id, outcome, &mut inner_stats)
+                    .await
+                    .is_ok()
                 {
-                    summary.nfo_written += 1;
+                    summary.auto_applied += inner_stats.auto_applied;
+                    summary.pending_review += inner_stats.pending_review;
+                    summary.no_match += inner_stats.no_match;
+                    if was_auto
+                        && write_nfo
+                        && self
+                            .write_nfo_bundle_for_item(item_id, true, true, true)
+                            .await
+                            .is_ok()
+                    {
+                        summary.nfo_written += 1;
+                    }
+                } else {
+                    summary.no_match += 1;
                 }
-            } else {
-                summary.no_match += 1;
+                self.publish_enrich_progress(EnrichProgressSnapshot {
+                    active: true,
+                    finished: false,
+                    done: summary.processed,
+                    total,
+                    current_title: item_title,
+                    matched: summary.auto_applied,
+                    pending_review: summary.pending_review,
+                    failed: summary.no_match,
+                    ..Default::default()
+                })
+                .await;
             }
         }
 
+        self.publish_enrich_progress(EnrichProgressSnapshot {
+            active: false,
+            finished: true,
+            done: total,
+            total,
+            current_title: String::new(),
+            matched: summary.auto_applied,
+            pending_review: summary.pending_review,
+            failed: summary.no_match,
+            ..Default::default()
+        })
+        .await;
         let _ = self.events.send(CoreEvent::LibraryChanged {
             scope: LibraryScope::Catalog,
         });
@@ -2376,6 +2762,424 @@ mod tests {
         let after_reclass = core.library().get_media_detail(item_id).await.unwrap();
         assert_eq!(after_reclass.summary.kind, MediaKind::Series);
         assert_eq!(after_reclass.episodes.len(), 1);
+
+        server.abort();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn enrich_library_emits_incremental_progress_events_and_completion_snapshot() {
+        let dir = std::env::temp_dir().join(format!(
+            "fira_enrich_progress_test_{}_{}",
+            std::process::id(),
+            now_ms()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        let media_dir = dir.join("media");
+        std::fs::create_dir_all(&media_dir).unwrap();
+        std::fs::write(media_dir.join("Interstellar.2014.mkv"), b"m1").unwrap();
+        std::fs::write(media_dir.join("The.Matrix.1999.mkv"), b"m2").unwrap();
+        std::fs::write(media_dir.join("Unknown.Tape.2005.mkv"), b"m3").unwrap();
+
+        let core = FiraCore::open(dir.join("data"), None).await.unwrap();
+        let sid = core
+            .add_source(SourceConfig {
+                id: None,
+                kind: SourceKind::Local,
+                name: "Movies".into(),
+                addresses: vec![media_dir.to_string_lossy().to_string()],
+                root_path: String::new(),
+                credential_ref: None,
+                options: BTreeMap::new(),
+                enabled: true,
+            })
+            .await
+            .unwrap();
+        core.scan_source(sid, false).await.unwrap();
+
+        let app = Router::new()
+            .route(
+                "/3/search/movie",
+                get(
+                    |axum::extract::Query(params): axum::extract::Query<
+                        std::collections::HashMap<String, String>,
+                    >| async move {
+                        let q = params.get("query").cloned().unwrap_or_default();
+                        if q.contains("Interstellar") {
+                            Json(serde_json::json!({
+                                "results": [{
+                                    "id": 157336,
+                                    "title": "星际穿越",
+                                    "original_title": "Interstellar",
+                                    "release_date": "2014-11-05",
+                                    "overview": "穿越虫洞。",
+                                    "vote_average": 8.4,
+                                    "poster_path": "/interstellar.png"
+                                }]
+                            }))
+                        } else if q.contains("Matrix") {
+                            Json(serde_json::json!({
+                                "results": [{
+                                    "id": 603,
+                                    "title": "黑客帝国",
+                                    "original_title": "The Matrix",
+                                    "release_date": "1999-03-30",
+                                    "overview": "矩阵世界。",
+                                    "vote_average": 8.2,
+                                    "poster_path": "/matrix.png"
+                                }]
+                            }))
+                        } else {
+                            Json(serde_json::json!({ "results": [] }))
+                        }
+                    },
+                ),
+            )
+            .route("/img/w500/interstellar.png", get(|| async { TINY_PNG }))
+            .route("/img/w500/matrix.png", get(|| async { TINY_PNG }));
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+
+        let http = reqwest::Client::new();
+        let tmdb = TmdbClient::with_endpoints(
+            format!("http://{addr}/3"),
+            format!("http://{addr}/img"),
+            Some("mock-key".to_string()),
+            http.clone(),
+        )
+        .unwrap();
+        let bgm =
+            BangumiClient::with_endpoint(format!("http://{addr}"), None, http.clone()).unwrap();
+        let artwork = ArtworkCache::new(dir.join("data").join("artwork")).unwrap();
+        let service = EnrichService::with_all_clients(
+            tmdb,
+            bgm,
+            ItunesClient::disabled(),
+            TvMazeClient::disabled(),
+            AniListClient::disabled(),
+            ImdbSuggestClient::disabled(),
+            artwork,
+        );
+
+        let mut progress_rx = core.subscribe_enrich_progress();
+        let stats = core
+            .enrich_library_with_service(20, &service)
+            .await
+            .unwrap();
+        assert_eq!(stats.processed, 3);
+        assert_eq!(stats.auto_applied, 2);
+        assert_eq!(stats.no_match, 1);
+
+        let mut events = Vec::new();
+        while let Ok(ev) = progress_rx.try_recv() {
+            events.push(ev);
+        }
+        // Expect start (0/3), incremental (1/3, 2/3, 3/3), and final finished (3/3, active=false)
+        assert!(
+            events.len() >= 5,
+            "expected >=5 enrich progress events, got {}",
+            events.len()
+        );
+        assert_eq!(events.first().unwrap().done, 0);
+        assert_eq!(events.first().unwrap().total, 3);
+        assert!(events.first().unwrap().active);
+        let done_steps: Vec<u32> = events.iter().map(|e| e.done).collect();
+        assert!(done_steps.contains(&1));
+        assert!(done_steps.contains(&2));
+        assert!(done_steps.contains(&3));
+        let last = events.last().unwrap();
+        assert!(!last.active);
+        assert!(last.finished);
+        assert_eq!(last.done, 3);
+        assert_eq!(last.total, 3);
+        assert_eq!(last.matched, 2);
+        assert_eq!(last.failed, 1);
+
+        let persisted = core
+            .library()
+            .get_setting(crate::SETTING_PROGRESS_ENRICH.to_string())
+            .await
+            .unwrap()
+            .expect("persisted enrich progress json");
+        let parsed: EnrichProgressSnapshot = serde_json::from_str(&persisted).unwrap();
+        assert!(parsed.finished);
+        assert_eq!(parsed.done, 3);
+        assert_eq!(parsed.total, 3);
+        assert_eq!(parsed.matched, 2);
+
+        server.abort();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn fix_match_tv_series_force_overwrites_series_plot_artwork_and_episode_plots_and_stills()
+    {
+        let dir = std::env::temp_dir().join(format!(
+            "fira_fix_match_tv_rematch_{}_{}",
+            std::process::id(),
+            now_ms()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        let show_dir = dir.join("media").join("Mystery Show");
+        std::fs::create_dir_all(&show_dir).unwrap();
+        std::fs::write(show_dir.join("Mystery.Show.S01E01.mkv"), b"ep1").unwrap();
+        std::fs::write(show_dir.join("Mystery.Show.S01E02.mkv"), b"ep2").unwrap();
+
+        let core = FiraCore::open(dir.join("data"), None).await.unwrap();
+        let sid = core
+            .add_source(SourceConfig {
+                id: None,
+                kind: SourceKind::Local,
+                name: "TV".into(),
+                addresses: vec![dir.join("media").to_string_lossy().to_string()],
+                root_path: String::new(),
+                credential_ref: None,
+                options: BTreeMap::new(),
+                enabled: true,
+            })
+            .await
+            .unwrap();
+        core.scan_source(sid, false).await.unwrap();
+
+        let series_id = core
+            .library()
+            .list_media(Some(MediaKind::Series), 10, 0)
+            .await
+            .unwrap()[0]
+            .id;
+
+        let app = Router::new()
+            // Wrong Series A (TMDB 1001)
+            .route(
+                "/3/tv/1001",
+                get(|| async {
+                    Json(serde_json::json!({
+                        "id": 1001,
+                        "name": "Wrong Show A",
+                        "original_name": "Wrong Show A",
+                        "first_air_date": "2019-01-01",
+                        "overview": "Old wrong series plot A.",
+                        "vote_average": 6.1,
+                        "poster_path": "/poster_a.png",
+                        "backdrop_path": "/backdrop_a.png"
+                    }))
+                }),
+            )
+            .route(
+                "/3/tv/1001/season/1",
+                get(|| async {
+                    Json(serde_json::json!({
+                        "episodes": [
+                            {
+                                "season_number": 1,
+                                "episode_number": 1,
+                                "name": "Wrong Ep 1",
+                                "overview": "Old wrong episode 1 plot A.",
+                                "still_path": "/still_a1.png",
+                                "vote_average": 6.0
+                            },
+                            {
+                                "season_number": 1,
+                                "episode_number": 2,
+                                "name": "Wrong Ep 2",
+                                "overview": "Old wrong episode 2 plot A.",
+                                "still_path": "/still_a2.png",
+                                "vote_average": 6.2
+                            }
+                        ]
+                    }))
+                }),
+            )
+            // Correct Series B (TMDB 2002)
+            .route(
+                "/3/tv/2002",
+                get(|| async {
+                    Json(serde_json::json!({
+                        "id": 2002,
+                        "name": "Severance",
+                        "original_name": "Severance",
+                        "first_air_date": "2022-02-18",
+                        "overview": "Mark leads a team whose memories have been surgically divided.",
+                        "vote_average": 8.7,
+                        "poster_path": "/poster_b.png",
+                        "backdrop_path": "/backdrop_b.png"
+                    }))
+                }),
+            )
+            .route(
+                "/3/tv/2002/season/1",
+                get(|| async {
+                    Json(serde_json::json!({
+                        "episodes": [
+                            {
+                                "season_number": 1,
+                                "episode_number": 1,
+                                "name": "Good News About Hell",
+                                "overview": "Mark is promoted to lead a team of employees.",
+                                "still_path": "/still_b1.png",
+                                "vote_average": 8.4
+                            },
+                            {
+                                "season_number": 1,
+                                "episode_number": 2,
+                                "name": "Half Loop",
+                                "overview": "The team trains new hire Helly on macrodata refinement.",
+                                "still_path": null,
+                                "vote_average": 8.6
+                            }
+                        ]
+                    }))
+                }),
+            )
+            .route("/img/w500/poster_a.png", get(|| async { TINY_PNG }))
+            .route("/img/w1280/backdrop_a.png", get(|| async { TINY_PNG }))
+            .route("/img/w500/still_a1.png", get(|| async { TINY_PNG }))
+            .route("/img/w500/still_a2.png", get(|| async { TINY_PNG }))
+            .route("/img/w500/poster_b.png", get(|| async { TINY_PNG }))
+            .route("/img/w1280/backdrop_b.png", get(|| async { TINY_PNG }))
+            .route("/img/w500/still_b1.png", get(|| async { TINY_PNG }));
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+
+        let http = reqwest::Client::new();
+        let tmdb = TmdbClient::with_endpoints(
+            format!("http://{addr}/3"),
+            format!("http://{addr}/img"),
+            Some("mock-key".to_string()),
+            http.clone(),
+        )
+        .unwrap();
+        let bgm =
+            BangumiClient::with_endpoint(format!("http://{addr}"), None, http.clone()).unwrap();
+        let artwork = ArtworkCache::new(dir.join("data").join("artwork")).unwrap();
+        let service = EnrichService::with_all_clients(
+            tmdb,
+            bgm,
+            ItunesClient::disabled(),
+            TvMazeClient::disabled(),
+            AniListClient::disabled(),
+            ImdbSuggestClient::disabled(),
+            artwork,
+        );
+
+        // 1. Initial match to Wrong Show A
+        let first = core
+            .apply_enrich_candidate_with_service(
+                &service, series_id, "tmdb", "1001", None, true, false,
+            )
+            .await
+            .unwrap();
+        assert_eq!(first.title, "Wrong Show A");
+        assert_eq!(first.episodes_updated, 2);
+
+        let before = core.library().get_media_detail(series_id).await.unwrap();
+        assert_eq!(
+            before.summary.overview.as_deref(),
+            Some("Old wrong series plot A.")
+        );
+        let old_series_poster = before.summary.poster_path.clone().unwrap();
+        let old_series_backdrop = before.summary.backdrop_path.clone().unwrap();
+        let old_ep1 = before
+            .episodes
+            .iter()
+            .find(|e| e.episode_no == Some(1))
+            .unwrap();
+        let old_ep2 = before
+            .episodes
+            .iter()
+            .find(|e| e.episode_no == Some(2))
+            .unwrap();
+        assert_eq!(
+            old_ep1.overview.as_deref(),
+            Some("Old wrong episode 1 plot A.")
+        );
+        let old_ep1_still = old_ep1.backdrop_path.clone().unwrap();
+        assert!(old_ep2.backdrop_path.is_some());
+
+        // 2. Explicit Fix Match to Correct Series B (must force-replace series + ALL episode plots & stills!)
+        let mut core_rx = core.subscribe();
+        let mut progress_rx = core.subscribe_enrich_progress();
+        let rematch = core
+            .apply_enrich_candidate_with_service(
+                &service, series_id, "tmdb", "2002", None, true, false,
+            )
+            .await
+            .unwrap();
+        assert_eq!(rematch.title, "Severance");
+        assert_eq!(rematch.episodes_updated, 2);
+
+        let after = core.library().get_media_detail(series_id).await.unwrap();
+        assert_eq!(after.summary.title, "Severance");
+        assert_eq!(
+            after.summary.overview.as_deref(),
+            Some("Mark leads a team whose memories have been surgically divided.")
+        );
+        assert_ne!(
+            after.summary.poster_path.as_deref(),
+            Some(old_series_poster.as_str())
+        );
+        assert_ne!(
+            after.summary.backdrop_path.as_deref(),
+            Some(old_series_backdrop.as_str())
+        );
+
+        let new_ep1 = after
+            .episodes
+            .iter()
+            .find(|e| e.episode_no == Some(1))
+            .unwrap();
+        let new_ep2 = after
+            .episodes
+            .iter()
+            .find(|e| e.episode_no == Some(2))
+            .unwrap();
+        assert_eq!(new_ep1.title, "Good News About Hell");
+        assert_eq!(
+            new_ep1.overview.as_deref(),
+            Some("Mark is promoted to lead a team of employees.")
+        );
+        let new_ep1_still = new_ep1.backdrop_path.clone().expect("new ep1 still");
+        assert_ne!(new_ep1_still, old_ep1_still);
+        assert!(std::path::Path::new(&new_ep1_still).exists());
+        assert_eq!(new_ep1.poster_path.as_deref(), Some(new_ep1_still.as_str()));
+
+        // Ep2 has new plot AND stale still A2 is cleared because Series B Ep2 has no still!
+        assert_eq!(new_ep2.title, "Half Loop");
+        assert_eq!(
+            new_ep2.overview.as_deref(),
+            Some("The team trains new hire Helly on macrodata refinement.")
+        );
+        assert_eq!(new_ep2.backdrop_path, None);
+        assert_eq!(new_ep2.poster_path, None);
+
+        // Verify LibraryChanged & EnrichProgress events emitted
+        let mut saw_library_changed = false;
+        while let Ok(ev) = core_rx.try_recv() {
+            if matches!(
+                ev,
+                CoreEvent::LibraryChanged {
+                    scope: LibraryScope::Catalog
+                }
+            ) {
+                saw_library_changed = true;
+            }
+        }
+        assert!(saw_library_changed);
+        let mut saw_finished_progress = false;
+        while let Ok(ev) = progress_rx.try_recv() {
+            if ev.finished && !ev.active {
+                saw_finished_progress = true;
+            }
+        }
+        assert!(saw_finished_progress);
 
         server.abort();
         let _ = std::fs::remove_dir_all(&dir);

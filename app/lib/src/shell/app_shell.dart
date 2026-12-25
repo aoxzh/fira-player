@@ -15,6 +15,7 @@ import '../bridge/app_diagnostic_log.dart';
 import '../bridge/fira_core_service.dart';
 import '../bridge/fira_nsfw_bridge_ext.dart';
 import '../bridge/fira_official_plugins_provider.dart';
+import '../bridge/task_progress_provider.dart';
 import '../features/anime/community_sources_consent.dart';
 import '../features/anime/online_anime_page.dart';
 import '../features/cast/connect_pairing_host.dart';
@@ -41,6 +42,7 @@ import '../platform/file_drop.dart';
 import '../platform/fira_deep_link.dart';
 import '../widgets/fira_mascot.dart';
 import '../widgets/fira_motion.dart';
+import '../widgets/fira_task_progress_banner.dart';
 import 'floating_nav_bar.dart';
 import 'glass_sidebar.dart';
 
@@ -237,6 +239,7 @@ class _FiraAppShellState extends ConsumerState<FiraAppShell> {
       );
       if (confirmed != true || !mounted) return;
       final core = ref.read(firaCoreProvider);
+      final progress = ref.read(firaTaskProgressProvider.notifier);
       try {
         final sourceId = await core.addSource(
           kind: 'local',
@@ -244,7 +247,14 @@ class _FiraAppShellState extends ConsumerState<FiraAppShell> {
           address: dirPath,
         );
         if (sourceId != null && mounted) {
+          progress.startScan(sourceId: sourceId, sourceName: folderName);
           final (added, updated) = await core.scanSource(sourceId);
+          progress.finishScan(
+            sourceId: sourceId,
+            sourceName: folderName,
+            added: added,
+            updated: updated,
+          );
           if (!mounted) return;
           ref.read(libraryRefreshTickProvider.notifier).bump();
           _goTo(1);
@@ -262,16 +272,31 @@ class _FiraAppShellState extends ConsumerState<FiraAppShell> {
             ),
           );
           if (ref.read(autoEnrichAfterScanProvider)) {
+            progress.startEnrich();
             unawaited(
-              core.enrichLibrary().then((_) {
+              core.enrichLibrary().then((stats) {
+                if (stats.processed > 0) {
+                  progress.finishEnrich(
+                    done: stats.processed,
+                    total: stats.processed,
+                    matched: stats.autoApplied,
+                    pendingReview: stats.pendingReview,
+                    failed: stats.noMatch,
+                  );
+                } else {
+                  progress.clearEnrich();
+                }
                 if (mounted) {
                   ref.read(libraryRefreshTickProvider.notifier).bump();
                 }
+              }).catchError((Object e) {
+                progress.finishEnrich(error: '$e');
               }),
             );
           }
         }
       } catch (e) {
+        progress.finishScan(sourceName: folderName, error: '$e');
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(
@@ -342,6 +367,7 @@ class _FiraAppShellState extends ConsumerState<FiraAppShell> {
             child: Stack(
               children: [
                 _buildShell(context),
+                const FiraTaskProgressOverlay(),
                 const _ConnectRuntimeBootstrap(),
               ],
             ),

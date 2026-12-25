@@ -14,11 +14,13 @@ import '../../bridge/fira_core_service.dart';
 import '../../bridge/fira_library_bridge_ext.dart';
 import '../../bridge/fira_nsfw_bridge_ext.dart';
 import '../../bridge/fira_official_plugins_provider.dart';
+import '../../bridge/task_progress_provider.dart';
 import '../../l10n/generated/app_localizations.dart';
 import '../../layout/adaptive_layout.dart';
 import '../../theme/theme.dart';
 import '../../widgets/fira_adaptive_sheet.dart';
 import '../../widgets/fira_mascot.dart';
+import '../../widgets/fira_task_progress_banner.dart';
 import '../library/library_state.dart';
 import 'bluray_folder_opener.dart';
 import 'direct_server_browser_page.dart';
@@ -104,7 +106,7 @@ class _SourcesPageState extends ConsumerState<SourcesPage> {
           .read(firaCoreProvider)
           .addSource(kind: 'local', name: name, address: folder);
       ref.read(libraryRefreshTickProvider.notifier).bump();
-      if (id != null && mounted) await _scanSource(id);
+      if (id != null && mounted) await _scanSource(id, sourceName: name);
     } catch (e) {
       _snack(l10n.sourcesAddFolderFailed('$e'));
     }
@@ -123,13 +125,18 @@ class _SourcesPageState extends ConsumerState<SourcesPage> {
     }
   }
 
-  Future<void> _scanSource(int sourceId) async {
+  Future<void> _scanSource(int sourceId, {String? sourceName}) async {
     if (_deletingIds.contains(sourceId) || _deletedIds.contains(sourceId)) return;
     final l10n = AppLocalizations.of(context);
+    final resolvedName = sourceName ??
+        ref.read(sourcesProvider).asData?.value.where((s) => s.id == sourceId).map((s) => s.name).firstOrNull ?? '';
+    final progress = ref.read(firaTaskProgressProvider.notifier);
+    progress.startScan(sourceId: sourceId, sourceName: resolvedName);
     setState(() => _scanningIds.add(sourceId));
     try {
       final (added, updated) = await ref.read(firaCoreProvider).scanSource(sourceId);
-      if (_deletedIds.contains(sourceId)) return;
+      if (_deletedIds.contains(sourceId)) { progress.clearScan(); return; }
+      progress.finishScan(sourceId: sourceId, sourceName: resolvedName, added: added, updated: updated);
       unawaited(AppDiagnosticLog.instance.info('Sources', 'Scanned source #$sourceId (+$added / ~$updated)'));
       ref.read(libraryRefreshTickProvider.notifier).bump();
       _snack((added == 0 && updated == 0) ? l10n.sourcesScanNoNewVideos : l10n.sourcesScanSummary(added, updated));
@@ -137,7 +144,8 @@ class _SourcesPageState extends ConsumerState<SourcesPage> {
         await _runAutoEnrich();
       }
     } catch (e) {
-      if (_deletedIds.contains(sourceId)) return;
+      if (_deletedIds.contains(sourceId)) { progress.clearScan(); return; }
+      progress.finishScan(sourceId: sourceId, sourceName: resolvedName, error: '$e');
       unawaited(AppDiagnosticLog.instance.error('Sources', 'Scan #$sourceId failed', e));
       ref.read(libraryRefreshTickProvider.notifier).bump();
       _snack(l10n.sourcesScanFailed('$e'));
@@ -149,14 +157,20 @@ class _SourcesPageState extends ConsumerState<SourcesPage> {
   Future<void> _runAutoEnrich() async {
     if (_autoEnriching) return;
     final l10n = AppLocalizations.of(context);
+    final progress = ref.read(firaTaskProgressProvider.notifier);
+    progress.startEnrich();
     setState(() => _autoEnriching = true);
     try {
       final stats = await ref.read(firaCoreProvider).enrichLibrary();
       ref.read(libraryRefreshTickProvider.notifier).bump();
       if (stats.processed > 0) {
+        progress.finishEnrich(done: stats.processed, total: stats.processed, matched: stats.autoApplied, pendingReview: stats.pendingReview, failed: stats.noMatch);
         _snack(l10n.sourcesAutoEnrichSummary(stats.autoApplied, stats.pendingReview));
+      } else {
+        progress.clearEnrich();
       }
-    } catch (_) {
+    } catch (e) {
+      progress.finishEnrich(error: '$e');
     } finally {
       if (mounted) setState(() => _autoEnriching = false);
     }
@@ -165,25 +179,27 @@ class _SourcesPageState extends ConsumerState<SourcesPage> {
   Future<void> _openNetworkDialog({FiraDiscoveredService? prefill, FiraSource? existing}) async {
     var shouldScan = true;
     final savedId = await showNetworkSourceDialog(
-      context,
-      prefill: prefill,
-      existing: existing,
-      onScanImmediatelyChanged: (v) => shouldScan = v,
+      context, prefill: prefill, existing: existing, onScanImmediatelyChanged: (v) => shouldScan = v,
     );
     if (savedId == null || !mounted) return;
     ref.read(libraryRefreshTickProvider.notifier).bump();
-    if (shouldScan) await _scanSource(savedId);
+    if (shouldScan) await _scanSource(savedId, sourceName: existing?.name ?? prefill?.name);
   }
 
   Future<void> _scanAllSources(List<FiraSource> sources, {bool force = false}) async {
     if (_scanningAll || sources.isEmpty) return;
     final l10n = AppLocalizations.of(context);
+    final eligible = sources.where((s) => s.enabled && s.scanMode != 'direct').toList();
+    if (eligible.isEmpty) return;
+    final progress = ref.read(firaTaskProgressProvider.notifier);
     setState(() => _scanningAll = true);
     var totalAdded = 0, totalUpdated = 0, failed = 0;
     try {
       final core = ref.read(firaCoreProvider);
-      for (final src in sources.where((s) => s.enabled && s.scanMode != 'direct')) {
+      for (var i = 0; i < eligible.length; i++) {
+        final src = eligible[i];
         if (!mounted || _deletingIds.contains(src.id) || _deletedIds.contains(src.id)) continue;
+        progress.startScan(sourceId: src.id, sourceName: src.name, sourceIndex: i + 1, sourceTotal: eligible.length);
         setState(() => _scanningIds.add(src.id));
         try {
           final (added, updated) = await core.scanSource(src.id);
@@ -198,16 +214,16 @@ class _SourcesPageState extends ConsumerState<SourcesPage> {
           if (mounted) setState(() => _scanningIds.remove(src.id));
         }
       }
+      progress.finishScan(
+        done: eligible.length, total: eligible.length, added: totalAdded, updated: totalUpdated,
+        error: failed > 0 && totalAdded == 0 && totalUpdated == 0 ? '$failed failed' : null,
+      );
       if (force && mounted) {
         invalidateAllLibraryProviders(ref);
       } else {
         ref.read(libraryRefreshTickProvider.notifier).bump();
       }
-      _snack(
-        failed > 0
-            ? l10n.sourcesScanAllWithErrors(totalAdded, totalUpdated, failed)
-            : l10n.sourcesScanAllSummary(totalAdded, totalUpdated),
-      );
+      _snack(failed > 0 ? l10n.sourcesScanAllWithErrors(totalAdded, totalUpdated, failed) : l10n.sourcesScanAllSummary(totalAdded, totalUpdated));
       if (mounted && (totalAdded > 0 || totalUpdated > 0) && ref.read(autoEnrichAfterScanProvider)) {
         await _runAutoEnrich();
       }
@@ -267,7 +283,7 @@ class _SourcesPageState extends ConsumerState<SourcesPage> {
     );
     if (savedId == null || !mounted) return;
     ref.read(libraryRefreshTickProvider.notifier).bump();
-    if (!directMode) await _scanSource(savedId);
+    if (!directMode) await _scanSource(savedId, sourceName: existing?.name);
   }
 
   void _openDirectBrowser(FiraSource src) => Navigator.of(context).push(
@@ -591,30 +607,25 @@ class _SourcesPageState extends ConsumerState<SourcesPage> {
     );
   }
 
-  Widget _buildSourceCard(BuildContext context, FiraSource src, AppLocalizations l10n, bool showNsfwToggle) =>
-      _SourceItemCard(
-        src: src,
-        l10n: l10n,
-        scanning: _scanningIds.contains(src.id),
-        deleting: _deletingIds.contains(src.id),
-        showNsfwToggle: showNsfwToggle,
-        isNsfwMarked: _nsfwSourceFlags[src.id] ?? false,
-        onBrowseDirect: isMediaServerKind(src.kind) ? () => _openDirectBrowser(src) : null,
-        onBrowse: () => showSavedSourceBrowser(context, source: src),
-        onSpeedTest: () => showSourceSpeedTestDialog(context, source: src),
-        onPickScanMode: () => _showScanModeDialog(src),
-        onToggleNsfw: () => _toggleSourceNsfw(src),
-        onEdit: () => isMediaServerKind(src.kind) ? _openServerDialog(existing: src) : _openNetworkDialog(existing: src),
-        onScan: () => _scanSource(src.id),
-        onDelete: () => _confirmAndDeleteSource(src),
-      );
+  Widget _buildSourceCard(BuildContext context, FiraSource src, AppLocalizations l10n, bool showNsfwToggle, FiraTaskProgressState taskProgress) {
+    final activeScan = taskProgress.activeScanForSource(src.id);
+    return _SourceItemCard(
+      src: src, l10n: l10n,
+      scanning: _scanningIds.contains(src.id) || activeScan != null, scanProgress: activeScan,
+      deleting: _deletingIds.contains(src.id), showNsfwToggle: showNsfwToggle, isNsfwMarked: _nsfwSourceFlags[src.id] ?? false,
+      onBrowseDirect: isMediaServerKind(src.kind) ? () => _openDirectBrowser(src) : null,
+      onBrowse: () => showSavedSourceBrowser(context, source: src),
+      onSpeedTest: () => showSourceSpeedTestDialog(context, source: src),
+      onPickScanMode: () => _showScanModeDialog(src),
+      onToggleNsfw: () => _toggleSourceNsfw(src),
+      onEdit: () => isMediaServerKind(src.kind) ? _openServerDialog(existing: src) : _openNetworkDialog(existing: src),
+      onScan: () => _scanSource(src.id, sourceName: src.name),
+      onDelete: () => _confirmAndDeleteSource(src),
+    );
+  }
 
-  Widget _buildSavedSourcesContent(
-    BuildContext context,
-    AppLocalizations l10n,
-    AsyncValue<List<FiraSource>> sourcesAsync,
-    bool showNsfwToggle,
-  ) => sourcesAsync.when(
+  Widget _buildSavedSourcesContent(BuildContext context, AppLocalizations l10n, AsyncValue<List<FiraSource>> sourcesAsync, bool showNsfwToggle, FiraTaskProgressState taskProgress) =>
+      sourcesAsync.when(
     loading: () => const Padding(
       padding: EdgeInsets.symmetric(vertical: FiraSpacing.xl),
       child: Center(child: FiraMascot(pose: FiraMascotPose.flying, size: 96)),
@@ -649,7 +660,7 @@ class _SourcesPageState extends ConsumerState<SourcesPage> {
                 constraints: const BoxConstraints(maxWidth: 620),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [for (final src in sources) _buildSourceCard(context, src, l10n, showNsfwToggle)],
+                  children: [for (final src in sources) _buildSourceCard(context, src, l10n, showNsfwToggle, taskProgress)],
                 ),
               ),
             );
@@ -662,11 +673,11 @@ class _SourcesPageState extends ConsumerState<SourcesPage> {
                 Row(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Expanded(child: _buildSourceCard(context, sources[i], l10n, showNsfwToggle)),
+                    Expanded(child: _buildSourceCard(context, sources[i], l10n, showNsfwToggle, taskProgress)),
                     const SizedBox(width: FiraSpacing.md),
                     Expanded(
                       child: i + 1 < sources.length
-                          ? _buildSourceCard(context, sources[i + 1], l10n, showNsfwToggle)
+                          ? _buildSourceCard(context, sources[i + 1], l10n, showNsfwToggle, taskProgress)
                           : const SizedBox.shrink(),
                     ),
                   ],
@@ -685,11 +696,12 @@ class _SourcesPageState extends ConsumerState<SourcesPage> {
     final gutter = adaptive.horizontalGutter;
     final sourcesAsync = ref.watch(sourcesProvider);
     final sourcesList = sourcesAsync.asData?.value ?? const <FiraSource>[];
+    final taskProgress = ref.watch(firaTaskProgressProvider);
     final coreStatus = ref.watch(firaCoreStatusProvider).asData?.value;
     final coreUnavailableErr = (coreStatus != null && !coreStatus.$1) ? (coreStatus.$2 ?? 'Native bridge unavailable') : null;
     final showNsfwToggle = ref.watch(officialNsfwPluginConfigProvider).enabled;
     final bottomClearance = adaptive.shellBottomClearanceFor(context);
-    final rightContent = _buildSavedSourcesContent(context, l10n, sourcesAsync, showNsfwToggle);
+    final rightContent = _buildSavedSourcesContent(context, l10n, sourcesAsync, showNsfwToggle, taskProgress);
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -766,6 +778,7 @@ class _SourceItemCard extends StatelessWidget {
     required this.src,
     required this.l10n,
     required this.scanning,
+    this.scanProgress,
     this.deleting = false,
     this.showNsfwToggle = false,
     this.isNsfwMarked = false,
@@ -782,6 +795,7 @@ class _SourceItemCard extends StatelessWidget {
   final FiraSource src;
   final AppLocalizations l10n;
   final bool scanning, deleting, showNsfwToggle, isNsfwMarked;
+  final FiraScanTaskProgress? scanProgress;
   final VoidCallback? onBrowseDirect;
   final VoidCallback onBrowse, onSpeedTest, onPickScanMode, onToggleNsfw, onEdit, onScan;
   final Future<void> Function() onDelete;
@@ -878,6 +892,7 @@ class _SourceItemCard extends StatelessWidget {
               ),
             ],
           ),
+          if (scanning) FiraSourceInlineScanProgress(sourceId: src.id, progress: scanProgress),
           const SizedBox(height: FiraSpacing.sm),
           Divider(height: 1, color: colors.hairlineBorder),
           const SizedBox(height: FiraSpacing.xs),

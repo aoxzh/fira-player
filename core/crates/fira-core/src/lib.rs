@@ -157,6 +157,89 @@ pub const CMD_RESULT_RESCAN_ALL_SOURCES: &str = "__fira_cmd_result__:rescan_all_
 pub const CMD_RESCAN_SOURCE: &str = "__fira_cmd__:rescan_source";
 /// `CMD_RESCAN_SOURCE` 执行结果 JSON 写入键。
 pub const CMD_RESULT_RESCAN_SOURCE: &str = "__fira_cmd_result__:rescan_source";
+/// 实时片源导入/扫描进度快照只读键（以 `__fira_cmd_result__:` 开头，自动排除跨设备同步与配置备份）。
+pub const SETTING_PROGRESS_SCAN: &str = "__fira_cmd_result__:progress_scan";
+/// 实时元数据刮削进度快照只读键（以 `__fira_cmd_result__:` 开头，自动排除跨设备同步与配置备份）。
+pub const SETTING_PROGRESS_ENRICH: &str = "__fira_cmd_result__:progress_enrich";
+
+/// 实时片源扫描进度快照（写入 `SETTING_PROGRESS_SCAN` 供 UI 在任意时刻无损读取）。
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct ScanProgressSnapshot {
+    /// 当前是否仍在扫描中。
+    pub active: bool,
+    /// 本次扫描任务是否已结束（完成、取消或失败）。
+    pub finished: bool,
+    /// 正在扫描的媒体源 ID。
+    pub source_id: i64,
+    /// 正在扫描的媒体源名称。
+    pub source_name: String,
+    /// 当前阶段名称（`walking` / `probing` / `finished` / `failed` / `cancelled`）。
+    pub phase: String,
+    /// 已发现或已入库的条目数。
+    pub done: u64,
+    /// 总条目数（遍历阶段未知时为 `None`）。
+    pub total: Option<u64>,
+    /// 当前正在处理的文件名或目录标签。
+    pub current_label: String,
+    /// 本次扫描累计新增文件数。
+    pub added: u64,
+    /// 本次扫描累计更新文件数。
+    pub updated: u64,
+    /// 本次扫描累计移除失效文件数。
+    pub removed: u64,
+    /// 批量多源扫描时的当前序号（从 1 开始）。
+    pub source_index: Option<u32>,
+    /// 批量多源扫描时的总源数量。
+    pub source_total: Option<u32>,
+    /// 失败时的错误摘要。
+    pub error: Option<String>,
+    /// 快照最后更新时间戳（毫秒）。
+    pub updated_at_ms: i64,
+}
+
+/// 实时元数据刮削进度快照（广播给订阅者并写入 `SETTING_PROGRESS_ENRICH`）。
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct EnrichProgressSnapshot {
+    /// 当前是否仍在刮削中。
+    pub active: bool,
+    /// 本次刮削任务是否已结束。
+    pub finished: bool,
+    /// 已处理条目数。
+    pub done: u32,
+    /// 本批计划刮削总条目数。
+    pub total: u32,
+    /// 当前正在刮削的影片标题。
+    pub current_title: String,
+    /// 自动匹配并落库的条目数。
+    pub matched: u32,
+    /// 进入待人工确认队列的条目数。
+    pub pending_review: u32,
+    /// 未命中或刮削失败的条目数。
+    pub failed: u32,
+    /// 失败时的错误摘要。
+    pub error: Option<String>,
+    /// 快照最后更新时间戳（毫秒）。
+    pub updated_at_ms: i64,
+}
+
+fn current_unix_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0)
+}
+
+fn extract_progress_label(path: &str) -> String {
+    let trimmed = path.trim().trim_end_matches(['/', '\\']);
+    if trimmed.is_empty() {
+        return String::new();
+    }
+    trimmed
+        .rsplit(['/', '\\'])
+        .find(|s| !s.is_empty())
+        .unwrap_or(trimmed)
+        .to_string()
+}
 
 /// 全源重新扫描的完整统计摘要（供 Flutter 桥接层展示扫描与清理反馈）。
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -192,6 +275,10 @@ pub struct FiraCore {
     library: Library,
     proxy: LoopbackStreamProxy,
     events: broadcast::Sender<CoreEvent>,
+    enrich_progress: broadcast::Sender<EnrichProgressSnapshot>,
+    scan_progress_state: Arc<RwLock<Option<ScanProgressSnapshot>>>,
+    enrich_progress_state: Arc<RwLock<Option<EnrichProgressSnapshot>>>,
+    scan_batch_context: Arc<RwLock<Option<(u32, u32)>>>,
     vfs_cache: Arc<RwLock<HashMap<SourceId, Arc<dyn Vfs>>>>,
     credentials: Option<Arc<dyn CredentialStore>>,
     network_env: Arc<RwLock<NetworkEnvironment>>,
@@ -256,6 +343,30 @@ impl Drop for ActiveScanGuard {
     }
 }
 
+struct ScanBatchContextGuard {
+    ctx: Arc<RwLock<Option<(u32, u32)>>>,
+}
+
+impl ScanBatchContextGuard {
+    fn new(ctx: Arc<RwLock<Option<(u32, u32)>>>) -> Self {
+        Self { ctx }
+    }
+
+    fn set(&self, index: u32, total: u32) {
+        if let Ok(mut guard) = self.ctx.write() {
+            *guard = Some((index, total));
+        }
+    }
+}
+
+impl Drop for ScanBatchContextGuard {
+    fn drop(&mut self) {
+        if let Ok(mut guard) = self.ctx.write() {
+            *guard = None;
+        }
+    }
+}
+
 impl FiraCore {
     /// 初始化核心：打开本地 SQLite、启动 `127.0.0.1` 回环 Range 代理。
     pub async fn open(
@@ -268,6 +379,7 @@ impl FiraCore {
         let library = Library::open(&db_path)?;
         let proxy = LoopbackStreamProxy::start().await?;
         let (events, _) = broadcast::channel(256);
+        let (enrich_progress, _) = broadcast::channel(256);
         let device_id = library.local_device_id().await?;
         let tokens = Arc::new(connect::stream::StreamTokens::default());
         let connect_hub = Arc::new(connect::ConnectHub::new(
@@ -295,6 +407,10 @@ impl FiraCore {
             library,
             proxy,
             events,
+            enrich_progress,
+            scan_progress_state: Arc::new(RwLock::new(None)),
+            enrich_progress_state: Arc::new(RwLock::new(None)),
+            scan_batch_context: Arc::new(RwLock::new(None)),
             vfs_cache: Arc::new(RwLock::new(HashMap::new())),
             credentials,
             network_env: Arc::new(RwLock::new(NetworkEnvironment::default())),
@@ -331,6 +447,59 @@ impl FiraCore {
     /// 订阅核心事件流。
     pub fn subscribe(&self) -> broadcast::Receiver<CoreEvent> {
         self.events.subscribe()
+    }
+
+    /// 订阅元数据刮削实时进度事件流。
+    pub fn subscribe_enrich_progress(&self) -> broadcast::Receiver<EnrichProgressSnapshot> {
+        self.enrich_progress.subscribe()
+    }
+
+    /// 获取最近一次片源扫描进度快照（支持 UI 晚于任务启动时立即同步当前状态）。
+    pub fn current_scan_progress(&self) -> Option<ScanProgressSnapshot> {
+        self.scan_progress_state.read().ok().and_then(|g| g.clone())
+    }
+
+    /// 获取最近一次元数据刮削进度快照（支持 UI 晚于任务启动时立即同步当前状态）。
+    pub fn current_enrich_progress(&self) -> Option<EnrichProgressSnapshot> {
+        self.enrich_progress_state
+            .read()
+            .ok()
+            .and_then(|g| g.clone())
+    }
+
+    pub(crate) async fn publish_scan_progress(&self, mut snapshot: ScanProgressSnapshot) {
+        if snapshot.source_index.is_none() || snapshot.source_total.is_none() {
+            if let Ok(guard) = self.scan_batch_context.read() {
+                if let Some((idx, total)) = *guard {
+                    snapshot.source_index.get_or_insert(idx);
+                    snapshot.source_total.get_or_insert(total);
+                }
+            }
+        }
+        snapshot.updated_at_ms = current_unix_ms();
+        if let Ok(mut guard) = self.scan_progress_state.write() {
+            *guard = Some(snapshot.clone());
+        }
+        if let Ok(payload) = serde_json::to_string(&snapshot) {
+            let _ = self
+                .library
+                .set_setting(SETTING_PROGRESS_SCAN.to_string(), payload)
+                .await;
+        }
+    }
+
+    pub(crate) async fn publish_enrich_progress(&self, mut snapshot: EnrichProgressSnapshot) {
+        snapshot.updated_at_ms = current_unix_ms();
+        if let Ok(mut guard) = self.enrich_progress_state.write() {
+            *guard = Some(snapshot.clone());
+        }
+        let _ = self.enrich_progress.send(snapshot.clone());
+        if let Ok(payload) = serde_json::to_string(&snapshot) {
+            let _ = self
+                .library
+                .set_setting(SETTING_PROGRESS_ENRICH.to_string(), payload)
+                .await;
+        }
     }
 
     /// 写入应用设置，并透明路由 `__fira_cmd__:` 保留维护命令（孤立清理 / 全量重扫 / 清除应用数据）。
@@ -515,6 +684,15 @@ impl FiraCore {
         }
         if let Ok(mut sc) = self.search_candidate_cache.write() {
             sc.clear();
+        }
+        if let Ok(mut sp) = self.scan_progress_state.write() {
+            *sp = None;
+        }
+        if let Ok(mut ep) = self.enrich_progress_state.write() {
+            *ep = None;
+        }
+        if let Ok(mut bc) = self.scan_batch_context.write() {
+            *bc = None;
         }
         self.network_away.store(false, Ordering::Relaxed);
 
@@ -1402,6 +1580,7 @@ impl FiraCore {
     pub async fn scan_all_sources(&self, probe_headers: bool) -> Result<FullScanStats> {
         let sources = self.library.list_sources().await?;
         let mut out = FullScanStats::default();
+        let mut eligible = Vec::new();
         for source in sources {
             if !source.config.enabled {
                 continue;
@@ -1413,6 +1592,12 @@ impl FiraCore {
                 out.sources_skipped_on_demand += 1;
                 continue;
             }
+            eligible.push(source_id);
+        }
+        let total_sources = eligible.len() as u32;
+        let batch_guard = ScanBatchContextGuard::new(self.scan_batch_context.clone());
+        for (idx, source_id) in eligible.into_iter().enumerate() {
+            batch_guard.set((idx + 1) as u32, total_sources);
             out.sources_scanned += 1;
             match self.scan_source(source_id, probe_headers).await {
                 Ok(stats) => {
@@ -1453,16 +1638,15 @@ impl FiraCore {
     pub async fn rescan_all_sources_report(&self, force: bool) -> Result<RescanAllReport> {
         let sources = self.library.list_sources().await?;
         let mut out = RescanAllReport::default();
-        for source in sources {
-            if !source.config.enabled {
-                continue;
-            }
-            let Some(source_id) = source.config.id else {
-                continue;
-            };
-            if source.config.scan_mode().skips_auto_scan() {
-                continue;
-            }
+        let eligible: Vec<SourceId> = sources
+            .into_iter()
+            .filter(|s| s.config.enabled && !s.config.scan_mode().skips_auto_scan())
+            .filter_map(|s| s.config.id)
+            .collect();
+        let total_sources = eligible.len() as u32;
+        let batch_guard = ScanBatchContextGuard::new(self.scan_batch_context.clone());
+        for (idx, source_id) in eligible.into_iter().enumerate() {
+            batch_guard.set((idx + 1) as u32, total_sources);
             out.sources_scanned += 1;
             match self.rescan_source(source_id, force).await {
                 Ok(stats) => {
@@ -1523,12 +1707,30 @@ impl FiraCore {
                 .ok_or_else(|| FiraError::invalid("invalid source root_path"))?
         };
 
+        let source_name = record.config.name.clone();
+        let initial_label = if root.as_str().is_empty() {
+            source_name.clone()
+        } else {
+            extract_progress_label(root.as_str())
+        };
         let _ = self.events.send(CoreEvent::ScanProgress {
             source_id,
             phase: ScanPhase::Walking,
             done: 0,
             total: None,
         });
+        self.publish_scan_progress(ScanProgressSnapshot {
+            active: true,
+            finished: false,
+            source_id: source_id.0,
+            source_name: source_name.clone(),
+            phase: "walking".to_string(),
+            done: 0,
+            total: None,
+            current_label: initial_label,
+            ..Default::default()
+        })
+        .await;
 
         let shared_index_enabled = self
             .library
@@ -1560,59 +1762,158 @@ impl FiraCore {
         let mut seen_paths = std::collections::HashSet::new();
         let mut stats = IngestStats::default();
         let mut flushed_batches = 0usize;
+        let mut total_processed = 0u64;
 
         let had_dir_errors = if scan_mode == SourceScanMode::Selected {
             let selected = record.config.selected_paths();
-            let mut videos =
-                match scan_selected_paths(vfs.as_ref(), &root, &selected, &options).await {
-                    Ok(v) => v,
-                    Err(err) => {
-                        tracing::warn!(
-                            target: "fira_core::scanner",
-                            source_id = source_id.0,
-                            error = %err,
-                            "selected-path source scan failed"
-                        );
-                        let _ = self
-                            .library
-                            .mark_source_scanned(source_id, Some(err.to_string()))
-                            .await;
-                        let _ = self.events.send(CoreEvent::ScanFailed {
-                            source_id,
-                            code: err.code,
-                            detail: err.message.clone(),
-                        });
-                        return Err(err);
-                    }
-                };
+            let videos = match scan_selected_paths(vfs.as_ref(), &root, &selected, &options).await {
+                Ok(v) => v,
+                Err(err) => {
+                    tracing::warn!(
+                        target: "fira_core::scanner",
+                        source_id = source_id.0,
+                        error = %err,
+                        "selected-path source scan failed"
+                    );
+                    let _ = self
+                        .library
+                        .mark_source_scanned(source_id, Some(err.to_string()))
+                        .await;
+                    let _ = self.events.send(CoreEvent::ScanFailed {
+                        source_id,
+                        code: err.code,
+                        detail: err.message.clone(),
+                    });
+                    self.publish_scan_progress(ScanProgressSnapshot {
+                        active: false,
+                        finished: true,
+                        source_id: source_id.0,
+                        source_name: source_name.clone(),
+                        phase: "failed".to_string(),
+                        error: Some(err.message.clone()),
+                        ..Default::default()
+                    })
+                    .await;
+                    return Err(err);
+                }
+            };
             for v in &videos {
                 seen_paths.insert(v.path.as_str().to_string());
             }
-            let resolved_artwork = self
-                .prepare_sidecar_artwork(&record.config, vfs.as_ref(), &mut videos)
-                .await;
             if scan_guard.is_cancelled() {
+                self.publish_scan_progress(ScanProgressSnapshot {
+                    active: false,
+                    finished: true,
+                    source_id: source_id.0,
+                    source_name: source_name.clone(),
+                    phase: "cancelled".to_string(),
+                    ..Default::default()
+                })
+                .await;
                 return Ok(IngestStats::default());
             }
             let total = videos.len() as u64;
+            total_processed = total;
             let _ = self.events.send(CoreEvent::ScanProgress {
                 source_id,
                 phase: ScanPhase::Probing,
-                done: total,
+                done: 0,
                 total: Some(total),
             });
-            stats = match self
-                .library
-                .ingest_scanned_videos_with_artwork(source_id, videos, resolved_artwork)
-                .await
-            {
-                Ok(s) => s,
-                Err(err) if err.code == ErrorCode::NotFound || scan_guard.is_cancelled() => {
+            self.publish_scan_progress(ScanProgressSnapshot {
+                active: true,
+                finished: false,
+                source_id: source_id.0,
+                source_name: source_name.clone(),
+                phase: "probing".to_string(),
+                done: 0,
+                total: Some(total),
+                current_label: videos
+                    .first()
+                    .map(|v| extract_progress_label(v.path.as_str()))
+                    .unwrap_or_default(),
+                ..Default::default()
+            })
+            .await;
+
+            const SELECTED_BATCH_SIZE: usize = 24;
+            let mut remaining = videos.into_iter();
+            let mut ingested_done = 0u64;
+            loop {
+                let mut chunk: Vec<ScannedVideo> =
+                    remaining.by_ref().take(SELECTED_BATCH_SIZE).collect();
+                if chunk.is_empty() {
+                    break;
+                }
+                let current_label = chunk
+                    .last()
+                    .map(|v| extract_progress_label(v.path.as_str()))
+                    .unwrap_or_default();
+                let resolved_artwork = self
+                    .prepare_sidecar_artwork(&record.config, vfs.as_ref(), &mut chunk)
+                    .await;
+                if scan_guard.is_cancelled() {
+                    self.publish_scan_progress(ScanProgressSnapshot {
+                        active: false,
+                        finished: true,
+                        source_id: source_id.0,
+                        source_name: source_name.clone(),
+                        phase: "cancelled".to_string(),
+                        done: ingested_done,
+                        total: Some(total),
+                        ..Default::default()
+                    })
+                    .await;
                     return Ok(IngestStats::default());
                 }
-                Err(err) => return Err(err),
-            };
-            flushed_batches = 1;
+                let chunk_len = chunk.len() as u64;
+                let batch_stats = match self
+                    .library
+                    .ingest_scanned_videos_with_artwork(source_id, chunk, resolved_artwork)
+                    .await
+                {
+                    Ok(s) => s,
+                    Err(err) if err.code == ErrorCode::NotFound || scan_guard.is_cancelled() => {
+                        return Ok(IngestStats::default());
+                    }
+                    Err(err) => return Err(err),
+                };
+                stats.added += batch_stats.added;
+                stats.updated += batch_stats.updated;
+                ingested_done += chunk_len;
+                flushed_batches += 1;
+                let _ = self.events.send(CoreEvent::ScanProgress {
+                    source_id,
+                    phase: ScanPhase::Probing,
+                    done: ingested_done,
+                    total: Some(total),
+                });
+                self.publish_scan_progress(ScanProgressSnapshot {
+                    active: true,
+                    finished: false,
+                    source_id: source_id.0,
+                    source_name: source_name.clone(),
+                    phase: "probing".to_string(),
+                    done: ingested_done,
+                    total: Some(total),
+                    current_label,
+                    added: stats.added,
+                    updated: stats.updated,
+                    ..Default::default()
+                })
+                .await;
+                let _ = self.events.send(CoreEvent::LibraryChanged {
+                    scope: LibraryScope::Catalog,
+                });
+            }
+            if flushed_batches == 0 {
+                let _ = self.events.send(CoreEvent::ScanProgress {
+                    source_id,
+                    phase: ScanPhase::Probing,
+                    done: 0,
+                    total: Some(0),
+                });
+            }
             false
         } else {
             // 流式分批入库：每批达到阈值（或首个非空目录）即刻写入 SQLite 并发送 LibraryChanged，
@@ -1649,6 +1950,8 @@ impl FiraCore {
             let ingest_fut = async {
                 let mut pending = Vec::new();
                 let mut total_seen = 0u64;
+                let mut ingested_so_far = 0u64;
+                let mut last_label = String::new();
                 while let Some(dir_batch) = rx.recv().await {
                     if cancel_token.load(Ordering::Acquire) {
                         return Err(FiraError::new(ErrorCode::NotFound, "source scan cancelled"));
@@ -1656,10 +1959,38 @@ impl FiraCore {
                     for v in &dir_batch {
                         seen_paths.insert(v.path.as_str().to_string());
                     }
+                    if let Some(last) = dir_batch.last() {
+                        last_label = extract_progress_label(last.path.as_str());
+                    }
                     total_seen += dir_batch.len() as u64;
+                    let _ = self.events.send(CoreEvent::ScanProgress {
+                        source_id,
+                        phase: ScanPhase::Walking,
+                        done: total_seen,
+                        total: None,
+                    });
+                    self.publish_scan_progress(ScanProgressSnapshot {
+                        active: true,
+                        finished: false,
+                        source_id: source_id.0,
+                        source_name: source_name.clone(),
+                        phase: "walking".to_string(),
+                        done: total_seen,
+                        total: None,
+                        current_label: last_label.clone(),
+                        added: stats.added,
+                        updated: stats.updated,
+                        ..Default::default()
+                    })
+                    .await;
                     pending.extend(dir_batch);
                     if flushed_batches == 0 || pending.len() >= INCREMENTAL_INGEST_BATCH_SIZE {
                         let mut to_ingest = std::mem::take(&mut pending);
+                        let batch_len = to_ingest.len() as u64;
+                        let batch_label = to_ingest
+                            .last()
+                            .map(|v| extract_progress_label(v.path.as_str()))
+                            .unwrap_or_else(|| last_label.clone());
                         let resolved_artwork = self
                             .prepare_sidecar_artwork(&record.config, vfs.as_ref(), &mut to_ingest)
                             .await;
@@ -1679,13 +2010,28 @@ impl FiraCore {
                             .await?;
                         stats.added += batch_stats.added;
                         stats.updated += batch_stats.updated;
+                        ingested_so_far += batch_len;
                         flushed_batches += 1;
                         let _ = self.events.send(CoreEvent::ScanProgress {
                             source_id,
                             phase: ScanPhase::Probing,
-                            done: total_seen,
+                            done: ingested_so_far,
                             total: None,
                         });
+                        self.publish_scan_progress(ScanProgressSnapshot {
+                            active: true,
+                            finished: false,
+                            source_id: source_id.0,
+                            source_name: source_name.clone(),
+                            phase: "probing".to_string(),
+                            done: ingested_so_far,
+                            total: None,
+                            current_label: batch_label,
+                            added: stats.added,
+                            updated: stats.updated,
+                            ..Default::default()
+                        })
+                        .await;
                         let _ = self.events.send(CoreEvent::LibraryChanged {
                             scope: LibraryScope::Catalog,
                         });
@@ -1695,6 +2041,10 @@ impl FiraCore {
                     if cancel_token.load(Ordering::Acquire) {
                         return Err(FiraError::new(ErrorCode::NotFound, "source scan cancelled"));
                     }
+                    let batch_label = pending
+                        .last()
+                        .map(|v| extract_progress_label(v.path.as_str()))
+                        .unwrap_or_else(|| last_label.clone());
                     let resolved_artwork = self
                         .prepare_sidecar_artwork(&record.config, vfs.as_ref(), &mut pending)
                         .await;
@@ -1708,13 +2058,29 @@ impl FiraCore {
                     stats.added += batch_stats.added;
                     stats.updated += batch_stats.updated;
                     flushed_batches += 1;
+                    last_label = batch_label;
                 }
+                total_processed = total_seen;
                 let _ = self.events.send(CoreEvent::ScanProgress {
                     source_id,
                     phase: ScanPhase::Probing,
                     done: total_seen,
                     total: Some(total_seen),
                 });
+                self.publish_scan_progress(ScanProgressSnapshot {
+                    active: true,
+                    finished: false,
+                    source_id: source_id.0,
+                    source_name: source_name.clone(),
+                    phase: "probing".to_string(),
+                    done: total_seen,
+                    total: Some(total_seen),
+                    current_label: last_label,
+                    added: stats.added,
+                    updated: stats.updated,
+                    ..Default::default()
+                })
+                .await;
                 Ok::<(), FiraError>(())
             };
 
@@ -1726,6 +2092,15 @@ impl FiraCore {
                         source_id = source_id.0,
                         "source scan aborted because source was deleted"
                     );
+                    self.publish_scan_progress(ScanProgressSnapshot {
+                        active: false,
+                        finished: true,
+                        source_id: source_id.0,
+                        source_name: source_name.clone(),
+                        phase: "cancelled".to_string(),
+                        ..Default::default()
+                    })
+                    .await;
                     return Ok(IngestStats::default());
                 }
                 Err(err) => {
@@ -1745,6 +2120,16 @@ impl FiraCore {
                         code: err.code,
                         detail: err.message.clone(),
                     });
+                    self.publish_scan_progress(ScanProgressSnapshot {
+                        active: false,
+                        finished: true,
+                        source_id: source_id.0,
+                        source_name: source_name.clone(),
+                        phase: "failed".to_string(),
+                        error: Some(err.message.clone()),
+                        ..Default::default()
+                    })
+                    .await;
                     return Err(err);
                 }
             }
@@ -1806,8 +2191,23 @@ impl FiraCore {
             source_id,
             added: stats.added,
             updated: stats.updated,
-            removed,
+            removed: stats.removed,
         });
+        self.publish_scan_progress(ScanProgressSnapshot {
+            active: false,
+            finished: true,
+            source_id: source_id.0,
+            source_name,
+            phase: "finished".to_string(),
+            done: total_processed,
+            total: Some(total_processed),
+            current_label: String::new(),
+            added: stats.added,
+            updated: stats.updated,
+            removed: stats.removed,
+            ..Default::default()
+        })
+        .await;
         let _ = self.events.send(CoreEvent::LibraryChanged {
             scope: LibraryScope::Catalog,
         });
@@ -1825,12 +2225,25 @@ impl FiraCore {
             let _ = self.library.mark_source_scanned(source_id, None).await;
             return Ok(IngestStats::default());
         }
+        let source_name = config.name.clone();
         let _ = self.events.send(CoreEvent::ScanProgress {
             source_id,
             phase: ScanPhase::Walking,
             done: 0,
             total: None,
         });
+        self.publish_scan_progress(ScanProgressSnapshot {
+            active: true,
+            finished: false,
+            source_id: source_id.0,
+            source_name: source_name.clone(),
+            phase: "walking".to_string(),
+            done: 0,
+            total: None,
+            current_label: source_name.clone(),
+            ..Default::default()
+        })
+        .await;
         let base_urls =
             match media_server::server_base_urls_for_network(config, self.is_network_away()) {
                 Ok(u) => u,
@@ -1839,6 +2252,16 @@ impl FiraCore {
                         .library
                         .mark_source_scanned(source_id, Some(err.to_string()))
                         .await;
+                    self.publish_scan_progress(ScanProgressSnapshot {
+                        active: false,
+                        finished: true,
+                        source_id: source_id.0,
+                        source_name: source_name.clone(),
+                        phase: "failed".to_string(),
+                        error: Some(err.message.clone()),
+                        ..Default::default()
+                    })
+                    .await;
                     return Err(err);
                 }
             };
@@ -1855,6 +2278,16 @@ impl FiraCore {
                     code: err.code,
                     detail: err.message.clone(),
                 });
+                self.publish_scan_progress(ScanProgressSnapshot {
+                    active: false,
+                    finished: true,
+                    source_id: source_id.0,
+                    source_name: source_name.clone(),
+                    phase: "failed".to_string(),
+                    error: Some(err.message.clone()),
+                    ..Default::default()
+                })
+                .await;
                 return Err(err);
             }
         };
@@ -1865,6 +2298,16 @@ impl FiraCore {
                     .library
                     .mark_source_scanned(source_id, Some(err.to_string()))
                     .await;
+                self.publish_scan_progress(ScanProgressSnapshot {
+                    active: false,
+                    finished: true,
+                    source_id: source_id.0,
+                    source_name: source_name.clone(),
+                    phase: "failed".to_string(),
+                    error: Some(err.message.clone()),
+                    ..Default::default()
+                })
+                .await;
                 return Err(err);
             }
         };
@@ -1906,6 +2349,16 @@ impl FiraCore {
                     code: err.code,
                     detail: err.message.clone(),
                 });
+                self.publish_scan_progress(ScanProgressSnapshot {
+                    active: false,
+                    finished: true,
+                    source_id: source_id.0,
+                    source_name: source_name.clone(),
+                    phase: "failed".to_string(),
+                    error: Some(err.message.clone()),
+                    ..Default::default()
+                })
+                .await;
                 return Err(err);
             }
         };
@@ -1913,12 +2366,28 @@ impl FiraCore {
         if scan_guard.is_cancelled() {
             return Ok(IngestStats::default());
         }
+        let first_title = entries
+            .first()
+            .map(|e| e.title.clone())
+            .unwrap_or_else(|| source_name.clone());
         let _ = self.events.send(CoreEvent::ScanProgress {
             source_id,
             phase: ScanPhase::Probing,
-            done: total,
+            done: 0,
             total: Some(total),
         });
+        self.publish_scan_progress(ScanProgressSnapshot {
+            active: true,
+            finished: false,
+            source_id: source_id.0,
+            source_name: source_name.clone(),
+            phase: "probing".to_string(),
+            done: 0,
+            total: Some(total),
+            current_label: first_title,
+            ..Default::default()
+        })
+        .await;
         let seen_paths: std::collections::HashSet<String> = entries
             .iter()
             .filter(|e| e.kind != MediaKind::Series && !e.external_id.trim().is_empty())
@@ -1934,6 +2403,12 @@ impl FiraCore {
         if scan_guard.is_cancelled() {
             return Ok(IngestStats::default());
         }
+        let _ = self.events.send(CoreEvent::ScanProgress {
+            source_id,
+            phase: ScanPhase::Probing,
+            done: total,
+            total: Some(total),
+        });
         if !seen_paths.is_empty() {
             match self
                 .library
@@ -1960,6 +2435,21 @@ impl FiraCore {
             updated: stats.updated,
             removed: stats.removed,
         });
+        self.publish_scan_progress(ScanProgressSnapshot {
+            active: false,
+            finished: true,
+            source_id: source_id.0,
+            source_name,
+            phase: "finished".to_string(),
+            done: total,
+            total: Some(total),
+            current_label: String::new(),
+            added: stats.added,
+            updated: stats.updated,
+            removed: stats.removed,
+            ..Default::default()
+        })
+        .await;
         let _ = self.events.send(CoreEvent::LibraryChanged {
             scope: LibraryScope::Catalog,
         });
@@ -4671,6 +5161,112 @@ mod tests {
             .expect("single rescan result");
         let single_parsed: serde_json::Value = serde_json::from_str(&single_json).unwrap();
         assert_eq!(single_parsed["updated"], 1);
+
+        let _ = std::fs::remove_dir_all(&data_dir);
+        let _ = std::fs::remove_dir_all(&media_dir);
+    }
+
+    #[tokio::test]
+    async fn scan_source_emits_walking_probing_and_finished_progress_snapshots() {
+        let data_dir = std::env::temp_dir().join(format!(
+            "fira_core_scan_progress_data_{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        let media_dir = std::env::temp_dir().join(format!(
+            "fira_core_scan_progress_media_{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        std::fs::create_dir_all(&data_dir).unwrap();
+        std::fs::create_dir_all(&media_dir).unwrap();
+
+        for i in 1..=28u32 {
+            let folder = media_dir.join(format!("Cinema {i:02} (2024)"));
+            std::fs::create_dir_all(&folder).unwrap();
+            std::fs::write(folder.join(format!("Cinema {i:02} (2024).mkv")), b"vid").unwrap();
+        }
+
+        let core = FiraCore::open(&data_dir, None).await.unwrap();
+        let mut rx = core.subscribe();
+        let sid = core
+            .add_source(SourceConfig {
+                id: None,
+                kind: SourceKind::Local,
+                name: "NAS Movies".into(),
+                addresses: vec![media_dir.to_string_lossy().to_string()],
+                root_path: String::new(),
+                credential_ref: None,
+                options: std::collections::BTreeMap::new(),
+                enabled: true,
+            })
+            .await
+            .unwrap();
+
+        let stats = core.scan_source(sid, false).await.unwrap();
+        assert_eq!(stats.added, 28);
+
+        let mut walking_events = 0usize;
+        let mut probing_events = 0usize;
+        let mut saw_final_progress = false;
+        let mut saw_finished = false;
+        while let Ok(ev) = rx.try_recv() {
+            match ev {
+                CoreEvent::ScanProgress {
+                    source_id,
+                    phase: ScanPhase::Walking,
+                    ..
+                } if source_id == sid => walking_events += 1,
+                CoreEvent::ScanProgress {
+                    source_id,
+                    phase: ScanPhase::Probing,
+                    done,
+                    total,
+                } if source_id == sid => {
+                    probing_events += 1;
+                    if done == 28 && total == Some(28) {
+                        saw_final_progress = true;
+                    }
+                }
+                CoreEvent::ScanFinished {
+                    source_id, added, ..
+                } if source_id == sid => {
+                    assert_eq!(added, 28);
+                    saw_finished = true;
+                }
+                _ => {}
+            }
+        }
+        assert!(
+            walking_events >= 2,
+            "expected >=2 walking progress events, got {walking_events}"
+        );
+        assert!(
+            probing_events >= 2,
+            "expected >=2 probing progress events, got {probing_events}"
+        );
+        assert!(saw_final_progress);
+        assert!(saw_finished);
+
+        let snap = core
+            .current_scan_progress()
+            .expect("scan progress snapshot");
+        assert!(!snap.active);
+        assert!(snap.finished);
+        assert_eq!(snap.source_id, sid.0);
+        assert_eq!(snap.source_name, "NAS Movies");
+        assert_eq!(snap.done, 28);
+        assert_eq!(snap.total, Some(28));
+        assert_eq!(snap.added, 28);
+
+        let persisted = core
+            .library()
+            .get_setting(SETTING_PROGRESS_SCAN.to_string())
+            .await
+            .unwrap()
+            .expect("persisted scan progress json");
+        let parsed: ScanProgressSnapshot = serde_json::from_str(&persisted).unwrap();
+        assert_eq!(parsed.done, 28);
+        assert_eq!(parsed.total, Some(28));
+        assert!(parsed.finished);
 
         let _ = std::fs::remove_dir_all(&data_dir);
         let _ = std::fs::remove_dir_all(&media_dir);
