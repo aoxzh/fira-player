@@ -3511,4 +3511,197 @@ class AppLocalizationsEn extends AppLocalizations {
   String connectRemoteInputReceived(String text) {
     return 'Remote input: $text';
   }
+
+  @override
+  String get engineBackgroundAudioTitle => 'Background Audio Playback';
+
+  @override
+  String get engineBackgroundAudioSubtitle =>
+      'Keep audio playing when leaving the app, with lock-screen, Bluetooth & OS media controls';
+
+  @override
+  String get engineAfrTitle => '24p Auto Frame-Rate Matching (AFR)';
+
+  @override
+  String get engineAfrSubtitle =>
+      'Match display refresh rate to video fps (e.g. 23.976fps → 47.95/24Hz) to eliminate 3:2 judder';
+
+  @override
+  String get engineAfrAllowNonSeamlessTitle => 'Allow non-seamless mode switch';
+
+  @override
+  String get engineAfrAllowNonSeamlessSubtitle =>
+      'May cause a brief HDMI or screen blink when switching modes';
+
+  @override
+  String get playerTabletopMode => 'Tabletop Mode';
+
+  @override
+  String get playerExitTabletopMode => 'Exit Tabletop Mode';
+
+  @override
+  String get playerVideoFitCropShort => 'Crop';
+
+  @override
+  String get playerTabletopPictureEq => 'Picture EQ';
+
+  @override
+  String get playerTabletopResetEq => 'Reset EQ';
+
+  @override
+  String get playerTabletopNoAudioTracks => 'No audio tracks available';
+
+  @override
+  String get playerTabletopNoChapters => 'No chapters in this video';
+
+  @override
+  String get playerTabletopSingleVideo => 'Single video playback';
+
+  @override
+  String get serverDirectModeTitle => 'Direct Mode (Zero-Index)';
+
+  @override
+  String get serverDirectModeBadge => 'ZERO-INDEX';
+
+  @override
+  String get serverDirectModeSubtitle =>
+      'Instant live browsing & search for large Jellyfin/Emby/Plex libraries without local scanning';
+
+  @override
+  String get serverAddBrowse => 'Add & Browse';
+
+  @override
+  String get sourcesScanModeDirect => 'Direct Mode';
+
+  @override
+  String get sourcesBrowseDirectBtn => 'Browse Direct';
+
+  @override
+  String get sourcesSavedSourcesHeading => 'Saved Sources';
+
+  @override
+  String get sourcesQuickMenuBadge => 'QUICK MENU';
+
+  @override
+  String get sourcesDirectModeHint =>
+      'Live Zero-Index · No local scan required';
+
+  @override
+  String directSearchHint(String name) {
+    return 'Search $name directly...';
+  }
+
+  @override
+  String get directClearSearch => 'Clear search';
+
+  @override
+  String get directConnectedTitle => 'Connected in Direct Mode';
+
+  @override
+  String get directConnectedSubtitle =>
+      'Select a library above or search to browse your server live.';
+
+  @override
+  String directResultsCount(int count) {
+    return '$count results';
+  }
+
+  @override
+  String directItemsCount(int count) {
+    return '$count items';
+  }
+
+  @override
+  String get directSortBy => 'Sort by';
+
+  @override
+  String get directSortTitleAsc => 'Title A–Z';
+
+  @override
+  String get directSortTitleDesc => 'Title Z–A';
+
+  @override
+  String directNoMatchingItems(String name) {
+    return 'No matching items on $name';
+  }
+
+  @override
+  String get directNoItemsInView => 'No items in this view';
+
+  @override
+  String get directLoading => 'Loading...';
+
+  @override
+  String get directServerRequestFailed => 'Server request failed';
+
+  @override
+  String get directItemFallbackTitle => 'Direct Item';
+
+  @override
+  String directUpdateWatchedFailed(String error) {
+    return 'Failed to update watched state: $error';
+  }
+
+  @override
+  String directUpdateFavoriteFailed(String error) {
+    return 'Failed to update favorite state: $error';
+  }
+
+  @override
+  String directStartPlaybackFailed(String error) {
+    return 'Unable to start playback: $error';
+  }
+
+  @override
+  String get directWatchedBadge => 'WATCHED';
+
+  @override
+  String directChaptersCount(int count) {
+    return '$count Chapters';
+  }
+
+  @override
+  String get directIntroSkipBadge => 'Intro Skip';
+
+  @override
+  String directResumeAt(String time) {
+    return 'Resume · $time';
+  }
+
+  @override
+  String directPlayEpisode(String code) {
+    return 'Play $code';
+  }
+
+  @override
+  String directResumeEpisodeAt(String code, String time) {
+    return 'Resume $code · $time';
+  }
+
+  @override
+  String get directRemoveFavorite => 'Remove Favorite';
+
+  @override
+  String get directReadMore => 'Read more';
+
+  @override
+  String get directMediaTracks => 'Media Tracks';
+
+  @override
+  String get directPlayEpisodeTooltip => 'Play episode';
+
+  @override
+  String get directLoadItemFailed => 'Failed to load item details';
+
+  @override
+  String get navCompactRail => 'Compact Rail';
+
+  @override
+  String get navExpandRail => 'Expand Rail';
+
+  @override
+  String get navOpenUrlShortcut => 'Open URL (Ctrl+U)';
+
+  @override
+  String get navToolsTooltip => 'Tools';
 }

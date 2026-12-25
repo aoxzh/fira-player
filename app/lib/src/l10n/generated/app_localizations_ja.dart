@@ -3454,4 +3454,195 @@ class AppLocalizationsJa extends AppLocalizations {
   String connectRemoteInputReceived(String text) {
     return 'リモート入力：$text';
   }
+
+  @override
+  String get engineBackgroundAudioTitle => 'バックグラウンド音声再生';
+
+  @override
+  String get engineBackgroundAudioSubtitle =>
+      'アプリを離れても音声再生を維持し、ロック画面・Bluetooth・OS のメディア操作に対応します';
+
+  @override
+  String get engineAfrTitle => '24p 自動フレームレート同期（AFR）';
+
+  @override
+  String get engineAfrSubtitle =>
+      '画面リフレッシュレートを動画の fps（例：23.976fps → 47.95/24Hz）に合わせ、3:2 プルダウンのジャダーを軽減します';
+
+  @override
+  String get engineAfrAllowNonSeamlessTitle => '非シームレス切替を許可';
+
+  @override
+  String get engineAfrAllowNonSeamlessSubtitle =>
+      '表示モード切替時に HDMI や画面が一瞬暗転する場合があります';
+
+  @override
+  String get playerTabletopMode => 'テーブルトップモード';
+
+  @override
+  String get playerExitTabletopMode => 'テーブルトップモードを終了';
+
+  @override
+  String get playerVideoFitCropShort => 'クロップ';
+
+  @override
+  String get playerTabletopPictureEq => '画質 EQ';
+
+  @override
+  String get playerTabletopResetEq => 'EQ をリセット';
+
+  @override
+  String get playerTabletopNoAudioTracks => '利用可能な音声トラックがありません';
+
+  @override
+  String get playerTabletopNoChapters => 'この動画にチャプターはありません';
+
+  @override
+  String get playerTabletopSingleVideo => '単体動画の再生中';
+
+  @override
+  String get serverDirectModeTitle => 'ダイレクトモード（ゼロインデックス）';
+
+  @override
+  String get serverDirectModeBadge => 'ゼロインデックス';
+
+  @override
+  String get serverDirectModeSubtitle =>
+      '大規模な Jellyfin / Emby / Plex ライブラリをローカルスキャンなしで即座にライブ閲覧・検索';
+
+  @override
+  String get serverAddBrowse => '追加して閲覧';
+
+  @override
+  String get sourcesScanModeDirect => 'ダイレクトモード';
+
+  @override
+  String get sourcesBrowseDirectBtn => '直接閲覧';
+
+  @override
+  String get sourcesSavedSourcesHeading => '保存済みソース';
+
+  @override
+  String get sourcesQuickMenuBadge => 'クイックメニュー';
+
+  @override
+  String get sourcesDirectModeHint => 'ライブゼロインデックス · ローカルスキャン不要';
+
+  @override
+  String directSearchHint(String name) {
+    return '$name を直接検索...';
+  }
+
+  @override
+  String get directClearSearch => '検索をクリア';
+
+  @override
+  String get directConnectedTitle => 'ダイレクトモードで接続済み';
+
+  @override
+  String get directConnectedSubtitle => '上のライブラリを選ぶか検索して、サーバーをライブ閲覧してください。';
+
+  @override
+  String directResultsCount(int count) {
+    return '$count 件の結果';
+  }
+
+  @override
+  String directItemsCount(int count) {
+    return '$count 件のアイテム';
+  }
+
+  @override
+  String get directSortBy => '並び替え';
+
+  @override
+  String get directSortTitleAsc => 'タイトル A–Z';
+
+  @override
+  String get directSortTitleDesc => 'タイトル Z–A';
+
+  @override
+  String directNoMatchingItems(String name) {
+    return '$name に一致するアイテムがありません';
+  }
+
+  @override
+  String get directNoItemsInView => 'このビューにアイテムはありません';
+
+  @override
+  String get directLoading => '読み込み中...';
+
+  @override
+  String get directServerRequestFailed => 'サーバーリクエストに失敗しました';
+
+  @override
+  String get directItemFallbackTitle => 'ダイレクトアイテム';
+
+  @override
+  String directUpdateWatchedFailed(String error) {
+    return '視聴済み状態の更新に失敗しました：$error';
+  }
+
+  @override
+  String directUpdateFavoriteFailed(String error) {
+    return 'お気に入り状態の更新に失敗しました：$error';
+  }
+
+  @override
+  String directStartPlaybackFailed(String error) {
+    return '再生を開始できませんでした：$error';
+  }
+
+  @override
+  String get directWatchedBadge => '視聴済み';
+
+  @override
+  String directChaptersCount(int count) {
+    return '$count チャプター';
+  }
+
+  @override
+  String get directIntroSkipBadge => 'イントロスキップ';
+
+  @override
+  String directResumeAt(String time) {
+    return '再開 · $time';
+  }
+
+  @override
+  String directPlayEpisode(String code) {
+    return '$code を再生';
+  }
+
+  @override
+  String directResumeEpisodeAt(String code, String time) {
+    return '$code を再開 · $time';
+  }
+
+  @override
+  String get directRemoveFavorite => 'お気に入りを解除';
+
+  @override
+  String get directReadMore => '続きを読む';
+
+  @override
+  String get directMediaTracks => 'メディアトラック';
+
+  @override
+  String get directPlayEpisodeTooltip => 'エピソードを再生';
+
+  @override
+  String get directLoadItemFailed => 'アイテム詳細の読み込みに失敗しました';
+
+  @override
+  String get navCompactRail => 'サイドバーを折りたたむ';
+
+  @override
+  String get navExpandRail => 'サイドバーを展開';
+
+  @override
+  String get navOpenUrlShortcut => 'URL を開く (Ctrl+U)';
+
+  @override
+  String get navToolsTooltip => 'ツール';
 }

@@ -6,6 +6,7 @@
 
 import 'package:material_ui/material_ui.dart';
 
+import '../l10n/generated/app_localizations.dart';
 import '../theme/theme.dart';
 import '../widgets/fira_mascot.dart';
 import '../widgets/fira_motion.dart';
@@ -61,6 +62,7 @@ class FiraGlassSidebar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context);
     final colors = context.firaColors;
     final railWidth = compact
         ? FiraSizes.desktopSidebarCompactWidth
@@ -124,7 +126,7 @@ class FiraGlassSidebar extends StatelessWidget {
                             IconButton(
                               key: const Key('cinema_rail_collapse_btn'),
                               visualDensity: VisualDensity.compact,
-                              tooltip: 'Compact Rail',
+                              tooltip: l10n.navCompactRail,
                               onPressed: onToggleCompact,
                               icon: Icon(
                                 Icons.keyboard_double_arrow_left_rounded,
@@ -141,7 +143,7 @@ class FiraGlassSidebar extends StatelessWidget {
                         child: IconButton(
                           key: const Key('cinema_rail_expand_btn'),
                           visualDensity: VisualDensity.compact,
-                          tooltip: 'Expand Rail',
+                          tooltip: l10n.navExpandRail,
                           onPressed: onToggleCompact,
                           icon: Icon(
                             Icons.keyboard_double_arrow_right_rounded,
@@ -187,7 +189,7 @@ class FiraGlassSidebar extends StatelessWidget {
                     if (showCompact) ...[
                       _SidebarUtilityIcon(
                         icon: Icons.link_rounded,
-                        tooltip: 'Open URL (Ctrl+U)',
+                        tooltip: l10n.navOpenUrlShortcut,
                         onTap: onOpenUrl,
                       ),
                       _SidebarUtilityIcon(
@@ -226,7 +228,7 @@ class FiraGlassSidebar extends StatelessWidget {
                           children: [
                             _SidebarUtilityIcon(
                               icon: Icons.link_rounded,
-                              tooltip: 'Open URL (Ctrl+U)',
+                              tooltip: l10n.navOpenUrlShortcut,
                               onTap: onOpenUrl,
                             ),
                             _SidebarUtilityIcon(
@@ -300,6 +302,7 @@ class FiraMediumGlassRail extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context);
     final colors = context.firaColors;
     const outerRadius = 22.0;
     final itemRadius = FiraRadius.concentric(outerRadius, FiraSpacing.sm);
@@ -369,7 +372,7 @@ class FiraMediumGlassRail extends StatelessWidget {
                 ),
                 PopupMenuButton<String>(
                   key: const Key('medium_rail_tools_btn'),
-                  tooltip: 'Tools',
+                  tooltip: l10n.navToolsTooltip,
                   icon: Icon(
                     Icons.more_horiz_rounded,
                     size: 20,
@@ -386,13 +389,13 @@ class FiraMediumGlassRail extends StatelessWidget {
                     }
                   },
                   itemBuilder: (_) => [
-                    const PopupMenuItem<String>(
+                    PopupMenuItem<String>(
                       value: 'url',
                       child: ListTile(
                         dense: true,
                         contentPadding: EdgeInsets.zero,
-                        leading: Icon(Icons.link_rounded, size: 19),
-                        title: Text('Open URL'),
+                        leading: const Icon(Icons.link_rounded, size: 19),
+                        title: Text(l10n.sourcesOpenUrlBtn),
                       ),
                     ),
                     PopupMenuItem<String>(

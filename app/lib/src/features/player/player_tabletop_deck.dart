@@ -125,7 +125,7 @@ class PlayerTabletopLayout extends StatelessWidget {
     final adaptive = FiraAdaptiveInfo.of(context);
     final topInset = MediaQuery.paddingOf(context).top;
     final bottomInset = MediaQuery.paddingOf(context).bottom;
-    final zh = Localizations.localeOf(context).languageCode.startsWith('zh');
+    final l10n = AppLocalizations.of(context);
 
     return LayoutBuilder(
       builder: (context, constraints) {
@@ -167,7 +167,7 @@ class PlayerTabletopLayout extends StatelessWidget {
                           child: _TabletopTopFloatingBar(
                             target: target,
                             afrBadgeLabel: afrBadgeLabel,
-                            zh: zh,
+                            l10n: l10n,
                             onBack: onBack,
                             onExitTabletopMode: onExitTabletopMode,
                           ),
@@ -250,7 +250,7 @@ class PlayerTabletopLayout extends StatelessWidget {
 class _TabletopTopFloatingBar extends StatelessWidget {
   const _TabletopTopFloatingBar({
     required this.target,
-    required this.zh,
+    required this.l10n,
     required this.onBack,
     this.afrBadgeLabel,
     this.onExitTabletopMode,
@@ -258,7 +258,7 @@ class _TabletopTopFloatingBar extends StatelessWidget {
 
   final FiraPlaybackTarget target;
   final String? afrBadgeLabel;
-  final bool zh;
+  final AppLocalizations l10n;
   final VoidCallback onBack;
   final VoidCallback? onExitTabletopMode;
 
@@ -333,7 +333,7 @@ class _TabletopTopFloatingBar extends StatelessWidget {
             child: IconButton(
               key: const Key('tabletop_exit_flex_btn'),
               visualDensity: VisualDensity.compact,
-              tooltip: zh ? '退出桌面悬停模式' : 'Exit Tabletop Mode',
+              tooltip: l10n.playerExitTabletopMode,
               onPressed: onExitTabletopMode,
               icon: const Icon(Icons.fullscreen_rounded, color: Colors.white, size: 20),
             ),
@@ -435,7 +435,6 @@ class _PlayerTabletopDeckState extends State<PlayerTabletopDeck> {
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
-    final zh = Localizations.localeOf(context).languageCode.startsWith('zh');
     final colors = context.firaColors;
     final seekAnimation = Listenable.merge([
       widget.timelineListenable,
@@ -511,7 +510,7 @@ class _PlayerTabletopDeckState extends State<PlayerTabletopDeck> {
                   OsdTactileButton(
                     child: IconButton(
                       key: const Key('tabletop_prev_ep_btn'),
-                      tooltip: zh ? '上一集' : 'Previous Episode',
+                      tooltip: l10n.connectRemotePrevEpisode,
                       onPressed: widget.onPreviousEpisode,
                       icon: const Icon(Icons.skip_previous_rounded, color: Colors.white),
                     ),
@@ -553,7 +552,7 @@ class _PlayerTabletopDeckState extends State<PlayerTabletopDeck> {
                   OsdTactileButton(
                     child: IconButton(
                       key: const Key('tabletop_next_ep_btn'),
-                      tooltip: zh ? '下一集' : 'Next Episode',
+                      tooltip: l10n.connectRemoteNextEpisode,
                       onPressed: widget.onNextEpisode,
                       icon: const Icon(Icons.skip_next_rounded, color: Colors.white),
                     ),
@@ -590,7 +589,7 @@ class _PlayerTabletopDeckState extends State<PlayerTabletopDeck> {
                   ),
                   icon: Icon(widget.videoFit == FiraVideoFit.cover ? Icons.fit_screen_rounded : Icons.crop_free_rounded, size: 16),
                   label: Text(
-                    widget.videoFit == FiraVideoFit.cover ? (zh ? '裁切' : 'Crop') : (zh ? '适应' : 'Fit'),
+                    widget.videoFit == FiraVideoFit.cover ? l10n.playerVideoFitCropShort : l10n.playerVideoFitContain,
                     style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
                   ),
                 ),
@@ -689,9 +688,9 @@ class _PlayerTabletopDeckState extends State<PlayerTabletopDeck> {
                 const SizedBox(width: FiraSpacing.xs),
                 _buildTabChip(PlayerTabletopDeckTab.chapters, const Key('tabletop_tab_chapters'), Icons.bookmarks_outlined, l10n.playerOsdChapters, colors),
                 const SizedBox(width: FiraSpacing.xs),
-                _buildTabChip(PlayerTabletopDeckTab.episodes, const Key('tabletop_tab_episodes'), Icons.playlist_play_rounded, zh ? '剧集' : 'Episodes', colors),
+                _buildTabChip(PlayerTabletopDeckTab.episodes, const Key('tabletop_tab_episodes'), Icons.playlist_play_rounded, l10n.mediaDetailEpisodesHeading, colors),
                 const SizedBox(width: FiraSpacing.xs),
-                _buildTabChip(PlayerTabletopDeckTab.pictureEq, const Key('tabletop_tab_eq'), Icons.color_lens_outlined, zh ? '画面均衡' : 'Picture EQ', colors),
+                _buildTabChip(PlayerTabletopDeckTab.pictureEq, const Key('tabletop_tab_eq'), Icons.color_lens_outlined, l10n.playerTabletopPictureEq, colors),
               ],
             ),
           ),
@@ -703,7 +702,7 @@ class _PlayerTabletopDeckState extends State<PlayerTabletopDeck> {
               color: Colors.black.withValues(alpha: 0.28),
               borderRadius: FiraGlassSurface.concentricInnerRadius(FiraRadius.xl, FiraSpacing.md),
               clipBehavior: Clip.antiAlias,
-              child: _buildActiveTabBody(context, l10n, zh, colors),
+              child: _buildActiveTabBody(context, l10n, colors),
             ),
           ),
         ],
@@ -739,12 +738,12 @@ class _PlayerTabletopDeckState extends State<PlayerTabletopDeck> {
     );
   }
 
-  Widget _buildActiveTabBody(BuildContext context, AppLocalizations l10n, bool zh, FiraColors colors) {
+  Widget _buildActiveTabBody(BuildContext context, AppLocalizations l10n, FiraColors colors) {
     switch (_activeTab) {
       case PlayerTabletopDeckTab.audio:
         final audioTracks = widget.tracks.audio.where((t) => t.id != 'auto' && t.id != 'no').toList(growable: false);
         if (audioTracks.isEmpty) {
-          return _EmptyDeckHint(label: zh ? '当前无可选音轨' : 'No audio tracks available');
+          return _EmptyDeckHint(label: l10n.playerTabletopNoAudioTracks);
         }
         return ListView.builder(
           padding: const EdgeInsets.symmetric(vertical: 4),
@@ -808,7 +807,7 @@ class _PlayerTabletopDeckState extends State<PlayerTabletopDeck> {
 
       case PlayerTabletopDeckTab.chapters:
         if (widget.chapters.isEmpty) {
-          return _EmptyDeckHint(label: zh ? '当前影片未包含章节信息' : 'No chapters in this video');
+          return _EmptyDeckHint(label: l10n.playerTabletopNoChapters);
         }
         final activeIdx = resolveActiveChapterIndex(widget.chapters, widget.positionVN.value);
         return ListView.builder(
@@ -830,7 +829,7 @@ class _PlayerTabletopDeckState extends State<PlayerTabletopDeck> {
       case PlayerTabletopDeckTab.episodes:
         final items = widget.queue?.items ?? const <FiraMediaItem>[];
         if (items.isEmpty) {
-          return _EmptyDeckHint(label: zh ? '当前为单集/电影播放' : 'Single video playback');
+          return _EmptyDeckHint(label: l10n.playerTabletopSingleVideo);
         }
         final currentIdx = widget.queue!.currentIndex;
         return ListView.builder(
@@ -853,18 +852,18 @@ class _PlayerTabletopDeckState extends State<PlayerTabletopDeck> {
         return ListView(
           padding: const EdgeInsets.symmetric(horizontal: FiraSpacing.md, vertical: FiraSpacing.xs),
           children: [
-            _TabletopEqRow(label: zh ? '亮度' : 'Brightness', value: widget.videoEq.brightness, onChanged: (v) => widget.onVideoEqChanged(widget.videoEq.copyWith(brightness: v))),
-            _TabletopEqRow(label: zh ? '对比度' : 'Contrast', value: widget.videoEq.contrast, onChanged: (v) => widget.onVideoEqChanged(widget.videoEq.copyWith(contrast: v))),
-            _TabletopEqRow(label: zh ? '饱和度' : 'Saturation', value: widget.videoEq.saturation, onChanged: (v) => widget.onVideoEqChanged(widget.videoEq.copyWith(saturation: v))),
-            _TabletopEqRow(label: zh ? '伽马' : 'Gamma', value: widget.videoEq.gamma, onChanged: (v) => widget.onVideoEqChanged(widget.videoEq.copyWith(gamma: v))),
-            _TabletopEqRow(label: zh ? '色调' : 'Hue', value: widget.videoEq.hue, onChanged: (v) => widget.onVideoEqChanged(widget.videoEq.copyWith(hue: v))),
+            _TabletopEqRow(label: l10n.playerSettingsBrightness, value: widget.videoEq.brightness, onChanged: (v) => widget.onVideoEqChanged(widget.videoEq.copyWith(brightness: v))),
+            _TabletopEqRow(label: l10n.playerSettingsContrast, value: widget.videoEq.contrast, onChanged: (v) => widget.onVideoEqChanged(widget.videoEq.copyWith(contrast: v))),
+            _TabletopEqRow(label: l10n.playerSettingsSaturation, value: widget.videoEq.saturation, onChanged: (v) => widget.onVideoEqChanged(widget.videoEq.copyWith(saturation: v))),
+            _TabletopEqRow(label: l10n.playerSettingsGamma, value: widget.videoEq.gamma, onChanged: (v) => widget.onVideoEqChanged(widget.videoEq.copyWith(gamma: v))),
+            _TabletopEqRow(label: l10n.playerSettingsHue, value: widget.videoEq.hue, onChanged: (v) => widget.onVideoEqChanged(widget.videoEq.copyWith(hue: v))),
             Align(
               alignment: Alignment.centerRight,
               child: TextButton.icon(
                 key: const Key('tabletop_eq_reset_btn'),
                 onPressed: widget.videoEq.isDefault ? null : () => widget.onVideoEqChanged(const FiraVideoEqState()),
                 icon: const Icon(Icons.refresh_rounded, size: 15),
-                label: Text(zh ? '重置均衡' : 'Reset EQ'),
+                label: Text(l10n.playerTabletopResetEq),
               ),
             ),
           ],

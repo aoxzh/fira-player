@@ -90,7 +90,6 @@ class VideoPlayerTopBar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
-    final zh = Localizations.localeOf(context).languageCode.startsWith('zh');
     final compact = MediaQuery.sizeOf(context).width < 780;
 
     // Max 4 primary icons in the right Liquid Glass pill at every width (no 12-icon clutter).
@@ -418,8 +417,8 @@ class VideoPlayerTopBar extends StatelessWidget {
                           child: OsdOverflowMenuItem(
                             icon: Icons.splitscreen_rounded,
                             label: isTabletopMode
-                                ? (zh ? '退出桌面悬停模式' : 'Exit Tabletop Mode')
-                                : (zh ? '桌面悬停模式' : 'Tabletop Mode'),
+                                ? l10n.playerExitTabletopMode
+                                : l10n.playerTabletopMode,
                             active: isTabletopMode,
                           ),
                         ),
@@ -663,7 +662,7 @@ class VideoPlayerBottomBar extends StatelessWidget {
               if (hasPreviousEpisode && onPreviousEpisode != null && !compact)
                 OsdTactileButton(
                   child: IconButton(
-                    tooltip: 'Previous',
+                    tooltip: l10n.connectRemotePrevious,
                     onPressed: onPreviousEpisode,
                     icon: const Icon(Icons.skip_previous_rounded, color: Colors.white),
                   ),
@@ -710,7 +709,7 @@ class VideoPlayerBottomBar extends StatelessWidget {
               if (hasNextEpisode && onNextEpisode != null)
                 OsdTactileButton(
                   child: IconButton(
-                    tooltip: 'Next',
+                    tooltip: l10n.connectRemoteNext,
                     visualDensity: compact ? VisualDensity.compact : null,
                     onPressed: onNextEpisode,
                     icon: const Icon(Icons.skip_next_rounded, color: Colors.white),

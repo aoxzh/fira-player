@@ -3420,6 +3420,195 @@ class AppLocalizationsZh extends AppLocalizations {
   String connectRemoteInputReceived(String text) {
     return '收到遥控输入：$text';
   }
+
+  @override
+  String get engineBackgroundAudioTitle => '后台音频播放';
+
+  @override
+  String get engineBackgroundAudioSubtitle => '切出应用后保持音频继续播放，并支持锁屏、蓝牙与系统媒体播控';
+
+  @override
+  String get engineAfrTitle => '24p 自动帧率匹配（AFR）';
+
+  @override
+  String get engineAfrSubtitle =>
+      '自动将屏幕刷新率匹配至影片帧率（如 23.976fps → 47.95/24Hz），消除 3:2 下拉抖动';
+
+  @override
+  String get engineAfrAllowNonSeamlessTitle => '允许非无缝刷新率切换';
+
+  @override
+  String get engineAfrAllowNonSeamlessSubtitle => '切换显示模式时可能导致 HDMI 或屏幕短暂黑屏闪烁';
+
+  @override
+  String get playerTabletopMode => '桌面悬停模式';
+
+  @override
+  String get playerExitTabletopMode => '退出桌面悬停模式';
+
+  @override
+  String get playerVideoFitCropShort => '裁切';
+
+  @override
+  String get playerTabletopPictureEq => '画面均衡';
+
+  @override
+  String get playerTabletopResetEq => '重置均衡';
+
+  @override
+  String get playerTabletopNoAudioTracks => '当前无可选音轨';
+
+  @override
+  String get playerTabletopNoChapters => '当前影片未包含章节信息';
+
+  @override
+  String get playerTabletopSingleVideo => '当前为单集/电影播放';
+
+  @override
+  String get serverDirectModeTitle => '直连模式（零扫库）';
+
+  @override
+  String get serverDirectModeBadge => '零扫库';
+
+  @override
+  String get serverDirectModeSubtitle =>
+      '专为大型 Jellyfin/Emby/Plex 媒体库设计，免本地扫库即时在线浏览与搜索';
+
+  @override
+  String get serverAddBrowse => '添加并直连浏览';
+
+  @override
+  String get sourcesScanModeDirect => '直连模式';
+
+  @override
+  String get sourcesBrowseDirectBtn => '直连浏览';
+
+  @override
+  String get sourcesSavedSourcesHeading => '已保存媒体源';
+
+  @override
+  String get sourcesQuickMenuBadge => '快捷菜单';
+
+  @override
+  String get sourcesDirectModeHint => '在线零扫库 · 无需本地扫描索引';
+
+  @override
+  String directSearchHint(String name) {
+    return '直连搜索 $name...';
+  }
+
+  @override
+  String get directClearSearch => '清空搜索';
+
+  @override
+  String get directConnectedTitle => '已进入直连模式';
+
+  @override
+  String get directConnectedSubtitle => '选择上方媒体库或输入关键词，实时浏览服务器内容。';
+
+  @override
+  String directResultsCount(int count) {
+    return '$count 条结果';
+  }
+
+  @override
+  String directItemsCount(int count) {
+    return '$count 项内容';
+  }
+
+  @override
+  String get directSortBy => '排序方式';
+
+  @override
+  String get directSortTitleAsc => '标题 A–Z';
+
+  @override
+  String get directSortTitleDesc => '标题 Z–A';
+
+  @override
+  String directNoMatchingItems(String name) {
+    return '在 $name 中未找到匹配内容';
+  }
+
+  @override
+  String get directNoItemsInView => '当前视图暂无内容';
+
+  @override
+  String get directLoading => '加载中...';
+
+  @override
+  String get directServerRequestFailed => '服务器请求失败';
+
+  @override
+  String get directItemFallbackTitle => '直连项目';
+
+  @override
+  String directUpdateWatchedFailed(String error) {
+    return '更新已看状态失败：$error';
+  }
+
+  @override
+  String directUpdateFavoriteFailed(String error) {
+    return '更新收藏状态失败：$error';
+  }
+
+  @override
+  String directStartPlaybackFailed(String error) {
+    return '无法启动播放：$error';
+  }
+
+  @override
+  String get directWatchedBadge => '已看';
+
+  @override
+  String directChaptersCount(int count) {
+    return '$count 个章节';
+  }
+
+  @override
+  String get directIntroSkipBadge => '跳过片头';
+
+  @override
+  String directResumeAt(String time) {
+    return '续播 · $time';
+  }
+
+  @override
+  String directPlayEpisode(String code) {
+    return '播放 $code';
+  }
+
+  @override
+  String directResumeEpisodeAt(String code, String time) {
+    return '续播 $code · $time';
+  }
+
+  @override
+  String get directRemoveFavorite => '取消收藏';
+
+  @override
+  String get directReadMore => '展开全部';
+
+  @override
+  String get directMediaTracks => '媒体轨道';
+
+  @override
+  String get directPlayEpisodeTooltip => '播放此集';
+
+  @override
+  String get directLoadItemFailed => '加载项目详情失败';
+
+  @override
+  String get navCompactRail => '收起侧栏';
+
+  @override
+  String get navExpandRail => '展开侧栏';
+
+  @override
+  String get navOpenUrlShortcut => '打开链接 (Ctrl+U)';
+
+  @override
+  String get navToolsTooltip => '工具';
 }
 
 /// The translations for Chinese, using the Han script (`zh_Hant`).
@@ -6839,6 +7028,196 @@ class AppLocalizationsZhHant extends AppLocalizationsZh {
   String connectRemoteInputReceived(String text) {
     return '收到遙控輸入：$text';
   }
+
+  @override
+  String get engineBackgroundAudioTitle => '背景音訊播放';
+
+  @override
+  String get engineBackgroundAudioSubtitle =>
+      '切出應用程式後保持音訊繼續播放，並支援鎖定畫面、藍牙與系統媒體控制';
+
+  @override
+  String get engineAfrTitle => '24p 自動幀率匹配（AFR）';
+
+  @override
+  String get engineAfrSubtitle =>
+      '自動將螢幕更新率匹配至影片幀率（如 23.976fps → 47.95/24Hz），消除 3:2 下拉抖動';
+
+  @override
+  String get engineAfrAllowNonSeamlessTitle => '允許非無縫模式切換';
+
+  @override
+  String get engineAfrAllowNonSeamlessSubtitle => '切換顯示模式時可能導致 HDMI 或螢幕短暫閃爍';
+
+  @override
+  String get playerTabletopMode => '桌面懸停模式';
+
+  @override
+  String get playerExitTabletopMode => '退出桌面懸停模式';
+
+  @override
+  String get playerVideoFitCropShort => '裁切';
+
+  @override
+  String get playerTabletopPictureEq => '畫面均衡';
+
+  @override
+  String get playerTabletopResetEq => '重設均衡';
+
+  @override
+  String get playerTabletopNoAudioTracks => '目前無可選音軌';
+
+  @override
+  String get playerTabletopNoChapters => '目前影片未包含章節資訊';
+
+  @override
+  String get playerTabletopSingleVideo => '目前為單集／電影播放';
+
+  @override
+  String get serverDirectModeTitle => '直連模式（零掃庫）';
+
+  @override
+  String get serverDirectModeBadge => '零掃庫';
+
+  @override
+  String get serverDirectModeSubtitle =>
+      '專為大型 Jellyfin/Emby/Plex 媒體庫設計，免本地掃描即時線上瀏覽與搜尋';
+
+  @override
+  String get serverAddBrowse => '新增並直連瀏覽';
+
+  @override
+  String get sourcesScanModeDirect => '直連模式';
+
+  @override
+  String get sourcesBrowseDirectBtn => '直連瀏覽';
+
+  @override
+  String get sourcesSavedSourcesHeading => '已儲存媒體源';
+
+  @override
+  String get sourcesQuickMenuBadge => '快捷選單';
+
+  @override
+  String get sourcesDirectModeHint => '線上零掃庫 · 無需本地掃描索引';
+
+  @override
+  String directSearchHint(String name) {
+    return '直連搜尋 $name...';
+  }
+
+  @override
+  String get directClearSearch => '清除搜尋';
+
+  @override
+  String get directConnectedTitle => '已進入直連模式';
+
+  @override
+  String get directConnectedSubtitle => '選擇上方媒體庫或輸入關鍵字，即時瀏覽伺服器內容。';
+
+  @override
+  String directResultsCount(int count) {
+    return '$count 筆結果';
+  }
+
+  @override
+  String directItemsCount(int count) {
+    return '$count 個項目';
+  }
+
+  @override
+  String get directSortBy => '排序方式';
+
+  @override
+  String get directSortTitleAsc => '標題 A–Z';
+
+  @override
+  String get directSortTitleDesc => '標題 Z–A';
+
+  @override
+  String directNoMatchingItems(String name) {
+    return '在 $name 中找不到相符內容';
+  }
+
+  @override
+  String get directNoItemsInView => '目前檢視沒有項目';
+
+  @override
+  String get directLoading => '載入中...';
+
+  @override
+  String get directServerRequestFailed => '伺服器請求失敗';
+
+  @override
+  String get directItemFallbackTitle => '直連項目';
+
+  @override
+  String directUpdateWatchedFailed(String error) {
+    return '更新已觀看狀態失敗：$error';
+  }
+
+  @override
+  String directUpdateFavoriteFailed(String error) {
+    return '更新收藏狀態失敗：$error';
+  }
+
+  @override
+  String directStartPlaybackFailed(String error) {
+    return '無法開始播放：$error';
+  }
+
+  @override
+  String get directWatchedBadge => '已觀看';
+
+  @override
+  String directChaptersCount(int count) {
+    return '$count 個章節';
+  }
+
+  @override
+  String get directIntroSkipBadge => '略過片頭';
+
+  @override
+  String directResumeAt(String time) {
+    return '續播 · $time';
+  }
+
+  @override
+  String directPlayEpisode(String code) {
+    return '播放 $code';
+  }
+
+  @override
+  String directResumeEpisodeAt(String code, String time) {
+    return '續播 $code · $time';
+  }
+
+  @override
+  String get directRemoveFavorite => '移除收藏';
+
+  @override
+  String get directReadMore => '展開更多';
+
+  @override
+  String get directMediaTracks => '媒體軌道';
+
+  @override
+  String get directPlayEpisodeTooltip => '播放此集';
+
+  @override
+  String get directLoadItemFailed => '載入項目詳情失敗';
+
+  @override
+  String get navCompactRail => '收合側欄';
+
+  @override
+  String get navExpandRail => '展開側欄';
+
+  @override
+  String get navOpenUrlShortcut => '開啟連結 (Ctrl+U)';
+
+  @override
+  String get navToolsTooltip => '工具';
 }
 
 /// The translations for Chinese, as used in Taiwan (`zh_TW`).
@@ -10258,4 +10637,193 @@ class AppLocalizationsZhTw extends AppLocalizationsZh {
   String connectRemoteInputReceived(String text) {
     return '收到遙控輸入：$text';
   }
+
+  @override
+  String get engineBackgroundAudioTitle => '背景音訊播放';
+
+  @override
+  String get engineBackgroundAudioSubtitle => '離開應用程式後維持音訊播放，並支援鎖定畫面、藍牙與系統媒體控制';
+
+  @override
+  String get engineAfrTitle => '24p 自動幀率匹配（AFR）';
+
+  @override
+  String get engineAfrSubtitle =>
+      '自動將螢幕更新率匹配至影片幀率（例如 23.976fps → 47.95/24Hz），消除 3:2 抖動';
+
+  @override
+  String get engineAfrAllowNonSeamlessTitle => '允許非無縫模式切換';
+
+  @override
+  String get engineAfrAllowNonSeamlessSubtitle => '切換顯示模式時可能會造成 HDMI 或螢幕短暫閃爍';
+
+  @override
+  String get playerTabletopMode => '桌面懸停模式';
+
+  @override
+  String get playerExitTabletopMode => '離開桌面懸停模式';
+
+  @override
+  String get playerVideoFitCropShort => '裁切';
+
+  @override
+  String get playerTabletopPictureEq => '畫面均衡';
+
+  @override
+  String get playerTabletopResetEq => '重設均衡';
+
+  @override
+  String get playerTabletopNoAudioTracks => '目前沒有可用的音軌';
+
+  @override
+  String get playerTabletopNoChapters => '此影片未包含章節資訊';
+
+  @override
+  String get playerTabletopSingleVideo => '目前為單支影片播放';
+
+  @override
+  String get serverDirectModeTitle => '直連模式（零索引）';
+
+  @override
+  String get serverDirectModeBadge => '零索引';
+
+  @override
+  String get serverDirectModeSubtitle =>
+      '專為大型 Jellyfin/Emby/Plex 媒體庫設計，免本機掃描即可即時線上瀏覽與搜尋';
+
+  @override
+  String get serverAddBrowse => '新增並直接瀏覽';
+
+  @override
+  String get sourcesScanModeDirect => '直連模式';
+
+  @override
+  String get sourcesBrowseDirectBtn => '直接瀏覽';
+
+  @override
+  String get sourcesSavedSourcesHeading => '已儲存的媒體來源';
+
+  @override
+  String get sourcesQuickMenuBadge => '快速選單';
+
+  @override
+  String get sourcesDirectModeHint => '線上零索引 · 無需本機掃描';
+
+  @override
+  String directSearchHint(String name) {
+    return '直接搜尋 $name...';
+  }
+
+  @override
+  String get directClearSearch => '清除搜尋';
+
+  @override
+  String get directConnectedTitle => '已連線至直連模式';
+
+  @override
+  String get directConnectedSubtitle => '選擇上方媒體庫或輸入關鍵字，即可即時瀏覽伺服器內容。';
+
+  @override
+  String directResultsCount(int count) {
+    return '$count 筆結果';
+  }
+
+  @override
+  String directItemsCount(int count) {
+    return '$count 個項目';
+  }
+
+  @override
+  String get directSortBy => '排序方式';
+
+  @override
+  String get directSortTitleAsc => '標題 A–Z';
+
+  @override
+  String get directSortTitleDesc => '標題 Z–A';
+
+  @override
+  String directNoMatchingItems(String name) {
+    return '在 $name 中找不到相符的項目';
+  }
+
+  @override
+  String get directNoItemsInView => '此檢視目前沒有項目';
+
+  @override
+  String get directLoading => '載入中...';
+
+  @override
+  String get directServerRequestFailed => '伺服器要求失敗';
+
+  @override
+  String get directItemFallbackTitle => '直連項目';
+
+  @override
+  String directUpdateWatchedFailed(String error) {
+    return '更新已觀看狀態失敗：$error';
+  }
+
+  @override
+  String directUpdateFavoriteFailed(String error) {
+    return '更新收藏狀態失敗：$error';
+  }
+
+  @override
+  String directStartPlaybackFailed(String error) {
+    return '無法開始播放：$error';
+  }
+
+  @override
+  String get directWatchedBadge => '已觀看';
+
+  @override
+  String directChaptersCount(int count) {
+    return '$count 個章節';
+  }
+
+  @override
+  String get directIntroSkipBadge => '略過片頭';
+
+  @override
+  String directResumeAt(String time) {
+    return '繼續播放 · $time';
+  }
+
+  @override
+  String directPlayEpisode(String code) {
+    return '播放 $code';
+  }
+
+  @override
+  String directResumeEpisodeAt(String code, String time) {
+    return '繼續播放 $code · $time';
+  }
+
+  @override
+  String get directRemoveFavorite => '移除收藏';
+
+  @override
+  String get directReadMore => '顯示更多';
+
+  @override
+  String get directMediaTracks => '媒體軌道';
+
+  @override
+  String get directPlayEpisodeTooltip => '播放此集';
+
+  @override
+  String get directLoadItemFailed => '載入項目詳細資訊失敗';
+
+  @override
+  String get navCompactRail => '收合側邊欄';
+
+  @override
+  String get navExpandRail => '展開側邊欄';
+
+  @override
+  String get navOpenUrlShortcut => '開啟網址 (Ctrl+U)';
+
+  @override
+  String get navToolsTooltip => '工具';
 }

@@ -35,15 +35,21 @@ Widget _wrapApp(
 
 void main() {
   group('Android Native 120Hz, Manifest & Zero-Jank Glass Surface', () {
-    test('MainActivity enables highest refresh-rate Display.Mode & forwards sniffed Referer/UA', () {
-      final kt = File(
+    test('MainActivity delegates high refresh-rate & AFR to FiraFrameRateController and forwards sniffed Referer/UA', () {
+      final mainKt = File(
         'android/app/src/main/kotlin/dev/fira/fira_player/MainActivity.kt',
       ).readAsStringSync();
-      expect(kt, contains('enableHighRefreshRate()'));
-      expect(kt, contains('preferredDisplayModeId'));
-      expect(kt, contains('supportedModes'));
-      expect(kt, contains('"referer" to sniffer.lastSniffedReferer'));
-      expect(kt, contains('"userAgent" to sniffer.lastSniffedUserAgent'));
+      final afrKt = File(
+        'android/app/src/main/kotlin/dev/fira/fira_player/FiraFrameRateController.kt',
+      ).readAsStringSync();
+      expect(mainKt, contains('FiraFrameRateController(this)'));
+      expect(mainKt, contains('enableHighRefreshRate()'));
+      expect(mainKt, contains('"referer" to sniffer.lastSniffedReferer'));
+      expect(mainKt, contains('"userAgent" to sniffer.lastSniffedUserAgent'));
+      expect(afrKt, contains('fun enableHighRefreshRate()'));
+      expect(afrKt, contains('preferredDisplayModeId'));
+      expect(afrKt, contains('supportedModes'));
+      expect(afrKt, contains('setFrameRate('));
     });
 
     test('AndroidManifest configures cleartext traffic, largeHeap, predictive back & LAN/wakelock permissions', () {

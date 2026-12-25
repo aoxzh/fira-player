@@ -366,8 +366,8 @@ class _SourcesPageState extends ConsumerState<SourcesPage> {
                   PopupMenuItem(value: 'bluray', child: Text(l10n.sourcesOpenDiscBtn)),
                   PopupMenuItem(value: 'dlna', child: Text(l10n.sourcesBrowseDlnaBtn)),
                 ],
-                child: const TechBadge(
-                  label: 'QUICK MENU',
+                child: TechBadge(
+                  label: l10n.sourcesQuickMenuBadge,
                   tone: TechBadgeTone.cyan,
                   icon: Icons.expand_more_rounded,
                 ),
@@ -654,7 +654,7 @@ class _SourcesPageState extends ConsumerState<SourcesPage> {
               child: Row(
                 children: [
                   Text(
-                    'Saved Sources',
+                    l10n.sourcesSavedSourcesHeading,
                     style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700),
                   ),
                   const SizedBox(width: FiraSpacing.sm),
@@ -680,7 +680,7 @@ class _SourcesPageState extends ConsumerState<SourcesPage> {
 /// Human-readable label for a source scan mode (`'direct'`, `'all'`, `'selected'`, `'on_demand'`).
 String sourceScanModeLabel(String mode, [AppLocalizations? l10n]) =>
     switch (mode) {
-      'direct' => 'Direct Mode',
+      'direct' => l10n?.sourcesScanModeDirect ?? 'Direct Mode',
       'selected' => l10n?.sourcesScanModeSelected ?? 'Selected Folders',
       'on_demand' => l10n?.sourcesScanModeBrowseOnly ?? 'Browse Only',
       _ => l10n?.sourcesScanModeAll ?? 'Scan All',
@@ -872,7 +872,7 @@ class _SourceItemCardState extends State<_SourceItemCard> {
                         const SizedBox(height: 2),
                         Text(
                           isDirect
-                              ? 'Live Zero-Index · No local scan required'
+                              ? l10n.sourcesDirectModeHint
                               : _formatLastScanned(src.lastScannedAt, l10n),
                           key: Key('source_last_scanned_${src.id}'),
                           maxLines: 1,
@@ -917,7 +917,7 @@ class _SourceItemCardState extends State<_SourceItemCard> {
                         ),
                         onPressed: widget.onBrowseDirect,
                         icon: const Icon(Icons.bolt_rounded, size: 16),
-                        label: const Text('Browse Direct'),
+                        label: Text(l10n.sourcesBrowseDirectBtn),
                       )
                     else
                       TextButton.icon(

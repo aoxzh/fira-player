@@ -6473,6 +6473,336 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Remote input: {text}'**
   String connectRemoteInputReceived(String text);
+
+  /// No description provided for @engineBackgroundAudioTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Background Audio Playback'**
+  String get engineBackgroundAudioTitle;
+
+  /// No description provided for @engineBackgroundAudioSubtitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Keep audio playing when leaving the app, with lock-screen, Bluetooth & OS media controls'**
+  String get engineBackgroundAudioSubtitle;
+
+  /// No description provided for @engineAfrTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'24p Auto Frame-Rate Matching (AFR)'**
+  String get engineAfrTitle;
+
+  /// No description provided for @engineAfrSubtitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Match display refresh rate to video fps (e.g. 23.976fps → 47.95/24Hz) to eliminate 3:2 judder'**
+  String get engineAfrSubtitle;
+
+  /// No description provided for @engineAfrAllowNonSeamlessTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Allow non-seamless mode switch'**
+  String get engineAfrAllowNonSeamlessTitle;
+
+  /// No description provided for @engineAfrAllowNonSeamlessSubtitle.
+  ///
+  /// In en, this message translates to:
+  /// **'May cause a brief HDMI or screen blink when switching modes'**
+  String get engineAfrAllowNonSeamlessSubtitle;
+
+  /// No description provided for @playerTabletopMode.
+  ///
+  /// In en, this message translates to:
+  /// **'Tabletop Mode'**
+  String get playerTabletopMode;
+
+  /// No description provided for @playerExitTabletopMode.
+  ///
+  /// In en, this message translates to:
+  /// **'Exit Tabletop Mode'**
+  String get playerExitTabletopMode;
+
+  /// No description provided for @playerVideoFitCropShort.
+  ///
+  /// In en, this message translates to:
+  /// **'Crop'**
+  String get playerVideoFitCropShort;
+
+  /// No description provided for @playerTabletopPictureEq.
+  ///
+  /// In en, this message translates to:
+  /// **'Picture EQ'**
+  String get playerTabletopPictureEq;
+
+  /// No description provided for @playerTabletopResetEq.
+  ///
+  /// In en, this message translates to:
+  /// **'Reset EQ'**
+  String get playerTabletopResetEq;
+
+  /// No description provided for @playerTabletopNoAudioTracks.
+  ///
+  /// In en, this message translates to:
+  /// **'No audio tracks available'**
+  String get playerTabletopNoAudioTracks;
+
+  /// No description provided for @playerTabletopNoChapters.
+  ///
+  /// In en, this message translates to:
+  /// **'No chapters in this video'**
+  String get playerTabletopNoChapters;
+
+  /// No description provided for @playerTabletopSingleVideo.
+  ///
+  /// In en, this message translates to:
+  /// **'Single video playback'**
+  String get playerTabletopSingleVideo;
+
+  /// No description provided for @serverDirectModeTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Direct Mode (Zero-Index)'**
+  String get serverDirectModeTitle;
+
+  /// No description provided for @serverDirectModeBadge.
+  ///
+  /// In en, this message translates to:
+  /// **'ZERO-INDEX'**
+  String get serverDirectModeBadge;
+
+  /// No description provided for @serverDirectModeSubtitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Instant live browsing & search for large Jellyfin/Emby/Plex libraries without local scanning'**
+  String get serverDirectModeSubtitle;
+
+  /// No description provided for @serverAddBrowse.
+  ///
+  /// In en, this message translates to:
+  /// **'Add & Browse'**
+  String get serverAddBrowse;
+
+  /// No description provided for @sourcesScanModeDirect.
+  ///
+  /// In en, this message translates to:
+  /// **'Direct Mode'**
+  String get sourcesScanModeDirect;
+
+  /// No description provided for @sourcesBrowseDirectBtn.
+  ///
+  /// In en, this message translates to:
+  /// **'Browse Direct'**
+  String get sourcesBrowseDirectBtn;
+
+  /// No description provided for @sourcesSavedSourcesHeading.
+  ///
+  /// In en, this message translates to:
+  /// **'Saved Sources'**
+  String get sourcesSavedSourcesHeading;
+
+  /// No description provided for @sourcesQuickMenuBadge.
+  ///
+  /// In en, this message translates to:
+  /// **'QUICK MENU'**
+  String get sourcesQuickMenuBadge;
+
+  /// No description provided for @sourcesDirectModeHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Live Zero-Index · No local scan required'**
+  String get sourcesDirectModeHint;
+
+  /// No description provided for @directSearchHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Search {name} directly...'**
+  String directSearchHint(String name);
+
+  /// No description provided for @directClearSearch.
+  ///
+  /// In en, this message translates to:
+  /// **'Clear search'**
+  String get directClearSearch;
+
+  /// No description provided for @directConnectedTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Connected in Direct Mode'**
+  String get directConnectedTitle;
+
+  /// No description provided for @directConnectedSubtitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Select a library above or search to browse your server live.'**
+  String get directConnectedSubtitle;
+
+  /// No description provided for @directResultsCount.
+  ///
+  /// In en, this message translates to:
+  /// **'{count} results'**
+  String directResultsCount(int count);
+
+  /// No description provided for @directItemsCount.
+  ///
+  /// In en, this message translates to:
+  /// **'{count} items'**
+  String directItemsCount(int count);
+
+  /// No description provided for @directSortBy.
+  ///
+  /// In en, this message translates to:
+  /// **'Sort by'**
+  String get directSortBy;
+
+  /// No description provided for @directSortTitleAsc.
+  ///
+  /// In en, this message translates to:
+  /// **'Title A–Z'**
+  String get directSortTitleAsc;
+
+  /// No description provided for @directSortTitleDesc.
+  ///
+  /// In en, this message translates to:
+  /// **'Title Z–A'**
+  String get directSortTitleDesc;
+
+  /// No description provided for @directNoMatchingItems.
+  ///
+  /// In en, this message translates to:
+  /// **'No matching items on {name}'**
+  String directNoMatchingItems(String name);
+
+  /// No description provided for @directNoItemsInView.
+  ///
+  /// In en, this message translates to:
+  /// **'No items in this view'**
+  String get directNoItemsInView;
+
+  /// No description provided for @directLoading.
+  ///
+  /// In en, this message translates to:
+  /// **'Loading...'**
+  String get directLoading;
+
+  /// No description provided for @directServerRequestFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Server request failed'**
+  String get directServerRequestFailed;
+
+  /// No description provided for @directItemFallbackTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Direct Item'**
+  String get directItemFallbackTitle;
+
+  /// No description provided for @directUpdateWatchedFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Failed to update watched state: {error}'**
+  String directUpdateWatchedFailed(String error);
+
+  /// No description provided for @directUpdateFavoriteFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Failed to update favorite state: {error}'**
+  String directUpdateFavoriteFailed(String error);
+
+  /// No description provided for @directStartPlaybackFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Unable to start playback: {error}'**
+  String directStartPlaybackFailed(String error);
+
+  /// No description provided for @directWatchedBadge.
+  ///
+  /// In en, this message translates to:
+  /// **'WATCHED'**
+  String get directWatchedBadge;
+
+  /// No description provided for @directChaptersCount.
+  ///
+  /// In en, this message translates to:
+  /// **'{count} Chapters'**
+  String directChaptersCount(int count);
+
+  /// No description provided for @directIntroSkipBadge.
+  ///
+  /// In en, this message translates to:
+  /// **'Intro Skip'**
+  String get directIntroSkipBadge;
+
+  /// No description provided for @directResumeAt.
+  ///
+  /// In en, this message translates to:
+  /// **'Resume · {time}'**
+  String directResumeAt(String time);
+
+  /// No description provided for @directPlayEpisode.
+  ///
+  /// In en, this message translates to:
+  /// **'Play {code}'**
+  String directPlayEpisode(String code);
+
+  /// No description provided for @directResumeEpisodeAt.
+  ///
+  /// In en, this message translates to:
+  /// **'Resume {code} · {time}'**
+  String directResumeEpisodeAt(String code, String time);
+
+  /// No description provided for @directRemoveFavorite.
+  ///
+  /// In en, this message translates to:
+  /// **'Remove Favorite'**
+  String get directRemoveFavorite;
+
+  /// No description provided for @directReadMore.
+  ///
+  /// In en, this message translates to:
+  /// **'Read more'**
+  String get directReadMore;
+
+  /// No description provided for @directMediaTracks.
+  ///
+  /// In en, this message translates to:
+  /// **'Media Tracks'**
+  String get directMediaTracks;
+
+  /// No description provided for @directPlayEpisodeTooltip.
+  ///
+  /// In en, this message translates to:
+  /// **'Play episode'**
+  String get directPlayEpisodeTooltip;
+
+  /// No description provided for @directLoadItemFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Failed to load item details'**
+  String get directLoadItemFailed;
+
+  /// No description provided for @navCompactRail.
+  ///
+  /// In en, this message translates to:
+  /// **'Compact Rail'**
+  String get navCompactRail;
+
+  /// No description provided for @navExpandRail.
+  ///
+  /// In en, this message translates to:
+  /// **'Expand Rail'**
+  String get navExpandRail;
+
+  /// No description provided for @navOpenUrlShortcut.
+  ///
+  /// In en, this message translates to:
+  /// **'Open URL (Ctrl+U)'**
+  String get navOpenUrlShortcut;
+
+  /// No description provided for @navToolsTooltip.
+  ///
+  /// In en, this message translates to:
+  /// **'Tools'**
+  String get navToolsTooltip;
 }
 
 class _AppLocalizationsDelegate

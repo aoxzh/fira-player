@@ -12,6 +12,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../bridge/fira_core_service.dart';
 import '../../bridge/fira_library_bridge_ext.dart';
+import '../../l10n/generated/app_localizations.dart';
 import '../../layout/adaptive_layout.dart';
 import '../../theme/theme.dart';
 import '../../widgets/tech_badge.dart';
@@ -250,13 +251,15 @@ class _DirectServerBrowserPageState
     _ => Icons.video_library_outlined,
   };
 
-  static String _sortLabel(String sortBy) => switch (sortBy) {
-    'title_asc' => 'Title A–Z',
-    'title_desc' => 'Title Z–A',
-    'year_desc' => 'Year',
-    'rating_desc' => 'Rating',
-    _ => 'Recently Added',
+  static String _sortLabel(String sortBy, AppLocalizations l10n) => switch (sortBy) {
+    'title_asc' => l10n.directSortTitleAsc,
+    'title_desc' => l10n.directSortTitleDesc,
+    'year_desc' => l10n.librarySortYearMenu,
+    'rating_desc' => l10n.librarySortRating,
+    _ => l10n.homeRecentlyAdded,
   };
+
+  AppLocalizations get _l10n => AppLocalizations.of(context);
 
   Widget _buildSearchBar(BuildContext context, double gutter) {
     final colors = context.firaColors;
@@ -286,7 +289,7 @@ class _DirectServerBrowserPageState
                       if (trimmed.isNotEmpty) unawaited(_loadBrowsePage(reset: true));
                     },
                     decoration: InputDecoration(
-                      hintText: 'Search ${widget.source.name} directly...',
+                      hintText: _l10n.directSearchHint(widget.source.name),
                       border: InputBorder.none,
                       enabledBorder: InputBorder.none,
                       focusedBorder: InputBorder.none,
@@ -298,7 +301,7 @@ class _DirectServerBrowserPageState
                 if (_searchCtrl.text.isNotEmpty || _isSearching)
                   IconButton(
                     key: const Key('direct_browser_search_clear_btn'),
-                    tooltip: 'Clear search',
+                    tooltip: _l10n.directClearSearch,
                     visualDensity: VisualDensity.compact,
                     onPressed: _clearSearch,
                     icon: const Icon(Icons.close_rounded, size: 18),
@@ -321,7 +324,7 @@ class _DirectServerBrowserPageState
         children: [
           _DirectTabPill(
             key: const Key('direct_tab_home'),
-            label: 'Home',
+            label: _l10n.navHome,
             icon: Icons.home_rounded,
             selected: !_isSearching && _selectedLibraryId == null,
             onTap: () => unawaited(_selectTab(null)),
@@ -368,7 +371,7 @@ class _DirectServerBrowserPageState
             const SizedBox(width: FiraSpacing.sm),
             Expanded(
               child: Text(
-                _error ?? 'Server request failed',
+                _error ?? _l10n.directServerRequestFailed,
                 maxLines: 2,
                 overflow: TextOverflow.ellipsis,
                 style: Theme.of(context).textTheme.bodySmall?.copyWith(color: danger),
@@ -378,7 +381,7 @@ class _DirectServerBrowserPageState
             FilledButton.tonal(
               key: const Key('direct_browser_retry_btn'),
               onPressed: () => unawaited(_refreshCurrent()),
-              child: const Text('Retry'),
+              child: Text(_l10n.updaterRetry),
             ),
           ],
         ),
@@ -444,12 +447,12 @@ class _DirectServerBrowserPageState
                     Icon(Icons.bolt_rounded, size: 44, color: context.firaColors.cinemaCyan),
                     const SizedBox(height: FiraSpacing.sm),
                     Text(
-                      'Connected in Direct Mode',
+                      _l10n.directConnectedTitle,
                       style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700),
                     ),
                     const SizedBox(height: FiraSpacing.xs),
                     Text(
-                      'Select a library above or search to browse your server live.',
+                      _l10n.directConnectedSubtitle,
                       textAlign: TextAlign.center,
                       style: Theme.of(context).textTheme.bodySmall?.copyWith(
                         color: context.firaColors.onSurfaceVariant,
@@ -463,7 +466,7 @@ class _DirectServerBrowserPageState
             if (sections.continueWatching.isNotEmpty)
               _buildWideShelf(
                 headerKey: const Key('direct_shelf_continue_watching'),
-                title: 'Continue Watching',
+                title: _l10n.homeContinueWatching,
                 icon: Icons.play_circle_outline_rounded,
                 items: sections.continueWatching,
                 adaptive: adaptive,
@@ -471,7 +474,7 @@ class _DirectServerBrowserPageState
             if (sections.nextUp.isNotEmpty)
               _buildWideShelf(
                 headerKey: const Key('direct_shelf_next_up'),
-                title: 'Next Up',
+                title: _l10n.homeShelfNextUp,
                 icon: Icons.skip_next_rounded,
                 items: sections.nextUp,
                 adaptive: adaptive,
@@ -479,7 +482,7 @@ class _DirectServerBrowserPageState
             if (sections.recentlyAdded.isNotEmpty) ...[
               _DirectShelfHeader(
                 key: const Key('direct_shelf_recently_added'),
-                title: 'Recently Added',
+                title: _l10n.homeRecentlyAdded,
                 icon: Icons.auto_awesome_rounded,
                 gutter: gutter,
               ),
@@ -509,7 +512,7 @@ class _DirectServerBrowserPageState
   Widget _buildBrowseToolbar(BuildContext context, double gutter) {
     final colors = context.firaColors;
     final tt = Theme.of(context).textTheme;
-    const filters = [('all', 'All'), ('unwatched', 'Unwatched'), ('favorites', 'Favorites')];
+    final filters = [('all', _l10n.libraryAll), ('unwatched', _l10n.homeShelfUnwatched), ('favorites', _l10n.libraryFavoritesOnly)];
     return Padding(
       padding: EdgeInsets.symmetric(horizontal: gutter, vertical: FiraSpacing.sm),
       child: Wrap(
@@ -538,20 +541,20 @@ class _DirectServerBrowserPageState
                 Padding(
                   padding: const EdgeInsets.only(right: FiraSpacing.sm),
                   child: Text(
-                    _isSearching ? '$_totalCount results' : '$_totalCount items',
+                    _isSearching ? _l10n.directResultsCount(_totalCount) : _l10n.directItemsCount(_totalCount),
                     style: tt.labelMedium?.copyWith(color: colors.onSurfaceVariant),
                   ),
                 ),
               PopupMenuButton<String>(
                 key: const Key('direct_sort_selector'),
-                tooltip: 'Sort by',
+                tooltip: _l10n.directSortBy,
                 onSelected: (v) => unawaited(_changeSort(v)),
-                itemBuilder: (_) => const [
-                  PopupMenuItem(value: 'added_desc', child: Text('Recently Added')),
-                  PopupMenuItem(value: 'title_asc', child: Text('Title A–Z')),
-                  PopupMenuItem(value: 'title_desc', child: Text('Title Z–A')),
-                  PopupMenuItem(value: 'year_desc', child: Text('Year')),
-                  PopupMenuItem(value: 'rating_desc', child: Text('Rating')),
+                itemBuilder: (_) => [
+                  PopupMenuItem(value: 'added_desc', child: Text(_l10n.homeRecentlyAdded)),
+                  PopupMenuItem(value: 'title_asc', child: Text(_l10n.directSortTitleAsc)),
+                  PopupMenuItem(value: 'title_desc', child: Text(_l10n.directSortTitleDesc)),
+                  PopupMenuItem(value: 'year_desc', child: Text(_l10n.librarySortYearMenu)),
+                  PopupMenuItem(value: 'rating_desc', child: Text(_l10n.librarySortRating)),
                 ],
                 child: FiraGlassSurface(
                   tier: FiraGlassTier.pill,
@@ -561,7 +564,7 @@ class _DirectServerBrowserPageState
                     children: [
                       const Icon(Icons.sort_rounded, size: 16),
                       const SizedBox(width: 6),
-                      Text(_sortLabel(_sortBy), style: tt.labelMedium?.copyWith(fontWeight: FontWeight.w600)),
+                      Text(_sortLabel(_sortBy, _l10n), style: tt.labelMedium?.copyWith(fontWeight: FontWeight.w600)),
                     ],
                   ),
                 ),
@@ -610,7 +613,7 @@ class _DirectServerBrowserPageState
                         ),
                         const SizedBox(height: FiraSpacing.sm),
                         Text(
-                          _isSearching ? 'No matching items on ${widget.source.name}' : 'No items in this view',
+                          _isSearching ? _l10n.directNoMatchingItems(widget.source.name) : _l10n.directNoItemsInView,
                           style: Theme.of(context).textTheme.titleSmall,
                         ),
                       ],
@@ -645,7 +648,7 @@ class _DirectServerBrowserPageState
                               icon: _loadingMore
                                   ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
                                   : const Icon(Icons.expand_more_rounded),
-                              label: Text(_loadingMore ? 'Loading...' : 'Load More'),
+                              label: Text(_loadingMore ? _l10n.directLoading : _l10n.libraryLoadMore),
                             ),
                           ),
                         ),
@@ -670,13 +673,13 @@ class _DirectServerBrowserPageState
           children: [
             Flexible(child: Text(widget.source.name, maxLines: 1, overflow: TextOverflow.ellipsis)),
             const SizedBox(width: FiraSpacing.sm),
-            const TechBadge(label: 'Direct Mode', tone: TechBadgeTone.cyan, icon: Icons.bolt_rounded),
+            TechBadge(label: _l10n.sourcesScanModeDirect, tone: TechBadgeTone.cyan, icon: Icons.bolt_rounded),
           ],
         ),
         actions: [
           IconButton(
             key: const Key('direct_browser_refresh_btn'),
-            tooltip: 'Refresh',
+            tooltip: _l10n.castRefresh,
             onPressed: () => unawaited(_refreshCurrent()),
             icon: const Icon(Icons.refresh_rounded),
           ),

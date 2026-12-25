@@ -11,6 +11,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../bridge/fira_core_service.dart';
 import '../../bridge/fira_library_bridge_ext.dart';
+import '../../l10n/generated/app_localizations.dart';
 import '../../layout/adaptive_layout.dart';
 import '../../theme/theme.dart';
 import '../../widgets/tech_badge.dart';
@@ -114,7 +115,8 @@ class _DirectItemDetailPageState extends ConsumerState<DirectItemDetailPage> {
       _watchedOverride ?? _detail?.isWatched ?? widget.initialItem?.isWatched ?? false;
   bool get _isFavorite =>
       _favoriteOverride ?? _detail?.isFavorite ?? widget.initialItem?.isFavorite ?? false;
-  String get _title => _detail?.title ?? widget.initialItem?.title ?? 'Direct Item';
+  AppLocalizations get _l10n => AppLocalizations.of(context);
+  String get _title => _detail?.title ?? widget.initialItem?.title ?? _l10n.directItemFallbackTitle;
   String? get _originalTitle => _detail?.originalTitle ?? widget.initialItem?.originalTitle;
   String get _kind => _detail?.kind ?? widget.initialItem?.kind ?? 'movie';
   int? get _year => _detail?.year ?? widget.initialItem?.year;
@@ -168,14 +170,14 @@ class _DirectItemDetailPageState extends ConsumerState<DirectItemDetailPage> {
           .directSetWatched(widget.source.id, widget.remoteId, watched: next);
       if (!mounted) return;
       setState(() => _togglingWatched = false);
-      _showSnack(next ? 'Marked as watched' : 'Marked as unwatched');
+      _showSnack(next ? _l10n.mediaSnackMarkedWatched : _l10n.mediaSnackMarkedUnwatched);
     } catch (e) {
       if (!mounted) return;
       setState(() {
         _togglingWatched = false;
         _watchedOverride = previous;
       });
-      _showSnack('Failed to update watched state: $e');
+      _showSnack(_l10n.directUpdateWatchedFailed('$e'));
     }
   }
 
@@ -193,14 +195,14 @@ class _DirectItemDetailPageState extends ConsumerState<DirectItemDetailPage> {
           .directSetFavorite(widget.source.id, widget.remoteId, favorite: next);
       if (!mounted) return;
       setState(() => _togglingFavorite = false);
-      _showSnack(next ? 'Added to favorites' : 'Removed from favorites');
+      _showSnack(next ? _l10n.mediaSnackAddedFavorites : _l10n.mediaSnackRemovedFavorites);
     } catch (e) {
       if (!mounted) return;
       setState(() {
         _togglingFavorite = false;
         _favoriteOverride = previous;
       });
-      _showSnack('Failed to update favorite state: $e');
+      _showSnack(_l10n.directUpdateFavoriteFailed('$e'));
     }
   }
 
@@ -230,7 +232,7 @@ class _DirectItemDetailPageState extends ConsumerState<DirectItemDetailPage> {
     } catch (e) {
       if (!mounted) return;
       setState(() => _resolvingPlayback = false);
-      _showSnack('Unable to start playback: $e');
+      _showSnack(_l10n.directStartPlaybackFailed('$e'));
     }
   }
 
@@ -343,7 +345,7 @@ class _DirectItemDetailPageState extends ConsumerState<DirectItemDetailPage> {
         if (runtimeLabel.isNotEmpty)
           Text(runtimeLabel, style: tt.bodyMedium?.copyWith(color: colors.onSurfaceVariant)),
         if (_isWatched)
-          const TechBadge(label: 'WATCHED', tone: TechBadgeTone.gold, icon: Icons.check_circle_rounded),
+          TechBadge(label: _l10n.directWatchedBadge, tone: TechBadgeTone.gold, icon: Icons.check_circle_rounded),
       ],
     );
   }
@@ -357,9 +359,9 @@ class _DirectItemDetailPageState extends ConsumerState<DirectItemDetailPage> {
       if (detail != null && detail.container.isNotEmpty) TechBadge(label: detail.container.toUpperCase()),
       if (detail != null && detail.fileSize > 0) TechBadge(label: _formatBytes(detail.fileSize)),
       if (detail != null && detail.chapters.isNotEmpty)
-        TechBadge(label: '${detail.chapters.length} Chapters', icon: Icons.bookmark_outline_rounded),
+        TechBadge(label: _l10n.directChaptersCount(detail.chapters.length), icon: Icons.bookmark_outline_rounded),
       if (detail != null && detail.segments.isNotEmpty)
-        const TechBadge(label: 'Intro Skip', tone: TechBadgeTone.flame, icon: Icons.fast_forward_rounded),
+        TechBadge(label: _l10n.directIntroSkipBadge, tone: TechBadgeTone.flame, icon: Icons.fast_forward_rounded),
     ];
     if (badges.isEmpty) return const SizedBox.shrink();
     return Wrap(spacing: FiraSpacing.xs + 2, runSpacing: FiraSpacing.xs + 2, children: badges);
@@ -375,9 +377,9 @@ class _DirectItemDetailPageState extends ConsumerState<DirectItemDetailPage> {
     final hasResume = playPosMs > 10000 && !playWatched;
     final playLabel = isSeries && primaryEp != null
         ? (hasResume
-              ? 'Resume ${_episodeCode(primaryEp)} · ${_formatTimestamp(playPosMs)}'
-              : 'Play ${_episodeCode(primaryEp)}')
-        : (hasResume ? 'Resume · ${_formatTimestamp(playPosMs)}' : 'Play');
+              ? _l10n.directResumeEpisodeAt(_episodeCode(primaryEp), _formatTimestamp(playPosMs))
+              : _l10n.directPlayEpisode(_episodeCode(primaryEp)))
+        : (hasResume ? _l10n.directResumeAt(_formatTimestamp(playPosMs)) : _l10n.actionPlay);
 
     return Wrap(
       spacing: FiraSpacing.sm,
@@ -412,13 +414,13 @@ class _DirectItemDetailPageState extends ConsumerState<DirectItemDetailPage> {
                     _launchPlayback(targetRemoteId: playRemoteId, startFromBeginning: true),
                   ),
             icon: const Icon(Icons.replay_rounded, size: 18),
-            label: const Text('Start Over'),
+            label: Text(_l10n.mediaActionStartOver),
           ),
         FiraGlassSurface(
           tier: FiraGlassTier.pill,
           child: IconButton(
             key: const Key('direct_detail_watched_btn'),
-            tooltip: _isWatched ? 'Mark Unwatched' : 'Mark Watched',
+            tooltip: _isWatched ? _l10n.mediaActionMarkUnwatched : _l10n.mediaActionMarkWatched,
             onPressed: _togglingWatched ? null : _toggleWatched,
             icon: Icon(
               _isWatched ? Icons.check_circle_rounded : Icons.check_circle_outline_rounded,
@@ -430,7 +432,7 @@ class _DirectItemDetailPageState extends ConsumerState<DirectItemDetailPage> {
           tier: FiraGlassTier.pill,
           child: IconButton(
             key: const Key('direct_detail_favorite_btn'),
-            tooltip: _isFavorite ? 'Remove Favorite' : 'Add to Favorites',
+            tooltip: _isFavorite ? _l10n.directRemoveFavorite : _l10n.mediaActionAddToFavorites,
             onPressed: _togglingFavorite ? null : _toggleFavorite,
             icon: Icon(
               _isFavorite ? Icons.favorite_rounded : Icons.favorite_border_rounded,
@@ -499,7 +501,7 @@ class _DirectItemDetailPageState extends ConsumerState<DirectItemDetailPage> {
           const SizedBox(width: FiraSpacing.sm),
           Expanded(
             child: Text(
-              _error ?? 'Failed to load item details',
+              _error ?? _l10n.directLoadItemFailed,
               maxLines: 2,
               overflow: TextOverflow.ellipsis,
               style: Theme.of(context).textTheme.bodySmall?.copyWith(color: danger),
@@ -509,7 +511,7 @@ class _DirectItemDetailPageState extends ConsumerState<DirectItemDetailPage> {
           FilledButton.tonal(
             key: const Key('direct_detail_retry_btn'),
             onPressed: () => unawaited(_loadDetail()),
-            child: const Text('Retry'),
+            child: Text(_l10n.updaterRetry),
           ),
         ],
       ),
@@ -534,7 +536,7 @@ class _DirectItemDetailPageState extends ConsumerState<DirectItemDetailPage> {
           const SizedBox(height: FiraSpacing.lg),
         ],
         if (_overview != null && _overview!.trim().isNotEmpty) ...[
-          Text('Overview', style: textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700)),
+          Text(_l10n.mediaDetailOverview, style: textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700)),
           const SizedBox(height: FiraSpacing.xs + 2),
           Text(
             _overview!.trim(),
@@ -546,7 +548,7 @@ class _DirectItemDetailPageState extends ConsumerState<DirectItemDetailPage> {
             TextButton(
               onPressed: () => setState(() => _overviewExpanded = !_overviewExpanded),
               style: TextButton.styleFrom(padding: const EdgeInsets.symmetric(vertical: 4)),
-              child: Text(_overviewExpanded ? 'Show less' : 'Read more'),
+              child: Text(_overviewExpanded ? _l10n.mediaDetailShowLess : _l10n.directReadMore),
             ),
           const SizedBox(height: FiraSpacing.lg),
         ],
@@ -561,7 +563,7 @@ class _DirectItemDetailPageState extends ConsumerState<DirectItemDetailPage> {
         if (detail != null && detail.seasons.isNotEmpty) ...[
           Row(
             children: [
-              Text('Episodes', style: textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700)),
+              Text(_l10n.mediaDetailEpisodesHeading, style: textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700)),
               const Spacer(),
               DropdownButton<int>(
                 key: const Key('direct_detail_season_dropdown'),
@@ -572,7 +574,7 @@ class _DirectItemDetailPageState extends ConsumerState<DirectItemDetailPage> {
                   for (final s in detail.seasons)
                     DropdownMenuItem<int>(
                       value: s.seasonNo,
-                      child: Text(s.title.isNotEmpty ? s.title : 'Season ${s.seasonNo}'),
+                      child: Text(s.title.isNotEmpty ? s.title : _l10n.mediaDetailSeasonNumber(s.seasonNo)),
                     ),
                 ],
                 onChanged: (v) {
@@ -594,7 +596,7 @@ class _DirectItemDetailPageState extends ConsumerState<DirectItemDetailPage> {
           const SizedBox(height: FiraSpacing.lg),
         ],
         if (detail != null && detail.castAndCrew.isNotEmpty) ...[
-          Text('Cast & Crew', style: textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700)),
+          Text(_l10n.personTitle, style: textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700)),
           const SizedBox(height: FiraSpacing.sm),
           SizedBox(
             key: const Key('direct_detail_cast_rail'),
@@ -609,7 +611,7 @@ class _DirectItemDetailPageState extends ConsumerState<DirectItemDetailPage> {
           const SizedBox(height: FiraSpacing.lg),
         ],
         if (detail != null && detail.streams.isNotEmpty) ...[
-          Text('Media Tracks', style: textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700)),
+          Text(_l10n.directMediaTracks, style: textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700)),
           const SizedBox(height: FiraSpacing.sm),
           FiraGlassSurface(
             tier: FiraGlassTier.panel,
@@ -783,7 +785,7 @@ class _DirectItemDetailPageState extends ConsumerState<DirectItemDetailPage> {
         title: Text(widget.source.name, maxLines: 1, overflow: TextOverflow.ellipsis),
         actions: [
           IconButton(
-            tooltip: 'Refresh',
+            tooltip: _l10n.castRefresh,
             onPressed: () => unawaited(_loadDetail()),
             icon: const Icon(Icons.refresh_rounded),
           ),
@@ -928,7 +930,7 @@ class _DirectEpisodeCard extends StatelessWidget {
               ),
               IconButton(
                 key: Key('direct_episode_play_${episode.remoteId}'),
-                tooltip: 'Play episode',
+                tooltip: AppLocalizations.of(context).directPlayEpisodeTooltip,
                 onPressed: onPlay,
                 icon: const Icon(Icons.play_circle_filled_rounded, size: 30),
               ),

@@ -1752,5 +1752,140 @@
         "type": "String"
       }
     }
-  }
+  },
+  "engineBackgroundAudioTitle": "Background Audio Playback",
+  "engineBackgroundAudioSubtitle": "Keep audio playing when leaving the app, with lock-screen, Bluetooth & OS media controls",
+  "engineAfrTitle": "24p Auto Frame-Rate Matching (AFR)",
+  "engineAfrSubtitle": "Match display refresh rate to video fps (e.g. 23.976fps → 47.95/24Hz) to eliminate 3:2 judder",
+  "engineAfrAllowNonSeamlessTitle": "Allow non-seamless mode switch",
+  "engineAfrAllowNonSeamlessSubtitle": "May cause a brief HDMI or screen blink when switching modes",
+  "playerTabletopMode": "Tabletop Mode",
+  "playerExitTabletopMode": "Exit Tabletop Mode",
+  "playerVideoFitCropShort": "Crop",
+  "playerTabletopPictureEq": "Picture EQ",
+  "playerTabletopResetEq": "Reset EQ",
+  "playerTabletopNoAudioTracks": "No audio tracks available",
+  "playerTabletopNoChapters": "No chapters in this video",
+  "playerTabletopSingleVideo": "Single video playback",
+  "serverDirectModeTitle": "Direct Mode (Zero-Index)",
+  "serverDirectModeBadge": "ZERO-INDEX",
+  "serverDirectModeSubtitle": "Instant live browsing & search for large Jellyfin/Emby/Plex libraries without local scanning",
+  "serverAddBrowse": "Add & Browse",
+  "sourcesScanModeDirect": "Direct Mode",
+  "sourcesBrowseDirectBtn": "Browse Direct",
+  "sourcesSavedSourcesHeading": "Saved Sources",
+  "sourcesQuickMenuBadge": "QUICK MENU",
+  "sourcesDirectModeHint": "Live Zero-Index · No local scan required",
+  "directSearchHint": "Search {name} directly...",
+  "@directSearchHint": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "directClearSearch": "Clear search",
+  "directConnectedTitle": "Connected in Direct Mode",
+  "directConnectedSubtitle": "Select a library above or search to browse your server live.",
+  "directResultsCount": "{count} results",
+  "@directResultsCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "directItemsCount": "{count} items",
+  "@directItemsCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "directSortBy": "Sort by",
+  "directSortTitleAsc": "Title A–Z",
+  "directSortTitleDesc": "Title Z–A",
+  "directNoMatchingItems": "No matching items on {name}",
+  "@directNoMatchingItems": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "directNoItemsInView": "No items in this view",
+  "directLoading": "Loading...",
+  "directServerRequestFailed": "Server request failed",
+  "directItemFallbackTitle": "Direct Item",
+  "directUpdateWatchedFailed": "Failed to update watched state: {error}",
+  "@directUpdateWatchedFailed": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "directUpdateFavoriteFailed": "Failed to update favorite state: {error}",
+  "@directUpdateFavoriteFailed": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "directStartPlaybackFailed": "Unable to start playback: {error}",
+  "@directStartPlaybackFailed": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "directWatchedBadge": "WATCHED",
+  "directChaptersCount": "{count} Chapters",
+  "@directChaptersCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "directIntroSkipBadge": "Intro Skip",
+  "directResumeAt": "Resume · {time}",
+  "@directResumeAt": {
+    "placeholders": {
+      "time": {
+        "type": "String"
+      }
+    }
+  },
+  "directPlayEpisode": "Play {code}",
+  "@directPlayEpisode": {
+    "placeholders": {
+      "code": {
+        "type": "String"
+      }
+    }
+  },
+  "directResumeEpisodeAt": "Resume {code} · {time}",
+  "@directResumeEpisodeAt": {
+    "placeholders": {
+      "code": {
+        "type": "String"
+      },
+      "time": {
+        "type": "String"
+      }
+    }
+  },
+  "directRemoveFavorite": "Remove Favorite",
+  "directReadMore": "Read more",
+  "directMediaTracks": "Media Tracks",
+  "directPlayEpisodeTooltip": "Play episode",
+  "directLoadItemFailed": "Failed to load item details",
+  "navCompactRail": "Compact Rail",
+  "navExpandRail": "Expand Rail",
+  "navOpenUrlShortcut": "Open URL (Ctrl+U)",
+  "navToolsTooltip": "Tools"
 }

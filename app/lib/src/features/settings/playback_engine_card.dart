@@ -309,10 +309,8 @@ class _PlaybackEngineSettingsCardState
             SwitchListTile(
               key: const Key('settings_background_audio_switch'),
               contentPadding: EdgeInsets.zero,
-              title: const Text('Background Audio Playback'),
-              subtitle: const Text(
-                'Keep audio playing when leaving the app, with lock-screen, Bluetooth & OS media controls',
-              ),
+              title: Text(l10n.engineBackgroundAudioTitle),
+              subtitle: Text(l10n.engineBackgroundAudioSubtitle),
               value: settings.backgroundAudioPlayback,
               onChanged: (v) => notifier.update(
                 settings.copyWith(backgroundAudioPlayback: v),
@@ -322,10 +320,8 @@ class _PlaybackEngineSettingsCardState
               SwitchListTile(
                 key: const Key('settings_afr_switch'),
                 contentPadding: EdgeInsets.zero,
-                title: const Text('24p Auto Frame-Rate Matching (AFR)'),
-                subtitle: const Text(
-                  'Match display refresh rate to video fps (e.g. 23.976fps → 47.95/24Hz) to eliminate 3:2 judder',
-                ),
+                title: Text(l10n.engineAfrTitle),
+                subtitle: Text(l10n.engineAfrSubtitle),
                 value: settings.autoFrameRateMatching,
                 onChanged: (v) => notifier.update(
                   settings.copyWith(autoFrameRateMatching: v),
@@ -337,10 +333,8 @@ class _PlaybackEngineSettingsCardState
                   child: SwitchListTile(
                     key: const Key('settings_afr_non_seamless_switch'),
                     contentPadding: EdgeInsets.zero,
-                    title: const Text('Allow non-seamless mode switch'),
-                    subtitle: const Text(
-                      'May cause a brief HDMI or screen blink when switching modes',
-                    ),
+                    title: Text(l10n.engineAfrAllowNonSeamlessTitle),
+                    subtitle: Text(l10n.engineAfrAllowNonSeamlessSubtitle),
                     value: settings.afrAllowNonSeamless,
                     onChanged: (v) => notifier.update(
                       settings.copyWith(afrAllowNonSeamless: v),

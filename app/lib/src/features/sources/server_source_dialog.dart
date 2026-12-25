@@ -611,19 +611,19 @@ class _ServerSourceDialogState extends ConsumerState<_ServerSourceDialog> {
                       runSpacing: FiraSpacing.xs,
                       crossAxisAlignment: WrapCrossAlignment.center,
                       children: [
-                        const Text(
-                          'Direct Mode (Zero-Index)',
-                          style: TextStyle(fontWeight: FontWeight.w700),
+                        Text(
+                          l10n.serverDirectModeTitle,
+                          style: const TextStyle(fontWeight: FontWeight.w700),
                         ),
-                        const TechBadge(
-                          label: 'ZERO-INDEX',
+                        TechBadge(
+                          label: l10n.serverDirectModeBadge,
                           tone: TechBadgeTone.cyan,
                           icon: Icons.bolt_rounded,
                         ),
                       ],
                     ),
                     subtitle: Text(
-                      'Instant live browsing & search for large Jellyfin/Emby/Plex libraries without local scanning',
+                      l10n.serverDirectModeSubtitle,
                       style: Theme.of(context).textTheme.bodySmall?.copyWith(
                         color: colors.onSurfaceVariant,
                       ),
@@ -684,7 +684,7 @@ class _ServerSourceDialogState extends ConsumerState<_ServerSourceDialog> {
           child: Text(
             _isEdit
                 ? l10n.serverSave
-                : (_directMode ? 'Add & Browse' : l10n.serverAddScan),
+                : (_directMode ? l10n.serverAddBrowse : l10n.serverAddScan),
           ),
         ),
       ],
