@@ -73,6 +73,8 @@ class _NsfwSurfSaveTabState extends ConsumerState<NsfwSurfSaveTab>
   final Set<String> _probedKeys = <String>{};
 
   WebviewController? _winWebView;
+  Future<void>? _winWebViewInitFuture;
+  int _winWebViewEpoch = 0;
   bool _winWebViewReady = false;
   bool _winWebViewInitFailed = false;
   bool _observerAttached = false;
@@ -99,8 +101,9 @@ class _NsfwSurfSaveTabState extends ConsumerState<NsfwSurfSaveTab>
       WidgetsBinding.instance.addObserver(this);
       _observerAttached = true;
     }
-    if (!TickerMode.valuesOf(context).enabled && _winWebView != null) {
-      _releaseWindowsWebView();
+    if (!TickerMode.valuesOf(context).enabled &&
+        (_winWebView != null || _winWebViewInitFuture != null)) {
+      _releaseWindowsWebView(notify: false);
     }
   }
 
@@ -118,12 +121,13 @@ class _NsfwSurfSaveTabState extends ConsumerState<NsfwSurfSaveTab>
 
   @override
   void didHaveMemoryPressure() {
-    if (_winWebView != null) {
-      _releaseWindowsWebView();
+    if (_winWebView != null || _winWebViewInitFuture != null) {
+      _releaseWindowsWebView(notify: true);
     }
   }
 
-  void _releaseWindowsWebView() {
+  void _releaseWindowsWebView({bool notify = true}) {
+    _winWebViewEpoch += 1;
     for (final s in _wvSubs) {
       unawaited(s.cancel());
     }
@@ -133,7 +137,7 @@ class _NsfwSurfSaveTabState extends ConsumerState<NsfwSurfSaveTab>
     if (wv != null) {
       unawaited(wv.dispose().catchError((_) {}));
     }
-    if (_winWebViewReady && mounted) {
+    if (notify && _winWebViewReady && mounted) {
       setState(() => _winWebViewReady = false);
     } else {
       _winWebViewReady = false;
@@ -148,16 +152,23 @@ class _NsfwSurfSaveTabState extends ConsumerState<NsfwSurfSaveTab>
     }
     _session.dispose();
     _urlCtrl.dispose();
-    _releaseWindowsWebView();
+    _releaseWindowsWebView(notify: false);
     super.dispose();
   }
 
-  Future<void> _ensureWindowsWebView(SurfSaveState prefs) async {
+  Future<void> _ensureWindowsWebView(SurfSaveState prefs) {
     if (!_supportsEmbeddedWindowsWebView ||
         _winWebViewReady ||
         _winWebViewInitFailed) {
-      return;
+      return Future<void>.value();
     }
+    return _winWebViewInitFuture ??= _initWindowsWebView(prefs).whenComplete(
+      () => _winWebViewInitFuture = null,
+    );
+  }
+
+  Future<void> _initWindowsWebView(SurfSaveState prefs) async {
+    final epoch = _winWebViewEpoch;
     try {
       await WebviewController.initializeEnvironment(
         additionalArguments: _kWebViewMemoryArgs,
@@ -166,6 +177,10 @@ class _NsfwSurfSaveTabState extends ConsumerState<NsfwSurfSaveTab>
     final ctrl = WebviewController();
     try {
       await ctrl.initialize();
+      if (!mounted || epoch != _winWebViewEpoch) {
+        await ctrl.dispose();
+        return;
+      }
       await ctrl.setPopupWindowPolicy(WebviewPopupWindowPolicy.deny);
       await ctrl.setUserAgent(
         prefs.desktopUserAgent
@@ -254,7 +269,7 @@ class _NsfwSurfSaveTabState extends ConsumerState<NsfwSurfSaveTab>
           } catch (_) {}
         }),
       ]);
-      if (mounted) {
+      if (mounted && epoch == _winWebViewEpoch) {
         setState(() {
           _winWebView = ctrl;
           _winWebViewReady = true;

@@ -748,7 +748,7 @@ class SurfSaveMediaSniffer {
             usedNativeWebView = true;
             final sameOrigin =
                 surfSaveOriginKey(Uri.tryParse(streamUrl)) ==
-                surfSaveOriginKey(Uri.tryParse(effectivePageUrl));
+                surfSaveOriginKey(Uri.tryParse(normalized));
             mergeCandidate(
               SurfSaveDetectedMedia(
                 url: streamUrl,
@@ -775,7 +775,7 @@ class SurfSaveMediaSniffer {
         final variants = await _tryExpandHlsMaster(
           client: client,
           master: firstHls,
-          headers: headers,
+          headers: firstHls.buildPlaybackHeaders(),
           allowLan: allowLan,
         );
         for (final v in variants) {

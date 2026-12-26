@@ -336,14 +336,40 @@ void main() {
       expect(js, contains('pageUrl: location.href'));
     });
 
-    test('NsfwSurfSaveTab lazily initializes WebView only on explicit navigation and releases when hidden', () {
+    test('NsfwSurfSaveTab lazily initializes WebView only on explicit navigation, guards concurrent init, and safely releases without setState on dispose', () {
       final src = File('lib/src/features/nsfw/nsfw_surfsave_tab.dart').readAsStringSync();
       expect(src, isNot(contains('void initState')));
       expect(src, contains('await _ensureWindowsWebView(prefs);'));
+      expect(src, contains('_winWebViewInitFuture ??='));
       expect(src, contains('WebviewController.initializeEnvironment'));
       expect(src, contains('--js-flags=--max-old-space-size=256'));
-      expect(src, contains('if (!TickerMode.valuesOf(context).enabled && _winWebView != null)'));
-      expect(src, contains('_releaseWindowsWebView()'));
+      expect(src, contains('!TickerMode.valuesOf(context).enabled'));
+      expect(src, contains('_releaseWindowsWebView(notify: false)'));
+    });
+
+    test('SurfSaveCandidateSession._mergeMedia enriches candidate cookie when later webMessage supplies same-origin cookie', () {
+      final session = SurfSaveCandidateSession();
+      final gen = session.beginNavigation('https://site.example/watch/1');
+      session.upsertCandidate(
+        _media(
+          'https://site.example/hls/index.m3u8',
+          kind: SurfSaveMediaKind.hls,
+          cookie: null,
+        ),
+        generation: gen,
+        reportedPageUrl: 'https://site.example/watch/1',
+      );
+      final merged = session.upsertCandidate(
+        _media(
+          'https://site.example/hls/index.m3u8',
+          kind: SurfSaveMediaKind.hls,
+          cookie: 'sid=fresh',
+        ),
+        generation: gen,
+        reportedPageUrl: 'https://site.example/watch/1',
+      );
+      expect(merged?.cookie, 'sid=fresh');
+      session.dispose();
     });
 
     test('SurfSaveCandidateSession caps candidates per navigation to 100 keeping largest non-ads', () {
@@ -548,6 +574,45 @@ void main() {
       expect(crossAdapter.requests.length, 2);
       expect(crossAdapter.requests[0].headers['cookie'], 'sid=secret');
       expect(crossAdapter.requests[1].headers.containsKey('cookie'), isFalse);
+    });
+
+    test('sniffPage cross-origin 302 redirect does NOT leak Site A Cookie into Site B HLS master expansion', () async {
+      final adapter = _MockAdapter((opts) {
+        final url = opts.uri.toString();
+        if (url == 'https://site-a.example/go/1') {
+          return _StubResp.redirect('https://site-b.example/watch/1');
+        }
+        if (url == 'https://site-b.example/watch/1') {
+          return _StubResp.text(
+            '<html><head><title>Site B</title></head>'
+            '<body><video src="https://site-b.example/hls/master.m3u8"></video></body></html>',
+          );
+        }
+        if (url == 'https://site-b.example/hls/master.m3u8') {
+          return _StubResp.text(
+            '#EXTM3U\n'
+            '#EXT-X-STREAM-INF:BANDWIDTH=4000000,RESOLUTION=1920x1080\n'
+            '1080p.m3u8\n',
+          );
+        }
+        return _StubResp.text('404', statusCode: 404);
+      });
+
+      final res = await SurfSaveMediaSniffer.sniffPage(
+        pageUrl: 'https://site-a.example/go/1',
+        cookie: 'sid=secretA',
+        dio: _mockDio(adapter),
+      );
+
+      expect(res.error, isNull);
+      expect(res.candidates.length, 2); // master + 1080p variant
+      for (final c in res.candidates) {
+        expect(c.cookie, isNull);
+      }
+      expect(adapter.requests.length, 3);
+      expect(adapter.requests[0].headers['cookie'], 'sid=secretA');
+      expect(adapter.requests[1].headers.containsKey('cookie'), isFalse);
+      expect(adapter.requests[2].headers.containsKey('cookie'), isFalse);
     });
 
     test('probeBatch enforces bounded concurrency and respects cancellation', () async {

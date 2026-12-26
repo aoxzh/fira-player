@@ -437,6 +437,7 @@ class SurfSaveCandidateSession {
       width: existing.width ?? incoming.width,
       height: existing.height ?? incoming.height,
       bandwidthBps: existing.bandwidthBps ?? incoming.bandwidthBps,
+      cookie: existing.cookie ?? incoming.cookie,
       posterUrl: existing.posterUrl ?? incoming.posterUrl,
       contentLengthBytes:
           existing.contentLengthBytes ?? incoming.contentLengthBytes,
