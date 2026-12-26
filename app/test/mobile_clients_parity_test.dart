@@ -341,15 +341,24 @@ void main() {
       }
     });
 
-    test('macOS MainFlutterWindow & AppDelegate wire transparent titlebar, artwork & open URLs', () {
+    test('macOS MainFlutterWindow & AppDelegate wire transparent titlebar, artwork SSRF guard, cold-start buffering & open URLs', () {
       final win = File('macos/Runner/MainFlutterWindow.swift').readAsStringSync();
       final appDelegate = File('macos/Runner/AppDelegate.swift').readAsStringSync();
+      final sidebar = File('lib/src/shell/glass_sidebar.dart').readAsStringSync();
+      final mobileWv = File('lib/src/features/nsfw/nsfw_surfsave_mobile_webview.dart').readAsStringSync();
       expect(win, contains('.fullSizeContentView'));
       expect(win, contains('titlebarAppearsTransparent = true'));
       expect(win, contains('MPMediaItemPropertyArtwork'));
       expect(win, contains('dev.fira.player/deep_link'));
       expect(win, contains('dev.fira.player/file_drop'));
+      expect(win, contains('launchChannelsReady'));
+      expect(win, contains('isAllowedArtworkUrl'));
+      expect(win, contains('willPerformHTTPRedirection'));
+      expect(win, contains('expectedContentLength'));
+      expect(win, contains('invalidateArtworkSession'));
       expect(appDelegate, contains('application(_ application: NSApplication, open urls: [URL])'));
+      expect(sidebar, contains('_macOsTitlebarTopClearance'));
+      expect(mobileWv, contains('_initFuture ??='));
     });
 
     test('Linux runner sets Fira Player title, MPRIS artUrl, and Wayland-safe PiP drag', () {

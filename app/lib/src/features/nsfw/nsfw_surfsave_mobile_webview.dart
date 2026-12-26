@@ -135,19 +135,27 @@ class SurfSaveMobileWebViewBridge {
   final bool Function() isAdBlockEnabled;
 
   WebViewController? _controller;
+  Future<void>? _initFuture;
   int _epoch = 0;
   bool _ready = false;
   bool _initFailed = false;
 
   bool get isReady => _ready && _controller != null;
-  bool get hasInstance => _controller != null;
+  bool get hasInstance => _controller != null || _initFuture != null;
   bool get initFailed => _initFailed;
 
-  Future<void> ensureInitialized(SurfSaveState prefs) async {
-    if (!isSupported || _ready || _initFailed) return;
+  Future<void> ensureInitialized(SurfSaveState prefs) {
+    if (!isSupported || _ready || _initFailed) return Future<void>.value();
+    return _initFuture ??= _initController(prefs).whenComplete(() {
+      _initFuture = null;
+    });
+  }
+
+  Future<void> _initController(SurfSaveState prefs) async {
     final epoch = _epoch;
+    WebViewController? ctrl;
     try {
-      final ctrl = WebViewController();
+      ctrl = WebViewController();
       await ctrl.setJavaScriptMode(JavaScriptMode.unrestricted);
       await ctrl.setBackgroundColor(const Color(0xFF000000));
       await ctrl.setUserAgent(
@@ -197,15 +205,21 @@ class SurfSaveMobileWebViewBridge {
           },
           onPageFinished: (String url) {
             if (epoch != _epoch) return;
-            unawaited(_onPageFinished(ctrl, epoch));
+            unawaited(_onPageFinished(ctrl!, epoch));
           },
         ),
       );
-      if (epoch != _epoch) return;
+      if (epoch != _epoch) {
+        unawaited(ctrl.loadRequest(Uri.parse('about:blank')).catchError((_) {}));
+        return;
+      }
       _controller = ctrl;
       _ready = true;
     } catch (_) {
-      _initFailed = true;
+      if (ctrl != null) {
+        unawaited(ctrl.loadRequest(Uri.parse('about:blank')).catchError((_) {}));
+      }
+      if (epoch == _epoch) _initFailed = true;
     }
   }
 
@@ -275,6 +289,7 @@ class SurfSaveMobileWebViewBridge {
 
   void release() {
     _epoch += 1;
+    _initFuture = null;
     final ctrl = _controller;
     _controller = null;
     _ready = false;

@@ -4,6 +4,7 @@
 // - FiraMediumGlassRail（600–839dp）：72dp 纤细悬浮玻璃导航轨，竖向可滚动永不溢出短折叠屏，
 //   底部工具区对齐一致，内置 Liquid-Glass 风格工具弹窗菜单。
 
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:material_ui/material_ui.dart';
 
 import '../l10n/generated/app_localizations.dart';
@@ -69,6 +70,9 @@ class FiraNavDestination {
 }
 
 /// Expanded+（>= 840dp）内嵌悬浮 Liquid Glass 侧边栏。
+double _macOsTitlebarTopClearance(BuildContext context) =>
+    !kIsWeb && Theme.of(context).platform == TargetPlatform.macOS ? 28.0 : 0.0;
+
 class FiraGlassSidebar extends StatelessWidget {
   const FiraGlassSidebar({
     super.key,
@@ -116,9 +120,9 @@ class FiraGlassSidebar extends StatelessWidget {
     return SafeArea(
       right: false,
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(
+        padding: EdgeInsets.fromLTRB(
           FiraSizes.sidebarInsetMargin,
-          FiraSizes.sidebarInsetMargin,
+          FiraSizes.sidebarInsetMargin + _macOsTitlebarTopClearance(context),
           FiraSpacing.xs,
           FiraSizes.sidebarInsetMargin,
         ),
@@ -417,9 +421,9 @@ class FiraMediumGlassRail extends StatelessWidget {
     return SafeArea(
       right: false,
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(
+        padding: EdgeInsets.fromLTRB(
           FiraSpacing.sm,
-          FiraSpacing.sm,
+          FiraSpacing.sm + _macOsTitlebarTopClearance(context),
           FiraSpacing.xs,
           FiraSpacing.sm,
         ),
