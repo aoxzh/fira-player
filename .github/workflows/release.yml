@@ -168,11 +168,11 @@ jobs:
             exit 1
           fi
 
-      - name: Set up JDK 17 (Azul Zulu)
+      - name: Set up JDK 21 (Azul Zulu LTS for AGP 9.x / Kotlin 2.4 lint)
         uses: actions/setup-java@v6
         with:
           distribution: zulu
-          java-version: "17"
+          java-version: "21"
 
       - name: Install Android NDK 28.2.13676358
         run: |
