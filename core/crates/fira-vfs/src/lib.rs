@@ -11,6 +11,7 @@
 
 pub mod dlna;
 pub mod failover;
+pub mod iso;
 pub mod local;
 pub mod nfs;
 pub mod openlist;
@@ -32,6 +33,7 @@ pub use dlna::{
     parse_dlna_resolution, DlnaBrowseItem, DlnaBrowsePage, DlnaBrowserClient, DlnaMediaServer,
     CONTENT_DIRECTORY_BROWSE_ACTION, CONTENT_DIRECTORY_SERVICE_TYPE,
 };
+pub use iso::{IsoFilesystemKind, IsoVfs, ISO_SECTOR_SIZE};
 pub use local::{LocalFolderWatcher, LocalVfs};
 pub use openlist::{
     parse_iso8601_ms, parse_openlist_headers, OpenListAuth, OpenListConfig, OpenListDirectLink,

@@ -26,7 +26,9 @@ pub mod subtitles_danmaku;
 pub mod sync_engine;
 pub mod tmm_nfo;
 
-pub use bluray::{BlurayPlaybackPlan, ResolvedStrmPlayback};
+pub use bluray::{
+    BlurayPlaybackPlan, RemoteIsoDiscKind, RemoteIsoPlaybackPlan, ResolvedStrmPlayback,
+};
 pub use direct_mode::{
     DirectBrowsePage, DirectBrowseQuery, DirectChapter, DirectHomeSections, DirectIntroSegment,
     DirectItemDetail, DirectLibraryView, DirectMediaItem, DirectPerson, DirectPlaybackSession,
@@ -1580,9 +1582,26 @@ impl FiraCore {
                     external_subtitles: Vec::new(),
                 });
             }
-            return Err(FiraError::unsupported(
-                "Remote NAS .iso disc images require mounting the network share (e.g. SMB/NFS mapped drive) or using an extracted BDMV folder for interactive menus",
-            ));
+            let fallback_title = vpath
+                .file_name()
+                .unwrap_or("Blu-ray ISO")
+                .rsplit_once('.')
+                .map(|(stem, _)| stem)
+                .filter(|s| !s.is_empty())
+                .unwrap_or("Blu-ray ISO")
+                .to_string();
+            return self
+                .resolve_remote_iso_playback_target(
+                    source_id,
+                    vpath.as_str(),
+                    MediaItemId(0),
+                    format!("remote:{}:{}", source_id.0, vpath.as_str()),
+                    fallback_title,
+                    0,
+                    0,
+                    Vec::new(),
+                )
+                .await;
         }
         if bluray::is_bdmv_descriptor_path(vpath.as_str()) {
             let playlist_id = bluray::parse_mpls_playlist_id(vpath.as_str());
@@ -2918,9 +2937,37 @@ impl FiraCore {
                         external_subtitles: Vec::new(),
                     });
                 }
-                return Err(FiraError::unsupported(
-                    "Remote NAS .iso disc images require mounting the network share (e.g. SMB/NFS mapped drive) or using an extracted BDMV folder for interactive menus",
-                ));
+                let mut external_subtitles = Vec::new();
+                if let Ok(vfs) = self.vfs_for_source(&source.config) {
+                    for s in streams.iter().filter(|s| s.is_external) {
+                        if let Some(ref sp) = s.external_path {
+                            if let Some(sub_vpath) = VfsPath::parse(sp) {
+                                if let Ok(sub_url) =
+                                    self.proxy.register_subtitle(vfs.clone(), sub_vpath).await
+                                {
+                                    external_subtitles.push(ExternalSubtitleTarget {
+                                        title: s.title.clone().unwrap_or_else(|| sp.clone()),
+                                        language: s.language.clone(),
+                                        format: s.codec.clone(),
+                                        uri: sub_url,
+                                    });
+                                }
+                            }
+                        }
+                    }
+                }
+                return self
+                    .resolve_remote_iso_playback_target(
+                        source_id,
+                        &rel_path,
+                        detail.summary.id,
+                        detail.summary.uid.0,
+                        detail.summary.title,
+                        detail.summary.position_ms,
+                        detail.summary.duration_ms,
+                        external_subtitles,
+                    )
+                    .await;
             }
             if bluray::is_bdmv_descriptor_path(&rel_path) {
                 let playlist_id = bluray::parse_mpls_playlist_id(&rel_path);
