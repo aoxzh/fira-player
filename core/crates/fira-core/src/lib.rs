@@ -124,7 +124,7 @@ use fira_vfs::{Vfs, VfsPath};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, RwLock};
+use std::sync::{Arc, OnceLock, RwLock};
 use std::time::Duration;
 use tokio::sync::broadcast;
 
@@ -293,8 +293,8 @@ pub struct FiraCore {
     pub(crate) cast: Arc<cast::CastHub>,
     pub(crate) offline: Arc<offline::OfflineHub>,
     pub(crate) plugins: Arc<plugins::PluginHub>,
-    pub(crate) kazumi: Arc<kazumi::KazumiHub>,
-    pub(crate) iptv: Arc<iptv::IptvHub>,
+    pub(crate) kazumi: Arc<OnceLock<kazumi::KazumiHub>>,
+    pub(crate) iptv: Arc<OnceLock<iptv::IptvHub>>,
     pub(crate) direct_cache: Arc<direct_mode::DirectModeCache>,
     pub(crate) trickplay_cache: Arc<RwLock<HashMap<MediaItemId, Option<Arc<LoadedTrickplay>>>>>,
     pub(crate) trickplay_sprite_urls: Arc<RwLock<HashMap<(MediaItemId, String), String>>>,
@@ -404,10 +404,6 @@ impl FiraCore {
             .is_some_and(|v| v == "true");
 
         let plugins_hub = Arc::new(plugins::PluginHub::load_from_dir(&data_dir.join("plugins")));
-        let kazumi_hub = Arc::new(kazumi::KazumiHub::load_from_dir(
-            &data_dir.join("kazumi_rules"),
-        ));
-        let iptv_hub = Arc::new(iptv::IptvHub::load_from_dir(&data_dir.join("iptv")));
         Ok(Self {
             data_dir,
             library,
@@ -425,8 +421,8 @@ impl FiraCore {
             cast: Arc::new(cast::CastHub::new()),
             offline: Arc::new(offline::OfflineHub::default()),
             plugins: plugins_hub,
-            kazumi: kazumi_hub,
-            iptv: iptv_hub,
+            kazumi: Arc::new(OnceLock::new()),
+            iptv: Arc::new(OnceLock::new()),
             direct_cache: Arc::new(direct_mode::DirectModeCache::default()),
             trickplay_cache: Arc::new(RwLock::new(HashMap::new())),
             trickplay_sprite_urls: Arc::new(RwLock::new(HashMap::new())),
@@ -438,6 +434,28 @@ impl FiraCore {
     /// 数据目录。
     pub fn data_dir(&self) -> &Path {
         &self.data_dir
+    }
+
+    /// 惰性加载并获取 Kazumi 规则中枢（首次访问时从 `<data_dir>/kazumi_rules` 读取）。
+    pub(crate) fn kazumi_hub(&self) -> &kazumi::KazumiHub {
+        self.kazumi
+            .get_or_init(|| kazumi::KazumiHub::load_from_dir(&self.kazumi_rules_dir()))
+    }
+
+    /// 惰性加载并获取 IPTV / EPG 中枢（首次访问时从 `<data_dir>/iptv` 读取）。
+    pub(crate) fn iptv_hub(&self) -> &iptv::IptvHub {
+        self.iptv
+            .get_or_init(|| iptv::IptvHub::load_from_dir(&self.iptv_dir()))
+    }
+
+    #[cfg(test)]
+    pub(crate) fn is_kazumi_loaded(&self) -> bool {
+        self.kazumi.get().is_some()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn is_iptv_loaded(&self) -> bool {
+        self.iptv.get().is_some()
     }
 
     /// 影视资料库句柄。
@@ -702,11 +720,11 @@ impl FiraCore {
         }
         self.network_away.store(false, Ordering::Relaxed);
 
-        for rule in self.kazumi_list_rules() {
-            let _ = self.kazumi_delete_rule(&rule.id);
+        if let Some(hub) = self.kazumi.get() {
+            hub.clear_all();
         }
-        for playlist in self.iptv_list_playlists() {
-            let _ = self.iptv_delete_playlist(&playlist.id);
+        if let Some(hub) = self.iptv.get() {
+            hub.clear_all();
         }
         for plugin in self.plugin_list() {
             let _ = self.plugin_uninstall(&plugin.id);
@@ -5685,6 +5703,96 @@ mod tests {
         let detail = core.library().get_media_detail(tenet.id).await.unwrap();
         assert_eq!(detail.summary.position_ms, 0);
         assert!(!detail.summary.is_watched);
+
+        let _ = std::fs::remove_dir_all(&data_dir);
+    }
+
+    #[tokio::test]
+    async fn kazumi_and_iptv_hubs_initialize_lazily_and_load_persisted_state_on_first_access() {
+        let data_dir = std::env::temp_dir().join(format!(
+            "fira_lazy_hubs_{}_{}",
+            std::process::id(),
+            now_ms()
+        ));
+        let _ = std::fs::remove_dir_all(&data_dir);
+
+        // 1. 先通过一个实例写入 Kazumi 规则、IPTV 播放列表、收藏与 EPG 缓存并持久化到磁盘。
+        let channel_id = {
+            let seed = FiraCore::open(&data_dir, None).await.unwrap();
+            assert!(!seed.is_kazumi_loaded());
+            assert!(!seed.is_iptv_loaded());
+
+            let rule_json = serde_json::json!({
+                "api": "1",
+                "type": "anime",
+                "name": "Lazy Test Source",
+                "version": "1.0",
+                "muliSources": true,
+                "useWebview": false,
+                "useNativePlayer": true,
+                "usePost": false,
+                "userAgent": "FiraLazyTestUA/1.0",
+                "baseURL": "https://mock.example.invalid",
+                "searchURL": "https://mock.example.invalid/search?q=@keyword",
+                "searchList": "//div[@class='card']",
+                "searchName": ".//a[@class='title']/text()",
+                "searchResult": ".//a[@class='title']/@href",
+                "chapterRoads": "//ul[@class='road']",
+                "chapterResult": ".//a",
+                "referer": "https://mock.example.invalid/"
+            })
+            .to_string();
+            let rules = seed.kazumi_import_rule_json(&rule_json).unwrap();
+            assert_eq!(rules.len(), 1);
+            assert!(seed.is_kazumi_loaded());
+            assert!(!seed.is_iptv_loaded());
+
+            let m3u = "#EXTM3U\n#EXTINF:-1 tvg-id=\"ch1\" group-title=\"News\",Channel One\nhttps://example.com/live/ch1.m3u8\n";
+            let pl = seed.iptv_import_m3u_text("Starter TV", m3u, None).unwrap();
+            assert_eq!(pl.channel_count, 1);
+            assert!(seed.is_iptv_loaded());
+
+            let channels = seed.iptv_list_channels(Some(&pl.id), None, None, false);
+            let ch_id = channels[0].id.clone();
+            assert!(seed.iptv_toggle_favorite(&ch_id).unwrap());
+
+            let xmltv = r#"<?xml version="1.0" encoding="UTF-8"?>
+<tv>
+  <channel id="ch1"><display-name>Channel One</display-name></channel>
+  <programme start="20260401120000 +0000" stop="20260401130000 +0000" channel="ch1">
+    <title>Noon News</title>
+  </programme>
+</tv>"#;
+            assert_eq!(seed.iptv_load_epg_xml(xmltv).unwrap(), 1);
+            ch_id
+        };
+
+        // 2. 重新打开 FiraCore：启动阶段不得急切加载 KazumiHub 或 IptvHub。
+        let reopened = FiraCore::open(&data_dir, None).await.unwrap();
+        let reopened_clone = reopened.clone();
+        assert!(!reopened.is_kazumi_loaded());
+        assert!(!reopened.is_iptv_loaded());
+
+        // 3. 首次访问 Kazumi：按需加载且不影响 IPTV 的惰性状态，且克隆共享同一实例。
+        let rules = reopened.kazumi_list_rules();
+        assert_eq!(rules.len(), 1);
+        assert!(reopened.is_kazumi_loaded());
+        assert!(reopened_clone.is_kazumi_loaded());
+        assert!(!reopened.is_iptv_loaded());
+
+        // 4. 首次访问 IPTV（经由克隆并发触发）：完整恢复播放列表、收藏与 EPG 缓存。
+        let favs = reopened_clone.iptv_list_channels(None, None, None, true);
+        assert_eq!(favs.len(), 1);
+        assert_eq!(favs[0].id, channel_id);
+        assert!(reopened.is_iptv_loaded());
+        let ts = parse_xmltv_timestamp("20260401123000 +0000").unwrap();
+        let nn = reopened.iptv_get_now_next(&channel_id, ts);
+        assert_eq!(nn.now.as_ref().map(|p| p.title.as_str()), Some("Noon News"));
+
+        // 5. reset_all_data 应清空已加载中枢的内存与磁盘状态。
+        reopened.reset_all_data().await.unwrap();
+        assert!(reopened.kazumi_list_rules().is_empty());
+        assert!(reopened.iptv_list_playlists().is_empty());
 
         let _ = std::fs::remove_dir_all(&data_dir);
     }

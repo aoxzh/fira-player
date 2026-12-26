@@ -43,6 +43,9 @@ pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 668261324;
 
 // Section: executor
 
+#[cfg(not(target_family = "wasm"))]
+pub(crate) use crate::frb_handler::FLUTTER_RUST_BRIDGE_HANDLER;
+#[cfg(target_family = "wasm")]
 flutter_rust_bridge::frb_generated_default_handler!();
 
 // Section: wire_funcs

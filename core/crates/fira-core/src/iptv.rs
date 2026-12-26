@@ -602,6 +602,12 @@ impl IptvHub {
             state: RwLock::new(state),
         }
     }
+
+    pub(crate) fn clear_all(&self) {
+        if let Ok(mut guard) = self.state.write() {
+            *guard = IptvState::default();
+        }
+    }
 }
 
 /// 解析扩展 M3U / M3U8 直播播放列表（支持 `#EXTM3U`、`#EXTINF`、`#EXTGRP`、`#EXTVLCOPT`、`#KODIPROP` 与管道头）。
@@ -947,7 +953,7 @@ impl FiraCore {
         std::fs::create_dir_all(&pl_dir)?;
         write_json_atomic(&pl_dir.join(format!("{playlist_id}.json")), &stored)?;
 
-        if let Ok(mut guard) = self.iptv.state.write() {
+        if let Ok(mut guard) = self.iptv_hub().state.write() {
             guard.playlists.insert(playlist_id, stored);
         }
         let _ = self.events.send(CoreEvent::LibraryChanged {
@@ -959,7 +965,7 @@ impl FiraCore {
     /// 列出全部已导入的 IPTV 播放列表（按名称升序）。
     pub fn iptv_list_playlists(&self) -> Vec<IptvPlaylistRecord> {
         let mut out: Vec<IptvPlaylistRecord> = self
-            .iptv
+            .iptv_hub()
             .state
             .read()
             .map(|s| s.playlists.values().map(|p| p.record.clone()).collect())
@@ -971,7 +977,7 @@ impl FiraCore {
     /// 删除指定 IPTV 播放列表及其本地持久化文件。
     pub fn iptv_delete_playlist(&self, playlist_id: &str) -> Result<bool> {
         let removed = self
-            .iptv
+            .iptv_hub()
             .state
             .write()
             .ok()
@@ -1001,7 +1007,7 @@ impl FiraCore {
         query: Option<&str>,
         favorites_only: bool,
     ) -> Vec<IptvChannel> {
-        let Ok(guard) = self.iptv.state.read() else {
+        let Ok(guard) = self.iptv_hub().state.read() else {
             return Vec::new();
         };
         let norm_group = group
@@ -1058,7 +1064,7 @@ impl FiraCore {
 
     /// 列出已导入播放列表中的所有频道分组名（去重排序）。
     pub fn iptv_list_groups(&self, playlist_id: Option<&str>) -> Vec<String> {
-        let Ok(guard) = self.iptv.state.read() else {
+        let Ok(guard) = self.iptv_hub().state.read() else {
             return Vec::new();
         };
         let mut groups = BTreeSet::new();
@@ -1086,7 +1092,7 @@ impl FiraCore {
     pub fn iptv_toggle_favorite(&self, channel_id: &str) -> Result<bool> {
         let (is_fav, snapshot) = {
             let mut guard = self
-                .iptv
+                .iptv_hub()
                 .state
                 .write()
                 .map_err(|_| FiraError::internal("iptv lock poisoned"))?;
@@ -1174,7 +1180,7 @@ impl FiraCore {
         let dir = self.iptv_dir();
         std::fs::create_dir_all(&dir)?;
         write_json_atomic(&dir.join("epg_cache.json"), &schedule)?;
-        if let Ok(mut guard) = self.iptv.state.write() {
+        if let Ok(mut guard) = self.iptv_hub().state.write() {
             guard.epg = schedule;
         }
         Ok(count)
@@ -1182,7 +1188,7 @@ impl FiraCore {
 
     /// 查询指定频道在 `now_epoch_secs` 时的当前播出与下一档节目（自动按 `tvg_id` -> `tvg_name` -> `name` -> 原始 ID 匹配）。
     pub fn iptv_get_now_next(&self, channel_id: &str, now_epoch_secs: i64) -> IptvNowNext {
-        let Ok(guard) = self.iptv.state.read() else {
+        let Ok(guard) = self.iptv_hub().state.read() else {
             return IptvNowNext {
                 channel_id: channel_id.to_string(),
                 epg_channel_id: None,
@@ -1219,7 +1225,7 @@ impl FiraCore {
         start_epoch_secs: i64,
         end_epoch_secs: i64,
     ) -> Vec<EpgProgram> {
-        let Ok(guard) = self.iptv.state.read() else {
+        let Ok(guard) = self.iptv_hub().state.read() else {
             return Vec::new();
         };
         for key in epg_lookup_keys(&guard, channel_id) {
@@ -1236,7 +1242,7 @@ impl FiraCore {
     /// `LoopbackStreamProxy::register_remote_http_stream` 签发回环代理地址；否则返回直链。
     pub async fn iptv_resolve_playback(&self, channel_id: &str) -> Result<IptvPlaybackTarget> {
         let channel = self
-            .iptv
+            .iptv_hub()
             .state
             .read()
             .ok()

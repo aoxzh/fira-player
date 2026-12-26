@@ -127,6 +127,12 @@ impl KazumiHub {
         }
         hub
     }
+
+    pub(crate) fn clear_all(&self) {
+        if let Ok(mut map) = self.rules.write() {
+            map.clear();
+        }
+    }
 }
 
 impl FiraCore {
@@ -138,7 +144,7 @@ impl FiraCore {
     /// 列出全部已导入的 Kazumi 规则（按规则名称排序）。
     pub fn kazumi_list_rules(&self) -> Vec<StoredKazumiRule> {
         let mut list: Vec<StoredKazumiRule> = self
-            .kazumi
+            .kazumi_hub()
             .rules
             .read()
             .map(|m| m.values().cloned().collect())
@@ -160,7 +166,7 @@ impl FiraCore {
 
     /// 获取单条已导入的 Kazumi 规则。
     pub fn kazumi_get_rule(&self, rule_id: &str) -> Result<StoredKazumiRule> {
-        self.kazumi
+        self.kazumi_hub()
             .rules
             .read()
             .ok()
@@ -186,7 +192,7 @@ impl FiraCore {
         for rule in rules {
             let id = make_rule_id(&rule);
             let existing_enabled = self
-                .kazumi
+                .kazumi_hub()
                 .rules
                 .read()
                 .ok()
@@ -200,7 +206,7 @@ impl FiraCore {
                 rule,
             };
             persist_stored_rule(&dir, &stored)?;
-            if let Ok(mut map) = self.kazumi.rules.write() {
+            if let Ok(mut map) = self.kazumi_hub().rules.write() {
                 map.insert(id, stored.clone());
             }
             stored_list.push(stored);
@@ -307,7 +313,7 @@ impl FiraCore {
         let dir = self.kazumi_rules_dir();
         std::fs::create_dir_all(&dir)?;
         persist_stored_rule(&dir, &stored)?;
-        if let Ok(mut map) = self.kazumi.rules.write() {
+        if let Ok(mut map) = self.kazumi_hub().rules.write() {
             map.insert(stored.id.clone(), stored.clone());
         }
         Ok(stored)
@@ -316,7 +322,7 @@ impl FiraCore {
     /// 删除指定已导入的 Kazumi 规则及其本地持久化文件。
     pub fn kazumi_delete_rule(&self, rule_id: &str) -> Result<bool> {
         let removed = self
-            .kazumi
+            .kazumi_hub()
             .rules
             .write()
             .ok()
