@@ -4,7 +4,7 @@
 
 # Fira Player
 
-**Open-Source Cross-Platform NAS & Local Media Player, 4K HDR Poster Wall & Infuse Alternative — Zero Server Required**
+**Open-Source Cross-Platform NAS & Local 4K HDR Media Player & Poster Wall — Zero Server Required**
 
 [![Release](https://img.shields.io/badge/Release-v0.3.7-FF6B1A.svg)](https://github.com/aoxzh/fira-player/releases)
 [![CI](https://img.shields.io/github/actions/workflow/status/aoxzh/fira-player/ci.yml?branch=main&label=CI&color=5CE1FF)](https://github.com/aoxzh/fira-player/actions/workflows/ci.yml)
@@ -17,7 +17,7 @@
 
 </div>
 
-> **Fira Player** (*焰狮影院*) is a free, open-source (**MPL-2.0**), privacy-first **cross-platform media player and NAS poster wall** built with a **Rust media & VFS core**, a **Flutter UI**, and a **dual playback engine** (**LGPL `libmpv`** + **Android Media3 hardware Dolby Vision / HDR10**). Designed as a cross-platform, subscription-free **Infuse alternative** for **Windows, Android, Android TV, Linux, and macOS** — and the video sister project to **[Lekis Music](https://github.com/aoxzh/lekis-music)** — Fira streams 4K HDR/Dolby Vision movies, TV series, anime, and interactive **Blu-ray BDMV / DVD / ISO disc menus** straight from local storage or your NAS (**SMB 2/3, WebDAV, NFSv3, SFTP, OpenList/Alist, DLNA**) with **zero server setup**. It also unifies **Jellyfin, Emby, and Plex Direct Mode**, **Trakt.tv bidirectional playback sync**, **dual subtitles**, **Family Profiles & Parental Controls**, and an optional **`fira-node`** headless Docker companion.
+> **Fira Player** (*焰狮影院*) is a free, open-source (**MPL-2.0**), privacy-first **cross-platform media player and NAS poster wall** built with a **Rust media & VFS core**, a **Flutter UI**, and a **dual playback engine** (**LGPL `libmpv`** + **Android Media3 hardware Dolby Vision / HDR10**). Built natively for **Windows, Android, Android TV, Linux, and macOS** — and the video sister project to **[Lekis Music](https://github.com/aoxzh/lekis-music)** — Fira streams 4K HDR/Dolby Vision movies, TV series, anime, and interactive **Blu-ray BDMV / DVD / ISO disc menus** straight from local storage or your NAS (**SMB 2/3, WebDAV, NFSv3, SFTP, OpenList/Alist, DLNA**) with **zero server setup**. It also unifies **Jellyfin, Emby, and Plex Direct Mode**, **Trakt.tv bidirectional playback sync**, **dual subtitles**, **Family Profiles & Parental Controls**, and an optional **`fira-node`** headless Docker companion.
 
 ---
 
@@ -229,7 +229,7 @@ cd app && flutter build linux --release
 <details>
 <summary><strong>How does Fira Player compare to Infuse, Nova Video Player, and Kodi?</strong></summary>
 
-- **vs. Infuse:** Infuse is Apple-only and requires a paid Pro subscription for HDR/Dolby Vision, Trakt sync, and cloud/NAS features. Fira Player brings a similar zero-server NAS poster wall, Jellyfin/Emby/Plex Direct Mode, Dolby Vision / HDR10 playback, Family Profiles, and bidirectional Trakt sync to **Windows, Android, Android TV, Linux, and macOS** — 100% free and open source under **MPL-2.0**, plus full `libass` subtitles, Anime4K shaders, danmaku, and interactive Blu-ray BD-J menus.
+- **vs. Infuse:** Infuse is Apple-only and requires a paid Pro subscription for HDR/Dolby Vision, Trakt sync, and cloud/NAS features. Fira Player delivers a zero-server NAS poster wall, Jellyfin/Emby/Plex Direct Mode, Dolby Vision / HDR10 playback, Family Profiles, and bidirectional Trakt sync natively on **Windows, Android, Android TV, Linux, and macOS** — 100% free and open source under **MPL-2.0**, with full `libass` subtitles, Anime4K shaders, danmaku, and interactive Blu-ray BD-J menus.
 - **vs. Nova Video Player:** Nova targets Android only. Fira Player runs across desktop and Android/TV with a dual `libmpv` + Android Media3 engine, native Jellyfin/Emby/Plex Direct Mode, 16:9 Backdrop Wall, Smart Collections, dual subtitles, and AI bilingual subtitle translation.
 - **vs. Kodi:** Kodi is powerful and extensible, while Fira Player focuses on a fast, modern out-of-the-box cinema UI across touch, desktop, foldable, and 10-foot TV without complex skinning or add-on setup, backed by a memory-safe Rust VFS and SQLite core.
 

@@ -5744,10 +5744,7 @@ mod tests {
         .await
         .unwrap();
 
-        let movies = lib
-            .list_media(Some(MediaKind::Movie), 20, 0)
-            .await
-            .unwrap();
+        let movies = lib.list_media(Some(MediaKind::Movie), 20, 0).await.unwrap();
         let arrival = movies.iter().find(|m| m.title == "Arrival").unwrap();
         let br = movies.iter().find(|m| m.title == "Blade Runner").unwrap();
 
@@ -5792,7 +5789,10 @@ mod tests {
         assert!(br_detail.summary.is_watched);
 
         // Non-existent item returns NotFound
-        let missing = lib.clear_watch_progress(MediaItemId(999_999)).await.unwrap_err();
+        let missing = lib
+            .clear_watch_progress(MediaItemId(999_999))
+            .await
+            .unwrap_err();
         assert_eq!(missing.code, ErrorCode::NotFound);
 
         let _ = std::fs::remove_file(&db_path);

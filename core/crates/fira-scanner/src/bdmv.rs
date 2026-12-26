@@ -120,9 +120,12 @@ pub fn parse_index_bdmv(data: &[u8]) -> Result<BdmvIndex> {
     let indexes_start = read_u32_be(data, 8)? as usize;
 
     // Indexes 节最小长度：4B length + 12B FirstPlayback + 12B TopMenu + 2B num_titles = 30B
-    let indexes_header_end = indexes_start
-        .checked_add(30)
-        .ok_or_else(|| FiraError::new(ErrorCode::Decode, "bdmv: index.bdmv Indexes offset overflow"))?;
+    let indexes_header_end = indexes_start.checked_add(30).ok_or_else(|| {
+        FiraError::new(
+            ErrorCode::Decode,
+            "bdmv: index.bdmv Indexes offset overflow",
+        )
+    })?;
     if indexes_start < MPLS_HEADER_SIZE || indexes_header_end > data.len() {
         return Err(FiraError::new(
             ErrorCode::Decode,
@@ -367,7 +370,10 @@ pub fn parse_movie_object_bdmv(data: &[u8]) -> Result<Vec<BdmvMovieObject>> {
 
         for _ in 0..cmd_count {
             let next_cmd = cursor.checked_add(12).ok_or_else(|| {
-                FiraError::new(ErrorCode::Decode, "bdmv: MovieObject command offset overflow")
+                FiraError::new(
+                    ErrorCode::Decode,
+                    "bdmv: MovieObject command offset overflow",
+                )
             })?;
             let opcode = read_u32_be(data, cursor)?;
             let dst = read_u32_be(data, cursor + 4)?;
@@ -1854,7 +1860,11 @@ pub fn detect_bluray_iso_signature(header_bytes: &[u8]) -> bool {
     let mut pos = start_offset;
     let mut sectors_checked = 0usize;
 
-    while pos.checked_add(6).is_some_and(|end| end <= header_bytes.len()) && sectors_checked < 16 {
+    while pos
+        .checked_add(6)
+        .is_some_and(|end| end <= header_bytes.len())
+        && sectors_checked < 16
+    {
         let ident = &header_bytes[pos + 1..pos + 6];
         match ident {
             b"BEA01" => saw_bea01 = true,
@@ -2401,13 +2411,16 @@ mod tests {
         let mut bad_index = vec![0u8; MPLS_HEADER_SIZE + 32];
         bad_index[0..8].copy_from_slice(b"INDX0200");
         bad_index[8..12].copy_from_slice(&u32::MAX.to_be_bytes());
-        let err = parse_index_bdmv(&bad_index).expect_err("u32::MAX indexes_start must fail cleanly");
+        let err =
+            parse_index_bdmv(&bad_index).expect_err("u32::MAX indexes_start must fail cleanly");
         assert_eq!(err.code, ErrorCode::Decode);
 
         // 2. index.bdmv with near-MAX offset (u32::MAX - 10)
         bad_index[8..12].copy_from_slice(&(u32::MAX - 10).to_be_bytes());
         assert_eq!(
-            parse_index_bdmv(&bad_index).expect_err("near-MAX indexes_start").code,
+            parse_index_bdmv(&bad_index)
+                .expect_err("near-MAX indexes_start")
+                .code,
             ErrorCode::Decode
         );
 

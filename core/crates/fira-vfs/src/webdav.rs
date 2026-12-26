@@ -1400,23 +1400,20 @@ mod tests {
 
     #[test]
     fn digest_challenge_parses_stale_flag() {
-        let stale = parse_digest_challenge(
-            r#"Digest realm="NAS", nonce="n2", qop="auth", stale=true"#,
-        )
-        .expect("stale digest");
+        let stale =
+            parse_digest_challenge(r#"Digest realm="NAS", nonce="n2", qop="auth", stale=true"#)
+                .expect("stale digest");
         assert!(stale.stale);
         assert_eq!(stale.nonce, "n2");
 
-        let quoted = parse_digest_challenge(
-            r#"Digest realm="NAS", nonce="n3", qop="auth", stale="TRUE""#,
-        )
-        .expect("quoted stale digest");
+        let quoted =
+            parse_digest_challenge(r#"Digest realm="NAS", nonce="n3", qop="auth", stale="TRUE""#)
+                .expect("quoted stale digest");
         assert!(quoted.stale);
 
-        let not_stale = parse_digest_challenge(
-            r#"Digest realm="NAS", nonce="n4", qop="auth", stale=false"#,
-        )
-        .expect("non-stale digest");
+        let not_stale =
+            parse_digest_challenge(r#"Digest realm="NAS", nonce="n4", qop="auth", stale=false"#)
+                .expect("non-stale digest");
         assert!(!not_stale.stale);
     }
 
@@ -1520,11 +1517,7 @@ mod tests {
             }
         });
 
-        let vfs = WebDavVfs::new(
-            &format!("http://alice:secret@{addr}/dav"),
-            None,
-        )
-        .expect("vfs");
+        let vfs = WebDavVfs::new(&format!("http://alice:secret@{addr}/dav"), None).expect("vfs");
         let path = VfsPath::parse("movie.mkv").expect("path");
 
         let first = vfs.read_range(&path, 0..5).await.expect("first read");

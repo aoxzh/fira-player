@@ -4,7 +4,7 @@
 
 # 焰狮影院 · Fira Player
 
-**开源跨平台 NAS / 本地全能影音播放器、4K HDR 海报墙与免费开源 Infuse 替代方案 · 无需部署服务端，开箱即看**
+**开源跨平台 NAS / 本地全能 4K HDR 影音播放器与个人海报墙 · 无需部署服务端，开箱即看**
 
 [![最新版本](https://img.shields.io/badge/Release-v0.3.7-FF6B1A.svg)](https://github.com/aoxzh/fira-player/releases)
 [![CI 状态](https://img.shields.io/github/actions/workflow/status/aoxzh/fira-player/ci.yml?branch=main&label=CI&color=5CE1FF)](https://github.com/aoxzh/fira-player/actions/workflows/ci.yml)
@@ -17,7 +17,7 @@
 
 </div>
 
-> **焰狮影院（Fira Player）** 是一款完全免费、开源（**MPL-2.0**）、隐私优先的**跨平台本地 / NAS 影音播放器与个人海报墙**，由 **Rust 媒体库与 VFS 核心** + **Flutter 跨平台界面** + **双播放内核（LGPL 动态链接 `libmpv` + Android Media3 硬件杜比视界 / HDR10）** 驱动。作为面向 **Windows、Android、Android TV、Linux、macOS** 的开源免费 **Infuse 替代方案**，同时也是 **[月兔音乐（Lekis Music）](https://github.com/aoxzh/lekis-music)** 的影音姐妹项目，**无需在 NAS 上部署任何服务端**，即可直连本机目录与 **SMB 2/3、WebDAV、NFSv3、SFTP、OpenList / Alist、DLNA** 自动刮削 4K 海报墙，流畅播放 4K HDR / 杜比视界、特效番剧及交互式**蓝光 BDMV / DVD / ISO 原盘菜单**；并原生聚合 **Jellyfin / Emby / Plex 零扫库直连模式**、**Trakt.tv 双向进度同步**、**双外挂/双语字幕**、**家庭多用户与家长控制**，以及按需部署的同源无头 Docker 节点 **`fira-node`**。
+> **焰狮影院（Fira Player）** 是一款完全免费、开源（**MPL-2.0**）、隐私优先的**跨平台本地 / NAS 影音播放器与个人海报墙**，由 **Rust 媒体库与 VFS 核心** + **Flutter 跨平台界面** + **双播放内核（LGPL 动态链接 `libmpv` + Android Media3 硬件杜比视界 / HDR10）** 驱动。原生面向 **Windows、Android、Android TV、Linux、macOS** 打造，同时也是 **[月兔音乐（Lekis Music）](https://github.com/aoxzh/lekis-music)** 的影音姐妹项目，**无需在 NAS 上部署任何服务端**，即可直连本机目录与 **SMB 2/3、WebDAV、NFSv3、SFTP、OpenList / Alist、DLNA** 自动刮削 4K 海报墙，流畅播放 4K HDR / 杜比视界、特效番剧及交互式**蓝光 BDMV / DVD / ISO 原盘菜单**；并原生聚合 **Jellyfin / Emby / Plex 零扫库直连模式**、**Trakt.tv 双向进度同步**、**双外挂/双语字幕**、**家庭多用户与家长控制**，以及按需部署的同源无头 Docker 节点 **`fira-node`**。
 
 ---
 
@@ -228,7 +228,7 @@ cd app && flutter build linux --release
 <details>
 <summary><strong>焰狮影院与 Infuse、Nova Video Player、Kodi 相比有什么区别？</strong></summary>
 
-- **对比 Infuse：** Infuse 仅限 Apple 生态，且杜比视界、Trakt 同步和 NAS 高级功能需要订阅 Pro。焰狮影院将同等级的免服务端 NAS 海报墙、Jellyfin/Emby/Plex 直连、杜比视界/HDR10、家庭多用户与 Trakt 双向同步带到 **Windows、Android、Android TV、Linux、macOS**，且 100% 开源免费（MPL-2.0），并额外原生支持完整 `libass` 特效字幕、Anime4K、弹幕与交互式蓝光 BD-J 菜单。
+- **对比 Infuse：** Infuse 仅限 Apple 生态，且杜比视界、Trakt 同步和 NAS 高级功能需要订阅 Pro。焰狮影院原生面向 **Windows、Android、Android TV、Linux、macOS** 提供免服务端 NAS 海报墙、Jellyfin/Emby/Plex 直连、杜比视界/HDR10、家庭多用户与 Trakt 双向同步，且 100% 开源免费（MPL-2.0），并内置完整 `libass` 特效字幕、Anime4K、弹幕与交互式蓝光 BD-J 菜单。
 - **对比 Nova Video Player：** Nova 仅支持 Android。焰狮影院覆盖桌面与 Android/TV 四大平台，具备 `libmpv` + Android Media3 双内核、Jellyfin/Emby/Plex 零扫库直连、16:9 横版背景墙、智能合集规则、双字幕与 AI 双语字幕翻译。
 - **对比 Kodi：** Kodi 生态庞大但上手与皮肤配置门槛高；焰狮影院开箱即提供统一的现代影院界面（适配触控、键鼠、折叠屏与 10-Foot TV 遥控），并由内存安全的 Rust VFS 与 SQLite 核心驱动。
 

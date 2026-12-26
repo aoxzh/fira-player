@@ -1673,6 +1673,7 @@ pub fn add_source_with_addresses(
 
 /// 修改已保存媒体源的配置并刷新其 VFS 连接缓存。
 #[frb]
+#[allow(clippy::too_many_arguments)]
 pub fn update_source(
     source_id: i64,
     kind: String,
@@ -1755,8 +1756,14 @@ pub fn list_shares(
     credential_ref: Option<String>,
 ) -> std::result::Result<Vec<SourceShareDto>, String> {
     let st = state().map_err(|e| e.to_string())?;
-    let config =
-        build_temp_source_config(&kind, address, String::new(), username, credential_ref, false)?;
+    let config = build_temp_source_config(
+        &kind,
+        address,
+        String::new(),
+        username,
+        credential_ref,
+        false,
+    )?;
     let shares = st
         .runtime
         .block_on(st.core.list_shares(config, password))
@@ -6473,11 +6480,7 @@ pub fn update_profile(
     } else {
         max_rating.map(Some)
     };
-    let pin_update = if clear_pin {
-        Some(None)
-    } else {
-        pin.map(Some)
-    };
+    let pin_update = if clear_pin { Some(None) } else { pin.map(Some) };
     let profile = st
         .runtime
         .block_on(st.core.update_profile(
@@ -6542,7 +6545,10 @@ pub fn list_continue_watching_for_profile(
     let st = state().map_err(|e| e.to_string())?;
     let items = st
         .runtime
-        .block_on(st.core.list_continue_watching_for_profile(profile_id, limit))
+        .block_on(
+            st.core
+                .list_continue_watching_for_profile(profile_id, limit),
+        )
         .map_err(|e| e.to_string())?;
     Ok(items.into_iter().map(to_media_dto).collect())
 }
@@ -6558,7 +6564,10 @@ pub fn list_profile_progress(
         .runtime
         .block_on(st.core.list_profile_progress(profile_id, limit))
         .map_err(|e| e.to_string())?;
-    Ok(items.into_iter().map(to_profile_watch_progress_dto).collect())
+    Ok(items
+        .into_iter()
+        .map(to_profile_watch_progress_dto)
+        .collect())
 }
 
 /// 保存指定档案的观影进度记录。
