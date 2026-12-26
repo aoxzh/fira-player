@@ -164,112 +164,117 @@ class ActiveProfilePill extends StatelessWidget {
       ja: 'プロフィール切替（${profile.name}）',
     );
 
-    final inner = compact
-        ? Tooltip(
-            message: tooltip,
-            child: Material(
-              type: MaterialType.transparency,
-              child: InkWell(
-                key: const Key('active_profile_pill'),
-                borderRadius: BorderRadius.circular(FiraRadius.pill),
-                onTap: onTap,
-                child: Padding(
-                  padding: const EdgeInsets.all(4),
-                  child: ProfileAvatarBadge(
-                    profile: profile,
-                    size: isTv ? 36 : 32,
-                  ),
-                ),
-              ),
-            ),
-          )
-        : Tooltip(
-            message: tooltip,
-            child: Material(
-              type: MaterialType.transparency,
-              child: InkWell(
-                key: const Key('active_profile_pill'),
-                borderRadius: BorderRadius.circular(FiraRadius.control),
-                onTap: onTap,
-                child: Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: FiraSpacing.sm + 2,
-                    vertical: FiraSpacing.xs + 3,
-                  ),
-                  decoration: BoxDecoration(
-                    color: colors.surfaceVariant.withValues(alpha: 0.55),
-                    borderRadius: BorderRadius.circular(FiraRadius.control),
-                    border: Border.all(
-                      color: profile.isKids
-                          ? const Color(0xFF10B981).withValues(alpha: 0.45)
-                          : colors.hairlineBorder,
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final effectiveCompact = compact || constraints.maxWidth < 110;
+        final inner = effectiveCompact
+            ? Tooltip(
+                message: tooltip,
+                child: Material(
+                  type: MaterialType.transparency,
+                  child: InkWell(
+                    key: const Key('active_profile_pill'),
+                    borderRadius: BorderRadius.circular(FiraRadius.pill),
+                    onTap: onTap,
+                    child: Padding(
+                      padding: const EdgeInsets.all(4),
+                      child: ProfileAvatarBadge(
+                        profile: profile,
+                        size: isTv ? 36 : 32,
+                      ),
                     ),
                   ),
-                  child: Row(
-                    children: [
-                      ProfileAvatarBadge(profile: profile, size: 28),
-                      const SizedBox(width: FiraSpacing.sm),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Text(
-                              profile.name,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: Theme.of(context).textTheme.labelMedium
-                                  ?.copyWith(fontWeight: FontWeight.w700),
-                            ),
-                            if (profile.isKids || profile.maxRating != null)
-                              Text(
-                                [
-                                  if (profile.isKids)
-                                    _profileLocaleText(
-                                      locale,
-                                      en: 'Kids',
-                                      zhHans: '儿童模式',
-                                      zhHant: '兒童模式',
-                                      ja: 'キッズ',
-                                    ),
-                                  if (profile.maxRating != null)
-                                    '≤ ${profile.maxRating}',
-                                ].join(' · '),
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: Theme.of(context).textTheme.labelSmall
-                                    ?.copyWith(
-                                      fontSize: 10.5,
-                                      color: profile.isKids
-                                          ? const Color(0xFF10B981)
-                                          : colors.onSurfaceVariant,
-                                    ),
-                              ),
-                          ],
+                ),
+              )
+            : Tooltip(
+                message: tooltip,
+                child: Material(
+                  type: MaterialType.transparency,
+                  child: InkWell(
+                    key: const Key('active_profile_pill'),
+                    borderRadius: BorderRadius.circular(FiraRadius.control),
+                    onTap: onTap,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: FiraSpacing.sm + 2,
+                        vertical: FiraSpacing.xs + 3,
+                      ),
+                      decoration: BoxDecoration(
+                        color: colors.surfaceVariant.withValues(alpha: 0.55),
+                        borderRadius: BorderRadius.circular(FiraRadius.control),
+                        border: Border.all(
+                          color: profile.isKids
+                              ? const Color(0xFF10B981).withValues(alpha: 0.45)
+                              : colors.hairlineBorder,
                         ),
                       ),
-                      Icon(
-                        Icons.swap_horiz_rounded,
-                        size: 16,
-                        color: colors.onSurfaceVariant,
+                      child: Row(
+                        children: [
+                          ProfileAvatarBadge(profile: profile, size: 28),
+                          const SizedBox(width: FiraSpacing.sm),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Text(
+                                  profile.name,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: Theme.of(context).textTheme.labelMedium
+                                      ?.copyWith(fontWeight: FontWeight.w700),
+                                ),
+                                if (profile.isKids || profile.maxRating != null)
+                                  Text(
+                                    [
+                                      if (profile.isKids)
+                                        _profileLocaleText(
+                                          locale,
+                                          en: 'Kids',
+                                          zhHans: '儿童模式',
+                                          zhHant: '兒童模式',
+                                          ja: 'キッズ',
+                                        ),
+                                      if (profile.maxRating != null)
+                                        '≤ ${profile.maxRating}',
+                                    ].join(' · '),
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: Theme.of(context).textTheme.labelSmall
+                                        ?.copyWith(
+                                          fontSize: 10.5,
+                                          color: profile.isKids
+                                              ? const Color(0xFF10B981)
+                                              : colors.onSurfaceVariant,
+                                        ),
+                                  ),
+                              ],
+                            ),
+                          ),
+                          Icon(
+                            Icons.swap_horiz_rounded,
+                            size: 16,
+                            color: colors.onSurfaceVariant,
+                          ),
+                        ],
                       ),
-                    ],
+                    ),
                   ),
                 ),
-              ),
-            ),
-          );
+              );
 
-    if (isTv) {
-      return TvFocusableCard(
-        borderRadius: FiraRadius.pill,
-        focusedScale: 1.08,
-        onActivate: onTap,
-        semanticLabel: tooltip,
-        child: inner,
-      );
-    }
-    return inner;
+        if (isTv) {
+          return TvFocusableCard(
+            borderRadius: FiraRadius.pill,
+            focusedScale: 1.08,
+            onActivate: onTap,
+            semanticLabel: tooltip,
+            child: inner,
+          );
+        }
+        return inner;
+      },
+    );
   }
 }
 

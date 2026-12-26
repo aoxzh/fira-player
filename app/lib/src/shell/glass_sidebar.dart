@@ -148,15 +148,8 @@ class FiraGlassSidebar extends StatelessWidget {
                     ),
                     if (profileWidget != null)
                       Padding(
-                        padding: EdgeInsets.fromLTRB(
-                          showCompact ? FiraSpacing.xs : FiraSpacing.sm + 2,
-                          0,
-                          showCompact ? FiraSpacing.xs : FiraSpacing.sm + 2,
-                          FiraSpacing.sm,
-                        ),
-                        child: showCompact
-                            ? Center(child: profileWidget!)
-                            : profileWidget!,
+                        padding: EdgeInsets.fromLTRB(showCompact ? FiraSpacing.xs : FiraSpacing.sm + 2, 0, showCompact ? FiraSpacing.xs : FiraSpacing.sm + 2, FiraSpacing.sm),
+                        child: showCompact ? Center(child: profileWidget!) : profileWidget!,
                       ),
 
                     // Scrollable dual-group body: anchors Group 2 to bottom on tall
@@ -985,18 +978,11 @@ class _GlassSidebarItemState extends State<_GlassSidebarItem> {
 
     final tooltipText = widget.tooltipOverride ?? widget.label;
     final wrapped = compact
-        ? Center(
-            child: Tooltip(message: tooltipText, child: content),
-          )
-        : (widget.tooltipOverride != null
-              ? Tooltip(message: tooltipText, child: content)
-              : content);
+        ? Center(child: Tooltip(message: tooltipText, child: content))
+        : (widget.tooltipOverride != null ? Tooltip(message: tooltipText, child: content) : content);
 
     return Padding(
-      padding: EdgeInsets.symmetric(
-        horizontal: compact ? FiraSpacing.xs + 2 : FiraSpacing.sm,
-        vertical: 2,
-      ),
+      padding: EdgeInsets.symmetric(horizontal: compact ? FiraSpacing.xs + 2 : FiraSpacing.sm, vertical: 2),
       child: wrapped,
     );
   }
