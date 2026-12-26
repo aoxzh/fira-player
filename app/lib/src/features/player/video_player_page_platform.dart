@@ -292,14 +292,16 @@ extension _VideoPlayerPlatformWiring on _VideoPlayerPageState {
         await _desktopPlatform.exitDesktopPip();
         return;
       }
+      if (_fullscreen.isFullScreen) {
+        await _fullscreen.restoreIfNeeded();
+      }
       final w = _videoWidth ?? 16;
       final h = _videoHeight ?? 9;
       final ratio = (w > 0 && h > 0) ? (w / h) : (16.0 / 9.0);
-      final entered = await _desktopPlatform.enterDesktopPip(aspectRatio: ratio);
-      if (entered) {
+      if (await _desktopPlatform.enterDesktopPip(aspectRatio: ratio)) {
         _osdVisibleVN.value = false;
-        return;
       }
+      return;
     }
     await _toggleMiniWindow();
   }

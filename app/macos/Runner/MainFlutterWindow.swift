@@ -55,6 +55,8 @@ class MainFlutterWindow: NSWindow {
 
   // Aspect-locked frameless Desktop PiP state.
   private var isDesktopPipActive: Bool = false
+  private var fullScreenExitObserver: NSObjectProtocol?
+  private var pendingPipAspectRatio: Double?
   private var savedPipFrame: NSRect?
   private var savedPipStyleMask: NSWindow.StyleMask?
   private var savedPipLevel: NSWindow.Level?
@@ -103,11 +105,13 @@ class MainFlutterWindow: NSWindow {
 
   func cleanupDesktopPlatformState() {
     if Thread.isMainThread {
+      cancelPendingFullScreenPip()
       _ = exitDesktopPip()
       _ = restoreDisplayMode()
       teardownRemoteCommands()
     } else {
       DispatchQueue.main.sync {
+        self.cancelPendingFullScreenPip()
         _ = self.exitDesktopPip()
         _ = self.restoreDisplayMode()
         self.teardownRemoteCommands()
@@ -561,15 +565,47 @@ class MainFlutterWindow: NSWindow {
 
   // MARK: - Aspect-Locked Frameless Desktop PiP Mini Window
 
+  private func cancelPendingFullScreenPip() {
+    if let observer = fullScreenExitObserver {
+      NotificationCenter.default.removeObserver(observer)
+      fullScreenExitObserver = nil
+    }
+    pendingPipAspectRatio = nil
+  }
+
   private func enterDesktopPip(aspectRatio: Double) -> Bool {
     let ratio = aspectRatio.isFinite ? min(max(aspectRatio, 0.5), 3.0) : (16.0 / 9.0)
 
-    if !isDesktopPipActive {
-      if self.styleMask.contains(.fullScreen) {
-        self.toggleFullScreen(nil)
+    // Never mutate styleMask while in native macOS full-screen: clearing
+    // .fullScreen outside a full-screen transition throws NSGenericException.
+    // Instead exit full-screen first and defer PiP until didExitFullScreen.
+    if self.styleMask.contains(.fullScreen) {
+      cancelPendingFullScreenPip()
+      pendingPipAspectRatio = ratio
+      fullScreenExitObserver = NotificationCenter.default.addObserver(
+        forName: NSWindow.didExitFullScreenNotification,
+        object: self,
+        queue: .main
+      ) { [weak self] _ in
+        guard let self = self else { return }
+        let deferredRatio = self.pendingPipAspectRatio
+        self.cancelPendingFullScreenPip()
+        if let targetRatio = deferredRatio, self.enterDesktopPip(aspectRatio: targetRatio) {
+          self.desktopPlatformChannel?.invokeMethod(
+            "onDesktopPipChanged",
+            arguments: ["active": true]
+          )
+        }
       }
+      self.toggleFullScreen(nil)
+      return false
+    }
+
+    cancelPendingFullScreenPip()
+
+    if !isDesktopPipActive {
       savedPipFrame = self.frame
-      savedPipStyleMask = self.styleMask
+      savedPipStyleMask = self.styleMask.subtracting(.fullScreen)
       savedPipLevel = self.level
       savedPipCollectionBehavior = self.collectionBehavior
       savedPipMinSize = self.minSize
@@ -602,11 +638,12 @@ class MainFlutterWindow: NSWindow {
   }
 
   private func exitDesktopPip() -> Bool {
+    cancelPendingFullScreenPip()
     guard isDesktopPipActive else { return true }
     isDesktopPipActive = false
 
-    if let style = savedPipStyleMask {
-      self.styleMask = style
+    if let style = savedPipStyleMask, !self.styleMask.contains(.fullScreen) {
+      self.styleMask = style.subtracting(.fullScreen)
     }
     if let tv = savedPipTitleVisibility {
       self.titleVisibility = tv

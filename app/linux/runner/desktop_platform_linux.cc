@@ -569,9 +569,14 @@ bool DesktopPlatformLinux::EnterDesktopPip(double aspect_ratio) {
 
   if (!pip_active_) {
     GdkWindow* gdk_win = gtk_widget_get_window(GTK_WIDGET(window_));
-    saved_maximized_ =
-        gdk_win != nullptr &&
-        ((gdk_window_get_state(gdk_win) & GDK_WINDOW_STATE_MAXIMIZED) != 0);
+    const GdkWindowState state =
+        gdk_win != nullptr ? gdk_window_get_state(gdk_win)
+                           : static_cast<GdkWindowState>(0);
+    saved_fullscreen_ = (state & GDK_WINDOW_STATE_FULLSCREEN) != 0;
+    saved_maximized_ = (state & GDK_WINDOW_STATE_MAXIMIZED) != 0;
+    if (saved_fullscreen_) {
+      gtk_window_unfullscreen(window_);
+    }
     if (saved_maximized_) {
       gtk_window_unmaximize(window_);
     }
@@ -627,9 +632,13 @@ bool DesktopPlatformLinux::ExitDesktopPip() {
     gtk_window_resize(window_, saved_w_, saved_h_);
   }
   gtk_window_move(window_, saved_x_, saved_y_);
-  if (saved_maximized_) {
+  if (saved_fullscreen_) {
+    gtk_window_fullscreen(window_);
+  } else if (saved_maximized_) {
     gtk_window_maximize(window_);
   }
+  saved_fullscreen_ = false;
+  saved_maximized_ = false;
   return true;
 }
 

@@ -377,6 +377,8 @@ void main() {
       expect(macWindow, contains('MPNowPlayingInfoCenter'));
       expect(macWindow, contains('MPRemoteCommandCenter'));
       expect(macWindow, contains('contentAspectRatio'));
+      expect(macWindow, contains('didExitFullScreenNotification'));
+      expect(macWindow, contains('subtracting(.fullScreen)'));
 
       final macDelegate = File('macos/Runner/AppDelegate.swift').readAsStringSync();
       expect(macDelegate, contains('applicationWillTerminate'));
@@ -387,6 +389,8 @@ void main() {
       expect(linuxSource, contains('g_bus_own_name'));
       expect(linuxSource, contains('gtk_window_set_keep_above'));
       expect(linuxSource, contains('GDK_HINT_ASPECT'));
+      expect(linuxSource, contains('GDK_WINDOW_STATE_FULLSCREEN'));
+      expect(linuxSource, contains('gtk_window_unfullscreen'));
     });
   });
 }

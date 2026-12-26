@@ -121,6 +121,7 @@ class DesktopPlatformLinux {
   gint saved_h_ = 720;
   gboolean saved_decorated_ = TRUE;
   bool saved_maximized_ = false;
+  bool saved_fullscreen_ = false;
 };
 
 #endif  // RUNNER_DESKTOP_PLATFORM_LINUX_H_
