@@ -22,10 +22,12 @@ use futures_util::StreamExt;
 use percent_encoding::{percent_decode_str, utf8_percent_encode, AsciiSet, NON_ALPHANUMERIC};
 use quick_xml::events::{BytesStart, Event};
 use quick_xml::Reader;
-use reqwest::header::AUTHORIZATION;
+use reqwest::header::{AUTHORIZATION, WWW_AUTHENTICATE};
 use reqwest::{Method, RequestBuilder, Response, StatusCode};
+use serde::{Deserialize, Serialize};
 use std::ops::Range;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::time::Duration;
 
 /// PROPFIND 请求体：只问三个属性，尽量小。
 const PROPFIND_BODY: &str = r#"<?xml version="1.0" encoding="utf-8"?>
@@ -58,6 +60,31 @@ struct DigestChallenge {
     qop: Option<String>,
     opaque: Option<String>,
     algorithm: Option<String>,
+    stale: bool,
+}
+
+/// WebDAV 源配置（支持显式放行自签名 HTTPS TLS 证书）。
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WebDavConfig {
+    /// 源根 URL（`http(s)://[user[:pass]@]host[:port]/path`）。
+    pub base_url: String,
+    /// 可选密码（优先于 URL userinfo 中的密码；不参与序列化落盘）。
+    #[serde(default, skip_serializing)]
+    pub password: Option<String>,
+    /// 是否允许自签名/无效 HTTPS TLS 证书（默认 `false`，仅用户显式开启时生效）。
+    #[serde(default)]
+    pub allow_insecure_tls: bool,
+}
+
+impl WebDavConfig {
+    /// 以安全默认配置（严格校验 HTTPS TLS 证书）构造 WebDAV 配置。
+    pub fn new(base_url: impl Into<String>, password: Option<String>) -> Self {
+        Self {
+            base_url: base_url.into(),
+            password,
+            allow_insecure_tls: false,
+        }
+    }
 }
 
 /// WebDAV 文件系统。
@@ -72,6 +99,8 @@ pub struct WebDavVfs {
     password: String,
     /// 是否有可用凭据。
     has_credentials: bool,
+    /// 是否显式允许自签名/无效 HTTPS 证书。
+    allow_insecure_tls: bool,
     /// HTTP 客户端（连接池 + 跳转策略）。
     client: reqwest::Client,
     /// 服务器给的 Digest 挑战；有值后所有请求都走 Digest。
@@ -85,18 +114,45 @@ pub struct WebDavVfs {
 }
 
 impl WebDavVfs {
-    /// 以 `http(s)://[user[:pass]@]host[:port]/path` 为根创建。
+    /// 以 `http(s)://[user[:pass]@]host[:port]/path` 为根创建（默认严格校验 HTTPS 证书）。
     ///
     /// 构造是同步且不发网络请求的：能力、路径解析都在本地完成。
     pub fn new(base_url: &str, password: Option<String>) -> Result<Self> {
+        Self::new_with_tls(base_url, password, false)
+    }
+
+    /// 根据 [`WebDavConfig`] 创建 WebDAV 文件系统实例。
+    pub fn from_config(config: &WebDavConfig) -> Result<Self> {
+        Self::new_with_tls(
+            &config.base_url,
+            config.password.clone(),
+            config.allow_insecure_tls,
+        )
+    }
+
+    /// 创建 WebDAV 文件系统，并显式控制是否允许自签名/无效 HTTPS TLS 证书。
+    ///
+    /// 仅当 `allow_insecure_tls == true` 时才会对底层 `reqwest::Client` 启用
+    /// `danger_accept_invalid_certs(true)`。
+    pub fn new_with_tls(
+        base_url: &str,
+        password: Option<String>,
+        allow_insecure_tls: bool,
+    ) -> Result<Self> {
         let parsed = parse_base_url(base_url)?;
         // 必须关闭 reqwest 自动跳转：它在 301/302/303 上会把 PROPFIND 改成 GET，
         // 导致 Apache / nginx / 群晖对「目录不带结尾 `/`」的 301 跳转后拿到 HTML 而非 multistatus，
         // 子目录全部列不出来（「加了 NAS 资源也不出现」的根因之一）。跳转由 [`Self::send`] 手动跟随并保留方法。
-        let client = reqwest::Client::builder()
+        let mut builder = reqwest::Client::builder()
             .user_agent(concat!("FiraPlayer/", env!("CARGO_PKG_VERSION")))
             .redirect(reqwest::redirect::Policy::none())
-            .connect_timeout(std::time::Duration::from_secs(10))
+            .connect_timeout(Duration::from_secs(10))
+            .read_timeout(Duration::from_secs(30))
+            .tcp_keepalive(Duration::from_secs(30));
+        if allow_insecure_tls {
+            builder = builder.danger_accept_invalid_certs(true);
+        }
+        let client = builder
             .build()
             .map_err(|e| FiraError::internal(format!("webdav: 创建 HTTP 客户端失败: {e}")))?;
         // 钥匙串里取来的密码也算"有凭据"：地址里不带 userinfo 时同样要发 Basic 认证。
@@ -108,12 +164,18 @@ impl WebDavVfs {
             user: parsed.user,
             password: keychain.or(parsed.password).unwrap_or_default(),
             has_credentials,
+            allow_insecure_tls,
             client,
             digest: tokio::sync::Mutex::new(None),
             nc: AtomicU32::new(1),
             cnonce: cnonce(),
             saw_mtime: AtomicBool::new(false),
         })
+    }
+
+    /// 返回当前客户端是否显式启用了自签名/无效 HTTPS TLS 证书放行。
+    pub fn allow_insecure_tls(&self) -> bool {
+        self.allow_insecure_tls
     }
 
     /// 某个 [`VfsPath`] 对应的绝对 URL（已 percent 编码）。
@@ -187,31 +249,55 @@ impl WebDavVfs {
         };
         let resp = rb.send().await.map_err(net_err)?;
 
-        if resp.status() != StatusCode::UNAUTHORIZED
-            || !with_auth
-            || !self.has_credentials
-            || challenge.is_some()
-        {
+        if resp.status() != StatusCode::UNAUTHORIZED || !with_auth || !self.has_credentials {
             return Ok(resp);
         }
-        // 第一次 401：看服务器是不是想要 Digest。
-        let Some(fresh) = resp
+        // 收到 401：检查全部 WWW-Authenticate 头（部分服务器会同时返回 Basic 与 Digest）。
+        let fresh = resp
             .headers()
-            .get("www-authenticate")
-            .and_then(|v| v.to_str().ok())
-            .and_then(parse_digest_challenge)
-        else {
+            .get_all(WWW_AUTHENTICATE)
+            .iter()
+            .filter_map(|v| v.to_str().ok())
+            .find_map(parse_digest_challenge);
+        let Some(fresh) = fresh else {
+            if challenge.is_some() {
+                *self.digest.lock().await = None;
+            }
             return Ok(resp);
         };
-        tracing::debug!(
-            target: "vfs::webdav",
-            realm = %fresh.realm,
-            "服务器要求 Digest 认证，重试请求"
-        );
+        if let Some(prev) = challenge.as_ref() {
+            // 已有缓存 Digest 挑战时，仅在服务器标记 stale=true 或下发新 nonce/realm/opaque 时轮换重试一次。
+            let rotated = fresh.stale
+                || fresh.nonce != prev.nonce
+                || fresh.realm != prev.realm
+                || fresh.opaque != prev.opaque;
+            if !rotated {
+                *self.digest.lock().await = None;
+                return Ok(resp);
+            }
+            *self.digest.lock().await = None;
+            self.nc.store(1, Ordering::Relaxed);
+            tracing::debug!(
+                target: "vfs::webdav",
+                realm = %fresh.realm,
+                stale = fresh.stale,
+                "Digest nonce 已轮换，刷新挑战并重试一次"
+            );
+        } else {
+            tracing::debug!(
+                target: "vfs::webdav",
+                realm = %fresh.realm,
+                "服务器要求 Digest 认证，重试请求"
+            );
+        }
         let rb = self.apply_auth(build(url), Some(&fresh), method, url);
         let resp = rb.send().await.map_err(net_err)?;
         if resp.status() != StatusCode::UNAUTHORIZED {
-            *self.digest.lock().await = Some(fresh);
+            let mut cached = fresh;
+            cached.stale = false;
+            *self.digest.lock().await = Some(cached);
+        } else {
+            *self.digest.lock().await = None;
         }
         Ok(resp)
     }
@@ -906,6 +992,7 @@ fn parse_digest_challenge(raw: &str) -> Option<DigestChallenge> {
             "qop" => challenge.qop = Some(value),
             "opaque" => challenge.opaque = Some(value),
             "algorithm" => challenge.algorithm = Some(value),
+            "stale" => challenge.stale = value.eq_ignore_ascii_case("true"),
             _ => {}
         }
     }
@@ -1235,6 +1322,7 @@ mod tests {
             qop: Some("auth".to_string()),
             opaque: Some("5ccc069c403ebaf9f0171e9517f40e41".to_string()),
             algorithm: Some("MD5".to_string()),
+            stale: false,
         };
         let header = digest_authorization(
             "Mufasa",
@@ -1308,5 +1396,148 @@ mod tests {
             status_err(StatusCode::BAD_GATEWAY, "GET").code,
             ErrorCode::Network
         );
+    }
+
+    #[test]
+    fn digest_challenge_parses_stale_flag() {
+        let stale = parse_digest_challenge(
+            r#"Digest realm="NAS", nonce="n2", qop="auth", stale=true"#,
+        )
+        .expect("stale digest");
+        assert!(stale.stale);
+        assert_eq!(stale.nonce, "n2");
+
+        let quoted = parse_digest_challenge(
+            r#"Digest realm="NAS", nonce="n3", qop="auth", stale="TRUE""#,
+        )
+        .expect("quoted stale digest");
+        assert!(quoted.stale);
+
+        let not_stale = parse_digest_challenge(
+            r#"Digest realm="NAS", nonce="n4", qop="auth", stale=false"#,
+        )
+        .expect("non-stale digest");
+        assert!(!not_stale.stale);
+    }
+
+    #[test]
+    fn webdav_config_allow_insecure_tls_defaults_false_and_wires_opt_in() {
+        let cfg: WebDavConfig =
+            serde_json::from_str(r#"{"base_url":"https://nas.local:5006/dav"}"#)
+                .expect("legacy json without allow_insecure_tls");
+        assert!(!cfg.allow_insecure_tls);
+        let default_vfs = WebDavVfs::from_config(&cfg).expect("default vfs");
+        assert!(!default_vfs.allow_insecure_tls());
+
+        let opt_in: WebDavConfig = serde_json::from_str(
+            r#"{"base_url":"https://nas.local:5006/dav","allow_insecure_tls":true}"#,
+        )
+        .expect("opt-in json");
+        assert!(opt_in.allow_insecure_tls);
+        let insecure_vfs = WebDavVfs::from_config(&opt_in).expect("insecure vfs");
+        assert!(insecure_vfs.allow_insecure_tls());
+    }
+
+    #[tokio::test]
+    async fn digest_nonce_rotation_refreshes_cached_challenge_and_retries_once() {
+        use std::sync::Arc;
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+        let addr = listener.local_addr().expect("addr");
+        let hits = Arc::new(AtomicU32::new(0));
+        let hits_srv = Arc::clone(&hits);
+
+        let server = tokio::spawn(async move {
+            // Expect 4 requests across 2 read_range calls:
+            // 1) Basic -> 401 Digest nonce="nonce-1"
+            // 2) Digest nonce="nonce-1" -> 206 "hello"
+            // 3) Digest nonce="nonce-1" (cached, now expired on NAS) -> 401 Digest nonce="nonce-2", stale=true
+            // 4) Digest nonce="nonce-2" -> 206 "world"
+            for expected_step in 1..=4 {
+                let (mut sock, _) = listener.accept().await.expect("accept");
+                let mut buf = vec![0u8; 4096];
+                let n = sock.read(&mut buf).await.expect("read");
+                let req = String::from_utf8_lossy(&buf[..n]).into_owned();
+                let step = hits_srv.fetch_add(1, Ordering::SeqCst) + 1;
+                assert_eq!(step, expected_step);
+
+                let resp = match step {
+                    1 => concat!(
+                        "HTTP/1.1 401 Unauthorized\r\n",
+                        "WWW-Authenticate: Digest realm=\"NAS\", nonce=\"nonce-1\", qop=\"auth\"\r\n",
+                        "Content-Length: 0\r\n",
+                        "Connection: close\r\n\r\n"
+                    )
+                    .to_string(),
+                    2 => {
+                        assert!(
+                            req.contains("nonce=\"nonce-1\""),
+                            "step 2 expected nonce-1, got:\n{req}"
+                        );
+                        concat!(
+                            "HTTP/1.1 206 Partial Content\r\n",
+                            "Content-Length: 5\r\n",
+                            "Connection: close\r\n\r\n",
+                            "hello"
+                        )
+                        .to_string()
+                    }
+                    3 => {
+                        assert!(
+                            req.contains("nonce=\"nonce-1\""),
+                            "step 3 expected cached nonce-1, got:\n{req}"
+                        );
+                        concat!(
+                            "HTTP/1.1 401 Unauthorized\r\n",
+                            "WWW-Authenticate: Digest realm=\"NAS\", nonce=\"nonce-2\", qop=\"auth\", stale=true\r\n",
+                            "Content-Length: 0\r\n",
+                            "Connection: close\r\n\r\n"
+                        )
+                        .to_string()
+                    }
+                    4 => {
+                        assert!(
+                            req.contains("nonce=\"nonce-2\""),
+                            "step 4 expected rotated nonce-2, got:\n{req}"
+                        );
+                        assert!(
+                            req.contains("nc=00000001"),
+                            "step 4 expected nc reset to 00000001, got:\n{req}"
+                        );
+                        concat!(
+                            "HTTP/1.1 206 Partial Content\r\n",
+                            "Content-Length: 5\r\n",
+                            "Connection: close\r\n\r\n",
+                            "world"
+                        )
+                        .to_string()
+                    }
+                    _ => unreachable!(),
+                };
+                sock.write_all(resp.as_bytes()).await.expect("write");
+            }
+        });
+
+        let vfs = WebDavVfs::new(
+            &format!("http://alice:secret@{addr}/dav"),
+            None,
+        )
+        .expect("vfs");
+        let path = VfsPath::parse("movie.mkv").expect("path");
+
+        let first = vfs.read_range(&path, 0..5).await.expect("first read");
+        assert_eq!(&first[..], b"hello");
+
+        let second = vfs.read_range(&path, 5..10).await.expect("rotated read");
+        assert_eq!(&second[..], b"world");
+
+        let cached = vfs.digest.lock().await.clone().expect("cached digest");
+        assert_eq!(cached.nonce, "nonce-2");
+        assert!(!cached.stale);
+
+        server.await.expect("server join");
+        assert_eq!(hits.load(Ordering::SeqCst), 4);
     }
 }

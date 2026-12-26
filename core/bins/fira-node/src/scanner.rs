@@ -211,6 +211,7 @@ impl ScanManager {
                 credential_ref: None,
                 options: BTreeMap::new(),
                 enabled: true,
+                allow_insecure_tls: false,
             };
 
             match self.core.add_source(cfg).await {
@@ -846,6 +847,7 @@ mod tests {
             credential_ref: None,
             options: BTreeMap::new(),
             enabled: true,
+            allow_insecure_tls: false,
         };
         od_cfg.set_scan_mode(SourceScanMode::BrowseOnly);
         core.add_source(od_cfg).await.unwrap();

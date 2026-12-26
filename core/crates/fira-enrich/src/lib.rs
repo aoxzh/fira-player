@@ -42,7 +42,7 @@ pub use itunes::{ItunesClient, DEFAULT_ITUNES_API_BASE};
 pub use scrobbler::{
     BangumiScrobblerClient, BangumiWatchingAnime, ScrobbleAction, ScrobbleMediaIds,
     ScrobbleOutcome, ScrobblerProvider, SimklClient, TraktClient, TraktDeviceCode,
-    TraktDevicePollResult, TraktTokenResponse, WatchedHistoryEntry,
+    TraktDevicePollResult, TraktPlaybackItem, TraktTokenResponse, WatchedHistoryEntry,
     DEFAULT_SCROBBLE_WATCHED_THRESHOLD, DEFAULT_SIMKL_API_BASE, DEFAULT_TRAKT_API_BASE,
 };
 pub use subtitle_search::{

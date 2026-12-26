@@ -120,6 +120,19 @@ pub struct WatchedHistoryEntry {
     pub watched_at: String,
 }
 
+/// Single paused playback resume entry returned by Trakt `GET /sync/playback`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TraktPlaybackItem {
+    /// Provider-assigned playback record ID (used for `DELETE /sync/playback/{id}`).
+    pub id: u64,
+    /// Clamped playback progress percentage (`0.0..=100.0`).
+    pub progress: f32,
+    /// ISO-8601 UTC timestamp when playback was paused (`paused_at`).
+    pub paused_at: String,
+    /// Media identifiers (movie or show + episode).
+    pub ids: ScrobbleMediaIds,
+}
+
 /// Unified asynchronous watch-sync & scrobbler provider contract.
 #[async_trait]
 pub trait ScrobblerProvider: Send + Sync {
@@ -394,6 +407,107 @@ impl TraktClient {
         let mut next = self.clone();
         next.access_token = clean_opt(Some(access_token.into()));
         next
+    }
+
+    /// Pull paused playback resume positions from Trakt (`GET /sync/playback`).
+    pub async fn pull_playback_progress(
+        &self,
+        limit: Option<u32>,
+    ) -> Result<Vec<TraktPlaybackItem>> {
+        self.check_circuit()?;
+        let token = self.require_token()?;
+        let url = match limit {
+            Some(lim) if lim > 0 => {
+                let capped = lim.clamp(1, 200);
+                format!("{}/sync/playback?limit={capped}", self.api_base)
+            }
+            _ => format!("{}/sync/playback", self.api_base),
+        };
+
+        let resp = self
+            .client
+            .get(&url)
+            .header("trakt-api-version", "2")
+            .header("trakt-api-key", &self.client_id)
+            .bearer_auth(token)
+            .send()
+            .await
+            .map_err(|e| self.record_network_err("Trakt playback pull", e))?;
+
+        let status = resp.status();
+        if !status.is_success() {
+            return Err(self.map_http_status(status, "Trakt playback pull"));
+        }
+        let raw: Vec<Value> = resp.json().await.map_err(|e| {
+            FiraError::new(ErrorCode::Decode, format!("Trakt playback JSON: {e}"))
+        })?;
+        self.breaker.record_success();
+
+        let mut out = Vec::with_capacity(raw.len());
+        for item in raw {
+            let Some(id) = item.get("id").and_then(Value::as_u64) else {
+                continue;
+            };
+            let progress = item
+                .get("progress")
+                .and_then(Value::as_f64)
+                .map(|p| clamp_progress(p as f32))
+                .unwrap_or(0.0);
+            let paused_at = item
+                .get("paused_at")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string();
+            let kind = item.get("type").and_then(Value::as_str).unwrap_or("");
+            if kind == "movie" {
+                if let Some(movie) = item.get("movie") {
+                    out.push(TraktPlaybackItem {
+                        id,
+                        progress,
+                        paused_at,
+                        ids: parse_trakt_object_ids(movie, None),
+                    });
+                }
+            } else if kind == "episode" {
+                if let Some(show) = item.get("show") {
+                    let ep = item.get("episode");
+                    out.push(TraktPlaybackItem {
+                        id,
+                        progress,
+                        paused_at,
+                        ids: parse_trakt_object_ids(show, ep),
+                    });
+                }
+            }
+        }
+        Ok(out)
+    }
+
+    /// Remove a paused playback resume entry on Trakt (`DELETE /sync/playback/{id}`).
+    pub async fn delete_playback_progress(&self, playback_id: u64) -> Result<()> {
+        if playback_id == 0 {
+            return Err(FiraError::invalid("Trakt playback_id must be positive"));
+        }
+        self.check_circuit()?;
+        let token = self.require_token()?;
+        let url = format!("{}/sync/playback/{playback_id}", self.api_base);
+
+        let resp = self
+            .client
+            .delete(&url)
+            .header("trakt-api-version", "2")
+            .header("trakt-api-key", &self.client_id)
+            .bearer_auth(token)
+            .send()
+            .await
+            .map_err(|e| self.record_network_err("Trakt playback delete", e))?;
+
+        let status = resp.status();
+        if !status.is_success() {
+            return Err(self.map_http_status(status, "Trakt playback delete"));
+        }
+        self.breaker.record_success();
+        Ok(())
     }
 
     fn require_token(&self) -> Result<&str> {
@@ -1634,6 +1748,105 @@ mod tests {
 
         let pushed = client.push_watched_history(&pulled).await.unwrap();
         assert_eq!(pushed, 1);
+
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn trakt_sync_playback_get_and_delete() {
+        use axum::routing::delete;
+        let deleted_id = Arc::new(AtomicUsize::new(0));
+        let router = Router::new()
+            .route(
+                "/sync/playback",
+                get(|headers: HeaderMap, Query(q): Query<HashMap<String, String>>| async move {
+                    assert_eq!(headers.get("trakt-api-version").unwrap(), "2");
+                    assert_eq!(headers.get("trakt-api-key").unwrap(), "trakt-cid");
+                    assert_eq!(headers.get("authorization").unwrap(), "Bearer trakt-tok");
+                    assert_eq!(q.get("limit").map(String::as_str), Some("25"));
+                    Json(json!([
+                        {
+                            "id": 101,
+                            "progress": 42.5,
+                            "paused_at": "2026-12-25T10:00:00.000Z",
+                            "type": "movie",
+                            "movie": {
+                                "title": "Interstellar",
+                                "year": 2014,
+                                "ids": { "tmdb": 157336, "imdb": "tt0816692" }
+                            }
+                        },
+                        {
+                            "id": 202,
+                            "progress": 67.25,
+                            "paused_at": "2026-12-25T11:30:00.000Z",
+                            "type": "episode",
+                            "show": {
+                                "title": "Severance",
+                                "year": 2022,
+                                "ids": { "tmdb": 95396, "imdb": "tt11280740" }
+                            },
+                            "episode": {
+                                "season": 1,
+                                "number": 4
+                            }
+                        }
+                    ]))
+                }),
+            )
+            .route(
+                "/sync/playback/{id}",
+                delete(
+                    |State(del): State<Arc<AtomicUsize>>,
+                     headers: HeaderMap,
+                     AxumPath(id): AxumPath<u64>| async move {
+                        assert_eq!(headers.get("trakt-api-version").unwrap(), "2");
+                        assert_eq!(headers.get("trakt-api-key").unwrap(), "trakt-cid");
+                        assert_eq!(headers.get("authorization").unwrap(), "Bearer trakt-tok");
+                        if id == 101 {
+                            del.store(id as usize, Ordering::SeqCst);
+                            StatusCode::NO_CONTENT
+                        } else {
+                            StatusCode::NOT_FOUND
+                        }
+                    },
+                ),
+            )
+            .with_state(Arc::clone(&deleted_id));
+
+        let (base, server) = spawn_mock_server(router).await;
+        let client = TraktClient::with_endpoint(
+            &base,
+            "trakt-cid",
+            None,
+            Some("trakt-tok".into()),
+            reqwest::Client::new(),
+        )
+        .unwrap();
+
+        let items = client.pull_playback_progress(Some(25)).await.unwrap();
+        assert_eq!(items.len(), 2);
+        assert_eq!(items[0].id, 101);
+        assert!((items[0].progress - 42.5).abs() < 0.01);
+        assert_eq!(items[0].paused_at, "2026-12-25T10:00:00.000Z");
+        assert_eq!(items[0].ids.tmdb_id, Some(157336));
+        assert_eq!(items[0].ids.imdb_id.as_deref(), Some("tt0816692"));
+        assert!(!items[0].ids.is_episode());
+
+        assert_eq!(items[1].id, 202);
+        assert_eq!(items[1].ids.tmdb_id, Some(95396));
+        assert_eq!(items[1].ids.season, Some(1));
+        assert_eq!(items[1].ids.episode, Some(4));
+        assert!(items[1].ids.is_episode());
+
+        client.delete_playback_progress(101).await.unwrap();
+        assert_eq!(deleted_id.load(Ordering::SeqCst), 101);
+
+        let not_found = client.delete_playback_progress(999).await.unwrap_err();
+        assert_eq!(not_found.code, ErrorCode::NotFound);
+
+        let invalid = client.delete_playback_progress(0).await.unwrap_err();
+        assert_eq!(invalid.code, ErrorCode::InvalidArgument);
 
         server.abort();
     }

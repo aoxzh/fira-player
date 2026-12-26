@@ -1177,6 +1177,7 @@ mod tests {
                 credential_ref: None,
                 options: opts,
                 enabled: true,
+                allow_insecure_tls: false,
             })
             .await
             .expect("add source");

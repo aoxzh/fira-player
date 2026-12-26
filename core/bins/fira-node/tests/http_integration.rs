@@ -1071,6 +1071,7 @@ async fn scan_endpoint_honors_on_demand_scan_mode_and_degrades_trickplay_without
         credential_ref: None,
         options: Default::default(),
         enabled: true,
+        allow_insecure_tls: false,
     };
     od_source.set_scan_mode(fira_types::SourceScanMode::BrowseOnly);
     state.core.add_source(od_source).await.unwrap();

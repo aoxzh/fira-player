@@ -367,6 +367,7 @@ mod tests {
                 credential_ref: None,
                 options: BTreeMap::new(),
                 enabled: true,
+                allow_insecure_tls: false,
             })
             .await
             .expect("local source");
@@ -381,6 +382,7 @@ mod tests {
                 credential_ref: None,
                 options: BTreeMap::new(),
                 enabled: true,
+                allow_insecure_tls: false,
             })
             .await
             .expect("smb source");
@@ -395,6 +397,7 @@ mod tests {
                 credential_ref: None,
                 options: BTreeMap::new(),
                 enabled: true,
+                allow_insecure_tls: false,
             })
             .await
             .expect("jellyfin source");

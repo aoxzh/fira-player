@@ -1281,6 +1281,7 @@ name = "fira-types"
 version = "0.3.6"
 dependencies = [
  "serde",
+ "serde_json",
  "thiserror",
  "uuid",
 ]
@@ -1302,6 +1303,7 @@ dependencies = [
  "reqwest",
  "russh",
  "russh-sftp",
+ "serde",
  "serde_json",
  "smb2",
  "tokio",

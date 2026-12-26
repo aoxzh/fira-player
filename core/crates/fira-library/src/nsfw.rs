@@ -822,6 +822,7 @@ mod tests {
                 credential_ref: None,
                 options: BTreeMap::new(),
                 enabled: true,
+                allow_insecure_tls: false,
             })
             .await
             .expect("add sfw source");
@@ -838,6 +839,7 @@ mod tests {
                 credential_ref: None,
                 options: nsfw_opts,
                 enabled: true,
+                allow_insecure_tls: false,
             })
             .await
             .expect("add nsfw source");

@@ -17,7 +17,7 @@
 //! - 上游鉴权请求头（`X-Emby-Token` / `X-Plex-Token`）仅驻留 Rust 内存并由回环代理在服务端注入。
 
 use crate::media_server::{
-    self, encode_segment, hdr_badge_from_range, http_client, network_err, parse_xml,
+    self, encode_segment, hdr_badge_from_range, http_client_with_tls, network_err, parse_xml,
     resolution_badge, server_base_urls_for_network, status_err, XmlElement, PLEX_PRODUCT,
 };
 use crate::{is_media_server, FiraCore};
@@ -456,7 +456,10 @@ impl FiraCore {
                     self.jf_list_libraries(source_id, &config, &base_url, &token)
                         .await
                 }
-                SourceKind::Plex => self.plex_list_libraries(source_id, &base_url, &token).await,
+                SourceKind::Plex => {
+                    self.plex_list_libraries(source_id, &config, &base_url, &token)
+                        .await
+                }
                 _ => Err(FiraError::unsupported(
                     "direct mode is only supported for jellyfin, emby, and plex sources",
                 )),
@@ -490,7 +493,7 @@ impl FiraCore {
                         .await
                 }
                 SourceKind::Plex => {
-                    self.plex_get_home_sections(source_id, &base_url, &token, eff_limit)
+                    self.plex_get_home_sections(source_id, &config, &base_url, &token, eff_limit)
                         .await
                 }
                 _ => Err(FiraError::unsupported(
@@ -525,7 +528,7 @@ impl FiraCore {
                         .await
                 }
                 SourceKind::Plex => {
-                    self.plex_browse_items(source_id, &base_url, &token, &query)
+                    self.plex_browse_items(source_id, &config, &base_url, &token, &query)
                         .await
                 }
                 _ => Err(FiraError::unsupported(
@@ -564,7 +567,7 @@ impl FiraCore {
                         .await
                 }
                 SourceKind::Plex => {
-                    self.plex_get_item_detail(source_id, &base_url, &token, remote_id)
+                    self.plex_get_item_detail(source_id, &config, &base_url, &token, remote_id)
                         .await
                 }
                 _ => Err(FiraError::unsupported(
@@ -603,7 +606,7 @@ impl FiraCore {
                         .await
                 }
                 SourceKind::Plex => {
-                    self.plex_resolve_playback(source_id, &base_url, &token, remote_id)
+                    self.plex_resolve_playback(source_id, &config, &base_url, &token, remote_id)
                         .await
                 }
                 _ => Err(FiraError::unsupported(
@@ -640,18 +643,33 @@ impl FiraCore {
         let pos_ms = u64::try_from(position_ms).unwrap_or(0);
         let dur_ms = u64::try_from(duration_ms).unwrap_or(0);
         let (config, token, base_urls, is_away) = self.resolve_direct_source(source_id).await?;
+        let insecure_tls = config.allow_insecure_tls();
         let mut last_err = FiraError::new(ErrorCode::Network, "all media server URLs failed");
         for base_url in base_urls {
             let attempt = match config.kind {
                 SourceKind::Jellyfin | SourceKind::Emby => {
                     jf_report_live_progress(
-                        &base_url, &token, remote_id, pos_ms, dur_ms, is_paused, is_stopped,
+                        &base_url,
+                        &token,
+                        remote_id,
+                        pos_ms,
+                        dur_ms,
+                        is_paused,
+                        is_stopped,
+                        insecure_tls,
                     )
                     .await
                 }
                 SourceKind::Plex => {
                     plex_report_live_progress(
-                        &base_url, &token, remote_id, pos_ms, dur_ms, is_paused, is_stopped,
+                        &base_url,
+                        &token,
+                        remote_id,
+                        pos_ms,
+                        dur_ms,
+                        is_paused,
+                        is_stopped,
+                        insecure_tls,
                     )
                     .await
                 }
@@ -691,7 +709,16 @@ impl FiraCore {
                     self.jf_set_watched(source_id, &config, &base_url, &token, remote_id, watched)
                         .await
                 }
-                SourceKind::Plex => plex_set_watched(&base_url, &token, remote_id, watched).await,
+                SourceKind::Plex => {
+                    plex_set_watched(
+                        &base_url,
+                        &token,
+                        remote_id,
+                        watched,
+                        config.allow_insecure_tls(),
+                    )
+                    .await
+                }
                 _ => Err(FiraError::unsupported(
                     "direct mode is only supported for jellyfin, emby, and plex sources",
                 )),
@@ -728,7 +755,16 @@ impl FiraCore {
                     self.jf_set_favorite(source_id, &config, &base_url, &token, remote_id, favorite)
                         .await
                 }
-                SourceKind::Plex => plex_set_favorite(&base_url, &token, remote_id, favorite).await,
+                SourceKind::Plex => {
+                    plex_set_favorite(
+                        &base_url,
+                        &token,
+                        remote_id,
+                        favorite,
+                        config.allow_insecure_tls(),
+                    )
+                    .await
+                }
                 _ => Err(FiraError::unsupported(
                     "direct mode is only supported for jellyfin, emby, and plex sources",
                 )),
@@ -794,9 +830,20 @@ impl FiraCore {
         if let Some(cached) = self.direct_cache.get_image(&key) {
             return Some(cached);
         }
+        let insecure_tls = self
+            .library
+            .get_source(source_id)
+            .await
+            .map(|s| s.config.allow_insecure_tls())
+            .unwrap_or(false);
         let proxied = self
             .proxy
-            .register_upstream_subtitle(upstream_url, headers, Some(file_name.to_string()))
+            .register_upstream_subtitle_with_tls(
+                upstream_url,
+                headers,
+                Some(file_name.to_string()),
+                insecure_tls,
+            )
             .await
             .ok()?;
         self.direct_cache.put_image(key, proxied.clone());
@@ -1295,7 +1342,7 @@ impl FiraCore {
         base_url: &str,
         token: &str,
     ) -> Result<Vec<DirectLibraryView>> {
-        let client = http_client()?;
+        let client = http_client_with_tls(config.allow_insecure_tls())?;
         let user_id = self
             .jf_resolve_user_id(source_id, config, &client, base_url, token)
             .await?;
@@ -1334,7 +1381,7 @@ impl FiraCore {
         token: &str,
         limit: u32,
     ) -> Result<DirectHomeSections> {
-        let client = http_client()?;
+        let client = http_client_with_tls(config.allow_insecure_tls())?;
         let user_id = self
             .jf_resolve_user_id(source_id, config, &client, base_url, token)
             .await?;
@@ -1446,7 +1493,7 @@ impl FiraCore {
         token: &str,
         query: &DirectBrowseQuery,
     ) -> Result<DirectBrowsePage> {
-        let client = http_client()?;
+        let client = http_client_with_tls(config.allow_insecure_tls())?;
         let user_id = self
             .jf_resolve_user_id(source_id, config, &client, base_url, token)
             .await?;
@@ -1575,7 +1622,7 @@ impl FiraCore {
         token: &str,
         remote_id: &str,
     ) -> Result<DirectItemDetail> {
-        let client = http_client()?;
+        let client = http_client_with_tls(config.allow_insecure_tls())?;
         let user_id = self
             .jf_resolve_user_id(source_id, config, &client, base_url, token)
             .await?;
@@ -1664,9 +1711,15 @@ impl FiraCore {
         let chapters = jf_chapters_to_direct(&item.chapters, runtime_ms);
 
         let segments = if matches!(kind.as_str(), "movie" | "episode") {
-            media_server::jellyfin_fetch_media_segments(config.kind, base_url, token, remote_id)
-                .await
-                .unwrap_or_default()
+            media_server::jellyfin_fetch_media_segments_with_tls(
+                config.kind,
+                base_url,
+                token,
+                remote_id,
+                config.allow_insecure_tls(),
+            )
+            .await
+            .unwrap_or_default()
                 .into_iter()
                 .map(|s| DirectIntroSegment {
                     kind: s.kind.as_str().to_string(),
@@ -1851,7 +1904,8 @@ impl FiraCore {
         token: &str,
         remote_id: &str,
     ) -> Result<DirectPlaybackSession> {
-        let client = http_client()?;
+        let insecure_tls = config.allow_insecure_tls();
+        let client = http_client_with_tls(insecure_tls)?;
         let user_id = self
             .jf_resolve_user_id(source_id, config, &client, base_url, token)
             .await?;
@@ -1910,13 +1964,14 @@ impl FiraCore {
             .and_then(|v| v.trim().parse::<u64>().ok())
             .filter(|&b| b > 0);
 
-        let negotiated = media_server::jellyfin_negotiate_playback_stream_with_options(
+        let negotiated = media_server::jellyfin_negotiate_playback_stream_with_options_and_tls(
             config.kind,
             base_url,
             token,
             remote_id,
             max_bitrate_bps,
             direct_play,
+            insecure_tls,
         )
         .await;
 
@@ -1937,15 +1992,20 @@ impl FiraCore {
                     };
                     let stream_url = if is_hls {
                         self.proxy
-                            .register_remote_http_stream(neg.url, neg.headers)
+                            .register_remote_http_stream_with_tls(
+                                neg.url,
+                                neg.headers,
+                                insecure_tls,
+                            )
                             .await?
                     } else {
                         self.proxy
-                            .register_upstream_video(
+                            .register_upstream_video_with_tls(
                                 neg.url,
                                 neg.headers,
                                 (file_size > 0).then_some(file_size),
                                 Some(format!("video.{eff_c}")),
+                                insecure_tls,
                             )
                             .await?
                     };
@@ -1976,11 +2036,12 @@ impl FiraCore {
                     };
                     let stream_url = self
                         .proxy
-                        .register_upstream_video(
+                        .register_upstream_video_with_tls(
                             u,
                             h,
                             (file_size > 0).then_some(file_size),
                             Some(format!("video.{eff_c}")),
+                            insecure_tls,
                         )
                         .await?;
                     (
@@ -2002,7 +2063,12 @@ impl FiraCore {
                 {
                     if let Ok(sub_url) = self
                         .proxy
-                        .register_upstream_subtitle(surl, sh, Some(format!("subtitle.{}", s.codec)))
+                        .register_upstream_subtitle_with_tls(
+                            surl,
+                            sh,
+                            Some(format!("subtitle.{}", s.codec)),
+                            insecure_tls,
+                        )
                         .await
                     {
                         external_subtitles.push(ExternalSubtitleTarget {
@@ -2017,10 +2083,15 @@ impl FiraCore {
         }
 
         let chapters = jf_chapters_to_direct(&item.chapters, runtime_ms);
-        let segments =
-            media_server::jellyfin_fetch_media_segments(config.kind, base_url, token, remote_id)
-                .await
-                .unwrap_or_default()
+        let segments = media_server::jellyfin_fetch_media_segments_with_tls(
+            config.kind,
+            base_url,
+            token,
+            remote_id,
+            insecure_tls,
+        )
+        .await
+        .unwrap_or_default()
                 .into_iter()
                 .map(|s| DirectIntroSegment {
                     kind: s.kind.as_str().to_string(),
@@ -2065,7 +2136,7 @@ impl FiraCore {
         remote_id: &str,
         watched: bool,
     ) -> Result<()> {
-        let client = http_client()?;
+        let client = http_client_with_tls(config.allow_insecure_tls())?;
         let user_id = self
             .jf_resolve_user_id(source_id, config, &client, base_url, token)
             .await?;
@@ -2100,7 +2171,7 @@ impl FiraCore {
         remote_id: &str,
         favorite: bool,
     ) -> Result<()> {
-        let client = http_client()?;
+        let client = http_client_with_tls(config.allow_insecure_tls())?;
         let user_id = self
             .jf_resolve_user_id(source_id, config, &client, base_url, token)
             .await?;
@@ -2166,8 +2237,9 @@ async fn jf_report_live_progress(
     duration_ms: u64,
     is_paused: bool,
     is_stopped: bool,
+    allow_insecure_tls: bool,
 ) -> Result<()> {
-    let client = http_client()?;
+    let client = http_client_with_tls(allow_insecure_tls)?;
     let ticks = position_ms.saturating_mul(10_000);
     let is_watched = duration_ms > 0 && (position_ms as f64 / duration_ms as f64) >= 0.90;
     let (url, body) = if is_stopped {
@@ -2639,10 +2711,11 @@ impl FiraCore {
     async fn plex_list_libraries(
         &self,
         source_id: SourceId,
+        config: &SourceConfig,
         base_url: &str,
         token: &str,
     ) -> Result<Vec<DirectLibraryView>> {
-        let client = http_client()?;
+        let client = http_client_with_tls(config.allow_insecure_tls())?;
         let root = plex_get_container(
             &client,
             base_url,
@@ -2697,11 +2770,12 @@ impl FiraCore {
     async fn plex_get_home_sections(
         &self,
         source_id: SourceId,
+        config: &SourceConfig,
         base_url: &str,
         token: &str,
         limit: u32,
     ) -> Result<DirectHomeSections> {
-        let client = http_client()?;
+        let client = http_client_with_tls(config.allow_insecure_tls())?;
         let lim_str = limit.to_string();
         let page_query = vec![
             ("X-Plex-Container-Start", "0".to_string()),
@@ -2871,11 +2945,12 @@ impl FiraCore {
     async fn plex_browse_items(
         &self,
         source_id: SourceId,
+        config: &SourceConfig,
         base_url: &str,
         token: &str,
         query: &DirectBrowseQuery,
     ) -> Result<DirectBrowsePage> {
-        let client = http_client()?;
+        let client = http_client_with_tls(config.allow_insecure_tls())?;
         let limit = query
             .limit
             .unwrap_or(DEFAULT_BROWSE_LIMIT)
@@ -3068,11 +3143,12 @@ impl FiraCore {
     async fn plex_get_item_detail(
         &self,
         source_id: SourceId,
+        config: &SourceConfig,
         base_url: &str,
         token: &str,
         remote_id: &str,
     ) -> Result<DirectItemDetail> {
-        let client = http_client()?;
+        let client = http_client_with_tls(config.allow_insecure_tls())?;
         let path = format!("/library/metadata/{}", encode_segment(remote_id));
         let query = vec![
             ("includeChapters", "1".to_string()),
@@ -3320,11 +3396,13 @@ impl FiraCore {
     async fn plex_resolve_playback(
         &self,
         source_id: SourceId,
+        config: &SourceConfig,
         base_url: &str,
         token: &str,
         remote_id: &str,
     ) -> Result<DirectPlaybackSession> {
-        let client = http_client()?;
+        let insecure_tls = config.allow_insecure_tls();
+        let client = http_client_with_tls(insecure_tls)?;
         let path = format!("/library/metadata/{}", encode_segment(remote_id));
         let query = vec![
             ("includeChapters", "1".to_string()),
@@ -3373,11 +3451,12 @@ impl FiraCore {
         let headers = plex_headers(token);
         let uri = self
             .proxy
-            .register_upstream_video(
+            .register_upstream_video_with_tls(
                 stream_upstream,
                 headers.clone(),
                 (size_bytes > 0).then_some(size_bytes),
                 Some(format!("video.{eff_container}")),
+                insecure_tls,
             )
             .await?;
 
@@ -3387,10 +3466,11 @@ impl FiraCore {
                 if let Some(sub_upstream) = plex_resolve_url(base_url, key) {
                     if let Ok(sub_url) = self
                         .proxy
-                        .register_upstream_subtitle(
+                        .register_upstream_subtitle_with_tls(
                             sub_upstream,
                             headers.clone(),
                             Some(format!("subtitle.{}", s.codec)),
+                            insecure_tls,
                         )
                         .await
                     {
@@ -3451,8 +3531,9 @@ async fn plex_report_live_progress(
     duration_ms: u64,
     is_paused: bool,
     is_stopped: bool,
+    allow_insecure_tls: bool,
 ) -> Result<()> {
-    let client = http_client()?;
+    let client = http_client_with_tls(allow_insecure_tls)?;
     let state = if is_stopped {
         "stopped"
     } else if is_paused {
@@ -3487,7 +3568,7 @@ async fn plex_report_live_progress(
     }
 
     if is_stopped && duration_ms > 0 && (position_ms as f64 / duration_ms as f64) >= 0.90 {
-        plex_set_watched(base_url, token, remote_id, true).await?;
+        plex_set_watched(base_url, token, remote_id, true, allow_insecure_tls).await?;
     }
     Ok(())
 }
@@ -3497,8 +3578,9 @@ async fn plex_set_watched(
     token: &str,
     remote_id: &str,
     watched: bool,
+    allow_insecure_tls: bool,
 ) -> Result<()> {
-    let client = http_client()?;
+    let client = http_client_with_tls(allow_insecure_tls)?;
     let endpoint = if watched {
         "/:/scrobble"
     } else {
@@ -3530,8 +3612,9 @@ async fn plex_set_favorite(
     token: &str,
     remote_id: &str,
     favorite: bool,
+    allow_insecure_tls: bool,
 ) -> Result<()> {
-    let client = http_client()?;
+    let client = http_client_with_tls(allow_insecure_tls)?;
     let mut url = reqwest::Url::parse(&format!("{base_url}/:/rate"))
         .map_err(|e| FiraError::invalid(format!("invalid server url: {e}")))?;
     {
@@ -4269,6 +4352,7 @@ mod tests {
             credential_ref: Some("cred-jf".into()),
             options: BTreeMap::new(),
             enabled: true,
+            allow_insecure_tls: false,
         };
         cfg.set_scan_mode(SourceScanMode::Direct);
         let sid = core.add_source(cfg).await.unwrap();
@@ -4472,6 +4556,7 @@ mod tests {
             credential_ref: Some("cred-jf".into()),
             options: BTreeMap::new(),
             enabled: true,
+            allow_insecure_tls: false,
         };
         emby_cfg.set_scan_mode(SourceScanMode::Direct);
         let emby_sid = core.add_source(emby_cfg).await.unwrap();
@@ -4488,6 +4573,7 @@ mod tests {
             credential_ref: None,
             options: BTreeMap::new(),
             enabled: true,
+            allow_insecure_tls: false,
         };
         local_cfg.set_scan_mode(SourceScanMode::Direct);
         assert!(core.add_source(local_cfg).await.is_err());
@@ -4513,6 +4599,7 @@ mod tests {
             credential_ref: Some("cred-plex".into()),
             options: BTreeMap::new(),
             enabled: true,
+            allow_insecure_tls: false,
         };
         cfg.set_scan_mode(SourceScanMode::Direct);
         let sid = core.add_source(cfg).await.unwrap();
@@ -4742,6 +4829,7 @@ mod tests {
             credential_ref: Some("c1".into()),
             options: jf_opts,
             enabled: true,
+            allow_insecure_tls: false,
         };
         jf_cfg.set_scan_mode(SourceScanMode::Direct);
         let jf_sid = core.add_source(jf_cfg).await.unwrap();
@@ -4758,6 +4846,7 @@ mod tests {
             credential_ref: Some("c2".into()),
             options: BTreeMap::new(),
             enabled: true,
+            allow_insecure_tls: false,
         };
         px_cfg.set_scan_mode(SourceScanMode::Direct);
         let px_sid = core.add_source(px_cfg).await.unwrap();

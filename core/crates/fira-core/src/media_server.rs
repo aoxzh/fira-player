@@ -18,7 +18,7 @@ use fira_types::{
 };
 use quick_xml::events::Event;
 use quick_xml::{Reader, XmlVersion};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
 use std::time::Duration;
 
@@ -89,13 +89,53 @@ pub(crate) fn status_err(what: &str, status: reqwest::StatusCode) -> FiraError {
     }
 }
 
+/// 媒体服务器直连配置（支持 Jellyfin / Emby / Plex 与显式自签名 HTTPS 放行）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MediaServerConfig {
+    /// 媒体服务器类型（`Jellyfin` / `Emby` / `Plex`）。
+    pub kind: SourceKind,
+    /// 服务器基础地址（`http(s)://host[:port]`）。
+    pub base_url: String,
+    /// 是否允许自签名/无效 HTTPS TLS 证书（默认 `false`，仅用户显式开启时生效）。
+    #[serde(default)]
+    pub allow_insecure_tls: bool,
+}
+
+impl MediaServerConfig {
+    /// 以安全默认配置（严格校验 HTTPS TLS 证书）构造媒体服务器配置。
+    pub fn new(kind: SourceKind, base_url: impl Into<String>) -> Self {
+        Self {
+            kind,
+            base_url: base_url.into(),
+            allow_insecure_tls: false,
+        }
+    }
+
+    /// 从通用 [`SourceConfig`] 提取媒体服务器连接配置（含 `allow_insecure_tls` 标志）。
+    pub fn from_source_config(config: &SourceConfig, base_url: impl Into<String>) -> Self {
+        Self {
+            kind: config.kind,
+            base_url: base_url.into(),
+            allow_insecure_tls: config.allow_insecure_tls(),
+        }
+    }
+}
+
 pub(crate) fn http_client() -> Result<reqwest::Client> {
-    reqwest::Client::builder()
+    http_client_with_tls(false)
+}
+
+pub(crate) fn http_client_with_tls(allow_insecure_tls: bool) -> Result<reqwest::Client> {
+    let mut builder = reqwest::Client::builder()
         .user_agent(format!("{APP_NAME}/{}", env!("CARGO_PKG_VERSION")))
         .connect_timeout(Duration::from_secs(6))
         .timeout(Duration::from_secs(20))
         .redirect(reqwest::redirect::Policy::none())
-        .pool_max_idle_per_host(4)
+        .pool_max_idle_per_host(4);
+    if allow_insecure_tls {
+        builder = builder.danger_accept_invalid_certs(true);
+    }
+    builder
         .build()
         .map_err(|e| FiraError::internal(format!("build HTTP client: {e}")))
 }
@@ -138,6 +178,15 @@ struct JellyfinClient {
 
 impl JellyfinClient {
     fn new(kind: SourceKind, base_url: &str, token: String) -> Result<Self> {
+        Self::new_with_tls(kind, base_url, token, false)
+    }
+
+    fn new_with_tls(
+        kind: SourceKind,
+        base_url: &str,
+        token: String,
+        allow_insecure_tls: bool,
+    ) -> Result<Self> {
         if !matches!(kind, SourceKind::Jellyfin | SourceKind::Emby) {
             return Err(FiraError::invalid("not a jellyfin/emby source"));
         }
@@ -149,7 +198,7 @@ impl JellyfinClient {
             kind,
             base_url,
             token,
-            client: http_client()?,
+            client: http_client_with_tls(allow_insecure_tls)?,
         })
     }
 
@@ -551,7 +600,18 @@ pub async fn jellyfin_login(
     username: &str,
     password: &str,
 ) -> Result<String> {
-    let client = http_client()?;
+    jellyfin_login_with_tls(kind, base_url, username, password, false).await
+}
+
+/// 使用 Jellyfin / Emby 用户名密码登录，并显式控制是否允许自签名/无效 HTTPS TLS 证书。
+pub async fn jellyfin_login_with_tls(
+    kind: SourceKind,
+    base_url: &str,
+    username: &str,
+    password: &str,
+    allow_insecure_tls: bool,
+) -> Result<String> {
+    let client = http_client_with_tls(allow_insecure_tls)?;
     let base_url = normalize_base_url(base_url)?;
     let url = format!("{base_url}/Users/AuthenticateByName");
     let device_id = uuid::Uuid::new_v4().simple().to_string();
@@ -587,7 +647,17 @@ pub async fn jellyfin_login(
 
 /// 校验 Jellyfin / Emby 服务器连通性与 token 有效性。
 pub async fn jellyfin_ping(kind: SourceKind, base_url: &str, token: &str) -> Result<()> {
-    JellyfinClient::new(kind, base_url, token.to_string())?
+    jellyfin_ping_with_tls(kind, base_url, token, false).await
+}
+
+/// 校验 Jellyfin / Emby 服务器连通性与 token 有效性，并显式控制是否允许自签名/无效 HTTPS 证书。
+pub async fn jellyfin_ping_with_tls(
+    kind: SourceKind,
+    base_url: &str,
+    token: &str,
+    allow_insecure_tls: bool,
+) -> Result<()> {
+    JellyfinClient::new_with_tls(kind, base_url, token.to_string(), allow_insecure_tls)?
         .ping()
         .await
 }
@@ -599,7 +669,19 @@ pub async fn jellyfin_scan(
     token: &str,
     cache: &ArtworkCache,
 ) -> Result<Vec<ServerMediaEntry>> {
-    let client = JellyfinClient::new(kind, base_url, token.to_string())?;
+    jellyfin_scan_with_tls(kind, base_url, token, cache, false).await
+}
+
+/// 扫描 Jellyfin / Emby 影视库，并显式控制是否允许自签名/无效 HTTPS 证书。
+pub async fn jellyfin_scan_with_tls(
+    kind: SourceKind,
+    base_url: &str,
+    token: &str,
+    cache: &ArtworkCache,
+    allow_insecure_tls: bool,
+) -> Result<Vec<ServerMediaEntry>> {
+    let client =
+        JellyfinClient::new_with_tls(kind, base_url, token.to_string(), allow_insecure_tls)?;
     let scan = client.list_entries(cache);
     tokio::time::timeout(Duration::from_secs(120), scan)
         .await
@@ -655,7 +737,22 @@ pub async fn jellyfin_report_progress(
     position_ms: u64,
     is_watched: bool,
 ) -> Result<()> {
-    let client = JellyfinClient::new(kind, base_url, token.to_string())?;
+    jellyfin_report_progress_with_tls(kind, base_url, token, item_id, position_ms, is_watched, false)
+        .await
+}
+
+/// 将本机观影进度双向回写至 Jellyfin / Emby 服务端，并显式控制是否允许自签名/无效 HTTPS 证书。
+pub async fn jellyfin_report_progress_with_tls(
+    kind: SourceKind,
+    base_url: &str,
+    token: &str,
+    item_id: &str,
+    position_ms: u64,
+    is_watched: bool,
+    allow_insecure_tls: bool,
+) -> Result<()> {
+    let client =
+        JellyfinClient::new_with_tls(kind, base_url, token.to_string(), allow_insecure_tls)?;
     let ticks = position_ms.saturating_mul(10_000);
     let url = format!("{}/Sessions/Playing/Stopped", client.base_url);
     let body = serde_json::json!({
@@ -715,12 +812,24 @@ pub async fn jellyfin_fetch_media_segments(
     token: &str,
     item_id: &str,
 ) -> Result<Vec<fira_scanner::intro_detect::IntroSegment>> {
+    jellyfin_fetch_media_segments_with_tls(kind, base_url, token, item_id, false).await
+}
+
+/// 从 Jellyfin / Emby 拉取条目的片头/片尾跳过区间，并显式控制是否允许自签名/无效 HTTPS 证书。
+pub async fn jellyfin_fetch_media_segments_with_tls(
+    kind: SourceKind,
+    base_url: &str,
+    token: &str,
+    item_id: &str,
+    allow_insecure_tls: bool,
+) -> Result<Vec<fira_scanner::intro_detect::IntroSegment>> {
     use fira_scanner::intro_detect::{
         normalize_media_segments, MediaSegmentPayload, MediaSegmentsResponse, SOURCE_EMBY,
         SOURCE_JELLYFIN,
     };
 
-    let client = JellyfinClient::new(kind, base_url, token.to_string())?;
+    let client =
+        JellyfinClient::new_with_tls(kind, base_url, token.to_string(), allow_insecure_tls)?;
     let source_name = if kind == SourceKind::Emby {
         SOURCE_EMBY
     } else {
@@ -886,6 +995,28 @@ pub async fn jellyfin_negotiate_playback_stream_with_options(
     max_bitrate_bps: Option<u64>,
     allow_direct_play: bool,
 ) -> Result<NegotiatedPlaybackStream> {
+    jellyfin_negotiate_playback_stream_with_options_and_tls(
+        kind,
+        base_url,
+        token,
+        item_id,
+        max_bitrate_bps,
+        allow_direct_play,
+        false,
+    )
+    .await
+}
+
+/// 调用 Jellyfin / Emby `POST /Items/{id}/PlaybackInfo`，支持显式控制 DirectPlay 与自签名 HTTPS 证书放行。
+pub async fn jellyfin_negotiate_playback_stream_with_options_and_tls(
+    kind: SourceKind,
+    base_url: &str,
+    token: &str,
+    item_id: &str,
+    max_bitrate_bps: Option<u64>,
+    allow_direct_play: bool,
+    allow_insecure_tls: bool,
+) -> Result<NegotiatedPlaybackStream> {
     #[derive(Deserialize)]
     #[serde(rename_all = "PascalCase")]
     struct PlaybackInfoResponse {
@@ -910,7 +1041,8 @@ pub async fn jellyfin_negotiate_playback_stream_with_options(
         transcoding_url: Option<String>,
     }
 
-    let client = JellyfinClient::new(kind, base_url, token.to_string())?;
+    let client =
+        JellyfinClient::new_with_tls(kind, base_url, token.to_string(), allow_insecure_tls)?;
     let encoded_id = encode_segment(item_id);
     let url = format!("{}/Items/{encoded_id}/PlaybackInfo", client.base_url);
     let max_br = max_bitrate_bps.unwrap_or(120_000_000);
@@ -1035,7 +1167,7 @@ struct PlexClient {
 }
 
 impl PlexClient {
-    fn new(base_url: &str, token: String) -> Result<Self> {
+    fn new_with_tls(base_url: &str, token: String, allow_insecure_tls: bool) -> Result<Self> {
         let base_url = normalize_base_url(base_url)?;
         if token.trim().is_empty() {
             return Err(FiraError::new(ErrorCode::Auth, "plex token is empty"));
@@ -1043,7 +1175,7 @@ impl PlexClient {
         Ok(Self {
             base_url,
             token,
-            client: http_client()?,
+            client: http_client_with_tls(allow_insecure_tls)?,
             client_id: uuid::Uuid::new_v4().simple().to_string(),
         })
     }
@@ -1538,7 +1670,18 @@ fn plex_uid(
 
 /// 校验 Plex 服务器连通性与 token 有效性。
 pub async fn plex_ping(base_url: &str, token: &str) -> Result<()> {
-    PlexClient::new(base_url, token.to_string())?.ping().await
+    plex_ping_with_tls(base_url, token, false).await
+}
+
+/// 校验 Plex 服务器连通性与 token 有效性，并显式控制是否允许自签名/无效 HTTPS 证书。
+pub async fn plex_ping_with_tls(
+    base_url: &str,
+    token: &str,
+    allow_insecure_tls: bool,
+) -> Result<()> {
+    PlexClient::new_with_tls(base_url, token.to_string(), allow_insecure_tls)?
+        .ping()
+        .await
 }
 
 /// 扫描 Plex 影视库并返回入库条目（含本地缓存的海报路径）。
@@ -1547,7 +1690,17 @@ pub async fn plex_scan(
     token: &str,
     cache: &ArtworkCache,
 ) -> Result<Vec<ServerMediaEntry>> {
-    let client = PlexClient::new(base_url, token.to_string())?;
+    plex_scan_with_tls(base_url, token, cache, false).await
+}
+
+/// 扫描 Plex 影视库，并显式控制是否允许自签名/无效 HTTPS 证书。
+pub async fn plex_scan_with_tls(
+    base_url: &str,
+    token: &str,
+    cache: &ArtworkCache,
+    allow_insecure_tls: bool,
+) -> Result<Vec<ServerMediaEntry>> {
+    let client = PlexClient::new_with_tls(base_url, token.to_string(), allow_insecure_tls)?;
     let scan = client.list_entries(cache);
     tokio::time::timeout(Duration::from_secs(120), scan)
         .await
@@ -1560,7 +1713,17 @@ pub async fn plex_stream_source(
     token: &str,
     rating_key: &str,
 ) -> Result<(String, Vec<(String, String)>, String, u64)> {
-    let client = PlexClient::new(base_url, token.to_string())?;
+    plex_stream_source_with_tls(base_url, token, rating_key, false).await
+}
+
+/// 解析 Plex 条目的直连播放地址（Part key）与认证头，并显式控制是否允许自签名/无效 HTTPS 证书。
+pub async fn plex_stream_source_with_tls(
+    base_url: &str,
+    token: &str,
+    rating_key: &str,
+    allow_insecure_tls: bool,
+) -> Result<(String, Vec<(String, String)>, String, u64)> {
+    let client = PlexClient::new_with_tls(base_url, token.to_string(), allow_insecure_tls)?;
     let (part_key, container, size) = client.part_info(rating_key).await?;
     let base = reqwest::Url::parse(&client.base_url)
         .map_err(|e| FiraError::invalid(format!("invalid server url: {e}")))?;
@@ -1590,7 +1753,29 @@ pub async fn plex_report_progress(
     duration_ms: u64,
     is_watched: bool,
 ) -> Result<()> {
-    let client = PlexClient::new(base_url, token.to_string())?;
+    plex_report_progress_with_tls(
+        base_url,
+        token,
+        rating_key,
+        position_ms,
+        duration_ms,
+        is_watched,
+        false,
+    )
+    .await
+}
+
+/// 将本机观影进度双向回写至 Plex 服务端，并显式控制是否允许自签名/无效 HTTPS 证书。
+pub async fn plex_report_progress_with_tls(
+    base_url: &str,
+    token: &str,
+    rating_key: &str,
+    position_ms: u64,
+    duration_ms: u64,
+    is_watched: bool,
+    allow_insecure_tls: bool,
+) -> Result<()> {
+    let client = PlexClient::new_with_tls(base_url, token.to_string(), allow_insecure_tls)?;
     let rk = rating_key.trim();
     if rk.is_empty() {
         return Err(FiraError::invalid("plex rating_key is empty"));
@@ -2376,6 +2561,7 @@ mod tests {
             credential_ref: None,
             options: BTreeMap::new(),
             enabled: true,
+            allow_insecure_tls: false,
         };
         assert_eq!(
             server_base_url_for_network(&cfg, false).unwrap(),
@@ -2468,6 +2654,7 @@ mod tests {
                 credential_ref: None,
                 options: BTreeMap::new(),
                 enabled: true,
+                allow_insecure_tls: false,
             })
             .await
             .unwrap();
@@ -2502,6 +2689,7 @@ mod tests {
                 credential_ref: None,
                 options: BTreeMap::new(),
                 enabled: true,
+                allow_insecure_tls: false,
             })
             .await
             .unwrap();
@@ -2517,5 +2705,37 @@ mod tests {
 
         server.abort();
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn media_server_config_allow_insecure_tls_defaults_false_and_builds_clients() {
+        let legacy: MediaServerConfig = serde_json::from_str(
+            r#"{"kind":"jellyfin","base_url":"https://nas.local:8920"}"#,
+        )
+        .expect("legacy MediaServerConfig without allow_insecure_tls");
+        assert!(!legacy.allow_insecure_tls);
+        assert!(http_client_with_tls(false).is_ok());
+
+        let opt_in: MediaServerConfig = serde_json::from_str(
+            r#"{"kind":"emby","base_url":"https://nas.local:8920","allow_insecure_tls":true}"#,
+        )
+        .expect("opt-in MediaServerConfig");
+        assert!(opt_in.allow_insecure_tls);
+        assert!(http_client_with_tls(true).is_ok());
+
+        let src = SourceConfig {
+            id: None,
+            kind: SourceKind::Plex,
+            name: "HomePlex".into(),
+            addresses: vec!["https://192.168.1.5:32400".into()],
+            root_path: String::new(),
+            credential_ref: None,
+            options: BTreeMap::new(),
+            enabled: true,
+            allow_insecure_tls: true,
+        };
+        let from_src = MediaServerConfig::from_source_config(&src, "https://192.168.1.5:32400");
+        assert!(from_src.allow_insecure_tls);
+        assert_eq!(from_src.kind, SourceKind::Plex);
     }
 }

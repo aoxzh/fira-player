@@ -18,7 +18,8 @@ futures-util.workspace = true
 httpdate.workspace = true
 percent-encoding.workspace = true
 url.workspace = true
-# SFTP 私钥凭据（`{"private_key": ..., "passphrase": ...}`）
+# SFTP 私钥凭据（`{"private_key": ..., "passphrase": ...}`）与 WebDAV 配置序列化
+serde.workspace = true
 serde_json.workspace = true
 # 本地文件夹实时监听（LIB-04）
 notify.workspace = true

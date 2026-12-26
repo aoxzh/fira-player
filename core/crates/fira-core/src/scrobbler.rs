@@ -14,9 +14,9 @@ use crate::FiraCore;
 use fira_enrich::{
     BangumiScrobblerClient, BangumiWatchingAnime, ScrobbleAction, ScrobbleMediaIds,
     ScrobbleOutcome, ScrobblerProvider, SimklClient, TraktClient, TraktDeviceCode,
-    TraktDevicePollResult, WatchedHistoryEntry,
+    TraktDevicePollResult, TraktPlaybackItem, WatchedHistoryEntry,
 };
-use fira_library::TraktWatchedSyncInput;
+use fira_library::{TraktPlaybackSyncInput, TraktWatchedSyncInput};
 use fira_types::{
     now_ms, CoreEvent, ErrorCode, FiraError, LibraryScope, MediaItemId, MediaKind, Result,
 };
@@ -124,6 +124,19 @@ pub struct TraktSyncReport {
     pub matched: u32,
     /// 本次新标记为已看（状态发生变化）的条目数。
     pub updated: u32,
+}
+
+/// Trakt `/sync/playback` 续播断点拉取与 LWW 归并统计。
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TraktPlaybackSyncReport {
+    /// 从 Trakt `/sync/playback` 拉取的续播记录总数。
+    pub pulled: u32,
+    /// 命中本地片库条目的数量（按 TMDB / IMDb ID 匹配）。
+    pub matched: u32,
+    /// 按 LWW 规则更新本地续播断点的条目数。
+    pub updated: u32,
+    /// 因本地进度更新（或时长未知/进度无效）而跳过的条目数。
+    pub skipped: u32,
 }
 
 impl FiraCore {
@@ -656,6 +669,126 @@ impl FiraCore {
         })
     }
 
+    /// 拉取当前 Trakt 账号的 `/sync/playback` 暂停续播记录（自动处理过期或 401 令牌轮换）。
+    pub async fn trakt_pull_playback_progress(
+        &self,
+        limit: Option<u32>,
+    ) -> Result<Vec<TraktPlaybackItem>> {
+        let _ = self.trakt_refresh_token_if_needed(false).await;
+        let client = self.build_trakt_client()?;
+        self.trakt_pull_playback_progress_with_client(&client, limit)
+            .await
+    }
+
+    /// 使用自定义 [`TraktClient`] 拉取 `/sync/playback`（收到 401 时自动刷新令牌并重试一次）。
+    pub async fn trakt_pull_playback_progress_with_client(
+        &self,
+        client: &TraktClient,
+        limit: Option<u32>,
+    ) -> Result<Vec<TraktPlaybackItem>> {
+        match client.pull_playback_progress(limit).await {
+            Ok(items) => Ok(items),
+            Err(err) if err.code == ErrorCode::Auth => {
+                if self
+                    .trakt_refresh_token_if_needed_with_client(client, true)
+                    .await
+                    .unwrap_or(false)
+                {
+                    if let Some(new_token) = self.read_scrobbler_secret(CRED_TRAKT_ACCESS_TOKEN) {
+                        let refreshed = client.with_access_token(new_token);
+                        return refreshed.pull_playback_progress(limit).await;
+                    }
+                }
+                Err(err)
+            }
+            Err(err) => Err(err),
+        }
+    }
+
+    /// 删除 Trakt 上指定 `playback_id` 的续播进度记录（`DELETE /sync/playback/{id}`）。
+    pub async fn trakt_delete_playback_progress(&self, playback_id: u64) -> Result<()> {
+        let _ = self.trakt_refresh_token_if_needed(false).await;
+        let client = self.build_trakt_client()?;
+        self.trakt_delete_playback_progress_with_client(&client, playback_id)
+            .await
+    }
+
+    /// 使用自定义 [`TraktClient`] 删除 `/sync/playback/{id}`（收到 401 时自动刷新令牌并重试一次）。
+    pub async fn trakt_delete_playback_progress_with_client(
+        &self,
+        client: &TraktClient,
+        playback_id: u64,
+    ) -> Result<()> {
+        match client.delete_playback_progress(playback_id).await {
+            Ok(()) => Ok(()),
+            Err(err) if err.code == ErrorCode::Auth => {
+                if self
+                    .trakt_refresh_token_if_needed_with_client(client, true)
+                    .await
+                    .unwrap_or(false)
+                {
+                    if let Some(new_token) = self.read_scrobbler_secret(CRED_TRAKT_ACCESS_TOKEN) {
+                        let refreshed = client.with_access_token(new_token);
+                        return refreshed.delete_playback_progress(playback_id).await;
+                    }
+                }
+                Err(err)
+            }
+            Err(err) => Err(err),
+        }
+    }
+
+    /// 拉取 Trakt `/sync/playback` 续播断点并按 LWW 规则归并到本地资料库，返回同步统计。
+    pub async fn trakt_sync_playback_progress(
+        &self,
+        limit: Option<u32>,
+    ) -> Result<TraktPlaybackSyncReport> {
+        let _ = self.trakt_refresh_token_if_needed(false).await;
+        let client = self.build_trakt_client()?;
+        self.trakt_sync_playback_progress_with_client(&client, limit)
+            .await
+    }
+
+    /// 使用自定义 [`TraktClient`] 拉取并按 LWW 规则归并 Trakt 续播断点（便于离线单测）。
+    pub async fn trakt_sync_playback_progress_with_client(
+        &self,
+        client: &TraktClient,
+        limit: Option<u32>,
+    ) -> Result<TraktPlaybackSyncReport> {
+        let entries = self
+            .trakt_pull_playback_progress_with_client(client, limit)
+            .await?;
+        let pulled = entries.len() as u32;
+        let inputs: Vec<TraktPlaybackSyncInput> = entries
+            .into_iter()
+            .map(|e| TraktPlaybackSyncInput {
+                playback_id: e.id,
+                tmdb_id: e.ids.tmdb_id.and_then(|v| i64::try_from(v).ok()),
+                imdb_id: e.ids.imdb_id,
+                season: e.ids.season,
+                episode: e.ids.episode,
+                progress_percent: e.progress,
+                paused_at_ms: crate::media_server::parse_iso8601_utc_ms(&e.paused_at),
+            })
+            .collect();
+
+        let (matched, updated, skipped) = self
+            .library
+            .reconcile_trakt_playback_progress(inputs)
+            .await?;
+        if updated > 0 {
+            let _ = self.events.send(CoreEvent::LibraryChanged {
+                scope: LibraryScope::Catalog,
+            });
+        }
+        Ok(TraktPlaybackSyncReport {
+            pulled,
+            matched,
+            updated,
+            skipped,
+        })
+    }
+
     async fn build_scrobble_media_ids(&self, item_id: MediaItemId) -> Result<ScrobbleMediaIds> {
         let detail = self.library.get_media_detail(item_id).await?;
         let mut ids = ScrobbleMediaIds {
@@ -951,6 +1084,7 @@ mod tests {
                 credential_ref: None,
                 options: BTreeMap::new(),
                 enabled: true,
+                allow_insecure_tls: false,
             })
             .await
             .unwrap();
@@ -1091,6 +1225,7 @@ mod tests {
                 credential_ref: None,
                 options: BTreeMap::new(),
                 enabled: true,
+                allow_insecure_tls: false,
             })
             .await
             .unwrap();
@@ -1209,6 +1344,220 @@ mod tests {
             .unwrap();
         assert_eq!(report2.matched, 1);
         assert_eq!(report2.updated, 0);
+
+        server.abort();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn trakt_sync_playback_lww_resume_merge_and_delete() {
+        use axum::{
+            extract::Path as AxumPath,
+            http::{HeaderMap, StatusCode},
+            routing::{delete, get},
+            Json, Router,
+        };
+        use fira_types::{SourceConfig, SourceKind, WatchProgress};
+        use std::collections::BTreeMap;
+        use std::sync::atomic::{AtomicU64, Ordering};
+
+        let dir = std::env::temp_dir().join(format!(
+            "fira_trakt_playback_lww_{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let keychain = Arc::new(MemoryKeychain::default());
+        let core = FiraCore::open(&dir, Some(keychain.clone())).await.unwrap();
+        core.set_trakt_credentials(Some("cid"), Some("csec"), Some("tok-ok"))
+            .unwrap();
+
+        let sid = core
+            .add_source(SourceConfig {
+                id: None,
+                kind: SourceKind::Local,
+                name: "Local".into(),
+                addresses: vec![dir.to_string_lossy().to_string()],
+                root_path: String::new(),
+                credential_ref: None,
+                options: BTreeMap::new(),
+                enabled: true,
+                allow_insecure_tls: false,
+            })
+            .await
+            .unwrap();
+
+        // Ingest two movies with known durations (7,200,000 ms = 2 hours)
+        let m1_path = fira_vfs::VfsPath::parse("Interstellar (2014) {tmdb-157336}.mkv").unwrap();
+        let m2_path = fira_vfs::VfsPath::parse("Dune (2021) {tmdb-438631}.mkv").unwrap();
+        let probe_2h = fira_types::VideoProbeInfo {
+            duration_ms: 7_200_000,
+            ..Default::default()
+        };
+        core.library()
+            .ingest_scanned_videos(
+                sid,
+                vec![
+                    fira_scanner::ScannedVideo {
+                        path: m1_path.clone(),
+                        size: 5_000_000,
+                        mtime_ms: 1000,
+                        parsed: fira_scanner::parse_path_smart(&m1_path, None),
+                        nfo: None,
+                        series_nfo: None,
+                        probe: Some(probe_2h.clone()),
+                        external_subtitles: vec![],
+                        sidecar_poster: None,
+                        sidecar_backdrop: None,
+                        sidecar_episode_thumb: None,
+                    },
+                    fira_scanner::ScannedVideo {
+                        path: m2_path.clone(),
+                        size: 5_000_000,
+                        mtime_ms: 1000,
+                        parsed: fira_scanner::parse_path_smart(&m2_path, None),
+                        nfo: None,
+                        series_nfo: None,
+                        probe: Some(probe_2h),
+                        external_subtitles: vec![],
+                        sidecar_poster: None,
+                        sidecar_backdrop: None,
+                        sidecar_episode_thumb: None,
+                    },
+                ],
+            )
+            .await
+            .unwrap();
+
+        let movies = core
+            .library()
+            .list_media(Some(MediaKind::Movie), 10, 0)
+            .await
+            .unwrap();
+        let interstellar = movies.iter().find(|m| m.title == "Interstellar").unwrap();
+        let dune = movies.iter().find(|m| m.title == "Dune").unwrap();
+
+        // Interstellar has an OLDER local resume (ts = 2026-07-01T08:00:00Z) -> remote (10:00Z) MUST win
+        let t_08 = crate::media_server::parse_iso8601_utc_ms("2026-07-01T08:00:00Z").unwrap();
+        core.library()
+            .save_watch_progress(WatchProgress {
+                item_uid: interstellar.uid.0.clone(),
+                position_ms: 600_000,
+                duration_ms: 7_200_000,
+                is_watched: false,
+                play_count: 1,
+                last_played_at: t_08,
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+
+        // Dune has a NEWER local resume (ts = 2026-07-01T14:00:00Z) -> local MUST win over remote (10:00Z)
+        let t_14 = crate::media_server::parse_iso8601_utc_ms("2026-07-01T14:00:00Z").unwrap();
+        core.library()
+            .save_watch_progress(WatchProgress {
+                item_uid: dune.uid.0.clone(),
+                position_ms: 5_400_000,
+                duration_ms: 7_200_000,
+                is_watched: false,
+                play_count: 1,
+                last_played_at: t_14,
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+
+        let deleted_id = Arc::new(AtomicU64::new(0));
+        let deleted_srv = Arc::clone(&deleted_id);
+        let app = Router::new()
+            .route(
+                "/sync/playback",
+                get(|headers: HeaderMap| async move {
+                    assert_eq!(headers.get("authorization").unwrap(), "Bearer tok-ok");
+                    Json(serde_json::json!([
+                        {
+                            "id": 77,
+                            "progress": 50.0,
+                            "paused_at": "2026-07-01T10:00:00Z",
+                            "type": "movie",
+                            "movie": {
+                                "title": "Interstellar",
+                                "year": 2014,
+                                "ids": { "tmdb": 157336, "imdb": "tt0816692" }
+                            }
+                        },
+                        {
+                            "id": 88,
+                            "progress": 25.0,
+                            "paused_at": "2026-07-01T10:00:00Z",
+                            "type": "movie",
+                            "movie": {
+                                "title": "Dune",
+                                "year": 2021,
+                                "ids": { "tmdb": 438631 }
+                            }
+                        }
+                    ]))
+                }),
+            )
+            .route(
+                "/sync/playback/{id}",
+                delete(move |AxumPath(id): AxumPath<u64>| {
+                    let del = Arc::clone(&deleted_srv);
+                    async move {
+                        del.store(id, Ordering::SeqCst);
+                        StatusCode::NO_CONTENT
+                    }
+                }),
+            );
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+
+        let client = TraktClient::with_endpoint(
+            format!("http://{addr}"),
+            "cid",
+            Some("csec".to_string()),
+            Some("tok-ok".to_string()),
+            reqwest::Client::new(),
+        )
+        .unwrap();
+
+        let report = core
+            .trakt_sync_playback_progress_with_client(&client, Some(50))
+            .await
+            .unwrap();
+        assert_eq!(report.pulled, 2);
+        assert_eq!(report.matched, 2);
+        assert_eq!(report.updated, 1);
+        assert_eq!(report.skipped, 1);
+
+        // Interstellar updated to 50% of 7,200,000 ms = 3,600,000 ms
+        let inter_prog = core
+            .library()
+            .watch_progress(interstellar.uid.0.clone())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(inter_prog.position_ms, 3_600_000);
+        assert!(!inter_prog.is_watched);
+
+        // Dune retained newer local resume of 5,400,000 ms
+        let dune_prog = core
+            .library()
+            .watch_progress(dune.uid.0.clone())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(dune_prog.position_ms, 5_400_000);
+
+        // Deleting a playback record hits DELETE /sync/playback/{id}
+        core.trakt_delete_playback_progress_with_client(&client, 77)
+            .await
+            .unwrap();
+        assert_eq!(deleted_id.load(Ordering::SeqCst), 77);
 
         server.abort();
         let _ = std::fs::remove_dir_all(&dir);

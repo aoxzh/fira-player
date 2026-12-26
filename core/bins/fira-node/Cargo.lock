@@ -1178,6 +1178,7 @@ dependencies = [
  "reqwest",
  "russh",
  "russh-sftp",
+ "serde",
  "serde_json",
  "smb2",
  "tokio",

@@ -1564,6 +1564,7 @@ pub fn add_source(
             credential_ref,
             options,
             enabled: true,
+            allow_insecure_tls: false,
         }))
         .map_err(|e| e.to_string())?;
     Ok(id.0)
@@ -1602,6 +1603,7 @@ pub fn add_source_with_addresses(
             credential_ref,
             options,
             enabled: true,
+            allow_insecure_tls: false,
         }))
         .map_err(|e| e.to_string())?;
     Ok(id.0)
@@ -1646,6 +1648,7 @@ pub fn update_source(
             credential_ref,
             options,
             enabled: existing.config.enabled,
+            allow_insecure_tls: existing.config.allow_insecure_tls,
         }))
         .map_err(|e| e.to_string())
 }
@@ -3269,6 +3272,7 @@ fn build_temp_source_config(
         credential_ref,
         options,
         enabled: true,
+        allow_insecure_tls: false,
     })
 }
 
