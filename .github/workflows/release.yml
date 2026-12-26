@@ -11,14 +11,23 @@ on:
   workflow_dispatch:
     inputs:
       macos_runner:
-        description: "macOS arm64 runner label (default macos-15 avoids macos-latest/macos-26 queue saturation)"
+        description: "macOS arm64 runner label (default macos-14 avoids macos-15/macos-latest queue saturation)"
         required: false
-        default: "macos-15"
+        default: "macos-14"
         type: choice
         options:
-          - macos-15
           - macos-14
-          - macos-latest
+          - macos-15
+      tag:
+        description: "Optional existing release tag (e.g. v0.3.8) to publish or backfill macOS assets for"
+        required: false
+        default: ""
+        type: string
+      macos_only:
+        description: "Build only macOS (App + fira-node) and attach assets to the existing GitHub Release for tag"
+        required: false
+        default: false
+        type: boolean
       android_libmpv_url:
         description: "Optional HTTPS URL to prebuilt LGPL Blu-ray Android arm64-v8a libmpv bundle (.tar.gz with libmpv.so + libmediakitandroidhelper.so)"
         required: false
@@ -31,8 +40,8 @@ on:
         type: string
 
 concurrency:
-  group: release-${{ github.ref }}
-  cancel-in-progress: ${{ github.ref_type != 'tag' }}
+  group: release-${{ inputs.tag || github.ref }}-${{ inputs.macos_only == true && 'macos' || 'full' }}
+  cancel-in-progress: ${{ github.ref_type != 'tag' && !inputs.tag }}
 
 permissions:
   contents: read
@@ -49,29 +58,60 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.v.outputs.version }}
+      tag: ${{ steps.v.outputs.tag }}
+      checkout_ref: ${{ steps.v.outputs.checkout_ref }}
       prerelease: ${{ steps.v.outputs.prerelease }}
+      is_release: ${{ steps.v.outputs.is_release }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.tag != '' && format('refs/tags/{0}', inputs.tag) || '' }}
 
       - id: v
         name: Read version from app/pubspec.yaml and validate tag
+        env:
+          INPUT_TAG: ${{ inputs.tag || '' }}
+          MACOS_ONLY: ${{ inputs.macos_only == true && 'true' || 'false' }}
         run: |
           set -euo pipefail
+          target_tag=""
+          if [ -n "$INPUT_TAG" ]; then
+            if [[ ! "$INPUT_TAG" =~ ^v[0-9A-Za-z._-]+$ ]]; then
+              echo "::error::Invalid tag input '$INPUT_TAG' (expected format like v0.3.8)"
+              exit 1
+            fi
+            target_tag="$INPUT_TAG"
+          elif [[ "$GITHUB_REF" == refs/tags/* ]]; then
+            target_tag="${GITHUB_REF#refs/tags/}"
+          fi
+
           full=$(sed -n 's/^version:[[:space:]]*//p' app/pubspec.yaml | head -n1 | tr -d '\r')
           version=${full%%+*}
           test -n "$version" || { echo '::error::app/pubspec.yaml has no version'; exit 1; }
-          if [[ "$GITHUB_REF" == refs/tags/* ]]; then
-            tag=${GITHUB_REF#refs/tags/}
-            if [[ "$tag" != "v$version" ]]; then
-              echo "::error::tag $tag does not match app/pubspec.yaml version $full (expected v$version)"
+
+          if [ -n "$target_tag" ]; then
+            if [ "$target_tag" != "v$version" ]; then
+              echo "::error::tag $target_tag does not match app/pubspec.yaml version $full (expected v$version)"
               exit 1
             fi
+            is_release=true
+          else
+            is_release=false
           fi
+
+          if [ "$MACOS_ONLY" = "true" ] && [ "$is_release" != "true" ]; then
+            echo "::notice::macos_only dispatch without a release tag: running macOS dry-run build (will not attach to a GitHub Release)."
+          fi
+
           if [[ "$version" == *-* ]]; then prerelease=true; else prerelease=false; fi
+          checkout_ref=$(git rev-parse HEAD)
           echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "tag=$target_tag" >> "$GITHUB_OUTPUT"
+          echo "checkout_ref=$checkout_ref" >> "$GITHUB_OUTPUT"
           echo "prerelease=$prerelease" >> "$GITHUB_OUTPUT"
-          echo "Resolved version $version (prerelease=$prerelease)"
+          echo "is_release=$is_release" >> "$GITHUB_OUTPUT"
+          echo "Resolved version=$version tag=${target_tag:-<dry-run>} ref=$checkout_ref prerelease=$prerelease is_release=$is_release"
 
   preflight:
     name: Compliance Preflight
@@ -80,6 +120,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.version.outputs.checkout_ref }}
 
       - name: Privacy tree audit
         run: |
@@ -96,9 +138,11 @@ jobs:
   android:
     name: Android APK (arm64-v8a)
     needs: [version, preflight]
+    if: inputs.macos_only != true
     runs-on: ubuntu-latest
     env:
       VERSION: ${{ needs.version.outputs.version }}
+      IS_RELEASE: ${{ needs.version.outputs.is_release }}
       FIRA_KEYSTORE_BASE64: ${{ secrets.FIRA_KEYSTORE_BASE64 }}
       FIRA_KEYSTORE_PASSWORD: ${{ secrets.FIRA_KEYSTORE_PASSWORD }}
       FIRA_KEY_ALIAS: ${{ secrets.FIRA_KEY_ALIAS }}
@@ -108,9 +152,11 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.version.outputs.checkout_ref }}
 
       - name: Require signing secrets for tag builds
-        if: startsWith(github.ref, 'refs/tags/')
+        if: needs.version.outputs.is_release == 'true'
         run: |
           missing=''
           [ -n "$FIRA_KEYSTORE_BASE64" ] || missing="$missing FIRA_KEYSTORE_BASE64"
@@ -261,7 +307,7 @@ jobs:
             grep -Fq "Verified using $scheme: true" <<<"$schemes" \
               || { echo "::error::$apk is missing $scheme"; exit 1; }
           done
-          if [[ "$GITHUB_REF" == refs/tags/* ]] && grep -q 'CN=Android Debug' <<<"$certs"; then
+          if [ "$IS_RELEASE" = "true" ] && grep -q 'CN=Android Debug' <<<"$certs"; then
             echo "::error::$apk is signed with the debug key"
             exit 1
           fi
@@ -276,6 +322,7 @@ jobs:
   windows:
     name: Windows x64
     needs: [version, preflight]
+    if: inputs.macos_only != true
     runs-on: windows-latest
     timeout-minutes: 45
     env:
@@ -283,6 +330,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.version.outputs.checkout_ref }}
 
       - name: Set up JDK 21 (Azul Zulu LTS for minimal BD-J jlink JRE)
         uses: actions/setup-java@v6
@@ -393,6 +442,7 @@ jobs:
   linux:
     name: Linux x64
     needs: [version, preflight]
+    if: inputs.macos_only != true
     runs-on: ubuntu-22.04
     timeout-minutes: 45
     env:
@@ -400,6 +450,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.version.outputs.checkout_ref }}
 
       - name: Set up JDK 21 (Azul Zulu LTS for minimal BD-J jlink JRE)
         uses: actions/setup-java@v6
@@ -687,16 +739,19 @@ jobs:
   macos:
     name: macOS arm64 (App & fira-node)
     needs: [version, preflight]
-    # Use macos-15 by default to avoid persistent macos-latest (macos-26-arm64) queue
-    # exhaustion, and build both Fira Player and fira-node on a single macOS runner to
-    # halve runner acquisition contention.
-    runs-on: ${{ inputs.macos_runner || 'macos-15' }}
-    timeout-minutes: 45
+    # Single macOS runner per release (builds both Fira Player and fira-node reusing one
+    # Rust + Flutter cache), defaulting to macos-14 (Apple Silicon) to avoid macos-15 /
+    # macos-latest queue saturation. Runs in parallel from the start and is decoupled from
+    # publish-release so macOS runner queue outages never block core release publishing.
+    runs-on: ${{ inputs.macos_runner || 'macos-14' }}
+    timeout-minutes: 60
     env:
       VERSION: ${{ needs.version.outputs.version }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.version.outputs.checkout_ref }}
 
       - name: Require Apple Silicon runner
         run: |
@@ -729,7 +784,7 @@ jobs:
           workspaces: |
             core
             core/bins/fira-node
-          key: release-macos-arm64
+          key: release-${{ inputs.macos_runner || 'macos-14' }}-arm64
 
       - name: Build macOS release (arm64)
         working-directory: app
@@ -836,6 +891,7 @@ jobs:
   fira-node:
     name: fira-node Binary (${{ matrix.label }})
     needs: [version, preflight]
+    if: inputs.macos_only != true
     strategy:
       fail-fast: false
       matrix:
@@ -858,6 +914,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.version.outputs.checkout_ref }}
 
       - name: Install Linux build dependencies
         if: runner.os == 'Linux'
@@ -914,6 +972,7 @@ jobs:
   docker-fira-node:
     name: Docker fira-node (ghcr amd64/arm64)
     needs: [version, preflight, fira-node]
+    if: inputs.macos_only != true
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -924,6 +983,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.version.outputs.checkout_ref }}
 
       - name: Download prebuilt fira-node Linux binaries
         uses: actions/download-artifact@v8
@@ -943,14 +1004,14 @@ jobs:
           file docker-ctx/bin/arm64/fira-node | grep -qi 'aarch64'
 
       - name: Set up QEMU
-        if: startsWith(github.ref, 'refs/tags/')
+        if: needs.version.outputs.is_release == 'true'
         uses: docker/setup-qemu-action@v4
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v4
 
       - name: Log in to GitHub Container Registry
-        if: startsWith(github.ref, 'refs/tags/')
+        if: needs.version.outputs.is_release == 'true'
         uses: docker/login-action@v4
         with:
           registry: ${{ env.REGISTRY }}
@@ -963,17 +1024,17 @@ jobs:
         with:
           images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
           tags: |
-            type=semver,pattern={{version}}
-            type=semver,pattern={{major}}.{{minor}}
-            type=raw,value=latest,enable=${{ startsWith(github.ref, 'refs/tags/') && needs.version.outputs.prerelease == 'false' }}
+            type=semver,pattern={{version}},value=${{ needs.version.outputs.tag || needs.version.outputs.version }}
+            type=semver,pattern={{major}}.{{minor}},value=${{ needs.version.outputs.tag || needs.version.outputs.version }}
+            type=raw,value=latest,enable=${{ needs.version.outputs.is_release == 'true' && needs.version.outputs.prerelease == 'false' }}
 
       - name: Build and push multi-arch fira-node image
         uses: docker/build-push-action@v7
         with:
           context: docker-ctx
           file: docker/Dockerfile.release
-          platforms: ${{ startsWith(github.ref, 'refs/tags/') && 'linux/amd64,linux/arm64' || 'linux/amd64' }}
-          push: ${{ startsWith(github.ref, 'refs/tags/') }}
+          platforms: ${{ needs.version.outputs.is_release == 'true' && 'linux/amd64,linux/arm64' || 'linux/amd64' }}
+          push: ${{ needs.version.outputs.is_release == 'true' }}
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha,scope=fira-node-docker-prebuilt
@@ -981,34 +1042,31 @@ jobs:
 
   publish-release:
     name: Checksums & GitHub Release
+    # Intentionally decoupled from `macos`: Windows, Linux, Android, and fira-node publish
+    # the GitHub Release + SHA256SUMS.txt immediately without waiting on macOS runner queues.
+    # `attach-macos-release` attaches macOS assets & merges SHA256SUMS.txt once `macos` completes.
     needs:
       - version
       - preflight
       - android
       - windows
       - linux
-      - macos
       - fira-node
-    # Publish as long as core/Android/Windows/Linux/fira-node succeed; do not let
-    # transient GitHub hosted macOS runner queue outages block GitHub Releases.
-    if: >-
-      always()
-      && !cancelled()
-      && startsWith(github.ref, 'refs/tags/')
-      && needs.version.result == 'success'
-      && needs.preflight.result == 'success'
-      && needs.android.result == 'success'
-      && needs.windows.result == 'success'
-      && needs.linux.result == 'success'
-      && needs.fira-node.result == 'success'
+    if: inputs.macos_only != true && needs.version.outputs.is_release == 'true'
+    outputs:
+      superseded: ${{ steps.newest.outputs.superseded }}
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     permissions:
       contents: write
     env:
       VERSION: ${{ needs.version.outputs.version }}
+      TAG: ${{ needs.version.outputs.tag }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.version.outputs.checkout_ref }}
 
       - name: Skip if a newer release tag already exists
         id: newest
@@ -1016,25 +1074,35 @@ jobs:
           set -euo pipefail
           git fetch --tags --quiet --force
           newest=$(git tag --list 'v*' --sort=-v:refname | head -n1)
-          echo "current=$GITHUB_REF_NAME newest=$newest"
-          if [ "$newest" != "$GITHUB_REF_NAME" ]; then
-            echo "superseded=true" >> "$GITHUB_OUTPUT"
-            echo "::notice::$GITHUB_REF_NAME is superseded by $newest; not publishing"
+          echo "current=$TAG newest=$newest event=$GITHUB_EVENT_NAME"
+          if [ "$newest" = "$TAG" ]; then
+            echo "is_newest=true" >> "$GITHUB_OUTPUT"
+            echo "superseded=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "is_newest=false" >> "$GITHUB_OUTPUT"
+            if [ "$GITHUB_EVENT_NAME" = "push" ]; then
+              echo "superseded=true" >> "$GITHUB_OUTPUT"
+              echo "::notice::$TAG is superseded by $newest; not publishing"
+            else
+              echo "superseded=false" >> "$GITHUB_OUTPUT"
+              echo "::notice::Manual dispatch for older tag $TAG (newest is $newest); publishing without marking latest"
+            fi
           fi
 
-      - name: Download all release artifacts
+      - name: Download core release artifacts
         if: steps.newest.outputs.superseded != 'true'
         uses: actions/download-artifact@v8
         with:
           path: release-assets
           merge-multiple: true
-          pattern: "!*.dockerbuild"
+          pattern: "!*macos*"
 
       - name: Verify required assets & generate SHA256SUMS.txt
         if: steps.newest.outputs.superseded != 'true'
         working-directory: release-assets
         run: |
           set -euo pipefail
+          rm -f ./*.dockerbuild ./*macos*
           required=(
             "fira-player-${VERSION}-android-arm64.apk"
             "fira-player-${VERSION}-windows-x64.zip"
@@ -1045,19 +1113,10 @@ jobs:
             "fira-node-${VERSION}-linux-arm64.tar.gz"
             "fira-node-${VERSION}-windows-x64.zip"
           )
-          if [ "${{ needs.macos.result }}" = "success" ]; then
-            required+=(
-              "fira-player-${VERSION}-macos-arm64.dmg"
-              "fira-player-${VERSION}-macos-arm64.tar.gz"
-              "fira-node-${VERSION}-macos-arm64.tar.gz"
-            )
-          else
-            echo "::warning::macOS job concluded with '${{ needs.macos.result }}'; publishing release without macOS assets. Re-run failed jobs to backfill macOS."
-          fi
           for f in "${required[@]}"; do
             test -s "$f" || { echo "::error::Missing or empty required release asset: $f"; exit 1; }
           done
-          find . -maxdepth 1 -type f ! -name 'SHA256SUMS.txt' -printf '%P\n' | sort |
+          LC_ALL=C find . -maxdepth 1 -type f ! -name 'SHA256SUMS.txt' -printf '%P\n' | LC_ALL=C sort |
             while IFS= read -r file; do sha256sum "$file"; done > SHA256SUMS.txt
           cat SHA256SUMS.txt
 
@@ -1065,11 +1124,151 @@ jobs:
         if: steps.newest.outputs.superseded != 'true'
         uses: softprops/action-gh-release@v3
         with:
+          tag_name: ${{ needs.version.outputs.tag }}
           name: Fira Player v${{ needs.version.outputs.version }}
           draft: false
           prerelease: ${{ needs.version.outputs.prerelease == 'true' }}
-          make_latest: ${{ needs.version.outputs.prerelease == 'false' }}
+          make_latest: ${{ needs.version.outputs.prerelease == 'false' && steps.newest.outputs.is_newest == 'true' }}
           generate_release_notes: true
           fail_on_unmatched_files: true
           files: |
             release-assets/*
+
+  attach-macos-release:
+    name: Attach macOS Assets & Update Checksums
+    needs:
+      - version
+      - publish-release
+      - macos
+    if: >-
+      always()
+      && !cancelled()
+      && needs.version.result == 'success'
+      && needs.version.outputs.is_release == 'true'
+      && needs.macos.result == 'success'
+      && (
+        (needs.publish-release.result == 'success' && needs.publish-release.outputs.superseded != 'true')
+        || (inputs.macos_only == true && needs.publish-release.result == 'skipped')
+      )
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      VERSION: ${{ needs.version.outputs.version }}
+      TAG: ${{ needs.version.outputs.tag }}
+    steps:
+      - name: Download macOS release artifacts
+        uses: actions/download-artifact@v8
+        with:
+          pattern: "*-macos-arm64"
+          path: macos-assets
+          merge-multiple: true
+
+      - name: Verify macOS assets, merge SHA256SUMS.txt & upload to GitHub Release
+        working-directory: macos-assets
+        run: |
+          set -euo pipefail
+          required=(
+            "fira-player-${VERSION}-macos-arm64.dmg"
+            "fira-player-${VERSION}-macos-arm64.tar.gz"
+            "fira-node-${VERSION}-macos-arm64.tar.gz"
+          )
+          for f in "${required[@]}"; do
+            test -s "$f" || { echo "::error::Missing or empty macOS release asset: $f"; exit 1; }
+          done
+
+          # Wait briefly if the GitHub Release was just created by publish-release.
+          release_assets=""
+          for attempt in 1 2 3; do
+            if release_assets=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name' 2>/dev/null); then
+              break
+            fi
+            if [ "$attempt" -eq 3 ]; then
+              echo "::error::GitHub Release '$TAG' does not exist in $GITHUB_REPOSITORY. Publish the release before attaching macOS assets."
+              exit 1
+            fi
+            echo "::warning::Waiting for GitHub Release '$TAG' to become visible (attempt $attempt/3)..."
+            sleep 5
+          done
+
+          existing_sums="$RUNNER_TEMP/existing-SHA256SUMS.txt"
+          rm -f "$existing_sums"
+          if grep -Fxq "SHA256SUMS.txt" <<<"$release_assets"; then
+            for attempt in 1 2 3; do
+              if gh release download "$TAG" --repo "$GITHUB_REPOSITORY" \
+                --pattern "SHA256SUMS.txt" --output "$existing_sums" --clobber; then
+                break
+              fi
+              if [ "$attempt" -eq 3 ]; then
+                echo "::error::Failed to download existing SHA256SUMS.txt from release '$TAG'; aborting to avoid overwriting existing checksums."
+                exit 1
+              fi
+              echo "::warning::Retrying download of existing SHA256SUMS.txt (attempt $attempt/3)..."
+              sleep 5
+            done
+          else
+            echo "::warning::Release '$TAG' has no existing SHA256SUMS.txt; creating one from macOS assets."
+            : > "$existing_sums"
+          fi
+
+          python3 - "$existing_sums" "." <<'PY'
+          import hashlib
+          import pathlib
+          import sys
+
+          existing_path = pathlib.Path(sys.argv[1])
+          assets_dir = pathlib.Path(sys.argv[2])
+          out_path = assets_dir / "SHA256SUMS.txt"
+
+          entries: dict[str, str] = {}
+          if existing_path.is_file():
+              for raw in existing_path.read_text(encoding="utf-8").splitlines():
+                  line = raw.strip()
+                  if not line:
+                      continue
+                  parts = line.split(None, 1)
+                  if len(parts) != 2:
+                      raise SystemExit(f"Malformed line in existing SHA256SUMS.txt: {raw!r}")
+                  digest, name = parts[0].lower(), parts[1].lstrip("*").strip()
+                  if len(digest) != 64 or any(c not in "0123456789abcdef" for c in digest):
+                      raise SystemExit(f"Invalid SHA-256 digest in existing SHA256SUMS.txt: {raw!r}")
+                  if name == "SHA256SUMS.txt":
+                      continue
+                  entries[name] = digest
+
+          macos_files = sorted(
+              p for p in assets_dir.iterdir()
+              if p.is_file() and p.name != "SHA256SUMS.txt"
+          )
+          for p in macos_files:
+              h = hashlib.sha256()
+              with p.open("rb") as f:
+                  for chunk in iter(lambda: f.read(1024 * 1024), b""):
+                      h.update(chunk)
+              entries[p.name] = h.hexdigest()
+
+          lines = [f"{entries[name]}  {name}" for name in sorted(entries)]
+          out_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+          print("Merged SHA256SUMS.txt:")
+          print("\n".join(lines))
+          PY
+
+          grep -E 'macos-arm64\.(dmg|tar\.gz)$' SHA256SUMS.txt | sha256sum -c -
+
+          for attempt in 1 2 3; do
+            if gh release upload "$TAG" \
+              --repo "$GITHUB_REPOSITORY" \
+              --clobber \
+              "${required[@]}" \
+              "SHA256SUMS.txt"; then
+              break
+            fi
+            if [ "$attempt" -eq 3 ]; then
+              echo "::error::Failed to upload macOS release assets to '$TAG' after 3 attempts"
+              exit 1
+            fi
+            echo "::warning::gh release upload failed (attempt $attempt/3); retrying in $((attempt * 10))s..."
+            sleep $((attempt * 10))
+          done
