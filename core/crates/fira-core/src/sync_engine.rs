@@ -475,6 +475,7 @@ mod tests {
             credential_ref: None,
             options: Default::default(),
             enabled: true,
+            allow_insecure_tls: false,
         };
         fira_vfs::open(&config, None).expect("open vfs")
     }
@@ -599,6 +600,7 @@ mod tests {
                 credential_ref: None,
                 options: Default::default(),
                 enabled: true,
+                allow_insecure_tls: false,
             })
             .await
             .unwrap();

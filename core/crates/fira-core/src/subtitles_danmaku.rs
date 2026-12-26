@@ -1081,11 +1081,12 @@ impl FiraCore {
             .filter(|t| !t.trim().is_empty())
             .ok_or_else(|| FiraError::new(ErrorCode::Auth, "missing media server credential"))?;
 
-        let segments = crate::media_server::jellyfin_fetch_media_segments(
+        let segments = crate::media_server::jellyfin_fetch_media_segments_with_tls(
             source.config.kind,
             &base_url,
             &token,
             remote_item_id,
+            source.config.allow_insecure_tls(),
         )
         .await?;
 
@@ -1574,6 +1575,7 @@ mod tests {
                 credential_ref: None,
                 options: BTreeMap::new(),
                 enabled: true,
+                allow_insecure_tls: false,
             })
             .await
             .unwrap();
@@ -1698,6 +1700,7 @@ mod tests {
                 credential_ref: None,
                 options: BTreeMap::new(),
                 enabled: true,
+                allow_insecure_tls: false,
             })
             .await
             .unwrap();
@@ -1956,6 +1959,7 @@ mod tests {
                 credential_ref: None,
                 options: BTreeMap::new(),
                 enabled: true,
+                allow_insecure_tls: false,
             })
             .await
             .unwrap();
@@ -2058,6 +2062,7 @@ mod tests {
                 credential_ref: None,
                 options: BTreeMap::new(),
                 enabled: true,
+                allow_insecure_tls: false,
             })
             .await
             .unwrap();
@@ -2189,6 +2194,7 @@ mod tests {
                 credential_ref: None,
                 options: BTreeMap::new(),
                 enabled: true,
+                allow_insecure_tls: false,
             })
             .await
             .unwrap();
@@ -2412,6 +2418,7 @@ mod tests {
                 credential_ref: None,
                 options: BTreeMap::new(),
                 enabled: true,
+                allow_insecure_tls: false,
             })
             .await
             .unwrap();
@@ -2512,6 +2519,7 @@ mod tests {
                 credential_ref: None,
                 options: BTreeMap::new(),
                 enabled: true,
+                allow_insecure_tls: false,
             })
             .await
             .unwrap();
@@ -2572,6 +2580,7 @@ mod tests {
                 credential_ref: None,
                 options: BTreeMap::new(),
                 enabled: true,
+                allow_insecure_tls: false,
             })
             .await
             .unwrap();
@@ -2682,6 +2691,7 @@ mod tests {
                 credential_ref: None,
                 options: BTreeMap::new(),
                 enabled: true,
+                allow_insecure_tls: false,
             })
             .await
             .unwrap();
@@ -2695,6 +2705,7 @@ mod tests {
                 credential_ref: None,
                 options: BTreeMap::new(),
                 enabled: true,
+                allow_insecure_tls: false,
             })
             .await
             .unwrap();

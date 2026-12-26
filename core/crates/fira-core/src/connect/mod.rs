@@ -1179,6 +1179,7 @@ mod tests {
                 credential_ref: None,
                 options: Default::default(),
                 enabled: true,
+                allow_insecure_tls: false,
             })
             .await
             .unwrap();

@@ -263,6 +263,7 @@ mod tests {
                 credential_ref: None,
                 options: BTreeMap::new(),
                 enabled: true,
+                allow_insecure_tls: false,
             },
             last_scanned_at: None,
             last_scan_error: None,

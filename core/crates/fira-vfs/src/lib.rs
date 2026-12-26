@@ -38,6 +38,7 @@ pub use openlist::{
     OpenListEntry, OpenListVfs, DEFAULT_OPENLIST_PER_PAGE,
 };
 pub use path::VfsPath;
+pub use webdav::{WebDavConfig, WebDavVfs};
 
 /// 目录项类型。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -154,7 +155,11 @@ fn build_backend(
     let vfs: Arc<dyn Vfs> = match config.kind {
         SourceKind::Local => Arc::new(local::LocalVfs::new(address)?),
         SourceKind::Smb => Arc::new(smb::SmbVfs::connect(address, password)?),
-        SourceKind::WebDav => Arc::new(webdav::WebDavVfs::new(address, password)?),
+        SourceKind::WebDav => Arc::new(webdav::WebDavVfs::new_with_tls(
+            address,
+            password,
+            config.allow_insecure_tls(),
+        )?),
         SourceKind::OpenList => {
             // OpenList / Alist REST API v3：将可能混入地址的 userinfo 剥离，统一通过 OpenListAuth 传给 API，
             // 绝不把 token/密码写入 URL 或日志；root_path 由上层 VfsPath 统一驱动避免重复拼接。

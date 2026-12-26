@@ -88,6 +88,7 @@ async fn e2e_local_scan_resolve_and_loopback_range_proxy_with_subtitle() {
             credential_ref: None,
             options: BTreeMap::new(),
             enabled: true,
+            allow_insecure_tls: false,
         })
         .await
         .expect("add local source");

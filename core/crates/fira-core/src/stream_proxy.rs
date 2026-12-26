@@ -28,7 +28,7 @@ use futures_util::StreamExt;
 use ring::rand::{SecureRandom, SystemRandom};
 use std::collections::{HashMap, VecDeque};
 use std::net::SocketAddr;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 use tokio::net::TcpListener;
 use tokio::sync::mpsc;
@@ -98,6 +98,60 @@ impl BlockLruCache {
 
 /// 文本字幕自动转码 UTF-8 允许的最大字节数（16 MiB；超过或二进制字幕如 `.sup`/`.sub`/`.idx` 原样透传）。
 const MAX_TRANSCODE_SUBTITLE_BYTES: u64 = 16 * 1024 * 1024;
+/// 单个 HLS 流保留的最大改写子 URL 条目数（超过后仅按 FIFO 淘汰最早的非清单/非密钥分片）。
+const MAX_HLS_SUB_URLS: usize = 8192;
+
+/// 有界 HLS 子 URL 映射表：采用 FIFO 淘汰最早的分片条目，保留最近条目以及活跃 `.m3u8`/`.key` URL。
+struct HlsSubUrlTable {
+    map: HashMap<String, String>,
+    segment_fifo: VecDeque<String>,
+    pinned_fifo: VecDeque<String>,
+    max_entries: usize,
+}
+
+impl Default for HlsSubUrlTable {
+    fn default() -> Self {
+        Self::with_limit(MAX_HLS_SUB_URLS)
+    }
+}
+
+impl HlsSubUrlTable {
+    fn with_limit(max_entries: usize) -> Self {
+        Self {
+            map: HashMap::new(),
+            segment_fifo: VecDeque::new(),
+            pinned_fifo: VecDeque::new(),
+            max_entries: max_entries.max(1),
+        }
+    }
+
+    fn get(&self, sub_id: &str) -> Option<&String> {
+        self.map.get(sub_id)
+    }
+
+    fn insert(&mut self, sub_id: String, url: String) {
+        let is_pinned = sub_id.ends_with(".m3u8") || sub_id.ends_with(".key");
+        if self.map.contains_key(&sub_id) {
+            self.map.insert(sub_id, url);
+            return;
+        }
+        while self.map.len() >= self.max_entries {
+            if let Some(oldest_seg) = self.segment_fifo.pop_front() {
+                self.map.remove(&oldest_seg);
+            } else if let Some(oldest_pinned) = self.pinned_fifo.pop_front() {
+                self.map.remove(&oldest_pinned);
+            } else {
+                break;
+            }
+        }
+        self.map.insert(sub_id.clone(), url);
+        if is_pinned {
+            self.pinned_fifo.push_back(sub_id);
+        } else {
+            self.segment_fifo.push_back(sub_id);
+        }
+    }
+}
 
 /// 虚拟拼接流（蓝光多片段 `.m2ts` 无缝播放）的单个片段元数据。
 #[derive(Clone)]
@@ -131,7 +185,7 @@ enum StreamBacking {
         client: reqwest::Client,
         url: String,
         headers: Vec<(String, String)>,
-        sub_urls: Arc<Mutex<HashMap<String, String>>>,
+        sub_urls: Arc<Mutex<HlsSubUrlTable>>,
         next_sub_id: Arc<std::sync::atomic::AtomicU64>,
     },
 }
@@ -151,17 +205,53 @@ struct ProxyState {
     rng: Arc<SystemRandom>,
     http_no_redirect: reqwest::Client,
     http_follow_redirect: reqwest::Client,
+    http_no_redirect_insecure: Arc<OnceLock<reqwest::Client>>,
+    http_follow_redirect_insecure: Arc<OnceLock<reqwest::Client>>,
 }
 
-fn build_pooled_http_client(redirect: reqwest::redirect::Policy) -> Result<reqwest::Client> {
-    reqwest::Client::builder()
+impl ProxyState {
+    fn client_no_redirect(&self, allow_insecure_tls: bool) -> Result<reqwest::Client> {
+        if !allow_insecure_tls {
+            return Ok(self.http_no_redirect.clone());
+        }
+        if let Some(existing) = self.http_no_redirect_insecure.get() {
+            return Ok(existing.clone());
+        }
+        let built = build_pooled_http_client(reqwest::redirect::Policy::none(), true)?;
+        Ok(self.http_no_redirect_insecure.get_or_init(|| built).clone())
+    }
+
+    fn client_follow_redirect(&self, allow_insecure_tls: bool) -> Result<reqwest::Client> {
+        if !allow_insecure_tls {
+            return Ok(self.http_follow_redirect.clone());
+        }
+        if let Some(existing) = self.http_follow_redirect_insecure.get() {
+            return Ok(existing.clone());
+        }
+        let built = build_pooled_http_client(reqwest::redirect::Policy::limited(5), true)?;
+        Ok(self
+            .http_follow_redirect_insecure
+            .get_or_init(|| built)
+            .clone())
+    }
+}
+
+fn build_pooled_http_client(
+    redirect: reqwest::redirect::Policy,
+    allow_insecure_tls: bool,
+) -> Result<reqwest::Client> {
+    let mut builder = reqwest::Client::builder()
         .redirect(redirect)
         .connect_timeout(Duration::from_secs(10))
         .read_timeout(Duration::from_secs(30))
         .pool_max_idle_per_host(16)
         .pool_idle_timeout(Duration::from_secs(90))
         .tcp_nodelay(true)
-        .tcp_keepalive(Duration::from_secs(30))
+        .tcp_keepalive(Duration::from_secs(30));
+    if allow_insecure_tls {
+        builder = builder.danger_accept_invalid_certs(true);
+    }
+    builder
         .build()
         .map_err(|e| FiraError::internal(format!("build pooled stream proxy client: {e}")))
 }
@@ -210,8 +300,13 @@ impl LoopbackStreamProxy {
             tokens: Arc::new(Mutex::new(HashMap::new())),
             block_cache: Arc::new(Mutex::new(BlockLruCache::default())),
             rng: Arc::new(SystemRandom::new()),
-            http_no_redirect: build_pooled_http_client(reqwest::redirect::Policy::none())?,
-            http_follow_redirect: build_pooled_http_client(reqwest::redirect::Policy::limited(5))?,
+            http_no_redirect: build_pooled_http_client(reqwest::redirect::Policy::none(), false)?,
+            http_follow_redirect: build_pooled_http_client(
+                reqwest::redirect::Policy::limited(5),
+                false,
+            )?,
+            http_no_redirect_insecure: Arc::new(OnceLock::new()),
+            http_follow_redirect_insecure: Arc::new(OnceLock::new()),
         };
         let (shutdown_tx, mut shutdown_rx) = tokio::sync::watch::channel(false);
 
@@ -385,7 +480,20 @@ impl LoopbackStreamProxy {
         size_hint: Option<u64>,
         file_name: Option<String>,
     ) -> Result<String> {
-        let client = self.state.http_no_redirect.clone();
+        self.register_upstream_video_with_tls(url, headers, size_hint, file_name, false)
+            .await
+    }
+
+    /// 为上游 HTTP 媒体流签发回环播放地址，并显式控制是否允许自签名/无效 HTTPS TLS 证书。
+    pub async fn register_upstream_video_with_tls(
+        &self,
+        url: String,
+        headers: Vec<(String, String)>,
+        size_hint: Option<u64>,
+        file_name: Option<String>,
+        allow_insecure_tls: bool,
+    ) -> Result<String> {
+        let client = self.state.client_no_redirect(allow_insecure_tls)?;
         let size = match size_hint {
             Some(s) if s > 0 => s,
             _ => probe_upstream_size(&client, &url, &headers)
@@ -419,7 +527,19 @@ impl LoopbackStreamProxy {
         headers: Vec<(String, String)>,
         file_name: Option<String>,
     ) -> Result<String> {
-        let client = self.state.http_no_redirect.clone();
+        self.register_upstream_subtitle_with_tls(url, headers, file_name, false)
+            .await
+    }
+
+    /// 为上游 HTTP 字幕流签发回环访问地址，并显式控制是否允许自签名/无效 HTTPS TLS 证书。
+    pub async fn register_upstream_subtitle_with_tls(
+        &self,
+        url: String,
+        headers: Vec<(String, String)>,
+        file_name: Option<String>,
+        allow_insecure_tls: bool,
+    ) -> Result<String> {
+        let client = self.state.client_no_redirect(allow_insecure_tls)?;
         let name = file_name
             .filter(|n| !n.trim().is_empty())
             .unwrap_or_else(|| "subtitle.srt".to_string());
@@ -451,6 +571,18 @@ impl LoopbackStreamProxy {
         url: String,
         headers: Vec<(String, String)>,
     ) -> Result<String> {
+        self.register_remote_http_stream_with_tls(url, headers, false)
+            .await
+    }
+
+    /// 为远端 HTTP/HTTPS 视频流或 HLS (`.m3u8`) 播放列表签发本机回环代理地址，
+    /// 并显式控制是否允许自签名/无效 HTTPS TLS 证书。
+    pub async fn register_remote_http_stream_with_tls(
+        &self,
+        url: String,
+        headers: Vec<(String, String)>,
+        allow_insecure_tls: bool,
+    ) -> Result<String> {
         let parsed = reqwest::Url::parse(url.trim())
             .map_err(|e| FiraError::invalid(format!("invalid remote stream URL: {e}")))?;
         if !matches!(parsed.scheme(), "http" | "https") {
@@ -478,7 +610,7 @@ impl LoopbackStreamProxy {
             })
             .collect();
 
-        let client = self.state.http_follow_redirect.clone();
+        let client = self.state.client_follow_redirect(allow_insecure_tls)?;
 
         let file_name = infer_remote_filename(&parsed);
         let is_hls = looks_like_hls_url(&parsed);
@@ -488,7 +620,7 @@ impl LoopbackStreamProxy {
                 client,
                 url: parsed.to_string(),
                 headers: sanitized_headers,
-                sub_urls: Arc::new(Mutex::new(HashMap::new())),
+                sub_urls: Arc::new(Mutex::new(HlsSubUrlTable::default())),
                 next_sub_id: Arc::new(std::sync::atomic::AtomicU64::new(1)),
             };
             return self.insert_stream(
@@ -875,9 +1007,24 @@ fn concat_vfs_body(
             };
             match read_res {
                 Ok(chunk) if chunk.is_empty() => {
-                    // 片段提前 EOF，平滑切到下一片段
-                    cursor = seg_end;
-                    seg_idx += 1;
+                    // 片段提前 EOF 时绝不跳过字节（否则实际发送字节数少于 Content-Length，导致错位/挂起）。
+                    tracing::warn!(
+                        target: "fira_core::stream_proxy",
+                        segment = %seg.path.as_str(),
+                        local_start,
+                        expected_end = local_end,
+                        "concat vfs segment returned unexpected early EOF"
+                    );
+                    let _ = tx
+                        .send(Err(std::io::Error::new(
+                            std::io::ErrorKind::UnexpectedEof,
+                            format!(
+                                "concat segment '{}' ended early at offset {local_start} (expected up to {local_end})",
+                                seg.path.as_str()
+                            ),
+                        )))
+                        .await;
+                    break;
                 }
                 Ok(chunk) => {
                     let n = chunk.len() as u64;
@@ -1115,7 +1262,7 @@ async fn fetch_and_rewrite_hls(
     playlist_url: &str,
     upstream_headers: &[(String, String)],
     token: &str,
-    sub_urls: &Arc<Mutex<HashMap<String, String>>>,
+    sub_urls: &Arc<Mutex<HlsSubUrlTable>>,
     next_sub_id: &Arc<std::sync::atomic::AtomicU64>,
 ) -> Response {
     let mut req = client.get(playlist_url);
@@ -1157,7 +1304,7 @@ fn rewrite_hls_manifest(
     manifest: &str,
     base_url: &reqwest::Url,
     token: &str,
-    sub_urls: &Arc<Mutex<HashMap<String, String>>>,
+    sub_urls: &Arc<Mutex<HlsSubUrlTable>>,
     next_sub_id: &Arc<std::sync::atomic::AtomicU64>,
 ) -> String {
     let mut out = String::with_capacity(manifest.len() + 256);
@@ -1198,7 +1345,7 @@ fn rewrite_hls_uri_attrs(
     line: &str,
     base_url: &reqwest::Url,
     token: &str,
-    sub_urls: &Arc<Mutex<HashMap<String, String>>>,
+    sub_urls: &Arc<Mutex<HlsSubUrlTable>>,
     next_sub_id: &Arc<std::sync::atomic::AtomicU64>,
 ) -> String {
     let mut result = String::with_capacity(line.len() + 64);
@@ -1227,7 +1374,7 @@ fn rewrite_hls_uri_attrs(
 fn register_hls_sub_url(
     resolved: &reqwest::Url,
     token: &str,
-    sub_urls: &Arc<Mutex<HashMap<String, String>>>,
+    sub_urls: &Arc<Mutex<HlsSubUrlTable>>,
     next_sub_id: &Arc<std::sync::atomic::AtomicU64>,
 ) -> String {
     let ext = if looks_like_hls_url(resolved) {
@@ -1256,12 +1403,8 @@ fn register_hls_sub_url(
     };
     let seq = next_sub_id.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let sub_id = format!("s{seq}.{ext}");
-    if let Ok(mut map) = sub_urls.lock() {
-        // 防止长直播无限增长：超过 8192 条时清理较早条目
-        if map.len() > 8192 {
-            map.clear();
-        }
-        map.insert(sub_id.clone(), resolved.to_string());
+    if let Ok(mut table) = sub_urls.lock() {
+        table.insert(sub_id.clone(), resolved.to_string());
     }
     format!("/hls/{token}/{sub_id}")
 }
@@ -1996,6 +2139,91 @@ mod tests {
             .await
             .expect("oob");
         assert_eq!(oob.status(), StatusCode::RANGE_NOT_SATISFIABLE);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn hls_sub_url_fifo_evicts_oldest_segments_and_preserves_recent_playlists_and_keys() {
+        let sub_urls = Arc::new(Mutex::new(HlsSubUrlTable::default()));
+        let next_id = Arc::new(std::sync::atomic::AtomicU64::new(1));
+
+        // Register an active variant playlist and AES key early
+        let variant_url = reqwest::Url::parse("https://cdn.example/live/1080p.m3u8").unwrap();
+        let key_url = reqwest::Url::parse("https://cdn.example/live/enc.key").unwrap();
+        let variant_path = register_hls_sub_url(&variant_url, "tok", &sub_urls, &next_id);
+        let key_path = register_hls_sub_url(&key_url, "tok", &sub_urls, &next_id);
+        let variant_id = variant_path.rsplit('/').next().unwrap().to_string();
+        let key_id = key_path.rsplit('/').next().unwrap().to_string();
+
+        // Register 8,250 media segments (> 8,192 cap)
+        let mut seg_ids = Vec::with_capacity(8250);
+        for i in 0..8250 {
+            let u = reqwest::Url::parse(&format!("https://cdn.example/live/seg_{i}.ts")).unwrap();
+            let p = register_hls_sub_url(&u, "tok", &sub_urls, &next_id);
+            seg_ids.push(p.rsplit('/').next().unwrap().to_string());
+        }
+
+        let table = sub_urls.lock().unwrap();
+        assert_eq!(table.map.len(), MAX_HLS_SUB_URLS);
+        // Active .m3u8 variant & .key MUST survive FIFO eviction
+        assert_eq!(
+            table.get(&variant_id).map(String::as_str),
+            Some("https://cdn.example/live/1080p.m3u8")
+        );
+        assert_eq!(
+            table.get(&key_id).map(String::as_str),
+            Some("https://cdn.example/live/enc.key")
+        );
+        // Oldest segments were evicted FIFO (2 + 8250 - 8192 = 60 evicted)
+        assert!(table.get(&seg_ids[0]).is_none());
+        assert!(table.get(&seg_ids[59]).is_none());
+        // All recent segments remain resolvable (no mass clear / 404 storm)
+        assert!(table.get(&seg_ids[60]).is_some());
+        assert!(table.get(&seg_ids[8249]).is_some());
+    }
+
+    #[tokio::test]
+    async fn concat_vfs_body_propagates_unexpected_eof_on_early_segment_truncation() {
+        let dir = std::env::temp_dir().join(format!(
+            "fira_concat_eof_{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        // Segment 1 is physically only 6 bytes, while the ConcatSegment metadata claims 16 bytes
+        // (simulating a NAS file truncated/short-read after registration).
+        std::fs::write(dir.join("seg1.m2ts"), b"123456").unwrap();
+        std::fs::write(dir.join("seg2.m2ts"), b"ABCDEFGHIJKLMNOP").unwrap();
+        let vfs = Arc::new(fira_vfs::LocalVfs::new(&dir).unwrap());
+
+        let segments: Arc<[ConcatSegment]> = Arc::from(vec![
+            ConcatSegment {
+                path: VfsPath::parse("seg1.m2ts").unwrap(),
+                offset: 0,
+                size: 16,
+            },
+            ConcatSegment {
+                path: VfsPath::parse("seg2.m2ts").unwrap(),
+                offset: 16,
+                size: 16,
+            },
+        ]);
+        let body = concat_vfs_body(vfs, segments, 0, 31);
+        let mut stream = body.into_data_stream();
+
+        let first = stream
+            .next()
+            .await
+            .expect("first chunk")
+            .expect("initial 6 bytes ok");
+        assert_eq!(&first[..], b"123456");
+
+        let second = stream.next().await.expect("eof error item");
+        let err = second.expect_err("must surface UnexpectedEof instead of skipping bytes");
+        assert!(
+            err.to_string().contains("ended early"),
+            "unexpected error message: {err}"
+        );
 
         let _ = std::fs::remove_dir_all(&dir);
     }

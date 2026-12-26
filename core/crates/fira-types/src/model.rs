@@ -90,6 +90,9 @@ pub const SELECTED_PATHS_OPTION_KEY: &str = "selected_paths";
 /// 媒体源 `options` 中标记是否为私有 NSFW 资料库源的键名（默认 `false`）。
 pub const IS_NSFW_OPTION_KEY: &str = "is_nsfw";
 
+/// 媒体源 `options` 中标记是否允许自签名/无效 HTTPS TLS 证书的键名（默认 `false`）。
+pub const ALLOW_INSECURE_TLS_OPTION_KEY: &str = "allow_insecure_tls";
+
 /// 媒体源扫描范围模式（复用 Lekis 1.3 的按需扫库策略，`SRC-08`，并支持媒体服务器零索引直连模式）。
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -164,6 +167,9 @@ pub struct SourceConfig {
     pub options: BTreeMap<String, String>,
     /// 是否启用。
     pub enabled: bool,
+    /// 是否允许自签名/无效 HTTPS TLS 证书（默认 `false`，仅用户显式开启时生效）。
+    #[serde(default)]
+    pub allow_insecure_tls: bool,
 }
 
 impl SourceConfig {
@@ -229,6 +235,28 @@ impl SourceConfig {
                 .insert(IS_NSFW_OPTION_KEY.to_string(), "true".to_string());
         } else {
             self.options.remove(IS_NSFW_OPTION_KEY);
+        }
+    }
+
+    /// 读取该媒体源是否显式允许自签名/无效 HTTPS TLS 证书（默认 `false`）。
+    ///
+    /// 同时兼容直接字段 `allow_insecure_tls` 与 `options["allow_insecure_tls"]`（`"true"` / `"1"`）。
+    pub fn allow_insecure_tls(&self) -> bool {
+        self.allow_insecure_tls
+            || self
+                .options
+                .get(ALLOW_INSECURE_TLS_OPTION_KEY)
+                .is_some_and(|v| v.trim().eq_ignore_ascii_case("true") || v.trim() == "1")
+    }
+
+    /// 更新该媒体源的自签名/无效 HTTPS TLS 证书放行开关，并同步到 `options`。
+    pub fn set_allow_insecure_tls(&mut self, allow: bool) {
+        self.allow_insecure_tls = allow;
+        if allow {
+            self.options
+                .insert(ALLOW_INSECURE_TLS_OPTION_KEY.to_string(), "true".to_string());
+        } else {
+            self.options.remove(ALLOW_INSECURE_TLS_OPTION_KEY);
         }
     }
 }
@@ -721,6 +749,7 @@ mod tests {
             credential_ref: None,
             options: BTreeMap::new(),
             enabled: true,
+            allow_insecure_tls: false,
         };
         cfg.options.insert(
             SELECTED_PATHS_OPTION_KEY.into(),
@@ -747,6 +776,7 @@ mod tests {
             credential_ref: None,
             options: BTreeMap::new(),
             enabled: true,
+            allow_insecure_tls: false,
         };
         cfg.options.insert(
             SELECTED_PATHS_OPTION_KEY.into(),
@@ -760,5 +790,44 @@ mod tests {
                 "Anime/Season 1".to_string(),
             ]
         );
+    }
+
+    #[test]
+    fn source_config_allow_insecure_tls_defaults_false_and_round_trips() {
+        // Legacy JSON without `allow_insecure_tls` must deserialize to `false`.
+        let legacy_json = r#"{
+            "id": null,
+            "kind": "web_dav",
+            "name": "NAS",
+            "addresses": ["https://nas.local:5006/dav"],
+            "root_path": "",
+            "credential_ref": null,
+            "options": {},
+            "enabled": true
+        }"#;
+        let mut cfg: SourceConfig =
+            serde_json::from_str(legacy_json).expect("legacy SourceConfig should deserialize");
+        assert!(!cfg.allow_insecure_tls);
+        assert!(!cfg.allow_insecure_tls());
+
+        cfg.set_allow_insecure_tls(true);
+        assert!(cfg.allow_insecure_tls);
+        assert!(cfg.allow_insecure_tls());
+        assert_eq!(
+            cfg.options
+                .get(ALLOW_INSECURE_TLS_OPTION_KEY)
+                .map(String::as_str),
+            Some("true")
+        );
+
+        let encoded = serde_json::to_string(&cfg).expect("serialize");
+        let decoded: SourceConfig = serde_json::from_str(&encoded).expect("deserialize");
+        assert!(decoded.allow_insecure_tls);
+        assert!(decoded.allow_insecure_tls());
+
+        cfg.set_allow_insecure_tls(false);
+        assert!(!cfg.allow_insecure_tls);
+        assert!(!cfg.allow_insecure_tls());
+        assert!(!cfg.options.contains_key(ALLOW_INSECURE_TLS_OPTION_KEY));
     }
 }

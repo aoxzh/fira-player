@@ -226,6 +226,7 @@ async fn benchmark_media_server_source(
         .filter(|t| !t.trim().is_empty())
         .ok_or_else(|| FiraError::new(ErrorCode::Auth, "missing media server credential"))?;
 
+    let insecure_tls = config.allow_insecure_tls();
     let (url, headers) = match config.kind {
         SourceKind::Jellyfin | SourceKind::Emby => crate::media_server::jellyfin_stream_source(
             config.kind,
@@ -234,8 +235,13 @@ async fn benchmark_media_server_source(
             &remote_item_id,
         )?,
         SourceKind::Plex => {
-            let (u, h, _, _) =
-                crate::media_server::plex_stream_source(&base_url, &token, &remote_item_id).await?;
+            let (u, h, _, _) = crate::media_server::plex_stream_source_with_tls(
+                &base_url,
+                &token,
+                &remote_item_id,
+                insecure_tls,
+            )
+            .await?;
             (u, h)
         }
         _ => {
@@ -250,9 +256,13 @@ async fn benchmark_media_server_source(
     } else {
         sample_bytes
     };
-    let client = reqwest::Client::builder()
+    let mut client_builder = reqwest::Client::builder()
         .connect_timeout(Duration::from_secs(8))
-        .timeout(SPEED_TEST_TIMEOUT)
+        .timeout(SPEED_TEST_TIMEOUT);
+    if insecure_tls {
+        client_builder = client_builder.danger_accept_invalid_certs(true);
+    }
+    let client = client_builder
         .build()
         .map_err(|e| FiraError::internal(format!("speed test HTTP client: {e}")))?;
     let mut req = client.get(&url).header(
@@ -349,6 +359,7 @@ mod tests {
                 credential_ref: None,
                 options: BTreeMap::new(),
                 enabled: true,
+                allow_insecure_tls: false,
             })
             .await
             .unwrap();

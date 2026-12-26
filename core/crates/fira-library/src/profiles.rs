@@ -1085,6 +1085,7 @@ mod tests {
                 credential_ref: None,
                 options: BTreeMap::new(),
                 enabled: true,
+                allow_insecure_tls: false,
             })
             .await
             .expect("add source");

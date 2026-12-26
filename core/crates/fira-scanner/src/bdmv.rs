@@ -120,7 +120,10 @@ pub fn parse_index_bdmv(data: &[u8]) -> Result<BdmvIndex> {
     let indexes_start = read_u32_be(data, 8)? as usize;
 
     // Indexes 节最小长度：4B length + 12B FirstPlayback + 12B TopMenu + 2B num_titles = 30B
-    if indexes_start < MPLS_HEADER_SIZE || indexes_start + 30 > data.len() {
+    let indexes_header_end = indexes_start
+        .checked_add(30)
+        .ok_or_else(|| FiraError::new(ErrorCode::Decode, "bdmv: index.bdmv Indexes offset overflow"))?;
+    if indexes_start < MPLS_HEADER_SIZE || indexes_header_end > data.len() {
         return Err(FiraError::new(
             ErrorCode::Decode,
             "bdmv: index.bdmv Indexes section out of bounds",
@@ -142,17 +145,23 @@ pub fn parse_index_bdmv(data: &[u8]) -> Result<BdmvIndex> {
     let top_menu = parse_index_entry(&data[indexes_start + 16..indexes_start + 28], false)?;
     let num_titles = read_u16_be(data, indexes_start + 28)? as usize;
 
-    let mut cursor = indexes_start + 30;
-    let mut titles = Vec::with_capacity(num_titles);
+    let mut cursor = indexes_header_end;
+    let mut titles = Vec::with_capacity(num_titles.min((section_end - cursor) / 12));
     for idx in 0..num_titles {
-        if cursor + 12 > section_end {
+        let next_cursor = cursor.checked_add(12).ok_or_else(|| {
+            FiraError::new(
+                ErrorCode::Decode,
+                format!("bdmv: index.bdmv Title #{idx} offset overflow"),
+            )
+        })?;
+        if next_cursor > section_end {
             return Err(FiraError::new(
                 ErrorCode::Decode,
                 format!("bdmv: index.bdmv Title #{idx} truncated"),
             ));
         }
-        titles.push(parse_index_entry(&data[cursor..cursor + 12], true)?);
-        cursor += 12;
+        titles.push(parse_index_entry(&data[cursor..next_cursor], true)?);
+        cursor = next_cursor;
     }
 
     Ok(BdmvIndex {
@@ -315,10 +324,16 @@ pub fn parse_movie_object_bdmv(data: &[u8]) -> Result<Vec<BdmvMovieObject>> {
 
     let num_mobjs = read_u16_be(data, MPLS_HEADER_SIZE + 8)? as usize;
     let mut cursor = MPLS_HEADER_SIZE + 10;
-    let mut objects = Vec::with_capacity(num_mobjs);
+    let mut objects = Vec::with_capacity(num_mobjs.min((section_end - cursor) / 4));
 
     for idx in 0..num_mobjs {
-        if cursor + 4 > section_end {
+        let header_end = cursor.checked_add(4).ok_or_else(|| {
+            FiraError::new(
+                ErrorCode::Decode,
+                format!("bdmv: MovieObject #{idx} header offset overflow"),
+            )
+        })?;
+        if header_end > section_end {
             return Err(FiraError::new(
                 ErrorCode::Decode,
                 format!("bdmv: MovieObject #{idx} header truncated"),
@@ -329,12 +344,18 @@ pub fn parse_movie_object_bdmv(data: &[u8]) -> Result<Vec<BdmvMovieObject>> {
         let menu_call_mask = (flags & 0x40) != 0;
         let title_search_mask = (flags & 0x20) != 0;
         let cmd_count = read_u16_be(data, cursor + 2)?;
-        cursor += 4;
+        cursor = header_end;
 
         let cmds_bytes = (cmd_count as usize)
             .checked_mul(12)
             .ok_or_else(|| FiraError::new(ErrorCode::Decode, "bdmv: command count overflow"))?;
-        if cursor + cmds_bytes > section_end {
+        let cmds_end = cursor.checked_add(cmds_bytes).ok_or_else(|| {
+            FiraError::new(
+                ErrorCode::Decode,
+                format!("bdmv: MovieObject #{idx} commands offset overflow"),
+            )
+        })?;
+        if cmds_end > section_end {
             return Err(FiraError::new(
                 ErrorCode::Decode,
                 format!("bdmv: MovieObject #{idx} navigation commands truncated"),
@@ -345,10 +366,13 @@ pub fn parse_movie_object_bdmv(data: &[u8]) -> Result<Vec<BdmvMovieObject>> {
         let mut referenced_mobj_ids = Vec::new();
 
         for _ in 0..cmd_count {
+            let next_cmd = cursor.checked_add(12).ok_or_else(|| {
+                FiraError::new(ErrorCode::Decode, "bdmv: MovieObject command offset overflow")
+            })?;
             let opcode = read_u32_be(data, cursor)?;
             let dst = read_u32_be(data, cursor + 4)?;
             let src = read_u32_be(data, cursor + 8)?;
-            cursor += 12;
+            cursor = next_cmd;
 
             let group = (opcode >> 29) & 0x07;
             let sub_group = (opcode >> 24) & 0x07;
@@ -917,7 +941,13 @@ pub fn parse_mpls(playlist_name: &str, data: &[u8]) -> Result<BdmvPlaylist> {
 }
 
 fn parse_playlist_section(data: &[u8], start: usize) -> Result<(Vec<BdmvPlayItem>, Vec<u64>, u64)> {
-    if start < MPLS_HEADER_SIZE || start + 10 > data.len() {
+    let header_end = start.checked_add(10).ok_or_else(|| {
+        FiraError::new(
+            ErrorCode::Decode,
+            format!("bdmv: PlayList_start_address {start} overflow"),
+        )
+    })?;
+    if start < MPLS_HEADER_SIZE || header_end > data.len() {
         return Err(FiraError::new(
             ErrorCode::Decode,
             format!("bdmv: PlayList_start_address {start} out of bounds"),
@@ -937,20 +967,26 @@ fn parse_playlist_section(data: &[u8], start: usize) -> Result<(Vec<BdmvPlayItem
     }
 
     let num_play_items = read_u16_be(data, start + 6)? as usize;
-    let mut cursor = start + 10;
-    let mut items = Vec::with_capacity(num_play_items);
-    let mut cumulative_ticks = Vec::with_capacity(num_play_items);
+    let mut cursor = header_end;
+    let mut items = Vec::with_capacity(num_play_items.min((section_end - cursor) / 22));
+    let mut cumulative_ticks = Vec::with_capacity(num_play_items.min((section_end - cursor) / 22));
     let mut total_ticks: u64 = 0;
 
     for idx in 0..num_play_items {
-        if cursor + 2 > section_end {
+        let len_end = cursor.checked_add(2).ok_or_else(|| {
+            FiraError::new(
+                ErrorCode::Decode,
+                format!("bdmv: PlayItem #{idx} length offset overflow"),
+            )
+        })?;
+        if len_end > section_end {
             return Err(FiraError::new(
                 ErrorCode::Decode,
                 format!("bdmv: truncated PlayItem #{idx} length"),
             ));
         }
         let item_len = read_u16_be(data, cursor)? as usize;
-        cursor += 2;
+        cursor = len_end;
 
         let item_end = cursor
             .checked_add(item_len)
@@ -1026,33 +1062,46 @@ fn parse_play_item_stn_table(
     }
 
     if is_multi_angle {
-        if offset + 2 > body.len() {
+        let Some(angle_hdr_end) = offset.checked_add(2) else {
+            return (Vec::new(), Vec::new(), Vec::new());
+        };
+        if angle_hdr_end > body.len() {
             return (Vec::new(), Vec::new(), Vec::new());
         }
         let num_angles = body[offset] as usize;
-        offset += 2;
+        offset = angle_hdr_end;
         let extra_angles = num_angles.saturating_sub(1);
-        offset = offset.saturating_add(extra_angles.saturating_mul(10));
+        let Some(next_offset) = extra_angles
+            .checked_mul(10)
+            .and_then(|bytes| offset.checked_add(bytes))
+        else {
+            return (Vec::new(), Vec::new(), Vec::new());
+        };
+        offset = next_offset;
     }
 
-    if offset + 16 > body.len() {
+    let Some(stn_header_end) = offset.checked_add(16) else {
+        return (Vec::new(), Vec::new(), Vec::new());
+    };
+    if stn_header_end > body.len() {
         return (Vec::new(), Vec::new(), Vec::new());
     }
     let Ok(stn_len) = read_u16_be(body, offset).map(|v| v as usize) else {
         return (Vec::new(), Vec::new(), Vec::new());
     };
     let stn_end = offset
-        .saturating_add(2)
-        .saturating_add(stn_len)
+        .checked_add(2)
+        .and_then(|v| v.checked_add(stn_len))
+        .unwrap_or(body.len())
         .min(body.len());
-    if stn_len < 14 || offset + 16 > stn_end {
+    if stn_len < 14 || stn_header_end > stn_end {
         return (Vec::new(), Vec::new(), Vec::new());
     }
 
     let num_video = body[offset + 4] as usize;
     let num_audio = body[offset + 5] as usize;
     let num_pg = body[offset + 6] as usize;
-    let mut cursor = offset + 16;
+    let mut cursor = stn_header_end;
 
     let mut videos = Vec::with_capacity(num_video);
     for _ in 0..num_video {
@@ -1264,7 +1313,10 @@ fn parse_playlist_marks(
     cumulative_ticks: &[u64],
     total_duration_ms: u64,
 ) -> Result<Vec<BdmvChapter>> {
-    if start + 6 > data.len() {
+    let header_end = start
+        .checked_add(6)
+        .ok_or_else(|| FiraError::new(ErrorCode::Decode, "bdmv: PlayListMark header overflow"))?;
+    if header_end > data.len() {
         return Err(FiraError::new(
             ErrorCode::Decode,
             "bdmv: PlayListMark header truncated",
@@ -1283,11 +1335,17 @@ fn parse_playlist_marks(
     }
 
     let mark_count = read_u16_be(data, start + 4)? as usize;
-    let mut cursor = start + 6;
+    let mut cursor = header_end;
     let mut raw_chapters: Vec<(u64, u16)> = Vec::new();
 
     for idx in 0..mark_count {
-        if cursor + 14 > section_end {
+        let next_cursor = cursor.checked_add(14).ok_or_else(|| {
+            FiraError::new(
+                ErrorCode::Decode,
+                format!("bdmv: PlayListMark entry #{idx} offset overflow"),
+            )
+        })?;
+        if next_cursor > section_end {
             return Err(FiraError::new(
                 ErrorCode::Decode,
                 format!("bdmv: truncated PlayListMark entry #{idx}"),
@@ -1296,7 +1354,7 @@ fn parse_playlist_marks(
         let mark_type = data[cursor + 1];
         let play_item_id = read_u16_be(data, cursor + 2)?;
         let mark_timestamp = read_u32_be(data, cursor + 4)?;
-        cursor += 14;
+        cursor = next_cursor;
 
         // 0x01 = Entry-mark（标准蓝光章节跳转点）
         if mark_type != 0x01 {
@@ -1796,7 +1854,7 @@ pub fn detect_bluray_iso_signature(header_bytes: &[u8]) -> bool {
     let mut pos = start_offset;
     let mut sectors_checked = 0usize;
 
-    while pos + 6 <= header_bytes.len() && sectors_checked < 16 {
+    while pos.checked_add(6).is_some_and(|end| end <= header_bytes.len()) && sectors_checked < 16 {
         let ident = &header_bytes[pos + 1..pos + 6];
         match ident {
             b"BEA01" => saw_bea01 = true,
@@ -1804,7 +1862,10 @@ pub fn detect_bluray_iso_signature(header_bytes: &[u8]) -> bool {
             b"TEA01" => break,
             _ => {}
         }
-        pos += UDF_SECTOR_SIZE;
+        let Some(next_pos) = pos.checked_add(UDF_SECTOR_SIZE) else {
+            break;
+        };
+        pos = next_pos;
         sectors_checked += 1;
     }
 
@@ -1826,15 +1887,21 @@ fn is_better_duplicate(candidate: &BdmvPlaylist, existing: &BdmvPlaylist) -> boo
 }
 
 fn read_u16_be(bytes: &[u8], offset: usize) -> Result<u16> {
+    let end = offset
+        .checked_add(2)
+        .ok_or_else(|| FiraError::new(ErrorCode::Decode, "bdmv: u16 offset overflow"))?;
     let slice = bytes
-        .get(offset..offset + 2)
+        .get(offset..end)
         .ok_or_else(|| FiraError::new(ErrorCode::Decode, "bdmv: unexpected EOF reading u16"))?;
     Ok(u16::from_be_bytes([slice[0], slice[1]]))
 }
 
 fn read_u32_be(bytes: &[u8], offset: usize) -> Result<u32> {
+    let end = offset
+        .checked_add(4)
+        .ok_or_else(|| FiraError::new(ErrorCode::Decode, "bdmv: u32 offset overflow"))?;
     let slice = bytes
-        .get(offset..offset + 4)
+        .get(offset..end)
         .ok_or_else(|| FiraError::new(ErrorCode::Decode, "bdmv: unexpected EOF reading u32"))?;
     Ok(u32::from_be_bytes([slice[0], slice[1], slice[2], slice[3]]))
 }
@@ -2326,5 +2393,59 @@ mod tests {
             .ends_with("bdmv/meta/dl/thumb_lg.jpg"));
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn malformed_extreme_offsets_return_decode_error_without_overflow_panic() {
+        // 1. index.bdmv with u32::MAX Indexes_start_address (would overflow `indexes_start + 30` on 32-bit)
+        let mut bad_index = vec![0u8; MPLS_HEADER_SIZE + 32];
+        bad_index[0..8].copy_from_slice(b"INDX0200");
+        bad_index[8..12].copy_from_slice(&u32::MAX.to_be_bytes());
+        let err = parse_index_bdmv(&bad_index).expect_err("u32::MAX indexes_start must fail cleanly");
+        assert_eq!(err.code, ErrorCode::Decode);
+
+        // 2. index.bdmv with near-MAX offset (u32::MAX - 10)
+        bad_index[8..12].copy_from_slice(&(u32::MAX - 10).to_be_bytes());
+        assert_eq!(
+            parse_index_bdmv(&bad_index).expect_err("near-MAX indexes_start").code,
+            ErrorCode::Decode
+        );
+
+        // 3. MPLS with u32::MAX PlayList_start_address (would overflow `start + 10` on 32-bit)
+        let mut bad_mpls = vec![0u8; MPLS_HEADER_SIZE + 32];
+        bad_mpls[0..8].copy_from_slice(b"MPLS0200");
+        bad_mpls[8..12].copy_from_slice(&u32::MAX.to_be_bytes());
+        assert_eq!(
+            parse_mpls("overflow.mpls", &bad_mpls)
+                .expect_err("u32::MAX playlist_start must fail cleanly")
+                .code,
+            ErrorCode::Decode
+        );
+
+        // 4. Direct helper boundary tests at usize::MAX (exercises checked_add even on 64-bit)
+        assert_eq!(
+            parse_playlist_section(&bad_mpls, usize::MAX - 2)
+                .expect_err("usize::MAX - 2 playlist section")
+                .code,
+            ErrorCode::Decode
+        );
+        assert_eq!(
+            parse_playlist_marks(&bad_mpls, usize::MAX - 1, &[], &[], 0)
+                .expect_err("usize::MAX - 1 marks section")
+                .code,
+            ErrorCode::Decode
+        );
+        assert_eq!(
+            read_u16_be(&bad_mpls, usize::MAX)
+                .expect_err("usize::MAX u16")
+                .code,
+            ErrorCode::Decode
+        );
+        assert_eq!(
+            read_u32_be(&bad_mpls, usize::MAX - 1)
+                .expect_err("usize::MAX - 1 u32")
+                .code,
+            ErrorCode::Decode
+        );
     }
 }

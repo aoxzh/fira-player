@@ -169,6 +169,8 @@ impl Library {
         let scan_mode = config.scan_mode();
         config.set_scan_mode(scan_mode);
         let is_nsfw = config.is_nsfw();
+        let allow_insecure_tls = config.allow_insecure_tls();
+        config.set_allow_insecure_tls(allow_insecure_tls);
         self.write(move |conn| {
             let addresses = serde_json::to_string(&config.addresses)
                 .map_err(|e| FiraError::invalid(e.to_string()))?;
@@ -271,6 +273,9 @@ impl Library {
                 } else {
                     options.remove(IS_NSFW_OPTION_KEY);
                 }
+                let allow_insecure_tls = options
+                    .get(ALLOW_INSECURE_TLS_OPTION_KEY)
+                    .is_some_and(|v| v.trim().eq_ignore_ascii_case("true") || v.trim() == "1");
                 out.push(SourceRecord {
                     config: SourceConfig {
                         id: Some(id),
@@ -281,6 +286,7 @@ impl Library {
                         credential_ref,
                         options,
                         enabled,
+                        allow_insecure_tls,
                     },
                     last_scanned_at,
                     last_scan_error,
@@ -307,6 +313,8 @@ impl Library {
         let scan_mode = config.scan_mode();
         config.set_scan_mode(scan_mode);
         let is_nsfw = config.is_nsfw();
+        let allow_insecure_tls = config.allow_insecure_tls();
+        config.set_allow_insecure_tls(allow_insecure_tls);
         self.write(move |conn| {
             let addresses = serde_json::to_string(&config.addresses)
                 .map_err(|e| FiraError::invalid(e.to_string()))?;
@@ -1878,6 +1886,99 @@ impl Library {
             .await
     }
 
+    /// 清除单个条目的「继续观看」未看完续播断点（不将其标记为已看，也不改动已看条目的已看状态）。
+    ///
+    /// - 对进行中的条目（`is_watched = 0 && position_ms > 0`）：将 `position_ms` 归零、保持 `is_watched = 0`，
+    ///   并追加跨设备 LWW 同步操作，使其立即从「继续观看」列表移除；
+    /// - 对已看条目（`is_watched = 1`）：保持原样不误改为未看；
+    /// - 对 `Series` 条目：同步清除该剧集自身及所有未看完进行中子单集的续播断点。
+    pub async fn clear_watch_progress(&self, item_id: MediaItemId) -> Result<()> {
+        let info: Option<(String, MediaKind)> = self
+            .read(move |conn| {
+                conn.query_row(
+                    "SELECT uid, kind FROM media_item WHERE id = ?1",
+                    params![item_id.0],
+                    |r| {
+                        let kind_str: String = r.get(1)?;
+                        Ok((
+                            r.get::<_, String>(0)?,
+                            MediaKind::parse(&kind_str).unwrap_or(MediaKind::Other),
+                        ))
+                    },
+                )
+                .optional()
+                .db()
+            })
+            .await?;
+
+        let Some((uid, kind)) = info else {
+            return Err(FiraError::not_found(format!(
+                "media item {item_id} not found"
+            )));
+        };
+
+        let now = now_ms();
+        self.write(move |conn| {
+            let tx = conn.transaction().db()?;
+            let mut target_uids = vec![uid];
+            if kind == MediaKind::Series {
+                let mut stmt = tx
+                    .prepare("SELECT uid FROM media_item WHERE parent_id = ?1 AND kind = 'episode'")
+                    .db()?;
+                let ep_rows = stmt
+                    .query_map(params![item_id.0], |r| r.get::<_, String>(0))
+                    .db()?;
+                for row in ep_rows {
+                    target_uids.push(row.db()?);
+                }
+            }
+
+            for target_uid in target_uids {
+                let existing: Option<(i64, i32)> = tx
+                    .query_row(
+                        "SELECT position_ms, is_watched FROM watch_progress WHERE item_uid = ?1",
+                        params![target_uid],
+                        |r| Ok((r.get(0)?, r.get(1)?)),
+                    )
+                    .optional()
+                    .db()?;
+
+                let Some((pos_ms, is_watched)) = existing else {
+                    continue;
+                };
+                if is_watched != 0 || pos_ms <= 0 {
+                    continue;
+                }
+
+                tx.execute(
+                    "UPDATE watch_progress
+                     SET position_ms = 0, is_watched = 0, last_played_at = ?2
+                     WHERE item_uid = ?1 AND is_watched = 0",
+                    params![target_uid, now],
+                )
+                .db()?;
+
+                for (field, value) in [
+                    ("position_ms", json!(0)),
+                    ("is_watched", json!(false)),
+                    ("last_played_at", json!(now)),
+                ] {
+                    enqueue_local_op(
+                        &tx,
+                        EntityKind::WatchProgress,
+                        &target_uid,
+                        field,
+                        Some(value),
+                    )?;
+                }
+            }
+
+            tx.commit().db()?;
+            Ok(())
+        })
+        .await
+    }
+
     /// 查找指定媒体源中用于测速的代表性文件（优先选择非 `.strm` 的最大文件）。
     pub async fn find_representative_file_for_source(
         &self,
@@ -1985,6 +2086,128 @@ impl Library {
 
             tx.commit().db()?;
             Ok((matched, updated))
+        })
+        .await
+    }
+
+    /// 将从 Trakt `/sync/playback` 拉取的续播断点按 LWW（最近时间戳优先）归并到本地资料库，
+    /// 返回 `(matched, updated, skipped)`。
+    pub async fn reconcile_trakt_playback_progress(
+        &self,
+        mut entries: Vec<TraktPlaybackSyncInput>,
+    ) -> Result<(u32, u32, u32)> {
+        if entries.is_empty() {
+            return Ok((0, 0, 0));
+        }
+        // 按暂停时间升序处理，保证同一条目存在多条记录时最新时间戳最终胜出。
+        entries.sort_by_key(|e| e.paused_at_ms.unwrap_or(0));
+        let now = now_ms();
+        self.write(move |conn| {
+            let tx = conn.transaction().db()?;
+            let mut matched = 0u32;
+            let mut updated = 0u32;
+            let mut skipped = 0u32;
+
+            for entry in entries {
+                let target: Option<(String, i64)> =
+                    if let (Some(season), Some(episode)) = (entry.season, entry.episode) {
+                        find_episode_for_trakt(
+                            &tx,
+                            entry.tmdb_id,
+                            entry.imdb_id.as_deref(),
+                            season,
+                            episode,
+                        )?
+                    } else {
+                        find_movie_for_trakt(&tx, entry.tmdb_id, entry.imdb_id.as_deref())?
+                    };
+
+                let Some((uid, item_dur_ms)) = target else {
+                    continue;
+                };
+                matched += 1;
+
+                if !entry.progress_percent.is_finite() || entry.progress_percent <= 0.0 {
+                    skipped += 1;
+                    continue;
+                }
+                let clamped_pct = entry.progress_percent.clamp(0.0, 100.0);
+
+                let existing: Option<(i64, i64, i32, i64)> = tx
+                    .query_row(
+                        "SELECT position_ms, duration_ms, is_watched, last_played_at
+                         FROM watch_progress WHERE item_uid = ?1",
+                        params![uid],
+                        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+                    )
+                    .optional()
+                    .db()?;
+
+                let eff_dur = existing
+                    .map(|(_, d, _, _)| d.max(item_dur_ms))
+                    .unwrap_or(item_dur_ms);
+                if eff_dur <= 0 {
+                    skipped += 1;
+                    continue;
+                }
+
+                let remote_pos_ms = (((eff_dur as f64) * (f64::from(clamped_pct) / 100.0)).round()
+                    as i64)
+                    .clamp(0, eff_dur);
+                if remote_pos_ms <= 0 {
+                    skipped += 1;
+                    continue;
+                }
+                let remote_is_watched = clamped_pct >= 92.0;
+                let remote_ts = entry.paused_at_ms.filter(|&t| t > 0).unwrap_or(0);
+
+                if let Some((local_pos, _local_dur, local_watched, local_ts)) = existing {
+                    // LWW 裁决：仅当远端 paused_at 严格晚于本地 last_played_at 时才覆盖本地断点。
+                    if remote_ts <= local_ts {
+                        skipped += 1;
+                        continue;
+                    }
+                    if local_pos == remote_pos_ms && (local_watched != 0) == remote_is_watched {
+                        skipped += 1;
+                        continue;
+                    }
+                }
+
+                let eff_ts = if remote_ts > 0 { remote_ts } else { now };
+                tx.execute(
+                    "INSERT INTO watch_progress
+                     (item_uid, position_ms, duration_ms, is_watched, play_count, last_played_at,
+                      sub_offset_ms, audio_offset_ms)
+                     VALUES (?1, ?2, ?3, ?4, 1, ?5, 0, 0)
+                     ON CONFLICT(item_uid) DO UPDATE SET
+                       position_ms = excluded.position_ms,
+                       duration_ms = MAX(watch_progress.duration_ms, excluded.duration_ms),
+                       is_watched = excluded.is_watched,
+                       play_count = MAX(watch_progress.play_count, 1),
+                       last_played_at = excluded.last_played_at",
+                    params![
+                        uid,
+                        remote_pos_ms,
+                        eff_dur,
+                        i32::from(remote_is_watched),
+                        eff_ts
+                    ],
+                )
+                .db()?;
+
+                for (field, value) in [
+                    ("position_ms", json!(remote_pos_ms)),
+                    ("duration_ms", json!(eff_dur)),
+                    ("is_watched", json!(remote_is_watched)),
+                    ("last_played_at", json!(eff_ts)),
+                ] {
+                    enqueue_local_op(&tx, EntityKind::WatchProgress, &uid, field, Some(value))?;
+                }
+                updated += 1;
+            }
+
+            tx.commit().db()?;
+            Ok((matched, updated, skipped))
         })
         .await
     }
@@ -2209,6 +2432,25 @@ pub struct TraktWatchedSyncInput {
     pub episode: Option<u32>,
     /// 观看时间（Unix 毫秒，可选）。
     pub watched_at_ms: Option<i64>,
+}
+
+/// Trakt `/sync/playback` 续播断点 LWW 归并单条输入。
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct TraktPlaybackSyncInput {
+    /// Trakt 续播记录 ID。
+    pub playback_id: u64,
+    /// TMDB 电影或剧集 ID。
+    pub tmdb_id: Option<i64>,
+    /// IMDb 电影或剧集 ID（如 `tt0816692`）。
+    pub imdb_id: Option<String>,
+    /// 季号（仅单集）。
+    pub season: Option<u32>,
+    /// 集号（仅单集）。
+    pub episode: Option<u32>,
+    /// 播放进度百分比（`0.0..=100.0`）。
+    pub progress_percent: f32,
+    /// 暂停时间（Unix 毫秒，用于 LWW 冲突裁决）。
+    pub paused_at_ms: Option<i64>,
 }
 
 fn find_movie_for_trakt(
@@ -3495,6 +3737,7 @@ mod tests {
                 credential_ref: None,
                 options: BTreeMap::new(),
                 enabled: true,
+                allow_insecure_tls: false,
             })
             .await
             .expect("add source");
@@ -3569,6 +3812,7 @@ mod tests {
                 credential_ref: Some("cred-old".into()),
                 options: BTreeMap::from([("username".into(), "guest".into())]),
                 enabled: true,
+                allow_insecure_tls: false,
             })
             .await
             .expect("add source");
@@ -3585,6 +3829,7 @@ mod tests {
             credential_ref: Some("cred-new".into()),
             options: BTreeMap::from([("username".into(), "ao".into())]),
             enabled: false,
+            allow_insecure_tls: false,
         })
         .await
         .expect("update source");
@@ -3682,6 +3927,7 @@ mod tests {
                 credential_ref: None,
                 options: BTreeMap::new(),
                 enabled: true,
+                allow_insecure_tls: false,
             })
             .await
             .expect("add source");
@@ -3811,6 +4057,7 @@ mod tests {
                 credential_ref: Some("cred-nas-a".into()),
                 options: BTreeMap::new(),
                 enabled: true,
+                allow_insecure_tls: false,
             })
             .await
             .expect("add src_a");
@@ -3826,6 +4073,7 @@ mod tests {
                 credential_ref: None,
                 options: BTreeMap::new(),
                 enabled: true,
+                allow_insecure_tls: false,
             })
             .await
             .expect("add src_b");
@@ -3843,6 +4091,7 @@ mod tests {
                 credential_ref: None,
                 options: nsfw_opts,
                 enabled: true,
+                allow_insecure_tls: false,
             })
             .await
             .expect("add src_c");
@@ -4366,6 +4615,7 @@ mod tests {
                 credential_ref: Some("cred-jf".into()),
                 options: BTreeMap::new(),
                 enabled: true,
+                allow_insecure_tls: false,
             })
             .await
             .expect("add jellyfin");
@@ -4548,6 +4798,7 @@ mod tests {
                     credential_ref: None,
                     options: BTreeMap::new(),
                     enabled: true,
+                    allow_insecure_tls: false,
                 })
                 .await
                 .unwrap();
@@ -4561,6 +4812,7 @@ mod tests {
                     credential_ref: None,
                     options: BTreeMap::from([(IS_NSFW_OPTION_KEY.to_string(), "true".to_string())]),
                     enabled: true,
+                    allow_insecure_tls: false,
                 })
                 .await
                 .unwrap();
@@ -4574,6 +4826,7 @@ mod tests {
                     credential_ref: None,
                     options: BTreeMap::new(),
                     enabled: true,
+                    allow_insecure_tls: false,
                 })
                 .await
                 .unwrap();
@@ -4865,6 +5118,7 @@ mod tests {
                     credential_ref: None,
                     options,
                     enabled: true,
+                    allow_insecure_tls: false,
                 })
                 .await
                 .unwrap();
@@ -4975,6 +5229,7 @@ mod tests {
                 credential_ref: None,
                 options: BTreeMap::new(),
                 enabled: true,
+                allow_insecure_tls: false,
             })
             .await
             .unwrap();
@@ -5042,6 +5297,7 @@ mod tests {
                 credential_ref: None,
                 options: BTreeMap::new(),
                 enabled: true,
+                allow_insecure_tls: false,
             })
             .await
             .unwrap();
@@ -5137,6 +5393,7 @@ mod tests {
                 credential_ref: None,
                 options: BTreeMap::new(),
                 enabled: true,
+                allow_insecure_tls: false,
             })
             .await
             .unwrap();
@@ -5268,6 +5525,7 @@ mod tests {
                 credential_ref: None,
                 options: BTreeMap::new(),
                 enabled: true,
+                allow_insecure_tls: false,
             })
             .await
             .unwrap();
@@ -5416,6 +5674,126 @@ mod tests {
             .any(|e| e.kind == MediaKind::Other
                 && e.title == "NCOP01"
                 && e.parent_id == Some(series[0].id)));
+
+        let _ = std::fs::remove_file(&db_path);
+        let _ = std::fs::remove_file(db_path.with_extension("sqlite-wal"));
+        let _ = std::fs::remove_file(db_path.with_extension("sqlite-shm"));
+    }
+
+    #[tokio::test]
+    async fn clear_watch_progress_removes_continue_watching_without_marking_watched() {
+        let db_path = std::env::temp_dir().join(format!(
+            "fira_clear_progress_{}_{}.sqlite",
+            std::process::id(),
+            now_ms()
+        ));
+        let lib = Library::open(&db_path).expect("open");
+        let sid = lib
+            .add_source(SourceConfig {
+                id: None,
+                kind: SourceKind::WebDav,
+                name: "SelfSignedNAS".into(),
+                addresses: vec!["https://nas.local:5006/dav".into()],
+                root_path: String::new(),
+                credential_ref: None,
+                options: BTreeMap::new(),
+                enabled: true,
+                allow_insecure_tls: true,
+            })
+            .await
+            .expect("add source");
+
+        // Verify allow_insecure_tls round-trips via SQLite source persistence
+        let stored_src = lib.get_source(sid).await.expect("get source");
+        assert!(stored_src.config.allow_insecure_tls);
+        assert!(stored_src.config.allow_insecure_tls());
+
+        let m1_path = fira_vfs::VfsPath::parse("Movies/Arrival (2016).mkv").unwrap();
+        let m2_path = fira_vfs::VfsPath::parse("Movies/Blade Runner (1982).mkv").unwrap();
+        lib.ingest_scanned_videos(
+            sid,
+            vec![
+                ScannedVideo {
+                    path: m1_path.clone(),
+                    size: 1_000_000,
+                    mtime_ms: 100,
+                    parsed: fira_scanner::parse_path_smart(&m1_path, None),
+                    nfo: None,
+                    series_nfo: None,
+                    probe: None,
+                    external_subtitles: vec![],
+                    sidecar_poster: None,
+                    sidecar_backdrop: None,
+                    sidecar_episode_thumb: None,
+                },
+                ScannedVideo {
+                    path: m2_path.clone(),
+                    size: 1_000_000,
+                    mtime_ms: 100,
+                    parsed: fira_scanner::parse_path_smart(&m2_path, None),
+                    nfo: None,
+                    series_nfo: None,
+                    probe: None,
+                    external_subtitles: vec![],
+                    sidecar_poster: None,
+                    sidecar_backdrop: None,
+                    sidecar_episode_thumb: None,
+                },
+            ],
+        )
+        .await
+        .unwrap();
+
+        let movies = lib
+            .list_media(Some(MediaKind::Movie), 20, 0)
+            .await
+            .unwrap();
+        let arrival = movies.iter().find(|m| m.title == "Arrival").unwrap();
+        let br = movies.iter().find(|m| m.title == "Blade Runner").unwrap();
+
+        // Arrival: in-progress (30%), Blade Runner: watched (100%)
+        lib.save_watch_progress(WatchProgress {
+            item_uid: arrival.uid.0.clone(),
+            position_ms: 2_100_000,
+            duration_ms: 7_000_000,
+            is_watched: false,
+            play_count: 1,
+            last_played_at: 1_000_000,
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+        lib.set_item_watched(br.id, true).await.unwrap();
+
+        let cw_before = lib.list_continue_watching(10).await.unwrap();
+        assert_eq!(cw_before.len(), 1);
+        assert_eq!(cw_before[0].id, arrival.id);
+
+        // Clear Arrival's resume entry -> removed from Continue Watching and NOT marked Watched
+        lib.clear_watch_progress(arrival.id).await.unwrap();
+        let cw_after = lib.list_continue_watching(10).await.unwrap();
+        assert!(cw_after.is_empty());
+
+        let detail = lib.get_media_detail(arrival.id).await.unwrap();
+        assert_eq!(detail.summary.position_ms, 0);
+        assert!(!detail.summary.is_watched);
+
+        let prog = lib
+            .watch_progress(arrival.uid.0.clone())
+            .await
+            .unwrap()
+            .expect("row preserved with zeroed position");
+        assert_eq!(prog.position_ms, 0);
+        assert!(!prog.is_watched);
+
+        // Calling clear_watch_progress on an already-watched item must NOT unwatch it
+        lib.clear_watch_progress(br.id).await.unwrap();
+        let br_detail = lib.get_media_detail(br.id).await.unwrap();
+        assert!(br_detail.summary.is_watched);
+
+        // Non-existent item returns NotFound
+        let missing = lib.clear_watch_progress(MediaItemId(999_999)).await.unwrap_err();
+        assert_eq!(missing.code, ErrorCode::NotFound);
 
         let _ = std::fs::remove_file(&db_path);
         let _ = std::fs::remove_file(db_path.with_extension("sqlite-wal"));

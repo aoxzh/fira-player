@@ -75,7 +75,7 @@ pub use iptv::{
 };
 pub use kazumi::{KazumiPlaybackResolution, KazumiRuleSearchGroup, StoredKazumiRule};
 pub use local_discovery::LocalMediaFolder;
-pub use media_server::{NegotiatedPlaybackStream, StreamDeliveryMode};
+pub use media_server::{MediaServerConfig, NegotiatedPlaybackStream, StreamDeliveryMode};
 pub use network::{
     evaluate_network_away, has_remote_address, order_addresses_for_network, NetworkEnvironment,
     NetworkStatus, SETTING_HOME_SSIDS, SETTING_MANUAL_AWAY,
@@ -93,8 +93,8 @@ pub use offline::{
 };
 pub use plugins::InstalledPluginInfo;
 pub use scrobbler::{
-    ScrobbleProviderReport, ScrobblerConfig, ScrobblerCredentialStatus, TraktSyncReport,
-    CRED_BANGUMI_ACCESS_TOKEN, CRED_SIMKL_ACCESS_TOKEN, CRED_SIMKL_CLIENT_ID,
+    ScrobbleProviderReport, ScrobblerConfig, ScrobblerCredentialStatus, TraktPlaybackSyncReport,
+    TraktSyncReport, CRED_BANGUMI_ACCESS_TOKEN, CRED_SIMKL_ACCESS_TOKEN, CRED_SIMKL_CLIENT_ID,
     CRED_TRAKT_ACCESS_TOKEN, CRED_TRAKT_CLIENT_ID, CRED_TRAKT_CLIENT_SECRET,
     CRED_TRAKT_REFRESH_TOKEN, DEFAULT_AUTO_SCROBBLE_THRESHOLD_PERCENT,
 };
@@ -1013,6 +1013,7 @@ impl FiraCore {
         {
             if let Ok(source) = self.library.get_source(source_id).await {
                 let is_away = self.is_network_away();
+                let insecure_tls = source.config.allow_insecure_tls();
                 if matches!(source.config.kind, SourceKind::Jellyfin | SourceKind::Emby) {
                     if let (Ok(base_url), Some(token)) = (
                         media_server::server_base_url_for_network(&source.config, is_away),
@@ -1021,13 +1022,14 @@ impl FiraCore {
                     ) {
                         let kind = source.config.kind;
                         tokio::spawn(async move {
-                            let _ = media_server::jellyfin_report_progress(
+                            let _ = media_server::jellyfin_report_progress_with_tls(
                                 kind,
                                 &base_url,
                                 &token,
                                 &remote_item_id,
                                 pos_ms,
                                 watched,
+                                insecure_tls,
                             )
                             .await;
                         });
@@ -1039,13 +1041,14 @@ impl FiraCore {
                             .filter(|t| !t.trim().is_empty()),
                     ) {
                         tokio::spawn(async move {
-                            let _ = media_server::plex_report_progress(
+                            let _ = media_server::plex_report_progress_with_tls(
                                 &base_url,
                                 &token,
                                 &remote_item_id,
                                 pos_ms,
                                 dur_ms,
                                 watched,
+                                insecure_tls,
                             )
                             .await;
                         });
@@ -1075,6 +1078,74 @@ impl FiraCore {
             scope: LibraryScope::Catalog,
         });
         Ok(updated)
+    }
+
+    /// 清除单个条目的「继续观看」未看完续播断点（不将其标记为已看）。
+    ///
+    /// 若该条目关联自 Jellyfin / Emby / Plex 且原本处于未看完进行中状态，
+    /// 也会在后台尽力向服务端上报 `position_ms = 0, is_watched = false` 以同步移除继续观看。
+    pub async fn clear_watch_progress(&self, item_id: MediaItemId) -> Result<()> {
+        let detail = self.library.get_media_detail(item_id).await?;
+        let was_in_progress = !detail.summary.is_watched && detail.summary.position_ms > 0;
+        self.library.clear_watch_progress(item_id).await?;
+
+        if was_in_progress {
+            let uid = detail.summary.uid.0.clone();
+            let dur_ms = detail.summary.duration_ms;
+            if let Ok(Some((source_id, remote_item_id))) =
+                self.library.find_media_file_link_by_uid(uid).await
+            {
+                if let Ok(source) = self.library.get_source(source_id).await {
+                    let is_away = self.is_network_away();
+                    let insecure_tls = source.config.allow_insecure_tls();
+                    if matches!(source.config.kind, SourceKind::Jellyfin | SourceKind::Emby) {
+                        if let (Ok(base_url), Some(token)) = (
+                            media_server::server_base_url_for_network(&source.config, is_away),
+                            self.resolve_password(&source.config, None)
+                                .filter(|t| !t.trim().is_empty()),
+                        ) {
+                            let kind = source.config.kind;
+                            tokio::spawn(async move {
+                                let _ = media_server::jellyfin_report_progress_with_tls(
+                                    kind,
+                                    &base_url,
+                                    &token,
+                                    &remote_item_id,
+                                    0,
+                                    false,
+                                    insecure_tls,
+                                )
+                                .await;
+                            });
+                        }
+                    } else if source.config.kind == SourceKind::Plex {
+                        if let (Ok(base_url), Some(token)) = (
+                            media_server::server_base_url_for_network(&source.config, is_away),
+                            self.resolve_password(&source.config, None)
+                                .filter(|t| !t.trim().is_empty()),
+                        ) {
+                            tokio::spawn(async move {
+                                let _ = media_server::plex_report_progress_with_tls(
+                                    &base_url,
+                                    &token,
+                                    &remote_item_id,
+                                    0,
+                                    dur_ms,
+                                    false,
+                                    insecure_tls,
+                                )
+                                .await;
+                            });
+                        }
+                    }
+                }
+            }
+        }
+
+        let _ = self.events.send(CoreEvent::LibraryChanged {
+            scope: LibraryScope::Catalog,
+        });
+        Ok(())
     }
 
     /// 手动覆盖单部影视条目的元数据 / `overlay_json` / 外部数据库 ID 绑定，并入队跨设备同步。
@@ -1141,6 +1212,7 @@ impl FiraCore {
     ) -> Result<()> {
         let base_urls = media_server::server_base_urls_for_network(config, self.is_network_away())?;
         let secret = self.resolve_password(config, ephemeral_password.clone());
+        let insecure_tls = config.allow_insecure_tls();
         let probe = async {
             let mut last_err: Option<FiraError> = None;
             for base_url in &base_urls {
@@ -1156,29 +1228,42 @@ impl FiraCore {
                         {
                             if !username.trim().is_empty() {
                                 // 明文字段按密码处理：先登录验证（返回的 token 不落盘）。
-                                media_server::jellyfin_login(
+                                media_server::jellyfin_login_with_tls(
                                     config.kind,
                                     base_url,
                                     username,
                                     password,
+                                    insecure_tls,
                                 )
                                 .await
                                 .map(|_| ())
                             } else {
-                                media_server::jellyfin_ping(config.kind, base_url, password).await
+                                media_server::jellyfin_ping_with_tls(
+                                    config.kind,
+                                    base_url,
+                                    password,
+                                    insecure_tls,
+                                )
+                                .await
                             }
                         } else {
                             let token = secret.as_deref().ok_or_else(|| {
                                 FiraError::new(ErrorCode::Auth, "missing Jellyfin credential")
                             })?;
-                            media_server::jellyfin_ping(config.kind, base_url, token).await
+                            media_server::jellyfin_ping_with_tls(
+                                config.kind,
+                                base_url,
+                                token,
+                                insecure_tls,
+                            )
+                            .await
                         }
                     }
                     SourceKind::Plex => {
                         let token = secret
                             .as_deref()
                             .ok_or_else(|| FiraError::new(ErrorCode::Auth, "missing Plex token"))?;
-                        media_server::plex_ping(base_url, token).await
+                        media_server::plex_ping_with_tls(base_url, token, insecure_tls).await
                     }
                     _ => Err(FiraError::unsupported("unsupported media server kind")),
                 };
@@ -2315,12 +2400,22 @@ impl FiraCore {
             ErrorCode::Network,
             "all media server URLs failed",
         ));
+        let insecure_tls = config.allow_insecure_tls();
         for base_url in &base_urls {
             let attempt = match config.kind {
                 SourceKind::Jellyfin | SourceKind::Emby => {
-                    media_server::jellyfin_scan(config.kind, base_url, &token, &cache).await
+                    media_server::jellyfin_scan_with_tls(
+                        config.kind,
+                        base_url,
+                        &token,
+                        &cache,
+                        insecure_tls,
+                    )
+                    .await
                 }
-                SourceKind::Plex => media_server::plex_scan(base_url, &token, &cache).await,
+                SourceKind::Plex => {
+                    media_server::plex_scan_with_tls(base_url, &token, &cache, insecure_tls).await
+                }
                 _ => Err(FiraError::unsupported("unsupported media server kind")),
             };
             match attempt {
@@ -2672,6 +2767,7 @@ impl FiraCore {
                 .ok_or_else(|| {
                     FiraError::new(ErrorCode::Auth, "missing media server credential")
                 })?;
+            let insecure_tls = source.config.allow_insecure_tls();
             let mut subs = Vec::new();
             match source.config.kind {
                 SourceKind::Jellyfin | SourceKind::Emby => {
@@ -2697,13 +2793,14 @@ impl FiraCore {
 
                     let (url, headers, eff_container, size_hint) =
                         if !direct_play || max_bitrate_bps.is_some() {
-                            match media_server::jellyfin_negotiate_playback_stream_with_options(
+                            match media_server::jellyfin_negotiate_playback_stream_with_options_and_tls(
                                 source.config.kind,
                                 &base_url,
                                 &token,
                                 &rel_path,
                                 max_bitrate_bps,
                                 direct_play,
+                                insecure_tls,
                             )
                             .await
                             {
@@ -2759,11 +2856,12 @@ impl FiraCore {
                         };
                     let stream_url = self
                         .proxy
-                        .register_upstream_video(
+                        .register_upstream_video_with_tls(
                             url,
                             headers,
                             size_hint,
                             Some(format!("video.{eff_container}")),
+                            insecure_tls,
                         )
                         .await?;
                     for s in streams.iter().filter(|s| s.is_external) {
@@ -2776,10 +2874,11 @@ impl FiraCore {
                             ) {
                                 if let Ok(sub_url) = self
                                     .proxy
-                                    .register_upstream_subtitle(
+                                    .register_upstream_subtitle_with_tls(
                                         surl,
                                         sh,
                                         Some(format!("subtitle.{}", s.codec)),
+                                        insecure_tls,
                                     )
                                     .await
                                 {
@@ -2797,7 +2896,13 @@ impl FiraCore {
                 }
                 SourceKind::Plex => {
                     let (url, headers, plex_container, size) =
-                        media_server::plex_stream_source(&base_url, &token, &rel_path).await?;
+                        media_server::plex_stream_source_with_tls(
+                            &base_url,
+                            &token,
+                            &rel_path,
+                            insecure_tls,
+                        )
+                        .await?;
                     let size_hint = if size > 0 {
                         Some(size)
                     } else {
@@ -2815,11 +2920,12 @@ impl FiraCore {
                     };
                     let stream_url = self
                         .proxy
-                        .register_upstream_video(
+                        .register_upstream_video_with_tls(
                             url,
                             headers,
                             size_hint,
                             Some(format!("video.{eff_container}")),
+                            insecure_tls,
                         )
                         .await?;
                     (stream_url, true, subs)
@@ -2976,6 +3082,7 @@ impl FiraCore {
             self.library.find_media_file_link_by_uid(uid).await
         {
             if let Ok(source) = self.library.get_source(source_id).await {
+                let insecure_tls = source.config.allow_insecure_tls();
                 if matches!(source.config.kind, SourceKind::Jellyfin | SourceKind::Emby) {
                     if let (Ok(base_url), Some(token)) = (
                         media_server::server_base_url_for_network(
@@ -2987,13 +3094,14 @@ impl FiraCore {
                     ) {
                         let kind = source.config.kind;
                         tokio::spawn(async move {
-                            if let Err(err) = media_server::jellyfin_report_progress(
+                            if let Err(err) = media_server::jellyfin_report_progress_with_tls(
                                 kind,
                                 &base_url,
                                 &token,
                                 &remote_item_id,
                                 pos_ms,
                                 is_watched,
+                                insecure_tls,
                             )
                             .await
                             {
@@ -3015,13 +3123,14 @@ impl FiraCore {
                             .filter(|t| !t.trim().is_empty()),
                     ) {
                         tokio::spawn(async move {
-                            if let Err(err) = media_server::plex_report_progress(
+                            if let Err(err) = media_server::plex_report_progress_with_tls(
                                 &base_url,
                                 &token,
                                 &remote_item_id,
                                 pos_ms,
                                 dur_ms,
                                 is_watched,
+                                insecure_tls,
                             )
                             .await
                             {
@@ -3522,6 +3631,7 @@ mod tests {
             credential_ref: None,
             options: BTreeMap::new(),
             enabled: true,
+            allow_insecure_tls: false,
         };
 
         // 1. Test & browse unsaved source
@@ -3547,6 +3657,7 @@ mod tests {
             credential_ref: None,
             options: BTreeMap::new(),
             enabled: true,
+            allow_insecure_tls: false,
         };
         assert!(core.update_source(bad_cfg).await.is_err());
 
@@ -3765,6 +3876,7 @@ mod tests {
             credential_ref: Some("cred_ol_1".into()),
             options,
             enabled: true,
+            allow_insecure_tls: false,
         };
 
         // 1. test_source authenticates via keychain credentials and lists /Movies
@@ -4152,6 +4264,7 @@ mod tests {
                 credential_ref: Some("src_webdav_bad".into()),
                 options: bad_opts,
                 enabled: true,
+                allow_insecure_tls: false,
             })
             .await
             .expect("add bad source");
@@ -4176,6 +4289,7 @@ mod tests {
                 credential_ref: Some("src_webdav_1".into()),
                 options: opts,
                 enabled: true,
+                allow_insecure_tls: false,
             })
             .await
             .expect("add webdav source");
@@ -4229,6 +4343,7 @@ mod tests {
                 credential_ref: None,
                 options: BTreeMap::new(),
                 enabled: true,
+                allow_insecure_tls: false,
             })
             .await;
         assert!(missing_share.is_err());
@@ -4281,6 +4396,7 @@ mod tests {
                 credential_ref: None,
                 options: BTreeMap::new(),
                 enabled: true,
+                allow_insecure_tls: false,
             })
             .await
             .unwrap();
@@ -4295,6 +4411,7 @@ mod tests {
             credential_ref: None,
             options: BTreeMap::new(),
             enabled: true,
+            allow_insecure_tls: false,
         };
         sel_cfg.set_scan_mode(SourceScanMode::Selected);
         sel_cfg.set_selected_paths(vec!["Picked".into()]);
@@ -4310,6 +4427,7 @@ mod tests {
             credential_ref: None,
             options: BTreeMap::new(),
             enabled: true,
+            allow_insecure_tls: false,
         };
         od_cfg.set_scan_mode(SourceScanMode::BrowseOnly);
         let sid_od = core.add_source(od_cfg).await.unwrap();
@@ -4324,6 +4442,7 @@ mod tests {
             credential_ref: None,
             options: BTreeMap::new(),
             enabled: true,
+            allow_insecure_tls: false,
         };
         bad_cfg
             .options
@@ -4429,6 +4548,7 @@ mod tests {
                 credential_ref: None,
                 options: BTreeMap::new(),
                 enabled: true,
+                allow_insecure_tls: false,
             })
             .await
             .unwrap();
@@ -4689,6 +4809,7 @@ mod tests {
                 credential_ref: None,
                 options: std::collections::BTreeMap::new(),
                 enabled: true,
+                allow_insecure_tls: false,
             })
             .await
             .unwrap();
@@ -4790,6 +4911,7 @@ mod tests {
                 credential_ref: Some("cred_src_a".into()),
                 options: std::collections::BTreeMap::new(),
                 enabled: true,
+                allow_insecure_tls: false,
             })
             .await
             .unwrap();
@@ -4803,6 +4925,7 @@ mod tests {
                 credential_ref: None,
                 options: std::collections::BTreeMap::new(),
                 enabled: true,
+                allow_insecure_tls: false,
             })
             .await
             .unwrap();
@@ -4962,6 +5085,7 @@ mod tests {
                 credential_ref: Some("src_secret".into()),
                 options: std::collections::BTreeMap::new(),
                 enabled: true,
+                allow_insecure_tls: false,
             })
             .await
             .unwrap();
@@ -5047,6 +5171,7 @@ mod tests {
                 credential_ref: None,
                 options: std::collections::BTreeMap::new(),
                 enabled: true,
+                allow_insecure_tls: false,
             })
             .await
             .unwrap();
@@ -5090,6 +5215,7 @@ mod tests {
                 credential_ref: None,
                 options: std::collections::BTreeMap::new(),
                 enabled: true,
+                allow_insecure_tls: false,
             })
             .await
             .unwrap();
@@ -5197,6 +5323,7 @@ mod tests {
                 credential_ref: None,
                 options: std::collections::BTreeMap::new(),
                 enabled: true,
+                allow_insecure_tls: false,
             })
             .await
             .unwrap();
@@ -5270,5 +5397,63 @@ mod tests {
 
         let _ = std::fs::remove_dir_all(&data_dir);
         let _ = std::fs::remove_dir_all(&media_dir);
+    }
+
+    #[tokio::test]
+    async fn core_clear_watch_progress_clears_resume_without_marking_watched() {
+        let data_dir = std::env::temp_dir().join(format!(
+            "fira_core_clear_cw_{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        let media_dir = data_dir.join("media");
+        std::fs::create_dir_all(&media_dir).unwrap();
+        std::fs::write(media_dir.join("Tenet (2020).mkv"), vec![0u8; 4096]).unwrap();
+
+        let core = FiraCore::open(&data_dir, None).await.unwrap();
+        let sid = core
+            .add_source(SourceConfig {
+                id: None,
+                kind: SourceKind::Local,
+                name: "Local".into(),
+                addresses: vec![media_dir.to_string_lossy().to_string()],
+                root_path: String::new(),
+                credential_ref: None,
+                options: BTreeMap::new(),
+                enabled: true,
+                allow_insecure_tls: false,
+            })
+            .await
+            .unwrap();
+        core.scan_source(sid, false).await.unwrap();
+
+        let movies = core
+            .library()
+            .list_media(Some(MediaKind::Movie), 10, 0)
+            .await
+            .unwrap();
+        assert_eq!(movies.len(), 1);
+        let tenet = &movies[0];
+
+        core.save_watch_progress(WatchProgress {
+            item_uid: tenet.uid.0.clone(),
+            position_ms: 1_800_000,
+            duration_ms: 9_000_000,
+            is_watched: false,
+            play_count: 1,
+            last_played_at: now_ms(),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+        assert_eq!(core.library().list_continue_watching(10).await.unwrap().len(), 1);
+
+        core.clear_watch_progress(tenet.id).await.unwrap();
+        assert!(core.library().list_continue_watching(10).await.unwrap().is_empty());
+
+        let detail = core.library().get_media_detail(tenet.id).await.unwrap();
+        assert_eq!(detail.summary.position_ms, 0);
+        assert!(!detail.summary.is_watched);
+
+        let _ = std::fs::remove_dir_all(&data_dir);
     }
 }
