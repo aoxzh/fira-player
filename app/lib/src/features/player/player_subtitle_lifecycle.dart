@@ -397,6 +397,67 @@ abstract final class DownloadedSubtitleStore {
     } catch (_) {}
   }
 
+  /// Removes a downloaded/cached subtitle record from SQLite history and
+  /// optionally deletes its local file from disk.
+  ///
+  /// Returns `true` if either a persisted record or a local file was removed.
+  static Future<bool> deleteDownloaded(
+    FiraCoreService core, {
+    required int itemId,
+    required String itemUid,
+    required String path,
+    bool deleteFileFromDisk = true,
+  }) async {
+    final trimmed = path.trim();
+    if (trimmed.isEmpty) return false;
+    final normTarget = isRemoteSubtitleUri(trimmed)
+        ? trimmed.toLowerCase()
+        : normalizeSubtitleLocalPath(trimmed).toLowerCase();
+
+    var removedRecord = false;
+    final key = settingKeyForTarget(itemId: itemId, itemUid: itemUid);
+    if (key.isNotEmpty) {
+      try {
+        final raw = await core.getSetting(key);
+        if (raw != null && raw.trim().isNotEmpty) {
+          final decoded = jsonDecode(raw);
+          if (decoded is List) {
+            final kept = <Map<String, dynamic>>[];
+            for (final entry in decoded) {
+              if (entry is! Map) continue;
+              final map = Map<String, dynamic>.from(entry);
+              final entryPath = (map['path'] ?? '').toString().trim();
+              final normEntry = isRemoteSubtitleUri(entryPath)
+                  ? entryPath.toLowerCase()
+                  : normalizeSubtitleLocalPath(entryPath).toLowerCase();
+              if (normEntry == normTarget) {
+                removedRecord = true;
+                continue;
+              }
+              kept.add(map);
+            }
+            if (removedRecord) {
+              await core.setSetting(key, jsonEncode(kept));
+            }
+          }
+        }
+      } catch (_) {}
+    }
+
+    var deletedDiskFile = false;
+    if (deleteFileFromDisk && !isRemoteSubtitleUri(trimmed)) {
+      try {
+        final file = File(normalizeSubtitleLocalPath(trimmed));
+        if (file.existsSync()) {
+          file.deleteSync();
+          deletedDiskFile = true;
+        }
+      } catch (_) {}
+    }
+
+    return removedRecord || deletedDiskFile;
+  }
+
   /// Scans [directories] for cached subtitles matching `item_<itemId>.*` (created by
   /// either Rust `data_dir/subtitles/` or Dart `fira_downloaded_subs/`), ordered
   /// newest-modified first.

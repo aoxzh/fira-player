@@ -20,6 +20,9 @@ import '../../l10n/generated/app_localizations.dart';
 import '../../theme/theme.dart';
 import '../../widgets/fira_adaptive_sheet.dart';
 import 'player_pro_controls.dart';
+import 'player_subtitle_preview_card.dart';
+
+export 'player_subtitle_preview_card.dart';
 
 /// Preset subtitle text colors mapped exclusively from [FiraPalette] / Material.
 enum SubtitleColorPreset {
@@ -456,6 +459,7 @@ Future<void> showSubtitleStyleSheet(
   BuildContext context, {
   required Player player,
   ValueChanged<SubtitleStyleConfig>? onConfigChanged,
+  SubtitleTrack? activeSubtitleTrack,
 }) {
   return showFiraAdaptiveSheet<void>(
     context: context,
@@ -468,6 +472,7 @@ Future<void> showSubtitleStyleSheet(
           final config = ref.watch(subtitleStyleConfigProvider);
           return SubtitleStyleSheet(
             config: config,
+            activeSubtitleTrack: activeSubtitleTrack,
             onChanged: (next) {
               unawaited(
                 ref.read(subtitleStyleConfigProvider.notifier).update(next),
@@ -495,19 +500,20 @@ class SubtitleStyleSheet extends StatelessWidget {
     required this.config,
     required this.onChanged,
     required this.onReset,
+    this.activeSubtitleTrack,
   });
 
   final SubtitleStyleConfig config;
   final ValueChanged<SubtitleStyleConfig> onChanged;
   final VoidCallback onReset;
+  final SubtitleTrack? activeSubtitleTrack;
 
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
     final colors = context.firaColors;
     final textTheme = Theme.of(context).textTheme;
-    final previewFontSize = (config.fontSize * 0.42).clamp(11.0, 30.0);
-    final verticalAlignY = ((config.verticalPos - 75) / 25.0) * 1.4 - 0.5;
+    final isBitmapSub = isBitmapSubtitleTrack(activeSubtitleTrack);
 
     return SafeArea(
       child: SingleChildScrollView(
@@ -534,6 +540,7 @@ class SubtitleStyleSheet extends StatelessWidget {
                   ),
                 ),
                 TextButton.icon(
+                  key: const Key('subtitle_style_reset_btn'),
                   onPressed: onReset,
                   icon: const Icon(Icons.restart_alt_rounded, size: 16),
                   label: Text(l10n.subtitleResetDefaults),
@@ -542,78 +549,15 @@ class SubtitleStyleSheet extends StatelessWidget {
             ),
             const SizedBox(height: FiraSpacing.sm),
 
-            // Live subtitle preview box
-            Container(
-              key: const Key('subtitle_style_preview_box'),
-              height: 112,
-              width: double.infinity,
-              padding: const EdgeInsets.all(FiraSpacing.sm),
-              decoration: BoxDecoration(
-                gradient: LinearGradient(
-                  begin: Alignment.topCenter,
-                  end: Alignment.bottomCenter,
-                  colors: [
-                    FiraPalette.darkSurfaceVariant,
-                    FiraPalette.oledBackground,
-                  ],
-                ),
-                borderRadius: BorderRadius.circular(FiraRadius.md),
-                border: Border.all(color: colors.outline),
-              ),
-              child: Align(
-                alignment: Alignment(0, verticalAlignY.clamp(-0.6, 0.9)),
-                child: Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: FiraSpacing.sm,
-                    vertical: FiraSpacing.xs,
-                  ),
-                  decoration: BoxDecoration(
-                    color: FiraPalette.oledBackground.withValues(
-                      alpha: config.bgOpacity,
-                    ),
-                    borderRadius: BorderRadius.circular(FiraRadius.xs),
-                  ),
-                  child: Text(
-                    l10n.subtitlePreviewSample,
-                    textAlign: TextAlign.center,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontFamily: config.fontFamily.isEmpty ? null : config.fontFamily,
-                      fontSize: previewFontSize,
-                      fontWeight:
-                          config.bold ? FontWeight.w800 : FontWeight.w500,
-                      color: config.effectiveTextColor,
-                      shadows: (config.outlineWidth <= 0 && config.shadowOffset <= 0)
-                          ? null
-                          : [
-                              if (config.outlineWidth > 0) ...[
-                                Shadow(
-                                  blurRadius: config.outlineWidth * 1.4,
-                                  color: FiraPalette.oledBackground,
-                                  offset: const Offset(0, 1),
-                                ),
-                                Shadow(
-                                  blurRadius: config.outlineWidth,
-                                  color: FiraPalette.oledBackground,
-                                  offset: const Offset(1, 0),
-                                ),
-                              ],
-                              if (config.shadowOffset > 0)
-                                Shadow(
-                                  blurRadius: config.shadowOffset * 1.2,
-                                  color: FiraPalette.oledBackground.withValues(alpha: 0.9),
-                                  offset: Offset(
-                                    config.shadowOffset,
-                                    config.shadowOffset,
-                                  ),
-                                ),
-                            ],
-                    ),
-                  ),
-                ),
-              ),
+            // Live subtitle preview box with interactive baseline guide
+            SubtitleLivePreviewCard(
+              config: config,
+              isBitmapSubtitle: isBitmapSub,
             ),
+            if (isBitmapSub && activeSubtitleTrack != null) ...[
+              const SizedBox(height: FiraSpacing.sm),
+              SubtitleBitmapFormatNotice(track: activeSubtitleTrack!),
+            ],
             const SizedBox(height: FiraSpacing.md),
 
             // Font family selector (`sub-font`)

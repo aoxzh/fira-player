@@ -554,6 +554,7 @@ extension _VideoPlayerSheets on _VideoPlayerPageState {
   void _openSubtitleStyleSheet() => _openModalWithOsdHold(showSubtitleStyleSheet(
     context,
     player: _player,
+    activeSubtitleTrack: _activeTrack.subtitle,
     onConfigChanged: _backendApplySubtitleStyle,
   ));
 
@@ -595,14 +596,20 @@ extension _VideoPlayerSheets on _VideoPlayerPageState {
     getTracks: () => _tracks,
     getActiveTrack: () => _activeTrack,
     externalSubtitles: _mergedExternalSubtitles,
+    getExternalSubtitles: () => _mergedExternalSubtitles,
     getAudioDelaySec: () => _audioDelaySec,
     getSubDelaySec: () => _subDelaySec,
     getAudioEnhance: () => _audioEnhance,
     getSecondarySubId: () => _secondarySubId,
-    onSecondarySubChanged: (id) {
-      _update(() => _secondarySubId = id);
-      unawaited(MpvProControls.setSecondarySubtitle(_player, id));
-    },
+    onSecondarySubChanged: (id) => unawaited(_onSecondarySubChanged(id)),
+    getSecondarySubPos: () => _secondarySubPos,
+    getSecondarySubDelaySec: () => _secondarySubDelaySec,
+    onSecondarySubPosChanged: _onSecondarySubPosChanged,
+    onSecondarySubDelayChanged: _onSecondarySubDelayChanged,
+    getIsMedia3Active: () => _isMedia3Active,
+    getDeletableSubtitleUris: () => _deletableDownloadedSubtitleUris,
+    onDeleteDownloadedSubtitle: _deleteDownloadedSubtitle,
+    onBrowseRemoteSubtitles: _openRemoteSubtitleBrowser,
     qualityLabel: _qualityPreset == PlayerQualityPreset.original
         ? null
         : _qualityPreset.shortLabel,

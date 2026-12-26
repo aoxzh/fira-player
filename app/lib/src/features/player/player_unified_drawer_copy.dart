@@ -391,12 +391,14 @@ class DrawerTrackOptionTile extends StatelessWidget {
     required this.title,
     required this.tags,
     required this.onTap,
+    this.trailing,
   });
 
   final bool selected;
   final String title;
   final List<String> tags;
   final VoidCallback onTap;
+  final Widget? trailing;
 
   @override
   Widget build(BuildContext context) {
@@ -450,8 +452,14 @@ class DrawerTrackOptionTile extends StatelessWidget {
                     ],
                   ),
                 ),
-                if (selected)
+                if (trailing != null) ...[
+                  const SizedBox(width: FiraSpacing.xs),
+                  trailing!,
+                ],
+                if (selected) ...[
+                  const SizedBox(width: FiraSpacing.xs),
                   Icon(Icons.check_rounded, size: 18, color: colors.accent),
+                ],
               ],
             ),
           ),

@@ -7,6 +7,7 @@ import '../../bridge/fira_core_service.dart';
 import '../../l10n/generated/app_localizations.dart';
 import '../../theme/theme.dart';
 import 'player_cinema_drawers.dart';
+import 'player_dual_subtitle_helper.dart';
 import 'player_engine.dart';
 import 'player_pro_controls.dart';
 import 'player_settings_sheet.dart';
@@ -258,6 +259,15 @@ class SubtitlesDrawerTab extends StatelessWidget {
     required this.onSubtitleStyleChanged,
     this.secondarySubId,
     this.onSecondarySubChanged,
+    this.secondarySubPos = DualSubtitleMpvControls.defaultSecondaryPos,
+    this.secondarySubDelaySec = 0.0,
+    this.onSecondarySubPosChanged,
+    this.onSecondarySubDelayChanged,
+    this.isMedia3Active = false,
+    this.deletableSubtitleUris = const {},
+    this.onDeleteDownloadedSubtitle,
+    this.onBrowseRemoteSubtitles,
+    this.onResetSubtitleStyle,
     this.onSearchOnlineSubtitles,
     this.onAiTranslateBilingual,
     this.onOpenSubtitleStyleSheet,
@@ -274,9 +284,80 @@ class SubtitlesDrawerTab extends StatelessWidget {
   final ValueChanged<SubtitleStyleConfig> onSubtitleStyleChanged;
   final String? secondarySubId;
   final ValueChanged<String?>? onSecondarySubChanged;
+  final int secondarySubPos;
+  final double secondarySubDelaySec;
+  final ValueChanged<int>? onSecondarySubPosChanged;
+  final ValueChanged<double>? onSecondarySubDelayChanged;
+  final bool isMedia3Active;
+  final Set<String> deletableSubtitleUris;
+  final Future<void> Function(FiraExternalSubtitle sub)?
+  onDeleteDownloadedSubtitle;
+  final VoidCallback? onBrowseRemoteSubtitles;
+  final VoidCallback? onResetSubtitleStyle;
   final VoidCallback? onSearchOnlineSubtitles;
   final VoidCallback? onAiTranslateBilingual;
   final VoidCallback? onOpenSubtitleStyleSheet;
+
+  Future<void> _confirmDeleteSubtitle(
+    BuildContext context,
+    FiraExternalSubtitle sub,
+  ) async {
+    if (onDeleteDownloadedSubtitle == null) return;
+    final locale = Localizations.localeOf(context);
+    final isHant =
+        locale.scriptCode == 'Hant' ||
+        locale.countryCode == 'TW' ||
+        locale.countryCode == 'HK';
+    final (String title, String body, String cancelLabel, String deleteLabel) =
+        switch (locale.languageCode) {
+          'zh' when isHant => (
+            '刪除已下載字幕？',
+            '將移除快取檔案與紀錄：${sub.title}',
+            '取消',
+            '刪除',
+          ),
+          'zh' => (
+            '删除已下载字幕？',
+            '将移除缓存文件与记录：${sub.title}',
+            '取消',
+            '删除',
+          ),
+          'ja' => (
+            'ダウンロード済み字幕を削除しますか？',
+            'キャッシュファイルと履歴を削除します：${sub.title}',
+            'キャンセル',
+            '削除',
+          ),
+          _ => (
+            'Delete Downloaded Subtitle?',
+            'This removes the cached file and entry for "${sub.title}".',
+            'Cancel',
+            'Delete',
+          ),
+        };
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        key: const Key('drawer_sub_delete_confirm_dialog'),
+        title: Text(title),
+        content: Text(body),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: Text(cancelLabel),
+          ),
+          FilledButton(
+            key: const Key('drawer_sub_delete_confirm_btn'),
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: Text(deleteLabel),
+          ),
+        ],
+      ),
+    );
+    if (confirmed == true) {
+      await onDeleteDownloadedSubtitle!(sub);
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -286,6 +367,21 @@ class SubtitlesDrawerTab extends StatelessWidget {
         .toList();
     final clampedDelaySec = subDelaySec.clamp(-5.0, 5.0);
     final delayMs = (clampedDelaySec * 1000).round();
+    final normalizedDeletable = {
+      for (final uri in deletableSubtitleUris) uri.trim().toLowerCase(),
+    };
+    final activeIsBitmap = isBitmapSubtitleTrack(activeTrack.subtitle);
+    final locale = Localizations.localeOf(context);
+    final isHant =
+        locale.scriptCode == 'Hant' ||
+        locale.countryCode == 'TW' ||
+        locale.countryCode == 'HK';
+    final remoteSubLabel = switch (locale.languageCode) {
+      'zh' when isHant => '瀏覽 NAS 字幕',
+      'zh' => '浏览 NAS 字幕',
+      'ja' => 'NAS 字幕参照',
+      _ => 'Browse NAS',
+    };
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -313,47 +409,67 @@ class SubtitlesDrawerTab extends StatelessWidget {
                 tags: describeSubtitleTrackForPicker(track, l10n: l10n).tags,
                 onTap: () => onSelectSubtitleTrack(track),
               ),
-            for (final ext in externalSubtitles)
-              DrawerTrackOptionTile(
-                selected: activeTrack.subtitle.uri &&
-                    activeTrack.subtitle.id == ext.uri,
-                title: ext.title,
-                tags: [
-                  if (ext.language != null && ext.language!.isNotEmpty)
-                    ext.language!.toUpperCase(),
-                  if (ext.format.isNotEmpty) ext.format.toUpperCase(),
-                  'EXT',
-                ],
-                onTap: () => onSelectSubtitleTrack(
-                  SubtitleTrack.uri(
-                    ext.uri,
+            for (var i = 0; i < externalSubtitles.length; i++)
+              Builder(
+                builder: (tileCtx) {
+                  final ext = externalSubtitles[i];
+                  final canDelete =
+                      onDeleteDownloadedSubtitle != null &&
+                      normalizedDeletable.contains(ext.uri.trim().toLowerCase());
+                  return DrawerTrackOptionTile(
+                    selected:
+                        activeTrack.subtitle.uri &&
+                        activeTrack.subtitle.id == ext.uri,
                     title: ext.title,
-                    language: ext.language,
-                  ),
-                ),
+                    tags: [
+                      if (ext.language != null && ext.language!.isNotEmpty)
+                        ext.language!.toUpperCase(),
+                      if (ext.format.isNotEmpty) ext.format.toUpperCase(),
+                      'EXT',
+                    ],
+                    trailing: canDelete
+                        ? IconButton(
+                            key: Key('drawer_sub_delete_$i'),
+                            tooltip: locale.languageCode.startsWith('zh')
+                                ? '删除已下载字幕'
+                                : 'Delete downloaded subtitle',
+                            visualDensity: VisualDensity.compact,
+                            icon: const Icon(
+                              Icons.delete_outline_rounded,
+                              size: 18,
+                            ),
+                            onPressed: () =>
+                                _confirmDeleteSubtitle(tileCtx, ext),
+                          )
+                        : null,
+                    onTap: () => onSelectSubtitleTrack(
+                      SubtitleTrack.uri(
+                        ext.uri,
+                        title: ext.title,
+                        language: ext.language,
+                      ),
+                    ),
+                  );
+                },
               ),
           ],
         ),
-        if (onSecondarySubChanged != null && selectableSubs.length >= 2) ...[
-          const SizedBox(height: FiraSpacing.xs),
-          Wrap(
-            spacing: FiraSpacing.xs,
-            runSpacing: FiraSpacing.xs,
-            children: [
-              ChoiceChip(
-                label: Text('2nd: ${copy.offLabel}'),
-                selected: secondarySubId == null || secondarySubId!.isEmpty,
-                onSelected: (_) => onSecondarySubChanged!(null),
-              ),
-              for (final track in selectableSubs)
-                ChoiceChip(
-                  label: Text(
-                    '2nd: ${describeSubtitleTrackForPicker(track, l10n: l10n).title}',
-                  ),
-                  selected: secondarySubId == track.id,
-                  onSelected: (_) => onSecondarySubChanged!(track.id),
-                ),
-            ],
+        SecondarySubtitleControlsSection(
+          selectableTracks: selectableSubs,
+          externalSubtitles: externalSubtitles,
+          secondarySubId: secondarySubId,
+          onSecondarySubChanged: onSecondarySubChanged,
+          secondarySubPos: secondarySubPos,
+          secondarySubDelaySec: secondarySubDelaySec,
+          onSecondarySubPosChanged: onSecondarySubPosChanged,
+          onSecondarySubDelayChanged: onSecondarySubDelayChanged,
+          isMedia3Active: isMedia3Active,
+        ),
+        if (activeIsBitmap) ...[
+          const SizedBox(height: FiraSpacing.sm),
+          SubtitleBitmapFormatNotice(
+            track: activeTrack.subtitle,
+            compact: true,
           ),
         ],
         const SizedBox(height: FiraSpacing.md),
@@ -487,6 +603,13 @@ class SubtitlesDrawerTab extends StatelessWidget {
           spacing: FiraSpacing.xs,
           runSpacing: FiraSpacing.xs,
           children: [
+            if (onBrowseRemoteSubtitles != null)
+              OutlinedButton.icon(
+                key: const Key('drawer_sub_remote_btn'),
+                onPressed: onBrowseRemoteSubtitles,
+                icon: const Icon(Icons.dns_outlined, size: 17),
+                label: Text(remoteSubLabel),
+              ),
             if (onSearchOnlineSubtitles != null)
               OutlinedButton.icon(
                 key: const Key('drawer_sub_online_btn'),
@@ -508,6 +631,18 @@ class SubtitlesDrawerTab extends StatelessWidget {
                 icon: const Icon(Icons.text_fields_rounded, size: 17),
                 label: Text(copy.subtitleStyleSheet),
               ),
+            OutlinedButton.icon(
+              key: const Key('drawer_sub_style_reset_btn'),
+              onPressed: () {
+                if (onResetSubtitleStyle != null) {
+                  onResetSubtitleStyle!();
+                } else {
+                  onSubtitleStyleChanged(const SubtitleStyleConfig());
+                }
+              },
+              icon: const Icon(Icons.restart_alt_rounded, size: 17),
+              label: Text(l10n.subtitleResetDefaults),
+            ),
           ],
         ),
       ],
