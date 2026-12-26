@@ -3,6 +3,7 @@
 
 import 'dart:async';
 
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../theme/theme.dart';
@@ -10,6 +11,19 @@ import 'player_engine.dart';
 import 'player_seek_preview.dart';
 
 export 'player_seek_preview.dart';
+
+/// Computes accelerated TV D-Pad scrub step in milliseconds based on how many
+/// consecutive repeat events have fired while holding Left/Right:
+/// - taps / repeats 0..3: 10s
+/// - repeats 4..8: 20s
+/// - repeats 9..14: 30s
+/// - repeats 15+: 60s
+int computeTvDpadSeekStepMs(int repeatCount) {
+  if (repeatCount >= 15) return 60000;
+  if (repeatCount >= 9) return 30000;
+  if (repeatCount >= 4) return 20000;
+  return 10000;
+}
 
 /// Backwards-compatible alias wrapper delegating to [PlayerSeekPreviewBubble].
 class SeekbarThumbnailBubble extends StatelessWidget {
@@ -43,6 +57,7 @@ class ChapterSeekbarTrack extends StatefulWidget {
     required this.activeColor,
     this.isScrubbing = false,
     this.previewGap = 16.0,
+    this.focusNode,
     this.onRequestTrickplayFrame,
     required this.onChangeStart,
     required this.onChanged,
@@ -59,6 +74,9 @@ class ChapterSeekbarTrack extends StatefulWidget {
   /// Vertical separation between the top of the seekbar track and the bottom
   /// of the floating preview bubble rendered in the Overlay layer.
   final double previewGap;
+
+  /// Optional [FocusNode] for TV D-Pad accelerated seekbar scrubbing.
+  final FocusNode? focusNode;
   final TrickplayFrameLoader? onRequestTrickplayFrame;
   final VoidCallback onChangeStart;
   final ValueChanged<double> onChanged;
@@ -78,11 +96,25 @@ class _ChapterSeekbarTrackState extends State<ChapterSeekbarTrack> {
   final ValueNotifier<TrickplayPreviewFrame?> _cachedFrameVN =
       ValueNotifier<TrickplayPreviewFrame?>(null);
   final ValueNotifier<int> _layoutRevisionVN = ValueNotifier<int>(0);
+  final ValueNotifier<bool> _focusedVN = ValueNotifier<bool>(false);
+  FocusNode? _ownedFocusNode;
+  final FocusNode _sliderNoFocusNode = FocusNode(
+    canRequestFocus: false,
+    skipTraversal: true,
+    debugLabel: 'ChapterSeekbarInnerSliderNoFocus',
+  );
   late final Listenable _previewListenable;
   double _lastTrackWidth = 0.0;
   bool _postFrameSyncScheduled = false;
   int _lastRequestedBucket = -1;
+  int? _lastHapticChapterIdx;
+  int _dpadRepeatCount = 0;
+  bool _dpadScrubbing = false;
+  Timer? _dpadCommitTimer;
   DateTime _lastHoverAt = DateTime.fromMillisecondsSinceEpoch(0);
+
+  FocusNode get _effectiveFocusNode =>
+      widget.focusNode ?? (_ownedFocusNode ??= FocusNode(debugLabel: 'ChapterSeekbarDpad'));
 
   @override
   void initState() {
@@ -110,11 +142,78 @@ class _ChapterSeekbarTrackState extends State<ChapterSeekbarTrack> {
 
   @override
   void dispose() {
+    _dpadCommitTimer?.cancel();
+    _ownedFocusNode?.dispose();
+    _sliderNoFocusNode.dispose();
     _hoverFractionVN.dispose();
     _localDragMsVN.dispose();
     _cachedFrameVN.dispose();
     _layoutRevisionVN.dispose();
+    _focusedVN.dispose();
     super.dispose();
+  }
+
+  void _maybeTriggerChapterHaptic(double posMs) {
+    if (widget.chapters.isEmpty) return;
+    final chapter = findActiveChapterForPosition(
+      widget.chapters,
+      Duration(milliseconds: posMs.round()),
+    );
+    final idx = chapter?.index;
+    if (idx != null && _lastHapticChapterIdx != null && idx != _lastHapticChapterIdx) {
+      unawaited(HapticFeedback.selectionClick());
+    }
+    _lastHapticChapterIdx = idx;
+  }
+
+  void _commitDpadScrub() {
+    _dpadCommitTimer?.cancel();
+    _dpadCommitTimer = null;
+    if (!_dpadScrubbing) return;
+    final target = _localDragMsVN.value ?? widget.valueMs;
+    _dpadScrubbing = false;
+    _dpadRepeatCount = 0;
+    _localDragMsVN.value = null;
+    _lastRequestedBucket = -1;
+    _lastHapticChapterIdx = null;
+    widget.onChangeEnd(target);
+  }
+
+  KeyEventResult _handleDpadKey(FocusNode _, KeyEvent event) {
+    final key = event.logicalKey;
+    final isLeft = key == LogicalKeyboardKey.arrowLeft;
+    final isRight = key == LogicalKeyboardKey.arrowRight;
+    if (!isLeft && !isRight) {
+      // Never trap Up/Down/Tab/Back focus traversal inside Slider on long durations.
+      return KeyEventResult.ignored;
+    }
+    if (event is KeyUpEvent) {
+      _commitDpadScrub();
+      return KeyEventResult.handled;
+    }
+    if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
+      return KeyEventResult.ignored;
+    }
+    if (!_dpadScrubbing) {
+      _dpadScrubbing = true;
+      _dpadRepeatCount = 0;
+      widget.onChangeStart();
+    } else if (event is KeyRepeatEvent) {
+      _dpadRepeatCount += 1;
+    } else {
+      _dpadRepeatCount = (_dpadRepeatCount + 1).clamp(0, 20);
+    }
+    final stepMs = computeTvDpadSeekStepMs(_dpadRepeatCount);
+    final baseMs = _localDragMsVN.value ?? widget.valueMs;
+    final delta = isRight ? stepMs.toDouble() : -stepMs.toDouble();
+    final nextMs = (baseMs + delta).clamp(0.0, widget.maxMs);
+    _localDragMsVN.value = nextMs;
+    _maybeTriggerChapterHaptic(nextMs);
+    widget.onChanged(nextMs);
+    _maybeFetchFrame(Duration(milliseconds: nextMs.round()));
+    _dpadCommitTimer?.cancel();
+    _dpadCommitTimer = Timer(const Duration(milliseconds: 480), _commitDpadScrub);
+    return KeyEventResult.handled;
   }
 
   void _scheduleOverlayLayoutSync() {
@@ -341,38 +440,48 @@ class _ChapterSeekbarTrackState extends State<ChapterSeekbarTrack> {
         final sliderWidget = CompositedTransformTarget(
           key: _trackTargetKey,
           link: _trackLayerLink,
-          child: SliderTheme(
-            data: SliderTheme.of(context).copyWith(
-              trackHeight: 3.0,
-              thumbShape: const RoundSliderThumbShape(
-                enabledThumbRadius: 6.0,
+          child: SizedBox(
+            height: 48.0,
+            child: SliderTheme(
+              data: SliderTheme.of(context).copyWith(
+                trackHeight: 3.5,
+                thumbShape: const RoundSliderThumbShape(
+                  enabledThumbRadius: 7.0,
+                ),
+                overlayShape: const RoundSliderOverlayShape(
+                  overlayRadius: 22.0,
+                ),
               ),
-              overlayShape: const RoundSliderOverlayShape(
-                overlayRadius: 13.0,
+              child: Slider(
+                focusNode: _sliderNoFocusNode,
+                value: widget.valueMs.clamp(0.0, widget.maxMs),
+                secondaryTrackValue: widget.bufferMs.clamp(0.0, widget.maxMs),
+                max: widget.maxMs,
+                activeColor: widget.activeColor,
+                secondaryActiveColor: Colors.white38,
+                inactiveColor: Colors.white24,
+                onChangeStart: (v) {
+                  _localDragMsVN.value = v;
+                  _lastHapticChapterIdx = findActiveChapterForPosition(
+                    widget.chapters,
+                    Duration(milliseconds: v.round()),
+                  )?.index;
+                  widget.onChangeStart();
+                  _maybeFetchFrame(Duration(milliseconds: v.round()));
+                },
+                onChanged: (v) {
+                  _localDragMsVN.value = v;
+                  _maybeTriggerChapterHaptic(v);
+                  widget.onChanged(v);
+                  _maybeFetchFrame(Duration(milliseconds: v.round()));
+                },
+                onChangeEnd: (v) {
+                  _localDragMsVN.value = null;
+                  _lastRequestedBucket = -1;
+                  _lastHapticChapterIdx = null;
+                  widget.onChangeEnd(v);
+                },
               ),
-            ),
-            child: Slider(
-              value: widget.valueMs,
-              secondaryTrackValue: widget.bufferMs,
-              max: widget.maxMs,
-              activeColor: widget.activeColor,
-              secondaryActiveColor: Colors.white38,
-              inactiveColor: Colors.white24,
-              onChangeStart: (v) {
-                _localDragMsVN.value = v;
-                widget.onChangeStart();
-                _maybeFetchFrame(Duration(milliseconds: v.round()));
-              },
-              onChanged: (v) {
-                _localDragMsVN.value = v;
-                widget.onChanged(v);
-                _maybeFetchFrame(Duration(milliseconds: v.round()));
-              },
-              onChangeEnd: (v) {
-                _localDragMsVN.value = null;
-                _lastRequestedBucket = -1;
-                widget.onChangeEnd(v);
-              },
             ),
           ),
         );
@@ -427,19 +536,58 @@ class _ChapterSeekbarTrackState extends State<ChapterSeekbarTrack> {
           ],
         );
 
-        final interactiveTrack = MouseRegion(
-          onHover: (ev) {
-            final frac = ((ev.localPosition.dx - inset) / trackW).clamp(
-              0.0,
-              1.0,
-            );
-            _handleHover(frac);
+        final interactiveTrack = Focus(
+          key: const Key('seekbar_dpad_focus'),
+          focusNode: _effectiveFocusNode,
+          onFocusChange: (focused) {
+            _focusedVN.value = focused;
+            if (!focused) _commitDpadScrub();
           },
-          onExit: (_) {
-            _hoverFractionVN.value = null;
-            _lastRequestedBucket = -1;
-          },
-          child: trackStack,
+          onKeyEvent: _handleDpadKey,
+          child: MouseRegion(
+            onHover: (ev) {
+              final frac = ((ev.localPosition.dx - inset) / trackW).clamp(
+                0.0,
+                1.0,
+              );
+              _handleHover(frac);
+            },
+            onExit: (_) {
+              _hoverFractionVN.value = null;
+              _lastRequestedBucket = -1;
+            },
+            child: Stack(
+              clipBehavior: Clip.none,
+              alignment: Alignment.center,
+              children: [
+                Positioned.fill(
+                  child: IgnorePointer(
+                    child: ValueListenableBuilder<bool>(
+                      valueListenable: _focusedVN,
+                      builder: (_, focused, _) => focused
+                          ? DecoratedBox(
+                              key: const Key('seekbar_tv_focus_ring'),
+                              decoration: BoxDecoration(
+                                borderRadius: BorderRadius.circular(
+                                  FiraRadius.pill,
+                                ),
+                                border: Border.all(
+                                  color: FiraPalette.darkFlameGold,
+                                  width: 2.0,
+                                ),
+                                color: FiraPalette.darkFlameGold.withValues(
+                                  alpha: 0.10,
+                                ),
+                              ),
+                            )
+                          : const SizedBox.shrink(),
+                    ),
+                  ),
+                ),
+                trackStack,
+              ],
+            ),
+          ),
         );
 
         if (!hasOverlay) {

@@ -7,10 +7,12 @@ import 'package:material_ui/material_ui.dart';
 import '../../bridge/fira_core_service.dart';
 import '../../l10n/generated/app_localizations.dart';
 import '../../theme/theme.dart';
+import 'android_player_device_bridge.dart';
 import 'player_cinema_drawers.dart';
 import 'player_engine.dart';
 import 'player_queue_drawer.dart';
 import 'video_player_hud.dart';
+import 'video_player_mobile_status.dart';
 import 'video_player_osd_controls.dart';
 
 export 'intro_skip_overlay.dart';
@@ -21,6 +23,7 @@ export 'player_shortcuts_sheet.dart';
 export 'player_time_hud_pill.dart';
 export 'player_track_modals.dart';
 export 'up_next_overlay.dart';
+export 'video_player_mobile_status.dart';
 export 'video_player_osd_controls.dart';
 
 class VideoPlayerTopBar extends StatelessWidget {
@@ -44,6 +47,12 @@ class VideoPlayerTopBar extends StatelessWidget {
     this.hasRouteSwitcher = false,
     this.hasQueue = false,
     this.qualityLabel,
+    this.showMobileSystemStatus = false,
+    this.orientationLock = PlayerOrientationLock.auto,
+    this.onToggleOrientationLock,
+    this.batteryStatus,
+    this.batteryStatusListenable,
+    this.clock,
     required this.onBack,
     required this.onOpenChapters,
     required this.onOpenDanmaku,
@@ -84,6 +93,12 @@ class VideoPlayerTopBar extends StatelessWidget {
   final bool hasRouteSwitcher;
   final bool hasQueue;
   final String? qualityLabel;
+  final bool showMobileSystemStatus;
+  final PlayerOrientationLock orientationLock;
+  final VoidCallback? onToggleOrientationLock;
+  final AndroidBatteryStatus? batteryStatus;
+  final ValueListenable<AndroidBatteryStatus?>? batteryStatusListenable;
+  final DateTime Function()? clock;
   final VoidCallback onBack;
   final VoidCallback onOpenChapters;
   final VoidCallback onOpenDanmaku;
@@ -108,7 +123,19 @@ class VideoPlayerTopBar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
-    final compact = MediaQuery.sizeOf(context).width < 780;
+    final width = MediaQuery.sizeOf(context).width;
+    final compact = width < 780;
+    final showStatusPill = showMobileSystemStatus ||
+        onToggleOrientationLock != null ||
+        batteryStatus != null ||
+        batteryStatusListenable != null;
+    final inlineStatusPill = showStatusPill && width >= 540;
+    final stackedStatusPill = showStatusPill && width < 540;
+    const minHitStyle = ButtonStyle(
+      minimumSize: WidgetStatePropertyAll(Size(48, 48)),
+      padding: WidgetStatePropertyAll(EdgeInsets.zero),
+      tapTargetSize: MaterialTapTargetSize.padded,
+    );
 
     // Max 4 primary icons in the right Liquid Glass pill at every width (no 12-icon clutter).
     final hasAnyActiveOverflowFeature = showStatsHud ||
@@ -117,6 +144,15 @@ class VideoPlayerTopBar extends StatelessWidget {
         sleepTimerLabel != null ||
         syncPlayParticipants > 0 ||
         isMiniWindow;
+
+    Widget buildMobileStatusPill() => OsdMobileSystemStatusPill(
+      orientationLock: orientationLock,
+      onToggleOrientationLock: onToggleOrientationLock,
+      batteryStatus: batteryStatus,
+      batteryStatusListenable: batteryStatusListenable,
+      clock: clock,
+      compact: compact,
+    );
 
     return Container(
       padding: EdgeInsets.fromLTRB(
@@ -137,7 +173,17 @@ class VideoPlayerTopBar extends StatelessWidget {
           stops: const [0.0, 0.55, 1.0],
         ),
       ),
-      child: Row(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (stackedStatusPill) ...[
+            Align(
+              alignment: Alignment.centerRight,
+              child: buildMobileStatusPill(),
+            ),
+            const SizedBox(height: FiraSpacing.xs),
+          ],
+          Row(
         children: [
           // Left Liquid Glass Floating Pill: Back + Title/Episode + subtle AFR/HDR badge
           Expanded(
@@ -152,7 +198,7 @@ class VideoPlayerTopBar extends StatelessWidget {
                 tintColor: FiraPalette.darkSurfaceElevated,
                 opacity: 0.78,
                 padding: EdgeInsets.symmetric(
-                  horizontal: compact ? 4 : FiraSpacing.sm,
+                  horizontal: compact ? 2 : FiraSpacing.sm,
                   vertical: 2,
                 ),
                 child: Row(
@@ -160,7 +206,7 @@ class VideoPlayerTopBar extends StatelessWidget {
                   children: [
                     IconButton(
                       tooltip: l10n.playerBack,
-                      visualDensity: VisualDensity.compact,
+                      style: minHitStyle,
                       onPressed: onBack,
                       icon: const Icon(
                         Icons.arrow_back_rounded,
@@ -248,6 +294,11 @@ class VideoPlayerTopBar extends StatelessWidget {
             const SizedBox(width: FiraSpacing.xs),
           ],
 
+          if (inlineStatusPill) ...[
+            buildMobileStatusPill(),
+            const SizedBox(width: FiraSpacing.xs),
+          ],
+
           // Right Liquid Glass Floating Pill: strictly max 3 icons + More (•••) overflow
           // (QuickTracks removed per UI_DESIGN_SPEC §5.4 — audio/subtitles live in bottom bar).
           FiraGlassSurface(
@@ -258,11 +309,9 @@ class VideoPlayerTopBar extends StatelessWidget {
             showShadow: true,
             tintColor: FiraPalette.darkSurfaceElevated,
             opacity: 0.78,
-            padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+            padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 2),
             child: IconButtonTheme(
-              data: const IconButtonThemeData(
-                style: ButtonStyle(visualDensity: VisualDensity.compact),
-              ),
+              data: const IconButtonThemeData(style: minHitStyle),
               child: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
@@ -359,6 +408,8 @@ class VideoPlayerTopBar extends StatelessWidget {
                           onOpenShortcuts?.call();
                         case 'tabletop':
                           onToggleTabletop?.call();
+                        case 'orientation':
+                          onToggleOrientationLock?.call();
                       }
                     },
                     itemBuilder: (_) => [
@@ -433,6 +484,18 @@ class VideoPlayerTopBar extends StatelessWidget {
                             },
                           ),
                         ),
+                      if (onToggleOrientationLock != null)
+                        PopupMenuItem(
+                          value: 'orientation',
+                          child: OsdOverflowMenuItem(
+                            icon: orientationLock.icon,
+                            label: orientationLock.localizedLabel(
+                              Localizations.localeOf(context),
+                            ),
+                            active:
+                                orientationLock != PlayerOrientationLock.auto,
+                          ),
+                        ),
                       if (canToggleTabletop && onToggleTabletop != null)
                         PopupMenuItem(
                           value: 'tabletop',
@@ -448,6 +511,8 @@ class VideoPlayerTopBar extends StatelessWidget {
               ),
             ),
           ),
+        ],
+      ),
         ],
       ),
     );
@@ -610,10 +675,16 @@ class VideoPlayerBottomBar extends StatelessWidget {
 
     final compact = MediaQuery.sizeOf(context).width < 780;
     final disableAnimations = MediaQuery.disableAnimationsOf(context);
+    const minHitStyle = ButtonStyle(
+      minimumSize: WidgetStatePropertyAll(Size(48, 48)),
+      padding: WidgetStatePropertyAll(EdgeInsets.zero),
+      tapTargetSize: MaterialTapTargetSize.padded,
+    );
 
     Widget buildPlayPauseBtn(bool isPlaying) => OsdTactileButton(
       key: const Key('osd_play_pause_tactile'),
       child: IconButton(
+        style: minHitStyle,
         iconSize: compact ? 32 : 36,
         onPressed: onPlayOrPause,
         icon: AnimatedSwitcher(
@@ -744,94 +815,18 @@ class VideoPlayerBottomBar extends StatelessWidget {
                 OsdTactileButton(
                   child: IconButton(
                     tooltip: l10n.connectRemoteNext,
-                    visualDensity: compact ? VisualDensity.compact : null,
+                    style: minHitStyle,
                     onPressed: onNextEpisode,
                     icon: const Icon(Icons.skip_next_rounded, color: Colors.white),
                   ),
                 ),
-              if (!compact) ...[
-                if (volumeListenable != null)
-                  ValueListenableBuilder<double>(
-                    valueListenable: volumeListenable!,
-                    builder: (_, vol, _) => Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        IconButton(
-                          onPressed: onToggleMute,
-                          icon: Icon(
-                            vol <= 0
-                                ? Icons.volume_off_rounded
-                                : Icons.volume_up_rounded,
-                            color: Colors.white,
-                          ),
-                        ),
-                        if (onVolumeChanged != null)
-                          SizedBox(
-                            width: 84,
-                            child: SliderTheme(
-                              data: SliderTheme.of(context).copyWith(
-                                trackHeight: 3,
-                                thumbShape: const RoundSliderThumbShape(
-                                  enabledThumbRadius: 6,
-                                ),
-                                overlayShape: const RoundSliderOverlayShape(
-                                  overlayRadius: 12,
-                                ),
-                              ),
-                              child: Slider(
-                                key: const Key('osd_desktop_volume_slider'),
-                                value: vol.clamp(0.0, 100.0),
-                                min: 0,
-                                max: 100,
-                                activeColor: Colors.white,
-                                inactiveColor: Colors.white24,
-                                onChanged: onVolumeChanged,
-                              ),
-                            ),
-                          ),
-                      ],
-                    ),
-                  )
-                else
-                  Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      IconButton(
-                        onPressed: onToggleMute,
-                        icon: Icon(
-                          volume <= 0
-                              ? Icons.volume_off_rounded
-                              : Icons.volume_up_rounded,
-                          color: Colors.white,
-                        ),
-                      ),
-                      if (onVolumeChanged != null)
-                        SizedBox(
-                          width: 84,
-                          child: SliderTheme(
-                            data: SliderTheme.of(context).copyWith(
-                              trackHeight: 3,
-                              thumbShape: const RoundSliderThumbShape(
-                                enabledThumbRadius: 6,
-                              ),
-                              overlayShape: const RoundSliderOverlayShape(
-                                overlayRadius: 12,
-                              ),
-                            ),
-                            child: Slider(
-                              key: const Key('osd_desktop_volume_slider'),
-                              value: volume.clamp(0.0, 100.0),
-                              min: 0,
-                              max: 100,
-                              activeColor: Colors.white,
-                              inactiveColor: Colors.white24,
-                              onChanged: onVolumeChanged,
-                            ),
-                          ),
-                        ),
-                    ],
-                  ),
-              ],
+              if (!compact)
+                OsdDesktopVolumeRow(
+                  volume: volume,
+                  volumeListenable: volumeListenable,
+                  onToggleMute: onToggleMute,
+                  onVolumeChanged: onVolumeChanged,
+                ),
               Expanded(
                 child: Align(
                   alignment: Alignment.centerRight,
@@ -887,7 +882,7 @@ class VideoPlayerBottomBar extends StatelessWidget {
                         IconButton(
                           key: const Key('osd_audio_btn'),
                           tooltip: l10n.playerAudio,
-                          visualDensity: compact ? VisualDensity.compact : null,
+                          style: minHitStyle,
                           onPressed: onOpenAudioTracks,
                           icon: const Icon(
                             Icons.audiotrack_rounded,
@@ -897,7 +892,7 @@ class VideoPlayerBottomBar extends StatelessWidget {
                         IconButton(
                           key: const Key('osd_subtitles_btn'),
                           tooltip: l10n.playerSubtitles,
-                          visualDensity: compact ? VisualDensity.compact : null,
+                          style: minHitStyle,
                           onPressed: onOpenSubtitleTracks,
                           icon: const Icon(
                             Icons.subtitles_rounded,
@@ -913,7 +908,7 @@ class VideoPlayerBottomBar extends StatelessWidget {
                           tooltip: videoFit == FiraVideoFit.cover
                               ? l10n.playerOsdFitToScreen
                               : l10n.playerOsdCropToFill,
-                          visualDensity: compact ? VisualDensity.compact : null,
+                          style: minHitStyle,
                           onPressed: onToggleFitCrop,
                           icon: Icon(
                             videoFit == FiraVideoFit.cover

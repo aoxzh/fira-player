@@ -354,6 +354,14 @@ extension _VideoPlayerNativeBackend on _VideoPlayerPageState {
         _syncAndroidAutoPip();
         _syncPlatformMediaSession(force: true);
         _maybeReportDirectLiveProgress(force: true);
+        if (_androidPip.isInPipMode.value) {
+          unawaited(_androidPip.updatePlaybackState(
+            playing: v,
+            aspectWidth: _videoWidth,
+            aspectHeight: _videoHeight,
+            sourceRectHint: _computeVideoSourceRectPhysicalPx(),
+          ));
+        }
       }),
       m3.bufferingStream.listen((v) {
         if (!_teardown.isDisposed) _bufferingVN.value = v;
@@ -372,6 +380,14 @@ extension _VideoPlayerNativeBackend on _VideoPlayerPageState {
         _update(() => _videoWidth = v);
         if (v != null && v > 0) {
           _syncAndroidAutoPip();
+          if (_androidPip.isInPipMode.value) {
+            unawaited(_androidPip.updatePlaybackState(
+              playing: _playing,
+              aspectWidth: _videoWidth,
+              aspectHeight: _videoHeight,
+              sourceRectHint: _computeVideoSourceRectPhysicalPx(),
+            ));
+          }
           if (!_startupBadgeShown) {
             _startupBadgeShown = true;
             unawaited(
@@ -386,7 +402,17 @@ extension _VideoPlayerNativeBackend on _VideoPlayerPageState {
       m3.heightStream.listen((v) {
         if (_teardown.isDisposed) return;
         _update(() => _videoHeight = v);
-        if (v != null && v > 0) _syncAndroidAutoPip();
+        if (v != null && v > 0) {
+          _syncAndroidAutoPip();
+          if (_androidPip.isInPipMode.value) {
+            unawaited(_androidPip.updatePlaybackState(
+              playing: _playing,
+              aspectWidth: _videoWidth,
+              aspectHeight: _videoHeight,
+              sourceRectHint: _computeVideoSourceRectPhysicalPx(),
+            ));
+          }
+        }
       }),
       m3.tracksStream.listen((v) {
         if (!_teardown.isDisposed) _update(() => _tracks = v);

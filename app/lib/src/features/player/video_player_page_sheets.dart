@@ -63,6 +63,7 @@ extension _VideoPlayerSheets on _VideoPlayerPageState {
 
   void _onPinchZoomEnd(double finalZoom) {
     if ((finalZoom - 1.0).abs() < 0.06) {
+      unawaited(HapticFeedback.lightImpact());
       _resetVideoZoom();
     }
   }
@@ -453,6 +454,7 @@ extension _VideoPlayerSheets on _VideoPlayerPageState {
       aspectWidth: _videoWidth,
       aspectHeight: _videoHeight,
       playing: _playing,
+      sourceRectHint: _computeVideoSourceRectPhysicalPx(),
     ));
   }
 
@@ -463,6 +465,7 @@ extension _VideoPlayerSheets on _VideoPlayerPageState {
       aspectWidth: _videoWidth,
       aspectHeight: _videoHeight,
       playing: _playing,
+      sourceRectHint: _computeVideoSourceRectPhysicalPx(),
     );
   }
 

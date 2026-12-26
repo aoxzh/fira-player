@@ -2,8 +2,9 @@
 //
 // Communicates with `MainActivity.kt` over `MethodChannel('dev.fira.player/platform')`:
 // - `isPipSupported()` -> `bool`
-// - `enterPip({aspectWidth, aspectHeight})` -> `bool`
-// - `setAutoPipEnabled({enabled, aspectWidth, aspectHeight})` -> `bool`
+// - `enterPip({aspectWidth, aspectHeight, playing, sourceRectLeft/Top/Right/Bottom})` -> `bool`
+// - `setAutoPipEnabled({enabled, aspectWidth, aspectHeight, playing, sourceRectLeft/Top/Right/Bottom})` -> `bool`
+// - `updatePipPlaybackState({playing, aspectWidth, aspectHeight, sourceRectLeft/Top/Right/Bottom})` -> `bool`
 // - Native -> Dart callback `onPipModeChanged(bool isInPictureInPictureMode)`
 //
 // Graceful no-op on desktop, web, iOS, and headless widget tests.
@@ -36,6 +37,7 @@ class AndroidPipController {
   bool? _lastPlaying;
   int? _lastAspectW;
   int? _lastAspectH;
+  Rect? _lastSourceRect;
 
   bool get isAndroid => isAndroidOverride ?? (!kIsWeb && Platform.isAndroid);
   bool get isSupported => _supported;
@@ -73,16 +75,19 @@ class AndroidPipController {
     }
   }
 
-  /// Explicitly enters Android Picture-in-Picture with optional video aspect ratio & playing state.
+  /// Explicitly enters Android Picture-in-Picture with optional video aspect ratio,
+  /// playing state, and physical-pixel [sourceRectHint] for API 31+ seamless transition.
   Future<bool> enterPip({
     int? aspectWidth,
     int? aspectHeight,
     bool? playing,
+    Rect? sourceRectHint,
   }) async {
     if (_disposed || !isAndroid) return false;
     try {
       final args = <String, Object>{
         ..._buildAspectArgs(aspectWidth, aspectHeight),
+        ..._buildSourceRectArgs(sourceRectHint),
         'playing': ?playing,
       };
       final ok = await _channel.invokeMethod<bool>(
@@ -100,30 +105,35 @@ class AndroidPipController {
   }
 
   /// Configures automatic PiP entry when the user leaves the player while playing
-  /// (API 31+ `setAutoEnterEnabled` + API 26–30 `onUserLeaveHint` fallback).
+  /// (API 31+ `setAutoEnterEnabled` + `setSourceRectHint` + API 26–30 fallback).
   Future<bool> setAutoPipEnabled({
     required bool enabled,
     int? aspectWidth,
     int? aspectHeight,
     bool? playing,
+    Rect? sourceRectHint,
   }) async {
     if (_disposed || !isAndroid) return false;
     final cleanW = (aspectWidth != null && aspectWidth > 0) ? aspectWidth : null;
     final cleanH = (aspectHeight != null && aspectHeight > 0) ? aspectHeight : null;
+    final cleanRect = _normalizeSourceRect(sourceRectHint);
     if (_lastAutoPipEnabled == enabled &&
         _lastPlaying == playing &&
         _lastAspectW == cleanW &&
-        _lastAspectH == cleanH) {
+        _lastAspectH == cleanH &&
+        _lastSourceRect == cleanRect) {
       return true;
     }
     _lastAutoPipEnabled = enabled;
     _lastPlaying = playing;
     _lastAspectW = cleanW;
     _lastAspectH = cleanH;
+    _lastSourceRect = cleanRect;
     try {
       final args = <String, Object>{
         'enabled': enabled,
         ..._buildAspectArgs(cleanW, cleanH),
+        ..._buildSourceRectArgs(cleanRect),
         'playing': ?playing,
       };
       final ok = await _channel.invokeMethod<bool>('setAutoPipEnabled', args);
@@ -137,23 +147,30 @@ class AndroidPipController {
     }
   }
 
-  /// Updates the Play/Pause RemoteAction button icon while in PiP mode.
+  /// Updates the Play/Pause RemoteAction button icon & optional video bounds while in PiP mode.
   Future<bool> updatePlaybackState({
     required bool playing,
     int? aspectWidth,
     int? aspectHeight,
+    Rect? sourceRectHint,
   }) async {
     if (_disposed || !isAndroid) return false;
+    final cleanRect = _normalizeSourceRect(sourceRectHint);
     if (_lastPlaying == playing &&
         (aspectWidth == null || _lastAspectW == aspectWidth) &&
-        (aspectHeight == null || _lastAspectH == aspectHeight)) {
+        (aspectHeight == null || _lastAspectH == aspectHeight) &&
+        (cleanRect == null || _lastSourceRect == cleanRect)) {
       return true;
     }
     _lastPlaying = playing;
+    if (aspectWidth != null && aspectWidth > 0) _lastAspectW = aspectWidth;
+    if (aspectHeight != null && aspectHeight > 0) _lastAspectH = aspectHeight;
+    if (cleanRect != null) _lastSourceRect = cleanRect;
     try {
       final args = <String, Object>{
         'playing': playing,
         ..._buildAspectArgs(aspectWidth, aspectHeight),
+        ..._buildSourceRectArgs(cleanRect),
       };
       final ok = await _channel.invokeMethod<bool>(
         'updatePipPlaybackState',
@@ -170,6 +187,29 @@ class AndroidPipController {
       return {'aspectWidth': width, 'aspectHeight': height};
     }
     return const {};
+  }
+
+  Rect? _normalizeSourceRect(Rect? rect) {
+    if (rect == null || !rect.isFinite || rect.width <= 0 || rect.height <= 0) {
+      return null;
+    }
+    return Rect.fromLTRB(
+      rect.left.roundToDouble(),
+      rect.top.roundToDouble(),
+      rect.right.roundToDouble(),
+      rect.bottom.roundToDouble(),
+    );
+  }
+
+  Map<String, int> _buildSourceRectArgs(Rect? rect) {
+    final normalized = _normalizeSourceRect(rect);
+    if (normalized == null) return const {};
+    return {
+      'sourceRectLeft': normalized.left.round(),
+      'sourceRectTop': normalized.top.round(),
+      'sourceRectRight': normalized.right.round(),
+      'sourceRectBottom': normalized.bottom.round(),
+    };
   }
 
   Future<Object?> _handleNativeCall(MethodCall call) async {
