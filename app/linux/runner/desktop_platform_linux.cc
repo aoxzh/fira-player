@@ -118,11 +118,42 @@ bool GetMapDouble(FlValue* map, const char* key, double* out) {
   return false;
 }
 
+bool IsWaylandDisplay(GdkDisplay* display) {
+  if (display == nullptr) return false;
+  const char* type_name = G_OBJECT_TYPE_NAME(display);
+  return type_name != nullptr && std::strstr(type_name, "Wayland") != nullptr;
+}
+
+std::string NormalizeMprisArtUrl(const std::string& raw) {
+  const auto first = raw.find_first_not_of(" \t\r\n");
+  if (first == std::string::npos) return std::string();
+  const auto last = raw.find_last_not_of(" \t\r\n");
+  const std::string trimmed = raw.substr(first, last - first + 1);
+  if (trimmed.compare(0, 7, "http://") == 0 ||
+      trimmed.compare(0, 8, "https://") == 0 ||
+      trimmed.compare(0, 7, "file://") == 0) {
+    return trimmed;
+  }
+  if (!trimmed.empty() && trimmed[0] == '/') {
+    g_autofree gchar* uri =
+        g_filename_to_uri(trimmed.c_str(), nullptr, nullptr);
+    if (uri != nullptr) {
+      return std::string(uri);
+    }
+  }
+  return std::string();
+}
+
 }  // namespace
 
 DesktopPlatformLinux::DesktopPlatformLinux(GtkWindow* window,
                                            FlBinaryMessenger* messenger)
     : window_(window) {
+  if (window_ != nullptr) {
+    button_press_handler_id_ = g_signal_connect(
+        GTK_WIDGET(window_), "button-press-event",
+        G_CALLBACK(&DesktopPlatformLinux::OnButtonPressEvent), this);
+  }
   g_autoptr(FlStandardMethodCodec) codec = fl_standard_method_codec_new();
   channel_ = fl_method_channel_new(messenger, "dev.fira.player/desktop_platform",
                                    FL_METHOD_CODEC(codec));
@@ -151,12 +182,31 @@ void DesktopPlatformLinux::Shutdown() {
   ExitDesktopPip();
   UnexportMpris();
 
+  if (window_ != nullptr && button_press_handler_id_ != 0) {
+    g_signal_handler_disconnect(GTK_WIDGET(window_), button_press_handler_id_);
+    button_press_handler_id_ = 0;
+  }
+
   if (channel_ != nullptr) {
     fl_method_channel_set_method_call_handler(channel_, nullptr, nullptr,
                                               nullptr);
     g_clear_object(&channel_);
   }
   window_ = nullptr;
+}
+
+gboolean DesktopPlatformLinux::OnButtonPressEvent(GtkWidget* /*widget*/,
+                                                  GdkEventButton* event,
+                                                  gpointer user_data) {
+  auto* self = static_cast<DesktopPlatformLinux*>(user_data);
+  if (self != nullptr && event != nullptr) {
+    self->last_button_press_time_ = event->time;
+    self->last_button_press_x_root_ = static_cast<gint>(event->x_root);
+    self->last_button_press_y_root_ = static_cast<gint>(event->y_root);
+    self->last_button_press_button_ = static_cast<gint>(event->button);
+    self->has_cached_button_press_ = true;
+  }
+  return FALSE;
 }
 
 void DesktopPlatformLinux::OnMethodCall(FlMethodChannel* /*channel*/,
@@ -442,6 +492,10 @@ GVariant* DesktopPlatformLinux::BuildMetadataVariant() const {
   }
   g_variant_builder_add(&builder, "{sv}", "xesam:title",
                         g_variant_new_string(title_.c_str()));
+  if (!artwork_url_.empty()) {
+    g_variant_builder_add(&builder, "{sv}", "mpris:artUrl",
+                          g_variant_new_string(artwork_url_.c_str()));
+  }
   if (!subtitle_.empty()) {
     GVariantBuilder artist_builder;
     g_variant_builder_init(&artist_builder, G_VARIANT_TYPE("as"));
@@ -506,6 +560,12 @@ bool DesktopPlatformLinux::StartMediaSession(FlValue* args) {
   }
   subtitle_.clear();
   GetMapString(args, "subtitle", &subtitle_);
+  artwork_url_.clear();
+  std::string art;
+  if (GetMapString(args, "artworkUrl", &art) ||
+      GetMapString(args, "artworkPath", &art)) {
+    artwork_url_ = NormalizeMprisArtUrl(art);
+  }
   duration_ms_ = 0;
   GetMapInt64(args, "durationMs", &duration_ms_);
   position_ms_ = 0;
@@ -537,6 +597,11 @@ bool DesktopPlatformLinux::UpdateMediaSession(FlValue* args) {
   if (GetMapString(args, "subtitle", &sub)) {
     subtitle_ = sub;
   }
+  std::string art;
+  if (GetMapString(args, "artworkUrl", &art) ||
+      GetMapString(args, "artworkPath", &art)) {
+    artwork_url_ = NormalizeMprisArtUrl(art);
+  }
   int64_t dur = 0;
   if (GetMapInt64(args, "durationMs", &dur)) {
     duration_ms_ = dur;
@@ -559,6 +624,7 @@ bool DesktopPlatformLinux::StopMediaSession() {
   session_active_ = false;
   is_playing_ = false;
   position_ms_ = 0;
+  artwork_url_.clear();
   EmitMprisPropertiesChanged();
   return true;
 }
@@ -566,6 +632,8 @@ bool DesktopPlatformLinux::StopMediaSession() {
 bool DesktopPlatformLinux::EnterDesktopPip(double aspect_ratio) {
   if (window_ == nullptr) return false;
   const double ratio = ClampRatio(aspect_ratio);
+  GdkDisplay* display = gdk_display_get_default();
+  const bool is_wayland = IsWaylandDisplay(display);
 
   if (!pip_active_) {
     GdkWindow* gdk_win = gtk_widget_get_window(GTK_WIDGET(window_));
@@ -580,14 +648,19 @@ bool DesktopPlatformLinux::EnterDesktopPip(double aspect_ratio) {
     if (saved_maximized_) {
       gtk_window_unmaximize(window_);
     }
-    gtk_window_get_position(window_, &saved_x_, &saved_y_);
+    has_saved_position_ = !is_wayland;
+    if (!is_wayland) {
+      gtk_window_get_position(window_, &saved_x_, &saved_y_);
+    }
     gtk_window_get_size(window_, &saved_w_, &saved_h_);
     saved_decorated_ = gtk_window_get_decorated(window_);
   }
 
   pip_active_ = true;
   gtk_window_set_decorated(window_, FALSE);
-  gtk_window_set_keep_above(window_, TRUE);
+  if (!is_wayland) {
+    gtk_window_set_keep_above(window_, TRUE);
+  }
 
   GdkGeometry geom{};
   geom.min_aspect = ratio;
@@ -603,16 +676,17 @@ bool DesktopPlatformLinux::EnterDesktopPip(double aspect_ratio) {
       std::max<gint>(160, static_cast<gint>(target_w / ratio + 0.5));
   gtk_window_resize(window_, target_w, target_h);
 
-  GdkDisplay* display = gdk_display_get_default();
-  GdkWindow* gdk_win = gtk_widget_get_window(GTK_WIDGET(window_));
-  if (display != nullptr && gdk_win != nullptr) {
-    GdkMonitor* monitor = gdk_display_get_monitor_at_window(display, gdk_win);
-    if (monitor != nullptr) {
-      GdkRectangle work{};
-      gdk_monitor_get_workarea(monitor, &work);
-      const gint mx = work.x + work.width - target_w - 24;
-      const gint my = work.y + work.height - target_h - 24;
-      gtk_window_move(window_, mx, my);
+  if (!is_wayland) {
+    GdkWindow* gdk_win = gtk_widget_get_window(GTK_WIDGET(window_));
+    if (display != nullptr && gdk_win != nullptr) {
+      GdkMonitor* monitor = gdk_display_get_monitor_at_window(display, gdk_win);
+      if (monitor != nullptr) {
+        GdkRectangle work{};
+        gdk_monitor_get_workarea(monitor, &work);
+        const gint mx = work.x + work.width - target_w - 24;
+        const gint my = work.y + work.height - target_h - 24;
+        gtk_window_move(window_, mx, my);
+      }
     }
   }
   return true;
@@ -622,16 +696,22 @@ bool DesktopPlatformLinux::ExitDesktopPip() {
   if (!pip_active_) return true;
   pip_active_ = false;
   if (window_ == nullptr) return false;
+  const bool is_wayland = IsWaylandDisplay(gdk_display_get_default());
 
   GdkGeometry empty_geom{};
   gtk_window_set_geometry_hints(window_, nullptr, &empty_geom,
                                 static_cast<GdkWindowHints>(0));
-  gtk_window_set_keep_above(window_, FALSE);
+  if (!is_wayland) {
+    gtk_window_set_keep_above(window_, FALSE);
+  }
   gtk_window_set_decorated(window_, saved_decorated_);
   if (saved_w_ > 0 && saved_h_ > 0) {
     gtk_window_resize(window_, saved_w_, saved_h_);
   }
-  gtk_window_move(window_, saved_x_, saved_y_);
+  if (!is_wayland && has_saved_position_) {
+    gtk_window_move(window_, saved_x_, saved_y_);
+  }
+  has_saved_position_ = false;
   if (saved_fullscreen_) {
     gtk_window_fullscreen(window_);
   } else if (saved_maximized_) {
@@ -646,14 +726,38 @@ bool DesktopPlatformLinux::StartWindowDrag() {
   if (!pip_active_ || window_ == nullptr) return false;
   GdkDisplay* display = gdk_display_get_default();
   if (display == nullptr) return false;
+  const bool is_wayland = IsWaylandDisplay(display);
   GdkSeat* seat = gdk_display_get_default_seat(display);
   if (seat == nullptr) return false;
   GdkDevice* pointer = gdk_seat_get_pointer(seat);
   if (pointer == nullptr) return false;
+
+  guint32 event_time = gtk_get_current_event_time();
+  gint button = 1;
   gint root_x = 0;
   gint root_y = 0;
-  gdk_device_get_position(pointer, nullptr, &root_x, &root_y);
-  gtk_window_begin_move_drag(window_, 1, root_x, root_y,
-                             gtk_get_current_event_time());
+
+  if (event_time == GDK_CURRENT_TIME && has_cached_button_press_) {
+    event_time = last_button_press_time_;
+    button = last_button_press_button_;
+    root_x = last_button_press_x_root_;
+    root_y = last_button_press_y_root_;
+  } else {
+    gdk_device_get_position(pointer, nullptr, &root_x, &root_y);
+  }
+
+  // On Wayland, xdg_toplevel_move requires a real pointer button-press serial
+  // and rejects GDK_CURRENT_TIME (0); fail gracefully when no real event exists.
+  if (is_wayland && event_time == GDK_CURRENT_TIME) {
+    return false;
+  }
+
+  GdkWindow* gdk_win = gtk_widget_get_window(GTK_WIDGET(window_));
+  if (gdk_win != nullptr) {
+    gdk_window_begin_move_drag_for_device(gdk_win, pointer, button, root_x,
+                                          root_y, event_time);
+  } else {
+    gtk_window_begin_move_drag(window_, button, root_x, root_y, event_time);
+  }
   return true;
 }

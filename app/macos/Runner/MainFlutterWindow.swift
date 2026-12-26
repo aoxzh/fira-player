@@ -33,6 +33,121 @@ private final class FiraMetalHdrView: NSView {
   }
 }
 
+/// Bounded, redirect-validated HTTP(S) artwork downloader for macOS Now Playing.
+/// Blocks link-local / cloud metadata / unspecified targets while permitting
+/// LAN & localhost personal media servers, and aborts responses > 5 MiB before
+/// unbounded memory buffering.
+private final class FiraArtworkUrlSessionDelegate: NSObject, URLSessionDataDelegate {
+  static let maxArtworkBytes = 5 * 1024 * 1024
+  private static let maxRedirects = 5
+
+  private struct TaskState {
+    var buffer = Data()
+    var redirectCount = 0
+    let completion: (Data?) -> Void
+  }
+
+  private var states: [Int: TaskState] = [:]
+
+  static func isAllowedArtworkUrl(_ url: URL) -> Bool {
+    guard let scheme = url.scheme?.lowercased(),
+          scheme == "http" || scheme == "https",
+          let rawHost = url.host?.trimmingCharacters(in: .whitespacesAndNewlines),
+          !rawHost.isEmpty else {
+      return false
+    }
+    var host = rawHost.lowercased()
+    if host.hasPrefix("[") && host.hasSuffix("]") {
+      host = String(host.dropFirst().dropLast())
+    }
+    if host == "0.0.0.0" || host == "::" ||
+       host == "metadata.google.internal" ||
+       host == "metadata.goog" ||
+       host.hasSuffix(".internal") {
+      return false
+    }
+    // Block IPv6 link-local (fe80::/10) and IPv4-mapped link-local/unspecified.
+    if host.hasPrefix("fe8") || host.hasPrefix("fe9") ||
+       host.hasPrefix("fea") || host.hasPrefix("feb") ||
+       host.contains("::ffff:169.254.") || host.contains("::ffff:0.") {
+      return false
+    }
+    let parts = host.split(separator: ".")
+    if parts.count == 4,
+       let a = Int(parts[0]), let b = Int(parts[1]),
+       let c = Int(parts[2]), let d = Int(parts[3]),
+       (0...255).contains(a), (0...255).contains(b),
+       (0...255).contains(c), (0...255).contains(d) {
+      // Block 0.0.0.0/8 (unspecified) and 169.254.0.0/16 (link-local / cloud metadata).
+      if a == 0 || (a == 169 && b == 254) {
+        return false
+      }
+    }
+    return true
+  }
+
+  func register(task: URLSessionDataTask, completion: @escaping (Data?) -> Void) {
+    states[task.taskIdentifier] = TaskState(completion: completion)
+  }
+
+  func urlSession(
+    _ session: URLSession,
+    task: URLSessionTask,
+    willPerformHTTPRedirection response: HTTPURLResponse,
+    newRequest request: URLRequest,
+    completionHandler: @escaping (URLRequest?) -> Void
+  ) {
+    guard var state = states[task.taskIdentifier],
+          state.redirectCount < Self.maxRedirects,
+          let targetUrl = request.url,
+          Self.isAllowedArtworkUrl(targetUrl) else {
+      completionHandler(nil)
+      return
+    }
+    state.redirectCount += 1
+    states[task.taskIdentifier] = state
+    completionHandler(request)
+  }
+
+  func urlSession(
+    _ session: URLSession,
+    dataTask: URLSessionDataTask,
+    didReceive response: URLResponse,
+    completionHandler: @escaping (URLSession.ResponseDisposition) -> Void
+  ) {
+    if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
+      completionHandler(.cancel)
+      return
+    }
+    if response.expectedContentLength > Int64(Self.maxArtworkBytes) {
+      completionHandler(.cancel)
+      return
+    }
+    completionHandler(.allow)
+  }
+
+  func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
+    guard var state = states[dataTask.taskIdentifier] else { return }
+    if state.buffer.count + data.count > Self.maxArtworkBytes {
+      states.removeValue(forKey: dataTask.taskIdentifier)
+      dataTask.cancel()
+      state.completion(nil)
+      return
+    }
+    state.buffer.append(data)
+    states[dataTask.taskIdentifier] = state
+  }
+
+  func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+    guard let state = states.removeValue(forKey: task.taskIdentifier) else { return }
+    if error == nil && !state.buffer.isEmpty {
+      state.completion(state.buffer)
+    } else {
+      state.completion(nil)
+    }
+  }
+}
+
 class MainFlutterWindow: NSWindow {
   static weak var activeWindow: MainFlutterWindow?
 
@@ -42,6 +157,11 @@ class MainFlutterWindow: NSWindow {
 
   // "dev.fira.player/desktop_platform": macOS AFR, Now Playing, and Desktop PiP.
   private var desktopPlatformChannel: FlutterMethodChannel?
+  private var deepLinkChannel: FlutterMethodChannel?
+  private var fileDropChannel: FlutterMethodChannel?
+  private var launchChannelsReady: Bool = false
+  private var pendingInitialDeepLink: String?
+  private var pendingInitialOpenedFiles: [String] = []
 
   // Auto Frame-Rate (AFR) saved CGDisplayMode for guaranteed restore.
   private var savedDisplayID: CGDirectDisplayID?
@@ -52,6 +172,13 @@ class MainFlutterWindow: NSWindow {
   private var nowPlayingTitle: String = "Fira Player"
   private var nowPlayingSubtitle: String = ""
   private var nowPlayingDurationMs: Int64 = 0
+  private var nowPlayingArtworkSource: String = ""
+  private var nowPlayingArtwork: MPMediaItemArtwork?
+  private var artworkLoadTask: URLSessionDataTask?
+  private var artworkSessionDelegate: FiraArtworkUrlSessionDelegate?
+  private var artworkSessionQueue: OperationQueue?
+  private var artworkUrlSession: URLSession?
+  private var artworkGeneration: UInt64 = 0
 
   // Aspect-locked frameless Desktop PiP state.
   private var isDesktopPipActive: Bool = false
@@ -82,10 +209,19 @@ class MainFlutterWindow: NSWindow {
     self.contentViewController = flutterViewController
     self.setFrame(windowFrame, display: true)
 
+    // Sleek transparent full-size content titlebar preserving native traffic
+    // lights and titlebar drag while letting Flutter render edge-to-edge.
+    self.styleMask.insert(.fullSizeContentView)
+    self.titlebarAppearsTransparent = true
+    self.titleVisibility = .hidden
+    self.isMovableByWindowBackground = false
+    self.title = "Fira Player"
+
     MainFlutterWindow.activeWindow = self
     RegisterGeneratedPlugins(registry: flutterViewController)
     setupNativeHdrSurfaceChannel(flutterViewController: flutterViewController)
     setupDesktopPlatformChannel(flutterViewController: flutterViewController)
+    setupLaunchChannels(flutterViewController: flutterViewController)
 
     super.awakeFromNib()
   }
@@ -109,13 +245,97 @@ class MainFlutterWindow: NSWindow {
       _ = exitDesktopPip()
       _ = restoreDisplayMode()
       teardownRemoteCommands()
+      invalidateArtworkSession()
     } else {
       DispatchQueue.main.sync {
         self.cancelPendingFullScreenPip()
         _ = self.exitDesktopPip()
         _ = self.restoreDisplayMode()
         self.teardownRemoteCommands()
+        self.invalidateArtworkSession()
       }
+    }
+  }
+
+  // MARK: - macOS Deep Link (`fira://`) & Opened Video Files Forwarding
+
+  private func setupLaunchChannels(flutterViewController: FlutterViewController) {
+    if let appDelegate = NSApp.delegate as? AppDelegate {
+      if let bufferedUri = appDelegate.consumePendingDeepLink() {
+        pendingInitialDeepLink = bufferedUri
+      }
+      let bufferedFiles = appDelegate.consumePendingOpenedFilePaths()
+      if !bufferedFiles.isEmpty {
+        pendingInitialOpenedFiles.append(contentsOf: bufferedFiles)
+      }
+    }
+
+    let messenger = flutterViewController.engine.binaryMessenger
+    let deepLink = FlutterMethodChannel(
+      name: "dev.fira.player/deep_link",
+      binaryMessenger: messenger
+    )
+    self.deepLinkChannel = deepLink
+    deepLink.setMethodCallHandler { [weak self] call, result in
+      guard let self = self else {
+        result(nil)
+        return
+      }
+      if call.method == "getInitialDeepLink" {
+        self.launchChannelsReady = true
+        let initial = self.pendingInitialDeepLink
+        self.pendingInitialDeepLink = nil
+        self.flushPendingOpenedFiles()
+        result(initial)
+      } else {
+        result(FlutterMethodNotImplemented)
+      }
+    }
+
+    self.fileDropChannel = FlutterMethodChannel(
+      name: "dev.fira.player/file_drop",
+      binaryMessenger: messenger
+    )
+  }
+
+  private func flushPendingOpenedFiles() {
+    guard launchChannelsReady, !pendingInitialOpenedFiles.isEmpty else { return }
+    let paths = pendingInitialOpenedFiles
+    pendingInitialOpenedFiles.removeAll()
+    DispatchQueue.main.async { [weak self] in
+      self?.fileDropChannel?.invokeMethod("onFilesDropped", arguments: paths)
+    }
+  }
+
+  func handleIncomingDeepLink(_ rawUri: String) {
+    let trimmed = rawUri.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !trimmed.isEmpty else { return }
+    DispatchQueue.main.async { [weak self] in
+      guard let self = self else { return }
+      if self.launchChannelsReady, let channel = self.deepLinkChannel {
+        channel.invokeMethod("onDeepLink", arguments: trimmed)
+      } else {
+        self.pendingInitialDeepLink = trimmed
+      }
+      self.makeKeyAndOrderFront(nil)
+      NSApp.activate(ignoringOtherApps: true)
+    }
+  }
+
+  func handleOpenedFiles(_ paths: [String]) {
+    let validPaths = paths
+      .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+      .filter { !$0.isEmpty }
+    guard !validPaths.isEmpty else { return }
+    DispatchQueue.main.async { [weak self] in
+      guard let self = self else { return }
+      if self.launchChannelsReady, let channel = self.fileDropChannel {
+        channel.invokeMethod("onFilesDropped", arguments: validPaths)
+      } else {
+        self.pendingInitialOpenedFiles.append(contentsOf: validPaths)
+      }
+      self.makeKeyAndOrderFront(nil)
+      NSApp.activate(ignoringOtherApps: true)
     }
   }
 
@@ -464,6 +684,7 @@ class MainFlutterWindow: NSWindow {
   }
 
   private func teardownRemoteCommands() {
+    clearNowPlayingArtwork()
     for (command, token) in remoteCommandTargets {
       command.removeTarget(token)
       command.isEnabled = false
@@ -472,6 +693,113 @@ class MainFlutterWindow: NSWindow {
     let center = MPNowPlayingInfoCenter.default()
     center.nowPlayingInfo = nil
     center.playbackState = .stopped
+  }
+
+  private func invalidateArtworkSession() {
+    artworkLoadTask?.cancel()
+    artworkLoadTask = nil
+    artworkUrlSession?.invalidateAndCancel()
+    artworkUrlSession = nil
+    artworkSessionDelegate = nil
+    artworkSessionQueue = nil
+  }
+
+  private func ensureArtworkSession() -> (URLSession, FiraArtworkUrlSessionDelegate, OperationQueue) {
+    if let session = artworkUrlSession,
+       let delegate = artworkSessionDelegate,
+       let queue = artworkSessionQueue {
+      return (session, delegate, queue)
+    }
+    let delegate = FiraArtworkUrlSessionDelegate()
+    let queue = OperationQueue()
+    queue.maxConcurrentOperationCount = 1
+    queue.qualityOfService = .utility
+    let config = URLSessionConfiguration.ephemeral
+    config.timeoutIntervalForRequest = 8.0
+    config.timeoutIntervalForResource = 12.0
+    let session = URLSession(configuration: config, delegate: delegate, delegateQueue: queue)
+    artworkSessionDelegate = delegate
+    artworkSessionQueue = queue
+    artworkUrlSession = session
+    return (session, delegate, queue)
+  }
+
+  private func clearNowPlayingArtwork() {
+    artworkLoadTask?.cancel()
+    artworkLoadTask = nil
+    artworkGeneration &+= 1
+    nowPlayingArtworkSource = ""
+    nowPlayingArtwork = nil
+  }
+
+  private func updateNowPlayingArtworkIfNeeded(from args: [String: Any], resetIfMissing: Bool) {
+    let rawSource = (args["artworkUrl"] as? String) ?? (args["artworkPath"] as? String)
+    guard let raw = rawSource else {
+      if resetIfMissing {
+        clearNowPlayingArtwork()
+      }
+      return
+    }
+    let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+    if trimmed.isEmpty {
+      clearNowPlayingArtwork()
+      return
+    }
+    if trimmed == nowPlayingArtworkSource {
+      return
+    }
+
+    artworkLoadTask?.cancel()
+    artworkLoadTask = nil
+    artworkGeneration &+= 1
+    let currentGen = artworkGeneration
+    nowPlayingArtworkSource = trimmed
+    nowPlayingArtwork = nil
+
+    let applyImage: (NSImage?) -> Void = { [weak self] image in
+      guard let image = image, image.size.width > 0, image.size.height > 0 else { return }
+      let artwork = MPMediaItemArtwork(boundsSize: image.size) { _ in image }
+      DispatchQueue.main.async { [weak self] in
+        guard let self = self, self.artworkGeneration == currentGen else { return }
+        self.nowPlayingArtwork = artwork
+        let center = MPNowPlayingInfoCenter.default()
+        if var info = center.nowPlayingInfo {
+          info[MPMediaItemPropertyArtwork] = artwork
+          center.nowPlayingInfo = info
+        }
+      }
+    }
+
+    let lower = trimmed.lowercased()
+    if lower.hasPrefix("http://") || lower.hasPrefix("https://") {
+      guard let url = URL(string: trimmed),
+            FiraArtworkUrlSessionDelegate.isAllowedArtworkUrl(url) else {
+        return
+      }
+      var request = URLRequest(url: url, cachePolicy: .returnCacheDataElseLoad, timeoutInterval: 8.0)
+      request.httpMethod = "GET"
+      let (session, delegate, queue) = ensureArtworkSession()
+      let task = session.dataTask(with: request)
+      artworkLoadTask = task
+      queue.addOperation {
+        guard task.state != .canceling && task.state != .completed else { return }
+        delegate.register(task: task) { data in
+          guard let data = data, !data.isEmpty else { return }
+          applyImage(NSImage(data: data))
+        }
+        task.resume()
+      }
+    } else {
+      DispatchQueue.global(qos: .utility).async {
+        let image: NSImage?
+        if lower.hasPrefix("file://"), let fileUrl = URL(string: trimmed) {
+          image = NSImage(contentsOf: fileUrl)
+        } else {
+          image = NSImage(contentsOfFile: trimmed)
+        }
+        applyImage(image)
+      }
+    }
   }
 
   private func emitMediaAction(_ payload: [String: Any]) {
@@ -489,6 +817,7 @@ class MainFlutterWindow: NSWindow {
     }
     nowPlayingSubtitle = args["subtitle"] as? String ?? ""
     nowPlayingDurationMs = (args["durationMs"] as? NSNumber)?.int64Value ?? 0
+    updateNowPlayingArtworkIfNeeded(from: args, resetIfMissing: true)
     return applyNowPlayingState(args: args)
   }
 
@@ -503,6 +832,7 @@ class MainFlutterWindow: NSWindow {
     if let duration = (args["durationMs"] as? NSNumber)?.int64Value {
       nowPlayingDurationMs = duration
     }
+    updateNowPlayingArtworkIfNeeded(from: args, resetIfMissing: false)
     return applyNowPlayingState(args: args)
   }
 
@@ -527,6 +857,9 @@ class MainFlutterWindow: NSWindow {
     if nowPlayingDurationMs > 0 {
       info[MPMediaItemPropertyPlaybackDuration] = Double(nowPlayingDurationMs) / 1000.0
     }
+    if let artwork = nowPlayingArtwork {
+      info[MPMediaItemPropertyArtwork] = artwork
+    }
 
     let center = MPNowPlayingInfoCenter.default()
     center.nowPlayingInfo = info
@@ -546,6 +879,7 @@ class MainFlutterWindow: NSWindow {
   }
 
   private func stopMediaSession() -> Bool {
+    clearNowPlayingArtwork()
     let center = MPNowPlayingInfoCenter.default()
     center.nowPlayingInfo = nil
     center.playbackState = .stopped

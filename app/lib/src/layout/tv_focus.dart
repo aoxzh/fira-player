@@ -93,6 +93,41 @@ final uiProfileOverrideProvider =
       UiProfileOverrideNotifier.new,
     );
 
+/// Android TV hardware detector bridging the frozen native MethodChannel
+/// `'fira.player/android_device_controls'` -> `'isAndroidTv'`.
+///
+/// Safely returns `false` on non-Android platforms, Web, and unit/widget tests
+/// where no native handler is registered.
+abstract final class AndroidTvDeviceDetector {
+  static const String channelName = 'fira.player/android_device_controls';
+  static const String isAndroidTvMethod = 'isAndroidTv';
+  static const MethodChannel defaultChannel = MethodChannel(channelName);
+
+  static Future<bool> isAndroidTv({
+    MethodChannel? channel,
+    TargetPlatform? platform,
+    bool? isWeb,
+  }) async {
+    if (isWeb ?? kIsWeb) return false;
+    final resolvedPlatform = platform ?? defaultTargetPlatform;
+    if (resolvedPlatform != TargetPlatform.android) return false;
+    try {
+      final result = await (channel ?? defaultChannel).invokeMethod<bool>(
+        isAndroidTvMethod,
+      );
+      return result == true;
+    } catch (_) {
+      return false;
+    }
+  }
+}
+
+/// Asynchronous platform probe indicating whether the current device is an
+/// Android TV / Leanback television host.
+final androidTvHintProvider = FutureProvider<bool>(
+  (ref) => AndroidTvDeviceDetector.isAndroidTv(),
+);
+
 /// 在 Widget 树中向后代广播当前生效的 [UiProfile]。
 class UiProfileScope extends InheritedWidget {
   const UiProfileScope({

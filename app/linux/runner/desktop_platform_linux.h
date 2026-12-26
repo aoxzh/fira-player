@@ -32,6 +32,10 @@ class DesktopPlatformLinux {
                            FlMethodCall* method_call,
                            gpointer user_data);
 
+  static gboolean OnButtonPressEvent(GtkWidget* widget,
+                                     GdkEventButton* event,
+                                     gpointer user_data);
+
   static void OnBusAcquired(GDBusConnection* connection,
                             const gchar* name,
                             gpointer user_data);
@@ -107,14 +111,24 @@ class DesktopPlatformLinux {
   bool is_playing_ = false;
   std::string title_ = "Fira Player";
   std::string subtitle_;
+  std::string artwork_url_;
   int64_t duration_ms_ = 0;
   int64_t position_ms_ = 0;
   double speed_ = 1.0;
   bool can_skip_next_ = false;
   bool can_skip_prev_ = false;
 
+  // Cached pointer button press for Wayland/X11 move-drag timestamp safety.
+  gulong button_press_handler_id_ = 0;
+  bool has_cached_button_press_ = false;
+  guint32 last_button_press_time_ = 0;
+  gint last_button_press_x_root_ = 0;
+  gint last_button_press_y_root_ = 0;
+  gint last_button_press_button_ = 1;
+
   // Saved window state for Desktop PiP restoration.
   bool pip_active_ = false;
+  bool has_saved_position_ = false;
   gint saved_x_ = 0;
   gint saved_y_ = 0;
   gint saved_w_ = 1280;

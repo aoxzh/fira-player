@@ -111,6 +111,7 @@ class _FiraAppState extends ConsumerState<FiraApp> with WidgetsBindingObserver {
     final oled = ref.watch(oledBlackProvider);
     final locale = ref.watch(localeProvider);
     final uiProfileOverride = ref.watch(uiProfileOverrideProvider);
+    final isAndroidTv = ref.watch(androidTvHintProvider).value ?? false;
 
     return MaterialApp(
       debugShowCheckedModeBanner: false,
@@ -125,10 +126,19 @@ class _FiraAppState extends ConsumerState<FiraApp> with WidgetsBindingObserver {
       theme: firaLightTheme(),
       darkTheme: firaDarkTheme(oled: oled),
       builder: (context, child) {
+        final platform = Theme.of(context).platform;
+        final isTelevisionHint =
+            platform == TargetPlatform.android && isAndroidTv;
+        final isDirectionalOnly =
+            MediaQuery.maybeNavigationModeOf(context) ==
+            NavigationMode.directional;
+        final hasTouchScreen = !isTelevisionHint && !isDirectionalOnly;
         final profile = UiProfileResolver.resolve(
           viewportSize: MediaQuery.sizeOf(context),
-          platform: Theme.of(context).platform,
+          platform: platform,
           userOverride: uiProfileOverride,
+          isTelevisionHint: isTelevisionHint,
+          hasTouchScreen: hasTouchScreen,
         );
         return UiProfileScope(
           profile: profile,
