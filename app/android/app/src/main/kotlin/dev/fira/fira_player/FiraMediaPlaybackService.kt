@@ -186,8 +186,18 @@ class FiraMediaPlaybackService : MediaSessionService() {
                 snapshot = next
             }
             val running = runningServiceRef?.get()
-            if (running != null) {
-                mainHandler.post { running.applySnapshot(next, forceForeground = false) }
+            if (running != null && !running.isReleased && running.mediaSession != null) {
+                mainHandler.post {
+                    if (!running.isReleased && running.mediaSession != null) {
+                        running.applySnapshot(next, forceForeground = false)
+                    } else if (snapshot.active) {
+                        startServiceCompat(
+                            context.applicationContext,
+                            ACTION_SYNC,
+                            startAsForeground = snapshot.isPlaying,
+                        )
+                    }
+                }
                 return true
             }
             return startServiceCompat(
@@ -240,8 +250,18 @@ class FiraMediaPlaybackService : MediaSessionService() {
                 snapshot = updated
             }
             val running = runningServiceRef?.get()
-            if (running != null) {
-                mainHandler.post { running.applySnapshot(updated, forceForeground = false) }
+            if (running != null && !running.isReleased && running.mediaSession != null) {
+                mainHandler.post {
+                    if (!running.isReleased && running.mediaSession != null) {
+                        running.applySnapshot(updated, forceForeground = false)
+                    } else if (snapshot.active) {
+                        startServiceCompat(
+                            context.applicationContext,
+                            ACTION_SYNC,
+                            startAsForeground = snapshot.isPlaying,
+                        )
+                    }
+                }
                 return true
             }
             return startServiceCompat(
@@ -514,7 +534,10 @@ class FiraMediaPlaybackService : MediaSessionService() {
     }
 
     private var bridgePlayer: FiraBridgePlayer? = null
+    @Volatile
     private var mediaSession: MediaSession? = null
+    @Volatile
+    private var isReleased: Boolean = false
     private var audioManager: AudioManager? = null
     private var audioFocusRequest: AudioFocusRequest? = null
     private var hasAudioFocus: Boolean = false
@@ -532,6 +555,9 @@ class FiraMediaPlaybackService : MediaSessionService() {
 
     @Volatile
     private var cachedArtworkBytes: ByteArray? = null
+
+    @Volatile
+    private var inFlightArtworkSource: String? = null
 
     private val audioFocusListener = AudioManager.OnAudioFocusChangeListener { focusChange ->
         when (focusChange) {
@@ -652,6 +678,7 @@ class FiraMediaPlaybackService : MediaSessionService() {
     }
 
     private fun applySnapshot(state: SessionSnapshot, forceForeground: Boolean) {
+        if (isReleased) return
         if (!state.active) {
             shutdownService()
             return
@@ -669,10 +696,12 @@ class FiraMediaPlaybackService : MediaSessionService() {
             source == null -> {
                 cachedArtworkSource = null
                 cachedArtworkBytes = null
+                inFlightArtworkSource = null
                 artworkGeneration.incrementAndGet()
                 null
             }
             source == cachedArtworkSource -> cachedArtworkBytes
+            source == inFlightArtworkSource -> null
             else -> {
                 loadArtworkAsync(source)
                 null
@@ -691,12 +720,17 @@ class FiraMediaPlaybackService : MediaSessionService() {
     }
 
     private fun loadArtworkAsync(source: String) {
+        if (isReleased) return
+        inFlightArtworkSource = source
         val gen = artworkGeneration.incrementAndGet()
         try {
             artworkExecutor.execute {
                 val bytes = decodeArtworkBytesOffMainThread(source)
                 mainHandler.post {
-                    if (artworkGeneration.get() != gen) return@post
+                    if (inFlightArtworkSource == source) {
+                        inFlightArtworkSource = null
+                    }
+                    if (isReleased || artworkGeneration.get() != gen) return@post
                     if (!snapshot.active || snapshot.effectiveArtworkSource != source) return@post
                     cachedArtworkSource = source
                     cachedArtworkBytes = bytes
@@ -704,6 +738,9 @@ class FiraMediaPlaybackService : MediaSessionService() {
                 }
             }
         } catch (_: Throwable) {
+            if (inFlightArtworkSource == source) {
+                inFlightArtworkSource = null
+            }
             // Executor already shut down during service teardown.
         }
     }
@@ -832,6 +869,7 @@ class FiraMediaPlaybackService : MediaSessionService() {
     private fun clearArtworkCache() {
         cachedArtworkSource = null
         cachedArtworkBytes = null
+        inFlightArtworkSource = null
     }
 
     private fun ensureNotificationChannel() {
@@ -938,6 +976,10 @@ class FiraMediaPlaybackService : MediaSessionService() {
     }
 
     private fun releaseAllResources() {
+        isReleased = true
+        if (runningServiceRef?.get() === this) {
+            runningServiceRef = null
+        }
         artworkGeneration.incrementAndGet()
         unregisterBecomingNoisyReceiver()
         abandonAudioFocus()

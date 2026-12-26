@@ -55,8 +55,11 @@ class WebViewSniffer(private val activity: Activity) {
     private val mainHandler = Handler(Looper.getMainLooper())
     private var activeWebView: WebView? = null
     private var activeContainer: FrameLayout? = null
+    @Volatile
     private var timeoutRunnable: Runnable? = null
+    @Volatile
     private var settleRunnable: Runnable? = null
+    @Volatile
     private var activeCancelCallback: (() -> Unit)? = null
 
     /** Captured stream metadata (also preserves the winning request's Referer/UA/Cookie). */
@@ -516,9 +519,12 @@ class WebViewSniffer(private val activity: Activity) {
                 }
 
                 if (shouldScheduleSettle && settleScheduled.compareAndSet(false, true)) {
-                    val runnable = Runnable { finishWithSnapshot() }
-                    settleRunnable = runnable
-                    mainHandler.postDelayed(runnable, safeSettle)
+                    mainHandler.post {
+                        if (completed.get()) return@post
+                        val runnable = Runnable { finishWithSnapshot() }
+                        settleRunnable = runnable
+                        mainHandler.postDelayed(runnable, safeSettle)
+                    }
                 }
             }
 

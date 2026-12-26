@@ -715,13 +715,16 @@ class FiraMedia3Controller(
         val minBufferMs: Int
         val maxBufferMs: Int
         when {
-            isLowRam || (totalRamMb in 1L..2560L) || memoryClassMb <= 128 -> {
+            isLowRam ||
+                (totalRamMb > 0L && totalRamMb <= 2560L) ||
+                (totalRamMb <= 0L && memoryClassMb <= 128) -> {
                 // Low-RAM / <=2.5GB TV boxes: 36 MiB hard buffer budget
                 targetBufferBytes = 36 * 1024 * 1024
                 minBufferMs = 10_000
                 maxBufferMs = 25_000
             }
-            (totalRamMb in 2561L..4608L) || memoryClassMb <= 256 -> {
+            (totalRamMb > 0L && totalRamMb <= 4608L) ||
+                (totalRamMb <= 0L && memoryClassMb <= 256) -> {
                 // Mid-tier 3–4GB devices: 72 MiB buffer budget
                 targetBufferBytes = 72 * 1024 * 1024
                 minBufferMs = 15_000
