@@ -2,7 +2,7 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-//! SQLite WAL 连接池：单写线程 + 4 只读连接（针对桌面与 Android 闪存零卡顿调优）。
+//! SQLite WAL 连接池：单写线程 + 2 只读连接（针对桌面低内存与 Android 闪存零卡顿调优）。
 
 use crate::migrations;
 use crate::normalize::norm_key;
@@ -14,7 +14,14 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
 
-const READER_COUNT: usize = 4;
+const READER_COUNT: usize = 2;
+const WRITER_CACHE_SIZE_KIB: i64 = -8000;
+const READER_CACHE_SIZE_KIB: i64 = -4000;
+/// Windows 上禁用 SQLite `mmap_size`，避免多连接各自映射一份数据库虚拟地址视图，交由 OS 页缓存统一管理。
+#[cfg(target_os = "windows")]
+const MMAP_SIZE_BYTES: i64 = 0;
+#[cfg(not(target_os = "windows"))]
+const MMAP_SIZE_BYTES: i64 = 16_777_216;
 type WriteJob = Box<dyn FnOnce(&mut Connection) + Send>;
 
 /// 将 `rusqlite::Error` 映射为 [`FiraError`]。
@@ -45,7 +52,7 @@ struct Inner {
 }
 
 fn configure(conn: &Connection) -> Result<()> {
-    conn.execute_batch(
+    let sql = format!(
         "PRAGMA journal_mode = WAL;
          PRAGMA synchronous = NORMAL;
          PRAGMA foreign_keys = ON;
@@ -53,10 +60,10 @@ fn configure(conn: &Connection) -> Result<()> {
          PRAGMA temp_store = MEMORY;
          PRAGMA wal_autocheckpoint = 2000;
          PRAGMA journal_size_limit = 33554432;
-         PRAGMA cache_size = -16000;
-         PRAGMA mmap_size = 16777216;",
-    )
-    .db()?;
+         PRAGMA cache_size = {WRITER_CACHE_SIZE_KIB};
+         PRAGMA mmap_size = {MMAP_SIZE_BYTES};"
+    );
+    conn.execute_batch(&sql).db()?;
     register_functions(conn)
 }
 
@@ -115,15 +122,15 @@ impl Library {
                     OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
                 )
                 .db()?;
-                conn.execute_batch(
+                let reader_sql = format!(
                     "PRAGMA foreign_keys = ON;
                      PRAGMA busy_timeout = 5000;
                      PRAGMA query_only = ON;
                      PRAGMA temp_store = MEMORY;
-                     PRAGMA cache_size = -8000;
-                     PRAGMA mmap_size = 16777216;",
-                )
-                .db()?;
+                     PRAGMA cache_size = {READER_CACHE_SIZE_KIB};
+                     PRAGMA mmap_size = {MMAP_SIZE_BYTES};"
+                );
+                conn.execute_batch(&reader_sql).db()?;
                 register_functions(&conn)?;
                 Ok(Mutex::new(conn))
             })
@@ -199,9 +206,11 @@ mod tests {
         ));
         let _ = std::fs::remove_file(&db);
         let lib = Library::open(&db).expect("open db");
+        assert_eq!(READER_COUNT, 2);
+        assert_eq!(lib.inner.readers.len(), READER_COUNT);
 
-        let (w_mode, w_sync, w_temp, w_cache, w_busy): (String, i64, i64, i64, i64) = lib
-            .write(|conn| {
+        let (w_mode, w_sync, w_temp, w_cache, w_busy, w_mmap): (String, i64, i64, i64, i64, i64) =
+            lib.write(|conn| {
                 let mode: String = conn
                     .query_row("PRAGMA journal_mode;", [], |r| r.get(0))
                     .db()?;
@@ -217,7 +226,8 @@ mod tests {
                 let busy: i64 = conn
                     .query_row("PRAGMA busy_timeout;", [], |r| r.get(0))
                     .db()?;
-                Ok((mode, sync, temp, cache, busy))
+                let mmap: i64 = conn.query_row("PRAGMA mmap_size;", [], |r| r.get(0)).db()?;
+                Ok((mode, sync, temp, cache, busy, mmap))
             })
             .await
             .expect("writer pragmas");
@@ -225,32 +235,46 @@ mod tests {
         assert_eq!(w_mode.to_ascii_lowercase(), "wal");
         assert_eq!(w_sync, 1); // NORMAL
         assert_eq!(w_temp, 2); // MEMORY
-        assert_eq!(w_cache, -16000);
+        assert_eq!(w_cache, WRITER_CACHE_SIZE_KIB);
+        assert_eq!(w_cache, -8000);
         assert_eq!(w_busy, 5000);
+        #[cfg(target_os = "windows")]
+        assert_eq!(w_mmap, 0);
+        #[cfg(not(target_os = "windows"))]
+        assert_eq!(w_mmap, 16_777_216);
 
-        let (r_temp, r_cache, r_busy, r_ro): (i64, i64, i64, i64) = lib
-            .read(|conn| {
-                let temp: i64 = conn
-                    .query_row("PRAGMA temp_store;", [], |r| r.get(0))
-                    .db()?;
-                let cache: i64 = conn
-                    .query_row("PRAGMA cache_size;", [], |r| r.get(0))
-                    .db()?;
-                let busy: i64 = conn
-                    .query_row("PRAGMA busy_timeout;", [], |r| r.get(0))
-                    .db()?;
-                let ro: i64 = conn
-                    .query_row("PRAGMA query_only;", [], |r| r.get(0))
-                    .db()?;
-                Ok((temp, cache, busy, ro))
-            })
-            .await
-            .expect("reader pragmas");
+        // 轮询全部只读连接，确认每条只读连接均配置了有界缓存、只读锁与平台 mmap 策略。
+        for _ in 0..READER_COUNT {
+            let (r_temp, r_cache, r_busy, r_ro, r_mmap): (i64, i64, i64, i64, i64) = lib
+                .read(|conn| {
+                    let temp: i64 = conn
+                        .query_row("PRAGMA temp_store;", [], |r| r.get(0))
+                        .db()?;
+                    let cache: i64 = conn
+                        .query_row("PRAGMA cache_size;", [], |r| r.get(0))
+                        .db()?;
+                    let busy: i64 = conn
+                        .query_row("PRAGMA busy_timeout;", [], |r| r.get(0))
+                        .db()?;
+                    let ro: i64 = conn
+                        .query_row("PRAGMA query_only;", [], |r| r.get(0))
+                        .db()?;
+                    let mmap: i64 = conn.query_row("PRAGMA mmap_size;", [], |r| r.get(0)).db()?;
+                    Ok((temp, cache, busy, ro, mmap))
+                })
+                .await
+                .expect("reader pragmas");
 
-        assert_eq!(r_temp, 2); // MEMORY
-        assert_eq!(r_cache, -8000);
-        assert_eq!(r_busy, 5000);
-        assert_eq!(r_ro, 1);
+            assert_eq!(r_temp, 2); // MEMORY
+            assert_eq!(r_cache, READER_CACHE_SIZE_KIB);
+            assert_eq!(r_cache, -4000);
+            assert_eq!(r_busy, 5000);
+            assert_eq!(r_ro, 1);
+            #[cfg(target_os = "windows")]
+            assert_eq!(r_mmap, 0);
+            #[cfg(not(target_os = "windows"))]
+            assert_eq!(r_mmap, 16_777_216);
+        }
 
         let _ = std::fs::remove_file(&db);
         let _ = std::fs::remove_file(db.with_extension("sqlite-wal"));
