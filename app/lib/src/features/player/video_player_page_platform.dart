@@ -133,7 +133,7 @@ extension _VideoPlayerPlatformWiring on _VideoPlayerPageState {
     });
   }
 
-  void _seekRelative(Duration delta) {
+  void _seekRelative(Duration delta, {bool showCenterFeedback = true}) {
     final dur = _durationVN.value;
     final maxPos = dur > Duration.zero ? dur : const Duration(hours: 24);
     final raw = _positionVN.value + delta;
@@ -141,16 +141,11 @@ extension _VideoPlayerPlatformWiring on _VideoPlayerPageState {
     unawaited(_backendSeek(clamped));
     _syncPlay.sendSeek(clamped, playing: _playing);
     _syncPlatformMediaSession(force: true, overridePosition: clamped);
-    _showTransient(buildSeekFeedback(delta, clamped));
+    if (showCenterFeedback) _showTransient(buildSeekFeedback(delta, clamped));
   }
 
-  void _setVolumeLevel(double target) {
-    final next = target.clamp(0.0, 200.0);
-    _volume = next;
-    _volumeVN.value = next;
-    unawaited(_backendSetVolume(next));
-    _showTransient(buildVolumeFeedback(next));
-  }
+  void _setVolumeLevel(double target) =>
+      _applyHybridVolumeLevel(target, showFeedback: true);
 
   void _toggleMute() => _setVolumeLevel(_volume > 0 ? (_preMuteVolume = _volume) * 0 : (_preMuteVolume > 0 ? _preMuteVolume : 100.0));
 
@@ -232,14 +227,13 @@ extension _VideoPlayerPlatformWiring on _VideoPlayerPageState {
       target: widget.target, backgroundAudioEnabled: settings.backgroundAudioPlayback,
       isPlaying: _playing, position: _positionVN.value, duration: dur, speed: _speed,
       canSkipNext: _hasSkipNext, canSkipPrev: _hasSkipPrev,
+      artworkUrl: _resolvedArtworkUrl,
       onPlay: handlePlay, onPause: handlePause, onTogglePlayPause: handleToggle,
       onSeekTo: handleSeekTo, onSeekRelative: handleSeekRel,
       onNext: handleNext, onPrevious: handlePrev, onStop: handleStop,
       getCurrentVolume: () => _volume,
       onSetVolume: (next) {
-        if (_teardown.isDisposed) return;
-        final clamped = next.clamp(0.0, 200.0);
-        _volume = clamped; _volumeVN.value = clamped; unawaited(_backendSetVolume(clamped));
+        if (!_teardown.isDisposed) _applyHybridVolumeLevel(next);
       },
     ));
     if (_desktopPlatform.isDesktopMediaSessionSupported) {
@@ -250,17 +244,20 @@ extension _VideoPlayerPlatformWiring on _VideoPlayerPageState {
         onNext: handleNext, onPrevious: handlePrev, onStop: handleStop,
       );
       unawaited(_desktopPlatform.startMediaSession(
-        title: widget.target.title, subtitle: widget.target.subtitle, duration: dur,
+        title: widget.target.title, subtitle: widget.target.subtitle,
+        artworkUrl: _resolvedArtworkUrl, duration: dur,
         isPlaying: _playing, position: _positionVN.value, speed: _speed,
         canSkipNext: _hasSkipNext, canSkipPrev: _hasSkipPrev,
       ));
     }
+    unawaited(_fetchMediaSessionArtworkIfNeeded());
   }
 
   void _syncPlatformMediaSession({
     bool force = false,
     Duration? overridePosition,
     Duration? duration,
+    String? artworkUrl,
     bool? backgroundAudioEnabled,
   }) {
     if (_teardown.isDisposed) return;
@@ -268,13 +265,14 @@ extension _VideoPlayerPlatformWiring on _VideoPlayerPageState {
     unawaited(_platformSession.syncPlaybackState(
       isPlaying: _playing, position: pos, speed: _speed,
       canSkipNext: _hasSkipNext, canSkipPrev: _hasSkipPrev,
-      duration: duration, backgroundAudioEnabled: backgroundAudioEnabled, force: force,
+      duration: duration, artworkUrl: artworkUrl,
+      backgroundAudioEnabled: backgroundAudioEnabled, force: force,
     ));
     if (_desktopPlatform.isDesktopMediaSessionSupported) {
       unawaited(_desktopPlatform.updateMediaSession(
         isPlaying: _playing, position: pos, speed: _speed,
         canSkipNext: _hasSkipNext, canSkipPrev: _hasSkipPrev,
-        duration: duration, force: force,
+        duration: duration, artworkUrl: artworkUrl, force: force,
       ));
     }
   }

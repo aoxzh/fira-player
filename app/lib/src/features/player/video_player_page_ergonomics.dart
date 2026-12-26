@@ -17,6 +17,7 @@ extension _VideoPlayerErgonomics on _VideoPlayerPageState {
   }
 
   void _toggleScreenLock() {
+    unawaited(HapticFeedback.lightImpact());
     final nextLocked = !_locked;
     if (nextLocked) {
       _osdVisibleVN.value = false;

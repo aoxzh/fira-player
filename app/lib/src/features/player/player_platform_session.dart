@@ -270,6 +270,7 @@ class PlayerPlatformSessionController {
     required bool canSkipNext,
     required bool canSkipPrev,
     String? artworkPath,
+    String? artworkUrl,
     required VoidCallback onPlay,
     required VoidCallback onPause,
     required VoidCallback onTogglePlayPause,
@@ -320,11 +321,15 @@ class PlayerPlatformSessionController {
       }
     });
 
+    final resolvedArtwork =
+        (artworkUrl?.trim().isNotEmpty ?? false)
+            ? artworkUrl!.trim()
+            : artworkPath?.trim();
     final ok = await _mediaSession.startSession(
       title: target.title,
       subtitle: target.subtitle,
       duration: duration,
-      artworkPath: artworkPath,
+      artworkPath: resolvedArtwork,
       backgroundAudioEnabled: backgroundAudioEnabled,
       isPlaying: isPlaying,
       position: position,
@@ -351,6 +356,7 @@ class PlayerPlatformSessionController {
     required bool canSkipNext,
     required bool canSkipPrev,
     Duration? duration,
+    String? artworkUrl,
     bool? backgroundAudioEnabled,
     bool force = false,
   }) async {
@@ -361,6 +367,7 @@ class PlayerPlatformSessionController {
         _lastCanSkipNext != canSkipNext ||
         _lastCanSkipPrev != canSkipPrev ||
         (duration != null && duration != _lastDuration) ||
+        (artworkUrl != null && artworkUrl.trim().isNotEmpty) ||
         backgroundAudioEnabled != null;
     final elapsed = _lastStatePushAt == null
         ? positionSyncInterval
@@ -391,6 +398,7 @@ class PlayerPlatformSessionController {
       canSkipNext: canSkipNext,
       canSkipPrev: canSkipPrev,
       duration: duration,
+      artworkPath: artworkUrl,
       backgroundAudioEnabled: backgroundAudioEnabled,
     );
   }

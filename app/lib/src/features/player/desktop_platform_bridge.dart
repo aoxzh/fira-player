@@ -373,6 +373,7 @@ class DesktopPlatformBridge {
   Future<bool> startMediaSession({
     required String title,
     String? subtitle,
+    String? artworkUrl,
     Duration duration = Duration.zero,
     bool isPlaying = true,
     Duration position = Duration.zero,
@@ -387,6 +388,7 @@ class DesktopPlatformBridge {
     final safeDurMs = duration.inMilliseconds < 0 ? 0 : duration.inMilliseconds;
     final safePosMs = position.inMilliseconds < 0 ? 0 : position.inMilliseconds;
     final safeSpeed = (speed.isFinite && speed > 0) ? speed : 1.0;
+    final cleanArt = artworkUrl?.trim();
 
     try {
       final ok = await _channel.invokeMethod<bool>(
@@ -394,6 +396,7 @@ class DesktopPlatformBridge {
         <String, Object>{
           'title': cleanTitle,
           'subtitle': subtitle?.trim() ?? '',
+          if (cleanArt != null && cleanArt.isNotEmpty) 'artworkUrl': cleanArt,
           'durationMs': safeDurMs,
           'isPlaying': isPlaying,
           'positionMs': safePosMs,
@@ -431,6 +434,7 @@ class DesktopPlatformBridge {
     Duration? duration,
     String? title,
     String? subtitle,
+    String? artworkUrl,
     bool force = false,
   }) async {
     if (_disposed || !isDesktopMediaSessionSupported) return false;
@@ -438,13 +442,15 @@ class DesktopPlatformBridge {
 
     final now = _clock();
     final safeSpeed = (speed.isFinite && speed > 0) ? speed : 1.0;
+    final cleanArt = artworkUrl?.trim();
     final stateChanged = _lastIsPlaying != isPlaying ||
         (_lastSpeed - safeSpeed).abs() > 0.01 ||
         _lastCanSkipNext != canSkipNext ||
         _lastCanSkipPrev != canSkipPrev ||
         (duration != null && duration != _lastDuration) ||
         title != null ||
-        subtitle != null;
+        subtitle != null ||
+        (cleanArt != null && cleanArt.isNotEmpty);
     final elapsed = _lastStatePushAt == null
         ? _kPositionSyncInterval
         : now.difference(_lastStatePushAt!);
@@ -482,6 +488,7 @@ class DesktopPlatformBridge {
                 duration.inMilliseconds < 0 ? 0 : duration.inMilliseconds,
           if (title != null) 'title': title.trim(),
           if (subtitle != null) 'subtitle': subtitle.trim(),
+          if (cleanArt != null && cleanArt.isNotEmpty) 'artworkUrl': cleanArt,
         },
       );
       return ok == true;
