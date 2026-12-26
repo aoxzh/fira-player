@@ -157,7 +157,7 @@ class SurfSaveMobileWebViewBridge {
     try {
       ctrl = WebViewController();
       await ctrl.setJavaScriptMode(JavaScriptMode.unrestricted);
-      await ctrl.setBackgroundColor(const Color(0xFF000000));
+      await ctrl.setBackgroundColor(Colors.black);
       await ctrl.setUserAgent(
         prefs.desktopUserAgent
             ? SurfSaveMediaSniffer.desktopUserAgent

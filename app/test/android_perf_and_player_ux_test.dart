@@ -42,7 +42,9 @@ void main() {
       final afrKt = File(
         'android/app/src/main/kotlin/dev/fira/fira_player/FiraFrameRateController.kt',
       ).readAsStringSync();
-      expect(mainKt, contains('FiraFrameRateController(this)'));
+      expect(mainKt, contains('FiraFrameRateController('));
+      expect(mainKt, contains('activity = this'));
+      expect(mainKt, contains('videoSurfaceProvider'));
       expect(mainKt, contains('enableHighRefreshRate()'));
       expect(mainKt, contains('"referer" to sniffer.lastSniffedReferer'));
       expect(mainKt, contains('"userAgent" to sniffer.lastSniffedUserAgent'));
