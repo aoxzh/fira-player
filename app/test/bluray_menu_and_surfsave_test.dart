@@ -6,6 +6,7 @@ import 'package:fira_player/src/features/nsfw/nsfw_online_panel.dart';
 import 'package:fira_player/src/features/nsfw/nsfw_surfsave_engine.dart';
 import 'package:fira_player/src/features/nsfw/nsfw_surfsave_store.dart';
 import 'package:fira_player/src/features/player/player_engine.dart';
+import 'package:fira_player/src/features/player/player_platform_session.dart';
 import 'package:fira_player/src/features/player/player_pro_controls.dart';
 import 'package:fira_player/src/features/player/video_player_hud.dart';
 import 'package:fira_player/src/features/player/video_player_osd.dart';
@@ -118,8 +119,50 @@ void main() {
       expect(pageSrc, contains('if (_locked || _discMenuInteractive) return;'));
       expect(pageSrc, contains('onMarkIntroHere: _hasOpticalDiscSupport ? null : _markCurrentAsIntro'));
 
-      final sheetSrc = File('lib/src/features/player/video_player_page_sheets.dart').readAsStringSync();
-      expect(sheetSrc, contains('if (isBdj || _discMenuPinned || looksLikeMenuLoop)'));
+      final backendSrc = File(
+        'lib/src/features/player/video_player_page_native_backend.dart',
+      ).readAsStringSync();
+      expect(backendSrc, contains('if (!shouldAutoExitDiscMenu('));
+      expect(backendSrc, contains('discMenuPinned: _discMenuPinned'));
+
+      // BD-J, pinned menus, and short menu loops stay in interactive menu mode,
+      // while standard HDMV/DVD feature titles (>=35 min) auto-exit cleanly.
+      expect(
+        shouldAutoExitDiscMenu(
+          discMenuActive: false,
+          isBdj: true,
+          discMenuPinned: false,
+          duration: const Duration(minutes: 95),
+        ),
+        isFalse,
+      );
+      expect(
+        shouldAutoExitDiscMenu(
+          discMenuActive: false,
+          isBdj: false,
+          discMenuPinned: true,
+          duration: const Duration(minutes: 95),
+        ),
+        isFalse,
+      );
+      expect(
+        shouldAutoExitDiscMenu(
+          discMenuActive: false,
+          isBdj: false,
+          discMenuPinned: false,
+          duration: const Duration(minutes: 2),
+        ),
+        isFalse,
+      );
+      expect(
+        shouldAutoExitDiscMenu(
+          discMenuActive: false,
+          isBdj: false,
+          discMenuPinned: false,
+          duration: const Duration(minutes: 95),
+        ),
+        isTrue,
+      );
     });
   });
 
