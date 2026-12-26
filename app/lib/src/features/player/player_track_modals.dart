@@ -9,7 +9,9 @@ import '../../l10n/generated/app_localizations.dart';
 import '../../theme/theme.dart';
 import '../../widgets/fira_adaptive_sheet.dart';
 import 'player_cinema_drawers.dart';
+import 'player_dual_subtitle_helper.dart';
 import 'player_engine.dart';
+import 'player_remote_subtitle_browser.dart';
 import 'player_track_selection.dart';
 import 'subtitle_style_sheet.dart';
 import 'video_player_hud.dart';
@@ -217,6 +219,13 @@ Future<void> showPlayerSubtitleTracksModal(
   ValueChanged<SubtitleStyleConfig>? onStyleChanged,
   String? secondarySubId,
   ValueChanged<String?>? onSecondarySubChanged,
+  int secondarySubPos = DualSubtitleMpvControls.defaultSecondaryPos,
+  double secondarySubDelaySec = 0.0,
+  ValueChanged<int>? onSecondarySubPosChanged,
+  ValueChanged<double>? onSecondarySubDelayChanged,
+  bool isMedia3Active = false,
+  FiraCoreService? core,
+  VoidCallback? onBrowseRemoteSubtitles,
   VoidCallback? onOpenSubtitleStyleSheet,
   VoidCallback? onSearchOnlineSubtitles,
   VoidCallback? onAiTranslateBilingual,
@@ -230,6 +239,8 @@ Future<void> showPlayerSubtitleTracksModal(
   final totalSubsCount = selectableSubs.length + externalSubtitles.length;
   var style = subtitleStyle ?? const SubtitleStyleConfig();
   var activeSecondaryId = secondarySubId;
+  var activeSecondaryPos = secondarySubPos;
+  var activeSecondaryDelay = secondarySubDelaySec;
   return showFiraAdaptiveSheet<void>(
     context: context,
     preferSideSheetOnWide: true,
@@ -284,6 +295,27 @@ Future<void> showPlayerSubtitleTracksModal(
                         icon: const Icon(Icons.folder_open_rounded, size: 15),
                         label: Text(zh ? '加载外挂' : 'Load File'),
                       ),
+                      if (onBrowseRemoteSubtitles != null || core != null)
+                        OutlinedButton.icon(
+                          key: const Key('subtitle_remote_browse_btn'),
+                          onPressed: () async {
+                            if (onBrowseRemoteSubtitles != null) {
+                              Navigator.of(ctx).pop();
+                              onBrowseRemoteSubtitles();
+                              return;
+                            }
+                            final picked = await showPlayerRemoteSubtitleBrowser(
+                              ctx,
+                              core: core!,
+                            );
+                            if (picked != null) {
+                              onSelect(picked);
+                              if (ctx.mounted) Navigator.of(ctx).pop();
+                            }
+                          },
+                          icon: const Icon(Icons.dns_outlined, size: 15),
+                          label: Text(zh ? 'NAS 字幕' : 'Browse NAS'),
+                        ),
                       if (onSearchOnlineSubtitles != null)
                         OutlinedButton.icon(
                           key: const Key('subtitle_online_search_btn'),
@@ -437,6 +469,27 @@ Future<void> showPlayerSubtitleTracksModal(
                                 ],
                               ),
                             ),
+                            trailing: (onSecondarySubChanged != null &&
+                                    !isMedia3Active)
+                                ? TextButton(
+                                    key: Key(
+                                      'subtitle_modal_ext_2nd_${ext.title}',
+                                    ),
+                                    onPressed: () {
+                                      final isSec =
+                                          activeSecondaryId == ext.uri;
+                                      activeSecondaryId =
+                                          isSec ? null : ext.uri;
+                                      setModalState(() {});
+                                      onSecondarySubChanged(activeSecondaryId);
+                                    },
+                                    child: Text(
+                                      activeSecondaryId == ext.uri
+                                          ? (zh ? '副字幕✓' : '2nd ✓')
+                                          : (zh ? '设为副字幕' : 'Set 2nd'),
+                                    ),
+                                  )
+                                : null,
                             onTap: () {
                               onSelect(
                                 SubtitleTrack.uri(
@@ -498,7 +551,9 @@ Future<void> showPlayerSubtitleTracksModal(
                             trailing: Row(
                               mainAxisSize: MainAxisSize.min,
                               children: [
-                                if (onSecondarySubChanged != null && !isSelected)
+                                if (onSecondarySubChanged != null &&
+                                    !isSelected &&
+                                    !isMedia3Active)
                                   TextButton(
                                     onPressed: () {
                                       final isSec = activeSecondaryId == t.id;
@@ -525,6 +580,43 @@ Future<void> showPlayerSubtitleTracksModal(
                             },
                           );
                         },
+                      ),
+                    if (onSecondarySubChanged != null || isMedia3Active)
+                      Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: FiraSpacing.sm,
+                        ),
+                        child: SecondarySubtitleControlsSection(
+                          selectableTracks: selectableSubs,
+                          externalSubtitles: externalSubtitles,
+                          secondarySubId: activeSecondaryId,
+                          onSecondarySubChanged: onSecondarySubChanged == null
+                              ? null
+                              : (id) {
+                                  activeSecondaryId = id;
+                                  setModalState(() {});
+                                  onSecondarySubChanged(id);
+                                },
+                          secondarySubPos: activeSecondaryPos,
+                          secondarySubDelaySec: activeSecondaryDelay,
+                          onSecondarySubPosChanged:
+                              onSecondarySubPosChanged == null
+                                  ? null
+                                  : (pos) {
+                                      activeSecondaryPos = pos;
+                                      setModalState(() {});
+                                      onSecondarySubPosChanged(pos);
+                                    },
+                          onSecondarySubDelayChanged:
+                              onSecondarySubDelayChanged == null
+                                  ? null
+                                  : (sec) {
+                                      activeSecondaryDelay = sec;
+                                      setModalState(() {});
+                                      onSecondarySubDelayChanged(sec);
+                                    },
+                          isMedia3Active: isMedia3Active,
+                        ),
                       ),
                   ],
                 ),

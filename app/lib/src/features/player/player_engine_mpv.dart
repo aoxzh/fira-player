@@ -271,6 +271,8 @@ class MpvEngineConfigurator {
       prop('audio-codec'),
       prop('audio-params/channel-count'),
       prop('current-tracks/video/dolby-vision-profile'),
+      prop('current-tracks/video/codec-desc'),
+      prop('video-out-params/gamma'),
     ]);
 
     final voDrop = int.tryParse(values[4] ?? '') ?? 0;
@@ -280,6 +282,7 @@ class MpvEngineConfigurator {
       hwdecCurrent: values[0],
       voCurrent: values[1],
       videoCodec: values[2],
+      videoCodecDesc: values[19],
       actualFps: double.tryParse(values[3] ?? ''),
       droppedFrames: voDrop + decDrop,
       videoBitrateBps: double.tryParse(values[6] ?? ''),
@@ -292,6 +295,7 @@ class MpvEngineConfigurator {
       videoHeight: int.tryParse(values[13] ?? ''),
       videoPrimaries: values[14],
       videoGamma: values[15],
+      videoOutGamma: values[20],
       audioCodecDesc: values[16],
       audioChannels: int.tryParse(values[17] ?? ''),
       dolbyVisionProfile: int.tryParse(values[18] ?? ''),

@@ -402,6 +402,7 @@ extension _VideoPlayerNativeBackend on _VideoPlayerPageState {
           activeTrack: _activeTrack,
           videoWidth: _videoWidth,
           videoHeight: _videoHeight,
+          mediaTitle: widget.target.title,
         );
         if (badges.isNotEmpty) {
           _startupBadgesVN.value = badges;
@@ -662,6 +663,7 @@ extension _VideoPlayerNativeBackend on _VideoPlayerPageState {
     _playbackEndedVN.value = false;
     final current = ref.read(playerEngineSettingsProvider);
     final swSettings = current.copyWith(hwdecMode: FiraHwdecMode.software);
+    _hwdecWatcher.updateRequestedMode(FiraHwdecMode.software);
     _persistEngineSettings((s) => s.copyWith(hwdecMode: FiraHwdecMode.software));
     if (_isMedia3Active) {
       await _switchPlaybackKernelLive(

@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:media_kit/media_kit.dart';
 
 import '../../theme/theme.dart';
+import 'player_dv_badges.dart';
 import 'player_engine.dart';
 import 'player_platform_session.dart';
 
@@ -141,7 +142,28 @@ class VideoPlayerStatsHud extends StatelessWidget {
         videoParams!.pixelformat!,
     ];
 
+    final dvProfile = telemetry == null
+        ? null
+        : parseDolbyVisionProfileLabel(
+            dolbyVisionProfile: telemetry!.dolbyVisionProfile,
+            videoCodec: telemetry!.videoCodec ?? activeTrack.video.codec,
+            videoCodecDesc: telemetry!.videoCodecDesc,
+            videoTitle: activeTrack.video.title,
+            colorMatrix: telemetry!.colorMatrix ?? videoParams?.colormatrix,
+            videoGamma: telemetry!.videoGamma ?? videoParams?.gamma,
+          );
+    final outputPath = telemetry == null
+        ? null
+        : resolveVideoOutputPathBadge(
+            telemetry: telemetry!,
+            videoParams: videoParams ?? const VideoParams(),
+            activeTrack: activeTrack,
+            dvProfileLabel: dvProfile,
+          );
+
     final colorParts = <String>[
+      if (dvProfile != null) 'DV $dvProfile',
+      ?outputPath,
       if (videoParams?.primaries != null && videoParams!.primaries!.isNotEmpty)
         videoParams!.primaries!,
       if (videoParams?.gamma != null && videoParams!.gamma!.isNotEmpty)
@@ -267,6 +289,10 @@ class VideoPlayerStatsHud extends StatelessWidget {
                     FiraMetaTag(label: container.trim().toUpperCase()),
                   if (fileSizeBytes > 0)
                     FiraMetaTag(label: formatPlayerBytes(fileSizeBytes)),
+                  if (dvProfile != null)
+                    FiraMetaTag(label: 'DV $dvProfile'),
+                  if (outputPath != null)
+                    FiraMetaTag(label: outputPath),
                   if (afrStatus?.badgeLabel != null)
                     FiraMetaTag(label: afrStatus!.badgeLabel!),
                 ],

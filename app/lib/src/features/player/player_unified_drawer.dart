@@ -15,6 +15,7 @@ import '../../theme/theme.dart';
 import '../../widgets/fira_adaptive_sheet.dart';
 import 'anime4k_shaders.dart';
 import 'player_cinema_drawers.dart';
+import 'player_dual_subtitle_helper.dart';
 import 'player_engine.dart';
 import 'player_gesture_prefs.dart';
 import 'player_pro_controls.dart';
@@ -52,6 +53,15 @@ class PlayerUnifiedDrawer extends StatefulWidget {
     this.subtitleStyle = const SubtitleStyleConfig(),
     this.secondarySubId,
     this.onSecondarySubChanged,
+    this.secondarySubPos = DualSubtitleMpvControls.defaultSecondaryPos,
+    this.secondarySubDelaySec = 0.0,
+    this.onSecondarySubPosChanged,
+    this.onSecondarySubDelayChanged,
+    this.isMedia3Active = false,
+    this.deletableSubtitleUris = const {},
+    this.onDeleteDownloadedSubtitle,
+    this.onBrowseRemoteSubtitles,
+    this.onResetSubtitleStyle,
     this.qualityLabel,
     this.hasRouteSwitcher = false,
     this.hasChapters = false,
@@ -105,6 +115,16 @@ class PlayerUnifiedDrawer extends StatefulWidget {
   final SubtitleStyleConfig subtitleStyle;
   final String? secondarySubId;
   final ValueChanged<String?>? onSecondarySubChanged;
+  final int secondarySubPos;
+  final double secondarySubDelaySec;
+  final ValueChanged<int>? onSecondarySubPosChanged;
+  final ValueChanged<double>? onSecondarySubDelayChanged;
+  final bool isMedia3Active;
+  final Set<String> deletableSubtitleUris;
+  final Future<void> Function(FiraExternalSubtitle sub)?
+  onDeleteDownloadedSubtitle;
+  final VoidCallback? onBrowseRemoteSubtitles;
+  final VoidCallback? onResetSubtitleStyle;
   final String? qualityLabel;
   final bool hasRouteSwitcher;
   final bool hasChapters;
@@ -294,6 +314,17 @@ class _PlayerUnifiedDrawerState extends State<PlayerUnifiedDrawer> {
                     onSubtitleStyleChanged: widget.onSubtitleStyleChanged,
                     secondarySubId: widget.secondarySubId,
                     onSecondarySubChanged: widget.onSecondarySubChanged,
+                    secondarySubPos: widget.secondarySubPos,
+                    secondarySubDelaySec: widget.secondarySubDelaySec,
+                    onSecondarySubPosChanged: widget.onSecondarySubPosChanged,
+                    onSecondarySubDelayChanged:
+                        widget.onSecondarySubDelayChanged,
+                    isMedia3Active: widget.isMedia3Active,
+                    deletableSubtitleUris: widget.deletableSubtitleUris,
+                    onDeleteDownloadedSubtitle:
+                        widget.onDeleteDownloadedSubtitle,
+                    onBrowseRemoteSubtitles: widget.onBrowseRemoteSubtitles,
+                    onResetSubtitleStyle: widget.onResetSubtitleStyle,
                     onSearchOnlineSubtitles: widget.onSearchOnlineSubtitles,
                     onAiTranslateBilingual: widget.onAiTranslateBilingual,
                     onOpenSubtitleStyleSheet: widget.onOpenSubtitleStyleSheet,
@@ -390,11 +421,20 @@ Future<void> showPlayerUnifiedDrawer(
   required Tracks Function() getTracks,
   required Track Function() getActiveTrack,
   required List<FiraExternalSubtitle> externalSubtitles,
+  List<FiraExternalSubtitle> Function()? getExternalSubtitles,
   required double Function() getAudioDelaySec,
   required double Function() getSubDelaySec,
   required PlayerAudioEnhanceState Function() getAudioEnhance,
   String? Function()? getSecondarySubId,
   ValueChanged<String?>? onSecondarySubChanged,
+  int Function()? getSecondarySubPos,
+  double Function()? getSecondarySubDelaySec,
+  ValueChanged<int>? onSecondarySubPosChanged,
+  ValueChanged<double>? onSecondarySubDelayChanged,
+  bool Function()? getIsMedia3Active,
+  Set<String> Function()? getDeletableSubtitleUris,
+  Future<void> Function(FiraExternalSubtitle sub)? onDeleteDownloadedSubtitle,
+  VoidCallback? onBrowseRemoteSubtitles,
   String? qualityLabel,
   bool hasRouteSwitcher = false,
   bool hasChapters = false,
@@ -455,7 +495,8 @@ Future<void> showPlayerUnifiedDrawer(
               videoEq: getVideoEq(),
               tracks: getTracks(),
               activeTrack: getActiveTrack(),
-              externalSubtitles: externalSubtitles,
+              externalSubtitles:
+                  getExternalSubtitles?.call() ?? externalSubtitles,
               audioDelaySec: getAudioDelaySec(),
               subDelaySec: getSubDelaySec(),
               audioEnhance: getAudioEnhance(),
@@ -467,6 +508,42 @@ Future<void> showPlayerUnifiedDrawer(
                       onSecondarySubChanged(id);
                       setSheetState(() {});
                     },
+              secondarySubPos:
+                  getSecondarySubPos?.call() ??
+                  DualSubtitleMpvControls.defaultSecondaryPos,
+              secondarySubDelaySec: getSecondarySubDelaySec?.call() ?? 0.0,
+              onSecondarySubPosChanged: onSecondarySubPosChanged == null
+                  ? null
+                  : (pos) {
+                      onSecondarySubPosChanged(pos);
+                      setSheetState(() {});
+                    },
+              onSecondarySubDelayChanged: onSecondarySubDelayChanged == null
+                  ? null
+                  : (sec) {
+                      onSecondarySubDelayChanged(sec);
+                      setSheetState(() {});
+                    },
+              isMedia3Active: getIsMedia3Active?.call() ?? false,
+              deletableSubtitleUris:
+                  getDeletableSubtitleUris?.call() ?? const {},
+              onDeleteDownloadedSubtitle: onDeleteDownloadedSubtitle == null
+                  ? null
+                  : (sub) async {
+                      await onDeleteDownloadedSubtitle(sub);
+                      if (ctx.mounted) setSheetState(() {});
+                    },
+              onBrowseRemoteSubtitles: onBrowseRemoteSubtitles == null
+                  ? null
+                  : () => popAndRun(onBrowseRemoteSubtitles),
+              onResetSubtitleStyle: () {
+                const def = SubtitleStyleConfig();
+                unawaited(
+                  sheetRef.read(subtitleStyleConfigProvider.notifier).reset(),
+                );
+                unawaited(def.applyToPlayer(player));
+                setSheetState(() {});
+              },
               qualityLabel: qualityLabel,
               hasRouteSwitcher: hasRouteSwitcher,
               hasChapters: hasChapters,

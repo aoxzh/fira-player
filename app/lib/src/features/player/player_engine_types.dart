@@ -403,6 +403,7 @@ class FiraLivePlaybackTelemetry {
     this.hwdecCurrent,
     this.voCurrent,
     this.videoCodec,
+    this.videoCodecDesc,
     this.audioCodec,
     this.audioCodecDesc,
     this.audioChannels,
@@ -416,6 +417,7 @@ class FiraLivePlaybackTelemetry {
     this.colorMatrix,
     this.videoPrimaries,
     this.videoGamma,
+    this.videoOutGamma,
     this.hdrPeak,
     this.dolbyVisionProfile,
     this.playbackKernel,
@@ -425,6 +427,7 @@ class FiraLivePlaybackTelemetry {
   final String? hwdecCurrent;
   final String? voCurrent;
   final String? videoCodec;
+  final String? videoCodecDesc;
   final String? audioCodec;
   final String? audioCodecDesc;
   final int? audioChannels;
@@ -438,6 +441,7 @@ class FiraLivePlaybackTelemetry {
   final String? colorMatrix;
   final String? videoPrimaries;
   final String? videoGamma;
+  final String? videoOutGamma;
   final double? hdrPeak;
   final int? dolbyVisionProfile;
   final String? playbackKernel;

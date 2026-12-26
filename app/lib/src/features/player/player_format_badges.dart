@@ -12,7 +12,10 @@ import 'package:media_kit/media_kit.dart';
 
 import '../../l10n/generated/app_localizations.dart';
 import '../../theme/theme.dart';
+import 'player_dv_badges.dart';
 import 'player_engine.dart';
+
+export 'player_dv_badges.dart';
 
 /// Visual semantic tone for a detected cinema media format badge.
 enum FiraFormatBadgeTone {
@@ -45,25 +48,42 @@ List<FiraMediaFormatBadge> detectPlayerMediaFormatBadges({
   required Track activeTrack,
   int? videoWidth,
   int? videoHeight,
+  String? mediaTitle,
 }) {
   final badges = <FiraMediaFormatBadge>[];
   final w = videoWidth ?? telemetry.videoWidth ?? videoParams.dw ?? 0;
   final h = videoHeight ?? telemetry.videoHeight ?? videoParams.dh ?? 0;
 
-  // 1. Dynamic Range: Dolby Vision / HDR10+ / HDR10 / HLG / SDR
-  final gamma = (telemetry.videoGamma ?? '').toLowerCase();
-  final primaries = (telemetry.videoPrimaries ?? '').toLowerCase();
-  final colormatrix = (telemetry.colorMatrix ?? videoParams.colormatrix ?? '')
-      .toLowerCase();
-  final vCodec = (telemetry.videoCodec ?? activeTrack.video.codec ?? '')
+  // 1. Dynamic Range: Dolby Vision (+ explicit profile P5/P7/P8.1/P8.4/P10) /
+  //    HDR10 / HLG / SDR + explicit output path (`Native DV` / `HDR10` / `HLG` / `Tone-Mapped SDR`)
+  final gamma = (telemetry.videoGamma ?? videoParams.gamma ?? '').toLowerCase();
+  final primaries = (telemetry.videoPrimaries ?? videoParams.primaries ?? '')
       .toLowerCase();
   final peak = telemetry.hdrPeak ?? 1.0;
 
-  if (telemetry.dolbyVisionProfile != null ||
-      colormatrix.contains('dolbyvision') ||
-      vCodec.contains('dvhe') ||
-      vCodec.contains('dvh1') ||
-      vCodec.contains('dolby')) {
+  final dvProfileLabel = parseDolbyVisionProfileLabel(
+    dolbyVisionProfile: telemetry.dolbyVisionProfile,
+    videoCodec: telemetry.videoCodec ?? activeTrack.video.codec,
+    videoCodecDesc: telemetry.videoCodecDesc,
+    videoTitle: activeTrack.video.title,
+    colorMatrix: telemetry.colorMatrix ?? videoParams.colormatrix,
+    videoGamma: telemetry.videoGamma ?? videoParams.gamma,
+    mediaTitle: mediaTitle,
+  );
+  final isDv = isDolbyVisionStream(
+    telemetry: telemetry,
+    videoParams: videoParams,
+    activeTrack: activeTrack,
+    dvProfileLabel: dvProfileLabel,
+  );
+  final outputPath = resolveVideoOutputPathBadge(
+    telemetry: telemetry,
+    videoParams: videoParams,
+    activeTrack: activeTrack,
+    dvProfileLabel: dvProfileLabel,
+  );
+
+  if (isDv) {
     badges.add(
       const FiraMediaFormatBadge(
         label: 'Dolby Vision',
@@ -71,6 +91,26 @@ List<FiraMediaFormatBadge> detectPlayerMediaFormatBadges({
         icon: Icons.hd_rounded,
       ),
     );
+    if (dvProfileLabel != null) {
+      badges.add(
+        FiraMediaFormatBadge(
+          label: dvProfileLabel,
+          tone: FiraFormatBadgeTone.dolbyVision,
+        ),
+      );
+    }
+    if (outputPath != null) {
+      badges.add(
+        FiraMediaFormatBadge(
+          label: outputPath,
+          tone: outputPath == 'Native DV'
+              ? FiraFormatBadgeTone.dolbyVision
+              : (outputPath == 'Tone-Mapped SDR'
+                  ? FiraFormatBadgeTone.neutral
+                  : FiraFormatBadgeTone.hdr),
+        ),
+      );
+    }
   } else if (gamma.contains('hlg') || gamma.contains('arib-std-b67')) {
     badges.add(
       const FiraMediaFormatBadge(
@@ -78,6 +118,16 @@ List<FiraMediaFormatBadge> detectPlayerMediaFormatBadges({
         tone: FiraFormatBadgeTone.hdr,
       ),
     );
+    if (outputPath != null) {
+      badges.add(
+        FiraMediaFormatBadge(
+          label: outputPath,
+          tone: outputPath == 'Tone-Mapped SDR'
+              ? FiraFormatBadgeTone.neutral
+              : FiraFormatBadgeTone.hdr,
+        ),
+      );
+    }
   } else if (gamma.contains('pq') ||
       gamma.contains('smpte2084') ||
       (primaries.contains('bt.2020') && peak > 1.2) ||
@@ -88,6 +138,16 @@ List<FiraMediaFormatBadge> detectPlayerMediaFormatBadges({
         tone: FiraFormatBadgeTone.hdr,
       ),
     );
+    if (outputPath != null && outputPath != 'HDR10') {
+      badges.add(
+        FiraMediaFormatBadge(
+          label: outputPath,
+          tone: outputPath == 'Tone-Mapped SDR'
+              ? FiraFormatBadgeTone.neutral
+              : FiraFormatBadgeTone.hdr,
+        ),
+      );
+    }
   } else if (w > 0 && h > 0) {
     badges.add(
       const FiraMediaFormatBadge(
@@ -314,7 +374,8 @@ class PlayerLiveSpecStrip extends StatelessWidget {
         for (final fb in formatBadges) {
           if (fb.tone == FiraFormatBadgeTone.dolbyVision ||
               fb.tone == FiraFormatBadgeTone.hdr ||
-              fb.tone == FiraFormatBadgeTone.audioImmersive) {
+              fb.tone == FiraFormatBadgeTone.audioImmersive ||
+              fb.label == 'Tone-Mapped SDR') {
             if (!pills.any((p) => p.label == fb.label) &&
                 fb.label != '4K UHD') {
               pills.add(fb);

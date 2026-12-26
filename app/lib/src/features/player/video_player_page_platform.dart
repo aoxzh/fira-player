@@ -315,6 +315,7 @@ extension _VideoPlayerPlatformWiring on _VideoPlayerPageState {
   void _onEngineSettingsSyncedInPlayer() {
     if (_teardown.isDisposed || !mounted) return;
     final settings = ref.read(playerEngineSettingsProvider);
+    _hwdecWatcher.updateRequestedMode(settings.hwdecMode);
     unawaited(
       _platformSession.setBackgroundAudioEnabled(
         settings.backgroundAudioPlayback,
@@ -419,6 +420,7 @@ extension _VideoPlayerPlatformWiring on _VideoPlayerPageState {
       if (!applied || _teardown.isDisposed || !mounted) return;
       final firstTime = !_androidDv5FixApplied;
       _androidDv5FixApplied = true;
+      _hwdecWatcher.setSuppressed(true);
       unawaited(
         AppDiagnosticLog.instance.info(
           'Player',
@@ -670,6 +672,7 @@ extension _VideoPlayerPlatformWiring on _VideoPlayerPageState {
     final snapshot = await MpvEngineConfigurator.queryTelemetry(_player);
     if (_teardown.isDisposed || !mounted || _isMedia3Active) return;
     _telemetryVN.value = snapshot;
+    _handleHwdecObservation(snapshot.hwdecCurrent, videoReady: (_videoWidth ?? 0) > 0);
   }
 
   Future<void> _refreshStartupFormatBadges() async {
@@ -677,12 +680,14 @@ extension _VideoPlayerPlatformWiring on _VideoPlayerPageState {
     final snapshot = await MpvEngineConfigurator.queryTelemetry(_player);
     if (_teardown.isDisposed || !mounted || _isMedia3Active) return;
     _telemetryVN.value = snapshot;
+    _handleHwdecObservation(snapshot.hwdecCurrent, videoReady: (_videoWidth ?? 0) > 0);
     final badges = detectPlayerMediaFormatBadges(
       telemetry: snapshot,
       videoParams: _videoParams,
       activeTrack: _activeTrack,
       videoWidth: _videoWidth,
       videoHeight: _videoHeight,
+      mediaTitle: widget.target.title,
     );
     if (badges.isEmpty) return;
     _startupBadgesVN.value = badges;
@@ -790,6 +795,7 @@ extension _VideoPlayerPlatformWiring on _VideoPlayerPageState {
         _subDelaySec = delays.$2;
       });
     }
+    unawaited(_preRegisterExternalSubtitlesOnMpv());
   }
 
   void _saveTrackPreferences() {
@@ -888,6 +894,7 @@ extension _VideoPlayerPlatformWiring on _VideoPlayerPageState {
         track: track,
         subtitleStyle: style,
       );
+      unawaited(_preRegisterExternalSubtitlesOnMpv());
       if (!mounted || _teardown.isDisposed) return;
       _update(() => _activeTrack = _activeTrack.copyWith(subtitle: mountedTrack));
       _saveTrackPreferences();

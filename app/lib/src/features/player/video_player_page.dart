@@ -31,12 +31,16 @@ import 'disc_menu_interactive_layer.dart';
 import 'live_thumbnail_preview.dart';
 import 'pc_native_hdr_surface.dart';
 import 'playback_backend_resolver.dart';
+import 'player_cellular_guard.dart';
+import 'player_dual_subtitle_helper.dart';
 import 'player_engine.dart';
 import 'player_features.dart';
 import 'player_format_badges.dart';
 import 'player_gesture_prefs.dart';
+import 'player_hwdec_fallback_watcher.dart';
 import 'player_online_subtitle_sheet.dart';
 import 'player_pro_controls.dart';
+import 'player_remote_subtitle_browser.dart';
 import 'player_session_helpers.dart';
 import 'player_settings_sheet.dart';
 import 'player_subtitle_lifecycle.dart';
@@ -52,6 +56,7 @@ import 'video_player_osd.dart';
 part 'video_player_page_sheets.dart';
 part 'video_player_page_platform.dart';
 part 'video_player_page_native_backend.dart';
+part 'video_player_page_ergonomics.dart';
 
 class VideoPlayerPage extends ConsumerStatefulWidget {
   const VideoPlayerPage({
@@ -77,6 +82,7 @@ class VideoPlayerPage extends ConsumerStatefulWidget {
     this.teardownCoordinator,
     this.androidPipController,
     this.platformSessionController,
+    this.cellularGuard,
   });
 
   final FiraPlaybackTarget target;
@@ -103,6 +109,7 @@ class VideoPlayerPage extends ConsumerStatefulWidget {
   final PlayerTeardownCoordinator? teardownCoordinator;
   final AndroidPipController? androidPipController;
   final PlayerPlatformSessionController? platformSessionController;
+  final PlayerCellularGuard? cellularGuard;
 
   @override
   ConsumerState<VideoPlayerPage> createState() => _VideoPlayerPageState();
@@ -166,6 +173,12 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage> {
   bool _discMenuInteractive = false, _discMenuPinned = false, _discMenuActiveProp = true, _discFallbackAttempted = false, _startupBadgeShown = false, _androidDv5FixApplied = false;
   bool _handingOffToReplacement = false, _shortcutsDialogOpen = false;
   Future<void> Function()? _unobserveDiscMenuActive;
+  Future<void> Function()? _unobserveHwdecCurrent;
+  late final PlayerCellularGuard _cellularGuard;
+  late final HwdecFallbackWatcher _hwdecWatcher;
+  final Set<String> _registeredExternalSubKeys = <String>{};
+  int _secondarySubPos = DualSubtitleMpvControls.defaultSecondaryPos;
+  double _secondarySubDelaySec = 0.0;
   BlurayDiagnosticAlert? _lastBlurayAlert;
   String? _customShaderPath;
   DateTime _lastHoverReset = DateTime.fromMillisecondsSinceEpoch(0);
@@ -218,6 +231,7 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage> {
     _androidBrightness = AndroidScreenBrightnessController();
     _platformSession =
         widget.platformSessionController ?? PlayerPlatformSessionController();
+    _cellularGuard = widget.cellularGuard ?? PlayerCellularGuard();
     _directMediaRef = parseDirectModeItemUid(widget.target.itemUid);
     _initAndroidPip();
     _initAndroidBrightness();
@@ -239,6 +253,7 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage> {
       onRemoteSeek: (pos) { if (!_teardown.isDisposed) unawaited(_backendSeek(pos)); },
     );
     final engineSettings = ref.read(playerEngineSettingsProvider);
+    _hwdecWatcher = HwdecFallbackWatcher(requestedMode: engineSettings.hwdecMode);
     _hydrateLocalPrefsFromEngine(engineSettings);
     final lowerInitUri = widget.target.uri.toLowerCase();
     _discMenuInteractive =
@@ -435,6 +450,8 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage> {
           _core,
           loadedSettings,
         );
+    _hwdecWatcher.updateRequestedMode(engineSettings.hwdecMode);
+    if (!await _ensureCellularStreamingAllowed()) return;
     if (mounted && !_teardown.isDisposed && engineSettings != initialSettings) {
       setState(() => _hydrateLocalPrefsFromEngine(engineSettings));
     }
@@ -488,6 +505,8 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage> {
         ));
       }
       if (isOptical) unawaited(_attachDiscMenuActiveObserver());
+      unawaited(_attachHwdecCurrentObserver());
+      unawaited(_preRegisterExternalSubtitlesOnMpv());
       _startPlatformMediaSession(engineSettings);
       unawaited(_loadSeriesSkipPreferences());
       unawaited(_loadPersistedIntros());
@@ -520,54 +539,24 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage> {
     _scheduleHideOsd();
   }
 
-  void _revealLockHint() {
-    _lockHintTimer?.cancel();
-    setState(() => _showLockHint = true);
-    _lockHintTimer = Timer(FiraDurations.osdAutoHide, () {
-      if (mounted) setState(() => _showLockHint = false);
-    });
-  }
-
-  void _toggleScreenLock() {
-    final nextLocked = !_locked;
-    if (nextLocked) {
-      _osdVisibleVN.value = false;
-      _scrubPreviewPosVN.value = null;
-    } else {
-      _osdVisibleVN.value = true;
-    }
-    setState(() {
-      _locked = nextLocked;
-      if (nextLocked) {
-        _dragMode = FiraDragGestureMode.none;
-      } else {
-        _showLockHint = false;
-      }
-    });
-    if (nextLocked) { _revealLockHint(); } else { _scheduleHideOsd(); }
-  }
-
-  void _showTransient(FiraTransientFeedback feedback) {
+  void _showTransient(
+    FiraTransientFeedback feedback, {
+    Duration duration = const Duration(milliseconds: 900),
+  }) {
     _feedbackTimer?.cancel();
     _transientFeedbackVN.value = feedback;
-    _feedbackTimer = Timer(const Duration(milliseconds: 900), () {
+    _feedbackTimer = Timer(duration, () {
       if (mounted) _transientFeedbackVN.value = null;
     });
-  }
-
-  Future<void> _toggleFullscreen() async {
-    if (!_fullscreen.isSupported) { _handleDoubleTapPlayPause(); return; }
-    final next = await _fullscreen.toggleFullScreen();
-    if (!mounted) return;
-    setState(() {});
-    final zh = Localizations.localeOf(context).languageCode.startsWith('zh');
-    _showTransient(buildFullscreenFeedback(next, zh: zh));
   }
 
   void _cancelTimersAndSubs() {
     final unobserve = _unobserveDiscMenuActive;
     _unobserveDiscMenuActive = null;
     if (unobserve != null) unawaited(unobserve());
+    final unobserveHw = _unobserveHwdecCurrent;
+    _unobserveHwdecCurrent = null;
+    if (unobserveHw != null) unawaited(unobserveHw());
     for (final t in [_hideTimer, _lockHintTimer, _feedbackTimer, _connectTimer, _telemetryTimer, _autoNextTimer, _badgeHideTimer, _timeHudTimer]) {
       try { t?.cancel(); } catch (_) {}
     }
