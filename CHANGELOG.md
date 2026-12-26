@@ -2,6 +2,31 @@
 
 All notable changes to **Fira Player (焰狮影院)** are documented in this file.
 
+## [0.3.8] - 2026-12-27
+
+### Added
+- **Remote NAS `.iso` Direct Streaming (Zero Full Download)**:
+  - Implemented pure-Rust read-only **UDF 2.50+ & ISO-9660/Joliet VFS** over random-access HTTP Range / SMB / WebDAV / SFTP / OpenList / local readers, streaming Blu-ray `.iso` (`BDMV/STREAM/*.m2ts`) and DVD `.iso` (`VIDEO_TS/VTS_*.VOB`) directly via the loopback concat proxy with full seek support.
+- **Desktop Platform Parity (AFR, OS Media Controls & Aspect-Locked PiP)**:
+  - Added **Windows (`ChangeDisplaySettingsExW`)** and **macOS (`CGDisplaySetDisplayMode`)** Automatic Frame Rate (AFR) switching with safe restore on stop/exit.
+  - Added **macOS Now Playing / Remote Command Center** (`MPNowPlayingInfoCenter` / `MPRemoteCommandCenter`) and **Linux MPRIS2 D-Bus** (`org.mpris.MediaPlayer2`) system media integration.
+  - Added **aspect-ratio-locked Desktop Mini Window / Picture-in-Picture** with clean fullscreen exit coordination on macOS and Linux.
+- **Batch Full-Season Online Subtitle Download**:
+  - Added one-click **Batch Download Season Subtitles** in TV series detail pages with live per-episode progress, cancellation, and summary feedback.
+
+### Improved
+- **Windows Startup Memory & Thread Footprint Optimization**:
+  - Disabled default Windows Impeller (`flutter::ImpellerSwitch::Disabled` → Skia) to eliminate persistent GPU write-combine slab bloat; bounded `ImageCache` with lifecycle trimming, removed redundant Home/Sidebar `BackdropFilter` and `FiraEntrance` `saveLayer`s, and tuned scroll cache extents & `cacheWidth`.
+  - Deferred `BlurayRuntimeManager.bootstrapBeforeMediaKit()` and `MediaKit.ensureInitialized()` into an idempotent lazy initializer so `libmpv-2.dll` is no longer loaded before video playback.
+  - Capped desktop Tokio and `flutter_rust_bridge` worker thread pools, enabled `mimalloc` as the Windows global allocator in `fira-bridge`, trimmed SQLite connection pool/page caches (`mmap_size=0` on Windows), and lazy-loaded Kazumi/IPTV hubs on first access.
+  - **Live-measured Windows x64 startup impact** (1,667-item library, `t=10s` steady state):
+    - **Debug**: Working Set `981 MB → 586 MB` (**-40.3%**), Private `870 MB → 488 MB` (**-43.9%**), GPU Shared `485 MB → 118 MB` (**-75.7%**), Threads `117 → 67` (**-42.7%**).
+    - **Release**: **`306 MB` Working Set**, **`324 MB` Private**, **`124 MB` GPU Shared**, **`70` Threads**, with **`libmpv-2.dll` not loaded** and **zero `msedgewebview2.exe` child processes** at startup.
+- **NSFW SurfSave Sniffer UX & Memory Hygiene**:
+  - Scoped SurfSave detected video trays strictly to the **current active page** (resetting stale candidates on navigation and bounding session history).
+  - Sorted detected videos by **file size descending** and filtered out short `< 10s` ad/bumper clips automatically.
+  - Released/suspended Windows `WebView2` when leaving the SurfSave tab (with safe dispose/init locking, redirect cookie scrubbing, and cookie merging) and downscaled blurred-thumbnail textures (`cacheWidth` + lighter blur radius) for lower GPU overhead.
+
 ## [0.3.7] - 2026-12-26
 
 ### Added
