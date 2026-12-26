@@ -13,6 +13,7 @@ import '../../bridge/fira_library_bridge_ext.dart';
 import '../../l10n/generated/app_localizations.dart';
 import '../../theme/theme.dart';
 import 'plex_pin_dialog.dart';
+import 'tls_certificate_guard.dart';
 
 /// 打开媒体服务器添加/编辑对话框；保存成功返回源 ID。
 Future<int?> showServerSourceDialog(
@@ -56,6 +57,7 @@ class _ServerSourceDialogState extends ConsumerState<_ServerSourceDialog> {
   bool _credSaved = false;
   bool _needFreshLogin = false;
   bool _directMode = false;
+  bool _allowInsecureTls = false;
   bool _testing = false;
   bool _saving = false;
   bool _signingIn = false;
@@ -88,6 +90,7 @@ class _ServerSourceDialogState extends ConsumerState<_ServerSourceDialog> {
       _credRef = existing.credentialRef;
       _credSaved = existing.hasSavedCredential;
       _directMode = existing.scanMode == 'direct';
+      _allowInsecureTls = existing.allowInsecureTls;
     } else {
       _kind = 'jellyfin';
       _nameCtrl = TextEditingController();
@@ -163,6 +166,7 @@ class _ServerSourceDialogState extends ConsumerState<_ServerSourceDialog> {
             address: addr,
             username: user,
             password: pass,
+            allowInsecureTls: _allowInsecureTls,
           );
       if (!mounted) return;
       setState(() {
@@ -181,6 +185,17 @@ class _ServerSourceDialogState extends ConsumerState<_ServerSourceDialog> {
         _statusOk = false;
         _statusMessage = '$e';
       });
+      if (!_allowInsecureTls && isTlsCertificateError(e)) {
+        final confirmed = await showInsecureTlsConfirmDialog(
+          context,
+          endpointLabel: addr,
+          errorDetail: '$e',
+        );
+        if (confirmed && mounted) {
+          setState(() => _allowInsecureTls = true);
+          await _signInJellyfin(l10n);
+        }
+      }
     }
   }
 
@@ -242,6 +257,7 @@ class _ServerSourceDialogState extends ConsumerState<_ServerSourceDialog> {
             username: _username,
             password: password,
             credentialRef: credRef,
+            allowInsecureTls: _allowInsecureTls,
           );
       if (!mounted) return;
       setState(() {
@@ -256,6 +272,17 @@ class _ServerSourceDialogState extends ConsumerState<_ServerSourceDialog> {
         _statusOk = false;
         _statusMessage = '$e';
       });
+      if (!_allowInsecureTls && isTlsCertificateError(e)) {
+        final confirmed = await showInsecureTlsConfirmDialog(
+          context,
+          endpointLabel: addr,
+          errorDetail: '$e',
+        );
+        if (confirmed && mounted) {
+          setState(() => _allowInsecureTls = true);
+          await _testConnection(l10n);
+        }
+      }
     }
   }
 
@@ -295,6 +322,7 @@ class _ServerSourceDialogState extends ConsumerState<_ServerSourceDialog> {
         address: addr,
         username: user,
         password: pass,
+        allowInsecureTls: _allowInsecureTls,
       );
       if (mounted) {
         setState(() {
@@ -313,6 +341,17 @@ class _ServerSourceDialogState extends ConsumerState<_ServerSourceDialog> {
           _statusOk = false;
           _statusMessage = '$e';
         });
+        if (!_allowInsecureTls && isTlsCertificateError(e)) {
+          final confirmed = await showInsecureTlsConfirmDialog(
+            context,
+            endpointLabel: addr,
+            errorDetail: '$e',
+          );
+          if (confirmed && mounted) {
+            setState(() => _allowInsecureTls = true);
+            return _resolveCredential(l10n, core);
+          }
+        }
       }
       return null;
     }
@@ -352,6 +391,7 @@ class _ServerSourceDialogState extends ConsumerState<_ServerSourceDialog> {
           addresses: [addr, ...extras],
           username: _username,
           existingCredentialRef: credRef,
+          allowInsecureTls: _allowInsecureTls,
         );
         resultId = existing.id;
         final oldRef = existing.credentialRef;
@@ -366,6 +406,7 @@ class _ServerSourceDialogState extends ConsumerState<_ServerSourceDialog> {
           extraAddresses: extras,
           username: _username,
           credentialRef: credRef,
+          allowInsecureTls: _allowInsecureTls,
         );
       }
       if (resultId != null) {
@@ -613,6 +654,14 @@ class _ServerSourceDialogState extends ConsumerState<_ServerSourceDialog> {
                     ),
                   ),
                 ),
+              ),
+              const SizedBox(height: FiraSpacing.sm),
+              InsecureTlsToggleCard(
+                switchKey: const Key('server_allow_insecure_tls_switch'),
+                value: _allowInsecureTls,
+                enabled: !_busy,
+                endpointLabel: _normalizeAddress(),
+                onChanged: (v) => setState(() => _allowInsecureTls = v),
               ),
               if (_isJellyfin) ...[
                 const SizedBox(height: FiraSpacing.sm),

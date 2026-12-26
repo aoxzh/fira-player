@@ -492,6 +492,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Uint8List dco_decode_list_prim_u_8_strict(dynamic raw);
 
   @protected
+  List<ProfileWatchProgressDto> dco_decode_list_profile_watch_progress_dto(
+    dynamic raw,
+  );
+
+  @protected
   List<RemoteVideoEntryDto> dco_decode_list_remote_video_entry_dto(dynamic raw);
 
   @protected
@@ -507,6 +512,14 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<SourceShareDto> dco_decode_list_source_share_dto(dynamic raw);
+
+  @protected
+  List<TraktPlaybackItemDto> dco_decode_list_trakt_playback_item_dto(
+    dynamic raw,
+  );
+
+  @protected
+  List<UserProfileDto> dco_decode_list_user_profile_dto(dynamic raw);
 
   @protected
   LocalCommandDto dco_decode_local_command_dto(dynamic raw);
@@ -666,6 +679,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   PlexResourceDto dco_decode_plex_resource_dto(dynamic raw);
 
   @protected
+  ProfileWatchProgressDto dco_decode_profile_watch_progress_dto(dynamic raw);
+
+  @protected
   QueueReportDto dco_decode_queue_report_dto(dynamic raw);
 
   @protected
@@ -725,6 +741,14 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   TraktDevicePollDto dco_decode_trakt_device_poll_dto(dynamic raw);
 
   @protected
+  TraktPlaybackItemDto dco_decode_trakt_playback_item_dto(dynamic raw);
+
+  @protected
+  TraktPlaybackSyncReportDto dco_decode_trakt_playback_sync_report_dto(
+    dynamic raw,
+  );
+
+  @protected
   TraktSyncReportDto dco_decode_trakt_sync_report_dto(dynamic raw);
 
   @protected
@@ -744,6 +768,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void dco_decode_unit(dynamic raw);
+
+  @protected
+  UserProfileDto dco_decode_user_profile_dto(dynamic raw);
 
   @protected
   ViewingStatsDto dco_decode_viewing_stats_dto(dynamic raw);
@@ -1377,6 +1404,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Uint8List sse_decode_list_prim_u_8_strict(SseDeserializer deserializer);
 
   @protected
+  List<ProfileWatchProgressDto> sse_decode_list_profile_watch_progress_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   List<RemoteVideoEntryDto> sse_decode_list_remote_video_entry_dto(
     SseDeserializer deserializer,
   );
@@ -1396,6 +1428,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<SourceShareDto> sse_decode_list_source_share_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<TraktPlaybackItemDto> sse_decode_list_trakt_playback_item_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<UserProfileDto> sse_decode_list_user_profile_dto(
     SseDeserializer deserializer,
   );
 
@@ -1591,6 +1633,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   PlexResourceDto sse_decode_plex_resource_dto(SseDeserializer deserializer);
 
   @protected
+  ProfileWatchProgressDto sse_decode_profile_watch_progress_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   QueueReportDto sse_decode_queue_report_dto(SseDeserializer deserializer);
 
   @protected
@@ -1668,6 +1715,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  TraktPlaybackItemDto sse_decode_trakt_playback_item_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  TraktPlaybackSyncReportDto sse_decode_trakt_playback_sync_report_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   TraktSyncReportDto sse_decode_trakt_sync_report_dto(
     SseDeserializer deserializer,
   );
@@ -1691,6 +1748,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_decode_unit(SseDeserializer deserializer);
+
+  @protected
+  UserProfileDto sse_decode_user_profile_dto(SseDeserializer deserializer);
 
   @protected
   ViewingStatsDto sse_decode_viewing_stats_dto(SseDeserializer deserializer);
@@ -2485,6 +2545,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_profile_watch_progress_dto(
+    List<ProfileWatchProgressDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_remote_video_entry_dto(
     List<RemoteVideoEntryDto> self,
     SseSerializer serializer,
@@ -2511,6 +2577,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_list_source_share_dto(
     List<SourceShareDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_trakt_playback_item_dto(
+    List<TraktPlaybackItemDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_user_profile_dto(
+    List<UserProfileDto> self,
     SseSerializer serializer,
   );
 
@@ -2761,6 +2839,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_profile_watch_progress_dto(
+    ProfileWatchProgressDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_queue_report_dto(
     QueueReportDto self,
     SseSerializer serializer,
@@ -2863,6 +2947,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_trakt_playback_item_dto(
+    TraktPlaybackItemDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_trakt_playback_sync_report_dto(
+    TraktPlaybackSyncReportDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_trakt_sync_report_dto(
     TraktSyncReportDto self,
     SseSerializer serializer,
@@ -2888,6 +2984,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_unit(void self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_user_profile_dto(
+    UserProfileDto self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_viewing_stats_dto(

@@ -46,13 +46,32 @@ bool isWifiOnlyMeteredError(Object error) =>
 /// Quick actions surfaced via desktop right-click or mobile/TV long-press.
 enum MediaQuickAction {
   playOrResume,
+  playFromStart,
   toggleFavorite,
   toggleWatched,
   addToCollection,
   fixMatch,
   editMetadata,
   mediaInfo,
+  removeFromContinueWatching,
 }
+
+String _ctxLocaleText(
+  Locale locale, {
+  required String en,
+  required String zhHans,
+  required String zhHant,
+  required String ja,
+}) => switch (locale.languageCode.toLowerCase()) {
+  'ja' => ja,
+  'zh' =>
+    (locale.scriptCode == 'Hant' ||
+            locale.countryCode == 'TW' ||
+            locale.countryCode == 'HK')
+        ? zhHant
+        : zhHans,
+  _ => en,
+};
 
 enum _QuickActionGroup { playback, organize, metadata, destructive }
 
@@ -64,8 +83,10 @@ List<List<_QuickActionSpec>> _buildGroupedQuickActionSpecs(
   required bool showFixMatch,
   required bool showEditMetadata,
   required bool showMediaInfo,
+  bool showRemoveFromContinueWatching = false,
 }) {
   final l10n = AppLocalizations.of(context);
+  final locale = Localizations.localeOf(context);
   final canResume = item.positionMs > 0 && !item.isWatched;
 
   final playback = <_QuickActionSpec>[
@@ -76,6 +97,19 @@ List<List<_QuickActionSpec>> _buildGroupedQuickActionSpecs(
       label: canResume ? l10n.actionResume : l10n.actionPlay,
       isPrimary: true,
     ),
+    if (canResume)
+      _QuickActionSpec(
+        action: MediaQuickAction.playFromStart,
+        group: _QuickActionGroup.playback,
+        icon: Icons.replay_rounded,
+        label: _ctxLocaleText(
+          locale,
+          en: 'Play from Start',
+          zhHans: '从头播放',
+          zhHant: '從頭播放',
+          ja: '最初から再生',
+        ),
+      ),
   ];
 
   final organize = <_QuickActionSpec>[
@@ -130,6 +164,20 @@ List<List<_QuickActionSpec>> _buildGroupedQuickActionSpecs(
   ];
 
   final destructive = <_QuickActionSpec>[
+    if ((showRemoveFromContinueWatching || canResume) && item.id > 0)
+      _QuickActionSpec(
+        action: MediaQuickAction.removeFromContinueWatching,
+        group: _QuickActionGroup.destructive,
+        icon: Icons.playlist_remove_rounded,
+        label: _ctxLocaleText(
+          locale,
+          en: 'Remove from Continue Watching',
+          zhHans: '从继续观看移除',
+          zhHant: '從繼續觀看移除',
+          ja: '視聴中から削除',
+        ),
+        isDestructive: true,
+      ),
     if (item.isFavorite)
       _QuickActionSpec(
         action: MediaQuickAction.toggleFavorite,
@@ -175,6 +223,7 @@ Future<MediaQuickAction?> showMediaContextMenuAt(
   bool showFixMatch = true,
   bool showEditMetadata = true,
   bool showMediaInfo = true,
+  bool showRemoveFromContinueWatching = false,
 }) {
   final overlay = Overlay.of(context).context.findRenderObject() as RenderBox?;
   final overlaySize = overlay?.size ?? MediaQuery.sizeOf(context);
@@ -187,6 +236,7 @@ Future<MediaQuickAction?> showMediaContextMenuAt(
     showFixMatch: showFixMatch,
     showEditMetadata: showEditMetadata,
     showMediaInfo: showMediaInfo,
+    showRemoveFromContinueWatching: showRemoveFromContinueWatching,
   );
 
   final entries = <PopupMenuEntry<MediaQuickAction>>[];
@@ -251,6 +301,7 @@ Future<MediaQuickAction?> showMediaQuickActionsSheet(
   bool showFixMatch = true,
   bool showEditMetadata = true,
   bool showMediaInfo = true,
+  bool showRemoveFromContinueWatching = false,
 }) {
   final groups = _buildGroupedQuickActionSpecs(
     context,
@@ -259,6 +310,7 @@ Future<MediaQuickAction?> showMediaQuickActionsSheet(
     showFixMatch: showFixMatch,
     showEditMetadata: showEditMetadata,
     showMediaInfo: showMediaInfo,
+    showRemoveFromContinueWatching: showRemoveFromContinueWatching,
   );
   final subtitleParts = <String>[
     if (item.year != null) '${item.year}',
@@ -321,10 +373,13 @@ Future<void> executeMediaQuickAction({
   required FiraMediaItem item,
   required MediaQuickAction action,
   VoidCallback? onPlay,
+  VoidCallback? onPlayFromStart,
   Future<void> Function()? onToggleWatched,
+  Future<void> Function()? onRemoveFromContinueWatching,
   VoidCallback? onShowMediaInfo,
 }) async {
   final l10n = AppLocalizations.of(context);
+  final locale = Localizations.localeOf(context);
   final core = ref.read(firaCoreProvider);
   final messenger = ScaffoldMessenger.maybeOf(context);
 
@@ -357,6 +412,70 @@ Future<void> executeMediaQuickAction({
             builder: (_) => VideoPlayerPage(target: target),
           ),
         );
+      } catch (e) {
+        if (context.mounted) {
+          messenger?.showSnackBar(SnackBar(content: Text('$e')));
+        }
+      }
+    case MediaQuickAction.playFromStart:
+      if (onPlayFromStart != null) {
+        onPlayFromStart();
+        return;
+      }
+      try {
+        final target = await core.resolvePlayback(item.id);
+        if (!context.mounted) return;
+        if (target == null) {
+          messenger?.showSnackBar(
+            SnackBar(content: Text(l10n.mediaPlaybackUnavailable)),
+          );
+          return;
+        }
+        if (await tryOpenLocalOpticalDiscForTarget(
+          context,
+          target: target,
+          ref: ref,
+          mediaItemId: item.id,
+        )) {
+          return;
+        }
+        if (!context.mounted) return;
+        await Navigator.of(context).push(
+          FiraCinemaPageRoute<void>(
+            builder: (_) =>
+                VideoPlayerPage(target: target, startFromBeginning: true),
+          ),
+        );
+      } catch (e) {
+        if (context.mounted) {
+          messenger?.showSnackBar(SnackBar(content: Text('$e')));
+        }
+      }
+    case MediaQuickAction.removeFromContinueWatching:
+      if (onRemoveFromContinueWatching != null) {
+        await onRemoveFromContinueWatching();
+        return;
+      }
+      try {
+        await core.clearWatchProgress(item.id);
+        ref.read(libraryRefreshTickProvider.notifier).bump();
+        ref.invalidate(continueWatchingProvider);
+        ref.invalidate(mediaDetailProvider(item.id));
+        if (context.mounted) {
+          messenger?.showSnackBar(
+            SnackBar(
+              content: Text(
+                _ctxLocaleText(
+                  locale,
+                  en: 'Removed from Continue Watching',
+                  zhHans: '已从继续观看移除',
+                  zhHant: '已從繼續觀看移除',
+                  ja: '視聴中から削除しました',
+                ),
+              ),
+            ),
+          );
+        }
       } catch (e) {
         if (context.mounted) {
           messenger?.showSnackBar(SnackBar(content: Text('$e')));
@@ -478,12 +597,15 @@ Future<void> handleMediaCardSecondaryTap({
   required FiraMediaItem item,
   required Offset globalPosition,
   VoidCallback? onPlay,
+  VoidCallback? onPlayFromStart,
   Future<void> Function()? onToggleWatched,
+  Future<void> Function()? onRemoveFromContinueWatching,
   VoidCallback? onShowMediaInfo,
   bool showAddToCollection = true,
   bool showFixMatch = true,
   bool showEditMetadata = true,
   bool showMediaInfo = true,
+  bool showRemoveFromContinueWatching = false,
 }) async {
   final action = await showMediaContextMenuAt(
     context,
@@ -493,6 +615,7 @@ Future<void> handleMediaCardSecondaryTap({
     showFixMatch: showFixMatch,
     showEditMetadata: showEditMetadata,
     showMediaInfo: showMediaInfo,
+    showRemoveFromContinueWatching: showRemoveFromContinueWatching,
   );
   if (action == null || !context.mounted) return;
   await executeMediaQuickAction(
@@ -501,7 +624,9 @@ Future<void> handleMediaCardSecondaryTap({
     item: item,
     action: action,
     onPlay: onPlay,
+    onPlayFromStart: onPlayFromStart,
     onToggleWatched: onToggleWatched,
+    onRemoveFromContinueWatching: onRemoveFromContinueWatching,
     onShowMediaInfo: onShowMediaInfo,
   );
 }
@@ -512,12 +637,15 @@ Future<void> handleMediaCardLongPress({
   required WidgetRef ref,
   required FiraMediaItem item,
   VoidCallback? onPlay,
+  VoidCallback? onPlayFromStart,
   Future<void> Function()? onToggleWatched,
+  Future<void> Function()? onRemoveFromContinueWatching,
   VoidCallback? onShowMediaInfo,
   bool showAddToCollection = true,
   bool showFixMatch = true,
   bool showEditMetadata = true,
   bool showMediaInfo = true,
+  bool showRemoveFromContinueWatching = false,
 }) async {
   final action = await showMediaQuickActionsSheet(
     context,
@@ -526,6 +654,7 @@ Future<void> handleMediaCardLongPress({
     showFixMatch: showFixMatch,
     showEditMetadata: showEditMetadata,
     showMediaInfo: showMediaInfo,
+    showRemoveFromContinueWatching: showRemoveFromContinueWatching,
   );
   if (action == null || !context.mounted) return;
   await executeMediaQuickAction(
@@ -534,7 +663,9 @@ Future<void> handleMediaCardLongPress({
     item: item,
     action: action,
     onPlay: onPlay,
+    onPlayFromStart: onPlayFromStart,
     onToggleWatched: onToggleWatched,
+    onRemoveFromContinueWatching: onRemoveFromContinueWatching,
     onShowMediaInfo: onShowMediaInfo,
   );
 }

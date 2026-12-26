@@ -254,6 +254,7 @@ class FiraSource {
     this.credentialRef,
     required this.enabled,
     this.scanMode = 'all',
+    this.allowInsecureTls = false,
     this.lastScannedAt,
     this.lastScanError,
   });
@@ -269,6 +270,9 @@ class FiraSource {
 
   /// Source scan mode: `"all"` | `"selected"` | `"on_demand"`.
   final String scanMode;
+
+  /// Opt-in bypass for self-signed/untrusted HTTPS TLS certificates (default `false`).
+  final bool allowInsecureTls;
   final int? lastScannedAt;
   final String? lastScanError;
 
@@ -285,6 +289,7 @@ class FiraSource {
     credentialRef: dto.credentialRef,
     enabled: dto.enabled,
     scanMode: dto.scanMode,
+    allowInsecureTls: dto.allowInsecureTls,
     lastScannedAt: dto.lastScannedAt,
     lastScanError: dto.lastScanError,
   );
@@ -1793,6 +1798,7 @@ class FiraCoreService {
     String? username,
     String? password,
     String? credentialRef,
+    bool allowInsecureTls = false,
   }) async {
     await _requireNative();
     String? credRef = credentialRef;
@@ -1814,6 +1820,7 @@ class FiraCoreService {
         rootPath: rootPath,
         username: username,
         credentialRef: credRef,
+        allowInsecureTls: allowInsecureTls,
       );
     }
     return rust_api.addSource(
@@ -1823,6 +1830,7 @@ class FiraCoreService {
       rootPath: rootPath,
       username: username,
       credentialRef: credRef,
+      allowInsecureTls: allowInsecureTls,
     );
   }
 
@@ -1836,6 +1844,7 @@ class FiraCoreService {
     String? existingCredentialRef,
     String? newPassword,
     bool clearPassword = false,
+    bool? allowInsecureTls,
   }) async {
     await _requireNative();
     String? credRef = existingCredentialRef;
@@ -1858,6 +1867,7 @@ class FiraCoreService {
       rootPath: rootPath,
       username: username,
       credentialRef: credRef,
+      allowInsecureTls: allowInsecureTls,
     );
   }
 
@@ -1867,6 +1877,7 @@ class FiraCoreService {
     required String address,
     required String username,
     required String password,
+    bool allowInsecureTls = false,
   }) async {
     await ensureInitialized();
     if (!_nativeAvailable) {
@@ -1877,6 +1888,7 @@ class FiraCoreService {
       address: address,
       username: username,
       password: password,
+      allowInsecureTls: allowInsecureTls,
     );
   }
 
@@ -1942,6 +1954,7 @@ class FiraCoreService {
     String? username,
     String? password,
     String? credentialRef,
+    bool allowInsecureTls = false,
   }) async {
     await ensureInitialized();
     if (!_nativeAvailable) return;
@@ -1952,6 +1965,7 @@ class FiraCoreService {
       username: username,
       password: password,
       credentialRef: credentialRef,
+      allowInsecureTls: allowInsecureTls,
     );
   }
 
@@ -1981,6 +1995,7 @@ class FiraCoreService {
     String? username,
     String? password,
     String? credentialRef,
+    bool allowInsecureTls = false,
   }) async {
     await ensureInitialized();
     if (!_nativeAvailable) return const FiraSourceListing();
@@ -1991,6 +2006,7 @@ class FiraCoreService {
       username: username,
       password: password,
       credentialRef: credentialRef,
+      allowInsecureTls: allowInsecureTls,
     );
     return FiraSourceListing.fromDto(dto);
   }

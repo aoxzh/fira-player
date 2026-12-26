@@ -246,12 +246,17 @@ String _formatCopyProgress(FiraMediaItem item, Locale locale) {
   return '${posMin}m';
 }
 
-/// Adaptive sheet allowing users to pick which cross-source copy/version to resume.
+/// Adaptive sheet allowing users to pick which cross-source copy/version to resume,
+/// play from the start, or remove from Continue Watching.
 Future<void> showContinueWatchingCopiesSheet({
   required BuildContext context,
   required DeduplicatedContinueWatchingEntry entry,
   required ValueChanged<FiraMediaItem> onPlayCopy,
   required ValueChanged<FiraMediaItem> onOpenDetail,
+  ValueChanged<FiraMediaItem>? onPlayCopyFromStart,
+  Future<void> Function(FiraMediaItem copy)? onRemoveCopyFromContinueWatching,
+  Future<void> Function(DeduplicatedContinueWatchingEntry entry)?
+  onRemoveAllCopiesFromContinueWatching,
 }) {
   final locale = Localizations.localeOf(context);
   final sheetTitle = _localizedText(
@@ -274,6 +279,27 @@ Future<void> showContinueWatchingCopiesSheet({
     zhHans: '查看详情',
     zhHant: '查看詳情',
     ja: '詳細',
+  );
+  final playFromStartTooltip = _localizedText(
+    locale,
+    en: 'Play from Start',
+    zhHans: '从头播放',
+    zhHant: '從頭播放',
+    ja: '最初から再生',
+  );
+  final removeTooltip = _localizedText(
+    locale,
+    en: 'Remove from Continue Watching',
+    zhHans: '从继续观看移除',
+    zhHant: '從繼續觀看移除',
+    ja: '視聴中から削除',
+  );
+  final removeAllLabel = _localizedText(
+    locale,
+    en: 'Remove All Copies from Continue Watching',
+    zhHans: '将全部副本从继续观看移除',
+    zhHant: '將全部副本從繼續觀看移除',
+    ja: 'すべてのコピーを視聴中から削除',
   );
 
   return showFiraAdaptiveSheet<void>(
@@ -374,6 +400,34 @@ Future<void> showContinueWatchingCopiesSheet({
                             ],
                           ),
                         ),
+                        if (onPlayCopyFromStart != null)
+                          IconButton(
+                            key: Key('cw_copy_play_start_${copy.id}'),
+                            tooltip: playFromStartTooltip,
+                            onPressed: () {
+                              Navigator.of(ctx).pop();
+                              onPlayCopyFromStart(copy);
+                            },
+                            icon: Icon(
+                              Icons.replay_rounded,
+                              size: 18,
+                              color: colors.onSurfaceVariant,
+                            ),
+                          ),
+                        if (onRemoveCopyFromContinueWatching != null)
+                          IconButton(
+                            key: Key('cw_copy_remove_${copy.id}'),
+                            tooltip: removeTooltip,
+                            onPressed: () {
+                              Navigator.of(ctx).pop();
+                              onRemoveCopyFromContinueWatching(copy);
+                            },
+                            icon: Icon(
+                              Icons.playlist_remove_rounded,
+                              size: 18,
+                              color: colors.danger,
+                            ),
+                          ),
                         IconButton(
                           key: Key('cw_copy_detail_${copy.id}'),
                           tooltip: detailTooltip,
@@ -391,6 +445,24 @@ Future<void> showContinueWatchingCopiesSheet({
                     ),
                   );
                 },
+              ),
+            ],
+            if (onRemoveAllCopiesFromContinueWatching != null) ...[
+              const SizedBox(height: FiraSpacing.md),
+              OutlinedButton.icon(
+                key: const Key('cw_remove_all_copies_btn'),
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: colors.danger,
+                  side: BorderSide(
+                    color: colors.danger.withValues(alpha: 0.45),
+                  ),
+                ),
+                onPressed: () {
+                  Navigator.of(ctx).pop();
+                  onRemoveAllCopiesFromContinueWatching(entry);
+                },
+                icon: const Icon(Icons.playlist_remove_rounded, size: 18),
+                label: Text(removeAllLabel),
               ),
             ],
           ],

@@ -8,6 +8,7 @@ import '../../bridge/fira_library_bridge_ext.dart';
 import '../../l10n/generated/app_localizations.dart';
 import '../../theme/theme.dart';
 import 'remote_folder_picker.dart';
+import 'tls_certificate_guard.dart';
 
 /// 解析用户在「主机」与「共享 / 导出」输入框中的各种写法（Windows UNC `\\nas\Movies\Sub`、
 /// `nas\Movies`、粘贴的 `smb://nas/Movies/Sub`、`//nas/Movies`、NFS `nas:/volume1/video` 等），
@@ -168,6 +169,7 @@ class _NetworkSourceDialogState extends ConsumerState<_NetworkSourceDialog> {
   bool _guest = false;
   bool _replacePassword = false;
   bool _scanImmediately = true;
+  bool _allowInsecureTls = false;
   String _scanMode = 'all';
   bool _listingShares = false;
   bool _discoveringLan = false;
@@ -191,6 +193,7 @@ class _NetworkSourceDialogState extends ConsumerState<_NetworkSourceDialog> {
       _kind = existing.kind;
       _scanMode = existing.scanMode;
       _scanImmediately = existing.scanMode != 'on_demand';
+      _allowInsecureTls = existing.allowInsecureTls;
       _nameCtrl = TextEditingController(text: existing.name);
       final parsed = _parseExistingAddress(
         existing.kind,
@@ -390,6 +393,7 @@ class _NetworkSourceDialogState extends ConsumerState<_NetworkSourceDialog> {
             username: _effectiveUsername,
             password: _effectivePassword,
             credentialRef: _effectiveCredRef,
+            allowInsecureTls: _allowInsecureTls,
           ),
     );
     if (picked != null && mounted) {
@@ -421,6 +425,7 @@ class _NetworkSourceDialogState extends ConsumerState<_NetworkSourceDialog> {
             username: _effectiveUsername,
             password: _effectivePassword,
             credentialRef: _effectiveCredRef,
+            allowInsecureTls: _allowInsecureTls,
           );
       if (!mounted) return;
       setState(() {
@@ -435,6 +440,17 @@ class _NetworkSourceDialogState extends ConsumerState<_NetworkSourceDialog> {
         _statusOk = false;
         _statusMessage = '$e';
       });
+      if (!_allowInsecureTls && isTlsCertificateError(e)) {
+        final confirmed = await showInsecureTlsConfirmDialog(
+          context,
+          endpointLabel: addr,
+          errorDetail: '$e',
+        );
+        if (confirmed && mounted) {
+          setState(() => _allowInsecureTls = true);
+          await _testConnection();
+        }
+      }
     }
   }
 
@@ -483,6 +499,7 @@ class _NetworkSourceDialogState extends ConsumerState<_NetworkSourceDialog> {
           existingCredentialRef: existing.credentialRef,
           newPassword: _effectivePassword,
           clearPassword: _kind == 'smb' && _guest,
+          allowInsecureTls: _allowInsecureTls,
         );
         resultId = existing.id;
       } else {
@@ -494,6 +511,7 @@ class _NetworkSourceDialogState extends ConsumerState<_NetworkSourceDialog> {
           rootPath: rootPath,
           username: _effectiveUsername,
           password: _effectivePassword,
+          allowInsecureTls: _allowInsecureTls,
         );
       }
       if (resultId != null &&
@@ -642,6 +660,12 @@ class _NetworkSourceDialogState extends ConsumerState<_NetworkSourceDialog> {
                               _kind = v;
                               _shares = const [];
                               _statusMessage = null;
+                              if (!supportsTlsCertificateOption(
+                                v,
+                                _hostCtrl.text,
+                              )) {
+                                _allowInsecureTls = false;
+                              }
                             });
                           }
                         },
@@ -865,6 +889,17 @@ class _NetworkSourceDialogState extends ConsumerState<_NetworkSourceDialog> {
                     ? null
                     : (v) => setState(() => _scanImmediately = v ?? true),
               ),
+
+              if (supportsTlsCertificateOption(_kind, _hostCtrl.text)) ...[
+                const SizedBox(height: FiraSpacing.xs),
+                InsecureTlsToggleCard(
+                  switchKey: const Key('network_allow_insecure_tls_switch'),
+                  value: _allowInsecureTls,
+                  enabled: !busy,
+                  endpointLabel: _fullAddress(),
+                  onChanged: (v) => setState(() => _allowInsecureTls = v),
+                ),
+              ],
 
               ExpansionTile(
                 tilePadding: EdgeInsets.zero,

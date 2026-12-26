@@ -85,6 +85,7 @@ class FiraGlassSidebar extends StatelessWidget {
     required this.pluginsLabel,
     required this.sourcesLabel,
     required this.settingsLabel,
+    this.profileWidget,
   });
 
   final String appTitle;
@@ -100,6 +101,7 @@ class FiraGlassSidebar extends StatelessWidget {
   final String pluginsLabel;
   final String sourcesLabel;
   final String settingsLabel;
+  final Widget? profileWidget;
 
   @override
   Widget build(BuildContext context) {
@@ -144,6 +146,18 @@ class FiraGlassSidebar extends StatelessWidget {
                       expandTooltip: l10n.navExpandRail,
                       onToggleCompact: onToggleCompact,
                     ),
+                    if (profileWidget != null)
+                      Padding(
+                        padding: EdgeInsets.fromLTRB(
+                          showCompact ? FiraSpacing.xs : FiraSpacing.sm + 2,
+                          0,
+                          showCompact ? FiraSpacing.xs : FiraSpacing.sm + 2,
+                          FiraSpacing.sm,
+                        ),
+                        child: showCompact
+                            ? Center(child: profileWidget!)
+                            : profileWidget!,
+                      ),
 
                     // Scrollable dual-group body: anchors Group 2 to bottom on tall
                     // windows and scrolls seamlessly on short (600px) windows with zero overflow.
@@ -385,6 +399,7 @@ class FiraMediumGlassRail extends StatelessWidget {
     required this.pluginsLabel,
     required this.sourcesLabel,
     required this.settingsLabel,
+    this.profileWidget,
   });
 
   final List<FiraNavDestination> primaryDestinations;
@@ -397,6 +412,7 @@ class FiraMediumGlassRail extends StatelessWidget {
   final String pluginsLabel;
   final String sourcesLabel;
   final String settingsLabel;
+  final Widget? profileWidget;
 
   @override
   Widget build(BuildContext context) {
@@ -432,6 +448,11 @@ class FiraMediumGlassRail extends StatelessWidget {
                   padding: EdgeInsets.only(bottom: FiraSpacing.sm),
                   child: FiraBrandMark(size: 28),
                 ),
+                if (profileWidget != null)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: FiraSpacing.sm),
+                    child: profileWidget!,
+                  ),
                 // Scrollable body anchoring utility buttons cleanly to bottom while
                 // remaining 100% overflow-proof on short square foldables.
                 Expanded(

@@ -245,6 +245,7 @@ class _DirectModeFakeCore extends FiraCoreService with FiraLibraryBridgeHooks {
     required String address,
     required String username,
     required String password,
+    bool allowInsecureTls = false,
   }) async {
     calls.add('loginServer:$kind:$address');
     return 'cred_ref_direct';
@@ -260,6 +261,7 @@ class _DirectModeFakeCore extends FiraCoreService with FiraLibraryBridgeHooks {
     String? username,
     String? password,
     String? credentialRef,
+    bool allowInsecureTls = false,
   }) async {
     final id = nextSourceId++;
     calls.add('addSource:$id:$kind:$name');
@@ -291,6 +293,7 @@ class _DirectModeFakeCore extends FiraCoreService with FiraLibraryBridgeHooks {
     String? existingCredentialRef,
     bool clearPassword = false,
     bool enabled = true,
+    bool? allowInsecureTls,
   }) async {
     calls.add('updateSource:$sourceId:$name');
   }

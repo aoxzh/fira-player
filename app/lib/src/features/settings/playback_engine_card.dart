@@ -1,15 +1,68 @@
 // 设置页：4K HDR / 硬件解码 / libmpv 渲染与缓存引擎调优卡片。
 
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../bridge/fira_core_service.dart';
 import '../../l10n/generated/app_localizations.dart';
 import '../../theme/theme.dart';
 import '../player/player_engine.dart';
 import 'settings_card_primitives.dart';
+
+/// Shared setting key for mobile cellular (non-Wi-Fi) streaming data warning
+/// (default `true`; read/updated by both Settings and `VideoPlayerPage`).
+const String kCellularWarnEnabledSettingKey = 'playback.cellular_warn_enabled';
+
+/// Parses persisted `playback.cellular_warn_enabled` value (defaults to `true`).
+bool parseCellularWarnEnabled(String? raw) {
+  final normalized = raw?.trim().toLowerCase();
+  if (normalized == 'false' || normalized == '0') return false;
+  return true;
+}
+
+final cellularWarnEnabledProvider =
+    NotifierProvider<CellularWarnEnabledNotifier, bool>(
+      CellularWarnEnabledNotifier.new,
+    );
+
+class CellularWarnEnabledNotifier extends Notifier<bool> {
+  bool _hydrated = false;
+
+  @override
+  bool build() {
+    if (!_hydrated) {
+      _hydrated = true;
+      unawaited(reload());
+    }
+    return true;
+  }
+
+  Future<void> reload() async {
+    try {
+      final raw = await ref
+          .read(firaCoreProvider)
+          .getSetting(kCellularWarnEnabledSettingKey);
+      if (!ref.mounted) return;
+      state = parseCellularWarnEnabled(raw);
+    } catch (_) {}
+  }
+
+  Future<void> setEnabled(bool enabled) async {
+    state = enabled;
+    try {
+      await ref
+          .read(firaCoreProvider)
+          .setSetting(
+            kCellularWarnEnabledSettingKey,
+            enabled ? 'true' : 'false',
+          );
+    } catch (_) {}
+  }
+}
 
 /// 判断当前播放引擎是否处于“最高硬件画质”默认基准配置。
 bool isAtMaxHardwareQuality(PlayerEngineSettings s) =>
@@ -524,6 +577,32 @@ class _PlaybackEngineSettingsCardState
               onChanged: (v) => notifier.update(
                 settings.copyWith(backgroundAudioPlayback: v),
               ),
+            ),
+            SwitchListTile(
+              key: const Key('settings_cellular_warn_switch'),
+              contentPadding: EdgeInsets.zero,
+              title: Text(
+                _pickQualityLocale(
+                  locale,
+                  en: 'Warn Before Streaming on Cellular Data',
+                  zhHans: '移动蜂窝网络播放提醒',
+                  zhHant: '行動網路播放提醒',
+                  ja: 'モバイルデータ通信での再生前に確認',
+                ),
+              ),
+              subtitle: Text(
+                _pickQualityLocale(
+                  locale,
+                  en: 'Pause and confirm once per session before streaming remote media over mobile data.',
+                  zhHans: '在移动数据网络下播放远端/NAS 视频前弹窗确认（每次会话仅提醒一次）。',
+                  zhHant: '在行動數據網路下播放遠端/NAS 影片前彈窗確認（每次工作階段僅提醒一次）。',
+                  ja: 'モバイル回線でリモート/NAS動画を再生する前に確認ダイアログを表示します。',
+                ),
+              ),
+              value: ref.watch(cellularWarnEnabledProvider),
+              onChanged: (v) => ref
+                  .read(cellularWarnEnabledProvider.notifier)
+                  .setEnabled(v),
             ),
             if (isAndroid) ...[
               SwitchListTile(

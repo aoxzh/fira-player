@@ -44,17 +44,20 @@ pub use fira_enrich::{
     WatchedHistoryEntry,
 };
 pub use fira_library::{
-    pick_best_version_for_network, CachedSubtitleTranslation, CollectionSummary, CreditInput,
-    CreditRole, DeletedSourceReport, DuplicateVideoEntry, DuplicateVideoGroup, EnrichApplyPayload,
-    EnrichCandidateInput, EnrichCandidateRecord, GenreCount, HealthIssueItem, HealthIssueKind,
-    HealthSummary, IngestStats, IntroSegmentInput, IntroSegmentKind, IntroSegmentRecord,
-    ItemCredit, Library, LibraryFilter, LibraryHealthReport, LibraryKindFilter, LibrarySortBy,
-    ManualMetadataOverride, MediaItemDetail, MediaVersionEntry, NsfwFacetCount, NsfwFacets,
-    NsfwItemMetadata, NsfwLibraryFilter, NsfwMediaItem, NsfwMetadataUpdate, NsfwSortBy,
+    pick_best_version_for_network, CachedSubtitleTranslation, CollectionSummary, CreateProfileInput,
+    CreditInput, CreditRole, DeletedSourceReport, DuplicateVideoEntry, DuplicateVideoGroup,
+    EnrichApplyPayload, EnrichCandidateInput, EnrichCandidateRecord, GenreCount, HealthIssueItem,
+    HealthIssueKind, HealthSummary, IngestStats, IntroSegmentInput, IntroSegmentKind,
+    IntroSegmentRecord, ItemCredit, Library, LibraryFilter, LibraryHealthReport, LibraryKindFilter,
+    LibrarySortBy, ManualMetadataOverride, MediaItemDetail, MediaVersionEntry, NsfwFacetCount,
+    NsfwFacets, NsfwItemMetadata, NsfwLibraryFilter, NsfwMediaItem, NsfwMetadataUpdate, NsfwSortBy,
     OfflineDownloadRecord, OfflineStatus, OrphanPurgeReport, PersonCreditItem, PersonDetail,
     ProfileWatchProgress, SaveProfileProgressInput, SmartCollectionRules, SourceRecord,
-    UpdateProfileInput, UserProfile, ViewingStats, WatchedStateFilter,
+    UpdateProfileInput, UserProfile, ViewingStats, WatchedStateFilter, DEFAULT_OWNER_PROFILE_UID,
 };
+
+/// 设置键：当前激活的家庭档案 ID（默认指向 `"owner"` 主档案）。
+pub const SETTING_ACTIVE_PROFILE_ID: &str = "profile.active_id";
 pub use fira_media_probe::trickplay::{
     encode_bif, encode_bif_from_frames, BifFrameEntry, BifHeader, BifIndex, TrickplaySheet,
     TrickplaySpriteCue,
@@ -1195,7 +1198,27 @@ impl FiraCore {
         username: &str,
         password: &str,
     ) -> Result<String> {
-        let token = media_server::jellyfin_login(kind, address, username, password).await?;
+        self.server_login_with_tls(kind, address, username, password, false)
+            .await
+    }
+
+    /// 登录 Jellyfin / Emby（支持显式 opt-in 自签名/无效 TLS 证书），并将 AccessToken 存入系统钥匙串。
+    pub async fn server_login_with_tls(
+        &self,
+        kind: SourceKind,
+        address: &str,
+        username: &str,
+        password: &str,
+        allow_insecure_tls: bool,
+    ) -> Result<String> {
+        let token = media_server::jellyfin_login_with_tls(
+            kind,
+            address,
+            username,
+            password,
+            allow_insecure_tls,
+        )
+        .await?;
         let store = self
             .credentials
             .as_ref()
@@ -1203,6 +1226,155 @@ impl FiraCore {
         let cred_ref = format!("fira_server_{}", uuid::Uuid::new_v4().simple());
         store.set(&cred_ref, &token)?;
         Ok(cred_ref)
+    }
+
+    // ------------------------------------------------------------------------
+    // 家庭用户档案与家长控制（NOD-05）
+    // ------------------------------------------------------------------------
+
+    /// 列出全部家庭用户档案（默认 `"owner"` 主档案排在最前）。
+    pub async fn list_profiles(&self) -> Result<Vec<UserProfile>> {
+        self.library.list_profiles().await
+    }
+
+    /// 按主键 ID 读取单个家庭用户档案。
+    pub async fn get_profile(&self, id: i64) -> Result<UserProfile> {
+        self.library.get_profile(id).await
+    }
+
+    /// 获取当前激活的家庭用户档案（若未配置或目标已被删除，自动回退到 `"owner"` 主档案）。
+    pub async fn get_active_profile(&self) -> Result<UserProfile> {
+        if let Some(raw) = self
+            .library
+            .get_setting(SETTING_ACTIVE_PROFILE_ID.to_string())
+            .await?
+            .filter(|s| !s.trim().is_empty())
+        {
+            if let Ok(profile) = self.library.resolve_profile(&raw).await {
+                return Ok(profile);
+            }
+        }
+        self.library
+            .resolve_profile(DEFAULT_OWNER_PROFILE_UID)
+            .await
+    }
+
+    /// 切换当前激活的家庭用户档案并持久化到 SQLite `setting`。
+    pub async fn set_active_profile(&self, id: i64) -> Result<UserProfile> {
+        let profile = self.library.get_profile(id).await?;
+        self.library
+            .set_setting(SETTING_ACTIVE_PROFILE_ID.to_string(), profile.id.to_string())
+            .await?;
+        let _ = self.events.send(CoreEvent::LibraryChanged {
+            scope: LibraryScope::Catalog,
+        });
+        Ok(profile)
+    }
+
+    /// 新建家庭用户档案。
+    pub async fn create_profile(&self, input: CreateProfileInput) -> Result<UserProfile> {
+        let profile = self.library.create_profile(input).await?;
+        let _ = self.events.send(CoreEvent::LibraryChanged {
+            scope: LibraryScope::Catalog,
+        });
+        Ok(profile)
+    }
+
+    /// 更新家庭用户档案属性（名称、头像色、儿童模式、分级上限与 PIN）。
+    pub async fn update_profile(
+        &self,
+        id: i64,
+        input: UpdateProfileInput,
+    ) -> Result<UserProfile> {
+        let profile = self.library.update_profile(id, input).await?;
+        let _ = self.events.send(CoreEvent::LibraryChanged {
+            scope: LibraryScope::Catalog,
+        });
+        Ok(profile)
+    }
+
+    /// 删除家庭用户档案（不可删除 `"owner"`；若删除的是当前激活档案，则自动回退到 `"owner"`）。
+    pub async fn delete_profile(&self, id: i64) -> Result<bool> {
+        let was_active = self
+            .library
+            .get_setting(SETTING_ACTIVE_PROFILE_ID.to_string())
+            .await?
+            .and_then(|s| s.trim().parse::<i64>().ok())
+            == Some(id);
+        let deleted = self.library.delete_profile(id).await?;
+        if deleted && was_active {
+            if let Ok(owner) = self
+                .library
+                .resolve_profile(DEFAULT_OWNER_PROFILE_UID)
+                .await
+            {
+                let _ = self
+                    .library
+                    .set_setting(SETTING_ACTIVE_PROFILE_ID.to_string(), owner.id.to_string())
+                    .await;
+            }
+        }
+        if deleted {
+            let _ = self.events.send(CoreEvent::LibraryChanged {
+                scope: LibraryScope::Catalog,
+            });
+        }
+        Ok(deleted)
+    }
+
+    /// 校验指定家庭档案的访问 PIN（未设 PIN 时返回 `Ok(true)`）。
+    pub async fn verify_profile_pin(&self, id: i64, pin: String) -> Result<bool> {
+        self.library.verify_profile_pin(id, pin).await
+    }
+
+    /// 按指定档案列出影视条目（带分档案进度与儿童/分级过滤）。
+    pub async fn list_media_for_profile(
+        &self,
+        profile_id: i64,
+        kind: Option<MediaKind>,
+        query: Option<String>,
+        limit: u32,
+        offset: u32,
+    ) -> Result<Vec<MediaItemSummary>> {
+        self.library
+            .list_media_for_profile(profile_id, kind, query, limit, offset)
+            .await
+    }
+
+    /// 按指定档案获取「继续观看」列表（严格隔离进度并执行儿童/分级过滤）。
+    pub async fn list_continue_watching_for_profile(
+        &self,
+        profile_id: i64,
+        limit: u32,
+    ) -> Result<Vec<MediaItemSummary>> {
+        self.library
+            .list_continue_watching_for_profile(profile_id, limit)
+            .await
+    }
+
+    /// 列出指定档案的全部观影进度记录。
+    pub async fn list_profile_progress(
+        &self,
+        profile_id: i64,
+        limit: u32,
+    ) -> Result<Vec<ProfileWatchProgress>> {
+        self.library.list_profile_progress(profile_id, limit).await
+    }
+
+    /// 保存指定档案的观影进度记录。
+    pub async fn save_profile_progress(
+        &self,
+        profile_id: i64,
+        input: SaveProfileProgressInput,
+    ) -> Result<ProfileWatchProgress> {
+        let saved = self
+            .library
+            .save_profile_progress(profile_id, input)
+            .await?;
+        let _ = self.events.send(CoreEvent::LibraryChanged {
+            scope: LibraryScope::Catalog,
+        });
+        Ok(saved)
     }
 
     async fn test_media_server(

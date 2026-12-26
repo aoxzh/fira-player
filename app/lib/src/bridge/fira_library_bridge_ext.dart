@@ -379,6 +379,167 @@ class FiraManualMetadataOverride {
       );
 }
 
+/// Single paused playback progress item returned by Trakt `/sync/playback`.
+@immutable
+class FiraTraktPlaybackItem {
+  const FiraTraktPlaybackItem({
+    required this.id,
+    required this.progress,
+    required this.pausedAt,
+    required this.title,
+    this.year,
+    this.tmdbId,
+    this.imdbId,
+    this.season,
+    this.episode,
+  });
+
+  final int id;
+  final double progress;
+  final String pausedAt;
+  final String title;
+  final int? year;
+  final int? tmdbId;
+  final String? imdbId;
+  final int? season;
+  final int? episode;
+
+  factory FiraTraktPlaybackItem.fromDto(rust_api.TraktPlaybackItemDto dto) =>
+      FiraTraktPlaybackItem(
+        id: dto.id.toInt(),
+        progress: dto.progress,
+        pausedAt: dto.pausedAt,
+        title: dto.title,
+        year: dto.year,
+        tmdbId: dto.tmdbId?.toInt(),
+        imdbId: dto.imdbId,
+        season: dto.season,
+        episode: dto.episode,
+      );
+}
+
+/// Summary report returned by `traktSyncPlaybackProgress`.
+@immutable
+class FiraTraktPlaybackSyncReport {
+  const FiraTraktPlaybackSyncReport({
+    required this.pulled,
+    required this.matched,
+    required this.updated,
+    required this.skipped,
+  });
+
+  final int pulled;
+  final int matched;
+  final int updated;
+  final int skipped;
+
+  factory FiraTraktPlaybackSyncReport.fromDto(
+    rust_api.TraktPlaybackSyncReportDto dto,
+  ) => FiraTraktPlaybackSyncReport(
+    pulled: dto.pulled,
+    matched: dto.matched,
+    updated: dto.updated,
+    skipped: dto.skipped,
+  );
+}
+
+/// Family user profile model (never exposes `pin_hash`).
+@immutable
+class FiraUserProfile {
+  const FiraUserProfile({
+    required this.id,
+    required this.uid,
+    required this.name,
+    required this.avatarColor,
+    required this.isKids,
+    this.maxRating,
+    required this.hasPin,
+    this.createdAt = 0,
+    this.updatedAt = 0,
+  });
+
+  static const FiraUserProfile defaultOwner = FiraUserProfile(
+    id: 1,
+    uid: 'owner',
+    name: 'Owner',
+    avatarColor: '#FF6B1A',
+    isKids: false,
+    maxRating: null,
+    hasPin: false,
+  );
+
+  final int id;
+  final String uid;
+  final String name;
+  final String avatarColor;
+  final bool isKids;
+  final String? maxRating;
+  final bool hasPin;
+  final int createdAt;
+  final int updatedAt;
+
+  bool get isOwner => uid == 'owner';
+
+  /// Returns the 1-2 character avatar monogram derived from [name].
+  String get initials {
+    final trimmed = name.trim();
+    if (trimmed.isEmpty) return '?';
+    final parts = trimmed.split(RegExp(r'\s+'));
+    if (parts.length >= 2 && parts[0].isNotEmpty && parts[1].isNotEmpty) {
+      return '${parts[0].substring(0, 1)}${parts[1].substring(0, 1)}'
+          .toUpperCase();
+    }
+    return trimmed.substring(0, 1).toUpperCase();
+  }
+
+  factory FiraUserProfile.fromDto(rust_api.UserProfileDto dto) =>
+      FiraUserProfile(
+        id: dto.id,
+        uid: dto.uid,
+        name: dto.name,
+        avatarColor: dto.avatarColor,
+        isKids: dto.isKids,
+        maxRating: dto.maxRating,
+        hasPin: dto.hasPin,
+        createdAt: dto.createdAt,
+        updatedAt: dto.updatedAt,
+      );
+}
+
+/// Isolated watch progress record scoped to a single [FiraUserProfile].
+@immutable
+class FiraProfileWatchProgress {
+  const FiraProfileWatchProgress({
+    required this.profileId,
+    required this.mediaUid,
+    required this.positionMs,
+    required this.durationMs,
+    required this.isWatched,
+    required this.playCount,
+    required this.lastPlayedAt,
+  });
+
+  final int profileId;
+  final String mediaUid;
+  final int positionMs;
+  final int durationMs;
+  final bool isWatched;
+  final int playCount;
+  final int lastPlayedAt;
+
+  factory FiraProfileWatchProgress.fromDto(
+    rust_api.ProfileWatchProgressDto dto,
+  ) => FiraProfileWatchProgress(
+    profileId: dto.profileId,
+    mediaUid: dto.mediaUid,
+    positionMs: dto.positionMs.toInt(),
+    durationMs: dto.durationMs.toInt(),
+    isWatched: dto.isWatched,
+    playCount: dto.playCount,
+    lastPlayedAt: dto.lastPlayedAt,
+  );
+}
+
 /// Optional hooks that pure-Dart test fakes extending `FiraCoreService` can mix
 /// in to intercept statically-dispatched [FiraLibraryBridgeExt] calls.
 mixin FiraLibraryBridgeHooks {
@@ -431,6 +592,58 @@ mixin FiraLibraryBridgeHooks {
     int? sampleBytes,
   }) => null;
   Future<FiraTraktSyncReport>? onTraktSyncWatchedHistory({int? limit}) => null;
+  Future<void>? onClearWatchProgress(int itemId) => null;
+  Future<List<FiraTraktPlaybackItem>>? onTraktPullPlaybackProgress({
+    int? limit,
+  }) => null;
+  Future<void>? onTraktDeletePlaybackProgress(int playbackId) => null;
+  Future<FiraTraktPlaybackSyncReport>? onTraktSyncPlaybackProgress({
+    int? limit,
+  }) => null;
+  Future<List<FiraUserProfile>>? onListProfiles() => null;
+  Future<FiraUserProfile>? onGetActiveProfile() => null;
+  Future<FiraUserProfile>? onSetActiveProfile(int profileId) => null;
+  Future<FiraUserProfile>? onCreateProfile({
+    required String name,
+    String? avatarColor,
+    required bool isKids,
+    String? maxRating,
+    String? pin,
+  }) => null;
+  Future<FiraUserProfile>? onUpdateProfile({
+    required int profileId,
+    String? name,
+    String? avatarColor,
+    bool? isKids,
+    String? maxRating,
+    bool clearMaxRating = false,
+    String? pin,
+    bool clearPin = false,
+  }) => null;
+  Future<bool>? onDeleteProfile(int profileId) => null;
+  Future<bool>? onVerifyProfilePin(int profileId, String pin) => null;
+  Future<List<FiraMediaItem>>? onListMediaForProfile({
+    required int profileId,
+    String? kind,
+    String? query,
+    int limit = 200,
+    int offset = 0,
+  }) => null;
+  Future<List<FiraMediaItem>>? onListContinueWatchingForProfile({
+    required int profileId,
+    int limit = 30,
+  }) => null;
+  Future<List<FiraProfileWatchProgress>>? onListProfileProgress({
+    required int profileId,
+    int limit = 100,
+  }) => null;
+  Future<FiraProfileWatchProgress>? onSaveProfileProgress({
+    required int profileId,
+    required String mediaUid,
+    required int positionMs,
+    required int durationMs,
+    bool? isWatched,
+  }) => null;
   Future<void>? onApplyManualMetadataOverride(
     int itemId,
     FiraManualMetadataOverride overrideData,
@@ -1653,6 +1866,252 @@ extension FiraLibraryBridgeExt on FiraCoreService {
     return FiraTraktSyncReport.fromDto(dto);
   }
 
+  /// Clears a single item's Continue Watching resume point without marking it watched.
+  Future<void> clearWatchProgress(int itemId) async {
+    final hooked = _hooks?.onClearWatchProgress(itemId);
+    if (hooked != null) return hooked;
+    await _ensureRustBridge();
+    await rust_api.clearWatchProgress(itemId: itemId);
+  }
+
+  /// Pulls paused playback progress items from Trakt `/sync/playback`.
+  Future<List<FiraTraktPlaybackItem>> traktPullPlaybackProgress({
+    int? limit,
+  }) async {
+    final hooked = _hooks?.onTraktPullPlaybackProgress(limit: limit);
+    if (hooked != null) return hooked;
+    await _ensureRustBridge();
+    final dtos = await rust_api.traktPullPlaybackProgress(limit: limit);
+    return dtos.map(FiraTraktPlaybackItem.fromDto).toList(growable: false);
+  }
+
+  /// Deletes a paused playback record on Trakt (`DELETE /sync/playback/{id}`).
+  Future<void> traktDeletePlaybackProgress(int playbackId) async {
+    final hooked = _hooks?.onTraktDeletePlaybackProgress(playbackId);
+    if (hooked != null) return hooked;
+    await _ensureRustBridge();
+    await rust_api.traktDeletePlaybackProgress(
+      playbackId: BigInt.from(playbackId),
+    );
+  }
+
+  /// Pulls Trakt `/sync/playback` and reconciles resume timestamps into SQLite (LWW).
+  Future<FiraTraktPlaybackSyncReport> traktSyncPlaybackProgress({
+    int? limit,
+  }) async {
+    final hooked = _hooks?.onTraktSyncPlaybackProgress(limit: limit);
+    if (hooked != null) return hooked;
+    await _ensureRustBridge();
+    final dto = await rust_api.traktSyncPlaybackProgress(limit: limit);
+    return FiraTraktPlaybackSyncReport.fromDto(dto);
+  }
+
+  // ---------------------------------------------------------------------------
+  // Family Profiles & Parental Controls (NOD-05)
+  // ---------------------------------------------------------------------------
+
+  /// Lists all family profiles (default `"owner"` profile first).
+  Future<List<FiraUserProfile>> listProfiles() async {
+    final hooked = _hooks?.onListProfiles();
+    if (hooked != null) return hooked;
+    await ensureInitialized();
+    if (!nativeAvailable || !RustLib.instance.initialized) {
+      return const [FiraUserProfile.defaultOwner];
+    }
+    final dtos = await rust_api.listProfiles();
+    return dtos.map(FiraUserProfile.fromDto).toList(growable: false);
+  }
+
+  /// Gets the currently active family profile (defaults to `"owner"`).
+  Future<FiraUserProfile> getActiveProfile() async {
+    final hooked = _hooks?.onGetActiveProfile();
+    if (hooked != null) return hooked;
+    await ensureInitialized();
+    if (!nativeAvailable || !RustLib.instance.initialized) {
+      return FiraUserProfile.defaultOwner;
+    }
+    final dto = await rust_api.getActiveProfile();
+    return FiraUserProfile.fromDto(dto);
+  }
+
+  /// Switches the active family profile and persists the selection.
+  Future<FiraUserProfile> setActiveProfile(int profileId) async {
+    final hooked = _hooks?.onSetActiveProfile(profileId);
+    if (hooked != null) return hooked;
+    await _ensureRustBridge();
+    final dto = await rust_api.setActiveProfile(profileId: profileId);
+    return FiraUserProfile.fromDto(dto);
+  }
+
+  /// Creates a new family profile with optional Kids Mode, max rating, and PIN.
+  Future<FiraUserProfile> createProfile({
+    required String name,
+    String? avatarColor,
+    bool isKids = false,
+    String? maxRating,
+    String? pin,
+  }) async {
+    final hooked = _hooks?.onCreateProfile(
+      name: name,
+      avatarColor: avatarColor,
+      isKids: isKids,
+      maxRating: maxRating,
+      pin: pin,
+    );
+    if (hooked != null) return hooked;
+    await _ensureRustBridge();
+    final dto = await rust_api.createProfile(
+      name: name,
+      avatarColor: avatarColor,
+      isKids: isKids,
+      maxRating: maxRating,
+      pin: pin,
+    );
+    return FiraUserProfile.fromDto(dto);
+  }
+
+  /// Updates an existing family profile's properties or PIN.
+  Future<FiraUserProfile> updateProfile({
+    required int profileId,
+    String? name,
+    String? avatarColor,
+    bool? isKids,
+    String? maxRating,
+    bool clearMaxRating = false,
+    String? pin,
+    bool clearPin = false,
+  }) async {
+    final hooked = _hooks?.onUpdateProfile(
+      profileId: profileId,
+      name: name,
+      avatarColor: avatarColor,
+      isKids: isKids,
+      maxRating: maxRating,
+      clearMaxRating: clearMaxRating,
+      pin: pin,
+      clearPin: clearPin,
+    );
+    if (hooked != null) return hooked;
+    await _ensureRustBridge();
+    final dto = await rust_api.updateProfile(
+      profileId: profileId,
+      name: name,
+      avatarColor: avatarColor,
+      isKids: isKids,
+      maxRating: maxRating,
+      clearMaxRating: clearMaxRating,
+      pin: pin,
+      clearPin: clearPin,
+    );
+    return FiraUserProfile.fromDto(dto);
+  }
+
+  /// Deletes a family profile (default `"owner"` profile cannot be deleted).
+  Future<bool> deleteProfile(int profileId) async {
+    final hooked = _hooks?.onDeleteProfile(profileId);
+    if (hooked != null) return hooked;
+    await _ensureRustBridge();
+    return rust_api.deleteProfile(profileId: profileId);
+  }
+
+  /// Verifies a profile's PIN (returns `true` if no PIN is configured).
+  Future<bool> verifyProfilePin(int profileId, String pin) async {
+    final hooked = _hooks?.onVerifyProfilePin(profileId, pin);
+    if (hooked != null) return hooked;
+    await _ensureRustBridge();
+    return rust_api.verifyProfilePin(profileId: profileId, pin: pin);
+  }
+
+  /// Lists library items scoped to [profileId] with parental/Kids filtering.
+  Future<List<FiraMediaItem>> listMediaForProfile({
+    required int profileId,
+    String? kind,
+    String? query,
+    int limit = 200,
+    int offset = 0,
+  }) async {
+    final hooked = _hooks?.onListMediaForProfile(
+      profileId: profileId,
+      kind: kind,
+      query: query,
+      limit: limit,
+      offset: offset,
+    );
+    if (hooked != null) return hooked;
+    await _ensureRustBridge();
+    final dtos = await rust_api.listMediaForProfile(
+      profileId: profileId,
+      kind: kind,
+      query: query,
+      limit: limit,
+      offset: offset,
+    );
+    return dtos.map(FiraMediaItem.fromDto).toList(growable: false);
+  }
+
+  /// Lists Continue Watching items scoped to [profileId] with parental/Kids filtering.
+  Future<List<FiraMediaItem>> listContinueWatchingForProfile({
+    required int profileId,
+    int limit = 30,
+  }) async {
+    final hooked = _hooks?.onListContinueWatchingForProfile(
+      profileId: profileId,
+      limit: limit,
+    );
+    if (hooked != null) return hooked;
+    await _ensureRustBridge();
+    final dtos = await rust_api.listContinueWatchingForProfile(
+      profileId: profileId,
+      limit: limit,
+    );
+    return dtos.map(FiraMediaItem.fromDto).toList(growable: false);
+  }
+
+  /// Lists isolated watch progress records for [profileId].
+  Future<List<FiraProfileWatchProgress>> listProfileProgress({
+    required int profileId,
+    int limit = 100,
+  }) async {
+    final hooked = _hooks?.onListProfileProgress(
+      profileId: profileId,
+      limit: limit,
+    );
+    if (hooked != null) return hooked;
+    await _ensureRustBridge();
+    final dtos = await rust_api.listProfileProgress(
+      profileId: profileId,
+      limit: limit,
+    );
+    return dtos.map(FiraProfileWatchProgress.fromDto).toList(growable: false);
+  }
+
+  /// Saves an isolated watch progress record for [profileId].
+  Future<FiraProfileWatchProgress> saveProfileProgress({
+    required int profileId,
+    required String mediaUid,
+    required int positionMs,
+    required int durationMs,
+    bool? isWatched,
+  }) async {
+    final hooked = _hooks?.onSaveProfileProgress(
+      profileId: profileId,
+      mediaUid: mediaUid,
+      positionMs: positionMs,
+      durationMs: durationMs,
+      isWatched: isWatched,
+    );
+    if (hooked != null) return hooked;
+    await _ensureRustBridge();
+    final dto = await rust_api.saveProfileProgress(
+      profileId: profileId,
+      mediaUid: mediaUid,
+      positionMs: BigInt.from(positionMs),
+      durationMs: BigInt.from(durationMs),
+      isWatched: isWatched,
+    );
+    return FiraProfileWatchProgress.fromDto(dto);
+  }
+
   /// Applies manual metadata edits and external ID overrides to a library item.
   Future<void> applyManualMetadataOverride(
     int itemId,
@@ -2041,6 +2500,22 @@ final channelPluginsProvider =
       ref.watch(libraryRefreshTickProvider);
       return ref.read(firaCoreProvider).listPluginsForChannel(channel);
     });
+
+/// All configured family profiles (default `"owner"` first).
+final familyProfilesProvider = FutureProvider<List<FiraUserProfile>>((
+  ref,
+) async {
+  ref.watch(libraryRefreshTickProvider);
+  return ref.read(firaCoreProvider).listProfiles();
+});
+
+/// Currently active family profile (defaults cleanly to `"owner"`).
+final activeFamilyProfileProvider = FutureProvider<FiraUserProfile>((
+  ref,
+) async {
+  ref.watch(libraryRefreshTickProvider);
+  return ref.read(firaCoreProvider).getActiveProfile();
+});
 
 /// Wi-Fi-only offline download preference persisted via SQLite setting table (OFF-01).
 final offlineWifiOnlyProvider =

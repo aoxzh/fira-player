@@ -297,7 +297,9 @@ class ScrobblerSettingsNotifier extends Notifier<ScrobblerSettings> {
   }
 
   Future<void> _hydrate() async {
-    state = await ref.read(scrobblerSettingsStoreProvider).load();
+    final loaded = await ref.read(scrobblerSettingsStoreProvider).load();
+    if (!ref.mounted) return;
+    state = loaded;
   }
 
   Future<void> updateConfig({

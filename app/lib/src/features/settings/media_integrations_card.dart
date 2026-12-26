@@ -14,6 +14,8 @@ import '../../bridge/fira_core_service.dart';
 import '../../bridge/fira_library_bridge_ext.dart';
 import '../../l10n/generated/app_localizations.dart';
 import '../../theme/theme.dart';
+import 'auto_sync_controller.dart';
+import 'scrobbler_settings_card.dart';
 import 'settings_card_primitives.dart';
 
 /// Non-sensitive boolean presence state for media integration keychain secrets.
@@ -204,11 +206,100 @@ class MediaIntegrationsCard extends ConsumerWidget {
     }
   }
 
+  Future<void> _syncTraktPlaybackProgress(
+    BuildContext context,
+    WidgetRef ref,
+  ) async {
+    final locale = Localizations.localeOf(context);
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    try {
+      final report = await ref
+          .read(autoSyncControllerProvider.notifier)
+          .syncTraktPlaybackNow();
+      if (!context.mounted) return;
+      messenger?.showSnackBar(
+        SnackBar(
+          content: Text(
+            _integrationsLocaleText(
+              locale,
+              en: 'Trakt playback synced: ${report.pulled} pulled, ${report.matched} matched, ${report.updated} updated',
+              zhHans:
+                  'Trakt 续播进度已同步：拉取 ${report.pulled} 条，匹配 ${report.matched} 条，更新 ${report.updated} 条',
+              zhHant:
+                  'Trakt 續播進度已同步：拉取 ${report.pulled} 筆，比對 ${report.matched} 筆，更新 ${report.updated} 筆',
+              ja: 'Trakt 再生進捗を同期しました：取得 ${report.pulled} 件、一致 ${report.matched} 件、更新 ${report.updated} 件',
+            ),
+          ),
+        ),
+      );
+    } catch (e) {
+      if (!context.mounted) return;
+      messenger?.showSnackBar(SnackBar(content: Text('$e')));
+    }
+  }
+
+  String _formatTraktPlaybackSubtitle(
+    Locale locale,
+    AutoSyncState autoSync,
+    bool linked,
+  ) {
+    if (autoSync.syncingTraktPlayback) {
+      return _integrationsLocaleText(
+        locale,
+        en: 'Syncing Trakt /sync/playback resume points…',
+        zhHans: '正在同步 Trakt 续播断点…',
+        zhHant: '正在同步 Trakt 續播斷點…',
+        ja: 'Trakt の再生進捗を同期中…',
+      );
+    }
+    if (autoSync.lastTraktError != null &&
+        autoSync.lastTraktError!.isNotEmpty) {
+      return _integrationsLocaleText(
+        locale,
+        en: 'Last sync failed: ${autoSync.lastTraktError}',
+        zhHans: '上次同步失败：${autoSync.lastTraktError}',
+        zhHant: '上次同步失敗：${autoSync.lastTraktError}',
+        ja: '前回の同期エラー：${autoSync.lastTraktError}',
+      );
+    }
+    final report = autoSync.lastTraktPlaybackReport;
+    if (report != null) {
+      return _integrationsLocaleText(
+        locale,
+        en: 'Last sync: ${report.pulled} pulled · ${report.matched} matched · ${report.updated} updated',
+        zhHans:
+            '上次同步：拉取 ${report.pulled} · 匹配 ${report.matched} · 更新 ${report.updated}',
+        zhHant:
+            '上次同步：拉取 ${report.pulled} · 比對 ${report.matched} · 更新 ${report.updated}',
+        ja: '前回同期：取得 ${report.pulled} ・ 一致 ${report.matched} ・ 更新 ${report.updated}',
+      );
+    }
+    if (linked) {
+      return _integrationsLocaleText(
+        locale,
+        en: 'Two-way /sync/playback resume progress sync (also runs automatically on startup & resume).',
+        zhHans: '双向同步 Trakt /sync/playback 续播断点（启动与恢复前台时也会自动同步）。',
+        zhHant: '雙向同步 Trakt /sync/playback 續播斷點（啟動與返回前景時也會自動同步）。',
+        ja: 'Trakt /sync/playback 再生進捗を双方向同期（起動・復帰時にも自動実行）。',
+      );
+    }
+    return _integrationsLocaleText(
+      locale,
+      en: 'Link Trakt.tv in Watch Sync below to sync in-progress resume timestamps across devices.',
+      zhHans: '在下方「观影记录同步」授权 Trakt.tv 后，即可跨设备同步未看完续播进度。',
+      zhHant: '在下方「觀影紀錄同步」授權 Trakt.tv 後，即可跨裝置同步未看完續播進度。',
+      ja: '下の視聴記録同期で Trakt.tv を連携すると、途中再生位置をデバイス間で同期できます。',
+    );
+  }
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final l10n = AppLocalizations.of(context);
+    final locale = Localizations.localeOf(context);
     final status = ref.watch(mediaIntegrationsProvider);
     final notifier = ref.read(mediaIntegrationsProvider.notifier);
+    final scrobbler = ref.watch(scrobblerSettingsProvider);
+    final autoSync = ref.watch(autoSyncControllerProvider);
 
     return SettingsCardSurface(
       key: const Key('media_integrations_card'),
@@ -284,6 +375,102 @@ class MediaIntegrationsCard extends ConsumerWidget {
                   child: Text(l10n.integrationsConfigureBtn),
                 ),
               ),
+              Padding(
+                key: const Key('settings_trakt_playback_sync_tile'),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: FiraSpacing.md,
+                  vertical: FiraSpacing.sm + 4,
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const SettingsIconBadge(
+                          icon: Icons.sync_rounded,
+                          iconSize: 20,
+                        ),
+                        const SizedBox(width: FiraSpacing.sm + 2),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Wrap(
+                                spacing: FiraSpacing.xs,
+                                runSpacing: 4,
+                                crossAxisAlignment: WrapCrossAlignment.center,
+                                children: [
+                                  Text(
+                                    _integrationsLocaleText(
+                                      locale,
+                                      en: 'Trakt Playback Progress',
+                                      zhHans: 'Trakt 续播进度同步',
+                                      zhHant: 'Trakt 續播進度同步',
+                                      ja: 'Trakt 再生進捗同期',
+                                    ),
+                                    style: Theme.of(context)
+                                        .textTheme
+                                        .bodyMedium
+                                        ?.copyWith(fontWeight: FontWeight.w600),
+                                  ),
+                                  if (scrobbler.hasTraktAccessToken)
+                                    FiraMetaTag(
+                                      label: l10n.scrobblerOauthLinkedBadge,
+                                    ),
+                                ],
+                              ),
+                              const SizedBox(height: 3),
+                              Text(
+                                _formatTraktPlaybackSubtitle(
+                                  locale,
+                                  autoSync,
+                                  scrobbler.hasTraktAccessToken,
+                                ),
+                                style: Theme.of(context).textTheme.bodySmall
+                                    ?.copyWith(
+                                      color:
+                                          context.firaColors.onSurfaceVariant,
+                                      height: 1.35,
+                                    ),
+                              ),
+                              const SizedBox(height: FiraSpacing.sm),
+                              OutlinedButton.icon(
+                                key: const Key(
+                                  'settings_trakt_sync_playback_btn',
+                                ),
+                                onPressed: autoSync.syncingTraktPlayback
+                                    ? null
+                                    : () => _syncTraktPlaybackProgress(
+                                        context,
+                                        ref,
+                                      ),
+                                icon: autoSync.syncingTraktPlayback
+                                    ? const SizedBox.square(
+                                        dimension: 14,
+                                        child: CircularProgressIndicator(
+                                          strokeWidth: 2,
+                                        ),
+                                      )
+                                    : const Icon(Icons.sync_rounded, size: 16),
+                                label: Text(
+                                  _integrationsLocaleText(
+                                    locale,
+                                    en: 'Sync Playback Progress',
+                                    zhHans: '同步续播进度',
+                                    zhHant: '同步續播進度',
+                                    ja: '再生進捗を同期',
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
             ],
           ),
         ],
@@ -291,6 +478,23 @@ class MediaIntegrationsCard extends ConsumerWidget {
     );
   }
 }
+
+String _integrationsLocaleText(
+  Locale locale, {
+  required String en,
+  required String zhHans,
+  required String zhHant,
+  required String ja,
+}) => switch (locale.languageCode.toLowerCase()) {
+  'ja' => ja,
+  'zh' =>
+    (locale.scriptCode == 'Hant' ||
+            locale.countryCode == 'TW' ||
+            locale.countryCode == 'HK')
+        ? zhHant
+        : zhHans,
+  _ => en,
+};
 
 class _SingleSecretDialog extends StatefulWidget {
   const _SingleSecretDialog({
