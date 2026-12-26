@@ -457,6 +457,29 @@ class SubtitlesDrawerTab extends StatelessWidget {
             subtitleStyle.copyWith(subScale: (v * 20).round() / 20.0),
           ),
         ),
+
+        DrawerSectionTitle(
+          _drawerSubLuminanceLabel(Localizations.localeOf(context)),
+          trailing: PlayerTrackBadgePill(
+            label: '${(subtitleStyle.luminance * 100).round()}%',
+            tone: subtitleStyle.luminance < 0.99
+                ? PlayerTrackBadgeTone.gold
+                : PlayerTrackBadgeTone.neutral,
+          ),
+        ),
+        Slider(
+          key: const Key('drawer_sub_luminance_slider'),
+          value: subtitleStyle.luminance.clamp(
+            SubtitleStyleConfig.minLuminance,
+            SubtitleStyleConfig.maxLuminance,
+          ),
+          min: SubtitleStyleConfig.minLuminance,
+          max: SubtitleStyleConfig.maxLuminance,
+          divisions: 10,
+          onChanged: (v) => onSubtitleStyleChanged(
+            subtitleStyle.copyWith(luminance: (v * 20).round() / 20.0),
+          ),
+        ),
         const SizedBox(height: FiraSpacing.sm),
 
         DrawerSectionTitle(copy.quickToolsSection),
@@ -490,4 +513,17 @@ class SubtitlesDrawerTab extends StatelessWidget {
       ],
     );
   }
+}
+
+String _drawerSubLuminanceLabel(Locale locale) {
+  final isHant =
+      locale.scriptCode == 'Hant' ||
+      locale.countryCode == 'TW' ||
+      locale.countryCode == 'HK';
+  return switch (locale.languageCode) {
+    'zh' when isHant => 'HDR 字幕亮度',
+    'zh' => 'HDR 字幕亮度',
+    'ja' => 'HDR 字幕輝度',
+    _ => 'HDR Subtitle Brightness',
+  };
 }

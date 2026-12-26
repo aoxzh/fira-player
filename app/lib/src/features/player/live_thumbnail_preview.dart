@@ -16,7 +16,6 @@
 import 'dart:async';
 import 'dart:collection';
 import 'dart:ffi' as ffi;
-import 'dart:io';
 import 'dart:isolate';
 import 'dart:typed_data';
 
@@ -75,6 +74,36 @@ Uint8List? encodeBgraToBmp24({
   return out;
 }
 
+/// Builds ordered `(optionName, optionValue)` pairs for libmpv HTTP headers
+/// without joining comma-containing headers (such as `Cookie` or `Accept`) into
+/// a comma-delimited `http-header-fields` string.
+///
+/// Uses `http-header-fields-append` (one verbatim header per option call), which
+/// libmpv appends literally without splitting on `,`, and strips CR/LF characters
+/// to prevent header injection.
+List<MapEntry<String, String>> buildMpvThumbnailHeaderOptions(
+  Map<String, String>? headers,
+) {
+  if (headers == null || headers.isEmpty) return const [];
+  String sanitize(String raw) => raw.replaceAll(RegExp(r'[\r\n]+'), ' ').trim();
+
+  final options = <MapEntry<String, String>>[];
+  headers.forEach((rawKey, rawVal) {
+    final key = sanitize(rawKey);
+    if (key.isEmpty) return;
+    final val = sanitize(rawVal);
+    final kl = key.toLowerCase();
+    if (kl == 'user-agent') {
+      options.add(MapEntry('user-agent', val));
+    } else if (kl == 'referer' || kl == 'referrer') {
+      options.add(MapEntry('referrer', val));
+    } else {
+      options.add(MapEntry('http-header-fields-append', '$key: $val'));
+    }
+  });
+  return options;
+}
+
 /// Abstract headless frame extractor (injectable for pure-Dart unit tests).
 abstract class LiveThumbnailFrameExtractor {
   Future<void> ensureOpened(String uri, {Map<String, String>? httpHeaders});
@@ -93,6 +122,7 @@ class MpvLiveThumbnailExtractor implements LiveThumbnailFrameExtractor {
   StreamSubscription<dynamic>? _portSub;
   SendPort? _workerPort;
   Completer<void>? _openCompleter;
+  Completer<void>? _disposeAckCompleter;
   final Map<int, Completer<Uint8List?>> _pending = {};
   int _nextReqId = 1;
   bool _opened = false;
@@ -141,6 +171,11 @@ class MpvLiveThumbnailExtractor implements LiveThumbnailFrameExtractor {
         }
         if (message is Map) {
           final type = message['type'];
+          if (type == 'disposed') {
+            final ack = _disposeAckCompleter;
+            if (ack != null && !ack.isCompleted) ack.complete();
+            return;
+          }
           if (type == 'opened') {
             _ready = message['ok'] == true;
             if (!completer.isCompleted) completer.complete();
@@ -180,6 +215,11 @@ class MpvLiveThumbnailExtractor implements LiveThumbnailFrameExtractor {
       );
       if (_disposed || workerPort == null) {
         if (!completer.isCompleted) completer.complete();
+        if (workerPort != null) {
+          try {
+            workerPort.send(const <String, Object?>{'type': 'dispose'});
+          } catch (_) {}
+        }
         return;
       }
       _workerPort = workerPort;
@@ -227,6 +267,7 @@ class MpvLiveThumbnailExtractor implements LiveThumbnailFrameExtractor {
 
   @override
   Future<void> dispose() async {
+    if (_disposed && _isolate == null && _receivePort == null) return;
     _disposed = true;
     _ready = false;
     if (_openCompleter != null && !_openCompleter!.isCompleted) {
@@ -237,10 +278,50 @@ class MpvLiveThumbnailExtractor implements LiveThumbnailFrameExtractor {
     }
     _pending.clear();
 
-    try {
-      _workerPort?.send(const <String, Object?>{'type': 'dispose'});
-    } catch (_) {}
+    final port = _workerPort;
     _workerPort = null;
+    final iso = _isolate;
+    _isolate = null;
+
+    if (port != null && iso != null) {
+      final ack = _disposeAckCompleter ??= Completer<void>();
+      final exitRx = ReceivePort();
+      StreamSubscription<dynamic>? exitSub;
+      try {
+        exitSub = exitRx.listen((_) {
+          if (!ack.isCompleted) ack.complete();
+        });
+        iso.addOnExitListener(exitRx.sendPort);
+        port.send(const <String, Object?>{'type': 'dispose'});
+        // Wait for the worker to finish mpv_terminate_destroy cleanly instead
+        // of force-killing after 250ms while native mpv_wait_event/open is active.
+        await ack.future.timeout(
+          const Duration(seconds: 5),
+          onTimeout: () {},
+        );
+      } catch (_) {
+      } finally {
+        try {
+          iso.removeOnExitListener(exitRx.sendPort);
+        } catch (_) {}
+        try {
+          await exitSub?.cancel();
+        } catch (_) {}
+        try {
+          exitRx.close();
+        } catch (_) {}
+      }
+      if (!ack.isCompleted) {
+        // Last-resort kill only if the isolate failed to tear down within 5s.
+        try {
+          iso.kill(priority: Isolate.beforeNextEvent);
+        } catch (_) {}
+      }
+    } else if (iso != null) {
+      try {
+        iso.kill(priority: Isolate.beforeNextEvent);
+      } catch (_) {}
+    }
 
     try {
       await _portSub?.cancel();
@@ -250,19 +331,6 @@ class MpvLiveThumbnailExtractor implements LiveThumbnailFrameExtractor {
       _receivePort?.close();
     } catch (_) {}
     _receivePort = null;
-
-    final iso = _isolate;
-    _isolate = null;
-    if (iso != null) {
-      // Give the worker a brief window to call mpv_terminate_destroy cleanly.
-      unawaited(
-        Future<void>.delayed(const Duration(milliseconds: 250), () {
-          try {
-            iso.kill(priority: Isolate.immediate);
-          } catch (_) {}
-        }),
-      );
-    }
   }
 }
 
@@ -460,186 +528,237 @@ void _thumbnailWorkerEntry(SendPort mainPort) {
     }
   }
 
-  workerRx.listen((dynamic raw) {
-    if (raw is! Map) return;
-    final type = raw['type'];
-    if (type == 'dispose') {
-      shutdown();
-      workerRx.close();
+  var disposeRequested = false;
+  var disposedSent = false;
+  var busy = false;
+  var workQueue = Future<void>.value();
+
+  void finishDispose() {
+    shutdown();
+    if (!disposedSent) {
+      disposedSent = true;
+      try {
+        mainPort.send(const {'type': 'disposed'});
+      } catch (_) {}
+    }
+    workerRx.close();
+  }
+
+  Future<void> handleOpen(Map<dynamic, dynamic> raw) async {
+    if (disposeRequested) return;
+    final libPath = raw['libmpvPath'] as String?;
+    final uri = raw['uri'] as String?;
+    final headers = (raw['headers'] as Map?)?.cast<String, String>();
+    if (libPath == null || uri == null) {
+      mainPort.send(const {'type': 'opened', 'ok': false});
       return;
     }
-
-    if (type == 'open') {
-      final libPath = raw['libmpvPath'] as String?;
-      final uri = raw['uri'] as String?;
-      final headers = (raw['headers'] as Map?)?.cast<String, String>();
-      if (libPath == null || uri == null) {
+    try {
+      shutdown();
+      mpv = generated.MPV(ffi.DynamicLibrary.open(libPath));
+      ctx = mpv!.mpv_create();
+      if (ctx == ffi.nullptr) {
         mainPort.send(const {'type': 'opened', 'ok': false});
         return;
       }
-      try {
-        shutdown();
-        mpv = generated.MPV(ffi.DynamicLibrary.open(libPath));
-        ctx = mpv!.mpv_create();
-        if (ctx == ffi.nullptr) {
-          mainPort.send(const {'type': 'opened', 'ok': false});
-          return;
-        }
 
-        // HC-Player ThumbnailBridge isolated software scanner options.
-        setOption('config', 'no');
-        setOption('terminal', 'no');
-        setOption('input-default-bindings', 'no');
-        setOption('input-vo-keyboard', 'no');
-        setOption('load-scripts', 'no');
-        setOption('osc', 'no');
-        setOption('load-stats-overlay', 'no');
-        setOption('load-console', 'no');
-        setOption('load-commands', 'no');
-        setOption('load-auto-profiles', 'no');
-        setOption('load-select', 'no');
-        setOption('load-context-menu', 'no');
-        setOption('load-positioning', 'no');
-        setOption('ytdl', 'no');
-        setOption('access-references', 'no');
-        setOption('autoload-files', 'no');
-        setOption('sub-auto', 'no');
-        setOption('audio', 'no');
-        setOption('aid', 'no');
-        setOption('sid', 'no');
-        setOption('vid', 'auto');
-        setOption('osd-level', '0');
-        setOption('pause', 'yes');
-        setOption('keep-open', 'yes');
-        setOption('idle', 'yes');
-        setOption('hwdec', 'no');
-        setOption('vo', 'null');
-        setOption('screenshot-sw', 'yes');
-        setOption('vd-lavc-threads', '2');
-        setOption('vd-lavc-skiploopfilter', 'all');
-        setOption('vd-lavc-fast', 'yes');
-        setOption('sws-scaler', 'fast-bilinear');
-        setOption('sws-fast', 'yes');
+      // HC-Player ThumbnailBridge isolated software scanner options.
+      setOption('config', 'no');
+      setOption('terminal', 'no');
+      setOption('input-default-bindings', 'no');
+      setOption('input-vo-keyboard', 'no');
+      setOption('load-scripts', 'no');
+      setOption('osc', 'no');
+      setOption('load-stats-overlay', 'no');
+      setOption('load-console', 'no');
+      setOption('load-commands', 'no');
+      setOption('load-auto-profiles', 'no');
+      setOption('load-select', 'no');
+      setOption('load-context-menu', 'no');
+      setOption('load-positioning', 'no');
+      setOption('ytdl', 'no');
+      setOption('access-references', 'no');
+      setOption('autoload-files', 'no');
+      setOption('sub-auto', 'no');
+      setOption('audio', 'no');
+      setOption('aid', 'no');
+      setOption('sid', 'no');
+      setOption('vid', 'auto');
+      setOption('osd-level', '0');
+      setOption('pause', 'yes');
+      setOption('keep-open', 'yes');
+      setOption('idle', 'yes');
+      setOption('hwdec', 'no');
+      setOption('vo', 'null');
+      setOption('screenshot-sw', 'yes');
+      setOption('vd-lavc-threads', '2');
+      setOption('vd-lavc-skiploopfilter', 'all');
+      setOption('vd-lavc-fast', 'yes');
+      setOption('sws-scaler', 'fast-bilinear');
+      setOption('sws-fast', 'yes');
+      setOption(
+        'vf',
+        'lavfi=[scale=320:180:force_original_aspect_ratio=decrease:force_divisible_by=2]',
+      );
+
+      final lowerUri = uri.trim().toLowerCase();
+      final isNetwork =
+          lowerUri.startsWith('http://') ||
+          lowerUri.startsWith('https://') ||
+          lowerUri.startsWith('rtmp://') ||
+          lowerUri.startsWith('rtsp://');
+      if (isNetwork) {
+        setOption('cache', 'yes');
+        setOption('demuxer-max-bytes', '4MiB');
+        setOption('demuxer-readahead-secs', '2');
+        setOption('network-timeout', '8');
+        setOption('load-unsafe-playlists', 'yes');
         setOption(
-          'vf',
-          'lavfi=[scale=320:180:force_original_aspect_ratio=decrease:force_divisible_by=2]',
+          'demuxer-lavf-o',
+          'seg_max_retry=3,strict=experimental,allowed_extensions=ALL,'
+          'protocol_whitelist=[file,http,https,tcp,tls,crypto,data,pipe,rtmp,rtsp,udp,rtp]',
         );
-
-        final lowerUri = uri.trim().toLowerCase();
-        final isNetwork =
-            lowerUri.startsWith('http://') ||
-            lowerUri.startsWith('https://') ||
-            lowerUri.startsWith('rtmp://') ||
-            lowerUri.startsWith('rtsp://');
-        if (isNetwork) {
-          setOption('cache', 'yes');
-          setOption('demuxer-max-bytes', '4MiB');
-          setOption('demuxer-readahead-secs', '2');
-          setOption('network-timeout', '8');
-          setOption('load-unsafe-playlists', 'yes');
-          setOption(
-            'demuxer-lavf-o',
-            'seg_max_retry=3,strict=experimental,allowed_extensions=ALL,'
-            'protocol_whitelist=[file,http,https,tcp,tls,crypto,data,pipe,rtmp,rtsp,udp,rtp]',
-          );
-          if (headers != null && headers.isNotEmpty) {
-            final extra = <String>[];
-            headers.forEach((k, v) {
-              final kl = k.trim().toLowerCase();
-              if (kl == 'user-agent') {
-                setOption('user-agent', v);
-              } else if (kl == 'referer' || kl == 'referrer') {
-                setOption('referrer', v);
-              } else if (k.trim().isNotEmpty) {
-                extra.add('${k.trim()}: $v');
-              }
-            });
-            if (extra.isNotEmpty) {
-              setOption('http-header-fields', extra.join(','));
-            }
-          }
-        } else {
-          setOption('cache', 'no');
-          setOption('demuxer-max-bytes', '256KiB');
-          setOption('demuxer-readahead-secs', '0');
+        for (final entry in buildMpvThumbnailHeaderOptions(headers)) {
+          setOption(entry.key, entry.value);
         }
+      } else {
+        setOption('cache', 'no');
+        setOption('demuxer-max-bytes', '256KiB');
+        setOption('demuxer-readahead-secs', '0');
+      }
 
-        if (mpv!.mpv_initialize(ctx) < 0) {
-          shutdown();
-          mainPort.send(const {'type': 'opened', 'ok': false});
-          return;
-        }
-
-        if (runCommand(['loadfile', uri, 'replace']) < 0) {
-          shutdown();
-          mainPort.send(const {'type': 'opened', 'ok': false});
-          return;
-        }
-
-        // Wait briefly for demuxer metadata (duration > 0) before returning.
-        for (var i = 0; i < 160; i++) {
-          drainEvents();
-          final dur = getDoubleProp('duration');
-          if (dur != null && dur.isFinite && dur > 0.0) {
-            break;
-          }
-          sleep(const Duration(milliseconds: 15));
-        }
-        setProperty('pause', 'yes');
-        drainEvents();
-        mainPort.send(const {'type': 'opened', 'ok': true});
-      } catch (_) {
+      if (mpv!.mpv_initialize(ctx) < 0) {
         shutdown();
         mainPort.send(const {'type': 'opened', 'ok': false});
+        return;
+      }
+
+      if (runCommand(['loadfile', uri, 'replace']) < 0) {
+        shutdown();
+        mainPort.send(const {'type': 'opened', 'ok': false});
+        return;
+      }
+
+      // Wait briefly for demuxer metadata (duration > 0) while yielding to the
+      // isolate event loop so 'dispose' can abort immediately without leaking ctx.
+      for (var i = 0; i < 160; i++) {
+        if (disposeRequested) {
+          shutdown();
+          return;
+        }
+        drainEvents();
+        final dur = getDoubleProp('duration');
+        if (dur != null && dur.isFinite && dur > 0.0) {
+          break;
+        }
+        await Future<void>.delayed(const Duration(milliseconds: 15));
+      }
+      if (disposeRequested) {
+        shutdown();
+        return;
+      }
+      setProperty('pause', 'yes');
+      drainEvents();
+      mainPort.send(const {'type': 'opened', 'ok': true});
+    } catch (_) {
+      shutdown();
+      if (!disposeRequested) {
+        mainPort.send(const {'type': 'opened', 'ok': false});
+      }
+    }
+  }
+
+  Future<void> handleExtract(Map<dynamic, dynamic> raw) async {
+    final id = raw['id'] as int;
+    final seconds = (raw['seconds'] as num?)?.toDouble() ?? 0.0;
+    if (disposeRequested || mpv == null || ctx == ffi.nullptr) {
+      if (!disposeRequested) {
+        mainPort.send({'type': 'frame', 'id': id, 'data': null});
       }
       return;
     }
 
-    if (type == 'extract') {
-      final id = raw['id'] as int;
-      final seconds = (raw['seconds'] as num?)?.toDouble() ?? 0.0;
-      if (mpv == null || ctx == ffi.nullptr) {
+    try {
+      drainEvents();
+      final secArg = (seconds.isFinite && seconds > 0.0 ? seconds : 0.0)
+          .toStringAsFixed(3);
+      if (runCommand(['seek', secArg, 'absolute+keyframes']) < 0) {
         mainPort.send({'type': 'frame', 'id': id, 'data': null});
         return;
       }
+      setProperty('pause', 'yes');
 
-      try {
-        drainEvents();
-        final secArg = (seconds.isFinite && seconds > 0.0 ? seconds : 0.0)
-            .toStringAsFixed(3);
-        if (runCommand(['seek', secArg, 'absolute+keyframes']) < 0) {
-          mainPort.send({'type': 'frame', 'id': id, 'data': null});
+      for (var i = 0; i < 55; i++) {
+        if (disposeRequested) {
+          shutdown();
           return;
         }
-        setProperty('pause', 'yes');
+        drainEvents();
+        final seeking = getFlagProp('seeking');
+        if (seeking == false) break;
+        await Future<void>.delayed(const Duration(milliseconds: 6));
+      }
 
-        for (var i = 0; i < 55; i++) {
-          drainEvents();
-          final seeking = getFlagProp('seeking');
-          if (seeking == false) break;
-          sleep(const Duration(milliseconds: 6));
+      Uint8List? bmp;
+      for (var attempt = 0; attempt < 18; attempt++) {
+        if (disposeRequested) {
+          shutdown();
+          return;
         }
-
-        Uint8List? bmp;
-        for (var attempt = 0; attempt < 18; attempt++) {
-          drainEvents();
-          bmp = captureBmpOnce(const ['screenshot-raw', 'video', 'bgra']);
-          if (bmp == null && attempt == 3) {
-            bmp = captureBmpOnce(const ['screenshot-raw', 'video']);
-          }
-          if (bmp != null) break;
-          sleep(const Duration(milliseconds: 8));
+        drainEvents();
+        bmp = captureBmpOnce(const ['screenshot-raw', 'video', 'bgra']);
+        if (bmp == null && attempt == 3) {
+          bmp = captureBmpOnce(const ['screenshot-raw', 'video']);
         }
+        if (bmp != null) break;
+        await Future<void>.delayed(const Duration(milliseconds: 8));
+      }
 
+      if (!disposeRequested) {
         mainPort.send({
           'type': 'frame',
           'id': id,
           'data': bmp == null ? null : TransferableTypedData.fromList([bmp]),
         });
-      } catch (_) {
+      }
+    } catch (_) {
+      if (!disposeRequested) {
         mainPort.send({'type': 'frame', 'id': id, 'data': null});
       }
     }
+  }
+
+  workerRx.listen((dynamic raw) {
+    if (raw is! Map) return;
+    final type = raw['type'];
+    if (type == 'dispose') {
+      disposeRequested = true;
+      if (!busy) {
+        finishDispose();
+      }
+      return;
+    }
+
+    if (disposeRequested) return;
+    workQueue = workQueue.then((_) async {
+      if (disposeRequested) {
+        finishDispose();
+        return;
+      }
+      busy = true;
+      try {
+        if (type == 'open') {
+          await handleOpen(raw);
+        } else if (type == 'extract') {
+          await handleExtract(raw);
+        }
+      } finally {
+        busy = false;
+        if (disposeRequested) {
+          finishDispose();
+        }
+      }
+    });
   });
 }
 

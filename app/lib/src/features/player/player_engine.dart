@@ -54,6 +54,8 @@ class PlayerEngineSettings {
     this.backgroundAudioPlayback = false,
     this.autoFrameRateMatching = true,
     this.afrAllowNonSeamless = false,
+    this.diskCacheEnabled = false,
+    this.diskCacheMaxGb = 2,
   });
 
   final FiraHwdecMode hwdecMode;
@@ -88,6 +90,16 @@ class PlayerEngineSettings {
   final bool backgroundAudioPlayback;
   final bool autoFrameRateMatching;
   final bool afrAllowNonSeamless;
+
+  /// Persisted playback disk cache toggle (`playback.cache_enabled`).
+  final bool diskCacheEnabled;
+
+  /// Persisted playback disk cache quota in GB (`playback.cache_max_gb`, 1–10 GB).
+  final int diskCacheMaxGb;
+
+  /// Shared setting keys synchronized with `StorageCacheCard`.
+  static const String playbackCacheEnabledSettingKey = 'playback.cache_enabled';
+  static const String playbackCacheMaxGbSettingKey = 'playback.cache_max_gb';
 
   /// 生效的音频源码直通模式（兼容旧版 `audioPassthrough` 布尔配置）。
   FiraAudioPassthroughMode get effectiveAudioPassthroughMode =>
@@ -145,6 +157,8 @@ class PlayerEngineSettings {
     bool? backgroundAudioPlayback,
     bool? autoFrameRateMatching,
     bool? afrAllowNonSeamless,
+    bool? diskCacheEnabled,
+    int? diskCacheMaxGb,
   }) {
     final nextMode =
         audioPassthroughMode ??
@@ -186,7 +200,7 @@ class PlayerEngineSettings {
       autoSkipIntro: autoSkipIntro ?? this.autoSkipIntro,
       rememberSpeed: rememberSpeed ?? this.rememberSpeed,
       lastPlaybackSpeed:
-          (lastPlaybackSpeed ?? this.lastPlaybackSpeed).clamp(0.25, 4.0),
+          (lastPlaybackSpeed ?? this.lastPlaybackSpeed).clamp(0.2, 4.0),
       shaderPreset: shaderPreset ?? this.shaderPreset,
       shaderOnlySub4k: shaderOnlySub4k ?? this.shaderOnlySub4k,
       audioGainPercent:
@@ -198,7 +212,50 @@ class PlayerEngineSettings {
       autoFrameRateMatching:
           autoFrameRateMatching ?? this.autoFrameRateMatching,
       afrAllowNonSeamless: afrAllowNonSeamless ?? this.afrAllowNonSeamless,
+      diskCacheEnabled: diskCacheEnabled ?? this.diskCacheEnabled,
+      diskCacheMaxGb: (diskCacheMaxGb ?? this.diskCacheMaxGb).clamp(1, 10),
     );
+  }
+
+  /// Applies raw persisted values from `playback.cache_enabled` and `playback.cache_max_gb`.
+  PlayerEngineSettings withPlaybackDiskCachePrefs({
+    String? enabledRaw,
+    String? maxGbRaw,
+  }) {
+    var nextEnabled = diskCacheEnabled;
+    if (enabledRaw != null && enabledRaw.trim().isNotEmpty) {
+      nextEnabled = enabledRaw.trim().toLowerCase() != 'false';
+    }
+    var nextMaxGb = diskCacheMaxGb;
+    final parsedGb = int.tryParse(maxGbRaw?.trim() ?? '');
+    if (parsedGb != null) {
+      nextMaxGb = parsedGb.clamp(1, 10);
+    }
+    if (nextEnabled == diskCacheEnabled && nextMaxGb == diskCacheMaxGb) {
+      return this;
+    }
+    return copyWith(
+      diskCacheEnabled: nextEnabled,
+      diskCacheMaxGb: nextMaxGb,
+    );
+  }
+
+  /// Loads `playback.cache_enabled` and `playback.cache_max_gb` from [core] and
+  /// returns an updated copy without mutating unrelated engine preferences.
+  static Future<PlayerEngineSettings> resolveWithDiskCacheSettings(
+    FiraCoreService core,
+    PlayerEngineSettings base,
+  ) async {
+    try {
+      final enabledRaw = await core.getSetting(playbackCacheEnabledSettingKey);
+      final maxGbRaw = await core.getSetting(playbackCacheMaxGbSettingKey);
+      return base.withPlaybackDiskCachePrefs(
+        enabledRaw: enabledRaw,
+        maxGbRaw: maxGbRaw,
+      );
+    } catch (_) {
+      return base;
+    }
   }
 
   Map<String, dynamic> toJson() => {
@@ -234,6 +291,8 @@ class PlayerEngineSettings {
         'backgroundAudioPlayback': backgroundAudioPlayback,
         'autoFrameRateMatching': autoFrameRateMatching,
         'afrAllowNonSeamless': afrAllowNonSeamless,
+        'diskCacheEnabled': diskCacheEnabled,
+        'diskCacheMaxGb': diskCacheMaxGb,
       };
 
   factory PlayerEngineSettings.fromJson(Map<String, dynamic> json) {
@@ -350,7 +409,7 @@ class PlayerEngineSettings {
           ? json['rememberSpeed'] as bool
           : false,
       lastPlaybackSpeed: (json['lastPlaybackSpeed'] is num)
-          ? (json['lastPlaybackSpeed'] as num).toDouble().clamp(0.25, 4.0)
+          ? (json['lastPlaybackSpeed'] as num).toDouble().clamp(0.2, 4.0)
           : 1.0,
       shaderPreset: parseEnum(
         FiraShaderPreset.values,
@@ -378,6 +437,12 @@ class PlayerEngineSettings {
       afrAllowNonSeamless: json['afrAllowNonSeamless'] is bool
           ? json['afrAllowNonSeamless'] as bool
           : false,
+      diskCacheEnabled: json['diskCacheEnabled'] is bool
+          ? json['diskCacheEnabled'] as bool
+          : false,
+      diskCacheMaxGb: json['diskCacheMaxGb'] is num
+          ? (json['diskCacheMaxGb'] as num).round().clamp(1, 10)
+          : 2,
     );
   }
 
@@ -450,6 +515,7 @@ class PlayerEngineSettings {
     String? demuxerCacheDir,
     String? gpuShaderCacheDir,
     String? appLocale,
+    double subtitleLuminance = 1.0,
   }) {
     final hwdec = resolveHwdecValue(
       isWindows: isWindows,
@@ -466,6 +532,19 @@ class PlayerEngineSettings {
     final backBytesMb = isAndroid
         ? (effectiveBufferMb ~/ 3).clamp(16, 42)
         : (effectiveBufferMb ~/ 3).clamp(32, 170);
+    final useDiskCache =
+        diskCacheEnabled &&
+        demuxerCacheDir != null &&
+        demuxerCacheDir.isNotEmpty;
+    final clampedDiskGb = diskCacheMaxGb.clamp(1, 10);
+    final diskTotalMb = clampedDiskGb * 1024;
+    final diskForwardMb = (diskTotalMb * 7) ~/ 10;
+    final diskBackMb = diskTotalMb - diskForwardMb;
+    final safeSubLum = subtitleLuminance.isFinite
+        ? subtitleLuminance.clamp(0.5, 1.0)
+        : 1.0;
+    final subLumChannel =
+        (safeSubLum * 255).round().clamp(0, 255).toRadixString(16).padLeft(2, '0').toUpperCase();
     final isCinema = renderProfile == FiraRenderProfile.cinema;
     final isBalanced = renderProfile == FiraRenderProfile.balanced;
     final isSmooth = renderProfile == FiraRenderProfile.smooth;
@@ -495,11 +574,18 @@ class PlayerEngineSettings {
           'protocol_whitelist=[${defaultProtocolWhitelist.join(',')}]',
       'hls-bitrate': 'max',
       'cache': 'yes',
-      'demuxer-max-bytes': isAndroid
-          ? '${effectiveBufferMb * 1024 * 1024}'
-          : '${effectiveBufferMb}MiB',
-      'demuxer-max-back-bytes': '${backBytesMb}MiB',
-      'demuxer-readahead-secs': isAndroid ? '30' : '60',
+      'cache-on-disk': useDiskCache ? 'yes' : 'no',
+      'demuxer-max-bytes': useDiskCache
+          ? '${diskForwardMb}MiB'
+          : (isAndroid
+                ? '${effectiveBufferMb * 1024 * 1024}'
+                : '${effectiveBufferMb}MiB'),
+      'demuxer-max-back-bytes': useDiskCache
+          ? '${diskBackMb}MiB'
+          : '${backBytesMb}MiB',
+      'demuxer-readahead-secs': useDiskCache
+          ? '180'
+          : (isAndroid ? '30' : '60'),
       'cache-pause': 'yes',
       'cache-pause-wait': '1',
       'hr-seek': 'yes',
@@ -600,6 +686,8 @@ class PlayerEngineSettings {
       'sub-scale-signs': 'no',
       'sub-use-margins': 'yes',
       'sub-fix-timing': 'yes',
+      if (safeSubLum < 0.999)
+        'sub-color': '#$subLumChannel$subLumChannel$subLumChannel',
       if (isAndroid && enableLibass) ...{
         'sub-fonts-dir': '/system/fonts',
         'sub-font': 'Noto Sans CJK SC',
@@ -668,7 +756,9 @@ class PlayerEngineSettings {
       other.audioVoiceBoost == audioVoiceBoost &&
       other.backgroundAudioPlayback == backgroundAudioPlayback &&
       other.autoFrameRateMatching == autoFrameRateMatching &&
-      other.afrAllowNonSeamless == afrAllowNonSeamless;
+      other.afrAllowNonSeamless == afrAllowNonSeamless &&
+      other.diskCacheEnabled == diskCacheEnabled &&
+      other.diskCacheMaxGb == diskCacheMaxGb;
 
   @override
   int get hashCode => Object.hashAll([
@@ -703,6 +793,8 @@ class PlayerEngineSettings {
         backgroundAudioPlayback,
         autoFrameRateMatching,
         afrAllowNonSeamless,
+        diskCacheEnabled,
+        diskCacheMaxGb,
       ]);
 }
 
@@ -726,12 +818,17 @@ class PlayerEngineSettingsNotifier extends Notifier<PlayerEngineSettings> {
 
   Future<PlayerEngineSettings> _hydrate() async {
     try {
-      final raw = await ref.read(firaCoreProvider).getSetting(_key);
-      if (raw == null || raw.trim().isEmpty) return state;
-      final decoded = jsonDecode(raw);
-      if (decoded is Map<String, dynamic>) {
-        state = PlayerEngineSettings.fromJson(decoded);
+      final core = ref.read(firaCoreProvider);
+      final raw = await core.getSetting(_key);
+      var next = state;
+      if (raw != null && raw.trim().isNotEmpty) {
+        final decoded = jsonDecode(raw);
+        if (decoded is Map<String, dynamic>) {
+          next = PlayerEngineSettings.fromJson(decoded);
+        }
       }
+      next = await PlayerEngineSettings.resolveWithDiskCacheSettings(core, next);
+      state = next;
     } catch (_) {}
     return state;
   }

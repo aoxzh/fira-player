@@ -150,7 +150,7 @@ extension _VideoPlayerSheets on _VideoPlayerPageState {
     _update(() {
       _skipSegments = [..._skipSegments.where((s) => s.kind != FiraSkipSegmentKind.intro), seg];
     });
-    if (widget.target.itemId > 0) {
+    if (widget.target.itemId > 0 && !isIsolatedNsfwItemUid(widget.target.itemUid)) {
       unawaited(persistManualIntroSegment(
         core: ref.read(firaCoreProvider), itemId: widget.target.itemId, segment: seg,
       ));
@@ -158,6 +158,24 @@ extension _VideoPlayerSheets on _VideoPlayerPageState {
     _showTransient(FiraTransientFeedback(
       icon: Icons.flag_rounded, label: AppLocalizations.of(context).skipIntroButton,
       subtitle: '${formatPlayerDuration(seg.start)}–${formatPlayerDuration(seg.end)}',
+      accentColor: FiraPalette.darkFlameGold,
+    ));
+  }
+
+  void _markRemainingAsOutro() {
+    final dur = _durationVN.value > Duration.zero
+        ? _durationVN.value
+        : Duration(milliseconds: widget.target.durationMs);
+    final pos = _positionVN.value;
+    if (dur <= Duration.zero || pos >= dur) return;
+    final remainingSec = (dur - pos).inSeconds;
+    final maxAllowedSec = (dur.inSeconds - _seriesSkipPref.introSec - 1).clamp(1, 300);
+    final outroSec = remainingSec.clamp(1, maxAllowedSec);
+    _onSeriesSkipPrefChanged(_seriesSkipPref.copyWith(outroSec: outroSec));
+    _showTransient(FiraTransientFeedback(
+      icon: Icons.outlined_flag_rounded,
+      label: AppLocalizations.of(context).skipOutroButton,
+      subtitle: '${outroSec}s',
       accentColor: FiraPalette.darkFlameGold,
     ));
   }
@@ -187,9 +205,13 @@ extension _VideoPlayerSheets on _VideoPlayerPageState {
         audioNightModeDrc: next.nightModeDrc,
         audioVoiceBoost: next.voiceBoost,
       ));
-      unawaited(MpvProControls.applyAudioEnhance(
-        _player, next, includeLoudnorm: ref.read(playerEngineSettingsProvider).audioLoudnorm,
-      ));
+      if (_isMedia3Active) {
+        unawaited(_backendSetVolume(_volume));
+      } else {
+        unawaited(MpvProControls.applyAudioEnhance(
+          _player, next, includeLoudnorm: ref.read(playerEngineSettingsProvider).audioLoudnorm,
+        ));
+      }
     },
     onToggleMiniWindow: () => unawaited(_toggleMiniWindow()),
   ));
@@ -205,9 +227,9 @@ extension _VideoPlayerSheets on _VideoPlayerPageState {
   }
 
   Future<void> _refreshTelemetry() async {
-    if (!mounted || !_showStatsHud) return;
+    if (!mounted || !_showStatsHud || _isMedia3Active) return;
     final snapshot = await MpvEngineConfigurator.queryTelemetry(_player);
-    if (mounted && _showStatsHud) _telemetryVN.value = snapshot;
+    if (mounted && _showStatsHud && !_isMedia3Active) _telemetryVN.value = snapshot;
   }
 
   void _onConnectTick() {
@@ -227,6 +249,26 @@ extension _VideoPlayerSheets on _VideoPlayerPageState {
     try {
       for (final cmd in await ref.read(firaCoreProvider).connectPollCommands()) {
         if (!mounted) return;
+        if (_isMedia3Active) {
+          if (cmd.kind == 'play') {
+            await _backendPlay();
+            continue;
+          }
+          if (cmd.kind == 'pause') {
+            await _backendPause();
+            continue;
+          }
+          if (cmd.kind == 'toggle') {
+            await _backendPlayOrPause();
+            continue;
+          }
+          if (cmd.kind == 'seek' && cmd.positionMs != null) {
+            await _backendSeek(
+              Duration(milliseconds: cmd.positionMs!.clamp(0, 1 << 40)),
+            );
+            continue;
+          }
+        }
         await applyPlayerConnectCommand(
           cmd: cmd, player: _player,
           onStop: () { if (mounted) Navigator.of(context).maybePop(); },
@@ -337,7 +379,7 @@ extension _VideoPlayerSheets on _VideoPlayerPageState {
     if (jumped != null) {
       final dur = _durationVN.value;
       final clamped = dur > Duration.zero && jumped > dur ? dur : jumped;
-      unawaited(_player.seek(clamped));
+      unawaited(_backendSeek(clamped));
       final l10n = AppLocalizations.of(context);
       _showTransient(FiraTransientFeedback(
         icon: Icons.schedule_rounded,
@@ -389,7 +431,7 @@ extension _VideoPlayerSheets on _VideoPlayerPageState {
     if (_teardown.isDisposed) return;
     switch (action) {
       case 'play_pause':
-        unawaited(_player.playOrPause());
+        unawaited(_backendPlayOrPause());
       case 'rewind':
         _seekRelative(const Duration(seconds: -10));
       case 'forward':
@@ -449,7 +491,7 @@ extension _VideoPlayerSheets on _VideoPlayerPageState {
 
   void _openChaptersSheet() => _openModalWithOsdHold(showPlayerChaptersModal(
     context, chapters: _chapters, currentPosition: _positionVN.value,
-    onSeek: (pos) => unawaited(_player.seek(pos)),
+    onSeek: (pos) => unawaited(_backendSeek(pos)),
   ));
 
   void _openQueueDrawer() {
@@ -482,7 +524,7 @@ extension _VideoPlayerSheets on _VideoPlayerPageState {
     onSelectPlaylist: widget.onResolveBlurayPlaylist == null
         ? null
         : (pl) => unawaited(_switchBlurayPlaylist(pl)),
-    onSeekChapter: (pos) => unawaited(_player.seek(pos)),
+    onSeekChapter: (pos) => unawaited(_backendSeek(pos)),
     onOpenInteractiveDiscMenu: (widget.opticalDisc != null ||
             widget.target.uri.toLowerCase().startsWith('bd://') ||
             widget.target.uri.toLowerCase().startsWith('dvd://'))
@@ -510,7 +552,9 @@ extension _VideoPlayerSheets on _VideoPlayerPageState {
   ));
 
   void _openSubtitleStyleSheet() => _openModalWithOsdHold(showSubtitleStyleSheet(
-    context, player: _player,
+    context,
+    player: _player,
+    onConfigChanged: _backendApplySubtitleStyle,
   ));
 
   void _onSeriesSkipPrefChanged(SeriesSkipPreference next) {
@@ -518,13 +562,23 @@ extension _VideoPlayerSheets on _VideoPlayerPageState {
       _seriesSkipPref = next;
       _skipSegments = _computeSkipSegments();
     });
+    if (isIsolatedNsfwItemUid(widget.target.itemUid)) return;
     final key = resolveSeriesSkipKey(target: widget.target, queue: widget.queue);
     unawaited(next.save(_core, key));
   }
 
   void _openUnifiedCinemaDrawer([
     PlayerDrawerTab initialTab = PlayerDrawerTab.playback,
-  ]) => _openModalWithOsdHold(showPlayerUnifiedDrawer(
+  ]) {
+    final binding = _hasOpticalDiscSupport
+        ? null
+        : PlayerDrawerSkipMarkBinding(
+            onMarkIntroHere: _markCurrentAsIntro,
+            onMarkOutroHere: _markRemainingAsOutro,
+          );
+    PlayerDrawerSkipMarkBinding.active = binding;
+    _openModalWithOsdHold(
+      showPlayerUnifiedDrawer(
     context,
     player: _player,
     initialTab: initialTab,
@@ -608,14 +662,18 @@ extension _VideoPlayerSheets on _VideoPlayerPageState {
         audioNightModeDrc: next.nightModeDrc,
         audioVoiceBoost: next.voiceBoost,
       ));
-      final engine = ref.read(playerEngineSettingsProvider);
-      unawaited(MpvEngineConfigurator.applyAudioOutput(
-        _player,
-        passthroughMode: engine.effectiveAudioPassthroughMode,
-        channelMode: engine.audioChannelMode,
-        enhance: next,
-        loudnorm: engine.audioLoudnorm,
-      ));
+      if (_isMedia3Active) {
+        unawaited(_backendSetVolume(_volume));
+      } else {
+        final engine = ref.read(playerEngineSettingsProvider);
+        unawaited(MpvEngineConfigurator.applyAudioOutput(
+          _player,
+          passthroughMode: engine.effectiveAudioPassthroughMode,
+          channelMode: engine.audioChannelMode,
+          enhance: next,
+          loudnorm: engine.audioLoudnorm,
+        ));
+      }
     },
     onSelectSubtitleTrack: (t) {
       unawaited(_selectSubtitleTrack(t));
@@ -644,7 +702,13 @@ extension _VideoPlayerSheets on _VideoPlayerPageState {
     onSearchOnlineSubtitles: _openOnlineSubtitleSheet,
     onAiTranslateBilingual: () => unawaited(_openAiBilingualTranslateDialog()),
     onOpenSubtitleStyleSheet: _openSubtitleStyleSheet,
-  ));
+      ).whenComplete(() {
+        if (identical(PlayerDrawerSkipMarkBinding.active, binding)) {
+          PlayerDrawerSkipMarkBinding.active = null;
+        }
+      }),
+    );
+  }
 
   void _openEngineSettingsSheet() => _openModalWithOsdHold(showPlayerEngineSettingsModal(
     context, player: _player,
@@ -782,10 +846,21 @@ extension _VideoPlayerSheets on _VideoPlayerPageState {
     if (preset == _qualityPreset || _teardown.isDisposed) return;
     final resumePos = _positionVN.value;
     _update(() => _qualityPreset = preset);
-    await _player.open(
-      Media(preset.buildStreamUri(widget.target.uri), httpHeaders: widget.httpHeaders, start: resumePos),
-      play: _playing,
-    );
+    final nextUri = preset.buildStreamUri(widget.target.uri);
+    if (_isMedia3Active) {
+      await _androidMedia3!.open(
+        uri: nextUri,
+        httpHeaders: widget.httpHeaders,
+        start: resumePos,
+        autoPlay: _playing,
+        externalSubtitles: _mergedExternalSubtitles,
+      );
+    } else {
+      await _player.open(
+        Media(nextUri, httpHeaders: widget.httpHeaders, start: resumePos),
+        play: _playing,
+      );
+    }
     if (await _teardown.abortIfDisposed()) return;
     if (mounted) {
       _showTransient(FiraTransientFeedback(
@@ -802,41 +877,6 @@ extension _VideoPlayerSheets on _VideoPlayerPageState {
       _player,
       _onDiscMenuActiveChanged,
     );
-  }
-
-  void _onDiscMenuActiveChanged(bool active) {
-    if (_teardown.isDisposed || !mounted) return;
-    final wasInteractive = _discMenuInteractive;
-    if (active) {
-      // Entering Top Menu or Popup Menu: hide standard playback seekbar OSD so
-      // the native HDMV/BD-J animated menu renders completely unobstructed.
-      _osdVisibleVN.value = false;
-      if (!wasInteractive) _update(() => _discMenuInteractive = true);
-    } else if (wasInteractive) {
-      // libbluray frequently reports disc-menu-active=no while a BD-J Java Xlet
-      // overlay or animated Blu-ray menu background clip (typically <35m) is still
-      // on screen. Keep interactive menu mode active so the bottom seekbar never
-      // pops up over Blu-ray menu buttons; users can tap the top-right exit pill
-      // anytime to restore normal seekbar controls.
-      final isBdj = (widget.opticalDisc?.hasBdjMenu ?? false) ||
-          (widget.blurayMenu?.hasBdjMenu ?? false);
-      final dur = _durationVN.value;
-      final looksLikeMenuLoop =
-          dur == Duration.zero || dur < const Duration(minutes: 35);
-      if (isBdj || _discMenuPinned || looksLikeMenuLoop) {
-        _osdVisibleVN.value = false;
-        return;
-      }
-      // Leaving a standard HDMV/DVD menu into a full feature film: restore controls.
-      _update(() => _discMenuInteractive = false);
-      unawaited(_loadChaptersDelayed());
-      unawaited(
-        Future<void>.delayed(
-          const Duration(milliseconds: 500),
-          _refreshStartupFormatBadges,
-        ),
-      );
-    }
   }
 
   void _handlePlayerLogForBluray(PlayerLog log) {
