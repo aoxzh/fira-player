@@ -292,34 +292,30 @@ class _HomePageState extends ConsumerState<HomePage> {
             final item = items[idx];
             return SizedBox(
               width: cardWidth,
-              child: FiraEntrance(
-                staggerIndex: idx,
-                offset: const Offset(0, 12),
-                child: TvSpotlightFocusableItem(
-                  item: item,
-                  cardKeyPrefix: 'tv_home_$chevronKeyPrefix',
-                  onActivate: () => _openDetail(context, ref, item),
-                  onFocused: _setTvFocusedItem,
-                  child: FiraPressScale(
-                    pressedScale: 0.97,
-                    hoverScale: 1.0,
-                    borderRadius: BorderRadius.circular(FiraRadius.posterGrid),
-                    child: PosterCard(
+              child: TvSpotlightFocusableItem(
+                item: item,
+                cardKeyPrefix: 'tv_home_$chevronKeyPrefix',
+                onActivate: () => _openDetail(context, ref, item),
+                onFocused: _setTvFocusedItem,
+                child: FiraPressScale(
+                  pressedScale: 0.97,
+                  hoverScale: 1.0,
+                  borderRadius: BorderRadius.circular(FiraRadius.posterGrid),
+                  child: PosterCard(
+                    item: item,
+                    onTap: () => _openDetail(context, ref, item),
+                    onSecondaryTapUp: (pos) => handleMediaCardSecondaryTap(
+                      context: context,
+                      ref: ref,
                       item: item,
-                      onTap: () => _openDetail(context, ref, item),
-                      onSecondaryTapUp: (pos) => handleMediaCardSecondaryTap(
-                        context: context,
-                        ref: ref,
-                        item: item,
-                        globalPosition: pos,
-                        onPlay: () => _playItem(context, ref, item),
-                      ),
-                      onLongPress: () => handleMediaCardLongPress(
-                        context: context,
-                        ref: ref,
-                        item: item,
-                        onPlay: () => _playItem(context, ref, item),
-                      ),
+                      globalPosition: pos,
+                      onPlay: () => _playItem(context, ref, item),
+                    ),
+                    onLongPress: () => handleMediaCardLongPress(
+                      context: context,
+                      ref: ref,
+                      item: item,
+                      onPlay: () => _playItem(context, ref, item),
                     ),
                   ),
                 ),
@@ -352,7 +348,7 @@ class _HomePageState extends ConsumerState<HomePage> {
         ? ref.watch(nextUpEpisodesProvider)
         : AsyncValue.data(widget.initialNextUp!);
     final recentAsync = widget.initialRecent == null
-        ? ref.watch(libraryMediaProvider(null))
+        ? ref.watch(homeRecentMediaProvider)
         : AsyncValue.data(widget.initialRecent!);
     final shelves = ref.watch(homeShelvesConfigProvider);
 
@@ -434,6 +430,7 @@ class _HomePageState extends ConsumerState<HomePage> {
                 duration: FiraDurations.normal,
                 offset: const Offset(0, 8),
                 beginScale: 0.992,
+                fadeOpacity: false,
                 child: HomeHeroBanner(
                   items: heroItems,
                   fullBleed: true,
@@ -560,57 +557,53 @@ class _HomePageState extends ConsumerState<HomePage> {
                                 ),
                           ),
                   );
-                  return FiraEntrance(
-                    staggerIndex: idx,
-                    offset: const Offset(0, 12),
-                    child: TvSpotlightFocusableItem(
-                      item: item,
-                      cardKeyPrefix: 'tv_home_cw',
-                      borderRadius: FiraRadius.stillCard,
-                      onActivate: () => _playItem(context, ref, item),
-                      onFocused: _setTvFocusedItem,
-                      child: FiraPressScale(
-                        pressedScale: 0.97,
-                        hoverScale: 1.0,
-                        borderRadius: BorderRadius.circular(FiraRadius.stillCard),
-                        child: entry.hasMultipleCopies
-                            ? Stack(
-                                children: [
-                                  card,
-                                  Positioned(
-                                    top: FiraSpacing.xs + 2,
-                                    right: FiraSpacing.xs + 2,
-                                    child: Material(
-                                      color: Colors.transparent,
-                                      child: InkWell(
-                                        key: Key('cw_copies_pill_${item.id}'),
-                                        borderRadius: BorderRadius.circular(
-                                          FiraRadius.tag,
+                  return TvSpotlightFocusableItem(
+                    item: item,
+                    cardKeyPrefix: 'tv_home_cw',
+                    borderRadius: FiraRadius.stillCard,
+                    onActivate: () => _playItem(context, ref, item),
+                    onFocused: _setTvFocusedItem,
+                    child: FiraPressScale(
+                      pressedScale: 0.97,
+                      hoverScale: 1.0,
+                      borderRadius: BorderRadius.circular(FiraRadius.stillCard),
+                      child: entry.hasMultipleCopies
+                          ? Stack(
+                              children: [
+                                card,
+                                Positioned(
+                                  top: FiraSpacing.xs + 2,
+                                  right: FiraSpacing.xs + 2,
+                                  child: Material(
+                                    color: Colors.transparent,
+                                    child: InkWell(
+                                      key: Key('cw_copies_pill_${item.id}'),
+                                      borderRadius: BorderRadius.circular(
+                                        FiraRadius.tag,
+                                      ),
+                                      onTap: openCopiesSheet,
+                                      child: DecoratedBox(
+                                        decoration: BoxDecoration(
+                                          color: FiraPalette.oledBackground
+                                              .withValues(alpha: 0.80),
+                                          borderRadius: BorderRadius.circular(
+                                            FiraRadius.tag,
+                                          ),
                                         ),
-                                        onTap: openCopiesSheet,
-                                        child: DecoratedBox(
-                                          decoration: BoxDecoration(
-                                            color: FiraPalette.oledBackground
-                                                .withValues(alpha: 0.80),
-                                            borderRadius: BorderRadius.circular(
-                                              FiraRadius.tag,
-                                            ),
-                                          ),
-                                          child: FiraMetaTag(
-                                            label:
-                                                formatContinueWatchingCopiesLabel(
-                                                  locale,
-                                                  entry.copyCount,
-                                                ),
-                                          ),
+                                        child: FiraMetaTag(
+                                          label:
+                                              formatContinueWatchingCopiesLabel(
+                                                locale,
+                                                entry.copyCount,
+                                              ),
                                         ),
                                       ),
                                     ),
                                   ),
-                                ],
-                              )
-                            : card,
-                      ),
+                                ),
+                              ],
+                            )
+                          : card,
                     ),
                   );
                 },
@@ -667,45 +660,41 @@ class _HomePageState extends ConsumerState<HomePage> {
                 itemCount: nextUp.length,
                 itemBuilder: (context, idx) {
                   final item = nextUp[idx];
-                  return FiraEntrance(
-                    staggerIndex: idx,
-                    offset: const Offset(0, 12),
-                    child: TvSpotlightFocusableItem(
-                      item: item,
-                      cardKeyPrefix: 'tv_home_next_up',
-                      borderRadius: FiraRadius.stillCard,
-                      onActivate: () => item.kind == 'episode'
-                          ? _playItem(context, ref, item)
-                          : _openDetail(context, ref, item),
-                      onFocused: _setTvFocusedItem,
-                      child: FiraPressScale(
-                        pressedScale: 0.97,
-                        hoverScale: 1.0,
-                        borderRadius: BorderRadius.circular(FiraRadius.stillCard),
-                        child: ContinueWatchingCard(
+                  return TvSpotlightFocusableItem(
+                    item: item,
+                    cardKeyPrefix: 'tv_home_next_up',
+                    borderRadius: FiraRadius.stillCard,
+                    onActivate: () => item.kind == 'episode'
+                        ? _playItem(context, ref, item)
+                        : _openDetail(context, ref, item),
+                    onFocused: _setTvFocusedItem,
+                    child: FiraPressScale(
+                      pressedScale: 0.97,
+                      hoverScale: 1.0,
+                      borderRadius: BorderRadius.circular(FiraRadius.stillCard),
+                      child: ContinueWatchingCard(
+                        item: item,
+                        badgeText: item.episodeNo != null
+                            ? 'S${(item.seasonNo ?? 1).toString().padLeft(2, '0')}E${item.episodeNo.toString().padLeft(2, '0')}'
+                            : l10n.homeNextUpBadge,
+                        subtitleOverride: item.year != null
+                            ? '${item.year}${item.childCount > 0 ? ' · ${item.childCount} EP' : ''}'
+                            : null,
+                        onTap: () => item.kind == 'episode'
+                            ? _playItem(context, ref, item)
+                            : _openDetail(context, ref, item),
+                        onSecondaryTapUp: (pos) => handleMediaCardSecondaryTap(
+                          context: context,
+                          ref: ref,
                           item: item,
-                          badgeText: item.episodeNo != null
-                              ? 'S${(item.seasonNo ?? 1).toString().padLeft(2, '0')}E${item.episodeNo.toString().padLeft(2, '0')}'
-                              : l10n.homeNextUpBadge,
-                          subtitleOverride: item.year != null
-                              ? '${item.year}${item.childCount > 0 ? ' · ${item.childCount} EP' : ''}'
-                              : null,
-                          onTap: () => item.kind == 'episode'
-                              ? _playItem(context, ref, item)
-                              : _openDetail(context, ref, item),
-                          onSecondaryTapUp: (pos) => handleMediaCardSecondaryTap(
-                            context: context,
-                            ref: ref,
-                            item: item,
-                            globalPosition: pos,
-                            onPlay: () => _playItem(context, ref, item),
-                          ),
-                          onLongPress: () => handleMediaCardLongPress(
-                            context: context,
-                            ref: ref,
-                            item: item,
-                            onPlay: () => _playItem(context, ref, item),
-                          ),
+                          globalPosition: pos,
+                          onPlay: () => _playItem(context, ref, item),
+                        ),
+                        onLongPress: () => handleMediaCardLongPress(
+                          context: context,
+                          ref: ref,
+                          item: item,
+                          onPlay: () => _playItem(context, ref, item),
                         ),
                       ),
                     ),
@@ -722,7 +711,7 @@ class _HomePageState extends ConsumerState<HomePage> {
                 title: l10n.homeRecentlyAdded,
                 shelfKey: 'recently_added',
                 error: recentAsync.error!,
-                onRetry: () => ref.invalidate(libraryMediaProvider(null)),
+                onRetry: () => ref.invalidate(homeRecentMediaProvider),
               ),
             );
             break;
@@ -754,36 +743,32 @@ class _HomePageState extends ConsumerState<HomePage> {
                 ),
                 delegate: SliverChildBuilderDelegate((context, idx) {
                   final item = recent[idx];
-                  return FiraEntrance(
-                    staggerIndex: idx,
-                    offset: const Offset(0, 14),
-                    child: TvSpotlightFocusableItem(
-                      item: item,
-                      cardKeyPrefix: 'tv_home_recent',
-                      onActivate: () => _openDetail(context, ref, item),
-                      onFocused: _setTvFocusedItem,
-                      child: FiraPressScale(
-                        pressedScale: 0.97,
-                        hoverScale: 1.0,
-                        borderRadius: BorderRadius.circular(
-                          FiraRadius.posterGrid,
-                        ),
-                        child: PosterCard(
+                  return TvSpotlightFocusableItem(
+                    item: item,
+                    cardKeyPrefix: 'tv_home_recent',
+                    onActivate: () => _openDetail(context, ref, item),
+                    onFocused: _setTvFocusedItem,
+                    child: FiraPressScale(
+                      pressedScale: 0.97,
+                      hoverScale: 1.0,
+                      borderRadius: BorderRadius.circular(
+                        FiraRadius.posterGrid,
+                      ),
+                      child: PosterCard(
+                        item: item,
+                        onTap: () => _openDetail(context, ref, item),
+                        onSecondaryTapUp: (pos) => handleMediaCardSecondaryTap(
+                          context: context,
+                          ref: ref,
                           item: item,
-                          onTap: () => _openDetail(context, ref, item),
-                          onSecondaryTapUp: (pos) => handleMediaCardSecondaryTap(
-                            context: context,
-                            ref: ref,
-                            item: item,
-                            globalPosition: pos,
-                            onPlay: () => _playItem(context, ref, item),
-                          ),
-                          onLongPress: () => handleMediaCardLongPress(
-                            context: context,
-                            ref: ref,
-                            item: item,
-                            onPlay: () => _playItem(context, ref, item),
-                          ),
+                          globalPosition: pos,
+                          onPlay: () => _playItem(context, ref, item),
+                        ),
+                        onLongPress: () => handleMediaCardLongPress(
+                          context: context,
+                          ref: ref,
+                          item: item,
+                          onPlay: () => _playItem(context, ref, item),
                         ),
                       ),
                     ),
@@ -933,7 +918,7 @@ class _HomePageState extends ConsumerState<HomePage> {
     );
 
     final scrollView = CustomScrollView(
-      scrollCacheExtent: const ScrollCacheExtent.pixels(640),
+      scrollCacheExtent: const ScrollCacheExtent.pixels(250),
       slivers: slivers,
     );
 

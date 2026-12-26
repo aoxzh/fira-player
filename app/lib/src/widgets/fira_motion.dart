@@ -108,6 +108,7 @@ class FiraEntrance extends StatefulWidget {
     this.curve = FiraCurves.cinema,
     this.offset = const Offset(0, 14),
     this.beginScale = 0.985,
+    this.fadeOpacity = true,
   });
 
   final Widget child;
@@ -117,6 +118,10 @@ class FiraEntrance extends StatefulWidget {
   final Curve curve;
   final Offset offset;
   final double beginScale;
+
+  /// Whether to fade opacity from 0..1 during entrance. Set to `false` on
+  /// large or dense surfaces to avoid GPU `saveLayer` offscreen allocations.
+  final bool fadeOpacity;
 
   @override
   State<FiraEntrance> createState() => _FiraEntranceState();
@@ -188,17 +193,21 @@ class _FiraEntranceState extends State<FiraEntrance>
       child: widget.child,
       builder: (context, child) {
         final t = _curved!.value.clamp(0.0, 1.0);
+        if (t >= 1.0) {
+          return child!;
+        }
         final inv = 1.0 - t;
         final scale = widget.beginScale + (1.0 - widget.beginScale) * t;
-        return Opacity(
-          opacity: t,
-          child: Transform.translate(
-            offset: Offset(widget.offset.dx * inv, widget.offset.dy * inv),
-            child: widget.beginScale == 1.0
-                ? child
-                : Transform.scale(scale: scale, child: child),
-          ),
+        final transformed = Transform.translate(
+          offset: Offset(widget.offset.dx * inv, widget.offset.dy * inv),
+          child: widget.beginScale == 1.0
+              ? child
+              : Transform.scale(scale: scale, child: child),
         );
+        if (!widget.fadeOpacity) {
+          return transformed;
+        }
+        return Opacity(opacity: t, child: transformed);
       },
     );
   }

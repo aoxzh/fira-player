@@ -11,9 +11,17 @@ import 'connect_runtime.dart';
 import 'pairing_code_dialog.dart';
 
 class ConnectPairingHost extends ConsumerStatefulWidget {
-  const ConnectPairingHost({super.key, required this.child});
+  const ConnectPairingHost({
+    super.key,
+    required this.child,
+    this.startupDelay = Duration.zero,
+  });
 
   final Widget child;
+
+  /// Optional delay before attaching to [connectRuntimeProvider] so app launch
+  /// does not eagerly start LAN mDNS/HTTP listeners during first-frame render.
+  final Duration startupDelay;
 
   @override
   ConsumerState<ConnectPairingHost> createState() => _ConnectPairingHostState();
@@ -21,9 +29,34 @@ class ConnectPairingHost extends ConsumerStatefulWidget {
 
 class _ConnectPairingHostState extends ConsumerState<ConnectPairingHost> {
   bool _showing = false;
+  bool _attached = false;
+  Timer? _attachTimer;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.startupDelay <= Duration.zero) {
+      _attached = true;
+    } else {
+      _attachTimer = Timer(widget.startupDelay, () {
+        if (mounted && !_attached) {
+          setState(() => _attached = true);
+        }
+      });
+    }
+  }
+
+  @override
+  void dispose() {
+    _attachTimer?.cancel();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
+    if (!_attached) {
+      return widget.child;
+    }
     ref.listen<ConnectIncomingPairing?>(
       connectRuntimeProvider.select((s) => s.incomingPairing),
       (previous, next) {

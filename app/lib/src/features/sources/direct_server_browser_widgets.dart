@@ -7,9 +7,19 @@ import 'package:material_ui/material_ui.dart';
 import '../../bridge/fira_library_bridge_ext.dart';
 import '../../theme/theme.dart';
 
-Widget directNetImg(String? url, Widget fallback) =>
-    url != null && url.isNotEmpty
-    ? Image.network(url, fit: BoxFit.cover, errorBuilder: (_, _, _) => fallback)
+Widget directNetImg(
+  String? url,
+  Widget fallback, {
+  int cacheWidth = 360,
+}) => url != null && url.isNotEmpty
+    ? Image.network(
+        url,
+        fit: BoxFit.cover,
+        cacheWidth: cacheWidth,
+        gaplessPlayback: true,
+        filterQuality: FilterQuality.low,
+        errorBuilder: (_, _, _) => fallback,
+      )
     : fallback;
 
 Widget directProgressBar(FiraColors colors, double value, double height) =>
@@ -170,6 +180,7 @@ class DirectWideCard extends StatelessWidget {
                             color: colors.onSurfaceVariant,
                           ),
                         ),
+                        cacheWidth: 540,
                       ),
                     ),
                     if (item.hdrBadge != null || item.resolutionBadge != null)
@@ -251,6 +262,7 @@ class DirectPosterCard extends StatelessWidget {
                           color: colors.onSurfaceVariant,
                         ),
                       ),
+                      cacheWidth: 360,
                     ),
                   ),
                   if (item.isWatched)

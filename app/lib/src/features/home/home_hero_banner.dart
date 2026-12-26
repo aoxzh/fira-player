@@ -745,7 +745,7 @@ class _HeroNavButton extends StatelessWidget {
       borderRadius: BorderRadius.circular(FiraRadius.pill),
       child: FiraGlassSurface(
         tier: FiraGlassTier.pill,
-        enableDesktopBlur: true,
+        enableDesktopBlur: false,
         borderRadius: BorderRadius.circular(FiraRadius.pill),
         child: SizedBox(
           width: size,

@@ -22,6 +22,7 @@ import 'dart:typed_data';
 import 'package:media_kit/ffi/ffi.dart';
 import 'package:media_kit/generated/libmpv/bindings.dart' as generated;
 
+import 'media_kit_lazy_init.dart';
 import 'player_seekbar_track.dart';
 
 /// Encodes raw 32-bit BGRA / BGR0 pixels (as returned by libmpv `screenshot-raw`)
@@ -153,6 +154,7 @@ class MpvLiveThumbnailExtractor implements LiveThumbnailFrameExtractor {
     if (path == null || path.isEmpty || _isUnsupportedUri(uri)) {
       return;
     }
+    ensureMediaKitInitialized();
 
     final completer = Completer<void>();
     _openCompleter = completer;

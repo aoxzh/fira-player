@@ -312,7 +312,7 @@ class _ShelfPaddleButton extends StatelessWidget {
         showHoverGlow: true,
         child: FiraGlassSurface(
           tier: FiraGlassTier.pill,
-          enableDesktopBlur: true,
+          enableDesktopBlur: false,
           borderRadius: BorderRadius.circular(FiraRadius.pill),
           child: SizedBox(
             width: 38,
@@ -409,7 +409,7 @@ class HomeTopActionsCapsule extends StatelessWidget {
         return FiraGlassSurface(
           key: const Key('home_top_actions_capsule'),
           tier: FiraGlassTier.pill,
-          enableDesktopBlur: true,
+          enableDesktopBlur: false,
           showShadow: overBackdrop,
           borderRadius: BorderRadius.circular(FiraRadius.pill),
           padding: EdgeInsets.symmetric(

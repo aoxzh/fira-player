@@ -7,9 +7,19 @@ import '../../bridge/fira_library_bridge_ext.dart';
 import '../../l10n/generated/app_localizations.dart';
 import '../../theme/theme.dart';
 
-Widget directDetailNetImg(String? url, Widget fallback) =>
-    url != null && url.isNotEmpty
-    ? Image.network(url, fit: BoxFit.cover, errorBuilder: (_, _, _) => fallback)
+Widget directDetailNetImg(
+  String? url,
+  Widget fallback, {
+  int cacheWidth = 480,
+}) => url != null && url.isNotEmpty
+    ? Image.network(
+        url,
+        fit: BoxFit.cover,
+        cacheWidth: cacheWidth,
+        gaplessPlayback: true,
+        filterQuality: FilterQuality.low,
+        errorBuilder: (_, _, _) => fallback,
+      )
     : fallback;
 
 class DirectEpisodeCard extends StatelessWidget {
@@ -66,6 +76,7 @@ class DirectEpisodeCard extends StatelessWidget {
                                 color: colors.onSurfaceVariant,
                               ),
                             ),
+                            cacheWidth: 320,
                           ),
                         ),
                         if (episode.isWatched)
@@ -198,6 +209,7 @@ class DirectPersonTile extends StatelessWidget {
                     ),
                   ),
                 ),
+                cacheWidth: 160,
               ),
             ),
           ),

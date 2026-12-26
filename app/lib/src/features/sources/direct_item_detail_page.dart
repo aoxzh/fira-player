@@ -313,7 +313,14 @@ class _DirectItemDetailPageState extends ConsumerState<DirectItemDetailPage> {
       children: [
         ConstrainedBox(
           constraints: const BoxConstraints(maxHeight: 56, maxWidth: 280),
-          child: Image.network(logoUrl, fit: BoxFit.contain, alignment: Alignment.centerLeft, errorBuilder: (_, _, _) => fallback),
+          child: Image.network(
+            logoUrl,
+            fit: BoxFit.contain,
+            alignment: Alignment.centerLeft,
+            cacheWidth: 560,
+            filterQuality: FilterQuality.low,
+            errorBuilder: (_, _, _) => fallback,
+          ),
         ),
         const SizedBox(height: 4),
         Text(_title, maxLines: 1, overflow: TextOverflow.ellipsis, style: tt.labelMedium?.copyWith(color: colors.onSurfaceVariant)),
@@ -476,7 +483,7 @@ class _DirectItemDetailPageState extends ConsumerState<DirectItemDetailPage> {
                     colors: [colors.surfaceVariant, colors.surfaceElevated],
                   ),
                 ),
-                child: directDetailNetImg(_posterUrl, placeholder),
+                child: directDetailNetImg(_posterUrl, placeholder, cacheWidth: 400),
               ),
               if (_positionMs > 0 && _runtimeMs > 0 && !_isWatched)
                 Positioned(
@@ -665,7 +672,7 @@ class _DirectItemDetailPageState extends ConsumerState<DirectItemDetailPage> {
         fit: StackFit.expand,
         children: [
           if (_backdropUrl?.isNotEmpty ?? false)
-            Opacity(opacity: 0.28, child: directDetailNetImg(_backdropUrl, const SizedBox.shrink())),
+            Opacity(opacity: 0.28, child: directDetailNetImg(_backdropUrl, const SizedBox.shrink(), cacheWidth: 960)),
           DecoratedBox(
             decoration: BoxDecoration(
               gradient: LinearGradient(
@@ -722,7 +729,7 @@ class _DirectItemDetailPageState extends ConsumerState<DirectItemDetailPage> {
         children: [
           Stack(
             children: [
-              SizedBox(height: 240, width: double.infinity, child: directDetailNetImg(_backdropUrl, heroFallback)),
+              SizedBox(height: 240, width: double.infinity, child: directDetailNetImg(_backdropUrl, heroFallback, cacheWidth: 960)),
               Positioned.fill(
                 child: DecoratedBox(
                   decoration: BoxDecoration(

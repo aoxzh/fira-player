@@ -15,6 +15,9 @@ import '../rust/api.dart' as rust_api;
 import '../rust/frb_generated.dart';
 import 'fira_core_service.dart';
 
+export 'fira_core_service.dart'
+    show activeFamilyProfileProvider, homeRecentMediaLimit, homeRecentMediaProvider;
+
 /// Genre count entry from `list_genres` (LIB-06).
 @immutable
 class FiraGenreCount {
@@ -2479,18 +2482,16 @@ final filteredLibraryMediaProvider =
     ) async {
       ref.watch(libraryRefreshTickProvider);
       final core = ref.read(firaCoreProvider);
-      try {
-        final active = await core.getActiveProfile();
-        if (!active.isOwner || active.isKids || active.maxRating != null) {
-          final scoped = await core.listMediaForProfile(
-            profileId: active.id,
-            kind: filter.kind == 'all' ? null : filter.kind,
-            limit: filter.limit,
-            offset: filter.offset,
-          );
-          return applyClientLibraryFilter(scoped, filter);
-        }
-      } catch (_) {}
+      final restricted = await resolveRestrictedActiveProfile(ref);
+      if (restricted != null) {
+        final scoped = await core.listMediaForProfile(
+          profileId: restricted.id,
+          kind: filter.kind == 'all' ? null : filter.kind,
+          limit: filter.limit,
+          offset: filter.offset,
+        );
+        return applyClientLibraryFilter(scoped, filter);
+      }
       if (core is FiraLibraryBridgeHooks) {
         final hooked = (core as FiraLibraryBridgeHooks).onListItemsFiltered(
           filter,
@@ -2519,14 +2520,6 @@ final familyProfilesProvider = FutureProvider<List<FiraUserProfile>>((
 ) async {
   ref.watch(libraryRefreshTickProvider);
   return ref.read(firaCoreProvider).listProfiles();
-});
-
-/// Currently active family profile (defaults cleanly to `"owner"`).
-final activeFamilyProfileProvider = FutureProvider<FiraUserProfile>((
-  ref,
-) async {
-  ref.watch(libraryRefreshTickProvider);
-  return ref.read(firaCoreProvider).getActiveProfile();
 });
 
 /// Wi-Fi-only offline download preference persisted via SQLite setting table (OFF-01).

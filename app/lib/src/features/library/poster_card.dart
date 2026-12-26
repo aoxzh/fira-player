@@ -650,9 +650,10 @@ class _PosterArtwork extends StatelessWidget {
     final isMobile =
         platform == TargetPlatform.android || platform == TargetPlatform.iOS;
     final cacheW = preferBackdrop
-        ? (isMobile ? 480 : 640)
-        : (isMobile ? 320 : 400);
-    final quality = isMobile ? FilterQuality.low : FilterQuality.medium;
+        ? (isMobile ? 480 : 600)
+        : (isMobile ? 320 : 360);
+    // Use FilterQuality.low on dense poster cards to skip mipmap GPU allocations.
+    const quality = FilterQuality.low;
     if (trimmed.startsWith('http://') || trimmed.startsWith('https://')) {
       return Image.network(
         trimmed,

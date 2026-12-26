@@ -20,7 +20,6 @@ import '../bridge/task_progress_provider.dart';
 import '../features/anime/community_sources_consent.dart';
 import '../features/anime/online_anime_page.dart';
 import '../features/cast/connect_pairing_host.dart';
-import '../features/cast/connect_runtime.dart';
 import '../features/command_palette/command_palette.dart';
 import '../features/home/home_page.dart';
 import '../features/iptv/iptv_page.dart';
@@ -371,11 +370,11 @@ class _FiraAppShellState extends ConsumerState<FiraAppShell> {
         child: Focus(
           autofocus: false,
           child: ConnectPairingHost(
+            startupDelay: const Duration(seconds: 3),
             child: Stack(
               children: [
                 _buildShell(context),
                 const FiraTaskProgressOverlay(),
-                const _ConnectRuntimeBootstrap(),
               ],
             ),
           ),
@@ -766,15 +765,5 @@ class _FiraAppShellState extends ConsumerState<FiraAppShell> {
         ),
       ),
     );
-  }
-}
-
-class _ConnectRuntimeBootstrap extends ConsumerWidget {
-  const _ConnectRuntimeBootstrap();
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    ref.watch(connectRuntimeProvider);
-    return const SizedBox.shrink();
   }
 }
