@@ -1275,13 +1275,13 @@ https://cdn.example.invalid/b.mp4
         expect(find.byKey(const Key('nsfw_detail_tag_Cinema')), findsOneWidget);
         expect(find.byKey(const Key('nsfw_detail_samples_strip')), findsOneWidget);
 
-        // Blur active by default on cover & sample stills
+        // Blur active by default on cover & sample stills (downscaled GPU blur)
         final coverBlur = tester.widget<ImageFiltered>(
           find.byKey(const Key('nsfw_detail_cover_blur_layer')),
         );
         expect(
           coverBlur.imageFilter,
-          ui.ImageFilter.blur(sigmaX: 16, sigmaY: 16),
+          ui.ImageFilter.blur(sigmaX: 7, sigmaY: 7),
         );
 
         await _maybeSaveScreenshot(
