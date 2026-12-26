@@ -7,8 +7,15 @@ import 'package:flutter/services.dart';
 import 'package:media_kit/media_kit.dart';
 
 import '../../bridge/fira_core_service.dart';
+import '../../rust/api.dart' as rust_api;
 import 'player_engine_types.dart';
 import 'subtitle_style_sheet.dart';
+
+/// Persisted setting keys shared with StorageCacheSettingsCard.
+const String _kMedia3PlaybackCacheEnabledKey = 'playback.cache_enabled';
+const String _kMedia3PlaybackCacheMaxGbKey = 'playback.cache_max_gb';
+const int _kBytesPerGiB = 1024 * 1024 * 1024;
+const int _kDefaultCacheQuotaGb = 2;
 
 /// Dart controller wrapping Android's native `FiraMedia3Controller` via
 /// `MethodChannel('dev.fira.player/media3')` + `EventChannel('dev.fira.player/media3_events')`.
@@ -16,6 +23,7 @@ class AndroidMedia3Engine {
   AndroidMedia3Engine({
     MethodChannel? methodChannel,
     EventChannel? eventChannel,
+    this.settingReader,
   }) : _method = methodChannel ?? _defaultMethodChannel,
        _events = eventChannel ?? _defaultEventChannel;
 
@@ -28,6 +36,7 @@ class AndroidMedia3Engine {
 
   final MethodChannel _method;
   final EventChannel _events;
+  final Future<String?> Function(String key)? settingReader;
 
   StreamSubscription<dynamic>? _eventSub;
   bool _initialized = false;
@@ -96,21 +105,93 @@ class AndroidMedia3Engine {
     }
   }
 
+  /// Resolves disk-cache settings from persisted app preferences when the caller
+  /// does not explicitly pass [cacheEnabled] / [cacheMaxBytes].
+  Future<({bool enabled, int maxBytes})> _resolveDiskCacheConfig({
+    bool? cacheEnabled,
+    int? cacheMaxBytes,
+  }) async {
+    if (cacheEnabled != null && (cacheMaxBytes != null || !cacheEnabled)) {
+      return (
+        enabled: cacheEnabled,
+        maxBytes: cacheEnabled
+            ? (cacheMaxBytes != null && cacheMaxBytes > 0
+                  ? cacheMaxBytes
+                  : _kDefaultCacheQuotaGb * _kBytesPerGiB)
+            : 0,
+      );
+    }
+
+    bool resolvedEnabled = cacheEnabled ?? false;
+    int resolvedMaxBytes =
+        (cacheMaxBytes != null && cacheMaxBytes > 0) ? cacheMaxBytes : 0;
+
+    try {
+      final reader = settingReader ?? _defaultReadSetting;
+      if (cacheEnabled == null) {
+        final enabledRaw = await reader(_kMedia3PlaybackCacheEnabledKey);
+        if (enabledRaw != null) {
+          resolvedEnabled = enabledRaw.trim().toLowerCase() != 'false';
+        } else {
+          // Matches StorageCacheSettingsCard default (enabled = true) once settings store is readable.
+          resolvedEnabled = true;
+        }
+      }
+      if (resolvedEnabled && resolvedMaxBytes <= 0) {
+        final maxGbRaw = await reader(_kMedia3PlaybackCacheMaxGbKey);
+        final parsedGb = int.tryParse(maxGbRaw?.trim() ?? '');
+        final safeGb = (parsedGb != null && parsedGb >= 1 && parsedGb <= 16)
+            ? parsedGb
+            : _kDefaultCacheQuotaGb;
+        resolvedMaxBytes = safeGb * _kBytesPerGiB;
+      }
+    } catch (_) {
+      // Headless tests / uninitialized Rust bridge fall back cleanly to cache disabled
+      // unless explicitly enabled by caller.
+      if (cacheEnabled == null) {
+        resolvedEnabled = false;
+        resolvedMaxBytes = 0;
+      } else if (resolvedEnabled && resolvedMaxBytes <= 0) {
+        resolvedMaxBytes = _kDefaultCacheQuotaGb * _kBytesPerGiB;
+      }
+    }
+
+    return (
+      enabled: resolvedEnabled,
+      maxBytes: resolvedEnabled ? resolvedMaxBytes : 0,
+    );
+  }
+
+  static Future<String?> _defaultReadSetting(String key) =>
+      rust_api.getSetting(key: key);
+
   /// Opens a media URI (local file or HTTP/HTTPS proxy stream) in Media3 ExoPlayer.
+  ///
+  /// When [cacheEnabled] or [cacheMaxBytes] are omitted, falls back to persisted
+  /// `playback.cache_enabled` and `playback.cache_max_gb` settings (safe no-op
+  /// fallback when preferences are unavailable in tests).
   Future<bool> open({
     required String uri,
     Map<String, String>? httpHeaders,
     Duration? start,
     bool autoPlay = true,
     List<FiraExternalSubtitle> externalSubtitles = const [],
+    bool? cacheEnabled,
+    int? cacheMaxBytes,
   }) async {
     if (!isInitialized) return false;
     try {
+      final cacheCfg = await _resolveDiskCacheConfig(
+        cacheEnabled: cacheEnabled,
+        cacheMaxBytes: cacheMaxBytes,
+      );
       final ok = await _method.invokeMethod<bool>('open', {
         'uri': uri,
         'headers': httpHeaders ?? const <String, String>{},
         'startPositionMs': start?.inMilliseconds ?? 0,
         'autoPlay': autoPlay,
+        'cacheEnabled': cacheCfg.enabled,
+        'cacheMaxBytes': cacheCfg.maxBytes,
         'externalSubtitles': [
           for (final s in externalSubtitles)
             {
@@ -160,6 +241,7 @@ class AndroidMedia3Engine {
     } catch (_) {}
   }
 
+  /// Sets output volume (`0`–`200`, where `> 100` engages Android `LoudnessEnhancer`).
   Future<void> setVolume(double volume0to200) async {
     if (!isInitialized) return;
     try {
@@ -178,6 +260,40 @@ class AndroidMedia3Engine {
         FiraVideoFit.fill => 2,
       };
       await _method.invokeMethod<void>('setBoxFit', {'mode': mode});
+    } catch (_) {}
+  }
+
+  /// Applies an aspect ratio / resize preset (`auto`/`16:9`/`4:3`/`2.35:1`/`fill`)
+  /// onto Media3's `AspectRatioFrameLayout`.
+  Future<void> setAspectRatio(FiraAspectRatioPreset preset) async {
+    if (!isInitialized) return;
+    final (String name, double? ratio) = switch (preset) {
+      FiraAspectRatioPreset.auto => ('auto', null),
+      FiraAspectRatioPreset.r16x9 => ('16:9', 16.0 / 9.0),
+      FiraAspectRatioPreset.r4x3 => ('4:3', 4.0 / 3.0),
+      FiraAspectRatioPreset.r235x1 => ('2.35:1', 2.35),
+      FiraAspectRatioPreset.fill => ('fill', null),
+    };
+    try {
+      await _method.invokeMethod<void>('setAspectRatio', {
+        'preset': name,
+        'ratio': ?ratio,
+      });
+    } catch (_) {}
+  }
+
+  /// Applies a named aspect ratio or resize override (`fit`, `fill`, `zoom`,
+  /// `16:9`, `4:3`, `21:9`, `2.35:1`, or a numeric [ratio]).
+  Future<void> setAspectRatioOverride({
+    String preset = 'auto',
+    double? ratio,
+  }) async {
+    if (!isInitialized) return;
+    try {
+      await _method.invokeMethod<void>('setAspectRatio', {
+        'preset': preset.trim().toLowerCase(),
+        if (ratio != null && ratio.isFinite && ratio > 0) 'ratio': ratio,
+      });
     } catch (_) {}
   }
 
@@ -209,17 +325,97 @@ class AndroidMedia3Engine {
     } catch (_) {}
   }
 
-  Future<void> applySubtitleStyle(SubtitleStyleConfig style) async {
+  /// Mounts an external subtitle URI at runtime via Media3 `MergingMediaSource`
+  /// while preserving playback position and play/pause state.
+  Future<bool> setExternalSubtitle({
+    required String uri,
+    String? title,
+    String? language,
+  }) async {
+    if (!isInitialized || uri.trim().isEmpty) return false;
+    try {
+      final ok = await _method.invokeMethod<bool>('setExternalSubtitle', {
+        'uri': uri.trim(),
+        if (title != null && title.trim().isNotEmpty) 'title': title.trim(),
+        if (language != null && language.trim().isNotEmpty)
+          'language': language.trim(),
+      });
+      return ok == true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Builds the native `setSubtitleStyle` payload mapping all [SubtitleStyleConfig]
+  /// properties plus optional [hdrBrightness] dimming (`0.25`–`1.0`) for OLED HDR/DV.
+  static Map<String, Object?> buildSubtitleStylePayload(
+    SubtitleStyleConfig style, {
+    double hdrBrightness = 1.0,
+  }) {
+    final safe = style.sanitized();
+    final dim = hdrBrightness.isFinite ? hdrBrightness.clamp(0.25, 1.0) : 1.0;
+
+    final effectiveSize = (safe.fontSize * safe.subScale).clamp(
+      16.0,
+      SubtitleStyleConfig.maxEffectiveFontSize,
+    );
+    final fontSizeSp = (effectiveSize * 0.55).clamp(12.0, 44.0);
+
+    final baseColor = safe.colorPreset.color;
+    final r = (baseColor.r * 255.0 * dim).round().clamp(0, 255);
+    final g = (baseColor.g * 255.0 * dim).round().clamp(0, 255);
+    final b = (baseColor.b * 255.0 * dim).round().clamp(0, 255);
+    final foregroundColor = (0xFF << 24) | (r << 16) | (g << 8) | b;
+
+    final bgAlpha = (safe.bgOpacity.clamp(0.0, 0.8) * 255.0).round().clamp(
+      0,
+      255,
+    );
+    final backgroundColor = bgAlpha == 0 ? 0x00000000 : (bgAlpha << 24);
+
+    final String edgeType;
+    if (safe.outlineWidth > 0.1) {
+      edgeType = 'outline';
+    } else if (safe.shadowOffset > 0.1) {
+      edgeType = 'dropShadow';
+    } else {
+      edgeType = 'none';
+    }
+
+    final bottomPaddingFraction = ((100 - safe.verticalPos) / 100.0).clamp(
+      0.02,
+      0.25,
+    );
+
+    return <String, Object?>{
+      'fontSizeSp': fontSizeSp,
+      'fontScale': safe.subScale,
+      'bold': safe.bold,
+      'fontFamily': safe.fontFamily,
+      'foregroundColor': foregroundColor,
+      'backgroundColor': backgroundColor,
+      'bgOpacity': safe.bgOpacity,
+      'windowColor': 0x00000000,
+      'edgeType': edgeType,
+      'edgeColor': 0xFF000000,
+      'outlineWidth': safe.outlineWidth,
+      'shadowOffset': safe.shadowOffset,
+      'bottomPaddingFraction': bottomPaddingFraction,
+      'hdrBrightness': dim,
+      'applyEmbeddedStyles': safe.assOverride == SubtitleAssOverrideMode.no,
+    };
+  }
+
+  Future<void> applySubtitleStyle(
+    SubtitleStyleConfig style, {
+    double hdrBrightness = 1.0,
+  }) async {
     if (!isInitialized) return;
     try {
-      await _method.invokeMethod<void>('setSubtitleStyle', {
-        'fontSizeSp': (style.fontSize * 0.55).clamp(12.0, 44.0),
-        'bold': style.bold,
-        'bottomPaddingFraction': ((100 - style.verticalPos) / 100.0).clamp(
-          0.02,
-          0.25,
-        ),
-      });
+      await _method.invokeMethod<void>(
+        'setSubtitleStyle',
+        buildSubtitleStylePayload(style, hdrBrightness: hdrBrightness),
+      );
     } catch (_) {}
   }
 

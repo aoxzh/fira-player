@@ -1,9 +1,11 @@
 package dev.fira.fira_player
 
 import android.app.Activity
+import android.content.Context
 import android.content.pm.ActivityInfo
 import android.graphics.Color
 import android.graphics.Typeface
+import android.media.audiofx.LoudnessEnhancer
 import android.net.Uri
 import android.os.Build
 import android.os.Handler
@@ -29,14 +31,22 @@ import androidx.media3.common.Tracks
 import androidx.media3.common.VideoSize
 import androidx.media3.common.text.CueGroup
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.database.StandaloneDatabaseProvider
+import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
-import androidx.media3.exoplayer.DecoderCounters
+import androidx.media3.datasource.FileDataSource
+import androidx.media3.datasource.cache.CacheDataSource
+import androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor
+import androidx.media3.datasource.cache.SimpleCache
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.source.MediaSource
+import androidx.media3.exoplayer.source.MergingMediaSource
+import androidx.media3.exoplayer.source.SingleSampleMediaSource
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.CaptionStyleCompat
@@ -45,6 +55,85 @@ import io.flutter.plugin.common.EventChannel
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 import java.io.File
+import kotlin.math.log10
+import kotlin.math.roundToInt
+
+/**
+ * Process-wide ref-counted holder for Media3 [SimpleCache] in `cacheDir/fira_media3_cache`.
+ *
+ * Media3 forbids creating two live [SimpleCache] instances on the same directory, so all
+ * [FiraMedia3Controller] instances share one synchronized holder and release it cleanly
+ * once no controller is actively using disk caching (which also allows Settings cache-clear
+ * to delete `fira_media3_cache` without locked file handles).
+ */
+@OptIn(UnstableApi::class)
+internal object FiraMedia3CacheHolder {
+    private const val TAG = "FiraMedia3Cache"
+    const val CACHE_DIR_NAME = "fira_media3_cache"
+    private const val MIN_CACHE_BYTES = 64L * 1024L * 1024L // 64 MiB
+    private const val DEFAULT_CACHE_BYTES = 1024L * 1024L * 1024L // 1 GiB
+    private const val MAX_CACHE_BYTES = 16L * 1024L * 1024L * 1024L // 16 GiB
+
+    private val lock = Any()
+    private var cache: SimpleCache? = null
+    private var dbProvider: StandaloneDatabaseProvider? = null
+    private var configuredMaxBytes: Long = 0L
+    private var refCount: Int = 0
+
+    fun acquire(context: Context, requestedMaxBytes: Long): SimpleCache? = synchronized(lock) {
+        val targetBytes = if (requestedMaxBytes > 0L) {
+            requestedMaxBytes.coerceIn(MIN_CACHE_BYTES, MAX_CACHE_BYTES)
+        } else {
+            DEFAULT_CACHE_BYTES
+        }
+        val appCtx = context.applicationContext
+        val cacheDir = File(appCtx.cacheDir, CACHE_DIR_NAME)
+
+        // If user cleared the cache folder externally or changed quota while idle, recreate cleanly.
+        if (cache != null && (!cacheDir.exists() || (refCount == 0 && configuredMaxBytes != targetBytes))) {
+            releaseInternalLocked()
+        }
+
+        if (cache == null) {
+            try {
+                if (!cacheDir.exists()) {
+                    cacheDir.mkdirs()
+                }
+                val db = StandaloneDatabaseProvider(appCtx)
+                val evictor = LeastRecentlyUsedCacheEvictor(targetBytes)
+                cache = SimpleCache(cacheDir, evictor, db)
+                dbProvider = db
+                configuredMaxBytes = targetBytes
+            } catch (t: Throwable) {
+                Log.w(TAG, "Failed to initialize Media3 SimpleCache; falling back to uncached DataSource", t)
+                releaseInternalLocked()
+                return@synchronized null
+            }
+        }
+
+        refCount++
+        return@synchronized cache
+    }
+
+    fun releaseRef() = synchronized(lock) {
+        if (refCount > 0) {
+            refCount--
+        }
+        if (refCount == 0) {
+            releaseInternalLocked()
+        }
+    }
+
+    private fun releaseInternalLocked() {
+        try {
+            cache?.release()
+        } catch (_: Throwable) {
+        }
+        cache = null
+        dbProvider = null
+        configuredMaxBytes = 0L
+    }
+}
 
 /**
  * Native Android Media3 / ExoPlayer backend rendered onto a hardware SurfaceView
@@ -52,8 +141,8 @@ import java.io.File
  *
  * Directly invokes the device's native `video/dolby-vision` (`c2.qti.dv.decoder`, etc.)
  * and 10-bit HDR10/HLG MediaCodec pipelines + sets `Window.colorMode = COLOR_MODE_HDR`
- * so flagship HDR OLED displays (e.g. vivo X200 Ultra / Android 17) output true native
- * Dolby Vision & 10-bit HDR peak luminance without IPTPQc2 purple tint.
+ * so flagship HDR OLED displays output true native Dolby Vision & 10-bit HDR peak luminance
+ * without IPTPQc2 purple tint.
  */
 @OptIn(UnstableApi::class)
 class FiraMedia3Controller(
@@ -65,7 +154,34 @@ class FiraMedia3Controller(
         const val METHOD_CHANNEL = "dev.fira.player/media3"
         const val EVENT_CHANNEL = "dev.fira.player/media3_events"
         private const val POSITION_POLL_MS = 250L
+        private const val MAX_LOUDNESS_GAIN_MB = 1200
+        private val DV_DECODER_TOKEN_RE = Regex(
+            """(^|[._-])(dv|dolby|dovi)($|[._-])""",
+            RegexOption.IGNORE_CASE,
+        )
     }
+
+    private data class ExternalSubtitleSpec(
+        val id: String,
+        val uri: String,
+        val title: String?,
+        val language: String?,
+        val mimeType: String,
+    )
+
+    private data class SubtitleStyleSpec(
+        val fontSizeSp: Float = 20f,
+        val bold: Boolean = false,
+        val fontFamily: String = "",
+        val foregroundColor: Int = Color.WHITE,
+        val backgroundColor: Int = Color.TRANSPARENT,
+        val windowColor: Int = Color.TRANSPARENT,
+        val edgeType: Int = CaptionStyleCompat.EDGE_TYPE_OUTLINE,
+        val edgeColor: Int = Color.BLACK,
+        val bottomPaddingFraction: Float = 0.08f,
+        val applyEmbeddedStyles: Boolean = true,
+        val hdrBrightness: Float = 1.0f,
+    )
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private var eventSink: EventChannel.EventSink? = null
@@ -82,8 +198,30 @@ class FiraMedia3Controller(
     private var droppedFramesTotal: Int = 0
     private var isInitialized: Boolean = false
     private var previousColorMode: Int? = null
+    private var hasEmittedCompleted: Boolean = false
 
-    // Track ID -> (TrackGroup index, track index inside group) for instant track switching.
+    // Volume + LoudnessEnhancer (>100% boost) state.
+    private var requestedVolumeGain: Float = 1.0f
+    private var loudnessEnhancer: LoudnessEnhancer? = null
+    private var loudnessSessionId: Int = C.AUDIO_SESSION_ID_UNSET
+
+    // Aspect ratio override state.
+    private var naturalVideoAspectRatio: Float? = null
+    private var aspectRatioOverride: Float? = null
+
+    // Subtitle style & runtime external subtitle sideloading state.
+    private var lastSubtitleStyle: SubtitleStyleSpec = SubtitleStyleSpec()
+    private var currentMediaUri: String? = null
+    private var currentHeaders: Map<String, String> = emptyMap()
+    private var currentCacheEnabled: Boolean = false
+    private var currentCacheMaxBytes: Long = 0L
+    private var activeSimpleCache: SimpleCache? = null
+    private var holdsCacheRef: Boolean = false
+    private val currentExternalSubtitles = ArrayList<ExternalSubtitleSpec>()
+    private var nextExternalSubtitleOrdinal: Int = 1
+    private var pendingSelectExternalSubtitleId: String? = null
+
+    // Track ID -> (TrackGroup, track index inside group) for instant track switching.
     private val audioTrackMap = LinkedHashMap<String, Pair<Tracks.Group, Int>>()
     private val subtitleTrackMap = LinkedHashMap<String, Pair<Tracks.Group, Int>>()
 
@@ -129,8 +267,20 @@ class FiraMedia3Controller(
                 val autoPlay = call.argument<Boolean>("autoPlay") ?: true
                 @Suppress("UNCHECKED_CAST")
                 val externalSubs = call.argument<List<Map<String, Any?>>>("externalSubtitles") ?: emptyList()
+                val cacheEnabled = call.argument<Boolean>("cacheEnabled") ?: false
+                val cacheMaxBytes = (call.argument<Number>("cacheMaxBytes")?.toLong()) ?: 0L
                 mainHandler.post {
-                    result.success(openInternal(uri, headers, startPositionMs, autoPlay, externalSubs))
+                    result.success(
+                        openInternal(
+                            rawUri = uri,
+                            headers = headers,
+                            startPositionMs = startPositionMs,
+                            autoPlay = autoPlay,
+                            externalSubtitles = externalSubs,
+                            cacheEnabled = cacheEnabled,
+                            cacheMaxBytes = cacheMaxBytes,
+                        ),
+                    )
                 }
             }
             "play" -> {
@@ -148,6 +298,7 @@ class FiraMedia3Controller(
             "seek" -> {
                 val posMs = (call.argument<Number>("positionMs")?.toLong()) ?: 0L
                 mainHandler.post {
+                    hasEmittedCompleted = false
                     player?.seekTo(posMs.coerceAtLeast(0L))
                     result.success(true)
                 }
@@ -162,18 +313,23 @@ class FiraMedia3Controller(
             "setVolume" -> {
                 val vol = (call.argument<Number>("volume")?.toFloat())?.coerceIn(0f, 2f) ?: 1f
                 mainHandler.post {
-                    player?.volume = vol.coerceIn(0f, 1f)
+                    requestedVolumeGain = vol
+                    applyVolumeAndBoostInternal()
                     result.success(true)
                 }
             }
             "setBoxFit" -> {
                 val mode = (call.argument<Number>("mode")?.toInt()) ?: 0
                 mainHandler.post {
-                    aspectContainer?.resizeMode = when (mode) {
-                        1 -> AspectRatioFrameLayout.RESIZE_MODE_ZOOM
-                        2 -> AspectRatioFrameLayout.RESIZE_MODE_FILL
-                        else -> AspectRatioFrameLayout.RESIZE_MODE_FIT
-                    }
+                    applyBoxFitInternal(mode)
+                    result.success(true)
+                }
+            }
+            "setAspectRatio" -> {
+                val preset = call.argument<String>("preset")?.trim()?.lowercase().orEmpty()
+                val ratio = call.argument<Number>("ratio")?.toFloat()
+                mainHandler.post {
+                    applyAspectRatioInternal(preset, ratio)
                     result.success(true)
                 }
             }
@@ -194,17 +350,31 @@ class FiraMedia3Controller(
             }
             "selectSubtitleTrack" -> {
                 val id = call.argument<String>("id")?.trim().orEmpty()
+                val uri = call.argument<String>("uri")?.trim().orEmpty()
+                val title = call.argument<String>("title")
+                val language = call.argument<String>("language")
                 mainHandler.post {
-                    selectSubtitleTrackInternal(id)
-                    result.success(true)
+                    if (uri.isNotEmpty()) {
+                        result.success(mountExternalSubtitleInternal(uri, title, language))
+                    } else {
+                        selectSubtitleTrackInternal(id)
+                        result.success(true)
+                    }
+                }
+            }
+            "setExternalSubtitle" -> {
+                val uri = call.argument<String>("uri")?.trim().orEmpty()
+                val title = call.argument<String>("title")
+                val language = call.argument<String>("language")
+                mainHandler.post {
+                    result.success(mountExternalSubtitleInternal(uri, title, language))
                 }
             }
             "setSubtitleStyle" -> {
-                val fontSizeSp = (call.argument<Number>("fontSizeSp")?.toFloat())?.coerceIn(12f, 44f) ?: 20f
-                val bold = call.argument<Boolean>("bold") ?: false
-                val bottomPadding = (call.argument<Number>("bottomPaddingFraction")?.toFloat())?.coerceIn(0.02f, 0.25f) ?: 0.08f
+                val spec = parseSubtitleStyleArgs(call)
                 mainHandler.post {
-                    applySubtitleStyleInternal(fontSizeSp, bold, bottomPadding)
+                    lastSubtitleStyle = spec
+                    applySubtitleStyleInternal(spec)
                     result.success(true)
                 }
             }
@@ -223,6 +393,72 @@ class FiraMedia3Controller(
             }
             else -> result.notImplemented()
         }
+    }
+
+    private fun parseSubtitleStyleArgs(call: MethodCall): SubtitleStyleSpec {
+        val fontSizeSp = (call.argument<Number>("fontSizeSp")?.toFloat())?.coerceIn(12f, 44f) ?: 20f
+        val bold = call.argument<Boolean>("bold") ?: false
+        val fontFamily = call.argument<String>("fontFamily")?.trim().orEmpty()
+        val hdrBrightness = (call.argument<Number>("hdrBrightness")?.toFloat())?.coerceIn(0.25f, 1.0f) ?: 1.0f
+
+        val fgRaw = call.argument<Number>("foregroundColor")?.toInt()
+        val foregroundColor = if (fgRaw != null) {
+            fgRaw
+        } else {
+            val luma = (255f * hdrBrightness).roundToInt().coerceIn(0, 255)
+            Color.argb(255, luma, luma, luma)
+        }
+
+        val bgRaw = call.argument<Number>("backgroundColor")?.toInt()
+        val backgroundColor = if (bgRaw != null) {
+            bgRaw
+        } else {
+            val bgOpacity = (call.argument<Number>("bgOpacity")?.toFloat())?.coerceIn(0f, 0.85f) ?: 0f
+            if (bgOpacity <= 0.001f) {
+                Color.TRANSPARENT
+            } else {
+                Color.argb((bgOpacity * 255f).roundToInt().coerceIn(0, 255), 0, 0, 0)
+            }
+        }
+
+        val windowColor = call.argument<Number>("windowColor")?.toInt() ?: Color.TRANSPARENT
+        val edgeColor = call.argument<Number>("edgeColor")?.toInt() ?: Color.BLACK
+
+        val edgeTypeName = call.argument<String>("edgeType")?.trim()?.lowercase()
+        val edgeType = when (edgeTypeName) {
+            "none" -> CaptionStyleCompat.EDGE_TYPE_NONE
+            "outline" -> CaptionStyleCompat.EDGE_TYPE_OUTLINE
+            "dropshadow", "drop_shadow", "shadow" -> CaptionStyleCompat.EDGE_TYPE_DROP_SHADOW
+            "raised" -> CaptionStyleCompat.EDGE_TYPE_RAISED
+            "depressed" -> CaptionStyleCompat.EDGE_TYPE_DEPRESSED
+            else -> {
+                val outlineWidth = (call.argument<Number>("outlineWidth")?.toFloat()) ?: 2.5f
+                val shadowOffset = (call.argument<Number>("shadowOffset")?.toFloat()) ?: 0f
+                when {
+                    outlineWidth > 0.1f -> CaptionStyleCompat.EDGE_TYPE_OUTLINE
+                    shadowOffset > 0.1f -> CaptionStyleCompat.EDGE_TYPE_DROP_SHADOW
+                    else -> CaptionStyleCompat.EDGE_TYPE_NONE
+                }
+            }
+        }
+
+        val bottomPadding = (call.argument<Number>("bottomPaddingFraction")?.toFloat())
+            ?.coerceIn(0.02f, 0.30f) ?: 0.08f
+        val applyEmbeddedStyles = call.argument<Boolean>("applyEmbeddedStyles") ?: true
+
+        return SubtitleStyleSpec(
+            fontSizeSp = fontSizeSp,
+            bold = bold,
+            fontFamily = fontFamily,
+            foregroundColor = foregroundColor,
+            backgroundColor = backgroundColor,
+            windowColor = windowColor,
+            edgeType = edgeType,
+            edgeColor = edgeColor,
+            bottomPaddingFraction = bottomPadding,
+            applyEmbeddedStyles = applyEmbeddedStyles,
+            hdrBrightness = hdrBrightness,
+        )
     }
 
     private fun initializeInternal(): Boolean {
@@ -308,10 +544,12 @@ class FiraMedia3Controller(
                 .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
                 .build()
 
+            // FiraMediaPlaybackService owns system AudioFocus; pass handleAudioFocus = false
+            // here so ExoPlayer and FiraMediaPlaybackService do not self-evict each other.
             val exo = ExoPlayer.Builder(activity, renderersFactory)
                 .setTrackSelector(selector)
                 .setLoadControl(loadControl)
-                .setAudioAttributes(audioAttributes, /* handleAudioFocus = */ true)
+                .setAudioAttributes(audioAttributes, /* handleAudioFocus = */ false)
                 .build()
 
             exo.setVideoSurfaceView(sv)
@@ -327,7 +565,13 @@ class FiraMedia3Controller(
             droppedFramesTotal = 0
             currentVideoDecoderName = null
             currentAudioDecoderName = null
+            hasEmittedCompleted = false
+            naturalVideoAspectRatio = null
+            aspectRatioOverride = null
             isInitialized = true
+
+            applySubtitleStyleInternal(lastSubtitleStyle)
+            applyVolumeAndBoostInternal()
 
             mainHandler.removeCallbacks(positionPoller)
             mainHandler.postDelayed(positionPoller, POSITION_POLL_MS)
@@ -345,46 +589,227 @@ class FiraMedia3Controller(
         startPositionMs: Long,
         autoPlay: Boolean,
         externalSubtitles: List<Map<String, Any?>>,
+        cacheEnabled: Boolean,
+        cacheMaxBytes: Long,
     ): Boolean {
         val exo = player ?: return false
         if (rawUri.isEmpty()) return false
         try {
-            val mediaUri = toAndroidUri(rawUri)
-            val httpFactory = DefaultHttpDataSource.Factory()
-                .setAllowCrossProtocolRedirects(true)
-                .setConnectTimeoutMs(15_000)
-                .setReadTimeoutMs(20_000)
-            if (headers.isNotEmpty()) {
-                httpFactory.setDefaultRequestProperties(headers)
-            }
-            val dataSourceFactory = DefaultDataSource.Factory(activity, httpFactory)
-            val mediaSourceFactory = DefaultMediaSourceFactory(dataSourceFactory)
+            // Reset per-item telemetry & stale track selector overrides before loading new media.
+            droppedFramesTotal = 0
+            currentVideoDecoderName = null
+            currentAudioDecoderName = null
+            hasEmittedCompleted = false
+            naturalVideoAspectRatio = null
+            pendingSelectExternalSubtitleId = null
+            currentExternalSubtitles.clear()
+            nextExternalSubtitleOrdinal = 1
 
-            val itemBuilder = MediaItem.Builder().setUri(mediaUri)
-            if (externalSubtitles.isNotEmpty()) {
-                val subConfigs = externalSubtitles.mapNotNull { sub ->
-                    val subUriRaw = sub["uri"]?.toString()?.trim().orEmpty()
-                    if (subUriRaw.isEmpty()) return@mapNotNull null
-                    val mime = guessSubtitleMime(subUriRaw) ?: return@mapNotNull null
-                    MediaItem.SubtitleConfiguration.Builder(toAndroidUri(subUriRaw))
-                        .setMimeType(mime)
-                        .setLabel(sub["title"]?.toString()?.takeIf { it.isNotBlank() })
-                        .setLanguage(sub["language"]?.toString()?.takeIf { it.isNotBlank() })
-                        .build()
-                }
-                if (subConfigs.isNotEmpty()) {
-                    itemBuilder.setSubtitleConfigurations(subConfigs)
-                }
+            trackSelector?.let { sel ->
+                sel.setParameters(
+                    sel.buildUponParameters()
+                        .clearOverrides()
+                        .setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, false)
+                        .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false),
+                )
             }
 
-            val mediaSource = mediaSourceFactory.createMediaSource(itemBuilder.build())
+            currentMediaUri = rawUri
+            currentHeaders = headers
+            currentCacheEnabled = cacheEnabled
+            currentCacheMaxBytes = cacheMaxBytes
+
+            for (sub in externalSubtitles) {
+                val subUriRaw = sub["uri"]?.toString()?.trim().orEmpty()
+                if (subUriRaw.isEmpty()) continue
+                val mime = guessSubtitleMime(subUriRaw) ?: continue
+                currentExternalSubtitles.add(
+                    ExternalSubtitleSpec(
+                        id = "ext_sub_${nextExternalSubtitleOrdinal++}",
+                        uri = subUriRaw,
+                        title = sub["title"]?.toString()?.takeIf { it.isNotBlank() },
+                        language = sub["language"]?.toString()?.takeIf { it.isNotBlank() },
+                        mimeType = mime,
+                    ),
+                )
+            }
+
+            val mediaSource = buildCurrentMediaSource(selectedExternalSubId = null) ?: return false
             exo.setMediaSource(mediaSource, startPositionMs.coerceAtLeast(0L))
             exo.playWhenReady = autoPlay
             exo.prepare()
+            applyVolumeAndBoostInternal()
             return true
         } catch (t: Throwable) {
             Log.e(TAG, "openInternal failed", t)
             emitEvent(mapOf("type" to "error", "message" to (t.message ?: "Media3 open failed")))
+            return false
+        }
+    }
+
+    private fun isRemoteHttpUri(rawUri: String): Boolean {
+        val lower = rawUri.trim().lowercase()
+        return lower.startsWith("http://") || lower.startsWith("https://")
+    }
+
+    private fun createHttpDataSourceFactory(headers: Map<String, String>): DefaultHttpDataSource.Factory {
+        val httpFactory = DefaultHttpDataSource.Factory()
+            .setAllowCrossProtocolRedirects(true)
+            .setConnectTimeoutMs(15_000)
+            .setReadTimeoutMs(20_000)
+        if (headers.isNotEmpty()) {
+            httpFactory.setDefaultRequestProperties(headers)
+        }
+        return httpFactory
+    }
+
+    private fun createVideoDataSourceFactory(
+        rawUri: String,
+        headers: Map<String, String>,
+        cacheEnabled: Boolean,
+        cacheMaxBytes: Long,
+    ): DataSource.Factory {
+        val httpFactory = createHttpDataSourceFactory(headers)
+        val defaultUpstream = DefaultDataSource.Factory(activity, httpFactory)
+
+        if (!cacheEnabled || !isRemoteHttpUri(rawUri)) {
+            releaseCacheRefIfHeld()
+            return defaultUpstream
+        }
+
+        val cache = acquireOrReuseSimpleCache(cacheMaxBytes)
+        if (cache == null) {
+            return defaultUpstream
+        }
+
+        return CacheDataSource.Factory()
+            .setCache(cache)
+            .setUpstreamDataSourceFactory(defaultUpstream)
+            .setCacheReadDataSourceFactory(FileDataSource.Factory())
+            .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
+    }
+
+    private fun acquireOrReuseSimpleCache(maxBytes: Long): SimpleCache? {
+        if (holdsCacheRef && activeSimpleCache != null) {
+            return activeSimpleCache
+        }
+        val acquired = FiraMedia3CacheHolder.acquire(activity, maxBytes)
+        if (acquired != null) {
+            activeSimpleCache = acquired
+            holdsCacheRef = true
+        }
+        return acquired
+    }
+
+    private fun releaseCacheRefIfHeld() {
+        if (holdsCacheRef) {
+            holdsCacheRef = false
+            activeSimpleCache = null
+            FiraMedia3CacheHolder.releaseRef()
+        }
+    }
+
+    private fun buildCurrentMediaSource(selectedExternalSubId: String?): MediaSource? {
+        val rawUri = currentMediaUri?.takeIf { it.isNotBlank() } ?: return null
+        val mediaUri = toAndroidUri(rawUri)
+        val videoDataSourceFactory = createVideoDataSourceFactory(
+            rawUri = rawUri,
+            headers = currentHeaders,
+            cacheEnabled = currentCacheEnabled,
+            cacheMaxBytes = currentCacheMaxBytes,
+        )
+        val baseSource = DefaultMediaSourceFactory(videoDataSourceFactory)
+            .createMediaSource(MediaItem.Builder().setUri(mediaUri).build())
+
+        if (currentExternalSubtitles.isEmpty()) {
+            return baseSource
+        }
+
+        // External subtitles use uncached DefaultDataSource (handles local files, content://, and HTTP).
+        val subDataSourceFactory = DefaultDataSource.Factory(
+            activity,
+            createHttpDataSourceFactory(currentHeaders),
+        )
+        @Suppress("DEPRECATION")
+        val singleSampleFactory = SingleSampleMediaSource.Factory(subDataSourceFactory)
+        val subSources = currentExternalSubtitles.map { sub ->
+            val subConfig = MediaItem.SubtitleConfiguration.Builder(toAndroidUri(sub.uri))
+                .setId(sub.id)
+                .setMimeType(sub.mimeType)
+                .setLabel(sub.title ?: "External")
+                .setLanguage(sub.language)
+                .setSelectionFlags(
+                    if (selectedExternalSubId != null && sub.id == selectedExternalSubId) {
+                        C.SELECTION_FLAG_DEFAULT
+                    } else {
+                        0
+                    },
+                )
+                .build()
+            singleSampleFactory.createMediaSource(subConfig, C.TIME_UNSET)
+        }
+
+        return MergingMediaSource(
+            /* adjustPeriodTimeOffsets = */ true,
+            /* clipDurations = */ false,
+            baseSource,
+            *subSources.toTypedArray(),
+        )
+    }
+
+    private fun mountExternalSubtitleInternal(
+        subUriRaw: String,
+        title: String?,
+        language: String?,
+    ): Boolean {
+        val exo = player ?: return false
+        if (currentMediaUri.isNullOrBlank() || subUriRaw.isBlank()) return false
+        try {
+            val mime = guessSubtitleMime(subUriRaw) ?: MimeTypes.APPLICATION_SUBRIP
+            val existingIndex = currentExternalSubtitles.indexOfFirst { it.uri == subUriRaw }
+            val spec = if (existingIndex >= 0) {
+                val existing = currentExternalSubtitles[existingIndex]
+                val updated = existing.copy(
+                    title = title?.takeIf { it.isNotBlank() } ?: existing.title,
+                    language = language?.takeIf { it.isNotBlank() } ?: existing.language,
+                    mimeType = mime,
+                )
+                currentExternalSubtitles[existingIndex] = updated
+                updated
+            } else {
+                ExternalSubtitleSpec(
+                    id = "ext_sub_${nextExternalSubtitleOrdinal++}",
+                    uri = subUriRaw,
+                    title = title?.takeIf { it.isNotBlank() },
+                    language = language?.takeIf { it.isNotBlank() },
+                    mimeType = mime,
+                ).also { currentExternalSubtitles.add(it) }
+            }
+
+            // Preserve current playback position, play/pause state, and playback speed across re-prepare.
+            val savedPositionMs = exo.currentPosition.coerceAtLeast(0L)
+            val wasPlaying = exo.playWhenReady
+            val savedParams = exo.playbackParameters
+
+            val mergedSource = buildCurrentMediaSource(selectedExternalSubId = spec.id) ?: return false
+            pendingSelectExternalSubtitleId = spec.id
+            hasEmittedCompleted = false
+
+            trackSelector?.let { sel ->
+                sel.setParameters(
+                    sel.buildUponParameters()
+                        .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+                        .clearOverridesOfType(C.TRACK_TYPE_TEXT),
+                )
+            }
+
+            exo.setMediaSource(mergedSource, savedPositionMs)
+            exo.playbackParameters = savedParams
+            exo.playWhenReady = wasPlaying
+            exo.prepare()
+            return true
+        } catch (t: Throwable) {
+            Log.w(TAG, "mountExternalSubtitleInternal failed for $subUriRaw", t)
             return false
         }
     }
@@ -403,7 +828,7 @@ class FiraMedia3Controller(
     }
 
     private fun guessSubtitleMime(uri: String): String? {
-        val lower = uri.substringBefore('?').lowercase()
+        val lower = uri.substringBefore('?').substringBefore('#').lowercase()
         return when {
             lower.endsWith(".srt") -> MimeTypes.APPLICATION_SUBRIP
             lower.endsWith(".vtt") -> MimeTypes.TEXT_VTT
@@ -411,6 +836,144 @@ class FiraMedia3Controller(
             lower.endsWith(".ass") || lower.endsWith(".ssa") -> MimeTypes.TEXT_SSA
             else -> null
         }
+    }
+
+    private fun applyVolumeAndBoostInternal() {
+        val exo = player ?: return
+        val gain = requestedVolumeGain.coerceIn(0f, 2f)
+        exo.volume = gain.coerceIn(0f, 1f)
+
+        if (gain <= 1.001f) {
+            loudnessEnhancer?.let { enhancer ->
+                try {
+                    enhancer.setTargetGain(0)
+                    enhancer.enabled = false
+                } catch (_: Throwable) {
+                    releaseLoudnessEnhancer()
+                }
+            }
+            return
+        }
+
+        val sessionId = exo.audioSessionId
+        if (sessionId == C.AUDIO_SESSION_ID_UNSET || sessionId <= 0) {
+            // Audio session not yet assigned; onAudioSessionIdChanged will re-invoke this.
+            return
+        }
+
+        try {
+            val enhancer = if (loudnessEnhancer != null && loudnessSessionId == sessionId) {
+                loudnessEnhancer
+            } else {
+                releaseLoudnessEnhancer()
+                LoudnessEnhancer(sessionId).also {
+                    loudnessEnhancer = it
+                    loudnessSessionId = sessionId
+                }
+            }
+            if (enhancer != null) {
+                // Perceptual loudness boost in millibels: 1.0x -> 0 mB, 1.5x -> ~528 mB, 2.0x -> ~903 mB.
+                val targetGainMb = (3000.0 * log10(gain.toDouble()))
+                    .roundToInt()
+                    .coerceIn(0, MAX_LOUDNESS_GAIN_MB)
+                enhancer.setTargetGain(targetGainMb)
+                enhancer.enabled = true
+            }
+        } catch (t: Throwable) {
+            Log.w(TAG, "LoudnessEnhancer attach/gain failed (session=$sessionId)", t)
+            releaseLoudnessEnhancer()
+        }
+    }
+
+    private fun releaseLoudnessEnhancer() {
+        val enhancer = loudnessEnhancer
+        loudnessEnhancer = null
+        loudnessSessionId = C.AUDIO_SESSION_ID_UNSET
+        if (enhancer != null) {
+            try {
+                enhancer.enabled = false
+                enhancer.release()
+            } catch (_: Throwable) {
+            }
+        }
+    }
+
+    private fun applyBoxFitInternal(mode: Int) {
+        val arfl = aspectContainer ?: return
+        when (mode) {
+            1 -> {
+                aspectRatioOverride = null
+                arfl.resizeMode = AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+                naturalVideoAspectRatio?.let { arfl.setAspectRatio(it) }
+            }
+            2 -> {
+                aspectRatioOverride = null
+                arfl.resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FILL
+            }
+            else -> {
+                arfl.resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
+                (aspectRatioOverride ?: naturalVideoAspectRatio)?.let { arfl.setAspectRatio(it) }
+            }
+        }
+    }
+
+    private fun applyAspectRatioInternal(preset: String, explicitRatio: Float?) {
+        val arfl = aspectContainer ?: return
+        when (preset) {
+            "fill", "stretch" -> {
+                aspectRatioOverride = null
+                arfl.resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FILL
+                return
+            }
+            "zoom", "cover" -> {
+                aspectRatioOverride = null
+                arfl.resizeMode = AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+                naturalVideoAspectRatio?.let { arfl.setAspectRatio(it) }
+                return
+            }
+            "auto", "fit", "" -> {
+                if (explicitRatio == null || !explicitRatio.isFinite() || explicitRatio <= 0f) {
+                    aspectRatioOverride = null
+                    arfl.resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
+                    naturalVideoAspectRatio?.let { arfl.setAspectRatio(it) }
+                    return
+                }
+            }
+        }
+
+        val resolvedRatio = when (preset) {
+            "16:9", "r16x9" -> 16f / 9f
+            "4:3", "r4x3" -> 4f / 3f
+            "21:9", "r21x9" -> 21f / 9f
+            "2.35:1", "r235x1" -> 2.35f
+            "2.39:1" -> 2.39f
+            "1:1" -> 1f
+            else -> explicitRatio ?: parseAspectRatioString(preset)
+        }
+
+        if (resolvedRatio != null && resolvedRatio.isFinite() && resolvedRatio in 0.25f..6.0f) {
+            aspectRatioOverride = resolvedRatio
+            arfl.resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
+            arfl.setAspectRatio(resolvedRatio)
+        } else {
+            aspectRatioOverride = null
+            arfl.resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
+            naturalVideoAspectRatio?.let { arfl.setAspectRatio(it) }
+        }
+    }
+
+    private fun parseAspectRatioString(raw: String): Float? {
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty()) return null
+        val colonParts = trimmed.split(':')
+        if (colonParts.size == 2) {
+            val w = colonParts[0].toFloatOrNull()
+            val h = colonParts[1].toFloatOrNull()
+            if (w != null && h != null && w > 0f && h > 0f) {
+                return w / h
+            }
+        }
+        return trimmed.toFloatOrNull()?.takeIf { it.isFinite() && it > 0f }
     }
 
     private fun selectAudioTrackInternal(id: String) {
@@ -432,6 +995,7 @@ class FiraMedia3Controller(
 
     private fun selectSubtitleTrackInternal(id: String) {
         val selector = trackSelector ?: return
+        pendingSelectExternalSubtitleId = null
         val builder = selector.buildUponParameters()
         if (id == "no") {
             builder.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
@@ -447,23 +1011,39 @@ class FiraMedia3Controller(
         selector.setParameters(builder)
     }
 
-    private fun applySubtitleStyleInternal(fontSizeSp: Float, bold: Boolean, bottomPaddingFraction: Float) {
+    private fun applySubtitleStyleInternal(spec: SubtitleStyleSpec) {
         val sv = subtitleView ?: return
+        val typefaceStyle = if (spec.bold) Typeface.BOLD else Typeface.NORMAL
+        val typeface = if (spec.fontFamily.isNotBlank()) {
+            try {
+                Typeface.create(spec.fontFamily, typefaceStyle)
+            } catch (_: Throwable) {
+                if (spec.bold) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
+            }
+        } else {
+            if (spec.bold) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
+        }
+
         val style = CaptionStyleCompat(
-            Color.WHITE,
-            Color.TRANSPARENT,
-            Color.TRANSPARENT,
-            CaptionStyleCompat.EDGE_TYPE_OUTLINE,
-            Color.BLACK,
-            if (bold) Typeface.DEFAULT_BOLD else Typeface.DEFAULT,
+            spec.foregroundColor,
+            spec.backgroundColor,
+            spec.windowColor,
+            spec.edgeType,
+            spec.edgeColor,
+            typeface,
         )
+        sv.setApplyEmbeddedStyles(spec.applyEmbeddedStyles && spec.hdrBrightness >= 0.99f)
+        sv.setApplyEmbeddedFontSizes(spec.applyEmbeddedStyles)
         sv.setStyle(style)
-        sv.setFixedTextSize(TypedValue.COMPLEX_UNIT_SP, fontSizeSp)
-        sv.setBottomPaddingFraction(bottomPaddingFraction)
+        sv.setFixedTextSize(TypedValue.COMPLEX_UNIT_SP, spec.fontSizeSp)
+        sv.setBottomPaddingFraction(spec.bottomPaddingFraction)
     }
 
     private val playerListener = object : Player.Listener {
         override fun onPlaybackStateChanged(playbackState: Int) {
+            if (playbackState != Player.STATE_ENDED) {
+                hasEmittedCompleted = false
+            }
             emitPlaybackState()
         }
 
@@ -471,11 +1051,16 @@ class FiraMedia3Controller(
             emitPlaybackState()
         }
 
+        override fun onAudioSessionIdChanged(audioSessionId: Int) {
+            applyVolumeAndBoostInternal()
+        }
+
         override fun onVideoSizeChanged(videoSize: VideoSize) {
             if (videoSize.width <= 0 || videoSize.height <= 0) return
             val aspect = (videoSize.width * videoSize.pixelWidthHeightRatio) / videoSize.height.toFloat()
             if (aspect.isFinite() && aspect > 0f) {
-                aspectContainer?.setAspectRatio(aspect)
+                naturalVideoAspectRatio = aspect
+                aspectContainer?.setAspectRatio(aspectRatioOverride ?: aspect)
             }
             val fps = player?.videoFormat?.frameRate?.takeIf { it > 0f }?.toDouble()
             emitEvent(
@@ -490,6 +1075,7 @@ class FiraMedia3Controller(
         }
 
         override fun onTracksChanged(tracks: Tracks) {
+            applyPendingExternalSubtitleSelection(tracks)
             emitTracksSnapshot(tracks)
             emitTelemetrySnapshot()
         }
@@ -500,6 +1086,7 @@ class FiraMedia3Controller(
 
         override fun onPlayerError(error: PlaybackException) {
             Log.w(TAG, "Media3 PlaybackException (${error.errorCodeName}): ${error.message}")
+            releaseLoudnessEnhancer()
             emitEvent(
                 mapOf(
                     "type" to "error",
@@ -507,6 +1094,29 @@ class FiraMedia3Controller(
                     "message" to "${error.errorCodeName}: ${error.message ?: "decoder error"}",
                 ),
             )
+        }
+    }
+
+    private fun applyPendingExternalSubtitleSelection(tracks: Tracks) {
+        val pendingId = pendingSelectExternalSubtitleId ?: return
+        val selector = trackSelector ?: return
+        for (group in tracks.groups) {
+            if (group.type != C.TRACK_TYPE_TEXT) continue
+            for (i in 0 until group.length) {
+                val fmt = group.getTrackFormat(i)
+                if (fmt.id == pendingId) {
+                    pendingSelectExternalSubtitleId = null
+                    if (!group.isTrackSelected(i)) {
+                        selector.setParameters(
+                            selector.buildUponParameters()
+                                .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+                                .clearOverridesOfType(C.TRACK_TYPE_TEXT)
+                                .addOverride(TrackSelectionOverride(group.mediaTrackGroup, listOf(i))),
+                        )
+                    }
+                    return
+                }
+            }
         }
     }
 
@@ -543,12 +1153,17 @@ class FiraMedia3Controller(
 
     private fun emitPlaybackState() {
         val exo = player ?: return
+        val isEnded = exo.playbackState == Player.STATE_ENDED
+        val emitCompletedNow = isEnded && !hasEmittedCompleted
+        if (emitCompletedNow) {
+            hasEmittedCompleted = true
+        }
         emitEvent(
             mapOf(
                 "type" to "state",
                 "playing" to exo.isPlaying,
                 "buffering" to (exo.playbackState == Player.STATE_BUFFERING),
-                "completed" to (exo.playbackState == Player.STATE_ENDED),
+                "completed" to emitCompletedNow,
             ),
         )
     }
@@ -630,11 +1245,12 @@ class FiraMedia3Controller(
         val colorInfo = vf?.colorInfo
         val mime = vf?.sampleMimeType?.lowercase().orEmpty()
         val codecs = vf?.codecs?.lowercase().orEmpty()
+        val decoderIndicatesDv = currentVideoDecoderName?.let { DV_DECODER_TOKEN_RE.containsMatchIn(it) } == true
         val isDv = mime == MimeTypes.VIDEO_DOLBY_VISION ||
             codecs.startsWith("dvh1") ||
             codecs.startsWith("dvhe") ||
             codecs.startsWith("dav1") ||
-            (currentVideoDecoderName?.lowercase()?.contains("dv") == true)
+            decoderIndicatesDv
         val dvProfile = parseDolbyVisionProfile(codecs)
         val transfer = when (colorInfo?.colorTransfer) {
             C.COLOR_TRANSFER_ST2084 -> "pq"
@@ -694,6 +1310,15 @@ class FiraMedia3Controller(
         mainHandler.removeCallbacks(positionPoller)
         audioTrackMap.clear()
         subtitleTrackMap.clear()
+        currentExternalSubtitles.clear()
+        currentMediaUri = null
+        currentHeaders = emptyMap()
+        pendingSelectExternalSubtitleId = null
+        hasEmittedCompleted = false
+        naturalVideoAspectRatio = null
+        aspectRatioOverride = null
+
+        releaseLoudnessEnhancer()
 
         val exo = player
         player = null
@@ -708,6 +1333,7 @@ class FiraMedia3Controller(
             }
         }
         trackSelector = null
+        releaseCacheRefIfHeld()
 
         val container = surfaceContainer
         surfaceContainer = null

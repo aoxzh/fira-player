@@ -138,14 +138,40 @@ void main() {
       );
     });
 
-    test('PC Auto & NativeHDR select pcNativeHdrMpv while libmpv mode selects texture', () {
+    test('PC routing: Windows Auto uses libmpvTexture (avoiding HWND occlusion), NativeHDR opts in, macOS/Linux Auto uses pcNativeHdrMpv', () {
+      // Windows Auto safely defaults to libmpvTexture so Flutter OSD/drawers stay visible.
       expect(
         FiraPlaybackBackendResolver.resolveInitialKernel(
           mode: FiraPlaybackBackendMode.auto,
           isAndroid: false,
           isDesktop: true,
+          isWindows: true,
           title: 'Pachinko - S02E07',
           uri: 'Z:/movie/Pachinko - S02E07.mp4',
+        ),
+        FiraActivePlaybackKernel.libmpvTexture,
+      );
+      // Explicit NativeHDR opt-in still selects pcNativeHdrMpv on Windows.
+      expect(
+        FiraPlaybackBackendResolver.resolveInitialKernel(
+          mode: FiraPlaybackBackendMode.nativeHdr,
+          isAndroid: false,
+          isDesktop: true,
+          isWindows: true,
+          title: 'Pachinko - S02E07',
+          uri: 'Z:/movie/Pachinko - S02E07.mp4',
+        ),
+        FiraActivePlaybackKernel.pcNativeHdrMpv,
+      );
+      // macOS / Linux Auto selects pcNativeHdrMpv.
+      expect(
+        FiraPlaybackBackendResolver.resolveInitialKernel(
+          mode: FiraPlaybackBackendMode.auto,
+          isAndroid: false,
+          isDesktop: true,
+          isWindows: false,
+          title: 'Pachinko - S02E07',
+          uri: '/Movies/Pachinko - S02E07.mp4',
         ),
         FiraActivePlaybackKernel.pcNativeHdrMpv,
       );
@@ -154,8 +180,9 @@ void main() {
           mode: FiraPlaybackBackendMode.libmpv,
           isAndroid: false,
           isDesktop: true,
+          isWindows: false,
           title: 'Pachinko - S02E07',
-          uri: 'Z:/movie/Pachinko - S02E07.mp4',
+          uri: '/Movies/Pachinko - S02E07.mp4',
         ),
         FiraActivePlaybackKernel.libmpvTexture,
       );
