@@ -303,6 +303,32 @@ void main() {
       expect(disabledProps['demuxer-readahead-secs'], '60');
     });
 
+    test('withPlaybackDiskCachePrefs defaults unset keys to enabled=true, maxGb=2 and parses false-like values', () async {
+      final core = _TrackingFakeCore();
+      final unsetResolved = await PlayerEngineSettings.resolveWithDiskCacheSettings(
+        core,
+        const PlayerEngineSettings(),
+      );
+      expect(unsetResolved.diskCacheEnabled, isTrue);
+      expect(unsetResolved.diskCacheMaxGb, 2);
+
+      for (final falsy in ['false', 'FALSE', '0', 'no', ' off ']) {
+        final disabled = const PlayerEngineSettings().withPlaybackDiskCachePrefs(
+          enabledRaw: falsy,
+          maxGbRaw: '4',
+        );
+        expect(disabled.diskCacheEnabled, isFalse, reason: 'falsy="$falsy"');
+        expect(disabled.diskCacheMaxGb, 4);
+      }
+
+      final clamped = const PlayerEngineSettings().withPlaybackDiskCachePrefs(
+        enabledRaw: '1',
+        maxGbRaw: '99',
+      );
+      expect(clamped.diskCacheEnabled, isTrue);
+      expect(clamped.diskCacheMaxGb, 10);
+    });
+
     test('buildMpvProperties dims sub-color when subtitleLuminance < 1.0', () {
       final dimmed = const PlayerEngineSettings().buildMpvProperties(
         isWindows: true,

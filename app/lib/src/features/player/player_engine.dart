@@ -218,19 +218,23 @@ class PlayerEngineSettings {
   }
 
   /// Applies raw persisted values from `playback.cache_enabled` and `playback.cache_max_gb`.
+  ///
+  /// Defaults when unset match `PlaybackCacheConfig` and `AndroidMedia3Engine`
+  /// (`diskCacheEnabled = true`, `diskCacheMaxGb = 2`), and treats `'false'`,
+  /// `'0'`, `'no'`, and `'off'` as disabled.
   PlayerEngineSettings withPlaybackDiskCachePrefs({
     String? enabledRaw,
     String? maxGbRaw,
   }) {
-    var nextEnabled = diskCacheEnabled;
-    if (enabledRaw != null && enabledRaw.trim().isNotEmpty) {
-      nextEnabled = enabledRaw.trim().toLowerCase() != 'false';
-    }
-    var nextMaxGb = diskCacheMaxGb;
+    final normalizedEnabled = enabledRaw?.trim().toLowerCase();
+    final nextEnabled = (normalizedEnabled == null || normalizedEnabled.isEmpty)
+        ? true
+        : normalizedEnabled != 'false' &&
+              normalizedEnabled != '0' &&
+              normalizedEnabled != 'no' &&
+              normalizedEnabled != 'off';
     final parsedGb = int.tryParse(maxGbRaw?.trim() ?? '');
-    if (parsedGb != null) {
-      nextMaxGb = parsedGb.clamp(1, 10);
-    }
+    final nextMaxGb = parsedGb != null ? parsedGb.clamp(1, 10) : 2;
     if (nextEnabled == diskCacheEnabled && nextMaxGb == diskCacheMaxGb) {
       return this;
     }

@@ -346,6 +346,9 @@ extension _VideoPlayerPlatformWiring on _VideoPlayerPageState {
       );
       return;
     }
+    if (_isMedia3Active) {
+      unawaited(_backendSyncAspectRatio(settings.aspectRatio));
+    }
     unawaited(_maybeApplyAndroidDolbyVisionProfile5Fix(forceRecheck: true));
   }
 
@@ -377,7 +380,8 @@ extension _VideoPlayerPlatformWiring on _VideoPlayerPageState {
         final activeSubIsAss =
             activeSub.id != 'no' &&
             (activeSubStr.contains('ass') || activeSubStr.contains('ssa'));
-        if (FiraPlaybackBackendResolver.shouldAutoEscalateAndroidToMedia3(
+        if (await FiraPlaybackBackendResolver
+            .shouldAutoEscalateAndroidToMedia3Async(
           mode: settings.playbackBackendMode,
           isAndroid: true,
           isOpticalDisc: FiraPlaybackBackendResolver.isOpticalDiscTarget(
@@ -390,6 +394,12 @@ extension _VideoPlayerPlatformWiring on _VideoPlayerPageState {
           colorMatrix: snap.colorMatrix,
           activeSubtitleIsAss: activeSubIsAss,
         )) {
+          if (_teardown.isDisposed ||
+              !mounted ||
+              _isMedia3Active ||
+              _switchingKernel) {
+            return;
+          }
           await _switchPlaybackKernelLive(
             FiraActivePlaybackKernel.androidMedia3,
             reason: snap.dolbyVisionProfile != null

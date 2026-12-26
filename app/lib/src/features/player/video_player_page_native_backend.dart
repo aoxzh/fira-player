@@ -89,7 +89,20 @@ extension _VideoPlayerNativeBackend on _VideoPlayerPageState {
 
   void _backendApplySubtitleStyle(SubtitleStyleConfig style) {
     if (_isMedia3Active) {
-      unawaited(_androidMedia3!.applySubtitleStyle(style));
+      unawaited(
+        _androidMedia3!.applySubtitleStyle(
+          style,
+          hdrBrightness: style.luminance,
+        ),
+      );
+    }
+  }
+
+  Future<void> _backendSyncAspectRatio(FiraAspectRatioPreset preset) async {
+    if (!_isMedia3Active) return;
+    await _androidMedia3!.setAspectRatio(preset);
+    if (preset == FiraAspectRatioPreset.auto && _isMedia3Active) {
+      await _androidMedia3!.setBoxFit(_videoFit);
     }
   }
 
@@ -142,7 +155,7 @@ extension _VideoPlayerNativeBackend on _VideoPlayerPageState {
     PlayerEngineSettings engineSettings,
     SubtitleStyleConfig subtitleStyle,
   ) async {
-    final desired = FiraPlaybackBackendResolver.resolveInitialKernel(
+    final desired = await FiraPlaybackBackendResolver.resolveInitialKernelAsync(
       mode: engineSettings.playbackBackendMode,
       isAndroid: !kIsWeb && Platform.isAndroid,
       isDesktop: PcNativeHdrSurfaceController.isDesktopPlatform,
@@ -152,6 +165,7 @@ extension _VideoPlayerNativeBackend on _VideoPlayerPageState {
       opticalDisc: widget.opticalDisc,
       externalSubtitles: _mergedExternalSubtitles,
     );
+    if (_teardown.isDisposed || !mounted) return false;
     if (desired == FiraActivePlaybackKernel.androidMedia3) {
       final resumeStart = widget.startFromBeginning
           ? Duration.zero
@@ -277,8 +291,14 @@ extension _VideoPlayerNativeBackend on _VideoPlayerPageState {
     _attachMedia3Listeners(m3);
     _update(() => _activeKernel = FiraActivePlaybackKernel.androidMedia3);
 
-    await m3.applySubtitleStyle(subtitleStyle);
-    await m3.setBoxFit(_videoFit);
+    await m3.applySubtitleStyle(
+      subtitleStyle,
+      hdrBrightness: subtitleStyle.luminance,
+    );
+    await m3.setAspectRatio(engineSettings.aspectRatio);
+    if (engineSettings.aspectRatio == FiraAspectRatioPreset.auto) {
+      await m3.setBoxFit(_videoFit);
+    }
     if ((_speed - 1.0).abs() > 0.01) await m3.setRate(_speed);
     if ((_volume - 100.0).abs() > 0.5) await m3.setVolume(_volume);
 
@@ -288,6 +308,8 @@ extension _VideoPlayerNativeBackend on _VideoPlayerPageState {
       start: startPosition,
       autoPlay: autoPlay,
       externalSubtitles: _mergedExternalSubtitles,
+      cacheEnabled: engineSettings.diskCacheEnabled,
+      cacheMaxBytes: engineSettings.diskCacheMaxGb * 1024 * 1024 * 1024,
     );
     if (!opened || _teardown.isDisposed || !mounted) {
       await _disposeAndroidMedia3Only();
