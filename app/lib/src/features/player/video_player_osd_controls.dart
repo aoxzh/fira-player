@@ -310,6 +310,7 @@ class VideoPlayerAuxOverlays extends StatelessWidget {
 
     Widget buildIntroSkip(bool osdVisible) {
       if (locked ||
+          isDiscMenuActive ||
           autoNextSecondsLeft != null ||
           (skipSegments.isEmpty && !(osdVisible && onMarkIntroHere != null))) {
         return const SizedBox.shrink();

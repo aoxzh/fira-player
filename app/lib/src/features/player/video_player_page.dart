@@ -157,7 +157,7 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage> {
   final _timeHudFlashVN = ValueNotifier<bool>(false);
   FiraPlaybackQueue? _queue;
   bool _locked = false, _showLockHint = false, _showStatsHud = false, _autoSkipIntro = false;
-  bool _discMenuInteractive = false, _discFallbackAttempted = false, _startupBadgeShown = false, _androidDv5FixApplied = false;
+  bool _discMenuInteractive = false, _discMenuPinned = false, _discFallbackAttempted = false, _startupBadgeShown = false, _androidDv5FixApplied = false;
   bool _handingOffToReplacement = false, _shortcutsDialogOpen = false;
   Future<void> Function()? _unobserveDiscMenuActive;
   BlurayDiagnosticAlert? _lastBlurayAlert;
@@ -241,6 +241,7 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage> {
         lowerInitUri.startsWith('dvd://');
     if (_discMenuInteractive) {
       // Do not obscure the opening Blu-ray/DVD menu with the normal seekbar OSD.
+      _discMenuPinned = true;
       _osdVisibleVN.value = false;
     }
     _player = Player(configuration: MpvEngineConfigurator.createPlayerConfiguration(engineSettings));
@@ -535,7 +536,7 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage> {
   }
 
   void _revealOsd({bool fromHover = false}) {
-    if (_locked) return;
+    if (_locked || _discMenuInteractive) return;
     if (fromHover) {
       final now = DateTime.now();
       if (_osdVisibleVN.value && now.difference(_lastHoverReset) < const Duration(milliseconds: 250)) return;
@@ -805,7 +806,10 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage> {
                 onMouseClick: (norm) => unawaited(MpvInteractiveDiscNav.sendMouseClick(_player, norm)),
                 onDiscNav: (cmd) => unawaited(MpvInteractiveDiscNav.sendCommand(_player, cmd)),
                 onOpenTitleList: _openBlurayMenuSheet,
-                onExitInteractive: () => setState(() => _discMenuInteractive = false),
+                onExitInteractive: () => setState(() {
+                  _discMenuInteractive = false;
+                  _discMenuPinned = false;
+                }),
               ),
               DanmakuOverlay(items: _danmakuItems, positionListenable: _positionVN, config: _danmakuConfig, playbackSpeed: activeSpeed),
               ValueListenableBuilder<double>(
@@ -817,7 +821,7 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage> {
               ValueListenableBuilder<bool>(
                 valueListenable: _osdVisibleVN,
                 builder: (_, showOsd, _) {
-                  final osdVisible = showOsd && !_locked;
+                  final osdVisible = showOsd && !_locked && !_discMenuInteractive;
                   return Column(
                     children: [
                       OsdAnimatedChrome(
@@ -936,7 +940,7 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage> {
                 transientFeedbackListenable: _transientFeedbackVN, showOsd: _osdVisibleVN.value,
                 autoSkipIntro: _autoSkipIntro || _seriesSkipPref.autoSkip,
                 autoAdvanceOnOutro: _seriesSkipPref.autoSkip && _seriesSkipPref.autoNext,
-                onMarkIntroHere: _markCurrentAsIntro,
+                onMarkIntroHere: _hasOpticalDiscSupport ? null : _markCurrentAsIntro,
                 abRepeat: _abRepeat, onClearAbRepeat: () => setState(() => _abRepeat = _abRepeat.clear()),
                 playingListenable: _playingVN, playing: _playing, chapters: _chapters,
                 isInPipModeListenable: _androidPip.isInPipMode, isDiscMenuActive: _discMenuInteractive,

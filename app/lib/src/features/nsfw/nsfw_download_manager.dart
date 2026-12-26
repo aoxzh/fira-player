@@ -18,6 +18,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../bridge/fira_core_service.dart';
 import 'nsfw_online_store.dart';
+import 'nsfw_surfsave_engine.dart';
 
 enum NsfwDownloadStatus {
   queued('queued'),
@@ -254,6 +255,18 @@ Future<void> defaultNsfwDownloadTransport({
   required void Function(int receivedBytes, int totalBytes) onProgress,
 }) async {
   NsfwSsrfGuard.validateUri(uri, allowLan: allowLan);
+  final lowerUri = uri.toString().toLowerCase();
+  if (lowerUri.contains('.m3u8') || lowerUri.contains('format=m3u8')) {
+    await SurfSaveHlsDownloader.downloadHlsToPartFile(
+      playlistUrl: uri.toString(),
+      partFile: partFile,
+      headers: <String, String>{'User-Agent': 'FiraPlayer/1.0', ...headers},
+      allowLan: allowLan,
+      cancelToken: cancelHandle.dioToken,
+      onProgress: onProgress,
+    );
+    return;
+  }
   final existingBytes = partFile.existsSync() ? partFile.lengthSync() : 0;
   final reqHeaders = <String, String>{
     'User-Agent': 'FiraPlayer/1.0',

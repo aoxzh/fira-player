@@ -74,6 +74,110 @@ class NsfwL10n {
     zhHant: '片單庫',
     ja: 'ライブラリ',
   );
+  String get tabSurfSave => _pick(
+    en: 'Web Save',
+    zh: '网页嗅探',
+    zhHant: '網頁嗅探',
+    ja: 'ウェブ保存',
+  );
+
+  // SurfSave zero-rule web browser & sniffer
+  String get surfSaveUrlHint => _pick(
+    en: 'Enter or paste any webpage or video URL (no rules needed)',
+    zh: '输入或粘贴任意网页 / 视频链接（免写规则，自动嗅探）',
+    zhHant: '輸入或貼上任意網頁 / 影片連結（免寫規則，自動嗅探）',
+    ja: 'Webページまたは動画URLを入力・貼り付け（ルール不要）',
+  );
+  String get surfSaveGoSniff => _pick(
+    en: 'Open & Sniff',
+    zh: '打开并嗅探',
+    zhHant: '開啟並嗅探',
+    ja: '開いて検出',
+  );
+  String get surfSaveSniffing => _pick(
+    en: 'Sniffing media streams…',
+    zh: '正在嗅探页面视频流…',
+    zhHant: '正在嗅探頁面視訊串流…',
+    ja: 'メディアストリームを検出中…',
+  );
+  String surfSaveDetectedCount(int count) => _pick(
+    en: '$count stream(s) detected',
+    zh: '已嗅探到 $count 个视频源',
+    zhHant: '已嗅探到 $count 個視訊源',
+    ja: '$count 件の動画を検出',
+  );
+  String get surfSaveNoMediaYet => _pick(
+    en: 'Open any webpage above — detected HLS / MP4 / DASH streams appear here for 1-tap playback or offline saving.',
+    zh: '在上方打开任意网页，嗅探到的 HLS / MP4 / DASH 视频流会自动显示在此，支持一键在线播放或私密离线保存。',
+    zhHant: '在上方開啟任意網頁，嗅探到的 HLS / MP4 / DASH 視訊串流會自動顯示於此，支援一鍵線上播放或私密離線保存。',
+    ja: '上のアドレスバーから任意のページを開くと、検出された HLS / MP4 / DASH 動画がここに表示され、ワンタップで再生・保存できます。',
+  );
+  String get surfSavePlayOnline => _pick(
+    en: 'Play',
+    zh: '在线播放',
+    zhHant: '線上播放',
+    ja: '再生',
+  );
+  String get surfSaveSaveOffline => _pick(
+    en: 'Save',
+    zh: '保存视频',
+    zhHant: '保存影片',
+    ja: '保存',
+  );
+  String get surfSaveQueuedToast => _pick(
+    en: 'Added to Private Offline Downloads (Library → Downloads)',
+    zh: '已加入私密离线下载队列（收藏夹 → 下载）',
+    zhHant: '已加入私密離線下載佇列（片單庫 → 下載）',
+    ja: 'プライベート保存キューに追加しました（ライブラリ → ダウンロード）',
+  );
+  String get surfSaveBookmarksTitle => _pick(
+    en: 'Private Bookmarks',
+    zh: '私密书签',
+    zhHant: '私密書籤',
+    ja: 'プライベートブックマーク',
+  );
+  String get surfSaveHistoryTitle => _pick(
+    en: 'Recent Pages',
+    zh: '最近浏览',
+    zhHant: '最近瀏覽',
+    ja: '最近のページ',
+  );
+  String get surfSaveCookieTitle => _pick(
+    en: 'Session Cookie (Optional)',
+    zh: '会话 Cookie（可选，用于需登录站点）',
+    zhHant: '工作階段 Cookie（選填，用於需登入站點）',
+    ja: 'セッション Cookie（任意・ログイン必須サイト用）',
+  );
+  String get surfSaveCookieHint => _pick(
+    en: 'Kept in memory only for this session; never saved to disk.',
+    zh: '仅保存在当前内存会话中，退出后自动销毁，绝不落盘。',
+    zhHant: '僅保存於目前記憶體工作階段中，離開後自動銷毀，絕不寫入磁碟。',
+    ja: '現在のメモリセッションのみ保持され、ディスクには保存されません。',
+  );
+  String get surfSaveAdBlock => _pick(
+    en: 'AdBlock',
+    zh: '去广告',
+    zhHant: '去廣告',
+    ja: '広告ブロック',
+  );
+  String get surfSaveDesktopUa => _pick(
+    en: 'Desktop UA',
+    zh: '桌面 UA',
+    zhHant: '桌面 UA',
+    ja: 'PC版 UA',
+  );
+  String get surfSaveMobileUa => _pick(
+    en: 'Mobile UA',
+    zh: '移动 UA',
+    zhHant: '行動 UA',
+    ja: 'モバイル UA',
+  );
+  String get surfSaveClearStreams => _pick(
+    en: 'Clear',
+    zh: '清空列表',
+    zhHant: '清空清單',
+    ja: 'クリア',
+  );
 
   // Source management
   String get manageSources => _pick(

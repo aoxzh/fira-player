@@ -813,8 +813,21 @@ extension _VideoPlayerSheets on _VideoPlayerPageState {
       _osdVisibleVN.value = false;
       if (!wasInteractive) _update(() => _discMenuInteractive = true);
     } else if (wasInteractive) {
-      // Leaving the disc menu (e.g. user clicked "Play Movie"): restore normal
-      // player controls, refresh native Blu-ray chapters & HDR/Atmos format badges.
+      // libbluray frequently reports disc-menu-active=no while a BD-J Java Xlet
+      // overlay or animated Blu-ray menu background clip (typically <35m) is still
+      // on screen. Keep interactive menu mode active so the bottom seekbar never
+      // pops up over Blu-ray menu buttons; users can tap the top-right exit pill
+      // anytime to restore normal seekbar controls.
+      final isBdj = (widget.opticalDisc?.hasBdjMenu ?? false) ||
+          (widget.blurayMenu?.hasBdjMenu ?? false);
+      final dur = _durationVN.value;
+      final looksLikeMenuLoop =
+          dur == Duration.zero || dur < const Duration(minutes: 35);
+      if (isBdj || _discMenuPinned || looksLikeMenuLoop) {
+        _osdVisibleVN.value = false;
+        return;
+      }
+      // Leaving a standard HDMV/DVD menu into a full feature film: restore controls.
       _update(() => _discMenuInteractive = false);
       unawaited(_loadChaptersDelayed());
       unawaited(
@@ -878,9 +891,12 @@ extension _VideoPlayerSheets on _VideoPlayerPageState {
     if (disc == null && !isNativeDisc) return;
 
     if (isNativeDisc || _discMenuInteractive) {
-      if (!_discMenuInteractive && mounted) {
+      if (mounted) {
         _osdVisibleVN.value = false;
-        _update(() => _discMenuInteractive = true);
+        _update(() {
+          _discMenuInteractive = true;
+          _discMenuPinned = true;
+        });
       }
       await MpvInteractiveDiscNav.sendCommand(
         _player,
@@ -905,7 +921,10 @@ extension _VideoPlayerSheets on _VideoPlayerPageState {
       await MpvInteractiveDiscNav.configureOpticalDiscDevice(_player, menuCfg);
       if (mounted) {
         _osdVisibleVN.value = false;
-        _update(() => _discMenuInteractive = true);
+        _update(() {
+          _discMenuInteractive = true;
+          _discMenuPinned = true;
+        });
       }
       await _attachDiscMenuActiveObserver();
       await _player.open(Media(menuCfg.mpvUri), play: true);

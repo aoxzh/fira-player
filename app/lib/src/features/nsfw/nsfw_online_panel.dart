@@ -26,10 +26,11 @@ import 'nsfw_online_store.dart';
 import 'nsfw_online_widgets.dart';
 import 'nsfw_search_history_bar.dart';
 import 'nsfw_sources_sheet.dart';
+import 'nsfw_surfsave_tab.dart';
 
 export 'nsfw_online_library_views.dart' show NsfwLibrarySection;
 
-enum NsfwOnlineSubTab { discover, search, entities, library }
+enum NsfwOnlineSubTab { discover, search, entities, library, surfSave }
 
 class NsfwOnlinePanel extends ConsumerStatefulWidget {
   const NsfwOnlinePanel({
@@ -354,8 +355,9 @@ class _NsfwOnlinePanelState extends ConsumerState<NsfwOnlinePanel> {
       style: SegmentedButton.styleFrom(
         visualDensity: VisualDensity.compact,
         tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+        minimumSize: adaptive.isCompact ? const Size(0, 36) : null,
         padding: adaptive.isCompact
-            ? const EdgeInsets.symmetric(horizontal: 6)
+            ? const EdgeInsets.symmetric(horizontal: 2)
             : null,
       ),
       segments: [
@@ -407,6 +409,18 @@ class _NsfwOnlinePanelState extends ConsumerState<NsfwOnlinePanel> {
             overflow: TextOverflow.ellipsis,
           ),
         ),
+        ButtonSegment(
+          value: NsfwOnlineSubTab.surfSave,
+          icon: adaptive.isCompact
+              ? null
+              : const Icon(Icons.language_rounded, size: 16),
+          label: Text(
+            nl.tabSurfSave,
+            key: const Key('nsfw_online_subtab_surfsave'),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+          ),
+        ),
       ],
       selected: {_subTab},
       onSelectionChanged: (next) {
@@ -428,17 +442,18 @@ class _NsfwOnlinePanelState extends ConsumerState<NsfwOnlinePanel> {
       key: const Key('nsfw_online_panel'),
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        NsfwSourcePillBar(
-          sources: sources,
-          activeSourceId: activeSource?.id,
-          onSelectSource: _selectSource,
-          onManageSources: () => unawaited(_openSourcesSheet()),
-          gutter: widget.gutter,
-        ),
+        if (_subTab != NsfwOnlineSubTab.surfSave)
+          NsfwSourcePillBar(
+            sources: sources,
+            activeSourceId: activeSource?.id,
+            onSelectSource: _selectSource,
+            onManageSources: () => unawaited(_openSourcesSheet()),
+            gutter: widget.gutter,
+          ),
         Padding(
           padding: EdgeInsets.fromLTRB(
             widget.gutter,
-            0,
+            _subTab == NsfwOnlineSubTab.surfSave ? FiraSpacing.sm : 0,
             widget.gutter,
             FiraSpacing.sm,
           ),
@@ -468,6 +483,10 @@ class _NsfwOnlinePanelState extends ConsumerState<NsfwOnlinePanel> {
               bottomPadding: widget.bottomPadding,
               onOpenDetail: (s) => unawaited(_openDetail(s)),
               onSearchQuery: (q) => unawaited(_runSearch(q)),
+            ),
+            NsfwOnlineSubTab.surfSave => NsfwSurfSaveTab(
+              gutter: widget.gutter,
+              bottomPadding: widget.bottomPadding,
             ),
           },
         ),

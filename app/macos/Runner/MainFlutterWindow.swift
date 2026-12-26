@@ -22,9 +22,6 @@ private final class FiraMetalHdrView: NSView {
     metal.backgroundColor = NSColor.black.cgColor
     metal.pixelFormat = .rgba16Float
     metal.wantsExtendedDynamicRangeContent = true
-    if #available(macOS 14.0, *) {
-      metal.preferredDynamicRange = .high
-    }
     return metal
   }
 
