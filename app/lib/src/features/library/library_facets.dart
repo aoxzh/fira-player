@@ -700,6 +700,7 @@ class LibrarySmartCollectionsNotifier
       final raw = await ref
           .read(firaCoreProvider)
           .getSetting(kLibrarySmartCollectionsSettingKey);
+      if (!ref.mounted || state.isNotEmpty) return;
       final parsed = LibrarySmartCollectionRule.decodeListJson(raw);
       if (parsed.isNotEmpty) {
         state = parsed;

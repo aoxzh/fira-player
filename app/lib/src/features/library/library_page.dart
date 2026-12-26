@@ -253,9 +253,12 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
     }
   }
 
-  void _applySmartCollection(LibrarySmartCollectionRule rule) {
+  void _applySmartCollection(
+    LibrarySmartCollectionRule rule, {
+    bool toggleIfActive = true,
+  }) {
     final prefsNotifier = ref.read(libraryPreferencesProvider.notifier);
-    if (_activeSmartCollectionId == rule.id) {
+    if (toggleIfActive && _activeSmartCollectionId == rule.id) {
       _clearFilters();
       return;
     }
@@ -288,6 +291,15 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
         ..._facets.resolutions,
         if (prefs.uhdOnly) LibraryResolutionTier.uhd4k,
       };
+      final seededDynamicRanges =
+          prefs.hdrOnly && _facets.dynamicRanges.isEmpty
+          ? const <LibraryDynamicRange>{
+              LibraryDynamicRange.dolbyVision,
+              LibraryDynamicRange.hdr10Plus,
+              LibraryDynamicRange.hdr10,
+              LibraryDynamicRange.hlg,
+            }
+          : _facets.dynamicRanges;
       final seededWatch =
           _facets.watchStatus != LibraryWatchStatusFilter.all
           ? _facets.watchStatus
@@ -303,6 +315,7 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
         favoritesOnly: prefs.favoritesOnly,
         facets: _facets.copyWith(
           resolutions: seededResolutions,
+          dynamicRanges: seededDynamicRanges,
           watchStatus: seededWatch,
         ),
       );
@@ -327,7 +340,7 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
       await notifier.saveRule(saved);
       if (mounted &&
           (existing == null || _activeSmartCollectionId == saved.id)) {
-        _applySmartCollection(saved);
+        _applySmartCollection(saved, toggleIfActive: false);
       }
     }
   }

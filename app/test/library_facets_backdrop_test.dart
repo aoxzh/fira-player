@@ -596,30 +596,42 @@ void main() {
         expect(find.text('Dune: Part Two'), findsWidgets);
         expect(find.text('Blade Runner 2049'), findsNothing);
 
-        // 2. Tap pill again to deactivate -> restores full catalog
-        await tester.tap(
-          find.byKey(Key('smart_collection_pill_${persisted.first.id}')),
-        );
-        await tester.pumpAndSettle();
-        expect(find.text('Blade Runner 2049'), findsWidgets);
-
-        // 3. Edit rule via the edit icon on the InputChip
-        final editIcon = find.descendant(
+        // 2. Edit ACTIVE rule -> stays active and immediately applies updated facets
+        //    (regression guard: must NOT toggle off / clear filters on save).
+        final activeEditIcon = find.descendant(
           of: find.byKey(Key('smart_collection_pill_${persisted.first.id}')),
           matching: find.byIcon(Icons.edit_outlined),
         );
-        await tester.tap(editIcon);
+        await tester.tap(activeEditIcon);
         await tester.pumpAndSettle();
         await tester.enterText(
           find.byKey(const Key('smart_collection_name_field')),
-          '4K DV Cinema',
+          '4K HDR10+ Cinema',
         );
+        await tester.tap(find.byKey(const Key('sc_builder_dr_dv')));
+        await tester.tap(find.byKey(const Key('sc_builder_dr_hdr10plus')));
+        await tester.pumpAndSettle();
         await tester.ensureVisible(
           find.byKey(const Key('smart_collection_save_btn')),
         );
         await tester.tap(find.byKey(const Key('smart_collection_save_btn')));
         await tester.pumpAndSettle();
-        expect(find.text('4K DV Cinema'), findsOneWidget);
+
+        expect(find.text('4K HDR10+ Cinema'), findsOneWidget);
+        expect(find.text('Blade Runner 2049'), findsWidgets);
+        expect(find.text('Dune: Part Two'), findsNothing);
+        expect(
+          find.byKey(const Key('active_facet_chip_dr_hdr10plus')),
+          findsOneWidget,
+        );
+
+        // 3. Tap active pill to deactivate -> restores full catalog
+        await tester.tap(
+          find.byKey(Key('smart_collection_pill_${persisted.first.id}')),
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('Dune: Part Two'), findsWidgets);
+        expect(find.text('Blade Runner 2049'), findsWidgets);
 
         // 4. Delete rule via builder sheet
         final editIcon2 = find.descendant(
@@ -640,7 +652,40 @@ void main() {
           ),
           isEmpty,
         );
-        expect(find.text('4K DV Cinema'), findsNothing);
+        expect(find.text('4K HDR10+ Cinema'), findsNothing);
+
+        // 5. Save current HDR/DV filter as Smart Collection seeds HDR dynamic ranges
+        await tester.tap(find.byKey(const Key('library_filters_sheet_btn')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('library_hdr_chip')));
+        await tester.pumpAndSettle();
+        await tester.tap(
+          find.byKey(const Key('library_save_smart_collection_btn')),
+        );
+        await tester.pumpAndSettle();
+        await tester.enterText(
+          find.byKey(const Key('smart_collection_name_field')),
+          'All HDR',
+        );
+        await tester.ensureVisible(
+          find.byKey(const Key('smart_collection_save_btn')),
+        );
+        await tester.tap(find.byKey(const Key('smart_collection_save_btn')));
+        await tester.pumpAndSettle();
+
+        final hdrSaved = LibrarySmartCollectionRule.decodeListJson(
+          core.settings[kLibrarySmartCollectionsSettingKey],
+        );
+        expect(hdrSaved.length, 1);
+        expect(
+          hdrSaved.first.facets.dynamicRanges,
+          containsAll(<LibraryDynamicRange>[
+            LibraryDynamicRange.dolbyVision,
+            LibraryDynamicRange.hdr10Plus,
+            LibraryDynamicRange.hdr10,
+            LibraryDynamicRange.hlg,
+          ]),
+        );
       },
     );
   });
@@ -710,6 +755,22 @@ void main() {
         await tester.pumpAndSettle();
         expect(find.byKey(const Key('media_detail_skeleton_split')), findsNothing);
         expect(find.text('Frieren'), findsWidgets);
+
+        // Regression guard: refreshing mediaDetailProvider (e.g. toggling watched)
+        // must NOT flash/unmount back to the skeleton while previous value exists.
+        final refreshCompleter = Completer<FiraMediaDetail?>();
+        core.pendingDetailCompleter = refreshCompleter;
+        final container = ProviderScope.containerOf(
+          tester.element(find.byType(MediaDetailPage)),
+        );
+        container.invalidate(mediaDetailProvider(series.id));
+        await tester.pump();
+
+        expect(find.byKey(const Key('media_detail_skeleton_split')), findsNothing);
+        expect(find.text('Frieren'), findsWidgets);
+
+        refreshCompleter.complete(FiraMediaDetail(summary: series));
+        await tester.pumpAndSettle();
       },
     );
 

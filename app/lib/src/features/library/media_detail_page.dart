@@ -708,7 +708,9 @@ class _MediaDetailPageState extends ConsumerState<MediaDetailPage> {
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
     final detailAsync = ref.watch(mediaDetailProvider(widget.initialItem.id));
-    if (widget.initialDetail == null && detailAsync.isLoading) {
+    if (widget.initialDetail == null &&
+        detailAsync.isLoading &&
+        !detailAsync.hasValue) {
       return Scaffold(
         body: MediaDetailLoadingSkeleton(
           isSeries:
