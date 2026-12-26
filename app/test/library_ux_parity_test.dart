@@ -25,6 +25,7 @@ class _ParityFakeCore extends FiraCoreService with FiraLibraryBridgeHooks {
   final Map<String, String> settings = {};
   List<FiraMediaItem> localHits;
   List<FiraSource> sources;
+  bool throwOnListSources = false;
   Future<FiraDirectBrowsePage> Function(int sourceId, String? searchTerm)?
   remoteHandler;
   final List<String> searchCalls = [];
@@ -54,7 +55,12 @@ class _ParityFakeCore extends FiraCoreService with FiraLibraryBridgeHooks {
   Future<int?> findPersonByName(String name) async => null;
 
   @override
-  Future<List<FiraSource>> listSources() async => sources;
+  Future<List<FiraSource>> listSources() async {
+    if (throwOnListSources) {
+      throw StateError('sources db unavailable');
+    }
+    return sources;
+  }
 
   @override
   Future<FiraDirectBrowsePage>? onDirectBrowseItems(
@@ -154,6 +160,17 @@ void main() {
         writeCacheFile(appCacheRoot, 'fira_mpv_shaders', 'vk.cache', 2500);
         writeCacheFile(appCacheRoot, 'fira_media3_cache', 'chunk.exo', 3500);
 
+        // Non-cache sibling files and directories that must NEVER be touched.
+        final keepTempFile = File(
+          '${tempRoot.path}${Platform.pathSeparator}user_notes.txt',
+        )..writeAsStringSync('keep-me');
+        final keepSiblingDirFile = writeCacheFile(
+          appCacheRoot,
+          'other_plugin_data',
+          'keep.dat',
+          128,
+        );
+
         final stats = await defaultLoadFiraCacheStats(
           tempDirOverride: tempRoot,
           appCacheDirOverride: appCacheRoot,
@@ -192,6 +209,11 @@ void main() {
           ).existsSync(),
           isFalse,
         );
+        // Non-cache siblings remain intact.
+        expect(keepTempFile.existsSync(), isTrue);
+        expect(keepTempFile.readAsStringSync(), 'keep-me');
+        expect(keepSiblingDirFile.existsSync(), isTrue);
+        expect(keepSiblingDirFile.lengthSync(), 128);
 
         final after = await defaultLoadFiraCacheStats(
           tempDirOverride: tempRoot,
@@ -242,7 +264,14 @@ void main() {
 
   group('Task 2: Long-Series Episode Range Grouping & Compact Grid', () {
     test('buildEpisodeRangeChunks & resolveInitialEpisodeRangeIndex', () {
+      expect(buildEpisodeRangeChunks(const []), isEmpty);
+      expect(resolveInitialEpisodeRangeIndex(const []), 0);
       expect(buildEpisodeRangeChunks(_makeEpisodes(36)), isEmpty);
+
+      // Boundary: 37 episodes triggers 2 range tabs (1–30, 31–37)
+      final chunks37 = buildEpisodeRangeChunks(_makeEpisodes(37));
+      expect(chunks37.map((c) => c.label).toList(), ['1–30', '31–37']);
+      expect(chunks37.last.episodes.length, 7);
 
       final eps100 = _makeEpisodes(100, watchedCount: 45);
       final chunks = buildEpisodeRangeChunks(eps100);
@@ -256,6 +285,12 @@ void main() {
       expect(chunks.last.episodes.length, 10);
       // First unwatched is episode 46 -> range 31–60 (index 1)
       expect(resolveInitialEpisodeRangeIndex(chunks), 1);
+
+      // All watched returns 0
+      final allWatchedChunks = buildEpisodeRangeChunks(
+        _makeEpisodes(100, watchedCount: 100),
+      );
+      expect(resolveInitialEpisodeRangeIndex(allWatchedChunks), 0);
     });
 
     testWidgets(
@@ -559,6 +594,134 @@ void main() {
         await tester.pumpAndSettle();
         expect(find.byKey(const Key('search_section_movies')), findsNothing);
         expect(find.byKey(const Key('direct_item_jf-900')), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'stale federated remote search results are discarded on rapid query change / clear, and listSources() errors clear spinner & stale results',
+      (tester) async {
+        tester.view.physicalSize = const Size(1280, 960);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.reset);
+
+        const directJellyfin = FiraSource(
+          id: 42,
+          kind: 'jellyfin',
+          name: 'LivingRoom Jellyfin',
+          addresses: ['http://192.168.1.5:8096'],
+          rootPath: '/',
+          enabled: true,
+          scanMode: 'direct',
+        );
+        const alphaMovie = FiraMediaItem(
+          id: 21,
+          uid: 'm:21',
+          kind: 'movie',
+          title: 'Alpha Local',
+          durationMs: 7200000,
+          positionMs: 0,
+          isWatched: false,
+          isFavorite: false,
+          childCount: 0,
+        );
+        const betaMovie = FiraMediaItem(
+          id: 22,
+          uid: 'm:22',
+          kind: 'movie',
+          title: 'Beta Local',
+          durationMs: 7200000,
+          positionMs: 0,
+          isWatched: false,
+          isFavorite: false,
+          childCount: 0,
+        );
+
+        final alphaCompleter = Completer<FiraDirectBrowsePage>();
+        final betaCompleter = Completer<FiraDirectBrowsePage>();
+        final core = _ParityFakeCore(
+          localHits: const [alphaMovie, betaMovie],
+          sources: const [directJellyfin],
+          remoteHandler: (sourceId, searchTerm) {
+            if (searchTerm == 'Alpha') return alphaCompleter.future;
+            if (searchTerm == 'Beta') return betaCompleter.future;
+            return Future.value(const FiraDirectBrowsePage());
+          },
+        );
+
+        await tester.pumpWidget(
+          _wrapTestApp(
+            const SearchPage(),
+            core: core,
+            uiProfile: UiProfile.desktop,
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // 1. Start query "Alpha" (remote pending)
+        await tester.enterText(
+          find.byKey(const Key('search_input_field')),
+          'Alpha',
+        );
+        await tester.testTextInput.receiveAction(TextInputAction.search);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 50));
+        expect(find.byKey(const Key('search_remote_loading')), findsOneWidget);
+
+        // 2. Rapidly switch to "Beta" while "Alpha" remote is still in-flight
+        await tester.enterText(
+          find.byKey(const Key('search_input_field')),
+          'Beta',
+        );
+        // Complete stale "Alpha" response during the 120ms debounce window
+        alphaCompleter.complete(
+          const FiraDirectBrowsePage(
+            items: [
+              FiraDirectMediaItem(
+                sourceId: 42,
+                remoteId: 'stale-alpha',
+                kind: 'movie',
+                title: 'Stale Alpha Remote',
+              ),
+            ],
+            totalCount: 1,
+          ),
+        );
+        await tester.pump(const Duration(milliseconds: 160));
+        await tester.pump();
+
+        // Stale Alpha remote hit must be discarded!
+        expect(find.byKey(const Key('direct_item_stale-alpha')), findsNothing);
+        expect(find.text('Beta Local'), findsWidgets);
+
+        // Complete Beta remote response -> displayed cleanly
+        betaCompleter.complete(
+          const FiraDirectBrowsePage(
+            items: [
+              FiraDirectMediaItem(
+                sourceId: 42,
+                remoteId: 'fresh-beta',
+                kind: 'movie',
+                title: 'Fresh Beta Remote',
+              ),
+            ],
+            totalCount: 1,
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('direct_item_fresh-beta')), findsOneWidget);
+
+        // 3. Subsequent query where listSources() throws must clear spinner & stale remote hits
+        core.throwOnListSources = true;
+        await tester.enterText(
+          find.byKey(const Key('search_input_field')),
+          'Alpha',
+        );
+        await tester.testTextInput.receiveAction(TextInputAction.search);
+        await tester.pumpAndSettle();
+
+        expect(find.byKey(const Key('search_remote_loading')), findsNothing);
+        expect(find.byKey(const Key('direct_item_fresh-beta')), findsNothing);
+        expect(find.text('Alpha Local'), findsWidgets);
       },
     );
   });

@@ -3,7 +3,6 @@
 
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
@@ -24,7 +23,10 @@ import '../library/person_detail_page.dart';
 import '../library/poster_card.dart';
 import '../sources/direct_item_detail_page.dart';
 import '../sources/direct_server_browser_page.dart';
-import '../sources/direct_server_browser_widgets.dart';
+import 'search_tv_and_remote_widgets.dart';
+
+export 'search_tv_and_remote_widgets.dart'
+    show kTvSearchKeyboardKeys, SearchRemoteServerGroup;
 
 /// SQLite setting key storing recent search queries (max 10).
 const String searchRecentQueriesSettingKey = 'search.recent_queries';
@@ -73,32 +75,6 @@ List<String> recordRecentSearchQuery(List<String> existing, String query) {
     for (final q in existing)
       if (q.toLowerCase() != needle) q,
   ].take(kMaxRecentSearchQueries).toList(growable: false);
-}
-
-/// 36 keys laid out as an embedded 6×6 DPAD A–Z / 0–9 TV keyboard.
-const List<String> kTvSearchKeyboardKeys = <String>[
-  'A', 'B', 'C', 'D', 'E', 'F',
-  'G', 'H', 'I', 'J', 'K', 'L',
-  'M', 'N', 'O', 'P', 'Q', 'R',
-  'S', 'T', 'U', 'V', 'W', 'X',
-  'Y', 'Z', '0', '1', '2', '3',
-  '4', '5', '6', '7', '8', '9',
-];
-
-/// Federated search result bucket for one Zero-Index Direct Mode remote server.
-@immutable
-class SearchRemoteServerGroup {
-  const SearchRemoteServerGroup({
-    required this.source,
-    this.items = const [],
-    this.totalCount = 0,
-    this.error,
-  });
-
-  final FiraSource source;
-  final List<FiraDirectMediaItem> items;
-  final int totalCount;
-  final String? error;
 }
 
 enum _SearchKindFilter { all, movie, series, people, uhdHdr, remote }
@@ -218,9 +194,11 @@ class _SearchPageState extends ConsumerState<SearchPage> {
 
   void _onQueryChanged(String value) {
     _debounce?.cancel();
+    // Always bump generation immediately so in-flight responses from earlier
+    // queries cannot race and overwrite state during the debounce window.
+    _searchGen++;
     final q = value.trim();
     if (q.isEmpty) {
-      _searchGen++;
       setState(() {
         _results = const [];
         _matchedCollections = const [];
@@ -235,6 +213,8 @@ class _SearchPageState extends ConsumerState<SearchPage> {
     }
     setState(() {
       _searching = true;
+      _searchingRemote = false;
+      _remoteGroups = const [];
       _error = null;
     });
     _debounce = Timer(const Duration(milliseconds: 120), () {
@@ -249,6 +229,8 @@ class _SearchPageState extends ConsumerState<SearchPage> {
     unawaited(_saveRecentQuery(q));
     setState(() {
       _searching = true;
+      _searchingRemote = false;
+      _remoteGroups = const [];
       _error = null;
     });
     unawaited(_runSearch(q));
@@ -362,6 +344,13 @@ class _SearchPageState extends ConsumerState<SearchPage> {
       allSources =
           ref.read(sourcesProvider).asData?.value ?? await core.listSources();
     } catch (_) {
+      if (!mounted || gen != _searchGen) return;
+      if (_searchingRemote || _remoteGroups.isNotEmpty) {
+        setState(() {
+          _searchingRemote = false;
+          _remoteGroups = const [];
+        });
+      }
       return;
     }
     final directSources = allSources
@@ -449,78 +438,9 @@ class _SearchPageState extends ConsumerState<SearchPage> {
     };
   }
 
-  static String _t(
-    Locale locale, {
-    required String en,
-    required String zhHans,
-    required String zhHant,
-    required String ja,
-  }) => switch (locale.languageCode.toLowerCase()) {
-    'ja' => ja,
-    'zh' =>
-      (locale.scriptCode == 'Hant' ||
-              locale.countryCode == 'TW' ||
-              locale.countryCode == 'HK')
-          ? zhHant
-          : zhHans,
-    _ => en,
-  };
-
-  Widget _buildPeopleWrap(
-    BuildContext context,
-    AppLocalizations l10n,
-    FiraColors colors,
-    TextTheme textTheme,
-  ) => Wrap(
-    spacing: FiraSpacing.sm,
-    runSpacing: FiraSpacing.sm,
-    children: [
-      for (final person in _matchedPeople)
-        InkWell(
-          key: Key('search_person_${person.id}'),
-          onTap: () => _openPerson(person),
-          borderRadius: BorderRadius.circular(FiraRadius.pill),
-          child: Container(
-            padding: const EdgeInsets.fromLTRB(
-              FiraSpacing.xs + 2,
-              FiraSpacing.xs + 2,
-              FiraSpacing.md,
-              FiraSpacing.xs + 2,
-            ),
-            decoration: BoxDecoration(
-              color: colors.surfaceElevated,
-              borderRadius: BorderRadius.circular(FiraRadius.pill),
-              border: Border.all(color: colors.hairlineBorder),
-            ),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                _SearchPersonAvatar(person: person),
-                const SizedBox(width: FiraSpacing.sm),
-                Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Text(
-                      person.name,
-                      style: textTheme.bodySmall?.copyWith(
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                    if (person.credits.isNotEmpty)
-                      Text(
-                        l10n.searchPersonCreditsCount(person.credits.length),
-                        style: textTheme.labelSmall?.copyWith(
-                          color: colors.onSurfaceVariant,
-                        ),
-                      ),
-                  ],
-                ),
-              ],
-            ),
-          ),
-        ),
-    ],
+  Widget _buildPeopleWrap() => SearchPeopleWrap(
+    people: _matchedPeople,
+    onOpenPerson: _openPerson,
   );
 
   Future<void> _openDetail(FiraMediaItem item) async {
@@ -666,152 +586,17 @@ class _SearchPageState extends ConsumerState<SearchPage> {
     required Locale locale,
     required double gutter,
     required double maxCrossAxisExtent,
-  }) {
-    final colors = context.firaColors;
-    final textTheme = Theme.of(context).textTheme;
-    final remoteTitle = _t(
-      locale,
-      en: 'Remote Servers',
-      zhHans: '远程服务器',
-      zhHant: '遠端伺服器',
-      ja: 'リモートサーバー',
-    );
-    final slivers = <Widget>[
-      SliverPadding(
-        padding: EdgeInsets.fromLTRB(
-          gutter,
-          FiraSpacing.sm,
-          gutter,
-          FiraSpacing.sm,
-        ),
-        sliver: SliverToBoxAdapter(
-          child: FiraSectionHeader(
-            key: const Key('search_section_remote'),
-            title: remoteTitle,
-            count: _remoteHitCount > 0 ? _remoteHitCount : null,
-          ),
-        ),
-      ),
-    ];
-
-    if (_searchingRemote) {
-      slivers.add(
-        SliverPadding(
-          padding: EdgeInsets.fromLTRB(gutter, 0, gutter, FiraSpacing.lg),
-          sliver: SliverToBoxAdapter(
-            child: Row(
-              key: const Key('search_remote_loading'),
-              children: [
-                SizedBox.square(
-                  dimension: 16,
-                  child: CircularProgressIndicator(
-                    strokeWidth: 2,
-                    color: colors.accent,
-                  ),
-                ),
-                const SizedBox(width: FiraSpacing.sm),
-                Text(
-                  _t(
-                    locale,
-                    en: 'Searching remote servers…',
-                    zhHans: '正在检索远程直连服务器…',
-                    zhHant: '正在搜尋遠端直連伺服器…',
-                    ja: 'リモートサーバーを検索中…',
-                  ),
-                  style: textTheme.bodySmall?.copyWith(
-                    color: colors.onSurfaceVariant,
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-      );
-      return slivers;
-    }
-
-    for (final group in _remoteGroups) {
-      if (group.items.isEmpty && group.error == null) continue;
-      slivers.add(
-        SliverPadding(
-          padding: EdgeInsets.fromLTRB(
-            gutter,
-            FiraSpacing.xs,
-            gutter,
-            FiraSpacing.xs,
-          ),
-          sliver: SliverToBoxAdapter(
-            child: Row(
-              key: Key('search_remote_server_header_${group.source.id}'),
-              children: [
-                Icon(
-                  Icons.dns_outlined,
-                  size: 16,
-                  color: group.error != null
-                      ? colors.warning
-                      : colors.onSurfaceVariant,
-                ),
-                const SizedBox(width: FiraSpacing.xs + 2),
-                Expanded(
-                  child: Text(
-                    group.error != null
-                        ? '${group.source.name} · ${_t(locale, en: 'Unavailable', zhHans: '暂时不可用', zhHant: '暫時無法連線', ja: '接続できません')}'
-                        : '${group.source.name} (${group.totalCount})',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: textTheme.labelLarge?.copyWith(
-                      color: group.error != null
-                          ? colors.warning
-                          : colors.onSurfaceVariant,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                ),
-                if (group.error == null && group.items.isNotEmpty)
-                  TextButton(
-                    key: Key('search_remote_browse_${group.source.id}'),
-                    onPressed: () => _openRemoteServer(group.source),
-                    child: Text(
-                      _t(
-                        locale,
-                        en: 'Browse',
-                        zhHans: '浏览服务器',
-                        zhHant: '瀏覽伺服器',
-                        ja: 'サーバーを開く',
-                      ),
-                    ),
-                  ),
-              ],
-            ),
-          ),
-        ),
-      );
-      if (group.items.isNotEmpty) {
-        slivers.add(
-          SliverPadding(
-            padding: EdgeInsets.fromLTRB(gutter, 0, gutter, FiraSpacing.lg),
-            sliver: SliverGrid(
-              gridDelegate: SliverGridDelegateWithMaxCrossAxisExtent(
-                maxCrossAxisExtent: maxCrossAxisExtent,
-                childAspectRatio: 0.58,
-                mainAxisSpacing: FiraSpacing.lg,
-                crossAxisSpacing: FiraSpacing.md,
-              ),
-              delegate: SliverChildBuilderDelegate((context, idx) {
-                final item = group.items[idx];
-                return DirectPosterCard(
-                  item: item,
-                  onTap: () => _openRemoteItem(group.source, item),
-                );
-              }, childCount: group.items.length),
-            ),
-          ),
-        );
-      }
-    }
-
-    return slivers;
-  }
+  }) => buildSearchRemoteSectionSlivers(
+    context,
+    locale: locale,
+    gutter: gutter,
+    maxCrossAxisExtent: maxCrossAxisExtent,
+    searchingRemote: _searchingRemote,
+    remoteHitCount: _remoteHitCount,
+    remoteGroups: _remoteGroups,
+    onOpenRemoteItem: _openRemoteItem,
+    onOpenRemoteServer: _openRemoteServer,
+  );
 
   Widget _buildGroupedResults(
     BuildContext context, {
@@ -822,7 +607,6 @@ class _SearchPageState extends ConsumerState<SearchPage> {
     required double bottomClearance,
   }) {
     final colors = context.firaColors;
-    final textTheme = Theme.of(context).textTheme;
     final movies = _movieResults;
     final series = _seriesResults;
 
@@ -886,9 +670,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
           ),
           SliverPadding(
             padding: EdgeInsets.fromLTRB(gutter, 0, gutter, FiraSpacing.lg),
-            sliver: SliverToBoxAdapter(
-              child: _buildPeopleWrap(context, l10n, colors, textTheme),
-            ),
+            sliver: SliverToBoxAdapter(child: _buildPeopleWrap()),
           ),
         ],
         if (_hasRemoteActivity)
@@ -903,70 +685,6 @@ class _SearchPageState extends ConsumerState<SearchPage> {
     );
   }
 
-  Widget _buildEmptyWithRecents(
-    BuildContext context, {
-    required AppLocalizations l10n,
-    required double gutter,
-    required double bottomClearance,
-  }) {
-    if (_recentQueries.isEmpty) {
-      return Padding(
-        padding: EdgeInsets.only(bottom: bottomClearance),
-        child: FiraEmptyState(
-          key: const ValueKey('search_empty_prompt'),
-          pose: FiraMascotPose.thinking,
-          title: l10n.navSearch,
-          body: l10n.searchEmptyPrompt,
-        ),
-      );
-    }
-    return SingleChildScrollView(
-      key: const ValueKey('search_recent_container'),
-      padding: EdgeInsets.fromLTRB(
-        gutter,
-        FiraSpacing.md,
-        gutter,
-        bottomClearance,
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          FiraSectionHeader(
-            title: l10n.searchRecentTitle,
-            trailing: TextButton.icon(
-              key: const Key('search_clear_recent_btn'),
-              onPressed: () => unawaited(_clearRecentQueries()),
-              icon: const Icon(Icons.delete_sweep_outlined, size: 17),
-              label: Text(l10n.commonClear),
-            ),
-          ),
-          const SizedBox(height: FiraSpacing.sm),
-          Wrap(
-            spacing: FiraSpacing.sm,
-            runSpacing: FiraSpacing.sm,
-            children: [
-              for (var i = 0; i < _recentQueries.length; i++)
-                InputChip(
-                  key: Key('search_recent_chip_$i'),
-                  avatar: const Icon(Icons.history_rounded, size: 16),
-                  label: Text(_recentQueries[i]),
-                  onPressed: () => _applyRecentQuery(_recentQueries[i]),
-                  onDeleted: () =>
-                      unawaited(_removeRecentQuery(_recentQueries[i])),
-                ),
-            ],
-          ),
-          const SizedBox(height: FiraSpacing.xl),
-          FiraEmptyState(
-            pose: FiraMascotPose.thinking,
-            title: l10n.navSearch,
-            body: l10n.searchEmptyPrompt,
-          ),
-        ],
-      ),
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
@@ -976,7 +694,6 @@ class _SearchPageState extends ConsumerState<SearchPage> {
     final locale = Localizations.localeOf(context);
     final gutter = adaptive.horizontalGutter;
     final maxGridExtent = resolveSearchGridMaxExtent(adaptive);
-    final dur = FiraMotion.resolveDuration(context, FiraDurations.fast);
     final bottomClearance = adaptive.shellBottomClearanceFor(context);
 
     // Automatically re-run active search whenever a NAS/local scan completes.
@@ -1012,11 +729,13 @@ class _SearchPageState extends ConsumerState<SearchPage> {
         ),
       );
     } else if (query.isEmpty && !hasAnyHits) {
-      body = _buildEmptyWithRecents(
-        context,
-        l10n: l10n,
+      body = SearchEmptyWithRecents(
+        recentQueries: _recentQueries,
         gutter: gutter,
         bottomClearance: bottomClearance,
+        onApplyQuery: _applyRecentQuery,
+        onRemoveQuery: (q) => unawaited(_removeRecentQuery(q)),
+        onClearAll: () => unawaited(_clearRecentQueries()),
       );
     } else if (_error != null) {
       body = FiraEmptyState(
@@ -1050,12 +769,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
                 gutter,
                 bottomClearance,
               ),
-              child: _buildPeopleWrap(
-                context,
-                l10n,
-                colors,
-                Theme.of(context).textTheme,
-              ),
+              child: _buildPeopleWrap(),
             );
     } else if (_filter == _SearchKindFilter.remote) {
       body = !_hasRemoteActivity
@@ -1129,7 +843,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
                   : '显示 $activeFilteredCount / $totalCount 条',
             _ => 'Showing $activeFilteredCount of $totalCount',
           };
-    final remoteChipLabel = _t(
+    final remoteChipLabel = searchLocalizedText(
       locale,
       en: 'Remote Servers',
       zhHans: '远程服务器',
@@ -1142,103 +856,22 @@ class _SearchPageState extends ConsumerState<SearchPage> {
     final resultsPane = Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Padding(
-          padding: EdgeInsets.fromLTRB(
-            gutter,
-            FiraSpacing.xl,
-            gutter,
-            FiraSpacing.sm,
-          ),
-          child: Center(
-            child: ConstrainedBox(
-              key: const Key('search_bar_constraint'),
-              constraints: BoxConstraints(
-                maxWidth: constrainSearchBar
-                    ? kSearchBarMaxWidth
-                    : double.infinity,
-              ),
-              child: FiraGlassSurface(
-                key: const Key('search_glass_bar'),
-                tier: FiraGlassTier.pill,
-                enableDesktopBlur: true,
-                showShadow: true,
-                tintColor: _focused
-                    ? colors.accent.withValues(alpha: 0.08)
-                    : null,
-                rimWidth: _focused ? 1.25 : 0.75,
-                borderRadius: BorderRadius.circular(FiraRadius.pill),
-                padding: const EdgeInsets.symmetric(
-                  horizontal: FiraSpacing.xs,
-                  vertical: 2,
-                ),
-                child: TextField(
-                  key: const Key('search_input_field'),
-                  controller: _controller,
-                  focusNode: _focusNode,
-                  keyboardType: showTvDpadKeyboard
-                      ? TextInputType.none
-                      : TextInputType.text,
-                  textInputAction: TextInputAction.search,
-                  onChanged: _onQueryChanged,
-                  onSubmitted: _onSubmitted,
-                  decoration: InputDecoration(
-                    filled: false,
-                    border: InputBorder.none,
-                    enabledBorder: InputBorder.none,
-                    focusedBorder: InputBorder.none,
-                    contentPadding: const EdgeInsets.symmetric(
-                      horizontal: FiraSpacing.sm,
-                      vertical: FiraSpacing.md,
-                    ),
-                    prefixIcon: Icon(
-                      Icons.search_rounded,
-                      color: _focused
-                          ? colors.accent
-                          : colors.onSurfaceVariant,
-                    ),
-                    hintText: l10n.searchHint,
-                    suffixIcon: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        if (isTv && _useSystemIme)
-                          IconButton(
-                            key: const Key('tv_keyboard_dpad_toggle'),
-                            tooltip: _t(
-                              locale,
-                              en: 'DPAD Keyboard',
-                              zhHans: '遥控器键盘',
-                              zhHant: '遙控器鍵盤',
-                              ja: 'リモコンキーボード',
-                            ),
-                            onPressed: () => _toggleTvSystemIme(false),
-                            icon: const Icon(Icons.dialpad_rounded, size: 20),
-                          ),
-                        AnimatedSwitcher(
-                          duration: dur,
-                          transitionBuilder: (child, anim) => FadeTransition(
-                            opacity: anim,
-                            child: ScaleTransition(scale: anim, child: child),
-                          ),
-                          child: _controller.text.isEmpty
-                              ? const SizedBox.shrink(
-                                  key: ValueKey('clear_empty'),
-                                )
-                              : IconButton(
-                                  key: const Key('search_clear_btn'),
-                                  onPressed: () {
-                                    _controller.clear();
-                                    _onQueryChanged('');
-                                  },
-                                  icon: const Icon(Icons.close_rounded),
-                                ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          ),
+        SearchGlassInputBar(
+          controller: _controller,
+          focusNode: _focusNode,
+          focused: _focused,
+          constrainWidth: constrainSearchBar,
+          maxWidth: kSearchBarMaxWidth,
+          gutter: gutter,
+          isTv: isTv,
+          useSystemIme: _useSystemIme,
+          onQueryChanged: _onQueryChanged,
+          onSubmitted: _onSubmitted,
+          onClear: () {
+            _controller.clear();
+            _onQueryChanged('');
+          },
+          onSwitchToDpadKeyboard: () => _toggleTvSystemIme(false),
         ),
         FiraAnimatedSwitch(
           alignment: constrainSearchBar
@@ -1278,7 +911,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
                                   ),
                               ].indexed) ...[
                                 if (idx > 0) const SizedBox(width: FiraSpacing.sm),
-                                _SearchFilterChip(
+                                SearchFilterChip(
                                   key: Key(spec.$1),
                                   label: spec.$2,
                                   selected: _filter == spec.$3,
@@ -1321,7 +954,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         FocusTraversalGroup(
-          child: _TvDpadSearchKeyboard(
+          child: TvDpadSearchKeyboard(
             locale: locale,
             onKeyTap: _appendTvKey,
             onBackspace: _backspaceTvKey,
@@ -1333,329 +966,6 @@ class _SearchPageState extends ConsumerState<SearchPage> {
         VerticalDivider(width: 1, thickness: 0.75, color: colors.hairlineBorder),
         Expanded(child: FocusTraversalGroup(child: resultsPane)),
       ],
-    );
-  }
-}
-
-/// Embedded TV 6×6 DPAD A–Z / 0–9 keyboard for instant Pinyin-initial search.
-class _TvDpadSearchKeyboard extends StatelessWidget {
-  const _TvDpadSearchKeyboard({
-    required this.locale,
-    required this.onKeyTap,
-    required this.onBackspace,
-    required this.onSpace,
-    required this.onClear,
-    required this.onSwitchToSystemIme,
-  });
-
-  final Locale locale;
-  final ValueChanged<String> onKeyTap;
-  final VoidCallback onBackspace;
-  final VoidCallback onSpace;
-  final VoidCallback onClear;
-  final VoidCallback onSwitchToSystemIme;
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = context.firaColors;
-    final textTheme = Theme.of(context).textTheme;
-
-    Widget actionButton({
-      required Key key,
-      required IconData icon,
-      required String label,
-      required VoidCallback onActivate,
-    }) => Expanded(
-      child: TvFocusableCard(
-        key: key,
-        onActivate: onActivate,
-        borderRadius: FiraRadius.control,
-        focusedScale: 1.04,
-        semanticLabel: label,
-        child: Container(
-          height: 40,
-          alignment: Alignment.center,
-          decoration: BoxDecoration(
-            color: colors.surfaceVariant,
-            borderRadius: BorderRadius.circular(FiraRadius.control),
-            border: Border.all(color: colors.hairlineBorder, width: 0.75),
-          ),
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              Icon(icon, size: 15, color: colors.onSurfaceVariant),
-              const SizedBox(width: 4),
-              Flexible(
-                child: Text(
-                  label,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: textTheme.labelSmall?.copyWith(
-                    fontWeight: FontWeight.w600,
-                    color: colors.onSurface,
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-
-    return Container(
-      key: const Key('tv_dpad_keyboard'),
-      width: 328,
-      color: Theme.of(context).colorScheme.surface,
-      padding: const EdgeInsets.fromLTRB(
-        FiraSpacing.lg,
-        FiraSpacing.xl,
-        FiraSpacing.md,
-        FiraSpacing.lg,
-      ),
-      child: SingleChildScrollView(
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Row(
-              children: [
-                Icon(Icons.keyboard_alt_outlined, size: 16, color: colors.accent),
-                const SizedBox(width: FiraSpacing.xs),
-                Expanded(
-                  child: Text(
-                    _SearchPageState._t(
-                      locale,
-                      en: 'Initials or keyword',
-                      zhHans: '拼音首字母 / 关键字',
-                      zhHant: '拼音首字母 / 關鍵字',
-                      ja: '頭文字 / キーワード',
-                    ),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: textTheme.labelMedium?.copyWith(
-                      color: colors.onSurfaceVariant,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: FiraSpacing.md),
-            Row(
-              children: [
-                actionButton(
-                  key: const Key('tv_keyboard_backspace'),
-                  icon: Icons.backspace_outlined,
-                  label: _SearchPageState._t(
-                    locale,
-                    en: 'Del',
-                    zhHans: '退格',
-                    zhHant: '退格',
-                    ja: '削除',
-                  ),
-                  onActivate: onBackspace,
-                ),
-                const SizedBox(width: FiraSpacing.xs),
-                actionButton(
-                  key: const Key('tv_keyboard_space'),
-                  icon: Icons.space_bar_rounded,
-                  label: _SearchPageState._t(
-                    locale,
-                    en: 'Space',
-                    zhHans: '空格',
-                    zhHant: '空白',
-                    ja: '空白',
-                  ),
-                  onActivate: onSpace,
-                ),
-                const SizedBox(width: FiraSpacing.xs),
-                actionButton(
-                  key: const Key('tv_keyboard_clear'),
-                  icon: Icons.clear_all_rounded,
-                  label: _SearchPageState._t(
-                    locale,
-                    en: 'Clear',
-                    zhHans: '清空',
-                    zhHant: '清除',
-                    ja: '消去',
-                  ),
-                  onActivate: onClear,
-                ),
-              ],
-            ),
-            const SizedBox(height: FiraSpacing.sm),
-            GridView.builder(
-              key: const Key('tv_keyboard_grid'),
-              shrinkWrap: true,
-              physics: const NeverScrollableScrollPhysics(),
-              itemCount: kTvSearchKeyboardKeys.length,
-              gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-                crossAxisCount: 6,
-                crossAxisSpacing: FiraSpacing.xs,
-                mainAxisSpacing: FiraSpacing.xs,
-                childAspectRatio: 1.0,
-              ),
-              itemBuilder: (context, idx) {
-                final ch = kTvSearchKeyboardKeys[idx];
-                return TvFocusableCard(
-                  key: Key('tv_key_$ch'),
-                  autofocus: idx == 0,
-                  onActivate: () => onKeyTap(ch),
-                  borderRadius: FiraRadius.control,
-                  focusedScale: 1.08,
-                  semanticLabel: ch,
-                  child: Container(
-                    alignment: Alignment.center,
-                    decoration: BoxDecoration(
-                      color: colors.surfaceElevated,
-                      borderRadius: BorderRadius.circular(FiraRadius.control),
-                      border: Border.all(
-                        color: colors.hairlineBorder,
-                        width: 0.75,
-                      ),
-                    ),
-                    child: Text(
-                      ch,
-                      style: textTheme.titleSmall?.copyWith(
-                        fontWeight: FontWeight.w700,
-                        color: colors.onSurface,
-                        fontFeatures: const [FontFeature.tabularFigures()],
-                      ),
-                    ),
-                  ),
-                );
-              },
-            ),
-            const SizedBox(height: FiraSpacing.md),
-            TvFocusableCard(
-              key: const Key('tv_keyboard_ime_toggle'),
-              onActivate: onSwitchToSystemIme,
-              borderRadius: FiraRadius.control,
-              focusedScale: 1.03,
-              child: Container(
-                height: 40,
-                padding: const EdgeInsets.symmetric(horizontal: FiraSpacing.md),
-                decoration: BoxDecoration(
-                  color: colors.surfaceElevated,
-                  borderRadius: BorderRadius.circular(FiraRadius.control),
-                  border: Border.all(
-                    color: colors.hairlineBorder,
-                    width: 0.75,
-                  ),
-                ),
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    Icon(
-                      Icons.keyboard_rounded,
-                      size: 17,
-                      color: colors.onSurfaceVariant,
-                    ),
-                    const SizedBox(width: FiraSpacing.xs + 2),
-                    Text(
-                      _SearchPageState._t(
-                        locale,
-                        en: 'System Keyboard',
-                        zhHans: '切换系统输入法',
-                        zhHant: '切換系統輸入法',
-                        ja: 'システムキーボード',
-                      ),
-                      style: textTheme.labelMedium?.copyWith(
-                        color: colors.onSurface,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _SearchPersonAvatar extends StatelessWidget {
-  const _SearchPersonAvatar({required this.person});
-
-  final FiraPersonDetail person;
-
-  String _initials(String name) {
-    final t = name.trim();
-    if (t.isEmpty) return '?';
-    final parts = t.split(RegExp(r'\s+'));
-    if (parts.length >= 2) return '${parts.first[0]}${parts.last[0]}'.toUpperCase();
-    return (t.length >= 2 ? t.substring(0, 2) : t).toUpperCase();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = context.firaColors;
-    final path = person.profileImagePath?.trim() ?? '';
-    Widget fallback() => CircleAvatar(
-      radius: 16,
-      backgroundColor: colors.surfaceVariant,
-      child: Text(
-        _initials(person.name),
-        style: Theme.of(context).textTheme.labelSmall?.copyWith(
-          color: colors.onSurfaceVariant,
-          fontWeight: FontWeight.w700,
-        ),
-      ),
-    );
-    if (path.isEmpty) return fallback();
-    final isNet = path.startsWith('http://') || path.startsWith('https://');
-    return ClipOval(
-      child: isNet
-          ? Image.network(path, width: 32, height: 32, fit: BoxFit.cover, cacheWidth: 96, errorBuilder: (_, _, _) => fallback())
-          : Image.file(File(path), width: 32, height: 32, fit: BoxFit.cover, cacheWidth: 96, errorBuilder: (_, _, _) => fallback()),
-    );
-  }
-}
-
-class _SearchFilterChip extends StatelessWidget {
-  const _SearchFilterChip({
-    super.key,
-    required this.label,
-    required this.selected,
-    required this.onTap,
-  });
-
-  final String label;
-  final bool selected;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = context.firaColors;
-    final dur = FiraMotion.resolveDuration(context, FiraDurations.fast);
-    return FiraPressScale(
-      onTap: onTap,
-      pressedScale: 0.95,
-      hoverScale: 1.03,
-      borderRadius: BorderRadius.circular(FiraRadius.control),
-      child: AnimatedContainer(
-        duration: dur,
-        curve: FiraCurves.expressive,
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
-        decoration: BoxDecoration(
-          color: selected ? colors.accentSoft : colors.surfaceVariant,
-          borderRadius: BorderRadius.circular(FiraRadius.control),
-          border: Border.all(
-            color: selected
-                ? colors.accent.withValues(alpha: 0.6)
-                : colors.hairlineBorder,
-            width: selected ? 1.0 : 0.75,
-          ),
-        ),
-        child: Text(
-          label,
-          style: Theme.of(context).textTheme.labelMedium?.copyWith(
-            color: selected ? colors.accent : colors.onSurfaceVariant,
-            fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
-          ),
-        ),
-      ),
     );
   }
 }
