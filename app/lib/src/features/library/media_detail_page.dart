@@ -10,6 +10,7 @@ import '../../bridge/fira_library_bridge_ext.dart';
 import '../../l10n/generated/app_localizations.dart';
 import '../../platform/external_player.dart';
 import '../../platform/reveal_file.dart';
+import '../../shared/widgets/shimmer_skeleton.dart';
 import '../../theme/theme.dart';
 import '../../widgets/fira_adaptive_sheet.dart';
 import '../cast/cast_device_sheet.dart';
@@ -706,8 +707,21 @@ class _MediaDetailPageState extends ConsumerState<MediaDetailPage> {
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
+    final detailAsync = ref.watch(mediaDetailProvider(widget.initialItem.id));
+    if (widget.initialDetail == null &&
+        detailAsync.isLoading &&
+        !detailAsync.hasValue) {
+      return Scaffold(
+        body: MediaDetailLoadingSkeleton(
+          isSeries:
+              widget.initialItem.kind == 'series' ||
+              widget.initialItem.kind == 'anime',
+          onBack: () => Navigator.of(context).maybePop(),
+        ),
+      );
+    }
     final detail =
-        ref.watch(mediaDetailProvider(widget.initialItem.id)).asData?.value ??
+        detailAsync.asData?.value ??
         widget.initialDetail ??
         FiraMediaDetail(summary: widget.initialItem);
     final summary = detail.summary;

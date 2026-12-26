@@ -12,54 +12,33 @@ import '../../l10n/generated/app_localizations.dart';
 import '../../layout/adaptive_layout.dart';
 import '../../layout/tv_focus.dart';
 import '../../platform/fira_deep_link.dart';
+import '../../shared/widgets/shimmer_skeleton.dart';
 import '../../theme/theme.dart';
 import '../../widgets/fira_mascot.dart';
 import '../home/tv_spotlight_header.dart';
 import '../player/video_player_page.dart';
 import '../stats/viewing_stats_page.dart';
+import 'backdrop_wall_card.dart';
 import 'collections_page.dart';
 import 'downloads_page.dart';
 import 'enrich_review_sheet.dart';
+import 'library_facets.dart';
+import 'library_facets_sheet.dart';
 import 'library_filter_bar.dart';
 import 'library_folder_view.dart';
 import 'library_health_page.dart';
 import 'library_list_and_scrubber.dart';
+import 'library_media_content.dart';
 import 'library_state.dart';
 import 'match_workbench_page.dart';
 import 'media_context_menu.dart';
 import 'media_detail_page.dart';
 import 'nsfw_vault_page.dart';
-import 'poster_card.dart';
+import 'smart_collection_builder_sheet.dart';
 
+export 'library_facets.dart';
+export 'library_media_content.dart' show resolveAdaptiveLibraryGridExtent;
 export 'library_state.dart';
-
-/// 根据窗口分级与用户密度偏好计算片库海报墙自适应 `maxCrossAxisExtent`：
-/// - compact（手机）: ~3 列；
-/// - medium（折叠屏/小平板）: 4–5 列；
-/// - expanded（平板）: 5–6 列；
-/// - large+（桌面大屏）: 7–8+ 列。
-double resolveAdaptiveLibraryGridExtent(
-  FiraAdaptiveInfo adaptive,
-  LibraryGridDensity density,
-) => switch (adaptive.widthClass) {
-  WindowWidthClass.compact => switch (density) {
-    LibraryGridDensity.compact => LibraryGridDensity.compact.maxCrossAxisExtent,
-    LibraryGridDensity.standard => 152.0,
-    LibraryGridDensity.large => LibraryGridDensity.large.maxCrossAxisExtent,
-  },
-  WindowWidthClass.medium => switch (density) {
-    LibraryGridDensity.compact => 136.0,
-    LibraryGridDensity.standard => 168.0,
-    LibraryGridDensity.large => 224.0,
-  },
-  WindowWidthClass.expanded => switch (density) {
-    LibraryGridDensity.compact => 144.0,
-    LibraryGridDensity.standard => 184.0,
-    LibraryGridDensity.large => 244.0,
-  },
-  WindowWidthClass.large ||
-  WindowWidthClass.extraLarge => density.maxCrossAxisExtent,
-};
 
 class LibraryPage extends ConsumerStatefulWidget {
   const LibraryPage({
@@ -84,6 +63,11 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
 
   String? _selectedGenre;
   LibraryYearRange _yearRange = LibraryYearRange.all;
+  LibraryFacetFilter _facets = const LibraryFacetFilter();
+  String? _activeSmartCollectionId;
+  final Map<int, Set<LibraryAudioSpec>> _audioSpecsCache =
+      <int, Set<LibraryAudioSpec>>{};
+  final Set<int> _audioProbeInFlight = <int>{};
   bool _enriching = false;
   bool _rescanningAll = false;
   bool _shuffling = false;
@@ -217,14 +201,148 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
       prefs.hideWatched ||
       prefs.favoritesOnly ||
       _selectedGenre != null ||
-      _yearRange != LibraryYearRange.all;
+      _yearRange != LibraryYearRange.all ||
+      !_facets.isEmpty ||
+      _activeSmartCollectionId != null;
 
   void _clearFilters() {
     setState(() {
       _selectedGenre = null;
       _yearRange = LibraryYearRange.all;
+      _facets = const LibraryFacetFilter();
+      _activeSmartCollectionId = null;
     });
     unawaited(ref.read(libraryPreferencesProvider.notifier).clearQuickFilters());
+  }
+
+  void _scheduleAudioSpecProbing(List<FiraMediaItem> candidates) {
+    if (_facets.audioSpecs.isEmpty) return;
+    final missing = candidates
+        .where(
+          (m) =>
+              m.id > 0 &&
+              !_audioSpecsCache.containsKey(m.id) &&
+              !_audioProbeInFlight.contains(m.id),
+        )
+        .take(60)
+        .toList(growable: false);
+    if (missing.isEmpty) return;
+    for (final m in missing) {
+      _audioProbeInFlight.add(m.id);
+    }
+    unawaited(_probeAudioSpecsBatch(missing));
+  }
+
+  Future<void> _probeAudioSpecsBatch(List<FiraMediaItem> batch) async {
+    final core = ref.read(firaCoreProvider);
+    final probed = <int, Set<LibraryAudioSpec>>{};
+    for (final item in batch) {
+      try {
+        final detail = await core.getMediaDetail(item.id);
+        probed[item.id] = detail == null
+            ? const <LibraryAudioSpec>{}
+            : extractAudioSpecsFromStreams(detail.streams);
+      } catch (_) {
+        probed[item.id] = const <LibraryAudioSpec>{};
+      } finally {
+        _audioProbeInFlight.remove(item.id);
+      }
+    }
+    if (mounted && probed.isNotEmpty) {
+      setState(() => _audioSpecsCache.addAll(probed));
+    }
+  }
+
+  void _applySmartCollection(
+    LibrarySmartCollectionRule rule, {
+    bool toggleIfActive = true,
+  }) {
+    final prefsNotifier = ref.read(libraryPreferencesProvider.notifier);
+    if (toggleIfActive && _activeSmartCollectionId == rule.id) {
+      _clearFilters();
+      return;
+    }
+    setState(() {
+      _activeSmartCollectionId = rule.id;
+      _selectedGenre = rule.genre;
+      _yearRange = rule.yearRange;
+      _facets = rule.facets;
+    });
+    unawaited(prefsNotifier.setKind(rule.kind));
+    unawaited(
+      prefsNotifier.setQuickFilters(
+        favoritesOnly: rule.favoritesOnly,
+        hideWatched: rule.facets.watchStatus == LibraryWatchStatusFilter.unwatched,
+        hdrOnly: false,
+        uhdOnly: false,
+      ),
+    );
+  }
+
+  Future<void> _openSmartCollectionBuilder({
+    required List<FiraGenreCount> genres,
+    LibrarySmartCollectionRule? existing,
+    bool seedFromCurrent = false,
+  }) async {
+    final prefs = ref.read(libraryPreferencesProvider);
+    LibrarySmartCollectionRule? draft;
+    if (existing == null && seedFromCurrent) {
+      final seededResolutions = <LibraryResolutionTier>{
+        ..._facets.resolutions,
+        if (prefs.uhdOnly) LibraryResolutionTier.uhd4k,
+      };
+      final seededDynamicRanges =
+          prefs.hdrOnly && _facets.dynamicRanges.isEmpty
+          ? const <LibraryDynamicRange>{
+              LibraryDynamicRange.dolbyVision,
+              LibraryDynamicRange.hdr10Plus,
+              LibraryDynamicRange.hdr10,
+              LibraryDynamicRange.hlg,
+            }
+          : _facets.dynamicRanges;
+      final seededWatch =
+          _facets.watchStatus != LibraryWatchStatusFilter.all
+          ? _facets.watchStatus
+          : (prefs.hideWatched
+                ? LibraryWatchStatusFilter.unwatched
+                : LibraryWatchStatusFilter.all);
+      draft = LibrarySmartCollectionRule(
+        id: 'sc_${DateTime.now().microsecondsSinceEpoch}',
+        name: '',
+        kind: prefs.kind,
+        genre: _selectedGenre,
+        yearRange: _yearRange,
+        favoritesOnly: prefs.favoritesOnly,
+        facets: _facets.copyWith(
+          resolutions: seededResolutions,
+          dynamicRanges: seededDynamicRanges,
+          watchStatus: seededWatch,
+        ),
+      );
+    }
+    final result = await showSmartCollectionBuilderSheet(
+      context: context,
+      genres: genres,
+      existingRule: existing,
+      initialDraft: draft,
+    );
+    if (!mounted || result == null) return;
+    final notifier = ref.read(librarySmartCollectionsProvider.notifier);
+    if (result.deletedId != null) {
+      await notifier.deleteRule(result.deletedId!);
+      if (_activeSmartCollectionId == result.deletedId) {
+        _clearFilters();
+      }
+      return;
+    }
+    final saved = result.rule;
+    if (saved != null) {
+      await notifier.saveRule(saved);
+      if (mounted &&
+          (existing == null || _activeSmartCollectionId == saved.id)) {
+        _applySmartCollection(saved, toggleIfActive: false);
+      }
+    }
   }
 
   Future<void> _openDetail(FiraMediaItem item) async {
@@ -286,31 +404,15 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
     double maxCrossAxisExtent,
   ) {
     if (!_scrollController.hasClients || items.isEmpty) return;
-    final targetIndex = findAlphabetJumpIndex(
-      items,
-      letter,
-      ascending: prefs.sortAscending,
+    final targetOffset = computeLibraryAlphabetJumpOffset(
+      letter: letter,
+      items: items,
+      prefs: prefs,
+      density: density,
+      maxCrossAxisExtent: maxCrossAxisExtent,
+      viewportWidth: _lastViewportWidth,
+      gutter: _lastGutter,
     );
-    double targetOffset;
-    if (prefs.viewMode == LibraryViewMode.list) {
-      targetOffset = targetIndex * kLibraryListTileExtent;
-    } else {
-      final usableWidth = (_lastViewportWidth - _lastGutter * 2).clamp(
-        160.0,
-        10000.0,
-      );
-      final crossAxisCount =
-          ((usableWidth + density.crossAxisSpacing) /
-                  (maxCrossAxisExtent + density.crossAxisSpacing))
-              .ceil()
-              .clamp(1, 20);
-      final tileWidth =
-          (usableWidth - density.crossAxisSpacing * (crossAxisCount - 1)) /
-          crossAxisCount;
-      final tileHeight = tileWidth / density.childAspectRatio;
-      final row = targetIndex ~/ crossAxisCount;
-      targetOffset = row * (tileHeight + density.mainAxisSpacing);
-    }
     final maxExtent = _scrollController.position.maxScrollExtent;
     _scrollController.jumpTo(targetOffset.clamp(0.0, maxExtent));
   }
@@ -491,17 +593,29 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
     final disableAnimations = MediaQuery.disableAnimationsOf(context);
     final density = ref.watch(libraryGridDensityProvider);
     final adaptiveMaxExtent = resolveAdaptiveLibraryGridExtent(adaptive, density);
+    final backdropMaxExtent = resolveAdaptiveBackdropGridExtent(adaptive, density);
+    final smartCollections = ref.watch(librarySmartCollectionsProvider);
+    final unmatchedIds = _facets.matchStatus == LibraryMatchStatusFilter.all
+        ? null
+        : ref.watch(libraryUnmatchedItemIdsProvider).asData?.value;
     final hasFilters = _hasActiveFilters(prefs);
-    final filterTransitionKey = ValueKey('${signature}_${density.settingValue}_${prefs.viewMode.settingValue}');
+    final filterTransitionKey = ValueKey(
+      '${signature}_${_facets.signature()}_${density.settingValue}_${prefs.viewMode.settingValue}',
+    );
     final bottomClearance = adaptive.shellBottomClearanceFor(context);
     final isTv = context.uiProfile.isTv;
     final loadedPage0 = itemsAsync.asData?.value ?? const <FiraMediaItem>[];
     final combinedForHeader = _extraItems.isEmpty
         ? loadedPage0
         : <FiraMediaItem>[...loadedPage0, ..._extraItems];
-    final orderedForHeader = LibrarySortField.requiresClientReverse(prefs.sortBy)
+    final reversedForHeader = LibrarySortField.requiresClientReverse(prefs.sortBy)
         ? combinedForHeader.reversed.toList(growable: false)
         : combinedForHeader;
+    final orderedForHeader = _facets.applyToItems(
+      reversedForHeader,
+      knownUnmatchedIds: unmatchedIds,
+      audioSpecsByItemId: _audioSpecsCache,
+    );
     _latestVisibleItems = orderedForHeader;
     final activeTvSpotlightItem = isTv && orderedForHeader.isNotEmpty
         ? (orderedForHeader
@@ -612,7 +726,7 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
           ),
         ),
         Padding(
-          padding: EdgeInsets.fromLTRB(gutter, 0, gutter, FiraSpacing.sm),
+          padding: EdgeInsets.fromLTRB(gutter, 0, gutter, FiraSpacing.xs + 2),
           child: LibraryFilterBar(
             prefs: prefs,
             genres: genres,
@@ -620,16 +734,41 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
             yearRange: _yearRange,
             density: density,
             hasFilters: hasFilters,
-            onToggleUhd: (v) =>
-                unawaited(prefsNotifier.setQuickFilters(uhdOnly: v)),
-            onToggleHdr: (v) =>
-                unawaited(prefsNotifier.setQuickFilters(hdrOnly: v)),
-            onToggleHideWatched: (v) =>
-                unawaited(prefsNotifier.setQuickFilters(hideWatched: v)),
-            onToggleFavorites: (v) =>
-                unawaited(prefsNotifier.setQuickFilters(favoritesOnly: v)),
-            onSelectGenre: (g) => setState(() => _selectedGenre = g),
-            onSelectYearRange: (y) => setState(() => _yearRange = y),
+            facets: _facets,
+            onToggleUhd: (v) {
+              setState(() => _activeSmartCollectionId = null);
+              unawaited(prefsNotifier.setQuickFilters(uhdOnly: v));
+            },
+            onToggleHdr: (v) {
+              setState(() => _activeSmartCollectionId = null);
+              unawaited(prefsNotifier.setQuickFilters(hdrOnly: v));
+            },
+            onToggleHideWatched: (v) {
+              setState(() => _activeSmartCollectionId = null);
+              unawaited(prefsNotifier.setQuickFilters(hideWatched: v));
+            },
+            onToggleFavorites: (v) {
+              setState(() => _activeSmartCollectionId = null);
+              unawaited(prefsNotifier.setQuickFilters(favoritesOnly: v));
+            },
+            onSelectGenre: (g) => setState(() {
+              _selectedGenre = g;
+              _activeSmartCollectionId = null;
+            }),
+            onSelectYearRange: (y) => setState(() {
+              _yearRange = y;
+              _activeSmartCollectionId = null;
+            }),
+            onUpdateFacets: (next) => setState(() {
+              _facets = next;
+              _activeSmartCollectionId = null;
+            }),
+            onSaveAsSmartCollection: () => unawaited(
+              _openSmartCollectionBuilder(
+                genres: genres,
+                seedFromCurrent: true,
+              ),
+            ),
             onClearFilters: _clearFilters,
             onSelectSortField: (s) => unawaited(prefsNotifier.setSortField(s)),
             onToggleSortDirection: () =>
@@ -640,10 +779,71 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
                 ref.read(libraryGridDensityProvider.notifier).set(next),
           ),
         ),
+        Padding(
+          padding: EdgeInsets.fromLTRB(gutter, 0, gutter, FiraSpacing.xs + 2),
+          child: LibrarySmartCollectionsStrip(
+            rules: smartCollections,
+            activeRuleId: _activeSmartCollectionId,
+            onApplyRule: _applySmartCollection,
+            onCreateRule: () => unawaited(
+              _openSmartCollectionBuilder(
+                genres: genres,
+                seedFromCurrent: hasFilters,
+              ),
+            ),
+            onEditRule: (rule) => unawaited(
+              _openSmartCollectionBuilder(genres: genres, existing: rule),
+            ),
+          ),
+        ),
+        if (!_facets.isEmpty ||
+            _selectedGenre != null ||
+            _yearRange != LibraryYearRange.all ||
+            prefs.hdrOnly)
+          Padding(
+            padding: EdgeInsets.fromLTRB(gutter, 0, gutter, FiraSpacing.xs + 2),
+            child: LibraryActiveFacetChipsStrip(
+              facets: _facets,
+              selectedGenre: _selectedGenre,
+              yearRange: _yearRange,
+              hdrOnly: prefs.hdrOnly,
+              onUpdateFacets: (next) => setState(() {
+                _facets = next;
+                _activeSmartCollectionId = null;
+              }),
+              onClearGenre: () => setState(() {
+                _selectedGenre = null;
+                _activeSmartCollectionId = null;
+              }),
+              onClearYear: () => setState(() {
+                _yearRange = LibraryYearRange.all;
+                _activeSmartCollectionId = null;
+              }),
+              onClearHdrOnly: () {
+                setState(() => _activeSmartCollectionId = null);
+                unawaited(prefsNotifier.setQuickFilters(hdrOnly: false));
+              },
+              onResetAll: _clearFilters,
+            ),
+          ),
         Expanded(
           child: itemsAsync.when(
-            loading: () => const Center(
-              child: FiraMascot(pose: FiraMascotPose.flying, size: 112),
+            loading: () => LibraryLoadingSkeleton(
+              layout: switch (prefs.viewMode) {
+                LibraryViewMode.backdrop => LibrarySkeletonLayout.backdropWall,
+                LibraryViewMode.list => LibrarySkeletonLayout.list,
+                LibraryViewMode.grid ||
+                LibraryViewMode.folder => LibrarySkeletonLayout.posterGrid,
+              },
+              gutter: gutter,
+              bottomClearance: bottomClearance,
+              maxCrossAxisExtent: prefs.viewMode == LibraryViewMode.backdrop
+                  ? backdropMaxExtent
+                  : adaptiveMaxExtent,
+              childAspectRatio: density.childAspectRatio,
+              mainAxisSpacing: density.mainAxisSpacing,
+              crossAxisSpacing: density.crossAxisSpacing,
+              listItemExtent: kLibraryListTileExtent,
             ),
             error: (err, _) => FiraEmptyState(
               pose: FiraMascotPose.shocked,
@@ -654,9 +854,15 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
               final combined = _extraItems.isEmpty
                   ? page0
                   : <FiraMediaItem>[...page0, ..._extraItems];
-              final items = LibrarySortField.requiresClientReverse(prefs.sortBy)
+              final ordered = LibrarySortField.requiresClientReverse(prefs.sortBy)
                   ? combined.reversed.toList(growable: false)
                   : combined;
+              _scheduleAudioSpecProbing(ordered);
+              final items = _facets.applyToItems(
+                ordered,
+                knownUnmatchedIds: unmatchedIds,
+                audioSpecsByItemId: _audioSpecsCache,
+              );
               final canLoadMore =
                   !_exhausted && page0.length >= kLibraryPageSize;
 
@@ -710,167 +916,46 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
                   );
                 }
               } else {
-                final showScrubber = prefs.isTitleSorted && items.length >= 2;
-                final rightPad = showScrubber ? gutter + 28 : gutter;
-                final availableBuckets = showScrubber
-                    ? {
-                        for (final item in items)
-                          alphabetBucketForTitle(item.title),
-                      }
-                    : const <String>{};
-
-                content = LayoutBuilder(
+                content = LibraryMediaScrollView(
                   key: ValueKey('lib_content_${filterTransitionKey}_${items.length}'),
-                  builder: (context, constraints) {
-                    _lastViewportWidth = constraints.maxWidth;
-                    _lastGutter = gutter;
-
-                    final scrollView = CustomScrollView(
-                      controller: _scrollController,
-                      scrollCacheExtent: const ScrollCacheExtent.pixels(640),
-                      slivers: [
-                        if (prefs.viewMode == LibraryViewMode.list)
-                          SliverPadding(
-                            padding: EdgeInsets.fromLTRB(
-                              gutter,
-                              FiraSpacing.sm,
-                              rightPad,
-                              canLoadMore ? FiraSpacing.md : bottomClearance,
-                            ),
-                            sliver: SliverFixedExtentList.builder(
-                              itemExtent: kLibraryListTileExtent,
-                              itemCount: items.length,
-                              itemBuilder: (context, idx) {
-                                final item = items[idx];
-                                return TvSpotlightFocusableItem(
-                                  item: item,
-                                  cardKeyPrefix: 'tv_library_list_card',
-                                  borderRadius: FiraRadius.card,
-                                  onActivate: () => _openDetail(item),
-                                  onFocused: _setTvFocusedItem,
-                                  child: LibraryListTile(
-                                    item: item,
-                                    onTap: () => _openDetail(item),
-                                    onSecondaryTapUp: (pos) =>
-                                        handleMediaCardSecondaryTap(
-                                          context: context,
-                                          ref: ref,
-                                          item: item,
-                                          globalPosition: pos,
-                                        ),
-                                    onLongPress: () => handleMediaCardLongPress(
-                                      context: context,
-                                      ref: ref,
-                                      item: item,
-                                    ),
-                                  ),
-                                );
-                              },
-                            ),
-                          )
-                        else
-                          SliverPadding(
-                            padding: EdgeInsets.fromLTRB(
-                              gutter,
-                              FiraSpacing.sm,
-                              rightPad,
-                              canLoadMore ? FiraSpacing.md : bottomClearance,
-                            ),
-                            sliver: SliverGrid(
-                              gridDelegate:
-                                  SliverGridDelegateWithMaxCrossAxisExtent(
-                                    maxCrossAxisExtent: adaptiveMaxExtent,
-                                    childAspectRatio: density.childAspectRatio,
-                                    mainAxisSpacing: density.mainAxisSpacing,
-                                    crossAxisSpacing: density.crossAxisSpacing,
-                                  ),
-                              delegate: SliverChildBuilderDelegate(
-                                (context, idx) {
-                                  final item = items[idx];
-                                  return TvSpotlightFocusableItem(
-                                    item: item,
-                                    cardKeyPrefix: 'tv_library_card',
-                                    onActivate: () => _openDetail(item),
-                                    onFocused: _setTvFocusedItem,
-                                    child: PosterCard(
-                                      item: item,
-                                      onTap: () => _openDetail(item),
-                                      onSecondaryTapUp: (pos) =>
-                                          handleMediaCardSecondaryTap(
-                                            context: context,
-                                            ref: ref,
-                                            item: item,
-                                            globalPosition: pos,
-                                          ),
-                                      onLongPress: () => handleMediaCardLongPress(
-                                        context: context,
-                                        ref: ref,
-                                        item: item,
-                                      ),
-                                    ),
-                                  );
-                                },
-                                childCount: items.length,
-                              ),
-                            ),
-                          ),
-                        if (canLoadMore || _loadingMore)
-                          SliverToBoxAdapter(
-                            child: Padding(
-                              padding: EdgeInsets.fromLTRB(
-                                FiraSpacing.lg,
-                                FiraSpacing.sm,
-                                FiraSpacing.lg,
-                                bottomClearance,
-                              ),
-                              child: Center(
-                                child: _loadingMore
-                                    ? const SizedBox(
-                                        width: 24,
-                                        height: 24,
-                                        child: CircularProgressIndicator(
-                                          strokeWidth: 2.2,
-                                        ),
-                                      )
-                                    : OutlinedButton.icon(
-                                        key: const Key('library_load_more_btn'),
-                                        onPressed: () =>
-                                            unawaited(_loadNextPage()),
-                                        icon: const Icon(
-                                          Icons.expand_more_rounded,
-                                        ),
-                                        label: Text(l10n.libraryLoadMore),
-                                      ),
-                              ),
-                            ),
-                          ),
-                      ],
-                    );
-
-                    if (!showScrubber) return scrollView;
-                    return Stack(
-                      children: [
-                        scrollView,
-                        Positioned(
-                          right: 6,
-                          top: FiraSpacing.sm,
-                          bottom: FiraSpacing.lg,
-                          child: Center(
-                            child: LibraryAlphabetScrubber(
-                              availableBuckets: availableBuckets,
-                              onSelectLetter: (letter) => _jumpToLetter(
-                                letter,
-                                items,
-                                prefs,
-                                density,
-                                adaptiveMaxExtent,
-                              ),
-                            ),
-                          ),
-                        ),
-                      ],
-                    );
+                  scrollController: _scrollController,
+                  items: items,
+                  prefs: prefs,
+                  density: density,
+                  gutter: gutter,
+                  bottomClearance: bottomClearance,
+                  adaptiveMaxExtent: adaptiveMaxExtent,
+                  backdropMaxExtent: backdropMaxExtent,
+                  canLoadMore: canLoadMore,
+                  loadingMore: _loadingMore,
+                  onViewportMeasured: (w, g) {
+                    _lastViewportWidth = w;
+                    _lastGutter = g;
                   },
+                  onOpenItem: _openDetail,
+                  onFocusedTvItem: _setTvFocusedItem,
+                  onSecondaryTapItem: (item, pos) =>
+                      handleMediaCardSecondaryTap(
+                        context: context,
+                        ref: ref,
+                        item: item,
+                        globalPosition: pos,
+                      ),
+                  onLongPressItem: (item) => handleMediaCardLongPress(
+                    context: context,
+                    ref: ref,
+                    item: item,
+                  ),
+                  onLoadMore: () => unawaited(_loadNextPage()),
+                  onSelectLetter: (letter) => _jumpToLetter(
+                    letter,
+                    items,
+                    prefs,
+                    density,
+                    prefs.viewMode == LibraryViewMode.backdrop
+                        ? backdropMaxExtent
+                        : adaptiveMaxExtent,
+                  ),
                 );
               }
               return AnimatedSwitcher(

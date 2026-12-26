@@ -1,6 +1,6 @@
-// Compact filter, sort, view-mode (Grid / List / Folder) & grid-density bar
-// strictly aligned with `design/UI_DESIGN_SPEC.md` Section 5.2:
-// - Max 3 quick filter chips inline + 1 `Filters` sheet button (HDR/Genre/Year)
+// Compact filter, sort, view-mode (Grid / 16:9 Backdrop / List / Folder) &
+// grid-density bar strictly aligned with `design/UI_DESIGN_SPEC.md` Section 5.2:
+// - Max 3 quick filter chips inline + 1 `Filters` sheet button (expanded facets)
 // - Standard themed controls for Sort / Direction / ViewMode / Density.
 
 import 'package:material_ui/material_ui.dart';
@@ -8,7 +8,8 @@ import 'package:material_ui/material_ui.dart';
 import '../../bridge/fira_library_bridge_ext.dart';
 import '../../l10n/generated/app_localizations.dart';
 import '../../theme/theme.dart';
-import '../../widgets/fira_adaptive_sheet.dart';
+import 'library_facets.dart';
+import 'library_facets_sheet.dart';
 import 'library_list_and_scrubber.dart';
 import 'library_state.dart';
 
@@ -32,6 +33,9 @@ class LibraryFilterBar extends StatelessWidget {
     required this.onToggleSortDirection,
     required this.onSelectViewMode,
     required this.onSelectDensity,
+    this.facets = const LibraryFacetFilter(),
+    this.onUpdateFacets,
+    this.onSaveAsSmartCollection,
   });
 
   final LibraryPreferencesState prefs;
@@ -51,6 +55,9 @@ class LibraryFilterBar extends StatelessWidget {
   final VoidCallback onToggleSortDirection;
   final ValueChanged<LibraryViewMode> onSelectViewMode;
   final ValueChanged<LibraryGridDensity> onSelectDensity;
+  final LibraryFacetFilter facets;
+  final ValueChanged<LibraryFacetFilter>? onUpdateFacets;
+  final VoidCallback? onSaveAsSmartCollection;
 
   static String _t(
     Locale locale, {
@@ -72,141 +79,24 @@ class LibraryFilterBar extends StatelessWidget {
   int get _sheetFilterCount =>
       (prefs.hdrOnly ? 1 : 0) +
       (selectedGenre != null ? 1 : 0) +
-      (yearRange != LibraryYearRange.all ? 1 : 0);
+      (yearRange != LibraryYearRange.all ? 1 : 0) +
+      facets.activeCount;
 
-  Future<void> _openFiltersSheet(BuildContext context) async {
-    final l10n = AppLocalizations.of(context);
-    final locale = Localizations.localeOf(context);
-    var localHdr = prefs.hdrOnly;
-    var localGenre = selectedGenre;
-    var localYear = yearRange;
-
-    await showFiraAdaptiveSheet<void>(
-      context: context,
-      title: _t(
-        locale,
-        en: 'Filters',
-        zhHans: '筛选条件',
-        zhHant: '篩選條件',
-        ja: 'フィルター',
-      ),
-      maxDialogWidth: 480,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setSheetState) => SingleChildScrollView(
-          key: const Key('library_filters_sheet'),
-          padding: const EdgeInsets.only(bottom: FiraSpacing.md),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              FiraSectionHeader(
-                title: _t(
-                  locale,
-                  en: 'Dynamic Range',
-                  zhHans: '画质规格',
-                  zhHant: '畫質規格',
-                  ja: 'ダイナミックレンジ',
-                ),
-              ),
-              const SizedBox(height: FiraSpacing.xs),
-              Wrap(
-                spacing: FiraSpacing.xs,
-                runSpacing: FiraSpacing.xs,
-                children: [
-                  FilterChip(
-                    key: const Key('library_hdr_chip'),
-                    label: const Text('HDR / DV'),
-                    selected: localHdr,
-                    onSelected: (v) {
-                      setSheetState(() => localHdr = v);
-                      onToggleHdr(v);
-                    },
-                  ),
-                ],
-              ),
-              const SizedBox(height: FiraSpacing.md),
-              FiraSectionHeader(title: l10n.libraryGenre),
-              const SizedBox(height: FiraSpacing.xs),
-              Wrap(
-                key: const Key('library_genre_filter_btn'),
-                spacing: FiraSpacing.xs,
-                runSpacing: FiraSpacing.xs,
-                children: [
-                  ChoiceChip(
-                    label: Text(l10n.libraryAllGenres),
-                    selected: localGenre == null,
-                    onSelected: (_) {
-                      setSheetState(() => localGenre = null);
-                      onSelectGenre(null);
-                    },
-                  ),
-                  for (final g in genres)
-                    ChoiceChip(
-                      label: Text('${g.name} (${g.itemCount})'),
-                      selected: localGenre == g.name,
-                      onSelected: (_) {
-                        setSheetState(() => localGenre = g.name);
-                        onSelectGenre(g.name);
-                      },
-                    ),
-                ],
-              ),
-              const SizedBox(height: FiraSpacing.md),
-              FiraSectionHeader(title: l10n.libraryYear),
-              const SizedBox(height: FiraSpacing.xs),
-              Wrap(
-                key: const Key('library_year_filter_btn'),
-                spacing: FiraSpacing.xs,
-                runSpacing: FiraSpacing.xs,
-                children: [
-                  for (final y in LibraryYearRange.values)
-                    ChoiceChip(
-                      label: Text(y.localizedLabel(l10n)),
-                      selected: localYear == y,
-                      onSelected: (_) {
-                        setSheetState(() => localYear = y);
-                        onSelectYearRange(y);
-                      },
-                    ),
-                ],
-              ),
-              const SizedBox(height: FiraSpacing.lg),
-              Row(
-                mainAxisAlignment: MainAxisAlignment.end,
-                children: [
-                  TextButton(
-                    key: const Key('library_sheet_clear_filters_btn'),
-                    onPressed: () {
-                      setSheetState(() {
-                        localHdr = false;
-                        localGenre = null;
-                        localYear = LibraryYearRange.all;
-                      });
-                      onClearFilters();
-                    },
-                    child: Text(l10n.commonClear),
-                  ),
-                  const SizedBox(width: FiraSpacing.sm),
-                  FilledButton(
-                    onPressed: () => Navigator.of(ctx).pop(),
-                    child: Text(
-                      _t(
-                        locale,
-                        en: 'Done',
-                        zhHans: '完成',
-                        zhHant: '完成',
-                        ja: '完了',
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
+  Future<void> _openFiltersSheet(BuildContext context) =>
+      showLibraryFiltersSheet(
+        context: context,
+        hdrOnly: prefs.hdrOnly,
+        selectedGenre: selectedGenre,
+        yearRange: yearRange,
+        facets: facets,
+        genres: genres,
+        onToggleHdr: onToggleHdr,
+        onSelectGenre: onSelectGenre,
+        onSelectYearRange: onSelectYearRange,
+        onUpdateFacets: onUpdateFacets ?? (_) {},
+        onClearFilters: onClearFilters,
+        onSaveAsSmartCollection: onSaveAsSmartCollection,
+      );
 
   @override
   Widget build(BuildContext context) {
@@ -295,6 +185,13 @@ class LibraryFilterBar extends StatelessWidget {
             ),
         ];
 
+        final backdropLabel = _t(
+          locale,
+          en: '16:9 Backdrop Wall',
+          zhHans: '16:9 横版海报墙',
+          zhHant: '16:9 橫版海報牆',
+          ja: '16:9 バックドロップ壁',
+        );
         final folderLabel = _t(
           locale,
           en: 'Folders',
@@ -391,6 +288,15 @@ class LibraryFilterBar extends StatelessWidget {
                 ),
               ),
               ButtonSegment<LibraryViewMode>(
+                value: LibraryViewMode.backdrop,
+                tooltip: backdropLabel,
+                icon: const Icon(
+                  Icons.crop_16_9_rounded,
+                  key: Key('library_view_mode_backdrop'),
+                  size: 16,
+                ),
+              ),
+              ButtonSegment<LibraryViewMode>(
                 value: LibraryViewMode.list,
                 tooltip: l10n.libraryViewList,
                 icon: const Icon(
@@ -412,7 +318,8 @@ class LibraryFilterBar extends StatelessWidget {
             selected: {prefs.viewMode},
             onSelectionChanged: (set) => onSelectViewMode(set.first),
           ),
-          if (prefs.viewMode == LibraryViewMode.grid)
+          if (prefs.viewMode == LibraryViewMode.grid ||
+              prefs.viewMode == LibraryViewMode.backdrop)
             LibraryDensitySwitcher(
               density: density,
               compact: true,
@@ -433,7 +340,7 @@ class LibraryFilterBar extends StatelessWidget {
           ),
         );
 
-        if (constraints.maxWidth < 860) {
+        if (constraints.maxWidth < 920) {
           return Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
