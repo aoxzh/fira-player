@@ -1,6 +1,8 @@
 package dev.fira.fira_player
 
 import android.app.Activity
+import android.app.ActivityManager
+import android.content.ComponentCallbacks2
 import android.content.Context
 import android.content.pm.ActivityInfo
 import android.graphics.Color
@@ -13,6 +15,7 @@ import android.os.Looper
 import android.util.Log
 import android.util.TypedValue
 import android.view.Gravity
+import android.view.SurfaceHolder
 import android.view.SurfaceView
 import android.view.View
 import android.view.ViewGroup
@@ -147,6 +150,7 @@ internal object FiraMedia3CacheHolder {
 @OptIn(UnstableApi::class)
 class FiraMedia3Controller(
     private val activity: Activity,
+    private val onVideoSurfaceRecreated: (() -> Unit)? = null,
 ) : MethodChannel.MethodCallHandler, EventChannel.StreamHandler {
 
     companion object {
@@ -192,6 +196,69 @@ class FiraMedia3Controller(
     private var aspectContainer: AspectRatioFrameLayout? = null
     private var surfaceView: SurfaceView? = null
     private var subtitleView: SubtitleView? = null
+    private var surfaceHolderCallback: SurfaceHolder.Callback? = null
+    private var surfaceDetached: Boolean = false
+    private var activityPaused: Boolean = false
+
+    val activeVideoSurfaceView: SurfaceView?
+        get() = surfaceView
+
+    fun pauseIfPlaying(): Boolean {
+        val exo = player ?: return false
+        return if (exo.isPlaying || exo.playWhenReady) {
+            exo.pause()
+            true
+        } else {
+            false
+        }
+    }
+
+    fun onActivityPause(isInPip: Boolean) {
+        activityPaused = true
+        if (!isInPip && surfaceView != null && player != null) {
+            // Leave surface attachment to SurfaceHolder.Callback.surfaceDestroyed so
+            // multi-window / split-screen playback stays visible while paused.
+            val holderSurface = surfaceView?.holder?.surface
+            if (holderSurface == null || !holderSurface.isValid) {
+                surfaceDetached = true
+            }
+        }
+    }
+
+    fun onActivityResume() {
+        activityPaused = false
+        if (!isInitialized) return
+        val sv = surfaceView ?: return
+        val container = surfaceContainer ?: return
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                activity.window.colorMode = ActivityInfo.COLOR_MODE_HDR
+            }
+            FiraFlutterOverlayHelper.applyVideoSurfaceZOrder(sv)
+            val contentView = activity.findViewById<ViewGroup>(android.R.id.content)
+            if (contentView != null) {
+                FiraFlutterOverlayHelper.ensureFlutterOverlayOnTop(contentView, container)
+            }
+            val exo = player
+            if (exo != null && surfaceDetached && sv.holder?.surface?.isValid == true) {
+                exo.setVideoSurfaceView(sv)
+                surfaceDetached = false
+                onVideoSurfaceRecreated?.invoke()
+            }
+        } catch (t: Throwable) {
+            Log.w(TAG, "onActivityResume surface recovery warning: ${t.message}")
+        }
+    }
+
+    fun onTrimMemory(level: Int) {
+        if (level >= ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) {
+            Log.i(TAG, "onTrimMemory(level=$level) received")
+            val exo = player
+            if (exo == null || exo.playbackState == Player.STATE_IDLE) {
+                releaseCacheRefIfHeld()
+            }
+        }
+    }
 
     private var currentVideoDecoderName: String? = null
     private var currentAudioDecoderName: String? = null
@@ -501,6 +568,52 @@ class FiraMedia3Controller(
             }
             FiraFlutterOverlayHelper.applyVideoSurfaceZOrder(sv)
 
+            val holderCallback = object : SurfaceHolder.Callback {
+                override fun surfaceCreated(holder: SurfaceHolder) {
+                    val activeSv = surfaceView ?: return
+                    val activeContainer = surfaceContainer
+                    FiraFlutterOverlayHelper.applyVideoSurfaceZOrder(activeSv)
+                    val rootContent = activity.findViewById<ViewGroup>(android.R.id.content)
+                    if (rootContent != null && activeContainer != null) {
+                        FiraFlutterOverlayHelper.ensureFlutterOverlayOnTop(rootContent, activeContainer)
+                    }
+                    val activeExo = player
+                    if (activeExo != null && surfaceDetached) {
+                        try {
+                            activeExo.setVideoSurfaceView(activeSv)
+                        } catch (_: Throwable) {
+                        }
+                        surfaceDetached = false
+                    }
+                    onVideoSurfaceRecreated?.invoke()
+                }
+
+                override fun surfaceChanged(
+                    holder: SurfaceHolder,
+                    format: Int,
+                    width: Int,
+                    height: Int,
+                ) {
+                    val activeContainer = surfaceContainer ?: return
+                    val rootContent = activity.findViewById<ViewGroup>(android.R.id.content)
+                    if (rootContent != null) {
+                        FiraFlutterOverlayHelper.ensureFlutterOverlayOnTop(rootContent, activeContainer)
+                    }
+                }
+
+                override fun surfaceDestroyed(holder: SurfaceHolder) {
+                    surfaceDetached = true
+                    val activeSv = surfaceView
+                    try {
+                        player?.clearVideoSurfaceView(activeSv)
+                    } catch (_: Throwable) {
+                    }
+                }
+            }
+            sv.holder.addCallback(holderCallback)
+            surfaceHolderCallback = holderCallback
+            surfaceDetached = false
+
             val subView = SubtitleView(activity).apply {
                 layoutParams = FrameLayout.LayoutParams(
                     FrameLayout.LayoutParams.MATCH_PARENT,
@@ -532,14 +645,7 @@ class FiraMedia3Controller(
                 .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER)
                 .setEnableDecoderFallback(true)
 
-            val loadControl = DefaultLoadControl.Builder()
-                .setBufferDurationsMs(
-                    /* minBufferMs = */ 15_000,
-                    /* maxBufferMs = */ 60_000,
-                    /* bufferForPlaybackMs = */ 1_500,
-                    /* bufferForPlaybackAfterRebufferMs = */ 3_000,
-                )
-                .build()
+            val loadControl = buildAdaptiveLoadControl()
 
             val audioAttributes = AudioAttributes.Builder()
                 .setUsage(C.USAGE_MEDIA)
@@ -583,6 +689,70 @@ class FiraMedia3Controller(
             dispose()
             return false
         }
+    }
+
+    /**
+     * Builds a RAM-aware [DefaultLoadControl] capped by byte budget so high-bitrate
+     * 4K remux streams cannot trigger OOM kills on 1.5–2 GB Android TV boxes.
+     */
+    private fun buildAdaptiveLoadControl(): DefaultLoadControl {
+        val am = activity.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+        val isLowRam = am?.isLowRamDevice == true
+        val memInfo = ActivityManager.MemoryInfo()
+        val totalRamMb = try {
+            if (am != null) {
+                am.getMemoryInfo(memInfo)
+                memInfo.totalMem / (1024L * 1024L)
+            } else {
+                0L
+            }
+        } catch (_: Throwable) {
+            0L
+        }
+        val memoryClassMb = am?.memoryClass ?: 128
+
+        val targetBufferBytes: Int
+        val minBufferMs: Int
+        val maxBufferMs: Int
+        when {
+            isLowRam ||
+                (totalRamMb > 0L && totalRamMb <= 2560L) ||
+                (totalRamMb <= 0L && memoryClassMb <= 128) -> {
+                // Low-RAM / <=2.5GB TV boxes: 36 MiB hard buffer budget
+                targetBufferBytes = 36 * 1024 * 1024
+                minBufferMs = 10_000
+                maxBufferMs = 25_000
+            }
+            (totalRamMb > 0L && totalRamMb <= 4608L) ||
+                (totalRamMb <= 0L && memoryClassMb <= 256) -> {
+                // Mid-tier 3–4GB devices: 72 MiB buffer budget
+                targetBufferBytes = 72 * 1024 * 1024
+                minBufferMs = 15_000
+                maxBufferMs = 40_000
+            }
+            else -> {
+                // High-RAM (>=6GB) devices: 128 MiB buffer budget
+                targetBufferBytes = 128 * 1024 * 1024
+                minBufferMs = 15_000
+                maxBufferMs = 60_000
+            }
+        }
+
+        Log.i(
+            TAG,
+            "Adaptive LoadControl: lowRam=$isLowRam totalRamMb=$totalRamMb memClassMb=$memoryClassMb " +
+                "targetBytes=${targetBufferBytes / (1024 * 1024)}MiB buffer=${minBufferMs}..${maxBufferMs}ms",
+        )
+        return DefaultLoadControl.Builder()
+            .setTargetBufferBytes(targetBufferBytes)
+            .setPrioritizeTimeOverSizeThresholds(false)
+            .setBufferDurationsMs(
+                /* minBufferMs = */ minBufferMs,
+                /* maxBufferMs = */ maxBufferMs,
+                /* bufferForPlaybackMs = */ 1_500,
+                /* bufferForPlaybackAfterRebufferMs = */ 3_000,
+            )
+            .build()
     }
 
     private fun openInternal(
@@ -1353,6 +1523,17 @@ class FiraMedia3Controller(
         }
         trackSelector = null
         releaseCacheRefIfHeld()
+
+        val cb = surfaceHolderCallback
+        surfaceHolderCallback = null
+        if (cb != null) {
+            try {
+                surfaceView?.holder?.removeCallback(cb)
+            } catch (_: Throwable) {
+            }
+        }
+        surfaceDetached = false
+        activityPaused = false
 
         val container = surfaceContainer
         surfaceContainer = null

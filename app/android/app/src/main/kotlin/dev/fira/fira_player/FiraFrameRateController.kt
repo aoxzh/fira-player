@@ -21,11 +21,15 @@ import kotlin.math.roundToInt
  *   23.976fps -> 23.976Hz / 47.95Hz / 72Hz / 119.88Hz / 120Hz) while rejecting
  *   3:2 pulldown judder modes (like 60Hz for 23.976fps).
  * - On Android 12+ (API 31+), respects seamless-only preference using
- *   [Display.Mode.getAlternativeRefreshRates] and [Surface.setFrameRate] with
- *   [Surface.CHANGE_FRAME_RATE_ONLY_IF_SEAMLESS] vs [Surface.CHANGE_FRAME_RATE_ALWAYS].
- * - Restores the saved default / highest UI refresh rate cleanly when playback ends.
+ *   [Display.Mode.getAlternativeRefreshRates] and targets ONLY the dedicated
+ *   video [SurfaceView] (never Flutter overlay views) with [Surface.setFrameRate].
+ * - Supports re-applying active AFR cleanly on `Activity.onResume` and surface
+ *   recreation, and restores the default / highest UI refresh rate when playback ends.
  */
-class FiraFrameRateController(private val activity: Activity) {
+class FiraFrameRateController(
+    private val activity: Activity,
+    private val videoSurfaceProvider: (() -> SurfaceView?)? = null,
+) {
 
     companion object {
         private const val MIN_VALID_FPS = 10.0
@@ -40,6 +44,7 @@ class FiraFrameRateController(private val activity: Activity) {
     private var defaultModeHz: Double? = null
     private var afrActive: Boolean = false
     private var lastAppliedFps: Double? = null
+    private var lastAllowNonSeamless: Boolean = false
 
     /**
      * Selects the highest supported refresh-rate [Display.Mode] matching the
@@ -65,6 +70,28 @@ class FiraFrameRateController(private val activity: Activity) {
             }
         } catch (_: Throwable) {
             // Never fail Activity launch if OEM display mode API misbehaves.
+        }
+    }
+
+    /**
+     * Re-applies active AFR display mode and video surface frame rate after
+     * returning from background, screen lock/unlock, or PiP expansion.
+     */
+    fun onActivityResume() {
+        val fps = lastAppliedFps
+        if (afrActive && fps != null) {
+            matchFrameRate(fps, lastAllowNonSeamless)
+        }
+    }
+
+    /**
+     * Re-applies `Surface.setFrameRate` to the newly recreated video [SurfaceView]
+     * when AFR is currently active.
+     */
+    fun reapplyVideoSurfaceFrameRate() {
+        val fps = lastAppliedFps
+        if (afrActive && fps != null) {
+            applySurfaceFrameRate(fps.toFloat(), lastAllowNonSeamless)
         }
     }
 
@@ -137,12 +164,10 @@ class FiraFrameRateController(private val activity: Activity) {
         val surfaceApplied = applySurfaceFrameRate(fps.toFloat(), allowNonSeamless)
 
         if (bestMode == null) {
-            // If we couldn't pick a display mode (e.g. seamless-only rejected all
-            // non-seamless HDMI modes, or 60Hz-only display with 24p content), still
-            // report surface-level hint if API 30+ accepted it, otherwise unmatched.
             return if (surfaceApplied && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                 afrActive = true
                 lastAppliedFps = fps
+                lastAllowNonSeamless = allowNonSeamless
                 mapOf(
                     "matched" to false,
                     "appliedHz" to activeMode.refreshRate.toDouble(),
@@ -170,6 +195,7 @@ class FiraFrameRateController(private val activity: Activity) {
         if (matched) {
             afrActive = true
             lastAppliedFps = fps
+            lastAllowNonSeamless = allowNonSeamless
         }
 
         return mapOf(
@@ -181,7 +207,7 @@ class FiraFrameRateController(private val activity: Activity) {
     }
 
     /**
-     * Restores the original/high UI refresh rate and clears any Surface frame rate hints.
+     * Restores the original/high UI refresh rate and clears any video Surface frame rate hints.
      */
     fun restoreDefaultFrameRate(): Map<String, Any> {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) {
@@ -193,6 +219,7 @@ class FiraFrameRateController(private val activity: Activity) {
         }
         afrActive = false
         lastAppliedFps = null
+        lastAllowNonSeamless = false
 
         clearSurfaceFrameRate()
 
@@ -388,7 +415,7 @@ class FiraFrameRateController(private val activity: Activity) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return false
         var applied = false
         try {
-            val surfaces = findValidSurfaces(activity.window?.decorView)
+            val surfaces = findVideoSurfaces()
             for (surface in surfaces) {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                     val strategy = if (allowNonSeamless) {
@@ -419,7 +446,7 @@ class FiraFrameRateController(private val activity: Activity) {
     private fun clearSurfaceFrameRate() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return
         try {
-            val surfaces = findValidSurfaces(activity.window?.decorView)
+            val surfaces = findVideoSurfaces()
             for (surface in surfaces) {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                     surface.setFrameRate(
@@ -436,10 +463,24 @@ class FiraFrameRateController(private val activity: Activity) {
         }
     }
 
-    private fun findValidSurfaces(root: View?): List<Surface> {
-        if (root == null) return emptyList()
+    /**
+     * Resolves ONLY the dedicated native video [SurfaceView](s), explicitly
+     * excluding Flutter's UI/OSD overlay [SurfaceView] so AFR never throttles
+     * Flutter's compositor or causes surface frame-rate contention.
+     */
+    private fun findVideoSurfaces(): List<Surface> {
+        val explicit = videoSurfaceProvider?.invoke()
+        if (explicit != null) {
+            val surface = explicit.holder?.surface
+            return if (surface != null && surface.isValid) listOf(surface) else emptyList()
+        }
+
+        val contentView = activity.findViewById<ViewGroup>(android.R.id.content) ?: return emptyList()
+        val flutterContainer = FiraFlutterOverlayHelper.findFlutterContainer(contentView, null)
         val result = mutableListOf<Surface>()
         fun walk(view: View) {
+            if (view === flutterContainer) return
+            if (view.javaClass.name.contains("Flutter", ignoreCase = true)) return
             if (view is SurfaceView) {
                 val surface = view.holder?.surface
                 if (surface != null && surface.isValid) {
@@ -452,7 +493,7 @@ class FiraFrameRateController(private val activity: Activity) {
                 }
             }
         }
-        walk(root)
+        walk(contentView)
         return result
     }
 }
