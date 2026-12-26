@@ -1720,14 +1720,14 @@ impl FiraCore {
             )
             .await
             .unwrap_or_default()
-                .into_iter()
-                .map(|s| DirectIntroSegment {
-                    kind: s.kind.as_str().to_string(),
-                    start_ms: s.start_ms,
-                    end_ms: s.end_ms,
-                    source: s.source,
-                })
-                .collect()
+            .into_iter()
+            .map(|s| DirectIntroSegment {
+                kind: s.kind.as_str().to_string(),
+                start_ms: s.start_ms,
+                end_ms: s.end_ms,
+                source: s.source,
+            })
+            .collect()
         } else {
             Vec::new()
         };
@@ -2092,14 +2092,14 @@ impl FiraCore {
         )
         .await
         .unwrap_or_default()
-                .into_iter()
-                .map(|s| DirectIntroSegment {
-                    kind: s.kind.as_str().to_string(),
-                    start_ms: s.start_ms,
-                    end_ms: s.end_ms,
-                    source: s.source,
-                })
-                .collect();
+        .into_iter()
+        .map(|s| DirectIntroSegment {
+            kind: s.kind.as_str().to_string(),
+            start_ms: s.start_ms,
+            end_ms: s.end_ms,
+            source: s.source,
+        })
+        .collect();
 
         Ok(DirectPlaybackSession {
             source_id,
@@ -2229,6 +2229,7 @@ fn jf_chapters_to_direct(chapters: &[JfChapter], runtime_ms: u64) -> Vec<DirectC
     out
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn jf_report_live_progress(
     base_url: &str,
     token: &str,
@@ -3523,6 +3524,7 @@ impl FiraCore {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn plex_report_live_progress(
     base_url: &str,
     token: &str,

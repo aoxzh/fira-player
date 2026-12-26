@@ -131,8 +131,8 @@ impl HlsSubUrlTable {
 
     fn insert(&mut self, sub_id: String, url: String) {
         let is_pinned = sub_id.ends_with(".m3u8") || sub_id.ends_with(".key");
-        if self.map.contains_key(&sub_id) {
-            self.map.insert(sub_id, url);
+        if let Some(existing) = self.map.get_mut(&sub_id) {
+            *existing = url;
             return;
         }
         while self.map.len() >= self.max_entries {
@@ -2185,10 +2185,8 @@ mod tests {
 
     #[tokio::test]
     async fn concat_vfs_body_propagates_unexpected_eof_on_early_segment_truncation() {
-        let dir = std::env::temp_dir().join(format!(
-            "fira_concat_eof_{}",
-            uuid::Uuid::new_v4().simple()
-        ));
+        let dir =
+            std::env::temp_dir().join(format!("fira_concat_eof_{}", uuid::Uuid::new_v4().simple()));
         std::fs::create_dir_all(&dir).unwrap();
         // Segment 1 is physically only 6 bytes, while the ConcatSegment metadata claims 16 bytes
         // (simulating a NAS file truncated/short-read after registration).

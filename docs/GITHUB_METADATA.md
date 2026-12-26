@@ -6,10 +6,10 @@ This document contains the recommended GitHub **About** metadata (SEO + GEO opti
 
 ## 1. GitHub Repository Description (About)
 
-> Limit: 350 characters. Recommended copy below is **281 characters**.
+> Limit: 350 characters. Recommended copy below is **260 characters**.
 
 ```text
-Open-source cross-platform NAS & local media player and 4K HDR poster wall (Infuse alternative) built with Rust & Flutter. Direct SMB/WebDAV/NFS/SFTP/Alist + Jellyfin/Emby/Plex, dual libmpv & Android Media3 Dolby Vision, Blu-ray menus, dual subtitles, Trakt sync & Family Profiles.
+Open-source cross-platform NAS & local 4K HDR media player and poster wall built with Rust & Flutter. Direct SMB/WebDAV/NFS/SFTP/Alist + Jellyfin/Emby/Plex, dual libmpv & Android Media3 Dolby Vision, Blu-ray menus, dual subtitles, Trakt sync & Family Profiles.
 ```
 
 ---
@@ -19,7 +19,7 @@ Open-source cross-platform NAS & local media player and 4K HDR poster wall (Infu
 GitHub allows up to 20 lowercase hyphenated topics:
 
 ```text
-video-player, media-player, poster-wall, nas, webdav, smb, jellyfin, emby, plex, libmpv, media3, dolby-vision, bluray, android-tv, flutter, rust, trakt, infuse-alternative, cross-platform, home-theater
+video-player, media-player, poster-wall, nas, webdav, smb, jellyfin, emby, plex, libmpv, media3, dolby-vision, bluray, android-tv, flutter, rust, trakt, hdr10, cross-platform, home-theater
 ```
 
 ---

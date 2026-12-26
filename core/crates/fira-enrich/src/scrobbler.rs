@@ -438,9 +438,10 @@ impl TraktClient {
         if !status.is_success() {
             return Err(self.map_http_status(status, "Trakt playback pull"));
         }
-        let raw: Vec<Value> = resp.json().await.map_err(|e| {
-            FiraError::new(ErrorCode::Decode, format!("Trakt playback JSON: {e}"))
-        })?;
+        let raw: Vec<Value> = resp
+            .json()
+            .await
+            .map_err(|e| FiraError::new(ErrorCode::Decode, format!("Trakt playback JSON: {e}")))?;
         self.breaker.record_success();
 
         let mut out = Vec::with_capacity(raw.len());
@@ -1759,40 +1760,42 @@ mod tests {
         let router = Router::new()
             .route(
                 "/sync/playback",
-                get(|headers: HeaderMap, Query(q): Query<HashMap<String, String>>| async move {
-                    assert_eq!(headers.get("trakt-api-version").unwrap(), "2");
-                    assert_eq!(headers.get("trakt-api-key").unwrap(), "trakt-cid");
-                    assert_eq!(headers.get("authorization").unwrap(), "Bearer trakt-tok");
-                    assert_eq!(q.get("limit").map(String::as_str), Some("25"));
-                    Json(json!([
-                        {
-                            "id": 101,
-                            "progress": 42.5,
-                            "paused_at": "2026-12-25T10:00:00.000Z",
-                            "type": "movie",
-                            "movie": {
-                                "title": "Interstellar",
-                                "year": 2014,
-                                "ids": { "tmdb": 157336, "imdb": "tt0816692" }
-                            }
-                        },
-                        {
-                            "id": 202,
-                            "progress": 67.25,
-                            "paused_at": "2026-12-25T11:30:00.000Z",
-                            "type": "episode",
-                            "show": {
-                                "title": "Severance",
-                                "year": 2022,
-                                "ids": { "tmdb": 95396, "imdb": "tt11280740" }
+                get(
+                    |headers: HeaderMap, Query(q): Query<HashMap<String, String>>| async move {
+                        assert_eq!(headers.get("trakt-api-version").unwrap(), "2");
+                        assert_eq!(headers.get("trakt-api-key").unwrap(), "trakt-cid");
+                        assert_eq!(headers.get("authorization").unwrap(), "Bearer trakt-tok");
+                        assert_eq!(q.get("limit").map(String::as_str), Some("25"));
+                        Json(json!([
+                            {
+                                "id": 101,
+                                "progress": 42.5,
+                                "paused_at": "2026-12-25T10:00:00.000Z",
+                                "type": "movie",
+                                "movie": {
+                                    "title": "Interstellar",
+                                    "year": 2014,
+                                    "ids": { "tmdb": 157336, "imdb": "tt0816692" }
+                                }
                             },
-                            "episode": {
-                                "season": 1,
-                                "number": 4
+                            {
+                                "id": 202,
+                                "progress": 67.25,
+                                "paused_at": "2026-12-25T11:30:00.000Z",
+                                "type": "episode",
+                                "show": {
+                                    "title": "Severance",
+                                    "year": 2022,
+                                    "ids": { "tmdb": 95396, "imdb": "tt11280740" }
+                                },
+                                "episode": {
+                                    "season": 1,
+                                    "number": 4
+                                }
                             }
-                        }
-                    ]))
-                }),
+                        ]))
+                    },
+                ),
             )
             .route(
                 "/sync/playback/{id}",

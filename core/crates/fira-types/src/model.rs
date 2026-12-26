@@ -253,8 +253,10 @@ impl SourceConfig {
     pub fn set_allow_insecure_tls(&mut self, allow: bool) {
         self.allow_insecure_tls = allow;
         if allow {
-            self.options
-                .insert(ALLOW_INSECURE_TLS_OPTION_KEY.to_string(), "true".to_string());
+            self.options.insert(
+                ALLOW_INSECURE_TLS_OPTION_KEY.to_string(),
+                "true".to_string(),
+            );
         } else {
             self.options.remove(ALLOW_INSECURE_TLS_OPTION_KEY);
         }
@@ -735,6 +737,7 @@ fn parse_json_string_array_inner(inner: &str) -> Vec<String> {
 }
 
 #[cfg(test)]
+#[allow(clippy::expect_used)]
 mod tests {
     use super::*;
 

@@ -737,8 +737,16 @@ pub async fn jellyfin_report_progress(
     position_ms: u64,
     is_watched: bool,
 ) -> Result<()> {
-    jellyfin_report_progress_with_tls(kind, base_url, token, item_id, position_ms, is_watched, false)
-        .await
+    jellyfin_report_progress_with_tls(
+        kind,
+        base_url,
+        token,
+        item_id,
+        position_ms,
+        is_watched,
+        false,
+    )
+    .await
 }
 
 /// 将本机观影进度双向回写至 Jellyfin / Emby 服务端，并显式控制是否允许自签名/无效 HTTPS 证书。
@@ -2709,10 +2717,9 @@ mod tests {
 
     #[test]
     fn media_server_config_allow_insecure_tls_defaults_false_and_builds_clients() {
-        let legacy: MediaServerConfig = serde_json::from_str(
-            r#"{"kind":"jellyfin","base_url":"https://nas.local:8920"}"#,
-        )
-        .expect("legacy MediaServerConfig without allow_insecure_tls");
+        let legacy: MediaServerConfig =
+            serde_json::from_str(r#"{"kind":"jellyfin","base_url":"https://nas.local:8920"}"#)
+                .expect("legacy MediaServerConfig without allow_insecure_tls");
         assert!(!legacy.allow_insecure_tls);
         assert!(http_client_with_tls(false).is_ok());
 

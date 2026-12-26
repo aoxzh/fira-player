@@ -44,16 +44,17 @@ pub use fira_enrich::{
     WatchedHistoryEntry,
 };
 pub use fira_library::{
-    pick_best_version_for_network, CachedSubtitleTranslation, CollectionSummary, CreateProfileInput,
-    CreditInput, CreditRole, DeletedSourceReport, DuplicateVideoEntry, DuplicateVideoGroup,
-    EnrichApplyPayload, EnrichCandidateInput, EnrichCandidateRecord, GenreCount, HealthIssueItem,
-    HealthIssueKind, HealthSummary, IngestStats, IntroSegmentInput, IntroSegmentKind,
-    IntroSegmentRecord, ItemCredit, Library, LibraryFilter, LibraryHealthReport, LibraryKindFilter,
-    LibrarySortBy, ManualMetadataOverride, MediaItemDetail, MediaVersionEntry, NsfwFacetCount,
-    NsfwFacets, NsfwItemMetadata, NsfwLibraryFilter, NsfwMediaItem, NsfwMetadataUpdate, NsfwSortBy,
-    OfflineDownloadRecord, OfflineStatus, OrphanPurgeReport, PersonCreditItem, PersonDetail,
-    ProfileWatchProgress, SaveProfileProgressInput, SmartCollectionRules, SourceRecord,
-    UpdateProfileInput, UserProfile, ViewingStats, WatchedStateFilter, DEFAULT_OWNER_PROFILE_UID,
+    pick_best_version_for_network, CachedSubtitleTranslation, CollectionSummary,
+    CreateProfileInput, CreditInput, CreditRole, DeletedSourceReport, DuplicateVideoEntry,
+    DuplicateVideoGroup, EnrichApplyPayload, EnrichCandidateInput, EnrichCandidateRecord,
+    GenreCount, HealthIssueItem, HealthIssueKind, HealthSummary, IngestStats, IntroSegmentInput,
+    IntroSegmentKind, IntroSegmentRecord, ItemCredit, Library, LibraryFilter, LibraryHealthReport,
+    LibraryKindFilter, LibrarySortBy, ManualMetadataOverride, MediaItemDetail, MediaVersionEntry,
+    NsfwFacetCount, NsfwFacets, NsfwItemMetadata, NsfwLibraryFilter, NsfwMediaItem,
+    NsfwMetadataUpdate, NsfwSortBy, OfflineDownloadRecord, OfflineStatus, OrphanPurgeReport,
+    PersonCreditItem, PersonDetail, ProfileWatchProgress, SaveProfileProgressInput,
+    SmartCollectionRules, SourceRecord, UpdateProfileInput, UserProfile, ViewingStats,
+    WatchedStateFilter, DEFAULT_OWNER_PROFILE_UID,
 };
 
 /// 设置键：当前激活的家庭档案 ID（默认指向 `"owner"` 主档案）。
@@ -1263,7 +1264,10 @@ impl FiraCore {
     pub async fn set_active_profile(&self, id: i64) -> Result<UserProfile> {
         let profile = self.library.get_profile(id).await?;
         self.library
-            .set_setting(SETTING_ACTIVE_PROFILE_ID.to_string(), profile.id.to_string())
+            .set_setting(
+                SETTING_ACTIVE_PROFILE_ID.to_string(),
+                profile.id.to_string(),
+            )
             .await?;
         let _ = self.events.send(CoreEvent::LibraryChanged {
             scope: LibraryScope::Catalog,
@@ -1281,11 +1285,7 @@ impl FiraCore {
     }
 
     /// 更新家庭用户档案属性（名称、头像色、儿童模式、分级上限与 PIN）。
-    pub async fn update_profile(
-        &self,
-        id: i64,
-        input: UpdateProfileInput,
-    ) -> Result<UserProfile> {
+    pub async fn update_profile(&self, id: i64, input: UpdateProfileInput) -> Result<UserProfile> {
         let profile = self.library.update_profile(id, input).await?;
         let _ = self.events.send(CoreEvent::LibraryChanged {
             scope: LibraryScope::Catalog,
@@ -2963,69 +2963,70 @@ impl FiraCore {
                         .and_then(|v| v.trim().parse::<u64>().ok())
                         .filter(|&b| b > 0);
 
-                    let (url, headers, eff_container, size_hint) =
-                        if !direct_play || max_bitrate_bps.is_some() {
-                            match media_server::jellyfin_negotiate_playback_stream_with_options_and_tls(
-                                source.config.kind,
-                                &base_url,
-                                &token,
-                                &rel_path,
-                                max_bitrate_bps,
-                                direct_play,
-                                insecure_tls,
-                            )
-                            .await
-                            {
-                                Ok(negotiated) => {
-                                    let is_hls = negotiated.mode
-                                        == media_server::StreamDeliveryMode::HlsTranscode;
-                                    let c = if negotiated.container.trim().is_empty() {
-                                        if is_hls {
-                                            "m3u8".to_string()
-                                        } else if container.trim().is_empty() {
-                                            "mkv".to_string()
-                                        } else {
-                                            container.clone()
-                                        }
-                                    } else {
-                                        negotiated.container
-                                    };
-                                    let hint = if is_hls {
-                                        None
-                                    } else {
-                                        (file_size > 0).then_some(file_size)
-                                    };
-                                    (negotiated.url, negotiated.headers, c, hint)
-                                }
-                                Err(_) => {
-                                    let (u, h) = media_server::jellyfin_stream_source(
-                                        source.config.kind,
-                                        &base_url,
-                                        &token,
-                                        &rel_path,
-                                    )?;
-                                    let c = if container.trim().is_empty() {
+                    let (url, headers, eff_container, size_hint) = if !direct_play
+                        || max_bitrate_bps.is_some()
+                    {
+                        match media_server::jellyfin_negotiate_playback_stream_with_options_and_tls(
+                            source.config.kind,
+                            &base_url,
+                            &token,
+                            &rel_path,
+                            max_bitrate_bps,
+                            direct_play,
+                            insecure_tls,
+                        )
+                        .await
+                        {
+                            Ok(negotiated) => {
+                                let is_hls = negotiated.mode
+                                    == media_server::StreamDeliveryMode::HlsTranscode;
+                                let c = if negotiated.container.trim().is_empty() {
+                                    if is_hls {
+                                        "m3u8".to_string()
+                                    } else if container.trim().is_empty() {
                                         "mkv".to_string()
                                     } else {
                                         container.clone()
-                                    };
-                                    (u, h, c, (file_size > 0).then_some(file_size))
-                                }
+                                    }
+                                } else {
+                                    negotiated.container
+                                };
+                                let hint = if is_hls {
+                                    None
+                                } else {
+                                    (file_size > 0).then_some(file_size)
+                                };
+                                (negotiated.url, negotiated.headers, c, hint)
                             }
+                            Err(_) => {
+                                let (u, h) = media_server::jellyfin_stream_source(
+                                    source.config.kind,
+                                    &base_url,
+                                    &token,
+                                    &rel_path,
+                                )?;
+                                let c = if container.trim().is_empty() {
+                                    "mkv".to_string()
+                                } else {
+                                    container.clone()
+                                };
+                                (u, h, c, (file_size > 0).then_some(file_size))
+                            }
+                        }
+                    } else {
+                        let (u, h) = media_server::jellyfin_stream_source(
+                            source.config.kind,
+                            &base_url,
+                            &token,
+                            &rel_path,
+                        )?;
+                        let c = if container.trim().is_empty() {
+                            "mkv".to_string()
                         } else {
-                            let (u, h) = media_server::jellyfin_stream_source(
-                                source.config.kind,
-                                &base_url,
-                                &token,
-                                &rel_path,
-                            )?;
-                            let c = if container.trim().is_empty() {
-                                "mkv".to_string()
-                            } else {
-                                container.clone()
-                            };
-                            (u, h, c, (file_size > 0).then_some(file_size))
+                            container.clone()
                         };
+                        (u, h, c, (file_size > 0).then_some(file_size))
+                    };
                     let stream_url = self
                         .proxy
                         .register_upstream_video_with_tls(
@@ -5617,10 +5618,22 @@ mod tests {
         })
         .await
         .unwrap();
-        assert_eq!(core.library().list_continue_watching(10).await.unwrap().len(), 1);
+        assert_eq!(
+            core.library()
+                .list_continue_watching(10)
+                .await
+                .unwrap()
+                .len(),
+            1
+        );
 
         core.clear_watch_progress(tenet.id).await.unwrap();
-        assert!(core.library().list_continue_watching(10).await.unwrap().is_empty());
+        assert!(core
+            .library()
+            .list_continue_watching(10)
+            .await
+            .unwrap()
+            .is_empty());
 
         let detail = core.library().get_media_detail(tenet.id).await.unwrap();
         assert_eq!(detail.summary.position_ms, 0);
