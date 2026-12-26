@@ -11,7 +11,6 @@
 //   `nsfwDownloadManagerProvider` (supporting both direct MP4 & multi-segment HLS).
 
 import 'dart:async';
-import 'dart:convert';
 import 'dart:io' show Platform;
 
 import 'package:dio/dio.dart' show CancelToken;
@@ -29,6 +28,7 @@ import 'nsfw_download_manager.dart';
 import 'nsfw_l10n.dart';
 import 'nsfw_online_models.dart';
 import 'nsfw_surfsave_engine.dart';
+import 'nsfw_surfsave_mobile_webview.dart';
 import 'nsfw_surfsave_session.dart' show SurfSaveOriginCookieJar;
 import 'nsfw_surfsave_store.dart';
 import 'nsfw_surfsave_tray.dart';
@@ -77,6 +77,7 @@ class _NsfwSurfSaveTabState extends ConsumerState<NsfwSurfSaveTab>
   int _winWebViewEpoch = 0;
   bool _winWebViewReady = false;
   bool _winWebViewInitFailed = false;
+  SurfSaveMobileWebViewBridge? _mobileWebView;
   bool _observerAttached = false;
 
   static const String _kWebViewMemoryArgs =
@@ -94,6 +95,10 @@ class _NsfwSurfSaveTabState extends ConsumerState<NsfwSurfSaveTab>
       Platform.isWindows &&
       !Platform.environment.containsKey('FLUTTER_TEST');
 
+  bool get _hasActiveEmbeddedWebView =>
+      (_winWebViewReady && _winWebView != null) ||
+      (_mobileWebView?.isReady ?? false);
+
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
@@ -102,8 +107,11 @@ class _NsfwSurfSaveTabState extends ConsumerState<NsfwSurfSaveTab>
       _observerAttached = true;
     }
     if (!TickerMode.valuesOf(context).enabled &&
-        (_winWebView != null || _winWebViewInitFuture != null)) {
+        (_winWebView != null ||
+            _winWebViewInitFuture != null ||
+            (_mobileWebView?.hasInstance ?? false))) {
       _releaseWindowsWebView(notify: false);
+      _releaseMobileWebView(notify: false);
     }
   }
 
@@ -123,6 +131,9 @@ class _NsfwSurfSaveTabState extends ConsumerState<NsfwSurfSaveTab>
   void didHaveMemoryPressure() {
     if (_winWebView != null || _winWebViewInitFuture != null) {
       _releaseWindowsWebView(notify: true);
+    }
+    if (_mobileWebView?.hasInstance ?? false) {
+      _releaseMobileWebView(notify: true);
     }
   }
 
@@ -144,6 +155,71 @@ class _NsfwSurfSaveTabState extends ConsumerState<NsfwSurfSaveTab>
     }
   }
 
+  void _releaseMobileWebView({bool notify = true}) {
+    final wasReady = _mobileWebView?.isReady ?? false;
+    _mobileWebView?.release();
+    if (notify && wasReady && mounted) {
+      setState(() {});
+    }
+  }
+
+  Future<void> _ensureMobileWebView(SurfSaveState prefs) async {
+    if (!SurfSaveMobileWebViewBridge.isSupported) return;
+    final bridge = _mobileWebView ??= SurfSaveMobileWebViewBridge(
+      onPageNavigation: _handleEmbeddedNavigation,
+      onTitleChanged: (t) {
+        if (mounted && t.isNotEmpty) setState(() => _currentTitle = t);
+      },
+      onWebMessage: _handleWebMessageEvent,
+      onStreamDetected: (url) => _recordLiveWebViewStream(url),
+      isAdBlockEnabled: () => ref.read(surfSaveStoreProvider).adBlockEnabled,
+    );
+    if (bridge.isReady || bridge.initFailed) return;
+    await bridge.ensureInitialized(prefs);
+    if (mounted && bridge.isReady) setState(() {});
+  }
+
+  void _handleEmbeddedNavigation(String clean) {
+    if (!mounted || clean.isEmpty || clean.toLowerCase() == 'about:blank') {
+      return;
+    }
+    final pageChanged =
+        !SurfSaveCandidateSession.isSamePageUrl(clean, _currentUrl);
+    setState(() {
+      if (pageChanged) {
+        _session.beginNavigation(clean);
+        _probedKeys.clear();
+        _currentTitle = '';
+        _statusError = null;
+      }
+      _currentUrl = clean;
+      if (_urlCtrl.text != clean) _urlCtrl.text = clean;
+    });
+  }
+
+  void _handleWebMessageEvent(SurfSaveWebMessageEvent ev) {
+    final msgPageUrl = ev.pageUrl;
+    if (msgPageUrl != null &&
+        msgPageUrl.isNotEmpty &&
+        !_session.matchesActivePage(msgPageUrl)) {
+      return;
+    }
+    final cookieOwnerUrl = (msgPageUrl != null && msgPageUrl.isNotEmpty)
+        ? msgPageUrl
+        : _currentUrl;
+    if (ev.cookie != null && ev.cookie!.isNotEmpty && cookieOwnerUrl.isNotEmpty) {
+      _cookieJar.setCookieForUrl(cookieOwnerUrl, ev.cookie!);
+    }
+    _recordLiveWebViewStream(
+      ev.url,
+      titleOverride: ev.title,
+      pageUrlOverride: msgPageUrl,
+      durationSeconds: ev.durationSeconds,
+      width: ev.width,
+      height: ev.height,
+    );
+  }
+
   @override
   void dispose() {
     if (_observerAttached) {
@@ -153,6 +229,7 @@ class _NsfwSurfSaveTabState extends ConsumerState<NsfwSurfSaveTab>
     _session.dispose();
     _urlCtrl.dispose();
     _releaseWindowsWebView(notify: false);
+    _releaseMobileWebView(notify: false);
     super.dispose();
   }
 
@@ -188,26 +265,7 @@ class _NsfwSurfSaveTabState extends ConsumerState<NsfwSurfSaveTab>
             : SurfSaveMediaSniffer.mobileUserAgent,
       );
       _wvSubs.addAll([
-        ctrl.url.listen((u) {
-          final clean = u.trim();
-          if (!mounted ||
-              clean.isEmpty ||
-              clean.toLowerCase() == 'about:blank') {
-            return;
-          }
-          final pageChanged =
-              !SurfSaveCandidateSession.isSamePageUrl(clean, _currentUrl);
-          setState(() {
-            if (pageChanged) {
-              _session.beginNavigation(clean);
-              _probedKeys.clear();
-              _currentTitle = '';
-              _statusError = null;
-            }
-            _currentUrl = clean;
-            if (_urlCtrl.text != clean) _urlCtrl.text = clean;
-          });
-        }),
+        ctrl.url.listen((u) => _handleEmbeddedNavigation(u.trim())),
         ctrl.title.listen((t) {
           if (!mounted || t.trim().isEmpty) return;
           setState(() => _currentTitle = t.trim());
@@ -231,42 +289,8 @@ class _NsfwSurfSaveTabState extends ConsumerState<NsfwSurfSaveTab>
           _recordLiveWebViewStream(data['url']?.toString());
         }),
         ctrl.webMessage.listen((msg) {
-          try {
-            final parsed = msg is String ? jsonDecode(msg) : msg;
-            if (parsed is Map && parsed['type'] == 'surfsave_media') {
-              final msgPageUrl = parsed['pageUrl']?.toString().trim();
-              if (msgPageUrl != null &&
-                  msgPageUrl.isNotEmpty &&
-                  !_session.matchesActivePage(msgPageUrl)) {
-                return;
-              }
-              final cookieOwnerUrl =
-                  (msgPageUrl != null && msgPageUrl.isNotEmpty)
-                  ? msgPageUrl
-                  : _currentUrl;
-              final cookie = parsed['cookie']?.toString();
-              if (cookie != null &&
-                  cookie.isNotEmpty &&
-                  cookieOwnerUrl.isNotEmpty) {
-                _cookieJar.setCookieForUrl(cookieOwnerUrl, cookie);
-              }
-              final durNum = parsed['duration'];
-              final durationSeconds =
-                  (durNum is num && durNum.isFinite && durNum > 0)
-                  ? durNum.toDouble()
-                  : null;
-              final wNum = parsed['width'];
-              final hNum = parsed['height'];
-              _recordLiveWebViewStream(
-                parsed['url']?.toString(),
-                titleOverride: parsed['title']?.toString(),
-                pageUrlOverride: msgPageUrl,
-                durationSeconds: durationSeconds,
-                width: (wNum is num && wNum > 0) ? wNum.round() : null,
-                height: (hNum is num && hNum > 0) ? hNum.round() : null,
-              );
-            }
-          } catch (_) {}
+          final ev = parseSurfSaveWebMessage(msg);
+          if (ev != null) _handleWebMessageEvent(ev);
         }),
       ]);
       if (mounted && epoch == _winWebViewEpoch) {
@@ -419,7 +443,7 @@ class _NsfwSurfSaveTabState extends ConsumerState<NsfwSurfSaveTab>
       _sniffing = true;
     });
 
-    // Load live interactive WebView on Windows lazily when user opens a page.
+    // Load live interactive WebView lazily when user opens a page.
     if (_supportsEmbeddedWindowsWebView && !_winWebViewInitFailed) {
       await _ensureWindowsWebView(prefs);
       if (!mounted || navGen != _session.pageGeneration) return;
@@ -427,6 +451,15 @@ class _NsfwSurfSaveTabState extends ConsumerState<NsfwSurfSaveTab>
         try {
           await _winWebView!.loadUrl(targetUrl);
         } catch (_) {}
+      }
+    } else if (SurfSaveMobileWebViewBridge.isSupported) {
+      await _ensureMobileWebView(prefs);
+      if (!mounted || navGen != _session.pageGeneration) return;
+      if (_mobileWebView?.isReady ?? false) {
+        await _mobileWebView!.loadUrl(
+          targetUrl,
+          cookie: _cookieJar.cookieForUrl(targetUrl),
+        );
       }
     }
 
@@ -567,15 +600,18 @@ class _NsfwSurfSaveTabState extends ConsumerState<NsfwSurfSaveTab>
     await ref
         .read(surfSaveStoreProvider.notifier)
         .setDesktopUserAgent(nextDesktop);
+    final nextUa = nextDesktop
+        ? SurfSaveMediaSniffer.desktopUserAgent
+        : SurfSaveMediaSniffer.mobileUserAgent;
     final wv = _winWebView;
     if (wv != null) {
       try {
-        await wv.setUserAgent(
-          nextDesktop
-              ? SurfSaveMediaSniffer.desktopUserAgent
-              : SurfSaveMediaSniffer.mobileUserAgent,
-        );
+        await wv.setUserAgent(nextUa);
       } catch (_) {}
+    }
+    final mwv = _mobileWebView;
+    if (mwv != null && mwv.isReady) {
+      await mwv.setUserAgent(nextUa);
     }
   }
 
@@ -664,11 +700,17 @@ class _NsfwSurfSaveTabState extends ConsumerState<NsfwSurfSaveTab>
                 children: [
                   Row(
                     children: [
-                      if (_winWebViewReady && _winWebView != null) ...[
+                      if (_hasActiveEmbeddedWebView) ...[
                         IconButton(
                           tooltip: 'Back',
                           icon: const Icon(Icons.arrow_back_rounded, size: 18),
-                          onPressed: () => unawaited(_winWebView!.goBack()),
+                          onPressed: () {
+                            if (_winWebView != null) {
+                              unawaited(_winWebView!.goBack());
+                            } else if (_mobileWebView != null) {
+                              unawaited(_mobileWebView!.goBack());
+                            }
+                          },
                           visualDensity: VisualDensity.compact,
                         ),
                         IconButton(
@@ -684,7 +726,11 @@ class _NsfwSurfSaveTabState extends ConsumerState<NsfwSurfSaveTab>
                                 _probedKeys.clear();
                               });
                             }
-                            unawaited(_winWebView!.reload());
+                            if (_winWebView != null) {
+                              unawaited(_winWebView!.reload());
+                            } else if (_mobileWebView != null) {
+                              unawaited(_mobileWebView!.reload());
+                            }
                           },
                           visualDensity: VisualDensity.compact,
                         ),
@@ -833,9 +879,9 @@ class _NsfwSurfSaveTabState extends ConsumerState<NsfwSurfSaveTab>
           ),
           const SizedBox(height: FiraSpacing.sm),
 
-          // 2. Main workspace: Embedded WebView (Windows when active) OR Bookmarks/History start surface
+          // 2. Main workspace: Embedded WebView (Windows/Android/iOS when active) OR Bookmarks/History start surface
           Expanded(
-            child: _buildMainViewport(context, nl, store, colors),
+            child: _buildMainViewport(context, store, colors),
           ),
 
           // 3. Detected Media Candidates Drawer (1-tap Play Online & 1-tap Private Save)
@@ -865,7 +911,6 @@ class _NsfwSurfSaveTabState extends ConsumerState<NsfwSurfSaveTab>
 
   Widget _buildMainViewport(
     BuildContext context,
-    NsfwL10n nl,
     SurfSaveState store,
     ColorScheme colors,
   ) {
@@ -881,119 +926,31 @@ class _NsfwSurfSaveTabState extends ConsumerState<NsfwSurfSaveTab>
         ),
       );
     }
-
-    return Card(
-      margin: EdgeInsets.zero,
-      child: ListView(
-        padding: const EdgeInsets.all(FiraSpacing.md),
-        children: [
-          if (_statusError != null) ...[
-            Container(
-              padding: const EdgeInsets.all(FiraSpacing.sm),
-              decoration: BoxDecoration(
-                color: colors.errorContainer,
-                borderRadius: BorderRadius.circular(FiraRadius.sm),
-              ),
-              child: Text(
-                _statusError!,
-                style: TextStyle(color: colors.onErrorContainer),
-              ),
-            ),
-            const SizedBox(height: FiraSpacing.sm),
-          ],
-          if (_sniffing) ...[
-            Row(
-              children: [
-                const SizedBox(
-                  width: 16,
-                  height: 16,
-                  child: CircularProgressIndicator(strokeWidth: 2),
-                ),
-                const SizedBox(width: FiraSpacing.sm),
-                Text(nl.surfSaveSniffing),
-              ],
-            ),
-            const SizedBox(height: FiraSpacing.md),
-          ],
-          Text(
-            nl.surfSaveNoMediaYet,
-            style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-              color: colors.onSurfaceVariant,
-            ),
+    final mobileView = _currentUrl.isNotEmpty
+        ? _mobileWebView?.buildView()
+        : null;
+    if (mobileView != null) {
+      return ClipRRect(
+        borderRadius: BorderRadius.circular(FiraRadius.md),
+        child: Container(
+          decoration: BoxDecoration(
+            border: Border.all(color: colors.outlineVariant),
+            borderRadius: BorderRadius.circular(FiraRadius.md),
           ),
-          if (store.bookmarks.isNotEmpty) ...[
-            const SizedBox(height: FiraSpacing.md),
-            Text(
-              nl.surfSaveBookmarksTitle,
-              style: Theme.of(context).textTheme.titleSmall,
-            ),
-            const SizedBox(height: FiraSpacing.xs),
-            Wrap(
-              spacing: FiraSpacing.xs,
-              runSpacing: FiraSpacing.xs,
-              children: [
-                for (final bm in store.bookmarks)
-                  InputChip(
-                    avatar: const Icon(Icons.bookmark_rounded, size: 15),
-                    label: Text(
-                      bm.title,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                    onPressed: () => unawaited(_openAndSniff(bm.url)),
-                    onDeleted: () => unawaited(
-                      ref
-                          .read(surfSaveStoreProvider.notifier)
-                          .removeBookmark(bm.id),
-                    ),
-                  ),
-              ],
-            ),
-          ],
-          if (store.history.isNotEmpty) ...[
-            const SizedBox(height: FiraSpacing.md),
-            Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    nl.surfSaveHistoryTitle,
-                    style: Theme.of(context).textTheme.titleSmall,
-                  ),
-                ),
-                TextButton(
-                  onPressed: () => unawaited(
-                    ref.read(surfSaveStoreProvider.notifier).clearHistory(),
-                  ),
-                  child: Text(nl.surfSaveClearStreams),
-                ),
-              ],
-            ),
-            for (final h in store.history.take(8))
-              ListTile(
-                dense: true,
-                contentPadding: EdgeInsets.zero,
-                leading: const Icon(Icons.history_rounded, size: 18),
-                title: Text(
-                  h.title,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
-                subtitle: Text(
-                  h.url,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
-                trailing: h.detectedCount > 0
-                    ? Chip(
-                        visualDensity: VisualDensity.compact,
-                        label: Text('${h.detectedCount}'),
-                      )
-                    : null,
-                onTap: () => unawaited(_openAndSniff(h.url)),
-              ),
-          ],
-        ],
-      ),
+          child: mobileView,
+        ),
+      );
+    }
+
+    return NsfwSurfSaveStartSurface(
+      store: store,
+      sniffing: _sniffing,
+      statusError: _statusError,
+      onOpenUrl: (url) => unawaited(_openAndSniff(url)),
+      onRemoveBookmark: (id) =>
+          unawaited(ref.read(surfSaveStoreProvider.notifier).removeBookmark(id)),
+      onClearHistory: () =>
+          unawaited(ref.read(surfSaveStoreProvider.notifier).clearHistory()),
     );
   }
 }

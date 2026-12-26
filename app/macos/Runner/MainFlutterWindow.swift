@@ -42,6 +42,10 @@ class MainFlutterWindow: NSWindow {
 
   // "dev.fira.player/desktop_platform": macOS AFR, Now Playing, and Desktop PiP.
   private var desktopPlatformChannel: FlutterMethodChannel?
+  private var deepLinkChannel: FlutterMethodChannel?
+  private var fileDropChannel: FlutterMethodChannel?
+  private var pendingInitialDeepLink: String?
+  private var pendingInitialOpenedFiles: [String] = []
 
   // Auto Frame-Rate (AFR) saved CGDisplayMode for guaranteed restore.
   private var savedDisplayID: CGDirectDisplayID?
@@ -52,6 +56,10 @@ class MainFlutterWindow: NSWindow {
   private var nowPlayingTitle: String = "Fira Player"
   private var nowPlayingSubtitle: String = ""
   private var nowPlayingDurationMs: Int64 = 0
+  private var nowPlayingArtworkSource: String = ""
+  private var nowPlayingArtwork: MPMediaItemArtwork?
+  private var artworkLoadTask: URLSessionDataTask?
+  private var artworkGeneration: UInt64 = 0
 
   // Aspect-locked frameless Desktop PiP state.
   private var isDesktopPipActive: Bool = false
@@ -82,10 +90,19 @@ class MainFlutterWindow: NSWindow {
     self.contentViewController = flutterViewController
     self.setFrame(windowFrame, display: true)
 
+    // Sleek transparent full-size content titlebar preserving native traffic
+    // lights and titlebar drag while letting Flutter render edge-to-edge.
+    self.styleMask.insert(.fullSizeContentView)
+    self.titlebarAppearsTransparent = true
+    self.titleVisibility = .hidden
+    self.isMovableByWindowBackground = false
+    self.title = "Fira Player"
+
     MainFlutterWindow.activeWindow = self
     RegisterGeneratedPlugins(registry: flutterViewController)
     setupNativeHdrSurfaceChannel(flutterViewController: flutterViewController)
     setupDesktopPlatformChannel(flutterViewController: flutterViewController)
+    setupLaunchChannels(flutterViewController: flutterViewController)
 
     super.awakeFromNib()
   }
@@ -116,6 +133,87 @@ class MainFlutterWindow: NSWindow {
         _ = self.restoreDisplayMode()
         self.teardownRemoteCommands()
       }
+    }
+  }
+
+  // MARK: - macOS Deep Link (`fira://`) & Opened Video Files Forwarding
+
+  private func setupLaunchChannels(flutterViewController: FlutterViewController) {
+    if let appDelegate = NSApp.delegate as? AppDelegate {
+      if let bufferedUri = appDelegate.consumePendingDeepLink() {
+        pendingInitialDeepLink = bufferedUri
+      }
+      let bufferedFiles = appDelegate.consumePendingOpenedFilePaths()
+      if !bufferedFiles.isEmpty {
+        pendingInitialOpenedFiles.append(contentsOf: bufferedFiles)
+      }
+    }
+
+    let messenger = flutterViewController.engine.binaryMessenger
+    let deepLink = FlutterMethodChannel(
+      name: "dev.fira.player/deep_link",
+      binaryMessenger: messenger
+    )
+    self.deepLinkChannel = deepLink
+    deepLink.setMethodCallHandler { [weak self] call, result in
+      guard let self = self else {
+        result(nil)
+        return
+      }
+      if call.method == "getInitialDeepLink" {
+        let initial = self.pendingInitialDeepLink
+        self.pendingInitialDeepLink = nil
+        self.flushPendingOpenedFiles()
+        result(initial)
+      } else {
+        result(FlutterMethodNotImplemented)
+      }
+    }
+
+    self.fileDropChannel = FlutterMethodChannel(
+      name: "dev.fira.player/file_drop",
+      binaryMessenger: messenger
+    )
+  }
+
+  private func flushPendingOpenedFiles() {
+    guard !pendingInitialOpenedFiles.isEmpty else { return }
+    let paths = pendingInitialOpenedFiles
+    pendingInitialOpenedFiles.removeAll()
+    DispatchQueue.main.async { [weak self] in
+      self?.fileDropChannel?.invokeMethod("onFilesDropped", arguments: paths)
+    }
+  }
+
+  func handleIncomingDeepLink(_ rawUri: String) {
+    let trimmed = rawUri.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !trimmed.isEmpty else { return }
+    DispatchQueue.main.async { [weak self] in
+      guard let self = self else { return }
+      if let channel = self.deepLinkChannel {
+        channel.invokeMethod("onDeepLink", arguments: trimmed)
+      } else {
+        self.pendingInitialDeepLink = trimmed
+      }
+      self.makeKeyAndOrderFront(nil)
+      NSApp.activate(ignoringOtherApps: true)
+    }
+  }
+
+  func handleOpenedFiles(_ paths: [String]) {
+    let validPaths = paths
+      .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+      .filter { !$0.isEmpty }
+    guard !validPaths.isEmpty else { return }
+    DispatchQueue.main.async { [weak self] in
+      guard let self = self else { return }
+      if let channel = self.fileDropChannel {
+        channel.invokeMethod("onFilesDropped", arguments: validPaths)
+      } else {
+        self.pendingInitialOpenedFiles.append(contentsOf: validPaths)
+      }
+      self.makeKeyAndOrderFront(nil)
+      NSApp.activate(ignoringOtherApps: true)
     }
   }
 
@@ -464,6 +562,7 @@ class MainFlutterWindow: NSWindow {
   }
 
   private func teardownRemoteCommands() {
+    clearNowPlayingArtwork()
     for (command, token) in remoteCommandTargets {
       command.removeTarget(token)
       command.isEnabled = false
@@ -472,6 +571,76 @@ class MainFlutterWindow: NSWindow {
     let center = MPNowPlayingInfoCenter.default()
     center.nowPlayingInfo = nil
     center.playbackState = .stopped
+  }
+
+  private func clearNowPlayingArtwork() {
+    artworkLoadTask?.cancel()
+    artworkLoadTask = nil
+    artworkGeneration &+= 1
+    nowPlayingArtworkSource = ""
+    nowPlayingArtwork = nil
+  }
+
+  private func updateNowPlayingArtworkIfNeeded(from args: [String: Any], resetIfMissing: Bool) {
+    let rawSource = (args["artworkUrl"] as? String) ?? (args["artworkPath"] as? String)
+    guard let raw = rawSource else {
+      if resetIfMissing {
+        clearNowPlayingArtwork()
+      }
+      return
+    }
+    let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+    if trimmed.isEmpty {
+      clearNowPlayingArtwork()
+      return
+    }
+    if trimmed == nowPlayingArtworkSource {
+      return
+    }
+
+    artworkLoadTask?.cancel()
+    artworkLoadTask = nil
+    artworkGeneration &+= 1
+    let currentGen = artworkGeneration
+    nowPlayingArtworkSource = trimmed
+    nowPlayingArtwork = nil
+
+    let applyImage: (NSImage?) -> Void = { [weak self] image in
+      guard let image = image, image.size.width > 0, image.size.height > 0 else { return }
+      let artwork = MPMediaItemArtwork(boundsSize: image.size) { _ in image }
+      DispatchQueue.main.async { [weak self] in
+        guard let self = self, self.artworkGeneration == currentGen else { return }
+        self.nowPlayingArtwork = artwork
+        let center = MPNowPlayingInfoCenter.default()
+        if var info = center.nowPlayingInfo {
+          info[MPMediaItemPropertyArtwork] = artwork
+          center.nowPlayingInfo = info
+        }
+      }
+    }
+
+    let lower = trimmed.lowercased()
+    if lower.hasPrefix("http://") || lower.hasPrefix("https://"),
+       let url = URL(string: trimmed) {
+      var request = URLRequest(url: url, cachePolicy: .returnCacheDataElseLoad, timeoutInterval: 8.0)
+      request.httpMethod = "GET"
+      let task = URLSession.shared.dataTask(with: request) { data, _, _ in
+        guard let data = data, !data.isEmpty, data.count <= 5 * 1024 * 1024 else { return }
+        applyImage(NSImage(data: data))
+      }
+      artworkLoadTask = task
+      task.resume()
+    } else {
+      DispatchQueue.global(qos: .utility).async {
+        let image: NSImage?
+        if lower.hasPrefix("file://"), let fileUrl = URL(string: trimmed) {
+          image = NSImage(contentsOf: fileUrl)
+        } else {
+          image = NSImage(contentsOfFile: trimmed)
+        }
+        applyImage(image)
+      }
+    }
   }
 
   private func emitMediaAction(_ payload: [String: Any]) {
@@ -489,6 +658,7 @@ class MainFlutterWindow: NSWindow {
     }
     nowPlayingSubtitle = args["subtitle"] as? String ?? ""
     nowPlayingDurationMs = (args["durationMs"] as? NSNumber)?.int64Value ?? 0
+    updateNowPlayingArtworkIfNeeded(from: args, resetIfMissing: true)
     return applyNowPlayingState(args: args)
   }
 
@@ -503,6 +673,7 @@ class MainFlutterWindow: NSWindow {
     if let duration = (args["durationMs"] as? NSNumber)?.int64Value {
       nowPlayingDurationMs = duration
     }
+    updateNowPlayingArtworkIfNeeded(from: args, resetIfMissing: false)
     return applyNowPlayingState(args: args)
   }
 
@@ -527,6 +698,9 @@ class MainFlutterWindow: NSWindow {
     if nowPlayingDurationMs > 0 {
       info[MPMediaItemPropertyPlaybackDuration] = Double(nowPlayingDurationMs) / 1000.0
     }
+    if let artwork = nowPlayingArtwork {
+      info[MPMediaItemPropertyArtwork] = artwork
+    }
 
     let center = MPNowPlayingInfoCenter.default()
     center.nowPlayingInfo = info
@@ -546,6 +720,7 @@ class MainFlutterWindow: NSWindow {
   }
 
   private func stopMediaSession() -> Bool {
+    clearNowPlayingArtwork()
     let center = MPNowPlayingInfoCenter.default()
     center.nowPlayingInfo = nil
     center.playbackState = .stopped

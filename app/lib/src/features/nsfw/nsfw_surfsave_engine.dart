@@ -10,7 +10,7 @@ import 'dart:io';
 
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart' show immutable, kIsWeb;
-import 'package:flutter/services.dart' show MethodChannel;
+import 'package:flutter/services.dart' show MethodChannel, MissingPluginException;
 
 import 'nsfw_http_client.dart';
 import 'nsfw_online_models.dart';
@@ -232,8 +232,12 @@ class SurfSaveMediaSniffer {
     caseSensitive: false,
   );
 
-  /// Classifies a URL as a sniffable media stream, or returns `null` if non-media/noise.
-  static SurfSaveMediaKind? classifyMediaUrl(String rawUrl) {
+  /// Classifies a URL (with optional HTTP `Content-Type` / MIME type hint) as
+  /// a sniffable media stream, or returns `null` if non-media/noise.
+  static SurfSaveMediaKind? classifyMediaUrl(
+    String rawUrl, {
+    String? mimeType,
+  }) {
     final clean = normalizeCandidateUrl(rawUrl);
     if (clean == null) return null;
     final lower = clean.toLowerCase();
@@ -249,6 +253,18 @@ class SurfSaveMediaSniffer {
     }
     if (lower.contains('.webm')) return SurfSaveMediaKind.webm;
     if (lower.contains('.mkv')) return SurfSaveMediaKind.other;
+    final mime = mimeType?.trim().toLowerCase() ?? '';
+    if (mime.isNotEmpty) {
+      if (mime.contains('mpegurl') || mime.contains('m3u8')) {
+        return SurfSaveMediaKind.hls;
+      }
+      if (mime.contains('dash+xml')) return SurfSaveMediaKind.dash;
+      if (mime.contains('video/mp4') || mime.contains('video/quicktime')) {
+        return SurfSaveMediaKind.mp4;
+      }
+      if (mime.contains('video/webm')) return SurfSaveMediaKind.webm;
+      if (mime.startsWith('video/')) return SurfSaveMediaKind.other;
+    }
     return null;
   }
 
@@ -501,6 +517,8 @@ class SurfSaveMediaSniffer {
       });
       if (window.chrome && window.chrome.webview && window.chrome.webview.postMessage) {
         window.chrome.webview.postMessage(msg);
+      } else if (window.FiraSurfSaveBridge && window.FiraSurfSaveBridge.postMessage) {
+        window.FiraSurfSaveBridge.postMessage(msg);
       }
     } catch (_) {}
   }
@@ -555,6 +573,28 @@ class SurfSaveMediaSniffer {
 })();
 ''';
 
+  /// Parses multi-candidate (`List<Map>`) or legacy single-candidate (`Map`)
+  /// payloads returned by Android's `WebViewSniffer` MethodChannel.
+  static List<SurfSaveDetectedMedia> parseAndroidNativeSniffPayload(
+    Object? rawPayload, {
+    required String pageUrl,
+    required String pageTitle,
+    required String fallbackUserAgent,
+    String? fallbackCookie,
+    String? posterUrl,
+    bool allowLan = false,
+    int? detectedAtMs,
+  }) => parseSurfSaveAndroidNativePayload(
+    rawPayload,
+    pageUrl: pageUrl,
+    pageTitle: pageTitle,
+    fallbackUserAgent: fallbackUserAgent,
+    fallbackCookie: fallbackCookie,
+    posterUrl: posterUrl,
+    allowLan: allowLan,
+    detectedAtMs: detectedAtMs,
+  );
+
   /// Runs a full zero-rule sniff against [pageUrl] (direct check -> HTTP HTML/iframe/HLS
   /// extraction + native Android WebView JS sniffer when on Android).
   static Future<SurfSaveSniffResult> sniffPage({
@@ -564,6 +604,10 @@ class SurfSaveMediaSniffer {
     bool adBlocker = true,
     bool allowLan = false,
     Dio? dio,
+    bool? useAndroidWebViewFallbackOverride,
+    MethodChannel? androidSnifferChannelOverride,
+    Future<SurfSaveProbeResult> Function(SurfSaveDetectedMedia candidate)?
+    probeCandidateOverride,
   }) async {
     final normalized = normalizeCandidateUrl(pageUrl);
     if (normalized == null) {
@@ -732,44 +776,93 @@ class SurfSaveMediaSniffer {
         }
       } catch (_) {}
 
-      // 3. On Android, also invoke native Chromium WebViewSniffer to catch JS-only streams.
-      if (!kIsWeb && Platform.isAndroid && candidates.isEmpty) {
-        try {
-          final raw = await _androidSnifferChannel
-              .invokeMapMethod<String, dynamic>('sniffVideoUrl', {
-                'url': normalized,
-                'userAgent': ua,
-                'referer': normalized,
-                'adBlocker': adBlocker,
-                'timeoutMs': 15000,
-              });
-          final streamUrl = raw?['streamUrl']?.toString().trim();
-          if (streamUrl != null && streamUrl.isNotEmpty) {
-            usedNativeWebView = true;
-            final sameOrigin =
-                surfSaveOriginKey(Uri.tryParse(streamUrl)) ==
-                surfSaveOriginKey(Uri.tryParse(normalized));
-            mergeCandidate(
-              SurfSaveDetectedMedia(
-                url: streamUrl,
-                title: pageTitle,
-                kind: classifyMediaUrl(streamUrl) ?? SurfSaveMediaKind.hls,
-                pageUrl: effectivePageUrl,
-                qualityLabel: inferQualityFromUrl(streamUrl),
-                referer: raw?['referer']?.toString() ?? effectivePageUrl,
-                userAgent: raw?['userAgent']?.toString() ?? ua,
-                cookie: sameOrigin ? cookie : null,
-                posterUrl: posterUrl,
-                detectedAtMs: now,
-              ),
-            );
+      // 3. On Android, verify HTTP candidates aren't exclusively `< 10s` ads; if
+      //    0 surviving non-ad candidates remain, invoke native Chromium
+      //    WebViewSniffer (`sniffCandidates`, falling back to `sniffVideoUrl` /
+      //    `sniffUrl`) to capture multi-candidate JS streams + origin cookies.
+      final useAndroidFallback =
+          useAndroidWebViewFallbackOverride ?? (!kIsWeb && Platform.isAndroid);
+      if (useAndroidFallback) {
+        if (candidates.isNotEmpty &&
+            !candidates.any((c) => c.durationSeconds != null && !c.isShortAd)) {
+          for (var i = 0; i < candidates.length && i < 3; i++) {
+            final current = candidates[i];
+            if (current.durationSeconds != null) continue;
+            try {
+              final probe = probeCandidateOverride != null
+                  ? await probeCandidateOverride(current)
+                  : await SurfSaveMediaProber.probeCandidate(
+                      candidate: current,
+                      allowLan: allowLan,
+                      dio: client,
+                    );
+              candidates[i] = current.copyWith(
+                contentLengthBytes:
+                    probe.contentLengthBytes ?? current.contentLengthBytes,
+                estimatedSizeBytes:
+                    probe.estimatedSizeBytes ?? current.estimatedSizeBytes,
+                durationSeconds:
+                    probe.durationSeconds ?? current.durationSeconds,
+                width: probe.width ?? current.width,
+                height: probe.height ?? current.height,
+                bandwidthBps: probe.bandwidthBps ?? current.bandwidthBps,
+                probeCompleted: true,
+              );
+            } catch (_) {}
           }
-        } catch (_) {}
+        }
+
+        final hasSurvivingCandidate = candidates.any((c) => !c.isShortAd);
+        if (!hasSurvivingCandidate) {
+          final snifferChannel =
+              androidSnifferChannelOverride ?? _androidSnifferChannel;
+          final args = <String, Object>{
+            'url': normalized,
+            'userAgent': ua,
+            'referer': normalized,
+            'adBlocker': adBlocker,
+            'timeoutMs': 15000,
+          };
+          Object? rawNative;
+          for (final method in const [
+            'sniffCandidates',
+            'sniffVideoUrl',
+            'sniffUrl',
+          ]) {
+            try {
+              rawNative = await snifferChannel.invokeMethod<Object?>(
+                method,
+                args,
+              );
+              break;
+            } on MissingPluginException {
+              continue;
+            } catch (_) {
+              break;
+            }
+          }
+          final nativeCandidates = parseAndroidNativeSniffPayload(
+            rawNative,
+            pageUrl: effectivePageUrl,
+            pageTitle: pageTitle,
+            fallbackUserAgent: ua,
+            fallbackCookie: cookie,
+            posterUrl: posterUrl,
+            allowLan: allowLan,
+            detectedAtMs: now,
+          );
+          if (nativeCandidates.isNotEmpty) {
+            usedNativeWebView = true;
+            for (final item in nativeCandidates) {
+              mergeCandidate(item);
+            }
+          }
+        }
       }
 
-      // 4. Expand first detected HLS master playlist into selectable quality variants.
+      // 4. Expand first surviving HLS master playlist into selectable quality variants.
       final firstHls = candidates
-          .where((c) => c.kind == SurfSaveMediaKind.hls)
+          .where((c) => c.kind == SurfSaveMediaKind.hls && !c.isShortAd)
           .firstOrNull;
       if (firstHls != null) {
         final variants = await _tryExpandHlsMaster(

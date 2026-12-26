@@ -9,6 +9,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../theme/theme.dart';
 import 'nsfw_l10n.dart';
 import 'nsfw_surfsave_engine.dart';
+import 'nsfw_surfsave_store.dart';
 
 class NsfwSurfSaveDetectedTray extends StatelessWidget {
   const NsfwSurfSaveDetectedTray({
@@ -241,6 +242,140 @@ class NsfwSurfSaveDetectedTray extends StatelessWidget {
               visualDensity: VisualDensity.compact,
             ),
           ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Start surface shown inside [NsfwSurfSaveTab] whenever no embedded WebView is
+/// currently active (bookmarks, recent history, sniffing status & errors).
+class NsfwSurfSaveStartSurface extends StatelessWidget {
+  const NsfwSurfSaveStartSurface({
+    super.key,
+    required this.store,
+    required this.sniffing,
+    required this.statusError,
+    required this.onOpenUrl,
+    required this.onRemoveBookmark,
+    required this.onClearHistory,
+  });
+
+  final SurfSaveState store;
+  final bool sniffing;
+  final String? statusError;
+  final ValueChanged<String> onOpenUrl;
+  final ValueChanged<String> onRemoveBookmark;
+  final VoidCallback onClearHistory;
+
+  @override
+  Widget build(BuildContext context) {
+    final nl = NsfwL10n.of(context);
+    final colors = Theme.of(context).colorScheme;
+    return Card(
+      margin: EdgeInsets.zero,
+      child: ListView(
+        padding: const EdgeInsets.all(FiraSpacing.md),
+        children: [
+          if (statusError != null) ...[
+            Container(
+              padding: const EdgeInsets.all(FiraSpacing.sm),
+              decoration: BoxDecoration(
+                color: colors.errorContainer,
+                borderRadius: BorderRadius.circular(FiraRadius.sm),
+              ),
+              child: Text(
+                statusError!,
+                style: TextStyle(color: colors.onErrorContainer),
+              ),
+            ),
+            const SizedBox(height: FiraSpacing.sm),
+          ],
+          if (sniffing) ...[
+            Row(
+              children: [
+                const SizedBox(
+                  width: 16,
+                  height: 16,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                ),
+                const SizedBox(width: FiraSpacing.sm),
+                Text(nl.surfSaveSniffing),
+              ],
+            ),
+            const SizedBox(height: FiraSpacing.md),
+          ],
+          Text(
+            nl.surfSaveNoMediaYet,
+            style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+              color: colors.onSurfaceVariant,
+            ),
+          ),
+          if (store.bookmarks.isNotEmpty) ...[
+            const SizedBox(height: FiraSpacing.md),
+            Text(
+              nl.surfSaveBookmarksTitle,
+              style: Theme.of(context).textTheme.titleSmall,
+            ),
+            const SizedBox(height: FiraSpacing.xs),
+            Wrap(
+              spacing: FiraSpacing.xs,
+              runSpacing: FiraSpacing.xs,
+              children: [
+                for (final bm in store.bookmarks)
+                  InputChip(
+                    avatar: const Icon(Icons.bookmark_rounded, size: 15),
+                    label: Text(
+                      bm.title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    onPressed: () => onOpenUrl(bm.url),
+                    onDeleted: () => onRemoveBookmark(bm.id),
+                  ),
+              ],
+            ),
+          ],
+          if (store.history.isNotEmpty) ...[
+            const SizedBox(height: FiraSpacing.md),
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    nl.surfSaveHistoryTitle,
+                    style: Theme.of(context).textTheme.titleSmall,
+                  ),
+                ),
+                TextButton(
+                  onPressed: onClearHistory,
+                  child: Text(nl.surfSaveClearStreams),
+                ),
+              ],
+            ),
+            for (final h in store.history.take(8))
+              ListTile(
+                dense: true,
+                contentPadding: EdgeInsets.zero,
+                leading: const Icon(Icons.history_rounded, size: 18),
+                title: Text(
+                  h.title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                subtitle: Text(
+                  h.url,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                trailing: h.detectedCount > 0
+                    ? Chip(
+                        visualDensity: VisualDensity.compact,
+                        label: Text('${h.detectedCount}'),
+                      )
+                    : null,
+                onTap: () => onOpenUrl(h.url),
+              ),
+          ],
         ],
       ),
     );

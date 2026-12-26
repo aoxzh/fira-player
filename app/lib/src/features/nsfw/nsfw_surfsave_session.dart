@@ -4,6 +4,7 @@
 import 'package:dio/dio.dart' show CancelToken;
 import 'package:flutter/foundation.dart' show immutable;
 
+import 'nsfw_http_client.dart';
 import 'nsfw_surfsave_engine.dart';
 
 /// Candidates with a confirmed duration strictly shorter than 10 seconds are
@@ -448,4 +449,110 @@ class SurfSaveCandidateSession {
       pageGeneration: generation,
     );
   }
+}
+
+/// Parses multi-candidate (`List<Map>`) or legacy single-candidate (`Map`)
+/// payloads returned by Android's `WebViewSniffer` MethodChannel into
+/// SSRF-validated, origin-safe [SurfSaveDetectedMedia] items.
+List<SurfSaveDetectedMedia> parseSurfSaveAndroidNativePayload(
+  Object? rawPayload, {
+  required String pageUrl,
+  required String pageTitle,
+  required String fallbackUserAgent,
+  String? fallbackCookie,
+  String? posterUrl,
+  bool allowLan = false,
+  int? detectedAtMs,
+}) {
+  final entries = <Map<Object?, Object?>>[];
+  if (rawPayload is List) {
+    for (final item in rawPayload) {
+      if (item is Map) entries.add(item);
+    }
+  } else if (rawPayload is Map) {
+    final nested = rawPayload['candidates'];
+    if (nested is List) {
+      for (final item in nested) {
+        if (item is Map) entries.add(item);
+      }
+    } else {
+      entries.add(rawPayload);
+    }
+  }
+  if (entries.isEmpty) return const [];
+
+  final now = detectedAtMs ?? DateTime.now().millisecondsSinceEpoch;
+  final pageOrigin = surfSaveOriginKey(Uri.tryParse(pageUrl));
+  final seen = <String>{};
+  final out = <SurfSaveDetectedMedia>[];
+
+  for (final entry in entries) {
+    final rawUrl = (entry['url'] ?? entry['streamUrl'])?.toString().trim();
+    if (rawUrl == null || rawUrl.isEmpty) continue;
+    final normalized = SurfSaveMediaSniffer.normalizeCandidateUrl(rawUrl);
+    if (normalized == null || !seen.add(normalized)) continue;
+    try {
+      NsfwSsrfGuard.parseAndValidate(normalized, allowLan: allowLan);
+    } catch (_) {
+      continue;
+    }
+    final mimeType = entry['mimeType']?.toString();
+    final kind =
+        SurfSaveMediaSniffer.classifyMediaUrl(normalized, mimeType: mimeType) ??
+        SurfSaveMediaKind.hls;
+    final candOrigin = surfSaveOriginKey(Uri.tryParse(normalized));
+    final nativeCookie = entry['cookie']?.toString().trim();
+    final effectiveCookie =
+        (nativeCookie != null && nativeCookie.isNotEmpty)
+        ? nativeCookie
+        : ((fallbackCookie != null &&
+                  pageOrigin != null &&
+                  candOrigin == pageOrigin)
+              ? fallbackCookie
+              : null);
+
+    final clRaw = entry['contentLength'];
+    final contentLength = (clRaw is num && clRaw > 0) ? clRaw.toInt() : null;
+    final durRaw = entry['durationSeconds'];
+    final durationSeconds =
+        (durRaw is num && durRaw.isFinite && durRaw > 0)
+        ? durRaw.toDouble()
+        : null;
+    final wRaw = entry['width'];
+    final hRaw = entry['height'];
+    final width = (wRaw is num && wRaw > 0) ? wRaw.round() : null;
+    final height = (hRaw is num && hRaw > 0) ? hRaw.round() : null;
+    final entryTitle = entry['title']?.toString().trim();
+    final referer = entry['referer']?.toString().trim();
+    final entryUa = entry['userAgent']?.toString().trim();
+
+    out.add(
+      SurfSaveDetectedMedia(
+        url: normalized,
+        title: (entryTitle != null && entryTitle.isNotEmpty)
+            ? entryTitle
+            : pageTitle,
+        kind: kind,
+        pageUrl: pageUrl,
+        qualityLabel: (height != null && height > 0)
+            ? '${height}p'
+            : SurfSaveMediaSniffer.inferQualityFromUrl(normalized),
+        width: width,
+        height: height,
+        referer: (referer != null && referer.isNotEmpty) ? referer : pageUrl,
+        userAgent: (entryUa != null && entryUa.isNotEmpty)
+            ? entryUa
+            : fallbackUserAgent,
+        cookie: effectiveCookie,
+        posterUrl: posterUrl,
+        contentLengthBytes: contentLength,
+        durationSeconds: durationSeconds,
+        probeCompleted: contentLength != null && durationSeconds != null,
+        detectedAtMs: now,
+      ),
+    );
+  }
+
+  out.sort(compareSurfSaveCandidatesBySizeDesc);
+  return out;
 }
