@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:fira_player/src/bridge/fira_core_service.dart';
 import 'package:fira_player/src/features/player/android_media3_engine.dart';
 import 'package:fira_player/src/features/player/playback_backend_resolver.dart';
 import 'package:fira_player/src/features/player/player_engine_types.dart';
@@ -360,18 +361,40 @@ void main() {
       expect(args2['cacheEnabled'], isFalse);
       expect(args2['cacheMaxBytes'], 0);
 
-      // 3. Explicit custom cacheMaxBytes overrides persisted quota.
+      // 3. Explicit custom cacheMaxBytes overrides persisted quota, and externalSubtitles includes format.
       expect(
         await engine.open(
           uri: 'http://127.0.0.1:8080/movie.mkv',
           cacheEnabled: true,
           cacheMaxBytes: 512 * 1024 * 1024,
+          externalSubtitles: const [
+            FiraExternalSubtitle(
+              uri: 'http://127.0.0.1:8080/subtitles/stream_42',
+              title: 'Chinese',
+              language: 'zh',
+              format: 'vtt',
+            ),
+          ],
         ),
         isTrue,
       );
       final args3 = recordedCalls.last.arguments as Map;
       expect(args3['cacheEnabled'], isTrue);
       expect(args3['cacheMaxBytes'], 512 * 1024 * 1024);
+      final subs3 = args3['externalSubtitles'] as List;
+      expect(subs3.single['format'], 'vtt');
+
+      // 4. False-like persisted values ('0', 'no', 'off', 'false') all disable disk cache.
+      for (final falseVal in const ['false', '0', 'no', 'off', ' OFF ']) {
+        settingsMap['playback.cache_enabled'] = falseVal;
+        expect(
+          await engine.open(uri: 'http://127.0.0.1:8080/movie.mkv'),
+          isTrue,
+        );
+        final args = recordedCalls.last.arguments as Map;
+        expect(args['cacheEnabled'], isFalse, reason: 'Failed for "$falseVal"');
+        expect(args['cacheMaxBytes'], 0);
+      }
 
       await engine.dispose();
     });
@@ -499,6 +522,9 @@ void main() {
       expect(media3Kt, contains('handleAudioFocus = */ false'));
       expect(media3Kt, contains('setAspectRatio'));
       expect(media3Kt, contains('setExternalSubtitle'));
+      expect(media3Kt, contains('exo.stop()'));
+      expect(media3Kt, contains('exo.clearMediaItems()'));
+      expect(media3Kt, contains('cache != null && refCount == 0'));
     });
   });
 }

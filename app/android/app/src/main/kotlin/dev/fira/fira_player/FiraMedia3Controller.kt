@@ -89,8 +89,8 @@ internal object FiraMedia3CacheHolder {
         val appCtx = context.applicationContext
         val cacheDir = File(appCtx.cacheDir, CACHE_DIR_NAME)
 
-        // If user cleared the cache folder externally or changed quota while idle, recreate cleanly.
-        if (cache != null && (!cacheDir.exists() || (refCount == 0 && configuredMaxBytes != targetBytes))) {
+        // Only recreate an existing cache when idle (refCount == 0); never release out from under an active holder.
+        if (cache != null && refCount == 0 && (!cacheDir.exists() || configuredMaxBytes != targetBytes)) {
             releaseInternalLocked()
         }
 
@@ -353,9 +353,10 @@ class FiraMedia3Controller(
                 val uri = call.argument<String>("uri")?.trim().orEmpty()
                 val title = call.argument<String>("title")
                 val language = call.argument<String>("language")
+                val format = call.argument<String>("format")
                 mainHandler.post {
                     if (uri.isNotEmpty()) {
-                        result.success(mountExternalSubtitleInternal(uri, title, language))
+                        result.success(mountExternalSubtitleInternal(uri, title, language, format))
                     } else {
                         selectSubtitleTrackInternal(id)
                         result.success(true)
@@ -366,8 +367,9 @@ class FiraMedia3Controller(
                 val uri = call.argument<String>("uri")?.trim().orEmpty()
                 val title = call.argument<String>("title")
                 val language = call.argument<String>("language")
+                val format = call.argument<String>("format")
                 mainHandler.post {
-                    result.success(mountExternalSubtitleInternal(uri, title, language))
+                    result.success(mountExternalSubtitleInternal(uri, title, language, format))
                 }
             }
             "setSubtitleStyle" -> {
@@ -595,6 +597,15 @@ class FiraMedia3Controller(
         val exo = player ?: return false
         if (rawUri.isEmpty()) return false
         try {
+            // Stop and detach previous MediaSource loader threads BEFORE releasing/re-acquiring SimpleCache.
+            exo.stop()
+            exo.clearMediaItems()
+
+            val willUseDiskCache = cacheEnabled && isRemoteHttpUri(rawUri)
+            if (holdsCacheRef && (!willUseDiskCache || cacheMaxBytes != currentCacheMaxBytes)) {
+                releaseCacheRefIfHeld()
+            }
+
             // Reset per-item telemetry & stale track selector overrides before loading new media.
             droppedFramesTotal = 0
             currentVideoDecoderName = null
@@ -622,7 +633,8 @@ class FiraMedia3Controller(
             for (sub in externalSubtitles) {
                 val subUriRaw = sub["uri"]?.toString()?.trim().orEmpty()
                 if (subUriRaw.isEmpty()) continue
-                val mime = guessSubtitleMime(subUriRaw) ?: continue
+                val formatHint = sub["format"]?.toString()
+                val mime = guessSubtitleMime(subUriRaw, formatHint) ?: MimeTypes.APPLICATION_SUBRIP
                 currentExternalSubtitles.add(
                     ExternalSubtitleSpec(
                         id = "ext_sub_${nextExternalSubtitleOrdinal++}",
@@ -673,7 +685,6 @@ class FiraMedia3Controller(
         val defaultUpstream = DefaultDataSource.Factory(activity, httpFactory)
 
         if (!cacheEnabled || !isRemoteHttpUri(rawUri)) {
-            releaseCacheRefIfHeld()
             return defaultUpstream
         }
 
@@ -761,11 +772,12 @@ class FiraMedia3Controller(
         subUriRaw: String,
         title: String?,
         language: String?,
+        formatHint: String? = null,
     ): Boolean {
         val exo = player ?: return false
         if (currentMediaUri.isNullOrBlank() || subUriRaw.isBlank()) return false
         try {
-            val mime = guessSubtitleMime(subUriRaw) ?: MimeTypes.APPLICATION_SUBRIP
+            val mime = guessSubtitleMime(subUriRaw, formatHint) ?: MimeTypes.APPLICATION_SUBRIP
             val existingIndex = currentExternalSubtitles.indexOfFirst { it.uri == subUriRaw }
             val spec = if (existingIndex >= 0) {
                 val existing = currentExternalSubtitles[existingIndex]
@@ -827,7 +839,14 @@ class FiraMedia3Controller(
         }
     }
 
-    private fun guessSubtitleMime(uri: String): String? {
+    private fun guessSubtitleMime(uri: String, formatHint: String? = null): String? {
+        val hint = formatHint?.trim()?.lowercase()?.removePrefix(".").orEmpty()
+        when (hint) {
+            "srt", "subrip" -> return MimeTypes.APPLICATION_SUBRIP
+            "vtt", "webvtt" -> return MimeTypes.TEXT_VTT
+            "ttml", "xml", "dfxp" -> return MimeTypes.APPLICATION_TTML
+            "ass", "ssa" -> return MimeTypes.TEXT_SSA
+        }
         val lower = uri.substringBefore('?').substringBefore('#').lowercase()
         return when {
             lower.endsWith(".srt") -> MimeTypes.APPLICATION_SUBRIP

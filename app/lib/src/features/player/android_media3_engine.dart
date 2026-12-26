@@ -131,7 +131,12 @@ class AndroidMedia3Engine {
       if (cacheEnabled == null) {
         final enabledRaw = await reader(_kMedia3PlaybackCacheEnabledKey);
         if (enabledRaw != null) {
-          resolvedEnabled = enabledRaw.trim().toLowerCase() != 'false';
+          final normalized = enabledRaw.trim().toLowerCase();
+          resolvedEnabled =
+              normalized != 'false' &&
+              normalized != '0' &&
+              normalized != 'no' &&
+              normalized != 'off';
         } else {
           // Matches StorageCacheSettingsCard default (enabled = true) once settings store is readable.
           resolvedEnabled = true;
@@ -198,6 +203,7 @@ class AndroidMedia3Engine {
               'uri': s.uri,
               'title': s.title,
               'language': s.language ?? '',
+              'format': s.format,
             },
         ],
       });
@@ -331,6 +337,7 @@ class AndroidMedia3Engine {
     required String uri,
     String? title,
     String? language,
+    String? format,
   }) async {
     if (!isInitialized || uri.trim().isEmpty) return false;
     try {
@@ -339,6 +346,7 @@ class AndroidMedia3Engine {
         if (title != null && title.trim().isNotEmpty) 'title': title.trim(),
         if (language != null && language.trim().isNotEmpty)
           'language': language.trim(),
+        if (format != null && format.trim().isNotEmpty) 'format': format.trim(),
       });
       return ok == true;
     } catch (_) {
