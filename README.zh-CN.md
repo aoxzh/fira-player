@@ -28,7 +28,7 @@
 <td width="50%" valign="top">
 
 ### 双内核 4K HDR / 杜比视界（`libmpv` + Android Media3）与蓝光原盘菜单
-桌面端采用 LGPL 动态链接 **`libmpv`**（Windows / Linux 原生 `gpu-next` 10-bit HDR、macOS Metal EDR、`libplacebo` 色调映射、完整 `libass`、实时 **Anime4K** 超分）；Android 与 Android TV 搭载 **Media3（ExoPlayer）SurfaceView 硬件杜比视界 / HDR10 内核**，自动探测屏幕 HDR、视频硬解与 HDMI/eARC 音频直通能力。内置**杜比视界 Profile（`P5`/`P7`/`P8.1`/`P8.4`/`P10`）与输出路径角标**、运行时 **硬解回退软解提示**、仅监听 `127.0.0.1` 的一次性 Token Rust Range 代理，以及 **Kodi 级蓝光 BDMV / DVD / ISO 交互式原盘菜单**（HDMV / BD-J，桌面内置隔离精简 JRE 21，并支持 NAS 远程 BDMV 目录直播）。
+桌面端采用 LGPL 动态链接 **`libmpv`**（Windows / Linux 原生 `gpu-next` 10-bit HDR、macOS Metal EDR、`libplacebo` 色调映射、完整 `libass`、实时 **Anime4K** 超分）；Android 与 Android TV 搭载 **Media3（ExoPlayer）SurfaceView 硬件杜比视界 / HDR10 内核**，自动探测屏幕 HDR、视频硬解与 HDMI/eARC 音频直通能力。内置**杜比视界 Profile（`P5`/`P7`/`P8.1`/`P8.4`/`P10`）与输出路径角标**、运行时 **硬解回退软解提示**、仅监听 `127.0.0.1` 的一次性 Token Rust Range 代理，以及 **Kodi 级蓝光 BDMV / DVD / ISO 交互式原盘菜单**（HDMV / BD-J，桌面内置隔离精简 JRE 21，并支持 NAS 远程 BDMV 目录及基于纯 Rust UDF/ISO-9660 `Vfs` 的**远程 NAS `.iso` 蓝光/DVD 原盘直连串流**）。
 
 </td>
 <td width="50%" valign="top">
@@ -42,7 +42,7 @@
 <td width="50%" valign="top">
 
 ### 双字幕、HDR 字幕降亮、AI 双语翻译与多源在线字幕
-完整支持 **`libass`** ASS/SSA、SRT、WebVTT、PGS/SUP，支持**双字幕（内封+外挂 / 双外挂自由组合）**及**副字幕垂直位置与时间偏移独立调节**。内置**播放器内远程 NAS 字幕浏览挂载**、**多源在线字幕搜索**（**SubtitleCat / 迅雷 CID 哈希 / 射手 MD5 哈希 / 可选 OpenSubtitles**，自动解压 `.zip`/`.gz` 与 CJK 编码识别，支持清理已下载缓存字幕）、**实时可视化字幕基线预览**、**HDR/杜比视界字幕亮度衰减（防 OLED 刺眼）**、**PGS 图形字幕样式保护提示**、一键恢复默认样式、无损 **AI 双语字幕翻译**（OpenAI / DeepSeek / Ollama / HY-MT）及 **B 站 / 弹弹 play 弹幕**。
+完整支持 **`libass`** ASS/SSA、SRT、WebVTT、PGS/SUP，支持**双字幕（内封+外挂 / 双外挂自由组合）**及**副字幕垂直位置与时间偏移独立调节**。内置**播放器内远程 NAS 字幕浏览挂载**、**多源在线字幕搜索与整季批量下载**（**SubtitleCat / 迅雷 CID 哈希 / 射手 MD5 哈希 / 可选 OpenSubtitles**，支持跳过已有字幕、自动解压 `.zip`/`.gz` 与 CJK 编码识别，支持清理已下载缓存字幕）、**实时可视化字幕基线预览**、**HDR/杜比视界字幕亮度衰减（防 OLED 刺眼）**、**PGS 图形字幕样式保护提示**、一键恢复默认样式、无损 **AI 双语字幕翻译**（OpenAI / DeepSeek / Ollama / HY-MT）及 **B 站 / 弹弹 play 弹幕**。
 
 </td>
 <td width="50%" valign="top">
@@ -56,7 +56,7 @@
 <td width="50%" valign="top">
 
 ### 专业影院播控、可配置磁盘预读缓存与 10-Foot TV 大屏体验
-统一四标签影院控制抽屉，支持 **0.1× 精细倍速（`0.2×–4.0×`）**、**可配置播放磁盘预读缓存**（同时打通 `libmpv` 与 Media3 `SimpleCache`）、**移动数据流量提醒保护**、A-B 循环、画质 EQ、双指捏合缩放、旋转翻转、音频增益/夜间 DRC/响度均衡/人声增强/音画延迟、章节刻度条、BIF/WebVTT 与实时缩略图预览、片头片尾跳过（一键“标记此处为片头/片尾”）、继续观看**“从继续观看移除”与“从头播放”**、超长剧集分段选集网格、**TV 遥控双击返回防误退**、**6×6 TV 方向键拼音首字母键盘**、Android 后台音频 + `MediaSession` + 24p AFR、Windows SMTC、**Fira Connect 手机遥控器**与 `fira://` 深度链接。
+统一四标签影院控制抽屉，支持 **0.1× 精细倍速（`0.2×–4.0×`）**、**可配置播放磁盘预读缓存**（同时打通 `libmpv` 与 Media3 `SimpleCache`）、**移动数据流量提醒保护**、A-B 循环、画质 EQ、双指捏合缩放、旋转翻转、音频增益/夜间 DRC/响度均衡/人声增强/音画延迟、章节刻度条、BIF/WebVTT 与实时缩略图预览、片头片尾跳过（一键“标记此处为片头/片尾”）、继续观看**“从继续观看移除”与“从头播放”**、超长剧集分段选集网格、**TV 遥控双击返回防误退**、**6×6 TV 方向键拼音首字母键盘**、Android 后台音频 + `MediaSession` + 24p AFR、**Windows/macOS 桌面自动帧率匹配（AFR）**、**Windows SMTC / macOS 正在播放 / Linux MPRIS2** 系统媒体控制、**桌面无边框比例锁定画中画（PiP）小窗**、**Fira Connect 手机遥控器**与 `fira://` 深度链接。
 
 </td>
 <td width="50%" valign="top">
@@ -108,7 +108,7 @@
 | **免服务端直连 NAS（SMB / WebDAV / NFS / SFTP / Alist）** | 原生内置，零部署 | 原生内置 | 原生内置 | 原生内置 | 必须先搭建服务端 |
 | **统一聚合 Jellyfin / Emby / Plex 直连模式** | 原生内置（零扫库 + 联合搜索） | 原生内置（仅 Apple） | 仅 DLNA/UPnP | 依赖插件 | 单一服务端生态 |
 | **双内核（`libmpv` + Android Media3 硬件杜比视界/HDR）** | 原生内置 + 硬件能力自动探测 | 自研 Apple 引擎 | 自研 / MediaCodec | VideoPlayer (FFmpeg) | 依赖各端实现 |
-| **交互式蓝光 BDMV / DVD / ISO 原盘菜单** | 原生 HDMV/BD-J（本地）+ 远程 BDMV | 基础标题播放（无完整 BD-J） | 有限支持 | 支持（需额外配置） | 无原生 BD-J 菜单 |
+| **交互式蓝光 BDMV / DVD / ISO 原盘菜单** | 原生 HDMV/BD-J（本地）+ 远程 BDMV 与 NAS `.iso` UDF/ISO-9660 直连串流 | 基础标题播放（无完整 BD-J） | 有限支持 | 支持（需额外配置） | 无原生 BD-J 菜单 |
 | **完整 `libass` + 双字幕 + AI 双语翻译 + 弹幕** | 原生一体支持（含 HDR 字幕降亮） | ASS 有限 / 无 AI 与弹幕 | 基础 SRT/ASS | 依赖插件 | 依赖各端实现 |
 | **Trakt 双向进度同步与家庭多用户家长控制** | 原生内置（`/sync/playback` + 儿童锁） | 需 Pro 订阅 / iCloud | 基础 Trakt / 无家庭账号 | 依赖插件 / 配置文件 | 由服务端管理账号 |
 | **开箱即用现代 TV 10-Foot / 折叠屏 / 桌面 UI** | 统一 Obsidian Cinema 套件 | 原生 Apple 风格 | Android / TV 界面 | 依赖皮肤折腾 | 依赖各端实现 |
@@ -157,11 +157,11 @@ docker compose -f docker/docker-compose.yml up -d
 
 | 类别 | 支持详情 |
 |---|---|
-| **视频、HDR/DV 与蓝光原盘** | MKV、MP4、M4V、MOV、TS / M2TS、WebM、AVI、FLV、**蓝光 BDMV 原盘（`index.bdmv` / `MovieObject.bdmv` / `*.mpls` / `STN_table`）**、本地 **DVD / `.iso`** 与 **`.strm`**；H.264、HEVC（H.265）、AV1、VP9；4K **杜比视界（`P5`/`P7`/`P8.1`/`P8.4`/`P10`）/ HDR10+ / HDR10 / HLG**（Android Media3 硬件 SurfaceView、PC 原生 `gpu-next` 10-bit HDR、macOS Metal EDR 与 `libplacebo` 色调映射）；Kodi 级 HDMV / BD-J 交互式蓝光菜单与原生 `bd://` `discnav` 遥控 |
+| **视频、HDR/DV 与蓝光原盘** | MKV、MP4、M4V、MOV、TS / M2TS、WebM、AVI、FLV、**蓝光 BDMV 原盘（`index.bdmv` / `MovieObject.bdmv` / `*.mpls` / `STN_table`）**、本地与**远程 NAS 蓝光/DVD `.iso` 原盘直连串流**（纯 Rust UDF 1.02–2.60 / ISO-9660 `Vfs`，无需下载整盘）与 **`.strm`**；H.264、HEVC（H.265）、AV1、VP9；4K **杜比视界（`P5`/`P7`/`P8.1`/`P8.4`/`P10`）/ HDR10+ / HDR10 / HLG**（Android Media3 硬件 SurfaceView、PC 原生 `gpu-next` 10-bit HDR、macOS Metal EDR 与 `libplacebo` 色调映射）；Kodi 级 HDMV / BD-J 交互式蓝光菜单与原生 `bd://` `discnav` 遥控 |
 | **本地、NAS 与网络协议** | 本地目录、**SMB 2/3**、**OpenList / Alist 原生 REST API v3**、**WebDAV**（含 Digest 鉴权轮换）、**NFSv3**、**SFTP**、**DLNA/UPnP `ContentDirectory:1`**、家庭/外出地址自动故障转移、**自签名 / 非受信任 TLS 证书显式确认**（默认关闭）、**网络共享测速**、可选 **IPTV 电视直播**（Extended M3U/M3U8 + XMLTV EPG + 多线路切换，零内置源） |
 | **媒体服务器与观影同步** | **Jellyfin / Emby / Plex** 原生接入，支持**零扫库直连模式**、联合搜索与**双向**已看/进度/`MediaSegments` 同步；**Trakt.tv 双向播放进度（`/sync/playback`）、历史与实时 Scrobble**（OAuth2 设备码 + 自动同步）、**Bangumi.tv** 与 **Simkl**（系统钥匙串加密） |
-| **播放内核与专业播控** | 双内核 **LGPL `libmpv`** + **Android Media3**（硬件 HDR/解码/音频直通自动探测 + 手动 SDR/HDR/DV 切换）；`127.0.0.1` 一次性 Token Rust 回环 Range 代理；**可配置磁盘预读缓存**（`libmpv` + Media3 `SimpleCache`）；运行时 **HW→SW 硬解回退提示**；**移动网络流量保护弹窗**；**0.1× 精细倍速（`0.2×–4.0×`）**、Anime4K 超分、画质 EQ、双指捏合缩放、A-B 循环、旋转翻转、音频增益/夜间 DRC/响度均衡/人声增强/延迟、章节刻度条、BIF/WebVTT 与实时缩略图、片头片尾自动跳过（一键标记当前位置）、分类错误恢复与播放结束页、**TV 双击返回防误退**、Android 后台音频/`MediaSession`/24p AFR、Windows SMTC、**Fira Connect 手机遥控器**、桌面置顶小窗、外部播放器启动器（`mpv` / `IINA` / `PotPlayer` / `VLC` / `MX Player`） |
-| **字幕、双字幕、AI 与弹幕** | 完整 **`libass`** ASS/SSA、SRT、WebVTT、PGS/SUP；**双字幕**（内封+外挂 / 双外挂 + 副字幕高度与延迟独立调节）；**播放器内远程 NAS 字幕浏览挂载**；多源在线字幕搜刮（**SubtitleCat / 迅雷 CID / 射手 MD5 / 可选 OpenSubtitles**，`.zip`/`.gz` + CJK 自动解码，支持删除缓存字幕）；**实时可视化字幕基线预览**、**HDR/DV 字幕亮度衰减**、**PGS 图形字幕保护提示**、一键重置样式；无损保留特效标签的 **AI 双语字幕翻译**（OpenAI / DeepSeek / Ollama / HY-MT）；B 站 XML/JSON 与弹弹 play 弹幕（随倍速自适应） |
+| **播放内核与专业播控** | 双内核 **LGPL `libmpv`** + **Android Media3**（硬件 HDR/解码/音频直通自动探测 + 手动 SDR/HDR/DV 切换）；`127.0.0.1` 一次性 Token Rust 回环 Range 代理；**可配置磁盘预读缓存**（`libmpv` + Media3 `SimpleCache`）；运行时 **HW→SW 硬解回退提示**；**移动网络流量保护弹窗**；**0.1× 精细倍速（`0.2×–4.0×`）**、Anime4K 超分、画质 EQ、双指捏合缩放、A-B 循环、旋转翻转、音频增益/夜间 DRC/响度均衡/人声增强/延迟、章节刻度条、BIF/WebVTT 与实时缩略图、片头片尾自动跳过（一键标记当前位置）、分类错误恢复与播放结束页、**TV 双击返回防误退**、Android 后台音频/`MediaSession`/24p AFR、**Windows/macOS 桌面 AFR**、**Windows SMTC / macOS 正在播放 / Linux MPRIS2**、**桌面无边框比例锁定 PiP 置顶小窗**、**Fira Connect 手机遥控器**、外部播放器启动器（`mpv` / `IINA` / `PotPlayer` / `VLC` / `MX Player`） |
+| **字幕、双字幕、AI 与弹幕** | 完整 **`libass`** ASS/SSA、SRT、WebVTT、PGS/SUP；**双字幕**（内封+外挂 / 双外挂 + 副字幕高度与延迟独立调节）；**播放器内远程 NAS 字幕浏览挂载**；多源在线字幕搜刮与**整季批量在线字幕下载**（**SubtitleCat / 迅雷 CID / 射手 MD5 / 可选 OpenSubtitles**，并发限流、跳过已有字幕、`.zip`/`.gz` + CJK 自动解码，支持删除缓存字幕）；**实时可视化字幕基线预览**、**HDR/DV 字幕亮度衰减**、**PGS 图形字幕保护提示**、一键重置样式；无损保留特效标签的 **AI 双语字幕翻译**（OpenAI / DeepSeek / Ollama / HY-MT）；B 站 XML/JSON 与弹弹 play 弹幕（随倍速自适应） |
 | **海报墙、筛选、家庭档案与同步** | 竖版海报墙、**16:9 横版背景墙**、列表与文件夹视图、A-Z 索引、超长剧集分段选集网格、继续观看去重与**“移除继续观看”/“从头播放”**、随机播放、**减弱动态无障碍骨架屏**；**多维筛选条件**（分辨率、动态范围、音频规格、视频编码、匹配状态、内容分级、出品方、类型、年份）+ **智能合集规则生成器**；**家庭多用户与家长控制**（儿童模式、分级上限、加盐 SHA-256 PIN 锁、独立进度）；**6×6 TV 方向键拼音首字母键盘**；Kodi/Jellyfin/TMM NFO 解析与原子导出、TMDB / Bangumi 刮削、媒体库体检报告、演职员作品墙；**自动 HLC + LWW** 无服务器同步（`.fira/sync/` 与 `fira-node`）、**可暂停/恢复 `.part` 断点续传离线下载**、JSON 配置备份与恢复 |
 | **插件、多语与隐私合规** | 默认关闭的三大官方模块化插件（在线番剧 Kazumi JSON 规则、IPTV 直播电视、PIN 加密 NSFW 元数据 / SurfSave 与隐私片库）+ **Fira Plugin API 1.0**（QuickJS + `wasmi` WASM + Ed25519 验签 + 域名白名单）；**四语界面**（简体中文 / 繁體中文 / English / 日本語）；**10-Foot TV 大屏**与折叠屏双栏/悬停模式；100% 本地 SQLite + 系统钥匙串加密；零账号、零遥测、零广告 |
 
@@ -244,7 +244,7 @@ cd app && flutter build linux --release
 <details>
 <summary><strong>是否支持杜比视界（Dolby Vision）、HDR10 与蓝光 BDMV / DVD / ISO 导航菜单？</strong></summary>
 
-**全部支持。** 在 **Android / Android TV** 上，焰狮影院会自动探测屏幕 HDR、视频编解码器与 HDMI/eARC 音频直通能力，将 HDR10 / HLG / 杜比视界片源路由至原生 **Android Media3 SurfaceView 硬件解码**（不支持时自动通过 `libmpv` `gpu-next` + `libplacebo` 色调映射或杜比视界 Profile 5 重塑），并清晰展示 DV Profile（`P5`/`P7`/`P8.1`/`P8.4`/`P10`）与实际输出路径。在 **Windows / Linux / macOS** 上通过 `libmpv` 原生 10-bit `gpu-next` / Metal EDR 输出 HDR。光盘方面支持 Kodi 级 **HDMV 与 BD-J 蓝光 BDMV 交互菜单**、本地 **DVD / `.iso`** 导航（桌面端内置隔离精简 OpenJDK 21 LTS），以及远程 NAS **BDMV 目录**直接串流播放。
+**全部支持。** 在 **Android / Android TV** 上，焰狮影院会自动探测屏幕 HDR、视频编解码器与 HDMI/eARC 音频直通能力，将 HDR10 / HLG / 杜比视界片源路由至原生 **Android Media3 SurfaceView 硬件解码**（不支持时自动通过 `libmpv` `gpu-next` + `libplacebo` 色调映射或杜比视界 Profile 5 重塑），并清晰展示 DV Profile（`P5`/`P7`/`P8.1`/`P8.4`/`P10`）与实际输出路径。在 **Windows / Linux / macOS** 上通过 `libmpv` 原生 10-bit `gpu-next` / Metal EDR 输出 HDR。光盘方面支持 Kodi 级 **HDMV 与 BD-J 蓝光 BDMV 交互菜单**、本地 **DVD / `.iso`** 导航（桌面端内置隔离精简 OpenJDK 21 LTS），以及远程 NAS **BDMV 目录**与基于纯 Rust UDF/ISO-9660 `Vfs` 的**远程 `.iso` 蓝光/DVD 原盘**直接串流播放（无需下载完整镜像）。
 
 </details>
 
