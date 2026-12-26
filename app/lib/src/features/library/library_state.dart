@@ -438,6 +438,7 @@ void invalidateAllLibraryProviders(WidgetRef ref) {
   ref.invalidate(continueWatchingProvider);
   ref.invalidate(nextUpEpisodesProvider);
   ref.invalidate(libraryMediaProvider);
+  ref.invalidate(homeRecentMediaProvider);
   ref.invalidate(filteredLibraryMediaProvider);
   ref.invalidate(libraryGenresProvider);
   ref.invalidate(collectionsProvider);

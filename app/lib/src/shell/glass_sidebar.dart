@@ -129,7 +129,7 @@ class FiraGlassSidebar extends StatelessWidget {
           width: railWidth,
           child: FiraGlassSurface(
             tier: FiraGlassTier.panel,
-            enableDesktopBlur: true,
+            enableDesktopBlur: false,
             showShadow: true,
             borderRadius: BorderRadius.circular(outerRadius),
             child: LayoutBuilder(
@@ -428,7 +428,7 @@ class FiraMediumGlassRail extends StatelessWidget {
           width: FiraSizes.mediumRailWidth,
           child: FiraGlassSurface(
             tier: FiraGlassTier.bar,
-            enableDesktopBlur: true,
+            enableDesktopBlur: false,
             showShadow: true,
             borderRadius: BorderRadius.circular(outerRadius),
             padding: const EdgeInsets.symmetric(

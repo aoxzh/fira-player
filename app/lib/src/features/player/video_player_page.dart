@@ -31,6 +31,7 @@ import 'danmaku_engine.dart';
 import 'desktop_platform_bridge.dart';
 import 'disc_menu_interactive_layer.dart';
 import 'live_thumbnail_preview.dart';
+import 'media_kit_lazy_init.dart';
 import 'pc_native_hdr_surface.dart';
 import 'playback_backend_resolver.dart';
 import 'player_cellular_guard.dart';
@@ -277,6 +278,7 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage> {
       _discMenuPinned = hasBdj;
       _osdVisibleVN.value = false;
     }
+    ensureMediaKitInitialized();
     _player = Player(configuration: MpvEngineConfigurator.createPlayerConfiguration(engineSettings));
     _teardown = widget.teardownCoordinator ?? PlayerTeardownCoordinator(MediaKitPlayerControl(_player));
     _initControllerIfTextureKernel(engineSettings);

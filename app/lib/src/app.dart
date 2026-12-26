@@ -7,10 +7,12 @@ import 'package:material_ui/material_ui.dart';
 
 import 'bridge/fira_core_service.dart';
 import 'bridge/fira_official_plugins_provider.dart';
+import 'features/cast/connect_runtime.dart';
 import 'features/settings/auto_sync_controller.dart';
 import 'l10n/generated/app_localizations.dart';
 import 'layout/tv_focus.dart';
 import 'platform/fira_deep_link.dart';
+import 'platform/memory_budget.dart';
 import 'shell/app_shell.dart';
 import 'theme/theme.dart';
 import 'theme/theme_settings.dart';
@@ -82,11 +84,20 @@ class _FiraAppState extends ConsumerState<FiraApp> with WidgetsBindingObserver {
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
+      ref.read(appLifecycleBackgroundedProvider.notifier).setBackgrounded(false);
       ref.read(autoSyncControllerProvider.notifier).onAppResumed();
     } else if (state == AppLifecycleState.paused ||
         state == AppLifecycleState.hidden) {
+      ref.read(appLifecycleBackgroundedProvider.notifier).setBackgrounded(true);
       ref.read(nsfwVaultUnlockedProvider.notifier).lock();
+      FiraMemoryBudget.trimImageCacheOnBackground();
     }
+  }
+
+  @override
+  void didHaveMemoryPressure() {
+    super.didHaveMemoryPressure();
+    FiraMemoryBudget.handleMemoryPressure();
   }
 
   @override

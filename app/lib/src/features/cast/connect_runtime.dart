@@ -107,14 +107,75 @@ class ConnectRuntimeState {
 
 /// 全局 Connect 运行时控制器。
 class ConnectRuntimeNotifier extends Notifier<ConnectRuntimeState> {
+  static const Duration activePollInterval = Duration(milliseconds: 900);
+  static const List<Duration> idlePollSchedule = <Duration>[
+    Duration(milliseconds: 900),
+    Duration(seconds: 3),
+    Duration(seconds: 8),
+    Duration(seconds: 15),
+  ];
+
   Timer? _timer;
   bool _cycleStarted = false;
   bool _polling = false;
   bool _playerActive = false;
+  bool _appBackgrounded = false;
+  int _idleEmptyPolls = 0;
+  Duration _currentPollInterval = activePollInterval;
   int _uiActionSeq = 0;
+
+  @visibleForTesting
+  Duration get currentPollInterval => _currentPollInterval;
+
+  bool get _hasActiveRemoteSession =>
+      _playerActive ||
+      state.incomingPairing != null ||
+      state.controllers.isNotEmpty ||
+      state.remoteStates.isNotEmpty ||
+      state.devices.any((d) => d.paired || d.connected);
+
+  void _scheduleNextPoll({Duration? overrideDelay}) {
+    _timer?.cancel();
+    _timer = null;
+    if (!ref.mounted || !state.started || state.port <= 0 || _appBackgrounded) {
+      return;
+    }
+    final delay = overrideDelay ?? _computeNextPollInterval();
+    _currentPollInterval = delay;
+    _timer = Timer(delay, () => unawaited(_pollEvents()));
+  }
+
+  Duration _computeNextPollInterval() {
+    if (_hasActiveRemoteSession) {
+      _idleEmptyPolls = 0;
+      return activePollInterval;
+    }
+    final idx = _idleEmptyPolls.clamp(0, idlePollSchedule.length - 1);
+    return idlePollSchedule[idx];
+  }
 
   void setPlayerActive(bool active) {
     _playerActive = active;
+    if (active) {
+      _idleEmptyPolls = 0;
+      if (state.started && state.port > 0 && !_appBackgrounded) {
+        _scheduleNextPoll(overrideDelay: activePollInterval);
+      }
+    }
+  }
+
+  /// Pauses FFI event polling while the app is hidden/paused to eliminate
+  /// background wakeups, and resumes cleanly when foregrounded.
+  void setAppBackgrounded(bool backgrounded) {
+    if (_appBackgrounded == backgrounded) return;
+    _appBackgrounded = backgrounded;
+    if (backgrounded) {
+      _timer?.cancel();
+      _timer = null;
+    } else if (state.started && state.port > 0) {
+      _idleEmptyPolls = 0;
+      _scheduleNextPoll(overrideDelay: activePollInterval);
+    }
   }
 
   void clearIncomingPlay() {
@@ -132,6 +193,10 @@ class ConnectRuntimeNotifier extends Notifier<ConnectRuntimeState> {
   @override
   ConnectRuntimeState build() {
     ref.onDispose(() => _timer?.cancel());
+    _appBackgrounded = ref.read(appLifecycleBackgroundedProvider);
+    ref.listen<bool>(appLifecycleBackgroundedProvider, (_, bg) {
+      setAppBackgrounded(bg);
+    });
     Future<void>.microtask(_init);
     return const ConnectRuntimeState();
   }
@@ -151,10 +216,9 @@ class ConnectRuntimeNotifier extends Notifier<ConnectRuntimeState> {
       );
       if (port > 0) {
         await refresh();
-        _timer ??= Timer.periodic(
-          const Duration(milliseconds: 900),
-          (_) => unawaited(_pollEvents()),
-        );
+        if (!ref.mounted) return;
+        _idleEmptyPolls = 0;
+        _scheduleNextPoll(overrideDelay: activePollInterval);
       }
     } catch (e) {
       debugPrint('Connect startup skipped: $e');
@@ -162,17 +226,20 @@ class ConnectRuntimeNotifier extends Notifier<ConnectRuntimeState> {
   }
 
   Future<void> _pollEvents() async {
-    if (_polling || !ref.mounted) return;
+    if (_polling || !ref.mounted || _appBackgrounded) return;
     _polling = true;
+    var receivedActivity = false;
     try {
       final core = ref.read(firaCoreProvider);
       final events = await core.connectPollEvents();
+      if (events.isNotEmpty) receivedActivity = true;
       for (final event in events) {
         if (!ref.mounted) return;
         _applyEvent(event);
       }
       if (!_playerActive && ref.mounted) {
         final commands = await core.connectPollCommands();
+        if (commands.isNotEmpty) receivedActivity = true;
         for (final cmd in commands) {
           if (cmd.kind == 'play_queue' && cmd.targets.isNotEmpty) {
             final idx = (cmd.start ?? 0).clamp(0, cmd.targets.length - 1);
@@ -229,6 +296,14 @@ class ConnectRuntimeNotifier extends Notifier<ConnectRuntimeState> {
       // Ignore transient polling errors while the core restarts.
     } finally {
       _polling = false;
+      if (ref.mounted && state.started && state.port > 0 && !_appBackgrounded) {
+        if (receivedActivity || _hasActiveRemoteSession) {
+          _idleEmptyPolls = 0;
+        } else if (_idleEmptyPolls < idlePollSchedule.length - 1) {
+          _idleEmptyPolls += 1;
+        }
+        _scheduleNextPoll();
+      }
     }
   }
 
@@ -300,11 +375,10 @@ class ConnectRuntimeNotifier extends Notifier<ConnectRuntimeState> {
       settings: settings,
     );
     if (port > 0) {
-      _timer ??= Timer.periodic(
-        const Duration(milliseconds: 900),
-        (_) => unawaited(_pollEvents()),
-      );
       await refresh();
+      if (!ref.mounted) return;
+      _idleEmptyPolls = 0;
+      _scheduleNextPoll(overrideDelay: activePollInterval);
     }
   }
 
@@ -373,3 +447,19 @@ final connectRuntimeProvider =
     NotifierProvider<ConnectRuntimeNotifier, ConnectRuntimeState>(
       ConnectRuntimeNotifier.new,
     );
+
+/// Tracks whether the app is hidden/paused so backgrounded services can suspend
+/// polling without eagerly instantiating [connectRuntimeProvider].
+final appLifecycleBackgroundedProvider =
+    NotifierProvider<AppLifecycleBackgroundedNotifier, bool>(
+      AppLifecycleBackgroundedNotifier.new,
+    );
+
+class AppLifecycleBackgroundedNotifier extends Notifier<bool> {
+  @override
+  bool build() => false;
+
+  void setBackgrounded(bool value) {
+    if (state != value) state = value;
+  }
+}

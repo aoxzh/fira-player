@@ -3288,11 +3288,20 @@ final sourcesProvider = FutureProvider<List<FiraSource>>((ref) async {
   return ref.read(firaCoreProvider).listSources();
 });
 
-Future<FiraUserProfile?> _resolveRestrictedActiveProfile(
-  FiraCoreService core,
+/// Currently active family profile (defaults cleanly to `"owner"`).
+/// Shared across shell and library/home providers to avoid redundant FFI calls.
+final activeFamilyProfileProvider = FutureProvider<FiraUserProfile>((
+  ref,
 ) async {
+  ref.watch(libraryRefreshTickProvider);
+  return ref.read(firaCoreProvider).getActiveProfile();
+});
+
+/// Resolves the active profile via [activeFamilyProfileProvider] and returns it
+/// only when parental/profile scoping restrictions apply.
+Future<FiraUserProfile?> resolveRestrictedActiveProfile(Ref ref) async {
   try {
-    final active = await core.getActiveProfile();
+    final active = await ref.watch(activeFamilyProfileProvider.future);
     if (!active.isOwner || active.isKids || active.maxRating != null) {
       return active;
     }
@@ -3300,12 +3309,16 @@ Future<FiraUserProfile?> _resolveRestrictedActiveProfile(
   return null;
 }
 
+/// Capped initial fetch size for Home "Recently Added" so startup does not
+/// deserialize 100+ items before the user scrolls or visits Library.
+const int homeRecentMediaLimit = 36;
+
 final continueWatchingProvider = FutureProvider<List<FiraMediaItem>>((
   ref,
 ) async {
   ref.watch(libraryRefreshTickProvider);
   final core = ref.read(firaCoreProvider);
-  final restricted = await _resolveRestrictedActiveProfile(core);
+  final restricted = await resolveRestrictedActiveProfile(ref);
   if (restricted != null) {
     return core.listContinueWatchingForProfile(profileId: restricted.id);
   }
@@ -3344,13 +3357,30 @@ final libraryMediaProvider = FutureProvider.family<List<FiraMediaItem>, String?>
   (ref, kind) async {
     ref.watch(libraryRefreshTickProvider);
     final core = ref.read(firaCoreProvider);
-    final restricted = await _resolveRestrictedActiveProfile(core);
+    final restricted = await resolveRestrictedActiveProfile(ref);
     if (restricted != null) {
       return core.listMediaForProfile(profileId: restricted.id, kind: kind);
     }
     return core.listMedia(kind: kind);
   },
 );
+
+/// Capped Home "Recently Added" feed (`limit: homeRecentMediaLimit`) that
+/// reuses [activeFamilyProfileProvider] instead of redundant profile FFI calls.
+final homeRecentMediaProvider = FutureProvider<List<FiraMediaItem>>((
+  ref,
+) async {
+  ref.watch(libraryRefreshTickProvider);
+  final core = ref.read(firaCoreProvider);
+  final restricted = await resolveRestrictedActiveProfile(ref);
+  if (restricted != null) {
+    return core.listMediaForProfile(
+      profileId: restricted.id,
+      limit: homeRecentMediaLimit,
+    );
+  }
+  return core.listMedia(limit: homeRecentMediaLimit);
+});
 
 final mediaDetailProvider = FutureProvider.family<FiraMediaDetail?, int>((
   ref,

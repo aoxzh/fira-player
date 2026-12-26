@@ -198,6 +198,7 @@ extension _VideoPlayerNativeBackend on _VideoPlayerPageState {
 
   /// Ensures `media_kit`'s `VideoController` exists for texture rendering.
   VideoController _ensureTextureVideoController(PlayerEngineSettings settings) {
+    ensureMediaKitInitialized();
     return _controller ??= VideoController(
       _player,
       configuration: MpvEngineConfigurator.createVideoControllerConfiguration(
