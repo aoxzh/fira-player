@@ -2,6 +2,26 @@
 
 All notable changes to **Fira Player (焰狮影院)** are documented in this file.
 
+## [0.3.9] - 2026-12-27
+
+### Added & Improved
+- **Android Native & Media3 System Polish**:
+  - Upgraded background media playback to **AndroidX Media3 `MediaSessionService`** + `SimpleBasePlayer` + `DefaultMediaNotificationProvider` with a pure monochrome notification icon (`ic_stat_fira_player`), async SSRF/size-guarded artwork loading, `AudioFocusRequest`, and `ACTION_AUDIO_BECOMING_NOISY` auto-pause.
+  - Enabled modern **edge-to-edge**, **display cutout** (`LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS` / `SHORT_EDGES`), and immersive fullscreen sticky behavior with clean orientation lock.
+  - Added **RAM-aware Media3 `DefaultLoadControl`** tiers for low-RAM TV boxes vs phones/tablets, `SurfaceHolder.Callback` resume recovery, video-surface-only AFR targeting (`FiraFrameRateController`), **Android TV Leanback launcher + automatic `UiProfile.tv` detection**, and D-Pad seekbar scrubbing.
+  - Upgraded **Android Picture-in-Picture** with `setSourceRectHint`, API 31+ `setAutoEnterEnabled` / `setSeamlessResizeEnabled`, Media3 play/pause synchronization, and reliable pause on PiP dismiss.
+- **Mobile Player Touch & HUD UX**:
+  - Split right-edge vertical volume gestures into real **system `AudioManager` volume** (`0–100%`) plus software boost (`>100%`), paired with system brightness gestures.
+  - Added **cumulative double-tap `±10s` seeking with haptic feedback**, **`PopScope` screen-lock back guard**, live **clock & battery status** in fullscreen top bar, and `≥48dp` mobile touch targets.
+- **Android NSFW SurfSave Parity**:
+  - Added interactive mobile embedded WebView via `webview_flutter` sharing current-page-only scoping, size-descending sorting, origin-scoped cookies, JS sniffer injection, and tab-hide teardown.
+  - Upgraded native `WebViewSniffer` with multi-candidate `sniffCandidates` (settle window + `<video>` duration + origin-safe cookies) and automatic native fallback when HTTP HTML yields only `< 10s` ad clips.
+- **macOS & Linux Client Polish**:
+  - **macOS**: Transparent full-size titlebar with traffic-light sidebar clearance, async SSRF-guarded `MPNowPlayingInfoCenter` artwork, and `Info.plist` media file / `fira://` URL associations (`application(_:open:)`).
+  - **Linux**: Proper `"Fira Player"` window title, MPRIS2 `mpris:artUrl` cover art, and runtime Wayland-safe PiP drag/positioning guards.
+- **GitHub Release Pipeline Hardening**:
+  - Switched default macOS runner to `macos-14` (single unified runner for app + `fira-node`), decoupled `publish-release` from macOS queue waits, and added an idempotent `attach-macos-release` job with `macos_only` 1-click backfill dispatch.
+
 ## [0.3.8] - 2026-12-27
 
 ### Added
