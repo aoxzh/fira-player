@@ -64,6 +64,8 @@ class MainActivity : FlutterActivity() {
     private var media3MethodChannel: MethodChannel? = null
     private var media3EventChannel: EventChannel? = null
     private var media3Controller: FiraMedia3Controller? = null
+    private var displayCapabilitiesChannel: MethodChannel? = null
+    private var displayCapabilityProbe: FiraDisplayCapabilityProbe? = null
     private var frameRateController: FiraFrameRateController? = null
     private var autoPipEnabled: Boolean = false
     private var pipIsPlaying: Boolean = true
@@ -103,6 +105,11 @@ class MainActivity : FlutterActivity() {
             flutterEngine.dartExecutor.binaryMessenger,
             FiraMedia3Controller.EVENT_CHANNEL,
         ).also { it.setStreamHandler(media3) }
+        val capProbe = FiraDisplayCapabilityProbe(this).also { displayCapabilityProbe = it }
+        displayCapabilitiesChannel = MethodChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
+            FiraDisplayCapabilityProbe.METHOD_CHANNEL,
+        ).also { it.setMethodCallHandler(capProbe) }
         MethodChannel(
             flutterEngine.dartExecutor.binaryMessenger,
             UPDATER_CHANNEL,
@@ -494,6 +501,9 @@ class MainActivity : FlutterActivity() {
         media3EventChannel = null
         media3Controller?.dispose()
         media3Controller = null
+        displayCapabilitiesChannel?.setMethodCallHandler(null)
+        displayCapabilitiesChannel = null
+        displayCapabilityProbe = null
         platformChannel?.setMethodCallHandler(null)
         platformChannel = null
         super.cleanUpFlutterEngine(flutterEngine)
@@ -828,6 +838,9 @@ class MainActivity : FlutterActivity() {
         media3EventChannel = null
         media3Controller?.dispose()
         media3Controller = null
+        displayCapabilitiesChannel?.setMethodCallHandler(null)
+        displayCapabilitiesChannel = null
+        displayCapabilityProbe = null
         platformChannel?.setMethodCallHandler(null)
         platformChannel = null
         webViewSniffer?.cancel()
