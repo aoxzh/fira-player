@@ -25,10 +25,63 @@ extension _VideoPlayerPlatformWiring on _VideoPlayerPageState {
   void _handlePlaybackCompleted() {
     final queue = _queue;
     if (queue != null && queue.loopMode == FiraQueueLoopMode.one) {
-      unawaited(_player.seek(Duration.zero).then((_) => _player.play()));
+      _playbackEndedVN.value = false;
+      unawaited(_backendSeek(Duration.zero).then((_) => _backendPlay()));
       return;
     }
-    _triggerAutoNextCountdown();
+    final canAutoNext =
+        _seriesSkipPref.autoNext &&
+        queue != null &&
+        queue.nextIndex != null &&
+        !_autoNextDismissed &&
+        _autoNextTimer == null &&
+        !_discMenuInteractive &&
+        !_androidPip.isInPipMode.value;
+    if (canAutoNext) {
+      _triggerAutoNextCountdown();
+      return;
+    }
+    if (!_discMenuInteractive && !_androidPip.isInPipMode.value) {
+      _osdVisibleVN.value = false;
+      _playbackEndedVN.value = true;
+    }
+  }
+
+  Future<void> _replayFromEndScreen() async {
+    if (_teardown.isDisposed) return;
+    _playbackEndedVN.value = false;
+    await _backendSeek(Duration.zero);
+    await _backendPlay();
+  }
+
+  bool _shouldAllowImmediateTvExit() {
+    if (!mounted) return true;
+    if (!context.uiProfile.isTv) return true;
+    if (_playbackEndedVN.value || _playbackErrorVN.value != null) {
+      return true;
+    }
+    if (_tvBackGuard.handleBackPress(DateTime.now())) {
+      return true;
+    }
+    final locale = Localizations.localeOf(context);
+    final isHant =
+        locale.scriptCode == 'Hant' ||
+        locale.countryCode == 'TW' ||
+        locale.countryCode == 'HK';
+    final msg = switch (locale.languageCode) {
+      'zh' when isHant => '再按一次返回鍵退出播放',
+      'zh' => '再按一次返回键退出播放',
+      'ja' => 'もう一度戻るボタンを押すと終了します',
+      _ => 'Press Back again to exit',
+    };
+    _showTransient(
+      FiraTransientFeedback(
+        icon: Icons.exit_to_app_rounded,
+        label: msg,
+        accentColor: FiraPalette.darkFlameGold,
+      ),
+    );
+    return false;
   }
 
   void _triggerAutoNextCountdown() {
@@ -129,6 +182,7 @@ extension _VideoPlayerPlatformWiring on _VideoPlayerPageState {
   }
 
   Future<void> _persistProgress({bool fromDispose = false}) async {
+    if (isIsolatedNsfwItemUid(widget.target.itemUid)) return;
     final posMs = _positionVN.value.inMilliseconds;
     final durMs = _durationVN.value.inMilliseconds > 0
         ? _durationVN.value.inMilliseconds
@@ -170,12 +224,12 @@ extension _VideoPlayerPlatformWiring on _VideoPlayerPageState {
         canSkipPrev: _hasSkipPrev,
         onPlay: () {
           if (_teardown.isDisposed) return;
-          unawaited(_player.play());
+          unawaited(_backendPlay());
           _syncPlay.sendPlay(_positionVN.value);
         },
         onPause: () {
           if (_teardown.isDisposed) return;
-          unawaited(_player.pause());
+          unawaited(_backendPause());
           _syncPlay.sendPause(_positionVN.value);
         },
         onTogglePlayPause: () {
@@ -186,7 +240,7 @@ extension _VideoPlayerPlatformWiring on _VideoPlayerPageState {
           if (_teardown.isDisposed) return;
           final maxDur = _durationVN.value;
           final clamped = maxDur > Duration.zero && pos > maxDur ? maxDur : pos;
-          unawaited(_player.seek(clamped));
+          unawaited(_backendSeek(clamped));
           _syncPlay.sendSeek(clamped, playing: _playing);
           _syncPlatformMediaSession(force: true, overridePosition: clamped);
         },
@@ -209,7 +263,7 @@ extension _VideoPlayerPlatformWiring on _VideoPlayerPageState {
           final clamped = next.clamp(0.0, 200.0);
           _volume = clamped;
           _volumeVN.value = clamped;
-          unawaited(_player.setVolume(clamped));
+          unawaited(_backendSetVolume(clamped));
         },
       ),
     );
@@ -245,10 +299,11 @@ extension _VideoPlayerPlatformWiring on _VideoPlayerPageState {
       }
       return;
     }
-    final fps =
-        await queryPlayerVideoFps(_player) ??
-        _telemetryVN.value.actualFps ??
-        _activeTrack.video.fps;
+    final fps = _isMedia3Active
+        ? (_telemetryVN.value.actualFps ?? _activeTrack.video.fps)
+        : (await queryPlayerVideoFps(_player) ??
+              _telemetryVN.value.actualFps ??
+              _activeTrack.video.fps);
     if (_teardown.isDisposed || !mounted || fps == null) return;
     await _platformSession.maybeApplyAfr(
       videoFps: fps,
@@ -297,78 +352,87 @@ extension _VideoPlayerPlatformWiring on _VideoPlayerPageState {
   Future<void> _maybeApplyAndroidDolbyVisionProfile5Fix({
     bool forceRecheck = false,
   }) async {
-    if (_teardown.isDisposed || !mounted || _isMedia3Active) {
+    if (_teardown.isDisposed ||
+        !mounted ||
+        _isMedia3Active ||
+        _switchingKernel ||
+        _checkingDv5Fix) {
       return;
     }
-    final settings = ref.read(playerEngineSettingsProvider);
-    // On Android in Auto mode, if libmpv probes Dolby Vision or HDR10/HLG metadata
-    // from a file whose filename had no DV/HDR tags (e.g. Pachinko - S02E07.mp4),
-    // automatically escalate to native Media3 SurfaceView hardware DV / 10-bit HDR!
-    if (!kIsWeb &&
-        Platform.isAndroid &&
-        !_androidKernelHandedOff &&
-        settings.playbackBackendMode == FiraPlaybackBackendMode.auto) {
-      final snap = await MpvEngineConfigurator.queryTelemetry(_player);
-      if (_teardown.isDisposed || !mounted || _isMedia3Active) return;
-      final activeSub = _activeTrack.subtitle;
-      final activeSubStr =
-          '${activeSub.codec ?? ''} ${activeSub.title ?? ''}'.toLowerCase();
-      final activeSubIsAss =
-          activeSub.id != 'no' &&
-          (activeSubStr.contains('ass') || activeSubStr.contains('ssa'));
-      if (FiraPlaybackBackendResolver.shouldAutoEscalateAndroidToMedia3(
-        mode: settings.playbackBackendMode,
-        isAndroid: true,
-        isOpticalDisc: FiraPlaybackBackendResolver.isOpticalDiscTarget(
-          uri: widget.target.uri,
-          opticalDisc: widget.opticalDisc,
-        ),
-        alreadyHandedOff: _androidKernelHandedOff,
-        dolbyVisionProfile: snap.dolbyVisionProfile,
-        videoGamma: snap.videoGamma,
-        colorMatrix: snap.colorMatrix,
-        activeSubtitleIsAss: activeSubIsAss,
-      )) {
-        await _switchPlaybackKernelLive(
-          FiraActivePlaybackKernel.androidMedia3,
-          reason: snap.dolbyVisionProfile != null
-              ? 'Media3 · Hardware Dolby Vision'
-              : 'Media3 · True 10-bit HDR',
-        );
-        return;
+    _checkingDv5Fix = true;
+    try {
+      final settings = ref.read(playerEngineSettingsProvider);
+      // On Android in Auto mode, if libmpv probes Dolby Vision or HDR10/HLG metadata
+      // from a file whose filename had no DV/HDR tags (e.g. Pachinko - S02E07.mp4),
+      // automatically escalate to native Media3 SurfaceView hardware DV / 10-bit HDR!
+      if (!kIsWeb &&
+          Platform.isAndroid &&
+          !_androidKernelHandedOff &&
+          settings.playbackBackendMode == FiraPlaybackBackendMode.auto) {
+        final snap = await MpvEngineConfigurator.queryTelemetry(_player);
+        if (_teardown.isDisposed || !mounted || _isMedia3Active || _switchingKernel) return;
+        final activeSub = _activeTrack.subtitle;
+        final activeSubStr =
+            '${activeSub.codec ?? ''} ${activeSub.title ?? ''}'.toLowerCase();
+        final activeSubIsAss =
+            activeSub.id != 'no' &&
+            (activeSubStr.contains('ass') || activeSubStr.contains('ssa'));
+        if (FiraPlaybackBackendResolver.shouldAutoEscalateAndroidToMedia3(
+          mode: settings.playbackBackendMode,
+          isAndroid: true,
+          isOpticalDisc: FiraPlaybackBackendResolver.isOpticalDiscTarget(
+            uri: widget.target.uri,
+            opticalDisc: widget.opticalDisc,
+          ),
+          alreadyHandedOff: _androidKernelHandedOff,
+          dolbyVisionProfile: snap.dolbyVisionProfile,
+          videoGamma: snap.videoGamma,
+          colorMatrix: snap.colorMatrix,
+          activeSubtitleIsAss: activeSubIsAss,
+        )) {
+          await _switchPlaybackKernelLive(
+            FiraActivePlaybackKernel.androidMedia3,
+            reason: snap.dolbyVisionProfile != null
+                ? 'Media3 · Hardware Dolby Vision'
+                : 'Media3 · True 10-bit HDR',
+          );
+          return;
+        }
       }
-    }
 
-    if (!forceRecheck && _androidDv5FixApplied) return;
-    final applied =
-        await MpvEngineConfigurator.applyAndroidDolbyVisionProfile5Fix(
-          _player,
-          settings: settings,
-        );
-    if (!applied || _teardown.isDisposed || !mounted) return;
-    final firstTime = !_androidDv5FixApplied;
-    _androidDv5FixApplied = true;
-    unawaited(
-      AppDiagnosticLog.instance.info(
-        'Player',
-        'Android Dolby Vision Profile 5 (IPTPQc2) detected: switched to vo=gpu-next + multi-threaded SW HEVC decode for libplacebo RPU color reshaping',
-      ),
-    );
-    if (firstTime) {
-      _showTransient(
-        const FiraTransientFeedback(
-          icon: Icons.hd_rounded,
-          label: 'Dolby Vision P5 · libplacebo',
-          accentColor: FiraPalette.darkFlameGold,
+      if (!forceRecheck && _androidDv5FixApplied) return;
+      final applied =
+          await MpvEngineConfigurator.applyAndroidDolbyVisionProfile5Fix(
+            _player,
+            settings: settings,
+          );
+      if (!applied || _teardown.isDisposed || !mounted) return;
+      final firstTime = !_androidDv5FixApplied;
+      _androidDv5FixApplied = true;
+      unawaited(
+        AppDiagnosticLog.instance.info(
+          'Player',
+          'Android Dolby Vision Profile 5 (IPTPQc2) detected: switched to vo=gpu-next + multi-threaded SW HEVC decode for libplacebo RPU color reshaping',
         ),
       );
+      if (firstTime) {
+        _showTransient(
+          const FiraTransientFeedback(
+            icon: Icons.hd_rounded,
+            label: 'Dolby Vision P5 · libplacebo',
+            accentColor: FiraPalette.darkFlameGold,
+          ),
+        );
+      }
+      unawaited(
+        Future<void>.delayed(
+          const Duration(milliseconds: 450),
+          _refreshStartupFormatBadges,
+        ),
+      );
+    } finally {
+      _checkingDv5Fix = false;
     }
-    unawaited(
-      Future<void>.delayed(
-        const Duration(milliseconds: 450),
-        _refreshStartupFormatBadges,
-      ),
-    );
   }
 
   void _maybeReportDirectLiveProgress({bool force = false}) {
@@ -541,7 +605,7 @@ extension _VideoPlayerPlatformWiring on _VideoPlayerPageState {
         onExitTabletopMode: _toggleTabletopMode,
         onPlayOrPause: () {
           final willPlay = !_playing;
-          unawaited(_player.playOrPause());
+          unawaited(_backendPlayOrPause());
           if (willPlay) {
             _syncPlay.sendPlay(_positionVN.value);
           } else {
@@ -554,7 +618,7 @@ extension _VideoPlayerPlatformWiring on _VideoPlayerPageState {
         onSliderEnd: (v) {
           _sliderDragMsVN.value = null;
           final targetPos = Duration(milliseconds: v.round());
-          unawaited(_player.seek(targetPos));
+          unawaited(_backendSeek(targetPos));
           _syncPlay.sendSeek(targetPos, playing: _playing);
           _syncPlatformMediaSession(force: true, overridePosition: targetPos);
           _scheduleHideOsd();
@@ -567,13 +631,13 @@ extension _VideoPlayerPlatformWiring on _VideoPlayerPageState {
         onSelectAudioTrack: (t) {
           _update(() => _activeTrack = _activeTrack.copyWith(audio: t));
           _saveTrackPreferences();
-          unawaited(_player.setAudioTrack(t));
+          unawaited(_backendSelectAudioTrack(t));
         },
         onSelectSubtitleTrack: (t) {
           unawaited(_selectSubtitleTrack(t));
         },
         onSeekChapter: (pos) {
-          unawaited(_player.seek(pos));
+          unawaited(_backendSeek(pos));
           _syncPlay.sendSeek(pos, playing: _playing);
           _syncPlatformMediaSession(force: true, overridePosition: pos);
         },
@@ -592,16 +656,16 @@ extension _VideoPlayerPlatformWiring on _VideoPlayerPageState {
   }
 
   Future<void> _refreshLiveTelemetryOnce() async {
-    if (_teardown.isDisposed || !mounted) return;
+    if (_teardown.isDisposed || !mounted || _isMedia3Active) return;
     final snapshot = await MpvEngineConfigurator.queryTelemetry(_player);
-    if (_teardown.isDisposed || !mounted) return;
+    if (_teardown.isDisposed || !mounted || _isMedia3Active) return;
     _telemetryVN.value = snapshot;
   }
 
   Future<void> _refreshStartupFormatBadges() async {
-    if (_teardown.isDisposed || !mounted) return;
+    if (_teardown.isDisposed || !mounted || _isMedia3Active) return;
     final snapshot = await MpvEngineConfigurator.queryTelemetry(_player);
-    if (_teardown.isDisposed || !mounted) return;
+    if (_teardown.isDisposed || !mounted || _isMedia3Active) return;
     _telemetryVN.value = snapshot;
     final badges = detectPlayerMediaFormatBadges(
       telemetry: snapshot,
@@ -644,7 +708,7 @@ extension _VideoPlayerPlatformWiring on _VideoPlayerPageState {
     _activeTrack = _activeTrack.copyWith(audio: next);
     _saveTrackPreferences();
     unawaited(
-      _player.setAudioTrack(next).then(
+      _backendSelectAudioTrack(next).then(
         (_) => Future<void>.delayed(
           const Duration(milliseconds: 250),
           _refreshStartupFormatBadges,
@@ -719,7 +783,9 @@ extension _VideoPlayerPlatformWiring on _VideoPlayerPageState {
   }
 
   void _saveTrackPreferences() {
-    if (_teardown.isDisposed) return;
+    if (_teardown.isDisposed || isIsolatedNsfwItemUid(widget.target.itemUid)) {
+      return;
+    }
     persistPlayerTrackPref(
       core: _core,
       itemUid: widget.target.itemUid,
@@ -739,7 +805,8 @@ extension _VideoPlayerPlatformWiring on _VideoPlayerPageState {
   }) async {
     if (_teardown.isDisposed) return;
     if (_isMedia3Active) {
-      await _backendSelectSubtitleTrack(track);
+      final switchedToLibmpv = await _backendSelectSubtitleTrack(track);
+      if (switchedToLibmpv || !mounted || _teardown.isDisposed) return;
       _update(() => _activeTrack = _activeTrack.copyWith(subtitle: track));
       if (persistPref) _saveTrackPreferences();
       return;
@@ -770,27 +837,24 @@ extension _VideoPlayerPlatformWiring on _VideoPlayerPageState {
     FiraOnlineSubtitleDownload download,
   ) async {
     final style = ref.read(subtitleStyleConfigProvider);
-    final mountedTrack = await mountSubtitleTrackOnPlayer(
-      player: _player,
-      track: track,
-      subtitleStyle: style,
-    );
-    final resolvedPath = mountedTrack.uri ? mountedTrack.id : (savedPath ?? '');
+    final resolvedPath = track.uri ? track.id : (savedPath ?? '');
     if (resolvedPath.isNotEmpty) {
       final rec = FiraDownloadedSubtitleRecord(
         path: resolvedPath,
-        title: mountedTrack.title ?? download.fileName,
-        language: mountedTrack.language ?? source.language,
+        title: track.title ?? download.fileName,
+        language: track.language ?? source.language,
         format: download.format,
         provider: download.provider,
         downloadedAtMs: DateTime.now().millisecondsSinceEpoch,
       );
-      await DownloadedSubtitleStore.recordDownloaded(
-        _core,
-        itemId: widget.target.itemId,
-        itemUid: widget.target.itemUid,
-        record: rec,
-      );
+      if (!isIsolatedNsfwItemUid(widget.target.itemUid)) {
+        await DownloadedSubtitleStore.recordDownloaded(
+          _core,
+          itemId: widget.target.itemId,
+          itemUid: widget.target.itemUid,
+          record: rec,
+        );
+      }
       final extSub = rec.toExternalSubtitle();
       _downloadedSubs = [
         extSub,
@@ -798,9 +862,26 @@ extension _VideoPlayerPlatformWiring on _VideoPlayerPageState {
           if (existing.uri.toLowerCase() != extSub.uri.toLowerCase()) existing,
       ];
     }
-    if (!mounted || _teardown.isDisposed) return;
-    _update(() => _activeTrack = _activeTrack.copyWith(subtitle: mountedTrack));
-    _saveTrackPreferences();
+
+    SubtitleTrack mountedTrack;
+    if (_isMedia3Active) {
+      final switchedToLibmpv = await _backendSelectSubtitleTrack(track);
+      mountedTrack = track;
+      if (!mounted || _teardown.isDisposed) return;
+      if (!switchedToLibmpv) {
+        _update(() => _activeTrack = _activeTrack.copyWith(subtitle: mountedTrack));
+        _saveTrackPreferences();
+      }
+    } else {
+      mountedTrack = await mountSubtitleTrackOnPlayer(
+        player: _player,
+        track: track,
+        subtitleStyle: style,
+      );
+      if (!mounted || _teardown.isDisposed) return;
+      _update(() => _activeTrack = _activeTrack.copyWith(subtitle: mountedTrack));
+      _saveTrackPreferences();
+    }
     final l10n = AppLocalizations.of(context);
     _showTransient(FiraTransientFeedback(
       icon: Icons.subtitles_rounded,
@@ -855,81 +936,5 @@ extension _VideoPlayerPlatformWiring on _VideoPlayerPageState {
       label: shaderPresetLabel(next, isZhLocale),
       accentColor: FiraPalette.darkFlameGold,
     ));
-  }
-}
-
-/// 播放失败浮层：libmpv / media_kit 错误事件不再静默黑屏，而是清晰提示原因并提供关闭/退出操作。
-class _PlaybackErrorBanner extends StatelessWidget {
-  const _PlaybackErrorBanner({
-    required this.errorListenable,
-    required this.topPad,
-    required this.onDismiss,
-    required this.onExit,
-  });
-
-  final ValueListenable<String?> errorListenable;
-  final double topPad;
-  final VoidCallback onDismiss;
-  final VoidCallback onExit;
-
-  @override
-  Widget build(BuildContext context) {
-    final l10n = AppLocalizations.of(context);
-    return ValueListenableBuilder<String?>(
-      valueListenable: errorListenable,
-      builder: (_, error, _) {
-        if (error == null) return const SizedBox.shrink();
-        return Positioned(
-          left: FiraSpacing.lg,
-          right: FiraSpacing.lg,
-          top: topPad + 72,
-          child: Center(
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 560),
-              child: Material(
-                key: const Key('player_error_banner'),
-                color: FiraPalette.darkSurfaceElevated.withValues(alpha: 0.95),
-                borderRadius: BorderRadius.circular(FiraRadius.md),
-                child: Padding(
-                  padding: const EdgeInsets.all(FiraSpacing.md),
-                  child: Row(
-                    children: [
-                      const Icon(
-                        Icons.error_outline_rounded,
-                        color: FiraPalette.darkAccent,
-                      ),
-                      const SizedBox(width: FiraSpacing.sm),
-                      Expanded(
-                        child: Text(
-                          l10n.playerPlaybackError(error),
-                          maxLines: 3,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
-                            color: Colors.white,
-                            fontSize: 13,
-                          ),
-                        ),
-                      ),
-                      TextButton(
-                        onPressed: onExit,
-                        child: Text(l10n.playerErrorExit),
-                      ),
-                      IconButton(
-                        onPressed: onDismiss,
-                        icon: const Icon(
-                          Icons.close_rounded,
-                          color: Colors.white70,
-                          size: 18,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ),
-          ),
-        );
-      },
-    );
   }
 }

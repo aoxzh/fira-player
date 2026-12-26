@@ -17,6 +17,21 @@ import 'series_skip_preferences.dart';
 export 'player_unified_drawer_audio_sub.dart';
 export 'player_unified_drawer_copy.dart';
 
+/// Active-session skip-marker callbacks bound by `VideoPlayerPage` while the
+/// unified cinema drawer is open, enabling "Mark Current Time as Intro" and
+/// "Mark Remaining Time as Outro" buttons without modifying `player_unified_drawer.dart`.
+class PlayerDrawerSkipMarkBinding {
+  const PlayerDrawerSkipMarkBinding({
+    this.onMarkIntroHere,
+    this.onMarkOutroHere,
+  });
+
+  final VoidCallback? onMarkIntroHere;
+  final VoidCallback? onMarkOutroHere;
+
+  static PlayerDrawerSkipMarkBinding? active;
+}
+
 /// Tab 1: Playback (Speed, A-B loop, Sleep timer, Per-series Intro/Outro skip, Engine Status Strip).
 class PlaybackDrawerTab extends StatelessWidget {
   const PlaybackDrawerTab({
@@ -34,6 +49,8 @@ class PlaybackDrawerTab extends StatelessWidget {
     required this.onSetPointB,
     required this.onClearAb,
     required this.onSeriesSkipChanged,
+    this.onMarkIntroHere,
+    this.onMarkOutroHere,
     this.qualityLabel,
     this.onOpenQuality,
     this.hasRouteSwitcher = false,
@@ -59,6 +76,8 @@ class PlaybackDrawerTab extends StatelessWidget {
   final VoidCallback onSetPointB;
   final VoidCallback onClearAb;
   final ValueChanged<SeriesSkipPreference> onSeriesSkipChanged;
+  final VoidCallback? onMarkIntroHere;
+  final VoidCallback? onMarkOutroHere;
   final String? qualityLabel;
   final VoidCallback? onOpenQuality;
   final bool hasRouteSwitcher;
@@ -191,7 +210,7 @@ class PlaybackDrawerTab extends StatelessWidget {
         DrawerSectionTitle(
           copy.speedSection,
           trailing: PlayerTrackBadgePill(
-            label: '${speed}x',
+            label: _formatFineSpeedLabel(speed),
             tone: (speed - 1.0).abs() > 0.01
                 ? PlayerTrackBadgeTone.accent
                 : PlayerTrackBadgeTone.neutral,
@@ -210,6 +229,67 @@ class PlaybackDrawerTab extends StatelessWidget {
               ),
           ],
         ),
+        const SizedBox(height: FiraSpacing.xs),
+        Row(
+          children: [
+            IconButton(
+              key: const Key('drawer_speed_minus_btn'),
+              tooltip: '-0.1×',
+              visualDensity: VisualDensity.compact,
+              onPressed: () => onSelectSpeed(
+                (((speed - 0.1) * 10).round() / 10.0).clamp(0.2, 4.0),
+              ),
+              icon: const Icon(Icons.remove_circle_outline_rounded, size: 20),
+            ),
+            Expanded(
+              child: Slider(
+                key: const Key('drawer_speed_fine_slider'),
+                value: speed.clamp(0.2, 4.0),
+                min: 0.2,
+                max: 4.0,
+                divisions: 38,
+                label: _formatFineSpeedLabel(speed),
+                onChanged: (v) => onSelectSpeed(
+                  ((v * 10).round() / 10.0).clamp(0.2, 4.0),
+                ),
+              ),
+            ),
+            IconButton(
+              key: const Key('drawer_speed_plus_btn'),
+              tooltip: '+0.1×',
+              visualDensity: VisualDensity.compact,
+              onPressed: () => onSelectSpeed(
+                (((speed + 0.1) * 10).round() / 10.0).clamp(0.2, 4.0),
+              ),
+              icon: const Icon(Icons.add_circle_outline_rounded, size: 20),
+            ),
+          ],
+        ),
+        if (speed > 2.01)
+          Padding(
+            padding: const EdgeInsets.only(bottom: FiraSpacing.xs),
+            child: Row(
+              key: const Key('drawer_speed_high_warning'),
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Icon(
+                  Icons.info_outline_rounded,
+                  size: 14,
+                  color: colors.flameGold,
+                ),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Text(
+                    _highSpeedWarningText(Localizations.localeOf(context)),
+                    style: TextStyle(
+                      color: colors.flameGold,
+                      fontSize: 11.5,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
         SwitchListTile(
           dense: true,
           contentPadding: EdgeInsets.zero,
@@ -318,6 +398,41 @@ class PlaybackDrawerTab extends StatelessWidget {
           onChanged: (sec) =>
               onSeriesSkipChanged(seriesSkip.copyWith(outroSec: sec)),
         ),
+        if ((onMarkIntroHere ?? PlayerDrawerSkipMarkBinding.active?.onMarkIntroHere) !=
+                null ||
+            (onMarkOutroHere ?? PlayerDrawerSkipMarkBinding.active?.onMarkOutroHere) !=
+                null) ...[
+          const SizedBox(height: FiraSpacing.xs),
+          Wrap(
+            spacing: FiraSpacing.xs,
+            runSpacing: FiraSpacing.xs,
+            children: [
+              if ((onMarkIntroHere ??
+                      PlayerDrawerSkipMarkBinding.active?.onMarkIntroHere)
+                  case final markIntro?)
+                OutlinedButton.icon(
+                  key: const Key('drawer_mark_intro_here_btn'),
+                  onPressed: markIntro,
+                  icon: const Icon(Icons.flag_rounded, size: 16),
+                  label: Text(
+                    _markIntroHereLabel(Localizations.localeOf(context)),
+                  ),
+                ),
+              if ((onMarkOutroHere ??
+                      PlayerDrawerSkipMarkBinding.active?.onMarkOutroHere)
+                  case final markOutro?)
+                OutlinedButton.icon(
+                  key: const Key('drawer_mark_outro_here_btn'),
+                  onPressed: markOutro,
+                  icon: const Icon(Icons.outlined_flag_rounded, size: 16),
+                  label: Text(
+                    _markOutroHereLabel(Localizations.localeOf(context)),
+                  ),
+                ),
+            ],
+          ),
+          const SizedBox(height: FiraSpacing.xs),
+        ],
         SwitchListTile(
           key: const Key('drawer_series_auto_skip_switch'),
           dense: true,
@@ -650,6 +765,53 @@ class VideoDrawerTab extends StatelessWidget {
       ],
     );
   }
+}
+
+String _formatFineSpeedLabel(double speed) {
+  final rounded1 = (speed * 10).round() / 10.0;
+  if ((speed - rounded1).abs() < 0.005) {
+    return '${rounded1.toStringAsFixed(1)}×';
+  }
+  return '${speed.toStringAsFixed(2)}×';
+}
+
+String _highSpeedWarningText(Locale locale) {
+  final isHant =
+      locale.scriptCode == 'Hant' ||
+      locale.countryCode == 'TW' ||
+      locale.countryCode == 'HK';
+  return switch (locale.languageCode) {
+    'zh' when isHant => '高於 2.0× 倍速可能影響音畫同步或觸發雲端串流限速。',
+    'zh' => '高于 2.0× 倍速可能影响音画同步或触发云端串流限速。',
+    'ja' => '2.0× 超の再生は音声同期やクラウド配信の安定性に影響する場合があります。',
+    _ => 'Speeds above 2.0× may affect A/V sync or trigger cloud stream rate limits.',
+  };
+}
+
+String _markIntroHereLabel(Locale locale) {
+  final isHant =
+      locale.scriptCode == 'Hant' ||
+      locale.countryCode == 'TW' ||
+      locale.countryCode == 'HK';
+  return switch (locale.languageCode) {
+    'zh' when isHant => '設目前時間為片頭',
+    'zh' => '设当前时间为片头',
+    'ja' => '現在位置をイントロに設定',
+    _ => 'Mark Intro Here',
+  };
+}
+
+String _markOutroHereLabel(Locale locale) {
+  final isHant =
+      locale.scriptCode == 'Hant' ||
+      locale.countryCode == 'TW' ||
+      locale.countryCode == 'HK';
+  return switch (locale.languageCode) {
+    'zh' when isHant => '設剩餘時間為片尾',
+    'zh' => '设剩余时间为片尾',
+    'ja' => '残り時間をアウトロに設定',
+    _ => 'Mark Remaining Time as Outro',
+  };
 }
 
 class _SecondsAdjustRow extends StatelessWidget {

@@ -78,8 +78,26 @@ FiraDirectMediaRef? parseDirectModeItemUid(String itemUid) {
   return null;
 }
 
+/// Prefixes of privacy-isolated NSFW playback items that must NEVER be written
+/// to main SQLite `watch_progress`, `settings` track prefs, or WebDAV cloud sync.
+const List<String> kIsolatedNsfwItemUidPrefixes = <String>[
+  'surfsave:',
+  'nsfw_offline:',
+  'nsfw_online:',
+];
+
+/// Returns `true` when [itemUid] belongs to an isolated NSFW playback source.
+bool isIsolatedNsfwItemUid(String itemUid) {
+  final lower = itemUid.trim().toLowerCase();
+  for (final prefix in kIsolatedNsfwItemUidPrefixes) {
+    if (lower.startsWith(prefix)) return true;
+  }
+  return false;
+}
+
 /// Reports playback progress either to a Direct Mode server (`directReportProgress`)
 /// or to the local SQLite library (`saveWatchProgress`).
+/// Skips persistence completely for isolated NSFW item UIDs.
 Future<bool> reportPlaybackProgressToCore({
   required FiraCoreService core,
   required FiraPlaybackTarget target,
@@ -88,6 +106,9 @@ Future<bool> reportPlaybackProgressToCore({
   required bool isPaused,
   required bool isStopped,
 }) async {
+  if (isIsolatedNsfwItemUid(target.itemUid)) {
+    return false;
+  }
   final directRef = parseDirectModeItemUid(target.itemUid);
   if (directRef != null) {
     await core.directReportProgress(
@@ -465,4 +486,74 @@ class PlayerPlatformSessionController {
     _afrApplied = false;
     afrStatusVN.dispose();
   }
+}
+
+/// Determines whether interactive Blu-ray/DVD menu mode should automatically
+/// exit and restore normal OSD/playback controls.
+///
+/// BD-J menus (Java Xlets) and user-pinned menus stay in interactive mode until
+/// explicitly exited. Standard HDMV Blu-ray and DVD menus auto-exit cleanly once
+/// `disc-menu-active` reports `false` and the feature title duration is >= 35 min.
+bool shouldAutoExitDiscMenu({
+  required bool discMenuActive,
+  required bool isBdj,
+  required bool discMenuPinned,
+  required Duration duration,
+}) {
+  if (discMenuActive) return false;
+  if (isBdj || discMenuPinned) return false;
+  return duration >= const Duration(minutes: 35);
+}
+
+/// Resolves the best matching libmpv [SubtitleTrack] after switching live from
+/// Media3 (whose track IDs are `"s_N"`) to libmpv (numeric IDs `"1"`, `"2"`, ...).
+SubtitleTrack? matchSubtitleTrackAfterKernelSwitch(
+  List<SubtitleTrack> candidates,
+  SubtitleTrack requested,
+) {
+  final real = candidates
+      .where((t) => t.id != 'auto' && t.id != 'no')
+      .toList();
+  if (real.isEmpty) return null;
+
+  bool isAss(SubtitleTrack t) {
+    final s = '${t.codec ?? ''} ${t.title ?? ''}'.toLowerCase();
+    return s.contains('ass') || s.contains('ssa');
+  }
+
+  final reqTitle = (requested.title ?? '').trim().toLowerCase();
+  final reqLang = (requested.language ?? '').trim().toLowerCase();
+  final wantAss = isAss(requested);
+
+  SubtitleTrack? best;
+  var bestScore = -1;
+  for (final cand in real) {
+    var score = 0;
+    final candTitle = (cand.title ?? '').trim().toLowerCase();
+    final candLang = (cand.language ?? '').trim().toLowerCase();
+    if (wantAss && isAss(cand)) score += 40;
+    if (reqTitle.isNotEmpty && candTitle == reqTitle) {
+      score += 50;
+    } else if (reqTitle.isNotEmpty &&
+        candTitle.isNotEmpty &&
+        (candTitle.contains(reqTitle) || reqTitle.contains(candTitle))) {
+      score += 25;
+    }
+    if (reqLang.isNotEmpty && candLang == reqLang) {
+      score += 30;
+    } else if (reqLang.isNotEmpty &&
+        candLang.isNotEmpty &&
+        (candLang.startsWith(reqLang) || reqLang.startsWith(candLang))) {
+      score += 15;
+    }
+    if (score > bestScore) {
+      bestScore = score;
+      best = cand;
+    }
+  }
+  if (bestScore > 0) return best;
+  if (wantAss) {
+    return real.where(isAss).firstOrNull ?? real.first;
+  }
+  return real.first;
 }

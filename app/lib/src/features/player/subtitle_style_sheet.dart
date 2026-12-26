@@ -48,11 +48,17 @@ extension SubtitleColorPresetX on SubtitleColorPreset {
 String _channelHex(double unit) =>
     (unit * 255).round().clamp(0, 255).toRadixString(16).padLeft(2, '0').toUpperCase();
 
-/// Formats a Flutter [Color] into libmpv `#AARRGGBB` (or `#RRGGBB`) syntax.
-String formatMpvColor(Color color, {double? opacityOverride}) {
-  final r = _channelHex(color.r);
-  final g = _channelHex(color.g);
-  final b = _channelHex(color.b);
+/// Formats a Flutter [Color] into libmpv `#AARRGGBB` (or `#RRGGBB`) syntax,
+/// optionally dimming RGB luminance for HDR/DV viewing (`luminance` in `0.5..1.0`).
+String formatMpvColor(
+  Color color, {
+  double? opacityOverride,
+  double luminance = 1.0,
+}) {
+  final lum = luminance.isFinite ? luminance.clamp(0.5, 1.0) : 1.0;
+  final r = _channelHex((color.r * lum).clamp(0.0, 1.0));
+  final g = _channelHex((color.g * lum).clamp(0.0, 1.0));
+  final b = _channelHex((color.b * lum).clamp(0.0, 1.0));
   if (opacityOverride == null) {
     return '#$r$g$b';
   }
@@ -86,6 +92,7 @@ class SubtitleStyleConfig {
     this.subScale = defaultSubScale,
     this.bold = false,
     this.colorPreset = SubtitleColorPreset.white,
+    this.luminance = defaultLuminance,
     this.outlineWidth = 2.5,
     this.shadowOffset = 0.0,
     this.bgOpacity = 0.0,
@@ -102,6 +109,11 @@ class SubtitleStyleConfig {
   static const double defaultSubScale = 1.0;
   static const double minSubScale = 0.5;
   static const double maxSubScale = 1.8;
+
+  /// HDR subtitle luminance dimming bounds (`0.5` = 50%, `1.0` = 100% peak).
+  static const double defaultLuminance = 1.0;
+  static const double minLuminance = 0.5;
+  static const double maxLuminance = 1.0;
 
   /// Ceiling on `sub-font-size * sub-scale` so font size and scale never compound
   /// into giant text that occupies the entire viewport.
@@ -126,6 +138,27 @@ class SubtitleStyleConfig {
   final double subScale;
   final bool bold;
   final SubtitleColorPreset colorPreset;
+
+  /// HDR subtitle brightness/luminance multiplier (`0.5`–`1.0`) to avoid peak-nit glare on HDR/OLED screens.
+  final double luminance;
+
+  /// Returns [colorPreset.color] scaled by [luminance] for live preview and rendering.
+  Color get effectiveTextColor {
+    final base = colorPreset.color;
+    final lum = _sanitizeDouble(
+      luminance,
+      defaultLuminance,
+      minLuminance,
+      maxLuminance,
+    );
+    if ((lum - 1.0).abs() < 0.001) return base;
+    return Color.from(
+      alpha: base.a,
+      red: (base.r * lum).clamp(0.0, 1.0),
+      green: (base.g * lum).clamp(0.0, 1.0),
+      blue: (base.b * lum).clamp(0.0, 1.0),
+    );
+  }
 
   /// Outline width (`0`–`5`).
   final double outlineWidth;
@@ -168,6 +201,7 @@ class SubtitleStyleConfig {
     subScale: _sanitizeDouble(subScale, defaultSubScale, minSubScale, maxSubScale),
     bold: bold,
     colorPreset: colorPreset,
+    luminance: _sanitizeDouble(luminance, defaultLuminance, minLuminance, maxLuminance),
     outlineWidth: _sanitizeDouble(outlineWidth, 2.5, 0.0, 5.0),
     shadowOffset: _sanitizeDouble(shadowOffset, 0.0, 0.0, 5.0),
     bgOpacity: _sanitizeDouble(bgOpacity, 0.0, 0.0, 0.8),
@@ -181,6 +215,7 @@ class SubtitleStyleConfig {
     double? subScale,
     bool? bold,
     SubtitleColorPreset? colorPreset,
+    double? luminance,
     double? outlineWidth,
     double? shadowOffset,
     double? bgOpacity,
@@ -202,6 +237,12 @@ class SubtitleStyleConfig {
     ),
     bold: bold ?? this.bold,
     colorPreset: colorPreset ?? this.colorPreset,
+    luminance: _sanitizeDouble(
+      luminance ?? this.luminance,
+      defaultLuminance,
+      minLuminance,
+      maxLuminance,
+    ),
     outlineWidth: _sanitizeDouble(outlineWidth ?? this.outlineWidth, 2.5, 0.0, 5.0),
     shadowOffset: _sanitizeDouble(shadowOffset ?? this.shadowOffset, 0.0, 0.0, 5.0),
     bgOpacity: _sanitizeDouble(bgOpacity ?? this.bgOpacity, 0.0, 0.0, 0.8),
@@ -240,6 +281,12 @@ class SubtitleStyleConfig {
     final safeOutline = _sanitizeDouble(outlineWidth, 2.5, 0.0, 5.0);
     final safeShadow = _sanitizeDouble(shadowOffset, 0.0, 0.0, 5.0);
     final safeBg = _sanitizeDouble(bgOpacity, 0.0, 0.0, 0.8);
+    final safeLum = _sanitizeDouble(
+      luminance,
+      defaultLuminance,
+      minLuminance,
+      maxLuminance,
+    );
     final safePos = verticalPos.clamp(75, 100);
 
     return {
@@ -251,7 +298,7 @@ class SubtitleStyleConfig {
       'sub-scale-signs': 'no',
       'sub-use-margins': 'yes',
       'sub-bold': bold ? 'yes' : 'no',
-      'sub-color': formatMpvColor(colorPreset.color),
+      'sub-color': formatMpvColor(colorPreset.color, luminance: safeLum),
       'sub-border-size': safeOutline.toStringAsFixed(1),
       'sub-shadow-offset': safeShadow.toStringAsFixed(1),
       'sub-back-color': formatMpvColor(
@@ -277,6 +324,7 @@ class SubtitleStyleConfig {
     'subScale': subScale,
     'bold': bold,
     'colorPreset': colorPreset.name,
+    'luminance': luminance,
     'outlineWidth': outlineWidth,
     'shadowOffset': shadowOffset,
     'bgOpacity': bgOpacity,
@@ -313,6 +361,12 @@ class SubtitleStyleConfig {
       ),
       bold: json['bold'] == true,
       colorPreset: preset,
+      luminance: _sanitizeDouble(
+        json['luminance'],
+        defaultLuminance,
+        minLuminance,
+        maxLuminance,
+      ),
       outlineWidth: _sanitizeDouble(json['outlineWidth'], 2.5, 0.0, 5.0),
       shadowOffset: _sanitizeDouble(json['shadowOffset'], 0.0, 0.0, 5.0),
       bgOpacity: _sanitizeDouble(json['bgOpacity'], 0.0, 0.0, 0.8),
@@ -529,7 +583,7 @@ class SubtitleStyleSheet extends StatelessWidget {
                       fontSize: previewFontSize,
                       fontWeight:
                           config.bold ? FontWeight.w800 : FontWeight.w500,
-                      color: config.colorPreset.color,
+                      color: config.effectiveTextColor,
                       shadows: (config.outlineWidth <= 0 && config.shadowOffset <= 0)
                           ? null
                           : [
@@ -638,6 +692,23 @@ class SubtitleStyleSheet extends StatelessWidget {
             ),
             const SizedBox(height: FiraSpacing.sm),
 
+            // HDR subtitle luminance dimming (`sub-color` 50%–100%)
+            _SliderControlRow(
+              sliderKey: const Key('subtitle_luminance_slider'),
+              label: _hdrLuminanceLabel(Localizations.localeOf(context)),
+              valueText: '${(config.luminance * 100).round()}%',
+              value: config.luminance.clamp(
+                SubtitleStyleConfig.minLuminance,
+                SubtitleStyleConfig.maxLuminance,
+              ),
+              min: SubtitleStyleConfig.minLuminance,
+              max: SubtitleStyleConfig.maxLuminance,
+              divisions: 10,
+              onChanged: (v) => onChanged(
+                config.copyWith(luminance: (v * 20).round() / 20.0),
+              ),
+            ),
+
             // Outline width
             _SliderControlRow(
               label: l10n.subtitleOutline,
@@ -714,8 +785,22 @@ class SubtitleStyleSheet extends StatelessWidget {
   }
 }
 
+String _hdrLuminanceLabel(Locale locale) {
+  final isHant =
+      locale.scriptCode == 'Hant' ||
+      locale.countryCode == 'TW' ||
+      locale.countryCode == 'HK';
+  return switch (locale.languageCode) {
+    'zh' when isHant => 'HDR 字幕亮度',
+    'zh' => 'HDR 字幕亮度',
+    'ja' => 'HDR 字幕輝度',
+    _ => 'HDR Luminance',
+  };
+}
+
 class _SliderControlRow extends StatelessWidget {
   const _SliderControlRow({
+    this.sliderKey,
     required this.label,
     required this.valueText,
     required this.value,
@@ -725,6 +810,7 @@ class _SliderControlRow extends StatelessWidget {
     required this.onChanged,
   });
 
+  final Key? sliderKey;
   final String label;
   final String valueText;
   final double value;
@@ -747,6 +833,7 @@ class _SliderControlRow extends StatelessWidget {
         ),
         Expanded(
           child: Slider(
+            key: sliderKey,
             value: value.clamp(min, max),
             min: min,
             max: max,

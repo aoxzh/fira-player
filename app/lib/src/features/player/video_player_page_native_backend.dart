@@ -87,7 +87,16 @@ extension _VideoPlayerNativeBackend on _VideoPlayerPageState {
     }
   }
 
-  Future<void> _backendSelectSubtitleTrack(SubtitleTrack track) async {
+  void _backendApplySubtitleStyle(SubtitleStyleConfig style) {
+    if (_isMedia3Active) {
+      unawaited(_androidMedia3!.applySubtitleStyle(style));
+    }
+  }
+
+  /// Selects a subtitle track on the active backend.
+  /// Returns `true` if selecting an ASS/SSA track triggered a live kernel switch
+  /// from Media3 to `libmpvTexture` (so callers do not persist stale Media3 IDs).
+  Future<bool> _backendSelectSubtitleTrack(SubtitleTrack track) async {
     if (_isMedia3Active) {
       final codec = '${track.codec ?? ''} ${track.title ?? ''}'.toLowerCase();
       final isAss = codec.contains('ass') || codec.contains('ssa');
@@ -96,12 +105,15 @@ extension _VideoPlayerNativeBackend on _VideoPlayerPageState {
         await _switchPlaybackKernelLive(
           FiraActivePlaybackKernel.libmpvTexture,
           reason: 'ASS/SSA → libmpv',
+          pendingSubtitleTrack: track,
         );
-        return;
+        return true;
       }
       await _androidMedia3!.selectSubtitleTrack(track);
+      return false;
     } else {
       await _player.setSubtitleTrack(track);
+      return false;
     }
   }
 
@@ -180,6 +192,34 @@ extension _VideoPlayerNativeBackend on _VideoPlayerPageState {
     );
   }
 
+  /// Restores Flutter texture rendering when switching back to `libmpvTexture`
+  /// from `pcNativeHdrMpv` or `androidMedia3`. Ensures `wid=0` and re-enables
+  /// `vo=libmpv` (or Android VO) when reusing an existing `VideoController`.
+  Future<void> _restoreTextureVideoOutput(
+    PlayerEngineSettings settings, {
+    bool forceRestoreVo = false,
+  }) async {
+    final hadController = _controller != null;
+    _ensureTextureVideoController(settings);
+    final platform = _player.platform;
+    if (platform is NativePlayer) {
+      try {
+        await platform.setProperty('wid', '0');
+      } catch (_) {}
+      if (hadController || forceRestoreVo) {
+        final targetVo = !kIsWeb && Platform.isAndroid
+            ? settings.resolveAndroidVo()
+            : 'libmpv';
+        try {
+          await platform.setProperty('vo', targetVo);
+        } catch (_) {}
+        try {
+          await platform.setProperty('vid', 'auto');
+        } catch (_) {}
+      }
+    }
+  }
+
   /// Attempts to attach the PC native `vo=gpu-next` 10-bit HDR child surface.
   /// Returns `true` when successfully bound to `_player`; `false` falls back cleanly
   /// to `media_kit`'s standard texture `VideoController`.
@@ -193,6 +233,10 @@ extension _VideoPlayerNativeBackend on _VideoPlayerPageState {
       hdrEnabled: settings.hdrToneMapping != FiraHdrToneMapping.reinhard,
     );
     if (att == null || _teardown.isDisposed || !mounted) {
+      if (att != null) {
+        await ctrl.detachFromPlayer(_player);
+      }
+      _pcNativeHdr = null;
       return false;
     }
     final bound = await ctrl.bindToPlayer(_player, settings: settings);
@@ -280,6 +324,9 @@ extension _VideoPlayerNativeBackend on _VideoPlayerPageState {
         if (_teardown.isDisposed) return;
         _playing = v;
         _playingVN.value = v;
+        if (v && _playbackEndedVN.value) {
+          _playbackEndedVN.value = false;
+        }
         FiraWakelock.setKeepScreenOn(v);
         _syncAndroidAutoPip();
         _syncPlatformMediaSession(force: true);
@@ -292,6 +339,7 @@ extension _VideoPlayerNativeBackend on _VideoPlayerPageState {
         if (done &&
             mounted &&
             !_teardown.isDisposed &&
+            !_playbackEndedVN.value &&
             !_sleepTimer.handleEpisodeCompleted()) {
           _handlePlaybackCompleted();
         }
@@ -392,98 +440,349 @@ extension _VideoPlayerNativeBackend on _VideoPlayerPageState {
   Future<void> _switchPlaybackKernelLive(
     FiraActivePlaybackKernel nextKernel, {
     String? reason,
+    SubtitleTrack? pendingSubtitleTrack,
   }) async {
-    if (_teardown.isDisposed || !mounted || nextKernel == _activeKernel) return;
-    _androidKernelHandedOff = true;
-    final resumePos = _positionVN.value;
-    final wasPlaying = _playing;
-    final engineSettings = ref.read(playerEngineSettingsProvider);
-    final subtitleStyle = ref.read(subtitleStyleConfigProvider);
-    final appLocale = mounted
-        ? Localizations.maybeLocaleOf(context)?.toLanguageTag()
-        : null;
-
-    if (nextKernel == FiraActivePlaybackKernel.androidMedia3) {
-      // Silence and pause libmpv before presenting Media3 SurfaceView.
-      try {
-        await _player.pause();
-        await _player.stop();
-      } catch (_) {}
-      final ok = await _tryStartAndroidMedia3(
-        engineSettings: engineSettings,
-        subtitleStyle: subtitleStyle,
-        startPosition: resumePos,
-        autoPlay: wasPlaying || widget.autoPlay,
-      );
-      if (ok) {
-        _showTransient(
-          FiraTransientFeedback(
-            icon: Icons.hd_rounded,
-            label: reason ?? 'Media3 · True HDR / DV',
-            accentColor: FiraPalette.darkFlameGold,
-          ),
-        );
-        return;
-      }
-      // If Media3 init failed, continue on libmpv seamlessly.
-      nextKernel = FiraActivePlaybackKernel.libmpvTexture;
-    }
-
-    if (nextKernel == FiraActivePlaybackKernel.pcNativeHdrMpv) {
-      final ok = await _tryStartPcNativeHdrSurface(engineSettings);
-      if (ok) {
-        _showTransient(
-          FiraTransientFeedback(
-            icon: Icons.hd_rounded,
-            label: reason ?? 'gpu-next · True 10-bit HDR',
-            accentColor: FiraPalette.darkFlameGold,
-          ),
-        );
-      }
+    if (_teardown.isDisposed ||
+        !mounted ||
+        nextKernel == _activeKernel ||
+        _switchingKernel) {
       return;
     }
+    _switchingKernel = true;
+    try {
+      final previousKernel = _activeKernel;
+      _androidKernelHandedOff = true;
+      final resumePos = _positionVN.value;
+      final wasPlaying = _playing;
+      final baseSettings = ref.read(playerEngineSettingsProvider);
+      final engineSettings =
+          await PlayerEngineSettings.resolveWithDiskCacheSettings(
+            _core,
+            baseSettings,
+          );
+      final subtitleStyle = ref.read(subtitleStyleConfigProvider);
+      final appLocale = mounted
+          ? Localizations.maybeLocaleOf(context)?.toLanguageTag()
+          : null;
 
-    // Target is libmpvTexture (either fallback from Media3 or user switched from PC Native HDR).
-    await _disposeNativeBackends();
-    _ensureTextureVideoController(engineSettings);
-    _update(() => _activeKernel = FiraActivePlaybackKernel.libmpvTexture);
-    final resumeTarget = FiraPlaybackTarget(
-      itemId: widget.target.itemId,
-      itemUid: widget.target.itemUid,
-      title: widget.target.title,
-      subtitle: widget.target.subtitle,
-      uri: widget.target.uri,
-      viaProxy: widget.target.viaProxy,
-      container: widget.target.container,
-      sizeBytes: widget.target.sizeBytes,
-      resumePositionMs: resumePos.inMilliseconds,
-      durationMs: widget.target.durationMs,
-      externalSubtitles: widget.target.externalSubtitles,
+      if (nextKernel == FiraActivePlaybackKernel.androidMedia3) {
+        // Silence and pause libmpv before presenting Media3 SurfaceView.
+        try {
+          await _player.pause();
+          await _player.stop();
+        } catch (_) {}
+        final ok = await _tryStartAndroidMedia3(
+          engineSettings: engineSettings,
+          subtitleStyle: subtitleStyle,
+          startPosition: resumePos,
+          autoPlay: wasPlaying || widget.autoPlay,
+        );
+        if (ok) {
+          _showTransient(
+            FiraTransientFeedback(
+              icon: Icons.hd_rounded,
+              label: reason ?? 'Media3 · True HDR / DV',
+              accentColor: FiraPalette.darkFlameGold,
+            ),
+          );
+          return;
+        }
+        // If Media3 init failed, continue on libmpv seamlessly.
+        nextKernel = FiraActivePlaybackKernel.libmpvTexture;
+      }
+
+      if (nextKernel == FiraActivePlaybackKernel.pcNativeHdrMpv) {
+        final ok = await _tryStartPcNativeHdrSurface(engineSettings);
+        if (ok) {
+          _showTransient(
+            FiraTransientFeedback(
+              icon: Icons.hd_rounded,
+              label: reason ?? 'gpu-next · True 10-bit HDR',
+              accentColor: FiraPalette.darkFlameGold,
+            ),
+          );
+        }
+        return;
+      }
+
+      // Target is libmpvTexture (either fallback from Media3 or user switched from PC Native HDR).
+      await _disposeNativeBackends();
+      await _restoreTextureVideoOutput(
+        engineSettings,
+        forceRestoreVo:
+            previousKernel == FiraActivePlaybackKernel.pcNativeHdrMpv,
+      );
+      if (_teardown.isDisposed || !mounted) return;
+      _update(() => _activeKernel = FiraActivePlaybackKernel.libmpvTexture);
+
+      final mergedSubs = _mergedExternalSubtitles;
+      if (pendingSubtitleTrack != null) {
+        // Prevent auto track-preference restoration from clobbering the user's
+        // explicitly selected ASS/external subtitle after Media3 -> libmpv handoff.
+        _trackPrefApplied = true;
+        _pendingPostSwitchSubtitle =
+            pendingSubtitleTrack.uri ? null : pendingSubtitleTrack;
+      } else {
+        _pendingPostSwitchSubtitle = null;
+      }
+
+      final resumeTarget = FiraPlaybackTarget(
+        itemId: widget.target.itemId,
+        itemUid: widget.target.itemUid,
+        title: widget.target.title,
+        subtitle: widget.target.subtitle,
+        uri: widget.target.uri,
+        viaProxy: widget.target.viaProxy,
+        container: widget.target.container,
+        sizeBytes: widget.target.sizeBytes,
+        resumePositionMs: resumePos.inMilliseconds,
+        durationMs: widget.target.durationMs,
+        externalSubtitles: mergedSubs,
+      );
+      await openPlayerMediaTarget(
+        player: _player,
+        target: resumeTarget,
+        engineSettings: engineSettings,
+        autoPlay: wasPlaying || widget.autoPlay,
+        isMounted: () => mounted,
+        isDisposed: () => _teardown.isDisposed,
+        teardown: _teardown,
+        httpHeaders: widget.httpHeaders,
+        opticalDisc: widget.opticalDisc,
+        bluraySettings: ref.read(blurayMenuSettingsProvider),
+        subtitleStyle: subtitleStyle,
+        startFromBeginning: false,
+        appLocale: appLocale,
+        deferExternalSubtitleMount:
+            pendingSubtitleTrack != null || !_trackPrefApplied,
+      );
+      if (_teardown.isDisposed || !mounted) return;
+      if (pendingSubtitleTrack != null && pendingSubtitleTrack.uri) {
+        try {
+          final mountedTrack = await mountSubtitleTrackOnPlayer(
+            player: _player,
+            track: pendingSubtitleTrack,
+            subtitleStyle: subtitleStyle,
+          );
+          if (mounted && !_teardown.isDisposed) {
+            _update(
+              () => _activeTrack = _activeTrack.copyWith(subtitle: mountedTrack),
+            );
+            _saveTrackPreferences();
+          }
+        } catch (_) {}
+      }
+      if (reason != null && mounted && !_teardown.isDisposed) {
+        _showTransient(
+          FiraTransientFeedback(
+            icon: Icons.subtitles_rounded,
+            label: reason,
+            accentColor: FiraPalette.darkCinemaCyan,
+          ),
+        );
+      }
+    } finally {
+      _switchingKernel = false;
+    }
+  }
+
+  Future<void> _retryPlaybackFromError() async {
+    if (_teardown.isDisposed || !mounted) return;
+    _playbackErrorVN.value = null;
+    _playbackEndedVN.value = false;
+    final resumePos = _positionVN.value;
+    if (_isMedia3Active) {
+      await _androidMedia3!.open(
+        uri: widget.target.uri,
+        httpHeaders: widget.httpHeaders,
+        start: resumePos,
+        autoPlay: true,
+        externalSubtitles: _mergedExternalSubtitles,
+      );
+      return;
+    }
+    final settings = await PlayerEngineSettings.resolveWithDiskCacheSettings(
+      _core,
+      ref.read(playerEngineSettingsProvider),
     );
     await openPlayerMediaTarget(
       player: _player,
-      target: resumeTarget,
-      engineSettings: engineSettings,
-      autoPlay: wasPlaying || widget.autoPlay,
+      target: FiraPlaybackTarget(
+        itemId: widget.target.itemId,
+        itemUid: widget.target.itemUid,
+        title: widget.target.title,
+        subtitle: widget.target.subtitle,
+        uri: widget.target.uri,
+        viaProxy: widget.target.viaProxy,
+        container: widget.target.container,
+        sizeBytes: widget.target.sizeBytes,
+        resumePositionMs: resumePos.inMilliseconds,
+        durationMs: widget.target.durationMs,
+        externalSubtitles: _mergedExternalSubtitles,
+      ),
+      engineSettings: settings,
+      autoPlay: true,
       isMounted: () => mounted,
       isDisposed: () => _teardown.isDisposed,
       teardown: _teardown,
       httpHeaders: widget.httpHeaders,
       opticalDisc: widget.opticalDisc,
       bluraySettings: ref.read(blurayMenuSettingsProvider),
-      subtitleStyle: subtitleStyle,
+      subtitleStyle: ref.read(subtitleStyleConfigProvider),
       startFromBeginning: false,
-      appLocale: appLocale,
       deferExternalSubtitleMount: true,
     );
-    if (reason != null && mounted && !_teardown.isDisposed) {
+  }
+
+  Future<void> _switchToSoftwareDecodeAndReopen() async {
+    if (_teardown.isDisposed || !mounted) return;
+    _playbackErrorVN.value = null;
+    _playbackEndedVN.value = false;
+    final current = ref.read(playerEngineSettingsProvider);
+    final swSettings = current.copyWith(hwdecMode: FiraHwdecMode.software);
+    _persistEngineSettings((s) => s.copyWith(hwdecMode: FiraHwdecMode.software));
+    if (_isMedia3Active) {
+      await _switchPlaybackKernelLive(
+        FiraActivePlaybackKernel.libmpvTexture,
+        reason: 'SW Decode · libmpv',
+      );
+      return;
+    }
+    final platform = _player.platform;
+    if (platform is NativePlayer) {
+      try {
+        await platform.setProperty('hwdec', 'no');
+      } catch (_) {}
+    }
+    final resolved = await PlayerEngineSettings.resolveWithDiskCacheSettings(
+      _core,
+      swSettings,
+    );
+    await openPlayerMediaTarget(
+      player: _player,
+      target: FiraPlaybackTarget(
+        itemId: widget.target.itemId,
+        itemUid: widget.target.itemUid,
+        title: widget.target.title,
+        subtitle: widget.target.subtitle,
+        uri: widget.target.uri,
+        viaProxy: widget.target.viaProxy,
+        container: widget.target.container,
+        sizeBytes: widget.target.sizeBytes,
+        resumePositionMs: _positionVN.value.inMilliseconds,
+        durationMs: widget.target.durationMs,
+        externalSubtitles: _mergedExternalSubtitles,
+      ),
+      engineSettings: resolved,
+      autoPlay: true,
+      isMounted: () => mounted,
+      isDisposed: () => _teardown.isDisposed,
+      teardown: _teardown,
+      httpHeaders: widget.httpHeaders,
+      opticalDisc: widget.opticalDisc,
+      bluraySettings: ref.read(blurayMenuSettingsProvider),
+      subtitleStyle: ref.read(subtitleStyleConfigProvider),
+      startFromBeginning: false,
+      deferExternalSubtitleMount: true,
+    );
+    if (mounted && !_teardown.isDisposed) {
       _showTransient(
-        FiraTransientFeedback(
-          icon: Icons.subtitles_rounded,
-          label: reason,
+        const FiraTransientFeedback(
+          icon: Icons.memory_rounded,
+          label: 'SW Decode (hwdec=no)',
           accentColor: FiraPalette.darkCinemaCyan,
         ),
       );
     }
+  }
+
+  List<FiraSkipSegment> _computeSkipSegments([Duration? durationOverride]) {
+    final dur = durationOverride ??
+        (_durationVN.value > Duration.zero
+            ? _durationVN.value
+            : Duration(milliseconds: widget.target.durationMs));
+    final base = mergeIntroSegments(
+      persisted: _persistedIntros,
+      chapters: _chapters,
+      totalDuration: dur,
+    );
+    return synthesizeSeriesSkipSegments(
+      pref: _seriesSkipPref,
+      totalDuration: dur,
+      existing: base,
+    );
+  }
+
+  Future<void> _loadSeriesSkipPreferences() async {
+    final seriesKey = resolveSeriesSkipKey(
+      target: widget.target,
+      queue: widget.queue,
+    );
+    if (seriesKey == null || _teardown.isDisposed) return;
+    final pref = await SeriesSkipPreference.load(_core, seriesKey);
+    if (!mounted || _teardown.isDisposed) return;
+    _update(() {
+      _seriesSkipPref = pref;
+      _skipSegments = _computeSkipSegments();
+    });
+  }
+
+  Future<void> _loadPersistedIntros() async {
+    if (widget.target.itemId <= 0 || _teardown.isDisposed) return;
+    try {
+      final list = await _core.getIntroSegmentsForItem(widget.target.itemId);
+      if (!mounted || _teardown.isDisposed || list.isEmpty) return;
+      _update(() {
+        _persistedIntros = list;
+        _skipSegments = _computeSkipSegments();
+      });
+    } catch (_) {}
+  }
+
+  Future<void> _loadChaptersDelayed() async {
+    await Future<void>.delayed(const Duration(milliseconds: 900));
+    if (!mounted || _teardown.isDisposed) return;
+    final list = await MpvEngineConfigurator.queryChapters(_player);
+    if (mounted && !_teardown.isDisposed && list.isNotEmpty) {
+      _update(() {
+        _chapters = list;
+        _skipSegments = _computeSkipSegments();
+      });
+    }
+  }
+
+  void _onDiscMenuActiveChanged(bool active) {
+    if (_teardown.isDisposed || !mounted) return;
+    _discMenuActiveProp = active;
+    final wasInteractive = _discMenuInteractive;
+    if (active) {
+      _osdVisibleVN.value = false;
+      if (!wasInteractive) _update(() => _discMenuInteractive = true);
+    } else if (wasInteractive) {
+      _maybeAutoExitDiscMenuOnDuration(_durationVN.value);
+    }
+  }
+
+  void _maybeAutoExitDiscMenuOnDuration(Duration dur) {
+    if (_teardown.isDisposed || !mounted || !_discMenuInteractive) return;
+    final isBdj = (widget.opticalDisc?.hasBdjMenu ?? false) ||
+        (widget.blurayMenu?.hasBdjMenu ?? false);
+    if (!shouldAutoExitDiscMenu(
+      discMenuActive: _discMenuActiveProp,
+      isBdj: isBdj,
+      discMenuPinned: _discMenuPinned,
+      duration: dur,
+    )) {
+      _osdVisibleVN.value = false;
+      return;
+    }
+    _update(() => _discMenuInteractive = false);
+    unawaited(_loadChaptersDelayed());
+    unawaited(
+      Future<void>.delayed(
+        const Duration(milliseconds: 500),
+        _refreshStartupFormatBadges,
+      ),
+    );
   }
 }

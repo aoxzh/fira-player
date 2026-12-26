@@ -10,6 +10,7 @@ import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:material_ui/material_ui.dart';
 import 'package:media_kit/media_kit.dart';
 
+import '../../l10n/generated/app_localizations.dart';
 import '../../theme/theme.dart';
 import 'player_engine.dart';
 
@@ -407,6 +408,380 @@ class _CinemaFormatPill extends StatelessWidget {
           ),
         ],
       ),
+    );
+  }
+}
+
+/// Categorized playback failure classification for the error recovery card.
+enum PlaybackErrorCategory {
+  network,
+  decoder,
+  notFound,
+  permission,
+  generic,
+}
+
+/// Classifies raw libmpv / Media3 error strings into actionable UX categories.
+PlaybackErrorCategory classifyPlaybackError(String rawError) {
+  final s = rawError.toLowerCase();
+  if (s.contains('401') ||
+      s.contains('403') ||
+      s.contains('unauthorized') ||
+      s.contains('forbidden') ||
+      s.contains('permission denied') ||
+      s.contains('access denied')) {
+    return PlaybackErrorCategory.permission;
+  }
+  if (s.contains('404') ||
+      s.contains('not found') ||
+      s.contains('no such file') ||
+      s.contains('does not exist')) {
+    return PlaybackErrorCategory.notFound;
+  }
+  if (s.contains('codec') ||
+      s.contains('hwdec') ||
+      s.contains('mediacodec') ||
+      s.contains('d3d11') ||
+      s.contains('vulkan') ||
+      s.contains('decode') ||
+      s.contains('unsupported format') ||
+      s.contains('failed to initialize video')) {
+    return PlaybackErrorCategory.decoder;
+  }
+  if (s.contains('timeout') ||
+      s.contains('timed out') ||
+      s.contains('connection') ||
+      s.contains('network') ||
+      s.contains('http') ||
+      s.contains('eof') ||
+      s.contains('dns') ||
+      s.contains('socket') ||
+      s.contains('tls') ||
+      s.contains('ssl')) {
+    return PlaybackErrorCategory.network;
+  }
+  return PlaybackErrorCategory.generic;
+}
+
+/// Pure 2-second TV double-Back exit guard state machine.
+class TvDoubleBackGuard {
+  TvDoubleBackGuard({this.window = const Duration(seconds: 2)});
+
+  final Duration window;
+  DateTime? _lastBackAt;
+
+  /// Records a Back press at [now] and returns `true` if exit should proceed
+  /// (second Back within [window]), or `false` if a toast should be shown first.
+  bool handleBackPress(DateTime now) {
+    final prev = _lastBackAt;
+    if (prev != null && !now.isBefore(prev) && now.difference(prev) <= window) {
+      _lastBackAt = null;
+      return true;
+    }
+    _lastBackAt = now;
+    return false;
+  }
+
+  void reset() => _lastBackAt = null;
+}
+
+/// DPAD-focusable categorized playback error recovery card with Retry,
+/// Switch to SW Decode (`hwdec=no`), Exit, and Dismiss actions.
+class PlayerErrorRecoveryOverlay extends StatelessWidget {
+  const PlayerErrorRecoveryOverlay({
+    super.key,
+    required this.errorListenable,
+    required this.topPad,
+    required this.onRetry,
+    required this.onSwitchSwDecode,
+    required this.onDismiss,
+    required this.onExit,
+  });
+
+  final ValueListenable<String?> errorListenable;
+  final double topPad;
+  final VoidCallback onRetry;
+  final VoidCallback onSwitchSwDecode;
+  final VoidCallback onDismiss;
+  final VoidCallback onExit;
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context);
+    final locale = Localizations.localeOf(context);
+    final isHant =
+        locale.scriptCode == 'Hant' ||
+        locale.countryCode == 'TW' ||
+        locale.countryCode == 'HK';
+
+    final (String retryLabel, String swLabel) = switch (locale.languageCode) {
+      'zh' when isHant => ('重試', '切換軟解'),
+      'zh' => ('重试', '切换软解'),
+      'ja' => ('再試行', 'ソフトウェアデコード'),
+      _ => ('Retry', 'Switch to SW Decode'),
+    };
+
+    (IconData, String) categoryMeta(PlaybackErrorCategory cat) => switch (cat) {
+      PlaybackErrorCategory.network => (
+        Icons.wifi_off_rounded,
+        switch (locale.languageCode) {
+          'zh' when isHant => '網路串流中斷',
+          'zh' => '网络串流中断',
+          'ja' => 'ネットワーク接続エラー',
+          _ => 'Network Stream Interrupted',
+        },
+      ),
+      PlaybackErrorCategory.decoder => (
+        Icons.memory_rounded,
+        switch (locale.languageCode) {
+          'zh' when isHant => '硬體解碼失敗',
+          'zh' => '硬件解码失败',
+          'ja' => 'ハードウェアデコードエラー',
+          _ => 'Hardware Decoder Error',
+        },
+      ),
+      PlaybackErrorCategory.notFound => (
+        Icons.broken_image_outlined,
+        switch (locale.languageCode) {
+          'zh' when isHant => '找不到媒體檔案或連結已失效',
+          'zh' => '未找到媒体文件或链接已失效',
+          'ja' => 'メディアが見つかりません',
+          _ => 'Media Not Found or Link Expired',
+        },
+      ),
+      PlaybackErrorCategory.permission => (
+        Icons.lock_outline_rounded,
+        switch (locale.languageCode) {
+          'zh' when isHant => '存取權限遭拒',
+          'zh' => '访问权限被拒绝',
+          'ja' => 'アクセス権限エラー',
+          _ => 'Access Denied',
+        },
+      ),
+      PlaybackErrorCategory.generic => (
+        Icons.error_outline_rounded,
+        switch (locale.languageCode) {
+          'zh' when isHant => '播放發生錯誤',
+          'zh' => '播放发生错误',
+          'ja' => '再生エラー',
+          _ => 'Playback Error',
+        },
+      ),
+    };
+
+    return ValueListenableBuilder<String?>(
+      valueListenable: errorListenable,
+      builder: (_, error, _) {
+        if (error == null) return const SizedBox.shrink();
+        final category = classifyPlaybackError(error);
+        final (icon, categoryTitle) = categoryMeta(category);
+        return Positioned(
+          left: FiraSpacing.lg,
+          right: FiraSpacing.lg,
+          top: topPad + 72,
+          child: Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 560),
+              child: FocusTraversalGroup(
+                child: Material(
+                  key: const Key('player_error_banner'),
+                  color: FiraPalette.darkSurfaceElevated.withValues(alpha: 0.96),
+                  borderRadius: BorderRadius.circular(FiraRadius.md),
+                  child: Padding(
+                    padding: const EdgeInsets.all(FiraSpacing.md),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            Icon(icon, color: FiraPalette.darkAccent, size: 22),
+                            const SizedBox(width: FiraSpacing.sm),
+                            Expanded(
+                              child: Text(
+                                categoryTitle,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 14,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                            ),
+                            IconButton(
+                              key: const Key('player_error_dismiss_btn'),
+                              onPressed: onDismiss,
+                              icon: const Icon(
+                                Icons.close_rounded,
+                                color: Colors.white70,
+                                size: 18,
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: FiraSpacing.xxs),
+                        Text(
+                          l10n.playerPlaybackError(error),
+                          maxLines: 3,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            color: Colors.white70,
+                            fontSize: 12.5,
+                          ),
+                        ),
+                        const SizedBox(height: FiraSpacing.sm),
+                        Wrap(
+                          spacing: FiraSpacing.xs,
+                          runSpacing: FiraSpacing.xs,
+                          children: [
+                            FilledButton.tonalIcon(
+                              key: const Key('player_error_retry_btn'),
+                              autofocus: true,
+                              onPressed: onRetry,
+                              icon: const Icon(Icons.refresh_rounded, size: 16),
+                              label: Text(retryLabel),
+                            ),
+                            OutlinedButton.icon(
+                              key: const Key('player_error_sw_decode_btn'),
+                              onPressed: onSwitchSwDecode,
+                              icon: const Icon(Icons.memory_rounded, size: 16),
+                              label: Text(swLabel),
+                            ),
+                            TextButton(
+                              key: const Key('player_error_exit_btn'),
+                              onPressed: onExit,
+                              child: Text(l10n.playerErrorExit),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
+
+/// DPAD-focusable post-playback completion overlay (**Replay** / **Exit**)
+/// shown when playback ends with no queued next episode.
+class PlayerEndOverlay extends StatelessWidget {
+  const PlayerEndOverlay({
+    super.key,
+    required this.visibleListenable,
+    required this.title,
+    required this.onReplay,
+    required this.onExit,
+  });
+
+  final ValueListenable<bool> visibleListenable;
+  final String title;
+  final VoidCallback onReplay;
+  final VoidCallback onExit;
+
+  @override
+  Widget build(BuildContext context) {
+    final locale = Localizations.localeOf(context);
+    final isHant =
+        locale.scriptCode == 'Hant' ||
+        locale.countryCode == 'TW' ||
+        locale.countryCode == 'HK';
+    final (String heading, String replayLabel, String exitLabel) =
+        switch (locale.languageCode) {
+          'zh' when isHant => ('播放完畢', '重新播放', '退出播放'),
+          'zh' => ('播放完毕', '重新播放', '退出播放'),
+          'ja' => ('再生完了', 'もう一度再生', '終了'),
+          _ => ('Playback Finished', 'Replay', 'Exit'),
+        };
+
+    return ValueListenableBuilder<bool>(
+      valueListenable: visibleListenable,
+      builder: (_, visible, _) {
+        if (!visible) return const SizedBox.shrink();
+        return Positioned.fill(
+          child: ColoredBox(
+            key: const Key('player_end_overlay'),
+            color: FiraPalette.oledBackground.withValues(alpha: 0.78),
+            child: Center(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 440),
+                child: FocusTraversalGroup(
+                  child: Material(
+                    color: FiraPalette.darkSurfaceElevated.withValues(
+                      alpha: 0.96,
+                    ),
+                    borderRadius: BorderRadius.circular(FiraRadius.lg),
+                    child: Padding(
+                      padding: const EdgeInsets.all(FiraSpacing.xl),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          const Icon(
+                            Icons.check_circle_outline_rounded,
+                            color: FiraPalette.darkFlameGold,
+                            size: 40,
+                          ),
+                          const SizedBox(height: FiraSpacing.sm),
+                          Text(
+                            heading,
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 18,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                          if (title.trim().isNotEmpty) ...[
+                            const SizedBox(height: FiraSpacing.xs),
+                            Text(
+                              title,
+                              maxLines: 2,
+                              textAlign: TextAlign.center,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                color: Colors.white70,
+                                fontSize: 13.5,
+                              ),
+                            ),
+                          ],
+                          const SizedBox(height: FiraSpacing.lg),
+                          Wrap(
+                            spacing: FiraSpacing.md,
+                            runSpacing: FiraSpacing.sm,
+                            alignment: WrapAlignment.center,
+                            children: [
+                              FilledButton.icon(
+                                key: const Key('player_end_replay_btn'),
+                                autofocus: true,
+                                onPressed: onReplay,
+                                icon: const Icon(Icons.replay_rounded, size: 18),
+                                label: Text(replayLabel),
+                              ),
+                              OutlinedButton.icon(
+                                key: const Key('player_end_exit_btn'),
+                                onPressed: onExit,
+                                icon: const Icon(
+                                  Icons.exit_to_app_rounded,
+                                  size: 18,
+                                ),
+                                label: Text(exitLabel),
+                              ),
+                            ],
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+      },
     );
   }
 }
