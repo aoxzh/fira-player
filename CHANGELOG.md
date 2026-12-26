@@ -1,0 +1,59 @@
+# Changelog
+
+All notable changes to **Fira Player (焰狮影院)** are documented in this file.
+
+## [0.3.7] - 2026-12-26
+
+### Added
+- **Android Hardware Capability Probing & Media3 Full Parity**:
+  - Real-time Android display HDR (`Dolby Vision`, `HDR10+`, `HDR10`, `HLG`), `MediaCodec` hardware decoder (`DV`/`HEVC`/`AV1`/`VP9` 10-bit), and HDMI/eARC audio passthrough capability probing with manual SDR/HDR/DV display override.
+  - Full Android Media3 backend parity: aspect ratio presets, audio boost/DRC/delay, live external & online subtitle mounting, MediaSession/AFR/skip-intro routing, and configurable `SimpleCache` disk read-ahead caching.
+  - Explicit **Dolby Vision Profile (`P5`/`P7`/`P8.1`/`P8.4`/`P10`) & Output Path (`Native DV`/`HDR10`/`HLG`/`Tone-Mapped SDR`)** badges in player HUD and format info.
+  - Runtime `libmpv` `hwdec-current` **HW→SW decode fallback** observer with non-intrusive toast notification.
+- **Adaptive Disk Read-Ahead Cache & Mobile Cellular Data Guard**:
+  - Wired configurable disk read-ahead caching into both `libmpv` (`cache-on-disk`) and Android Media3 (`SimpleCache`) with live cache size metrics and 1-click cleanup.
+  - Added opt-in **Mobile Cellular Streaming Data Guard** (`playback.cellular_warn_enabled`, default enabled) with a touch/TV-DPAD confirmation prompt before streaming remote media over non-Wi-Fi mobile networks and a Settings toggle.
+- **Subtitle Ergonomics, Dual Subtitles & Remote NAS Subtitle Browser**:
+  - Dual subtitle external track pre-registration (`sub-add`) with independent **secondary subtitle vertical position (`secondary-sub-pos`)** and **timing delay (`secondary-sub-delay`)** controls (with automatic Media3 guard).
+  - In-player **NAS/remote source subtitle browser** to pick and mount sidecar subtitles directly from saved sources, plus cached downloaded subtitle deletion with confirmation.
+  - **Live visual subtitle preview with horizontal baseline guide**, **HDR/DV subtitle luminance dimming**, **bitmap/PGS/VobSub/DVB format guard notice**, and 1-click Reset in both the style sheet and player drawer.
+- **Library 16:9 Backdrop Wall, Expanded Filter Facets, Smart Collections & Shimmer Skeletons**:
+  - Added **16:9 Horizontal Backdrop Wall** view mode with density controls, responsive grid sizing, DPAD focus, and updated A-Z jump offsets.
+  - Expanded real-metadata filter facets (**Resolution**, **Dynamic Range**, **Video Codec**, **Audio Specs**, **Match Status**, **Watch Status**, **Min Rating**, **Genre**, **Year**) with removable active filter chips and 1-tap Reset.
+  - Added **Smart Collection Rule Builder** (create, edit, apply, delete) with persisted rules and quick-access pill strip.
+  - Added **long-series episode range grid**, **federated local + Direct Mode search**, **6×6 TV DPAD Pinyin keyboard**, and **reduced-motion-aware shimmer loading skeletons** for Library and Media Detail pages.
+- **Family Profiles & Parental Controls**:
+  - Exposed end-to-end Family Profiles CRUD, active profile routing across Home/Continue Watching/Library, Kids Mode, max content rating ceilings, salted SHA-256 4-digit PIN protection (with target-profile PIN gate & Owner protection), TV-DPAD profile switcher, and Settings management card.
+- **Trakt.tv Bidirectional Playback Progress & Continue Watching Actions**:
+  - Added `Trakt.tv /sync/playback` bidirectional progress sync (startup/resume/periodic auto-sync + manual sync trigger with status feedback).
+  - Added **Remove from Continue Watching** (`clear_watch_progress`, preserving watched state) and **Play from Start** quick actions across Home cards, multi-copy sheets, and context menus.
+- **Opt-In Self-Signed TLS & Documentation**:
+  - Added explicit opt-in **Self-Signed TLS Certificate (`allow_insecure_tls`, strictly off by default)** with a confirmation dialog when encountering TLS certificate errors in network and media server source dialogs.
+  - Refreshed English and Simplified Chinese READMEs and added `docs/GITHUB_METADATA.md`.
+
+### Fixed
+- **Core Networking, Streaming & Disc Parsing**:
+  - Fixed WebDAV Digest authentication nonce rotation (`stale=true` challenge refresh & retry).
+  - Fixed HLS loopback proxy FIFO/EOF handling and BDMV playlist bounds checks.
+- **Player & Platform Stability**:
+  - Fixed TV Double-Back-to-Exit handling (`PopScope`), ASS kernel switch track preference persistence, Media3 `SimpleCache` teardown ordering and extensionless subtitle handling, Blu-ray disc menu auto-exit behavior, and thumbnail/memory cleanup.
+  - Hardened SurfSave redirect handling, HLS parsing, cookie isolation, vault clear, and download cleanup.
+  - Fixed compact desktop sidebar rail width transition overflow on `ActiveProfilePill` and guarded `AutoSyncController` / `LibrarySmartCollectionsNotifier` async lifecycles against disposed refs.
+
+## [0.3.6] - 2026-12-26
+
+- Fixed Blu-ray BD-J/HDMV disc menu OSD obstruction.
+- Added NSFW SurfSave zero-rule web sniffer & downloader tab.
+- Fixed macOS Metal EDR rendering.
+
+## [0.3.5] - 2026-12-25
+
+- Added Android Media3 hardware Dolby Vision / HDR engine and desktop `gpu-next` 10-bit HDR rendering.
+
+## [0.3.4] - 2026-12-25
+
+- Fixed Android Dolby Vision Profile 5 color mapping and HDR tone-mapping polish.
+
+## [0.3.0] - 2026-12-24
+
+- Pure Local/NAS Rust core, Jellyfin/Emby/Plex Direct Mode, AFR/SMTC, Tablet/Foldable Liquid Glass UX, smart metadata matching, Hansub subtitles, and modular official plugins.
