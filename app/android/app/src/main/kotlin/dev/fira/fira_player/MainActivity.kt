@@ -5,14 +5,19 @@ import android.annotation.TargetApi
 import android.app.PendingIntent
 import android.app.PictureInPictureParams
 import android.app.RemoteAction
+import android.app.UiModeManager
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.content.res.Configuration
+import android.graphics.Color
+import android.graphics.Rect
 import android.graphics.drawable.Icon
+import android.media.AudioManager
 import android.net.Uri
+import android.os.BatteryManager
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
@@ -21,10 +26,12 @@ import android.view.WindowManager
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
+import androidx.core.view.WindowCompat
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.android.FlutterActivityLaunchConfigs
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.EventChannel
+import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 import java.io.File
 import kotlin.math.roundToInt
@@ -37,7 +44,9 @@ class MainActivity : FlutterActivity() {
         private const val PLATFORM_CHANNEL = "dev.fira.player/platform"
         private const val MEDIA_SESSION_CHANNEL = "dev.fira.player/media_session"
         private const val FRAME_RATE_CHANNEL = "dev.fira.player/frame_rate"
+        private const val DEVICE_CONTROLS_CHANNEL = "fira.player/android_device_controls"
         private const val MEDIA_PERMISSION_REQ_CODE = 9410
+        private const val NOTIFICATION_PERMISSION_REQ_CODE = 9411
 
         // Android PictureInPictureParams enforces aspect ratio strictly within
         // [1/2.39, 2.39] (~[0.41841004, 2.39]). Clamping slightly inside prevents
@@ -58,7 +67,10 @@ class MainActivity : FlutterActivity() {
 
     private var webViewSniffer: WebViewSniffer? = null
     private var pendingStoragePermissionResult: MethodChannel.Result? = null
+    private var pendingNotificationPermissionResult: MethodChannel.Result? = null
+    private var notificationPermissionRequested: Boolean = false
     private var platformChannel: MethodChannel? = null
+    private var deviceControlsChannel: MethodChannel? = null
     private var mediaSessionChannel: MethodChannel? = null
     private var frameRateChannel: MethodChannel? = null
     private var media3MethodChannel: MethodChannel? = null
@@ -71,7 +83,9 @@ class MainActivity : FlutterActivity() {
     private var pipIsPlaying: Boolean = true
     private var pipAspectWidth: Int = DEFAULT_PIP_ASPECT_WIDTH
     private var pipAspectHeight: Int = DEFAULT_PIP_ASPECT_HEIGHT
+    private var pipSourceRectHint: Rect? = null
     private var pipControlReceiver: BroadcastReceiver? = null
+    private var isActivityStarted: Boolean = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         // Register JavaVM and applicationContext for Rust JNI (CredentialCipher & ndk-context)
@@ -81,8 +95,44 @@ class MainActivity : FlutterActivity() {
         initRustAndroidContext(applicationContext)
         BlurayAndroidRuntime.bootstrapEnvironment(applicationContext)
         super.onCreate(savedInstanceState)
-        val afr = FiraFrameRateController(this).also { frameRateController = it }
+        configureEdgeToEdgeAndCutout()
+        val afr = FiraFrameRateController(
+            activity = this,
+            videoSurfaceProvider = { media3Controller?.activeVideoSurfaceView },
+        ).also { frameRateController = it }
         afr.enableHighRefreshRate()
+    }
+
+    private fun configureEdgeToEdgeAndCutout() {
+        try {
+            WindowCompat.setDecorFitsSystemWindows(window, false)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                window.attributes = window.attributes.apply {
+                    layoutInDisplayCutoutMode =
+                        WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+                }
+            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                window.attributes = window.attributes.apply {
+                    layoutInDisplayCutoutMode =
+                        WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+                }
+            }
+            if (Build.VERSION.SDK_INT < 35) {
+                @Suppress("DEPRECATION")
+                window.statusBarColor = Color.TRANSPARENT
+                @Suppress("DEPRECATION")
+                window.navigationBarColor = Color.TRANSPARENT
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                window.isNavigationBarContrastEnforced = false
+                if (Build.VERSION.SDK_INT < 35) {
+                    @Suppress("DEPRECATION")
+                    window.isStatusBarContrastEnforced = false
+                }
+            }
+        } catch (_: Throwable) {
+            // Never disrupt Activity launch on OEM window quirks.
+        }
     }
 
     private external fun initRustAndroidContext(context: Context)
@@ -96,7 +146,10 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
-        val media3 = FiraMedia3Controller(this).also { media3Controller = it }
+        val media3 = FiraMedia3Controller(
+            activity = this,
+            onVideoSurfaceRecreated = { frameRateController?.reapplyVideoSurfaceFrameRate() },
+        ).also { media3Controller = it }
         media3MethodChannel = MethodChannel(
             flutterEngine.dartExecutor.binaryMessenger,
             FiraMedia3Controller.METHOD_CHANNEL,
@@ -180,7 +233,7 @@ class MainActivity : FlutterActivity() {
             SNIFFER_CHANNEL,
         ).setMethodCallHandler { call, result ->
             when (call.method) {
-                "sniffVideoUrl" -> {
+                "sniffVideoUrl", "sniffUrl" -> {
                     val url = call.argument<String>("url")?.trim()
                     if (url.isNullOrEmpty() ||
                         (!url.startsWith("http://") && !url.startsWith("https://"))
@@ -206,6 +259,7 @@ class MainActivity : FlutterActivity() {
                                     "streamUrl" to streamUrl,
                                     "referer" to sniffer.lastSniffedReferer,
                                     "userAgent" to sniffer.lastSniffedUserAgent,
+                                    "cookie" to sniffer.lastSniffedCookie,
                                     "usedNativeWebView" to true,
                                 ),
                             )
@@ -218,6 +272,32 @@ class MainActivity : FlutterActivity() {
                                 ),
                             )
                         }
+                    }
+                }
+
+                "sniffCandidates" -> {
+                    val url = call.argument<String>("url")?.trim()
+                    if (url.isNullOrEmpty() ||
+                        (!url.startsWith("http://") && !url.startsWith("https://"))
+                    ) {
+                        result.error("INVALID_URL", "Valid http(s) URL is required", null)
+                        return@setMethodCallHandler
+                    }
+                    val userAgent = call.argument<String>("userAgent")
+                    val referer = call.argument<String>("referer")
+                    val adBlocker = call.argument<Boolean>("adBlocker") ?: true
+                    val timeoutMs = (call.argument<Number>("timeoutMs")?.toLong()) ?: 15_000L
+                    val settleWindowMs = (call.argument<Number>("settleWindowMs")?.toLong()) ?: 2_800L
+
+                    sniffer.sniffCandidates(
+                        url = url,
+                        userAgent = userAgent,
+                        referer = referer,
+                        adBlocker = adBlocker,
+                        timeoutMs = timeoutMs,
+                        settleWindowMs = settleWindowMs,
+                    ) { candidates ->
+                        result.success(candidates.map { it.toMap() })
                     }
                 }
 
@@ -315,6 +395,7 @@ class MainActivity : FlutterActivity() {
                     val aspectHeight = call.argument<Number>("aspectHeight")?.toInt()
                     val playing = call.argument<Boolean>("playing")
                     if (playing != null) pipIsPlaying = playing
+                    parseSourceRectHint(call)?.let { pipSourceRectHint = it }
                     result.success(enterPipInternal(aspectWidth, aspectHeight))
                 }
 
@@ -324,15 +405,21 @@ class MainActivity : FlutterActivity() {
                     val aspectHeight = call.argument<Number>("aspectHeight")?.toInt()
                     val playing = call.argument<Boolean>("playing")
                     if (playing != null) pipIsPlaying = playing
+                    if (!enabled) {
+                        pipSourceRectHint = null
+                    } else {
+                        parseSourceRectHint(call)?.let { pipSourceRectHint = it }
+                    }
                     result.success(setAutoPipEnabledInternal(enabled, aspectWidth, aspectHeight))
                 }
 
-                "updatePipPlaybackState" -> {
+                "updatePipPlaybackState", "updatePlaybackState" -> {
                     val playing = call.argument<Boolean>("playing") ?: true
                     val aspectWidth = call.argument<Number>("aspectWidth")?.toInt()
                     val aspectHeight = call.argument<Number>("aspectHeight")?.toInt()
                     pipIsPlaying = playing
                     updatePipAspect(aspectWidth, aspectHeight)
+                    parseSourceRectHint(call)?.let { pipSourceRectHint = it }
                     result.success(refreshPipParamsInternal())
                 }
 
@@ -355,6 +442,157 @@ class MainActivity : FlutterActivity() {
         registerPipControlReceiver()
         configureMediaSessionChannel(flutterEngine)
         configureFrameRateChannel(flutterEngine)
+        configureDeviceControlsChannel(flutterEngine)
+    }
+
+    private fun configureDeviceControlsChannel(flutterEngine: FlutterEngine) {
+        val dcChannel = MethodChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
+            DEVICE_CONTROLS_CHANNEL,
+        )
+        deviceControlsChannel = dcChannel
+        dcChannel.setMethodCallHandler { call, result ->
+            when (call.method) {
+                "isAndroidTv" -> {
+                    result.success(isAndroidTvInternal())
+                }
+
+                "getMediaVolume" -> {
+                    result.success(getMediaVolumeInternal())
+                }
+
+                "setMediaVolume" -> {
+                    val volume = call.argument<Number>("volume")?.toDouble()
+                    result.success(setMediaVolumeInternal(volume))
+                }
+
+                "getBatteryStatus" -> {
+                    result.success(getBatteryStatusInternal())
+                }
+
+                "requestNotificationPermission" -> {
+                    requestNotificationPermissionInternal(result)
+                }
+
+                else -> result.notImplemented()
+            }
+        }
+    }
+
+    private fun isAndroidTvInternal(): Boolean {
+        return try {
+            val uiModeManager = getSystemService(Context.UI_MODE_SERVICE) as? UiModeManager
+            val isTvMode = uiModeManager?.currentModeType == Configuration.UI_MODE_TYPE_TELEVISION
+            val hasLeanback = packageManager.hasSystemFeature(PackageManager.FEATURE_LEANBACK)
+            isTvMode || hasLeanback
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    private fun getMediaVolumeInternal(): Double {
+        return try {
+            val am = getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return 0.5
+            val maxVol = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+            val minVol = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                am.getStreamMinVolume(AudioManager.STREAM_MUSIC)
+            } else {
+                0
+            }
+            val curVol = am.getStreamVolume(AudioManager.STREAM_MUSIC)
+            val span = (maxVol - minVol).coerceAtLeast(1)
+            ((curVol - minVol).toDouble() / span.toDouble()).coerceIn(0.0, 1.0)
+        } catch (_: Throwable) {
+            0.5
+        }
+    }
+
+    private fun setMediaVolumeInternal(requested: Double?): Boolean {
+        if (requested == null || !requested.isFinite()) return false
+        return try {
+            val am = getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return false
+            val clamped = requested.coerceIn(0.0, 1.0)
+            val maxVol = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+            val minVol = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                am.getStreamMinVolume(AudioManager.STREAM_MUSIC)
+            } else {
+                0
+            }
+            val span = (maxVol - minVol).coerceAtLeast(1)
+            val targetIndex = (minVol + (clamped * span).roundToInt()).coerceIn(minVol, maxVol)
+            // flags = 0: adjust STREAM_MUSIC cleanly without spamming system volume HUD.
+            am.setStreamVolume(AudioManager.STREAM_MUSIC, targetIndex, 0)
+            true
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    private fun getBatteryStatusInternal(): Map<String, Any> {
+        return try {
+            val bm = getSystemService(Context.BATTERY_SERVICE) as? BatteryManager
+            val sticky = try {
+                registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+            } catch (_: Throwable) {
+                null
+            }
+            var level = bm?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY) ?: -1
+            if (level !in 0..100 && sticky != null) {
+                val rawLevel = sticky.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
+                val rawScale = sticky.getIntExtra(BatteryManager.EXTRA_SCALE, -1)
+                if (rawLevel >= 0 && rawScale > 0) {
+                    level = ((rawLevel * 100f) / rawScale.toFloat()).roundToInt()
+                }
+            }
+            val safeLevel = level.coerceIn(0, 100)
+            val status = sticky?.getIntExtra(BatteryManager.EXTRA_STATUS, -1) ?: -1
+            val charging = if (status >= 0) {
+                status == BatteryManager.BATTERY_STATUS_CHARGING ||
+                    status == BatteryManager.BATTERY_STATUS_FULL
+            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && bm != null) {
+                bm.isCharging
+            } else {
+                false
+            }
+            mapOf(
+                "level" to safeLevel,
+                "charging" to charging,
+            )
+        } catch (_: Throwable) {
+            mapOf(
+                "level" to 100,
+                "charging" to false,
+            )
+        }
+    }
+
+    private fun requestNotificationPermissionInternal(result: MethodChannel.Result) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+            result.success(true)
+            return
+        }
+        val perm = Manifest.permission.POST_NOTIFICATIONS
+        if (ContextCompat.checkSelfPermission(this, perm) == PackageManager.PERMISSION_GRANTED) {
+            result.success(true)
+            return
+        }
+        if (notificationPermissionRequested) {
+            result.success(false)
+            return
+        }
+        notificationPermissionRequested = true
+        pendingNotificationPermissionResult?.success(false)
+        pendingNotificationPermissionResult = result
+        try {
+            ActivityCompat.requestPermissions(
+                this,
+                arrayOf(perm),
+                NOTIFICATION_PERMISSION_REQ_CODE,
+            )
+        } catch (_: Throwable) {
+            pendingNotificationPermissionResult = null
+            result.success(false)
+        }
     }
 
     private fun configureMediaSessionChannel(flutterEngine: FlutterEngine) {
@@ -373,6 +611,7 @@ class MainActivity : FlutterActivity() {
                     val subtitle = call.argument<String>("subtitle")
                     val durationMs = call.argument<Number>("durationMs")?.toLong() ?: 0L
                     val artworkPath = call.argument<String>("artworkPath")
+                    val artworkUrl = call.argument<String>("artworkUrl")
                     val backgroundAudioEnabled = call.argument<Boolean>("backgroundAudioEnabled") ?: true
                     val isPlaying = call.argument<Boolean>("isPlaying") ?: true
                     val positionMs = call.argument<Number>("positionMs")?.toLong() ?: 0L
@@ -392,6 +631,7 @@ class MainActivity : FlutterActivity() {
                         speed = speed,
                         canSkipNext = canSkipNext,
                         canSkipPrev = canSkipPrev,
+                        artworkUrl = artworkUrl,
                     )
                     result.success(ok)
                 }
@@ -406,6 +646,7 @@ class MainActivity : FlutterActivity() {
                     val title = call.argument<String>("title")
                     val subtitle = call.argument<String>("subtitle")
                     val artworkPath = call.argument<String>("artworkPath")
+                    val artworkUrl = call.argument<String>("artworkUrl")
                     val backgroundAudioEnabled = call.argument<Boolean>("backgroundAudioEnabled")
 
                     val ok = FiraMediaPlaybackService.updatePlaybackState(
@@ -420,6 +661,7 @@ class MainActivity : FlutterActivity() {
                         subtitle = subtitle,
                         artworkPath = artworkPath,
                         backgroundAudioEnabled = backgroundAudioEnabled,
+                        artworkUrl = artworkUrl,
                     )
                     result.success(ok)
                 }
@@ -439,7 +681,10 @@ class MainActivity : FlutterActivity() {
     }
 
     private fun configureFrameRateChannel(flutterEngine: FlutterEngine) {
-        val afr = frameRateController ?: FiraFrameRateController(this).also {
+        val afr = frameRateController ?: FiraFrameRateController(
+            activity = this,
+            videoSurfaceProvider = { media3Controller?.activeVideoSurfaceView },
+        ).also {
             frameRateController = it
         }
         val frChannel = MethodChannel(
@@ -504,6 +749,8 @@ class MainActivity : FlutterActivity() {
         displayCapabilitiesChannel?.setMethodCallHandler(null)
         displayCapabilitiesChannel = null
         displayCapabilityProbe = null
+        deviceControlsChannel?.setMethodCallHandler(null)
+        deviceControlsChannel = null
         platformChannel?.setMethodCallHandler(null)
         platformChannel = null
         super.cleanUpFlutterEngine(flutterEngine)
@@ -693,6 +940,19 @@ class MainActivity : FlutterActivity() {
         return Rational(scaledNum, 1000)
     }
 
+    private fun parseSourceRectHint(call: MethodCall): Rect? {
+        val left = call.argument<Number>("sourceRectLeft")?.toInt()
+        val top = call.argument<Number>("sourceRectTop")?.toInt()
+        val right = call.argument<Number>("sourceRectRight")?.toInt()
+        val bottom = call.argument<Number>("sourceRectBottom")?.toInt()
+        if (left != null && top != null && right != null && bottom != null &&
+            right > left && bottom > top
+        ) {
+            return Rect(left, top, right, bottom)
+        }
+        return null
+    }
+
     @TargetApi(Build.VERSION_CODES.O)
     private fun buildPipParams(
         width: Int,
@@ -703,6 +963,9 @@ class MainActivity : FlutterActivity() {
         val builder = PictureInPictureParams.Builder()
             .setAspectRatio(clampedPipAspectRatio(width, height))
             .setActions(buildPipActions(isPlaying))
+        pipSourceRectHint?.takeIf { !it.isEmpty }?.let { rect ->
+            builder.setSourceRectHint(rect)
+        }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             builder.setAutoEnterEnabled(autoEnter)
             builder.setSeamlessResizeEnabled(true)
@@ -768,6 +1031,12 @@ class MainActivity : FlutterActivity() {
     ) {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
         notifyPipModeChanged(isInPictureInPictureMode)
+        // On Android 12+, dismissing PiP via the close button often delivers onStop()
+        // while isInPictureInPictureMode is still true, then invokes this callback with
+        // false while the Activity is stopped. Pause cleanly if background audio is off.
+        if (!isInPictureInPictureMode && !isActivityStarted) {
+            pausePlaybackIfBackgroundAudioDisallowed()
+        }
     }
 
     private fun notifyPipModeChanged(inPipMode: Boolean) {
@@ -799,23 +1068,63 @@ class MainActivity : FlutterActivity() {
             pendingStoragePermissionResult = null
             return
         }
+        if (requestCode == NOTIFICATION_PERMISSION_REQ_CODE) {
+            val granted = grantResults.isNotEmpty() &&
+                grantResults[0] == PackageManager.PERMISSION_GRANTED
+            pendingNotificationPermissionResult?.success(granted)
+            pendingNotificationPermissionResult = null
+            return
+        }
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+    }
+
+    override fun onStart() {
+        super.onStart()
+        isActivityStarted = true
+    }
+
+    override fun onResume() {
+        super.onResume()
+        media3Controller?.onActivityResume()
+        frameRateController?.onActivityResume()
+    }
+
+    override fun onPause() {
+        val inPip = Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && isInPictureInPictureMode
+        media3Controller?.onActivityPause(inPip)
+        super.onPause()
+    }
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        media3Controller?.onTrimMemory(level)
+        FiraMediaPlaybackService.onMemoryPressure(level)
+    }
+
+    private fun pausePlaybackIfBackgroundAudioDisallowed() {
+        if (isChangingConfigurations) return
+        if (FiraMediaPlaybackService.isBackgroundAudioEnabled()) return
+
+        val media3Paused = media3Controller?.pauseIfPlaying() == true
+        val shouldNotify = media3Paused ||
+            FiraMediaPlaybackService.isCurrentlyPlaying() ||
+            (autoPipEnabled && pipIsPlaying)
+        if (shouldNotify) {
+            pipIsPlaying = false
+            notifyMediaSessionAction("pause", emptyMap())
+        }
     }
 
     override fun onStop() {
         super.onStop()
+        isActivityStarted = false
         val inPip = Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && isInPictureInPictureMode
         // When backgroundAudioEnabled == true (or when PiP is active / rotating),
         // keep audio & the foreground MediaPlaybackService running uninterrupted.
         // When backgroundAudioEnabled == false and user leaves the app without PiP,
-        // request pause so background audio is disabled cleanly.
-        if (!inPip &&
-            !isChangingConfigurations &&
-            FiraMediaPlaybackService.isSessionActive() &&
-            !FiraMediaPlaybackService.isBackgroundAudioEnabled() &&
-            FiraMediaPlaybackService.isCurrentlyPlaying()
-        ) {
-            notifyMediaSessionAction("pause", emptyMap())
+        // pause playback cleanly so audio never leaks in the background.
+        if (!inPip) {
+            pausePlaybackIfBackgroundAudioDisallowed()
         }
     }
 
@@ -823,6 +1132,8 @@ class MainActivity : FlutterActivity() {
         unregisterPipControlReceiver()
         pendingStoragePermissionResult?.success(false)
         pendingStoragePermissionResult = null
+        pendingNotificationPermissionResult?.success(false)
+        pendingNotificationPermissionResult = null
         if (isFinishing) {
             frameRateController?.restoreDefaultFrameRate()
             FiraMediaPlaybackService.stopSession(this)
@@ -841,6 +1152,8 @@ class MainActivity : FlutterActivity() {
         displayCapabilitiesChannel?.setMethodCallHandler(null)
         displayCapabilitiesChannel = null
         displayCapabilityProbe = null
+        deviceControlsChannel?.setMethodCallHandler(null)
+        deviceControlsChannel = null
         platformChannel?.setMethodCallHandler(null)
         platformChannel = null
         webViewSniffer?.cancel()
