@@ -1842,6 +1842,26 @@ class AppLocalizationsJa extends AppLocalizations {
   String get engineAndroidRendererMediacodec => 'mediacodec 直接出力';
 
   @override
+  String get enginePlaybackBackendLabel => '再生エンジンとネイティブ HDR 出力';
+
+  @override
+  String get enginePlaybackBackendAuto => '自動 (スマート HDR / DV)';
+
+  @override
+  String get enginePlaybackBackendNativeHdrAndroid =>
+      'Media3 直接出力 (HW DV / 真 HDR)';
+
+  @override
+  String get enginePlaybackBackendNativeHdrPc => 'gpu-next ネイティブ (10-bit HDR)';
+
+  @override
+  String get enginePlaybackBackendLibmpv => 'libmpv (ASS 字幕 / シェーダー)';
+
+  @override
+  String get enginePlaybackBackendHint =>
+      '自動モードでは Android の Dolby Vision / HDR を Media3 SurfaceView（ハードウェア直出力）で再生し、ASS 字幕や Blu-ray は libmpv を使用します。PC は gpu-next ネイティブ 10-bit HDR 出力を使用します。';
+
+  @override
   String get engineHdrToneMappingLabel => 'HDR / Dolby Vision トーンマッピング';
 
   @override

@@ -58,7 +58,7 @@ extension _VideoPlayerSheets on _VideoPlayerPageState {
 
   void _onPinchZoomChanged(double nextZoom) {
     _update(() => _videoZoom = nextZoom);
-    unawaited(MpvEngineConfigurator.setVideoZoom(_player, nextZoom));
+    unawaited(_backendSetZoom(nextZoom));
   }
 
   void _onPinchZoomEnd(double finalZoom) {
@@ -69,7 +69,7 @@ extension _VideoPlayerSheets on _VideoPlayerPageState {
 
   void _resetVideoZoom() {
     _update(() => _videoZoom = 1.0);
-    unawaited(MpvEngineConfigurator.setVideoZoom(_player, 1.0));
+    unawaited(_backendSetZoom(1.0));
   }
 
   void _toggleFitCrop() {
@@ -80,7 +80,8 @@ extension _VideoPlayerSheets on _VideoPlayerPageState {
       _videoFit = nextFit;
       _videoZoom = 1.0;
     });
-    unawaited(MpvEngineConfigurator.setVideoZoom(_player, 1.0));
+    _backendSyncBoxFit(nextFit);
+    unawaited(_backendSetZoom(1.0));
     _persistEngineSettings((s) => s.copyWith(defaultVideoFit: nextFit));
     final l10n = AppLocalizations.of(context);
     _showTransient(FiraTransientFeedback(
@@ -265,7 +266,7 @@ extension _VideoPlayerSheets on _VideoPlayerPageState {
     final next = realTracks[(currentIdx + 1) % realTracks.length];
     _activeTrack = _activeTrack.copyWith(audio: next);
     _saveTrackPreferences();
-    unawaited(_player.setAudioTrack(next));
+    unawaited(_backendSelectAudioTrack(next));
     _showTransient(FiraTransientFeedback(
       icon: Icons.audiotrack_rounded,
       label: next.title ?? next.language ?? next.id,
@@ -565,6 +566,7 @@ extension _VideoPlayerSheets on _VideoPlayerPageState {
     onVideoZoomChanged: _onPinchZoomChanged,
     onVideoFitChanged: (fit) {
       _update(() => _videoFit = fit);
+      _backendSyncBoxFit(fit);
       _persistEngineSettings((s) => s.copyWith(defaultVideoFit: fit));
     },
     onShaderPresetChanged: (preset) {
@@ -582,7 +584,7 @@ extension _VideoPlayerSheets on _VideoPlayerPageState {
       _update(() => _activeTrack = _activeTrack.copyWith(audio: t));
       _saveTrackPreferences();
       unawaited(
-        _player.setAudioTrack(t).then(
+        _backendSelectAudioTrack(t).then(
           (_) => Future<void>.delayed(
             const Duration(milliseconds: 250),
             _refreshStartupFormatBadges,
@@ -653,6 +655,7 @@ extension _VideoPlayerSheets on _VideoPlayerPageState {
     getVideoZoom: () => _videoZoom,
     onVideoFitChanged: (fit) {
       _update(() => _videoFit = fit);
+      _backendSyncBoxFit(fit);
       _persistEngineSettings((s) => s.copyWith(defaultVideoFit: fit));
     },
     onAudioDelayChanged: (sec) {

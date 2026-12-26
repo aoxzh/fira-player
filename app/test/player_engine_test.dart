@@ -150,7 +150,9 @@ void main() {
     await tester.pump();
     expect(current.renderProfile, FiraRenderProfile.smooth);
 
-    await tester.tap(find.text('Spline'));
+    final spline = find.text('Spline');
+    await tester.ensureVisible(spline);
+    await tester.tap(spline);
     await tester.pump();
     expect(current.hdrToneMapping, FiraHdrToneMapping.spline);
 

@@ -7,6 +7,21 @@ import 'dart:io' show Platform;
 
 import '../../l10n/generated/app_localizations.dart';
 
+/// 跨平台播放内核与真 HDR 渲染通道策略。
+///
+/// - [auto]：智能真 HDR / 杜比视界（推荐）
+///   - Android：杜比视界 / HDR10 / HLG 自动切原生 Media3 SurfaceView 硬件直出（调用系统 `video/dolby-vision` 与 10-bit HDR）；
+///     日常 ASS 特效字幕 / 蓝光光盘 / Media3 不支持编码自动走 `libmpv`。
+///   - PC（Windows / macOS / Linux）：自动挂载原生 `vo=gpu-next` 10-bit HDR 硬件表面（Windows D3D11 / macOS Metal EDR / Linux X11），
+///     不支持环境自动平滑回落 `media_kit` 纹理模式。
+/// - [nativeHdr]：优先原生真 HDR / 硬件杜比视界直出（Android Media3 / PC `gpu-next` 原生表面）。
+/// - [libmpv]：标准 `libmpv` 引擎（ASS 特效字幕 / 着色器 / 蓝光菜单全功能兼容）。
+enum FiraPlaybackBackendMode {
+  auto,
+  nativeHdr,
+  libmpv,
+}
+
 /// Android 视频渲染后端选择（参考 Kazumi / mpv-android 4K 调优最佳实践）。
 enum FiraAndroidVideoRenderer {
   /// 自动：Android 14+ (API >= 34) 使用 `gpu-next` (Vulkan/libplacebo)，更低版本使用 `gpu`。
@@ -403,6 +418,8 @@ class FiraLivePlaybackTelemetry {
     this.videoGamma,
     this.hdrPeak,
     this.dolbyVisionProfile,
+    this.playbackKernel,
+    this.isNativeHdrOutput = false,
   });
 
   final String? hwdecCurrent;
@@ -423,6 +440,8 @@ class FiraLivePlaybackTelemetry {
   final String? videoGamma;
   final double? hdrPeak;
   final int? dolbyVisionProfile;
+  final String? playbackKernel;
+  final bool isNativeHdrOutput;
 
   bool get isHardwareDecoding =>
       hwdecCurrent != null &&

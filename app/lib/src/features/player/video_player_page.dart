@@ -2,8 +2,9 @@
 // 集成 4K HDR/Anime4K、章节刻度（PLY-09）、OP/ED 跳过（ENR-08）、A-B/旋转/增益 DRC（PLY-06/08）与置顶小窗（PLY-11）。
 
 import 'dart:async';
+import 'dart:io' show Platform;
 
-import 'package:flutter/foundation.dart' show ValueListenable;
+import 'package:flutter/foundation.dart' show ValueListenable, kIsWeb;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:media_kit/media_kit.dart';
@@ -20,12 +21,15 @@ import '../../theme/theme.dart';
 import '../cast/connect_runtime.dart';
 import '../settings/auto_sync_controller.dart';
 import 'android_brightness.dart';
+import 'android_media3_engine.dart';
 import 'anime4k_shaders.dart';
 import 'bluray_menu_overlay.dart';
 import 'bluray_runtime.dart';
 import 'danmaku_engine.dart';
 import 'disc_menu_interactive_layer.dart';
 import 'live_thumbnail_preview.dart';
+import 'pc_native_hdr_surface.dart';
+import 'playback_backend_resolver.dart';
 import 'player_engine.dart';
 import 'player_features.dart';
 import 'player_format_badges.dart';
@@ -46,6 +50,7 @@ import 'video_player_osd.dart';
 
 part 'video_player_page_sheets.dart';
 part 'video_player_page_platform.dart';
+part 'video_player_page_native_backend.dart';
 
 class VideoPlayerPage extends ConsumerStatefulWidget {
   const VideoPlayerPage({
@@ -106,7 +111,12 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage> {
   static const List<double> _speedSteps = [0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 3.0];
 
   late final Player _player;
-  late final VideoController _controller;
+  VideoController? _controller;
+  FiraActivePlaybackKernel _activeKernel = FiraActivePlaybackKernel.libmpvTexture;
+  PcNativeHdrSurfaceController? _pcNativeHdr;
+  AndroidMedia3Engine? _androidMedia3;
+  bool _androidKernelHandedOff = false;
+  final List<StreamSubscription<dynamic>> _media3Subs = [];
   late final PlayerTeardownCoordinator _teardown;
   late final FiraCoreService _core;
   late final ConnectRuntimeNotifier _connectNotifier;
@@ -235,7 +245,7 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage> {
     }
     _player = Player(configuration: MpvEngineConfigurator.createPlayerConfiguration(engineSettings));
     _teardown = widget.teardownCoordinator ?? PlayerTeardownCoordinator(MediaKitPlayerControl(_player));
-    _controller = VideoController(_player, configuration: MpvEngineConfigurator.createVideoControllerConfiguration(engineSettings));
+    _initControllerIfTextureKernel(engineSettings);
     _timelineListenable = Listenable.merge([_positionVN, _durationVN, _bufferVN]);
     final platform = _player.platform;
     _liveThumbController = LiveThumbnailPreviewController(
@@ -417,6 +427,9 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage> {
       _downloadedSubs = discoveredSubs.downloaded;
       _sidecarSubs = discoveredSubs.sidecarsAndTarget;
     }
+    if (await _preparePlaybackKernelForOpen(engineSettings, subtitleStyle)) {
+      return;
+    }
     await openPlayerMediaTarget(
       player: _player,
       target: widget.target,
@@ -591,6 +604,7 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage> {
 
   void _stopAndSilenceSync() {
     _cancelTimersAndSubs();
+    unawaited(_disposeNativeBackends());
     unawaited(_teardown.stopImmediately());
   }
 
@@ -624,12 +638,12 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage> {
       onShowOsd: _revealOsd,
       onOsdInteraction: _scheduleHideOsd,
       onMediaPlay: () {
-        unawaited(_player.play());
+        unawaited(_backendPlay());
         _syncPlay.sendPlay(_positionVN.value);
         _revealOsd();
       },
       onMediaPause: () {
-        unawaited(_player.pause());
+        unawaited(_backendPause());
         _syncPlay.sendPause(_positionVN.value);
         _revealOsd();
       },
@@ -637,7 +651,7 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage> {
       onToggleLock: _toggleScreenLock,
       onExit: () => unawaited(_handleExit()),
       onRevealLockHint: _revealLockHint,
-      onPlayOrPause: () { unawaited(_player.playOrPause()); _revealOsd(); },
+      onPlayOrPause: () { unawaited(_backendPlayOrPause()); _revealOsd(); },
       onSeekRelative: (d) { _seekRelative(d); _revealOsd(); },
       onVolumeDelta: (d) => _setVolumeLevel(_volume + d),
       onToggleMute: _toggleMute,
@@ -690,6 +704,7 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage> {
     _cancelTimersAndSubs();
     _androidPip.isInPipMode.removeListener(_onAndroidPipModeChanged);
     final handoff = _handingOffToReplacement;
+    unawaited(_disposeNativeBackends());
     unawaited(_teardown.shutdownAndDispose(safeCleanups: [
       () => unawaited(_liveThumbController.dispose()),
       () => unawaited(_platformSession.dispose(handoffToNextPlayer: handoff)),
@@ -736,7 +751,7 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage> {
       child: Focus(
       focusNode: _focusNode, autofocus: true, onKeyEvent: _handleKey,
       child: Scaffold(
-        backgroundColor: Colors.black,
+        backgroundColor: _usesTransparentNativeSurface ? Colors.transparent : Colors.black,
         body: isTabletopActive && !_discMenuInteractive && !_locked
             ? _buildTabletopView(context, hasPrev: hasPrev, hasNext: hasNext)
             : MouseRegion(
@@ -756,21 +771,21 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage> {
                 onHover: () { if (!_discMenuInteractive) _revealOsd(fromHover: true); },
                 onTapToggleOsd: () { _osdVisibleVN.value = !_osdVisibleVN.value; if (_osdVisibleVN.value) _scheduleHideOsd(); },
                 onRevealLockHint: _revealLockHint, onSeekRelative: _seekRelative,
-                onSeekCommit: (pos) => unawaited(_player.seek(pos)),
+                onSeekCommit: (pos) => unawaited(_backendSeek(pos)),
                 onDoubleTapPlayPause: _handleDoubleTapPlayPause,
                 onMouseWheelVolumeDelta: (delta) => _setVolumeLevel(_volume + delta),
                 onDoubleClickToggleFullscreen: () => unawaited(_toggleFullscreen()),
                 onZoomChanged: _onPinchZoomChanged,
                 onZoomEnd: _onPinchZoomEnd,
                 onBrightnessChanged: _onBrightnessGestureChanged,
-                onVolumeChanged: (v) { _volume = v; _volumeVN.value = v; unawaited(_player.setVolume(v)); },
+                onVolumeChanged: (v) { _volume = v; _volumeVN.value = v; unawaited(_backendSetVolume(v)); },
                 onDragStateChanged: (mode, origin, preview) {
                   _scrubPreviewPosVN.value = preview;
                   if (mode != _dragMode || origin != _seekOrigin) setState(() { _dragMode = mode; _seekOrigin = origin; });
                 },
                 onSpeedBoostChanged: (active, rate) {
                   setState(() { _speedBoostActive = active; if (active) _boostRate = rate; });
-                  unawaited(_player.setRate(rate));
+                  unawaited(_backendSetRate(rate));
                 },
                 child: _buildSharedVideoSurface(),
               ),
@@ -883,12 +898,12 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage> {
                           onSliderEnd: (v) {
                             _sliderDragMsVN.value = null;
                             final targetPos = Duration(milliseconds: v.round());
-                            unawaited(_player.seek(targetPos)); _syncPlay.sendSeek(targetPos, playing: _playing); _scheduleHideOsd();
+                            unawaited(_backendSeek(targetPos)); _syncPlay.sendSeek(targetPos, playing: _playing); _scheduleHideOsd();
                           },
                           onSeekRelative: _seekRelative,
                           onPlayOrPause: () {
                             final willPlay = !_playing;
-                            unawaited(_player.playOrPause());
+                            unawaited(_backendPlayOrPause());
                             if (willPlay) { _syncPlay.sendPlay(_positionVN.value); } else { _syncPlay.sendPause(_positionVN.value); }
                           },
                           onToggleMute: _toggleMute, onSelectSpeed: (v) => _setPlaybackSpeed(v),

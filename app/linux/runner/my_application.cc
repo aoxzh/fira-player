@@ -16,6 +16,30 @@ static void first_frame_cb(MyApplication* self, FlView* view) {
   gtk_widget_show(gtk_widget_get_toplevel(GTK_WIDGET(view)));
 }
 
+// Handle "dev.fira.player/native_hdr_surface": GTK3 FlView renders into an opaque
+// GtkGLArea, so Linux safely reports supported=false and keeps libmpv texture mode
+// with full libplacebo HDR tone-mapping without obscuring Flutter OSD overlays.
+static void hdr_surface_method_call_cb(FlMethodChannel* channel,
+                                       FlMethodCall* method_call,
+                                       gpointer user_data) {
+  const gchar* method = fl_method_call_get_name(method_call);
+  g_autoptr(FlMethodResponse) response = nullptr;
+  if (strcmp(method, "attach") == 0) {
+    g_autoptr(FlValue) result = fl_value_new_map();
+    fl_value_set_string_take(result, "supported", fl_value_new_bool(FALSE));
+    fl_value_set_string_take(result, "backend", fl_value_new_string("libmpv"));
+    response = FL_METHOD_RESPONSE(fl_method_success_response_new(result));
+  } else if (strcmp(method, "detach") == 0 ||
+             strcmp(method, "setRect") == 0 ||
+             strcmp(method, "setVisible") == 0) {
+    g_autoptr(FlValue) result = fl_value_new_bool(TRUE);
+    response = FL_METHOD_RESPONSE(fl_method_success_response_new(result));
+  } else {
+    response = FL_METHOD_RESPONSE(fl_method_not_implemented_response_new());
+  }
+  fl_method_call_respond(method_call, response, nullptr);
+}
+
 // Implements GApplication::activate.
 static void my_application_activate(GApplication* application) {
   MyApplication* self = MY_APPLICATION(application);
@@ -55,6 +79,13 @@ static void my_application_activate(GApplication* application) {
   gtk_widget_realize(GTK_WIDGET(view));
 
   fl_register_plugins(FL_PLUGIN_REGISTRY(view));
+
+  g_autoptr(FlStandardMethodCodec) hdr_codec = fl_standard_method_codec_new();
+  FlMethodChannel* hdr_channel = fl_method_channel_new(
+      fl_engine_get_binary_messenger(fl_view_get_engine(view)),
+      "dev.fira.player/native_hdr_surface", FL_METHOD_CODEC(hdr_codec));
+  fl_method_channel_set_method_call_handler(
+      hdr_channel, hdr_surface_method_call_cb, nullptr, nullptr);
 
   gtk_widget_grab_focus(GTK_WIDGET(view));
 }

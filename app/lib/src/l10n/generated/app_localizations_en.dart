@@ -1876,6 +1876,27 @@ class AppLocalizationsEn extends AppLocalizations {
   String get engineAndroidRendererMediacodec => 'mediacodec_embed';
 
   @override
+  String get enginePlaybackBackendLabel => 'Playback Kernel & True HDR Output';
+
+  @override
+  String get enginePlaybackBackendAuto => 'Auto (Smart True HDR / DV)';
+
+  @override
+  String get enginePlaybackBackendNativeHdrAndroid =>
+      'Android Media3 (HW DV / 10-bit HDR)';
+
+  @override
+  String get enginePlaybackBackendNativeHdrPc =>
+      'Native gpu-next (10-bit HDR Surface)';
+
+  @override
+  String get enginePlaybackBackendLibmpv => 'libmpv (ASS Subtitles / Shaders)';
+
+  @override
+  String get enginePlaybackBackendHint =>
+      'Auto uses Android Media3 SurfaceView (hardware Dolby Vision & 10-bit HDR) or PC gpu-next native HDR surface, and falls back to libmpv for ASS subtitles, Blu-ray menus & exotic codecs.';
+
+  @override
   String get engineHdrToneMappingLabel => 'HDR Tone Mapping';
 
   @override

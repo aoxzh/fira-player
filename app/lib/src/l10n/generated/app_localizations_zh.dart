@@ -1825,6 +1825,26 @@ class AppLocalizationsZh extends AppLocalizations {
   String get engineAndroidRendererMediacodec => 'mediacodec 直出';
 
   @override
+  String get enginePlaybackBackendLabel => '播放内核与真 HDR 硬件直出';
+
+  @override
+  String get enginePlaybackBackendAuto => '自动 (智能真 HDR / 杜比视界)';
+
+  @override
+  String get enginePlaybackBackendNativeHdrAndroid =>
+      'Media3 硬件直出 (杜比视界 / 真 HDR)';
+
+  @override
+  String get enginePlaybackBackendNativeHdrPc => 'gpu-next 原生表面 (10-bit 真 HDR)';
+
+  @override
+  String get enginePlaybackBackendLibmpv => 'libmpv (ASS 特效字幕 / 着色器)';
+
+  @override
+  String get enginePlaybackBackendHint =>
+      '自动模式下：安卓端杜比视界 / HDR 影片自动走 Media3 SurfaceView 硬件直出点亮真 HDR，ASS 字幕与蓝光盘走 libmpv；PC 端自动走 gpu-next 原生 10-bit HDR 硬件表面。';
+
+  @override
   String get engineHdrToneMappingLabel => 'HDR / 杜比视界 色调映射';
 
   @override
@@ -6197,6 +6217,26 @@ class AppLocalizationsZhHant extends AppLocalizationsZh {
 
   @override
   String get engineAndroidRendererMediacodec => 'mediacodec 直出';
+
+  @override
+  String get enginePlaybackBackendLabel => '播放核心與真 HDR 硬體直出';
+
+  @override
+  String get enginePlaybackBackendAuto => '自動 (智慧真 HDR / 杜比視界)';
+
+  @override
+  String get enginePlaybackBackendNativeHdrAndroid =>
+      'Media3 硬體直出 (杜比視界 / 真 HDR)';
+
+  @override
+  String get enginePlaybackBackendNativeHdrPc => 'gpu-next 原生表面 (10-bit 真 HDR)';
+
+  @override
+  String get enginePlaybackBackendLibmpv => 'libmpv (ASS 特效字幕 / 著色器)';
+
+  @override
+  String get enginePlaybackBackendHint =>
+      '自動模式下：Android 端杜比視界 / HDR 影片自動走 Media3 SurfaceView 硬體直出點亮真 HDR，ASS 字幕與藍光片走 libmpv；PC 端自動走 gpu-next 原生 10-bit HDR 硬體表面。';
 
   @override
   String get engineHdrToneMappingLabel => 'HDR / 杜比視界 色調映射';
@@ -10573,6 +10613,26 @@ class AppLocalizationsZhTw extends AppLocalizationsZh {
 
   @override
   String get engineAndroidRendererMediacodec => 'mediacodec 直出';
+
+  @override
+  String get enginePlaybackBackendLabel => '播放核心與真 HDR 硬體直出';
+
+  @override
+  String get enginePlaybackBackendAuto => '自動 (智慧真 HDR / 杜比視界)';
+
+  @override
+  String get enginePlaybackBackendNativeHdrAndroid =>
+      'Media3 硬體直出 (杜比視界 / 真 HDR)';
+
+  @override
+  String get enginePlaybackBackendNativeHdrPc => 'gpu-next 原生表面 (10-bit 真 HDR)';
+
+  @override
+  String get enginePlaybackBackendLibmpv => 'libmpv (ASS 特效字幕 / 著色器)';
+
+  @override
+  String get enginePlaybackBackendHint =>
+      '自動模式下：Android 端杜比視界 / HDR 影片自動走 Media3 SurfaceView 硬體直出點亮真 HDR，ASS 字幕與藍光片走 libmpv；PC 端自動走 gpu-next 原生 10-bit HDR 硬體表面。';
 
   @override
   String get engineHdrToneMappingLabel => 'HDR / 杜比視界 色調映射';

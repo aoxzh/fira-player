@@ -3582,6 +3582,42 @@ abstract class AppLocalizations {
   /// **'mediacodec_embed'**
   String get engineAndroidRendererMediacodec;
 
+  /// No description provided for @enginePlaybackBackendLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'Playback Kernel & True HDR Output'**
+  String get enginePlaybackBackendLabel;
+
+  /// No description provided for @enginePlaybackBackendAuto.
+  ///
+  /// In en, this message translates to:
+  /// **'Auto (Smart True HDR / DV)'**
+  String get enginePlaybackBackendAuto;
+
+  /// No description provided for @enginePlaybackBackendNativeHdrAndroid.
+  ///
+  /// In en, this message translates to:
+  /// **'Android Media3 (HW DV / 10-bit HDR)'**
+  String get enginePlaybackBackendNativeHdrAndroid;
+
+  /// No description provided for @enginePlaybackBackendNativeHdrPc.
+  ///
+  /// In en, this message translates to:
+  /// **'Native gpu-next (10-bit HDR Surface)'**
+  String get enginePlaybackBackendNativeHdrPc;
+
+  /// No description provided for @enginePlaybackBackendLibmpv.
+  ///
+  /// In en, this message translates to:
+  /// **'libmpv (ASS Subtitles / Shaders)'**
+  String get enginePlaybackBackendLibmpv;
+
+  /// No description provided for @enginePlaybackBackendHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Auto uses Android Media3 SurfaceView (hardware Dolby Vision & 10-bit HDR) or PC gpu-next native HDR surface, and falls back to libmpv for ASS subtitles, Blu-ray menus & exotic codecs.'**
+  String get enginePlaybackBackendHint;
+
   /// No description provided for @engineHdrToneMappingLabel.
   ///
   /// In en, this message translates to:

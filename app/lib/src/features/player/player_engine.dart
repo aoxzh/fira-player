@@ -37,6 +37,7 @@ class PlayerEngineSettings {
     this.aspectRatio = FiraAspectRatioPreset.auto,
     this.audioLoudnorm = false,
     this.androidVideoRenderer = FiraAndroidVideoRenderer.auto,
+    this.playbackBackendMode = FiraPlaybackBackendMode.auto,
     this.customMpvConf = '',
     this.preferredAudioLanguage = FiraAudioLanguagePref.auto,
     this.preferredSubtitleLanguage = FiraSubtitleLanguagePref.auto,
@@ -70,6 +71,7 @@ class PlayerEngineSettings {
   final FiraAspectRatioPreset aspectRatio;
   final bool audioLoudnorm;
   final FiraAndroidVideoRenderer androidVideoRenderer;
+  final FiraPlaybackBackendMode playbackBackendMode;
   final String customMpvConf;
   final FiraAudioLanguagePref preferredAudioLanguage;
   final FiraSubtitleLanguagePref preferredSubtitleLanguage;
@@ -126,6 +128,7 @@ class PlayerEngineSettings {
     FiraAspectRatioPreset? aspectRatio,
     bool? audioLoudnorm,
     FiraAndroidVideoRenderer? androidVideoRenderer,
+    FiraPlaybackBackendMode? playbackBackendMode,
     String? customMpvConf,
     FiraAudioLanguagePref? preferredAudioLanguage,
     FiraSubtitleLanguagePref? preferredSubtitleLanguage,
@@ -171,6 +174,7 @@ class PlayerEngineSettings {
       aspectRatio: aspectRatio ?? this.aspectRatio,
       audioLoudnorm: audioLoudnorm ?? this.audioLoudnorm,
       androidVideoRenderer: androidVideoRenderer ?? this.androidVideoRenderer,
+      playbackBackendMode: playbackBackendMode ?? this.playbackBackendMode,
       customMpvConf: customMpvConf ?? this.customMpvConf,
       preferredAudioLanguage:
           preferredAudioLanguage ?? this.preferredAudioLanguage,
@@ -213,6 +217,7 @@ class PlayerEngineSettings {
         'aspectRatio': aspectRatio.name,
         'audioLoudnorm': audioLoudnorm,
         'androidVideoRenderer': androidVideoRenderer.name,
+        'playbackBackendMode': playbackBackendMode.name,
         'customMpvConf': customMpvConf,
         'preferredAudioLanguage': preferredAudioLanguage.name,
         'preferredSubtitleLanguage': preferredSubtitleLanguage.name,
@@ -313,6 +318,11 @@ class PlayerEngineSettings {
         FiraAndroidVideoRenderer.values,
         json['androidVideoRenderer'],
         FiraAndroidVideoRenderer.auto,
+      ),
+      playbackBackendMode: parseEnum(
+        FiraPlaybackBackendMode.values,
+        json['playbackBackendMode'],
+        FiraPlaybackBackendMode.auto,
       ),
       customMpvConf: json['customMpvConf'] is String
           ? json['customMpvConf'] as String
@@ -642,6 +652,7 @@ class PlayerEngineSettings {
       other.aspectRatio == aspectRatio &&
       other.audioLoudnorm == audioLoudnorm &&
       other.androidVideoRenderer == androidVideoRenderer &&
+      other.playbackBackendMode == playbackBackendMode &&
       other.customMpvConf == customMpvConf &&
       other.preferredAudioLanguage == preferredAudioLanguage &&
       other.preferredSubtitleLanguage == preferredSubtitleLanguage &&
@@ -675,6 +686,7 @@ class PlayerEngineSettings {
         aspectRatio,
         audioLoudnorm,
         androidVideoRenderer,
+        playbackBackendMode,
         customMpvConf,
         preferredAudioLanguage,
         preferredSubtitleLanguage,

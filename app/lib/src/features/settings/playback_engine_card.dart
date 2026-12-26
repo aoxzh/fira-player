@@ -282,6 +282,36 @@ class _PlaybackEngineSettingsCardState
                   ),
               ],
             ),
+            const SizedBox(height: FiraSpacing.md),
+            Text(
+              l10n.enginePlaybackBackendLabel,
+              style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                color: colors.onSurfaceVariant,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+            const SizedBox(height: FiraSpacing.xs),
+            Wrap(
+              spacing: FiraSpacing.xs,
+              runSpacing: FiraSpacing.xs,
+              children: [
+                for (final backend in FiraPlaybackBackendMode.values)
+                  ChoiceChip(
+                    label: Text(_playbackBackendLabel(backend, l10n)),
+                    selected: settings.playbackBackendMode == backend,
+                    onSelected: (_) => notifier.update(
+                      settings.copyWith(playbackBackendMode: backend),
+                    ),
+                  ),
+              ],
+            ),
+            const SizedBox(height: FiraSpacing.xs),
+            Text(
+              l10n.enginePlaybackBackendHint,
+              style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                color: colors.onSurfaceVariant,
+              ),
+            ),
             if (!kIsWeb && Platform.isAndroid) ...[
               const SizedBox(height: FiraSpacing.md),
               Text(
@@ -647,6 +677,17 @@ class _PlaybackEngineSettingsCardState
     FiraRenderProfile.smooth => l10n.engineRenderSmooth,
     FiraRenderProfile.balanced => l10n.engineRenderBalanced,
     FiraRenderProfile.cinema => l10n.engineRenderCinema,
+  };
+
+  static String _playbackBackendLabel(
+    FiraPlaybackBackendMode mode,
+    AppLocalizations l10n,
+  ) => switch (mode) {
+    FiraPlaybackBackendMode.auto => l10n.enginePlaybackBackendAuto,
+    FiraPlaybackBackendMode.nativeHdr => (!kIsWeb && Platform.isAndroid)
+        ? l10n.enginePlaybackBackendNativeHdrAndroid
+        : l10n.enginePlaybackBackendNativeHdrPc,
+    FiraPlaybackBackendMode.libmpv => l10n.enginePlaybackBackendLibmpv,
   };
 
   static String _androidRendererLabel(

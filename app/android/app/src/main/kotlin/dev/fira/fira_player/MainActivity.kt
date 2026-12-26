@@ -22,7 +22,9 @@ import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import io.flutter.embedding.android.FlutterActivity
+import io.flutter.embedding.android.FlutterActivityLaunchConfigs
 import io.flutter.embedding.engine.FlutterEngine
+import io.flutter.plugin.common.EventChannel
 import io.flutter.plugin.common.MethodChannel
 import java.io.File
 import kotlin.math.roundToInt
@@ -59,6 +61,9 @@ class MainActivity : FlutterActivity() {
     private var platformChannel: MethodChannel? = null
     private var mediaSessionChannel: MethodChannel? = null
     private var frameRateChannel: MethodChannel? = null
+    private var media3MethodChannel: MethodChannel? = null
+    private var media3EventChannel: EventChannel? = null
+    private var media3Controller: FiraMedia3Controller? = null
     private var frameRateController: FiraFrameRateController? = null
     private var autoPipEnabled: Boolean = false
     private var pipIsPlaying: Boolean = true
@@ -80,8 +85,24 @@ class MainActivity : FlutterActivity() {
 
     private external fun initRustAndroidContext(context: Context)
 
+    override fun getBackgroundMode(): FlutterActivityLaunchConfigs.BackgroundMode {
+        // Transparent FlutterSurfaceView allows FiraMedia3Controller's hardware 10-bit HDR /
+        // Dolby Vision SurfaceView to composite beneath Flutter's player OSD when active.
+        // All normal app screens paint opaque Scaffold backgrounds so appearance is unchanged.
+        return FlutterActivityLaunchConfigs.BackgroundMode.transparent
+    }
+
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        val media3 = FiraMedia3Controller(this).also { media3Controller = it }
+        media3MethodChannel = MethodChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
+            FiraMedia3Controller.METHOD_CHANNEL,
+        ).also { it.setMethodCallHandler(media3) }
+        media3EventChannel = EventChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
+            FiraMedia3Controller.EVENT_CHANNEL,
+        ).also { it.setStreamHandler(media3) }
         MethodChannel(
             flutterEngine.dartExecutor.binaryMessenger,
             UPDATER_CHANNEL,
@@ -467,6 +488,12 @@ class MainActivity : FlutterActivity() {
         mediaSessionChannel = null
         frameRateChannel?.setMethodCallHandler(null)
         frameRateChannel = null
+        media3MethodChannel?.setMethodCallHandler(null)
+        media3MethodChannel = null
+        media3EventChannel?.setStreamHandler(null)
+        media3EventChannel = null
+        media3Controller?.dispose()
+        media3Controller = null
         platformChannel?.setMethodCallHandler(null)
         platformChannel = null
         super.cleanUpFlutterEngine(flutterEngine)
@@ -795,6 +822,12 @@ class MainActivity : FlutterActivity() {
         mediaSessionChannel = null
         frameRateChannel?.setMethodCallHandler(null)
         frameRateChannel = null
+        media3MethodChannel?.setMethodCallHandler(null)
+        media3MethodChannel = null
+        media3EventChannel?.setStreamHandler(null)
+        media3EventChannel = null
+        media3Controller?.dispose()
+        media3Controller = null
         platformChannel?.setMethodCallHandler(null)
         platformChannel = null
         webViewSniffer?.cancel()

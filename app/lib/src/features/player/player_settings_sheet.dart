@@ -187,6 +187,30 @@ class PlayerSettingsSheet extends StatelessWidget {
                   ),
               ],
             ),
+            _SectionLabel(l10n.enginePlaybackBackendLabel),
+            Wrap(
+              spacing: FiraSpacing.xs,
+              runSpacing: FiraSpacing.xs,
+              children: [
+                for (final backend in FiraPlaybackBackendMode.values)
+                  ChoiceChip(
+                    label: Text(playbackBackendLabel(backend, l10n)),
+                    selected: settings.playbackBackendMode == backend,
+                    onSelected: (_) => onSettingsChanged(
+                      settings.copyWith(playbackBackendMode: backend),
+                    ),
+                  ),
+              ],
+            ),
+            const SizedBox(height: FiraSpacing.xs),
+            Text(
+              l10n.enginePlaybackBackendHint,
+              style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                color: colors.onSurfaceVariant,
+              ),
+            ),
+            const SizedBox(height: FiraSpacing.md),
+
             if (!kIsWeb && Platform.isAndroid) ...[
               const SizedBox(height: FiraSpacing.md),
               _SectionLabel(l10n.playerSettingsAndroidRendererReopen),
@@ -774,6 +798,17 @@ String renderProfileLabel(FiraRenderProfile profile, AppLocalizations l10n) =>
       FiraRenderProfile.balanced => l10n.engineRenderBalanced,
       FiraRenderProfile.cinema => l10n.engineRenderCinema,
     };
+
+String playbackBackendLabel(
+  FiraPlaybackBackendMode mode,
+  AppLocalizations l10n,
+) => switch (mode) {
+  FiraPlaybackBackendMode.auto => l10n.enginePlaybackBackendAuto,
+  FiraPlaybackBackendMode.nativeHdr => (!kIsWeb && Platform.isAndroid)
+      ? l10n.enginePlaybackBackendNativeHdrAndroid
+      : l10n.enginePlaybackBackendNativeHdrPc,
+  FiraPlaybackBackendMode.libmpv => l10n.enginePlaybackBackendLibmpv,
+};
 
 String androidRendererLabel(
   FiraAndroidVideoRenderer renderer,

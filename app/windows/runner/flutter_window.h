@@ -7,6 +7,7 @@
 
 #include <memory>
 
+#include "hdr_surface_controller.h"
 #include "smtc_controller.h"
 #include "win32_window.h"
 
@@ -42,8 +43,14 @@ class FlutterWindow : public Win32Window {
       media_session_channel_;
   std::unique_ptr<SmtcController> smtc_controller_;
 
+  // "dev.fira.player/native_hdr_surface": manages child HWND for true 10-bit HDR vo=gpu-next.
+  std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>>
+      hdr_surface_channel_;
+  HdrSurfaceController hdr_surface_controller_;
+
   void HandleDropFiles(HDROP hdrop);
   void SetupMediaSessionChannel();
+  void SetupNativeHdrSurfaceChannel();
   void DispatchPendingSmtcEvents();
 };
 

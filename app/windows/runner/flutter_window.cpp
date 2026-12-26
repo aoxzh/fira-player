@@ -110,6 +110,7 @@ bool FlutterWindow::OnCreate() {
           &flutter::StandardMethodCodec::GetInstance());
 
   SetupMediaSessionChannel();
+  SetupNativeHdrSurfaceChannel();
 
   flutter_controller_->engine()->SetNextFrameCallback([&]() {
     this->Show();
@@ -248,7 +249,85 @@ void FlutterWindow::DispatchPendingSmtcEvents() {
   }
 }
 
+void FlutterWindow::SetupNativeHdrSurfaceChannel() {
+  hdr_surface_channel_ =
+      std::make_unique<flutter::MethodChannel<flutter::EncodableValue>>(
+          flutter_controller_->engine()->messenger(),
+          "dev.fira.player/native_hdr_surface",
+          &flutter::StandardMethodCodec::GetInstance());
+
+  hdr_surface_channel_->SetMethodCallHandler(
+      [this](const flutter::MethodCall<flutter::EncodableValue>& call,
+             std::unique_ptr<flutter::MethodResult<flutter::EncodableValue>>
+                 result) {
+        const std::string& method = call.method_name();
+        if (method == "attach") {
+          int width = 1280;
+          int height = 720;
+          if (const auto* map =
+                  std::get_if<flutter::EncodableMap>(call.arguments())) {
+            width = static_cast<int>(GetInt64Arg(*map, "width").value_or(1280));
+            height = static_cast<int>(GetInt64Arg(*map, "height").value_or(720));
+          }
+          HWND view_hwnd = flutter_controller_ && flutter_controller_->view()
+                               ? flutter_controller_->view()->GetNativeWindow()
+                               : nullptr;
+          auto res = hdr_surface_controller_.Attach(view_hwnd, width, height);
+          flutter::EncodableMap out;
+          out[flutter::EncodableValue("supported")] =
+              flutter::EncodableValue(res.supported);
+          out[flutter::EncodableValue("wid")] =
+              flutter::EncodableValue(res.wid);
+          out[flutter::EncodableValue("backend")] =
+              flutter::EncodableValue(std::string("d3d11"));
+          out[flutter::EncodableValue("hdrDisplayActive")] =
+              flutter::EncodableValue(res.hdr_display_active);
+          out[flutter::EncodableValue("maxLuminanceNits")] =
+              flutter::EncodableValue(res.max_luminance_nits);
+          out[flutter::EncodableValue("isQualcommAdreno")] =
+              flutter::EncodableValue(res.is_qualcomm_adreno);
+          result->Success(flutter::EncodableValue(std::move(out)));
+          return;
+        }
+        if (method == "setRect") {
+          if (const auto* map =
+                  std::get_if<flutter::EncodableMap>(call.arguments())) {
+            int left = static_cast<int>(GetInt64Arg(*map, "left").value_or(0));
+            int top = static_cast<int>(GetInt64Arg(*map, "top").value_or(0));
+            int width =
+                static_cast<int>(GetInt64Arg(*map, "width").value_or(1));
+            int height =
+                static_cast<int>(GetInt64Arg(*map, "height").value_or(1));
+            hdr_surface_controller_.SetRect(left, top, width, height);
+          }
+          result->Success(flutter::EncodableValue(true));
+          return;
+        }
+        if (method == "setVisible") {
+          bool visible = true;
+          if (const auto* map =
+                  std::get_if<flutter::EncodableMap>(call.arguments())) {
+            visible = GetBoolArg(*map, "visible").value_or(true);
+          }
+          hdr_surface_controller_.SetVisible(visible);
+          result->Success(flutter::EncodableValue(true));
+          return;
+        }
+        if (method == "detach") {
+          hdr_surface_controller_.Detach();
+          result->Success(flutter::EncodableValue(true));
+          return;
+        }
+        result->NotImplemented();
+      });
+}
+
 void FlutterWindow::OnDestroy() {
+  hdr_surface_controller_.Detach();
+  if (hdr_surface_channel_) {
+    hdr_surface_channel_->SetMethodCallHandler(nullptr);
+    hdr_surface_channel_ = nullptr;
+  }
   if (HWND hwnd = GetHandle(); hwnd != nullptr) {
     ::DragAcceptFiles(hwnd, FALSE);
   }
@@ -292,6 +371,11 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
   }
 
   switch (message) {
+    case WM_SIZE:
+      if (hdr_surface_controller_.IsAttached()) {
+        hdr_surface_controller_.OnParentResize(LOWORD(lparam), HIWORD(lparam));
+      }
+      break;
     case WM_FONTCHANGE:
       flutter_controller_->engine()->ReloadSystemFonts();
       break;

@@ -85,7 +85,7 @@ extension _VideoPlayerPlatformWiring on _VideoPlayerPageState {
     final maxPos = dur > Duration.zero ? dur : const Duration(hours: 24);
     final raw = _positionVN.value + delta;
     final clamped = raw.isNegative ? Duration.zero : (raw > maxPos ? maxPos : raw);
-    unawaited(_player.seek(clamped));
+    unawaited(_backendSeek(clamped));
     _syncPlay.sendSeek(clamped, playing: _playing);
     _syncPlatformMediaSession(force: true, overridePosition: clamped);
     _showTransient(buildSeekFeedback(delta, clamped));
@@ -95,7 +95,7 @@ extension _VideoPlayerPlatformWiring on _VideoPlayerPageState {
     final next = target.clamp(0.0, 200.0);
     _volume = next;
     _volumeVN.value = next;
-    unawaited(_player.setVolume(next));
+    unawaited(_backendSetVolume(next));
     _showTransient(buildVolumeFeedback(next));
   }
 
@@ -103,7 +103,7 @@ extension _VideoPlayerPlatformWiring on _VideoPlayerPageState {
 
   void _setPlaybackSpeed(double nextSpeed, {bool showFeedback = false}) {
     _update(() => _speed = nextSpeed);
-    unawaited(_player.setRate(nextSpeed));
+    unawaited(_backendSetRate(nextSpeed));
     _syncPlatformMediaSession(force: true);
     if (ref.read(playerEngineSettingsProvider).rememberSpeed) {
       _persistEngineSettings((s) => s.copyWith(lastPlaybackSpeed: nextSpeed));
@@ -122,7 +122,7 @@ extension _VideoPlayerPlatformWiring on _VideoPlayerPageState {
 
   void _handleDoubleTapPlayPause() {
     final willPlay = !_playing;
-    unawaited(_player.playOrPause());
+    unawaited(_backendPlayOrPause());
     if (willPlay) { _syncPlay.sendPlay(_positionVN.value); } else { _syncPlay.sendPause(_positionVN.value); }
     _showTransient(buildPlayPauseFeedback(willPlay));
     _revealOsd();
@@ -266,17 +266,80 @@ extension _VideoPlayerPlatformWiring on _VideoPlayerPageState {
       ),
     );
     unawaited(_maybeApplyAutoFrameRate());
+
+    // Live 1-tap kernel switch when user changes playbackBackendMode in-player.
+    final desired = FiraPlaybackBackendResolver.resolveInitialKernel(
+      mode: settings.playbackBackendMode,
+      isAndroid: !kIsWeb && Platform.isAndroid,
+      isDesktop: PcNativeHdrSurfaceController.isDesktopPlatform,
+      title: widget.target.title,
+      uri: widget.target.uri,
+      container: widget.target.container,
+      opticalDisc: widget.opticalDisc,
+      externalSubtitles: _mergedExternalSubtitles,
+      hasHdrOrDvHint:
+          _telemetryVN.value.dolbyVisionProfile != null ||
+          (_telemetryVN.value.videoGamma?.toLowerCase() == 'pq') ||
+          (_telemetryVN.value.videoGamma?.toLowerCase() == 'hlg'),
+    );
+    if (desired != _activeKernel) {
+      unawaited(
+        _switchPlaybackKernelLive(
+          desired,
+          reason: desired.shortTag,
+        ),
+      );
+      return;
+    }
     unawaited(_maybeApplyAndroidDolbyVisionProfile5Fix(forceRecheck: true));
   }
 
   Future<void> _maybeApplyAndroidDolbyVisionProfile5Fix({
     bool forceRecheck = false,
   }) async {
-    if (_teardown.isDisposed || !mounted) {
+    if (_teardown.isDisposed || !mounted || _isMedia3Active) {
       return;
     }
-    if (!forceRecheck && _androidDv5FixApplied) return;
     final settings = ref.read(playerEngineSettingsProvider);
+    // On Android in Auto mode, if libmpv probes Dolby Vision or HDR10/HLG metadata
+    // from a file whose filename had no DV/HDR tags (e.g. Pachinko - S02E07.mp4),
+    // automatically escalate to native Media3 SurfaceView hardware DV / 10-bit HDR!
+    if (!kIsWeb &&
+        Platform.isAndroid &&
+        !_androidKernelHandedOff &&
+        settings.playbackBackendMode == FiraPlaybackBackendMode.auto) {
+      final snap = await MpvEngineConfigurator.queryTelemetry(_player);
+      if (_teardown.isDisposed || !mounted || _isMedia3Active) return;
+      final activeSub = _activeTrack.subtitle;
+      final activeSubStr =
+          '${activeSub.codec ?? ''} ${activeSub.title ?? ''}'.toLowerCase();
+      final activeSubIsAss =
+          activeSub.id != 'no' &&
+          (activeSubStr.contains('ass') || activeSubStr.contains('ssa'));
+      if (FiraPlaybackBackendResolver.shouldAutoEscalateAndroidToMedia3(
+        mode: settings.playbackBackendMode,
+        isAndroid: true,
+        isOpticalDisc: FiraPlaybackBackendResolver.isOpticalDiscTarget(
+          uri: widget.target.uri,
+          opticalDisc: widget.opticalDisc,
+        ),
+        alreadyHandedOff: _androidKernelHandedOff,
+        dolbyVisionProfile: snap.dolbyVisionProfile,
+        videoGamma: snap.videoGamma,
+        colorMatrix: snap.colorMatrix,
+        activeSubtitleIsAss: activeSubIsAss,
+      )) {
+        await _switchPlaybackKernelLive(
+          FiraActivePlaybackKernel.androidMedia3,
+          reason: snap.dolbyVisionProfile != null
+              ? 'Media3 · Hardware Dolby Vision'
+              : 'Media3 · True 10-bit HDR',
+        );
+        return;
+      }
+    }
+
+    if (!forceRecheck && _androidDv5FixApplied) return;
     final applied =
         await MpvEngineConfigurator.applyAndroidDolbyVisionProfile5Fix(
           _player,
@@ -339,24 +402,42 @@ extension _VideoPlayerPlatformWiring on _VideoPlayerPageState {
     _update(() => _tabletopOverride = !current);
   }
 
-  Widget _buildSharedVideoSurface() => KeyedSubtree(
-    key: _videoSurfaceKey,
-    child: RepaintBoundary(
-      child: VideoTransformWrapper(
-        transform: _videoTransform,
-        child: Video(
-          controller: _controller,
-          controls: NoVideoControls,
-          fit: _videoFit.boxFit,
-          // Single authoritative subtitle renderer: native libmpv/libass.
-          // Prevents conflicting/oversized Flutter SubtitleView overlay.
-          subtitleViewConfiguration: const SubtitleViewConfiguration(
-            visible: false,
+  Widget _buildSharedVideoSurface() {
+    if (_usesTransparentNativeSurface) {
+      // Native 10-bit HDR / Hardware Dolby Vision surface sits directly beneath
+      // Flutter's transparent composited layer (Media3 SurfaceView on Android,
+      // D3D11 child HWND on Windows, Metal EDR layer on macOS).
+      return KeyedSubtree(
+        key: _videoSurfaceKey,
+        child: const ColoredBox(color: Colors.transparent),
+      );
+    }
+    final ctrl = _controller;
+    if (ctrl == null) {
+      return KeyedSubtree(
+        key: _videoSurfaceKey,
+        child: const ColoredBox(color: Colors.black),
+      );
+    }
+    return KeyedSubtree(
+      key: _videoSurfaceKey,
+      child: RepaintBoundary(
+        child: VideoTransformWrapper(
+          transform: _videoTransform,
+          child: Video(
+            controller: ctrl,
+            controls: NoVideoControls,
+            fit: _videoFit.boxFit,
+            // Single authoritative subtitle renderer: native libmpv/libass.
+            // Prevents conflicting/oversized Flutter SubtitleView overlay.
+            subtitleViewConfiguration: const SubtitleViewConfiguration(
+              visible: false,
+            ),
           ),
         ),
       ),
-    ),
-  );
+    );
+  }
 
   Widget _buildTabletopView(
     BuildContext context, {
@@ -657,6 +738,12 @@ extension _VideoPlayerPlatformWiring on _VideoPlayerPageState {
     bool persistPref = true,
   }) async {
     if (_teardown.isDisposed) return;
+    if (_isMedia3Active) {
+      await _backendSelectSubtitleTrack(track);
+      _update(() => _activeTrack = _activeTrack.copyWith(subtitle: track));
+      if (persistPref) _saveTrackPreferences();
+      return;
+    }
     try {
       final mountedTrack = await mountSubtitleTrackOnPlayer(
         player: _player,
