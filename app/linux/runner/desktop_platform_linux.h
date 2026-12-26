@@ -1,0 +1,126 @@
+#ifndef RUNNER_DESKTOP_PLATFORM_LINUX_H_
+#define RUNNER_DESKTOP_PLATFORM_LINUX_H_
+
+#include <flutter_linux/flutter_linux.h>
+#include <gio/gio.h>
+#include <gtk/gtk.h>
+
+#include <cstdint>
+#include <string>
+
+// Native Linux Desktop Platform Parity controller:
+// 1. MPRIS2 D-Bus media controls (org.mpris.MediaPlayer2 &
+//    org.mpris.MediaPlayer2.Player on org.mpris.MediaPlayer2.FiraPlayer) via
+//    GLib/GDBus, cleanly unexported on shutdown.
+// 2. Aspect-locked frameless always-on-top Desktop PiP mini-window using GTK3
+//    keep-above, undecorated mode, and GDK_HINT_ASPECT with full restore.
+//
+// Strictly C++14 compliant and warning-free under -Wall -Werror.
+class DesktopPlatformLinux {
+ public:
+  DesktopPlatformLinux(GtkWindow* window, FlBinaryMessenger* messenger);
+  ~DesktopPlatformLinux();
+
+  DesktopPlatformLinux(const DesktopPlatformLinux&) = delete;
+  DesktopPlatformLinux& operator=(const DesktopPlatformLinux&) = delete;
+
+  // Cleanly exits PiP and unexports MPRIS2 D-Bus interfaces/name.
+  void Shutdown();
+
+ private:
+  static void OnMethodCall(FlMethodChannel* channel,
+                           FlMethodCall* method_call,
+                           gpointer user_data);
+
+  static void OnBusAcquired(GDBusConnection* connection,
+                            const gchar* name,
+                            gpointer user_data);
+
+  static void OnRootMethodCall(GDBusConnection* connection,
+                               const gchar* sender,
+                               const gchar* object_path,
+                               const gchar* interface_name,
+                               const gchar* method_name,
+                               GVariant* parameters,
+                               GDBusMethodInvocation* invocation,
+                               gpointer user_data);
+
+  static GVariant* OnRootGetProperty(GDBusConnection* connection,
+                                     const gchar* sender,
+                                     const gchar* object_path,
+                                     const gchar* interface_name,
+                                     const gchar* property_name,
+                                     GError** error,
+                                     gpointer user_data);
+
+  static void OnPlayerMethodCall(GDBusConnection* connection,
+                                 const gchar* sender,
+                                 const gchar* object_path,
+                                 const gchar* interface_name,
+                                 const gchar* method_name,
+                                 GVariant* parameters,
+                                 GDBusMethodInvocation* invocation,
+                                 gpointer user_data);
+
+  static GVariant* OnPlayerGetProperty(GDBusConnection* connection,
+                                       const gchar* sender,
+                                       const gchar* object_path,
+                                       const gchar* interface_name,
+                                       const gchar* property_name,
+                                       GError** error,
+                                       gpointer user_data);
+
+  void HandleMethodCall(FlMethodCall* method_call);
+  void RegisterMprisOnBus(GDBusConnection* connection);
+  void UnexportMpris();
+  void EmitMprisPropertiesChanged();
+  GVariant* BuildMetadataVariant() const;
+  const char* PlaybackStatusString() const;
+
+  void EmitMediaAction(const char* type,
+                       bool has_position_ms,
+                       int64_t position_ms,
+                       bool has_offset_ms,
+                       int64_t offset_ms);
+
+  bool StartMediaSession(FlValue* args);
+  bool UpdateMediaSession(FlValue* args);
+  bool StopMediaSession();
+
+  bool EnterDesktopPip(double aspect_ratio);
+  bool ExitDesktopPip();
+  bool StartWindowDrag();
+
+  GtkWindow* window_ = nullptr;
+  FlMethodChannel* channel_ = nullptr;
+  bool shutdown_done_ = false;
+
+  // GDBus / MPRIS2 state.
+  GDBusNodeInfo* introspection_data_ = nullptr;
+  GDBusConnection* bus_connection_ = nullptr;
+  guint bus_owner_id_ = 0;
+  guint root_registration_id_ = 0;
+  guint player_registration_id_ = 0;
+
+  // Cached media session state exported over MPRIS2.
+  bool session_active_ = false;
+  bool is_playing_ = false;
+  std::string title_ = "Fira Player";
+  std::string subtitle_;
+  int64_t duration_ms_ = 0;
+  int64_t position_ms_ = 0;
+  double speed_ = 1.0;
+  bool can_skip_next_ = false;
+  bool can_skip_prev_ = false;
+
+  // Saved window state for Desktop PiP restoration.
+  bool pip_active_ = false;
+  gint saved_x_ = 0;
+  gint saved_y_ = 0;
+  gint saved_w_ = 1280;
+  gint saved_h_ = 720;
+  gboolean saved_decorated_ = TRUE;
+  bool saved_maximized_ = false;
+};
+
+#endif  // RUNNER_DESKTOP_PLATFORM_LINUX_H_

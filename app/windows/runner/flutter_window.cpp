@@ -111,6 +111,7 @@ bool FlutterWindow::OnCreate() {
 
   SetupMediaSessionChannel();
   SetupNativeHdrSurfaceChannel();
+  SetupDesktopPlatformChannel();
 
   flutter_controller_->engine()->SetNextFrameCallback([&]() {
     this->Show();
@@ -322,7 +323,86 @@ void FlutterWindow::SetupNativeHdrSurfaceChannel() {
       });
 }
 
+void FlutterWindow::SetupDesktopPlatformChannel() {
+  desktop_platform_channel_ =
+      std::make_unique<flutter::MethodChannel<flutter::EncodableValue>>(
+          flutter_controller_->engine()->messenger(),
+          "dev.fira.player/desktop_platform",
+          &flutter::StandardMethodCodec::GetInstance());
+
+  desktop_platform_channel_->SetMethodCallHandler(
+      [this](const flutter::MethodCall<flutter::EncodableValue>& call,
+             std::unique_ptr<flutter::MethodResult<flutter::EncodableValue>>
+                 result) {
+        const std::string& method = call.method_name();
+        HWND hwnd = GetHandle();
+        if (method == "setAutoFrameRate") {
+          double fps = 0.0;
+          if (const auto* map =
+                  std::get_if<flutter::EncodableMap>(call.arguments())) {
+            fps = GetDoubleArg(*map, "fps").value_or(0.0);
+          }
+          auto res = desktop_platform_controller_.SetAutoFrameRate(hwnd, fps);
+          flutter::EncodableMap out;
+          out[flutter::EncodableValue("matched")] =
+              flutter::EncodableValue(res.matched);
+          out[flutter::EncodableValue("appliedHz")] =
+              flutter::EncodableValue(res.applied_hz);
+          out[flutter::EncodableValue("originalHz")] =
+              flutter::EncodableValue(res.original_hz);
+          out[flutter::EncodableValue("strategy")] =
+              flutter::EncodableValue(res.strategy);
+          result->Success(flutter::EncodableValue(std::move(out)));
+          return;
+        }
+        if (method == "restoreDisplayMode") {
+          result->Success(flutter::EncodableValue(
+              desktop_platform_controller_.RestoreDisplayMode()));
+          return;
+        }
+        if (method == "enterDesktopPip") {
+          double aspect_ratio = 16.0 / 9.0;
+          if (const auto* map =
+                  std::get_if<flutter::EncodableMap>(call.arguments())) {
+            aspect_ratio =
+                GetDoubleArg(*map, "aspectRatio").value_or(16.0 / 9.0);
+          }
+          const bool ok =
+              desktop_platform_controller_.EnterDesktopPip(hwnd, aspect_ratio);
+          result->Success(flutter::EncodableValue(ok));
+          return;
+        }
+        if (method == "exitDesktopPip") {
+          const bool ok = desktop_platform_controller_.ExitDesktopPip(hwnd);
+          result->Success(flutter::EncodableValue(ok));
+          return;
+        }
+        if (method == "isDesktopPipActive") {
+          result->Success(flutter::EncodableValue(
+              desktop_platform_controller_.IsPipActive()));
+          return;
+        }
+        if (method == "startWindowDrag") {
+          result->Success(flutter::EncodableValue(
+              desktop_platform_controller_.StartWindowDrag(hwnd)));
+          return;
+        }
+        if (method == "startMediaSession" || method == "updateMediaSession" ||
+            method == "stopMediaSession") {
+          // Windows uses SMTC via dev.fira.player/media_session.
+          result->Success(flutter::EncodableValue(false));
+          return;
+        }
+        result->NotImplemented();
+      });
+}
+
 void FlutterWindow::OnDestroy() {
+  desktop_platform_controller_.Shutdown(GetHandle());
+  if (desktop_platform_channel_) {
+    desktop_platform_channel_->SetMethodCallHandler(nullptr);
+    desktop_platform_channel_ = nullptr;
+  }
   hdr_surface_controller_.Detach();
   if (hdr_surface_channel_) {
     hdr_surface_channel_->SetMethodCallHandler(nullptr);
@@ -357,6 +437,18 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
   }
   if (message == kWmAppSmtcEvent) {
     DispatchPendingSmtcEvents();
+    return 0;
+  }
+  if (message == WM_SIZING && desktop_platform_controller_.IsPipActive()) {
+    if (desktop_platform_controller_.HandleSizing(
+            hwnd, wparam, reinterpret_cast<RECT*>(lparam))) {
+      return TRUE;
+    }
+  }
+  if (message == WM_GETMINMAXINFO &&
+      desktop_platform_controller_.IsPipActive()) {
+    desktop_platform_controller_.HandleGetMinMaxInfo(
+        reinterpret_cast<MINMAXINFO*>(lparam));
     return 0;
   }
 

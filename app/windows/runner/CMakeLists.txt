@@ -7,6 +7,7 @@ project(runner LANGUAGES CXX)
 #
 # Any new source files that you add to the application should be added here.
 add_executable(${BINARY_NAME} WIN32
+  "desktop_platform_controller.cpp"
   "flutter_window.cpp"
   "hdr_surface_controller.cpp"
   "main.cpp"

@@ -2,11 +2,13 @@
 
 #include <flutter_linux/flutter_linux.h>
 
+#include "desktop_platform_linux.h"
 #include "flutter/generated_plugin_registrant.h"
 
 struct _MyApplication {
   GtkApplication parent_instance;
   char** dart_entrypoint_arguments;
+  DesktopPlatformLinux* desktop_platform;
 };
 
 G_DEFINE_TYPE(MyApplication, my_application, GTK_TYPE_APPLICATION)
@@ -87,6 +89,13 @@ static void my_application_activate(GApplication* application) {
   fl_method_channel_set_method_call_handler(
       hdr_channel, hdr_surface_method_call_cb, nullptr, nullptr);
 
+  if (self->desktop_platform != nullptr) {
+    delete self->desktop_platform;
+    self->desktop_platform = nullptr;
+  }
+  self->desktop_platform = new DesktopPlatformLinux(
+      window, fl_engine_get_binary_messenger(fl_view_get_engine(view)));
+
   gtk_widget_grab_focus(GTK_WIDGET(view));
 }
 
@@ -122,9 +131,12 @@ static void my_application_startup(GApplication* application) {
 
 // Implements GApplication::shutdown.
 static void my_application_shutdown(GApplication* application) {
-  // MyApplication* self = MY_APPLICATION(object);
-
-  // Perform any actions required at application shutdown.
+  MyApplication* self = MY_APPLICATION(application);
+  if (self->desktop_platform != nullptr) {
+    self->desktop_platform->Shutdown();
+    delete self->desktop_platform;
+    self->desktop_platform = nullptr;
+  }
 
   G_APPLICATION_CLASS(my_application_parent_class)->shutdown(application);
 }
@@ -132,6 +144,11 @@ static void my_application_shutdown(GApplication* application) {
 // Implements GObject::dispose.
 static void my_application_dispose(GObject* object) {
   MyApplication* self = MY_APPLICATION(object);
+  if (self->desktop_platform != nullptr) {
+    self->desktop_platform->Shutdown();
+    delete self->desktop_platform;
+    self->desktop_platform = nullptr;
+  }
   g_clear_pointer(&self->dart_entrypoint_arguments, g_strfreev);
   G_OBJECT_CLASS(my_application_parent_class)->dispose(object);
 }
