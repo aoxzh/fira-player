@@ -271,7 +271,7 @@ extension _VideoPlayerSheets on _VideoPlayerPageState {
         }
         await applyPlayerConnectCommand(
           cmd: cmd, player: _player,
-          onStop: () { if (mounted) Navigator.of(context).maybePop(); },
+          onStop: () { if (mounted) unawaited(_exitPlayer()); },
           onSetVolume: _setVolumeLevel,
           onNext: _zapNext,
           onPrevious: _zapPrevious,

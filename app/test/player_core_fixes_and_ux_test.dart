@@ -8,6 +8,7 @@ import 'package:fira_player/src/features/player/player_unified_drawer_tabs.dart'
 import 'package:fira_player/src/features/player/series_skip_preferences.dart';
 import 'package:fira_player/src/features/player/subtitle_style_sheet.dart';
 import 'package:fira_player/src/l10n/generated/app_localizations.dart';
+import 'package:fira_player/src/layout/tv_focus.dart';
 import 'package:fira_player/src/theme/theme.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -353,6 +354,110 @@ void main() {
       expect(guard.handleBackPress(t0.add(const Duration(seconds: 8))), isFalse);
       expect(guard.handleBackPress(t0.add(const Duration(seconds: 9))), isTrue);
     });
+
+    testWidgets(
+      'TV PopScope(canPop: false) double-Back and direct Exit pop cleanly without double-checking guard',
+      (tester) async {
+        final guard = TvDoubleBackGuard(window: const Duration(seconds: 2));
+        var now = DateTime(2026, 1, 1, 12, 0, 0);
+        var toastCount = 0;
+
+        Widget buildTvPlayerHarness() {
+          return Builder(
+            builder: (ctx) {
+              final isTv = ctx.uiProfile.isTv;
+              void exitDirect() {
+                final nav = Navigator.of(ctx);
+                if (nav.canPop()) nav.pop();
+              }
+
+              void handleBack() {
+                if (!guard.handleBackPress(now)) {
+                  toastCount++;
+                  return;
+                }
+                exitDirect();
+              }
+
+              return PopScope(
+                canPop: !isTv,
+                onPopInvokedWithResult: (didPop, _) {
+                  if (didPop) return;
+                  if (isTv) handleBack();
+                },
+                child: Scaffold(
+                  body: Column(
+                    children: [
+                      const Text('TV Player Active'),
+                      TextButton(
+                        key: const Key('tv_direct_exit_btn'),
+                        onPressed: exitDirect,
+                        child: const Text('Exit'),
+                      ),
+                      TextButton(
+                        key: const Key('tv_back_key_btn'),
+                        onPressed: handleBack,
+                        child: const Text('Back'),
+                      ),
+                    ],
+                  ),
+                ),
+              );
+            },
+          );
+        }
+
+        final navKey = GlobalKey<NavigatorState>();
+        await tester.pumpWidget(
+          UiProfileScope(
+            profile: UiProfile.tv,
+            child: MaterialApp(
+              navigatorKey: navKey,
+              theme: firaDarkTheme(),
+              home: Scaffold(
+                body: Builder(
+                  builder: (ctx) => TextButton(
+                    key: const Key('open_tv_player'),
+                    onPressed: () => Navigator.of(ctx).push(
+                      MaterialPageRoute<void>(
+                        builder: (_) => buildTvPlayerHarness(),
+                      ),
+                    ),
+                    child: const Text('Open'),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+
+        // 1) Double-Back within 2s pops on the 2nd press without re-triggering PopScope guard.
+        await tester.tap(find.byKey(const Key('open_tv_player')));
+        await tester.pumpAndSettle();
+        expect(find.text('TV Player Active'), findsOneWidget);
+
+        await tester.tap(find.byKey(const Key('tv_back_key_btn')));
+        await tester.pump();
+        expect(toastCount, 1);
+        expect(find.text('TV Player Active'), findsOneWidget);
+
+        now = now.add(const Duration(milliseconds: 800));
+        await tester.tap(find.byKey(const Key('tv_back_key_btn')));
+        await tester.pumpAndSettle();
+        expect(toastCount, 1);
+        expect(find.text('TV Player Active'), findsNothing);
+
+        // 2) Direct Exit button pops immediately even on TV (never blocked by PopScope).
+        await tester.tap(find.byKey(const Key('open_tv_player')));
+        await tester.pumpAndSettle();
+        expect(find.text('TV Player Active'), findsOneWidget);
+
+        await tester.tap(find.byKey(const Key('tv_direct_exit_btn')));
+        await tester.pumpAndSettle();
+        expect(toastCount, 1);
+        expect(find.text('TV Player Active'), findsNothing);
+      },
+    );
 
     testWidgets('PlayerErrorRecoveryOverlay exposes Retry, SW Decode, Exit and Dismiss', (
       tester,

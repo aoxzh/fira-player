@@ -516,8 +516,12 @@ extension _VideoPlayerNativeBackend on _VideoPlayerPageState {
       _update(() => _activeKernel = FiraActivePlaybackKernel.libmpvTexture);
 
       final mergedSubs = _mergedExternalSubtitles;
-      if (pendingSubtitleTrack != null && !pendingSubtitleTrack.uri) {
-        _pendingPostSwitchSubtitle = pendingSubtitleTrack;
+      if (pendingSubtitleTrack != null) {
+        // Prevent auto track-preference restoration from clobbering the user's
+        // explicitly selected ASS/external subtitle after Media3 -> libmpv handoff.
+        _trackPrefApplied = true;
+        _pendingPostSwitchSubtitle =
+            pendingSubtitleTrack.uri ? null : pendingSubtitleTrack;
       } else {
         _pendingPostSwitchSubtitle = null;
       }

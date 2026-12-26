@@ -586,7 +586,10 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage> {
   Future<void> _exitPlayer() async {
     _stopAndSilenceSync();
     try { unawaited(_fullscreen.restoreIfNeeded()); } catch (_) {}
-    if (mounted) await Navigator.of(context).maybePop();
+    if (mounted) {
+      final nav = Navigator.of(context);
+      if (nav.canPop()) nav.pop();
+    }
   }
 
   Future<void> _handleExit() async {
