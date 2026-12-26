@@ -35,7 +35,140 @@ const String kResetAllDataCmdKey = '__fira_cmd__:reset_all_data';
 /// Supported playback cache size limits in GB.
 const List<int> kPlaybackCacheQuotaOptionsGb = <int>[1, 2, 5, 10];
 
-/// Snapshot of local artwork, image, and trickplay preview cache usage.
+/// Default playback disk cache settings when unconfigured.
+const bool kDefaultPlaybackCacheEnabled = true;
+const int kDefaultPlaybackCacheMaxGb = 2;
+
+/// Resolved local playback disk cache configuration persisted under
+/// [kPlaybackCacheEnabledKey] and [kPlaybackCacheMaxGbKey].
+@immutable
+class PlaybackCacheConfig {
+  const PlaybackCacheConfig({
+    this.enabled = kDefaultPlaybackCacheEnabled,
+    this.maxGb = kDefaultPlaybackCacheMaxGb,
+  });
+
+  final bool enabled;
+  final int maxGb;
+
+  /// Effective disk cache quota in bytes (`0` when [enabled] is `false`).
+  int get maxBytes => enabled ? maxGb * (1 << 30) : 0;
+
+  /// Effective disk cache quota in MiB (`0` when [enabled] is `false`).
+  int get maxMiB => enabled ? maxGb * 1024 : 0;
+
+  factory PlaybackCacheConfig.fromRaw({String? enabledRaw, String? maxGbRaw}) {
+    var enabled = kDefaultPlaybackCacheEnabled;
+    if (enabledRaw != null && enabledRaw.trim().isNotEmpty) {
+      final norm = enabledRaw.trim().toLowerCase();
+      enabled = norm != 'false' && norm != '0' && norm != 'no' && norm != 'off';
+    }
+    final parsedGb = int.tryParse(maxGbRaw?.trim() ?? '');
+    final maxGb = (parsedGb != null && kPlaybackCacheQuotaOptionsGb.contains(parsedGb))
+        ? parsedGb
+        : kDefaultPlaybackCacheMaxGb;
+    return PlaybackCacheConfig(enabled: enabled, maxGb: maxGb);
+  }
+
+  static Future<PlaybackCacheConfig> load(FiraCoreService core) async {
+    try {
+      final values = await Future.wait<String?>([
+        core.getSetting(kPlaybackCacheEnabledKey),
+        core.getSetting(kPlaybackCacheMaxGbKey),
+      ]);
+      return PlaybackCacheConfig.fromRaw(enabledRaw: values[0], maxGbRaw: values[1]);
+    } catch (_) {
+      return const PlaybackCacheConfig();
+    }
+  }
+
+  Future<void> save(FiraCoreService core) async {
+    await core.setSetting(kPlaybackCacheEnabledKey, enabled ? 'true' : 'false');
+    await core.setSetting(kPlaybackCacheMaxGbKey, '$maxGb');
+  }
+
+  PlaybackCacheConfig copyWith({bool? enabled, int? maxGb}) =>
+      PlaybackCacheConfig(enabled: enabled ?? this.enabled, maxGb: maxGb ?? this.maxGb);
+
+  @override
+  bool operator ==(Object other) =>
+      other is PlaybackCacheConfig && other.enabled == enabled && other.maxGb == maxGb;
+
+  @override
+  int get hashCode => Object.hash(enabled, maxGb);
+
+  @override
+  String toString() => 'PlaybackCacheConfig(enabled: $enabled, maxGb: $maxGb)';
+}
+
+/// Shared Riverpod provider exposing the current [PlaybackCacheConfig].
+final playbackCacheConfigProvider = FutureProvider<PlaybackCacheConfig>(
+  (ref) => PlaybackCacheConfig.load(ref.read(firaCoreProvider)),
+);
+
+/// Disk cache subdirectories scanned and purged by [defaultLoadFiraCacheStats]
+/// and [defaultClearFiraCache] across temporary and application cache roots.
+const List<String> kFiraDiskCacheDirNames = <String>[
+  'fira_cache', 'trickplay', 'artwork',
+  'fira_mpv_cache', 'fira_mpv_shaders', 'fira_media3_cache',
+];
+
+String _normalizeDirKey(String path) {
+  final slash = path.replaceAll('\\', '/').replaceFirst(RegExp(r'/+$'), '');
+  return Platform.isWindows ? slash.toLowerCase() : slash;
+}
+
+Future<List<Directory>> _resolveFiraCacheBaseDirs({
+  Directory? tempDirOverride,
+  Directory? appCacheDirOverride,
+}) async {
+  final candidates = <Directory>[];
+  if (tempDirOverride != null || appCacheDirOverride != null) {
+    if (tempDirOverride != null) candidates.add(tempDirOverride);
+    if (appCacheDirOverride != null) candidates.add(appCacheDirOverride);
+  } else {
+    try { candidates.add(await getTemporaryDirectory()); } catch (_) {}
+    try { candidates.add(await getApplicationCacheDirectory()); } catch (_) {}
+  }
+  final seen = <String>{};
+  return [for (final d in candidates) if (seen.add(_normalizeDirKey(d.path))) d];
+}
+
+Future<(int bytes, int files)> _measureCacheDirs(
+  List<Directory> bases,
+  List<String> names,
+) async {
+  var totalBytes = 0;
+  var totalFiles = 0;
+  for (final base in bases) {
+    for (final name in names) {
+      final dir = Directory('${base.path}${Platform.pathSeparator}$name');
+      if (!dir.existsSync()) continue;
+      await for (final entity in dir.list(recursive: true, followLinks: false)) {
+        if (entity is File) {
+          try {
+            totalBytes += await entity.length();
+            totalFiles++;
+          } catch (_) {}
+        }
+      }
+    }
+  }
+  return (totalBytes, totalFiles);
+}
+
+Future<void> _deleteCacheDirs(List<Directory> bases, List<String> names) async {
+  for (final base in bases) {
+    for (final name in names) {
+      final dir = Directory('${base.path}${Platform.pathSeparator}$name');
+      if (dir.existsSync()) {
+        try { await dir.delete(recursive: true); } catch (_) {}
+      }
+    }
+  }
+}
+
+/// Snapshot of local artwork, image, trickplay, and playback disk cache usage.
 @immutable
 class FiraCacheStats {
   const FiraCacheStats({
@@ -60,25 +193,22 @@ String formatCacheSize(int bytes) {
   return '$bytes B';
 }
 
-/// Estimates cache bytes inside temp directories (artwork, trickplay & previews).
-Future<FiraCacheStats> defaultLoadFiraCacheStats() async {
-  final memBytes = PaintingBinding.instance.imageCache.currentSizeBytes;
+/// Estimates cache bytes inside temp and app-cache directories
+/// (artwork, trickplay, previews, libmpv disk/shader caches, Media3 disk cache).
+Future<FiraCacheStats> defaultLoadFiraCacheStats({
+  Directory? tempDirOverride,
+  Directory? appCacheDirOverride,
+}) async {
+  var memBytes = 0;
+  try { memBytes = PaintingBinding.instance.imageCache.currentSizeBytes; } catch (_) {}
   var diskBytes = 0;
   var fileCount = 0;
   try {
-    final tmp = await getTemporaryDirectory();
-    for (final name in const ['fira_cache', 'trickplay', 'artwork']) {
-      final dir = Directory('${tmp.path}${Platform.pathSeparator}$name');
-      if (!dir.existsSync()) continue;
-      await for (final entity in dir.list(recursive: true, followLinks: false)) {
-        if (entity is File) {
-          try {
-            diskBytes += await entity.length();
-            fileCount++;
-          } catch (_) {}
-        }
-      }
-    }
+    final bases = await _resolveFiraCacheBaseDirs(
+      tempDirOverride: tempDirOverride,
+      appCacheDirOverride: appCacheDirOverride,
+    );
+    (diskBytes, fileCount) = await _measureCacheDirs(bases, kFiraDiskCacheDirNames);
   } catch (_) {}
   return FiraCacheStats(
     imageMemoryBytes: memBytes,
@@ -87,21 +217,26 @@ Future<FiraCacheStats> defaultLoadFiraCacheStats() async {
   );
 }
 
-/// Clears Flutter in-memory image cache and Fira preview/artwork temp folders.
-Future<int> defaultClearFiraCache() async {
-  final before = await defaultLoadFiraCacheStats();
-  PaintingBinding.instance.imageCache.clear();
-  PaintingBinding.instance.imageCache.clearLiveImages();
+/// Clears Flutter in-memory image cache and Fira preview/artwork/playback cache folders.
+Future<int> defaultClearFiraCache({
+  Directory? tempDirOverride,
+  Directory? appCacheDirOverride,
+}) async {
+  final before = await defaultLoadFiraCacheStats(
+    tempDirOverride: tempDirOverride,
+    appCacheDirOverride: appCacheDirOverride,
+  );
   try {
-    final tmp = await getTemporaryDirectory();
-    for (final name in const ['fira_cache', 'trickplay', 'artwork']) {
-      final dir = Directory('${tmp.path}${Platform.pathSeparator}$name');
-      if (dir.existsSync()) {
-        try {
-          await dir.delete(recursive: true);
-        } catch (_) {}
-      }
-    }
+    PaintingBinding.instance.imageCache
+      ..clear()
+      ..clearLiveImages();
+  } catch (_) {}
+  try {
+    final bases = await _resolveFiraCacheBaseDirs(
+      tempDirOverride: tempDirOverride,
+      appCacheDirOverride: appCacheDirOverride,
+    );
+    await _deleteCacheDirs(bases, kFiraDiskCacheDirNames);
   } catch (_) {}
   return before.totalBytes;
 }
@@ -152,55 +287,35 @@ class FiraShaderCacheStats {
   final int fileCount;
 }
 
-/// Temp directory names storing materialized Anime4K / libplacebo GPU shaders.
+/// Temp / cache directory names storing materialized Anime4K / libplacebo GPU shaders.
 const List<String> kGpuShaderCacheDirNames = <String>[
-  'fira_shaders_v2',
-  'fira_shaders',
-  'gpu_shader_cache',
-  'shader_cache',
+  'fira_shaders_v2', 'fira_shaders', 'fira_mpv_shaders',
+  'gpu_shader_cache', 'shader_cache',
 ];
 
-/// Inspects GPU Shader / Anime4K cache folders inside [baseDirOverride]
-/// (defaults to `getTemporaryDirectory()`).
+/// Inspects GPU Shader / Anime4K cache folders inside [baseDirOverride].
 Future<FiraShaderCacheStats> defaultLoadGpuShaderCacheStats({
   Directory? baseDirOverride,
 }) async {
-  var totalBytes = 0;
-  var totalFiles = 0;
   try {
-    final base = baseDirOverride ?? await getTemporaryDirectory();
-    for (final name in kGpuShaderCacheDirNames) {
-      final dir = Directory('${base.path}${Platform.pathSeparator}$name');
-      if (!dir.existsSync()) continue;
-      await for (final entity in dir.list(recursive: true, followLinks: false)) {
-        if (entity is File) {
-          try {
-            totalBytes += await entity.length();
-            totalFiles++;
-          } catch (_) {}
-        }
-      }
-    }
-  } catch (_) {}
-  return FiraShaderCacheStats(bytes: totalBytes, fileCount: totalFiles);
+    final bases = baseDirOverride != null
+        ? <Directory>[baseDirOverride]
+        : await _resolveFiraCacheBaseDirs();
+    final (bytes, files) = await _measureCacheDirs(bases, kGpuShaderCacheDirNames);
+    return FiraShaderCacheStats(bytes: bytes, fileCount: files);
+  } catch (_) {
+    return const FiraShaderCacheStats();
+  }
 }
 
 /// Clears materialized GPU Shader / Anime4K cache folders and returns bytes freed.
-/// Shaders are automatically re-extracted on demand on the next playback.
 Future<int> defaultClearGpuShaderCache({Directory? baseDirOverride}) async {
-  final before = await defaultLoadGpuShaderCacheStats(
-    baseDirOverride: baseDirOverride,
-  );
+  final before = await defaultLoadGpuShaderCacheStats(baseDirOverride: baseDirOverride);
   try {
-    final base = baseDirOverride ?? await getTemporaryDirectory();
-    for (final name in kGpuShaderCacheDirNames) {
-      final dir = Directory('${base.path}${Platform.pathSeparator}$name');
-      if (dir.existsSync()) {
-        try {
-          await dir.delete(recursive: true);
-        } catch (_) {}
-      }
-    }
+    final bases = baseDirOverride != null
+        ? <Directory>[baseDirOverride]
+        : await _resolveFiraCacheBaseDirs();
+    await _deleteCacheDirs(bases, kGpuShaderCacheDirNames);
   } catch (_) {}
   return before.bytes;
 }
@@ -265,21 +380,15 @@ class _StorageCacheSettingsCardState
   Future<void> _hydrate() async {
     try {
       final core = ref.read(firaCoreProvider);
-      final enabledRaw = await core.getSetting(kPlaybackCacheEnabledKey);
-      final maxGbRaw = await core.getSetting(kPlaybackCacheMaxGbKey);
+      final cacheConfig = await PlaybackCacheConfig.load(core);
       final stats = await (widget.loadCacheStats ?? defaultLoadFiraCacheStats)();
       final shaderStats = widget.loadShaderCacheStats != null
           ? await widget.loadShaderCacheStats!()
           : null;
       if (!mounted) return;
       setState(() {
-        if (enabledRaw != null) {
-          _playbackCacheEnabled = enabledRaw.trim().toLowerCase() != 'false';
-        }
-        final parsedGb = int.tryParse(maxGbRaw?.trim() ?? '');
-        if (parsedGb != null && kPlaybackCacheQuotaOptionsGb.contains(parsedGb)) {
-          _playbackCacheMaxGb = parsedGb;
-        }
+        _playbackCacheEnabled = cacheConfig.enabled;
+        _playbackCacheMaxGb = cacheConfig.maxGb;
         _stats = stats;
         if (shaderStats != null) {
           _shaderStats = shaderStats;
@@ -308,6 +417,7 @@ class _StorageCacheSettingsCardState
       await ref
           .read(firaCoreProvider)
           .setSetting(kPlaybackCacheEnabledKey, enabled ? 'true' : 'false');
+      ref.invalidate(playbackCacheConfigProvider);
     } catch (_) {}
   }
 
@@ -317,6 +427,7 @@ class _StorageCacheSettingsCardState
       await ref
           .read(firaCoreProvider)
           .setSetting(kPlaybackCacheMaxGbKey, '$gb');
+      ref.invalidate(playbackCacheConfigProvider);
     } catch (_) {}
   }
 
