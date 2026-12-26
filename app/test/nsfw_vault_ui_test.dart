@@ -488,13 +488,13 @@ void main() {
         await tester.tap(find.byKey(const Key('nsfw_vault_unlock_btn')));
         await tester.pumpAndSettle();
 
-        // Blur active by default (sigmaX: 16, sigmaY: 16)
+        // Blur active by default (downscaled GPU blur: sigmaX: 7, sigmaY: 7)
         final blurredLayer = tester.widget<ImageFiltered>(
           find.byKey(const Key('nsfw_vault_blur_layer_101')),
         );
         expect(
           blurredLayer.imageFilter,
-          ImageFilter.blur(sigmaX: 16, sigmaY: 16),
+          ImageFilter.blur(sigmaX: 7, sigmaY: 7),
         );
 
         // Toggle blur off

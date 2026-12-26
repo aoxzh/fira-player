@@ -11,6 +11,13 @@ import 'package:material_ui/material_ui.dart';
 import '../../bridge/fira_nsfw_bridge_ext.dart';
 import '../../theme/theme.dart';
 
+/// Reduced Gaussian blur sigma applied to downscaled blurred thumbnails for
+/// identical discreet obscurity at a fraction of the GPU fragment cost.
+const double kNsfwBlurSigma = 7.0;
+
+/// Downscaled decode width for blurred poster thumbnails (`64–96px`).
+const int kNsfwBlurredCacheWidth = 80;
+
 /// Network/file poster thumbnail that cleanly applies discreet `ImageFilter.blur`
 /// when [blurThumbnail] is enabled.
 class NsfwDiscreetPosterThumb extends StatelessWidget {
@@ -84,7 +91,9 @@ class NsfwDiscreetPosterThumb extends StatelessWidget {
             fit: BoxFit.cover,
             gaplessPlayback: true,
             filterQuality: FilterQuality.low,
-            cacheWidth: (width * 2).round().clamp(160, 360),
+            cacheWidth: blurThumbnail
+                ? width.round().clamp(64, 96)
+                : (width * 2).round().clamp(160, 360),
             errorBuilder: (_, _, _) => fallback(),
           )
         : fallback();
@@ -92,7 +101,10 @@ class NsfwDiscreetPosterThumb extends StatelessWidget {
     if (blurThumbnail) {
       image = ImageFiltered(
         key: blurLayerKey,
-        imageFilter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
+        imageFilter: ImageFilter.blur(
+          sigmaX: kNsfwBlurSigma,
+          sigmaY: kNsfwBlurSigma,
+        ),
         child: image,
       );
     }
@@ -240,12 +252,16 @@ class NsfwVaultPosterCard extends StatelessWidget {
     Widget artwork = _VaultPosterArtwork(
       path: item.posterPath ?? item.backdropPath,
       fallbackLabel: entry.releaseCode ?? item.title,
+      blurThumbnail: blurThumbnail,
     );
 
     if (blurThumbnail) {
       artwork = ImageFiltered(
         key: Key('nsfw_vault_blur_layer_${item.id}'),
-        imageFilter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
+        imageFilter: ImageFilter.blur(
+          sigmaX: kNsfwBlurSigma,
+          sigmaY: kNsfwBlurSigma,
+        ),
         child: artwork,
       );
     }
@@ -371,10 +387,15 @@ class NsfwVaultPosterCard extends StatelessWidget {
 }
 
 class _VaultPosterArtwork extends StatelessWidget {
-  const _VaultPosterArtwork({required this.path, required this.fallbackLabel});
+  const _VaultPosterArtwork({
+    required this.path,
+    required this.fallbackLabel,
+    required this.blurThumbnail,
+  });
 
   final String? path;
   final String fallbackLabel;
+  final bool blurThumbnail;
 
   @override
   Widget build(BuildContext context) {
@@ -413,18 +434,21 @@ class _VaultPosterArtwork extends StatelessWidget {
     );
 
     if (trimmed.isEmpty) return fallback();
+    final targetCacheWidth = blurThumbnail ? kNsfwBlurredCacheWidth : 420;
     if (trimmed.startsWith('http://') || trimmed.startsWith('https://')) {
       return Image.network(
         trimmed,
         fit: BoxFit.cover,
-        cacheWidth: 420,
+        filterQuality: FilterQuality.low,
+        cacheWidth: targetCacheWidth,
         errorBuilder: (_, _, _) => fallback(),
       );
     }
     return Image.file(
       File(trimmed),
       fit: BoxFit.cover,
-      cacheWidth: 420,
+      filterQuality: FilterQuality.low,
+      cacheWidth: targetCacheWidth,
       errorBuilder: (_, _, _) => fallback(),
     );
   }

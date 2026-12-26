@@ -178,6 +178,30 @@ class NsfwL10n {
     zhHant: '清空清單',
     ja: 'クリア',
   );
+  String get surfSaveCurrentPageOnly => _pick(
+    en: 'Current page',
+    zh: '仅当前页',
+    zhHant: '僅目前頁面',
+    ja: '現在のページ',
+  );
+  String get surfSaveAllPages => _pick(
+    en: 'All pages',
+    zh: '全部页面',
+    zhHant: '全部頁面',
+    ja: '全ページ',
+  );
+  String surfSaveShortFiltered(int count) => _pick(
+    en: '$count short (<10s) hidden',
+    zh: '已过滤 $count 条 <10s 短视频',
+    zhHant: '已過濾 $count 條 <10s 短片',
+    ja: '10秒未満 $count 件除外',
+  );
+  String get surfSaveProbingSize => _pick(
+    en: 'Checking…',
+    zh: '检测中…',
+    zhHant: '偵測中…',
+    ja: '確認中…',
+  );
 
   // Source management
   String get manageSources => _pick(
