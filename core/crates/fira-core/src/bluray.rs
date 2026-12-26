@@ -18,7 +18,7 @@ use fira_scanner::strm::parse_strm_bytes;
 use fira_types::{
     ExternalSubtitleTarget, FiraError, MediaItemId, PlaybackTarget, Result, SourceId, SourceKind,
 };
-use fira_vfs::{LocalVfs, Vfs, VfsPath};
+use fira_vfs::{EntryKind, IsoFilesystemKind, IsoVfs, LocalVfs, Vfs, VfsPath};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -53,6 +53,43 @@ pub struct BlurayPlaybackPlan {
     pub duration_ms: u64,
 }
 
+/// 光盘镜像（`.iso`）内识别出的影片结构类型。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RemoteIsoDiscKind {
+    /// 蓝光原盘（`BDMV/PLAYLIST/*.mpls` + `BDMV/STREAM/*.m2ts`）。
+    BlurayBdmv,
+    /// DVD-Video 原盘（`VIDEO_TS/VTS_XX_Y.VOB`）。
+    DvdVideoTs,
+}
+
+/// 远端 NAS `.iso`（蓝光 / DVD）免下载直链串流播放计划。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RemoteIsoPlaybackPlan {
+    /// 识别出的光盘结构类型（蓝光 BDMV 或 DVD VIDEO_TS）。
+    pub disc_kind: RemoteIsoDiscKind,
+    /// 底层光盘文件系统标识（`"udf"` / `"iso9660_joliet"` / `"iso9660"`）。
+    pub filesystem: String,
+    /// 光盘标题（来自 `bdmt_*.xml` 或光盘卷标）。
+    pub disc_title: Option<String>,
+    /// 副标题描述（如 `"00800.mpls"` 或 `"VIDEO_TS / VTS_01"`）。
+    pub subtitle: String,
+    /// 选中的蓝光 `.mpls` 播放列表编号（DVD 为 `None`）。
+    pub playlist_id: Option<u32>,
+    /// 经由本机 `127.0.0.1` 回环代理拼接后的无缝可 Seek 播放 URL。
+    pub playable_uri: String,
+    /// 容器格式（`"m2ts"` 或 `"vob"`）。
+    pub container: String,
+    /// 选中主正片拼接流的总字节数。
+    pub total_bytes: u64,
+    /// 播放列表总时长（毫秒；DVD 无 IFO 时长解析时为 `0`）。
+    pub duration_ms: u64,
+    /// 组成主正片的各个虚拟段回环 URL（`.m2ts` 或 `.VOB`）。
+    pub segment_urls: Vec<String>,
+    /// 蓝光章节表（DVD 为空）。
+    pub chapters: Vec<BdmvChapter>,
+}
+
 /// 增强型 `.strm` 快捷方式解析与代理装配结果。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ResolvedStrmPlayback {
@@ -76,7 +113,8 @@ impl FiraCore {
         inspect_bdmv_disc(&vfs, &vfs_root).await
     }
 
-    /// 扫描任意文件系统媒体源（本机 / SMB / WebDAV / NFS / SFTP）中的蓝光原盘目录，返回完整 [`BdmvDiscMenu`]。
+    /// 扫描任意文件系统媒体源（本机 / SMB / WebDAV / NFS / SFTP）中的蓝光原盘目录或 `.iso` 镜像，
+    /// 返回完整 [`BdmvDiscMenu`]。
     pub async fn inspect_bluray_source(
         &self,
         source_id: SourceId,
@@ -89,7 +127,12 @@ impl FiraCore {
             ));
         }
         let vfs = self.vfs_for_source(&source.config)?;
-        let vpath = normalize_vfs_bdmv_root(&parse_rel_or_root(rel_path)?);
+        let raw_vpath = parse_rel_or_root(rel_path)?;
+        if is_disc_iso_path(raw_vpath.as_str()) {
+            let iso_vfs = IsoVfs::open(vfs, raw_vpath).await?;
+            return inspect_bdmv_disc(&iso_vfs, &VfsPath::root()).await;
+        }
+        let vpath = normalize_vfs_bdmv_root(&raw_vpath);
         inspect_bdmv_disc(vfs.as_ref(), &vpath).await
     }
 
@@ -184,7 +227,7 @@ impl FiraCore {
             ));
         }
 
-        if source.config.kind == SourceKind::Local {
+        if source.config.kind == SourceKind::Local && !is_disc_iso_path(rel_path) {
             let base = source
                 .config
                 .addresses
@@ -201,8 +244,26 @@ impl FiraCore {
         }
 
         let vfs = self.vfs_for_source(&source.config)?;
-        let root_vpath = normalize_vfs_bdmv_root(&parse_rel_or_root(rel_path)?);
-        let menu = inspect_bdmv_disc(vfs.as_ref(), &root_vpath).await?;
+        let raw_vpath = parse_rel_or_root(rel_path)?;
+        if is_disc_iso_path(raw_vpath.as_str()) {
+            let iso_vfs: Arc<dyn Vfs> = Arc::new(IsoVfs::open(vfs, raw_vpath).await?);
+            return self
+                .resolve_bluray_playlist_in_vfs(iso_vfs, &VfsPath::root(), playlist_id, true)
+                .await;
+        }
+        let root_vpath = normalize_vfs_bdmv_root(&raw_vpath);
+        self.resolve_bluray_playlist_in_vfs(vfs, &root_vpath, playlist_id, false)
+            .await
+    }
+
+    async fn resolve_bluray_playlist_in_vfs(
+        &self,
+        vfs: Arc<dyn Vfs>,
+        root_vpath: &VfsPath,
+        playlist_id: Option<u32>,
+        force_concat: bool,
+    ) -> Result<BlurayPlaybackPlan> {
+        let menu = inspect_bdmv_disc(vfs.as_ref(), root_vpath).await?;
         let selected = pick_playlist_from_menu(&menu, playlist_id)?;
         let resolved_id = selected.playlist_id.unwrap_or(0);
 
@@ -216,7 +277,7 @@ impl FiraCore {
             .file_name()
             .is_some_and(|n| n.eq_ignore_ascii_case("BDMV"))
         {
-            root_vpath
+            root_vpath.clone()
         } else {
             root_vpath.join("BDMV")
         };
@@ -235,7 +296,7 @@ impl FiraCore {
             concat_segments.push((clip_vpath, Some(meta.size)));
         }
 
-        let playable_uri = if concat_segments.len() == 1 {
+        let playable_uri = if !force_concat && concat_segments.len() == 1 {
             segment_urls[0].clone()
         } else {
             let stream_name = format!(
@@ -261,6 +322,192 @@ impl FiraCore {
             segment_urls,
             chapters: selected.chapters.clone(),
             duration_ms: selected.total_duration_ms,
+        })
+    }
+
+    /// 将任意底层 [`Vfs`] 上的 `.iso` 光盘镜像以纯只读 Range 方式挂载为 [`IsoVfs`]，
+    /// 自动识别蓝光 `BDMV/PLAYLIST/*.mpls` 或 DVD `VIDEO_TS/VTS_XX_Y.VOB`，
+    /// 并通过 [`crate::LoopbackStreamProxy::register_concat_video`] 注册为可即时 Seek 的回环串流。
+    pub async fn prepare_remote_disc_playback(
+        &self,
+        backing_vfs: Arc<dyn Vfs>,
+        iso_path: VfsPath,
+        playlist_id: Option<u32>,
+    ) -> Result<RemoteIsoPlaybackPlan> {
+        let iso_vfs = Arc::new(IsoVfs::open(backing_vfs, iso_path).await?);
+        let fs_label = match iso_vfs.fs_kind() {
+            IsoFilesystemKind::Udf => "udf",
+            IsoFilesystemKind::Iso9660Joliet => "iso9660_joliet",
+            IsoFilesystemKind::Iso9660 => "iso9660",
+        }
+        .to_string();
+        let volume_label = iso_vfs
+            .volume_label()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string);
+
+        // 1. 优先探测蓝光原盘 BDMV 结构
+        let vfs_dyn: Arc<dyn Vfs> = iso_vfs.clone();
+        if let Ok(menu) = inspect_bdmv_disc(vfs_dyn.as_ref(), &VfsPath::root()).await {
+            if let Ok(selected) = pick_playlist_from_menu(&menu, playlist_id) {
+                if !selected.play_items.is_empty() {
+                    let stream_dir = VfsPath::root().join("BDMV").join("STREAM");
+                    let mut segment_urls = Vec::with_capacity(selected.play_items.len());
+                    let mut concat_segments = Vec::with_capacity(selected.play_items.len());
+                    let mut total_bytes = 0u64;
+                    for item in &selected.play_items {
+                        let clip_vpath = stream_dir.join(&item.clip_file_name);
+                        let meta = vfs_dyn.stat(&clip_vpath).await?;
+                        let proxied = self
+                            .proxy
+                            .register_video(vfs_dyn.clone(), clip_vpath.clone(), Some(meta.size))
+                            .await?;
+                        segment_urls.push(proxied);
+                        concat_segments.push((clip_vpath, Some(meta.size)));
+                        total_bytes = total_bytes.saturating_add(meta.size);
+                    }
+                    let stream_name = format!(
+                        "{}.m2ts",
+                        selected
+                            .name
+                            .strip_suffix(".mpls")
+                            .or_else(|| selected.name.strip_suffix(".MPLS"))
+                            .unwrap_or(&selected.name)
+                    );
+                    let playable_uri = self
+                        .proxy
+                        .register_concat_video(vfs_dyn, concat_segments, Some(stream_name))
+                        .await?;
+                    let disc_title = menu
+                        .disc_title
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|t| {
+                            !t.is_empty() && !fira_scanner::bdmv::is_generic_bdmv_disc_title(t)
+                        })
+                        .map(str::to_string)
+                        .or(volume_label);
+                    return Ok(RemoteIsoPlaybackPlan {
+                        disc_kind: RemoteIsoDiscKind::BlurayBdmv,
+                        filesystem: fs_label,
+                        disc_title,
+                        subtitle: selected.name.clone(),
+                        playlist_id: selected.playlist_id,
+                        playable_uri,
+                        container: "m2ts".to_string(),
+                        total_bytes,
+                        duration_ms: selected.total_duration_ms,
+                        segment_urls,
+                        chapters: selected.chapters.clone(),
+                    });
+                }
+            }
+        }
+
+        // 2. 回退探测 DVD-Video `VIDEO_TS/` 主标题 `.VOB` 序列
+        if let Some((title_label, vob_segments)) =
+            resolve_dvd_video_ts_segments(vfs_dyn.as_ref()).await?
+        {
+            let mut segment_urls = Vec::with_capacity(vob_segments.len());
+            let mut concat_segments = Vec::with_capacity(vob_segments.len());
+            let mut total_bytes = 0u64;
+            for (vob_path, size) in vob_segments {
+                let proxied = self
+                    .proxy
+                    .register_video(vfs_dyn.clone(), vob_path.clone(), Some(size))
+                    .await?;
+                segment_urls.push(proxied);
+                concat_segments.push((vob_path, Some(size)));
+                total_bytes = total_bytes.saturating_add(size);
+            }
+            let stream_name = format!("{title_label}.vob");
+            let playable_uri = self
+                .proxy
+                .register_concat_video(vfs_dyn, concat_segments, Some(stream_name))
+                .await?;
+            return Ok(RemoteIsoPlaybackPlan {
+                disc_kind: RemoteIsoDiscKind::DvdVideoTs,
+                filesystem: fs_label,
+                disc_title: volume_label,
+                subtitle: format!("VIDEO_TS / {title_label}"),
+                playlist_id: None,
+                playable_uri,
+                container: "vob".to_string(),
+                total_bytes,
+                duration_ms: 0,
+                segment_urls,
+                chapters: Vec::new(),
+            });
+        }
+
+        Err(FiraError::not_found(
+            "ISO disc image contains neither a playable Blu-ray BDMV playlist nor DVD VIDEO_TS title",
+        ))
+    }
+
+    /// 为远端文件系统媒体源（SMB / WebDAV / NFS / SFTP / OpenList）上的 `.iso` 镜像解析直连回环串流计划。
+    pub async fn resolve_remote_iso_playback(
+        &self,
+        source_id: SourceId,
+        rel_path: &str,
+        playlist_id: Option<u32>,
+    ) -> Result<RemoteIsoPlaybackPlan> {
+        let source = self.library.get_source(source_id).await?;
+        if !source.config.kind.is_filesystem() {
+            return Err(FiraError::unsupported(
+                "Remote ISO streaming is only supported on filesystem sources",
+            ));
+        }
+        let vfs = self.vfs_for_source(&source.config)?;
+        let iso_vpath = parse_rel_or_root(rel_path)?;
+        if iso_vpath.is_root() {
+            return Err(FiraError::invalid("ISO file path cannot be empty"));
+        }
+        self.prepare_remote_disc_playback(vfs, iso_vpath, playlist_id)
+            .await
+    }
+
+    /// 将远端 `.iso` 解析结果装配为统一的 [`PlaybackTarget`]（供 `resolve_remote_file_playback`
+    /// 与 `resolve_playback_with_selected_file` 复用）。
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) async fn resolve_remote_iso_playback_target(
+        &self,
+        source_id: SourceId,
+        rel_path: &str,
+        item_id: MediaItemId,
+        item_uid: String,
+        fallback_title: String,
+        resume_position_ms: u64,
+        fallback_duration_ms: u64,
+        external_subtitles: Vec<ExternalSubtitleTarget>,
+    ) -> Result<PlaybackTarget> {
+        let plan = self
+            .resolve_remote_iso_playback(source_id, rel_path, None)
+            .await?;
+        let title = plan
+            .disc_title
+            .as_deref()
+            .map(str::trim)
+            .filter(|t| !t.is_empty() && !fira_scanner::bdmv::is_generic_bdmv_disc_title(t))
+            .map(str::to_string)
+            .unwrap_or(fallback_title);
+        Ok(PlaybackTarget {
+            item_id,
+            item_uid,
+            title,
+            subtitle: Some(plan.subtitle),
+            uri: plan.playable_uri,
+            via_proxy: true,
+            container: plan.container,
+            size_bytes: plan.total_bytes,
+            resume_position_ms,
+            duration_ms: if plan.duration_ms > 0 {
+                plan.duration_ms
+            } else {
+                fallback_duration_ms
+            },
+            external_subtitles,
         })
     }
 
@@ -507,6 +754,97 @@ pub(crate) fn parse_mpls_playlist_id(path: &str) -> Option<u32> {
 /// 判断路径是否为光盘镜像文件（`.iso`）。
 pub(crate) fn is_disc_iso_path(path: &str) -> bool {
     path.trim().to_ascii_lowercase().ends_with(".iso")
+}
+
+/// 解析 DVD `VIDEO_TS` 目录下的 `VTS_XX_Y.VOB` 文件名，返回 `(title_set, part_index)`。
+fn parse_dvd_vts_vob_name(name: &str) -> Option<(u8, u8)> {
+    let upper = name.to_ascii_uppercase();
+    let rest = upper.strip_prefix("VTS_")?;
+    let body = rest.strip_suffix(".VOB")?;
+    let (vts_str, part_str) = body.split_once('_')?;
+    if vts_str.len() != 2 || part_str.len() != 1 {
+        return None;
+    }
+    let vts = vts_str.parse::<u8>().ok()?;
+    let part = part_str.parse::<u8>().ok()?;
+    if vts == 0 {
+        return None;
+    }
+    Some((vts, part))
+}
+
+/// 在只读光盘 VFS 中探测 `VIDEO_TS/` 目录并选出主正片标题集（`VTS_XX_1..9.VOB` 中总字节数最大者）。
+async fn resolve_dvd_video_ts_segments(
+    vfs: &dyn Vfs,
+) -> Result<Option<(String, Vec<(VfsPath, u64)>)>> {
+    let video_ts_dir = VfsPath::root().join("VIDEO_TS");
+    let entries = match vfs.list_dir(&video_ts_dir).await {
+        Ok(list) => list,
+        Err(_) => return Ok(None),
+    };
+
+    // 按标题集 XX 分组收集非菜单 VOB（Y >= 1）
+    let mut title_sets: BTreeMap<u8, Vec<(u8, VfsPath, u64)>> = BTreeMap::new();
+    let mut fallback_vob: Option<(String, VfsPath, u64)> = None;
+
+    for entry in entries {
+        if entry.meta.kind != EntryKind::File || entry.meta.size == 0 {
+            continue;
+        }
+        let Some(name) = entry.path.file_name() else {
+            continue;
+        };
+        if !name.to_ascii_uppercase().ends_with(".VOB") {
+            continue;
+        }
+        if let Some((vts, part)) = parse_dvd_vts_vob_name(name) {
+            if part >= 1 {
+                title_sets
+                    .entry(vts)
+                    .or_default()
+                    .push((part, entry.path, entry.meta.size));
+                continue;
+            }
+        }
+        let take_fallback = fallback_vob
+            .as_ref()
+            .is_none_or(|(_, _, sz)| entry.meta.size > *sz);
+        if take_fallback {
+            let stem = name
+                .rsplit_once('.')
+                .map(|(s, _)| s)
+                .unwrap_or(name)
+                .to_string();
+            fallback_vob = Some((stem, entry.path, entry.meta.size));
+        }
+    }
+
+    if let Some((best_vts, mut parts)) =
+        title_sets
+            .into_iter()
+            .max_by(|(a_id, a_vec), (b_id, b_vec)| {
+                let a_sum = a_vec
+                    .iter()
+                    .fold(0u64, |acc, (_, _, sz)| acc.saturating_add(*sz));
+                let b_sum = b_vec
+                    .iter()
+                    .fold(0u64, |acc, (_, _, sz)| acc.saturating_add(*sz));
+                a_sum.cmp(&b_sum).then_with(|| b_id.cmp(a_id))
+            })
+    {
+        parts.sort_by_key(|(part, _, _)| *part);
+        let segments = parts
+            .into_iter()
+            .map(|(_, path, size)| (path, size))
+            .collect();
+        return Ok(Some((format!("VTS_{best_vts:02}"), segments)));
+    }
+
+    if let Some((stem, path, size)) = fallback_vob {
+        return Ok(Some((stem, vec![(path, size)])));
+    }
+
+    Ok(None)
 }
 
 fn pick_playlist_from_menu(menu: &BdmvDiscMenu, playlist_id: Option<u32>) -> Result<&BdmvPlaylist> {
@@ -912,6 +1250,512 @@ mod tests {
         assert!(!iso_target.via_proxy);
         assert_eq!(iso_target.container, "iso");
         assert!(iso_target.uri.ends_with("Movie.iso"));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    // -----------------------------------------------------------------------
+    // Remote NAS .iso (UDF 2.50 Blu-ray & ISO-9660 DVD VIDEO_TS) end-to-end tests
+    // -----------------------------------------------------------------------
+
+    struct MockRemoteVfs {
+        files: std::collections::HashMap<String, bytes::Bytes>,
+        bytes_read: std::sync::atomic::AtomicU64,
+    }
+
+    impl MockRemoteVfs {
+        fn new(path: &str, data: Vec<u8>) -> Arc<Self> {
+            let mut files = std::collections::HashMap::new();
+            files.insert(path.to_string(), bytes::Bytes::from(data));
+            Arc::new(Self {
+                files,
+                bytes_read: std::sync::atomic::AtomicU64::new(0),
+            })
+        }
+
+        fn bytes_read(&self) -> u64 {
+            self.bytes_read.load(std::sync::atomic::Ordering::Relaxed)
+        }
+    }
+
+    impl Vfs for MockRemoteVfs {
+        fn kind(&self) -> SourceKind {
+            SourceKind::Smb
+        }
+
+        fn capabilities(&self) -> fira_vfs::VfsCapabilities {
+            fira_vfs::VfsCapabilities {
+                writable: false,
+                watch: false,
+                reliable_dir_mtime: false,
+                suggested_concurrency: 4,
+            }
+        }
+
+        fn list_dir<'life0, 'life1, 'async_trait>(
+            &'life0 self,
+            _dir: &'life1 VfsPath,
+        ) -> std::pin::Pin<
+            Box<
+                dyn std::future::Future<Output = Result<Vec<fira_vfs::DirEntry>>>
+                    + Send
+                    + 'async_trait,
+            >,
+        >
+        where
+            'life0: 'async_trait,
+            'life1: 'async_trait,
+            Self: 'async_trait,
+        {
+            Box::pin(async { Ok(Vec::new()) })
+        }
+
+        fn stat<'life0, 'life1, 'async_trait>(
+            &'life0 self,
+            path: &'life1 VfsPath,
+        ) -> std::pin::Pin<
+            Box<dyn std::future::Future<Output = Result<fira_vfs::FileMeta>> + Send + 'async_trait>,
+        >
+        where
+            'life0: 'async_trait,
+            'life1: 'async_trait,
+            Self: 'async_trait,
+        {
+            Box::pin(async move {
+                let data = self
+                    .files
+                    .get(path.as_str())
+                    .ok_or_else(|| FiraError::not_found(path.as_str()))?;
+                Ok(fira_vfs::FileMeta {
+                    kind: EntryKind::File,
+                    size: data.len() as u64,
+                    mtime_ms: 0,
+                })
+            })
+        }
+
+        fn read_range<'life0, 'life1, 'async_trait>(
+            &'life0 self,
+            path: &'life1 VfsPath,
+            range: std::ops::Range<u64>,
+        ) -> std::pin::Pin<
+            Box<dyn std::future::Future<Output = Result<bytes::Bytes>> + Send + 'async_trait>,
+        >
+        where
+            'life0: 'async_trait,
+            'life1: 'async_trait,
+            Self: 'async_trait,
+        {
+            Box::pin(async move {
+                let data = self
+                    .files
+                    .get(path.as_str())
+                    .ok_or_else(|| FiraError::not_found(path.as_str()))?;
+                let start = (range.start as usize).min(data.len());
+                let end = (range.end as usize).min(data.len());
+                let slice = if start >= end {
+                    bytes::Bytes::new()
+                } else {
+                    data.slice(start..end)
+                };
+                self.bytes_read
+                    .fetch_add(slice.len() as u64, std::sync::atomic::Ordering::Relaxed);
+                Ok(slice)
+            })
+        }
+
+        fn write_atomic<'life0, 'life1, 'async_trait>(
+            &'life0 self,
+            _path: &'life1 VfsPath,
+            _data: bytes::Bytes,
+        ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<()>> + Send + 'async_trait>>
+        where
+            'life0: 'async_trait,
+            'life1: 'async_trait,
+            Self: 'async_trait,
+        {
+            Box::pin(async { Err(FiraError::unsupported("read-only")) })
+        }
+
+        fn create_dir_all<'life0, 'life1, 'async_trait>(
+            &'life0 self,
+            _path: &'life1 VfsPath,
+        ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<()>> + Send + 'async_trait>>
+        where
+            'life0: 'async_trait,
+            'life1: 'async_trait,
+            Self: 'async_trait,
+        {
+            Box::pin(async { Err(FiraError::unsupported("read-only")) })
+        }
+    }
+
+    fn write_udf_tag(buf: &mut [u8], tag_id: u16, location: u32) {
+        buf[0..2].copy_from_slice(&tag_id.to_le_bytes());
+        buf[2..4].copy_from_slice(&3u16.to_le_bytes());
+        buf[4] = 0;
+        buf[6..8].copy_from_slice(&1u16.to_le_bytes());
+        buf[12..16].copy_from_slice(&location.to_le_bytes());
+        let mut sum: u8 = 0;
+        for (i, &b) in buf[..16].iter().enumerate() {
+            if i != 4 {
+                sum = sum.wrapping_add(b);
+            }
+        }
+        buf[4] = sum;
+    }
+
+    fn write_long_ad(buf: &mut [u8], off: usize, raw_len: u32, lbn: u32, part_ref: u16) {
+        buf[off..off + 4].copy_from_slice(&raw_len.to_le_bytes());
+        buf[off + 4..off + 8].copy_from_slice(&lbn.to_le_bytes());
+        buf[off + 8..off + 10].copy_from_slice(&part_ref.to_le_bytes());
+    }
+
+    fn build_udf_fid(name: &str, is_dir: bool, icb_lbn: u32, tag_loc: u32) -> Vec<u8> {
+        let mut cs0 = Vec::with_capacity(name.len() + 1);
+        cs0.push(8);
+        cs0.extend_from_slice(name.as_bytes());
+        let padded = (38 + cs0.len() + 3) & !3;
+        let mut buf = vec![0u8; padded];
+        buf[16..18].copy_from_slice(&1u16.to_le_bytes());
+        buf[18] = if is_dir { 0x02 } else { 0x00 };
+        buf[19] = cs0.len() as u8;
+        write_long_ad(&mut buf, 20, 2048, icb_lbn, 1);
+        buf[38..38 + cs0.len()].copy_from_slice(&cs0);
+        write_udf_tag(&mut buf, 257, tag_loc);
+        buf
+    }
+
+    fn build_udf_efe(
+        file_type: u8,
+        ad_type: u16,
+        info_len: u64,
+        ad_bytes: &[u8],
+        tag_loc: u32,
+    ) -> [u8; 2048] {
+        let mut sec = [0u8; 2048];
+        sec[27] = file_type;
+        sec[34..36].copy_from_slice(&ad_type.to_le_bytes());
+        sec[56..64].copy_from_slice(&info_len.to_le_bytes());
+        sec[212..216].copy_from_slice(&(ad_bytes.len() as u32).to_le_bytes());
+        sec[216..216 + ad_bytes.len()].copy_from_slice(ad_bytes);
+        write_udf_tag(&mut sec, 266, tag_loc);
+        sec
+    }
+
+    fn build_remote_udf250_bluray_iso(mpls: &[u8], clip1: &[u8], clip2: &[u8]) -> Vec<u8> {
+        let mut img = vec![0u8; 400 * 2048];
+        let put = |img: &mut [u8], sec: usize, data: &[u8]| {
+            img[sec * 2048..sec * 2048 + data.len()].copy_from_slice(data);
+        };
+        let part_start = 260usize;
+
+        let mut avdp = [0u8; 2048];
+        avdp[16..20].copy_from_slice(&(16u32 * 2048).to_le_bytes());
+        avdp[20..24].copy_from_slice(&32u32.to_le_bytes());
+        write_udf_tag(&mut avdp, 2, 256);
+        put(&mut img, 256, &avdp);
+
+        let mut pd = [0u8; 2048];
+        pd[188..192].copy_from_slice(&(part_start as u32).to_le_bytes());
+        pd[192..196].copy_from_slice(&130u32.to_le_bytes());
+        write_udf_tag(&mut pd, 5, 32);
+        put(&mut img, 32, &pd);
+
+        let mut lvd = [0u8; 2048];
+        let lbl = b"\x08INTERSTELLAR_UHD";
+        lvd[84..84 + lbl.len()].copy_from_slice(lbl);
+        lvd[211] = lbl.len() as u8;
+        lvd[212..216].copy_from_slice(&2048u32.to_le_bytes());
+        write_long_ad(&mut lvd, 248, 2048, 0, 1);
+        lvd[264..268].copy_from_slice(&70u32.to_le_bytes());
+        lvd[268..272].copy_from_slice(&2u32.to_le_bytes());
+        lvd[440] = 1;
+        lvd[441] = 6;
+        lvd[442..444].copy_from_slice(&1u16.to_le_bytes());
+        lvd[446] = 2;
+        lvd[447] = 64;
+        let ident = b"*UDF Metadata Partition";
+        lvd[446 + 5..446 + 5 + ident.len()].copy_from_slice(ident);
+        lvd[446 + 44..446 + 48].copy_from_slice(&u32::MAX.to_le_bytes());
+        write_udf_tag(&mut lvd, 6, 33);
+        put(&mut img, 33, &lvd);
+
+        let mut td = [0u8; 2048];
+        write_udf_tag(&mut td, 8, 34);
+        put(&mut img, 34, &td);
+
+        // Metadata file EFE at part_start + 0, spanning lbn 1..21
+        let mut meta_ad = [0u8; 8];
+        meta_ad[0..4].copy_from_slice(&(20u32 * 2048).to_le_bytes());
+        meta_ad[4..8].copy_from_slice(&1u32.to_le_bytes());
+        put(
+            &mut img,
+            part_start,
+            &build_udf_efe(250, 0, 20 * 2048, &meta_ad, 0),
+        );
+
+        let put_meta = |img: &mut [u8], lbn: usize, data: &[u8]| {
+            put(img, part_start + 1 + lbn, data);
+        };
+
+        let mut fsd = [0u8; 2048];
+        write_long_ad(&mut fsd, 400, 2048, 1, 1);
+        write_udf_tag(&mut fsd, 256, 0);
+        put_meta(&mut img, 0, &fsd);
+
+        let root_fids = build_udf_fid("BDMV", true, 2, 1);
+        put_meta(
+            &mut img,
+            1,
+            &build_udf_efe(4, 3, root_fids.len() as u64, &root_fids, 1),
+        );
+
+        let mut bdmv_fids = Vec::new();
+        bdmv_fids.extend_from_slice(&build_udf_fid("PLAYLIST", true, 3, 2));
+        bdmv_fids.extend_from_slice(&build_udf_fid("STREAM", true, 4, 2));
+        put_meta(
+            &mut img,
+            2,
+            &build_udf_efe(4, 3, bdmv_fids.len() as u64, &bdmv_fids, 2),
+        );
+
+        let pl_fids = build_udf_fid("00800.mpls", false, 5, 3);
+        put_meta(
+            &mut img,
+            3,
+            &build_udf_efe(4, 3, pl_fids.len() as u64, &pl_fids, 3),
+        );
+
+        let mut st_fids = Vec::new();
+        st_fids.extend_from_slice(&build_udf_fid("00001.m2ts", false, 6, 4));
+        st_fids.extend_from_slice(&build_udf_fid("00002.m2ts", false, 7, 4));
+        put_meta(
+            &mut img,
+            4,
+            &build_udf_efe(4, 3, st_fids.len() as u64, &st_fids, 4),
+        );
+
+        // 00800.mpls at physical lbn 30
+        let mut mpls_ad = [0u8; 16];
+        write_long_ad(&mut mpls_ad, 0, mpls.len() as u32, 30, 0);
+        put_meta(
+            &mut img,
+            5,
+            &build_udf_efe(5, 1, mpls.len() as u64, &mpls_ad, 5),
+        );
+        put(&mut img, part_start + 30, mpls);
+
+        // 00001.m2ts at physical lbn 40
+        let mut c1_ad = [0u8; 16];
+        write_long_ad(&mut c1_ad, 0, clip1.len() as u32, 40, 0);
+        put_meta(
+            &mut img,
+            6,
+            &build_udf_efe(5, 1, clip1.len() as u64, &c1_ad, 6),
+        );
+        put(&mut img, part_start + 40, clip1);
+
+        // 00002.m2ts at physical lbn 50
+        let mut c2_ad = [0u8; 16];
+        write_long_ad(&mut c2_ad, 0, clip2.len() as u32, 50, 0);
+        put_meta(
+            &mut img,
+            7,
+            &build_udf_efe(5, 1, clip2.len() as u64, &c2_ad, 7),
+        );
+        put(&mut img, part_start + 50, clip2);
+
+        img
+    }
+
+    fn build_iso_dir_rec(name: &[u8], lba: u32, len: u32, flags: u8) -> Vec<u8> {
+        let mut rec_len = 33 + name.len();
+        if rec_len % 2 == 1 {
+            rec_len += 1;
+        }
+        let mut rec = vec![0u8; rec_len];
+        rec[0] = rec_len as u8;
+        rec[2..6].copy_from_slice(&lba.to_le_bytes());
+        rec[10..14].copy_from_slice(&len.to_le_bytes());
+        rec[25] = flags;
+        rec[32] = name.len() as u8;
+        rec[33..33 + name.len()].copy_from_slice(name);
+        rec
+    }
+
+    fn build_remote_iso9660_dvd_iso(vob1: &[u8], vob2: &[u8]) -> Vec<u8> {
+        let mut img = vec![0u8; 80 * 2048];
+        let pvd = &mut img[16 * 2048..17 * 2048];
+        pvd[0] = 1;
+        pvd[1..6].copy_from_slice(b"CD001");
+        pvd[6] = 1;
+        pvd[40..50].copy_from_slice(b"MATRIX_DVD");
+        pvd[128..130].copy_from_slice(&2048u16.to_le_bytes());
+        let root_rec = build_iso_dir_rec(&[0x00], 20, 2048, 0x02);
+        pvd[156..156 + root_rec.len()].copy_from_slice(&root_rec);
+        img[17 * 2048] = 255;
+        img[17 * 2048 + 1..17 * 2048 + 6].copy_from_slice(b"CD001");
+
+        let mut root_dir = Vec::new();
+        root_dir.extend_from_slice(&build_iso_dir_rec(&[0x00], 20, 2048, 0x02));
+        root_dir.extend_from_slice(&build_iso_dir_rec(b"VIDEO_TS", 21, 2048, 0x02));
+        img[20 * 2048..20 * 2048 + root_dir.len()].copy_from_slice(&root_dir);
+
+        // VIDEO_TS contains menu VTS_01_0.VOB, main feature VTS_01_1.VOB + VTS_01_2.VOB, and tiny extra VTS_02_1.VOB
+        let menu_vob = b"MENU-SKIP-ME";
+        let extra_vob = b"TINY";
+        let mut vts_dir = Vec::new();
+        vts_dir.extend_from_slice(&build_iso_dir_rec(&[0x00], 21, 2048, 0x02));
+        vts_dir.extend_from_slice(&build_iso_dir_rec(
+            b"VTS_01_0.VOB;1",
+            24,
+            menu_vob.len() as u32,
+            0x00,
+        ));
+        vts_dir.extend_from_slice(&build_iso_dir_rec(
+            b"VTS_01_1.VOB;1",
+            25,
+            vob1.len() as u32,
+            0x00,
+        ));
+        vts_dir.extend_from_slice(&build_iso_dir_rec(
+            b"VTS_01_2.VOB;1",
+            30,
+            vob2.len() as u32,
+            0x00,
+        ));
+        vts_dir.extend_from_slice(&build_iso_dir_rec(
+            b"VTS_02_1.VOB;1",
+            35,
+            extra_vob.len() as u32,
+            0x00,
+        ));
+        img[21 * 2048..21 * 2048 + vts_dir.len()].copy_from_slice(&vts_dir);
+        img[24 * 2048..24 * 2048 + menu_vob.len()].copy_from_slice(menu_vob);
+        img[25 * 2048..25 * 2048 + vob1.len()].copy_from_slice(vob1);
+        img[30 * 2048..30 * 2048 + vob2.len()].copy_from_slice(vob2);
+        img[35 * 2048..35 * 2048 + extra_vob.len()].copy_from_slice(extra_vob);
+        img
+    }
+
+    #[tokio::test]
+    async fn remote_udf250_bluray_iso_streams_via_concat_proxy_with_range_seek() {
+        let ten_min = 600 * 45_000u32;
+        let mpls = build_synthetic_mpls(
+            &[("00001", 0, ten_min), ("00002", 0, ten_min)],
+            &[(0, 0), (1, 120 * 45_000)],
+        );
+        let clip1 = b"CLIP1-M2TS-DATA-AAAA";
+        let clip2 = b"CLIP2-M2TS-DATA-BBBB";
+        let iso_bytes = build_remote_udf250_bluray_iso(&mpls, clip1, clip2);
+        let iso_len = iso_bytes.len() as u64;
+        let mock_vfs = MockRemoteVfs::new("NAS/Interstellar.iso", iso_bytes);
+
+        let dir = temp_bdmv_dir("remote_iso_bd");
+        let core = FiraCore::open(dir.join("data"), None).await.unwrap();
+
+        let plan = core
+            .prepare_remote_disc_playback(
+                mock_vfs.clone(),
+                VfsPath::parse("NAS/Interstellar.iso").unwrap(),
+                None,
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(plan.disc_kind, RemoteIsoDiscKind::BlurayBdmv);
+        assert_eq!(plan.filesystem, "udf");
+        assert_eq!(plan.disc_title.as_deref(), Some("INTERSTELLAR_UHD"));
+        assert_eq!(plan.playlist_id, Some(800));
+        assert_eq!(plan.container, "m2ts");
+        assert_eq!(plan.duration_ms, 1_200_000);
+        assert_eq!(plan.chapters.len(), 2);
+        assert_eq!(plan.chapters[1].start_ms, 720_000);
+        assert_eq!(plan.total_bytes, (clip1.len() + clip2.len()) as u64);
+        assert!(plan.playable_uri.starts_with("http://127.0.0.1:"));
+
+        // Stream full concat and cross-clip 206 Range seek through LoopbackStreamProxy
+        let client = reqwest::Client::new();
+        let full = client.get(&plan.playable_uri).send().await.unwrap();
+        assert_eq!(full.status(), StatusCode::OK);
+        assert_eq!(
+            full.headers()
+                .get(header::CONTENT_TYPE)
+                .and_then(|v| v.to_str().ok()),
+            Some("video/mp2t")
+        );
+        let mut expected = Vec::new();
+        expected.extend_from_slice(clip1);
+        expected.extend_from_slice(clip2);
+        assert_eq!(full.bytes().await.unwrap().as_ref(), expected.as_slice());
+
+        let ranged = client
+            .get(&plan.playable_uri)
+            .header(header::RANGE, "bytes=16-24")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(ranged.status(), StatusCode::PARTIAL_CONTENT);
+        assert_eq!(ranged.bytes().await.unwrap().as_ref(), b"AAAACLIP2");
+
+        // Confirm zero full-ISO download happened on the backing NAS VFS
+        assert!(
+            mock_vfs.bytes_read() < iso_len / 4,
+            "remote ISO streaming downloaded too much: {} vs {}",
+            mock_vfs.bytes_read(),
+            iso_len
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn remote_iso9660_dvd_iso_selects_main_vts_and_streams_concat_vob() {
+        let vob1 = b"DVD-VTS01-PART1-STREAM";
+        let vob2 = b"DVD-VTS01-PART2-STREAM";
+        let iso_bytes = build_remote_iso9660_dvd_iso(vob1, vob2);
+        let mock_vfs = MockRemoteVfs::new("NAS/Matrix.iso", iso_bytes);
+
+        let dir = temp_bdmv_dir("remote_iso_dvd");
+        let core = FiraCore::open(dir.join("data"), None).await.unwrap();
+
+        let plan = core
+            .prepare_remote_disc_playback(mock_vfs, VfsPath::parse("NAS/Matrix.iso").unwrap(), None)
+            .await
+            .unwrap();
+
+        assert_eq!(plan.disc_kind, RemoteIsoDiscKind::DvdVideoTs);
+        assert_eq!(plan.filesystem, "iso9660");
+        assert_eq!(plan.disc_title.as_deref(), Some("MATRIX_DVD"));
+        assert_eq!(plan.subtitle, "VIDEO_TS / VTS_01");
+        assert_eq!(plan.container, "vob");
+        assert_eq!(plan.segment_urls.len(), 2);
+        assert_eq!(plan.total_bytes, (vob1.len() + vob2.len()) as u64);
+
+        let client = reqwest::Client::new();
+        let resp = client.get(&plan.playable_uri).send().await.unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        assert_eq!(
+            resp.headers()
+                .get(header::CONTENT_TYPE)
+                .and_then(|v| v.to_str().ok()),
+            Some("video/mpeg")
+        );
+        let mut expected = Vec::new();
+        expected.extend_from_slice(vob1);
+        expected.extend_from_slice(vob2);
+        assert_eq!(resp.bytes().await.unwrap().as_ref(), expected.as_slice());
+
+        // Cross-VOB 206 Partial Content seek
+        let ranged = client
+            .get(&plan.playable_uri)
+            .header(header::RANGE, "bytes=18-26")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(ranged.status(), StatusCode::PARTIAL_CONTENT);
+        assert_eq!(ranged.bytes().await.unwrap().as_ref(), b"REAMDVD-V");
 
         let _ = std::fs::remove_dir_all(&dir);
     }
