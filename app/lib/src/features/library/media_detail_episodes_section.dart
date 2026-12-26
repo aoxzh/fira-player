@@ -9,6 +9,7 @@ import '../../l10n/generated/app_localizations.dart';
 import '../../layout/tv_focus.dart';
 import '../../theme/theme.dart';
 import 'media_detail_episode_card.dart';
+import 'season_subtitle_batch_sheet.dart';
 
 enum _EpisodeFilterMode { all, unwatched }
 
@@ -102,6 +103,9 @@ class MediaDetailEpisodesSection extends StatefulWidget {
     this.onEpisodeLongPress,
     this.onPreloadNextUnwatched,
     this.preloadingEpisodes = false,
+    this.onBatchSeasonSubtitles,
+    this.batchSubtitlesRunning = false,
+    this.batchSubtitlesProgressLabel,
     this.initialViewMode = EpisodeListViewMode.cards,
   });
 
@@ -120,6 +124,9 @@ class MediaDetailEpisodesSection extends StatefulWidget {
   final ValueChanged<FiraMediaItem>? onEpisodeLongPress;
   final VoidCallback? onPreloadNextUnwatched;
   final bool preloadingEpisodes;
+  final VoidCallback? onBatchSeasonSubtitles;
+  final bool batchSubtitlesRunning;
+  final String? batchSubtitlesProgressLabel;
   final EpisodeListViewMode initialViewMode;
 
   @override
@@ -191,6 +198,13 @@ class _MediaDetailEpisodesSectionState
     final textTheme = Theme.of(context).textTheme;
     final colors = context.firaColors;
     final isTv = context.uiProfile.isTv;
+    final batchScope = SeasonSubtitleBatchScope.maybeOf(context);
+    final batchSubtitlesCb =
+        widget.onBatchSeasonSubtitles ?? batchScope?.onOpenBatchSubtitles;
+    final batchSubtitlesRunning =
+        widget.batchSubtitlesRunning || (batchScope?.running ?? false);
+    final batchSubtitlesProgressLabel =
+        widget.batchSubtitlesProgressLabel ?? batchScope?.progressLabel;
     final episodes = _activeEpisodes();
     final watchedCount = episodes.where((e) => e.isWatched).length;
     final unwatchedCount = episodes.length - watchedCount;
@@ -255,7 +269,23 @@ class _MediaDetailEpisodesSectionState
             Wrap(
               spacing: FiraSpacing.xs,
               runSpacing: FiraSpacing.xs,
+              crossAxisAlignment: WrapCrossAlignment.center,
               children: [
+                if (batchSubtitlesCb != null && episodes.isNotEmpty)
+                  _SeasonBatchSubtitlesButton(
+                    isTv: isTv,
+                    running: batchSubtitlesRunning,
+                    label: batchSubtitlesProgressLabel != null
+                        ? '${_t(locale, en: 'Batch Subtitles', zhHans: '整季字幕', zhHant: '整季字幕', ja: 'シーズン字幕')} $batchSubtitlesProgressLabel'
+                        : _t(
+                            locale,
+                            en: 'Batch Subtitles',
+                            zhHans: '整季字幕',
+                            zhHant: '整季字幕',
+                            ja: 'シーズン字幕',
+                          ),
+                    onActivate: batchSubtitlesCb,
+                  ),
                 if (widget.onPreloadNextUnwatched != null &&
                     episodes.isNotEmpty)
                   OutlinedButton.icon(
@@ -716,6 +746,77 @@ class _CompactEpisodeNumberTile extends StatelessWidget {
       focusedScale: isTv ? 1.06 : 1.02,
       semanticLabel: tooltipText,
       child: tileBody,
+    );
+  }
+}
+
+/// TV-DPAD 可聚焦的「整季字幕 / Batch Subtitles」分季头操作按钮。
+class _SeasonBatchSubtitlesButton extends StatelessWidget {
+  const _SeasonBatchSubtitlesButton({
+    required this.isTv,
+    required this.running,
+    required this.label,
+    required this.onActivate,
+  });
+
+  final bool isTv;
+  final bool running;
+  final String label;
+  final VoidCallback onActivate;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.firaColors;
+    final textTheme = Theme.of(context).textTheme;
+    return TvFocusableCard(
+      key: const Key('batch_season_subtitles_btn'),
+      onActivate: onActivate,
+      borderRadius: FiraRadius.control,
+      focusedScale: isTv ? 1.06 : 1.02,
+      semanticLabel: label,
+      child: Container(
+        padding: const EdgeInsets.symmetric(
+          horizontal: FiraSpacing.md,
+          vertical: FiraSpacing.xs + 3,
+        ),
+        decoration: BoxDecoration(
+          color: running ? colors.accentSoft : colors.surfaceElevated,
+          borderRadius: BorderRadius.circular(FiraRadius.control),
+          border: Border.all(
+            color: running
+                ? colors.accent.withValues(alpha: 0.6)
+                : colors.hairlineBorder,
+          ),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (running)
+              SizedBox.square(
+                dimension: 15,
+                child: CircularProgressIndicator(
+                  strokeWidth: 2,
+                  color: colors.accent,
+                ),
+              )
+            else
+              Icon(
+                Icons.subtitles_outlined,
+                size: 17,
+                color: colors.accent,
+              ),
+            const SizedBox(width: FiraSpacing.xs + 2),
+            Text(
+              label,
+              style: textTheme.labelLarge?.copyWith(
+                color: running ? colors.accent : colors.onSurface,
+                fontWeight: FontWeight.w600,
+                fontFeatures: const [FontFeature.tabularFigures()],
+              ),
+            ),
+          ],
+        ),
+      ),
     );
   }
 }

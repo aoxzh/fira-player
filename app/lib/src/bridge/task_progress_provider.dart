@@ -204,23 +204,134 @@ class FiraEnrichTaskProgress {
   );
 }
 
-/// Combined real-time progress state for concurrent scan + metadata jobs.
+/// Live state for an active or recently completed batch season subtitle download job.
+@immutable
+class FiraSubtitleBatchTaskProgress {
+  const FiraSubtitleBatchTaskProgress({
+    this.active = false,
+    this.seriesId,
+    this.seriesTitle = '',
+    this.seasonNo,
+    this.done = 0,
+    this.total = 0,
+    this.matched = 0,
+    this.skipped = 0,
+    this.failed = 0,
+    this.cancelled = false,
+    this.currentEpisodeLabel = '',
+    this.error,
+    this.completedSummary,
+    this.hasCompletionResult = false,
+  });
+
+  final bool active;
+  final int? seriesId;
+  final String seriesTitle;
+  final int? seasonNo;
+  final int done;
+  final int total;
+  final int matched;
+  final int skipped;
+  final int failed;
+  final bool cancelled;
+  final String currentEpisodeLabel;
+  final String? error;
+  final String? completedSummary;
+  final bool hasCompletionResult;
+
+  bool get isIndeterminate => active && total <= 0;
+
+  double? get fraction {
+    if (!active && hasCompletionResult && error == null && !cancelled) {
+      return 1.0;
+    }
+    if (total <= 0) return null;
+    return (done / total).clamp(0.0, 1.0);
+  }
+
+  int? get percent {
+    final f = fraction;
+    if (f == null) return null;
+    return (f * 100).round().clamp(0, 100);
+  }
+
+  bool get isCompleted =>
+      !active &&
+      error == null &&
+      !cancelled &&
+      (hasCompletionResult ||
+          (completedSummary != null && completedSummary!.isNotEmpty));
+
+  bool get isError => !active && error != null && error!.isNotEmpty;
+
+  bool get isVisible => active || isCompleted || isError || cancelled;
+
+  bool matchesSeason(int? targetSeriesId, int? targetSeasonNo) =>
+      targetSeriesId != null &&
+      targetSeasonNo != null &&
+      seriesId == targetSeriesId &&
+      seasonNo == targetSeasonNo;
+
+  FiraSubtitleBatchTaskProgress copyWith({
+    bool? active,
+    int? seriesId,
+    bool clearSeriesId = false,
+    String? seriesTitle,
+    int? seasonNo,
+    bool clearSeasonNo = false,
+    int? done,
+    int? total,
+    int? matched,
+    int? skipped,
+    int? failed,
+    bool? cancelled,
+    String? currentEpisodeLabel,
+    String? error,
+    bool clearError = false,
+    String? completedSummary,
+    bool clearCompletedSummary = false,
+    bool? hasCompletionResult,
+  }) => FiraSubtitleBatchTaskProgress(
+    active: active ?? this.active,
+    seriesId: clearSeriesId ? null : (seriesId ?? this.seriesId),
+    seriesTitle: seriesTitle ?? this.seriesTitle,
+    seasonNo: clearSeasonNo ? null : (seasonNo ?? this.seasonNo),
+    done: done ?? this.done,
+    total: total ?? this.total,
+    matched: matched ?? this.matched,
+    skipped: skipped ?? this.skipped,
+    failed: failed ?? this.failed,
+    cancelled: cancelled ?? this.cancelled,
+    currentEpisodeLabel: currentEpisodeLabel ?? this.currentEpisodeLabel,
+    error: clearError ? null : (error ?? this.error),
+    completedSummary: clearCompletedSummary
+        ? null
+        : (completedSummary ?? this.completedSummary),
+    hasCompletionResult: hasCompletionResult ?? this.hasCompletionResult,
+  );
+}
+
+/// Combined real-time progress state for concurrent scan, metadata & subtitle batch jobs.
 @immutable
 class FiraTaskProgressState {
   const FiraTaskProgressState({
     this.scan = const FiraScanTaskProgress(),
     this.enrich = const FiraEnrichTaskProgress(),
+    this.subtitleBatch = const FiraSubtitleBatchTaskProgress(),
     this.collapsed = false,
     this.dismissed = false,
   });
 
   final FiraScanTaskProgress scan;
   final FiraEnrichTaskProgress enrich;
+  final FiraSubtitleBatchTaskProgress subtitleBatch;
   final bool collapsed;
   final bool dismissed;
 
   bool get hasActiveTask => scan.active || enrich.active;
+  bool get hasAnyActiveTask => hasActiveTask || subtitleBatch.active;
   bool get hasVisibleTask => !dismissed && (scan.isVisible || enrich.isVisible);
+  bool get hasVisibleSubtitleBatch => !dismissed && subtitleBatch.isVisible;
 
   bool isSourceScanning(int sourceId) =>
       scan.active && scan.sourceId == sourceId;
@@ -231,11 +342,13 @@ class FiraTaskProgressState {
   FiraTaskProgressState copyWith({
     FiraScanTaskProgress? scan,
     FiraEnrichTaskProgress? enrich,
+    FiraSubtitleBatchTaskProgress? subtitleBatch,
     bool? collapsed,
     bool? dismissed,
   }) => FiraTaskProgressState(
     scan: scan ?? this.scan,
     enrich: enrich ?? this.enrich,
+    subtitleBatch: subtitleBatch ?? this.subtitleBatch,
     collapsed: collapsed ?? this.collapsed,
     dismissed: dismissed ?? this.dismissed,
   );
@@ -255,6 +368,8 @@ class FiraTaskProgressNotifier extends Notifier<FiraTaskProgressState> {
   Timer? _pollTimer;
   Timer? _scanHideTimer;
   Timer? _enrichHideTimer;
+  Timer? _subtitleBatchHideTimer;
+  VoidCallback? _subtitleBatchCancelCallback;
   bool _pollInFlight = false;
   int _scanStartedAtMs = 0;
   int _enrichStartedAtMs = 0;
@@ -277,6 +392,9 @@ class FiraTaskProgressNotifier extends Notifier<FiraTaskProgressState> {
     _scanHideTimer = null;
     _enrichHideTimer?.cancel();
     _enrichHideTimer = null;
+    _subtitleBatchHideTimer?.cancel();
+    _subtitleBatchHideTimer = null;
+    _subtitleBatchCancelCallback = null;
   }
 
   void _handleCoreEvent(FiraCoreTaskEvent event) {
@@ -712,6 +830,125 @@ class FiraTaskProgressNotifier extends Notifier<FiraTaskProgressState> {
     }
   }
 
+  /// Activates live batch season subtitle download progress tracking.
+  void startSubtitleBatch({
+    int? seriesId,
+    String seriesTitle = '',
+    int? seasonNo,
+    required int total,
+    String currentEpisodeLabel = '',
+    VoidCallback? onCancel,
+  }) {
+    _subtitleBatchHideTimer?.cancel();
+    _subtitleBatchHideTimer = null;
+    _subtitleBatchCancelCallback = onCancel;
+    state = state.copyWith(
+      dismissed: false,
+      subtitleBatch: FiraSubtitleBatchTaskProgress(
+        active: true,
+        seriesId: seriesId,
+        seriesTitle: seriesTitle,
+        seasonNo: seasonNo,
+        done: 0,
+        total: total < 0 ? 0 : total,
+        matched: 0,
+        skipped: 0,
+        failed: 0,
+        cancelled: false,
+        currentEpisodeLabel: currentEpisodeLabel,
+      ),
+    );
+  }
+
+  /// Updates live batch season subtitle download progress.
+  void updateSubtitleBatch({
+    int? done,
+    int? total,
+    int? matched,
+    int? skipped,
+    int? failed,
+    String? currentEpisodeLabel,
+  }) {
+    _subtitleBatchHideTimer?.cancel();
+    _subtitleBatchHideTimer = null;
+    state = state.copyWith(
+      dismissed: false,
+      subtitleBatch: state.subtitleBatch.copyWith(
+        active: true,
+        done: done,
+        total: total,
+        matched: matched,
+        skipped: skipped,
+        failed: failed,
+        cancelled: false,
+        currentEpisodeLabel: currentEpisodeLabel,
+        clearError: true,
+        clearCompletedSummary: true,
+        hasCompletionResult: false,
+      ),
+    );
+  }
+
+  /// Marks the active batch season subtitle download job finished or cancelled.
+  void finishSubtitleBatch({
+    int? done,
+    int? total,
+    int? matched,
+    int? skipped,
+    int? failed,
+    bool cancelled = false,
+    String? summary,
+    String? error,
+    Duration? autoHideAfter = defaultAutoHideDuration,
+  }) {
+    _subtitleBatchHideTimer?.cancel();
+    _subtitleBatchHideTimer = null;
+    _subtitleBatchCancelCallback = null;
+    final resolvedTotal = total ?? state.subtitleBatch.total;
+    final resolvedDone = done ?? state.subtitleBatch.done;
+    final effectiveSummary = (error == null) ? summary : null;
+    state = state.copyWith(
+      dismissed: false,
+      subtitleBatch: state.subtitleBatch.copyWith(
+        active: false,
+        done: resolvedDone,
+        total: resolvedTotal,
+        matched: matched ?? state.subtitleBatch.matched,
+        skipped: skipped ?? state.subtitleBatch.skipped,
+        failed: failed ?? state.subtitleBatch.failed,
+        cancelled: cancelled,
+        currentEpisodeLabel: '',
+        error: error,
+        clearError: error == null,
+        completedSummary: effectiveSummary,
+        clearCompletedSummary: effectiveSummary == null,
+        hasCompletionResult: error == null && !cancelled,
+      ),
+    );
+    if (autoHideAfter != null && autoHideAfter > Duration.zero) {
+      _subtitleBatchHideTimer = Timer(autoHideAfter, () {
+        if (!ref.mounted) return;
+        if (!state.subtitleBatch.active) {
+          clearSubtitleBatch();
+        }
+      });
+    }
+  }
+
+  /// Requests cancellation of the currently active batch subtitle download job.
+  void requestCancelSubtitleBatch() {
+    _subtitleBatchCancelCallback?.call();
+  }
+
+  void clearSubtitleBatch() {
+    _subtitleBatchHideTimer?.cancel();
+    _subtitleBatchHideTimer = null;
+    _subtitleBatchCancelCallback = null;
+    state = state.copyWith(
+      subtitleBatch: const FiraSubtitleBatchTaskProgress(),
+    );
+  }
+
   void clearScan() {
     _scanHideTimer?.cancel();
     _scanHideTimer = null;
@@ -733,18 +970,24 @@ class FiraTaskProgressNotifier extends Notifier<FiraTaskProgressState> {
   void dismiss() {
     _scanHideTimer?.cancel();
     _enrichHideTimer?.cancel();
+    _subtitleBatchHideTimer?.cancel();
     state = state.copyWith(
       dismissed: true,
       scan: state.scan.active ? state.scan : const FiraScanTaskProgress(),
       enrich: state.enrich.active
           ? state.enrich
           : const FiraEnrichTaskProgress(),
+      subtitleBatch: state.subtitleBatch.active
+          ? state.subtitleBatch
+          : const FiraSubtitleBatchTaskProgress(),
     );
   }
 
   void clearAll() {
     _scanHideTimer?.cancel();
     _enrichHideTimer?.cancel();
+    _subtitleBatchHideTimer?.cancel();
+    _subtitleBatchCancelCallback = null;
     state = const FiraTaskProgressState();
     _ensurePolling();
   }

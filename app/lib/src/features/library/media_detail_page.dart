@@ -29,6 +29,8 @@ import 'media_detail_split_layout.dart';
 import 'media_info_sheet.dart';
 import 'media_share_sheet.dart';
 import 'person_detail_page.dart';
+import 'season_subtitle_batch_service.dart';
+import 'season_subtitle_batch_sheet.dart';
 
 class MediaDetailPage extends ConsumerStatefulWidget {
   const MediaDetailPage({
@@ -909,33 +911,56 @@ class _MediaDetailPageState extends ConsumerState<MediaDetailPage> {
       ),
     );
 
+    final subBatch = ref.watch(seasonSubtitleBatchProvider);
+    final subBatchRunningThisSeason =
+        subBatch.running && subBatch.matchesSeason(summary.id, activeSeason);
+    final subBatchProgressLabel =
+        subBatchRunningThisSeason && subBatch.total > 0
+        ? '${subBatch.completed}/${subBatch.total}'
+        : null;
+    final batchSubtitlesCb =
+        isSeries && activeSeason != null && activeSeasonEpisodes.isNotEmpty
+        ? () => showSeasonSubtitleBatchSheet(
+            context,
+            seriesId: summary.id,
+            seriesTitle: summary.title,
+            seasonNo: activeSeason,
+            episodes: activeSeasonEpisodes,
+          )
+        : null;
+
     return Scaffold(
-      body: MediaDetailAdaptiveBody(
-        heroConfig: heroConfig,
-        sections: MediaDetailSectionsConfig(
-          overviewExpanded: _overviewExpanded,
-          onToggleOverview: () =>
-              setState(() => _overviewExpanded = !_overviewExpanded),
-          credits: credits,
-          onPersonTap: (person) => _openPersonDetail(context, person, summary),
-          seasonKeys: seasonKeys,
-          groupedSeasons: groupedSeasons,
-          activeSeason: activeSeason,
-          activeSeasonEpisodes: activeSeasonEpisodes,
-          onSelectSeason: (s) => setState(() => _selectedSeason = s),
-          onPlayEpisode: onPlayEpisode,
-          onToggleEpisodeWatched: _toggleEpisodeWatched,
-          onEpisodeSecondaryTapUp: onEpisodeSecondaryTap,
-          onEpisodeLongPress: onEpisodeLongPress,
-          onDownloadSeason: downloadSeasonCallback,
-          onMarkSeasonWatched: markWatchedCb,
-          onMarkSeasonUnwatched: markUnwatchedCb,
-          onPreloadNextUnwatched: preloadCb,
-          preloadingEpisodes: _preloadingEpisodes,
-          extras: extras,
-          onPlayExtra: (extra) => _playItem(extra),
-          similarItems: similarItems,
-          onTapSimilarItem: openSimilar,
+      body: SeasonSubtitleBatchScope(
+        onOpenBatchSubtitles: batchSubtitlesCb,
+        running: subBatchRunningThisSeason,
+        progressLabel: subBatchProgressLabel,
+        child: MediaDetailAdaptiveBody(
+          heroConfig: heroConfig,
+          sections: MediaDetailSectionsConfig(
+            overviewExpanded: _overviewExpanded,
+            onToggleOverview: () =>
+                setState(() => _overviewExpanded = !_overviewExpanded),
+            credits: credits,
+            onPersonTap: (person) => _openPersonDetail(context, person, summary),
+            seasonKeys: seasonKeys,
+            groupedSeasons: groupedSeasons,
+            activeSeason: activeSeason,
+            activeSeasonEpisodes: activeSeasonEpisodes,
+            onSelectSeason: (s) => setState(() => _selectedSeason = s),
+            onPlayEpisode: onPlayEpisode,
+            onToggleEpisodeWatched: _toggleEpisodeWatched,
+            onEpisodeSecondaryTapUp: onEpisodeSecondaryTap,
+            onEpisodeLongPress: onEpisodeLongPress,
+            onDownloadSeason: downloadSeasonCallback,
+            onMarkSeasonWatched: markWatchedCb,
+            onMarkSeasonUnwatched: markUnwatchedCb,
+            onPreloadNextUnwatched: preloadCb,
+            preloadingEpisodes: _preloadingEpisodes,
+            extras: extras,
+            onPlayExtra: (extra) => _playItem(extra),
+            similarItems: similarItems,
+            onTapSimilarItem: openSimilar,
+          ),
         ),
       ),
     );
