@@ -4,9 +4,9 @@
 
 # 焰狮影院 · Fira Player
 
-**开源跨平台本地 / NAS 全能影音播放器与个人海报墙 · 无需部署服务端，开箱即看**
+**开源跨平台 NAS / 本地全能影音播放器、4K HDR 海报墙与免费开源 Infuse 替代方案 · 无需部署服务端，开箱即看**
 
-[![最新版本](https://img.shields.io/badge/Release-v0.3.6-FF6B1A.svg)](https://github.com/aoxzh/fira-player/releases)
+[![最新版本](https://img.shields.io/badge/Release-v0.3.7-FF6B1A.svg)](https://github.com/aoxzh/fira-player/releases)
 [![CI 状态](https://img.shields.io/github/actions/workflow/status/aoxzh/fira-player/ci.yml?branch=main&label=CI&color=5CE1FF)](https://github.com/aoxzh/fira-player/actions/workflows/ci.yml)
 [![开源协议: MPL-2.0](https://img.shields.io/badge/License-MPL--2.0-FFB838.svg)](LICENSE)
 [![核心: Rust](https://img.shields.io/badge/Core-Rust-FF6B1A.svg)](core/)
@@ -17,7 +17,7 @@
 
 </div>
 
-> **焰狮影院（Fira Player）** 是一款隐私优先、开源免费（MPL-2.0）的跨平台影音播放器，由 **Rust 媒体库与 VFS 核心** + **Flutter 跨平台界面** + **LGPL 动态链接 `libmpv` 播放内核** 驱动。作为 **[月兔音乐（Lekis Music）](https://github.com/aoxzh/lekis-music)** 的影音姐妹项目，**无需在 NAS 上部署任何服务端**，直连本机与 **SMB 2/3、WebDAV、NFSv3、SFTP、DLNA** 自动建立影院级海报墙并流畅播放 4K HDR / 杜比视界与特效番剧；同时原生聚合 **Jellyfin / Emby / Plex**，并可按需部署同源轻量无头节点 **`fira-node`** 实现 7×24 扫库与外网硬件转码。
+> **焰狮影院（Fira Player）** 是一款完全免费、开源（**MPL-2.0**）、隐私优先的**跨平台本地 / NAS 影音播放器与个人海报墙**，由 **Rust 媒体库与 VFS 核心** + **Flutter 跨平台界面** + **双播放内核（LGPL 动态链接 `libmpv` + Android Media3 硬件杜比视界 / HDR10）** 驱动。作为面向 **Windows、Android、Android TV、Linux、macOS** 的开源免费 **Infuse 替代方案**，同时也是 **[月兔音乐（Lekis Music）](https://github.com/aoxzh/lekis-music)** 的影音姐妹项目，**无需在 NAS 上部署任何服务端**，即可直连本机目录与 **SMB 2/3、WebDAV、NFSv3、SFTP、OpenList / Alist、DLNA** 自动刮削 4K 海报墙，流畅播放 4K HDR / 杜比视界、特效番剧及交互式**蓝光 BDMV / DVD / ISO 原盘菜单**；并原生聚合 **Jellyfin / Emby / Plex 零扫库直连模式**、**Trakt.tv 双向进度同步**、**双外挂/双语字幕**、**家庭多用户与家长控制**，以及按需部署的同源无头 Docker 节点 **`fira-node`**。
 
 ---
 
@@ -27,42 +27,42 @@
 <tr>
 <td width="50%" valign="top">
 
-### 免服务端直连 NAS、流式增量扫库与 TMM/fnOS 智能识别
-直连 **本地目录、SMB 2/3、OpenList / Alist 原生 REST API v3、WebDAV、NFSv3、SFTP、`.strm` 与 DLNA/UPnP**，搭载**流式增量 NAS 扫描器**、家庭/外出自动故障转移与网络测速。内置 **TinyMediaManager + 飞牛 fnOS 级智能影片识别**（复杂 NAS/PT/中文命名解析、实时多候选 **手动修正匹配**、**影片识别工作台**与 Kodi/TMM `.nfo` + 海报一键导出），配合自定义首页书架与媒体库视图开箱即用。
+### 双内核 4K HDR / 杜比视界（`libmpv` + Android Media3）与蓝光原盘菜单
+桌面端采用 LGPL 动态链接 **`libmpv`**（Windows / Linux 原生 `gpu-next` 10-bit HDR、macOS Metal EDR、`libplacebo` 色调映射、完整 `libass`、实时 **Anime4K** 超分）；Android 与 Android TV 搭载 **Media3（ExoPlayer）SurfaceView 硬件杜比视界 / HDR10 内核**，自动探测屏幕 HDR、视频硬解与 HDMI/eARC 音频直通能力。内置**杜比视界 Profile（`P5`/`P7`/`P8.1`/`P8.4`/`P10`）与输出路径角标**、运行时 **硬解回退软解提示**、仅监听 `127.0.0.1` 的一次性 Token Rust Range 代理，以及 **Kodi 级蓝光 BDMV / DVD / ISO 交互式原盘菜单**（HDMV / BD-J，桌面内置隔离精简 JRE 21，并支持 NAS 远程 BDMV 目录直播）。
 
 </td>
 <td width="50%" valign="top">
 
-### LGPL `libmpv` 4K HDR / 杜比视界、蓝光原盘菜单与 Anime4K
-严格遵循 LGPL 动态链接 **`libmpv`**，通过仅监听 **`127.0.0.1` 的一次性 Token Rust 回环 Range 代理**预读串流，零 NAS 凭据泄露。全面支持硬件解码、**4K HDR / Dolby Vision** 色调映射（`libplacebo`）、**Kodi 级蓝光 BDMV 原盘菜单**（HDMV / BD-J，内置精简 **JRE 21** 运行时 + 交互式正片/章节/花絮/PGS 选单与原生 `bd://` `discnav` 遥控）、完整 **`libass`** 特效字幕与实时 **Anime4K** 超分。
-
-</td>
-</tr>
-<tr>
-<td width="50%" valign="top">
-
-### 专业播控、后台音频、24p AFR 与多源在线字幕检索
-原生支持 **Android 后台音频播放 + `MediaSession` + 24p 自动帧率匹配（AFR）** 与 **Windows SMTC**，内置 **A-B 循环**、**视频画质 EQ**、**双指捏合缩放**、旋转翻转、夜间 DRC、**进度条章节刻度**、**Trickplay**、**片头片尾跳过**、桌面置顶小窗与外部播放器。升级**多源在线字幕引擎**（**SubtitleCat / 迅雷 CID 哈希 / 射手 MD5 哈希 / 可选 OpenSubtitles**，自动解压 `.zip`/`.gz` 与 CJK 编码）、无损 **AI 双语字幕翻译**及 **B 站 / 弹弹 play 弹幕**。
-
-</td>
-<td width="50%" valign="top">
-
-### 纯净本地与 NAS 核心 + 默认关闭的官方模块化插件
-默认保持纯粹本地与 NAS 影院体验，三大**官方模块化插件全部默认关闭**：**在线番剧（Kazumi JSON 规则）**、**IPTV 直播电视（M3U/M3U8 + XMLTV EPG）** 以及 **Peach-Mitao / MHTI NSFW 在线元数据与隐私片库**（加盐 PIN 锁、退后台自动上锁、缩略图模糊、启用前需完整阅读 18+ 合规声明，且在 App Store 渠道永久隐藏），并支持 **Fira Plugin API 1.0**。**本体绝不内置任何第三方片源、频道或成人内容。**
+### 免服务端直连 NAS、16:9 横版背景墙与智能合集规则
+直连 **本地目录、SMB 2/3、OpenList / Alist 原生 REST API v3、WebDAV（支持 Digest 鉴权轮换）、NFSv3、SFTP、`.strm` 与 DLNA/UPnP**，内置**流式增量扫库**、家庭/外出自动故障转移、**自签名 TLS 证书显式确认（默认严格关闭）**与**网络共享测速**。媒体库支持竖版海报墙、**16:9 横版背景墙**、列表与文件夹视图，提供**多维度高级筛选**（4K/1080p、DV/HDR10+/HDR10/HLG/SDR、Atmos/TrueHD/DTS-HD、HEVC/AV1/H.264/VP9、匹配状态、发行商、分级）、自定义**智能合集规则生成器**、**TMM / 飞牛 fnOS 级智能影片识别**与**无障碍减弱动态骨架屏**。
 
 </td>
 </tr>
 <tr>
 <td width="50%" valign="top">
 
-### Jellyfin/Emby/Plex 零扫库直连模式、HLC 同步与离线缓存
-专为大型 **Jellyfin / Emby / Plex** 媒体库打造**零扫库直连模式**，免本地扫描即时浏览与搜索；同时支持**双向**进度/已看/片头片段同步与 **Trakt.tv / Bangumi.tv / Simkl** 观影记录同步（系统钥匙串加密）。内置基于 NAS 目录或 **`fira-node`** 的跨端**自动 HLC + LWW** 同步，以及可暂停/恢复的 `.part` 断点续传离线下载。
+### 双字幕、HDR 字幕降亮、AI 双语翻译与多源在线字幕
+完整支持 **`libass`** ASS/SSA、SRT、WebVTT、PGS/SUP，支持**双字幕（内封+外挂 / 双外挂自由组合）**及**副字幕垂直位置与时间偏移独立调节**。内置**播放器内远程 NAS 字幕浏览挂载**、**多源在线字幕搜索**（**SubtitleCat / 迅雷 CID 哈希 / 射手 MD5 哈希 / 可选 OpenSubtitles**，自动解压 `.zip`/`.gz` 与 CJK 编码识别，支持清理已下载缓存字幕）、**实时可视化字幕基线预览**、**HDR/杜比视界字幕亮度衰减（防 OLED 刺眼）**、**PGS 图形字幕样式保护提示**、一键恢复默认样式、无损 **AI 双语字幕翻译**（OpenAI / DeepSeek / Ollama / HY-MT）及 **B 站 / 弹弹 play 弹幕**。
 
 </td>
 <td width="50%" valign="top">
 
-### Obsidian Cinema 暗夜影院套件、液态玻璃、折叠屏悬停与 TV 大屏
-全新统一 **Obsidian Cinema UI Kit** 融合 **2026 液态玻璃 / Material 3 Expressive** 视觉语言，完整支持 **简体中文、繁體中文、English、日本語** 四语。深度优化**平板与折叠屏体验**，支持铰链感知**双栏布局**（详情/设置/媒体源）与半折叠 **桌面悬停 / Flex Mode** 影院播放，配备 **10-Foot TV 大屏**、**Fira Connect 手机遥控器**与 **SHA-256 校验自动更新器**。
+### Jellyfin / Emby / Plex 零扫库直连、Trakt 双向同步与家庭多用户
+专为大型 **Jellyfin / Emby / Plex** 媒体库提供**零扫库直连模式**，免本地扫描秒开浏览，并支持**本地库 + 直连服务器联合搜索**与**双向**已看/进度/片头片段同步。集成 **Trakt.tv 双向播放进度同步（`/sync/playback`）、观影历史与实时 Scrobble**（及 **Bangumi.tv / Simkl**）、**家庭多用户与家长控制**（各成员独立“继续观看”与进度、**儿童模式**、内容分级上限、加盐 SHA-256 4 位 PIN 锁与 TV 遥控切换）、**自动 HLC + LWW** 跨端同步（`.fira/sync/` 或 `fira-node`）以及可暂停/恢复的 `.part` 断点续传离线下载。
+
+</td>
+</tr>
+<tr>
+<td width="50%" valign="top">
+
+### 专业影院播控、可配置磁盘预读缓存与 10-Foot TV 大屏体验
+统一四标签影院控制抽屉，支持 **0.1× 精细倍速（`0.2×–4.0×`）**、**可配置播放磁盘预读缓存**（同时打通 `libmpv` 与 Media3 `SimpleCache`）、**移动数据流量提醒保护**、A-B 循环、画质 EQ、双指捏合缩放、旋转翻转、音频增益/夜间 DRC/响度均衡/人声增强/音画延迟、章节刻度条、BIF/WebVTT 与实时缩略图预览、片头片尾跳过（一键“标记此处为片头/片尾”）、继续观看**“从继续观看移除”与“从头播放”**、超长剧集分段选集网格、**TV 遥控双击返回防误退**、**6×6 TV 方向键拼音首字母键盘**、Android 后台音频 + `MediaSession` + 24p AFR、Windows SMTC、**Fira Connect 手机遥控器**与 `fira://` 深度链接。
+
+</td>
+<td width="50%" valign="top">
+
+### 纯净本地核心 + 默认关闭的官方模块化插件与隐私零遥测
+开箱即纯净本地与 NAS 影院体验，三大**官方模块化插件全部默认关闭**：**在线番剧（Kazumi JSON 规则）**、**IPTV 电视直播（M3U/M3U8 + XMLTV EPG + 多线路切换）**与 **NSFW 在线元数据 / SurfSave 嗅探与隐私片库**（加盐 PIN 锁、退后台自动上锁、缩略图模糊、启用前强制 18+ 合规确认，商店渠道永久隐藏），并支持 **Fira Plugin API 1.0**（QuickJS + `wasmi` WASM + Ed25519 验签）。**本体绝不内置任何第三方片源、频道或成人内容。** 采用 **Obsidian Cinema UI Kit**（液态玻璃 / Material 3 Expressive、折叠屏双栏与桌面悬停模式），支持 **简体中文、繁體中文、English、日本語**。
 
 </td>
 </tr>
@@ -75,21 +75,21 @@
 <table>
 <tr>
 <td width="50%" align="center">
-<img src="docs/screenshots/desktop-poster-wall.jpg" alt="桌面端首页与 4K 海报墙" width="100%" />
-<br /><sub><strong>桌面端首页与 4K 海报墙</strong></sub>
+<img src="docs/screenshots/desktop-poster-wall.jpg" alt="焰狮影院桌面端首页与 4K NAS 海报墙" width="100%" />
+<br /><sub><strong>桌面端首页与 4K NAS 海报墙</strong></sub>
 </td>
 <td width="50%" align="center">
-<img src="docs/screenshots/desktop-cinema-player.jpg" alt="影院播放 OSD、AI 双语字幕与 Anime4K / 字幕样式工作台" width="100%" />
+<img src="docs/screenshots/desktop-cinema-player.jpg" alt="焰狮影院影院播放 OSD、AI 双语字幕与 Anime4K 样式工作台" width="100%" />
 <br /><sub><strong>影院播放 OSD、AI 双语字幕与 Anime4K / 字幕样式工作台</strong></sub>
 </td>
 </tr>
 <tr>
 <td width="50%" align="center">
-<img src="docs/screenshots/mobile-showcase.jpg" alt="移动端首页、影片详情与零片源在线追番" width="100%" />
+<img src="docs/screenshots/mobile-showcase.jpg" alt="焰狮影院移动端首页、影片详情与可选零片源在线追番" width="100%" />
 <br /><sub><strong>移动端首页、影片详情与零片源在线追番</strong></sub>
 </td>
 <td width="50%" align="center">
-<img src="docs/screenshots/desktop-bluray-menu.jpg" alt="Kodi 级交互式蓝光原盘菜单（BDMV / HDMV / BD-J）" width="100%" />
+<img src="docs/screenshots/desktop-bluray-menu.jpg" alt="焰狮影院 Kodi 级交互式蓝光 BDMV HDMV 与 BD-J 原盘菜单" width="100%" />
 <br /><sub><strong>Kodi 级交互式蓝光原盘菜单（BDMV / HDMV / BD-J）</strong></sub>
 </td>
 </tr>
@@ -97,35 +97,48 @@
 
 ---
 
-## 为什么选择焰狮影院？
+## 能力对比矩阵
 
-| 核心能力 | **焰狮影院（Fira Player）** | Jellyfin / Emby 客户端 | Infuse |
-|---|---|---|---|
-| **免服务端直连 NAS（SMB / WebDAV / NFS / SFTP）** | 原生内置，零部署 | 必须先搭建服务端 | 原生内置 |
-| **全平台覆盖（Windows / Android / TV / Linux / macOS）** | 四大系统 + TV 10-Foot | 跨平台 | 仅限 Apple 生态 |
-| **完全开源免费（无订阅付费墙）** | **MPL-2.0**，完全免费 | 开源 / 部分付费 | Pro 订阅付费 |
-| **原生 `libmpv` + 完整 `libass` + Anime4K + 弹幕** | 原生一体支持 | 依赖各端实现 | ASS 有限 / 无弹幕 |
-| **AI 双语字幕翻译 & 零片源 Kazumi 规则兼容** | 原生支持（按需开启） | 依赖第三方插件 | 不支持 |
-| **同时聚合本地 NAS + Jellyfin / Emby / Plex + `fira-node`** | 统一海报墙与多版本 | 单一服务端生态 | 聚合（仅 Apple） |
+**焰狮影院（Fira Player）** 与 **Infuse**、**Nova Video Player**、**Kodi** 及 **Jellyfin / Emby** 客户端的核心差异：
+
+| 核心能力 | **焰狮影院（Fira Player）** | **Infuse** | **Nova Video Player** | **Kodi** | **Jellyfin / Emby 客户端** |
+|---|---|---|---|---|---|
+| **开源免费（无订阅付费墙）** | **MPL-2.0**，完全免费 | 闭源 / Pro 订阅制 | Apache-2.0 免费 | GPL-2.0 免费 | 开源 / 部分付费 |
+| **支持平台** | **Windows / Android 与 TV / Linux / macOS** | 仅限 Apple 生态 | 仅限 Android / TV | 跨平台 | 跨平台 |
+| **免服务端直连 NAS（SMB / WebDAV / NFS / SFTP / Alist）** | 原生内置，零部署 | 原生内置 | 原生内置 | 原生内置 | 必须先搭建服务端 |
+| **统一聚合 Jellyfin / Emby / Plex 直连模式** | 原生内置（零扫库 + 联合搜索） | 原生内置（仅 Apple） | 仅 DLNA/UPnP | 依赖插件 | 单一服务端生态 |
+| **双内核（`libmpv` + Android Media3 硬件杜比视界/HDR）** | 原生内置 + 硬件能力自动探测 | 自研 Apple 引擎 | 自研 / MediaCodec | VideoPlayer (FFmpeg) | 依赖各端实现 |
+| **交互式蓝光 BDMV / DVD / ISO 原盘菜单** | 原生 HDMV/BD-J（本地）+ 远程 BDMV | 基础标题播放（无完整 BD-J） | 有限支持 | 支持（需额外配置） | 无原生 BD-J 菜单 |
+| **完整 `libass` + 双字幕 + AI 双语翻译 + 弹幕** | 原生一体支持（含 HDR 字幕降亮） | ASS 有限 / 无 AI 与弹幕 | 基础 SRT/ASS | 依赖插件 | 依赖各端实现 |
+| **Trakt 双向进度同步与家庭多用户家长控制** | 原生内置（`/sync/playback` + 儿童锁） | 需 Pro 订阅 / iCloud | 基础 Trakt / 无家庭账号 | 依赖插件 / 配置文件 | 由服务端管理账号 |
+| **开箱即用现代 TV 10-Foot / 折叠屏 / 桌面 UI** | 统一 Obsidian Cinema 套件 | 原生 Apple 风格 | Android / TV 界面 | 依赖皮肤折腾 | 依赖各端实现 |
 
 > [!NOTE]
-> **零内置片源与合规说明** — 焰狮影院本体**不内置、不预装、不托管任何第三方影视/番剧规则或版权片源**。如需在线追番功能，用户可自行通过本地文件、自定义 URL 或剪贴板导入兼容 Kazumi 格式的 JSON 规则，或安装 Fira Plugin API 1.0 社区插件；应用商店渠道构建会自动隐藏 `source` / `rule` 目录分类。
+> **零内置片源与合规说明** — 焰狮影院本体**不内置、不预装、不托管任何第三方影视/番剧规则、IPTV 频道或版权片源**。如需在线追番功能，用户可自行通过本地文件、自定义 URL 或剪贴板导入兼容 Kazumi 格式的 JSON 规则，或安装 Fira Plugin API 1.0 社区插件；应用商店渠道构建会自动隐藏 `source` / `rule` 目录分类及隐私片库。
+
+---
+
+## 快速上手
+
+1. **下载安装** — 从下方 [安装与下载](#安装与下载) 获取对应系统的签名安装包、APK、AppImage 或 DMG。
+2. **添加片源（零服务端门槛）** — 进入**媒体源**添加本机文件夹、NAS 共享（**SMB 2/3、WebDAV、NFSv3、SFTP、OpenList/Alist、DLNA**），或一键连接现有 **Jellyfin / Emby / Plex**（支持**零扫库直连模式**）。
+3. **即刻观影** — 自动构建 4K 竖版海报墙与 16:9 横版背景墙，自动探测硬件输出 **杜比视界 / HDR10**，并可通过 **Trakt.tv**、NAS 共享 `.fira/sync/` 或可选 **`fira-node`** 在多设备间无缝续播。
 
 ---
 
 <a id="安装与下载"></a>
 
-## 安装与下载（v0.3.6）
+## 安装与下载（v0.3.7）
 
 所有安装包与便携包均由 GitHub Actions 自动构建，并附带可供校验的 [`SHA256SUMS.txt`](https://github.com/aoxzh/fira-player/releases)。
 
 | 平台 | 当前版本 | 下载包与说明 |
 |---|---|---|
-| **Windows**（10/11 x64） | **v0.3.6** | [`fira-player-0.3.6-windows-x64-setup.exe`](https://github.com/aoxzh/fira-player/releases) *（免管理员安装器）* · [`fira-player-0.3.6-windows-x64.zip`](https://github.com/aoxzh/fira-player/releases) *（绿色便携 ZIP）* |
-| **Android**（8.0+ arm64 · 手机 / 平板 / 电视） | **v0.3.6** | [`fira-player-0.3.6-android-arm64.apk`](https://github.com/aoxzh/fira-player/releases) *（正式签名 APK，内置 SHA-256 校验自动更新；无需 Google 服务）* |
-| **Linux**（x86_64） | **v0.3.6** | [`fira-player-0.3.6-linux-x64.AppImage`](https://github.com/aoxzh/fira-player/releases) *（AppImage 单文件）* · [`fira-player-0.3.6-linux-x64.tar.gz`](https://github.com/aoxzh/fira-player/releases) *（便携压缩包）* |
-| **macOS**（Apple Silicon） | **v0.3.6** | [`fira-player-0.3.6-macos-arm64.dmg`](https://github.com/aoxzh/fira-player/releases) *（DMG 安装镜像）* · [`fira-player-0.3.6-macos-arm64.tar.gz`](https://github.com/aoxzh/fira-player/releases) *（压缩归档）* |
-| **`fira-node`**（可选无头 NAS 节点） | **v0.3.6** | [Linux / Windows / macOS 单二进制](https://github.com/aoxzh/fira-player/releases) · `ghcr.io/aoxzh/fira-node:latest`（`amd64` / `arm64`） |
+| **Windows**（10/11 x64） | **v0.3.7** | [`fira-player-0.3.7-windows-x64-setup.exe`](https://github.com/aoxzh/fira-player/releases) *（免管理员安装器）* · [`fira-player-0.3.7-windows-x64.zip`](https://github.com/aoxzh/fira-player/releases) *（绿色便携 ZIP）* |
+| **Android 与 Android TV**（8.0+ arm64 · 手机 / 平板 / 折叠屏 / 电视） | **v0.3.7** | [`fira-player-0.3.7-android-arm64.apk`](https://github.com/aoxzh/fira-player/releases) *（正式签名 APK，内置 SHA-256 校验自动更新；无需 Google 服务）* |
+| **Linux**（x86_64） | **v0.3.7** | [`fira-player-0.3.7-linux-x64.AppImage`](https://github.com/aoxzh/fira-player/releases) *（AppImage 单文件）* · [`fira-player-0.3.7-linux-x64.tar.gz`](https://github.com/aoxzh/fira-player/releases) *（便携压缩包）* |
+| **macOS**（Apple Silicon arm64） | **v0.3.7** | [`fira-player-0.3.7-macos-arm64.dmg`](https://github.com/aoxzh/fira-player/releases) *（DMG 安装镜像）* · [`fira-player-0.3.7-macos-arm64.tar.gz`](https://github.com/aoxzh/fira-player/releases) *（压缩归档）* |
+| **`fira-node`**（可选无头 NAS 节点） | **v0.3.7** | [Linux / Windows / macOS 单二进制](https://github.com/aoxzh/fira-player/releases) · `ghcr.io/aoxzh/fira-node:latest`（`amd64` / `arm64`） |
 
 ### 可选：在 NAS 上一行部署 `fira-node`（Docker）
 
@@ -140,17 +153,17 @@ docker compose -f docker/docker-compose.yml up -d
 
 ---
 
-## 技术规格与格式支持
+## 支持协议、格式与技术规格
 
 | 类别 | 支持详情 |
 |---|---|
-| **视频、HDR 与蓝光原盘** | MKV、MP4、M4V、MOV、TS / M2TS、WebM、AVI、FLV、**蓝光 BDMV 原盘（`index.bdmv` / `MovieObject.bdmv` / `*.mpls` / `STN_table`）与 `.strm`**；H.264、HEVC、AV1、VP9；4K HDR10 / HLG / Dolby Vision（`libplacebo`）、Kodi 级蓝光菜单与原生 `bd://` `discnav` 遥控 |
-| **本地、NAS 与 IPTV** | 本地目录、SMB 2/3、**OpenList / Alist 原生 REST v3**、WebDAV、NFSv3、SFTP、DLNA/UPnP `ContentDirectory:1`、**网络共享测速**、**IPTV 电视直播（Extended M3U/M3U8 + XMLTV EPG，零内置源）**、家庭/外出地址自动故障转移 |
-| **媒体服务器与进度同步** | **双向** Jellyfin / Emby（`PlaybackInfo` + `MediaSegments`）、**双向** Plex 已看/进度同步、**双向 Trakt.tv（OAuth2 设备码）/ Bangumi.tv / Simkl** 观影记录同步（系统钥匙串加密） |
-| **播放内核与专业播控** | LGPL 动态链接 `libmpv` + `127.0.0.1` 一次性 Token Rust 回环 Range 代理、硬件解码、Anime4K 超分、**视频画质 EQ** 与**双指捏合缩放**、A-B 循环、画面旋转/翻转、软件音频增益与夜间 DRC、章节刻度条、BIF / WebVTT Trickplay、片头片尾自动跳过与整季传播、**Fira Connect 手机遥控器**（触控板/方向键）、桌面置顶迷你小窗、外部播放器启动器（`mpv` / `IINA` / `PotPlayer` / `VLC` / `MX Player`） |
-| **字幕、AI 翻译与弹幕** | 完整 `libass` ASS/SSA、SRT、WebVTT、PGS/SUP；**统一字幕样式与音轨/字幕语言偏好规则**；OpenSubtitles 头尾 64 KiB 哈希搜刮；无损保留特效标签的 **AI 双语字幕翻译**（OpenAI / DeepSeek / Ollama / HY-MT，播放焦点优先调度 + SQLite 缓存）；B 站 XML/JSON 与弹弹 play 弹幕（16 MiB VFS 分段 MD5） |
-| **海报墙、同步与离线** | **首页书架自定义**、**媒体库列表视图 / A-Z 索引 / 分页加载与快捷菜单**、Kodi/Jellyfin/TMM NFO 解析与原子回写、TMDB / Bangumi 刮削、**媒体库体检报告**（光盘镜像/未匹配/缺元数据诊断）、演职员作品墙（`PersonDetailPage`）、网络感知多版本智能选择、**自动 HLC + LWW** 无服务器同步（`.fira/sync/` 与 `fira-node`）、**可暂停/恢复** `.part` Range 真断点续传离线下载与外挂字幕打包 |
-| **插件、多语与隐私** | 零内置片源 Kazumi JSON/XPath 规则引擎 + Fira Plugin API 1.0（QuickJS + `wasmi` WASM + Ed25519 验签 + 域名白名单）；**四语界面**（简体中文 / 繁體中文 / English / 日本語）；**10-Foot TV 模式**；100% 本地 SQLite 与系统钥匙串加密；零账号、零遥测、零广告 |
+| **视频、HDR/DV 与蓝光原盘** | MKV、MP4、M4V、MOV、TS / M2TS、WebM、AVI、FLV、**蓝光 BDMV 原盘（`index.bdmv` / `MovieObject.bdmv` / `*.mpls` / `STN_table`）**、本地 **DVD / `.iso`** 与 **`.strm`**；H.264、HEVC（H.265）、AV1、VP9；4K **杜比视界（`P5`/`P7`/`P8.1`/`P8.4`/`P10`）/ HDR10+ / HDR10 / HLG**（Android Media3 硬件 SurfaceView、PC 原生 `gpu-next` 10-bit HDR、macOS Metal EDR 与 `libplacebo` 色调映射）；Kodi 级 HDMV / BD-J 交互式蓝光菜单与原生 `bd://` `discnav` 遥控 |
+| **本地、NAS 与网络协议** | 本地目录、**SMB 2/3**、**OpenList / Alist 原生 REST API v3**、**WebDAV**（含 Digest 鉴权轮换）、**NFSv3**、**SFTP**、**DLNA/UPnP `ContentDirectory:1`**、家庭/外出地址自动故障转移、**自签名 / 非受信任 TLS 证书显式确认**（默认关闭）、**网络共享测速**、可选 **IPTV 电视直播**（Extended M3U/M3U8 + XMLTV EPG + 多线路切换，零内置源） |
+| **媒体服务器与观影同步** | **Jellyfin / Emby / Plex** 原生接入，支持**零扫库直连模式**、联合搜索与**双向**已看/进度/`MediaSegments` 同步；**Trakt.tv 双向播放进度（`/sync/playback`）、历史与实时 Scrobble**（OAuth2 设备码 + 自动同步）、**Bangumi.tv** 与 **Simkl**（系统钥匙串加密） |
+| **播放内核与专业播控** | 双内核 **LGPL `libmpv`** + **Android Media3**（硬件 HDR/解码/音频直通自动探测 + 手动 SDR/HDR/DV 切换）；`127.0.0.1` 一次性 Token Rust 回环 Range 代理；**可配置磁盘预读缓存**（`libmpv` + Media3 `SimpleCache`）；运行时 **HW→SW 硬解回退提示**；**移动网络流量保护弹窗**；**0.1× 精细倍速（`0.2×–4.0×`）**、Anime4K 超分、画质 EQ、双指捏合缩放、A-B 循环、旋转翻转、音频增益/夜间 DRC/响度均衡/人声增强/延迟、章节刻度条、BIF/WebVTT 与实时缩略图、片头片尾自动跳过（一键标记当前位置）、分类错误恢复与播放结束页、**TV 双击返回防误退**、Android 后台音频/`MediaSession`/24p AFR、Windows SMTC、**Fira Connect 手机遥控器**、桌面置顶小窗、外部播放器启动器（`mpv` / `IINA` / `PotPlayer` / `VLC` / `MX Player`） |
+| **字幕、双字幕、AI 与弹幕** | 完整 **`libass`** ASS/SSA、SRT、WebVTT、PGS/SUP；**双字幕**（内封+外挂 / 双外挂 + 副字幕高度与延迟独立调节）；**播放器内远程 NAS 字幕浏览挂载**；多源在线字幕搜刮（**SubtitleCat / 迅雷 CID / 射手 MD5 / 可选 OpenSubtitles**，`.zip`/`.gz` + CJK 自动解码，支持删除缓存字幕）；**实时可视化字幕基线预览**、**HDR/DV 字幕亮度衰减**、**PGS 图形字幕保护提示**、一键重置样式；无损保留特效标签的 **AI 双语字幕翻译**（OpenAI / DeepSeek / Ollama / HY-MT）；B 站 XML/JSON 与弹弹 play 弹幕（随倍速自适应） |
+| **海报墙、筛选、家庭档案与同步** | 竖版海报墙、**16:9 横版背景墙**、列表与文件夹视图、A-Z 索引、超长剧集分段选集网格、继续观看去重与**“移除继续观看”/“从头播放”**、随机播放、**减弱动态无障碍骨架屏**；**多维筛选条件**（分辨率、动态范围、音频规格、视频编码、匹配状态、内容分级、出品方、类型、年份）+ **智能合集规则生成器**；**家庭多用户与家长控制**（儿童模式、分级上限、加盐 SHA-256 PIN 锁、独立进度）；**6×6 TV 方向键拼音首字母键盘**；Kodi/Jellyfin/TMM NFO 解析与原子导出、TMDB / Bangumi 刮削、媒体库体检报告、演职员作品墙；**自动 HLC + LWW** 无服务器同步（`.fira/sync/` 与 `fira-node`）、**可暂停/恢复 `.part` 断点续传离线下载**、JSON 配置备份与恢复 |
+| **插件、多语与隐私合规** | 默认关闭的三大官方模块化插件（在线番剧 Kazumi JSON 规则、IPTV 直播电视、PIN 加密 NSFW 元数据 / SurfSave 与隐私片库）+ **Fira Plugin API 1.0**（QuickJS + `wasmi` WASM + Ed25519 验签 + 域名白名单）；**四语界面**（简体中文 / 繁體中文 / English / 日本語）；**10-Foot TV 大屏**与折叠屏双栏/悬停模式；100% 本地 SQLite + 系统钥匙串加密；零账号、零遥测、零广告 |
 
 ---
 
@@ -158,9 +171,9 @@ docker compose -f docker/docker-compose.yml up -d
 
 | 层级 | 技术栈 | 目录 |
 |---|---|---|
-| **影音、VFS 与资料库核心** | Rust 2021、tokio、SQLite、纯 Rust 容器探测、本地 Range 代理 | [`core/`](core/) |
+| **影音、VFS 与资料库核心** | Rust 2021、tokio、SQLite（WAL + FTS5 + 拼音索引）、纯 Rust 容器探测、本地 Range 代理 | [`core/`](core/) |
 | **FFI 桥接层** | `flutter_rust_bridge` v2 | [`core/crates/fira-bridge`](core/crates/fira-bridge) |
-| **跨平台影院界面** | Flutter + Riverpod + LGPL `libmpv`（`media_kit`）+ ARB 本地化 | [`app/`](app/) |
+| **跨平台影院界面与播放** | Flutter + Riverpod + LGPL `libmpv`（`media_kit`）+ Android Media3（ExoPlayer）+ ARB 本地化 | [`app/`](app/) |
 | **沙箱插件运行时** | QuickJS 工作池 + `wasmi` WASM + 声明式规则 + Ed25519 验签 | [`core/crates/fira-plugin-host`](core/crates/fira-plugin-host) |
 | **可选无头 NAS 节点** | Axum 远程同步中枢、7×24 扫描器与 FFmpeg 硬件 HLS 转码（`fira-node`） | [`core/bins/fira-node`](core/bins/fira-node) |
 | **设计系统 Token** | Flame Cinema 跨平台色彩、排版与动效规范 | [`design/tokens.json`](design/tokens.json) |
@@ -203,33 +216,70 @@ cd app && flutter build linux --release
 
 <a id="faq"></a>
 
-## 常见问题
+## 常见问题（FAQ）
+
+<details>
+<summary><strong>焰狮影院（Fira Player）是什么？</strong></summary>
+
+**焰狮影院（Fira Player）** 是一款完全免费、开源（**MPL-2.0**）的跨平台本地与 NAS 影音播放器及个人海报墙，采用 **Rust** 核心与 **Flutter** 界面构建。无需搭建服务端，即可直接播放本机、NAS（**SMB、WebDAV、NFSv3、SFTP、OpenList/Alist、DLNA**）或 **Jellyfin / Emby / Plex** 中的 4K HDR / 杜比视界影片、番剧和蓝光原盘菜单，零订阅付费、零账号体系、零遥测。
+
+</details>
+
+<details>
+<summary><strong>焰狮影院与 Infuse、Nova Video Player、Kodi 相比有什么区别？</strong></summary>
+
+- **对比 Infuse：** Infuse 仅限 Apple 生态，且杜比视界、Trakt 同步和 NAS 高级功能需要订阅 Pro。焰狮影院将同等级的免服务端 NAS 海报墙、Jellyfin/Emby/Plex 直连、杜比视界/HDR10、家庭多用户与 Trakt 双向同步带到 **Windows、Android、Android TV、Linux、macOS**，且 100% 开源免费（MPL-2.0），并额外原生支持完整 `libass` 特效字幕、Anime4K、弹幕与交互式蓝光 BD-J 菜单。
+- **对比 Nova Video Player：** Nova 仅支持 Android。焰狮影院覆盖桌面与 Android/TV 四大平台，具备 `libmpv` + Android Media3 双内核、Jellyfin/Emby/Plex 零扫库直连、16:9 横版背景墙、智能合集规则、双字幕与 AI 双语字幕翻译。
+- **对比 Kodi：** Kodi 生态庞大但上手与皮肤配置门槛高；焰狮影院开箱即提供统一的现代影院界面（适配触控、键鼠、折叠屏与 10-Foot TV 遥控），并由内存安全的 Rust VFS 与 SQLite 核心驱动。
+
+</details>
+
+<details>
+<summary><strong>目前支持哪些操作系统与设备？</strong></summary>
+
+官方发布提供 **Windows 10/11（x64）**、**Android 8.0+（arm64，涵盖手机、平板、折叠屏与 Android TV）**、**Linux（x86_64 AppImage 与压缩包）** 以及 **macOS（Apple Silicon arm64）**。此外可按需在 Linux / Windows / macOS 或群晖 DSM、飞牛 fnOS、Unraid、TrueNAS SCALE 的 Docker 环境中部署可选无头节点 **`fira-node`**（`amd64` / `arm64`）。
+
+</details>
+
+<details>
+<summary><strong>是否支持杜比视界（Dolby Vision）、HDR10 与蓝光 BDMV / DVD / ISO 导航菜单？</strong></summary>
+
+**全部支持。** 在 **Android / Android TV** 上，焰狮影院会自动探测屏幕 HDR、视频编解码器与 HDMI/eARC 音频直通能力，将 HDR10 / HLG / 杜比视界片源路由至原生 **Android Media3 SurfaceView 硬件解码**（不支持时自动通过 `libmpv` `gpu-next` + `libplacebo` 色调映射或杜比视界 Profile 5 重塑），并清晰展示 DV Profile（`P5`/`P7`/`P8.1`/`P8.4`/`P10`）与实际输出路径。在 **Windows / Linux / macOS** 上通过 `libmpv` 原生 10-bit `gpu-next` / Metal EDR 输出 HDR。光盘方面支持 Kodi 级 **HDMV 与 BD-J 蓝光 BDMV 交互菜单**、本地 **DVD / `.iso`** 导航（桌面端内置隔离精简 OpenJDK 21 LTS），以及远程 NAS **BDMV 目录**直接串流播放。
+
+</details>
 
 <details>
 <summary><strong>使用焰狮影院必须先部署 Jellyfin / Emby / Plex 或 fira-node 吗？</strong></summary>
 
-**完全不需要。** 你可以直接通过 **SMB、WebDAV、NFSv3、SFTP 或 DLNA** 添加 NAS 共享目录或本机文件夹，焰狮影院会在客户端本地完成刮削、海报墙构建与 4K HDR 播放。如果你已经部署了 Jellyfin、Emby 或 Plex，也可以原生接入并整合到同一套海报墙中。
+**完全不需要。** 你可以直接通过 **SMB 2/3、WebDAV、NFSv3、SFTP、OpenList / Alist 或 DLNA** 添加 NAS 共享目录或本机文件夹，焰狮影院会在客户端本地完成刮削、海报墙构建与 4K HDR 播放。如果你已经部署了 **Jellyfin、Emby 或 Plex**，也可以通过**零扫库直连模式**原生接入并统一搜索浏览。
 
 </details>
 
 <details>
-<summary><strong>如何确保 libmpv 与 FFmpeg 的 LGPL 开源协议合规？</strong></summary>
+<summary><strong>是否支持 Trakt.tv 进度同步和家庭多用户家长控制？</strong></summary>
 
-核心 Rust 代码、`fira-node` 与 Flutter 客户端采用 **MPL-2.0** 协议；`libmpv` 与 `FFmpeg` 严格采用 **LGPLv2.1+ 动态链接** 或宿主机外部进程隔离调用（绝不静态合入闭源或冲突协议二进制），并由 CI 流程自动检查。详见 [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md)。
+**支持。** 内置 **Trakt.tv OAuth2 设备码**登录，支持**双向播放进度同步（`/sync/playback`）**、已看历史与实时 Scrobble（同时支持 **Bangumi.tv** 与 **Simkl**）。**家庭多用户与家长控制**为每位家庭成员隔离“继续观看”与观影进度，支持**儿童模式**、内容分级上限（G / PG / PG-13 / R / TV-MA）与加盐 SHA-256 4 位 PIN 密码保护，并适配电视遥控器快速切换。
 
 </details>
 
 <details>
-<summary><strong>软件会内置任何第三方影视或追番网站源吗？</strong></summary>
+<summary><strong>如何确保 libmpv、libbluray 与 FFmpeg 的 LGPL 开源协议合规？</strong></summary>
 
-**绝不内置。** 焰狮影院仅提供纯播放器与洁净室规则引擎，不预装也不托管任何第三方版权片源。用户可按需自行导入兼容 Kazumi 格式的 JSON 规则，或在域名白名单沙箱下安装社区插件。
+核心 Rust 代码、`fira-node` 与 Flutter 客户端采用 **MPL-2.0** 协议；`libmpv`、`libbluray` 与 `FFmpeg` 严格采用 **LGPLv2.1+ 动态链接** 或宿主机外部进程隔离调用（绝不静态合入冲突协议二进制），并由 CI 流程自动检查。桌面端 BD-J 运行时（`bdj/jre/`，OpenJDK 21 LTS GPLv2+CE）存放于独立隔离目录，仅在播放 BD-J 蓝光菜单时由 `libbluray` 动态加载。详见 [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md)。
+
+</details>
+
+<details>
+<summary><strong>软件会内置任何第三方影视站、IPTV 直播源或成人内容吗？</strong></summary>
+
+**绝不内置。** 焰狮影院仅提供纯本地/NAS 播放器与洁净室规则引擎，不预装也不托管任何第三方版权片源、IPTV 列表或成人内容。三大官方模块化插件（在线番剧、IPTV 直播、NSFW 元数据与隐私片库）全部**默认关闭**，商店渠道构建会自动隐藏 `source` / `rule` 目录与隐私片库。
 
 </details>
 
 <details>
 <summary><strong>我的影视库数据与 NAS 账号密码保存在哪里？</strong></summary>
 
-**100% 保存在你的本机设备上。** 媒体库数据存于本地 SQLite，NAS 密码、API Key 与服务器 Token 均通过操作系统钥匙串 / 安全存储加密，绝不上传任何第三方云端；播放流量仅经由本机 `127.0.0.1` 一次性 Token 回环代理传输。
+**100% 保存在你的本机设备上。** 媒体库数据存于本地 SQLite，NAS 密码、API Key 与服务器 Token 均通过操作系统钥匙串 / 安全存储加密，绝不上传任何第三方云端；播放流量仅经由本机 `127.0.0.1` 一次性 Token 回环代理传输，自签名 TLS 证书默认严格拒绝，仅在用户阅读风险提示并显式确认后按源启用。
 
 </details>
 
@@ -245,5 +295,5 @@ cd app && flutter build linux --release
 ## 姐妹项目、文档与开源协议
 
 - **姐妹项目：** **[月兔音乐（Lekis Music）](https://github.com/aoxzh/lekis-music)** — 开源跨平台免服务端本地 / NAS 无损 Hi-Fi 音乐播放器
-- **参考文档：** [`fira-node` Docker 部署指南](docker/README.md) · [`docker-compose.yml`](docker/docker-compose.yml) · [设计 Token 规范](design/tokens.json) · [第三方组件声明](THIRD_PARTY_NOTICES.md)
-- 本项目采用 **[Mozilla Public License 2.0 (MPL-2.0)](LICENSE)** 开源协议；`libmpv` 与 `FFmpeg` 严格遵循 LGPLv2.1+ 动态链接与外部进程隔离规范。
+- **参考文档：** [`fira-node` Docker 部署指南](docker/README.md) · [`docker-compose.yml`](docker/docker-compose.yml) · [设计 Token 规范](design/tokens.json) · [第三方组件声明](THIRD_PARTY_NOTICES.md) · [GitHub 元数据与发版说明](docs/GITHUB_METADATA.md)
+- 本项目采用 **[Mozilla Public License 2.0 (MPL-2.0)](LICENSE)** 开源协议；`libmpv`、`libbluray` 与 `FFmpeg` 严格遵循 LGPLv2.1+ 动态链接与外部进程隔离规范。
