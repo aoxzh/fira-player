@@ -17,6 +17,7 @@ import '../../l10n/generated/app_localizations.dart';
 import '../../layout/adaptive_layout.dart';
 import '../../layout/tv_focus.dart';
 import '../../platform/android_pip.dart';
+import '../../platform/media_session_bridge.dart';
 import '../../platform/wakelock.dart';
 import '../../theme/theme.dart';
 import '../cast/connect_runtime.dart';
@@ -27,6 +28,7 @@ import 'anime4k_shaders.dart';
 import 'bluray_menu_overlay.dart';
 import 'bluray_runtime.dart';
 import 'danmaku_engine.dart';
+import 'desktop_platform_bridge.dart';
 import 'disc_menu_interactive_layer.dart';
 import 'live_thumbnail_preview.dart';
 import 'pc_native_hdr_surface.dart';
@@ -82,6 +84,7 @@ class VideoPlayerPage extends ConsumerStatefulWidget {
     this.teardownCoordinator,
     this.androidPipController,
     this.platformSessionController,
+    this.desktopPlatformBridge,
     this.cellularGuard,
   });
 
@@ -109,6 +112,7 @@ class VideoPlayerPage extends ConsumerStatefulWidget {
   final PlayerTeardownCoordinator? teardownCoordinator;
   final AndroidPipController? androidPipController;
   final PlayerPlatformSessionController? platformSessionController;
+  final DesktopPlatformBridge? desktopPlatformBridge;
   final PlayerCellularGuard? cellularGuard;
 
   @override
@@ -142,6 +146,8 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage> {
   late final AndroidPipController _androidPip;
   late final AndroidScreenBrightnessController _androidBrightness;
   late final PlayerPlatformSessionController _platformSession;
+  late final DesktopPlatformBridge _desktopPlatform;
+  StreamSubscription<FiraMediaSessionAction>? _desktopMediaSub;
   late final FiraDirectMediaRef? _directMediaRef;
   final GlobalKey _videoSurfaceKey = GlobalKey();
   final PlayerScrobbleSessionGuard _scrobbleGuard = PlayerScrobbleSessionGuard();
@@ -231,6 +237,8 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage> {
     _androidBrightness = AndroidScreenBrightnessController();
     _platformSession =
         widget.platformSessionController ?? PlayerPlatformSessionController();
+    _desktopPlatform = widget.desktopPlatformBridge ?? DesktopPlatformBridge.instance;
+    _desktopPlatform.isPipActiveVN.addListener(_onDesktopPipChanged);
     _cellularGuard = widget.cellularGuard ?? PlayerCellularGuard();
     _directMediaRef = parseDirectModeItemUid(widget.target.itemUid);
     _initAndroidPip();
@@ -582,6 +590,10 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage> {
   }
 
   Future<void> _handleExit() async {
+    if (_desktopPlatform.isPipActive) {
+      await _desktopPlatform.exitDesktopPip();
+      return;
+    }
     if (await _fullscreen.handleEscapeKey()) {
       if (!mounted || _teardown.isDisposed) return;
       setState(() {});
@@ -671,11 +683,16 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage> {
   void dispose() {
     _cancelTimersAndSubs();
     _androidPip.isInPipMode.removeListener(_onAndroidPipModeChanged);
+    _desktopPlatform.isPipActiveVN.removeListener(_onDesktopPipChanged);
+    final desktopSub = _desktopMediaSub;
+    _desktopMediaSub = null;
+    if (desktopSub != null) unawaited(desktopSub.cancel());
     final handoff = _handingOffToReplacement;
     unawaited(_disposeNativeBackends());
     unawaited(_teardown.shutdownAndDispose(safeCleanups: [
       () => unawaited(_liveThumbController.dispose()),
       () => unawaited(_platformSession.dispose(handoffToNextPlayer: handoff)),
+      () => unawaited(_desktopPlatform.restoreAll(handoffToNextPlayer: handoff)),
       if (!handoff) () => FiraWakelock.setKeepScreenOn(false),
       if (!handoff) () => unawaited(_fullscreen.restoreIfNeeded()),
       if (!handoff) () => unawaited(_miniWindow.restoreIfNeeded()),
@@ -802,20 +819,23 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage> {
               ValueListenableBuilder<bool>(
                 valueListenable: _osdVisibleVN,
                 builder: (_, showOsd, _) {
-                  final osdVisible = showOsd && !_locked && !_discMenuInteractive;
+                  final osdVisible = showOsd && !_locked && !_discMenuInteractive && !_desktopPlatform.isPipActive;
                   return Column(
                     children: [
                       OsdAnimatedChrome(
                         key: const Key('osd_top_bar_chrome'),
                         visible: osdVisible, hiddenOffset: const Offset(0, -0.22),
                         child: RepaintBoundary(child: ListenableBuilder(
-                          listenable: Listenable.merge([_sleepTimer, _syncPlay, _platformSession.afrStatusVN]),
+                          listenable: Listenable.merge([_sleepTimer, _syncPlay, _platformSession.afrStatusVN, _desktopPlatform.isPipActiveVN]),
                           builder: (_, _) => VideoPlayerTopBar(
                             target: widget.target, hasChapters: _chapters.isNotEmpty, showStatsHud: _showStatsHud,
                             danmakuEnabled: _danmakuItems.isNotEmpty && _danmakuConfig.enabled, proControlsActive: proActive,
-                            showMiniWindowToggle: _miniWindow.isSupported, isMiniWindow: _miniWindow.isMiniMode,
-                            showAndroidPipButton: _androidPipSupported,
-                            onEnterAndroidPip: _androidPipSupported ? () => unawaited(_enterAndroidPip()) : null,
+                            showMiniWindowToggle: _desktopPlatform.isPipSupported || _miniWindow.isSupported,
+                            isMiniWindow: _desktopPlatform.isPipActive || _miniWindow.isMiniMode,
+                            showAndroidPipButton: _androidPipSupported || _desktopPlatform.isPipSupported,
+                            onEnterAndroidPip: _androidPipSupported
+                                ? () => unawaited(_enterAndroidPip())
+                                : (_desktopPlatform.isPipSupported ? () => unawaited(_toggleDesktopPip()) : null),
                             hasBlurayMenu: widget.blurayMenu != null || widget.opticalDisc != null ||
                                 widget.target.uri.toLowerCase().startsWith('bd://') || widget.target.uri.toLowerCase().startsWith('dvd://'),
                             sleepTimerLabel: _sleepTimer.isActive ? _sleepTimer.formattedRemaining : null,
@@ -839,7 +859,7 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage> {
                               context, controller: _syncPlay, mediaId: widget.target.itemUid, title: widget.target.title,
                             )),
                             onOpenDanmaku: _openDanmakuSheet, onCaptureScreenshot: () => unawaited(_captureScreenshot()),
-                            onOpenProControls: _openProControlsSheet, onToggleMiniWindow: () => unawaited(_toggleMiniWindow()),
+                            onOpenProControls: _openProControlsSheet, onToggleMiniWindow: () => unawaited(_toggleDesktopPip()),
                             onOpenEngineSettings: () => _openUnifiedCinemaDrawer(PlayerDrawerTab.playback),
                             onOpenCast: () => openPlayerCastSheet(context, itemId: widget.target.itemId, positionMs: _positionVN.value.inMilliseconds),
                             onToggleStatsHud: () { _toggleStatsHud(); _scheduleHideOsd(); }, onToggleLock: _toggleScreenLock,
@@ -900,6 +920,17 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage> {
                     ],
                   );
                 },
+              ),
+              ValueListenableBuilder<bool>(
+                valueListenable: _desktopPlatform.isPipActiveVN,
+                builder: (_, pipActive, _) => pipActive
+                    ? DesktopPipOverlay(
+                        playingListenable: _playingVN,
+                        onPlayOrPause: _handleDoubleTapPlayPause,
+                        onExitPip: () => unawaited(_desktopPlatform.exitDesktopPip()),
+                        onStartDrag: () => unawaited(_desktopPlatform.startWindowDrag()),
+                      )
+                    : const SizedBox.shrink(),
               ),
               VideoPlayerAuxOverlays(
                 topPad: topPad, target: widget.target, bufferingVN: _bufferingVN,

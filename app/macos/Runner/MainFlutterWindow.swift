@@ -1,5 +1,7 @@
 import Cocoa
+import CoreGraphics
 import FlutterMacOS
+import MediaPlayer
 import QuartzCore
 
 /// Metal-backed HDR/EDR NSView placed beneath Flutter's transparent view so
@@ -32,9 +34,46 @@ private final class FiraMetalHdrView: NSView {
 }
 
 class MainFlutterWindow: NSWindow {
+  static weak var activeWindow: MainFlutterWindow?
+
   private var hdrSurfaceChannel: FlutterMethodChannel?
   private var hdrSurfaceView: FiraMetalHdrView?
   private weak var flutterVC: FlutterViewController?
+
+  // "dev.fira.player/desktop_platform": macOS AFR, Now Playing, and Desktop PiP.
+  private var desktopPlatformChannel: FlutterMethodChannel?
+
+  // Auto Frame-Rate (AFR) saved CGDisplayMode for guaranteed restore.
+  private var savedDisplayID: CGDirectDisplayID?
+  private var savedDisplayMode: CGDisplayMode?
+
+  // MPNowPlayingInfoCenter + MPRemoteCommandCenter state.
+  private var remoteCommandTargets: [(MPRemoteCommand, Any)] = []
+  private var nowPlayingTitle: String = "Fira Player"
+  private var nowPlayingSubtitle: String = ""
+  private var nowPlayingDurationMs: Int64 = 0
+
+  // Aspect-locked frameless Desktop PiP state.
+  private var isDesktopPipActive: Bool = false
+  private var fullScreenExitObserver: NSObjectProtocol?
+  private var pendingPipAspectRatio: Double?
+  private var savedPipFrame: NSRect?
+  private var savedPipStyleMask: NSWindow.StyleMask?
+  private var savedPipLevel: NSWindow.Level?
+  private var savedPipCollectionBehavior: NSWindow.CollectionBehavior?
+  private var savedPipMinSize: NSSize?
+  private var savedPipContentAspectRatio: NSSize?
+  private var savedPipTitleVisibility: NSWindow.TitleVisibility?
+  private var savedPipTitlebarAppearsTransparent: Bool?
+  private var savedPipMovableByBackground: Bool?
+
+  override var canBecomeKey: Bool {
+    return isDesktopPipActive ? true : super.canBecomeKey
+  }
+
+  override var canBecomeMain: Bool {
+    return isDesktopPipActive ? true : super.canBecomeMain
+  }
 
   override func awakeFromNib() {
     let flutterViewController = FlutterViewController()
@@ -43,11 +82,44 @@ class MainFlutterWindow: NSWindow {
     self.contentViewController = flutterViewController
     self.setFrame(windowFrame, display: true)
 
+    MainFlutterWindow.activeWindow = self
     RegisterGeneratedPlugins(registry: flutterViewController)
     setupNativeHdrSurfaceChannel(flutterViewController: flutterViewController)
+    setupDesktopPlatformChannel(flutterViewController: flutterViewController)
 
     super.awakeFromNib()
   }
+
+  override func close() {
+    cleanupDesktopPlatformState()
+    super.close()
+  }
+
+  deinit {
+    if Thread.isMainThread {
+      cleanupDesktopPlatformState()
+    } else {
+      _ = restoreDisplayMode()
+    }
+  }
+
+  func cleanupDesktopPlatformState() {
+    if Thread.isMainThread {
+      cancelPendingFullScreenPip()
+      _ = exitDesktopPip()
+      _ = restoreDisplayMode()
+      teardownRemoteCommands()
+    } else {
+      DispatchQueue.main.sync {
+        self.cancelPendingFullScreenPip()
+        _ = self.exitDesktopPip()
+        _ = self.restoreDisplayMode()
+        self.teardownRemoteCommands()
+      }
+    }
+  }
+
+  // MARK: - Native HDR Surface Channel
 
   private func setupNativeHdrSurfaceChannel(flutterViewController: FlutterViewController) {
     let channel = FlutterMethodChannel(
@@ -125,5 +197,490 @@ class MainFlutterWindow: NSWindow {
     hdrSurfaceView?.removeFromSuperview()
     hdrSurfaceView = nil
     flutterVC?.backgroundColor = .windowBackgroundColor
+  }
+
+  // MARK: - Desktop Platform Parity Channel (AFR, Now Playing, Desktop PiP)
+
+  private func setupDesktopPlatformChannel(flutterViewController: FlutterViewController) {
+    let channel = FlutterMethodChannel(
+      name: "dev.fira.player/desktop_platform",
+      binaryMessenger: flutterViewController.engine.binaryMessenger
+    )
+    self.desktopPlatformChannel = channel
+    channel.setMethodCallHandler { [weak self] call, result in
+      guard let self = self else {
+        result(false)
+        return
+      }
+      let args = call.arguments as? [String: Any] ?? [:]
+      switch call.method {
+      case "setAutoFrameRate":
+        let fps = (args["fps"] as? NSNumber)?.doubleValue ?? 0.0
+        DispatchQueue.main.async {
+          result(self.setAutoFrameRate(fps: fps))
+        }
+      case "restoreDisplayMode":
+        DispatchQueue.main.async {
+          result(self.restoreDisplayMode())
+        }
+      case "startMediaSession":
+        DispatchQueue.main.async {
+          result(self.startMediaSession(args: args))
+        }
+      case "updateMediaSession":
+        DispatchQueue.main.async {
+          result(self.updateMediaSession(args: args))
+        }
+      case "stopMediaSession":
+        DispatchQueue.main.async {
+          result(self.stopMediaSession())
+        }
+      case "enterDesktopPip":
+        let ratio = (args["aspectRatio"] as? NSNumber)?.doubleValue ?? (16.0 / 9.0)
+        DispatchQueue.main.async {
+          result(self.enterDesktopPip(aspectRatio: ratio))
+        }
+      case "exitDesktopPip":
+        DispatchQueue.main.async {
+          result(self.exitDesktopPip())
+        }
+      case "isDesktopPipActive":
+        DispatchQueue.main.async {
+          result(self.isDesktopPipActive)
+        }
+      case "startWindowDrag":
+        DispatchQueue.main.async {
+          if let event = NSApp.currentEvent, self.isDesktopPipActive {
+            self.performDrag(with: event)
+            result(true)
+          } else {
+            result(false)
+          }
+        }
+      default:
+        result(FlutterMethodNotImplemented)
+      }
+    }
+  }
+
+  // MARK: - Auto Frame-Rate (CGDisplayCopyAllDisplayModes / CGDisplaySetDisplayMode)
+
+  private func currentDisplayID() -> CGDirectDisplayID {
+    if let screenNumber = self.screen?.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber {
+      return CGDirectDisplayID(screenNumber.uint32Value)
+    }
+    return CGMainDisplayID()
+  }
+
+  private func setAutoFrameRate(fps: Double) -> [String: Any] {
+    guard fps.isFinite, fps >= 10.0, fps <= 240.0 else {
+      return [
+        "matched": false,
+        "appliedHz": 0.0,
+        "originalHz": 0.0,
+        "strategy": "invalid_fps",
+      ]
+    }
+
+    let displayID = currentDisplayID()
+    if let prevID = savedDisplayID, prevID != displayID {
+      _ = restoreDisplayMode()
+    }
+
+    guard let currentMode = CGDisplayCopyDisplayMode(displayID) else {
+      return [
+        "matched": false,
+        "appliedHz": 0.0,
+        "originalHz": 0.0,
+        "strategy": "display_mode_unavailable",
+      ]
+    }
+
+    let originalHz = savedDisplayMode?.refreshRate ?? currentMode.refreshRate
+    let options: CFDictionary = [
+      kCGDisplayShowDuplicateLowResolutionModes as String: true,
+    ] as CFDictionary
+    guard let allModes = CGDisplayCopyAllDisplayModes(displayID, options) as? [CGDisplayMode] else {
+      return [
+        "matched": false,
+        "appliedHz": 0.0,
+        "originalHz": originalHz,
+        "strategy": "modes_unavailable",
+      ]
+    }
+
+    var bestMode: CGDisplayMode?
+    var bestPrecise = false
+    var bestMultiple = Int.max
+    var bestRelError = Double.greatestFiniteMagnitude
+
+    for mode in allModes {
+      guard mode.isUsableForDesktopGUI(),
+            mode.width == currentMode.width,
+            mode.height == currentMode.height,
+            mode.pixelWidth == currentMode.pixelWidth,
+            mode.pixelHeight == currentMode.pixelHeight else {
+        continue
+      }
+      let hz = mode.refreshRate
+      guard hz.isFinite, hz >= 15.0, hz <= 480.0, hz >= fps * 0.99 else {
+        continue
+      }
+      let multiple = Int((hz / fps).rounded())
+      guard multiple >= 1, multiple <= 8 else { continue }
+      let expected = Double(multiple) * fps
+      let relError = abs(hz - expected) / expected
+      guard relError <= 0.005 else { continue }
+
+      let isPrecise = relError <= 0.0005
+      let isBetter: Bool
+      if bestMode == nil {
+        isBetter = true
+      } else if isPrecise != bestPrecise {
+        isBetter = isPrecise
+      } else if multiple != bestMultiple {
+        isBetter = multiple < bestMultiple
+      } else {
+        isBetter = relError < bestRelError
+      }
+
+      if isBetter {
+        bestMode = mode
+        bestPrecise = isPrecise
+        bestMultiple = multiple
+        bestRelError = relError
+      }
+    }
+
+    guard let chosenMode = bestMode else {
+      return [
+        "matched": false,
+        "appliedHz": 0.0,
+        "originalHz": originalHz,
+        "strategy": "no_matching_mode",
+      ]
+    }
+
+    if abs(chosenMode.refreshRate - currentMode.refreshRate) < 0.05 {
+      return [
+        "matched": true,
+        "appliedHz": chosenMode.refreshRate,
+        "originalHz": originalHz,
+        "strategy": "already_matched",
+      ]
+    }
+
+    if savedDisplayMode == nil {
+      savedDisplayID = displayID
+      savedDisplayMode = currentMode
+    }
+
+    let err = CGDisplaySetDisplayMode(displayID, chosenMode, nil)
+    if err != .success {
+      if savedDisplayMode?.refreshRate == currentMode.refreshRate {
+        savedDisplayID = nil
+        savedDisplayMode = nil
+      }
+      return [
+        "matched": false,
+        "appliedHz": 0.0,
+        "originalHz": originalHz,
+        "strategy": "cgdisplay_set_failed",
+      ]
+    }
+
+    return [
+      "matched": true,
+      "appliedHz": chosenMode.refreshRate,
+      "originalHz": originalHz,
+      "strategy": "macos_cgdisplay",
+    ]
+  }
+
+  private func restoreDisplayMode() -> Bool {
+    guard let displayID = savedDisplayID, let originalMode = savedDisplayMode else {
+      return true
+    }
+    savedDisplayID = nil
+    savedDisplayMode = nil
+    let err = CGDisplaySetDisplayMode(displayID, originalMode, nil)
+    return err == .success
+  }
+
+  // MARK: - macOS MPNowPlayingInfoCenter + MPRemoteCommandCenter
+
+  private func ensureRemoteCommandsRegistered() {
+    guard remoteCommandTargets.isEmpty else { return }
+    let commands = MPRemoteCommandCenter.shared()
+
+    let register: (MPRemoteCommand, @escaping (MPRemoteCommandEvent) -> MPRemoteCommandHandlerStatus) -> Void = {
+      [weak self] command, handler in
+      let token = command.addTarget(handler: handler)
+      self?.remoteCommandTargets.append((command, token))
+    }
+
+    register(commands.playCommand) { [weak self] _ in
+      self?.emitMediaAction(["type": "play"])
+      return .success
+    }
+    register(commands.pauseCommand) { [weak self] _ in
+      self?.emitMediaAction(["type": "pause"])
+      return .success
+    }
+    register(commands.togglePlayPauseCommand) { [weak self] _ in
+      self?.emitMediaAction(["type": "togglePlayPause"])
+      return .success
+    }
+    register(commands.nextTrackCommand) { [weak self] _ in
+      self?.emitMediaAction(["type": "next"])
+      return .success
+    }
+    register(commands.previousTrackCommand) { [weak self] _ in
+      self?.emitMediaAction(["type": "previous"])
+      return .success
+    }
+    register(commands.stopCommand) { [weak self] _ in
+      self?.emitMediaAction(["type": "stop"])
+      return .success
+    }
+    register(commands.changePlaybackPositionCommand) { [weak self] event in
+      guard let posEvent = event as? MPChangePlaybackPositionCommandEvent else {
+        return .commandFailed
+      }
+      let posMs = max(Int64(0), Int64((posEvent.positionTime * 1000.0).rounded()))
+      self?.emitMediaAction(["type": "seekTo", "positionMs": posMs])
+      return .success
+    }
+    commands.skipForwardCommand.preferredIntervals = [NSNumber(value: 10)]
+    register(commands.skipForwardCommand) { [weak self] _ in
+      self?.emitMediaAction(["type": "seekRelative", "offsetMs": Int64(10000)])
+      return .success
+    }
+    commands.skipBackwardCommand.preferredIntervals = [NSNumber(value: 10)]
+    register(commands.skipBackwardCommand) { [weak self] _ in
+      self?.emitMediaAction(["type": "seekRelative", "offsetMs": Int64(-10000)])
+      return .success
+    }
+  }
+
+  private func teardownRemoteCommands() {
+    for (command, token) in remoteCommandTargets {
+      command.removeTarget(token)
+      command.isEnabled = false
+    }
+    remoteCommandTargets.removeAll()
+    let center = MPNowPlayingInfoCenter.default()
+    center.nowPlayingInfo = nil
+    center.playbackState = .stopped
+  }
+
+  private func emitMediaAction(_ payload: [String: Any]) {
+    DispatchQueue.main.async { [weak self] in
+      self?.desktopPlatformChannel?.invokeMethod("onMediaAction", arguments: payload)
+    }
+  }
+
+  private func startMediaSession(args: [String: Any]) -> Bool {
+    ensureRemoteCommandsRegistered()
+    if let title = args["title"] as? String, !title.isEmpty {
+      nowPlayingTitle = title
+    } else {
+      nowPlayingTitle = "Fira Player"
+    }
+    nowPlayingSubtitle = args["subtitle"] as? String ?? ""
+    nowPlayingDurationMs = (args["durationMs"] as? NSNumber)?.int64Value ?? 0
+    return applyNowPlayingState(args: args)
+  }
+
+  private func updateMediaSession(args: [String: Any]) -> Bool {
+    ensureRemoteCommandsRegistered()
+    if let title = args["title"] as? String, !title.isEmpty {
+      nowPlayingTitle = title
+    }
+    if let subtitle = args["subtitle"] as? String {
+      nowPlayingSubtitle = subtitle
+    }
+    if let duration = (args["durationMs"] as? NSNumber)?.int64Value {
+      nowPlayingDurationMs = duration
+    }
+    return applyNowPlayingState(args: args)
+  }
+
+  private func applyNowPlayingState(args: [String: Any]) -> Bool {
+    let isPlaying = args["isPlaying"] as? Bool ?? false
+    let positionMs = max(Int64(0), (args["positionMs"] as? NSNumber)?.int64Value ?? 0)
+    let rawSpeed = (args["speed"] as? NSNumber)?.doubleValue ?? 1.0
+    let speed = (rawSpeed.isFinite && rawSpeed > 0.0) ? rawSpeed : 1.0
+    let canSkipNext = args["canSkipNext"] as? Bool ?? false
+    let canSkipPrev = args["canSkipPrev"] as? Bool ?? false
+
+    var info: [String: Any] = [
+      MPMediaItemPropertyTitle: nowPlayingTitle,
+      MPNowPlayingInfoPropertyElapsedPlaybackTime: Double(positionMs) / 1000.0,
+      MPNowPlayingInfoPropertyPlaybackRate: isPlaying ? speed : 0.0,
+      MPNowPlayingInfoPropertyDefaultPlaybackRate: speed,
+      MPNowPlayingInfoPropertyMediaType: MPNowPlayingInfoMediaType.video.rawValue,
+    ]
+    if !nowPlayingSubtitle.isEmpty {
+      info[MPMediaItemPropertyArtist] = nowPlayingSubtitle
+    }
+    if nowPlayingDurationMs > 0 {
+      info[MPMediaItemPropertyPlaybackDuration] = Double(nowPlayingDurationMs) / 1000.0
+    }
+
+    let center = MPNowPlayingInfoCenter.default()
+    center.nowPlayingInfo = info
+    center.playbackState = isPlaying ? .playing : .paused
+
+    let commands = MPRemoteCommandCenter.shared()
+    commands.playCommand.isEnabled = true
+    commands.pauseCommand.isEnabled = true
+    commands.togglePlayPauseCommand.isEnabled = true
+    commands.stopCommand.isEnabled = true
+    commands.skipForwardCommand.isEnabled = true
+    commands.skipBackwardCommand.isEnabled = true
+    commands.nextTrackCommand.isEnabled = canSkipNext
+    commands.previousTrackCommand.isEnabled = canSkipPrev
+    commands.changePlaybackPositionCommand.isEnabled = nowPlayingDurationMs > 0
+    return true
+  }
+
+  private func stopMediaSession() -> Bool {
+    let center = MPNowPlayingInfoCenter.default()
+    center.nowPlayingInfo = nil
+    center.playbackState = .stopped
+
+    let commands = MPRemoteCommandCenter.shared()
+    commands.playCommand.isEnabled = false
+    commands.pauseCommand.isEnabled = false
+    commands.togglePlayPauseCommand.isEnabled = false
+    commands.nextTrackCommand.isEnabled = false
+    commands.previousTrackCommand.isEnabled = false
+    commands.stopCommand.isEnabled = false
+    commands.changePlaybackPositionCommand.isEnabled = false
+    commands.skipForwardCommand.isEnabled = false
+    commands.skipBackwardCommand.isEnabled = false
+    return true
+  }
+
+  // MARK: - Aspect-Locked Frameless Desktop PiP Mini Window
+
+  private func cancelPendingFullScreenPip() {
+    if let observer = fullScreenExitObserver {
+      NotificationCenter.default.removeObserver(observer)
+      fullScreenExitObserver = nil
+    }
+    pendingPipAspectRatio = nil
+  }
+
+  private func enterDesktopPip(aspectRatio: Double) -> Bool {
+    let ratio = aspectRatio.isFinite ? min(max(aspectRatio, 0.5), 3.0) : (16.0 / 9.0)
+
+    // Never mutate styleMask while in native macOS full-screen: clearing
+    // .fullScreen outside a full-screen transition throws NSGenericException.
+    // Instead exit full-screen first and defer PiP until didExitFullScreen.
+    if self.styleMask.contains(.fullScreen) {
+      cancelPendingFullScreenPip()
+      pendingPipAspectRatio = ratio
+      fullScreenExitObserver = NotificationCenter.default.addObserver(
+        forName: NSWindow.didExitFullScreenNotification,
+        object: self,
+        queue: .main
+      ) { [weak self] _ in
+        guard let self = self else { return }
+        let deferredRatio = self.pendingPipAspectRatio
+        self.cancelPendingFullScreenPip()
+        if let targetRatio = deferredRatio, self.enterDesktopPip(aspectRatio: targetRatio) {
+          self.desktopPlatformChannel?.invokeMethod(
+            "onDesktopPipChanged",
+            arguments: ["active": true]
+          )
+        }
+      }
+      self.toggleFullScreen(nil)
+      return false
+    }
+
+    cancelPendingFullScreenPip()
+
+    if !isDesktopPipActive {
+      savedPipFrame = self.frame
+      savedPipStyleMask = self.styleMask.subtracting(.fullScreen)
+      savedPipLevel = self.level
+      savedPipCollectionBehavior = self.collectionBehavior
+      savedPipMinSize = self.minSize
+      savedPipContentAspectRatio = self.contentAspectRatio
+      savedPipTitleVisibility = self.titleVisibility
+      savedPipTitlebarAppearsTransparent = self.titlebarAppearsTransparent
+      savedPipMovableByBackground = self.isMovableByWindowBackground
+    }
+
+    let visibleFrame = self.screen?.visibleFrame ?? NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1280, height: 800)
+    let targetWidth = min(max(240.0, 480.0), visibleFrame.width * 0.45)
+    let targetHeight = max(120.0, (targetWidth / ratio).rounded())
+    let origin = NSPoint(
+      x: visibleFrame.maxX - targetWidth - 24.0,
+      y: visibleFrame.minY + 24.0
+    )
+
+    isDesktopPipActive = true
+    self.styleMask = [.borderless, .resizable]
+    self.titleVisibility = .hidden
+    self.titlebarAppearsTransparent = true
+    self.level = .floating
+    self.collectionBehavior.insert([.canJoinAllSpaces, .fullScreenAuxiliary])
+    self.isMovableByWindowBackground = true
+    self.minSize = NSSize(width: 240.0, height: max(120.0, (240.0 / ratio).rounded()))
+    self.contentAspectRatio = NSSize(width: ratio * 100.0, height: 100.0)
+    self.setFrame(NSRect(origin: origin, size: NSSize(width: targetWidth, height: targetHeight)), display: true, animate: true)
+    self.makeKeyAndOrderFront(nil)
+    return true
+  }
+
+  private func exitDesktopPip() -> Bool {
+    cancelPendingFullScreenPip()
+    guard isDesktopPipActive else { return true }
+    isDesktopPipActive = false
+
+    if let style = savedPipStyleMask, !self.styleMask.contains(.fullScreen) {
+      self.styleMask = style.subtracting(.fullScreen)
+    }
+    if let tv = savedPipTitleVisibility {
+      self.titleVisibility = tv
+    }
+    if let transparent = savedPipTitlebarAppearsTransparent {
+      self.titlebarAppearsTransparent = transparent
+    }
+    if let level = savedPipLevel {
+      self.level = level
+    }
+    if let behavior = savedPipCollectionBehavior {
+      self.collectionBehavior = behavior
+    }
+    if let movable = savedPipMovableByBackground {
+      self.isMovableByWindowBackground = movable
+    }
+    if let minSz = savedPipMinSize {
+      self.minSize = minSz
+    }
+    if let aspect = savedPipContentAspectRatio, aspect.width > 0, aspect.height > 0 {
+      self.contentAspectRatio = aspect
+    } else {
+      self.resizeIncrements = NSSize(width: 1.0, height: 1.0)
+    }
+    if let frame = savedPipFrame {
+      self.setFrame(frame, display: true, animate: true)
+    }
+
+    savedPipFrame = nil
+    savedPipStyleMask = nil
+    savedPipLevel = nil
+    savedPipCollectionBehavior = nil
+    savedPipMinSize = nil
+    savedPipContentAspectRatio = nil
+    savedPipTitleVisibility = nil
+    savedPipTitlebarAppearsTransparent = nil
+    savedPipMovableByBackground = nil
+    return true
   }
 }

@@ -7,6 +7,7 @@
 
 #include <memory>
 
+#include "desktop_platform_controller.h"
 #include "hdr_surface_controller.h"
 #include "smtc_controller.h"
 #include "win32_window.h"
@@ -48,9 +49,16 @@ class FlutterWindow : public Win32Window {
       hdr_surface_channel_;
   HdrSurfaceController hdr_surface_controller_;
 
+  // "dev.fira.player/desktop_platform": Windows AFR display refresh matching
+  // and aspect-locked frameless Desktop PiP mini-window.
+  std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>>
+      desktop_platform_channel_;
+  DesktopPlatformController desktop_platform_controller_;
+
   void HandleDropFiles(HDROP hdrop);
   void SetupMediaSessionChannel();
   void SetupNativeHdrSurfaceChannel();
+  void SetupDesktopPlatformChannel();
   void DispatchPendingSmtcEvents();
 };
 

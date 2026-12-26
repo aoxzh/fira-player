@@ -212,61 +212,49 @@ extension _VideoPlayerPlatformWiring on _VideoPlayerPageState {
     final dur = _durationVN.value > Duration.zero
         ? _durationVN.value
         : Duration(milliseconds: widget.target.durationMs.clamp(0, 1 << 40));
-    unawaited(
-      _platformSession.startMediaSession(
-        target: widget.target,
-        backgroundAudioEnabled: settings.backgroundAudioPlayback,
-        isPlaying: _playing,
-        position: _positionVN.value,
-        duration: dur,
-        speed: _speed,
-        canSkipNext: _hasSkipNext,
-        canSkipPrev: _hasSkipPrev,
-        onPlay: () {
-          if (_teardown.isDisposed) return;
-          unawaited(_backendPlay());
-          _syncPlay.sendPlay(_positionVN.value);
-        },
-        onPause: () {
-          if (_teardown.isDisposed) return;
-          unawaited(_backendPause());
-          _syncPlay.sendPause(_positionVN.value);
-        },
-        onTogglePlayPause: () {
-          if (_teardown.isDisposed) return;
-          _handleDoubleTapPlayPause();
-        },
-        onSeekTo: (pos) {
-          if (_teardown.isDisposed) return;
-          final maxDur = _durationVN.value;
-          final clamped = maxDur > Duration.zero && pos > maxDur ? maxDur : pos;
-          unawaited(_backendSeek(clamped));
-          _syncPlay.sendSeek(clamped, playing: _playing);
-          _syncPlatformMediaSession(force: true, overridePosition: clamped);
-        },
-        onSeekRelative: (delta) {
-          if (_teardown.isDisposed) return;
-          _seekRelative(delta);
-        },
-        onNext: () {
-          if (!_teardown.isDisposed) _zapNext();
-        },
-        onPrevious: () {
-          if (!_teardown.isDisposed) _zapPrevious();
-        },
-        onStop: () {
-          if (!_teardown.isDisposed && mounted) unawaited(_exitPlayer());
-        },
-        getCurrentVolume: () => _volume,
-        onSetVolume: (next) {
-          if (_teardown.isDisposed) return;
-          final clamped = next.clamp(0.0, 200.0);
-          _volume = clamped;
-          _volumeVN.value = clamped;
-          unawaited(_backendSetVolume(clamped));
-        },
-      ),
-    );
+    void handlePlay() { if (!_teardown.isDisposed) { unawaited(_backendPlay()); _syncPlay.sendPlay(_positionVN.value); } }
+    void handlePause() { if (!_teardown.isDisposed) { unawaited(_backendPause()); _syncPlay.sendPause(_positionVN.value); } }
+    void handleToggle() { if (!_teardown.isDisposed) _handleDoubleTapPlayPause(); }
+    void handleSeekTo(Duration pos) {
+      if (_teardown.isDisposed) return;
+      final maxDur = _durationVN.value;
+      final clamped = maxDur > Duration.zero && pos > maxDur ? maxDur : pos;
+      unawaited(_backendSeek(clamped));
+      _syncPlay.sendSeek(clamped, playing: _playing);
+      _syncPlatformMediaSession(force: true, overridePosition: clamped);
+    }
+    void handleSeekRel(Duration d) { if (!_teardown.isDisposed) _seekRelative(d); }
+    void handleNext() { if (!_teardown.isDisposed) _zapNext(); }
+    void handlePrev() { if (!_teardown.isDisposed) _zapPrevious(); }
+    void handleStop() { if (!_teardown.isDisposed && mounted) unawaited(_exitPlayer()); }
+
+    unawaited(_platformSession.startMediaSession(
+      target: widget.target, backgroundAudioEnabled: settings.backgroundAudioPlayback,
+      isPlaying: _playing, position: _positionVN.value, duration: dur, speed: _speed,
+      canSkipNext: _hasSkipNext, canSkipPrev: _hasSkipPrev,
+      onPlay: handlePlay, onPause: handlePause, onTogglePlayPause: handleToggle,
+      onSeekTo: handleSeekTo, onSeekRelative: handleSeekRel,
+      onNext: handleNext, onPrevious: handlePrev, onStop: handleStop,
+      getCurrentVolume: () => _volume,
+      onSetVolume: (next) {
+        if (_teardown.isDisposed) return;
+        final clamped = next.clamp(0.0, 200.0);
+        _volume = clamped; _volumeVN.value = clamped; unawaited(_backendSetVolume(clamped));
+      },
+    ));
+    if (_desktopPlatform.isDesktopMediaSessionSupported) {
+      unawaited(_desktopMediaSub?.cancel());
+      _desktopMediaSub = _desktopPlatform.bindMediaActions(
+        onPlay: handlePlay, onPause: handlePause, onTogglePlayPause: handleToggle,
+        onSeekTo: handleSeekTo, onSeekRelative: handleSeekRel,
+        onNext: handleNext, onPrevious: handlePrev, onStop: handleStop,
+      );
+      unawaited(_desktopPlatform.startMediaSession(
+        title: widget.target.title, subtitle: widget.target.subtitle, duration: dur,
+        isPlaying: _playing, position: _positionVN.value, speed: _speed,
+        canSkipNext: _hasSkipNext, canSkipPrev: _hasSkipPrev,
+      ));
+    }
   }
 
   void _syncPlatformMediaSession({
@@ -276,18 +264,46 @@ extension _VideoPlayerPlatformWiring on _VideoPlayerPageState {
     bool? backgroundAudioEnabled,
   }) {
     if (_teardown.isDisposed) return;
-    unawaited(
-      _platformSession.syncPlaybackState(
-        isPlaying: _playing,
-        position: overridePosition ?? _positionVN.value,
-        speed: _speed,
-        canSkipNext: _hasSkipNext,
-        canSkipPrev: _hasSkipPrev,
-        duration: duration,
-        backgroundAudioEnabled: backgroundAudioEnabled,
-        force: force,
-      ),
-    );
+    final pos = overridePosition ?? _positionVN.value;
+    unawaited(_platformSession.syncPlaybackState(
+      isPlaying: _playing, position: pos, speed: _speed,
+      canSkipNext: _hasSkipNext, canSkipPrev: _hasSkipPrev,
+      duration: duration, backgroundAudioEnabled: backgroundAudioEnabled, force: force,
+    ));
+    if (_desktopPlatform.isDesktopMediaSessionSupported) {
+      unawaited(_desktopPlatform.updateMediaSession(
+        isPlaying: _playing, position: pos, speed: _speed,
+        canSkipNext: _hasSkipNext, canSkipPrev: _hasSkipPrev,
+        duration: duration, force: force,
+      ));
+    }
+  }
+
+  void _onDesktopPipChanged() {
+    if (!mounted || _teardown.isDisposed) return;
+    if (_desktopPlatform.isPipActive) _osdVisibleVN.value = false;
+    _update(() {});
+  }
+
+  Future<void> _toggleDesktopPip() async {
+    if (_teardown.isDisposed) return;
+    if (_desktopPlatform.isPipSupported) {
+      if (_desktopPlatform.isPipActive) {
+        await _desktopPlatform.exitDesktopPip();
+        return;
+      }
+      if (_fullscreen.isFullScreen) {
+        await _fullscreen.restoreIfNeeded();
+      }
+      final w = _videoWidth ?? 16;
+      final h = _videoHeight ?? 9;
+      final ratio = (w > 0 && h > 0) ? (w / h) : (16.0 / 9.0);
+      if (await _desktopPlatform.enterDesktopPip(aspectRatio: ratio)) {
+        _osdVisibleVN.value = false;
+      }
+      return;
+    }
+    await _toggleMiniWindow();
   }
 
   Future<void> _maybeApplyAutoFrameRate() async {
@@ -297,6 +313,10 @@ extension _VideoPlayerPlatformWiring on _VideoPlayerPageState {
       if (_platformSession.isAfrActive) {
         await _platformSession.restoreDefaultFrameRate();
       }
+      if (_desktopPlatform.isAfrActive) {
+        await _desktopPlatform.restoreDisplayMode();
+        if (!_teardown.isDisposed) _platformSession.afrStatusVN.value = FiraAfrStatus.inactive;
+      }
       return;
     }
     final fps = _isMedia3Active
@@ -305,6 +325,13 @@ extension _VideoPlayerPlatformWiring on _VideoPlayerPageState {
               _telemetryVN.value.actualFps ??
               _activeTrack.video.fps);
     if (_teardown.isDisposed || !mounted || fps == null) return;
+    if (_desktopPlatform.isAfrSupported) {
+      final status = await _desktopPlatform.maybeApplyAfr(
+        videoFps: fps, enabled: settings.autoFrameRateMatching,
+      );
+      if (!_teardown.isDisposed) _platformSession.afrStatusVN.value = status;
+      return;
+    }
     await _platformSession.maybeApplyAfr(
       videoFps: fps,
       enabled: settings.autoFrameRateMatching,
