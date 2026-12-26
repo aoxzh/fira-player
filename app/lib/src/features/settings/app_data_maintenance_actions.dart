@@ -13,6 +13,8 @@ import '../../bridge/fira_official_plugins_provider.dart';
 import '../../theme/theme.dart';
 import '../../theme/theme_settings.dart';
 import '../library/library_state.dart';
+import '../nsfw/nsfw_online_store.dart';
+import '../nsfw/nsfw_surfsave_store.dart';
 
 enum _MaintenanceLocale { en, zhHans, zhHant, ja }
 
@@ -308,6 +310,7 @@ Future<bool> confirmAndResetAllAppData(
 
   try {
     await ref.read(firaCoreProvider).resetAllAppData();
+    await ref.read(nsfwDownloadManagerProvider.notifier).clearAllDownloads();
     await _deleteLocalDartDataDirs(supportDirProvider: supportDirProvider);
     PaintingBinding.instance.imageCache
       ..clear()
@@ -321,6 +324,12 @@ Future<bool> confirmAndResetAllAppData(
       ..invalidate(officialOnlineAnimePluginProvider)
       ..invalidate(officialIptvPluginProvider)
       ..invalidate(officialNsfwPluginConfigProvider)
+      ..invalidate(surfSaveStoreProvider)
+      ..invalidate(nsfwOnlineLibraryProvider)
+      ..invalidate(nsfwDownloadManagerProvider)
+      ..invalidate(nsfwOnlineSearchHistoryProvider)
+      ..invalidate(nsfwOnlineSourcesProvider)
+      ..invalidate(nsfwOnlineSecretsProvider)
       ..invalidate(autoEnrichAfterScanProvider)
       ..invalidate(sharedScanIndexProvider)
       ..invalidate(offlineWifiOnlyProvider)
